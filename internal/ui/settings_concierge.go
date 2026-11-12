@@ -514,4 +514,4 @@ func (u *UI) permissionsTable(gtx layout.Context, s *conciergeSettings) layout.D
 	})
 }
 
-const askFirstMeans = "At once: a change that loosens nothing and stays with you (text size, a tighter sandbox) is made without a card; its balloon has Undo and History ›. Ask first: it comes on a card like any other change. What loosens, a team change and a new space always ask."
+const askFirstMeans = "At once: a change that loosens nothing and stays with you (text size, a tighter network) is made without a card; its balloon has Undo and History ›. Ask first: it comes on a card like any other change. What loosens, a team change, a new space and where a space's agents run always ask."

@@ -373,7 +373,7 @@ func (a *App) judgeCommand(caller core.ID, ch core.SettingChange, call []core.Se
 	}
 	var runs []spacesettings.RunsIn
 	add := func(o core.SettingChange) {
-		if o.Key == "sandbox.runs-in" && o.SpaceID == ch.SpaceID {
+		if o.Key == runsInKey && o.SpaceID == ch.SpaceID {
 			runs = append(runs, spacesettings.RunsIn{Team: o.Side == core.SideTeam, Text: o.Value})
 		}
 	}
@@ -553,8 +553,9 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 	}
 	stage := make([]bool, len(changes))
 	staged := map[string]bool{}
+	runsIn := a.spacesWhoseRunsInWaits(caller.ID, changes)
 	for i, ch := range changes {
-		if stage[i] = withSandbox[i] || !a.atOnce(ch); stage[i] {
+		if stage[i] = withSandbox[i] || runsIn[ch.SpaceID] || !a.atOnce(ch); stage[i] {
 			staged[string(ch.SpaceID)+"\x00"+ch.Key] = true
 		}
 	}
@@ -619,6 +620,10 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 				note += "; " + y
 			}
 			team = ch.SpaceName
+		case !ch.Looser() && ch.Key == runsInKey:
+			note = "where a space's agents run always waits for the user's approval, with every setting of the space sent with it"
+		case !ch.Looser() && runsIn[ch.SpaceID]:
+			note = "staged with where the space's agents run: one card, all or nothing"
 		case !ch.Looser():
 			note = "staged for the user's approval"
 		}
@@ -637,6 +642,28 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		lines = append(lines, "when everything for this request is staged, call request_approval with every row, in the order they run")
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+const runsInKey = "sandbox.runs-in"
+
+func (a *App) spacesWhoseRunsInWaits(caller core.ID, call []core.SettingChange) map[core.ID]bool {
+	out := map[core.ID]bool{}
+	add := func(ch core.SettingChange) {
+		if ch.Key == runsInKey && !ch.ThisMac() {
+			out[ch.SpaceID] = true
+		}
+	}
+	if card, ok := a.State.ProposalOf(caller); ok {
+		for _, it := range slices.Concat(card.Items, card.Next) {
+			if ch, ok := core.SettingChangeOf(it); ok && !it.Off {
+				add(ch)
+			}
+		}
+	}
+	for _, ch := range call {
+		add(ch)
+	}
+	return out
 }
 
 func (a *App) stagedRef(caller core.ID, ref string) string {

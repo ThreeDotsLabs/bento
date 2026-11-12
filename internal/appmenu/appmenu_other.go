@@ -8,7 +8,7 @@ func addRestart() {}
 
 func addQuit() {}
 
-func addRebuild() {}
+func addRebuild(withBuild bool) {}
 
 func addAppearance([]string) {}
 

@@ -136,6 +136,9 @@ func main() {
 	}
 
 	go func() {
+		if err := perf.Interactive(); err != nil {
+			log.Print(err)
+		}
 		if err := run(*statePath); err != nil {
 			log.Fatal(err)
 		}
@@ -388,7 +391,7 @@ func run(statePath string) error {
 	var restartAsked atomic.Bool
 	updateStep := func(start func()) func() {
 		return func() {
-			if updates.Snapshot().Ready {
+			if updates.source.Snapshot().Ready {
 				restartAsked.Store(true)
 				w.Invalidate()
 				return
@@ -435,8 +438,12 @@ func run(statePath string) error {
 			display.Watch(v, w.Invalidate)
 			appicon.Set()
 			appmenu.AddRestart(restart)
-			if updates != nil {
-				appmenu.AddRebuild(updateStep(updates.StartBuild), updateStep(updates.Start))
+			if updates.source != nil {
+				var build func()
+				if updates.build != nil {
+					build = updateStep(updates.build)
+				}
+				appmenu.AddRebuild(build, updateStep(updates.source.Start))
 			}
 			appmenu.AddQuit(quit)
 			closeguard.Guard(v, mayClose)
@@ -522,10 +529,10 @@ func run(statePath string) error {
 					win.Sentence = storyboard.SentenceFor
 					win.First = live.FirstLaunch(stateExisted, a.State)
 					view.SetWatchDemo(func() { watchAsked.Store(true) })
-					if updates != nil {
-						view.SetUpdates(updates)
+					if updates.source != nil {
+						view.SetUpdates(updates.source)
 						view.SetUpdateRestart(func() {
-							updatedExecutable = filepath.Join(updates.Bundle, "Contents", "MacOS", "bento")
+							updatedExecutable = filepath.Join(updates.bundle, "Contents", "MacOS", "bento")
 							restart()
 						})
 					}
@@ -796,12 +803,16 @@ func timed[T any](ctx context.Context, rec *telemetry.Recorder, name string, f f
 }
 
 func version() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "dev build"
+	var settings []debug.BuildSetting
+	if info, ok := debug.ReadBuildInfo(); ok {
+		settings = info.Settings
 	}
+	return versionLabel(appVersion, appCommit, settings)
+}
+
+func versionLabel(release, commit string, settings []debug.BuildSetting) string {
 	rev, modified := "", false
-	for _, s := range info.Settings {
+	for _, s := range settings {
 		switch s.Key {
 		case "vcs.revision":
 			rev = s.Value
@@ -810,15 +821,22 @@ func version() string {
 		}
 	}
 	if rev == "" {
-		return "dev build"
+		rev = commit
 	}
 	if len(rev) > 7 {
 		rev = rev[:7]
 	}
-	if modified {
-		return "build " + rev + " (modified)"
+	build := "dev build"
+	switch {
+	case rev != "" && modified:
+		build = "build " + rev + " (modified)"
+	case rev != "":
+		build = "build " + rev
 	}
-	return "build " + rev
+	if release != "" {
+		return release + " (" + build + ")"
+	}
+	return build
 }
 
 func manageHooks(install bool, args []string) error {

@@ -108,7 +108,7 @@ package appmenu
 //		[menu insertItem:[NSMenuItem separatorItem] atIndex:at];
 //	});
 //}
-//static void bentoAddRebuild(void) {
+//static void bentoAddRebuild(int withBuild) {
 //	dispatch_async(dispatch_get_main_queue(), ^{
 //		NSMenu *menu = [[NSApp mainMenu] itemAtIndex:0].submenu;
 //		if (menu == nil || [menu itemWithTag:bentoRebuildTag] != nil) {
@@ -127,16 +127,17 @@ package appmenu
 //			}
 //		}
 //		NSString *titles[] = {@"Build & Restart", @"Update & Restart"};
-//		for (int i = 0; i < 2; i++) {
+//		int first = withBuild ? 0 : 1;
+//		for (int i = first; i < 2; i++) {
 //			NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:titles[i]
 //			                                              action:@selector(rebuild:)
 //			                                       keyEquivalent:@""];
 //			item.target = bentoTarget;
 //			item.representedObject = @(i);
-//			if (i == 0) {
+//			if (i == first) {
 //				item.tag = bentoRebuildTag;
 //			}
-//			[menu insertItem:item atIndex:at + i];
+//			[menu insertItem:item atIndex:at + i - first];
 //		}
 //	});
 //}
@@ -298,7 +299,13 @@ func addRestart() {
 
 func addQuit() { C.bentoAddQuit() }
 
-func addRebuild() { C.bentoAddRebuild() }
+func addRebuild(withBuild bool) {
+	w := C.int(0)
+	if withBuild {
+		w = 1
+	}
+	C.bentoAddRebuild(w)
+}
 
 func addAppearance(titles []string) {
 	cs := make([]*C.char, len(titles))

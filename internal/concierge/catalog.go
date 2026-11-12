@@ -140,6 +140,11 @@ func items(desc string, item map[string]any) map[string]any {
 
 const batchNote = " Pass every item in one call; the user approves them together."
 
+const sandboxAsked = "Where a space's agents run (sandbox: runs-in and what the project needs there) is set up to work the first time and asked about before it is staged: an agent in a sandbox that lacks a tool, a folder or an address fails in the middle of its work. " +
+	"First read the project's files (tests, scripts, hooks, CI, docs) for what its work uses: tools and their versions (bento's image has no languages: each one the project runs goes in tools), packages its scripts import, folders outside the worktree, addresses on the Mac or the local network, files git ignores that a new worktree won't have, secrets. " +
+	"Then tell the user the whole configuration you would write: what you understood the project needs, each choice with what it gives and what it costs, and as questions what the files can't settle (which sandbox, the project's file or theirs, what you couldn't check). " +
+	"Stage it, complete, once they answered. A question (\"what about Docker?\") gets that answer, from the files, not a card."
+
 const refArg = "A row on your card, by its ref (r1, r2…, as the stage results and get_card list them): this item replaces it, keeping what the user edited. Omit for a new row."
 
 const RetiredShip = "ship"
@@ -273,7 +278,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "get_space_file", Title: "Get space settings files", Tier: Free, ForAgents: true,
-		Description: "A space's settings files as text: .bento/space.yml (the project's, committed) and .bento/space.local.yml (this person's, whose keys win). They say where its agents run (sandbox), what runs around them (setup, secrets, services) and where its worktrees go (worktree.path, on-create, on-remove). The result's keys field lists every key in short.",
+		Description: "A space's settings files as text: .bento/space.yml (the project's, committed) and .bento/space.local.yml (this person's, whose keys win). They say where its agents run (sandbox), what runs around them (setup, secrets, services) and where its worktrees go (worktree.path, on-create, on-remove). The result's keys field lists every key in short. They don't say what the project needs where its agents run: before you answer about a sandbox or change one, read the project's files for it (the tools and versions its tests and scripts run, folders outside the worktree, addresses on the Mac or the local network, files git ignores).",
 		Schema:      object(map[string]any{"space": str(spaceArg)}, "space"),
 	},
 	{
@@ -396,7 +401,8 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "set_space_file", Title: "Change a space's settings file", Tier: AlwaysAsk, Kind: core.KindSpaceFile, ForAgents: true, Configure: ConfigureOff,
-		Description: "Replaces the whole text of one of a space's settings files with content (YAML; read it with get_space_file first and keep its comments). The text is checked before the user sees it: a problem comes back with its line. The user's card shows which file of which space it rewrites and the file's diff against its text now: say in your reply why it changes. The user approves it every time, since the file can name scripts that run on their Mac." + batchNote,
+		Description: "Replaces the whole text of one of a space's settings files with content (YAML; read it with get_space_file first and keep its comments). The text is checked before the user sees it: a problem comes back with its line. The user's card shows which file of which space it rewrites and the file's diff against its text now: say in your reply why it changes. The user approves it every time, since the file can name scripts that run on their Mac. " +
+			sandboxAsked + batchNote,
 		Schema: items("Files to write.", withRef(object(map[string]any{
 			"space":   str(spaceArg),
 			"file":    enum("Which file: project is .bento/space.yml, to commit; mine is .bento/space.local.yml.", "project", "mine"),

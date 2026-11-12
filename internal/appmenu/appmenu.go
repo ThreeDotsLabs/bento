@@ -59,7 +59,7 @@ func AddRebuild(build, update func()) {
 	rebuild.Lock()
 	rebuild.build, rebuild.update = build, update
 	rebuild.Unlock()
-	addRebuild()
+	addRebuild(build != nil)
 }
 
 func rebuildChosen(i int) {

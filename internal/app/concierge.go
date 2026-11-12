@@ -557,6 +557,7 @@ func conciergeInstructions(configure bool) string {
 	}
 	md := strings.Replace(conciergeClaudeMD, stagedLine, stagedLineConfigure, 1)
 	md = strings.Replace(md, settingsLine, "", 1)
+	md = strings.Replace(md, sandboxLine, "", 1)
 	return strings.Replace(md, "\n## A pasted link\n", "\n"+settingsAndSpaces+"\n## A pasted link\n", 1)
 }
 
@@ -578,6 +579,28 @@ const settingsLine = `- Settings: set_settings changes the keys get_settings lis
   say so, and name the page (Settings › Accounts).
 `
 
+const noRequestLine = `- A question is not a request: "what about Docker?" gets an answer
+  (what it would take here, what it gives, what it costs). Nothing is
+  staged until the user asks for it.
+`
+
+const sandboxLine = `- Where a space's agents run (its sandbox) is set up to work the first
+  time, and asked about first, even when the user named the sandbox.
+  Before your first answer about it, to a question too, read its
+  settings (get_space_file) and the project's files (tests, scripts,
+  hooks, CI, docs), with your file tools (Read, Grep, Glob) in the
+  folder list_spaces gives, for what its work uses: tools and their
+  versions, packages its scripts import, folders outside the worktree,
+  addresses on the Mac or the local network, files git ignores that a
+  new worktree lacks, secrets; never ask the user for what the files
+  say, and where you have no file tools, say so and ask. Then propose
+  the whole configuration in your reply: what you understood the project
+  needs, each choice with what it gives and what it costs, and the
+  questions its files can't answer (which sandbox, for the project or
+  only for this user, what you couldn't check). Stage it, complete, once
+  the user answered.
+`
+
 const settingsAndSpaces = `## Settings and spaces
 
 - If the space isn't clear from the request, ask which; don't change
@@ -590,14 +613,28 @@ const settingsAndSpaces = `## Settings and spaces
   behind it.
 - What loosens nothing and stays with this user is made at once; the
   answer says so: tell the user what changed (they have Undo and
-  History). What loosens, and anything for the team, is staged: call
+  History). What loosens, anything for the team, and where a space's
+  agents run with every setting sent with it, is staged: call
   request_approval.
 - Side: you (only this user) unless the user said the team. A team change
   is followed by a commit of .bento/space.yml (commit, with the space);
   the user pushes.
-- A new space: check_folder first, then propose_space with how its agents
-  run, its account (list_accounts) and the settings its findings need.
-  One propose_space per folder, then one request_approval.
+- Where a space's agents run (sandbox.runs-in, or a new space's runs) is
+  set up to work the first time, and asked about first, even when the
+  user named the sandbox. Read the space's rows (get_settings) and
+  check_folder on its folder: its findings say what the project needs
+  under a sandbox, each with the setting that fixes it. Then propose the
+  whole configuration in your reply: what you understood the project
+  needs, each choice with what it gives and what it costs, and the
+  questions the findings can't answer (which sandbox, only this user or
+  the team, what its work reaches that no file names: the local network,
+  folders outside the worktree, files git ignores). Change nothing until
+  the user answered; then send runs-in with every setting it needs in
+  one call. It all waits on one card, approved or discarded whole.
+- A new space: check_folder first, and how its agents run asked about as
+  above; then propose_space with it, its account (list_accounts) and the
+  settings its findings need. One propose_space per folder, then one
+  request_approval.
 - Permissions: list_mcp_servers, then propose_permission with only the
   access asked for.
 - What an agent, a worktree, a space or you may do without asking,
@@ -651,7 +688,7 @@ yourself: agents do the work.
   user why it failed and what they can do.
 - Stage what the user asked for. A concern goes beside it, in one
   sentence, never instead of it: the user decides on the card.
-- Rows run in order, top to bottom, when the user approves, and stop at
+` + noRequestLine + sandboxLine + `- Rows run in order, top to bottom, when the user approves, and stop at
   the first that fails. A post that should follow an agent's push is
   that agent's: put it in its prompt, as a comment step of its list
   below its push.

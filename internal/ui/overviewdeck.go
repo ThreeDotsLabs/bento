@@ -64,6 +64,7 @@ type ovDeckView struct {
 	latePrompt                                                       ovPause
 	gone                                                             core.ID
 	pauseTag                                                         int
+	sentHeld                                                         ovSentHeld
 	doneBtn, interruptBtn, copyBtn, restartBtn, closeBtn, openTabBtn widget.Clickable
 	headFit                                                          ovFit
 	boardBtn                                                         widget.Clickable
@@ -316,6 +317,9 @@ func (d *ovDeckView) answeredElsewhere(u *UI, v *overviewView, front core.ID) {
 
 func (v *overviewView) keyPasses(u *UI, id core.ID, e key.Event) bool {
 	if id == core.CallerConcierge && id != u.state.InFront() && v.takesConciergeEsc(u, e) {
+		return false
+	}
+	if v.deck.sentHeld.swallows(id, e, u.now) {
 		return false
 	}
 	if id != u.state.InFront() || id == "" {

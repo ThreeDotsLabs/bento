@@ -155,6 +155,9 @@ func (d *ovDeckView) endPause(u *UI, v *overviewView) {
 	d.pause = ovPause{}
 	id := p.id
 	d.gone = id
+	if p.held != "" {
+		d.sentHeld = ovSentHeld{id: id, name: p.held, last: u.now}
+	}
 	v.undo.pushSend(u, id, u.state.Overview.Deck)
 	did := "you sent " + quoteShort(p.sent)
 	if p.did {
@@ -245,4 +248,22 @@ func (d *ovDeckView) sentWords(u *UI, v *overviewView, id core.ID) string {
 		sent = d.answerWords(u, v, id)
 	}
 	return sent
+}
+
+type ovSentHeld struct {
+	id   core.ID
+	name key.Name
+	last time.Time
+}
+
+func (h *ovSentHeld) swallows(id core.ID, e key.Event, now time.Time) bool {
+	if h.name == "" || id != h.id || e.Name != h.name {
+		return false
+	}
+	if e.State == key.Release || now.Sub(h.last) > guardRepeat {
+		*h = ovSentHeld{}
+		return false
+	}
+	h.last = now
+	return true
 }

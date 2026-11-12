@@ -141,6 +141,7 @@ worktree:
   on-create: script or .bento/file, on the Mac, in the new checkout, before its first agent
   on-remove: script or .bento/file, on the Mac, in the checkout, before it is removed
 tools:      {node: 24, python: "3.14", go: latest}  # bento's catalogue: latest, lts, 24, 24.11 or 24.11.1
+            # bento's image (Docker, the VM) has no languages: name every one the project runs
 packages:   [postgresql-client]                # apt names, a layer on bento's image; Docker and the VM only
 frozen:     {tool: {for, version, backend, files: {linux-arm64: {url, checksum}}}}  # written by bento: each tool's files, checked at every start
 review:
