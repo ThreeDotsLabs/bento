@@ -184,12 +184,13 @@ func (b *Brew) upgrade(ctx context.Context) error {
 	if b.stopped() {
 		return errCancelled
 	}
+	var updateErr error
 	if err != nil {
-		return fmt.Errorf("brew update: %w\n%s", err, tail(out))
+		updateErr = fmt.Errorf("brew update: %w\n%s", err, errorLines(out))
 	}
 	b.set(func(s *Status) { s.Stage = "Installing" })
 	if out, err := b.Brew(ctx, "upgrade", "--cask", b.Cask); err != nil {
-		return fmt.Errorf("brew upgrade --cask %s: %w\n%s", b.Cask, err, tail(out))
+		return errors.Join(fmt.Errorf("brew upgrade --cask %s: %w\n%s", b.Cask, err, errorLines(out)), updateErr)
 	}
 	installed, err := b.installedVersion()
 	if err != nil {
@@ -199,7 +200,7 @@ func (b *Brew) upgrade(ctx context.Context) error {
 		b.mu.Lock()
 		latest := b.latest
 		b.mu.Unlock()
-		return fmt.Errorf("homebrew installed nothing new: %s has bento %s, the tap offers %s", b.Bundle, installed, latest)
+		return errors.Join(fmt.Errorf("homebrew installed nothing new: %s has bento %s, the tap offers %s", b.Bundle, installed, latest), updateErr)
 	}
 	return nil
 }
@@ -269,11 +270,22 @@ func parseVersion(v string) (nums []int, pre string, ok bool) {
 	return nums, pre, true
 }
 
-func tail(out []byte) []byte {
-	if len(out) > 16000 {
-		return out[len(out)-16000:]
+func errorLines(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	var marked []string
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		for _, p := range []string{"Error", "ERROR", "fatal:", "Warning"} {
+			if strings.HasPrefix(t, p) {
+				marked = append(marked, t)
+				break
+			}
+		}
 	}
-	return out
+	if len(marked) == 0 {
+		marked = lines[max(0, len(lines)-10):]
+	}
+	return strings.Join(marked, "\n")
 }
 
 func fetchURL(ctx context.Context, url string) ([]byte, error) {
