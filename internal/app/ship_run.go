@@ -1,0 +1,1172 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/github"
+)
+
+func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]string, done rowDone) {
+	if it.Step == nil {
+		done.onErr(errors.New("the step lost what it showed: Retry From Here after Read Again"))
+		return
+	}
+	sp, wt, ok := a.worktreeOf(it.Step.Worktree)
+	if !ok {
+		done.onErr(errors.New("the worktree is gone"))
+		return
+	}
+	if card, ok := a.cardOfItem(it.ID); ok && firstToRun(card, it.ID) {
+		if id, why := a.shipRecheck(card); id != "" && a.Dispatch(now, core.RowRefused{CardID: card.ID, ItemID: id, Problem: why}) == nil {
+			return
+		}
+	}
+	switch it.Kind {
+	case core.KindShipReply:
+		a.shipReplies(it, in["pushed"], postDone(done))
+	case core.KindCommit:
+		a.shipCommit(now, wt, it, done)
+	case core.KindPush:
+		sha := cmp.Or(in["commit"], it.Step.Sha)
+		target := gitdiff.Target{Remote: cmp.Or(it.Param("remote"), it.Step.Target.Remote), Branch: cmp.Or(it.Param("branch"), it.Step.Target.Branch)}
+		opts := pushOptions{sha: sha, target: target, force: it.Step.Force, lease: it.Step.RemoteHead, by: cmp.Or(wt.Changes.By, "an agent"),
+			pullFirst: it.Param("pull_first") == "true" && !it.Step.Force}
+		if card, ok := a.cardOfItem(it.ID); ok && hasPull(card) {
+			opts.pullFirst = false
+		}
+		if card, ok := a.cardOfItem(it.ID); ok && card.CallerName != "" {
+			opts.by = card.CallerName
+		}
+		if rewords := shipRewords(it); len(rewords) > 0 {
+			dir, head := expandHome(a.Files, wt.Path), cmp.Or(in["commit"], it.Step.Sha)
+			a.background(func() {
+				err := rewordFrom(a.gitAt(dir), head, rewords)
+				sha, _ := gitdiff.Head(context.Background(), a.gitAt(dir))
+				a.post(func() {
+					if err != nil {
+						done.onErr(err)
+						return
+					}
+					step := *it.Step
+					step.Commits = nil
+					it.Step = &step
+					a.executeShip(a.now(), it, map[string]string{"commit": sha}, done)
+				})
+			})
+			return
+		}
+		opts.ended = func(now time.Time, res gitdiff.PushResult, incoming []gitdiff.OutCommit, sha string) {
+			if errors.Is(res.Err, errPullFailed) {
+				dir := expandHome(a.Files, wt.Path)
+				a.background(func() {
+					e := pullStopped(a.gitAt(dir), target)
+					a.post(func() { done.onErr(e) })
+				})
+				return
+			}
+			done(shipPushResult(res, incoming, target, sha))
+			if res.Rejected && !it.Step.Force {
+				a.recheckRun(now, it, wt, target)
+			}
+		}
+		a.runPush(now, wt.ID, opts, nil, nil)
+	case core.KindPull:
+		a.shipPull(now, wt, it, done)
+	case core.KindOpenPR:
+		draft, _ := strconv.ParseBool(it.Param("draft"))
+		target := gitdiff.Target{Remote: cmp.Or(in["remote"], it.Step.Target.Remote), Branch: cmp.Or(in["branch"], it.Step.Target.Branch)}
+		req := core.CreatePR{WorktreeID: wt.ID, Base: it.Param("base"), Title: it.Param("title"), Body: it.Param("body"), Draft: draft,
+			Head: target.Branch, HeadRepoID: it.Step.HeadRepoID, Reviewers: core.Logins(it.Param("reviewers"))}
+		if it.Param("stack") == "true" {
+			if list, ok := a.PullRequests(wt.ID); ok {
+				for _, pr := range list.PRs {
+					if pr.HeadRef == req.Base && pr.Open() {
+						req.StackOn = pr.Number
+					}
+				}
+			}
+		}
+		a.createPRThen(now, req, func(number int, url, left string, err error) {
+			if err != nil {
+				done.onErr(err)
+				return
+			}
+			res := rowResult{Out: map[string]string{"pr": strconv.Itoa(number), "url": url}}
+			if left != "" {
+				res.Note = fmt.Sprintf("opened #%d; %s", number, left)
+			}
+			done(res)
+		})
+	case core.KindMergeOn:
+		number := it.Step.Existing
+		if n, err := strconv.Atoi(in["pr"]); err == nil && n > 0 {
+			number = n
+		}
+		if number <= 0 {
+			done.onErr(errors.New("no pull request to merge: the step that opens it did not run"))
+			return
+		}
+		head := cmp.Or(in["pushed"], it.Step.PRHead)
+		kind := core.PRAutoMerge
+		word := "auto-merge enabled"
+		switch core.MergeWhen(it.Param("when")) {
+		case core.MergeNow:
+			kind, word = core.PRMerge, "merged"
+		case core.MergeReady:
+		default:
+			done(rowResult{Note: "left open"})
+			return
+		}
+		a.whenPRLoaded(sp, number, func(err error) {
+			if err != nil {
+				done.onErr(err)
+				return
+			}
+			if d, ok := a.PRDetail(sp.Worktrees[0].ID, number); ok && d.PR.Number == number {
+				switch d.PR.State {
+				case "MERGED":
+					done(rowResult{Note: "merged on GitHub" + byWhom(d, "MergedEvent") + " before this ran: nothing to merge"})
+					return
+				case "CLOSED":
+					done.onErr(fmt.Errorf("#%d was closed on GitHub%s: reopen it there, then Retry From Here", number, byWhom(d, "ClosedEvent")))
+					return
+				}
+			}
+			act := core.PRAction{WorktreeID: sp.Worktrees[0].ID, Number: number, Kind: kind, Method: cmp.Or(it.Param("method"), "SQUASH"), Head: head}
+			if it.MergeTextEdited() {
+				act.Title, act.Body = it.Param("title"), it.Param("body")
+				if it.Step.Existing == 0 {
+					act.Title = strings.ReplaceAll(act.Title, "#N", "#"+strconv.Itoa(number))
+				}
+			}
+			var merged func(err error)
+			merged = func(err error) {
+				if err != nil && act.Kind == core.PRAutoMerge && readyNow(err) {
+					act.Kind, word = core.PRMerge, "merged"
+					a.prActionThen(a.now(), act, merged)
+					return
+				}
+				if err != nil {
+					d, _ := a.PRDetail(sp.Worktrees[0].ID, number)
+					dir := expandHome(a.Files, wt.Path)
+					a.background(func() {
+						e := mergeFailure(err, d, head, a.realAt(dir), it.Step.Target.Remote)
+						a.post(func() { done.onErr(e) })
+					})
+					return
+				}
+				r := rowResult{Note: word, Out: map[string]string{"merge": word}}
+				if d, ok := a.PRDetail(sp.Worktrees[0].ID, number); ok && d.PR.URL != "" {
+					r.Out["url"] = d.PR.URL
+				}
+				done(r)
+			}
+			a.prActionThen(a.now(), act, merged)
+		})
+	default:
+		done.onErr(fmt.Errorf("cannot run %s", it.Kind))
+	}
+}
+
+func byWhom(d github.Detail, kind string) string {
+	for i := len(d.Events) - 1; i >= 0; i-- {
+		if e := d.Events[i]; e.Kind == kind && e.Actor != "" {
+			return " by " + e.Actor
+		}
+	}
+	return ""
+}
+
+func firstToRun(card core.ApprovalCard, id core.ID) bool {
+	for _, it := range card.Items {
+		if it.ID == id {
+			continue
+		}
+		switch it.Result {
+		case core.ResultDone, core.ResultFailed, core.ResultCancelled, core.ResultRunning:
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) shipRecheck(card core.ApprovalCard) (core.ID, string) {
+	for _, it := range card.Items {
+		if it.Off || it.Kind != core.KindOpenPR || it.Step == nil {
+			continue
+		}
+		if pr, ok := a.PRForBranch(it.Step.Worktree); ok && pr.Open() {
+			return it.ID, fmt.Sprintf("pull request #%d is open for %s now: untick Open PR, the push updates it", pr.Number, cmp.Or(it.Step.Target.Branch, pr.HeadRef))
+		}
+	}
+	return "", ""
+}
+
+func readyNow(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "clean status") || strings.Contains(msg, "unstable status") || strings.Contains(msg, "has_hooks status")
+}
+
+func (a *App) cardOfItem(id core.ID) (core.ApprovalCard, bool) {
+	for _, c := range a.State.Approvals {
+		if _, ok := c.Item(id); ok {
+			return c, true
+		}
+	}
+	return core.ApprovalCard{}, false
+}
+
+func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {
+	if it.TeamCommit() {
+		a.commitTeamChange(now, wt, it, done)
+		return
+	}
+	rewords := shipRewords(it)
+	reword := func(dir string) error { return rewordFrom(a.gitAt(dir), it.Step.Head, rewords) }
+	if it.Step.MergeHead != "" {
+		ev := core.CommitRequested{WorktreeID: wt.ID, Message: strings.TrimSpace(it.CommitMessage())}
+		a.commitWith(now, ev, gitdiff.Selection{}, func(oid string, err error) {
+			if err != nil {
+				done.onErr(err)
+				return
+			}
+			done(rowResult{Out: map[string]string{"commit": oid}, Note: "committed as " + short(oid) + ", concluding the merge"})
+		})
+		return
+	}
+	sel := stepSelection(it)
+	message := strings.TrimSpace(it.CommitMessage())
+	if len(sel) == 0 {
+		if len(rewords) == 0 {
+			done(rowResult{Note: "nothing to commit"})
+			return
+		}
+		dir := expandHome(a.Files, wt.Path)
+		a.background(func() {
+			err := reword(dir)
+			sha, _ := gitdiff.Head(context.Background(), a.gitAt(dir))
+			a.post(func() {
+				a.refreshChanges(wt.ID)
+				a.readFreshness(wt.ID)
+				if err != nil {
+					done.onErr(err)
+					return
+				}
+				done(rowResult{Note: "reworded " + plural(len(rewords), "commit", "commits"), Out: map[string]string{"commit": sha}})
+			})
+		})
+		return
+	}
+	if message == "" {
+		done.onErr(stepError{err: errors.New("the commit has no message"), stageAgain: "the commit with a message"})
+		return
+	}
+	ev := core.CommitRequested{WorktreeID: wt.ID, Message: message}
+	listed := func(dir string) error {
+		paths, err := shipUnlisted(a.gitAt(dir), sel)
+		if err != nil || len(paths) == 0 {
+			return err
+		}
+		return errors.New(unlistedWords(paths))
+	}
+	a.commitWith(now, ev, sel, func(oid string, err error) {
+		if err != nil {
+			done.onErr(err)
+			return
+		}
+		if card, ok := a.cardOfItem(it.ID); ok {
+			if ag, ok := a.State.AgentForPane(card.Caller); ok {
+				a.apply(a.now(), core.AgentCommitted{AgentID: ag.ID, OIDs: []string{oid}, Approved: card.Decided})
+			}
+		}
+		r := rowResult{Out: map[string]string{"commit": oid}, Note: "committed as " + short(oid)}
+		if len(rewords) > 0 {
+			r.Note += "; reworded " + plural(len(rewords), "commit", "commits")
+		}
+		done(r)
+	}, listed, reword)
+}
+
+func stepSelection(it core.ApprovalItem) gitdiff.Selection {
+	return pinnedSelection(it.CommitDraft())
+}
+
+func shipRewords(it core.ApprovalItem) map[string]string {
+	rewords := map[string]string{}
+	if it.Step == nil {
+		return rewords
+	}
+	for _, c := range it.Step.Commits {
+		if c.Pushed {
+			continue
+		}
+		if m := strings.TrimSpace(it.Param(core.RewordKey(c.OID))); m != "" && m != strings.TrimSpace(c.Message) {
+			rewords[c.OID] = m
+		}
+	}
+	return rewords
+}
+
+func rewordFrom(g git.Repo, head string, rewords map[string]string) error {
+	if len(rewords) == 0 {
+		return nil
+	}
+	ctx := context.Background()
+	now, err := gitdiff.Head(ctx, g)
+	if err != nil {
+		return err
+	}
+	if head != "" && now != head {
+		return stepError{err: errors.New("the branch moved since the proposal: Read Again before rewording"), noRetry: true,
+			retryWhy: "the rewords are of the commits the card read", stageAgain: "the push, read on the branch as it is now"}
+	}
+	_, err = gitdiff.Reword(ctx, g, now, rewords)
+	return err
+}
+
+func shipUnlisted(g git.Repo, sel gitdiff.Selection) ([]string, error) {
+	ctx := context.Background()
+	var fixed []string
+	for p, fs := range sel {
+		if fs.Blob != "" || fs.Gone {
+			fixed = append(fixed, p)
+		}
+	}
+	if len(fixed) == 0 {
+		return nil, nil
+	}
+	ch, err := gitdiff.Status(ctx, g)
+	if err != nil {
+		return nil, err
+	}
+	shown := make(map[string]bool, len(ch.Files))
+	for _, f := range ch.Files {
+		shown[f.Path] = true
+		if f.OldPath != "" {
+			shown[f.OldPath] = true
+		}
+	}
+	var check []string
+	for _, p := range fixed {
+		if !shown[p] {
+			check = append(check, p)
+		}
+	}
+	if len(check) == 0 {
+		return nil, nil
+	}
+	heads, err := gitdiff.HeadBlobs(ctx, g, check)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range check {
+		fs := sel[p]
+		head, inHead := heads[p]
+		if fs.Gone && !inHead || !fs.Gone && head == fs.Blob {
+			continue
+		}
+		out = append(out, p)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func unlistedWords(paths []string) string {
+	names, them := paths[0], "it"
+	if len(paths) > 1 {
+		names, them = strings.Join(paths[:len(paths)-1], ", ")+" and "+paths[len(paths)-1], "them"
+	}
+	if len(paths) > 5 {
+		names = strings.Join(paths[:4], ", ") + " and " + strconv.Itoa(len(paths)-4) + " more files"
+	}
+	return names + " changed on disk after the proposal and the card no longer lists " + them +
+		": the commit would take what was proposed unseen. Take Newer leaves " + them + " out, then Retry From Here"
+}
+
+func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitdiff.Target, sha string) rowResult {
+	if res.Err == nil {
+		return rowResult{Out: map[string]string{"pushed": sha, "remote": t.Remote, "branch": t.Branch}}
+	}
+	var elsewhere pushElsewhere
+	if errors.As(res.Err, &elsewhere) {
+		return rowResult{Err: elsewhere}
+	}
+	if res.Secret != nil {
+		p := *res.Secret
+		r := stepError{err: errors.New(p.Words()), noRetry: true, retryWhy: "the secret is in commit " + p.Commit + ", and the push sends it again",
+			stageAgain: "rewrite commit " + p.Commit + " without the secret in your worktree (an amend or a rebase), then the push"}.result()
+		r.Out = map[string]string{"refused_commit": p.Commit, "refused_path": p.Path, "refused_line": strconv.Itoa(p.Line)}
+		return r
+	}
+	switch {
+	case res.Cancelled:
+		return rowResult{Err: errors.New("the push was cancelled: " + t.String() + " did not move")}
+	case res.Stale:
+		return stepError{err: fmt.Errorf("the lease went stale: %s is no longer at the commit the card read", t), facts: incomingFacts(t, incoming),
+			noRetry: true, retryWhy: "the lease is on the head the card read, and " + t.Remote + " moved past it",
+			stageAgain: "read " + t.String() + " again and decide again: stage the forced push again only if you still mean to overwrite what arrived; pulling first would undo the overwrite"}.result()
+	case res.Rejected:
+		return stepError{err: fmt.Errorf("%s moved: %s arrived there that the branch lacks", t, plural(len(incoming), "commit", "commits")), facts: incomingFacts(t, incoming),
+			noRetry: true, retryWhy: t.Remote + " moved; Retry would fail the same way",
+			stageAgain: "the push with pull_first: true (bento rebases onto " + t.String() + " first), or rebase or merge onto " + t.String() + " in your worktree; then the push and the steps after it"}.result()
+	case res.Stopped == gitdiff.PushHook:
+		return stepError{err: fmt.Errorf("pre-push refused the push: %s", lastGitLine(res.Output)), output: res.Output}.result()
+	case res.ProtectedBranch:
+		return stepError{err: fmt.Errorf("could not push to %s: %s", t.Remote, pushFailure(res.Output)), output: res.Output,
+			noRetry: true, retryWhy: t.String() + " is protected: the same push is refused again",
+			stageAgain: "the push to another branch, with a pull request into " + t.Branch}.result()
+	}
+	return stepError{err: fmt.Errorf("could not push to %s: %s", t.Remote, pushFailure(res.Output)), output: res.Output}.result()
+}
+
+func incomingFacts(t gitdiff.Target, incoming []gitdiff.OutCommit) string {
+	if len(incoming) == 0 {
+		return ""
+	}
+	var each []string
+	for i, c := range incoming {
+		if i == 10 {
+			each = append(each, fmt.Sprintf("and %d more", len(incoming)-i))
+			break
+		}
+		each = append(each, fmt.Sprintf("%s %s (%s)", c.Short, c.Subject, c.Author))
+	}
+	return fmt.Sprintf("%s is at %s now; the commits that arrived, newest first: %s. bento fetched them, so %s in your worktree is up to date",
+		t, incoming[0].Short, strings.Join(each, "; "), t)
+}
+
+func (a *App) shipPull(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {
+	target := gitdiff.Target{Remote: it.Step.Target.Remote, Branch: it.Step.Target.Branch}
+	dir := expandHome(a.Files, wt.Path)
+	cmd := "git rebase " + shellQuoteApp(target.String())
+	a.openTaskOr(now, wt.ID, cmd, cmd, func(time.Time) {
+		a.background(func() {
+			head, err := gitdiff.Head(context.Background(), a.gitAt(dir))
+			a.post(func() {
+				a.readOutgoing(wt.ID)
+				if err != nil {
+					done.onErr(fmt.Errorf("reading HEAD after the pull: %w", err))
+					return
+				}
+				done(rowResult{Out: map[string]string{"commit": head}, Note: "pulled " + plural(len(it.Step.Overwrites), "commit", "commits") + " from " + target.String()})
+			})
+		})
+	}, func(time.Time) {
+		a.readOutgoing(wt.ID)
+		a.background(func() {
+			e := pullStopped(a.gitAt(dir), target)
+			a.post(func() { done.onErr(e) })
+		})
+	})
+}
+
+func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree, t gitdiff.Target) {
+	card, ok := a.cardOfItem(push.ID)
+	if !ok {
+		return
+	}
+	cardID := card.ID
+	a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: core.PullCheck{Verdict: core.PullChecking, DuringRun: true}})
+	dir := expandHome(a.Files, wt.Path)
+	a.background(func() {
+		ctx := context.Background()
+		g := a.gitAt(dir)
+		_ = gitdiff.FetchBranch(ctx, g, t)
+		head, _ := gitdiff.Head(ctx, g)
+		r := shipRead{git: g, target: t, branch: t.Branch, head: head}
+		r.remoteHead = t.Head(ctx, g)
+		r.incoming, r.rewritten, _ = gitdiff.Apart(ctx, g, t.Branch, head, r.remoteHead)
+		if len(r.incoming) > 0 && !r.rewritten {
+			r.pull = a.checkPull(ctx, dir, head, r.remoteHead, nil)
+			r.pull.DuringRun = true
+		}
+		a.post(func() {
+			now := a.now()
+			card, ok := a.State.Card(cardID)
+			if !ok || r.pull == nil {
+				return
+			}
+			if r.pull.Verdict == core.PullConflicts {
+				a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: *r.pull})
+				if ag, ok := a.State.AgentForPane(card.Caller); ok {
+					row := pullRow(wt, r, true, false, card.CallerName)
+					a.apply(now, core.QueuePrompt{AgentID: ag.ID, Text: pullConflictsNext(row), At: now})
+				}
+				return
+			}
+			a.apply(now, core.ShipPullAfterRun{CardID: cardID, Pull: pullRow(wt, r, true, false, card.CallerName), At: now})
+		})
+	})
+}
+
+func (a *App) pullInTerminal(now time.Time, ev core.PullInTerminalRequested) {
+	t := gitdiff.Target{Remote: ev.Target.Remote, Branch: ev.Target.Branch}
+	cmd := "git rebase --autostash " + shellQuoteApp(t.String())
+	if a.pullTabs == nil {
+		a.pullTabs = map[core.ID]bool{}
+	}
+	a.pullTabs[ev.CardID] = true
+	ended := func(now time.Time) {
+		delete(a.pullTabs, ev.CardID)
+		a.readOutgoing(ev.WorktreeID)
+		a.pullTabCheck(ev.CardID, ev.WorktreeID)
+	}
+	a.openTaskOr(now, ev.WorktreeID, cmd, cmd, ended, ended)
+}
+
+func (a *App) pullTabCheck(cardID, wtID core.ID) {
+	if a.pullTabs[cardID] {
+		return
+	}
+	_, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	a.background(func() {
+		ch, err := gitdiff.Status(context.Background(), a.gitAt(dir))
+		open := err == nil && ch.Open == gitdiff.OpenRebase
+		a.post(func() {
+			if open {
+				return
+			}
+			now := a.now()
+			a.apply(now, core.ShipPullTabEnded{CardID: cardID})
+			a.readShipAgain(now, cardID)
+		})
+	})
+}
+
+func pullStopped(g git.Repo, t gitdiff.Target) stepError {
+	e := stepError{err: errPullFailed, noRetry: true, retryWhy: "the rebase onto " + t.String() + " stops at the same conflicts",
+		stageAgain: "resolve the conflicts in your worktree (or abort the rebase), then the push and the steps after it"}
+	var facts []string
+	ch, err := gitdiff.Status(context.Background(), g)
+	if files := conflicted(ch); err == nil && len(files) > 0 {
+		facts = append(facts, "the rebase onto "+t.String()+" stopped on conflicts in "+strings.Join(files, ", "))
+	}
+	if err == nil && ch.Open == gitdiff.OpenRebase {
+		facts = append(facts, "the rebase is still in progress in your worktree: finish it with git rebase --continue, or take it back with git rebase --abort")
+	} else if err == nil {
+		facts = append(facts, "no rebase is left in progress in your worktree")
+	}
+	e.facts = strings.Join(facts, "; ")
+	return e
+}
+
+func (a *App) reconcileShip(it core.ApprovalItem) (rowResult, bool) {
+	before := rowResult{Note: "done before the quit"}
+	if it.Step == nil {
+		return rowResult{}, false
+	}
+	switch it.Kind {
+	case core.KindCommit:
+		if _, wt, ok := a.worktreeOf(it.Step.Worktree); ok {
+			dir := expandHome(a.Files, wt.Path)
+			g := a.gitAt(dir)
+			head, err := gitdiff.Head(context.Background(), g)
+			card, _ := a.cardOfItem(it.ID)
+			made := slices.ContainsFunc(card.Items, func(o core.ApprovalItem) bool { return o.ID != it.ID && o.Out["commit"] == head })
+			if err == nil && head != it.Step.Head && !made && gitdiff.CommitSubject(context.Background(), g, head) == strings.TrimSpace(strings.SplitN(strings.TrimSpace(it.CommitMessage()), "\n", 2)[0]) {
+				before.Out = map[string]string{"commit": head}
+				return before, true
+			}
+		}
+	case core.KindPush:
+		if _, wt, ok := a.worktreeOf(it.Step.Worktree); ok {
+			dir := expandHome(a.Files, wt.Path)
+			t := gitdiff.Target{Remote: cmp.Or(it.Param("remote"), it.Step.Target.Remote), Branch: cmp.Or(it.Param("branch"), it.Step.Target.Branch)}
+			g := a.gitAt(dir)
+			head, _ := gitdiff.Head(context.Background(), g)
+			remote := t.Head(context.Background(), g)
+			if remote != "" && head != "" && remote == head {
+				before.Out = map[string]string{"pushed": head, "remote": t.Remote, "branch": t.Branch}
+				return before, true
+			}
+			at := "at nothing yet"
+			if remote != "" {
+				at = "still at " + short(remote)
+			}
+			return stepError{err: fmt.Errorf("bento quit during the push · it did not land: %s is %s", t, at),
+				facts: "on restart bento looked: " + t.String() + " is " + at + ", the branch at " + short(head)}.result(), true
+		}
+	case core.KindOpenPR:
+		if pr, ok := a.PRForBranch(it.Step.Worktree); ok {
+			before.Out = map[string]string{"pr": strconv.Itoa(pr.Number), "url": pr.URL}
+			return before, true
+		}
+		return rowResult{}, false
+	case core.KindMergeOn, core.KindShipReply:
+		return rowResult{Err: errQuitMidPost}, true
+	}
+	return rowResult{}, false
+}
+
+func hasPull(card core.ApprovalCard) bool {
+	_, ok := card.ItemByRef(core.RefPull)
+	return ok
+}
+
+func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.ApprovalItem) {
+	d := core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: it.Detail}
+	if it.TeamCommit() {
+		d.Detail = firstLine(it.CommitMessage())
+		if strings.TrimSpace(it.CommitMessage()) == "" {
+			d.Problem = "the commit needs a message"
+		}
+		a.apply(now, d)
+		return
+	}
+	switch it.Kind {
+	case core.KindPush:
+		t := it.Param("remote") + "/" + it.Param("branch")
+		d.Title = "Push to " + t
+		if it.Step.Force {
+			d.Title = fmt.Sprintf("Overwrite %s on %s", plural(len(it.Step.Overwrites), "commit", "commits"), t)
+		}
+		switch {
+		case it.Param("remote") == "" || it.Param("branch") == "":
+			d.Problem = "the push needs a remote and a branch"
+		case it.Param("remote") != it.Step.Target.Remote || it.Param("branch") != it.Step.Target.Branch:
+			a.apply(now, core.MarkCardStale{CardID: card.ID, Why: "the push goes to " + t + " now"})
+		case it.Step.Moved == core.MovedRemote && !it.Step.Force && it.Param("pull_first") != "true" && !hasPull(card):
+			d.Problem = movedRemoteProblem(len(it.Step.Overwrites), t)
+		case it.Step.Moved == core.MovedRewritten && !it.Step.Force:
+			d.Problem = "history was rewritten here: only a forced push sends it"
+		}
+		if it.Param("pull_first") == "true" && !it.Step.Force && !hasPull(card) {
+			d.Detail = "pulls " + t + " first (a rebase in a terminal tab), then pushes"
+		}
+	case core.KindOpenPR:
+		d.Title = "Open PR into " + it.Param("base") + ": " + it.Param("title")
+		switch {
+		case strings.TrimSpace(it.Param("title")) == "":
+			d.Problem = "a pull request needs a title"
+		case strings.TrimSpace(it.Param("base")) == "":
+			d.Problem = "a pull request needs a base branch"
+		}
+		if _, err := strconv.ParseBool(cmp.Or(it.Param("draft"), "false")); err != nil {
+			d.Problem = "draft is true or false"
+		}
+	case core.KindMergeOn:
+		describeMerge(&it)
+		d.Title, d.Detail, d.Problem, d.Verb = it.Title, it.Detail, it.Problem, it.Verb
+		if d.Verb == "" {
+			d.Verb = "Leave It Open"
+		}
+	case core.KindCommit:
+		for _, c := range it.Step.Commits {
+			if strings.TrimSpace(it.Param(core.RewordKey(c.OID))) == "" && !c.Pushed {
+				d.Problem = c.Short + " needs a message"
+			}
+		}
+	case core.KindShipReply:
+		for _, r := range it.ShipReplies() {
+			if !r.Off && strings.TrimSpace(r.Body) == "" {
+				d.Problem = r.Title + " is empty: write it, or untick it"
+			}
+		}
+	}
+	a.apply(now, d)
+}
+
+func (a *App) readShipAgain(now time.Time, cardID core.ID) {
+	card, ok := a.State.Card(cardID)
+	if !ok || !card.Open() {
+		return
+	}
+	if _, inTab := card.PullInTab(); inTab {
+		return
+	}
+	args := shipArgsOf(card)
+	if called, ok := a.conc.shipArgs[card.ID]; ok {
+		args.LeaveOut = called.LeaveOut
+		if called.OpenPR != nil && args.OpenPR != nil {
+			args.OpenPR.HeadRepo = called.OpenPR.HeadRepo
+		}
+	}
+	for _, it := range card.Items {
+		switch it.Kind {
+		case core.KindPush:
+			if args.Push != nil {
+				if args.Push.Remote != it.Param("remote") && args.OpenPR != nil {
+					args.OpenPR.HeadRepo = ""
+				}
+				args.Push.Remote, args.Push.Branch = it.Param("remote"), it.Param("branch")
+			}
+		case core.KindOpenPR:
+			if args.OpenPR != nil {
+				args.OpenPR.Base = it.Param("base")
+			}
+		}
+	}
+	sp, wt, p, ok := a.State.Pane(card.Caller)
+	if core.IsShipCaller(card.Caller) {
+		sp, wt, ok = a.worktreeOf(card.ShipFor())
+	}
+	if !ok {
+		return
+	}
+	_ = p
+	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: card.Caller, by: card.CallerName,
+		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), userEdited: slices.Clone(wt.UserEdited)}
+	seen.made = slices.Clone(wt.Made)
+	seen.drafts = draftPaths(card)
+	if ag, ok := a.State.AgentForPane(card.Caller); ok {
+		seen.edited = ag.Edited
+		seen.agent = ag.ID
+	}
+	if args.Push != nil {
+		seen.target = gitdiff.Target{Remote: cmp.Or(args.Push.Remote, seen.target.Remote), Branch: cmp.Or(args.Push.Branch, seen.target.Branch)}
+	}
+	if len(sp.Worktrees) > 0 {
+		seen.list, seen.listed = a.PullRequests(sp.Worktrees[0].ID)
+	}
+	if push, ok := card.ItemByRef(core.RefPush); ok && push.Step != nil && push.Step.Arrived > 0 {
+		a.apply(now, core.ShipPullChecking{CardID: cardID})
+	}
+	commit := args.Commit
+	args.Commit, args.Comment = nil, nil
+	a.background(func() {
+		r, err := a.shipReads(context.Background(), seen, args)
+		readAt := a.now()
+		a.post(func() {
+			card, ok := a.State.Card(cardID)
+			if !ok || !card.Open() {
+				return
+			}
+			if err != nil {
+				a.apply(a.now(), core.MarkCardStale{CardID: cardID, Why: err.Error()})
+				return
+			}
+			var rows []core.ApprovalItem
+			for _, it := range card.Items {
+				switch it.Kind {
+				case core.KindCommit:
+					st := *it.Step
+					st.Head = r.head
+					if len(st.Commits) > 0 {
+						st.Commits, st.CommitsBase, st.CommitsOn = shipCommitsOf(r), r.baseRef, r.target.Remote
+					}
+					it.Step = &st
+					rows = append(rows, it)
+				case core.KindPush:
+					unpushed := 0
+					for _, c := range r.commits {
+						if !c.Pushed {
+							unpushed++
+						}
+					}
+					args.Commit = commit
+					row := a.pushRow(wt, r, args, commit != nil, unpushed)
+					if commit == nil {
+						row.Step.LeftOut = shipLeftOut(seen, r, args)
+					}
+					if row.Step.Moved == core.MovedRemote && r.pull != nil {
+						byBento := true
+						if old, ok := card.ItemByRef(core.RefPull); ok && old.Step != nil && old.Step.Pull != nil {
+							byBento = old.Step.Pull.ByBento
+						}
+						rows = append(rows, pullRow(wt, r, byBento, false, card.CallerName))
+					}
+					rows = append(rows, row)
+				case core.KindMergeOn:
+					rows = append(rows, a.mergeRow(wt, r, args))
+				}
+			}
+			a.apply(a.now(), core.RefreshShipRows{CardID: cardID, Rows: rows, At: readAt})
+			if card, ok := a.State.Card(cardID); ok && card.PullUntold() {
+				a.wake(cardID)
+			}
+		})
+	})
+}
+
+func shipArgsOf(card core.ApprovalCard) shipArgs {
+	var args shipArgs
+	for _, it := range card.Items {
+		switch it.Kind {
+		case core.KindPush:
+			args.Push = &struct {
+				Remote         string `json:"remote"`
+				Branch         string `json:"branch"`
+				ForceWithLease string `json:"force_with_lease"`
+			}{Remote: it.Param("remote"), Branch: it.Param("branch")}
+			if it.Step != nil && it.Step.Force {
+				args.Push.ForceWithLease = it.Step.RemoteHead
+			}
+		case core.KindOpenPR:
+			draft, _ := strconv.ParseBool(it.Param("draft"))
+			args.OpenPR = &openPRArg{Title: it.Param("title"), Body: it.Param("body"), Base: it.Param("base"), Draft: draft, Reviewers: core.Logins(it.Param("reviewers"))}
+		case core.KindMergeOn:
+			when := ""
+			if it.Step != nil && it.Step.Merge != nil {
+				when = string(it.Step.Merge.Asked)
+			}
+			args.Merge = &struct {
+				When   string `json:"when"`
+				Bypass bool   `json:"bypass"`
+				Method string `json:"method"`
+			}{When: cmp.Or(when, string(core.MergeReady)), Method: it.Param("method")}
+		}
+	}
+	return args
+}
+
+func (a *App) pinNow(ev core.PinRequested) {
+	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	if !ok {
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	a.background(func() {
+		pins, err := gitdiff.PinFiles(a.Files, context.Background(), a.gitAt(dir), dir, ev.Paths)
+		a.post(func() {
+			now := a.now()
+			if err != nil {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not read the files", Body: err.Error(), WorktreeID: ev.WorktreeID}})
+				return
+			}
+			var files []core.PinnedFile
+			for _, p := range pins {
+				files = append(files, core.PinnedFile{Path: p.Path, Blob: p.Blob, Mode: p.Mode, Gone: p.Gone})
+			}
+			if err := a.Dispatch(now, core.PinFiles{WorktreeID: ev.WorktreeID, Files: files, Newer: ev.Newer, CardID: ev.CardID, ItemID: ev.ItemID}); err != nil {
+				return
+			}
+		})
+	})
+}
+
+func (a *App) readDiskBlobs(wtID core.ID) {
+	_, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	pins := slices.Clone(wt.Changes.Pinned)
+	for _, card := range a.State.OpenShipCards(wtID) {
+		for _, it := range card.CommitSteps() {
+			pins = append(pins, it.Step.Pins...)
+		}
+	}
+	var paths []string
+	for _, p := range pins {
+		if (p.Blob != "" || p.Gone) && !slices.Contains(paths, p.Path) {
+			paths = append(paths, p.Path)
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	a.background(func() {
+		disk, err := gitdiff.DiskBlobs(a.Files, context.Background(), a.gitAt(dir), dir, paths)
+		if err != nil {
+			return
+		}
+		a.post(func() { a.apply(a.now(), core.SetDiskBlobs{WorktreeID: wtID, Disk: disk}) })
+	})
+}
+
+func (a *App) checkShipStale(now time.Time, wtID core.ID, head, remote string) {
+	for _, card := range a.State.OpenShipCards(wtID) {
+		if card.Stale == "" {
+			a.checkShipCard(now, card, wtID, head, remote)
+		}
+	}
+}
+
+func (a *App) checkShipCard(now time.Time, card core.ApprovalCard, wtID core.ID, head, remote string) {
+	if now.Sub(card.Checked) >= shipCheckedEvery {
+		a.apply(now, core.ShipChecked{CardID: card.ID, At: now})
+	}
+	if _, inTab := card.PullInTab(); inTab {
+		a.pullTabCheck(card.ID, wtID)
+		return
+	}
+	if from := card.ShipHead(); head != "" && from != "" && head != from {
+		a.commitsArrived(card, wtID, from, head)
+	}
+	for _, it := range card.Items {
+		if it.Step == nil {
+			continue
+		}
+		switch {
+		case it.Kind == core.KindPush && it.Step.Target == wtPushTo(a, wtID) && remote != cmp.Or(it.Step.RemoteNow, it.Step.RemoteHead):
+			if remote == it.Out["pushed"] || it.Result != core.ResultPending {
+				continue
+			}
+			a.remoteMoved(card.ID, it, wtID, remote)
+		}
+	}
+}
+
+func (a *App) commitsArrived(card core.ApprovalCard, wtID core.ID, from, head string) {
+	_, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	held := map[string]bool{}
+	for _, it := range card.CommitSteps() {
+		for _, p := range it.Step.Pins {
+			held[p.Path] = true
+		}
+	}
+	dir, target := expandHome(a.Files, wt.Path), pushTarget(wt, wt.Branch)
+	a.background(func() {
+		why := ""
+		var commits []gitdiff.AgentCommit
+		ctx, g := context.Background(), a.gitAt(dir)
+		if !gitdiff.IsAncestor(ctx, g, from, head) {
+			why = "the branch was rewritten since the proposal"
+		} else {
+			touched, err := gitdiff.LogPaths(ctx, g, from, head)
+			if err != nil {
+				return
+			}
+			for _, c := range touched {
+				if p := slices.IndexFunc(c.Paths, func(p string) bool { return held[p] }); p >= 0 && why == "" {
+					why = fmt.Sprintf("%s commits %s, which a commit step holds", c.Short, c.Paths[p])
+				}
+			}
+			if commits, err = gitdiff.BranchCommits(ctx, g, head, from, target); err != nil {
+				return
+			}
+		}
+		a.post(func() {
+			now := a.now()
+			if why != "" {
+				a.apply(now, core.MarkCardStale{CardID: card.ID, Why: why})
+				return
+			}
+			_, wt, _ := a.worktreeOf(wtID)
+			agent := core.ID("")
+			if ag, ok := a.State.AgentForPane(card.Caller); ok {
+				agent = ag.ID
+			}
+			var arrived []core.ShipCommit
+			for _, c := range commits {
+				sc := core.ShipCommit{OID: c.OID, Short: c.Short, Subject: c.Subject, Message: c.Message, Author: c.Author, Pushed: c.Pushed}
+				for _, m := range wt.Made {
+					if m.OID == c.OID {
+						sc.By, sc.Caller = m.By, m.Agent != "" && m.Agent == agent
+					}
+				}
+				if c.Merge() {
+					sc.Merge = &core.ShipMerge{}
+				}
+				arrived = append(arrived, sc)
+			}
+			a.apply(now, core.ShipCommitsArrived{CardID: card.ID, From: from, Head: head, Commits: arrived})
+		})
+	})
+}
+
+func (a *App) remoteMoved(cardID core.ID, it core.ApprovalItem, wtID core.ID, remote string) {
+	if remote == it.Step.RemoteHead || remote == "" {
+		a.apply(a.now(), core.ShipRemoteMoved{CardID: cardID, ItemID: it.ID, Head: remote})
+		return
+	}
+	_, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	dir, from := expandHome(a.Files, wt.Path), cmp.Or(it.Step.RemoteHead, "HEAD")
+	a.background(func() {
+		commits, err := gitdiff.Log(context.Background(), a.gitAt(dir), from, remote)
+		if err != nil {
+			return
+		}
+		a.post(func() {
+			now := a.now()
+			a.apply(now, core.ShipRemoteMoved{CardID: cardID, ItemID: it.ID, Head: remote, Arrived: len(commits)})
+			if len(commits) > 0 {
+				a.readShipAgain(now, cardID)
+			}
+		})
+	})
+}
+
+const shipCheckedEvery = 30 * time.Second
+
+func wtPushTo(a *App, wtID core.ID) core.PushTarget {
+	if _, wt, ok := a.worktreeOf(wtID); ok {
+		return wt.PushTo()
+	}
+	return core.PushTarget{}
+}
+
+func (a *App) undoCommit(now time.Time, ev core.UndoCommitRequested) {
+	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	if !ok {
+		return
+	}
+	dir, target := expandHome(a.Files, wt.Path), pushTarget(wt, wt.Branch)
+	a.background(func() {
+		var msg string
+		var err error
+		ctx, g := context.Background(), a.gitAt(dir)
+		if remote := target.Head(ctx, g); remote != "" && gitdiff.IsAncestor(ctx, g, ev.OID, remote) {
+			err = fmt.Errorf("the commit is on %s already: undoing it here would not take it back there", target)
+		} else {
+			msg, err = gitdiff.UndoCommit(ctx, g, ev.OID)
+		}
+		a.post(func() {
+			now := a.now()
+			defer a.refreshChanges(wt.ID)
+			defer a.readFreshness(wt.ID)
+			if err != nil {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not undo the commit", Body: err.Error(), WorktreeID: wt.ID}})
+				return
+			}
+			a.apply(now, core.SetCommitMessage{WorktreeID: wt.ID, Message: strings.TrimSpace(msg)})
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The commit is back in the draft", Body: subject(msg), Info: true, WorktreeID: wt.ID, Until: now.Add(DoneNoticeFor)}})
+		})
+	})
+}
+
+func (a *App) checkShipMergeHead(spaceID core.ID, number int, d github.Detail) {
+	a.checkShipPRState(spaceID, number, d)
+	for _, card := range a.State.Approvals {
+		if !card.Open() || card.Stale != "" {
+			continue
+		}
+		it, ok := card.ItemByRef(core.RefMerge)
+		if !ok || it.Step == nil || it.Step.Existing != number || it.Step.PRHead == "" || d.PR.HeadOID == "" || d.PR.HeadOID == it.Step.PRHead {
+			continue
+		}
+		if sp, _, ok := a.spaceOfWorktree(it.Step.Worktree); !ok || sp.ID != spaceID {
+			continue
+		}
+		a.apply(a.now(), core.ShipChecked{CardID: card.ID, At: a.now()},
+			core.MarkCardStale{CardID: card.ID, Why: fmt.Sprintf("%s moved since the proposal: it is at %s now", d.PR.HeadRef, short7(d.PR.HeadOID))})
+	}
+}
+
+func (a *App) checkShipPRState(spaceID core.ID, number int, d github.Detail) {
+	if d.PR.Number != number {
+		return
+	}
+	happened := ""
+	switch d.PR.State {
+	case "MERGED":
+		happened = fmt.Sprintf("#%d was merged on GitHub%s", number, byWhom(d, "MergedEvent"))
+	case "CLOSED":
+		happened = fmt.Sprintf("#%d was closed on GitHub%s", number, byWhom(d, "ClosedEvent"))
+	}
+	for _, card := range a.State.Approvals {
+		if !card.Open() {
+			continue
+		}
+		for _, it := range card.Items {
+			on := false
+			switch it.Kind {
+			case core.KindMergeOn:
+				on = it.Step != nil && it.Step.Existing == number && a.inSpace(it.Step.Worktree, spaceID)
+			case core.KindShipReply:
+				on = it.Step != nil && it.ShipReplyNumber() == number && a.inSpace(it.Step.Worktree, spaceID)
+			case core.KindReply, core.KindComment, core.KindReview, core.KindRequestReview:
+				on = it.Param("number") == strconv.Itoa(number) && it.Param("space") == string(spaceID)
+			}
+			if !on {
+				continue
+			}
+			words := ""
+			switch {
+			case happened == "":
+			case it.Kind != core.KindMergeOn:
+				words = happened + ": it still posts"
+			case d.PR.State == "MERGED":
+				words = happened + ": nothing to merge"
+			default:
+				words = happened + ": the merge can't run until it is reopened there"
+			}
+			if words != it.PRNow {
+				a.apply(a.now(), core.ShipPRChanged{CardID: card.ID, ItemID: it.ID, Words: words})
+			}
+		}
+	}
+}
+
+func (a *App) inSpace(wtID, spaceID core.ID) bool {
+	sp, _, ok := a.spaceOfWorktree(wtID)
+	return ok && sp.ID == spaceID
+}
+
+func mergeFailure(err error, d github.Detail, pinned string, g git.Real, remote string) stepError {
+	e := stepError{err: err}
+	var facts []string
+	pr := d.PR
+	if pr.Number == 0 {
+		return e
+	}
+	if pr.HeadOID != "" && pinned != "" && pr.HeadOID != pinned {
+		facts = append(facts, fmt.Sprintf("#%d's head is %s now, not %s, the head the merge was approved on", pr.Number, short(pr.HeadOID), short(pinned)))
+		e.noRetry, e.retryWhy = true, "the merge is pinned to the head the card showed"
+		e.stageAgain = "read the pull request again (get_pull_request), then the merge on its new head"
+	}
+	if pr.Mergeable != "" || pr.MergeState != "" {
+		facts = append(facts, fmt.Sprintf("GitHub says mergeable %s, merge state %s", cmpOr(pr.Mergeable, "unknown"), cmpOr(pr.MergeState, "unknown")))
+	}
+	if pr.Mergeable == "CONFLICTING" || pr.MergeState == "DIRTY" {
+		base := pr.BaseRef
+		if remote != "" && base != "" {
+			if files := gitdiff.MergeConflicts(context.Background(), g, "HEAD", "refs/remotes/"+remote+"/"+base); len(files) > 0 {
+				facts = append(facts, "merging "+remote+"/"+base+" into the branch conflicts in "+strings.Join(files, ", "))
+			}
+		}
+		e.noRetry, e.retryWhy = true, "the pull request has conflicts with "+cmpOr(base, "its base")
+		e.stageAgain = "merge " + cmpOr(base, "the base") + " into the branch in your worktree, resolve, commit and push, then the merge"
+	}
+	var failing, waiting []string
+	for _, c := range d.Checks {
+		if !c.Required {
+			continue
+		}
+		switch {
+		case c.Status != "" && c.Status != "COMPLETED":
+			waiting = append(waiting, c.Name)
+		case c.Conclusion != "SUCCESS" && c.Conclusion != "SKIPPED" && c.Conclusion != "NEUTRAL" && c.Conclusion != "":
+			failing = append(failing, c.Name+" ("+strings.ToLower(c.Conclusion)+")")
+		}
+	}
+	if len(failing) > 0 {
+		facts = append(facts, "required checks that failed: "+strings.Join(failing, ", "))
+		if e.stageAgain == "" {
+			e.stageAgain = "fix what the failed checks say (their logs: mcp__github get_job_logs), push, then the merge, or the merge with when: ready"
+		}
+	}
+	if len(waiting) > 0 {
+		facts = append(facts, "required checks still running: "+strings.Join(waiting, ", "))
+	}
+	e.facts = strings.Join(facts, "; ")
+	return e
+}
+
+func short(oid string) string {
+	if len(oid) > 7 {
+		return oid[:7]
+	}
+	return oid
+}
+
+func postDone(done rowDone) rowDone {
+	return func(r rowResult) {
+		if r.Err != nil && strings.Contains(r.Err.Error(), "Could not resolve to a node") {
+			r.NoRetry, r.RetryWhy = true, "what it answers is gone on GitHub"
+			r.StageAgain = cmpOr(r.StageAgain, "drop this post, or post it on the pull request itself")
+		}
+		done(r)
+	}
+}

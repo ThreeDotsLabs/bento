@@ -1,0 +1,133 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/junegunn/go-shellwords"
+)
+
+func nativeCodexCommand(command string) ([]string, bool) {
+	p := shellwords.NewParser()
+	p.ParseEnv, p.ParseBacktick = false, false
+	args, err := p.Parse(command)
+	return args, err == nil && p.Position == -1 && len(args) > 0 && filepath.Base(args[0]) == "codex"
+}
+
+func (codexProvider) CanControl(l Launch) bool {
+	_, ok := nativeCodexCommand(l.Command)
+	return ok
+}
+
+func normalizeCodexCommand(l Launch) (Launch, error) {
+	args, ok := nativeCodexCommand(l.Command)
+	if !ok {
+		return l, errors.New("Codex's session control requires a native codex command; a launch script owns its backend")
+	}
+	native, profile, err := codexProfileArguments(args[1:])
+	if err != nil {
+		return l, err
+	}
+	overrides, err := CodexNativeOverrides(native)
+	if err != nil {
+		return l, err
+	}
+	l.Command = args[0]
+	l.CodexConfig = append(l.CodexConfig, overrides...)
+	if profile != "" {
+		l.Profile = profile
+	}
+	return l, nil
+}
+
+func (codexProvider) StartController(ctx context.Context, l Launch, onEvent func(Event)) (ControlledSession, error) {
+	var err error
+	l, err = normalizeCodexCommand(l)
+	if err != nil {
+		return nil, err
+	}
+	if l.PrivateCodexHome != "" {
+		backend, err := StartCodexBackend(ctx, l, onEvent)
+		if err != nil {
+			return nil, err
+		}
+		return backend, nil
+	}
+	source := CodexConfigHome(l)
+	if l.Restricted && l.SourceConfigHome == "" {
+		return nil, errors.New("Codex's restricted session requires an explicit configuration data home")
+	}
+	var home string
+	var cleanup func()
+	if l.Restricted {
+		home, cleanup, err = PrepareCodexRestrictedHome(l.Files, source)
+	} else {
+		home, cleanup, err = PrepareCodexHome(l.Files, source, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		cleanup()
+		return nil, ctx.Err()
+	}
+	env := make([]string, 0, len(l.Key.Env)+1)
+	for _, kv := range l.Key.Env {
+		if !strings.HasPrefix(kv, "CODEX_HOME=") {
+			env = append(env, kv)
+		}
+	}
+	source, err = l.Files.EvalSymlinks(source)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	l.Key.Env = append(env, "CODEX_HOME="+home)
+	l.PrivateCodexHome, l.SourceConfigHome = home, source
+	backend, err := StartCodexBackend(ctx, l, onEvent)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return &ownedCodexSession{CodexBackend: backend, cleanup: cleanup}, nil
+}
+
+type ownedCodexSession struct {
+	*CodexBackend
+	cleanup func()
+	once    sync.Once
+}
+
+func (s *ownedCodexSession) Close() error {
+	var err error
+	s.once.Do(func() { err = s.CodexBackend.Close(); s.cleanup() })
+	return err
+}
+
+func CodexConfigHome(l Launch) string {
+	source := l.SourceConfigHome
+	if source == "" {
+		for _, kv := range l.Key.Env {
+			if v, ok := strings.CutPrefix(kv, "CODEX_HOME="); ok {
+				source = v
+			}
+		}
+	}
+	if source == "" {
+		source = CodexHome(l.Files)
+	}
+	if source == "" {
+		return ""
+	}
+	if !filepath.IsAbs(source) {
+		base := l.Dir
+		if base == "" {
+			base, _ = l.Files.Getwd()
+		}
+		source = filepath.Join(base, source)
+	}
+	return filepath.Clean(source)
+}

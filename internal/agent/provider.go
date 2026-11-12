@@ -1,0 +1,198 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/term"
+)
+
+type Provider interface {
+	Kind() core.AgentKind
+	Configure(Launch) NativeLaunch
+	SessionExists(files.FS, string) bool
+}
+
+type MCPProvider interface {
+	MCP() MCPKind
+}
+
+type SessionControlProvider interface {
+	CanControl(Launch) bool
+	StartController(context.Context, Launch, func(Event)) (ControlledSession, error)
+}
+
+type ControlledSession interface {
+	SessionController
+	Endpoint() string
+	PreparedLaunch() Launch
+}
+
+func CanControlSession(l Launch) bool {
+	p, ok := ProviderFor(l.Kind()).(SessionControlProvider)
+	return ok && p.CanControl(l)
+}
+
+func StartProviderController(ctx context.Context, l Launch, onEvent func(Event)) (ControlledSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p, ok := ProviderFor(l.Kind()).(SessionControlProvider)
+	if !ok || !p.CanControl(l) {
+		return nil, fmt.Errorf("%s doesn't provide native session control for this command", l.Kind().Name())
+	}
+	return p.StartController(ctx, l, onEvent)
+}
+
+type BackgroundToolProvider interface{ BackgroundToolResults() bool }
+
+func CanBackgroundToolResults(kind core.AgentKind) bool {
+	p, ok := ProviderFor(kind).(BackgroundToolProvider)
+	return ok && p.BackgroundToolResults()
+}
+
+type NativeLaunch struct {
+	Program string
+	Args    []string
+	Env     []string
+	Bare    bool
+}
+
+var providers = map[core.AgentKind]Provider{
+	core.AgentClaude: claudeProvider{},
+	core.AgentCodex:  codexProvider{},
+}
+
+func ProviderFor(kind core.AgentKind) Provider {
+	if kind == "" {
+		kind = core.AgentClaude
+	}
+	if p, ok := providers[kind]; ok {
+		return p
+	}
+	return commandProvider{kind}
+}
+
+type claudeProvider struct{}
+
+func (claudeProvider) BackgroundToolResults() bool { return true }
+
+func (claudeProvider) Kind() core.AgentKind                        { return core.AgentClaude }
+func (claudeProvider) SessionExists(fsys files.FS, id string) bool { return SessionExists(fsys, id) }
+func (claudeProvider) MCP() MCPKind                                { return claudeMCP{} }
+func (claudeProvider) Configure(l Launch) NativeLaunch {
+	n := NativeLaunch{Program: l.Command, Bare: IsBareClaude(l.Command)}
+	if n.Bare {
+		if strings.TrimSpace(l.Command) == "claude" {
+			n.Program = ResolveClaude(l.Files)
+		}
+		n.Args = l.claudeArgs()
+	}
+	n.Env = append(n.Env, "BENTO_CLAUDE_SETTINGS="+l.Settings())
+	if l.Key.Ask {
+		n.Env = append(n.Env, l.Key.TTLEnv())
+	}
+	mcp, _ := l.mcpAndChannel()
+	if l.ManagedMCP {
+		n.Env = append(n.Env, "BENTO_MCP_CONFIG=")
+	}
+	if mcp != "" {
+		n.Env = append(n.Env, "BENTO_MCP_CONFIG="+mcp)
+	}
+	if n.Bare {
+		n.Env = append(n.Env, "BENTO_HOOKS=http")
+	}
+	return n
+}
+
+type codexProvider struct{}
+
+func (codexProvider) Kind() core.AgentKind { return core.AgentCodex }
+func (codexProvider) SessionExists(fsys files.FS, id string) bool {
+	return CodexSessionExists(fsys, CodexHome(fsys), id)
+}
+func (codexProvider) MCP() MCPKind { return codexMCP{} }
+func (codexProvider) Configure(l Launch) NativeLaunch {
+	n := NativeLaunch{Program: l.Command, Bare: IsBareCodex(l.Command)}
+	if n.Bare {
+		if strings.TrimSpace(l.Command) == "codex" {
+			n.Program = ResolveCodex(l.Files)
+		}
+		if l.RemoteURL != "" {
+			n.Args = []string{"--remote", l.RemoteURL, "-c", codexTitleOverride, "resume", l.SessionID}
+			n.Env = append(n.Env, "BENTO_HOOKS=http", "BENTO_CODEX_REMOTE="+l.RemoteURL)
+			return n
+		}
+		if l.Resume {
+			n.Args = append(n.Args, "resume", l.SessionID)
+		}
+		for _, o := range l.CodexOverrides() {
+			n.Args = append(n.Args, "-c", o)
+		}
+		n.Args = append(n.Args, "--no-daemon")
+		n.Env = append(n.Env, "BENTO_HOOKS=http")
+	}
+	n.Env = append(n.Env, "BENTO_CODEX_ARGS="+l.CodexArgs())
+	if !n.Bare {
+		n.Env = append(n.Env, l.ControlledCodexEnvironment())
+	}
+	return n
+}
+
+type commandProvider struct{ kind core.AgentKind }
+
+func (p commandProvider) Kind() core.AgentKind              { return p.kind }
+func (commandProvider) SessionExists(files.FS, string) bool { return true }
+func (commandProvider) Configure(l Launch) NativeLaunch     { return NativeLaunch{Program: l.Command} }
+
+type ResolvedLaunch struct {
+	Invocation Invocation
+	line       string
+	key        AccountKey
+	shell      string
+	dir        string
+	env        []string
+}
+
+func (l Launch) Kind() core.AgentKind {
+	if l.AgentKind != "" {
+		return l.AgentKind
+	}
+	return core.AgentKindOf(l.Command)
+}
+
+func (l Launch) Resolve(from Provenance) ResolvedLaunch {
+	p := ProviderFor(l.Kind())
+	n := p.Configure(l)
+	env := append(l.commonEnv(), n.Env...)
+	key := l.macKey()
+	if from.Words == "" {
+		from.Words = strings.TrimSpace(l.Command)
+	}
+	if from.Effort == "" {
+		from.Effort = l.EffortFrom
+	}
+	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
+	line := n.Program
+	if n.Bare {
+		inv.Program, inv.Args = n.Program, n.Args
+		line = shellQuote(n.Program)
+		for _, arg := range n.Args {
+			line += " " + shellQuote(arg)
+		}
+	} else if fields := strings.Fields(l.Command); len(fields) > 0 {
+		inv.Program, inv.Own = fields[0], fields[1:]
+	}
+	shell := l.Shell
+	if shell == "" {
+		shell = defaultShell(l.Files)
+	}
+	return ResolvedLaunch{Invocation: inv, line: line, key: key, shell: shell, dir: l.Dir, env: env}
+}
+
+func (r ResolvedLaunch) Options() term.Options {
+	return term.Options{Command: r.shell, Args: []string{"-lc", r.key.Prelude() + r.line}, Dir: r.dir, Env: append([]string(nil), r.env...)}
+}

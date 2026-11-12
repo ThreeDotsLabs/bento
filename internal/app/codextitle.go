@@ -1,0 +1,37 @@
+package app
+
+import (
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+func (a *App) tickCodexTitles(now time.Time) {
+	for id, s := range a.sessions {
+		if s.exited || s.term == nil {
+			continue
+		}
+		title := s.term.Title()
+		if title == s.termTitle {
+			continue
+		}
+		ag, ok := a.State.AgentForPane(id)
+		if !ok || core.AgentKindOfName(ag.Name) != core.AgentCodex {
+			continue
+		}
+		s.termTitle = title
+		name, up := agent.CodexTitle(title)
+		if !s.agent && !(title == "codex" || strings.HasPrefix(title, "codex | ")) {
+			continue
+		}
+		if up && !ag.Ready {
+			a.apply(now, core.AgentReady{AgentID: ag.ID})
+		}
+		if name != "" {
+			s.titled = true
+			a.apply(now, core.AgentSetTitle{AgentID: ag.ID, Title: name})
+		}
+	}
+}

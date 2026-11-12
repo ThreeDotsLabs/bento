@@ -1,0 +1,84 @@
+package appview
+
+import (
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/app"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/ui"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+)
+
+func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
+	view := ui.New(th, a.State, sink, func(paneID core.ID) ui.Terminal {
+		if s := a.Terminal(paneID); s != nil {
+			return s
+		}
+		return nil
+	})
+	view.SetRepoTool(a.Worktrees)
+	view.SetSpaceConfig(a)
+	view.SetSpaceSettings(a)
+	view.SetCardSecrets(a)
+	view.SetRepoFiles(a)
+	view.SetSpaceConfigReads(func(read func()) { crash.Go("reading a space's config", read) })
+	view.SetSandbox(a)
+	view.SetTools(a)
+	view.SetAgentSource(a)
+	view.SetAccounts(a)
+	view.SetSignInTabs(a)
+	view.SetChangesSource(a)
+	view.SetEditorSource(a)
+	view.SetLinkSource(a)
+	a.PathReads = func(read func()) { crash.Go("reading a link's path", read) }
+	view.SetSearchSource(a)
+	view.SetFiles(a.Files)
+	view.SetLangSource(a)
+	view.SetPullSource(a)
+	view.SetPushSource(a)
+	view.SetActions(a)
+	view.SetTextSource(a)
+	view.SetImageSource(a)
+	view.SetRemoteImageSource(a)
+	view.SetDiagramSource(a)
+	view.SetHistorySource(a)
+	view.SetBranchSource(a)
+	view.SetFreshnessSource(a)
+	view.SetDirtySource(a)
+	view.SetComposeSource(a)
+	view.SetReviewSource(a)
+	view.SetConciergeSource(a)
+	view.SetMCPSource(a)
+	view.SetCommandSource(a)
+	view.SetGitHubChecker(a)
+	if a.NotifyLog != nil {
+		view.SetNotificationLog(a.NotifyLog.Path())
+	}
+	return view
+}
+
+func AfterFrame(a *app.App, view *ui.UI, sink *ui.Sink, now time.Time) bool {
+	a.ConciergeShown = view.ConciergeOpen()
+	a.OverviewHandsAt = view.OverviewHandsAt()
+	a.HandsAt = view.HandsAt()
+	a.NoticesDrawn(now, view.TakeDrawnNotices())
+	a.PerfVisible = view.PerfShown()
+	for card, n := range view.TakeShipUnread() {
+		_ = a.Dispatch(now, core.SetShipUnread{CardID: card, Unread: n})
+	}
+	if trees, ok := view.TakeFileTrees(); ok {
+		_ = a.Dispatch(now, core.SetFileTrees{Trees: trees})
+	}
+	cmds := sink.Drain()
+	for _, cmd := range cmds {
+		crash.Guard(fmt.Sprintf("applying %T", cmd), func() {
+			if err := a.DispatchUser(now, cmd); err != nil {
+				log.Printf("%T: %v", cmd, err)
+			}
+		})
+	}
+	return len(cmds) > 0
+}

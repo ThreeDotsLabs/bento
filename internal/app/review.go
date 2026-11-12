@@ -1,0 +1,205 @@
+package app
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
+	ag, ok := a.State.Agent(agentID)
+	if !ok || len(ag.Outbox) == 0 {
+		return
+	}
+	s := a.sessions[ag.PaneID]
+	if s == nil || s.exited {
+		return
+	}
+	if _, holds := a.State.ContinueHolds(ag.PaneID); holds {
+		return
+	}
+	if s.codexSending {
+		return
+	}
+	if s.codexFailed != "" {
+		for _, item := range ag.Outbox {
+			if item.ID == s.codexFailed {
+				return
+			}
+		}
+		s.codexFailed = ""
+	}
+	channel := a.hooks != nil && a.hooks.ChannelConnected(ag.PaneID)
+	if ag.Held() && !channel {
+		return
+	}
+	idle := ag.Status == core.Idle || ag.Status == core.Done || ag.Status == core.Interrupted
+	var delivered []core.ID
+	for _, item := range ag.Outbox {
+		if !ag.Ready && !channel && !item.Forced {
+			continue
+		}
+		if !idle && !item.Now {
+			continue
+		}
+		if (ag.Unsent || ag.OutboxHeld) && !item.Forced {
+			continue
+		}
+		src, ready := a.messageSource(ag.ID, item)
+		if !ready {
+			break
+		}
+		msg := a.State.RenderOutboxItemWith(item, src)
+		if msg == "" {
+			delivered = append(delivered, item.ID)
+			continue
+		}
+		if channel {
+			if a.hooks.SendChannel(ag.PaneID, agent.ChannelMessage{Content: msg, Meta: map[string]string{"source": "bento_review"}}) {
+				delivered = append(delivered, item.ID)
+				continue
+			}
+		}
+		if a.deliverCodexOutbox(s, ag, item, msg) {
+			break
+		}
+		if ag.Held() {
+			break
+		}
+		if err := typeMessage(s, msg); err != nil {
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to " + agentName(ag), Body: err.Error()}})
+			return
+		}
+		a.Notify.Hurry(now, ag.ID)
+		delivered = append(delivered, item.ID)
+	}
+	for _, item := range ag.Outbox {
+		if e := a.outboxTexts[item.ID]; e != nil && !e.loading {
+			delete(a.outboxTexts, item.ID)
+		}
+	}
+	if len(delivered) > 0 {
+		a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: delivered})
+	}
+}
+
+type outboxText struct {
+	loading bool
+	texts   map[string][]string
+}
+
+const maxMessageFile = 4 << 20
+
+func (a *App) messageSource(agentID core.ID, item core.OutboxItem) (core.MessageSource, bool) {
+	src := core.MessageSource{}
+	if pr, ok := a.PRForBranch(item.WorktreeID); ok {
+		src.OwnPR = pr.Number
+	}
+	var paths []string
+	for _, id := range item.ThreadIDs {
+		_, t, ok := a.State.Thread(id)
+		if ok && t.Side != core.SideOld && t.Shared(src.OwnPR) && len(t.Quote) > 0 && !slices.Contains(paths, t.Path) {
+			paths = append(paths, t.Path)
+		}
+	}
+	dir, ok := a.worktreeDir(item.WorktreeID)
+	if len(paths) == 0 || !ok {
+		return src, true
+	}
+	if e, ok := a.outboxTexts[item.ID]; ok {
+		if e.loading {
+			return src, false
+		}
+		src.Text = func(p string) ([]string, bool) {
+			lines, ok := e.texts[p]
+			return lines, ok
+		}
+		return src, true
+	}
+	if a.outboxTexts == nil {
+		a.outboxTexts = map[core.ID]*outboxText{}
+	}
+	e := &outboxText{loading: true}
+	a.outboxTexts[item.ID] = e
+	a.background(func() {
+		texts := map[string][]string{}
+		for _, p := range paths {
+			name := filepath.Join(dir, filepath.FromSlash(p))
+			if st, err := a.Files.Stat(name); err != nil || st.Size() > maxMessageFile {
+				continue
+			}
+			if b, err := a.Files.ReadFile(name); err == nil {
+				texts[p] = strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+			}
+		}
+		a.post(func() {
+			if a.outboxTexts[item.ID] != e {
+				return
+			}
+			e.loading, e.texts = false, texts
+			a.deliverOutbox(a.now(), agentID)
+		})
+	})
+	return src, false
+}
+
+func typeMessage(s *session, msg string) error {
+	if err := s.term.Write([]byte("\x1b[200~" + msg + "\x1b[201~")); err != nil {
+		return err
+	}
+	return s.term.Write([]byte("\r"))
+}
+
+func agentName(ag core.Agent) string {
+	if ag.Name != "" {
+		return ag.Name
+	}
+	return "the agent"
+}
+
+func (a *App) announceThreadsDone(now time.Time, ev core.ThreadsDone) {
+	ag, ok := a.State.Agent(ev.AgentID)
+	if !ok {
+		return
+	}
+	title := a.agentTitle(ag) + " finished"
+	body := fmt.Sprintf("Your comment on %s", path.Base(ev.Paths[0]))
+	if len(ev.ThreadIDs) > 1 {
+		body = fmt.Sprintf("Your %d comments on %s", len(ev.ThreadIDs), strings.Join(basenames(ev.Paths), ", "))
+	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{
+		Title:     title,
+		Body:      body,
+		Info:      true,
+		Open:      core.RevealThread{WorktreeID: ev.WorktreeID, ThreadID: ev.ThreadIDs[0]},
+		OpenLabel: "Show comment",
+	}})
+	a.refreshIfLoaded(ev.WorktreeID)
+}
+
+func (a *App) agentTitle(ag core.Agent) string {
+	for _, sp := range a.State.Spaces {
+		for _, wt := range sp.Worktrees {
+			for _, t := range wt.Tabs {
+				if t.ID == ag.TabID {
+					return t.Title
+				}
+			}
+		}
+	}
+	return agentName(ag)
+}
+
+func basenames(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = path.Base(p)
+	}
+	return out
+}

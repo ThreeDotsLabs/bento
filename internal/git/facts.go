@@ -1,0 +1,369 @@
+package git
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/spawn"
+)
+
+func (r *repo) Head(ctx context.Context) (Head, error) {
+	var h Head
+	b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, "HEAD"))
+	if err != nil {
+		return Head{}, err
+	}
+	target := strings.TrimSpace(string(b))
+	ref, symbolic := strings.CutPrefix(target, "ref: ")
+	if symbolic {
+		h.Branch = strings.TrimPrefix(ref, "refs/heads/")
+	}
+	switch oid, ok := r.refFile(ref); {
+	case !symbolic && len(target) >= 40 && strings.Trim(target, "0123456789abcdef") == "":
+		h.Oid = Oid(target)
+	case ok:
+		h.Oid = oid
+	default:
+		oids, err := r.Resolve(ctx, "HEAD")
+		if err != nil {
+			return Head{}, err
+		}
+		h.Oid = oids["HEAD"]
+	}
+	h.Open = r.open()
+	return h, nil
+}
+
+func (r *repo) refFile(ref string) (Oid, bool) {
+	if !strings.HasPrefix(ref, "refs/") || strings.Contains(ref, "..") {
+		return "", false
+	}
+	if _, err := r.fsys.Stat(filepath.Join(r.common, "reftable")); err == nil {
+		return "", false
+	}
+	if b, err := r.fsys.ReadFile(filepath.Join(r.common, filepath.FromSlash(ref))); err == nil {
+		oid := strings.TrimSpace(string(b))
+		if len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
+			return Oid(oid), true
+		}
+		return "", false
+	}
+	b, err := r.fsys.ReadFile(filepath.Join(r.common, "packed-refs"))
+	if err != nil {
+		return "", false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if oid, name, ok := strings.Cut(l, " "); ok && name == ref && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "^") {
+			return Oid(oid), true
+		}
+	}
+	return "", false
+}
+
+func (r *repo) open() Operation {
+	has := func(name string) bool {
+		_, err := r.fsys.Stat(filepath.Join(r.gitDir, name))
+		return err == nil
+	}
+	switch {
+	case has("rebase-merge"), has("rebase-apply") && !has(filepath.Join("rebase-apply", "applying")):
+		return Rebasing
+	case has("MERGE_HEAD"):
+		return Merging
+	case has("CHERRY_PICK_HEAD"):
+		return CherryPicking
+	case has("REVERT_HEAD"):
+		return Reverting
+	}
+	return NoOperation
+}
+
+func (r *repo) Resolve(ctx context.Context, refs ...Ref) (map[Ref]Oid, error) {
+	out := make(map[Ref]Oid, len(refs))
+	if len(refs) == 0 {
+		return out, nil
+	}
+	var in strings.Builder
+	for _, ref := range refs {
+		if strings.ContainsAny(string(ref), "\n ") || ref == "" {
+			continue
+		}
+		in.WriteString(string(ref))
+		in.WriteByte('\n')
+	}
+	text, err := r.input(ctx, strings.NewReader(in.String()), nil, "cat-file", "--batch-check=%(objectname)")
+	if err != nil {
+		return nil, err
+	}
+	answers := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	i := 0
+	for _, ref := range refs {
+		if strings.ContainsAny(string(ref), "\n ") || ref == "" {
+			continue
+		}
+		if i >= len(answers) {
+			break
+		}
+		a := answers[i]
+		i++
+		if strings.HasSuffix(a, " missing") || strings.HasSuffix(a, " ambiguous") || strings.Contains(a, " ") || a == "" {
+			continue
+		}
+		out[ref] = Oid(a)
+	}
+	return out, nil
+}
+
+func (r *repo) Refs(ctx context.Context, prefixes ...string) ([]RefInfo, error) {
+	args := append([]string{"for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)"}, prefixes...)
+	out, err := r.read(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var refs []RefInfo
+	for _, l := range lines(out) {
+		f := strings.Split(l, "\x00")
+		if len(f) < 4 {
+			continue
+		}
+		refs = append(refs, RefInfo{Name: Ref(f[0]), Oid: Oid(f[1]), Upstream: Ref(f[2]), Symref: Ref(f[3])})
+	}
+	return refs, nil
+}
+
+func (r *repo) Compare(ctx context.Context, a, b Oid) (Comparison, error) {
+	if a == "" || b == "" {
+		return Comparison{}, fmt.Errorf("compare %q with %q: %w", a, b, ErrNotFound)
+	}
+	out, err := r.read(ctx, "rev-list", "--left-right", "--count", string(a)+"..."+string(b), "--")
+	if err != nil {
+		return Comparison{}, err
+	}
+	f := strings.Fields(out)
+	if len(f) != 2 {
+		return Comparison{}, fmt.Errorf("git rev-list --count said %q", out)
+	}
+	var c Comparison
+	c.OnlyA, _ = strconv.Atoi(f[0])
+	c.OnlyB, _ = strconv.Atoi(f[1])
+	base, _, code, err := r.exit(ctx, "merge-base", string(a), string(b))
+	if err != nil {
+		return Comparison{}, err
+	}
+	if code == 0 {
+		c.MergeBase = Oid(strings.TrimSpace(base))
+	}
+	return c, nil
+}
+
+func (r *repo) MergeBase(ctx context.Context, a, b Oid) (Oid, error) {
+	if a == "" || b == "" {
+		return "", fmt.Errorf("merge base of %q and %q: %w", a, b, ErrNotFound)
+	}
+	out, stderr, code, err := r.exit(ctx, "merge-base", string(a), string(b))
+	switch {
+	case err != nil:
+		return "", err
+	case code == 0:
+		return Oid(strings.TrimSpace(out)), nil
+	case code == 1 && strings.TrimSpace(stderr) == "":
+		return "", nil
+	}
+	return "", classified(stderr, fmt.Errorf("git merge-base: %s", strings.TrimSpace(stderr)))
+}
+
+func (r *repo) IsAncestor(ctx context.Context, ancestor, of Oid) (bool, error) {
+	_, stderr, code, err := r.exit(ctx, "merge-base", "--is-ancestor", string(ancestor), string(of))
+	switch {
+	case err != nil:
+		return false, err
+	case code == 0:
+		return true, nil
+	case code == 1:
+		return false, nil
+	}
+	return false, classified(stderr, fmt.Errorf("git merge-base --is-ancestor: %s", strings.TrimSpace(stderr)))
+}
+
+func (r *repo) Reflog(ctx context.Context, ref Ref, limit int) ([]ReflogEntry, error) {
+	args := []string{"log", "-g", "--date=unix", "--format=%H%x00%gd%x00%gs"}
+	if limit > 0 {
+		args = append(args, "-n", strconv.Itoa(limit))
+	}
+	out, err := r.read(ctx, append(args, string(ref), "--")...)
+	if err != nil {
+		return nil, err
+	}
+	var entries []ReflogEntry
+	for _, l := range lines(out) {
+		f := strings.SplitN(l, "\x00", 3)
+		if len(f) < 3 {
+			continue
+		}
+		e := ReflogEntry{Oid: Oid(f[0]), Text: f[2], Action: reflogAction(f[2])}
+		if i := strings.LastIndex(f[1], "@{"); i >= 0 {
+			if secs, err := strconv.ParseInt(strings.TrimSuffix(f[1][i+2:], "}"), 10, 64); err == nil {
+				e.At = time.Unix(secs, 0)
+			}
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+func reflogAction(subject string) ReflogAction {
+	what, _, _ := strings.Cut(subject, ":")
+	switch {
+	case what == "commit (amend)":
+		return ReflogAmend
+	case what == "commit (merge)", strings.HasPrefix(what, "merge"):
+		return ReflogMerge
+	case strings.HasPrefix(what, "commit"):
+		return ReflogCommit
+	case strings.HasPrefix(what, "rebase"):
+		return ReflogRebase
+	case strings.HasPrefix(what, "reset"):
+		return ReflogReset
+	case strings.HasPrefix(what, "pull"):
+		return ReflogPull
+	case what == "branch":
+		return ReflogBranch
+	case what == "update by push":
+		return ReflogUpdateByPush
+	case strings.HasPrefix(what, "fetch"):
+		return ReflogFetch
+	}
+	return ReflogOther
+}
+
+func (r *repo) Config(ctx context.Context) (Config, error) {
+	out, err := r.read(ctx, "config", "-z", "--list", "--show-scope")
+	if err != nil {
+		return Config{}, err
+	}
+	c := Config{Branches: map[string]BranchConfig{}}
+	remotes := map[string]*Remote{}
+	var order []string
+	remote := func(name string) *Remote {
+		if rm, ok := remotes[name]; ok {
+			return rm
+		}
+		remotes[name] = &Remote{Name: name}
+		order = append(order, name)
+		return remotes[name]
+	}
+	recs := strings.Split(out, "\x00")
+	for i := 0; i+1 < len(recs); i += 2 {
+		if recs[i] == "command" {
+			continue
+		}
+		key, value, _ := strings.Cut(recs[i+1], "\n")
+		lk := strings.ToLower(key)
+		switch {
+		case lk == "user.name":
+			c.UserName = value
+		case lk == "user.email":
+			c.UserEmail = value
+		case lk == "commit.gpgsign":
+			c.SignsCommits = configBool(value)
+		case lk == "core.hookspath":
+			c.HooksPath = value
+		case strings.HasPrefix(lk, "remote."):
+			name, field := splitSection(key, "remote.")
+			switch strings.ToLower(field) {
+			case "url":
+				remote(name).FetchURL = value
+			case "pushurl":
+				remote(name).PushURL = value
+			}
+		case strings.HasPrefix(lk, "branch."):
+			name, field := splitSection(key, "branch.")
+			b := c.Branches[name]
+			switch strings.ToLower(field) {
+			case "remote":
+				b.Remote = value
+			case "merge":
+				b.Merge = Ref(value)
+			default:
+				continue
+			}
+			c.Branches[name] = b
+		}
+	}
+	for _, name := range order {
+		rm := remotes[name]
+		if rm.FetchURL == "" && rm.PushURL == "" {
+			continue
+		}
+		if rm.PushURL == "" {
+			rm.PushURL = rm.FetchURL
+		}
+		c.Remotes = append(c.Remotes, *rm)
+	}
+	c.Identity = identity(r.fsys, c.UserName, c.UserEmail)
+	return c, nil
+}
+
+func identity(fsys files.FS, name, email string) string {
+	if v := fsys.Getenv("GIT_COMMITTER_NAME"); v != "" {
+		name = v
+	}
+	if v := fsys.Getenv("GIT_COMMITTER_EMAIL"); v != "" {
+		email = v
+	}
+	if name == "" || email == "" {
+		return ""
+	}
+	return name + " <" + email + ">"
+}
+
+func splitSection(key, section string) (name, field string) {
+	rest := key[len(section):]
+	i := strings.LastIndex(rest, ".")
+	if i < 0 {
+		return rest, ""
+	}
+	return rest[:i], rest[i+1:]
+}
+
+func configBool(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "true", "yes", "on", "1", "":
+		return true
+	}
+	return false
+}
+
+func (r *repo) Paths(ctx context.Context) (Paths, error) {
+	if err := ctx.Err(); err != nil {
+		return Paths{}, err
+	}
+	env := append(append(r.fsys.Environ(), gitcmd.UserEnv()...), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	out, _, err := spawn.Cmd{
+		Path:     "git",
+		Args:     []string{"rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-path", "info/exclude"},
+		Dir:      r.top,
+		Env:      env,
+		PipeWait: gitcmd.PipeWait,
+	}.Output()
+	if err != nil {
+		return Paths{}, fmt.Errorf("git rev-parse --git-path: %w", err)
+	}
+	p := Paths{GitDir: r.gitDir, CommonDir: r.common, Top: r.top}
+	sc := bufio.NewScanner(strings.NewReader(string(out)))
+	var got []string
+	for sc.Scan() {
+		got = append(got, sc.Text())
+	}
+	if len(got) >= 2 {
+		p.Hooks, p.InfoExclude = r.abs(got[0]), r.abs(got[1])
+	}
+	return p, nil
+}

@@ -1,0 +1,326 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/telemetry"
+	"github.com/ThreeDotsLabs/bento/internal/term"
+)
+
+const AgentStartsAtOnce = 4
+
+const AgentStartSettles = 3 * time.Second
+
+type bootQueue struct {
+	drawn    bool
+	queue    []core.ID
+	starting map[core.ID]time.Time
+	stills   map[core.ID]*term.Session
+	listing  int
+	onDisk   map[core.ID]bool
+	done     time.Time
+	queued   int
+}
+
+type NewEmulator func(cols, rows int) (term.Emulator, error)
+
+func (a *App) StartDeferred(ctx context.Context, now time.Time) {
+	a.applyConnectionReuse()
+	a.listWorktreesLater()
+	a.afterWorktrees(now)
+	tracer := telemetry.Tracer(ctx, "bento/app")
+	_, span := tracer.Start(ctx, SpanAgents)
+	n := a.resumeAgents(now, func(paneID core.ID, _ string) {
+		a.queueAgent(paneID)
+		a.queueStart(now, paneID)
+	})
+	a.boot.queued = n
+	a.sortQueue()
+	a.noteQueue(now)
+	a.lookOnDisk()
+	a.lookManagedMCP()
+	span.SetAttributes(attribute.Int("agents", n), telemetry.Detail(fmt.Sprintf("%d queued", n)))
+	span.End()
+	a.remindMuted(now)
+}
+
+func (a *App) FirstFrameDrawn() { a.boot.drawn = true }
+
+func (a *App) QueuedAgents() int { return a.boot.queued }
+
+func (a *App) AgentsStarted() (time.Time, bool) {
+	return a.boot.done, !a.boot.done.IsZero()
+}
+
+func (a *App) listWorktreesLater() {
+	tool := a.Worktrees
+	for _, sp := range a.State.Spaces {
+		if sp.Path == "" {
+			continue
+		}
+		id, dir := sp.ID, expandHome(a.Files, sp.Path)
+		a.boot.listing++
+		a.background(func() {
+			list, err := tool.List(dir)
+			a.post(func() {
+				a.boot.listing--
+				now := a.now()
+				if err == nil {
+					a.reconcileWorktrees(now, id, list, "")
+				}
+				if a.boot.listing == 0 {
+					a.apply(now, core.ResumeNav{})
+				}
+			})
+		})
+	}
+}
+
+func (a *App) queueAgent(paneID core.ID) {
+	a.boot.queue = append(a.boot.queue, paneID)
+	if a.NewEmulator == nil {
+		return
+	}
+	sc := a.loadScreen(paneID)
+	cols, rows := 80, 24
+	if sc != nil {
+		cols, rows = sc.Cols, sc.Rows
+	}
+	emu, err := a.NewEmulator(cols, rows)
+	if err != nil {
+		return
+	}
+	if a.boot.stills == nil {
+		a.boot.stills = map[core.ID]*term.Session{}
+	}
+	a.boot.stills[paneID] = term.NewStill(emu, cols, rows, sc)
+}
+
+func (a *App) sortQueue() {
+	rank := map[core.ID]int{}
+	shown := a.State.ShownTab()
+	activeWT := a.State.ActiveWorktreeID
+	recent := map[core.ID]int{}
+	for i, r := range a.State.Recent {
+		if _, ok := recent[r.TabID]; !ok {
+			recent[r.TabID] = i
+		}
+	}
+	for _, id := range a.boot.queue {
+		_, wt, _, ok := a.State.Pane(id)
+		if !ok {
+			continue
+		}
+		tab := a.tabOfPane(wt, id)
+		r := 3_000_000
+		switch {
+		case tab == shown:
+			r = 0
+		case wt.ID == activeWT:
+			r = 1
+		default:
+			if i, ok := recent[tab]; ok {
+				r = 2 + i
+			}
+		}
+		rank[id] = r
+	}
+	slices.SortStableFunc(a.boot.queue, func(x, y core.ID) int { return rank[x] - rank[y] })
+}
+
+func (a *App) tabOfPane(wt core.Worktree, paneID core.ID) core.ID {
+	for _, t := range wt.Tabs {
+		for _, p := range t.Panes {
+			if p.ID == paneID {
+				return t.ID
+			}
+		}
+	}
+	return ""
+}
+
+func (a *App) toFront(paneID core.ID) {
+	i := slices.Index(a.boot.queue, paneID)
+	if i <= 0 {
+		return
+	}
+	a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
+	a.boot.queue = slices.Insert(a.boot.queue, 0, paneID)
+}
+
+func (a *App) startNow(now time.Time, paneID core.ID) {
+	if !slices.Contains(a.boot.queue, paneID) {
+		return
+	}
+	if a.boot.starting == nil {
+		a.boot.starting = map[core.ID]time.Time{}
+	}
+	a.boot.starting[paneID] = now
+	a.startAgent(now, paneID, true)
+	a.noteQueue(now)
+}
+
+func (a *App) unqueue(paneID core.ID) {
+	if i := slices.Index(a.boot.queue, paneID); i >= 0 {
+		a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
+	}
+}
+
+func (a *App) tickBoot(now time.Time) {
+	if !a.boot.drawn || a.managedMCPPending() {
+		return
+	}
+	for id, st := range a.boot.stills {
+		if _, _, _, ok := a.State.Pane(id); !ok {
+			_ = st.Close()
+			delete(a.boot.stills, id)
+		}
+	}
+	for id, at := range a.boot.starting {
+		if a.startSettled(id, at, now) {
+			delete(a.boot.starting, id)
+		}
+	}
+	for len(a.boot.starting) < AgentStartsAtOnce {
+		id, ok := a.nextToStart()
+		if !ok {
+			break
+		}
+		if a.boot.starting == nil {
+			a.boot.starting = map[core.ID]time.Time{}
+		}
+		a.boot.starting[id] = now
+		a.startAgent(now, id, true)
+	}
+	a.noteQueue(now)
+	if len(a.boot.queue) == 0 && len(a.boot.starting) == 0 && a.boot.done.IsZero() {
+		a.boot.done = now
+	}
+}
+
+func (a *App) lookOnDisk() {
+	paths := map[core.ID]string{}
+	for _, id := range a.boot.queue {
+		if _, wt, _, ok := a.State.Pane(id); ok && wt.Path != "" {
+			paths[wt.ID] = expandHome(a.Files, wt.Path)
+		}
+	}
+	a.background(func() {
+		found := map[core.ID]bool{}
+		for id, p := range paths {
+			if _, err := a.Files.Stat(p); err == nil {
+				found[id] = true
+			}
+		}
+		a.post(func() { a.boot.onDisk = found })
+	})
+}
+
+func (a *App) nextToStart() (core.ID, bool) {
+	for i, id := range a.boot.queue {
+		_, wt, _, ok := a.State.Pane(id)
+		if !ok {
+			a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
+			return a.nextToStart()
+		}
+		if a.boot.listing > 0 && !a.boot.onDisk[wt.ID] {
+			continue
+		}
+		a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
+		return id, true
+	}
+	return "", false
+}
+
+func (a *App) startSettled(id core.ID, at, now time.Time) bool {
+	if _, _, p, ok := a.State.Pane(id); !ok || p.HeldCommand != "" {
+		return true
+	}
+	if now.Sub(at) >= AgentStartSettles {
+		return true
+	}
+	s, ok := a.sessions[id]
+	return ok && !s.term.Placeholder()
+}
+
+func (a *App) nextBootWake() (time.Time, bool) {
+	if !a.boot.drawn || len(a.boot.starting) == 0 {
+		return time.Time{}, false
+	}
+	var t time.Time
+	for _, at := range a.boot.starting {
+		if end := at.Add(AgentStartSettles); t.IsZero() || end.Before(t) {
+			t = end
+		}
+	}
+	return t, !t.IsZero()
+}
+
+func (a *App) still(paneID core.ID) (*term.Session, bool) {
+	st, ok := a.boot.stills[paneID]
+	if ok {
+		a.toFront(paneID)
+	}
+	return st, ok
+}
+
+func (a *App) fromStill(paneID core.ID, opts *term.Options) {
+	st, ok := a.boot.stills[paneID]
+	if !ok {
+		return
+	}
+	delete(a.boot.stills, paneID)
+	sc := st.Screen()
+	opts.Placeholder = &sc
+	opts.Typeahead = st.TakeTyped()
+	opts.Cols, opts.Rows = st.Size()
+	_ = st.Close()
+}
+
+func (a *App) screenFile(paneID core.ID) string {
+	return filepath.Join(a.HistoryDir, string(paneID)+".screen")
+}
+
+const screenHeader = "bento-screen"
+
+func (a *App) saveScreen(paneID core.ID, sc term.Screen) {
+	if a.HistoryDir == "" || sc.Cols <= 0 || sc.Rows <= 0 {
+		return
+	}
+	if err := a.Files.MkdirAll(a.HistoryDir, 0o755); err != nil {
+		return
+	}
+	head := fmt.Sprintf("%s %d %d\n", screenHeader, sc.Cols, sc.Rows)
+	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), 0o644)
+}
+
+func (a *App) loadScreen(paneID core.ID) *term.Screen {
+	if a.HistoryDir == "" {
+		return nil
+	}
+	b, err := a.Files.ReadFile(a.screenFile(paneID))
+	if err != nil {
+		return nil
+	}
+	_ = a.Files.Remove(a.screenFile(paneID))
+	head, body, ok := strings.Cut(string(b), "\n")
+	fields := strings.Fields(head)
+	if !ok || len(fields) != 3 || fields[0] != screenHeader {
+		return nil
+	}
+	cols, err1 := strconv.Atoi(fields[1])
+	rows, err2 := strconv.Atoi(fields[2])
+	if err1 != nil || err2 != nil || cols <= 0 || rows <= 0 {
+		return nil
+	}
+	return &term.Screen{Cols: cols, Rows: rows, VT: []byte(body)}
+}

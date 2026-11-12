@@ -1,0 +1,573 @@
+package core
+
+import (
+	"fmt"
+	"path"
+	"strings"
+)
+
+type PRView struct {
+	Number    int          `json:"number,omitempty"`
+	Selected  string       `json:"selected,omitempty"`
+	InDiff    bool         `json:"inDiff,omitempty"`
+	Tab       PRWindowTab  `json:"tab,omitempty"`
+	Other     int          `json:"other,omitempty"`
+	Branch    BranchReview `json:"branch,omitzero"`
+	Scope     CommitScope  `json:"scope,omitzero"`
+	NoSuggest bool         `json:"noSuggest,omitempty"`
+	Suggested string       `json:"suggested,omitempty"`
+	Draft     *PRDraft     `json:"draft,omitempty"`
+}
+
+type CommitScope struct {
+	From    string `json:"from,omitempty"`
+	To      string `json:"to,omitempty"`
+	Count   int    `json:"count,omitempty"`
+	Remerge bool   `json:"remerge,omitempty"`
+}
+
+func (s CommitScope) All() bool { return s.To == "" }
+
+func (s CommitScope) Range() string {
+	if s.All() {
+		return ""
+	}
+	if s.From == s.To+"^" {
+		return shortSHA(s.To)
+	}
+	return shortSHA(s.From) + ".." + shortSHA(s.To)
+}
+
+type PRWindowTab string
+
+const (
+	TabAuto   PRWindowTab = ""
+	TabList   PRWindowTab = "list"
+	TabBranch PRWindowTab = "branch"
+	TabPR     PRWindowTab = "pr"
+)
+
+type BranchReview struct {
+	Open     bool        `json:"open,omitempty"`
+	Base     string      `json:"base,omitempty"`
+	Selected string      `json:"selected,omitempty"`
+	InDiff   bool        `json:"inDiff,omitempty"`
+	Scope    CommitScope `json:"scope,omitzero"`
+}
+
+type SetCommitScope struct {
+	WorktreeID ID
+	Branch     bool
+	Scope      CommitScope
+}
+
+const PanePR PaneKind = "pr"
+
+func PRTabTitle(number int, title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return fmt.Sprintf("#%d", number)
+	}
+	return fmt.Sprintf("#%d %s", number, title)
+}
+
+func PRDiffTabPrefix(number int) string { return fmt.Sprintf("PR #%d: ", number) }
+
+const BranchDiffTabPrefix = "Branch: "
+
+type OpenPR struct {
+	WorktreeID ID
+	Number     int
+	Title      string
+	As         PRWindowTab
+	Quiet      bool
+	At         ID
+}
+
+type LeavePR struct{ WorktreeID ID }
+
+type SetPRTab struct {
+	WorktreeID ID
+	Tab        PRWindowTab
+}
+
+type ClosePRTab struct{ WorktreeID ID }
+
+type OpenBranchReview struct{ WorktreeID ID }
+type CloseBranchReview struct{ WorktreeID ID }
+
+type SetBranchBase struct {
+	WorktreeID ID
+	Base       string
+}
+
+type SelectBranchFile struct {
+	WorktreeID ID
+	Path       string
+	Open       bool
+	Browse     bool
+}
+
+type SelectPRFile struct {
+	WorktreeID ID
+	Path       string
+	Open       bool
+	Browse     bool
+}
+
+type RefreshPRs struct{ WorktreeID ID }
+
+type PRActionKind string
+
+const (
+	PRComment        PRActionKind = "comment"
+	PRReply          PRActionKind = "reply"
+	PRResolve        PRActionKind = "resolve"
+	PRApprove        PRActionKind = "approve"
+	PRRequestChanges PRActionKind = "requestChanges"
+	PRSubmitComment  PRActionKind = "submitReview"
+	PRStartReview    PRActionKind = "startReview"
+	PRMerge          PRActionKind = "merge"
+	PRAutoMerge      PRActionKind = "autoMerge"
+	PRAutoMergeOff   PRActionKind = "autoMergeOff"
+	PRUpdateBranch   PRActionKind = "updateBranch"
+	PRReady          PRActionKind = "ready"
+	PRRebaseStack    PRActionKind = "rebaseStack"
+	PRStackWith      PRActionKind = "stackWith"
+	PRUnstack        PRActionKind = "unstack"
+	PRRequestReview  PRActionKind = "requestReview"
+)
+
+type PRAction struct {
+	WorktreeID ID
+	Number     int
+	Kind       PRActionKind
+	ThreadID   string
+	Body       string
+	Path       string
+	Line       int
+	StartLine  int
+	Side       ThreadSide
+	Method     string
+	Resolved   bool
+	Pending    bool
+	Parent     int
+	Title      string
+	Head       string
+	Reviewers  []string
+}
+
+type CreatePR struct {
+	WorktreeID  ID
+	Base        string
+	Title       string
+	Body        string
+	Draft       bool
+	Reviewers   []string
+	Push        bool
+	StackOn     int
+	Attachments []string
+	Head        string
+	HeadRepoID  string
+}
+
+type CancelCreatePR struct{ WorktreeID ID }
+
+const PRCreateCancelled = "cancelled"
+
+type GitHubLogin struct{}
+type GitHubLogout struct{}
+
+const GitHubSignInLabel = "Sign In to GitHub…"
+
+type SetPRSort struct{ Sort ChangesSort }
+type SetPRHideReviewed struct{ On bool }
+type SetPRHideGenerated struct{ On bool }
+type SetPRHideIdentical struct{ On bool }
+type SetPRTree struct{ On bool }
+
+func (OpenPR) isCommand()             {}
+func (LeavePR) isCommand()            {}
+func (SetPRTab) isCommand()           {}
+func (ClosePRTab) isCommand()         {}
+func (OpenBranchReview) isCommand()   {}
+func (CloseBranchReview) isCommand()  {}
+func (SetBranchBase) isCommand()      {}
+func (SelectBranchFile) isCommand()   {}
+func (SelectPRFile) isCommand()       {}
+func (SetCommitScope) isCommand()     {}
+func (RefreshPRs) isCommand()         {}
+func (PRAction) isCommand()           {}
+func (CreatePR) isCommand()           {}
+func (CancelCreatePR) isCommand()     {}
+func (GitHubLogin) isCommand()        {}
+func (GitHubLogout) isCommand()       {}
+func (SetPRSort) isCommand()          {}
+func (SetPRHideReviewed) isCommand()  {}
+func (SetPRHideGenerated) isCommand() {}
+func (SetPRHideIdentical) isCommand() {}
+func (SetPRTree) isCommand()          {}
+
+type PROpened struct {
+	WorktreeID ID
+	Number     int
+}
+
+type PRChanged struct{ WorktreeID ID }
+
+type PRRefreshRequested struct{ WorktreeID ID }
+
+type PRActionRequested struct{ Action PRAction }
+
+type PRCreateRequested struct{ Create CreatePR }
+type PRCreateCancelRequested struct{ WorktreeID ID }
+
+type GitHubLoginRequested struct{}
+type GitHubLogoutRequested struct{}
+
+type BranchReviewRequested struct{ WorktreeID ID }
+
+func (PROpened) isEvent()                {}
+func (PRChanged) isEvent()               {}
+func (PRRefreshRequested) isEvent()      {}
+func (PRActionRequested) isEvent()       {}
+func (PRCreateRequested) isEvent()       {}
+func (PRCreateCancelRequested) isEvent() {}
+func (GitHubLoginRequested) isEvent()    {}
+func (GitHubLogoutRequested) isEvent()   {}
+func (BranchReviewRequested) isEvent()   {}
+
+func (a *applier) applyPR(cmd Command) error {
+	switch c := cmd.(type) {
+	case OpenPR:
+		sp, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if c.Number <= 0 {
+			return ValidationError{"no pull request number"}
+		}
+		if wt.PR.Number != c.Number {
+			wt.PR.Number, wt.PR.Selected, wt.PR.InDiff, wt.PR.Scope = c.Number, "", false, CommitScope{}
+			a.retitleDiffTab(wt)
+		}
+		switch c.As {
+		case TabPR:
+			wt.PR.Other, wt.PR.Tab = c.Number, TabPR
+		case TabBranch, TabAuto:
+			wt.PR.Tab = TabBranch
+		default:
+			return ValidationError{"unknown tab " + string(c.As)}
+		}
+		a.emit(PRChanged{wt.ID})
+		a.emit(PROpened{WorktreeID: wt.ID, Number: c.Number})
+		if c.Quiet {
+			return nil
+		}
+		tab := prTabOf(wt)
+		if tab == nil {
+			t := Tab{ID: a.s.newID("tab"), Title: PRTabTitle(c.Number, c.Title)}
+			a.addTab(wt, t, PanePR, "", "")
+			if t2 := prTabOf(wt); t2 != nil {
+				t2.only().PR = c.Number
+			}
+			a.atThread(t.ID, c.At, false)
+			return nil
+		}
+		here := a.atPlaceOf(tab.ID) && tab.only().PR == c.Number
+		if tab.only().PR != c.Number || !tab.Renamed {
+			tab.only().PR = c.Number
+			tab.Renamed = false
+			tab.Title = PRTabTitle(c.Number, c.Title)
+			a.emit(Renamed{tab.ID})
+		}
+		a.setSelection(sp.ID, wt.ID, tab.ID)
+		a.atThread(tab.ID, c.At, here)
+		return nil
+	case LeavePR:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		wt.PR = PRView{Tab: TabList, Branch: wt.PR.Branch}
+		a.retitleDiffTab(wt)
+		a.notePRTab(wt)
+		a.emit(PRChanged{wt.ID})
+		return nil
+	case SetPRTab:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		switch c.Tab {
+		case TabList, TabBranch, TabPR:
+		default:
+			return ValidationError{"unknown tab " + string(c.Tab)}
+		}
+		wt.PR.Tab = c.Tab
+		a.notePRTab(wt)
+		a.emit(PRChanged{wt.ID})
+		return nil
+	case ClosePRTab:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if wt.PR.Number != 0 && wt.PR.Number == wt.PR.Other {
+			wt.PR.Number, wt.PR.Selected, wt.PR.InDiff = 0, "", false
+			a.retitleDiffTab(wt)
+		}
+		wt.PR.Other = 0
+		if wt.PR.Tab == TabPR {
+			wt.PR.Tab = TabBranch
+		}
+		a.emit(PRChanged{wt.ID})
+		return nil
+	case OpenBranchReview:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		wt.PR.Branch.Open, wt.PR.Tab = true, TabBranch
+		a.emit(PRChanged{wt.ID})
+		a.emit(BranchReviewRequested{wt.ID})
+		return nil
+	case CloseBranchReview:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		wt.PR.Branch.Open, wt.PR.Branch.InDiff = false, false
+		a.retitleDiffTab(wt)
+		a.emit(PRChanged{wt.ID})
+		return nil
+	case SetBranchBase:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		wt.PR.Branch.Base = strings.TrimSpace(c.Base)
+		a.emit(PRChanged{wt.ID})
+		a.emit(BranchReviewRequested{wt.ID})
+		return nil
+	case SelectBranchFile:
+		sp, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if !wt.PR.Branch.Open {
+			return ValidationError{"no branch review open"}
+		}
+		p := strings.TrimSpace(c.Path)
+		if p == "" {
+			return ValidationError{"no file selected"}
+		}
+		wt.PR.Branch.Selected, wt.PR.Branch.InDiff, wt.PR.InDiff = p, true, false
+		a.emit(PRChanged{wt.ID})
+		return a.showDiffTab(sp, wt, BranchDiffTabPrefix+path.Base(p), c.Open, c.Browse)
+	case SetCommitScope:
+		_, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if c.Branch {
+			wt.PR.Branch.Scope = c.Scope
+		} else {
+			wt.PR.Scope = c.Scope
+		}
+		a.emit(PRChanged{wt.ID})
+		return nil
+	case SelectPRFile:
+		sp, wt := a.s.worktree(c.WorktreeID)
+		if wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if wt.PR.Number == 0 {
+			return ValidationError{"no pull request open"}
+		}
+		p := strings.TrimSpace(c.Path)
+		if p == "" {
+			return ValidationError{"no file selected"}
+		}
+		wt.PR.Selected, wt.PR.InDiff, wt.PR.Branch.InDiff = p, true, false
+		a.emit(PRChanged{wt.ID})
+		tab := diffTabOf(wt)
+		if tab == nil {
+			if !c.Open {
+				return nil
+			}
+			t := Tab{ID: a.s.newID("tab"), Title: PRDiffTabPrefix(wt.PR.Number) + path.Base(p)}
+			a.addTab(wt, t, PaneDiff, "", "")
+			return nil
+		}
+		a.retitleDiffTab(wt)
+		if c.Open {
+			a.selectPlace(sp.ID, wt.ID, tab.ID, c.Browse)
+		}
+		return nil
+	case RefreshPRs:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		a.emit(PRRefreshRequested{c.WorktreeID})
+		return nil
+	case PRAction:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if c.Number <= 0 {
+			return ValidationError{"no pull request number"}
+		}
+		switch c.Kind {
+		case PRComment, PRReply:
+			if strings.TrimSpace(c.Body) == "" {
+				return ValidationError{"comment must not be empty"}
+			}
+			if c.Kind == PRReply && c.ThreadID == "" {
+				return ValidationError{"no thread to reply to"}
+			}
+		case PRResolve:
+			if c.ThreadID == "" {
+				return ValidationError{"no thread to resolve"}
+			}
+		case PRRequestChanges:
+			if strings.TrimSpace(c.Body) == "" {
+				return ValidationError{"say what should change"}
+			}
+		case PRMerge, PRAutoMerge:
+			if c.Method == "" {
+				return ValidationError{"no merge method"}
+			}
+		case PRStackWith:
+			if c.Parent <= 0 || c.Parent == c.Number {
+				return ValidationError{"no pull request to stack on"}
+			}
+		case PRRequestReview:
+			if len(c.Reviewers) == 0 {
+				return ValidationError{"no reviewer to ask"}
+			}
+		case PRApprove, PRSubmitComment, PRStartReview, PRReady, PRRebaseStack, PRUnstack, PRAutoMergeOff, PRUpdateBranch:
+		default:
+			return ValidationError{"unknown pull request action"}
+		}
+		a.emit(PRActionRequested{Action: c})
+		return nil
+	case CreatePR:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if strings.TrimSpace(c.Title) == "" {
+			return ValidationError{"title must not be empty"}
+		}
+		if strings.TrimSpace(c.Base) == "" {
+			return ValidationError{"base branch must not be empty"}
+		}
+		a.emit(PRCreateRequested{Create: c})
+		return nil
+	case CancelCreatePR:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		a.emit(PRCreateCancelRequested{WorktreeID: c.WorktreeID})
+		return nil
+	case GitHubLogin:
+		a.emit(GitHubLoginRequested{})
+		return nil
+	case GitHubLogout:
+		a.emit(GitHubLogoutRequested{})
+		return nil
+	case SetPRSort:
+		a.s.Settings.PRSort = c.Sort
+		a.emit(SettingsChanged{})
+		return nil
+	case SetPRHideReviewed:
+		a.s.Settings.PRShowReviewed = !c.On
+		a.emit(SettingsChanged{})
+		return nil
+	case SetPRHideGenerated:
+		a.s.Settings.PRShowGenerated = !c.On
+		a.emit(SettingsChanged{})
+		return nil
+	case SetPRHideIdentical:
+		a.s.Settings.PRShowIdentical = !c.On
+		a.emit(SettingsChanged{})
+		return nil
+	case SetPRTree:
+		a.s.Settings.PRTree = c.On
+		a.emit(SettingsChanged{})
+		return nil
+	}
+	return ErrUnknownCommand
+}
+
+func (a *applier) retitleDiffTab(wt *Worktree) {
+	tab := diffTabOf(wt)
+	if tab == nil || tab.Renamed {
+		return
+	}
+	title := ""
+	switch {
+	case wt.PR.Branch.InDiff && wt.PR.Branch.Selected != "":
+		title = BranchDiffTabPrefix + path.Base(wt.PR.Branch.Selected)
+	case wt.PR.InDiff && wt.PR.Number > 0 && wt.PR.Selected != "":
+		title = PRDiffTabPrefix(wt.PR.Number) + path.Base(wt.PR.Selected)
+	case wt.Changes.Selected != "":
+		title = DiffTabPrefix + path.Base(wt.Changes.Selected)
+	default:
+		title = strings.TrimSuffix(DiffTabPrefix, ": ")
+	}
+	if title != "" && title != tab.Title {
+		tab.Title = title
+		a.emit(Renamed{tab.ID})
+	}
+}
+
+func (a *applier) showDiffTab(sp *Space, wt *Worktree, title string, open, browse bool) error {
+	tab := diffTabOf(wt)
+	if tab == nil {
+		if !open {
+			return nil
+		}
+		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: title}, PaneDiff, "", "")
+		return nil
+	}
+	a.retitleDiffTab(wt)
+	if open {
+		a.selectPlace(sp.ID, wt.ID, tab.ID, browse)
+	}
+	return nil
+}
+
+func prTabOf(wt *Worktree) *Tab {
+	for i := range wt.Tabs {
+		t := &wt.Tabs[i]
+		if t.Kind() == PanePR {
+			return t
+		}
+	}
+	return nil
+}
+
+func (s *State) PRTab(worktreeID ID) (Tab, bool) {
+	_, wt := s.worktree(worktreeID)
+	if wt == nil {
+		return Tab{}, false
+	}
+	if t := prTabOf(wt); t != nil {
+		return *t, true
+	}
+	return Tab{}, false
+}
+
+func (a *applier) atThread(tabID, at ID, here bool) {
+	if at == "" {
+		return
+	}
+	if here {
+		_ = a.navJump(NavJump{TabID: tabID, Anchor: at})
+		return
+	}
+	if a.atPlaceOf(tabID) {
+		a.s.Nav.Places[a.s.Nav.Cursor].Anchor = at
+	}
+}

@@ -1,0 +1,1633 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/concierge"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/secrets"
+)
+
+type shipArgs struct {
+	Commit *shipCommitArg `json:"commit"`
+	Push   *struct {
+		Remote         string `json:"remote"`
+		Branch         string `json:"branch"`
+		ForceWithLease string `json:"force_with_lease"`
+	} `json:"push"`
+	OpenPR *openPRArg `json:"open_pr"`
+	Merge  *struct {
+		When   string `json:"when"`
+		Bypass bool   `json:"bypass"`
+		Method string `json:"method"`
+	} `json:"merge"`
+	Replies []struct {
+		Note string `json:"note"`
+		Text string `json:"text"`
+	} `json:"replies"`
+	Comment  []commentArg `json:"comment"`
+	LeaveOut []struct {
+		Path string `json:"path"`
+		Why  string `json:"why"`
+	} `json:"leave_out"`
+	step          stepArgs
+	pullFirst     bool
+	pushImportant []importantArg
+}
+
+type openPRArg struct {
+	Title     string   `json:"title"`
+	Body      string   `json:"body"`
+	Base      string   `json:"base"`
+	Draft     bool     `json:"draft"`
+	HeadRepo  string   `json:"head_repo"`
+	Reviewers []string `json:"reviewers"`
+}
+
+type shipCommitArg struct {
+	Message string   `json:"message"`
+	Files   []string `json:"files"`
+	Hunks   []struct {
+		Path  string `json:"path"`
+		Lines string `json:"lines"`
+	} `json:"hunks"`
+	Generated []generatedArg `json:"generated"`
+	Important []importantArg `json:"important"`
+}
+
+type generatedArg struct {
+	Paths   []string `json:"paths"`
+	Command string   `json:"command"`
+}
+
+func (a shipArgs) leaveOut() map[string]string {
+	if len(a.LeaveOut) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(a.LeaveOut))
+	for _, l := range a.LeaveOut {
+		out[strings.TrimPrefix(strings.TrimSpace(l.Path), "./")] = strings.TrimSpace(l.Why)
+	}
+	return out
+}
+
+type shipSeen struct {
+	sp         core.Space
+	wt         core.Worktree
+	dir, root  string
+	caller     core.ID
+	by         string
+	edited     []string
+	notSecrets []string
+	userEdited []string
+	agent      core.ID
+	made       []core.MadeCommit
+	target     gitdiff.Target
+	token      string
+	list       PRList
+	listed     bool
+	review     reviewSetup
+	prBase     string
+	parent     *parentOut
+	drafts     []string
+}
+
+type shipRead struct {
+	git                 git.Repo
+	branch, head        string
+	base                string
+	baseRef, baseRemote string
+	size                shipSize
+	baseKnown           bool
+	files               []gitdiff.File
+	pins                []core.PinnedFile
+	draft               []string
+	commits             []gitdiff.AgentCommit
+	merges              map[string]gitdiff.MergeFacts
+	made                map[string]string
+	mine                map[string]bool
+	approved            map[string]time.Time
+	mergeHead           string
+	identity            string
+	hooks               []string
+	signs               bool
+	commitFacts         []core.RowFact
+	generated           []core.GeneratedLabel
+
+	target     gitdiff.Target
+	targets    []core.PushChoice
+	remoteHead string
+	incoming   []gitdiff.OutCommit
+	rewritten  bool
+	pushFacts  []core.RowFact
+	pull       *core.PullCheck
+
+	host     string
+	baseRepo github.RepoFacts
+	headRepo github.RepoFacts
+	ghErr    error
+	prFacts  []core.RowFact
+	existing github.PR
+	exists   bool
+	rules    github.BranchRules
+	detail   github.Detail
+	replies  []core.ApprovalItem
+}
+
+func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
+	var args shipArgs
+	if err := decode(raw, &args); err != nil {
+		return nil, err
+	}
+	if args.Commit == nil && args.Push == nil && args.OpenPR == nil && args.Merge == nil {
+		return nil, errors.New("give at least one step: commit, push, open_pr or merge")
+	}
+	if len(args.Comment) > 0 && args.Push == nil {
+		return nil, errors.New("comment answers what the push sends and goes after it: give push too, or post with the comment tool")
+	}
+	for i, c := range args.Comment {
+		if c.Review != nil {
+			return nil, fmt.Errorf("comment %d: a review goes with the comment tool, not in ship", i+1)
+		}
+	}
+	if args.Commit != nil && strings.TrimSpace(args.Commit.Message) == "" {
+		return nil, errors.New("commit needs a message")
+	}
+	if args.Commit != nil {
+		if err := checkGeneratedArgs(args.Commit.Generated); err != nil {
+			return nil, err
+		}
+	}
+	for i, l := range args.LeaveOut {
+		if strings.TrimSpace(l.Path) == "" {
+			return nil, fmt.Errorf("leave_out %d: give the path of the change you leave out", i+1)
+		}
+		if strings.TrimSpace(l.Why) == "" {
+			return nil, fmt.Errorf("leave_out %d (%s): say why you leave it out, in a few words the user reads on the card", i+1, l.Path)
+		}
+	}
+	if args.OpenPR != nil && strings.TrimSpace(args.OpenPR.Title) == "" {
+		return nil, errors.New("open_pr needs a title")
+	}
+	if args.Merge != nil {
+		switch core.MergeWhen(args.Merge.When) {
+		case core.MergeReady, core.MergeNow:
+		default:
+			return nil, errors.New("merge.when is ready (auto-merge) or now")
+		}
+	}
+	var seen shipSeen
+	var refused error
+	if err := a.onLoop(ctx, func() { seen, refused = a.shipSnapshot(caller, args) }); err != nil {
+		return nil, err
+	}
+	if refused != nil {
+		return nil, refused
+	}
+	read, err := a.shipReads(ctx, seen, args)
+	if err != nil {
+		return nil, err
+	}
+	var out any
+	if err := a.onLoop(ctx, func() { out, err = a.stageShip(a.now(), caller, seen, args, read) }); err != nil {
+		return nil, err
+	}
+	return out, err
+}
+
+func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, error) {
+	if !caller.Agent() {
+		return shipSeen{}, errors.New("ship is for an agent in a worktree: it ships that worktree's work")
+	}
+	sp, wt, p, ok := a.State.Pane(caller.ID)
+	if !ok || p.Kind != core.PaneAgent {
+		return shipSeen{}, errors.New("this session is not an agent tab of the app")
+	}
+	if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller != caller.ID {
+		name := cmp.Or(other.CallerName, "another agent")
+		return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without shipping", name)
+	}
+	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller.ID, by: a.callerName(caller.ID),
+		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), userEdited: slices.Clone(wt.UserEdited),
+		review: a.reviewRules()}
+	seen.made = slices.Clone(wt.Made)
+	if parent := a.parentOf(wt); parent != nil && parent.PR > 0 {
+		seen.parent = parent
+	}
+	if ag, ok := a.State.AgentForPane(caller.ID); ok {
+		seen.edited = slices.Clone(ag.Edited)
+		seen.agent = ag.ID
+	}
+	if args.Push != nil {
+		seen.target = gitdiff.Target{Remote: cmp.Or(strings.TrimSpace(args.Push.Remote), seen.target.Remote), Branch: cmp.Or(strings.TrimSpace(args.Push.Branch), seen.target.Branch)}
+	} else if card, ok := a.State.ProposalOf(caller.ID); ok {
+		for _, it := range slices.Concat(card.Items, card.Next) {
+			if it.Kind == core.KindPush && it.Param("remote") != "" {
+				seen.target = gitdiff.Target{Remote: it.Param("remote"), Branch: cmp.Or(it.Param("branch"), seen.target.Branch)}
+			}
+		}
+	}
+	if card, ok := a.State.ProposalOf(caller.ID); ok && args.OpenPR == nil {
+		for _, it := range slices.Concat(card.Items, card.Next) {
+			if it.Kind == core.KindOpenPR && it.Param("base") != "" {
+				seen.prBase = it.Param("base")
+			}
+		}
+	}
+	if len(sp.Worktrees) > 0 {
+		seen.list, seen.listed = a.PullRequests(sp.Worktrees[0].ID)
+	}
+	if card, ok := a.State.ProposalOf(caller.ID); ok {
+		seen.drafts = draftPaths(card)
+	}
+	return seen, nil
+}
+
+func (a *App) checkPull(ctx context.Context, dir, head, onto string, paths []string) *core.PullCheck {
+	v, err := a.realAt(dir).RebaseCheck(ctx, git.RebaseCheck{Onto: git.Oid(onto), Upstream: git.Oid(onto), Tip: git.Oid(head), Paths: paths})
+	switch {
+	case errors.Is(err, git.ErrNoReplay):
+		return &core.PullCheck{Verdict: core.PullUnchecked, Why: err.Error(), Onto: onto}
+	case err != nil:
+		return &core.PullCheck{Verdict: core.PullFailed, Why: lastGitLine(err.Error()), Onto: onto}
+	case len(v.Conflicts) > 0:
+		return &core.PullCheck{Verdict: core.PullConflicts, Files: v.Conflicts, Onto: onto}
+	}
+	return &core.PullCheck{Verdict: core.PullClean, Onto: onto}
+}
+
+func pullRow(wt core.Worktree, r shipRead, byBento, heard bool, callee string) core.ApprovalItem {
+	t := r.target
+	check := *r.pull
+	check.ByBento = byBento
+	check.Heard = heard && check.Verdict == core.PullConflicts
+	in := foldIncoming(r.incoming)
+	row := core.ApprovalItem{Ref: core.RefPull, Kind: core.KindPull, Verb: "Pull",
+		Title:  "Pull " + pullCount(in) + " from " + t.String(),
+		Detail: "rebases onto them, then the push sends the branch",
+		Step:   &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: t.Remote, Branch: t.Branch}, Sha: r.head, RemoteHead: r.remoteHead, Pull: &check, Overwrites: in}}
+	row.Problem = core.PullProblem(&check, callee)
+	return row
+}
+
+func foldIncoming(incoming []gitdiff.OutCommit) []core.OriginCommit {
+	byOID := map[string]gitdiff.OutCommit{}
+	for _, c := range incoming {
+		byOID[c.OID] = c
+	}
+	reach := func(from string) map[string]bool {
+		seen := map[string]bool{}
+		stack := []string{from}
+		for len(stack) > 0 {
+			oid := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			c, ok := byOID[oid]
+			if !ok || seen[oid] {
+				continue
+			}
+			seen[oid] = true
+			stack = append(stack, c.Parents...)
+		}
+		return seen
+	}
+	brought := map[string]bool{}
+	nested := map[string][]core.OriginCommit{}
+	for _, c := range incoming {
+		if len(c.Parents) < 2 || brought[c.OID] {
+			continue
+		}
+		first := reach(c.Parents[0])
+		mine := map[string]bool{}
+		for _, p := range c.Parents[1:] {
+			for oid := range reach(p) {
+				if !first[oid] && !brought[oid] {
+					mine[oid] = true
+				}
+			}
+		}
+		for _, o := range incoming {
+			if mine[o.OID] {
+				brought[o.OID] = true
+				nested[c.OID] = append(nested[c.OID], originOf(o))
+			}
+		}
+	}
+	var out []core.OriginCommit
+	for _, c := range incoming {
+		if brought[c.OID] {
+			continue
+		}
+		oc := originOf(c)
+		if len(c.Parents) > 1 {
+			oc.Merge, oc.Brings = true, nested[c.OID]
+		}
+		out = append(out, oc)
+	}
+	return out
+}
+
+func originOf(c gitdiff.OutCommit) core.OriginCommit {
+	return core.OriginCommit{Short: c.Short, Subject: c.Subject, Author: c.Author, When: c.When}
+}
+
+func pullCount(in []core.OriginCommit) string {
+	var merges []core.OriginCommit
+	plain := 0
+	for _, c := range in {
+		if c.Merge {
+			merges = append(merges, c)
+		} else {
+			plain++
+		}
+	}
+	if len(merges) == 0 {
+		return plural(plain, "commit", "commits")
+	}
+	var brings []core.OriginCommit
+	for _, m := range merges {
+		brings = append(brings, m.Brings...)
+	}
+	what := plural(len(brings), "commit", "commits")
+	if prs := core.BringsPRs(brings); prs == len(brings) && prs > 0 {
+		what = plural(prs, "PR", "PRs")
+	}
+	s := plural(len(merges), "merge", "merges")
+	if len(merges) == 1 {
+		if name := mergedName(merges[0].Subject); name != "" {
+			s += " of " + name
+		}
+	}
+	s += " (" + what + ")"
+	if plain > 0 {
+		s += " and " + plural(plain, "commit", "commits")
+	}
+	return s
+}
+
+func mergedName(subject string) string {
+	for _, kind := range []string{"Merge remote-tracking branch '", "Merge branch '"} {
+		if _, after, ok := strings.Cut(subject, kind); ok {
+			if name, _, ok := strings.Cut(after, "'"); ok {
+				if _, short, ok := strings.Cut(name, "/"); ok && kind == "Merge remote-tracking branch '" {
+					return short
+				}
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+func flatIncoming(in []core.OriginCommit) []core.OriginCommit {
+	var out []core.OriginCommit
+	for _, c := range in {
+		out = append(out, c)
+		out = append(out, c.Brings...)
+	}
+	return out
+}
+
+func draftPaths(card core.ApprovalCard) []string {
+	var paths []string
+	for _, it := range slices.Concat(card.Items, card.Next) {
+		if it.Kind != core.KindCommit || it.Off || it.Result == core.ResultDone || it.Step == nil {
+			continue
+		}
+		for _, f := range it.Step.Files {
+			if it.CommitDraft().Ticked(f, true) && !slices.Contains(paths, f) {
+				paths = append(paths, f)
+			}
+		}
+	}
+	return paths
+}
+
+func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRead, error) {
+	r := shipRead{target: s.target, git: a.gitAt(s.dir)}
+	ch, err := gitdiff.Status(ctx, r.git)
+	if err != nil {
+		return r, fmt.Errorf("reading the worktree's status: %w", err)
+	}
+	if r.head = ch.Head; r.head == "" {
+		return r, fmt.Errorf("reading HEAD: %w", git.ErrNoCommits)
+	}
+	r.branch = s.wt.Branch
+	if ch.Branch != "" {
+		r.branch = ch.Branch
+	}
+	r.files = ch.Files
+	merging := false
+	if ch.Open != "" && args.Commit != nil {
+		if ch.Open != gitdiff.OpenMerge {
+			return r, fmt.Errorf("a %s is open in the worktree: finish or abort it before shipping", ch.Open)
+		}
+		if files := conflicted(ch); len(files) > 0 {
+			return r, fmt.Errorf("the merge in progress has conflicts in %s: resolve them and git add them, then stage the commit", strings.Join(files, ", "))
+		}
+		r.mergeHead, merging = gitdiff.RefHead(ctx, r.git, "MERGE_HEAD"), true
+		for _, f := range ch.Files {
+			r.draft = append(r.draft, f.Path)
+		}
+	}
+	r.base, r.baseKnown = s.wt.PR.Branch.Base, s.wt.PR.Branch.Base != ""
+	if r.base == "" && s.parent != nil {
+		r.base, r.baseKnown = s.parent.Branch, true
+	}
+	if r.base == "" {
+		r.base = cmp.Or(s.list.Info.DefaultBranch, a.defaultBranchOf(s.dir), "main")
+	}
+	if args.Push != nil || args.OpenPR != nil || args.Merge != nil {
+		_ = gitdiff.FetchBranch(ctx, r.git, s.target)
+	}
+	r.readCommits(s)
+	if args.Commit != nil && !merging {
+		if err := a.shipCommitReads(s, args, &r); err != nil {
+			return r, err
+		}
+	}
+	if args.Push != nil || args.OpenPR != nil || args.Merge != nil {
+		r.remoteHead = s.target.Head(ctx, r.git)
+		r.incoming, r.rewritten, _ = gitdiff.Apart(ctx, r.git, r.branch, r.head, r.remoteHead)
+		if len(r.incoming) > 0 && !r.rewritten && args.Push != nil && args.Push.ForceWithLease == "" {
+			paths := slices.Clone(s.drafts)
+			for _, f := range r.draft {
+				if !slices.Contains(paths, f) {
+					paths = append(paths, f)
+				}
+			}
+			r.pull = a.checkPull(ctx, s.dir, r.head, r.remoteHead, paths)
+		}
+	}
+	if args.Push != nil || args.OpenPR != nil || args.Merge != nil {
+		if err := a.shipGitHubReads(ctx, s, args, &r); err != nil {
+			return r, err
+		}
+		a.shipBase(ctx, s, &r)
+	}
+	if args.Push != nil {
+		r.targets = a.pushChoices(ctx, s, &r)
+	}
+	if err := checkImportantPaths(ctx, &r, args); err != nil {
+		return r, err
+	}
+	r.size = readShipSize(a.Files, ctx, r.git, s.dir, s.review.withSpace(a.Files, s.root).patterns(loadGitattributes(a.Files, ctx, r.git, s.dir)), &r)
+	if len(args.Comment) > 0 {
+		repo, _ := linkRepo(r.baseRepo.Name)
+		for i, c := range args.Comment {
+			c.Space = string(s.sp.ID)
+			row, err := a.commentRow(ctx, s.token, c, commentSeen{space: s.sp, repo: repo})
+			if err != nil {
+				return r, fmt.Errorf("comment %d: %w", i+1, err)
+			}
+			r.replies = append(r.replies, row)
+		}
+	}
+	return r, nil
+}
+
+func (a *App) shipBase(ctx context.Context, s shipSeen, r *shipRead) {
+	before := r.baseRef
+	at := gitdiff.RefHead(ctx, r.git, before)
+	r.baseRemote = a.baseRemote(s.dir, r.baseRepo)
+	_ = gitdiff.FetchBranch(ctx, r.git, gitdiff.Target{Remote: r.baseRemote, Branch: r.base})
+	if ref := r.baseRefIn(ctx, r.git); ref != before || gitdiff.RefHead(ctx, r.git, ref) != at {
+		r.readCommits(s)
+	}
+}
+
+func (a *App) baseRemote(dir string, repo github.RepoFacts) string {
+	if repo.Name == "" {
+		return "origin"
+	}
+	for _, rf := range a.remotesOf(dir) {
+		if rf.Host == "" && strings.EqualFold(rf.Repo, repo.Name) {
+			return rf.Name
+		}
+	}
+	return "origin"
+}
+
+func (r *shipRead) baseRefIn(ctx context.Context, repo git.Facts) string {
+	ref := "refs/remotes/" + cmp.Or(r.baseRemote, "origin") + "/" + r.base
+	if gitdiff.RefHead(ctx, repo, ref) == "" {
+		return r.base
+	}
+	return ref
+}
+
+func (r *shipRead) readCommits(s shipSeen) {
+	ctx := context.Background()
+	baseRef := r.baseRefIn(ctx, r.git)
+	r.baseRef = baseRef
+	r.commits, _ = gitdiff.BranchCommits(ctx, r.git, r.head, baseRef, s.target)
+	for _, m := range s.made {
+		if r.made == nil {
+			r.made, r.mine = map[string]string{}, map[string]bool{}
+		}
+		r.made[m.OID] = m.By
+		r.mine[m.OID] = m.Agent != "" && m.Agent == s.agent
+		if !m.Approved.IsZero() {
+			if r.approved == nil {
+				r.approved = map[string]time.Time{}
+			}
+			r.approved[m.OID] = m.Approved
+		}
+	}
+	for _, c := range r.commits {
+		if c.Pushed || !c.Merge() {
+			continue
+		}
+		if m, err := gitdiff.MergeFactsOf(ctx, realOf(r.git), c.OID); err == nil {
+			if r.merges == nil {
+				r.merges = map[string]gitdiff.MergeFacts{}
+			}
+			r.merges[c.OID] = m
+		}
+	}
+}
+
+func (a *App) shipCommitReads(s shipSeen, args shipArgs, r *shipRead) error {
+	byPath := map[string]gitdiff.File{}
+	for _, f := range r.files {
+		byPath[f.Path] = f
+	}
+	want := args.Commit.Files
+	leave := args.leaveOut()
+	var held []string
+	for _, p := range want {
+		p = strings.TrimPrefix(strings.TrimSpace(p), "./")
+		if _, out := leave[p]; out {
+			return fmt.Errorf("%s is in commit.files and in leave_out: take it, or leave it out", p)
+		}
+	}
+	for p := range leave {
+		if _, ok := byPath[p]; !ok {
+			return fmt.Errorf("leave_out: %s has no uncommitted change (get_changes lists them)", p)
+		}
+	}
+	if len(want) == 0 {
+		for _, f := range r.files {
+			if _, out := leave[f.Path]; out {
+				continue
+			}
+			if f.Kind == gitdiff.Untracked && review.HoldBack(f.Path, f.Size, f.Binary, f.NewMode) != "" {
+				held = append(held, f.Path)
+				continue
+			}
+			want = append(want, f.Path)
+		}
+	}
+	if !core.IsShipCaller(s.caller) {
+		want = slices.DeleteFunc(want, func(p string) bool {
+			return slices.Contains(s.userEdited, strings.TrimPrefix(strings.TrimSpace(p), "./"))
+		})
+	}
+	hunks := map[string]map[string]bool{}
+	for _, h := range args.Commit.Hunks {
+		f, ok := byPath[strings.TrimPrefix(h.Path, "./")]
+		if !ok {
+			return fmt.Errorf("hunks: %s has no uncommitted change", h.Path)
+		}
+		ids, err := hunksOnLines(r.git, f.Path, h.Lines)
+		if err != nil {
+			return err
+		}
+		if hunks[f.Path] == nil {
+			hunks[f.Path] = map[string]bool{}
+		}
+		for id := range ids {
+			hunks[f.Path][id] = true
+		}
+		if !slices.Contains(want, f.Path) && !(!core.IsShipCaller(s.caller) && slices.Contains(s.userEdited, f.Path)) {
+			want = append(want, f.Path)
+		}
+	}
+	if !core.IsShipCaller(s.caller) {
+		for p := range hunks {
+			if slices.Contains(s.userEdited, p) {
+				delete(hunks, p)
+			}
+		}
+	}
+	var whole []string
+	for _, p := range want {
+		p = strings.TrimPrefix(strings.TrimSpace(p), "./")
+		f, ok := byPath[p]
+		if !ok {
+			return fmt.Errorf("files: %s has no uncommitted change (get_changes lists them)", p)
+		}
+		r.draft = append(r.draft, p)
+		if f.OldPath != "" && !slices.Contains(r.draft, f.OldPath) {
+			r.draft = append(r.draft, f.OldPath)
+		}
+		if hunks[p] == nil {
+			whole = append(whole, p)
+			if f.OldPath != "" {
+				whole = append(whole, f.OldPath)
+			}
+		}
+	}
+	if len(r.draft) == 0 && len(r.commits) == 0 {
+		if len(r.files) > 0 {
+			return errors.New("there is nothing to commit: every change is left out, or the user's own (they changed it by hand, and tick it in themselves)")
+		}
+		return errors.New("there is nothing to commit: the worktree has no change")
+	}
+	ctx := context.Background()
+	pins, err := gitdiff.PinFiles(a.Files, ctx, r.git, s.dir, whole)
+	if err != nil {
+		return fmt.Errorf("reading the files: %w", err)
+	}
+	for p, ids := range hunks {
+		pin, err := gitdiff.PinHunks(ctx, r.git, p, ids)
+		if err != nil {
+			return err
+		}
+		pins = append(pins, pin)
+	}
+	for _, p := range pins {
+		r.pins = append(r.pins, core.PinnedFile{Path: p.Path, Blob: p.Blob, Mode: p.Mode, Gone: p.Gone})
+	}
+	slices.SortFunc(r.pins, func(x, y core.PinnedFile) int { return strings.Compare(x.Path, y.Path) })
+	for _, p := range held {
+		r.commitFacts = append(r.commitFacts, core.RowFact{Kind: core.FactHeldBack, Text: "Left out: " + p + " " + string(review.HoldBack(p, byPath[p].Size, byPath[p].Binary, byPath[p].NewMode)), Path: p})
+	}
+	r.identity, _ = gitdiff.Identity(ctx, r.git)
+	r.hooks = gitdiff.CommitHooks(a.Files, ctx, r.git)
+	r.signs = gitdiff.Signs(ctx, r.git)
+	if r.identity != "" {
+		r.commitFacts = append(r.commitFacts, core.RowFact{Kind: core.FactIdentity, Text: "Committed as " + r.identity})
+	}
+	if waits := commitWaits(r.hooks, r.signs); waits != "" {
+		r.commitFacts = append(r.commitFacts, core.RowFact{Kind: core.FactWaits, Text: waits})
+	}
+	r.commitFacts = append(r.commitFacts, a.shipFileFacts(s, r)...)
+	if len(args.Commit.Generated) > 0 {
+		r.generated = checkGenerated(a.Files, ctx, r.git, s.dir, args.Commit.Generated, generatedCandidates(ctx, r.git, r))
+		if f, ok := generatedFact(s.by, r.generated); ok {
+			r.commitFacts = append(r.commitFacts, f)
+		}
+	}
+	return nil
+}
+
+func commitWaits(hooks []string, signs bool) string {
+	var parts []string
+	if len(hooks) > 0 {
+		parts = append(parts, "runs "+strings.Join(hooks, ", "))
+	}
+	if signs {
+		parts = append(parts, "signs the commit (your key may ask)")
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "The commit " + strings.Join(parts, " and ") + ": it waits as long as they do."
+}
+
+func (a *App) shipFileFacts(s shipSeen, r *shipRead) []core.RowFact {
+	var facts []core.RowFact
+	byPath := map[string]gitdiff.File{}
+	for _, f := range r.files {
+		byPath[f.Path] = f
+	}
+	ctx := context.Background()
+	filters, _ := gitdiff.Filters(ctx, r.git, r.draft)
+	var scanned []string
+	for _, p := range r.draft {
+		if f := byPath[p]; f.Kind != gitdiff.Deleted && !f.Binary {
+			scanned = append(scanned, p)
+		}
+	}
+	diffs, diffsErr := gitdiff.Diffs(ctx, r.git, scanned)
+	scan := secrets.Default()
+	total := 0
+	for _, p := range r.draft {
+		if f := byPath[p]; f.Kind != gitdiff.Deleted && !f.Binary {
+			total += max(f.Added, 0)
+		}
+	}
+	progress := a.scanProgress(s.wt.ID, s.caller, total)
+	defer progress.end()
+	for _, p := range r.draft {
+		f := byPath[p]
+		if len(s.edited) > 0 && !wroteIt(s.edited, s.dir, p) {
+			facts = append(facts, core.RowFact{Kind: core.FactNotTheirs, Text: p + " was not written by " + s.by, Path: p})
+		}
+		if filters[p] == "lfs" {
+			facts = append(facts, core.RowFact{Kind: core.FactLFS, Text: p + " goes through Git LFS: the pre-push hook uploads it", Path: p})
+		}
+		if f.NewMode == "160000" || f.OldMode == "160000" {
+			facts = append(facts, core.RowFact{Kind: core.FactSubmodule, Text: p + " is a submodule: the commit moves it to another commit", Warn: true, Path: p})
+		}
+		if f.Size > gitdiff.TooBig {
+			facts = append(facts, core.RowFact{Kind: core.FactBigFile, Text: fmt.Sprintf("%s is %d MB: GitHub refuses files over 100 MB", p, f.Size>>20), Warn: true, Path: p})
+		}
+		if f.Kind == gitdiff.Deleted || f.Binary {
+			continue
+		}
+		d, ok := diffs[p]
+		if diffsErr != nil || !ok {
+			continue
+		}
+		var lines []secrets.Line
+		for _, h := range d.Hunks {
+			for _, l := range h.Lines {
+				if l.Kind == gitdiff.AddedLine {
+					lines = append(lines, secrets.Line{N: l.NewNo, Text: l.Text})
+				}
+			}
+		}
+		hits := scan.Scan(p, lines)
+		progress.read(max(f.Added, 0))
+		for _, hit := range hits {
+			if slices.Contains(s.notSecrets, hit.Fingerprint) {
+				continue
+			}
+			where := p
+			if hit.Line > 0 {
+				where += ":" + strconv.Itoa(hit.Line)
+			}
+			facts = append(facts, core.RowFact{Kind: core.FactSecret, Text: secrets.Words(hit) + ": " + where, Warn: true, Path: p, Line: hit.Line, Key: hit.Fingerprint, Offer: core.OfferNotASecret})
+		}
+	}
+	return facts
+}
+
+func wroteIt(edited []string, dir, p string) bool {
+	for _, e := range edited {
+		if e == p || strings.HasSuffix(e, "/"+p) || path.Join(dir, p) == e {
+			return true
+		}
+	}
+	return false
+}
+
+func hunksOnLines(g git.Changes, p, lines string) (map[string]bool, error) {
+	from, to, err := lineRange(lines)
+	if err != nil {
+		return nil, fmt.Errorf("hunks: %s: %w", p, err)
+	}
+	d, err := gitdiff.Diff(context.Background(), g, p, gitdiff.AgainstHead)
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, h := range d.Hunks {
+		end := h.NewStart + max(h.NewLines, 1) - 1
+		if h.NewStart <= to && end >= from {
+			ids[h.ID] = true
+		}
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("hunks: %s has no change on lines %s", p, lines)
+	}
+	return ids, nil
+}
+
+func lineRange(s string) (int, int, error) {
+	a, b, ok := strings.Cut(strings.TrimSpace(s), "-")
+	from, err := strconv.Atoi(strings.TrimSpace(a))
+	if err != nil {
+		return 0, 0, errors.New("lines is \"10-20\" or one line, \"12\"")
+	}
+	to := from
+	if ok {
+		if to, err = strconv.Atoi(strings.TrimSpace(b)); err != nil || to < from {
+			return 0, 0, errors.New("lines is \"10-20\" or one line, \"12\"")
+		}
+	}
+	return from, to, nil
+}
+
+func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r *shipRead) error {
+	targetRepo, err := a.remoteRepo(s.dir, s.target.Remote)
+	if err != nil {
+		if args.OpenPR != nil || args.Merge != nil {
+			return fmt.Errorf("%s is not a GitHub repository: %w", s.target.Remote, err)
+		}
+		return nil
+	}
+	r.host = targetRepo.Host
+	if r.host != "" && r.host != "github.com" {
+		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactHost, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
+		if args.OpenPR != nil || args.Merge != nil {
+			return fmt.Errorf("%s isn't supported yet: ship can commit and push there, but not open or merge a pull request", r.host)
+		}
+		return nil
+	}
+	if s.token == "" {
+		if args.OpenPR != nil || args.Merge != nil {
+			return errors.New("not signed in to GitHub; ask the user to sign in (Sign In to GitHub… in Settings › GitHub or the Pull Requests window)")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	c := a.client(s.token)
+	baseRepo, err := a.repoOf(s.root)
+	if err != nil {
+		return fmt.Errorf("the space's origin is not a GitHub repository: %w", err)
+	}
+	if r.baseRepo, err = c.Repository(ctx, baseRepo); err != nil {
+		r.ghErr = err
+		return fmt.Errorf("GitHub did not answer about %s: %w", baseRepo, err)
+	}
+	if d := r.baseRepo.DefaultBranch; !r.baseKnown && d != "" && d != r.base {
+		r.base = d
+	}
+	r.headRepo = r.baseRepo
+	if targetRepo.Owner != baseRepo.Owner || targetRepo.Name != baseRepo.Name {
+		if r.headRepo, err = c.Repository(ctx, targetRepo); err != nil {
+			return fmt.Errorf("GitHub did not answer about %s: %w", targetRepo, err)
+		}
+	}
+	if args.OpenPR != nil && args.OpenPR.HeadRepo != "" && !strings.EqualFold(args.OpenPR.HeadRepo, r.headRepo.Name) {
+		return fmt.Errorf("open_pr.head_repo is %s, but the push goes to %s (%s): push to a remote of %s", args.OpenPR.HeadRepo, s.target.Remote, r.headRepo.Name, args.OpenPR.HeadRepo)
+	}
+	list := s.list
+	if !s.listed || list.Err != "" {
+		if info, prs, _, err := c.ListPRs(ctx, baseRepo); err == nil {
+			list = PRList{Info: info, PRs: prs}
+		}
+	}
+	for _, pr := range list.PRs {
+		if pr.HeadRef == s.target.Branch && (pr.HeadOwner == "" || strings.EqualFold(pr.HeadOwner, r.headRepo.Owner)) {
+			r.existing, r.exists = pr, true
+		}
+	}
+	if r.exists {
+		if d, err := c.PRDetail(ctx, baseRepo, r.existing.Number); err == nil {
+			r.detail = d
+		}
+	}
+	if args.Push != nil && !r.headRepo.CanPush {
+		if !(r.exists && r.detail.MaintainerCanModify && r.baseRepo.CanPush) {
+			return fmt.Errorf("you cannot push to %s (%s/%s): GitHub gives you no write access there. Push to a fork of yours and open the pull request from it", r.headRepo.Name, s.target.Remote, s.target.Branch)
+		}
+	}
+	if r.exists && !r.existing.OwnedBy(r.baseRepo.Viewer) {
+		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Changes %s's pull request #%d", r.existing.Author, r.existing.Number), Warn: true})
+	}
+	if args.OpenPR != nil && r.exists {
+		return fmt.Errorf("pull request #%d is open for %s already (pr_for_head): leave open_pr out, the push updates it", r.existing.Number, s.target)
+	}
+	if args.OpenPR == nil && s.prBase != "" {
+		r.base = s.prBase
+	}
+	if r.exists && r.existing.BaseRef != "" {
+		r.base = r.existing.BaseRef
+	}
+	if args.Merge != nil || args.OpenPR != nil {
+		base := r.base
+		if args.OpenPR != nil && args.OpenPR.Base != "" {
+			base = args.OpenPR.Base
+		}
+		if r.exists {
+			base = r.existing.BaseRef
+		}
+		r.base = base
+		if rules, err := c.Rules(ctx, baseRepo, base, r.baseRepo.CanAdmin); err == nil {
+			r.rules = rules
+		}
+		if r.exists {
+			r.rules.Bypass = r.detail.CanMergeAsAdmin && len(r.rules.Required) > 0
+		}
+		if args.Merge != nil && core.MergeWhen(args.Merge.When) == core.MergeNow && len(r.rules.Required) > 0 && !r.rules.Bypass {
+			return fmt.Errorf("you cannot bypass %s's rules (%s wants %s): propose merge with when: ready, or leave merge out", base, base, strings.Join(r.rules.Required, " and "))
+		}
+	}
+	return nil
+}
+
+func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.PushChoice {
+	facts := map[string]github.RepoFacts{}
+	for _, f := range []github.RepoFacts{r.baseRepo, r.headRepo} {
+		if f.Name != "" {
+			facts[strings.ToLower(f.Name)] = f
+		}
+	}
+	var c *github.Client
+	if s.token != "" {
+		c = a.client(s.token)
+	}
+	factsOf := func(repo github.Repo) (github.RepoFacts, bool) {
+		key := strings.ToLower(repo.String())
+		if f, ok := facts[key]; ok {
+			return f, true
+		}
+		if c == nil {
+			return github.RepoFacts{}, false
+		}
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		f, err := c.Repository(ctx, repo)
+		if err != nil {
+			return github.RepoFacts{}, false
+		}
+		facts[key] = f
+		return f, true
+	}
+	branch := r.branch
+	var out []core.PushChoice
+	for _, rf := range a.remotesOf(s.dir) {
+		ch := core.PushChoice{Remote: rf.Name, Branch: branch}
+		exists := gitdiff.Target{Remote: rf.Name, Branch: branch}.Head(ctx, r.git) != ""
+		switch f, ok := factsOf(rf.repo); {
+		case rf.Host != "":
+			ch.Tag, ch.Words = rf.Host, "Not GitHub: bento commits and pushes there, without a pull request or a merge."
+		case !ok:
+			ch.Words = rf.Repo + ": GitHub's facts about it could not be read."
+		case !f.CanPush:
+			ch.Off = "you can't push to " + f.Name
+		case f.IsFork && strings.EqualFold(f.Owner, f.Viewer):
+			ch.Tag, ch.Words = "your fork", "A new branch on your fork. The pull request comes from the fork."
+			if exists {
+				ch.Tag, ch.Words = "your fork", "Updates "+branch+" on your fork."
+			}
+		case exists:
+			ch.Words = "Updates " + branch + " on " + f.Name + "."
+			if r.exists && strings.EqualFold(f.Name, r.headRepo.Name) && r.existing.HeadRef == branch {
+				ch.Words = fmt.Sprintf("Updates %s on %s, and pull request #%d with it.", branch, f.Name, r.existing.Number)
+			}
+		default:
+			ch.Tag, ch.Words = "new branch", f.Name+". Nobody else's work changes."
+		}
+		out = append(out, ch)
+	}
+	if from := s.wt.From; from != nil && from.Number > 0 && from.Head != "" {
+		headRepo := from.HeadRepo
+		if headRepo == "" {
+			headRepo = from.Repo
+		}
+		for _, rf := range a.remotesOf(s.dir) {
+			if !strings.EqualFold(rf.Repo, headRepo) {
+				continue
+			}
+			ch := core.PushChoice{Remote: rf.Name, Branch: from.Head, Tag: fmt.Sprintf("changes #%d", from.Number), Warn: true,
+				Words: fmt.Sprintf("Pull request #%d's own branch: your commits land on it.", from.Number)}
+			if f, ok := factsOf(rf.repo); ok && !f.CanPush {
+				ch.Off = "you can't push to " + f.Name + " unless its author lets maintainers edit the pull request"
+			}
+			if i := slices.IndexFunc(out, func(x core.PushChoice) bool { return x.Target() == ch.Target() }); i >= 0 {
+				out[i] = ch
+			} else {
+				out = append(out, ch)
+			}
+			break
+		}
+	}
+	cur := core.PushTarget{Remote: r.target.Remote, Branch: r.target.Branch}
+	slices.SortStableFunc(out, func(x, y core.PushChoice) int {
+		return boolRank(x.Target() != cur) - boolRank(y.Target() != cur)
+	})
+	return out
+}
+
+func (a *App) remoteRepo(dir, remote string) (github.Repo, error) {
+	if a.GitHub.RemoteRepo != nil {
+		return a.GitHub.RemoteRepo(dir, remote)
+	}
+	if remote == "origin" {
+		return a.repoOf(dir)
+	}
+	u, err := gitdiff.RemoteURL(context.Background(), a.gitAt(dir), remote)
+	if err != nil {
+		return github.Repo{}, err
+	}
+	return github.ParseRemote(u)
+}
+
+func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args shipArgs, r shipRead) (any, error) {
+	sp, wt, ok := a.worktreeOf(s.wt.ID)
+	if !ok {
+		return nil, errors.New("the worktree is gone")
+	}
+	var rows []core.ApprovalItem
+	hasCommit := args.Commit != nil
+	unpushed := 0
+	commits := shipCommitsOf(r)
+	for _, c := range r.commits {
+		if !c.Pushed {
+			unpushed++
+		}
+	}
+	hasCommit = hasCommit && len(r.draft) > 0
+	if hasCommit {
+		n := len(r.draft)
+		seen := make([]string, 0, len(r.files))
+		for _, f := range r.files {
+			seen = append(seen, f.Path)
+		}
+		row := core.ApprovalItem{Ref: core.RefCommit, Kind: core.KindCommit, Facts: r.commitFacts,
+			Title:    "Commit " + plural(n, "file", "files"),
+			Detail:   firstLine(args.Commit.Message),
+			Verb:     "Commit " + plural(n, "File", "Files"),
+			Params:   map[string]string{core.ParamMessage: strings.TrimSpace(args.Commit.Message)},
+			Editable: []string{core.ParamMessage},
+			Step: &core.ShipStep{Worktree: wt.ID, Head: r.head, Seen: seen, Files: r.draft, Pins: r.pins, Message: strings.TrimSpace(args.Commit.Message),
+				Identity: r.identity, Hooks: r.hooks, Signs: r.signs, Generated: r.generated, MergeHead: r.mergeHead,
+				Important: importantFiles(args.Commit.Important)}}
+		if r.mergeHead != "" {
+			row.Title, row.Verb = "Conclude the merge of "+short7(r.mergeHead), "Commit"
+			row.Detail = "the index as resolved · " + firstLine(args.Commit.Message)
+		}
+		if args.Push == nil {
+			row.Step.Commits, row.Step.CommitsBase, row.Step.CommitsOn = commits, r.baseRef, r.target.Remote
+		}
+		rows = append(rows, row)
+	}
+	target := r.target
+	tgt := core.PushTarget{Remote: target.Remote, Branch: target.Branch}
+	if args.Push != nil {
+		row := a.pushRow(wt, r, args, hasCommit, unpushed)
+		if row.Step.Moved == core.MovedRemote && r.pull != nil {
+			rows = append(rows, pullRow(wt, r, !args.pullFirst, true, s.by))
+		}
+		rows = append(rows, row)
+	}
+	var prDraft *core.PRDraft
+	if args.OpenPR != nil {
+		base := cmp.Or(strings.TrimSpace(args.OpenPR.Base), r.base)
+		row := core.ApprovalItem{Ref: core.RefOpenPR, Kind: core.KindOpenPR, Verb: "Open PR",
+			Title:  "Open PR into " + base + ": " + strings.TrimSpace(args.OpenPR.Title),
+			Detail: r.headRepo.Name + " · " + target.Branch,
+			Params: map[string]string{"title": strings.TrimSpace(args.OpenPR.Title), "body": args.OpenPR.Body, "base": base, "draft": strconv.FormatBool(args.OpenPR.Draft),
+				"reviewers": strings.Join(core.Logins(strings.Join(args.OpenPR.Reviewers, ",")), ", ")},
+			Editable: []string{"title", "body", "base", "draft", "reviewers", "stack"},
+			Needs:    []core.RowNeed{{Ref: core.RefPush, Met: r.remoteHead != "", Why: target.Branch + " isn't on " + target.Remote + " yet"}},
+			Step:     &core.ShipStep{Worktree: wt.ID, Target: tgt, Base: base, Sha: r.head}}
+		if r.headRepo.ID != "" && r.headRepo.ID != r.baseRepo.ID {
+			row.Step.HeadRepo, row.Step.HeadRepoID = r.headRepo.Name, r.headRepo.ID
+		}
+		if s.parent != nil && base == s.parent.Branch {
+			row.Params["stack"] = "true"
+		}
+		if args.OpenPR.Draft {
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactDraftPR, Text: "Opens as a draft: it does not auto-merge"})
+		}
+		rows = append(rows, row)
+		prDraft = &core.PRDraft{Title: row.Params["title"], Body: row.Params["body"], Base: base, Draft: args.OpenPR.Draft, Reviewers: core.Logins(row.Params["reviewers"]), By: s.by, At: now, Commits: len(r.commits)}
+	}
+	if len(r.replies) > 0 {
+		rows = append(rows, replyRow(wt, r.replies))
+	}
+	if args.Merge != nil {
+		rows = append(rows, a.mergeRow(wt, r, args))
+	}
+	if left := shipLeftOut(s, r, args); len(left) > 0 && len(rows) > 0 && rows[0].Step != nil {
+		rows[0].Step.LeftOut = left
+	}
+	a.stepRowsOf(caller.ID, args, rows)
+	if err := a.Dispatch(now, core.StageApproval{Caller: caller.ID, CallerName: s.by, WorktreeID: wt.ID, Items: rows, At: now}); err != nil {
+		return nil, err
+	}
+	card, ok := a.State.ProposalOf(caller.ID)
+	if !ok {
+		return nil, errors.New("the proposal was refused")
+	}
+	if card.ShipFor() != wt.ID {
+		return nil, errors.New("another agent has a proposal open here")
+	}
+	if args.Push == nil && (args.OpenPR != nil || args.Merge != nil) && r.baseRef != "" {
+		for _, it := range slices.Concat(card.Items, card.Next) {
+			if it.Kind == core.KindPush && it.Step != nil && it.Step.CommitsBase != r.baseRef {
+				a.apply(now, core.ShipCommitsListed{CardID: card.ID, Commits: shipCommitsOf(r), Base: r.baseRef, On: r.target.Remote})
+				break
+			}
+		}
+	}
+	if prDraft != nil {
+		if it, ok := card.ItemByRef(core.RefOpenPR); ok {
+			d := core.PRDraftOf(it)
+			d.By, d.At, d.Commits = prDraft.By, prDraft.At, prDraft.Commits
+			prDraft = &d
+		}
+		a.apply(now, core.PRWritten{WorktreeID: wt.ID, Draft: *prDraft})
+	}
+	for _, rep := range args.Replies {
+		if strings.TrimSpace(rep.Text) == "" {
+			continue
+		}
+		if err := a.Dispatch(now, core.ReplyThread{WorktreeID: wt.ID, ThreadID: core.ID(rep.Note), Body: rep.Text, Author: s.by}); err != nil {
+			return nil, fmt.Errorf("replies: note %s: %w", rep.Note, err)
+		}
+	}
+	a.shipSeenFor(card.ID, args)
+	return a.shipStaged(sp, wt, card, r), nil
+}
+
+func shipCommitsOf(r shipRead) []core.ShipCommit {
+	var commits []core.ShipCommit
+	for _, c := range r.commits {
+		sc := core.ShipCommit{OID: c.OID, Short: c.Short, Subject: c.Subject, Message: c.Message, Author: c.Author, Pushed: c.Pushed,
+			By: r.made[c.OID], Caller: r.mine[c.OID], Approved: r.approved[c.OID]}
+		if m, ok := r.merges[c.OID]; ok {
+			sc.Merge = &core.ShipMerge{Read: m.Read, Resolved: m.Resolved, Conflicts: m.Conflicts, From: m.From, Brings: m.Brings}
+		} else if c.Merge() {
+			sc.Merge = &core.ShipMerge{}
+		}
+		commits = append(commits, sc)
+	}
+	return commits
+}
+
+func shipLeftOut(s shipSeen, r shipRead, args shipArgs) []core.LeftOutFile {
+	if core.IsShipCaller(s.caller) {
+		return nil
+	}
+	leave := args.leaveOut()
+	inDraft := make(map[string]bool, len(r.draft))
+	for _, p := range r.draft {
+		inDraft[p] = true
+	}
+	wt := s.wt
+	wt.UserEdited = s.userEdited
+	agentEdited := func(p string) bool { return wroteIt(s.edited, s.dir, p) }
+	var out []core.LeftOutFile
+	for _, f := range r.files {
+		if inDraft[f.Path] {
+			continue
+		}
+		l := core.LeftOutFile{Path: f.Path, By: core.ChangedByOf(wt, agentEdited, f.Path)}
+		switch why, said := leave[f.Path]; {
+		case said:
+			l.Why = why
+		case slices.Contains(s.userEdited, f.Path):
+			l.Why, l.Bento = core.LeftOutYours, true
+		case f.Kind == gitdiff.Untracked && review.HoldBack(f.Path, f.Size, f.Binary, f.NewMode) != "":
+			l.Why, l.Bento = string(review.HoldBack(f.Path, f.Size, f.Binary, f.NewMode)), true
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+func replyRow(wt core.Worktree, lines []core.ApprovalItem) core.ApprovalItem {
+	p, editable := core.ShipReplyParams(lines)
+	row := core.ApprovalItem{Ref: core.RefReply, Kind: core.KindShipReply, Verb: "Reply", Params: p, Editable: editable,
+		Needs: []core.RowNeed{{Ref: core.RefPush, Why: "they answer what the push sends"}},
+		Step:  &core.ShipStep{Worktree: wt.ID}}
+	row.Title = plural(len(lines), "reply", "replies")
+	if n := row.ShipReplyNumber(); n > 0 {
+		row.Title += fmt.Sprintf(" on #%d", n)
+	}
+	row.Detail = "posted as you after the push"
+	return row
+}
+
+func prSourceFact(from core.PRSource, t core.PushTarget, to string) core.RowFact {
+	of := ""
+	if from.Repo != "" {
+		of = " of " + from.Repo
+	}
+	if from.Head == "" {
+		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("This worktree came from #%d%s: pushing to %s updates #%d only if that is its branch", from.Number, of, t, from.Number)}
+	}
+	head := from.Head
+	if !from.SameRepo() {
+		head = from.HeadRepo + ":" + from.Head
+	}
+	onRepo := from.HeadRepo == "" || to == "" || strings.EqualFold(to, from.HeadRepo)
+	if t.Branch == from.Head && onRepo {
+		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s updates #%d%s, whose branch it is", t, from.Number, of)}
+	}
+	return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s doesn't update #%d%s: its branch is %s", t, from.Number, of, head), Warn: true}
+}
+
+func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit bool, unpushed int) core.ApprovalItem {
+	t := r.target
+	row := core.ApprovalItem{Ref: core.RefPush, Kind: core.KindPush, Verb: "Push",
+		Title:    "Push to " + t.String(),
+		Params:   map[string]string{"remote": t.Remote, "branch": t.Branch},
+		Editable: []string{"remote", "branch", "pull_first"},
+		Facts:    slices.Clone(r.pushFacts),
+		Step: &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: t.Remote, Branch: t.Branch}, Targets: r.targets, Sha: r.head, RemoteHead: r.remoteHead,
+			HeadRepo: r.headRepo.Name, Important: importantFiles(args.pushImportant)}}
+	if hasCommit {
+		row.Needs = []core.RowNeed{{Ref: core.RefCommit, Met: unpushed > 0, Why: "nothing else to push"}}
+	}
+	row.Step.Commits = shipCommitsOf(r)
+	row.Step.CommitsBase, row.Step.CommitsOn = r.baseRef, r.target.Remote
+	if r.remoteHead == "" {
+		row.Detail = "new branch on " + t.Remote
+	}
+	if from := wt.From; from != nil && from.Number > 0 {
+		row.Facts = append(row.Facts, prSourceFact(*from, core.PushTarget{Remote: t.Remote, Branch: t.Branch}, r.headRepo.Name))
+	}
+	if len(r.incoming) == 0 {
+		if args.Push.ForceWithLease != "" {
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAsked, Text: "The agent asked for a forced push; nothing on " + t.String() + " needs it, so it pushes plainly"})
+		}
+		return row
+	}
+	n := len(r.incoming)
+	for _, c := range r.incoming {
+		row.Step.Overwrites = append(row.Step.Overwrites, core.OriginCommit{Short: c.Short, Subject: c.Subject, Author: c.Author, When: c.When})
+	}
+	lease := args.Push.ForceWithLease
+	switch {
+	case lease != "" && (lease == r.remoteHead || strings.HasPrefix(r.remoteHead, lease)):
+		row.Step.Force, row.Danger = true, true
+		row.Verb = overwriteVerb(n)
+		row.TickWhy = fmt.Sprintf("overwrites %s on %s", plural(n, "commit", "commits"), t)
+		row.Title = fmt.Sprintf("Overwrite %s on %s", plural(n, "commit", "commits"), t)
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Text: fmt.Sprintf("Overwrite %s on %s", plural(n, "commit", "commits"), t), Warn: true})
+		if r.rewritten {
+			row.Step.Moved = core.MovedRewritten
+		} else {
+			row.Step.Moved = core.MovedRemote
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactMoved, Text: "Someone else pushed them: a forced push loses their work", Warn: true})
+		}
+	case lease != "":
+		row.Problem = fmt.Sprintf("%s is at %s, not at %s the force_with_lease names: read it again", t, short7(r.remoteHead), lease)
+	case r.rewritten:
+		row.Step.Moved = core.MovedRewritten
+		row.Problem = fmt.Sprintf("history was rewritten here: %s on %s are no longer on the branch, and only a forced push (force_with_lease) sends it", plural(n, "commit", "commits"), t)
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactMoved, Text: "History rewritten here: " + plural(n, "commit", "commits") + " on " + t.String() + " are no longer on the branch", Warn: true})
+	default:
+		row.Step.Moved = core.MovedRemote
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactMoved, Text: "Someone else pushed " + plural(n, "commit", "commits") + " to " + t.String() + ": the Pull step before this one takes them first"})
+		row.Needs = append(row.Needs, core.RowNeed{Ref: core.RefPull, Why: t.String() + " has " + plural(n, "commit", "commits") + " the branch lacks"})
+	}
+	return row
+}
+
+func movedRemoteProblem(n int, target string) string {
+	return fmt.Sprintf("%s has %s the branch lacks: press Pull, Then Push on the Push step (a plain push would be refused)", target, plural(n, "commit", "commits"))
+}
+
+func movedRemoteForAgent(it core.ApprovalItem) (string, bool) {
+	if it.Kind != core.KindPull || it.Step == nil || it.Step.Pull == nil {
+		return "", false
+	}
+	t := it.Step.Target.Remote + "/" + it.Step.Target.Branch
+	flat := flatIncoming(it.Step.Overwrites)
+	var each []string
+	for i, c := range flat {
+		if i == 10 {
+			each = append(each, fmt.Sprintf("and %d more", len(flat)-i))
+			break
+		}
+		each = append(each, fmt.Sprintf("%s %s (%s)", c.Short, c.Subject, c.Author))
+	}
+	head := fmt.Sprintf("%s has %s the branch lacks (newest first: %s), so a plain push would be refused. ", t, plural(len(flat), "commit", "commits"), strings.Join(each, "; "))
+	own := "rebase or merge onto " + t + " in your worktree (bento fetched it), check what they change for your work, and stage your steps again"
+	c := it.Step.Pull
+	switch c.Verdict {
+	case core.PullClean:
+		return head + "A Pull step before the push rebases onto them when the user approves: git expects no conflicts with your work. Nothing to do, or " + own + ".", true
+	case core.PullConflicts:
+		return head + "git expects conflicts with your work in " + strings.Join(c.Files, ", ") + ": " + own + " before request_approval. Asked as it is, the user sees the conflicts on the Pull step, with Ask claude to Resolve… and Pull Myself.", true
+	}
+	return head + "bento couldn't check the pull before Approve (" + c.Why + "): a Pull step rebases onto them when the user approves, and if it stops on conflicts the list stops there and you hear the files. Or " + own + ".", true
+}
+
+func overwriteVerb(n int) string {
+	if n == 1 {
+		return "Overwrite 1 Commit"
+	}
+	return fmt.Sprintf("Overwrite %d Commits", n)
+}
+
+func short7(oid string) string {
+	if len(oid) > 7 {
+		return oid[:7]
+	}
+	return oid
+}
+
+func (a *App) mergeRow(wt core.Worktree, r shipRead, args shipArgs) core.ApprovalItem {
+	facts := core.MergeFacts{Base: r.base, Methods: r.baseRepo.Methods, AutoMerge: r.baseRepo.AutoMerge, Required: r.rules.Required,
+		YouCanBypass: r.rules.Bypass, Queue: r.rules.Queue, Asked: core.MergeWhen(args.Merge.When)}
+	if args.OpenPR != nil {
+		facts.Draft = args.OpenPR.Draft
+	} else if r.exists {
+		facts.Draft = r.existing.Draft
+	}
+	method := strings.ToUpper(strings.TrimSpace(args.Merge.Method))
+	open := core.MergeWhen(args.Merge.When) == core.MergeLeave
+	if method == "" || !slices.Contains(facts.Methods, method) {
+		method = "SQUASH"
+		if len(facts.Methods) > 0 && !slices.Contains(facts.Methods, method) {
+			method = facts.Methods[0]
+		}
+	}
+	when := core.MergeReady
+	if _, ok := facts.Option(core.MergeReady); !ok {
+		when = core.MergeLeave
+	}
+	if facts.Asked == core.MergeNow && len(facts.Required) == 0 {
+		when = core.MergeNow
+	}
+	if open {
+		when = core.MergeLeave
+	}
+	row := core.ApprovalItem{Ref: core.RefMerge, Kind: core.KindMergeOn,
+		Params:   map[string]string{"when": string(when), "method": method},
+		Editable: []string{"when", "method", "title", "body"},
+		Step:     &core.ShipStep{Worktree: wt.ID, Merge: &facts, Existing: r.existing.Number, PRHead: cmp.Or(r.detail.PR.HeadOID, r.existing.HeadOID), Base: r.base}}
+	if r.exists {
+		if text, ok := r.detail.CommitTextFor(method); ok {
+			row.Params["title"], row.Params["body"] = text.Headline, text.Body
+		}
+		row.Needs = []core.RowNeed{{Ref: core.RefOpenPR, Met: true}, {Ref: core.RefPush, Met: true}}
+	} else {
+		row.Needs = []core.RowNeed{{Ref: core.RefOpenPR, Why: "no pull request is open for the branch"}}
+	}
+	if facts.Asked == core.MergeNow && when != core.MergeNow {
+		text := "The agent asked to merge now, bypassing " + r.base + "'s rules: pick it below if you mean to"
+		if !facts.YouCanBypass {
+			text = "The agent asked to merge now, bypassing " + r.base + "'s rules, which you cannot bypass"
+		}
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAsked, Text: text, Warn: true})
+	}
+	if facts.Queue {
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactQueue, Text: r.base + " merges through a merge queue"})
+	}
+	if len(facts.Required) > 0 {
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactBypass, Text: r.base + " wants " + strings.Join(facts.Required, " and ")})
+	}
+	describeMerge(&row)
+	return row
+}
+
+func describeMerge(it *core.ApprovalItem) {
+	facts := core.MergeFacts{}
+	if it.Step != nil && it.Step.Merge != nil {
+		facts = *it.Step.Merge
+	}
+	when := core.MergeWhen(it.Param("when"))
+	opt, ok := facts.Option(when)
+	it.Problem = ""
+	switch {
+	case opt.When == "":
+		it.Problem = "pick when to merge: open, ready or now"
+	case !ok:
+		it.Problem = opt.Off
+	}
+	it.Title, it.Detail = opt.Label, strings.ToLower(it.Param("method"))
+	switch when {
+	case core.MergeReady:
+		it.Verb = "Enable Auto-Merge"
+	case core.MergeNow:
+		it.Verb = "Merge"
+		if opt.Warn {
+			it.Verb = "Merge Now, Bypassing Rules"
+		}
+	default:
+		it.Verb = ""
+	}
+}
+
+func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard, r shipRead) any {
+	type stepOut struct {
+		Step    string   `json:"step"`
+		Title   string   `json:"title"`
+		Ticked  bool     `json:"ticked"`
+		Facts   []string `json:"facts,omitempty"`
+		Problem string   `json:"waits_for,omitempty"`
+	}
+	type leftOut struct {
+		Path      string `json:"path"`
+		ChangedBy string `json:"changed_by"`
+		Why       string `json:"why,omitempty"`
+	}
+	type generatedOut struct {
+		Confirmed   int      `json:"confirmed"`
+		Unconfirmed []string `json:"no_header,omitempty"`
+		Why         string   `json:"why,omitempty"`
+	}
+	out := struct {
+		Proposal    int           `json:"proposal"`
+		Steps       []stepOut     `json:"steps"`
+		LeftOut     []leftOut     `json:"left_out,omitempty"`
+		Generated   *generatedOut `json:"generated,omitempty"`
+		Size        *shipSizeOut  `json:"size,omitempty"`
+		Merges      []string      `json:"merges,omitempty"`
+		PR          int           `json:"pr_for_head,omitempty"`
+		NotFinished string        `json:"agents_not_finished,omitempty"`
+		Next        string        `json:"next"`
+	}{Proposal: card.Proposal, Next: "Call request_approval: the user reviews the proposal in bento, may edit it, and approves it or sends notes back."}
+	var asking core.ID
+	if ag, ok := a.State.AgentForPane(card.Caller); ok {
+		asking = ag.ID
+	}
+	out.NotFinished = a.State.NotFinished(wt, a.now(), asking)
+	if r.size.Files > 0 {
+		out.Size = sizeOut(r.size)
+	}
+	if len(r.generated) > 0 {
+		g := &generatedOut{Unconfirmed: unconfirmedGenerated(r.generated)}
+		for _, l := range r.generated {
+			for _, f := range l.Files {
+				if f.Confirmed() {
+					g.Confirmed++
+				}
+			}
+		}
+		if len(g.Unconfirmed) > 0 {
+			g.Why = "bento found no generated header (\"Code generated … DO NOT EDIT\") nor a .gitattributes linguist-generated line in these: the user reviews them as written by hand, first. Add the header or the mark, or take them out of commit.generated."
+		}
+		out.Generated = g
+	}
+	for _, c := range card.ShipCommits() {
+		if c.Merge != nil && !c.Pushed {
+			out.Merges = append(out.Merges, shipMergeWords(c))
+		}
+	}
+	var unsaid []string
+	for _, l := range card.ShipLeftOut() {
+		out.LeftOut = append(out.LeftOut, leftOut{Path: l.Path, ChangedBy: changedByWords(l.By, card.CallerName), Why: l.Why})
+		if l.Why == "" {
+			unsaid = append(unsaid, l.Path)
+		}
+	}
+	if len(unsaid) > 0 {
+		out.Next = "Left out, not explained: " + strings.Join(unsaid, ", ") + ". Take each in commit.files, or call ship again with leave_out [{path, why}] saying why it stays out; then call request_approval. " + out.Next
+	}
+	for _, it := range card.Items {
+		if !it.Kind.Ships() {
+			continue
+		}
+		s := stepOut{Step: string(it.Kind), Title: it.Title, Ticked: !it.Off, Problem: it.Problem}
+		for _, f := range it.Facts {
+			s.Facts = append(s.Facts, f.Text)
+		}
+		if words, ok := movedRemoteForAgent(it); ok {
+			s.Problem = words
+			out.Next = words + " " + out.Next
+		}
+		if it.Kind == core.KindMergeOn && it.Step != nil && it.Step.Existing > 0 {
+			out.PR = it.Step.Existing
+		}
+		out.Steps = append(out.Steps, s)
+	}
+	if pr, ok := a.PRForBranch(wt.ID); ok && out.PR == 0 {
+		out.PR = pr.Number
+	}
+	_ = sp
+	return out
+}
+
+func shipMergeWords(c core.ShipCommit) string {
+	m := c.Merge
+	name := c.Short + " (" + c.Subject + ")"
+	brings := ""
+	if m.Brings > 0 {
+		brings = fmt.Sprintf(" It brings %s from %s, which the user sees folded, not as yours.", plural(m.Brings, "file", "files"), cmp.Or(m.From, "its other parent"))
+	}
+	if !m.Read {
+		return name + " is a merge git here cannot read by what it adds (git 2.36 or newer can): the user reads its whole change against its first parent." + brings
+	}
+	if len(m.Resolved) == 0 {
+		return name + " is clean: it adds nothing of its own over git's merge of its parents." + brings
+	}
+	var words []string
+	if n := len(m.Conflicts); n > 0 {
+		what := "a conflict in 1 file"
+		if n > 1 {
+			what = fmt.Sprintf("conflicts in %d files", n)
+		}
+		words = append(words, "resolves "+what+": "+strings.Join(m.Conflicts, ", "))
+	}
+	var edited []string
+	for _, p := range m.Resolved {
+		if !slices.Contains(m.Conflicts, p) {
+			edited = append(edited, p)
+		}
+	}
+	if len(edited) > 0 {
+		words = append(words, "changes "+plural(len(edited), "file", "files")+" git merged cleanly: "+strings.Join(edited, ", "))
+	}
+	return name + " " + strings.Join(words, ", and ") + ". The user reviews these in the merge." + brings
+}
+
+func changedByWords(by core.ChangedBy, agent string) string {
+	switch by {
+	case core.ChangedByAgent:
+		return "you (" + cmp.Or(agent, "the agent") + ")"
+	case core.ChangedByYou:
+		return "the user, by hand in bento: it stays out unless they tick it"
+	case core.ChangedByBoth:
+		return "you and the user, by hand in bento: it stays out unless they tick it"
+	}
+	return "unknown: not you in this session, nor the user in bento"
+}
+
+func (a *App) shipSeenFor(cardID core.ID, args shipArgs) {
+	if a.conc.shipArgs == nil {
+		a.conc.shipArgs = map[core.ID]shipArgs{}
+	}
+	a.conc.shipArgs[cardID] = args
+}
+
+func (a *App) draftShip(wtID core.ID) {
+	sp, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	caller := core.ShipCaller(wt.ID)
+	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller, by: "you",
+		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), review: a.reviewRules()}
+	if len(sp.Worktrees) > 0 {
+		seen.list, seen.listed = a.PullRequests(sp.Worktrees[0].ID)
+	}
+	pr, hasPR := a.PRForBranch(wt.ID)
+	hasPR = hasPR && pr.Open()
+	draft := wt.Changes
+	a.background(func() {
+		args, err := a.userShipArgs(seen, draft, hasPR)
+		var r shipRead
+		if err == nil {
+			r, err = a.shipReads(context.Background(), seen, args)
+		}
+		if err == nil && len(r.draft) == 0 && r.remoteHead != "" && !slices.ContainsFunc(r.commits, func(c gitdiff.AgentCommit) bool { return !c.Pushed }) {
+			err = fmt.Errorf("nothing to ship in %s: no change, and no commit %s lacks", wt.Branch, seen.target)
+		}
+		a.post(func() {
+			now := a.now()
+			if err == nil {
+				_, err = a.stageShip(now, concierge.Caller{ID: caller}, seen, args, r)
+			}
+			if err != nil {
+				a.apply(now, core.ShipDraftFailed{WorktreeID: wtID, Err: err.Error()})
+			}
+		})
+	})
+}
+
+func (a *App) userShipArgs(s shipSeen, draft core.Changes, prOpen bool) (shipArgs, error) {
+	var args shipArgs
+	ctx, g := context.Background(), a.gitAt(s.dir)
+	ch, err := gitdiff.Status(ctx, g)
+	if err != nil {
+		return args, fmt.Errorf("reading the worktree's status: %w", err)
+	}
+	var files []string
+	for _, f := range ch.Files {
+		if review.Ticked(draft, f) {
+			files = append(files, f.Path)
+		}
+	}
+	if len(files) > 0 {
+		args.Commit = &shipCommitArg{Message: strings.TrimSpace(draft.Message), Files: files}
+	}
+	args.Push = &struct {
+		Remote         string `json:"remote"`
+		Branch         string `json:"branch"`
+		ForceWithLease string `json:"force_with_lease"`
+	}{}
+	repo, err := a.remoteRepo(s.dir, s.target.Remote)
+	if err != nil || repo.Host != "github.com" || s.token == "" {
+		return args, nil
+	}
+	if !prOpen {
+		title := firstLine(draft.Message)
+		var subjects []string
+		if head := ch.Head; head != "" {
+			if commits, err := gitdiff.BranchCommits(ctx, g, head, "refs/remotes/origin/"+cmp.Or(s.list.Info.DefaultBranch, a.defaultBranchOf(s.dir), "main"), s.target); err == nil {
+				for _, c := range commits[:min(len(commits), 20)] {
+					subjects = append(subjects, c.Subject)
+				}
+			}
+		}
+		if title == "" && len(subjects) > 0 {
+			title = subjects[0]
+		}
+		body := ""
+		if len(subjects) > 1 {
+			body = "- " + strings.Join(subjects, "\n- ")
+		}
+		args.OpenPR = &openPRArg{Title: cmp.Or(title, s.wt.Branch), Body: body}
+	}
+	args.Merge = &struct {
+		When   string `json:"when"`
+		Bypass bool   `json:"bypass"`
+		Method string `json:"method"`
+	}{When: string(core.MergeLeave)}
+	return args, nil
+}
+
+func conflicted(ch gitdiff.Changes) []string {
+	var files []string
+	for _, f := range ch.Files {
+		if f.Kind == gitdiff.Unmerged {
+			files = append(files, f.Path)
+		}
+	}
+	return files
+}

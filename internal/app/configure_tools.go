@@ -1,0 +1,1196 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
+	"github.com/ThreeDotsLabs/bento/internal/concierge"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
+)
+
+func (a *App) configureOn() bool { return a.State.Settings.Beta(core.BetaConfigure) }
+
+func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
+	switch t.Name {
+	case "check_folder":
+		return a.checkFolder(ctx, raw)
+	case "propose_space":
+		return a.proposeSpace(ctx, caller, t, raw)
+	case "commit":
+		return a.teamCommitTool(ctx, caller, t, raw)
+	}
+	var out any
+	var err error
+	if lerr := a.onLoop(ctx, func() {
+		now := a.configureNow()
+		switch t.Name {
+		case "get_settings":
+			out, err = a.getSettings(caller, raw)
+		case "propose_settings":
+			out, err = a.proposeSettings(now, caller, t, raw)
+		case "get_history":
+			out, err = a.getHistory(now, raw)
+		case "list_spaces":
+			out = a.configureSpaces(caller)
+		case "list_accounts":
+			out = a.configureAccounts()
+		case "list_mcp_servers":
+			out, err = a.spaceServers(caller, raw)
+		case "propose_permission":
+			out, err = a.proposePermission(now, caller, t, raw)
+		case "list_grants":
+			out, err = a.listGrants(caller, raw)
+		case "revoke_grant":
+			out, err = a.revokeGrantTool(now, caller, t, raw)
+		default:
+			err = fmt.Errorf("unknown tool %s", t.Name)
+		}
+	}); lerr != nil {
+		return nil, lerr
+	}
+	return out, err
+}
+
+func (a *App) configureNow() time.Time {
+	if a.Clock != nil {
+		return a.Clock()
+	}
+	return a.now()
+}
+
+type settingItem struct {
+	Key   string `json:"key"`
+	Value any    `json:"value"`
+	Space string `json:"space"`
+	Side  string `json:"side"`
+	Why   string `json:"why"`
+}
+
+func valueWord(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(v)
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+var listRows = []string{"sandbox.except", "sandbox.ports", "sandbox.extras", "sandbox.built-inside", "packages", "review.patterns", "review.disabled"}
+
+func spaceText(key string, v any) string {
+	switch v := v.(type) {
+	case nil:
+		return ""
+	case bool:
+		return strconv.FormatBool(v)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case []any, map[string]any:
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	s := strings.TrimSpace(valueWord(v))
+	if s == "" {
+		return ""
+	}
+	if slices.Contains(listRows, key) && !strings.HasPrefix(s, "[") {
+		var parts []string
+		for _, p := range strings.Split(s, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				b, _ := json.Marshal(p)
+				parts = append(parts, string(b))
+			}
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	if n, ok := sizeIn(key, s); ok {
+		return n
+	}
+	if strings.HasPrefix(key, "tools.") || key == "account" {
+		if node, err := spacefile.ParseValue(s); err != nil || node == nil || node.Tag != "!!str" {
+			b, _ := json.Marshal(s)
+			return string(b)
+		}
+	}
+	if _, err := spacefile.ParseValue(s); err != nil {
+		b, _ := json.Marshal(s)
+		return string(b)
+	}
+	return s
+}
+
+func sizeIn(key, s string) (string, bool) {
+	unit := 0.0
+	switch {
+	case strings.HasSuffix(key, "-mb"):
+		unit = 1
+	case strings.HasSuffix(key, "-gb"):
+		unit = 1.0 / 1024
+	default:
+		return "", false
+	}
+	t := strings.ToLower(strings.ReplaceAll(s, " ", ""))
+	mult := 0.0
+	switch {
+	case strings.HasSuffix(t, "gb"):
+		mult, t = 1024*unit, strings.TrimSuffix(t, "gb")
+	case strings.HasSuffix(t, "mb"):
+		mult, t = unit, strings.TrimSuffix(t, "mb")
+	default:
+		return "", false
+	}
+	n, err := strconv.ParseFloat(t, 64)
+	if err != nil {
+		return "", false
+	}
+	return strconv.FormatFloat(n*mult, 'f', -1, 64), true
+}
+
+func outOfReach(key string, space bool) error {
+	u, ok := appsettings.Refused(key)
+	if !ok || space && u.HandOnly {
+		return nil
+	}
+	if u.HandOnly {
+		return fmt.Errorf("%s is the user's own, by hand: %s Show them where: Settings › %s", key, u.Why, u.Page)
+	}
+	return fmt.Errorf("%s is out of your reach: %s Say so, and that they change it in Settings › %s", key, u.Why, u.Page)
+}
+
+func (a *App) settingChange(sc toolScope, it settingItem, hasValue bool) (core.SettingChange, error) {
+	if key := canonicalKey(it.Key); key != "" && outOfReach(key, strings.TrimSpace(it.Space) != "") == nil && strings.TrimSpace(it.Why) == "" {
+		return core.SettingChange{}, fmt.Errorf("%s: why is required: the user's words or the fact behind the change, shown under the row", key)
+	}
+	return a.judgeSetting(sc, it, hasValue)
+}
+
+func (a *App) judgeSetting(sc toolScope, it settingItem, hasValue bool) (core.SettingChange, error) {
+	key := canonicalKey(it.Key)
+	why := strings.TrimSpace(it.Why)
+	if key == "" {
+		return core.SettingChange{}, errors.New("key is required: a key get_settings returns")
+	}
+	if err := outOfReach(key, strings.TrimSpace(it.Space) != ""); err != nil {
+		return core.SettingChange{}, err
+	}
+	side := strings.TrimSpace(it.Side)
+	if side != "" && side != "you" && side != "team" && side != string(core.SideMac) {
+		return core.SettingChange{}, fmt.Errorf("%s: side is you or team, not %q", key, side)
+	}
+	if strings.TrimSpace(it.Space) == "" {
+		return a.appChange(key, side, it.Value, hasValue, why)
+	}
+	sp, err := a.findSpace(sc, it.Space)
+	if err != nil {
+		return core.SettingChange{}, err
+	}
+	return a.spaceChange(sp, key, cmp.Or(side, "you"), it.Value, hasValue, why)
+}
+
+func (a *App) appChange(key, side string, value any, hasValue bool, why string) (core.SettingChange, error) {
+	r, ok := appsettings.Find(key)
+	if !ok {
+		if _, space := spacesettings.Find(key); space {
+			return core.SettingChange{}, fmt.Errorf("%s is a space's setting: pass space (list_spaces names them)", key)
+		}
+		return core.SettingChange{}, fmt.Errorf("no setting %q on This Mac: use the keys get_settings returns", key)
+	}
+	if side == "team" {
+		return core.SettingChange{}, fmt.Errorf("%s is a This Mac setting: it has no team side; omit side", key)
+	}
+	takes := ""
+	if vals := r.Values(); len(vals) > 0 {
+		takes = "; it takes: " + strings.Join(vals, ", ")
+	} else if r.Type == appsettings.Number {
+		takes = fmt.Sprintf("; it takes a number from %s to %s", fmtNum(r.Min), fmtNum(r.Max))
+	}
+	if !hasValue {
+		return core.SettingChange{}, fmt.Errorf("%s: value is required%s", key, takes)
+	}
+	v := valueWord(value)
+	if _, err := r.Set(a.State, key, v); err != nil {
+		return core.SettingChange{}, fmt.Errorf("%s: %v%s", key, err, takes)
+	}
+	old := r.Get(a.State, key)
+	if strings.TrimSpace(old) == v {
+		return core.SettingChange{}, fmt.Errorf("%s is %s already: nothing to change", key, cmp.Or(v, `""`))
+	}
+	return withLets(core.SettingChange{
+		Key: key, Value: v, Old: old, ValueLabel: r.ValueLabel(v), OldLabel: r.ValueLabel(old),
+		Label: appsettings.Name(key), Direction: r.Direction(old, v).String(), Effect: r.Effect.Line(), Why: why,
+	}, core.SandboxNone), nil
+}
+
+func fmtNum(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+
+func canonicalKey(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	return spacefile.JoinPath(spacefile.SplitPath(key)...)
+}
+
+func (a *App) spaceChange(sp core.Space, key, side string, value any, hasValue bool, why string) (core.SettingChange, error) {
+	r, ok := spacesettings.Find(key)
+	if !ok {
+		if _, app := appsettings.Find(key); app {
+			return core.SettingChange{}, fmt.Errorf("%s is a This Mac setting, not %s's: omit space", key, sp.Name)
+		}
+		return core.SettingChange{}, fmt.Errorf("no setting %q in %s: use the keys get_settings returns for it", key, sp.Name)
+	}
+	if side == string(core.SideMac) && r.Files != spacesettings.InMac {
+		return core.SettingChange{}, fmt.Errorf("%s: side is you or team, not %q", key, side)
+	}
+	if r.Files == spacesettings.InMac {
+		if spacesettings.Proposable(key) {
+			return a.macChange(sp, r, key, side, value, hasValue, why)
+		}
+		hint := "the user changes it on " + sp.Name + "'s " + r.Page() + " page"
+		switch key {
+		case "mac.server-reviews":
+			hint = "a server waiting for review is propose_permission's use"
+		case "mac.script-consent":
+			hint = "a script's own row is " + spacesettings.ScriptKeyPrefix + "<kind> (get_settings lists the space's)"
+		}
+		return core.SettingChange{}, fmt.Errorf("%s is kept by bento on this Mac, not in a file: %s", key, hint)
+	}
+	ch := core.SettingChange{Key: key, SpaceID: sp.ID, SpaceName: sp.Name, Side: core.ChangeSide(side), Label: spacesettings.Name(key), Why: why}
+	set := a.SpaceSettings(sp.Path)
+	team, you := set.Sides()
+	teamText, onTeam := team[key]
+	yourText, yours := you[key]
+	old := ""
+	switch {
+	case yours:
+		old = yourText
+	case onTeam:
+		old = teamText
+	}
+	if side == "team" {
+		old = ""
+		if onTeam {
+			old = teamText
+		}
+	}
+	ch.Old, ch.OldLabel = old, r.ValueLabel(old)
+	if strings.HasPrefix(r.Key, "sandbox.secrets.") {
+		if hasValue && valueWord(value) != "" {
+			return core.SettingChange{}, errors.New("never send a secret's value: send the key alone; the user pastes the value on the card")
+		}
+		ch.Secret, ch.Direction, ch.Effect = true, core.DirectionLooser, r.Effect.Line()
+		ch.Value, ch.ValueLabel = "", "pasted by the user on the card"
+		return withLets(ch, sp.Sandbox.Type), nil
+	}
+	if !hasValue {
+		takes := ""
+		if vals := r.Values(); len(vals) > 0 {
+			takes = "; it takes: " + strings.Join(vals, ", ")
+		}
+		return core.SettingChange{}, fmt.Errorf("%s: value is required%s (\"\" takes it out of the file)", key, takes)
+	}
+	text := spaceText(key, value)
+	if why := r.Takes(text); why != "" {
+		return core.SettingChange{}, fmt.Errorf("%s: %s", key, why)
+	}
+	if key == "account" && text != "" {
+		if _, ok := a.accountByName(sp.ID, valueWord(value)); !ok {
+			return core.SettingChange{}, fmt.Errorf("no account %q: list_accounts names them", valueWord(value))
+		}
+	}
+	mine := you
+	if side == "team" {
+		mine = team
+	}
+	if cur, ok := mine[key]; ok && spacefile.SameValue(cur, text) || !ok && text == "" {
+		return core.SettingChange{}, fmt.Errorf("%s's %s is %s on side %s already: nothing to change", sp.Name, key, cmp.Or(text, "not set"), side)
+	}
+	ch.Value, ch.ValueLabel = text, r.ValueLabel(text)
+	after := text
+	switch {
+	case side == "you" && text == "" && onTeam:
+		after = teamText
+		ch.After, ch.ValueLabel = teamText, r.ValueLabel(teamText)+" (the team's)"
+	case side == "team" && yours:
+		ch.Yours = yourText
+	}
+	ch.Direction = set.Direction(key, old, after).String()
+	ch.Effect = r.EffectOf(old, after).Line()
+	return withLets(ch, sp.Sandbox.Type), nil
+}
+
+func (a *App) macChange(sp core.Space, r spacesettings.Row, key, side string, value any, hasValue bool, why string) (core.SettingChange, error) {
+	if side == "team" {
+		return core.SettingChange{}, fmt.Errorf("%s is kept by bento on this Mac: it has no team side; omit side", key)
+	}
+	if !hasValue {
+		takes := ""
+		if vals := r.Values(); len(vals) > 0 {
+			takes = "; it takes: " + strings.Join(vals, ", ")
+		}
+		return core.SettingChange{}, fmt.Errorf("%s: value is required%s", key, takes)
+	}
+	scripts := a.SpaceSettings(sp.Path).File.Scripts()
+	old, ok := spacesettings.MacText(a.State, sp, scripts, key)
+	if !ok {
+		return core.SettingChange{}, fmt.Errorf("no setting %q in %s: get_settings lists its scripts' rows", key, sp.Name)
+	}
+	text := strings.TrimSpace(spaceText(key, value))
+	if _, err := spacesettings.MacCommand(a.State, sp, scripts, key, text); err != nil {
+		if spacefile.SameValue(old, text) {
+			return core.SettingChange{}, fmt.Errorf("%s's %s is %s already: nothing to change", sp.Name, key, cmp.Or(text, "not set"))
+		}
+		return core.SettingChange{}, err
+	}
+	if spacefile.SameValue(old, text) {
+		return core.SettingChange{}, fmt.Errorf("%s's %s is %s already: nothing to change", sp.Name, key, cmp.Or(text, "not set"))
+	}
+	return core.SettingChange{Key: key, SpaceID: sp.ID, SpaceName: sp.Name, Side: core.SideMac, Label: spacesettings.Name(key), Why: why,
+		Old: old, OldLabel: r.ValueLabel(old), Value: text, ValueLabel: r.ValueLabel(text),
+		Direction: r.Direction(old, text).String(), Effect: r.Effect.Line()}, nil
+}
+
+func (a *App) judgeCommand(caller core.ID, ch core.SettingChange, call []core.SettingChange) (core.SettingChange, bool) {
+	if ch.Key != "agent.command" || ch.ThisMac() {
+		return ch, false
+	}
+	var runs []spacesettings.RunsIn
+	add := func(o core.SettingChange) {
+		if o.Key == "sandbox.runs-in" && o.SpaceID == ch.SpaceID {
+			runs = append(runs, spacesettings.RunsIn{Team: o.Side == core.SideTeam, Text: o.Value})
+		}
+	}
+	if card, ok := a.State.ProposalOf(caller); ok {
+		for _, it := range slices.Concat(card.Items, card.Next) {
+			if o, ok := core.SettingChangeOf(it); ok && !it.Off {
+				add(o)
+			}
+		}
+	}
+	for _, o := range call {
+		add(o)
+	}
+	sp, ok := a.State.Space(ch.SpaceID)
+	if len(runs) == 0 || !ok {
+		return ch, false
+	}
+	ch.Direction = a.SpaceSettings(sp.Path).DirectionWith(ch.Key, ch.Old, ch.InEffect(), runs).String()
+	return withLets(ch, sp.Sandbox.Type), true
+}
+
+func (a *App) accountByName(space core.ID, name string) (core.Account, bool) {
+	for _, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
+		if acc, ok := a.State.AccountNamed(space, kind, name); ok {
+			return acc, true
+		}
+	}
+	return core.Account{}, false
+}
+
+func (a *App) atOnce(ch core.SettingChange) bool {
+	switch {
+	case ch.Looser(), ch.Secret, ch.Side == core.SideTeam, ch.Side == core.SideMac:
+		return false
+	}
+	if r, ok := spacesettings.Find(ch.Key); ok && !ch.ThisMac() && strings.HasPrefix(r.Key, "mcp.") {
+		return false
+	}
+	return !a.State.Settings.Concierge.AskFirst
+}
+
+func settingWhere(ch core.SettingChange) string {
+	if ch.ThisMac() {
+		return "This Mac › " + ch.Label
+	}
+	page := "Sandbox"
+	if r, ok := spacesettings.Find(ch.Key); ok {
+		page = r.Page()
+	}
+	return ch.SpaceName + " › " + page + " › " + ch.Label + " (" + ch.Side.Tag() + ")"
+}
+
+func shown(v string) string { return cmp.Or(strings.TrimSpace(v), "not set") }
+
+func afterWords(ch core.SettingChange) string {
+	if ch.After != "" {
+		return ch.ValueLabel + ", yours taken out of space.local.yml"
+	}
+	return shown(ch.Value)
+}
+
+func yoursStays(ch core.SettingChange) string {
+	if ch.Yours == "" {
+		return ""
+	}
+	label := ch.Yours
+	if r, ok := spacesettings.Find(ch.Key); ok {
+		label = r.ValueLabel(ch.Yours)
+	}
+	return "yours (" + label + ") stays in effect for you: this changes what teammates get"
+}
+
+func settingRow(ch core.SettingChange) core.ApprovalItem {
+	row := core.ApprovalItem{Kind: core.KindChangeSetting, Ref: core.SettingChangeRef(ch.SpaceID, ch.Side, ch.Key), Params: ch.Params()}
+	row.Title = ch.Label + ": " + cmp.Or(ch.OldLabel, shown(ch.Old)) + " → " + cmp.Or(ch.ValueLabel, shown(ch.Value))
+	where := "This Mac"
+	if !ch.ThisMac() {
+		where = ch.SpaceName + " · " + ch.Side.Tag()
+	}
+	row.Detail = where + " · " + ch.Direction + " · " + ch.Effect
+	if y := yoursStays(ch); y != "" {
+		row.Detail += " · " + y
+	}
+	if ch.Secret {
+		row.Problem = core.SecretWaits
+		return row
+	}
+	row.Editable = []string{core.ChangeParamValue}
+	return row
+}
+
+func (a *App) writeSettingChange(now time.Time, ch core.SettingChange) error {
+	if ch.Secret {
+		return errors.New("the secret's value wasn't pasted: nothing was written")
+	}
+	if ch.ThisMac() {
+		r, ok := appsettings.Find(ch.Key)
+		if !ok {
+			return fmt.Errorf("no setting %q on This Mac", ch.Key)
+		}
+		cmd, err := r.Set(a.State, ch.Key, ch.Value)
+		if err != nil {
+			return err
+		}
+		return a.Dispatch(now, cmd)
+	}
+	sp, ok := a.State.Space(ch.SpaceID)
+	if !ok {
+		return errors.New("the space is gone")
+	}
+	if ch.Side == core.SideMac {
+		scripts := a.SpaceSettings(sp.Path).File.Scripts()
+		cmd, err := spacesettings.MacCommand(a.State, sp, scripts, ch.Key, ch.Value)
+		if err != nil {
+			return err
+		}
+		if err := a.Dispatch(now, cmd); err != nil {
+			return err
+		}
+		sp, _ = a.State.Space(ch.SpaceID)
+		if got, _ := spacesettings.MacText(a.State, sp, scripts, ch.Key); !spacefile.SameValue(got, ch.Value) {
+			return fmt.Errorf("couldn't set %s of %s", ch.Key, sp.Name)
+		}
+		return nil
+	}
+	team := ch.Side == core.SideTeam
+	var cmd core.Command = core.WriteSpaceSetting{SpaceID: sp.ID, Key: ch.Key, Text: ch.Value, Team: team}
+	if strings.TrimSpace(ch.Value) == "" {
+		cmd = core.RemoveSpaceSetting{SpaceID: sp.ID, Key: ch.Key, Team: team}
+	}
+	if err := a.Dispatch(now, cmd); err != nil {
+		return err
+	}
+	after := readSides(a.Files, sp.Path)
+	got, file := after.you[ch.Key], spacefile.Mine.Rel()
+	if team {
+		got, file = after.team[ch.Key], spacefile.Project.Rel()
+	}
+	if !spacefile.SameValue(got, ch.Value) {
+		return fmt.Errorf("couldn't write %s into %s's %s", ch.Key, sp.Name, file)
+	}
+	return nil
+}
+
+func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
+	var args struct {
+		Items []json.RawMessage `json:"items"`
+	}
+	if err := decode(raw, &args); err != nil {
+		return nil, err
+	}
+	if len(args.Items) == 0 {
+		return nil, errors.New("items is empty: one item per setting, each with key, value and why")
+	}
+	sc := a.scopeOf(caller.ID)
+	var changes []core.SettingChange
+	for i, b := range args.Items {
+		var it settingItem
+		var has map[string]json.RawMessage
+		if err := json.Unmarshal(b, &it); err != nil {
+			return nil, fmt.Errorf("item %d: %w", i+1, err)
+		}
+		_ = json.Unmarshal(b, &has)
+		_, hasValue := has["value"]
+		ch, err := a.settingChange(sc, it, hasValue)
+		if err != nil {
+			if len(args.Items) > 1 {
+				return nil, fmt.Errorf("item %d: %w; nothing was changed or staged", i+1, err)
+			}
+			return nil, err
+		}
+		changes = append(changes, ch)
+	}
+	withSandbox := map[int]bool{}
+	for i, ch := range changes {
+		changes[i], withSandbox[i] = a.judgeCommand(caller.ID, ch, changes)
+	}
+	stage := make([]bool, len(changes))
+	staged := map[string]bool{}
+	for i, ch := range changes {
+		if stage[i] = withSandbox[i] || !a.atOnce(ch); stage[i] {
+			staged[string(ch.SpaceID)+"\x00"+ch.Key] = true
+		}
+	}
+	var rows []core.ApprovalItem
+	for i, ch := range changes {
+		stage[i] = stage[i] || staged[string(ch.SpaceID)+"\x00"+ch.Key]
+		if stage[i] {
+			rows = append(rows, settingRow(ch))
+		}
+	}
+	if len(rows) > 0 {
+		if _, err := a.stageBuilt(now, caller, t, rows); err != nil {
+			return nil, err
+		}
+	}
+	var lines []string
+	var made []core.ID
+	blocks := map[core.ID]string{}
+	for i, ch := range changes {
+		if stage[i] {
+			continue
+		}
+		before := a.lastChangeID(ch)
+		restore := a.actAs(changeBy{by: core.SetByConciergeAtOnce, why: ch.Why})
+		err := a.writeSettingChange(now, ch)
+		restore()
+		if err != nil {
+			lines = append(lines, "failed: "+settingWhere(ch)+": "+err.Error())
+			continue
+		}
+		if out := a.changeOut(ch, before); out != nil {
+			id := core.ID(out[core.ChangeOutHistory])
+			made = append(made, id)
+			if b := a.atOnceBlocks(ch); b != "" {
+				blocks[id] = b
+			}
+		}
+		lines = append(lines, fmt.Sprintf("done at once: %s: %s → %s (%s); the user has Undo and History for it", settingWhere(ch), shown(ch.Old), afterWords(ch), ch.Direction))
+	}
+	if len(made) > 0 {
+		a.apply(now, core.NoteChangesAtOnce{IDs: made, Blocks: blocks})
+	}
+	if len(rows) == 0 {
+		return strings.Join(lines, "\n"), nil
+	}
+	team := ""
+	for _, row := range rows {
+		ch, _ := core.SettingChangeOf(row)
+		ref := a.stagedRef(caller.ID, row.Ref)
+		note := "it loosens: staged for the user's approval"
+		if ch.Lets != "" {
+			note = "it loosens: " + ch.Lets + "; staged for the user's approval"
+		}
+		switch {
+		case ch.Secret:
+			note = "a secret: the card has an empty field the user pastes the value into (Keychain); never ask for it in the chat"
+		case strings.HasPrefix(ch.Key, "keymap.shortcuts."):
+			note = "a shortcut always asks: a key the user types, bound to an action that approves, ships or deletes, would act unasked; staged for the user's approval"
+		case ch.Side == core.SideTeam:
+			note = "for the team: not the team's until committed"
+			if y := yoursStays(ch); y != "" {
+				note += "; " + y
+			}
+			team = ch.SpaceName
+		case !ch.Looser():
+			note = "staged for the user's approval"
+		}
+		if ch.Looser() && ch.Lets != "" && !strings.Contains(note, ch.Lets) {
+			note += "; it loosens: " + ch.Lets
+		}
+		after := cmp.Or(ch.Value, ch.ValueLabel)
+		if ch.After != "" {
+			after = afterWords(ch)
+		}
+		lines = append(lines, fmt.Sprintf("%s staged: %s: %s → %s; %s; %s", ref, settingWhere(ch), shown(ch.Old), after, ch.Direction, note))
+	}
+	if team != "" {
+		lines = append(lines, "Next: commit (space "+team+", a message), then request_approval with this row and the commit's, in that order")
+	} else {
+		lines = append(lines, "when everything for this request is staged, call request_approval with every row, in the order they run")
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
+func (a *App) stagedRef(caller core.ID, ref string) string {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok {
+		return ref
+	}
+	for _, list := range [][]core.ApprovalItem{card.Next, card.Items} {
+		for _, it := range list {
+			if it.Ref == ref {
+				return it.CallerRef()
+			}
+		}
+	}
+	return ref
+}
+
+func (a *App) unlistedRows(caller core.ID, rows []string) []string {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok || len(rows) == 0 {
+		return nil
+	}
+	held := card.Items
+	switch {
+	case card.Revising():
+		held = card.Next
+	case card.Waiting:
+		return nil
+	}
+	var out []string
+	for _, it := range held {
+		if it.Kind != core.KindChangeSetting && !core.ProposesSpace(it) && !it.TeamCommit() || it.ByUser {
+			continue
+		}
+		if !slices.Contains(rows, it.CallerRef()) {
+			out = append(out, it.CallerRef())
+		}
+	}
+	return out
+}
+
+type settingRowOut struct {
+	Key        string             `json:"key"`
+	Label      string             `json:"label"`
+	Page       string             `json:"page"`
+	Value      string             `json:"value"`
+	ValueLabel string             `json:"value_label,omitempty"`
+	Source     string             `json:"source,omitempty"`
+	TeamValue  string             `json:"team_value,omitempty"`
+	Type       string             `json:"type,omitempty"`
+	Values     []settingChoiceOut `json:"values,omitempty"`
+	Range      []float64          `json:"range,omitempty"`
+	Direction  string             `json:"direction,omitempty"`
+	Reach      string             `json:"reach,omitempty"`
+	Help       string             `json:"help,omitempty"`
+}
+
+type settingChoiceOut struct {
+	Value   string `json:"value"`
+	Label   string `json:"label,omitempty"`
+	FromNow string `json:"from_now,omitempty"`
+}
+
+func directionWord(d spacesettings.Direction) string {
+	switch d {
+	case spacesettings.Looser:
+		return "loosens"
+	case spacesettings.Tighter:
+		return "tightens"
+	}
+	return "neutral"
+}
+
+var typeWords = map[appsettings.Type]string{appsettings.Switch: "switch", appsettings.OneOf: "choice", appsettings.Number: "number",
+	appsettings.Text: "text", appsettings.File: "file", appsettings.Shortcut: "shortcut"}
+
+func (a *App) appRowOut(r appsettings.Row, key string, fresh *core.State, full bool) settingRowOut {
+	v := r.Get(a.State, key)
+	label := r.Label
+	if r.Group != "" {
+		label = r.Group + " › " + label
+	}
+	o := settingRowOut{Key: key, Label: label, Page: r.Page, Value: v, Source: "This Mac"}
+	if r.Get(fresh, key) == v {
+		o.Source = "Default"
+	}
+	if l := r.ValueLabel(v); l != v {
+		o.ValueLabel = l
+	}
+	if v == "" {
+		o.ValueLabel = "the default"
+	}
+	if !full {
+		return o
+	}
+	o.Type, o.Reach, o.Help = typeWords[r.Type], r.Effect.Line(), r.Help
+	for _, c := range r.Values() {
+		o.Values = append(o.Values, settingChoiceOut{Value: c, Label: r.ValueLabel(c), FromNow: directionWord(r.Direction(v, c))})
+	}
+	switch r.Type {
+	case appsettings.Number:
+		o.Range = []float64{r.Min, r.Max}
+		o.Direction = directionWord(r.Direction(v, fmtNum(r.Min)))
+	case appsettings.Switch, appsettings.OneOf:
+		o.Direction = "each value says which way it goes from now (from_now)"
+	case appsettings.File:
+		o.Direction = "a file loosens (bento opens it); none (\"\") tightens"
+	default:
+		o.Direction = directionWord(r.Direction(v, v+" x"))
+	}
+	return o
+}
+
+func spaceRowOut(set *spacesettings.Space, v spacesettings.Value, full bool) settingRowOut {
+	r := v.Row
+	o := settingRowOut{Key: v.Key, Label: spacesettings.Name(v.Key), Page: r.Page(), Value: v.Text, Source: v.Source.Tag(), TeamValue: v.Team}
+	if l := r.ValueLabel(v.Text); l != strings.TrimSpace(v.Text) {
+		o.ValueLabel = l
+	}
+	if strings.HasPrefix(r.Key, "sandbox.secrets.") {
+		o.Value, o.ValueLabel = "(a secret: its value is never shown)", ""
+	}
+	if !full {
+		return o
+	}
+	o.Reach, o.Help = r.Effect.Line(), r.Help
+	cur := v.Text
+	if v.Source == spacesettings.Default {
+		cur = ""
+	}
+	for _, c := range r.Choices() {
+		o.Values = append(o.Values, settingChoiceOut{Value: c.Value, Label: c.Label, FromNow: directionWord(set.Direction(v.Key, cur, c.Value))})
+	}
+	switch {
+	case r.Key == "mac.github-reads":
+		o.Direction = `the whole matrix, its rows in order (the first naming a repository decides): [{repo: "owner/name", code: yes, issues: no}, {repo: "owner/*", ...}, {repo: "*", ...}]; areas ` + githubAreaWords() + ` take yes, ask or no; a read where it asked, or asking where it was no, loosens`
+	case strings.HasPrefix(r.Key, spacesettings.ScriptKeyPrefix):
+		o.Direction = "takes asks only (Stop Allowing, Ask Again): the user allows a script at its own prompt, which shows its text"
+	case len(o.Values) > 0:
+		o.Direction = "values listed from the tightest to the loosest; from_now says which way each goes"
+	case strings.HasPrefix(r.Key, "sandbox.secrets."):
+		o.Direction = "adding a secret loosens"
+	case r.Key == "agent.command":
+		if set.Direction(v.Key, cur, cur+" --x") == spacesettings.Neutral {
+			o.Direction = "neutral: it runs inside the space's sandbox"
+		} else {
+			o.Direction = "loosens: with no sandbox it is a script on the Mac"
+		}
+	case r.Script():
+		o.Direction = "any new or changed value loosens: it runs on the Mac; removing it tightens"
+	case r.Direction("[a, b]", "[a]") == spacesettings.Tighter:
+		o.Direction = "adding loosens, removing tightens"
+	default:
+		o.Direction = directionWord(r.Direction("a", "b"))
+	}
+	switch {
+	case spacesettings.Proposable(r.Key) || strings.HasPrefix(r.Key, spacesettings.ScriptKeyPrefix):
+		o.Direction += "; kept by bento on this Mac for the space, not in a file: omit side"
+	case r.Files == spacesettings.InMac:
+		o.Direction += "; kept by bento on this Mac: the user changes it on the space's page"
+	}
+	return o
+}
+
+func githubAreaWords() string {
+	var out []string
+	for _, a := range core.GitHubAreas {
+		out = append(out, string(a))
+	}
+	return strings.Join(out, ", ")
+}
+
+func mustRow(key string) string {
+	r, _ := spacesettings.Find(key)
+	return r.Key
+}
+
+func templateOut(r spacesettings.Row) settingRowOut {
+	key := strings.Replace(r.Key, "*", "<name>", 1)
+	key = strings.Replace(key, "*", "<tool>", 1)
+	if r.Key == "sandbox.secrets.*" {
+		key = "sandbox.secrets.<NAME>"
+	}
+	o := settingRowOut{Key: key, Label: r.Label, Page: r.Page(), Reach: r.Effect.Line(), Help: r.Help, Source: "Default"}
+	switch {
+	case strings.HasPrefix(r.Key, "sandbox.secrets."):
+		o.Direction = "adding a secret loosens; send its key with no value"
+	case r.Script():
+		o.Direction = "any new or changed value loosens: it runs on the Mac"
+	default:
+		o.Direction = directionWord(r.Direction("", "a"))
+	}
+	return o
+}
+
+func matchWords(terms []string, hay string) int {
+	hay = strings.ToLower(hay)
+	n := 0
+	for _, t := range terms {
+		if strings.Contains(hay, t) {
+			n++
+		}
+	}
+	return n
+}
+
+func queryTerms(q string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool {
+		return r == ' ' || r == ',' || r == '/' || r == '.' || r == '_' || r == '-'
+	}) {
+		if len(f) > 2 {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage) (any, error) {
+	var args struct {
+		Space string   `json:"space"`
+		Query string   `json:"query"`
+		Keys  []string `json:"keys"`
+	}
+	if err := decode(raw, &args); err != nil {
+		return nil, err
+	}
+	terms := queryTerms(args.Query)
+	want := map[string]bool{}
+	for _, k := range args.Keys {
+		want[strings.TrimSpace(k)] = true
+	}
+	filtered := len(terms) > 0 || len(want) > 0
+	type ranked struct {
+		out   settingRowOut
+		score int
+	}
+	var rows []ranked
+	found := map[string]bool{}
+	take := func(o settingRowOut, hay string) {
+		if len(want) > 0 {
+			if !want[o.Key] {
+				return
+			}
+			found[o.Key] = true
+			rows = append(rows, ranked{o, 1})
+			return
+		}
+		score := 1
+		if len(terms) > 0 {
+			var vals []string
+			for _, c := range o.Values {
+				vals = append(vals, c.Value, c.Label)
+			}
+			if score = matchWords(terms, strings.Join(append(vals, hay, o.Key, o.Label, o.Page, o.Help, o.Value, o.ValueLabel), " ")); score == 0 {
+				return
+			}
+		}
+		rows = append(rows, ranked{o, score})
+	}
+	scope := "This Mac"
+	if strings.TrimSpace(args.Space) == "" {
+		fresh := core.NewState()
+		for _, r := range appsettings.Rows {
+			if strings.Contains(r.Key, "*") {
+				for k := range appsettings.Values(a.State) {
+					if r2, ok := appsettings.Find(k); ok && r2.Key == r.Key && (want[k] || len(terms) > 0) {
+						take(a.appRowOut(r, k, fresh, filtered), "")
+					}
+				}
+				continue
+			}
+			take(a.appRowOut(r, r.Key, fresh, filtered), "")
+		}
+	} else {
+		sp, err := a.findSpace(a.scopeOf(caller.ID), args.Space)
+		if err != nil {
+			return nil, err
+		}
+		scope = sp.Name
+		set := a.SpaceSettings(sp.Path)
+		scripts := set.File.Scripts()
+		for _, v := range set.Values {
+			if spacesettings.Proposable(v.Key) || strings.HasPrefix(v.Key, spacesettings.ScriptKeyPrefix) {
+				if strings.HasPrefix(v.Key, spacesettings.ScriptKeyPrefix) {
+					for _, sc := range scripts {
+						k := core.ScriptKey(sc.Kind, sc.Name)
+						if text, ok := spacesettings.MacText(a.State, sp, scripts, k); ok && v.Row.Key == mustRow(k) {
+							take(spaceRowOut(set, spacesettings.Value{Key: k, Row: v.Row, Text: text, Source: spacesettings.ThisMac}, filtered), "")
+						}
+					}
+					continue
+				}
+				if text, ok := spacesettings.MacText(a.State, sp, scripts, v.Key); ok {
+					v.Text, v.Source = text, spacesettings.ThisMac
+				}
+			}
+			if strings.Contains(v.Key, "*") {
+				if !filtered || len(terms) > 0 {
+					take(templateOut(v.Row), v.Row.Key)
+				}
+				continue
+			}
+			take(spaceRowOut(set, v, filtered), "")
+		}
+		for k := range want {
+			if found[k] {
+				continue
+			}
+			if r, ok := spacesettings.Find(k); ok && strings.Contains(r.Key, "*") {
+				take(spaceRowOut(set, spacesettings.Value{Key: k, Row: r, Text: r.Default}, true), "")
+			}
+		}
+	}
+	best := 0
+	for _, r := range rows {
+		best = max(best, r.score)
+	}
+	out := []settingRowOut{}
+	for _, r := range rows {
+		if r.score == best {
+			out = append(out, r.out)
+		}
+	}
+	answer := map[string]any{"scope": scope, "rows": out}
+	if !filtered {
+		answer["note"] = "every row in short: pass keys or words (query) for a row's values, which way each goes and what a change reaches"
+	}
+	var unknown []string
+	for k := range want {
+		if !found[k] {
+			unknown = append(unknown, k)
+		}
+	}
+	slices.Sort(unknown)
+	if len(unknown) > 0 {
+		answer["unknown"] = unknown
+		var why []string
+		for _, k := range unknown {
+			if err := outOfReach(k, strings.TrimSpace(args.Space) != ""); err != nil {
+				why = append(why, err.Error())
+			}
+		}
+		answer["note"] = strings.Join(append(why, "no such keys here: use the keys get_settings returns; words (query) find them"), "\n")
+	}
+	if len(terms) > 0 && len(out) == 0 {
+		answer["note"] = "no row has these words: no setting does it; say so, or try other words"
+	}
+	return answer, nil
+}
+
+type historyOut struct {
+	ID          string `json:"id"`
+	When        string `json:"when"`
+	At          string `json:"at"`
+	Space       string `json:"space,omitempty"`
+	Key         string `json:"key"`
+	Label       string `json:"label,omitempty"`
+	Side        string `json:"side,omitempty"`
+	Before      string `json:"before"`
+	BeforeLabel string `json:"before_label,omitempty"`
+	After       string `json:"after"`
+	AfterLabel  string `json:"after_label,omitempty"`
+	Who         string `json:"who"`
+	Why         string `json:"why,omitempty"`
+}
+
+func whoWords(c core.SettingsChange) string {
+	switch c.By {
+	case core.SetByHand:
+		return "the user, by hand"
+	case core.SetByYou:
+		if c.On != "" {
+			return "the user, " + c.On
+		}
+		return "the user"
+	case core.SetByTyping:
+		return "the user, typed in the title bar's field"
+	case core.SetByConcierge:
+		return "you (the Concierge), on the user's approval"
+	case core.SetByConciergeAtOnce:
+		return "you (the Concierge), at once: it loosened nothing"
+	case core.SetByAgent:
+		return cmp.Or(c.Agent, "an agent") + ", on the user's approval"
+	case core.SetByTeam:
+		w := "the team, in a commit"
+		if c.From.By != "" {
+			w = "the team: " + c.From.By
+			if c.From.Hash != "" {
+				w += " in " + c.From.Hash
+			}
+		}
+		return w
+	case core.SetByUndo:
+		return "the user, with Undo This of " + string(c.Undoes)
+	case core.SetByYouInProposal:
+		if c.Added {
+			return "the user, in your proposal: they added this row to it"
+		}
+		return "the user, in your proposal: they chose this where you proposed " + shown(c.Proposed)
+	}
+	return string(c.By)
+}
+
+func whenWords(now, t time.Time) string {
+	t, now = t.Local(), now.Local()
+	day := func(x time.Time) time.Time { y, m, d := x.Date(); return time.Date(y, m, d, 0, 0, 0, 0, x.Location()) }
+	switch day(now).Sub(day(t)) {
+	case 0:
+		return "today " + t.Format("15:04")
+	case 24 * time.Hour:
+		return "yesterday " + t.Format("15:04")
+	}
+	return t.Format("2006-01-02 15:04")
+}
+
+func sinceOf(now time.Time, s string) (time.Time, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	now = now.Local()
+	y, m, d := now.Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	switch s {
+	case "":
+		return time.Time{}, nil
+	case "today":
+		return midnight, nil
+	case "yesterday":
+		return midnight.AddDate(0, 0, -1), nil
+	}
+	if n, unit, ok := strings.Cut(s, " "); ok {
+		if k, err := strconv.Atoi(n); err == nil && strings.HasPrefix(unit, "day") {
+			return midnight.AddDate(0, 0, -k), nil
+		}
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02 15:04", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, now.Location()); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("since %q: say today, yesterday, \"3 days\" or a date (2026-10-30)", s)
+}
+
+func (a *App) getHistory(now time.Time, raw json.RawMessage) (any, error) {
+	var args struct {
+		Space string `json:"space"`
+		Key   string `json:"key"`
+		Since string `json:"since"`
+	}
+	if err := decode(raw, &args); err != nil {
+		return nil, err
+	}
+	q := core.HistoryQuery{Key: strings.TrimSpace(args.Key)}
+	if s := strings.TrimSpace(args.Space); s != "" && !strings.EqualFold(s, "This Mac") {
+		sp, err := a.findSpace(a.scopeOf(core.CallerConcierge), s)
+		if err != nil {
+			return nil, err
+		}
+		q.Space = sp.ID
+	} else if s != "" {
+		q.ThisMac = true
+	}
+	since, err := sinceOf(now, args.Since)
+	if err != nil {
+		return nil, err
+	}
+	q.Since = since
+	out := []historyOut{}
+	for _, c := range a.State.SettingsChanges(q) {
+		out = append(out, historyOut{ID: string(c.ID), When: whenWords(now, c.At), At: c.At.Format(time.RFC3339), Space: c.SpaceName, Key: c.Key, Label: c.Label,
+			Side: c.Side.Tag(), Before: c.Before, BeforeLabel: c.BeforeLabel, After: c.After, AfterLabel: c.AfterLabel, Who: whoWords(c), Why: c.Why})
+	}
+	return map[string]any{"changes": out, "note": "before and after are the values to propose (\"\" is not set: propose \"\" to take it out of the file); the labels are Settings' words for them"}, nil
+}
+
+func runsWord(t core.SandboxType) string { return core.RunsWord(t) }
+
+func sandboxOfRuns(runs string) (core.SandboxType, bool) {
+	switch runs {
+	case "on_your_mac":
+		return core.SandboxNone, true
+	case "mac_sandbox":
+		return core.SandboxMac, true
+	case "docker":
+		return core.SandboxDocker, true
+	case "private_vm":
+		return core.SandboxVM, true
+	}
+	return "", false
+}
+
+func (a *App) spaceAccountWords(sp core.Space) string {
+	for _, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
+		if acc, _, ok := a.State.SpaceAccount(sp.ID, kind); ok {
+			return acc.Name
+		}
+	}
+	if def, ok := a.State.DefaultAccount(core.AgentClaude); ok {
+		return "bento's default · " + def.Name
+	}
+	return "bento's default"
+}
+
+func (a *App) configureSpaces(caller concierge.Caller) any {
+	type spaceOut struct {
+		Name    string `json:"name"`
+		Folder  string `json:"folder"`
+		Git     bool   `json:"git"`
+		Runs    string `json:"runs"`
+		Account string `json:"account"`
+	}
+	out := []spaceOut{}
+	for _, sp := range a.spacesIn(a.scopeOf(caller.ID)) {
+		out = append(out, spaceOut{Name: sp.Name, Folder: sp.Path, Git: !sp.NoGit, Runs: runsWord(sp.Sandbox.Type), Account: a.spaceAccountWords(sp)})
+	}
+	return map[string]any{"spaces": out}
+}
+
+func (a *App) configureAccounts() any {
+	type accountOut struct {
+		Name     string `json:"name"`
+		Provider string `json:"provider"`
+		Default  bool   `json:"default"`
+	}
+	out := []accountOut{}
+	for _, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
+		def, _ := a.State.DefaultAccount(kind)
+		for _, acc := range a.State.MacAccounts(kind) {
+			out = append(out, accountOut{Name: acc.Name, Provider: kind.Display(), Default: acc.ID == def.ID})
+		}
+	}
+	return map[string]any{"accounts": out}
+}
+
+func isLink(s string) bool {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "://") {
+		return true
+	}
+	at, colon, slash := strings.Index(s, "@"), strings.Index(s, ":"), strings.Index(s, "/")
+	return at > 0 && colon > at && (slash < 0 || slash > colon)
+}
+
+func (a *App) onDisk(dir string) bool {
+	_, err := a.Files.Stat(dir)
+	return err == nil
+}
+
+func (a *App) cloneDest(link string) (dest, repo string, err error) {
+	r, err := githubRemote(link)
+	if err != nil {
+		return "", "", fmt.Errorf("%s: not a git link bento can clone: %w", link, err)
+	}
+	st := a.State.Settings.Clone
+	return st.PathFor(st.Name, r.Owner, r.Name), r.Owner + "/" + r.Name, nil
+}
+
+func filepathBase(p string) string { return filepath.Base(strings.TrimRight(p, "/")) }

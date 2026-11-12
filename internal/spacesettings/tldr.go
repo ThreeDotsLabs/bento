@@ -1,0 +1,329 @@
+package spacesettings
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
+)
+
+type TldrItem struct {
+	Text string
+	Why  string
+	Key  string
+}
+
+type Tldr struct {
+	Can, Asks, Cant []TldrItem
+}
+
+type TldrServer struct {
+	Name                    string
+	OnMac                   bool
+	Reads, Changes, Deletes core.MCPRule
+}
+
+type TldrIn struct {
+	Space              string
+	Sandbox            core.Sandbox
+	NoGit              bool
+	Values             *Space
+	Servers            []TldrServer
+	GitHubRepo         string
+	OnCreate, OnRemove string
+	Allowed            func(key string) bool
+}
+
+func ReadTldr(in TldrIn) Tldr {
+	var t Tldr
+	sb := in.Sandbox
+	can := func(text, why, key string) { t.Can = append(t.Can, TldrItem{text, in.who(key, why), key}) }
+	asks := func(text, why, key string) { t.Asks = append(t.Asks, TldrItem{text, in.who(key, why), key}) }
+	cant := func(text, why, key string) { t.Cant = append(t.Cant, TldrItem{text, in.who(key, why), key}) }
+
+	if !sb.On() {
+		can("Do anything you can on this Mac", "no sandbox: agents run as you, with your files and keys", "sandbox.runs-in")
+		can("Reach the internet and your Mac's ports", "nothing filters the network", "sandbox.runs-in")
+		asks("Run commands claude asks about", "claude's own permission prompts", "agent.command")
+	} else {
+		can("Edit files in its worktree", "", "")
+		in.git(can, asks, cant)
+		in.network(can, cant)
+		cant("See outside its worktree", "your home folder, ~/.ssh, Keychain", "sandbox.folders.*")
+		if sb.Type.Containers() {
+			cant("Change its own settings", ".bento is read-only", "")
+		}
+		switch {
+		case sb.Type == core.SandboxVM:
+			can("Run as root inside the VM", "the VM is the sandbox; never root on your Mac", "")
+		case sb.Type == core.SandboxDocker && sb.AllowSudo:
+			can("Run as root inside its container", "what sudo installs goes with the container", "sandbox.allow-sudo")
+		default:
+			cant("Run as root", "sudo is off", "sandbox.allow-sudo")
+		}
+		switch {
+		case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
+			can("Run Docker", "the VM's own engine", "sandbox.docker")
+		case sb.Docker == core.DockerSocket:
+			can("Run Docker", "your engine's socket: what it starts runs outside this sandbox", "sandbox.docker")
+		default:
+			cant("Run Docker inside", "compose stays on your Mac", "sandbox.docker")
+		}
+		switch sb.Worktrees {
+		case core.WorktreesRead:
+			can("Read the space's other worktrees", "uncommitted work included", "sandbox.worktrees")
+		case core.WorktreesWrite:
+			can("Change files in the space's other worktrees", "commits only in its own", "sandbox.worktrees")
+		}
+		for _, s := range sb.Secrets {
+			can("Read "+s.Name, "a secret bento gets on your Mac", "sandbox.secrets.*")
+		}
+		if sb.Home == core.HomeNone {
+			cant("Use your Claude Code setup", "it starts with an empty configuration", "sandbox.home")
+		}
+		if t := toolsWords(sb.Toolchains); t != "" {
+			where := "on Linux"
+			if sb.Type == core.SandboxMac {
+				where = "in the Mac sandbox"
+			}
+			can("Build and test "+where+" · "+t, "from bento's tools", "tools.*")
+		}
+		if sb.Type.Containers() {
+			cant("Build macOS apps", "Linux only", "sandbox.runs-in")
+		}
+		if sb.Type == core.SandboxDocker {
+			mem := "8 GB, or half the engine's"
+			if sb.Limits.MemoryMB > 0 {
+				mem = gbText(sb.Limits.MemoryMB)
+			}
+			if sb.Limits.MemoryPct > 0 {
+				mem = fmt.Sprintf("%d%% of the engine's", sb.Limits.MemoryPct)
+			}
+			cant("Use more memory than "+mem, "the container is stopped past it", "sandbox.limits.memory-mb")
+		}
+	}
+
+	switch sb.Tools {
+	case core.ToolsOff:
+		cant("Use bento's tools", "off for this space", "sandbox.tools")
+	case core.ToolsAll:
+		can("Use bento's tools for every space", "read every space's agents, worktrees and pull requests", "sandbox.tools")
+	default:
+		can("Use bento's tools for "+cmpOr(in.Space, "this space"), "other spaces read as not found", "sandbox.tools")
+	}
+	if !in.NoGit {
+		asks("Push, open pull requests", "on a card for you", "")
+		if in.GitHubRepo != "" {
+			asks("Read other repositories on GitHub", in.GitHubRepo+" reads at once", "mac.github-reads")
+		}
+	}
+	in.servers(can, asks, cant)
+	for _, sc := range []struct{ text, key string }{{in.OnCreate, "worktree.on-create"}, {in.OnRemove, "worktree.on-remove"}} {
+		if sc.text == "" {
+			continue
+		}
+		when := "when a worktree is made"
+		if sc.key == "worktree.on-remove" {
+			when = "before a worktree is removed"
+		}
+		if in.Allowed != nil && in.Allowed(sc.key) {
+			can("Run "+sc.text+" on your Mac", when+": you allowed it, for this text", sc.key)
+		} else {
+			asks("Run "+sc.text+" on your Mac", when+": it asks the first time, with its text", sc.key)
+		}
+	}
+	return t
+}
+
+func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
+	if in.NoGit {
+		cant("Use git", in.Space+" isn't a git repository", "")
+		return
+	}
+	switch in.Sandbox.Git {
+	case core.GitHidden:
+		cant("Use git", "git is hidden: it sees the files only", "sandbox.git")
+		asks("Commit", "bento's Commit, on a card for you", "sandbox.git")
+	case core.GitCommit:
+		can("Commit in its worktree", "pushing still asks", "sandbox.git")
+	default:
+		can("Read history and diffs", "git is read-only", "sandbox.git")
+		asks("Commit", "bento's Commit, on a card for you", "sandbox.git")
+	}
+}
+
+func (in TldrIn) network(can, cant func(text, why, key string)) {
+	sb := in.Sandbox
+	var through []string
+	for _, e := range sb.Except {
+		through = append(through, e.Address)
+	}
+	for _, p := range sb.Ports {
+		through = append(through, fmt.Sprintf("port %d", p.Port))
+	}
+	switch sb.Network {
+	case core.NetHost:
+		can("Reach everything your Mac's network reaches", "host network: your Mac's ports included", "sandbox.network")
+	case core.NetOpen:
+		can("Reach the internet and your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	case core.NetListed:
+		can("Reach HTTPS anywhere and bento", "Claude's API, packages, GitHub", "sandbox.network")
+		cant("Reach other ports", "ssh, plain HTTP, databases", "sandbox.network")
+	case core.NetNoLocal:
+		can("Reach the internet", "not your Mac's ports", "sandbox.network")
+		cant("Reach your Mac's ports", "localhost:5432 and the like", "sandbox.network")
+	default:
+		cant("Start", "no network is chosen yet", "sandbox.network")
+	}
+	if len(through) > 0 && (sb.Network == core.NetNoLocal || sb.Network == core.NetListed) {
+		can("Reach "+strings.Join(through, ", "), "let through anyway", "sandbox.except")
+	}
+}
+
+func (in TldrIn) servers(can, asks, cant func(text, why, key string)) {
+	type line struct {
+		col   int
+		verbs string
+		onMac bool
+		names []string
+		keys  []string
+	}
+	var lines []*line
+	for _, s := range in.Servers {
+		var verbs [3][]string
+		var keys [3]string
+		for _, g := range []struct {
+			verb string
+			rule core.MCPRule
+			key  string
+		}{{"read", s.Reads, ".read-only"}, {"change", s.Changes, ".not-marked"}, {"delete", s.Deletes, ".destructive"}} {
+			col := 1
+			switch g.rule {
+			case core.MCPRuleRuns:
+				col = 0
+			case core.MCPRuleOff:
+				col = 2
+			}
+			verbs[col] = append(verbs[col], g.verb)
+			if keys[col] == "" {
+				keys[col] = "mcp.servers." + s.Name + g.key
+			}
+		}
+		for col, vs := range verbs {
+			if len(vs) == 0 {
+				continue
+			}
+			v := andList(vs)
+			var l *line
+			for _, x := range lines {
+				if x.col == col && x.verbs == v && x.onMac == s.OnMac {
+					l = x
+				}
+			}
+			if l == nil {
+				l = &line{col: col, verbs: v, onMac: s.OnMac}
+				lines = append(lines, l)
+			}
+			l.names = append(l.names, s.Name)
+			l.keys = append(l.keys, keys[col])
+		}
+	}
+	for _, l := range lines {
+		where := "inside bento"
+		if l.onMac {
+			where = "runs on your Mac"
+		}
+		text := strings.ToUpper(l.verbs[:1]) + l.verbs[1:] + " through " + foldNames(l.names)
+		key := l.keys[0]
+		if len(l.keys) > 1 {
+			key = ""
+		}
+		switch {
+		case l.col == 0:
+			can(text, where, key)
+		case l.col == 1:
+			asks(text, where, key)
+		case len(l.names) == 1:
+			cant(text, "its tools are off", key)
+		default:
+			cant(text, "their tools are off", key)
+		}
+	}
+}
+
+const foldNamesAfter = 3
+
+func foldNames(names []string) string {
+	if len(names) <= foldNamesAfter+1 {
+		return andList(names)
+	}
+	return strings.Join(names[:foldNamesAfter], ", ") + fmt.Sprintf(" and %d more", len(names)-foldNamesAfter)
+}
+
+func andList(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+func (in TldrIn) who(key, why string) string {
+	if in.Values == nil || key == "" {
+		return why
+	}
+	for _, v := range in.Values.Values {
+		if v.Key != key && !(strings.Contains(key, "*") && v.Row.Key == key) {
+			continue
+		}
+		w := ""
+		switch v.Source {
+		case Team:
+			w = "set by the team"
+		case You:
+			w = "you set it"
+		}
+		if w == "" {
+			continue
+		}
+		if why == "" {
+			return w
+		}
+		return w + " · " + why
+	}
+	return why
+}
+
+func toolsWords(tc map[string]string) string {
+	var out []string
+	for _, t := range tools.Catalogue {
+		if spec, ok := tc[t.Name]; ok {
+			out = append(out, t.Title+" "+spec)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(tc)) {
+		if _, ok := tools.Find(name); !ok {
+			out = append(out, name+" "+tc[name])
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func gbText(mb int) string {
+	if mb%1024 == 0 {
+		return fmt.Sprintf("%d GB", mb/1024)
+	}
+	return fmt.Sprintf("%d MB", mb)
+}
+
+func cmpOr(s, or string) string {
+	if s == "" {
+		return or
+	}
+	return s
+}

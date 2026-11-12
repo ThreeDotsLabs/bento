@@ -1,0 +1,6 @@
+/bento
+/Bento.app
+/dist/
+/internal/sandbox/helperbin/bin/bento-agent-*
+/internal/remenvapi/serverbin/bin/bento-server-*
+/internal/remenvapi/serverbin/bin/manifest*

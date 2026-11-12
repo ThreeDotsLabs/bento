@@ -1,0 +1,329 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+type codexStart struct {
+	mu        sync.Mutex
+	cancel    context.CancelFunc
+	backend   agent.ControlledSession
+	cleanup   func()
+	cancelled bool
+	active    bool
+	done      chan struct{}
+}
+
+func (s *codexStart) attach(b agent.ControlledSession, cleanup func()) bool {
+	s.mu.Lock()
+	if s.cancelled {
+		s.mu.Unlock()
+		if b != nil {
+			_ = b.Close()
+		}
+		if cleanup != nil {
+			cleanup()
+		}
+		return false
+	}
+	s.backend, s.cleanup = b, cleanup
+	s.mu.Unlock()
+	return true
+}
+
+func (s *codexStart) stop() func() {
+	s.mu.Lock()
+	s.cancelled = true
+	b, cleanup := s.backend, s.cleanup
+	s.backend, s.cleanup = nil, nil
+	s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	return func() {
+		if b != nil {
+			_ = b.Close()
+		}
+		if cleanup != nil {
+			cleanup()
+		}
+	}
+}
+
+func (s *codexStart) close() { s.stop()() }
+
+func (s *codexStart) begin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancelled {
+		return false
+	}
+	s.active = true
+	return true
+}
+func (s *codexStart) wait() {
+	s.mu.Lock()
+	active, done := s.active, s.done
+	s.mu.Unlock()
+	if active && done != nil {
+		<-done
+	}
+}
+
+func (a *App) closeCodexStarts() {
+	for id, run := range a.codexStarts {
+		delete(a.codexStarts, id)
+		run.close()
+		run.wait()
+	}
+}
+
+func (a *App) cancelCodexStart(id core.ID) (gone func()) {
+	if run := a.codexStarts[id]; run != nil {
+		delete(a.codexStarts, id)
+		return a.backgroundDone(run.stop())
+	}
+	return func() {}
+}
+
+func (a *App) releaseCodex(s *session) (gone func()) {
+	if s.codexRun != nil {
+		run := s.codexRun
+		s.codexRun, s.codex = nil, nil
+		return a.backgroundDone(run.stop())
+	} else if s.codex != nil {
+		c := s.codex
+		s.codex = nil
+		return a.backgroundDone(func() { _ = c.Close() })
+	}
+	return func() {}
+}
+
+func (a *App) backgroundDone(f func()) (wait func()) {
+	done := make(chan struct{})
+	a.background(func() {
+		defer close(done)
+		f()
+	})
+	return func() { <-done }
+}
+
+func (a *App) releaseCodexNow(s *session) {
+	if s.codexRun != nil {
+		run := s.codexRun
+		s.codexRun, s.codex = nil, nil
+		run.close()
+	} else if s.codex != nil {
+		c := s.codex
+		s.codex = nil
+		_ = c.Close()
+	}
+}
+
+func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel string, resume bool, after func()) bool {
+	start := a.StartController
+	if start == nil && a.StartCodex != nil {
+		legacy := a.StartCodex
+		start = func(ctx context.Context, l agent.Launch, onEvent func(agent.Event)) (agent.ControlledSession, error) {
+			backend, err := legacy(ctx, l, onEvent)
+			if err != nil {
+				return nil, err
+			}
+			return backend, nil
+		}
+	}
+	if start == nil || !agent.CanControlSession(l) {
+		return false
+	}
+	a.cancelCodexStart(id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	run := &codexStart{cancel: cancel, done: make(chan struct{})}
+	if a.codexStarts == nil {
+		a.codexStarts = map[core.ID]*codexStart{}
+	}
+	a.codexStarts[id] = run
+	l.Key.Env = append([]string(nil), l.Key.Env...)
+	wake := a.OnOutput
+	a.background(func() {
+		defer close(run.done)
+		if !run.begin() {
+			return
+		}
+		defer cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		backend, err := start(ctx, l, func(agent.Event) {
+			if wake != nil {
+				wake()
+			}
+		})
+		if !run.attach(backend, nil) {
+			return
+		}
+		if err != nil {
+			run.close()
+			a.post(func() { a.codexStartFailed(id, run, err) })
+			return
+		}
+		a.post(func() {
+			if a.codexStarts[id] != run {
+				a.background(run.close)
+				return
+			}
+			delete(a.codexStarts, id)
+			if _, _, _, exists := a.State.Pane(id); !exists {
+				a.background(run.close)
+				return
+			}
+			snapshot := backend.Snapshot()
+			l = backend.PreparedLaunch()
+			l.RemoteURL, l.SessionID = backend.Endpoint(), snapshot.ThreadID
+			if core.PlainSessionID(snapshot.ThreadID) {
+				a.apply(a.now(), core.SetPaneSession{PaneID: id, SessionID: snapshot.ThreadID})
+			} else {
+				slog.Warn("codex's thread id is no plain id: ignored", "pane", id, "id", firstRunes(snapshot.ThreadID, 80))
+			}
+			resolved := l.Resolve(agent.Provenance{Command: core.CommandFromAgents})
+			if traced, ok := backend.(agent.SessionLaunchExplainer); ok {
+				a.setPaneCommand(id, agent.ExplainControlled(l, traced.LaunchTrace(), resolved.Invocation))
+			} else {
+				a.setPaneCommand(id, agent.Explain(resolved.Invocation))
+			}
+			opts := resolved.Options()
+			opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
+			opts.Env = append(opts.Env, a.ExtraEnv...)
+			a.fromStill(id, &opts)
+			terminal, err := a.StartTerminal(opts)
+			if err != nil {
+				a.background(run.close)
+				a.apply(a.now(), startFailed(id, err))
+				return
+			}
+			at := a.now()
+			a.sessions[id] = &session{term: terminal, agent: true, resume: resume, started: at, codex: backend, codexRun: run}
+			a.apply(at, core.SetPaneStart{PaneID: id, Dir: rel, At: at})
+			a.claudeStarting(at, id, resume, snapshot.ThreadID)
+			if after != nil {
+				after()
+			}
+		})
+	})
+	return true
+}
+
+func (a *App) startCodexPane(now time.Time, id core.ID, l agent.Launch, rel string, resume bool, after func()) bool {
+	return a.startControlledPane(now, id, l, rel, resume, after)
+}
+
+func (a *App) codexStartFailed(id core.ID, run *codexStart, err error) {
+	if a.codexStarts[id] != run {
+		return
+	}
+	delete(a.codexStarts, id)
+	if errors.Is(err, agent.ErrConversationGone) {
+		a.apply(a.now(), conversationGone(id, core.AgentCodex, "isn't where Codex keeps it any more, so it can't be resumed"))
+		return
+	}
+	a.apply(a.now(), startFailed(id, fmt.Errorf("starting Codex's session controls: %w", err)))
+}
+
+func (a *App) tickCodexBackends(now time.Time) {
+	for id, s := range a.sessions {
+		if s.exited {
+			continue
+		}
+		if a.hooks != nil && (s.codex == nil || !s.codex.Snapshot().Connected) {
+			if controller, ok := a.hooks.CodexController(id); ok {
+				s.codex = controller
+			}
+		}
+		if s.codex == nil {
+			continue
+		}
+		state := s.codex.Snapshot()
+		ag, ok := a.State.AgentForPane(id)
+		if !ok {
+			continue
+		}
+		if !state.Connected {
+			if !s.codexProblem {
+				s.codexProblem = true
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: agentName(ag) + " lost its session connection", Body: "Restart this agent to reconnect. Messages that were not confirmed remain in the outbox; check the conversation before sending them again."}})
+			}
+			continue
+		}
+		s.codexProblem = false
+		if state.ThreadID != "" {
+			if _, _, pane, exists := a.State.Pane(id); exists && pane.SessionID != state.ThreadID {
+				s.titled = false
+				if core.PlainSessionID(state.ThreadID) {
+					a.apply(now, core.SetPaneSession{PaneID: id, SessionID: state.ThreadID})
+				} else if s.badThread != state.ThreadID {
+					s.badThread = state.ThreadID
+					slog.Warn("codex's thread id is no plain id: ignored", "pane", id, "id", firstRunes(state.ThreadID, 80))
+				}
+			}
+		}
+		if len(ag.Outbox) > 0 && !s.codexSending {
+			a.deliverOutbox(now, ag.ID)
+		}
+		if state.Model == "" {
+			continue
+		}
+		model, used := ag.Model, state.ContextUsed
+		if model == "" {
+			model = state.Model
+		}
+		if model != state.Model {
+			used = -1
+		}
+		if ag.Model != model || ag.ContextUsed != used {
+			a.apply(now, core.AgentSetInfo{AgentID: ag.ID, Model: model, ContextUsed: used, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration})
+		}
+	}
+}
+
+func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem, text string) bool {
+	if s.codex == nil {
+		return false
+	}
+	if s.codexSending {
+		return true
+	}
+	if s.codexFailed == item.ID {
+		return true
+	}
+	if !item.Now && s.codex.Snapshot().TurnID != "" {
+		return true
+	}
+	s.codexSending = true
+	controller := s.codex
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		err := controller.Deliver(ctx, text)
+		a.post(func() {
+			if a.sessions[ag.PaneID] != s {
+				return
+			}
+			s.codexSending = false
+			if err != nil {
+				s.codexFailed = item.ID
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not confirm delivery to " + agentName(ag), Body: err.Error() + ". The message remains in the outbox; check the conversation before sending it again."}})
+				return
+			}
+			a.Notify.Hurry(a.now(), ag.ID)
+			a.apply(a.now(), core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
+		})
+	})
+	return true
+}

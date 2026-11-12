@@ -1,0 +1,111 @@
+package main
+
+import (
+	"context"
+	"image"
+	"os"
+	"path/filepath"
+
+	gioapp "gioui.org/app"
+	"gioui.org/io/system"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/app"
+	"github.com/ThreeDotsLabs/bento/internal/appicon"
+	"github.com/ThreeDotsLabs/bento/internal/browser"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/fswatch"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/mermaid"
+	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/pasteboard"
+	"github.com/ThreeDotsLabs/bento/internal/term"
+	"github.com/ThreeDotsLabs/bento/internal/trash"
+	"github.com/ThreeDotsLabs/bento/internal/usage"
+)
+
+var macFiles files.FS = files.OS{}
+
+func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.World {
+	root := filepath.Dir(statePath)
+	wd := app.World{
+		Root:     root,
+		Git:      git.New(macFiles),
+		Programs: app.RealPrograms(macFiles),
+		Files:    macFiles,
+		StartTerminal: func(opts term.Options) (*term.Session, error) {
+			emu, err := newEmulator(opts.Cols, opts.Rows)
+			if err != nil {
+				return nil, err
+			}
+			return term.Start(emu, opts)
+		},
+		NewEmulator:         newEmulator,
+		StartCodex:          agent.StartCodexBackend,
+		StartController:     agent.StartProviderController,
+		Player:              notify.NewSystemPlayer(macFiles),
+		Toaster:             notify.NewSystemToaster(),
+		NotifyLog:           notify.NewLog(macFiles, notify.DefaultLogPath(macFiles)),
+		PushLog:             app.NewPushLog(macFiles, app.DefaultPushLogPath(macFiles)),
+		RemoveLog:           app.NewLineLog(macFiles, app.DefaultRemoveLogPath(macFiles)),
+		OutputDir:           app.DefaultOutputDir(macFiles),
+		CommandLog:          app.NewLineLog(macFiles, app.DefaultCommandLogPath(macFiles)),
+		ReuseDir:            gitcmd.ReuseDir(),
+		DockBadge:           appicon.Badge,
+		DockBounce:          appicon.Bounce,
+		Usage:               usage.New(macFiles, agent.ResolveClaude(macFiles)),
+		HistoryDir:          filepath.Join(root, "history"),
+		ShellIntegrationDir: filepath.Join(root, "shell-integration"),
+		ScratchDir:          filepath.Join(root, "scratches"),
+		LSPDir:              filepath.Join(root, "lsp"),
+		BuildsFile:          filepath.Join(root, "image-builds.json"),
+		GoodFilesDir:        filepath.Join(root, "space-files"),
+		NewWatcher: func(roots []string) (fswatch.Source, error) {
+			return fswatch.New(macFiles, roots, fswatch.Options{})
+		},
+		OpenFile:             openInEditor,
+		OpenTarget:           openTarget,
+		NotificationSettings: openNotificationSettings,
+		Trash:                trash.Mac{},
+		DrawDiagram: func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error) {
+			return mermaid.Render(ctx, src, mermaid.Options{Dark: dark, Scale: scale})
+		},
+		ConciergeDir:   filepath.Join(root, "concierge"),
+		ManagedMCPPath: agent.ManagedMCPPath,
+	}
+	native, ok := notify.NewNativeToaster(wd.Toaster, func(id string) {
+		select {
+		case clicks <- id:
+		default:
+		}
+		w.Perform(system.ActionRaise)
+		w.Invalidate()
+	}, wd.NotifyLog)
+	if ok {
+		wd.Toaster = native
+	}
+	wd.Accounts.CodexHomes = filepath.Join(root, "codex-homes")
+	wd.Accounts.CADir = filepath.Join(root, "agents-ca")
+	wd.Accounts.SignInDir = filepath.Join(root, "sign-in")
+	wd.Accounts.ForgetKeychain = func(service string) error { return app.ForgetKeychainItem(wd.Programs, service) }
+	wd.Accounts.APILog = app.NewLineLog(macFiles, app.DefaultAPILogPath(macFiles))
+	wd.GitHub.OpenURL = openURL
+	wd.Sandbox.Pasteboard = pasteboard.Mac{}
+	wd.Sandbox.AutoMeasure = true
+	wd.Sandbox.SharedConfig = filepath.Join(root, "claude-config.noindex")
+	if exe, err := os.Executable(); err == nil {
+		wd.ChannelBinary = exe
+		wd.SelfBinary = exe
+	}
+	if dir := macFiles.Getenv("CLAUDE_CONFIG_DIR"); dir != "" {
+		wd.ClaudeConfig = filepath.Join(dir, ".claude.json")
+	} else if home, err := macFiles.UserHomeDir(); err == nil {
+		wd.ClaudeConfig = filepath.Join(home, ".claude.json")
+	}
+	wd.MCPServers.LogDir = filepath.Join(root, "mcp-calls")
+	wd.MCPServers.ToolsFile = filepath.Join(root, "mcp-tools.json")
+	wd.MCPServers.LearnTools = true
+	wd.MCPServers.Browser = browser.Default
+	return wd
+}

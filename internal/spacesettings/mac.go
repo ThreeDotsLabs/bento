@@ -1,0 +1,263 @@
+package spacesettings
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+const ScriptKeyPrefix = "mac.scripts."
+
+func Proposable(key string) bool {
+	return key == core.AgentToolsKey || key == "mac.github-reads" || strings.HasPrefix(key, ScriptKeyPrefix)
+}
+
+func scriptOf(scripts []core.Script, key string) (core.Script, bool) {
+	for _, sc := range scripts {
+		if !sc.Mine && core.ScriptKey(sc.Kind, sc.Name) == key {
+			return sc, true
+		}
+	}
+	return core.Script{}, false
+}
+
+const (
+	ScriptNever   = "never"
+	ScriptAsks    = "asks"
+	ScriptAllowed = "allowed"
+)
+
+func MacText(st *core.State, sp core.Space, scripts []core.Script, key string) (string, bool) {
+	switch {
+	case key == core.AgentToolsKey:
+		return strconv.FormatBool(!sp.AgentToolsOff), true
+	case key == "mac.github-reads":
+		return GitHubReadsText(sp.GitHub), true
+	case strings.HasPrefix(key, ScriptKeyPrefix):
+		sc, ok := scriptOf(scripts, key)
+		if !ok {
+			return "", false
+		}
+		if _, ok := st.Sandboxing.Allows(sp.Repo(), sc.Kind, sc.Text); ok {
+			return ScriptAllowed, true
+		}
+		if st.Sandboxing.Refusal(sp.Repo(), sc.Kind, sc.Text).Never {
+			return ScriptNever, true
+		}
+		return ScriptAsks, true
+	}
+	return "", false
+}
+
+func MacCommand(st *core.State, sp core.Space, scripts []core.Script, key, text string) (core.Command, error) {
+	text = strings.TrimSpace(text)
+	switch {
+	case key == core.AgentToolsKey:
+		on, err := strconv.ParseBool(text)
+		if err != nil {
+			return nil, fmt.Errorf("%s takes true or false, not %q", key, text)
+		}
+		return core.SetSpaceAgentTools{SpaceID: sp.ID, Off: !on}, nil
+	case key == "mac.github-reads":
+		rows, err := ParseGitHubReads(text)
+		if err != nil {
+			return nil, err
+		}
+		return core.SetGitHubGrants{SpaceID: sp.ID, Rows: rows}, nil
+	case strings.HasPrefix(key, ScriptKeyPrefix):
+		sc, ok := scriptOf(scripts, key)
+		if !ok {
+			return nil, fmt.Errorf("%s names no script of %s's files that asks: Settings › %s › Runs on your Mac lists them", key, sp.Name, sp.Name)
+		}
+		if text != ScriptAsks {
+			return nil, fmt.Errorf("%s takes asks only (Stop Allowing, Ask Again): a script is allowed at its own prompt, which shows its text", key)
+		}
+		now, _ := MacText(st, sp, scripts, key)
+		switch now {
+		case ScriptAllowed:
+			return core.StopAllowingScript{Repo: sp.Repo(), Hash: sc.Hash()}, nil
+		case ScriptNever:
+			return core.AskScriptAgain{Repo: sp.Repo(), Hash: sc.Hash()}, nil
+		}
+		return nil, fmt.Errorf("%s asks already", key)
+	}
+	return nil, fmt.Errorf("%s is no This Mac row a proposal changes", key)
+}
+
+func GitHubReadsText(rows []core.GitHubGrantRow) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		b := strings.Builder{}
+		b.WriteString("{repo: " + strconv.Quote(r.Repo))
+		for _, a := range core.GitHubAreas {
+			if v := r.Areas[a]; v == core.GrantYes || v == core.GrantNo {
+				b.WriteString(", " + string(a) + ": " + string(v))
+			}
+		}
+		b.WriteString("}")
+		parts = append(parts, b.String())
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func ParseGitHubReads(text string) ([]core.GitHubGrantRow, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var raw []map[string]string
+	if err := yaml.Unmarshal([]byte(text), &raw); err != nil {
+		return nil, errors.New(`mac.github-reads is a list of rows in order, the first naming a repository deciding: [{repo: "owner/name", code: yes, issues: no}, {repo: "*", code: no}]`)
+	}
+	var out []core.GitHubGrantRow
+	for i, m := range raw {
+		repo := strings.TrimSpace(m["repo"])
+		if repo == "" {
+			return nil, fmt.Errorf("mac.github-reads row %d has no repo", i+1)
+		}
+		if repo != core.EveryOtherRepo {
+			owner, name, ok := strings.Cut(repo, "/")
+			if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+				return nil, fmt.Errorf("mac.github-reads row %d: %q is no repository: owner/name, owner/* or *", i+1, repo)
+			}
+		}
+		if slices.ContainsFunc(out, func(r core.GitHubGrantRow) bool { return strings.EqualFold(r.Repo, repo) }) {
+			return nil, fmt.Errorf("mac.github-reads names %s twice", repo)
+		}
+		row := core.GitHubGrantRow{Repo: repo, Areas: map[core.GitHubArea]core.GrantAnswer{}}
+		for k, v := range m {
+			if k == "repo" {
+				continue
+			}
+			area := core.GitHubArea(k)
+			if !slices.Contains(core.GitHubAreas, area) {
+				return nil, fmt.Errorf("mac.github-reads row %d: %q is no area: %s", i+1, k, areaWords())
+			}
+			switch v := strings.ToLower(strings.TrimSpace(v)); v {
+			case "yes", "no":
+				row.Areas[area] = core.GrantAnswer(v)
+			case "ask", "":
+			default:
+				return nil, fmt.Errorf("mac.github-reads row %d: %s takes yes, ask or no, not %q", i+1, k, v)
+			}
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+func areaWords() string {
+	var out []string
+	for _, a := range core.GitHubAreas {
+		out = append(out, string(a))
+	}
+	return strings.Join(out, ", ")
+}
+
+func githubReadsWords(text string) string {
+	rows, err := ParseGitHubReads(text)
+	if err != nil {
+		return text
+	}
+	if len(rows) == 0 {
+		return "every area asks"
+	}
+	parts := make([]string, 0, len(rows))
+	for _, r := range rows {
+		name := r.Repo
+		if name == core.EveryOtherRepo {
+			name = "every other repo"
+		}
+		var yes, no []string
+		for _, a := range core.GitHubAreas {
+			switch r.Areas[a] {
+			case core.GrantYes:
+				yes = append(yes, string(a))
+			case core.GrantNo:
+				no = append(no, string(a))
+			}
+		}
+		var said []string
+		if len(yes) > 0 {
+			said = append(said, "reads "+strings.Join(yes, ", "))
+		}
+		if len(no) > 0 {
+			said = append(said, "never "+strings.Join(no, ", "))
+		}
+		if len(said) == 0 {
+			said = append(said, "asks")
+		}
+		parts = append(parts, name+": "+strings.Join(said, "; "))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func githubReads(_ Row, old, new string) Direction {
+	was, err1 := ParseGitHubReads(old)
+	now, err2 := ParseGitHubReads(new)
+	if err1 != nil || err2 != nil {
+		return Looser
+	}
+	var repos []string
+	for _, r := range slices.Concat(was, now) {
+		switch {
+		case r.Repo == core.EveryOtherRepo:
+		case strings.HasSuffix(r.Repo, "/*"):
+			repos = append(repos, strings.TrimSuffix(r.Repo, "*")+"\x00other")
+		default:
+			repos = append(repos, r.Repo)
+		}
+	}
+	repos = append(repos, "\x00other/\x00other")
+	rank := func(rows []core.GitHubGrantRow, repo string, a core.GitHubArea) int {
+		for _, r := range rows {
+			if r.Matches(repo) {
+				switch r.Areas[a] {
+				case core.GrantYes:
+					return 2
+				case core.GrantNo:
+					return 0
+				}
+				return 1
+			}
+		}
+		return 1
+	}
+	d := Neutral
+	for _, repo := range repos {
+		for _, a := range core.GitHubAreas {
+			switch w, n := rank(was, repo, a), rank(now, repo, a); {
+			case n > w:
+				return Looser
+			case n < w:
+				d = Tighter
+			}
+		}
+	}
+	return d
+}
+
+func macValueLabel(key, text string) (string, bool) {
+	switch {
+	case key == "mac.github-reads":
+		return githubReadsWords(text), true
+	case strings.HasPrefix(key, ScriptKeyPrefix):
+		switch strings.TrimSpace(text) {
+		case ScriptAllowed:
+			return "Allowed", true
+		case ScriptAsks:
+			return "Asks first", true
+		case ScriptNever:
+			return "Doesn't run", true
+		}
+	}
+	return "", false
+}

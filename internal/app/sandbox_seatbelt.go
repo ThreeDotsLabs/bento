@@ -1,0 +1,791 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/concierge"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/seatbelt"
+	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
+	"github.com/ThreeDotsLabs/bento/internal/term"
+)
+
+var SandboxExec = "/usr/bin/sandbox-exec"
+
+type macDirs struct {
+	root, gocache, gomod, npm, tmp, claude, secrets, profiles string
+}
+
+func (a *App) macDirs(spaceID core.ID) macDirs {
+	root := filepath.Join(a.sandboxCache(), "mac", string(spaceID))
+	return macDirs{
+		root: root, gocache: filepath.Join(root, "go-build"), gomod: filepath.Join(root, "go-mod"),
+		npm: filepath.Join(root, "npm"), tmp: filepath.Join(root, "tmp"), claude: filepath.Join(root, "claude"),
+		secrets: filepath.Join(root, "secrets"), profiles: filepath.Join(root, "profiles"),
+	}
+}
+
+type macSetup struct {
+	d                        macDirs
+	g                        sandbox.GitFacts
+	home                     string
+	env                      []string
+	reads, writes, readFiles []string
+	missing                  []string
+}
+
+func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume bool) {
+	sp, wt, p, ok := a.State.Pane(paneID)
+	if !ok {
+		return
+	}
+	cfg, err := a.agentConfig(sp)
+	if err == nil && p.AgentPick != "" && kind == sandbox.KindAgent {
+		cfg.Command = p.AgentPick
+	}
+	var rel, dir string
+	if err == nil {
+		rel, dir, err = startDir(a.Files, dirOrHome(a.Files, wt.Path), p, cfg, resume)
+	}
+	if kind == sandbox.KindShell {
+		rel, dir, err = "", dirOrHome(a.Files, wt.Path), nil
+		if p.Cwd != "" {
+			if st, e := a.Files.Stat(p.Cwd); e == nil && st.IsDir() {
+				dir = p.Cwd
+			}
+		}
+	}
+	if err != nil {
+		a.apply(now, startFailed(paneID, err))
+		return
+	}
+	if a.sbx.gen == nil {
+		a.sbx.gen = map[core.ID]int{}
+	}
+	a.sbx.gen[paneID]++
+	s := &sandboxStart{
+		kind: kind, paneID: paneID, gen: a.sbx.gen[paneID], sp: startSpace(sp), wt: wt, sb: a.paneSandbox(sp, p),
+		worktree: dirOrHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
+		mustResume: resume && a.State.ConversationSaved(paneID),
+		settings:   a.startSettings(paneID),
+	}
+	s.forkOf(p)
+	commandSandbox := s.sb
+	if p.AgentPick != "" && kind == sandbox.KindAgent {
+		commandSandbox.Agent = ""
+	}
+	s.command, s.commandFrom = core.SandboxAgentCommand(commandSandbox, cfg.Command)
+	s.provider = a.State.AgentTypeOf(cfg.Command)
+	if strings.TrimSpace(commandSandbox.Agent) != "" {
+		s.provider = a.State.AgentTypeOf(commandSandbox.Agent)
+	}
+	a.abandonStart(paneID, "replaced by a newer start")
+	a.traceStart(s)
+	s.trace.SetEngine("Mac sandbox")
+	if kind == sandbox.KindAgent && !resume {
+		a.giveBackTask(paneID, "start it again")
+		s.pending, s.concierge = a.pendingWorktreeFor(sp, wt, paneID)
+		s.mode = s.pending.mode
+		a.holdTask(s)
+	}
+	l := agent.Launch{Files: a.Files, Command: "claude", SessionID: p.SessionID, Resume: resume, MustResume: s.mustResume, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: "/bin/sh", PermissionMode: s.mode}
+	if s.forkFrom != "" {
+		l.ForkFrom, l.Resume = s.forkFrom, false
+	}
+	if kind == sandbox.KindAgent {
+		l.Effort, l.EffortFrom = paneEffort(p, cfg)
+	}
+	if s.command != "" {
+		l.Command = s.command
+	}
+	l.AgentKind = s.agentKind()
+	port := 0
+	if a.hooks != nil {
+		tools := kind == sandbox.KindAgent && s.sb.Tools != core.ToolsOff &&
+			a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
+		tok := a.hooks.Issue(paneID, tools)
+		l.HookURL = tok.HookURL(a.hooks.Base())
+		if tools {
+			l.ToolsURL = tok.ToolsURL(a.hooks.Base())
+			l.MCPConfig = concierge.Config(l.ToolsURL)
+		}
+		port = a.hooks.Port()
+	}
+	l.ManagedMCP = a.managedMCPOn()
+	s.mcpLeftOut = l.MCPLeftOut()
+	if kind == sandbox.KindAgent {
+		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), dir, true, s.sb.Home == core.HomeShared)
+		s.mcp.in.base = l.HookURL
+	}
+	a.setToolScope(paneID, a.scopeFor(sp, s.sb))
+	if kind == sandbox.KindAgent {
+		s.key, s.account = a.handOverKey(paneID, s.agentKind(), sp, false, resume)
+		a.setTunnelRule(paneID, tunnelRuleOf(s.sb))
+		l.Key = s.key
+	}
+	s.ctx = a.startContext(paneID)
+	s.steps, s.began = a.stepsFor(s), now
+	a.apply(now, core.SetPaneSandbox{PaneID: paneID, Sandbox: core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhasePreparing, Progress: "Preparing the Mac sandbox", Steps: s.steps, Began: now}})
+	progress := core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhasePreparing, Steps: slices.Clone(s.steps), Began: now}
+	var mu sync.Mutex
+	update := func(f func(*core.PaneSandbox)) {
+		mu.Lock()
+		before := progress.Progress
+		f(&progress)
+		showProgress(&progress, before, progress.Progress)
+		snap := progress
+		snap.Steps = slices.Clone(progress.Steps)
+		mu.Unlock()
+		a.post(func() {
+			if a.sbx.gen[s.paneID] == s.gen {
+				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: snap})
+			}
+		})
+	}
+	a.background(func() {
+		opts, ps, err := a.prepareSeatbelt(s, l, port, update)
+		a.post(func() {
+			if a.sbx.gen[s.paneID] != s.gen {
+				s.trace.Finish(errorString("replaced by a newer start"))
+				return
+			}
+			if _, _, _, alive := a.State.Pane(s.paneID); !alive {
+				s.trace.Finish(errorString("the pane closed before its sandbox was ready"))
+				return
+			}
+			if err != nil {
+				s.trace.Finish(err)
+				mu.Lock()
+				failed := progress
+				failed.Steps = slices.Clone(progress.Steps)
+				mu.Unlock()
+				failed.Phase, failed.Problem, failed.Progress = core.PhaseBlocked, err.Error(), ""
+				endStep(&failed, a.now(), core.StepFailed)
+				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: failed})
+				a.giveBackTask(s.paneID, "try again: its sandbox didn't start")
+				return
+			}
+			if ps.Phase == core.PhaseNeedsGrant {
+				a.giveBackTask(s.paneID, "answer whether its commands run on your Mac")
+				s.trace.Finish(errorString("waiting for a grant"))
+				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+				return
+			}
+			mu.Lock()
+			ps.Steps = finishSteps(progress.Steps, a.now())
+			mu.Unlock()
+			ps.Began = s.began
+			a.finishSeatbelt(s, opts, ps)
+		})
+	})
+}
+
+func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSandbox) {
+	now := a.now()
+	if a.StartTerminal == nil {
+		return
+	}
+	opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
+	a.fromStill(s.paneID, &opts)
+	a.awaitFirstHook(s)
+	t, err := a.StartTerminal(opts)
+	if err != nil {
+		a.abandonStart(s.paneID, err.Error())
+		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
+		return
+	}
+	if s.kind != sandbox.KindAgent {
+		a.abandonStart(s.paneID, "")
+	}
+	sess := &session{term: t, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now}
+	sess.pasteMac, sess.pasteInside = a.pasteTargets(s)
+	a.sessions[s.paneID] = sess
+	delete(a.sbx.starting, s.paneID)
+	a.endStartContext(s.paneID)
+	if s.kind == sandbox.KindAgent {
+		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Dir: s.relDir, At: now, ManagedMCP: s.mcpLeftOut})
+	}
+	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+	if s.kind == sandbox.KindAgent {
+		a.startStep(now, s.paneID, core.StepClaudeStarting, claudeDetail(s.resume, s.sessionID))
+	}
+	if s.concierge {
+		a.taskRan(s)
+		a.handOver(now, s.paneID, s.pending)
+	}
+}
+
+func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSetup, error) {
+	var m macSetup
+	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings); len(pending) > 0 {
+		return m, fmt.Errorf("approve this sandbox first (%s): start an agent in the space", pending[0].Line)
+	}
+	done := s.step("Git")
+	g, err := a.gitFactsOf(s.sp, s.worktree)
+	done(err)
+	if err != nil {
+		return m, err
+	}
+	m.g, m.d = g, a.macDirs(s.sp.ID)
+	for _, dir := range []string{m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp, m.d.claude, m.d.secrets, m.d.profiles} {
+		if err := a.Files.MkdirAll(dir, 0o700); err != nil {
+			return m, err
+		}
+	}
+	m.home, _ = a.Files.UserHomeDir()
+	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
+		if err := a.Files.MkdirAll(hp, 0o755); err != nil {
+			return m, err
+		}
+	}
+	done = s.step("Login shell's PATH")
+	path, err := macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files}.Env(ctx, "PATH")
+	done(err)
+	if err != nil || path == "" {
+		path = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	standIns, err := a.macStandIns()
+	if err != nil {
+		return m, err
+	}
+	path = standIns + string(filepath.ListSeparator) + path
+	if t := s.macTools; len(t.paths) > 0 {
+		path = standIns + string(filepath.ListSeparator) + strings.Join(t.paths, string(filepath.ListSeparator)) + strings.TrimPrefix(path, standIns)
+		m.reads = append(m.reads, t.store)
+	}
+	m.env = []string{
+		"HOME=" + m.home, "USER=" + a.Files.Getenv("USER"), "LOGNAME=" + a.Files.Getenv("USER"), "SHELL=" + a.Files.Getenv("SHELL"),
+		"LANG=" + firstNonEmpty(a.Files.Getenv("LANG"), "en_US.UTF-8"), "PATH=" + path, "TMPDIR=" + m.d.tmp + "/",
+		"CLAUDE_CODE_TMPDIR=" + m.d.tmp,
+		"GOCACHE=" + m.d.gocache, "GOMODCACHE=" + m.d.gomod, "npm_config_cache=" + m.d.npm, "DISABLE_AUTOUPDATER=1",
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if real, err := a.Files.EvalSymlinks(dir); err == nil {
+			m.reads = append(m.reads, real)
+		}
+	}
+	done = s.step("Go toolchain")
+	defer func() { done(nil) }()
+	if modCache, private := inspect.Go(a.runOutput); modCache != "" {
+		m.reads = append(m.reads, modCache, filepath.Join(filepath.Dir(modCache), "sumdb"))
+		if dl, err := inspect.GoDownloads(a.Files, modCache); err == nil {
+			m.env = append(m.env, "GOPROXY=file://"+dl+",https://proxy.golang.org,direct", "GONOPROXY=none")
+			if private != "" {
+				m.env = append(m.env, "GONOSUMDB="+private)
+			}
+		}
+		if out, err := a.programs().Command(ctx, "go", "env", "GOROOT").Output(); err == nil {
+			if real, err := a.Files.EvalSymlinks(strings.TrimSpace(string(out))); err == nil {
+				m.reads = append(m.reads, real)
+			}
+		}
+	}
+	if s.sb.Git == core.GitHidden {
+		m.env = append(m.env, "GOFLAGS=-buildvcs=false")
+	}
+	m.env = append(m.env, s.macTools.env...)
+	for _, e := range s.sb.Env {
+		v := e.Value
+		if e.FromMac {
+			if v = a.Files.Getenv(e.Name); v == "" {
+				continue
+			}
+		}
+		m.env = append(m.env, e.Name+"="+sandbox.ExpandTools(v, s.toolsAt))
+	}
+	for _, mt := range s.sb.Mounts {
+		if mt.ReadOnly {
+			m.reads = append(m.reads, mt.Source)
+		} else {
+			m.writes = append(m.writes, mt.Source)
+		}
+	}
+	m.writes = append(m.writes, m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp)
+	for _, c := range s.sb.Caches {
+		k := caches.KindOf(c)
+		env := c.Env
+		if len(env) == 0 && c.Path == "" {
+			env = k.Env
+		}
+		if c.Off || len(env) == 0 || c.Name == "go-build" || c.Name == "go-mod" || c.Name == "npm" {
+			continue
+		}
+		dir := filepath.Join(m.d.root, "caches", c.Name)
+		if err := a.Files.MkdirAll(dir, 0o700); err != nil {
+			return m, err
+		}
+		m.writes = append(m.writes, dir)
+		for _, kv := range env {
+			m.env = append(m.env, kv.Key+"="+dir)
+		}
+	}
+	if xc := inspect.XcrunCache(a.Files, a.runOutput); xc != "" {
+		m.readFiles = append(m.readFiles, xc)
+	}
+	done(nil)
+	if !secrets {
+		return m, nil
+	}
+	done = s.step("Secrets")
+	approved := func(cmd string) bool { return s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), cmd) }
+	for _, sec := range s.sb.Secrets {
+		if !sec.InSandbox() || (s.kind != sandbox.KindAgent && sec.Delivery == core.DeliverAgent) {
+			continue
+		}
+		if sec.Group == core.SecretSignIn || sec.Name == "CLAUDE_CODE_OAUTH_TOKEN" {
+			continue
+		}
+		v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, approved, false)
+		if v.Empty() {
+			if sec.Required {
+				return m, fmt.Errorf("the secret %s couldn't be resolved: %s", sec.Name, st.Err)
+			}
+			m.missing = append(m.missing, sec.Name)
+			continue
+		}
+		if sec.Delivery == core.DeliverFile {
+			p := filepath.Join(m.d.secrets, sec.Name)
+			if err := a.Files.WriteFile(p, []byte(v.Reveal()), 0o600); err != nil {
+				return m, err
+			}
+			m.env = append(m.env, sec.Name+"="+p)
+			m.readFiles = append(m.readFiles, p)
+			continue
+		}
+		m.env = append(m.env, sec.Name+"="+v.Reveal())
+	}
+	return m, nil
+}
+
+func (a *App) macProfile(ctx context.Context, s *sandboxStart, m macSetup, bentoPort int, name string) (string, error) {
+	gpu, webkit, terminals := false, false, false
+	for _, x := range s.sb.Extras {
+		gpu = gpu || x == core.ExtraGPU
+		webkit = webkit || x == core.ExtraWebKit
+		terminals = terminals || x == core.ExtraTerminals
+	}
+	var ports []int
+	for _, p := range s.sb.Ports {
+		ports = append(ports, p.Port)
+	}
+	policy := seatbelt.Policy{
+		Worktree: s.worktree, Git: m.g, Level: s.sb.Git, Worktrees: s.sb.Worktrees, Home: m.home,
+		Reads: m.reads, Writes: m.writes, ReadFiles: m.readFiles,
+		Network: s.sb.Network, BentoPort: bentoPort, Ports: ports, GPU: gpu, WebKit: webkit, Terminals: terminals,
+		UserTemp: inspect.UserTemp(a.Files, a.runOutput),
+		ReadOnly: []string{filepath.Join(expandPath(a.Files, s.sp.Path), sandbox.SettingsDir)},
+	}
+	realPaths(a.Files, &policy)
+	profile := filepath.Join(m.d.profiles, strings.ToLower(name)+".sb")
+	if err := a.Files.WriteFile(profile, []byte(seatbelt.Profile(policy)), 0o600); err != nil {
+		return "", err
+	}
+	if out, err := a.programs().Command(ctx, SandboxExec, "-f", profile, "/usr/bin/true").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("the Mac sandbox's profile was refused: %s", firstNonEmpty(strings.TrimSpace(string(out)), err.Error()))
+	}
+	return profile, nil
+}
+
+func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, update func(func(*core.PaneSandbox))) (term.Options, core.PaneSandbox, error) {
+	parent := s.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Minute)
+	defer cancel()
+	enter := func(name string) {
+		update(func(p *core.PaneSandbox) { enterStep(p, name, a.now()) })
+	}
+	if hasStep(s.steps, stepApprovals) {
+		enter(stepApprovals)
+	}
+	if pending := sandbox.Ungranted(s.sb, s.sp, "", s.settings); len(pending) > 0 {
+		return term.Options{}, core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseNeedsGrant, Pending: grantItems(pending), Began: s.began}, nil
+	}
+	var svcProblems []string
+	if s.kind == sandbox.KindAgent && len(s.sb.Services) > 0 {
+		enter(stepServices)
+		svcProblems = a.ensureServices(ctx, s.sp, expandPath(a.Files, s.sp.Path), s.settings, update)
+	}
+	if len(s.sb.Toolchains) > 0 {
+		enter(stepTools)
+		tctx, tcancel := context.WithTimeout(parent, 10*time.Minute)
+		paths, env, store, err := a.macTools(tctx, s, func(what string) { update(func(p *core.PaneSandbox) { toolsStepSays(p, what) }) })
+		tcancel()
+		if err != nil {
+			return term.Options{}, core.PaneSandbox{}, err
+		}
+		s.macTools.paths, s.macTools.env, s.macTools.store = paths, env, store
+	}
+	enter(stepProfile)
+	m, err := a.macBase(ctx, s, true)
+	if err != nil {
+		return term.Options{}, core.PaneSandbox{}, err
+	}
+	if s.kind == sandbox.KindAgent || s.kind == sandbox.KindShell {
+		paste, _ := a.pasteTargets(s)
+		if err := a.Files.MkdirAll(paste, 0o700); err != nil {
+			return term.Options{}, core.PaneSandbox{}, err
+		}
+		m.reads = append(m.reads, paste)
+	}
+	if l.Key.CAPath != "" {
+		m.readFiles = append(m.readFiles, l.Key.CAPath)
+	}
+	switch s.kind {
+	case sandbox.KindAgent:
+		if s.agentKind() == core.AgentCodex {
+			if s.mcp.in.pane != "" {
+				s.mcp.out = a.planMCP(s.mcp.in)
+				l.MCPConfig = withServers(l.MCPConfig, s.mcp.out.servers)
+				l.AskMCP, l.DenyMCP = s.mcp.out.ask, s.mcp.out.deny
+			}
+			if a.hooks != nil {
+				a.hooks.SetMCPAliases(s.paneID, agent.CodexMCPAliases(l.MCPConfig, l.ToolsURL))
+			}
+			state := a.codexState(s)
+			entries, err := codexConfig(a.Files, a.terminalCodexHome(), state, s.sb.Home, s.mcp.out.swapped)
+			if err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+			for _, entry := range entries {
+				target := filepath.Join(state, entry.Name)
+				if st, err := a.Files.Lstat(target); err == nil {
+					if st.Mode()&os.ModeSymlink == 0 {
+						return term.Options{}, core.PaneSandbox{}, fmt.Errorf("Codex's imported %s is no longer a link; restore it before restarting", entry.Name)
+					}
+					if err := a.Files.Remove(target); err != nil {
+						return term.Options{}, core.PaneSandbox{}, err
+					}
+				}
+				if err := a.Files.Symlink(entry.Source, target); err != nil {
+					return term.Options{}, core.PaneSandbox{}, err
+				}
+				m.reads = append(m.reads, entry.Source)
+			}
+			m.writes = append(m.writes, state)
+			l.Key.Env = codexEnvWithoutHome(l.Key.Env)
+			l.Key.Env = append(l.Key.Env, "CODEX_HOME="+state)
+			l.PrivateCodexHome = state
+			l.CodexMCP = append(l.CodexMCP, `sandbox_mode="danger-full-access"`)
+			l.ControlDir, err = a.macCodexControlDir(s)
+			if err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+			m.writes = append(m.writes, l.ControlDir)
+			if agent.IsBareCodex(l.Command) {
+				if a.SelfBinary == "" {
+					return term.Options{}, core.PaneSandbox{}, fmt.Errorf("bento's executable is unavailable for Codex's Mac sandbox supervisor")
+				}
+				m.readFiles = append(m.readFiles, a.SelfBinary)
+			}
+			program := agent.ResolveCodex(a.Files)
+			if f := strings.Fields(l.Command); len(f) > 0 && strings.HasPrefix(f[0], "/") {
+				program = f[0]
+			}
+			if real, err := a.Files.EvalSymlinks(program); err == nil {
+				m.reads = append(m.reads, filepath.Dir(filepath.Dir(real)), filepath.Dir(real), filepath.Dir(program))
+			}
+			break
+		}
+		claudeHome := a.Sandbox.ClaudeHome
+		if claudeHome == "" {
+			if claudeHome, err = inspect.ClaudeDir(a.Files); err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+		}
+		if s.mcp.in.pane != "" {
+			s.mcp.out = a.planMCP(s.mcp.in)
+			l.MCPConfig = withServers(l.MCPConfig, s.mcp.out.servers)
+			l.AskMCP, l.DenyMCP = s.mcp.out.ask, s.mcp.out.deny
+		}
+		endConfig := s.step("Claude Code config")
+		cdir, projects, err := macClaudeConfig(a.Files, m.d.claude, claudeHome, m.home, s.startDir, s.sb.Home, s.mcp.out.swapped)
+		endConfig(err)
+		if err != nil {
+			return term.Options{}, core.PaneSandbox{}, err
+		}
+		m.reads = append(m.reads, cdir...)
+		m.writes = append(m.writes, m.d.claude)
+		if projects != "" {
+			m.writes = append(m.writes, projects)
+		}
+		if s.forkFrom != "" {
+			fork, err := macForkConfig(a.Files, m.d.claude, claudeHome, s.forkDir, s.startDir, s.sb.Home)
+			if err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+			if fork != "" {
+				m.writes = append(m.writes, fork)
+			}
+			switch {
+			case claudeTranscriptIn(a.Files, m.d.claude, s.sessionID):
+				l.ForkFrom, l.Resume = "", true
+			case !claudeTranscriptIn(a.Files, m.d.claude, s.forkFrom):
+				return term.Options{}, core.PaneSandbox{}, fmt.Errorf("claude's conversation %s, which this tab goes on with, isn't in this sandbox's home, so it can't go on here; bento starts no new one in its place", s.forkFrom)
+			}
+		}
+		m.env = append(m.env, "CLAUDE_CONFIG_DIR="+m.d.claude)
+		program := agent.ResolveClaude(a.Files)
+		if f := strings.Fields(l.Command); len(f) > 0 && strings.HasPrefix(f[0], "/") {
+			program = f[0]
+		}
+		if strings.HasPrefix(program, "/") {
+			if real, err := a.Files.EvalSymlinks(program); err == nil {
+				m.reads = append(m.reads, filepath.Dir(filepath.Dir(real)), filepath.Dir(real), filepath.Dir(program))
+			}
+		}
+	case sandbox.KindShell:
+		for _, rc := range []string{".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".profile"} {
+			m.readFiles = append(m.readFiles, filepath.Join(m.home, rc))
+		}
+		if s.integ != "" {
+			m.reads = append(m.reads, s.integ)
+		}
+		if l.HookURL != "" {
+			m.env = append(m.env, "BENTO_HOOK_URL="+l.HookURL)
+		}
+	}
+	done := s.step("Profile")
+	profile, err := a.macProfile(ctx, s, m, bentoPort, string(s.paneID))
+	done(err)
+	if err != nil {
+		return term.Options{}, core.PaneSandbox{}, err
+	}
+	var argv []string
+	switch s.kind {
+	case sandbox.KindShell:
+		sh := firstNonEmpty(a.Files.Getenv("SHELL"), "/bin/zsh")
+		var integ []string
+		if s.integ != "" {
+			if st, ok := shellinteg.For(s.integ, sh, envLookup(m.env)); ok {
+				integ = st.Args
+				m.env = append(m.env, st.Env...)
+			}
+		}
+		argv = append(append([]string{SandboxExec, "-f", profile, sh}, integ...), "-i")
+		if setup := setupLine(s.sb.Setup, false); setup != "" {
+			line := "exec " + shellQuoteApp(sh)
+			for _, a := range integ {
+				line += " " + shellQuoteApp(a)
+			}
+			argv = []string{SandboxExec, "-f", profile, "/bin/sh", "-c", setup + line + " -i"}
+		}
+	default:
+		opts := l.Options()
+		m.env = append(m.env, opts.Env...)
+		line := opts.Args[len(opts.Args)-1]
+		if s.kind == sandbox.KindAgent && s.agentKind() == core.AgentCodex && agent.IsBareCodex(l.Command) {
+			spec := agent.CodexControlledLaunch{Program: agent.ResolveCodex(a.Files), Overrides: l.CodexOverrides(), SessionID: l.SessionID, Resume: l.Resume, ForkFrom: l.ForkFrom, Mode: l.PermissionMode,
+				HookURL: l.HookURL, ToolsURL: l.ToolsURL, MCPConfig: l.MCPConfig, AskMCP: l.AskMCP, DenyMCP: l.DenyMCP, HomePrepared: true, ControlDir: l.ControlDir}
+			if strings.TrimSpace(l.Command) != "codex" {
+				spec.Program = l.Command
+			}
+			payload, _ := json.Marshal(spec)
+			m.env = append(m.env, agent.CodexControlledEnv+"="+string(payload))
+			line = l.Key.Prelude() + "exec " + shellQuoteApp(a.SelfBinary) + " codex-controlled"
+		}
+		lines := agent.Explain(l.Invocation(agent.Provenance{Command: s.commandFrom, Sandbox: "the Mac sandbox", Asked: s.mcp.out.asked}))
+		a.post(func() { a.setPaneCommand(s.paneID, lines) })
+		argv = []string{SandboxExec, "-f", profile, "/bin/sh", "-c", setupLine(s.sb.Setup, true) + line}
+	}
+	amber := append([]string{}, svcProblems...)
+	for _, lo := range sandbox.Loosenings(s.sb, "") {
+		amber = append(amber, lo.Line)
+	}
+	for _, name := range m.missing {
+		amber = append(amber, "Secret "+name+" didn't resolve")
+	}
+	facts := []string{"git read-only"}
+	switch {
+	case s.sb.Git == core.GitHidden, m.g.None():
+		facts[0] = "no git"
+	case s.sb.Git == core.GitCommit && m.g.Linked:
+		facts[0] = "git: can commit"
+	}
+	facts = append(facts, sandbox.NetworkName(s.sb.Network)+" network", "your Mac's toolchains")
+	ps := core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseRunning, Facts: facts, Amber: amber, Missing: m.missing, Started: a.now(), Key: sandbox.Key(s.sb)}
+	return term.Options{Command: argv[0], Args: argv[1:], Dir: s.startDir, Env: m.env, OnlyEnv: true}, ps, nil
+}
+
+func realPaths(fsys files.FS, p *seatbelt.Policy) {
+	real := func(s string) string {
+		if s == "" {
+			return s
+		}
+		if r, err := fsys.EvalSymlinks(s); err == nil {
+			return r
+		}
+		if r, err := fsys.EvalSymlinks(filepath.Dir(s)); err == nil {
+			return filepath.Join(r, filepath.Base(s))
+		}
+		return s
+	}
+	p.Worktree, p.Home, p.UserTemp = real(p.Worktree), real(p.Home), real(p.UserTemp)
+	g := &p.Git
+	g.DotGit, g.Common, g.Admin, g.HooksPath = real(g.DotGit), real(g.Common), real(g.Admin), real(g.HooksPath)
+	for i := range g.Nested {
+		g.Nested[i] = real(g.Nested[i])
+	}
+	for i := range g.Others {
+		g.Others[i].Path, g.Others[i].Hooks = real(g.Others[i].Path), real(g.Others[i].Hooks)
+	}
+	for _, list := range []*[]string{&p.Reads, &p.Writes, &p.ReadFiles, &p.WriteFiles, &p.Deny, &p.ReadOnly} {
+		for i := range *list {
+			(*list)[i] = real((*list)[i])
+		}
+	}
+}
+
+func setupLine(scripts []string, stop bool) string {
+	var b strings.Builder
+	for _, c := range scripts {
+		if strings.TrimSpace(c) == "" {
+			continue
+		}
+		failed := fmt.Sprintf("bento: setup %q failed", setupWords(c))
+		if stop {
+			failed += ". The agent was not started. Fix the script in .bento/space.yml (a line that may fail says so with `|| true`), then restart the tab."
+			fmt.Fprintf(&b, "/bin/sh -e -c %s || { c=$?; echo %s >&2; exit $c; }; ", shellQuoteApp(c), shellQuoteApp(failed))
+			continue
+		}
+		fmt.Fprintf(&b, "/bin/sh -e -c %s || echo %s >&2; ", shellQuoteApp(c), shellQuoteApp(failed))
+	}
+	return b.String()
+}
+
+func setupWords(c string) string {
+	f := strings.Fields(c)
+	if len(f) > 3 {
+		f = append(f[:3], "…")
+	}
+	return strings.Join(f, " ")
+}
+
+func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir string, mode core.HomeMode, swapped map[string]bool) (reads []string, projects string, err error) {
+	if mode == core.HomeNone {
+		return nil, "", nil
+	}
+	for _, e := range inspect.Home(fsys, claudeHome) {
+		link := filepath.Join(dir, e.Name)
+		_ = fsys.Remove(link)
+		if err := fsys.Symlink(e.Source, link); err != nil {
+			return nil, "", err
+		}
+		reads = append(reads, e.Source)
+	}
+	if b, err := fsys.ReadFile(filepath.Join(claudeHome, "settings.json")); err == nil {
+		if err := fsys.WriteFile(filepath.Join(dir, "settings.json"), []byte(safeSettings(b)), 0o600); err != nil {
+			return nil, "", err
+		}
+	}
+	cj, _ := fsys.ReadFile(filepath.Join(home, ".claude.json"))
+	if keys := swappedKeys(claudeJSONKeys(cj, startDir), startDir, swapped); keys != "" {
+		if err := mergeJSONFile(fsys, filepath.Join(dir, ".claude.json"), keys); err != nil {
+			return nil, "", err
+		}
+	}
+	project, err := inspect.ProjectDir(fsys, claudeHome, startDir)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := fsys.MkdirAll(filepath.Join(dir, "projects"), 0o700); err != nil {
+		return nil, "", err
+	}
+	link := filepath.Join(dir, "projects", sandbox.ProjectDirName(startDir))
+	if _, err := fsys.Lstat(link); err != nil {
+		if err := fsys.Symlink(project, link); err != nil {
+			return nil, "", err
+		}
+	}
+	return reads, project, nil
+}
+
+func macForkConfig(fsys files.FS, dir, claudeHome, forkDir, startDir string, mode core.HomeMode) (string, error) {
+	if mode == core.HomeNone || forkDir == "" || sandbox.ProjectDirName(forkDir) == sandbox.ProjectDirName(startDir) {
+		return "", nil
+	}
+	project, err := inspect.ProjectDir(fsys, claudeHome, forkDir)
+	if err != nil {
+		return "", err
+	}
+	link := filepath.Join(dir, "projects", sandbox.ProjectDirName(forkDir))
+	if _, err := fsys.Lstat(link); err != nil {
+		if err := fsys.Symlink(project, link); err != nil {
+			return "", err
+		}
+	}
+	return project, nil
+}
+
+func claudeTranscriptIn(fsys files.FS, dir, id string) bool {
+	if !core.PlainSessionID(id) {
+		return false
+	}
+	m, err := fsys.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
+	return err == nil && len(m) > 0
+}
+
+func mergeJSONFile(fsys files.FS, path, keys string) error {
+	var add map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(keys), &add); err != nil {
+		return err
+	}
+	cur := map[string]json.RawMessage{}
+	if b, err := fsys.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &cur)
+	}
+	for k, v := range add {
+		if k != "projects" {
+			cur[k] = v
+			continue
+		}
+		var have, extra map[string]json.RawMessage
+		_ = json.Unmarshal(cur["projects"], &have)
+		_ = json.Unmarshal(v, &extra)
+		if have == nil {
+			have = map[string]json.RawMessage{}
+		}
+		for p, pv := range extra {
+			var into, keys map[string]json.RawMessage
+			_ = json.Unmarshal(have[p], &into)
+			_ = json.Unmarshal(pv, &keys)
+			if into == nil {
+				into = map[string]json.RawMessage{}
+			}
+			for k, v := range keys {
+				into[k] = v
+			}
+			have[p], _ = json.Marshal(into)
+		}
+		b, _ := json.Marshal(have)
+		cur["projects"] = b
+	}
+	b, err := json.MarshalIndent(cur, "", "  ")
+	if err != nil {
+		return err
+	}
+	return fsys.WriteFile(path, b, 0o600)
+}
+
+func firstNonEmpty(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

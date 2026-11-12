@@ -1,0 +1,369 @@
+package git
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
+)
+
+func (r *repo) Stage(ctx context.Context, sel []Staged) error {
+	if err := r.resetIndex(ctx); err != nil {
+		return err
+	}
+	var whole []string
+	var info strings.Builder
+	for _, s := range sel {
+		switch {
+		case s.Whole:
+			if _, err := r.fsys.Lstat(r.abs(s.Path)); err == nil {
+				whole = append(whole, s.Path)
+				continue
+			}
+			fmt.Fprintf(&info, "0 %s\t%s\x00", r.zero(), s.Path)
+		case s.Blob == "":
+			fmt.Fprintf(&info, "0 %s\t%s\x00", r.zero(), s.Path)
+		default:
+			m := s.Mode
+			if m == 0 {
+				m = 0o100644
+			}
+			fmt.Fprintf(&info, "%o %s\t%s\x00", m, s.Blob, s.Path)
+		}
+	}
+	if len(whole) > 0 {
+		sort.Strings(whole)
+		if _, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-A", "--"}, whole...)...); err != nil {
+			return err
+		}
+	}
+	if info.Len() > 0 {
+		if _, err := r.input(ctx, strings.NewReader(info.String()), nil, "update-index", "-z", "--index-info"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *repo) resetIndex(ctx context.Context) error {
+	_, err := r.read(ctx, "reset", "-q")
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoCommits) {
+		_, err = r.read(ctx, "read-tree", "--empty")
+	}
+	return err
+}
+
+func (r *repo) zero() string {
+	if r.format == "sha256" {
+		return strings.Repeat("0", 64)
+	}
+	return strings.Repeat("0", 40)
+}
+
+func (r *repo) StageFiles(ctx context.Context, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-A", "--"}, paths...)...)
+	return err
+}
+
+func (r *repo) Unstage(ctx context.Context, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "reset", "-q", "--"}, paths...)...)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoCommits) {
+		_, err = r.read(ctx, append([]string{"--literal-pathspecs", "rm", "--cached", "-q", "-r", "--ignore-unmatch", "--"}, paths...)...)
+	}
+	return err
+}
+
+func (r *repo) Move(ctx context.Context, from, to string) error {
+	out, err := r.read(ctx, "ls-files", "-s", "-z", "--", ":(literal)"+from)
+	if err != nil {
+		return err
+	}
+	var remove, add strings.Builder
+	for _, e := range strings.Split(out, "\x00") {
+		info, path, ok := strings.Cut(e, "\t")
+		if !ok {
+			continue
+		}
+		fmt.Fprintf(&remove, "0 %s\t%s\x00", r.zero(), path)
+		fmt.Fprintf(&add, "%s\t%s\x00", info, to+strings.TrimPrefix(path, from))
+	}
+	if add.Len() == 0 {
+		return nil
+	}
+	_, err = r.input(ctx, strings.NewReader(remove.String()+add.String()), nil, "update-index", "-z", "--index-info")
+	return err
+}
+
+func (r *repo) Track(ctx context.Context, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "add", "-N", "--"}, paths...)...)
+	return err
+}
+
+func (r *repo) Untrack(ctx context.Context, paths ...string) error {
+	return r.Unstage(ctx, paths...)
+}
+
+func (r *repo) Write(ctx context.Context, data ...[]byte) ([]Oid, error) {
+	if len(data) == 0 {
+		return nil, nil
+	}
+	if len(data) == 1 {
+		out, err := r.input(ctx, strings.NewReader(string(data[0])), nil, "hash-object", "-w", "--no-filters", "--stdin")
+		if err != nil {
+			return nil, err
+		}
+		return []Oid{Oid(strings.TrimSpace(out))}, nil
+	}
+	dir, err := r.fsys.MkdirTemp("", "bento-blobs-*")
+	if err != nil {
+		return nil, err
+	}
+	defer r.fsys.RemoveAll(dir)
+	var names strings.Builder
+	for i, d := range data {
+		name := filepath.Join(dir, fmt.Sprint(i))
+		if err := r.fsys.WriteFile(name, d, 0o600); err != nil {
+			return nil, err
+		}
+		names.WriteString(name + "\n")
+	}
+	out, err := r.input(ctx, strings.NewReader(names.String()), nil, "hash-object", "-w", "--no-filters", "--stdin-paths")
+	if err != nil {
+		return nil, err
+	}
+	f := strings.Fields(out)
+	if len(f) != len(data) {
+		return nil, fmt.Errorf("git hash-object: %d blobs for %d", len(f), len(data))
+	}
+	oids := make([]Oid, len(f))
+	for i, o := range f {
+		oids[i] = Oid(o)
+	}
+	return oids, nil
+}
+
+func (r *repo) WriteFiles(ctx context.Context, paths ...string) ([]Oid, error) {
+	blobs, err := r.diskBlobs(ctx, paths, true)
+	if err != nil {
+		return nil, err
+	}
+	oids := make([]Oid, len(paths))
+	for i, p := range paths {
+		if blobs[p].Oid == "" {
+			return nil, fmt.Errorf("%s is not a file on disk: %w", p, ErrNotFound)
+		}
+		oids[i] = blobs[p].Oid
+	}
+	return oids, nil
+}
+
+var commitHooks = []string{"pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"}
+
+func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
+	o := newOp[Oid]()
+	before, err := r.Resolve(ctx, "HEAD")
+	if err != nil {
+		o.Finish("", err)
+		return o
+	}
+	args := []string{"commit", "-F", "-"}
+	if c.Amend {
+		args = append(args, "--amend")
+	}
+	cmd := gitcmd.Commit(r.fsys, r.top, c.Env, args...)
+	cmd.Stdin = strings.NewReader(c.Message)
+	hooks := &hookTrace{hooks: commitHooks, emit: o.Emit}
+	run, err := start(cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
+	if err != nil {
+		o.Finish("", err)
+		return o
+	}
+	crash.Go("git: commit", func() {
+		err := run.wait(ctx)
+		out := run.lines.output()
+		bg := context.WithoutCancel(ctx)
+		head, _ := r.Resolve(bg, "HEAD")
+		made := err == nil || r.isTheCommit(bg, before["HEAD"], head["HEAD"], c.Message)
+		oid := Oid("")
+		if made {
+			oid = head["HEAD"]
+		}
+		switch {
+		case err == nil:
+			o.Finish(oid, nil)
+		case ctx.Err() != nil:
+			o.Finish(oid, ctx.Err())
+		default:
+			o.Finish(oid, commitError(err, out, hooks))
+		}
+	})
+	return o
+}
+
+func (r *repo) isTheCommit(ctx context.Context, before, after Oid, message string) bool {
+	if after == "" || after == before {
+		return false
+	}
+	log, err := r.Log(ctx, LogQuery{Include: []Oid{after}, Limit: 1})
+	if err != nil || len(log) == 0 {
+		return false
+	}
+	got := log[0].Subject + "\n\n" + log[0].Body
+	return slices.Equal(strings.Fields(got), strings.Fields(message))
+}
+
+func commitError(err error, out string, hooks *hookTrace) error {
+	if hook, code := hooks.failed(); hook != "" && hook != "post-commit" {
+		return &HookError{Hook: hook, Code: code, Output: out}
+	}
+	switch {
+	case signingFailed(out):
+		return &SigningError{Output: out}
+	case nothingToCommit(out):
+		return &gitError{kind: ErrNothingToCommit, err: errors.New("git commit: " + lastLine(out))}
+	}
+	return failure("git commit", err, out)
+}
+
+func (r *repo) Reword(ctx context.Context, messages map[Oid]string) (Oid, error) {
+	head, err := r.Resolve(ctx, "HEAD")
+	if err != nil {
+		return "", err
+	}
+	tip := head["HEAD"]
+	if tip == "" {
+		return "", fmt.Errorf("reword: %w", ErrNoCommits)
+	}
+	if len(messages) == 0 {
+		return tip, nil
+	}
+	out, err := r.read(ctx, "log", "-n", "500", "--format=%x1e%H%x00%P%x00%T%x00%an%x00%ae%x00%aI%x00%B", string(tip), "--")
+	if err != nil {
+		return "", err
+	}
+	type node struct{ oid, parent, tree, name, email, date, msg string }
+	var chain []node
+	found := 0
+	for _, rec := range strings.Split(out, "\x1e") {
+		f := strings.SplitN(rec, "\x00", 7)
+		if len(f) < 7 {
+			continue
+		}
+		parents := strings.Fields(f[1])
+		if len(parents) > 1 {
+			return "", fmt.Errorf("commit %s is a merge: it cannot be reworded here", short(f[0]))
+		}
+		n := node{oid: f[0], tree: f[2], name: f[3], email: f[4], date: f[5], msg: strings.TrimSuffix(f[6], "\n")}
+		if len(parents) == 1 {
+			n.parent = parents[0]
+		}
+		chain = append(chain, n)
+		if _, ok := messages[Oid(f[0])]; ok {
+			found++
+		}
+		if found == len(messages) {
+			break
+		}
+	}
+	if found < len(messages) {
+		return "", fmt.Errorf("a commit to reword is not on the branch: %w", ErrNotFound)
+	}
+	parent := chain[len(chain)-1].parent
+	for i := len(chain) - 1; i >= 0; i-- {
+		c := chain[i]
+		msg := c.msg
+		if m, ok := messages[Oid(c.oid)]; ok {
+			msg = strings.TrimSpace(m) + "\n"
+		}
+		args := []string{"commit-tree", c.tree}
+		if parent != "" {
+			args = append(args, "-p", parent)
+		}
+		env := []string{"GIT_AUTHOR_NAME=" + c.name, "GIT_AUTHOR_EMAIL=" + c.email, "GIT_AUTHOR_DATE=" + c.date}
+		b, err := r.input(ctx, strings.NewReader(msg), env, append(args, "-F", "-")...)
+		if err != nil {
+			return "", err
+		}
+		parent = strings.TrimSpace(b)
+	}
+	if err := r.UpdateRef(ctx, "HEAD", Oid(parent), tip, "bento: reword"); err != nil {
+		return "", fmt.Errorf("the branch moved while the commits were reworded: %w", err)
+	}
+	return Oid(parent), nil
+}
+
+func short(oid string) string {
+	if len(oid) > 7 {
+		return oid[:7]
+	}
+	return oid
+}
+
+var notUptodate = regexp.MustCompile(`Entry '(.+?)' (?:not uptodate|would be overwritten)`)
+
+func (r *repo) Reset(ctx context.Context, to Oid, mode ResetMode) error {
+	flag := map[ResetMode]string{Soft: "--soft", Mixed: "--mixed", Keep: "--keep", Hard: "--hard"}[mode]
+	_, err := r.read(ctx, "reset", "-q", flag, string(to), "--")
+	if err == nil {
+		return nil
+	}
+	if mode == Keep {
+		var files []string
+		for _, m := range notUptodate.FindAllStringSubmatch(err.Error(), -1) {
+			files = append(files, m[1])
+		}
+		if len(files) > 0 {
+			return &DirtyError{Files: files}
+		}
+	}
+	return err
+}
+
+func (r *repo) UpdateRef(ctx context.Context, ref Ref, to, from Oid, reason string) error {
+	args := []string{"update-ref"}
+	if reason != "" {
+		args = append(args, "-m", reason)
+	}
+	if to == "" {
+		args = append(args, "-d", string(ref))
+		if from != "" {
+			args = append(args, string(from))
+		}
+	} else {
+		args = append(args, string(ref), string(to), string(from))
+	}
+	_, err := r.read(ctx, args...)
+	if err != nil && moved(err.Error()) {
+		return &gitError{kind: ErrMoved, err: err}
+	}
+	return err
+}
+
+func moved(out string) bool {
+	return strings.Contains(out, "but expected") || strings.Contains(out, "reference already exists") ||
+		strings.Contains(out, "cannot lock ref") && strings.Contains(out, "expected")
+}
+
+func (r *repo) Checkout(ctx context.Context, paths ...string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"}, paths...)...)
+	return err
+}

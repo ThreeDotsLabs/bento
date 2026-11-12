@@ -1,0 +1,300 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+)
+
+const regenFor = 10 * time.Minute
+
+func regenKey(card core.ID, label int) string { return fmt.Sprintf("%s\x00%d", card, label) }
+
+func (a *App) regenerate(now time.Time, ev core.RegenerateRequested) {
+	card, ok := a.State.Card(ev.CardID)
+	if !ok {
+		return
+	}
+	labels := card.ShipGenerated()
+	if ev.Label < 0 || ev.Label >= len(labels) {
+		return
+	}
+	label := labels[ev.Label]
+	sp, wt, ok := a.worktreeOf(card.ShipFor())
+	if !ok {
+		a.apply(now, core.RegenDone{CardID: card.ID, Label: ev.Label, Result: core.RegenResult{Proposal: card.Proposal, Err: "the worktree is gone"}})
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), regenFor)
+	if a.regenRuns == nil {
+		a.regenRuns = map[string]context.CancelFunc{}
+	}
+	key := regenKey(card.ID, ev.Label)
+	a.regenRuns[key] = cancel
+	run := regenRun{sp: sp, dir: expandHome(a.Files, wt.Path), label: label, pins: regenPins(card), proposal: card.Proposal}
+	if sp.Sandbox.Type == core.SandboxMac {
+		run.mac = a.macStart(sp, sandbox.KindVerify)
+	}
+	if sp.Sandbox.Type.Containers() {
+		run.container = a.regenStart(sp, wt)
+	}
+	cardID, labelIdx := card.ID, ev.Label
+	a.background(func() {
+		var res core.RegenResult
+		if !crash.Guard("regenerating", func() { res = a.runRegen(ctx, run) }) {
+			res = core.RegenResult{Err: "it stopped on a bug in bento: it is in bento's crash log"}
+		}
+		res.Proposal = run.proposal
+		if ctx.Err() == context.Canceled {
+			res = core.RegenResult{Proposal: run.proposal, Err: "you stopped it"}
+		}
+		cancel()
+		a.post(func() {
+			delete(a.regenRuns, key)
+			a.apply(a.now(), core.RegenDone{CardID: cardID, Label: labelIdx, Result: res})
+		})
+	})
+}
+
+func (a *App) cancelRegen(ev core.RegenerateCancelled) {
+	if cancel, ok := a.regenRuns[regenKey(ev.CardID, ev.Label)]; ok {
+		cancel()
+	}
+}
+
+type regenRun struct {
+	sp        core.Space
+	dir       string
+	label     core.GeneratedLabel
+	pins      []core.PinnedFile
+	proposal  int
+	mac       *sandboxStart
+	container *sandboxStart
+}
+
+func (a *App) regenStart(sp core.Space, wt core.Worktree) *sandboxStart {
+	sb := sp.Sandbox
+	sb.Image.OwnClaude, sb.Secrets, sb.Services, sb.Setup = true, nil, nil, nil
+	dir := expandHome(a.Files, wt.Path)
+	return &sandboxStart{kind: sandbox.KindMeasure, paneID: core.ID("regen-" + string(sp.ID)), sp: startSpace(sp), wt: wt, sb: sb,
+		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+}
+
+func (a *App) runRegen(ctx context.Context, r regenRun) core.RegenResult {
+	var res core.RegenResult
+	parent := filepath.Dir(r.dir)
+	if r.sp.Sandbox.Type == core.SandboxVM {
+		parent = a.vmShare(r.sp.ID)
+	}
+	scratch := filepath.Join(parent, ".bento-regen-"+newProbeToken()+".noindex")
+	defer a.Files.RemoveAll(scratch)
+	if err := copyKnownFiles(a.Files, a.gitAt(r.dir), r.dir, scratch); err != nil {
+		res.Err = "copying the worktree: " + err.Error()
+		return res
+	}
+	for _, f := range r.label.Files {
+		_ = a.Files.Remove(filepath.Join(scratch, filepath.FromSlash(f.Path)))
+	}
+	var out string
+	var err error
+	res.Where, out, err = a.regenRunCommand(ctx, r, scratch)
+	res.Output = tailLines(out, 12)
+	if err != nil {
+		res.Err = err.Error()
+		return res
+	}
+	return compareRegen(a.Files, a.gitAt(r.dir), r, scratch, res)
+}
+
+func (a *App) regenRunCommand(ctx context.Context, r regenRun, scratch string) (string, string, error) {
+	command := r.label.Command
+	switch t := r.sp.Sandbox.Type; {
+	case t == core.SandboxMac && r.mac != nil:
+		where := "in " + r.sp.Name + "'s Mac sandbox"
+		mb, err := a.macBase(ctx, r.mac, false)
+		if err != nil {
+			return where, "", err
+		}
+		mb.writes = append(mb.writes, scratch)
+		profile, err := a.macProfile(ctx, r.mac, mb, 0, "regenerate")
+		if err != nil {
+			return where, "", err
+		}
+		cmd := a.programs().Command(ctx, SandboxExec, "-f", profile, "/bin/sh", "-c", command)
+		cmd.Dir, cmd.Env = scratch, mb.env
+		out, err := cmd.CombinedOutput()
+		return where, string(out), commandErr(command, err)
+	case t.Containers() && r.container != nil:
+		where := "in " + r.sp.Name + "'s " + map[bool]string{true: "Private VM", false: "Docker sandbox"}[t == core.SandboxVM]
+		eng, _, id, _, cleanup, err := a.scratchContainer(ctx, r.container, scratch, "", "regen", true)
+		if cleanup != nil {
+			defer cleanup()
+		}
+		if err != nil {
+			return where, "", err
+		}
+		code, out, err := eng.Exec(ctx, id, "", []string{"/bin/sh", "-c", "cd " + shellQuote(scratch) + " && " + command})
+		if err == nil && code != 0 {
+			err = fmt.Errorf("%s exited with %d", firstWord(command), code)
+		}
+		return where, out, err
+	}
+	where := "on your Mac: " + r.sp.Name + " has no sandbox"
+	cmd := a.programs().Command(ctx, "/bin/sh", "-c", command)
+	cmd.Dir, cmd.Env = scratch, a.commitEnv()
+	out, err := cmd.CombinedOutput()
+	return where, string(out), commandErr(command, err)
+}
+
+func compareRegen(fsys files.FS, g git.Repo, r regenRun, scratch string, res core.RegenResult) core.RegenResult {
+	pins := map[string]core.PinnedFile{}
+	for _, p := range r.pins {
+		pins[p.Path] = p
+	}
+	labelled := map[string]bool{}
+	for _, f := range r.label.Files {
+		labelled[f.Path] = true
+		made, err := fsys.ReadFile(filepath.Join(scratch, filepath.FromSlash(f.Path)))
+		if err != nil {
+			res.Missing = append(res.Missing, f.Path)
+			continue
+		}
+		carried, ok := shipBytes(g, f.Path, pins)
+		if !ok || !bytes.Equal(made, carried) {
+			res.Differ = append(res.Differ, f.Path)
+			continue
+		}
+		res.Same++
+	}
+	var globs []review.Glob
+	for _, p := range r.label.Paths {
+		if g, err := review.ParseGlob(p); err == nil {
+			globs = append(globs, g)
+		}
+	}
+	_ = fsys.WalkDir(scratch, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, _ := filepath.Rel(scratch, p)
+		rel = filepath.ToSlash(rel)
+		if labelled[rel] || !slices.ContainsFunc(globs, func(g review.Glob) bool { return g.Match(rel) }) {
+			return nil
+		}
+		made, err := fsys.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		if head, ok := headBytes(g, rel); !ok || !bytes.Equal(made, head) {
+			res.Extra = append(res.Extra, rel)
+		}
+		return nil
+	})
+	slices.Sort(res.Differ)
+	slices.Sort(res.Missing)
+	slices.Sort(res.Extra)
+	return res
+}
+
+func shipBytes(r git.Repo, path string, pins map[string]core.PinnedFile) ([]byte, bool) {
+	if pin, ok := pins[path]; ok && pin.Blob != "" {
+		got, err := r.Read(context.Background(), 0, git.Oid(pin.Blob))
+		if err != nil {
+			return nil, false
+		}
+		return got[git.Oid(pin.Blob)], true
+	}
+	return headBytes(r, path)
+}
+
+func headBytes(r git.Repo, path string) ([]byte, bool) {
+	got, err := r.Contents(context.Background(), git.AtHead, path)
+	if err != nil {
+		return nil, false
+	}
+	b, ok := got[path]
+	return b, ok
+}
+
+func copyKnownFiles(fsys files.FS, r git.Repo, from, to string) error {
+	ctx := context.Background()
+	known, err := r.Tracked(ctx)
+	if err != nil {
+		return err
+	}
+	st, err := r.Status(ctx, git.StatusOptions{Untracked: true})
+	if err != nil {
+		return err
+	}
+	for _, f := range st.Files {
+		if f.Kind == git.Untracked {
+			known = append(known, f.Path)
+		}
+	}
+	for _, p := range known {
+		if p == "" || p == ".git" || strings.HasPrefix(p, ".git/") {
+			continue
+		}
+		src := filepath.Join(from, filepath.FromSlash(p))
+		info, err := fsys.Lstat(src)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		b, err := fsys.ReadFile(src)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(to, filepath.FromSlash(p))
+		if err := fsys.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			return err
+		}
+		if err := fsys.WriteFile(dst, b, info.Mode().Perm()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func commandErr(command string, err error) error {
+	if exited(err) {
+		return fmt.Errorf("%s exited with %d", firstWord(command), exitCode(err))
+	}
+	return err
+}
+
+func firstWord(s string) string {
+	if f := strings.Fields(s); len(f) > 0 {
+		return f[0]
+	}
+	return s
+}
+
+func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func tailLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func regenPins(card core.ApprovalCard) []core.PinnedFile {
+	var pins []core.PinnedFile
+	for _, it := range card.CommitSteps() {
+		pins = append(pins, it.Step.Pins...)
+	}
+	return pins
+}

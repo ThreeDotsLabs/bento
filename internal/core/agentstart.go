@@ -1,0 +1,114 @@
+package core
+
+import "time"
+
+const (
+	StepWaiting           = "Waiting"
+	StepContainerStarting = "Container starting"
+	StepClaudeStarting    = "Claude Code starting"
+	StepOpening           = "Opening the conversation"
+	StepFirstScreen       = "First screen"
+)
+
+type AgentStart struct {
+	Began   time.Time
+	Resume  bool
+	Steps   []StartStep
+	Running []RunningLine
+}
+
+type RunningLine struct {
+	Command string
+	Since   time.Time
+}
+
+func (s AgentStart) Active() bool { return !s.Began.IsZero() }
+
+func (s AgentStart) endedAt(now time.Time) AgentStart {
+	out := AgentStart{Began: s.Began, Resume: s.Resume, Steps: make([]StartStep, 0, len(s.Steps))}
+	for _, st := range s.Steps {
+		switch st.State {
+		case StepTodo:
+			continue
+		case StepNow:
+			st.State, st.Took = StepDone, max(now.Sub(st.Began), 0)
+		}
+		out.Steps = append(out.Steps, st)
+	}
+	return out
+}
+
+func (s AgentStart) Took() time.Duration {
+	var end time.Time
+	for _, st := range s.Steps {
+		if e := st.Began.Add(st.Took); !st.Began.IsZero() && e.After(end) {
+			end = e
+		}
+	}
+	if end.IsZero() || s.Began.IsZero() {
+		return 0
+	}
+	return end.Sub(s.Began)
+}
+
+func (s AgentStart) Waiting() bool {
+	for _, st := range s.Steps {
+		if st.Name == StepWaiting {
+			return st.State == StepNow
+		}
+	}
+	return false
+}
+
+func (s AgentStart) Now() (StartStep, bool) {
+	for _, st := range s.Steps {
+		if st.State == StepNow {
+			return st, true
+		}
+	}
+	return StartStep{}, false
+}
+
+type SetAgentStart struct {
+	PaneID ID
+	Start  AgentStart
+}
+
+type StartNow struct{ PaneID ID }
+
+type AgentStartChanged struct{ PaneID ID }
+
+type StartNowRequested struct{ PaneID ID }
+
+func (SetAgentStart) isCommand() {}
+func (StartNow) isCommand()      {}
+
+func (AgentStartChanged) isEvent() {}
+func (StartNowRequested) isEvent() {}
+
+func (a *applier) applyAgentStart(cmd Command) error {
+	switch c := cmd.(type) {
+	case SetAgentStart:
+		p := a.s.pane(c.PaneID)
+		if p == nil {
+			return NotFoundError{"pane", c.PaneID}
+		}
+		if p.Starting.Active() && !c.Start.Active() {
+			p.LastStart = p.Starting.endedAt(a.now)
+		}
+		p.Starting = c.Start
+		a.emit(AgentStartChanged{c.PaneID})
+		return nil
+	case StartNow:
+		p := a.s.pane(c.PaneID)
+		if p == nil {
+			return NotFoundError{"pane", c.PaneID}
+		}
+		if !p.Starting.Waiting() {
+			return ValidationError{"this agent is not waiting for its turn"}
+		}
+		a.emit(StartNowRequested{c.PaneID})
+		return nil
+	}
+	return ErrUnknownCommand
+}

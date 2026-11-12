@@ -1,0 +1,365 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
+	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
+	"github.com/ThreeDotsLabs/bento/internal/worktree"
+)
+
+func (a *App) RepoSandbox(root string) (sandbox.RepoFile, error) {
+	root = expandPath(a.Files, root)
+	out := sandbox.RepoFile{Path: filepath.Join(root, spacefile.Project.Rel())}
+	f, err := spacefile.Read(a.Files, root)
+	if err != nil {
+		return out, err
+	}
+	out.Found, out.Shared, out.Local, out.HasSandbox = f.Found, f.Shared, f.Local, f.HasSandbox
+	out.Sandbox, out.Project, out.Hash = f.Sandbox, f.Project.Sandbox, f.Hash
+	if f.Shared {
+		out.By, out.When = a.lastCommit(root, spacefile.Project.Rel())
+	}
+	return out, nil
+}
+
+func (a *App) SpaceWorktree(root string) (w spacefile.Worktree, mine bool, err error) {
+	f, err := spacefile.Read(a.Files, expandPath(a.Files, root))
+	return f.Worktree, f.IsMine("worktree", "path"), err
+}
+
+func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
+	sp, ok := a.State.Space(spaceID)
+	if !ok || sp.Path == "" {
+		return nil
+	}
+	if !sp.SandboxFiled {
+		a.fileSpace(now, sp)
+		if sp, ok = a.State.Space(spaceID); !ok || !sp.SandboxFiled {
+			return nil
+		}
+	}
+	if repo := canonRepo(a.Files, sp.Path); repo != sp.RepoPath {
+		a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
+		sp, _ = a.State.Space(spaceID)
+	}
+	told := a.readTeam(now, sp)
+	f, err := spacefile.Read(a.Files, expandPath(a.Files, sp.Path))
+	if err != nil {
+		return err
+	}
+	a.settleTrust(now, sp, f)
+	if f.Local {
+		a.excludeLocal(sp)
+	}
+	a.loadSpaceAccounts(now, sp, f)
+	a.apply(now, core.SetSpaceMCP{SpaceID: sp.ID, MCP: f.MCP, Mine: mcpMine(f)})
+	a.apply(now, core.SetSpaceRun{SpaceID: sp.ID, Command: f.Run, Mine: f.RunMine(), FromFile: true})
+	seen, known := a.spaceFiles[sp.ID]
+	a.spaceFiles[sp.ID] = f.Hash
+	if typo := f.SandboxTypo(); typo != nil {
+		return typo
+	}
+	next := f.Sandbox
+	if sandbox.Key(next) == sandbox.Key(sp.Sandbox) {
+		return nil
+	}
+	changes := sandbox.Changes(sp.Sandbox, next)
+	a.apply(now, core.SetSpaceSandbox{SpaceID: sp.ID, Sandbox: next, FromFile: true})
+	if known && seen != f.Hash {
+		a.noteTeamMoved(sp, tools.TeamMoved(sp.Sandbox.Frozen, next.Frozen, next.Toolchains))
+	}
+	if known && seen != f.Hash && len(changes) > 0 && !told {
+		by, when := a.lastCommit(expandPath(a.Files, sp.Path), spacefile.Project.Rel())
+		title := sp.Name + ": space.yml changed"
+		if by != "" {
+			title += " · " + by + ", " + when
+		}
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: strings.Join(changes, "\n"), SpacePath: sp.Path, Info: true}})
+	}
+	return nil
+}
+
+func (a *App) excludeLocal(sp core.Space) {
+	if sp.NoGit || a.localChecked[sp.ID] {
+		return
+	}
+	a.localChecked[sp.ID] = true
+	root := expandPath(a.Files, sp.Path)
+	a.background(func() {
+		added, err := spacesettings.ExcludeLocal(a.Files, context.Background(), a.gitAt(root), root)
+		if err != nil || !added {
+			return
+		}
+		a.post(func() {
+			a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: sp.Name + ": " + spacefile.LocalName + " kept out of git",
+				Body: "The repository didn't ignore " + spacefile.Mine.Rel() + ": it's in .git/info/exclude now, on this Mac only.", SpacePath: sp.Path, Info: true}})
+		})
+	})
+}
+
+func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
+	err := a.loadSpaceFile(now, sp.ID)
+	if err == nil {
+		delete(a.staleSaid, sp.ID)
+		return true
+	}
+	p := spacefile.ProblemOf(err)
+	if sp, ok := a.State.Space(sp.ID); ok && a.startsStale(sp, p) {
+		a.sayStale(now, sp, p)
+		return true
+	}
+	a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: core.PaneSandbox{Type: sp.Sandbox.Type, Phase: core.PhaseBlocked, Problem: p.String()}})
+	if p.Path != "" {
+		a.apply(now, core.SetPaneStart{PaneID: pane, Error: p.String(), File: p.Path})
+	}
+	return false
+}
+
+func (a *App) startsStale(sp core.Space, p spacefile.Problem) bool {
+	_, good := a.goodConfig(expandPath(a.Files, sp.Path))
+	return good && (!p.Typo || sp.Sandbox.On())
+}
+
+func (a *App) sayStale(now time.Time, sp core.Space, p spacefile.Problem) {
+	if a.staleSaid == nil {
+		a.staleSaid = map[core.ID]string{}
+	}
+	if a.staleSaid[sp.ID] == p.String() {
+		return
+	}
+	a.staleSaid[sp.ID] = p.String()
+	then := "New agents of " + sp.Name + " start with the last settings that read until it's fixed."
+	if g, ok := a.lastGood(expandPath(a.Files, sp.Path)); ok && !g.kept.IsZero() {
+		then = "New agents of " + sp.Name + " start with the last settings that read, kept from before bento restarted (" + g.kept.Local().Format("2 Jan 15:04") + "), until it's fixed."
+	}
+	if p.Typo {
+		then = "bento doesn't guess what it means: new agents of " + sp.Name + " start with the sandbox as it last read (" + sp.Sandbox.Type.Name() + "), never looser, until it's fixed."
+	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: sp.Name + ": " + p.Head(), Body: p.Detail() + "\n" + then, SpacePath: sp.Path}})
+}
+
+func unreadNotice(sp core.Space, err error) core.AddNotice {
+	p := spacefile.ProblemOf(err)
+	return core.AddNotice{Notice: core.Notice{Title: sp.Name + ": " + p.Head(), Body: p.Detail(), SpacePath: sp.Path}}
+}
+
+func (a *App) saveSpaceSandbox(now time.Time, ev core.SpaceSandboxChanged) {
+	sp, ok := a.State.Space(ev.SpaceID)
+	if !ok || sp.Path == "" || ev.FromFile {
+		return
+	}
+	root := expandPath(a.Files, sp.Path)
+	layer := spacefile.Mine
+	if ev.Project {
+		layer = spacefile.Project
+	}
+	err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, spacefile.ChangedKeys(ev.Was, sp.Sandbox))
+	if err != nil {
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error() + "\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
+		return
+	}
+	if !sp.SandboxFiled {
+		a.apply(now, core.ForgetSandboxSource{SpaceID: sp.ID})
+	}
+	if f, err := spacefile.Read(a.Files, root); err == nil {
+		a.spaceFiles[sp.ID] = f.Hash
+	}
+}
+
+func (a *App) fileSpaces(now time.Time) {
+	a.settleRepoKeys(now)
+	for _, sp := range a.State.Spaces {
+		if !sp.SandboxFiled && sp.Path != "" {
+			a.fileSpace(now, sp)
+		}
+	}
+	for _, sp := range a.State.Spaces {
+		if err := a.loadSpaceFile(now, sp.ID); err != nil {
+			if p := spacefile.ProblemOf(err); a.startsStale(sp, p) {
+				a.sayStale(now, sp, p)
+				continue
+			}
+			a.apply(now, unreadNotice(sp, err))
+			continue
+		}
+		_, _ = a.SpaceConfig(sp.Path)
+	}
+}
+
+func (a *App) fileSpace(now time.Time, sp core.Space) {
+	root := expandPath(a.Files, sp.Path)
+	if st, err := a.Files.Stat(root); err != nil || !st.IsDir() {
+		return
+	}
+	f, err := spacefile.Read(a.Files, root)
+	if err != nil {
+		return
+	}
+	if !f.HasSandbox {
+		project, mine, err := oldSettings(a.Files, root, sp)
+		if err != nil {
+			return
+		}
+		const header = "This space's settings: where its agents run, what they may touch, and\nwhere its worktrees go. Written by bento from the settings it had; edit it\nhere or in Space Settings."
+		if !f.Shared {
+			err = spacefile.WriteNew(a.Files, root, spacefile.Project, header, project)
+		} else {
+			err = spacefile.SetSandbox(a.Files, root, spacefile.Project, project.Sandbox, spacefile.ChangedKeys(core.Sandbox{}, project.Sandbox))
+		}
+		if err != nil {
+			return
+		}
+		if err := spacefile.SetSandbox(a.Files, root, spacefile.Mine, mine.Sandbox, spacefile.ChangedKeys(project.Sandbox, mine.Sandbox)); err != nil {
+			return
+		}
+		if !f.Found && mine.Agent != (spacefile.Agent{}) {
+			if err := spacefile.SetAgent(a.Files, root, spacefile.Mine, mine.Agent); err != nil {
+				return
+			}
+		}
+	}
+	a.apply(now, core.ForgetSandboxSource{SpaceID: sp.ID})
+}
+
+func oldSettings(fsys files.FS, root string, sp core.Space) (project, mine spacefile.Config, err error) {
+	mine.Sandbox = sp.Sandbox
+	if sp.SandboxFrom == core.SandboxFromRepository {
+		b, rerr := fsys.ReadFile(filepath.Join(root, spacefile.Dir, spacefile.OldSandboxName))
+		switch {
+		case rerr == nil:
+			if project.Sandbox, err = spacefile.ReadOldSandbox(b); err != nil {
+				return project, mine, err
+			}
+		case sp.SandboxRepo != nil:
+			project.Sandbox = *sp.SandboxRepo
+		}
+	}
+	cfg, err := spaceconfig.Load(fsys, root)
+	if err != nil {
+		return project, mine, fmt.Errorf("the old settings don't read: %w", err)
+	}
+	if cfg.Project.Command != spaceconfig.DefaultCommand {
+		project.Agent.Command = cfg.Project.Command
+	}
+	if cfg.Project.Dir != spaceconfig.DefaultDir {
+		project.Agent.Dir = cfg.Project.Dir
+	}
+	if cfg.CommandFrom == spaceconfig.LayerLocal {
+		mine.Agent.Command = cfg.Agent.Command
+	}
+	if cfg.DirFrom == spaceconfig.LayerLocal {
+		mine.Agent.Dir = cfg.Agent.Dir
+	}
+	return project, mine, nil
+}
+
+func (a *App) lastCommit(root, rel string) (by, when string) {
+	if !worktree.GitAt(a.Files, root) {
+		return "", ""
+	}
+	log, err := a.gitAt(root).Log(git.Urgent(context.Background()), git.LogQuery{Paths: []string{rel}, Limit: 1})
+	if err != nil || len(log) == 0 {
+		return "", ""
+	}
+	return log[0].Author.Name, gitAgo(a.now().Sub(log[0].Author.When))
+}
+
+func gitAgo(d time.Duration) string {
+	n := func(v int64, one, many string) string {
+		if v == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", v, many)
+	}
+	s := int64(d / time.Second)
+	switch {
+	case s < 90:
+		return n(s, "second", "seconds") + " ago"
+	case s < 90*60:
+		return n((s+30)/60, "minute", "minutes") + " ago"
+	case s < 36*3600:
+		return n((s+1800)/3600, "hour", "hours") + " ago"
+	}
+	days := (s + 43200) / 86400
+	switch {
+	case days < 14:
+		return n(days, "day", "days") + " ago"
+	case days < 70:
+		return n((days+3)/7, "week", "weeks") + " ago"
+	case days < 365:
+		return n((days+15)/30, "month", "months") + " ago"
+	}
+	years, months := days/365, (days%365+15)/30
+	if months == 0 {
+		return n(years, "year", "years") + " ago"
+	}
+	return n(years, "year", "years") + ", " + n(months, "month", "months") + " ago"
+}
+
+func (a *App) spaceCreated(now time.Time, ev core.SpaceCreated) {
+	sp, ok := a.State.Space(ev.ID)
+	if !ok || sp.Path == "" {
+		return
+	}
+	root := expandPath(a.Files, sp.Path)
+	f, err := spacefile.Read(a.Files, root)
+	var keys []string
+	switch {
+	case err != nil:
+	case !f.HasSandbox && sp.Sandbox.On():
+		keys = spacefile.ChangedKeys(core.Sandbox{}, sp.Sandbox)
+	case f.HasSandbox:
+		keys = spacefile.ChangedKeys(f.Sandbox, sp.Sandbox)
+	}
+	if len(keys) > 0 {
+		layer := spacefile.Mine
+		if ev.SandboxForProject {
+			layer = spacefile.Project
+		}
+		if err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, keys); err != nil {
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error(), SpacePath: sp.Path}})
+			return
+		}
+	}
+	a.apply(now, core.ForgetSandboxSource{SpaceID: sp.ID})
+	if err := a.loadSpaceFile(now, sp.ID); err != nil {
+		a.apply(now, unreadNotice(sp, err))
+	}
+}
+
+func (a *App) worktreeSettings(sp core.Space) (worktree.Settings, error) {
+	f, err := spacefile.Read(a.Files, expandPath(a.Files, sp.Path))
+	if err != nil {
+		return worktree.Settings{}, err
+	}
+	home, _ := a.Files.UserHomeDir()
+	return worktree.Settings{Path: f.Worktree.Path, Home: home, OnCreate: f.Worktree.OnCreate, OnRemove: f.Worktree.OnRemove,
+		Env: a.scriptEnv}, nil
+}
+
+func worktreeScript(fsys files.FS, sp core.Space, kind core.ScriptKind) core.Script {
+	for _, sc := range scriptsOf(fsys, sp) {
+		if sc.Kind == kind {
+			return sc
+		}
+	}
+	return core.Script{Kind: kind}
+}
+
+func (a *App) scriptEnv() []string {
+	if env := a.userShellEnv(); env != nil {
+		return env
+	}
+	return a.Files.Environ()
+}

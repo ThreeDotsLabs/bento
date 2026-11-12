@@ -1,0 +1,64 @@
+package appsettings
+
+import (
+	"reflect"
+	"strings"
+	"sync"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+)
+
+func Values(s *core.State) map[string]string {
+	out := make(map[string]string, len(Rows))
+	for _, r := range Rows {
+		if r.each != nil {
+			for k, v := range r.each(s) {
+				out[k] = v
+			}
+			continue
+		}
+		out[r.Key] = r.get(s, r.Key)
+	}
+	return out
+}
+
+func Writes(cmd core.Command) bool {
+	return writes()[reflect.TypeOf(cmd)]
+}
+
+var writes = sync.OnceValue(func() map[reflect.Type]bool {
+	out := map[reflect.Type]bool{}
+	for _, r := range Rows {
+		key := r.Key
+		values := r.Values()
+		if r.Type == Shortcut {
+			key = strings.Replace(key, "*", string(keymap.Actions[0].ID), 1)
+			values = append(values, "default", "cmd+shift+t")
+		}
+		s := core.NewState()
+		for _, v := range append(values, r.get(s, key)) {
+			if cmd, err := r.Set(s, key, v); err == nil {
+				out[reflect.TypeOf(cmd)] = true
+			}
+		}
+	}
+	return out
+})
+
+func Name(key string) string {
+	r, ok := Find(key)
+	if !ok {
+		return key
+	}
+	label := r.Label
+	if r.Type == Shortcut {
+		if info, ok := keymap.Lookup(keymap.Action(name(r.Key, key))); ok {
+			label += ": " + info.Label
+		}
+	}
+	if r.Group != "" {
+		label = r.Group + " › " + label
+	}
+	return r.Page + " › " + label
+}

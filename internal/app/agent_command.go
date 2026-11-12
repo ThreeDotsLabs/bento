@@ -1,0 +1,216 @@
+package app
+
+import (
+	"errors"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/concierge"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+type commandViews struct {
+	read    map[string]commandRead
+	reading map[string]bool
+}
+
+type commandRead struct {
+	lines []core.CommandLine
+	at    time.Time
+}
+
+const commandFresh = 3 * time.Second
+
+const (
+	newSession = "<new for each tab>"
+	newToken   = "00000000000000000000000000000000"
+)
+
+func (a *App) AgentCommand(space core.ID, kind core.AgentKind, staged core.CommandInputs) ([]core.CommandLine, bool) {
+	v := &a.cmdv
+	key := string(space) + "\x00" + kind.Name() + "\x00" + staged.Key()
+	r, ok := v.read[key]
+	if !ok || a.now().Sub(r.at) > commandFresh {
+		a.readAgentCommand(key, space, kind, staged)
+	}
+	return r.lines, ok
+}
+
+type commandIn struct {
+	kind              core.AgentKind
+	sb                core.Sandbox
+	command           string
+	sbCommand, sbFrom string
+	launch            agent.Launch
+	mcp               mcpStart
+	mcpOn, github     bool
+	toolsURL          string
+	secrets           []string
+	askKey            bool
+	controlled        bool
+}
+
+func (a *App) readAgentCommand(key string, space core.ID, kind core.AgentKind, staged core.CommandInputs) {
+	v := &a.cmdv
+	if v.reading[key] {
+		return
+	}
+	store := func(lines []core.CommandLine) {
+		if v.read == nil {
+			v.read = map[string]commandRead{}
+		}
+		v.read[key] = commandRead{lines: lines, at: a.now()}
+	}
+	sp, ok := a.State.Space(space)
+	if !ok {
+		return
+	}
+	in, err := a.commandIn(sp, kind, staged)
+	if err != nil {
+		store([]core.CommandLine{{Text: "—", Why: err.Error(), Setting: core.CommandFromAgents}})
+		return
+	}
+	if v.reading == nil {
+		v.reading = map[string]bool{}
+	}
+	v.reading[key] = true
+	a.background(func() {
+		lines := a.previewCommand(in)
+		a.post(func() {
+			delete(v.reading, key)
+			store(lines)
+		})
+	})
+}
+
+func agentSecrets(sb core.Sandbox) []string {
+	var out []string
+	for _, sec := range sb.Secrets {
+		if sec.InSandbox() && sec.Group != core.SecretSignIn && sec.Name != "CLAUDE_CODE_OAUTH_TOKEN" {
+			out = append(out, sec.Name)
+		}
+	}
+	return out
+}
+
+func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandInputs) (commandIn, error) {
+	if staged.MCP != nil {
+		sp.MCP = *staged.MCP
+	}
+	if staged.SandboxAgent != nil {
+		sp.Sandbox.Agent = *staged.SandboxAgent
+	}
+	in := commandIn{kind: kind, sb: sp.Sandbox}
+	cfg, err := a.agentConfig(sp)
+	if err != nil {
+		return in, err
+	}
+	in.command = cfg.Command
+	if staged.Agent != nil {
+		in.command = *staged.Agent
+	}
+	in.sbCommand, in.sbFrom = core.SandboxAgentCommand(sp.Sandbox, in.command)
+	if a.State.AgentTypeOf(in.command).Name() != kind.Name() {
+		in.command = kind.Name()
+	}
+	if len(sp.Worktrees) == 0 {
+		return in, errors.New("the space has no worktree yet")
+	}
+	wt := sp.Worktrees[0]
+	for _, w := range sp.Worktrees {
+		if w.Path == sp.Path {
+			wt = w
+		}
+	}
+	dir := expandPath(a.Files, wt.Path)
+	acc, _, ok := a.State.SpaceAccount(sp.ID, kind)
+	if !ok {
+		acc, ok = a.State.DefaultAccount(kind)
+	}
+	sandboxed := sp.Sandbox.On()
+	if sandboxed && kind != core.AgentClaude && kind != core.AgentCodex {
+		return in, errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind)))
+	}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings}
+	l.Effort, l.EffortFrom = paneEffort(core.Pane{}, cfg)
+	base := ""
+	if a.hooks != nil {
+		base = a.hooks.Base()
+		l.HookURL = base + "/hook/" + newToken
+	}
+	tools := a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && base != ""
+	if sandboxed {
+		tools = tools && sp.Sandbox.Tools != core.ToolsOff
+	}
+	if tools {
+		in.toolsURL = base + "/mcp/" + newToken
+		l.ToolsURL = in.toolsURL
+		l.MCPConfig = concierge.Config(in.toolsURL)
+	}
+	if a.State.Settings.Channels && !sandboxed {
+		l.Channel = a.ChannelBinary
+	}
+	if ok && kind.Name() != string(core.AgentCodex) {
+		k, _, _ := a.claudeKeyFor(acc, kind, !sandboxed)
+		l.Key = k
+		in.askKey = k.Ask
+	} else if ok {
+		l.Key = a.codexKeyFor(acc)
+	}
+	switch {
+	case sandboxed && sp.Sandbox.Type == core.SandboxMac:
+		l.Command, l.Shell = "claude", "/bin/sh"
+		if in.sbCommand != "" {
+			l.Command = in.sbCommand
+		}
+		l.Channel = ""
+		l.ManagedMCP = a.managedMCPOn()
+		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, false)
+		in.mcp.base, in.mcpOn = l.HookURL, l.HookURL != ""
+	case sandboxed:
+		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, sp.Sandbox.Home == core.HomeShared)
+		in.mcp.managed, in.mcp.base, in.mcpOn = false, l.HookURL, l.HookURL != ""
+		in.secrets = agentSecrets(sp.Sandbox)
+	default:
+		l.ManagedMCP = a.managedMCPOn()
+		st := a.mcpStartFor("", sp, wt, kind, dir, false, true)
+		in.github = st.github && (!l.ManagedMCP || kind != core.AgentClaude) && l.HookURL != ""
+	}
+	in.launch = l
+	in.controlled = (a.StartController != nil || a.StartCodex != nil) && agent.CanControlSession(l)
+	return in, nil
+}
+
+func (a *App) previewCommand(in commandIn) []core.CommandLine {
+	l := in.launch
+	if in.github {
+		gh := a.githubServer()
+		l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(in.kind).Config(map[string]string{gh.Name: l.HookURL + agent.MCPProxyPath + gh.Name}))
+	}
+	var out mcpStarted
+	if in.mcpOn {
+		out, _ = a.mcpPlanned(in.mcp, a.planUses(in.mcp))
+	}
+	if !in.sb.On() {
+		if in.controlled {
+			return agent.ExplainControlledConfiguration(l, agent.Provenance{Command: core.CommandFromAgents})
+		}
+		return agent.Explain(l.Invocation(agent.Provenance{Command: core.CommandFromAgents}))
+	}
+	if in.sb.Type == core.SandboxMac {
+		l.MCPConfig = withServers(l.MCPConfig, out.servers)
+		l.AskMCP, l.DenyMCP = out.ask, out.deny
+		if in.controlled {
+			return agent.ExplainControlledConfiguration(l, agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked})
+		}
+		return agent.Explain(l.Invocation(agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked}))
+	}
+	argv, err := sandboxArgv(in.sbCommand)
+	if err != nil {
+		return []core.CommandLine{{Text: in.sbCommand, Why: err.Error(), Setting: in.sbFrom}}
+	}
+	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, "", false, in.toolsURL, out.servers, l.Effort)
+	inv := sandboxInvocation(argv, flags, newSession, false, in.sbCommand, in.sbFrom, out.asked, in.secrets, nil)
+	inv.From.Effort = l.EffortFrom
+	return agent.Explain(inv)
+}

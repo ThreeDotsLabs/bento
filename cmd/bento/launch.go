@@ -1,0 +1,56 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/perf"
+)
+
+type launch struct {
+	At         time.Time `json:"at"`
+	Version    string    `json:"version"`
+	Main       float64   `json:"mainMs"`
+	Window     float64   `json:"windowMs"`
+	FirstFrame float64   `json:"firstFrameMs"`
+	Fonts      float64   `json:"fontsMs,omitempty"`
+	Agents     float64   `json:"agentsMs,omitempty"`
+	Queued     int       `json:"queued"`
+
+	start   time.Time
+	written bool
+}
+
+func newLaunch() *launch {
+	start := processStart()
+	l := &launch{At: time.Now(), Version: version(), start: start}
+	if start.IsZero() {
+		l.start = launched
+	}
+	l.Main = l.ms(launched)
+	return l
+}
+
+func (l *launch) ms(t time.Time) float64 {
+	return float64(t.Sub(l.start).Microseconds()) / 1000
+}
+
+func (l launch) save() {
+	dir := perf.DefaultFreezeDir(macFiles)
+	if dir == "" {
+		return
+	}
+	b, err := json.Marshal(l)
+	if err != nil {
+		return
+	}
+	path := filepath.Join(filepath.Dir(dir), "launches.jsonl")
+	f, err := macFiles.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.Write(append(b, '\n'))
+}

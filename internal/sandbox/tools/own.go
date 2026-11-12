@@ -1,0 +1,110 @@
+package tools
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+func ToolOf(name string, e Entry) (Tool, bool) {
+	if e.Own == nil {
+		if t, ok := Find(name); ok || !FromRegistry(name, e) {
+			return t, ok
+		}
+		return RegistryTool(name), true
+	}
+	id := name + "-" + filesID(e)
+	bins := []string{"."}
+	if e.Own.BinPath != "" {
+		bins = []string{e.Own.BinPath}
+	}
+	return Tool{Name: "http-" + id, MiseKey: "http:" + id, Title: name, Bins: bins}, true
+}
+
+func RegistryTool(name string) Tool {
+	return Tool{Name: name, Title: name, Bins: []string{".", "bin"}}
+}
+
+func FromRegistry(name string, e Entry) bool {
+	if e.Own != nil || e.Backend == "" {
+		return false
+	}
+	_, pick := Find(name)
+	return !pick
+}
+
+func filesID(e Entry) string {
+	ps := make([]string, 0, len(e.Files))
+	for p, f := range e.Files {
+		ps = append(ps, string(p)+" "+f.Checksum)
+	}
+	sort.Strings(ps)
+	sum := sha256.Sum256([]byte(strings.Join(ps, "\n")))
+	return hex.EncodeToString(sum[:])[:8]
+}
+
+func (t Tool) miseKey() string {
+	if t.MiseKey != "" {
+		return t.MiseKey
+	}
+	return t.Name
+}
+
+func ownConf(t Tool, e Entry) string {
+	var b strings.Builder
+	key := quoteKey(t.miseKey())
+	b.WriteString("\n[tools." + key + "]\n")
+	b.WriteString("version = " + quote(e.Version) + "\n")
+	b.WriteString("strip_components = " + itoa(e.Own.Strip) + "\n")
+	if e.Own.Bin != "" {
+		b.WriteString("bin = " + quote(e.Own.Bin) + "\n")
+	}
+	if e.Own.BinPath != "" {
+		b.WriteString("bin_path = " + quote(e.Own.BinPath) + "\n")
+	}
+	if e.Own.SignIn != "" {
+		hname, scheme := SignInHeader(*e.Own)
+		value := "{{ env." + SignInEnv(t.Title) + " }}"
+		if scheme != "" {
+			value = scheme + " " + value
+		}
+		b.WriteString("headers = { " + quote(hname) + " = " + quote(value) + " }\n")
+	}
+	b.WriteString("\n[tools." + key + ".platforms]\n")
+	for _, p := range sortedPlatforms(e.Files) {
+		b.WriteString(string(p) + " = { url = " + quote(e.Files[p].URL) + " }\n")
+	}
+	return b.String()
+}
+
+func ownOf(ft core.FrozenTool) *core.OwnTool {
+	if ft.Own == nil {
+		return nil
+	}
+	o := *ft.Own
+	return &o
+}
+
+func SignInHeader(o core.OwnTool) (name, scheme string) {
+	h := o.Header
+	if h == "" {
+		h = "Authorization: Bearer"
+	}
+	name, scheme, _ = strings.Cut(h, ":")
+	return strings.TrimSpace(name), strings.TrimSpace(scheme)
+}
+
+func SignInEnv(tool string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(tool) {
+		if r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	return "BENTO_DL_" + b.String()
+}

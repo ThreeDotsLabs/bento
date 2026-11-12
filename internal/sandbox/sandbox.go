@@ -1,0 +1,216 @@
+package sandbox
+
+import "github.com/ThreeDotsLabs/bento/internal/core"
+
+type Option string
+
+const (
+	OptFiles     Option = "files"
+	OptGit       Option = "git"
+	OptWorktrees Option = "worktrees"
+	OptHome      Option = "home"
+	OptCaches    Option = "caches"
+	OptNetwork   Option = "network"
+	OptSecrets   Option = "secrets"
+	OptDocker    Option = "docker"
+	OptTools     Option = "tools"
+	OptPorts     Option = "ports"
+	OptLimits    Option = "limits"
+	OptImage     Option = "image"
+	OptAgent     Option = "agent"
+	OptSetup     Option = "setup"
+	OptExtras    Option = "extras"
+	OptSudo      Option = "sudo"
+	OptGPU       Option = "gpu"
+)
+
+var Options = []Option{OptFiles, OptGit, OptWorktrees, OptHome, OptCaches, OptNetwork, OptSecrets, OptDocker, OptTools, OptPorts, OptLimits}
+
+var SettingsRows = []Option{OptGit, OptWorktrees, OptHome, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
+
+func (o Option) Name() string {
+	switch o {
+	case OptFiles:
+		return "Files outside the worktree"
+	case OptGit:
+		return "Git"
+	case OptWorktrees:
+		return "Other worktrees"
+	case OptHome:
+		return "Home config"
+	case OptCaches:
+		return "Caches"
+	case OptNetwork:
+		return "Network"
+	case OptSecrets:
+		return "Secrets"
+	case OptDocker:
+		return "Docker"
+	case OptTools:
+		return "bento's tools"
+	case OptPorts:
+		return "Ports of dev servers"
+	case OptLimits:
+		return "Limits"
+	case OptImage:
+		return "Image"
+	case OptAgent:
+		return "Agent"
+	case OptSetup:
+		return "Setup and services"
+	case OptExtras:
+		return "Allowed extras"
+	case OptSudo:
+		return "Sudo"
+	case OptGPU:
+		return "GPU"
+	}
+	return string(o)
+}
+
+type Avail int
+
+const (
+	Works Avail = iota
+	SafeByDefault
+	NotAvailable
+)
+
+type Cell struct {
+	Avail Avail
+	Text  string
+}
+
+func works(text string) Cell { return Cell{Works, text} }
+func safe(text string) Cell  { return Cell{SafeByDefault, text} }
+func na(text string) Cell    { return Cell{NotAvailable, text} }
+
+var table = map[Option]map[core.SandboxType]Cell{
+	OptFiles: {
+		core.SandboxNone:   na("the agent sees your whole disk"),
+		core.SandboxMac:    works("writes to the worktree, caches and temp; reads toolchains and the system, not your home"),
+		core.SandboxDocker: safe("only what is mounted exists"),
+		core.SandboxVM:     safe("only this repository is in the VM"),
+	},
+	OptGit: {
+		core.SandboxNone:   na("git is fully writable"),
+		core.SandboxMac:    works("enforced by file rules, parent folders pinned"),
+		core.SandboxDocker: works("enforced by read-only mounts of whole folders"),
+		core.SandboxVM:     works("enforced by read-only mounts, as in Docker"),
+	},
+	OptWorktrees: {
+		core.SandboxNone:   na("the agent sees your whole disk"),
+		core.SandboxMac:    works("hidden, readable or writable, by file rules; their .git pointers, hooks and .bento never writable"),
+		core.SandboxDocker: works("hidden, or mounted read-only or writable; their .git pointers, hooks and .bento read-only"),
+		core.SandboxVM:     works("hidden, or mounted read-only or writable, as in Docker"),
+	},
+	OptHome: {
+		core.SandboxNone:   na("the agent uses your real ~/.claude, writable"),
+		core.SandboxMac:    works("a folder of the space's own; your CLAUDE.md, skills and the rest read-only; settings as a safe subset"),
+		core.SandboxDocker: works("mounted read-only and live; settings as a safe subset"),
+		core.SandboxVM:     works("mounted read-only and live, as in Docker"),
+	},
+	OptCaches: {
+		core.SandboxNone:   na("tools use your Mac's own caches"),
+		core.SandboxMac:    works("per-space folders; your Mac's caches never writable"),
+		core.SandboxDocker: works("per-space volumes"),
+		core.SandboxVM:     works("inside the VM, shared by the space's agents"),
+	},
+	OptNetwork: {
+		core.SandboxNone:   na("everything is reachable"),
+		core.SandboxMac:    works("Open, or only bento, the localhost ports you list and HTTPS"),
+		core.SandboxDocker: works("Open · No local network, with exceptions · Host"),
+		core.SandboxVM:     works("Open · No local network, with exceptions · Host (the VM's)"),
+	},
+	OptSecrets: {
+		core.SandboxNone:   na("it has your whole environment and Keychain"),
+		core.SandboxMac:    works("Keychain denied; a secret in a variable is readable by your other programs, one in a file not by other sandboxes"),
+		core.SandboxDocker: safe("nothing enters unless listed"),
+		core.SandboxVM:     safe("nothing enters unless listed"),
+	},
+	OptDocker: {
+		core.SandboxNone:   na("the agent uses your Docker, as you"),
+		core.SandboxMac:    na("the socket is your whole Mac; Docker through bento comes later"),
+		core.SandboxDocker: works("none, or your Docker's socket after a confirmation"),
+		core.SandboxVM:     safe("its own Docker; the socket is fine there"),
+	},
+	OptTools: {
+		core.SandboxNone:   na("tokens are readable on your Mac, so agents reach all spaces"),
+		core.SandboxMac:    na("tokens are readable on your Mac, as with no sandbox"),
+		core.SandboxDocker: works("this space only; never steers a less sandboxed agent"),
+		core.SandboxVM:     works("off, or this space"),
+	},
+	OptPorts: {
+		core.SandboxNone:   na("servers listen on your Mac directly"),
+		core.SandboxMac:    na("servers listen on your Mac directly"),
+		core.SandboxDocker: works("mapped to free ports on 127.0.0.1, links on the tab"),
+		core.SandboxVM:     works("mapped to free ports on 127.0.0.1, as in Docker"),
+	},
+	OptLimits: {
+		core.SandboxNone:   na("no boundary to apply them to"),
+		core.SandboxMac:    na("macOS has no per-process limits"),
+		core.SandboxDocker: works("memory and CPU per agent"),
+		core.SandboxVM:     works("memory and CPU per agent, within the VM's ceilings"),
+	},
+	OptImage: {
+		core.SandboxNone:   na("runs your Mac's own tools"),
+		core.SandboxMac:    na("runs your Mac's own tools"),
+		core.SandboxDocker: works("bento's image, or your Dockerfile"),
+		core.SandboxVM:     works("bento's image, or your Dockerfile"),
+	},
+	OptAgent: {
+		core.SandboxNone:   na("set in the Agent tab"),
+		core.SandboxMac:    works("claude with your arguments"),
+		core.SandboxDocker: works("claude with your arguments"),
+		core.SandboxVM:     works("claude with your arguments"),
+	},
+	OptSetup: {
+		core.SandboxNone:   na("nothing to set up"),
+		core.SandboxMac:    works("environment, commands before the agent, services on the Mac"),
+		core.SandboxDocker: works("environment, mounts, commands before the agent, services on the Mac"),
+		core.SandboxVM:     works("environment, commands before the agent, services on the Mac"),
+	},
+	OptSudo: {
+		core.SandboxNone:   na("agents run as you on your Mac"),
+		core.SandboxMac:    na("agents run as you on your Mac; the Mac sandbox has no root to give"),
+		core.SandboxDocker: works("root inside the container after you allow it; never your Mac's"),
+		core.SandboxVM:     safe("already root inside its container: the VM holds only this space's folders"),
+	},
+	OptGPU: {
+		core.SandboxNone:   na("agents use your Mac's GPU as you do"),
+		core.SandboxMac:    works("Metal, for tests that draw"),
+		core.SandboxDocker: works("the engine host's: NVIDIA through its Container Toolkit, or /dev/dri"),
+		core.SandboxVM:     works("the VM's, when it has one"),
+	},
+	OptExtras: {
+		core.SandboxNone:   na("nothing is blocked"),
+		core.SandboxMac:    works("WebKit and new terminals, for tests that need them"),
+		core.SandboxDocker: na("WebKit and new terminals are the Mac sandbox's"),
+		core.SandboxVM:     na("WebKit and new terminals are the Mac sandbox's"),
+	},
+}
+
+func Availability(t core.SandboxType, o Option) Cell {
+	if row, ok := table[o]; ok {
+		if c, ok := row[t]; ok {
+			return c
+		}
+	}
+	return na("unknown")
+}
+
+func NetworkModes(t core.SandboxType) []core.NetworkMode {
+	switch t {
+	case core.SandboxMac:
+		return []core.NetworkMode{core.NetOpen, core.NetListed}
+	case core.SandboxDocker:
+		return []core.NetworkMode{core.NetOpen, core.NetNoLocal, core.NetHost}
+	case core.SandboxVM:
+		return []core.NetworkMode{core.NetOpen, core.NetNoLocal, core.NetHost}
+	}
+	return nil
+}
+
+var implemented = map[core.SandboxType]bool{core.SandboxNone: true, core.SandboxDocker: true, core.SandboxMac: true, core.SandboxVM: true}
+
+func Implemented(t core.SandboxType) bool { return implemented[t] }

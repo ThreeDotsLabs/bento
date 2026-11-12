@@ -1,0 +1,145 @@
+package app
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/concierge"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+func (a *App) ownRemovalsOnly(caller concierge.Caller, raw []byte) error {
+	if !caller.Agent() || caller.Access == core.AgentsReadAsk {
+		return nil
+	}
+	items, err := writeItems(raw)
+	if err != nil {
+		return err
+	}
+	_, own, _, ok := a.State.Pane(caller.ID)
+	if !ok {
+		return errors.New("this session is not an agent tab of the app")
+	}
+	sc := a.scopeOf(caller.ID)
+	for i, m := range items {
+		_, wt, err := a.findWorktree(sc, arg(m, "worktree"))
+		if err != nil {
+			return fmt.Errorf("item %d: %w", i+1, err)
+		}
+		if wt.ID != own.ID && wt.Parent != own.ID {
+			return fmt.Errorf("item %d: %s is not your worktree (%s) or one made from it: your access removes only those. Ask the user to remove it, or to give agents Read and ask in Settings › Concierge", i+1, wt.DisplayName(), own.DisplayName())
+		}
+	}
+	return nil
+}
+
+func (a *App) removeRow(sc toolScope, row core.ApprovalItem, sp core.Space, wt core.Worktree, p map[string]string) (core.ApprovalItem, error) {
+	switch p["when"] {
+	case "", "now":
+		p["when"] = ""
+	case "merged":
+	default:
+		return row, fmt.Errorf(`when is "merged", or left out to remove it now, not %q`, p["when"])
+	}
+	delete(p, "pr")
+	var parts []string
+	pr, hasPR := a.PRForBranch(wt.ID)
+	if hasPR {
+		parts = append(parts, fmt.Sprintf("PR #%d %s", pr.Number, strings.ToLower(pr.State)))
+	}
+	where := sp.Name + " / " + wt.DisplayName()
+	row.Title = "Remove worktree " + where
+	if p["when"] == "merged" {
+		switch {
+		case hasPR && pr.Open():
+			p["pr"] = strconv.Itoa(pr.Number)
+			row.Title = fmt.Sprintf("Remove %s once #%d merges", where, pr.Number)
+		case a.opensPR(sc, wt.ID):
+			row.Title = "Remove " + where + " once its pull request merges"
+		default:
+			return row, fmt.Errorf("no pull request is open for %s: stage open_pr above this step, or remove it without when", wt.DisplayName())
+		}
+		row.Verb = "Remove Once Merged"
+		parts = append(parts, "then bento checks it again: kept if anything is uncommitted or committed after the merge, or while you are in it")
+	}
+	if p["delete_branch"] == "true" {
+		parts = append(parts, "deletes the branch")
+	} else {
+		parts = append(parts, "keeps the branch")
+	}
+	parts = append(parts, a.closesWords(sc, wt), "Undo after")
+	row.Detail = strings.Join(parts, " · ")
+	return row, nil
+}
+
+func (a *App) opensPR(sc toolScope, wt core.ID) bool {
+	card, ok := a.State.ProposalOf(sc.pane)
+	if !ok {
+		return false
+	}
+	return slices.ContainsFunc(slices.Concat(card.Items, card.Next), func(it core.ApprovalItem) bool {
+		return it.Kind == core.KindOpenPR && !it.Off && it.Step != nil && it.Step.Worktree == wt
+	})
+}
+
+func (a *App) closesWords(sc toolScope, wt core.Worktree) string {
+	var names []string
+	for _, ag := range a.State.Agents {
+		if ag.WorktreeID != wt.ID {
+			continue
+		}
+		name := cmp.Or(ag.Name, a.tabTitle(ag.TabID), string(core.AgentClaude))
+		switch {
+		case ag.PaneID == sc.pane:
+			name += " (you)"
+		case ag.Status == core.Working:
+			name += " (working)"
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return "no agent runs there"
+	}
+	return "closes " + strings.Join(names, ", ")
+}
+
+func (a *App) executeRemove(now time.Time, it core.ApprovalItem, in map[string]string, done rowDone) {
+	p := it.Params
+	id := core.ID(p["worktree"])
+	if p["when"] == "merged" {
+		n, _ := strconv.Atoi(cmp.Or(p["pr"], in["pr"]))
+		by, caller := "", core.ID("")
+		if card, ok := a.cardOfItem(it.ID); ok {
+			by, caller = card.CallerName, card.Caller
+		}
+		if err := a.Dispatch(now, core.RemoveWhenMerged{ID: id, By: by, Caller: caller, PR: n, DeleteBranch: p["delete_branch"] == "true", At: now}); err != nil {
+			done.onErr(err)
+			return
+		}
+		what := "its pull request"
+		if n > 0 {
+			what = "#" + strconv.Itoa(n)
+		}
+		done(rowResult{Note: "waits for " + what + " to merge; bento then checks it again and removes it, with Undo"})
+		a.readFreshness(id)
+		return
+	}
+	by := "by an agent"
+	if card, ok := a.cardOfItem(it.ID); ok {
+		if ag, ok := a.State.AgentForPane(card.Caller); ok && ag.Name != "" {
+			by = "by " + ag.Name
+		} else if card.Caller == core.CallerConcierge {
+			by = "by the Concierge"
+		}
+	}
+	if err := a.Dispatch(now, core.RemoveWorktree{ID: id, DeleteBranch: p["delete_branch"] == "true", KeepDefaults: true, Undoable: true, By: by}); err != nil {
+		done.onErr(err)
+		return
+	}
+	a.whenRemoved(id, done.onErr)
+}

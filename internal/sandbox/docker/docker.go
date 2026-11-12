@@ -1,0 +1,712 @@
+package docker
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/moby/moby/api/types/build"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
+	"github.com/moby/moby/client"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+)
+
+type Client struct {
+	c        *client.Client
+	endpoint string
+}
+
+var _ sandbox.Engine = (*Client)(nil)
+
+func Dial(endpoint string) (*Client, error) {
+	c, err := client.New(client.WithHost(endpoint))
+	if err != nil {
+		return nil, fmt.Errorf("connecting to %s: %w", endpoint, err)
+	}
+	return &Client{c: c, endpoint: endpoint}, nil
+}
+
+func (d *Client) Close() error { return d.c.Close() }
+
+func (d *Client) Endpoint() string { return d.endpoint }
+
+func Spec(p sandbox.Plan, size sandbox.TermSize) (*container.Config, *container.HostConfig, *network.NetworkingConfig) {
+	cfg := &container.Config{
+		Image:        p.Image,
+		User:         p.User,
+		WorkingDir:   p.WorkDir,
+		Entrypoint:   p.Entrypoint,
+		Cmd:          p.Cmd,
+		Env:          p.Env,
+		Labels:       p.Labels,
+		Tty:          true,
+		OpenStdin:    true,
+		AttachStdin:  true,
+		AttachStdout: true,
+		AttachStderr: true,
+	}
+	init := true
+	pids := p.PidsLimit
+	hc := &container.HostConfig{
+		Mounts:      Mounts(p.Mounts),
+		ExtraHosts:  p.ExtraHosts,
+		GroupAdd:    p.GroupAdd,
+		CapDrop:     []string{"ALL"},
+		SecurityOpt: []string{"no-new-privileges"},
+		Init:        &init,
+		Resources: container.Resources{
+			Memory:    p.Memory,
+			NanoCPUs:  p.NanoCPUs,
+			PidsLimit: &pids,
+		},
+	}
+	if p.Root {
+		hc.CapAdd, hc.SecurityOpt = append([]string(nil), sandbox.RootCaps...), nil
+	}
+	if p.GPU.NVIDIA {
+		hc.DeviceRequests = []container.DeviceRequest{{Count: -1, Capabilities: [][]string{{"gpu"}}}}
+		if !slices.ContainsFunc(cfg.Env, func(e string) bool { return strings.HasPrefix(e, "NVIDIA_DRIVER_CAPABILITIES=") }) {
+			cfg.Env = append(slices.Clone(cfg.Env), "NVIDIA_DRIVER_CAPABILITIES=all")
+		}
+	}
+	for _, d := range p.GPU.Devices {
+		hc.Devices = append(hc.Devices, container.DeviceMapping{PathOnHost: d.Path, PathInContainer: d.Path, CgroupPermissions: "rw"})
+		if gid := strconv.FormatUint(uint64(d.GID), 10); !slices.Contains(hc.GroupAdd, gid) {
+			hc.GroupAdd = append(slices.Clone(hc.GroupAdd), gid)
+		}
+	}
+	if size.Cols > 0 && size.Rows > 0 {
+		hc.ConsoleSize = [2]uint{uint(size.Rows), uint(size.Cols)}
+	}
+	switch p.Network {
+	case "host":
+		hc.NetworkMode = "host"
+	default:
+		hc.NetworkMode = "bridge"
+	}
+	if len(p.Ports) > 0 {
+		cfg.ExposedPorts = network.PortSet{}
+		hc.PortBindings = network.PortMap{}
+		local := netip.MustParseAddr("127.0.0.1")
+		for _, pm := range p.Ports {
+			port := network.MustParsePort(strconv.Itoa(pm.Port) + "/tcp")
+			cfg.ExposedPorts[port] = struct{}{}
+			host := ""
+			if pm.HostPort > 0 {
+				host = strconv.Itoa(pm.HostPort)
+			}
+			hc.PortBindings[port] = []network.PortBinding{{HostIP: local, HostPort: host}}
+		}
+	}
+	return cfg, hc, &network.NetworkingConfig{}
+}
+
+func Mounts(ms []sandbox.Mount) []mount.Mount {
+	out := make([]mount.Mount, 0, len(ms))
+	for _, m := range ms {
+		switch m.Kind {
+		case sandbox.Bind:
+			out = append(out, mount.Mount{Type: mount.TypeBind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+		case sandbox.Volume:
+			out = append(out, mount.Mount{Type: mount.TypeVolume, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
+		case sandbox.Tmpfs:
+			out = append(out, mount.Mount{Type: mount.TypeTmpfs, Target: m.Target, ReadOnly: m.ReadOnly, TmpfsOptions: &mount.TmpfsOptions{SizeBytes: 1 << 20}})
+		}
+	}
+	return out
+}
+
+func (d *Client) ImageExists(ctx context.Context, ref string) (bool, error) {
+	_, err := d.c.ImageInspect(ctx, ref)
+	if err == nil {
+		return true, nil
+	}
+	if isNotFound(err) {
+		return false, nil
+	}
+	return false, err
+}
+
+func (d *Client) ImageConfig(ctx context.Context, ref string) (sandbox.ImageConfig, error) {
+	res, err := d.c.ImageInspect(ctx, ref)
+	if err != nil {
+		return sandbox.ImageConfig{}, err
+	}
+	out := sandbox.ImageConfig{OS: res.Os, Arch: res.Architecture}
+	if c := res.Config; c != nil {
+		out.User, out.WorkingDir, out.Env, out.Labels = c.User, c.WorkingDir, c.Env, c.Labels
+	}
+	return out, nil
+}
+
+func (d *Client) Build(ctx context.Context, b sandbox.BuildRequest, progress func(string)) error {
+	args := map[string]*string{}
+	for k, v := range b.Args {
+		args[k] = &v
+	}
+	res, err := d.c.ImageBuild(ctx, b.Context, client.ImageBuildOptions{
+		Tags: []string{b.Tag}, Dockerfile: b.Dockerfile, BuildArgs: args, Labels: b.Labels,
+		Remove: true, ForceRemove: true, NoCache: b.NoCache, Version: build.BuilderBuildKit,
+	})
+	if err != nil {
+		return fmt.Errorf("building %s: %w", b.Tag, err)
+	}
+	defer res.Body.Close()
+	return readStream(res.Body, progress)
+}
+
+func (d *Client) Pull(ctx context.Context, ref, platform string, progress func(string)) error {
+	var opts client.ImagePullOptions
+	if p := platformOf(platform); p != nil {
+		opts.Platforms = []ocispec.Platform{*p}
+	}
+	res, err := d.c.ImagePull(ctx, ref, opts)
+	if err != nil {
+		return fmt.Errorf("pulling %s: %w", ref, err)
+	}
+	defer res.Close()
+	return readStream(res, progress)
+}
+
+func (d *Client) Tag(ctx context.Context, source, target string) error {
+	if _, err := d.c.ImageTag(ctx, client.ImageTagOptions{Source: source, Target: target}); err != nil {
+		return fmt.Errorf("tagging %s as %s: %w", source, target, err)
+	}
+	return nil
+}
+
+func readStream(r io.Reader, progress func(string)) error {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	bk := newBuildkitLog()
+	for sc.Scan() {
+		var m struct {
+			Stream   string          `json:"stream"`
+			Status   string          `json:"status"`
+			Progress string          `json:"progress"`
+			ID       string          `json:"id"`
+			Error    string          `json:"error"`
+			Aux      json.RawMessage `json:"aux"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Error != "" {
+			return errors.New(bk.explain(strings.TrimSpace(m.Error)))
+		}
+		if m.ID == buildkitTrace {
+			var raw []byte
+			if json.Unmarshal(m.Aux, &raw) == nil {
+				for _, line := range bk.read(raw) {
+					if progress != nil {
+						progress(line)
+					}
+				}
+			}
+			continue
+		}
+		line := strings.TrimRight(m.Stream, "\n")
+		if line == "" && m.Status != "" {
+			line = strings.TrimSpace(m.ID + " " + m.Status + " " + m.Progress)
+		}
+		if line != "" && progress != nil {
+			progress(line)
+		}
+	}
+	return sc.Err()
+}
+
+func (d *Client) EnsureVolume(ctx context.Context, name string, labels map[string]string) (bool, error) {
+	if _, err := d.c.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err == nil {
+		return false, nil
+	} else if !isNotFound(err) {
+		return false, err
+	}
+	if _, err := d.c.VolumeCreate(ctx, client.VolumeCreateOptions{Name: name, Labels: labels}); err != nil {
+		return false, fmt.Errorf("creating volume %s: %w", name, err)
+	}
+	return true, nil
+}
+
+func (d *Client) HasVolume(ctx context.Context, name string) (bool, error) {
+	if _, err := d.c.VolumeInspect(ctx, name, client.VolumeInspectOptions{}); err == nil {
+		return true, nil
+	} else if isNotFound(err) {
+		return false, nil
+	} else {
+		return false, err
+	}
+}
+
+func (d *Client) holder(ctx context.Context, volume, image string, readOnly bool) (string, error) {
+	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config: &container.Config{Image: image, User: "0:0", Entrypoint: []string{"/bin/true"}, Labels: map[string]string{sandbox.LabelManaged: "true"}},
+		HostConfig: &container.HostConfig{Mounts: Mounts([]sandbox.Mount{
+			{Kind: sandbox.Volume, Source: volume, Target: "/" + sandbox.VolumeArchiveDir, ReadOnly: readOnly},
+		}), NetworkMode: "none"},
+	})
+	if err != nil {
+		return "", err
+	}
+	return created.ID, nil
+}
+
+func (d *Client) ReadVolume(ctx context.Context, volume, image string) (io.ReadCloser, error) {
+	id, err := d.holder(ctx, volume, image, true)
+	if err != nil {
+		return nil, err
+	}
+	res, err := d.c.CopyFromContainer(ctx, id, client.CopyFromContainerOptions{SourcePath: "/" + sandbox.VolumeArchiveDir})
+	if err != nil {
+		_ = d.Remove(context.WithoutCancel(ctx), id)
+		return nil, err
+	}
+	return &removeOnClose{ReadCloser: res.Content, remove: func() { _ = d.Remove(context.WithoutCancel(ctx), id) }}, nil
+}
+
+func (d *Client) WriteVolume(ctx context.Context, volume, image string, archive io.Reader) error {
+	id, err := d.holder(ctx, volume, image, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Remove(context.WithoutCancel(ctx), id) }()
+	_, err = d.c.CopyToContainer(ctx, id, client.CopyToContainerOptions{DestinationPath: "/", Content: archive})
+	return err
+}
+
+type removeOnClose struct {
+	io.ReadCloser
+	remove func()
+}
+
+func (r *removeOnClose) Close() error {
+	err := r.ReadCloser.Close()
+	r.remove()
+	return err
+}
+
+func platformOf(s string) *ocispec.Platform {
+	osName, arch, ok := strings.Cut(s, "/")
+	if !ok {
+		return nil
+	}
+	return &ocispec.Platform{OS: osName, Architecture: arch}
+}
+
+func (d *Client) RunDetached(ctx context.Context, r sandbox.OneShot) (string, error) {
+	init := true
+	hc := &container.HostConfig{Mounts: Mounts(r.Mounts), CapAdd: r.CapAdd, Init: &init}
+	if r.Network != "" {
+		hc.NetworkMode = container.NetworkMode(r.Network)
+	}
+	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config:     &container.Config{Image: r.Image, User: r.User, Entrypoint: r.Entrypoint, Cmd: r.Cmd, Env: r.Env, Labels: r.Labels},
+		HostConfig: hc, Platform: platformOf(r.Platform),
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := d.c.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+		_, _ = d.c.ContainerRemove(context.WithoutCancel(ctx), created.ID, client.ContainerRemoveOptions{Force: true})
+		return "", err
+	}
+	return created.ID, nil
+}
+
+func (d *Client) RunOnce(ctx context.Context, r sandbox.OneShot) (int, string, error) {
+	init := true
+	hc := &container.HostConfig{Mounts: Mounts(r.Mounts), CapAdd: r.CapAdd, Init: &init}
+	if r.Network != "" {
+		hc.NetworkMode = container.NetworkMode(r.Network)
+	}
+	endCreate := sandbox.Step(ctx, "create")
+	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+		Config:     &container.Config{Image: r.Image, User: r.User, Entrypoint: r.Entrypoint, Cmd: r.Cmd, Env: r.Env, Labels: r.Labels, Tty: true},
+		HostConfig: hc, Platform: platformOf(r.Platform),
+	})
+	endCreate(err)
+	if err != nil {
+		return 0, "", err
+	}
+	id := created.ID
+	defer func() {
+		endRemove := sandbox.Step(ctx, "remove")
+		rm, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		_, err := d.c.ContainerRemove(rm, id, client.ContainerRemoveOptions{Force: true})
+		endRemove(err)
+	}()
+	wait := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
+	endStart := sandbox.Step(ctx, "start")
+	_, err = d.c.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	endStart(err)
+	if err != nil {
+		return 0, "", err
+	}
+	defer sandbox.Step(ctx, "run")(nil)
+	var code int
+	select {
+	case res := <-wait.Result:
+		code = int(res.StatusCode)
+	case err := <-wait.Error:
+		return 0, "", err
+	case <-ctx.Done():
+		return 0, "", ctx.Err()
+	}
+	logs, err := d.c.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
+	if err != nil {
+		return code, "", err
+	}
+	defer logs.Close()
+	out, _ := io.ReadAll(io.LimitReader(logs, 1<<20))
+	return code, strings.ReplaceAll(string(out), "\r\n", "\n"), nil
+}
+
+func (d *Client) Memory(ctx context.Context, id string) (int64, error) {
+	res, err := d.c.ContainerStats(ctx, id, client.ContainerStatsOptions{})
+	if err != nil {
+		return 0, err
+	}
+	defer res.Body.Close()
+	var st container.StatsResponse
+	if err := json.NewDecoder(res.Body).Decode(&st); err != nil {
+		return 0, fmt.Errorf("reading the stats of %s: %w", id, err)
+	}
+	return OwnMemory(st.MemoryStats.Usage, st.MemoryStats.Stats), nil
+}
+
+func OwnMemory(usage uint64, stats map[string]uint64) int64 {
+	for _, k := range []string{"anon", "total_rss", "rss"} {
+		if v, ok := stats[k]; ok {
+			return int64(v)
+		}
+	}
+	for _, k := range []string{"inactive_file", "total_inactive_file"} {
+		if v, ok := stats[k]; ok && v < usage {
+			return int64(usage - v)
+		}
+	}
+	return int64(usage)
+}
+
+func (d *Client) Create(ctx context.Context, name string, p sandbox.Plan, size sandbox.TermSize) (string, error) {
+	cfg, hc, nc := Spec(p, size)
+	res, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: hc, NetworkingConfig: nc})
+	if err != nil {
+		return "", err
+	}
+	return res.ID, nil
+}
+
+func (d *Client) Start(ctx context.Context, id string) error {
+	_, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{})
+	return err
+}
+
+func (d *Client) Inspect(ctx context.Context, id string) (sandbox.ContainerState, error) {
+	res, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return sandbox.ContainerState{}, err
+	}
+	c := res.Container
+	out := sandbox.ContainerState{ID: c.ID, Ports: map[int]int{}}
+	if c.State != nil {
+		out.Running, out.ExitCode = c.State.Running, c.State.ExitCode
+	}
+	if c.Config != nil {
+		out.Labels = c.Config.Labels
+	}
+	if c.NetworkSettings != nil {
+		for port, binds := range c.NetworkSettings.Ports {
+			for _, b := range binds {
+				if n, err := strconv.Atoi(b.HostPort); err == nil {
+					out.Ports[int(port.Num())] = n
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
+func (d *Client) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	secs := int(timeout.Seconds())
+	_, err := d.c.ContainerStop(ctx, id, client.ContainerStopOptions{Timeout: &secs})
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+func (d *Client) Remove(ctx context.Context, id string) error {
+	_, err := d.c.ContainerRemove(ctx, id, client.ContainerRemoveOptions{Force: true})
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+func (d *Client) List(ctx context.Context, labels map[string]string) ([]sandbox.Container, error) {
+	f := client.Filters{}
+	for k, v := range labels {
+		if v == "" {
+			f.Add("label", k)
+		} else {
+			f.Add("label", k+"="+v)
+		}
+	}
+	res, err := d.c.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: f})
+	if err != nil {
+		return nil, err
+	}
+	var out []sandbox.Container
+	for _, c := range res.Items {
+		name := ""
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		out = append(out, sandbox.Container{ID: c.ID, Name: name, Image: c.Image, Running: c.State == container.StateRunning, Labels: c.Labels})
+	}
+	return out, nil
+}
+
+func (d *Client) Exec(ctx context.Context, id, user string, cmd []string) (int, string, error) {
+	ex, err := d.c.ExecCreate(ctx, id, client.ExecCreateOptions{User: user, Cmd: cmd, AttachStdout: true, AttachStderr: true, TTY: true})
+	if err != nil {
+		return 0, "", err
+	}
+	at, err := d.c.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{TTY: true})
+	if err != nil {
+		return 0, "", err
+	}
+	out, _ := io.ReadAll(io.LimitReader(at.Reader, 4<<20))
+	at.Close()
+	res, err := d.c.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{})
+	if err != nil {
+		return 0, string(out), err
+	}
+	return res.ExitCode, strings.ReplaceAll(string(out), "\r\n", "\n"), nil
+}
+
+func (d *Client) ExecStream(ctx context.Context, id, user string, cmd []string, in io.Reader, out io.Writer) (int, error) {
+	ex, err := d.c.ExecCreate(ctx, id, client.ExecCreateOptions{User: user, Cmd: cmd, AttachStdin: true, AttachStdout: true, AttachStderr: true, TTY: true})
+	if err != nil {
+		return 0, err
+	}
+	at, err := d.c.ExecAttach(ctx, ex.ID, client.ExecAttachOptions{TTY: true})
+	if err != nil {
+		return 0, err
+	}
+	defer at.Close()
+	if in != nil {
+		crash.Go("attaching to the sandbox", func() { _, _ = io.Copy(at.Conn, in) })
+	}
+	_, _ = io.Copy(out, at.Reader)
+	res, err := d.c.ExecInspect(ctx, ex.ID, client.ExecInspectOptions{})
+	if err != nil {
+		return 0, err
+	}
+	return res.ExitCode, nil
+}
+
+func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Writer, sizes <-chan sandbox.TermSize) (int, error) {
+	d, err := Dial(endpoint)
+	if err != nil {
+		return 1, err
+	}
+	defer d.Close()
+	at, err := d.c.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
+	if err != nil {
+		return 1, fmt.Errorf("attaching to the sandbox: %w", err)
+	}
+	defer at.Close()
+	wait := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
+	st, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return 1, err
+	}
+	if st.Container.State == nil || !st.Container.State.Running {
+		if _, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
+			return 1, fmt.Errorf("starting the sandbox: %w", err)
+		}
+	}
+	crash.Go("attaching to the sandbox", func() {
+		for s := range sizes {
+			_, _ = d.c.ContainerResize(ctx, id, client.ContainerResizeOptions{Height: uint(s.Rows), Width: uint(s.Cols)})
+		}
+	})
+	crash.Go("attaching to the sandbox", func() { _, _ = io.Copy(at.Conn, in) })
+	copied := make(chan struct{})
+	crash.Go("attaching to the sandbox", func() {
+		_, _ = io.Copy(out, at.Reader)
+		close(copied)
+	})
+	select {
+	case res := <-wait.Result:
+		select {
+		case <-copied:
+		case <-time.After(500 * time.Millisecond):
+		}
+		return int(res.StatusCode), nil
+	case err := <-wait.Error:
+		return 1, err
+	case <-ctx.Done():
+		return 1, ctx.Err()
+	}
+}
+
+func (d *Client) Wait(ctx context.Context, id string) (int, error) {
+	w := d.c.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
+	select {
+	case res := <-w.Result:
+		return int(res.StatusCode), nil
+	case err := <-w.Error:
+		return 1, err
+	case <-ctx.Done():
+		return 1, ctx.Err()
+	}
+}
+
+func (d *Client) Logs(ctx context.Context, id string) (string, error) {
+	logs, err := d.c.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true})
+	if err != nil {
+		return "", err
+	}
+	defer logs.Close()
+	out, _ := io.ReadAll(io.LimitReader(logs, 4<<20))
+	return strings.ReplaceAll(string(out), "\r\n", "\n"), nil
+}
+
+func (d *Client) Environment(ctx context.Context, id string) ([]string, error) {
+	res, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if res.Container.Config == nil {
+		return nil, nil
+	}
+	return res.Container.Config.Env, nil
+}
+
+func isNotFound(err error) bool {
+	if err == nil {
+		return false
+	}
+	type notFound interface{ NotFound() }
+	var nf notFound
+	if errors.As(err, &nf) {
+		return true
+	}
+	s := strings.ToLower(err.Error())
+	return strings.Contains(s, "no such") || strings.Contains(s, "not found")
+}
+
+func (d *Client) RemoveVolumes(ctx context.Context, labels map[string]string) (int, error) {
+	f := client.Filters{}
+	for k, v := range labels {
+		f.Add("label", k+"="+v)
+	}
+	res, err := d.c.VolumeList(ctx, client.VolumeListOptions{Filters: f})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, v := range res.Items {
+		if _, err := d.c.VolumeRemove(ctx, v.Name, client.VolumeRemoveOptions{Force: true}); err == nil {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func (d *Client) DiskUsage(ctx context.Context) (sandbox.Disk, error) {
+	res, err := d.c.DiskUsage(ctx, client.DiskUsageOptions{Images: true, Volumes: true, Containers: true, Verbose: true})
+	if err != nil {
+		return sandbox.Disk{}, err
+	}
+	var out sandbox.Disk
+	for _, im := range res.Images.Items {
+		out.Images = append(out.Images, sandbox.DiskImage{ID: im.ID, Tags: im.RepoTags, Labels: im.Labels, Size: im.Size, Created: time.Unix(im.Created, 0)})
+	}
+	for _, v := range res.Volumes.Items {
+		size := int64(-1)
+		if v.UsageData != nil {
+			size = v.UsageData.Size
+		}
+		out.Volumes = append(out.Volumes, sandbox.DiskVolume{Name: v.Name, Labels: v.Labels, Size: size})
+	}
+	for _, c := range res.Containers.Items {
+		name := ""
+		if len(c.Names) > 0 {
+			name = strings.TrimPrefix(c.Names[0], "/")
+		}
+		out.Containers = append(out.Containers, sandbox.Container{ID: c.ID, Name: name, Image: c.Image, Running: c.State == container.StateRunning, Labels: c.Labels})
+	}
+	return out, nil
+}
+
+func (d *Client) DiskSummary(ctx context.Context) (sandbox.DiskSummary, error) {
+	res, err := d.c.DiskUsage(ctx, client.DiskUsageOptions{Images: true, Volumes: true, Containers: true, BuildCache: true})
+	if err != nil {
+		return sandbox.DiskSummary{}, err
+	}
+	return sandbox.DiskSummary{
+		Images:     sandbox.DiskPart{Count: res.Images.TotalCount, Active: res.Images.ActiveCount, Size: res.Images.TotalSize, Reclaimable: res.Images.Reclaimable},
+		Volumes:    sandbox.DiskPart{Count: res.Volumes.TotalCount, Active: res.Volumes.ActiveCount, Size: res.Volumes.TotalSize, Reclaimable: res.Volumes.Reclaimable},
+		Containers: sandbox.DiskPart{Count: res.Containers.TotalCount, Active: res.Containers.ActiveCount, Size: res.Containers.TotalSize, Reclaimable: res.Containers.Reclaimable},
+		BuildCache: sandbox.DiskPart{Count: res.BuildCache.TotalCount, Active: res.BuildCache.ActiveCount, Size: res.BuildCache.TotalSize, Reclaimable: res.BuildCache.Reclaimable},
+	}, nil
+}
+
+func (d *Client) Prune(ctx context.Context) (int64, error) {
+	var freed int64
+	c, err := d.c.ContainerPrune(ctx, client.ContainerPruneOptions{})
+	if err != nil {
+		return freed, fmt.Errorf("removing stopped containers: %w", err)
+	}
+	freed += int64(c.Report.SpaceReclaimed)
+	im, err := d.c.ImagePrune(ctx, client.ImagePruneOptions{Filters: client.Filters{}.Add("dangling", "false")})
+	if err != nil {
+		return freed, fmt.Errorf("removing unused images: %w", err)
+	}
+	freed += int64(im.Report.SpaceReclaimed)
+	v, err := d.c.VolumePrune(ctx, client.VolumePruneOptions{All: true})
+	if err != nil {
+		return freed, fmt.Errorf("removing unused volumes: %w", err)
+	}
+	freed += int64(v.Report.SpaceReclaimed)
+	b, err := d.c.BuildCachePrune(ctx, client.BuildCachePruneOptions{All: true})
+	if err != nil {
+		return freed, fmt.Errorf("removing the build cache: %w", err)
+	}
+	freed += int64(b.Report.SpaceReclaimed)
+	return freed, nil
+}
+
+func (d *Client) RemoveImage(ctx context.Context, ref string) error {
+	_, err := d.c.ImageRemove(ctx, ref, client.ImageRemoveOptions{PruneChildren: true})
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}
+
+func (d *Client) RemoveVolume(ctx context.Context, name string) error {
+	_, err := d.c.VolumeRemove(ctx, name, client.VolumeRemoveOptions{})
+	if isNotFound(err) {
+		return nil
+	}
+	return err
+}

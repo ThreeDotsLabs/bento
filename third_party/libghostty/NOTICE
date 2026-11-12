@@ -1,0 +1,18 @@
+libghostty-vt.a bundles code under these licences; their texts are in
+LICENSES/.
+
+| File in LICENSES/ | Component | Licence |
+|---|---|---|
+| ghostty-LICENSE | Ghostty libghostty-vt | MIT |
+| go-libghostty-LICENSE | Go bindings (also third_party/libghostty-go/LICENSE) | MIT |
+| simdutf-LICENSE-MIT, simdutf-LICENSE-APACHE | simdutf 9.0.0 | Apache-2.0 OR MIT |
+| highway-LICENSE-APACHE, highway-LICENSE-BSD3 | Google Highway @66486a10 | Apache-2.0 OR BSD-3-Clause |
+| wuffs-LICENSE, wuffs-LICENSE-MIT, wuffs-LICENSE-APACHE | Wuffs v0.4 @7411f488 | Apache-2.0 OR MIT |
+| uucode-LICENSE.md | uucode @2826a37a (Unicode tables) | MIT |
+| unicode-LICENSE | Unicode Character Database data in the uucode tables | Unicode License v3 |
+| utf8-dfa-Bjoern_Hoehrmann-LICENSE | Bjoern Hoehrmann's UTF-8 decoder | MIT |
+| zig-LICENSE | Zig standard library and compiler_rt | MIT |
+| musl-COPYRIGHT | musl math routines ported into Zig's compiler_rt | MIT |
+
+Fetched by the build but not linked into the library, so not listed:
+zlib, pixels, the iTerm2 colour themes, aro, translate-c.

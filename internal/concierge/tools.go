@@ -1,0 +1,55 @@
+package concierge
+
+import "github.com/ThreeDotsLabs/bento/internal/core"
+
+func init() {
+	Catalog = append(Catalog, catalogueTools...)
+}
+
+var ToolActions = []string{"add", "update", "remove", "keep"}
+
+var catalogueTools = []Tool{
+	{
+		Name: "search_tools", Title: "Search tools a space can get", Tier: Free, ForAgents: true, Catalogue: true,
+		Description: "Searches what a space's agents can get, as Image and tools' search does: bento's picks, mise's registry (tools installed from their author's releases) and Debian 13 packages. Each result has its name, source, what it is, who confirms its file (a signature, the author's checksum file, Debian's signed index, or nobody but the hash bento freezes) and how to add it: one_press results go to propose_tools by name; a greyed one says why and is added only from a source of the user's (a GitHub release or a file's address, see propose_tools). A trap is a name that reads as something else (Debian's taskwarrior is a to-do list; its command is task too). With space, the tools it has already. Reads only.",
+		Schema: evalObject(map[string]any{
+			"query": evalStr("A tool's name or a command (task, agent-browser, gcloud)."),
+			"space": evalStr("A space's name, to see what it has."),
+		}, "query"),
+	},
+	{
+		Name: "get_tool_source", Title: "Get where a tool's files come from", Tier: Free, ForAgents: true, Catalogue: true,
+		Description: "Where a tool's files come from, as Image and tools' Source panel says it. For a tool the space has: its version, each platform's file address and sha256 as .bento/space.yml freezes them, and what checks them. For a name of the catalogue: its source, backend and who confirms its file (aqua's recipe, Debian's signed index). For a source of the user's (source: github:owner/repo, or an https address of one platform's file): the release or the address, the file each platform would get, and who vouches for them; with space too, what its download may sign in with (the space's secrets for bento's downloads, by name). Reads only; downloads no file.",
+		Schema: evalObject(map[string]any{
+			"name":   evalStr("The tool's name."),
+			"space":  evalStr("A space's name: the tool as that space has it."),
+			"source": evalStr("github:owner/repo or an https address, for a tool from a source of the user's."),
+		}, "name"),
+	},
+	{
+		Name: "list_tool_suggestions", Title: "List the tools a space's files suggest", Tier: Free, ForAgents: true, Catalogue: true,
+		Description: "What a space's project files say its agents run and the space lacks, as the repository check suggests it: each tool with its uses and files (\"task: 89 uses · Taskfile.yml 52, CLAUDE.md 20\"), where the catalogue has it, and whether one press adds it (one_press: propose_tools by name) or it needs a source of the user's (why). Uses are counted only where a command runs (scripts, Makefile recipes, Taskfile cmds, the space's own Dockerfile, the code in CLAUDE.md, AGENTS.md and skills), never in prose. Also what the check skipped and why (a folder where one manifest repeats, vendored or generated files). Reads only.",
+		Schema: evalObject(map[string]any{
+			"space": evalStr(""),
+		}, "space"),
+	},
+	{
+		Name: "propose_tools", Title: "Propose tools for a space's agents", Tier: AlwaysAsk, Kind: core.KindTool, ForAgents: true, Hands: true, Catalogue: true,
+		Description: "Proposes tools for every agent of a space, as rows of your card: add, update (to another version), remove, or keep. Name each tool as search_tools or list_tool_suggestions gave it; version is latest unless the user or the project asks for one. A tool that isn't one_press needs source: github:owner/repo for a GitHub release's files, or the https address of one platform's file (bento finds the other platforms). A source that needs a sign-in takes sign_in: github (the GitHub account bento is signed in with), or the name of one of the space's secrets for bento's downloads (get_tool_source with space and source names them); only the user makes one, in Sandbox › Secrets, and a secret made as a Settings row reaches the agents, so it can't sign a download in; header is where its value goes (Authorization: Bearer by default). An address's newer versions come from version_list_url, read with version_regex (a listing page; its first group is the version) or version_json_path (a JSON answer, like .releases[].version); bento reads the page now and refuses one where it finds no release. bento resolves each to exact files, downloads them and computes their sha256 itself; a hash you send is refused. keep is for a tool whose change the team's space.yml brought (get_tool_source with space says held or from_the_team): it keeps the old files for this user alone, in their .bento/space.local.yml. The card shows the user where each file comes from, who vouches for it and what a sign-in allows; on approval bento writes the tool and its hashes to the space's .bento/space.yml (keep: space.local.yml), and agents get it from their next start (running agents, you too, keep theirs until a restart: the card offers it). Adding always asks; nothing installs now. Stage everything for the request, then call request_approval.",
+		Schema: evalObject(map[string]any{
+			"space": evalStr(""),
+			"tools": evalList("", evalObject(map[string]any{
+				"action":            evalEnum("add (default), update, remove, or keep (the old files of a tool the team's space.yml changed, for this user only).", ToolActions...),
+				"name":              evalStr(""),
+				"version":           evalStr("latest (default), or one like 3.54.0."),
+				"source":            evalStr("Only for a tool that isn't one_press: github:owner/repo or an https address."),
+				"sign_in":           evalStr("Only with source, when its download needs a sign-in: github, or the name of a space secret for bento's downloads."),
+				"header":            evalStr("With sign_in: the header and scheme its value goes in, like Authorization: Bearer (the default) or X-Api-Key."),
+				"version_list_url":  evalStr("Only with an https source: a page or JSON address that lists the tool's versions."),
+				"version_regex":     evalStr("With version_list_url, a listing page: a pattern whose first group is a version."),
+				"version_json_path": evalStr("With version_list_url, a JSON answer: the path to its versions, like .releases[].version."),
+			}, "name")),
+			"why": evalStr("The user's words or the fact that led to it (a command not found), shown on the card."),
+		}, "space", "tools", "why"),
+	},
+}

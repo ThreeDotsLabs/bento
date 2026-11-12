@@ -1,0 +1,694 @@
+package core
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const CallerConcierge ID = "concierge"
+
+type ApprovalKind string
+
+const (
+	KindCreateWorktree ApprovalKind = "create_worktree"
+	KindSendPrompt     ApprovalKind = "send_prompt"
+	KindSetSetting     ApprovalKind = "set_setting"
+	KindReviewRule     ApprovalKind = "review_rule"
+	KindRename         ApprovalKind = "rename"
+	KindCloseTab       ApprovalKind = "close_tab"
+	KindReply          ApprovalKind = "reply"
+	KindComment        ApprovalKind = "comment"
+	KindReview         ApprovalKind = "review"
+	KindRemoveWorktree ApprovalKind = "remove_worktree"
+	KindKillAgent      ApprovalKind = "kill_agent"
+	KindMergePR        ApprovalKind = "merge_pr"
+	KindSpaceFile      ApprovalKind = "space_file"
+	KindMoveChanges    ApprovalKind = "move_changes"
+	KindMCPCall        ApprovalKind = "mcp_call"
+	KindRestartAgent   ApprovalKind = "restart_agent"
+	KindMoveAccount    ApprovalKind = "move_account"
+	KindPermission     ApprovalKind = "permission"
+	KindTool           ApprovalKind = "tool"
+)
+
+func (k ApprovalKind) AlwaysAsks() bool {
+	return k == KindRemoveWorktree || k == KindKillAgent || k == KindMergePR || k == KindSpaceFile || k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindUseSpace ||
+		k == KindRestartAgent || k == KindMoveAccount || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack
+}
+
+func (k ApprovalKind) LeavesMac() bool {
+	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview
+}
+
+func (k ApprovalKind) Skippable() bool { return !k.AlwaysAsks() && !k.LeavesMac() }
+
+func (k ApprovalKind) LeavesApp() string {
+	switch k {
+	case KindSendPrompt:
+		return "leaves the app"
+	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview:
+		return "posts to GitHub"
+	case KindPush:
+		return "leaves the Mac"
+	case KindMCPCall:
+		return "goes to an MCP server"
+	}
+	return ""
+}
+
+func (k ApprovalKind) Label() string {
+	switch k {
+	case KindCreateWorktree:
+		return "create worktree"
+	case KindSendPrompt:
+		return "send prompt"
+	case KindSetSetting:
+		return "set setting"
+	case KindReviewRule:
+		return "review rule"
+	case KindSpaceFile:
+		return "space settings file"
+	case KindRename:
+		return "rename"
+	case KindCloseTab:
+		return "close tabs"
+	case KindReply:
+		return "reply"
+	case KindComment:
+		return "comment"
+	case KindReview:
+		return "review"
+	case KindMoveChanges:
+		return "move changes"
+	case KindRemoveWorktree:
+		return "remove worktree"
+	case KindKillAgent:
+		return "kill agent"
+	case KindMergePR:
+		return "merge pull request"
+	case KindRequestReview:
+		return "re-request review"
+	case KindCommit:
+		return "commit"
+	case KindPush:
+		return "push"
+	case KindPull:
+		return "pull"
+	case KindOpenPR:
+		return "open pull request"
+	case KindMergeOn:
+		return "auto-merge"
+	case KindShipReply:
+		return "replies after the push"
+	case KindMCPCall:
+		return "MCP call"
+	case KindUseSpace:
+		return "space to work in"
+	case KindAddRemote:
+		return "add remote"
+	case KindRestartAgent:
+		return "restart agent"
+	case KindMoveAccount:
+		return "move to another account"
+	case KindPermission:
+		return "permission rule"
+	case KindChangeSetting:
+		return "change a setting"
+	case KindTool:
+		return "tool of a space"
+	case KindTakeBack:
+		return "take back a grant"
+	}
+	return string(k)
+}
+
+type ApprovalResult string
+
+const (
+	ResultPending     ApprovalResult = ""
+	ResultRunning     ApprovalResult = "running"
+	ResultDone        ApprovalResult = "done"
+	ResultFailed      ApprovalResult = "failed"
+	ResultRejected    ApprovalResult = "rejected"
+	ResultNotRun      ApprovalResult = "not_run"
+	ResultInterrupted ApprovalResult = "interrupted"
+	ResultCancelled   ApprovalResult = "cancelled"
+	ResultSkipped     ApprovalResult = "skipped"
+)
+
+func (r ApprovalResult) Ended() bool {
+	return r != ResultPending && r != ResultRunning && r != ResultInterrupted
+}
+
+type ApprovalItem struct {
+	ID         ID                `json:"id"`
+	Ref        string            `json:"ref,omitempty"`
+	Kind       ApprovalKind      `json:"kind"`
+	Title      string            `json:"title"`
+	Detail     string            `json:"detail,omitempty"`
+	Verb       string            `json:"verb,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	Editable   []string          `json:"editable,omitempty"`
+	Needs      []RowNeed         `json:"needs,omitempty"`
+	Off        bool              `json:"off,omitempty"`
+	OffWhy     string            `json:"offWhy,omitempty"`
+	Result     ApprovalResult    `json:"result,omitempty"`
+	Error      string            `json:"error,omitempty"`
+	Note       string            `json:"note,omitempty"`
+	Output     string            `json:"output,omitempty"`
+	FailFacts  string            `json:"failFacts,omitempty"`
+	NoRetry    bool              `json:"noRetry,omitempty"`
+	RetryWhy   string            `json:"retryWhy,omitempty"`
+	StageAgain string            `json:"stageAgain,omitempty"`
+	Progress   *RowProgress      `json:"-"`
+	Out        map[string]string `json:"out,omitempty"`
+	Posted     []string          `json:"posted,omitempty"`
+	Proposed   map[string]string `json:"proposed,omitempty"`
+	Newer      map[string]string `json:"newer,omitempty"`
+	Was        map[string]string `json:"was,omitempty"`
+	Seen       string            `json:"seen,omitempty"`
+	Suggestion string            `json:"suggestion,omitempty"`
+	ByUser     bool              `json:"byUser,omitempty"`
+	Problem    string            `json:"problem,omitempty"`
+	PRNow      string            `json:"prNow,omitempty"`
+	Step       *ShipStep         `json:"step,omitempty"`
+	Facts      []RowFact         `json:"facts,omitempty"`
+	Danger     bool              `json:"danger,omitempty"`
+	TickWhy    string            `json:"tickWhy,omitempty"`
+	Replaces   string            `json:"-"`
+	After      []string          `json:"-"`
+}
+
+func (i ApprovalItem) CallerRef() string {
+	id := string(i.ID)
+	if n := strings.LastIndexByte(id, '-'); n >= 0 {
+		return "r" + id[n+1:]
+	}
+	return id
+}
+
+func (i ApprovalItem) Touched() bool {
+	if i.Edited() || i.Suggestion != "" {
+		return true
+	}
+	if i.TickWhy != "" {
+		return !i.Off
+	}
+	return i.Off && i.OffWhy == ""
+}
+
+type RowNeed struct {
+	Ref string `json:"ref"`
+	Met bool   `json:"met,omitempty"`
+	Why string `json:"why,omitempty"`
+}
+
+func (i ApprovalItem) Went(key string) bool { return slices.Contains(i.Posted, key) }
+
+func (i ApprovalItem) Param(key string) string { return i.Params[key] }
+
+func (i ApprovalItem) RefOf() string {
+	if i.Ref != "" {
+		return i.Ref
+	}
+	return string(i.ID)
+}
+
+func (i ApprovalItem) Edited() bool { return len(i.Proposed) > 0 || i.ByUser }
+
+type CardState string
+
+const (
+	CardPending     CardState = "pending"
+	CardApplying    CardState = "applying"
+	CardDone        CardState = "done"
+	CardRejected    CardState = "rejected"
+	CardWithdrawn   CardState = "withdrawn"
+	CardRevising    CardState = "revising"
+	CardInterrupted CardState = "interrupted"
+)
+
+type ApprovalCard struct {
+	ID                ID             `json:"id"`
+	Caller            ID             `json:"caller"`
+	CallerName        string         `json:"callerName,omitempty"`
+	Items             []ApprovalItem `json:"items"`
+	Waiting           bool           `json:"waiting,omitempty"`
+	WaitingSince      time.Time      `json:"waitingSince,omitzero"`
+	Away              bool           `json:"away,omitempty"`
+	State             CardState      `json:"state"`
+	Created           time.Time      `json:"created"`
+	Decided           time.Time      `json:"decided,omitzero"`
+	Until             time.Time      `json:"until,omitzero"`
+	Delivered         bool           `json:"delivered,omitempty"`
+	Large             bool           `json:"-"`
+	Proposal          int            `json:"proposal,omitempty"`
+	Changed           []string       `json:"changed,omitempty"`
+	Note              string         `json:"note,omitempty"`
+	Threads           []ID           `json:"threads,omitempty"`
+	Suggestion        string         `json:"suggestion,omitempty"`
+	Edited            bool           `json:"edited,omitempty"`
+	WorktreeID        ID             `json:"worktreeId,omitempty"`
+	LastItem          int            `json:"lastItem,omitempty"`
+	Checked           time.Time      `json:"checked,omitzero"`
+	Stale             string         `json:"stale,omitempty"`
+	LeaveOut          []LeftOutFile  `json:"leaveOut,omitempty"`
+	StopAfter         ID             `json:"stopAfter,omitempty"`
+	MCP               bool           `json:"mcp,omitempty"`
+	CallOpen          bool           `json:"-"`
+	CallBackground    bool           `json:"-"`
+	InterruptedByUser bool           `json:"interruptedByUser,omitempty"`
+	Undone            bool           `json:"undone,omitempty"`
+
+	RevisingSince      time.Time      `json:"-"`
+	Next               []ApprovalItem `json:"-"`
+	UserWrote          time.Time      `json:"-"`
+	WroteTold          time.Time      `json:"-"`
+	AfterUser          string         `json:"afterUser,omitempty"`
+	CallerSaid         string         `json:"callerSaid,omitempty"`
+	Dropped            []DroppedRow   `json:"dropped,omitempty"`
+	ByCaller           bool           `json:"byCaller,omitempty"`
+	ActedOn            bool           `json:"-"`
+	TakenBack          bool           `json:"-"`
+	WroteWhileApplying time.Time      `json:"-"`
+}
+
+const (
+	AfterMessage = "message"
+	AfterRevise  = "revise"
+)
+
+type DroppedRow struct {
+	Item     ApprovalItem `json:"item"`
+	At       int          `json:"at"`
+	Proposal int          `json:"proposal"`
+}
+
+func (c ApprovalCard) Revising() bool { return !c.RevisingSince.IsZero() }
+
+const RejectUndoFor = 10 * time.Second
+
+func (c ApprovalCard) RejectUndoable(now time.Time) bool {
+	return c.State == CardRejected && !c.MCP && !c.ActedOn && now.Sub(c.Decided) < RejectUndoFor
+}
+
+func (c ApprovalCard) HeldCall() bool { return c.MCP && len(c.Items) == 1 }
+
+func (c ApprovalCard) Open() bool { return c.State == CardPending }
+
+func (c ApprovalCard) Running() bool { return c.State == CardApplying }
+
+func (c ApprovalCard) Applying() (row ApprovalItem, n, of int, ok bool) {
+	done := 0
+	for _, it := range c.Items {
+		if it.Result == ResultRejected {
+			continue
+		}
+		of++
+		switch {
+		case it.Result == ResultRunning:
+			row, ok = it, true
+		case it.Result.Ended():
+			done++
+		}
+	}
+	return row, min(done+1, of), of, ok && c.Running()
+}
+
+func (s *State) ApplyingWords(c ApprovalCard, now time.Time) (string, bool) {
+	if !c.Running() {
+		return "", false
+	}
+	row, n, of, running := c.Applying()
+	words := "row " + itoa(n) + " of " + itoa(of)
+	if !running {
+		return words, true
+	}
+	words += ", " + row.Title
+	if p, ok := s.RowNow(c, row); ok {
+		if w := p.Words(); w != "" {
+			words += ", " + w
+		}
+		if !p.Started.IsZero() {
+			words += ", " + StepTime(max(now.Sub(p.Started), 0))
+		}
+	}
+	return words, true
+}
+
+func (c ApprovalCard) ShipSteps() int {
+	n := len(c.Items)
+	for _, cm := range c.ShipCommits() {
+		if !cm.Pushed && cm.Approved.IsZero() {
+			n++
+		}
+	}
+	return n
+}
+
+func (c ApprovalCard) StepNumber(id ID) int {
+	for i, it := range c.Items {
+		if it.ID == id {
+			return c.ShipSteps() - len(c.Items) + i + 1
+		}
+	}
+	return 0
+}
+
+func (c ApprovalCard) Summary() string {
+	if c.IsShip() {
+		n := c.ShipSteps()
+		return itoa(n) + " " + plural(n, "step")
+	}
+	n := len(c.Items)
+	text := itoa(n) + " changes"
+	if n == 1 {
+		text = "1 change"
+	}
+	if n > 0 && c.Items[0].Kind != "" {
+		text += " · " + c.Items[0].Kind.Label()
+	}
+	return text
+}
+
+func (c ApprovalCard) Ticked() int {
+	n := 0
+	for _, it := range c.Items {
+		if !it.Off {
+			n++
+		}
+	}
+	return n
+}
+
+func (c ApprovalCard) Counts() (done, failed, rejected int) {
+	for _, it := range c.Items {
+		switch it.Result {
+		case ResultDone:
+			done++
+		case ResultFailed, ResultNotRun, ResultInterrupted, ResultCancelled, ResultSkipped:
+			failed++
+		case ResultRejected:
+			rejected++
+		}
+	}
+	return done, failed, rejected
+}
+
+type FilesAccess string
+
+const (
+	FilesAllow FilesAccess = ""
+	FilesAsk   FilesAccess = "ask"
+	FilesOff   FilesAccess = "off"
+)
+
+type AgentAccess string
+
+const (
+	AgentsRead    AgentAccess = ""
+	AgentsNone    AgentAccess = "none"
+	AgentsReadAsk AgentAccess = "ask"
+)
+
+type ConciergeSettings struct {
+	Provider AgentKind             `json:"provider,omitempty"`
+	Account  ID                    `json:"account,omitempty"`
+	Command  string                `json:"command,omitempty"`
+	Files    FilesAccess           `json:"files,omitempty"`
+	Tools    []string              `json:"tools,omitempty"`
+	Args     string                `json:"args,omitempty"`
+	Allow    map[ApprovalKind]bool `json:"allow,omitempty"`
+	Agents   AgentAccess           `json:"agents,omitempty"`
+	AskFirst bool                  `json:"askFirst,omitempty"`
+}
+
+func (c ConciergeSettings) AgentKind() AgentKind {
+	if c.Provider != "" {
+		return c.Provider
+	}
+	return AgentKindOf(c.Command)
+}
+
+type ConciergeConversation struct {
+	SessionID  string       `json:"sessionId,omitempty"`
+	Prompted   bool         `json:"prompted,omitempty"`
+	AccountRan ID           `json:"accountRan,omitempty"`
+	Outbox     []OutboxItem `json:"outbox,omitempty"`
+}
+
+type Concierge struct {
+	AccountRan    ID                                  `json:"accountRan,omitempty"`
+	Conversations map[AgentKind]ConciergeConversation `json:"conversations,omitempty"`
+	SessionID     string                              `json:"sessionId,omitempty"`
+	Prompted      bool                                `json:"prompted,omitempty"`
+	Width         int                                 `json:"width,omitempty"`
+	Outbox        []OutboxItem                        `json:"outbox,omitempty"`
+	Unsent        bool                                `json:"-"`
+	Working       bool                                `json:"-"`
+	Grants        []PaneGrant                         `json:"-"`
+}
+
+type ConciergeOutboxDelivered struct{ ItemIDs []ID }
+
+type SendConciergeOutboxNow struct{}
+
+type SetConciergeUnsent struct{ Unsent bool }
+
+type ConciergeOutboxChanged struct{}
+
+const (
+	MinRightSidebarWidth     = 320
+	MaxRightSidebarWidth     = 900
+	DefaultRightSidebarWidth = 460
+)
+
+var RiskyTools = []string{"Bash", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch"}
+
+func (s *State) Allowed(caller ID, kind ApprovalKind) bool {
+	if caller != CallerConcierge || !kind.Skippable() {
+		return false
+	}
+	return s.Settings.Concierge.Allow[kind] || s.SessionAllow[kind]
+}
+
+type SetConciergeSettings struct{ Settings ConciergeSettings }
+
+type SetConciergeSession struct {
+	SessionID string
+	Fresh     bool
+}
+
+type SetConciergeAccount struct{ AccountID ID }
+
+type SetConciergeTurn struct{ Working bool }
+
+type ConciergeAccountChanged struct{}
+
+func (ConciergeAccountChanged) isEvent() {}
+
+type ConciergePrompted struct{}
+
+type QueuePrompt struct {
+	AgentID ID
+	Text    string
+	At      time.Time
+}
+
+type RestartConcierge struct{ Fresh bool }
+
+type ConciergeType struct {
+	Text   string
+	Submit bool
+}
+
+type ConciergeRestartRequested struct{ Fresh bool }
+
+type ConciergeTypeRequested struct {
+	Text   string
+	Submit bool
+}
+
+func (a *applier) applyConcierge(cmd Command) error {
+	switch c := cmd.(type) {
+	case SetConciergeSettings:
+		st := c.Settings
+		st.Command = strings.TrimSpace(st.Command)
+		st.Args = strings.TrimSpace(st.Args)
+		kind := st.AgentKind()
+		if kind != a.s.Settings.Concierge.AgentKind() && a.s.Concierge.Unsent {
+			return ValidationError{"send or clear the Concierge's unsent message before changing its agent type"}
+		}
+		if kind != a.s.Settings.Concierge.AgentKind() {
+			if a.s.Concierge.Working {
+				return ValidationError{"wait for the Concierge's turn to end or stop it before changing its agent type"}
+			}
+			for _, card := range a.s.Approvals {
+				if card.Caller == CallerConcierge && (card.Open() || card.Running()) {
+					return ValidationError{"finish or withdraw the Concierge's approval card before changing its agent type"}
+				}
+			}
+		}
+		if kind != AgentClaude && kind != AgentCodex {
+			return ValidationError{"the Concierge needs a provider with restricted tools"}
+		}
+		if st.Account != "" {
+			acc, ok := a.s.Account(st.Account)
+			if !ok || acc.Agent.Name() != kind.Name() || acc.Project() {
+				return ValidationError{"choose a Mac account for " + kind.Display()}
+			}
+		}
+		switch st.Files {
+		case FilesAllow, FilesAsk, FilesOff:
+		default:
+			return ValidationError{"unknown project files access " + string(st.Files)}
+		}
+		switch st.Agents {
+		case AgentsRead, AgentsNone, AgentsReadAsk:
+		default:
+			return ValidationError{"unknown agent access " + string(st.Agents)}
+		}
+		var tools []string
+		for _, t := range st.Tools {
+			t = strings.TrimSpace(t)
+			if t != "" && !slices.Contains(tools, t) {
+				tools = append(tools, t)
+			}
+		}
+		st.Tools = tools
+		if kind == AgentCodex && len(st.Tools) > 0 {
+			return ValidationError{"Codex's restricted Concierge does not support extra native tools; clear Other tools to use its restricted tool set"}
+		}
+		allow := map[ApprovalKind]bool{}
+		for k, v := range st.Allow {
+			if v && k.Skippable() {
+				allow[k] = true
+			}
+		}
+		st.Allow = allow
+		if len(allow) == 0 {
+			st.Allow = nil
+		}
+		previous := a.s.Settings.Concierge
+		if previous.AgentKind() != kind {
+			chat := &a.s.Concierge
+			if chat.Conversations == nil {
+				chat.Conversations = map[AgentKind]ConciergeConversation{}
+			}
+			chat.Conversations[previous.AgentKind()] = ConciergeConversation{SessionID: chat.SessionID, Prompted: chat.Prompted, AccountRan: chat.AccountRan, Outbox: chat.Outbox}
+			next := chat.Conversations[kind]
+			chat.SessionID, chat.Prompted, chat.AccountRan, chat.Outbox = next.SessionID, next.Prompted, next.AccountRan, next.Outbox
+			chat.Unsent = false
+		}
+		a.s.Settings.Concierge = st
+		a.emit(SettingsChanged{})
+		if previous.AgentKind() != kind {
+			a.emit(ConciergeRestartRequested{})
+		} else if previous.Account != st.Account {
+			a.emit(ConciergeAccountChanged{})
+		}
+		return nil
+	case SetConciergeAccount:
+		acc, ok := a.s.Account(c.AccountID)
+		if !ok || acc.Agent.Name() != a.s.Settings.Concierge.AgentKind().Name() {
+			return ValidationError{"the account belongs to another agent type"}
+		}
+		if a.s.Concierge.AccountRan == c.AccountID {
+			return nil
+		}
+		a.s.Concierge.AccountRan = c.AccountID
+		a.emit(SettingsChanged{})
+		return nil
+	case SetConciergeTurn:
+		a.s.Concierge.Working = c.Working
+		return nil
+	case SetConciergeSession:
+		a.s.Concierge.SessionID = c.SessionID
+		if c.Fresh {
+			a.s.Concierge.Prompted = false
+			a.s.Concierge.AccountRan = ""
+		}
+		a.emit(SettingsChanged{})
+		return nil
+	case ConciergePrompted:
+		if a.s.Concierge.Prompted {
+			return nil
+		}
+		a.s.Concierge.Prompted = true
+		a.emit(SettingsChanged{})
+		return nil
+	case RestartConcierge:
+		a.emit(ConciergeRestartRequested{Fresh: c.Fresh})
+		return nil
+	case ConciergeType:
+		if strings.TrimSpace(c.Text) == "" {
+			return ValidationError{"nothing to type"}
+		}
+		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit})
+		return nil
+	case ConciergeOutboxDelivered:
+		for _, it := range a.s.Concierge.Outbox {
+			if !slices.Contains(c.ItemIDs, it.ID) {
+				continue
+			}
+			if card := a.s.card(it.CardID); card != nil {
+				card.Delivered = true
+				a.emit(ApprovalsChanged{card.ID})
+			}
+		}
+		a.s.Concierge.Outbox = slices.DeleteFunc(a.s.Concierge.Outbox, func(it OutboxItem) bool { return slices.Contains(c.ItemIDs, it.ID) })
+		a.emit(ConciergeOutboxChanged{})
+		return nil
+	case SendConciergeOutboxNow:
+		for i := range a.s.Concierge.Outbox {
+			a.s.Concierge.Outbox[i].Now, a.s.Concierge.Outbox[i].Forced = true, true
+		}
+		a.emit(ConciergeOutboxChanged{})
+		return nil
+	case SetConciergeUnsent:
+		if a.s.Concierge.Unsent == c.Unsent {
+			return nil
+		}
+		a.s.Concierge.Unsent = c.Unsent
+		if !c.Unsent && len(a.s.Concierge.Outbox) > 0 {
+			a.emit(ConciergeOutboxChanged{})
+		}
+		return nil
+	case QueuePrompt:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		text := strings.TrimSpace(c.Text)
+		if text == "" {
+			return ValidationError{"the prompt is empty"}
+		}
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Created: c.At})
+		a.emit(OutboxChanged{ag.ID})
+		return nil
+	}
+	return ErrUnknownCommand
+}
+
+func (a *applier) newRuntimeID(prefix string) ID {
+	a.s.runtimeID++
+	return ID(prefix + "-" + strconv.Itoa(a.s.runtimeID))
+}
+
+func (SetConciergeSettings) isCommand()     {}
+func (SetConciergeSession) isCommand()      {}
+func (SetConciergeAccount) isCommand()      {}
+func (SetConciergeTurn) isCommand()         {}
+func (ConciergePrompted) isCommand()        {}
+func (QueuePrompt) isCommand()              {}
+func (RestartConcierge) isCommand()         {}
+func (ConciergeType) isCommand()            {}
+func (ConciergeOutboxDelivered) isCommand() {}
+func (SendConciergeOutboxNow) isCommand()   {}
+func (SetConciergeUnsent) isCommand()       {}
+func (ConciergeOutboxChanged) isEvent()     {}
+
+func (ConciergeRestartRequested) isEvent() {}
+func (ConciergeTypeRequested) isEvent()    {}

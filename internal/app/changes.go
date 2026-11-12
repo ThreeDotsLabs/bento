@@ -1,0 +1,659 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/review"
+)
+
+const ChangesPoll = 10 * time.Second
+
+const DoneNoticeFor = 10 * time.Second
+
+type worktreeChanges struct {
+	changes        gitdiff.Changes
+	loaded         bool
+	loading        bool
+	again          bool
+	then, thenNext []func()
+	readAt         time.Time
+	diffs          map[string]gitdiff.FileDiff
+	reading        map[string]bool
+	last           map[string]gitdiff.FileDiff
+	head           string
+	commit         string
+	missed         map[string]bool
+	place          commitPlace
+	insights       Insights
+	insightsOK     bool
+	insightsBusy   bool
+	insightsAgain  bool
+	repo           *insightsCache
+	rank           *rankInput
+	rankedGen      int
+}
+
+type changesCache struct {
+	mu      sync.Mutex
+	byWT    map[core.ID]*worktreeChanges
+	results chan func()
+}
+
+func (c *changesCache) get(wt core.ID) *worktreeChanges {
+	if c.byWT == nil {
+		c.byWT = map[core.ID]*worktreeChanges{}
+	}
+	w, ok := c.byWT[wt]
+	if !ok {
+		w = &worktreeChanges{diffs: map[string]gitdiff.FileDiff{}, reading: map[string]bool{}}
+		c.byWT[wt] = w
+	}
+	return w
+}
+
+func (a *App) Changes(wt core.ID) (gitdiff.Changes, bool) {
+	if a.noGitAt(wt) {
+		return gitdiff.Changes{}, false
+	}
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	ch, loaded, start := w.changes, w.loaded, !w.loaded && !w.loading
+	if start {
+		w.loading = true
+	}
+	a.changes.mu.Unlock()
+	if start {
+		a.readChanges(wt)
+	}
+	return ch, loaded
+}
+
+func (a *App) Diff(wt core.ID, path string) (gitdiff.FileDiff, bool) {
+	if a.noGitAt(wt) {
+		return gitdiff.FileDiff{}, false
+	}
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	d, ok := w.diffs[path]
+	start := !ok && !w.reading[path]
+	if start {
+		w.reading[path] = true
+	}
+	if !ok {
+		d, ok = w.last[path]
+	}
+	a.changes.mu.Unlock()
+	if start {
+		a.readDiff(wt, path)
+	}
+	return d, ok
+}
+
+func (a *App) HeadMessage(wt core.ID) string {
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	return a.changes.get(wt).head
+}
+
+func (a *App) refreshChanges(wt core.ID) {
+	if a.noGitAt(wt) {
+		return
+	}
+	a.checkBranch(wt)
+	a.staleHeads(wt)
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	if w.loading {
+		w.again = true
+		a.changes.mu.Unlock()
+		return
+	}
+	w.loading = true
+	a.changes.mu.Unlock()
+	a.readChanges(wt)
+}
+
+func (a *App) refreshThen(wt core.ID, fn func()) {
+	if a.noGitAt(wt) {
+		fn()
+		return
+	}
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	if w.loading {
+		w.thenNext = append(w.thenNext, fn)
+	} else {
+		w.then = append(w.then, fn)
+	}
+	a.changes.mu.Unlock()
+	a.refreshChanges(wt)
+}
+
+func (a *App) worktreeDir(wt core.ID) (string, bool) {
+	for _, sp := range a.State.Spaces {
+		for _, w := range sp.Worktrees {
+			if w.ID == wt {
+				return expandHome(a.Files, w.Path), true
+			}
+		}
+	}
+	return "", false
+}
+
+func (a *App) readChanges(wt core.ID) {
+	sp, _, _ := a.worktreeOf(wt)
+	dir, ok := a.worktreeDir(wt)
+	if !ok || a.noGitAt(wt) {
+		a.changes.mu.Lock()
+		w := a.changes.get(wt)
+		w.loading = false
+		done := append(w.then, w.thenNext...)
+		w.then, w.thenNext = nil, nil
+		a.changes.mu.Unlock()
+		for _, fn := range done {
+			fn()
+		}
+		return
+	}
+	a.background(func() {
+		ctx, r := context.Background(), a.gitAt(dir)
+		ch, err := gitdiff.Status(ctx, r)
+		commit := ch.Head
+		var head, parent string
+		if commit != "" {
+			head, parent, _ = gitdiff.LastCommit(ctx, r)
+		}
+		a.changes.mu.Lock()
+		before := a.changes.get(wt).commit
+		a.changes.mu.Unlock()
+		committed := before != "" && commit != before && parent == before
+		place := a.commitWhere(sp, dir)
+		a.post(func() {
+			_, cur, _ := a.worktreeOf(wt)
+			a.changes.mu.Lock()
+			w := a.changes.get(wt)
+			w.loading = false
+			if err == nil {
+				candidates := w.missed
+				switch {
+				case committed:
+					candidates = untrackedPaths(w.changes)
+				case commit != w.commit:
+					candidates = nil
+				}
+				w.missed = notCommitted(cur.Changes, candidates, ch)
+				w.changes, w.loaded, w.head, w.place, w.commit = ch, true, head, place, commit
+				w.readAt = a.now()
+				last := make(map[string]gitdiff.FileDiff, len(w.diffs))
+				for _, f := range ch.Files {
+					if d, ok := w.diffs[f.Path]; ok {
+						last[f.Path] = d
+					} else if d, ok := w.last[f.Path]; ok {
+						last[f.Path] = d
+					}
+				}
+				w.last = last
+				w.diffs = map[string]gitdiff.FileDiff{}
+				w.reading = map[string]bool{}
+			}
+			again := w.again
+			w.again = false
+			done := w.then
+			w.then, w.thenNext = w.thenNext, nil
+			a.changes.mu.Unlock()
+			if err != nil {
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not read changes", Body: err.Error()}})
+			} else {
+				a.dirtyFromChanges(wt, ch)
+				a.readInsights(wt, ch)
+				a.readDiskBlobs(wt)
+				a.forgetUserEdits(wt, ch)
+			}
+			for _, fn := range done {
+				fn()
+			}
+			if again {
+				a.refreshChanges(wt)
+			}
+		})
+	})
+}
+
+func (a *App) forgetUserEdits(wtID core.ID, ch gitdiff.Changes) {
+	_, wt, ok := a.worktreeOf(wtID)
+	if !ok || len(wt.UserEdited) == 0 {
+		return
+	}
+	var gone []string
+	for _, p := range wt.UserEdited {
+		if !slices.ContainsFunc(ch.Files, func(f gitdiff.File) bool { return f.Path == p }) {
+			gone = append(gone, p)
+		}
+	}
+	if len(gone) > 0 {
+		a.apply(a.now(), core.ForgetUserEdits{WorktreeID: wtID, Paths: gone})
+	}
+}
+
+func (a *App) readDiff(wt core.ID, path string) {
+	if a.noGitAt(wt) {
+		return
+	}
+	dir, ok := a.worktreeDir(wt)
+	if !ok {
+		return
+	}
+	side := gitdiff.AgainstHead
+	if a.State.Settings.ChangesStaged {
+		side = gitdiff.Unstaged
+	}
+	a.background(func() {
+		d, err := gitdiff.Diff(context.Background(), a.gitAt(dir), path, side)
+		a.post(func() {
+			a.changes.mu.Lock()
+			w := a.changes.get(wt)
+			delete(w.reading, path)
+			if err == nil {
+				w.diffs[path] = d
+			}
+			a.changes.mu.Unlock()
+		})
+	})
+}
+
+func (a *App) NotInLastCommit(wt core.ID) map[string]bool {
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	return a.changes.get(wt).missed
+}
+
+func untrackedPaths(ch gitdiff.Changes) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range ch.Files {
+		if f.Kind == gitdiff.Untracked {
+			out[f.Path] = true
+		}
+	}
+	return out
+}
+
+func notCommitted(c core.Changes, candidates map[string]bool, after gitdiff.Changes) map[string]bool {
+	var out map[string]bool
+	for _, f := range after.Files {
+		if f.Kind != gitdiff.Untracked || !candidates[f.Path] || !review.Ticked(c, f) {
+			continue
+		}
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[f.Path] = true
+	}
+	return out
+}
+
+func (a *App) ChangesLoading(wt core.ID) bool {
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	return a.changes.get(wt).loading
+}
+
+func (a *App) background(f func()) {
+	if a.Background != nil {
+		a.Background(f)
+		return
+	}
+	crash.Go("working in the background", f)
+}
+
+func (a *App) post(f func()) {
+	a.changes.results <- f
+	if a.OnOutput != nil {
+		a.OnOutput()
+	}
+}
+
+func (a *App) postIfRoom(f func()) bool {
+	select {
+	case a.changes.results <- f:
+		if a.OnOutput != nil {
+			a.OnOutput()
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *App) tickChanges(now time.Time) {
+	a.reverts.prune(a.State.Notices)
+	for {
+		select {
+		case f := <-a.changes.results:
+			f()
+			continue
+		default:
+		}
+		break
+	}
+	wt, ok := a.State.ActiveWorktree()
+	if !ok {
+		return
+	}
+	a.changes.mu.Lock()
+	w := a.changes.get(wt.ID)
+	due := w.loaded && !w.loading && now.Sub(w.readAt) >= ChangesPoll
+	a.changes.mu.Unlock()
+	if due {
+		a.refreshChanges(wt.ID)
+	}
+}
+
+func (a *App) nextChangesPoll() (time.Time, bool) {
+	wt, ok := a.State.ActiveWorktree()
+	if !ok {
+		return time.Time{}, false
+	}
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	w := a.changes.get(wt.ID)
+	if !w.loaded || w.loading {
+		return time.Time{}, false
+	}
+	return w.readAt.Add(ChangesPoll), true
+}
+
+func (a *App) selectionOf(wt core.Worktree) gitdiff.Selection {
+	if wt.Changes.Pinned != nil {
+		sel := pinnedSelection(wt.Changes)
+		live := a.liveSelection(wt)
+		for p, fs := range sel {
+			if fs.All {
+				if l, ok := live[p]; ok {
+					sel[p] = l
+				}
+			}
+		}
+		return sel
+	}
+	return a.liveSelection(wt)
+}
+
+func (a *App) liveSelection(wt core.Worktree) gitdiff.Selection {
+	a.changes.mu.Lock()
+	ch := a.changes.get(wt.ID).changes
+	a.changes.mu.Unlock()
+	sel := gitdiff.Selection{}
+	for _, f := range ch.Files {
+		if !review.Ticked(wt.Changes, f) {
+			continue
+		}
+		fs := gitdiff.FileSelection{All: true}
+		if off := wt.Changes.UntickedHunks[f.Path]; len(off) > 0 {
+			d, ok := a.changes.get(wt.ID).diffs[f.Path]
+			if !ok {
+				d, _ = gitdiff.Diff(context.Background(), a.gitAt(expandHome(a.Files, wt.Path)), f.Path, gitdiff.AgainstHead)
+			}
+			fs = gitdiff.FileSelection{Hunks: map[string]bool{}}
+			unticked := map[string]bool{}
+			for _, id := range off {
+				unticked[id] = true
+			}
+			for _, h := range d.Hunks {
+				if !unticked[h.ID] {
+					fs.Hunks[h.ID] = true
+				}
+			}
+			if len(fs.Hunks) == 0 {
+				continue
+			}
+		}
+		sel[f.Path] = fs
+		if fs.All && f.OldPath != "" {
+			sel[f.OldPath] = gitdiff.FileSelection{All: true}
+		}
+	}
+	return sel
+}
+
+func pinnedSelection(c core.Changes) gitdiff.Selection {
+	sel := gitdiff.Selection{}
+	for _, p := range c.Pinned {
+		if slices.Contains(c.Unticked, p.Path) {
+			continue
+		}
+		switch {
+		case p.Blob != "" || p.Gone:
+			sel[p.Path] = gitdiff.FileSelection{Blob: p.Blob, Mode: p.Mode, Gone: p.Gone}
+		default:
+			sel[p.Path] = gitdiff.FileSelection{All: true}
+		}
+	}
+	return sel
+}
+
+func commitMessageFile(fsys files.FS, message string) (string, error) {
+	f, err := fsys.CreateTemp("", "bento-commit-*.txt")
+	if err != nil {
+		return "", err
+	}
+	_, err = f.WriteString(message)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return f.Name(), err
+}
+
+func stagedCount(ctx context.Context, r git.Changes) int {
+	ch, err := r.Status(ctx, git.StatusOptions{})
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, f := range ch.Files {
+		if f.Staged {
+			n++
+		}
+	}
+	return n
+}
+
+func pushedNotice(branch string, what gitdiff.AheadInfo, now time.Time) core.Notice {
+	title := "Pushed new branch " + branch + " to origin"
+	if what.Upstream != "" {
+		title = fmt.Sprintf("Pushed %s to %s", plural(len(what.Subjects), "commit", "commits"), what.Upstream)
+	}
+	body := strings.Join(what.Subjects, "\n")
+	if len(what.Subjects) > 3 {
+		body = strings.Join(what.Subjects[:3], "\n") + fmt.Sprintf("\n…and %d more", len(what.Subjects)-3)
+	}
+	if len(what.Subjects) == 0 {
+		body = "Everything was up to date."
+	}
+	return core.Notice{Title: title, Body: body, Info: true, Until: now.Add(DoneNoticeFor)}
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func subject(message string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(message), "\n")
+	return first
+}
+
+func (a *App) worktreeOf(id core.ID) (core.Space, core.Worktree, bool) {
+	for _, sp := range a.State.Spaces {
+		for _, w := range sp.Worktrees {
+			if w.ID == id {
+				return sp, w, true
+			}
+		}
+	}
+	return core.Space{}, core.Worktree{}, false
+}
+
+func (a *App) changesAction(now time.Time, ev core.ChangesActionRequested) {
+	if ev.Action == core.ActionRollback {
+		a.rollback(ev)
+		return
+	}
+	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	if !ok {
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	finish := a.startBusy(core.ChangesAction{WorktreeID: ev.WorktreeID, Paths: ev.Paths})
+	a.background(func() {
+		err := runChangesAction(a.Files, context.Background(), a.gitAt(dir), ev)
+		a.post(func() {
+			finish(err != nil)
+			if err != nil {
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: changesActionName(ev.Action) + " failed", Body: err.Error()}})
+			}
+			a.refreshChanges(wt.ID)
+		})
+	})
+}
+
+func changesActionName(k core.ChangesActionKind) string {
+	switch k {
+	case core.ActionTrack:
+		return "Add to Git"
+	case core.ActionUntrack:
+		return "Keep on Disk"
+	case core.ActionIgnore:
+		return "Add to .gitignore"
+	case core.ActionExclude:
+		return "Ignore for Me"
+	}
+	return "Rollback"
+}
+
+func runChangesAction(fsys files.FS, ctx context.Context, r git.Repo, ev core.ChangesActionRequested) error {
+	switch ev.Action {
+	case core.ActionTrack:
+		return gitdiff.Track(ctx, r, ev.Paths)
+	case core.ActionUntrack:
+		return gitdiff.Untrack(ctx, r, ev.Paths)
+	case core.ActionIgnore:
+		for _, p := range ev.Paths {
+			if err := gitdiff.Ignore(fsys, ctx, r, p); err != nil {
+				return err
+			}
+		}
+	case core.ActionExclude:
+		for _, p := range ev.Paths {
+			if err := gitdiff.Exclude(fsys, ctx, r, p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) refreshIfLoaded(wt core.ID) {
+	a.changes.mu.Lock()
+	loaded := a.changes.get(wt).loaded
+	a.changes.mu.Unlock()
+	if loaded {
+		a.refreshChanges(wt)
+	}
+}
+
+func (a *App) refreshLoadedChanges() {
+	a.changes.mu.Lock()
+	var ids []core.ID
+	for id, w := range a.changes.byWT {
+		if w.loaded {
+			ids = append(ids, id)
+		}
+	}
+	a.changes.mu.Unlock()
+	for _, id := range ids {
+		a.refreshChanges(id)
+	}
+}
+
+type Insights = review.Insights
+
+type insightsCache struct {
+	head       string
+	history    map[string]gitdiff.PathHistory
+	attributes []review.Pattern
+	loadedAt   time.Time
+}
+
+func (a *App) Insights(wt core.ID) (Insights, bool) {
+	a.changes.mu.Lock()
+	defer a.changes.mu.Unlock()
+	w := a.changes.get(wt)
+	return w.insights, w.insightsOK
+}
+
+func (a *App) readInsights(wt core.ID, ch gitdiff.Changes) {
+	if a.noGitAt(wt) {
+		return
+	}
+	dir, ok := a.worktreeDir(wt)
+	if !ok {
+		return
+	}
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	if w.insightsBusy {
+		w.insightsAgain = true
+		a.changes.mu.Unlock()
+		return
+	}
+	w.insightsBusy = true
+	cache := w.repo
+	a.changes.mu.Unlock()
+	root := ""
+	if sp, _, ok := a.worktreeOf(wt); ok {
+		root = sp.Path
+	}
+	rules, gen := a.reviewRules(), a.rankGen
+	a.background(func() {
+		setup := rules.withSpace(a.Files, root)
+		ctx, r := context.Background(), a.gitAt(dir)
+		head := ch.Head
+		if cache == nil || cache.head != head || a.now().Sub(cache.loadedAt) > 10*time.Minute {
+			hist, err := gitdiff.History(ctx, r, a.now().AddDate(-1, 0, 0))
+			if err != nil {
+				hist = map[string]gitdiff.PathHistory{}
+			}
+			cache = &insightsCache{head: head, history: hist, attributes: loadGitattributes(a.Files, ctx, r, dir), loadedAt: a.now()}
+		}
+		in := worktreeInput(a.Files, ctx, r, dir, ch, cache)
+		ins := in.rank(setup)
+		a.post(func() {
+			a.changes.mu.Lock()
+			w := a.changes.get(wt)
+			w.insights, w.insightsOK, w.insightsBusy = ins, true, false
+			w.repo, w.rank, w.rankedGen = cache, in, gen
+			again := w.insightsAgain
+			w.insightsAgain = false
+			cur := w.changes
+			a.changes.mu.Unlock()
+			if again {
+				a.readInsights(wt, cur)
+			}
+			if gen < a.rankGen {
+				a.rerank(root)
+			}
+		})
+	})
+}

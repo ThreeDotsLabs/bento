@@ -1,0 +1,10 @@
+The built-in notification sounds are mixed from recordings of the
+Versilian Community Sample Library (VCSL) by Versilian Studios,
+released under CC0 1.0 (public domain dedication):
+
+  https://github.com/sgossner/VCSL (commit c1ea7bcc3c7309650ab0da9d15c9cd1fbc4a4c7e)
+  https://creativecommons.org/publicdomain/zero/1.0/
+
+Instruments used: Vibraphone (soft mallets), Mark Trees.
+CC0 asks for no credit; this file says where the sounds come from.
+Regenerate with: go generate ./internal/notify/gensounds

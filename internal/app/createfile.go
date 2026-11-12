@@ -1,0 +1,148 @@
+package app
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/newfile"
+)
+
+func (a *App) createFile(ev core.FileCreateRequested) {
+	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	if !ok {
+		return
+	}
+	root := expandHome(a.Files, wt.Path)
+	a.background(func() {
+		err := makeNew(a.Files, root, ev)
+		a.post(func() {
+			if err != nil {
+				title := "New file failed"
+				if ev.Dir {
+					title = "New directory failed"
+				}
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: title, Body: err.Error()}})
+				return
+			}
+			if ev.Dir {
+				a.addEmptyDir(wt.ID, ev.Path)
+			} else {
+				a.apply(a.now(), core.OpenFile{WorktreeID: wt.ID, Path: ev.Path, Pin: true})
+			}
+			a.refreshFileList(wt.ID)
+			a.refreshChanges(wt.ID)
+		})
+	})
+}
+
+func makeNew(fsys files.FS, root string, ev core.FileCreateRequested) error {
+	target := filepath.Join(root, filepath.FromSlash(ev.Path))
+	if ev.Dir {
+		return fsys.MkdirAll(target, 0o755)
+	}
+	dir := filepath.Dir(target)
+	if err := fsys.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	text := newfile.Content(ev.Path, ev.Template, goPackageIn(fsys, dir))
+	f, err := fsys.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%s already exists", filepath.Base(target))
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString(text); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func goPackageIn(fsys files.FS, dir string) string {
+	entries, _ := fsys.ReadDir(dir)
+	fromTest := ""
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".go") {
+			continue
+		}
+		src, err := fsys.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		pkg := newfile.GoPackage(string(src))
+		switch {
+		case pkg == "":
+		case !strings.HasSuffix(name, "_test.go"):
+			return pkg
+		case fromTest == "":
+			fromTest = strings.TrimSuffix(pkg, "_test")
+		}
+	}
+	if fromTest != "" {
+		return fromTest
+	}
+	return newfile.PackageOfDir(filepath.ToSlash(dir))
+}
+
+func (a *App) EmptyDirs(wt core.ID) []string {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	return a.editor.emptyDirs[wt]
+}
+
+func (a *App) addEmptyDir(wt core.ID, dir string) {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	if a.editor.emptyDirs == nil {
+		a.editor.emptyDirs = map[core.ID][]string{}
+	}
+	if !slices.Contains(a.editor.emptyDirs[wt], dir) {
+		a.editor.emptyDirs[wt] = append(slices.Clone(a.editor.emptyDirs[wt]), dir)
+	}
+}
+
+func (a *App) renameEmptyDirs(wt core.ID, from, to string) {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	dirs := slices.Clone(a.editor.emptyDirs[wt])
+	changed := false
+	for i, d := range dirs {
+		if d == from || strings.HasPrefix(d, from+"/") {
+			dirs[i], changed = path.Join(to, strings.TrimPrefix(d, from)), true
+		}
+	}
+	if changed {
+		a.editor.emptyDirs[wt] = dirs
+	}
+}
+
+func (a *App) pruneEmptyDirs(wt core.ID, root string) {
+	a.editor.mu.Lock()
+	dirs := a.editor.emptyDirs[wt]
+	a.editor.mu.Unlock()
+	if len(dirs) == 0 {
+		return
+	}
+	gone := map[string]bool{}
+	for _, d := range dirs {
+		if st, err := a.Files.Stat(filepath.Join(root, filepath.FromSlash(d))); err != nil || !st.IsDir() {
+			gone[d] = true
+		}
+	}
+	if len(gone) == 0 {
+		return
+	}
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	a.editor.emptyDirs[wt] = slices.DeleteFunc(slices.Clone(a.editor.emptyDirs[wt]), func(d string) bool { return gone[d] })
+}

@@ -1,0 +1,281 @@
+package ui
+
+import (
+	"fmt"
+	"image"
+	"slices"
+
+	"gioui.org/layout"
+	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+)
+
+type TextSource interface {
+	DiffText(wt core.ID, pr int, branch bool, scope core.CommitScope, path, version string) ([]string, bool)
+}
+
+func (u *UI) SetTextSource(s TextSource) { u.texts = s }
+
+const revealStep = 20
+
+type gapReveal struct {
+	top, bottom int
+	all         bool
+}
+
+type foldButtons struct {
+	up, down, text widget.Clickable
+}
+
+func hunkFirst(start, count int) int {
+	if count == 0 {
+		return start + 1
+	}
+	return start
+}
+
+type gap struct {
+	start, end int
+	offset     int
+	header     string
+	first      bool
+	last       bool
+}
+
+func gapOf(d gitdiff.FileDiff, i, total int) gap {
+	g := gap{first: i == 0, last: i == len(d.Hunks), start: 1}
+	if i > 0 {
+		p := d.Hunks[i-1]
+		g.start = hunkFirst(p.NewStart, p.NewLines) + p.NewLines
+		g.offset = hunkFirst(p.OldStart, p.OldLines) + p.OldLines - g.start
+	}
+	if i < len(d.Hunks) {
+		h := d.Hunks[i]
+		g.end = hunkFirst(h.NewStart, h.NewLines) - 1
+		g.offset = hunkFirst(h.OldStart, h.OldLines) - hunkFirst(h.NewStart, h.NewLines)
+		g.header = h.Header
+		return g
+	}
+	g.end = total
+	if total < 0 {
+		g.end = g.start - 1
+	}
+	return g
+}
+
+func (g gap) size() int { return max(g.end-g.start+1, 0) }
+
+func (v *diffPane) gapRows(d gitdiff.FileDiff, i int) []diffRow {
+	total := -1
+	if v.textOK {
+		total = len(v.text)
+	}
+	g := gapOf(d, i, total)
+	rv := v.reveal[i]
+	size := g.size()
+	top, bottom := min(rv.top, size), min(rv.bottom, size)
+	if rv.all || top+bottom >= size {
+		top, bottom = size, 0
+	}
+	if !v.textOK {
+		top, bottom = 0, 0
+	}
+	hunk := min(i, len(d.Hunks)-1)
+	var rows []diffRow
+	lines := func(from, to int) {
+		if from > to {
+			return
+		}
+		ls := make([]gitdiff.Line, 0, to-from+1)
+		for n := from; n <= to && n-1 < len(v.text); n++ {
+			ls = append(ls, gitdiff.Line{Kind: gitdiff.Context, Text: v.text[n-1], OldNo: n + g.offset, NewNo: n})
+		}
+		for j := range ls {
+			l := &ls[j]
+			r := diffRow{kind: diffLine, hunk: hunk, line: l, expanded: true}
+			if !v.unified {
+				r.line, r.left, r.right = nil, l, l
+			}
+			rows = append(rows, r)
+		}
+	}
+	var shown [][2]int
+	add := func(from, to int) {
+		if from > to {
+			return
+		}
+		if n := len(shown); n > 0 && from <= shown[n-1][1]+1 {
+			shown[n-1][1] = max(shown[n-1][1], to)
+			return
+		}
+		shown = append(shown, [2]int{from, to})
+	}
+	add(g.start, g.start+top-1)
+	if v.textOK && len(v.places.islands[i]) > 0 {
+		islands := slices.Clone(v.places.islands[i])
+		slices.SortFunc(islands, func(a, b [2]int) int { return a[0] - b[0] })
+		for _, is := range islands {
+			add(max(is[0], g.start+top), min(is[1], g.end-bottom))
+		}
+	}
+	add(g.end-bottom+1, g.end)
+	var folds []int
+	next := g.start
+	fold := func(to int) {
+		if next <= to {
+			folds = append(folds, len(rows))
+			rows = append(rows, diffRow{kind: diffFold, hunk: hunk, gap: i, hidden: to - next + 1, from: next, to: to})
+		}
+	}
+	for _, s := range shown {
+		fold(s[0] - 1)
+		lines(s[0], s[1])
+		next = s[1] + 1
+	}
+	fold(g.end)
+	if len(folds) > 0 {
+		rows[folds[0]].down = !g.first
+		last := &rows[folds[len(folds)-1]]
+		last.up, last.header = !g.last, g.header
+	}
+	if size == 0 && g.header != "" && !g.last {
+		rows = append(rows, diffRow{kind: diffFold, header: g.header, hunk: hunk, gap: i})
+	}
+	return rows
+}
+
+func (v *diffPane) handleFolds(gtx layout.Context) {
+	for i := range v.foldButtons {
+		b := &v.foldButtons[i]
+		rv := v.reveal[i]
+		switch {
+		case b.up.Clicked(gtx):
+			rv.bottom += revealStep
+		case b.down.Clicked(gtx):
+			rv.top += revealStep
+		case b.text.Clicked(gtx):
+			rv.all = true
+		default:
+			continue
+		}
+		if v.reveal == nil {
+			v.reveal = map[int]gapReveal{}
+		}
+		v.reveal[i] = rv
+		v.revealGen++
+	}
+}
+
+func (v *diffPane) expandAll() {
+	if v.reveal == nil {
+		v.reveal = map[int]gapReveal{}
+	}
+	for i := 0; i <= len(v.diff.Hunks); i++ {
+		v.reveal[i] = gapReveal{all: true}
+	}
+	v.revealGen++
+}
+
+func (v *diffPane) layoutFold(u *UI, gtx layout.Context, r diffRow, width int) layout.Dimensions {
+	h := gtx.Dp(theme.DiffFoldHeight)
+	if r.hidden > 0 {
+		h = max(h, gtx.Dp(22))
+	}
+	fillRectAt(gtx, image.Rect(0, 0, width, h), theme.Surface)
+	fillRectAt(gtx, image.Rect(0, 0, width, 1), theme.BorderLight)
+	fillRectAt(gtx, image.Rect(0, h-1, width, h), theme.BorderLight)
+	gtx.Constraints = layout.Exact(image.Pt(width, h))
+	for len(v.foldButtons) <= r.gap {
+		v.foldButtons = append(v.foldButtons, foldButtons{})
+	}
+	b := &v.foldButtons[r.gap]
+	if r.reviewedHunk {
+		return v.layoutReviewedHunk(u, gtx, r, width, h)
+	}
+	text := r.header
+	if r.hidden > 0 {
+		text = fmt.Sprintf("⋯ %s", plural(r.hidden, "unchanged line", "unchanged lines"))
+		if r.header != "" {
+			text += " · " + r.header
+		}
+	}
+	arrow := func(c *widget.Clickable, id string, ic *widget.Icon) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			size := gtx.Dp(22)
+			return c.Layout(gtx, labelled(id, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(size, h))
+				if c.Hovered() {
+					fillRectAt(gtx, image.Rect(0, 0, size, h), theme.Selected)
+				}
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return smallIconColour(gtx, ic, theme.IconInline, theme.Accent)
+				})
+			}))
+		})
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(theme.DiffLineNoWidth+theme.DiffGutterWidth), h))
+			if r.hidden == 0 {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			}
+			var arrows []layout.FlexChild
+			if r.up {
+				arrows = append(arrows, arrow(&b.up, fmt.Sprintf("fold-up:%d", r.gap), u.icons.up))
+			}
+			if r.down {
+				arrows = append(arrows, arrow(&b.down, fmt.Sprintf("fold-down:%d", r.gap), u.icons.down))
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceSides}.Layout(gtx, arrows...)
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, text)
+			if r.hidden == 0 {
+				return layout.W.Layout(gtx, l.Layout)
+			}
+			return b.text.Layout(gtx, labelled(fmt.Sprintf("fold:%d", r.gap), func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return layout.W.Layout(gtx, l.Layout)
+			}))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if fresh, _ := v.hunkFresh(r.gap); !fresh || r.gap >= len(v.diff.Hunks) {
+				return layout.Dimensions{}
+			}
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.freshChip(gtx, r.gap)
+			})
+		}),
+	)
+}
+
+func (v *diffPane) layoutReviewedHunk(u *UI, gtx layout.Context, r diffRow, width, h int) layout.Dimensions {
+	for len(v.oldHunkBtns) <= r.hunk {
+		v.oldHunkBtns = append(v.oldHunkBtns, widget.Clickable{})
+	}
+	text := "✓ Reviewed · " + plural(r.hidden, "line", "lines")
+	if r.header != "" {
+		text += " · " + r.header
+	}
+	return v.oldHunkBtns[r.hunk].Layout(gtx, labelled(fmt.Sprintf("reviewed-hunk:%d", r.hunk), func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints = layout.Exact(image.Pt(width, h))
+		return layout.Inset{Left: theme.DiffLineNoWidth + theme.DiffGutterWidth}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.W.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), text).Layout)
+		})
+	}))
+}
+
+func (v *diffPane) rowOfLine(side core.ThreadSide, no int) int {
+	for i, r := range v.rows {
+		if r.kind != diffLine {
+			continue
+		}
+		if _, n := r.lineOn(side, v.unified); n == no {
+			return i
+		}
+	}
+	return -1
+}
