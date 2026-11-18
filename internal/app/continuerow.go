@@ -199,7 +199,7 @@ type vmLook struct {
 func (a *App) continueVMLook(pane core.ID) *vmLook {
 	sp, own, p, ok := a.State.Pane(pane)
 	_, to, kind, crosses := a.State.ContinueEdge(pane)
-	if !ok || !crosses || kind != core.AgentClaude || to.Type != core.SandboxVM || to.Home != core.HomeLive || !a.vmRunsOthers(sp, pane) {
+	if !ok || !crosses || kind != core.AgentClaude || to.Type != core.SandboxVM || to.Conversations(kind) != core.ConversationsShared || !a.vmRunsOthers(sp, pane) {
 		return nil
 	}
 	return &vmLook{name: a.vmName(sp.ID), home: a.limaHome(), worktree: expandHome(a.Files, own.Path), pane: p, space: sp}

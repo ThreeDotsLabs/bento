@@ -9,13 +9,14 @@ import (
 const KindTakeBack ApprovalKind = "take_back"
 
 const (
-	TakeBackParamGrant = "grant"
-	TakeBackParamShell = "shell"
-	TakeBackParamWho   = "who"
-	TakeBackParamWhat  = "what"
-	TakeBackParamWhere = "where"
-	TakeBackParamUntil = "until"
-	TakeBackParamWhy   = "why"
+	TakeBackParamGrant   = "grant"
+	TakeBackParamShell   = "shell"
+	TakeBackParamSandbox = "sandbox"
+	TakeBackParamWho     = "who"
+	TakeBackParamWhat    = "what"
+	TakeBackParamWhere   = "where"
+	TakeBackParamUntil   = "until"
+	TakeBackParamWhy     = "why"
 )
 
 func TakeBackRow(grant *GrantRef, shell *ShellGrant, w PermWords, why string) ApprovalItem {
@@ -34,7 +35,22 @@ func TakeBackRow(grant *GrantRef, shell *ShellGrant, w PermWords, why string) Ap
 	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Take back: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
 }
 
+func TakeBackSandboxRow(g RevokeSandboxGrant, w PermWords, why string) ApprovalItem {
+	b, _ := json.Marshal(g)
+	p := map[string]string{TakeBackParamWho: w.Who, TakeBackParamWhat: w.What, TakeBackParamWhere: w.Where, TakeBackParamUntil: w.Until, TakeBackParamWhy: why,
+		TakeBackParamSandbox: string(b)}
+	ref := "take-back:sandbox:" + string(g.SpaceID) + ":" + string(g.Kind) + ":" + GrantHash(g.Kind, g.Value)
+	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Take back: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
+}
+
 func TakeBackCommand(it ApprovalItem, at time.Time) (Command, error) {
+	if s := it.Param(TakeBackParamSandbox); s != "" {
+		var g RevokeSandboxGrant
+		if err := json.Unmarshal([]byte(s), &g); err != nil || g.Value == "" {
+			return nil, errors.New("the row names no grant of Allow on This Mac")
+		}
+		return g, nil
+	}
 	if s := it.Param(TakeBackParamShell); s != "" {
 		var g ShellGrant
 		if err := json.Unmarshal([]byte(s), &g); err != nil {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 )
 
 func (r *repo) ApplyHunks(ctx context.Context, patch []byte, opt ApplyOptions) error {
@@ -89,7 +89,7 @@ func (r *repo) Merge(ctx context.Context, ref Ref, how MergeHow) Op[Event, struc
 	cmd := gitcmd.Push(r.fsys, r.top, args...)
 	cmd.Env = append(cmd.Env, "GIT_EDITOR=true")
 	hooks := &hookTrace{hooks: mergeHooks, emit: o.Emit}
-	run, err := start(cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
+	run, err := start(ctx, cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
 	if err != nil {
 		o.Finish(struct{}{}, err)
 		return o

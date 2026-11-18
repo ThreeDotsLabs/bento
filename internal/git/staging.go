@@ -10,8 +10,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 )
 
 func (r *repo) Stage(ctx context.Context, sel []Staged) error {
@@ -189,7 +189,7 @@ func (r *repo) Commit(ctx context.Context, c CommitRequest) Op[Event, Oid] {
 	cmd := gitcmd.Commit(r.fsys, r.top, c.Env, args...)
 	cmd.Stdin = strings.NewReader(c.Message)
 	hooks := &hookTrace{hooks: commitHooks, emit: o.Emit}
-	run, err := start(cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
+	run, err := start(ctx, cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
 	if err != nil {
 		o.Finish("", err)
 		return o

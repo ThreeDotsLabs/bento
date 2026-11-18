@@ -68,8 +68,10 @@ type Inline struct {
 	Text                       string
 	Bold, Italic, Strike, Code bool
 	Link                       string
+	Path                       string
 	Image                      bool
 	Alt                        string
+	Width, Height              int
 }
 
 var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
@@ -81,7 +83,9 @@ func parse(src []byte, comment bool) []Block {
 	if comment {
 		breakLines(doc)
 	}
-	return blocks(doc, src, newLines(src), 1)
+	out := blocks(doc, src, newLines(src), 1)
+	markPaths(out)
+	return out
 }
 
 func breakLines(doc ast.Node) {

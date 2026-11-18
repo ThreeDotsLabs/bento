@@ -9,18 +9,19 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type prefixState struct {
 	armed     bool
 	tab       core.ID
-	area      focusArea
+	area      uiview.FocusArea
 	release   key.Name
 	editEaten bool
 	eatEdit   bool
 }
 
-func (u *UI) eatPrefixText() bool {
+func (u *UI) EatPrefixText() bool {
 	u.shifts.other()
 	p := &u.prefix
 	switch {
@@ -34,8 +35,8 @@ func (u *UI) eatPrefixText() bool {
 	return false
 }
 
-func (u *UI) armPrefix(gtx layout.Context, e key.Event) bool {
-	if u.prefix.armed || e.State != key.Press || u.modal() != "" || !u.km().PrefixChord().Matches(e) {
+func (u *UI) ArmPrefix(gtx layout.Context, e key.Event) bool {
+	if u.prefix.armed || e.State != key.Press || u.Modal() != "" || !u.Km().PrefixChord().Matches(e) {
 		return false
 	}
 	u.prefix = prefixState{armed: true, tab: u.activeTabID(), area: u.focusArea, release: e.Name}
@@ -43,7 +44,7 @@ func (u *UI) armPrefix(gtx layout.Context, e key.Event) bool {
 	return true
 }
 
-func (u *UI) prefixKey(gtx layout.Context, e key.Event, scopes []keymap.Scope, run func(keymap.Action)) bool {
+func (u *UI) PrefixKey(gtx layout.Context, e key.Event, scopes []keymap.Scope, run func(keymap.Action)) bool {
 	if !u.prefix.armed || e.State != key.Press {
 		return false
 	}
@@ -58,13 +59,13 @@ func (u *UI) prefixKey(gtx layout.Context, e key.Event, scopes []keymap.Scope, r
 	if e.Name == key.NameEscape && e.Modifiers == 0 {
 		return true
 	}
-	if a, ok := u.km().MatchPrefixed(e, scopes...); ok {
+	if a, ok := u.Km().MatchPrefixed(e, scopes...); ok {
 		run(a)
 	}
 	return true
 }
 
-func (u *UI) prefixRelease(e key.Event) bool {
+func (u *UI) PrefixRelease(e key.Event) bool {
 	if e.State == key.Press && e.Name != key.NameShift {
 		u.shifts.other()
 	}
@@ -77,13 +78,13 @@ func (u *UI) prefixRelease(e key.Event) bool {
 
 func (u *UI) checkPrefix(inField bool) {
 	p := &u.prefix
-	if p.armed && (inField || u.modal() != "" || p.tab != u.activeTabID() || p.area != u.focusArea) {
+	if p.armed && (inField || u.Modal() != "" || p.tab != u.activeTabID() || p.area != u.focusArea) {
 		p.armed = false
 	}
 }
 
 func (u *UI) shellHasKeys() bool {
-	if u.focusArea != areaPane || !u.terminalFocused() {
+	if u.focusArea != uiview.AreaPane || !u.terminalFocused() {
 		return false
 	}
 	tab, _ := u.state.ActiveTab()
@@ -97,7 +98,7 @@ func printableKey(e key.Event) bool {
 func (u *UI) lastPane() {
 	active := "tab:" + string(u.activeTabID())
 	for _, e := range u.recentEntries() {
-		if e.current || e.dim || e.id == active {
+		if e.Current || e.Dim || e.Id == active {
 			continue
 		}
 		u.openRecentEntry(e)
@@ -111,15 +112,6 @@ func (u *UI) sendPrefix() {
 		return
 	}
 	if t := u.shells(tab.Active().ID); t != nil {
-		sendPrefixTo(u.km(), t)
+		uiview.SendPrefixTo(u.Km(), t)
 	}
-}
-
-func sendPrefixTo(km keymap.Keymap, t Terminal) {
-	pc := km.PrefixChord()
-	if pc.IsZero() {
-		return
-	}
-	t.ClearSelection()
-	_, _ = t.SendKey(key.Event{Name: pc.Name, Modifiers: pc.Mods, State: key.Press}, "")
 }

@@ -44,3 +44,11 @@ func dropInheritedFromAgent() error {
 	}
 	return nil
 }
+
+func adoptShellEnv(env []string) {
+	for _, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok {
+			_ = os.Setenv(k, v)
+		}
+	}
+}

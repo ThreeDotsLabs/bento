@@ -9,6 +9,19 @@ type GeneratedLabel struct {
 	Paths   []string        `json:"paths"`
 	Command string          `json:"command,omitempty"`
 	Files   []GeneratedFile `json:"files,omitempty"`
+	Team    bool            `json:"team,omitempty"`
+}
+
+func (l GeneratedLabel) Script() Script {
+	name := ""
+	if len(l.Paths) > 0 {
+		name = l.Paths[0]
+	}
+	return GeneratorScript(name, l.Command)
+}
+
+func GeneratorScript(glob, command string) Script {
+	return Script{Kind: ScriptGenerator, Name: glob, Key: "review.patterns", Text: command}
 }
 
 type GeneratedFile struct {
@@ -41,6 +54,7 @@ func (c ApprovalCard) GeneratedOf(path string) (GeneratedLabel, GeneratedFile, b
 
 type RegenResult struct {
 	Running                bool
+	Asking                 bool
 	Proposal               int
 	Differ, Missing, Extra []string
 	Same                   int

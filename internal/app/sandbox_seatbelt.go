@@ -1,9 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -83,6 +85,9 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		settings:   a.startSettings(paneID),
 	}
 	s.forkOf(p)
+	if kind == sandbox.KindAgent {
+		s.spaces, s.spaceAt = a.conversationSpaces(sp)
+	}
 	commandSandbox := s.sb
 	if p.AgentPick != "" && kind == sandbox.KindAgent {
 		commandSandbox.Agent = ""
@@ -195,13 +200,11 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 
 func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSandbox) {
 	now := a.now()
-	if a.StartTerminal == nil {
+	if a.agentRunner() == nil {
 		return
 	}
-	opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
-	a.fromStill(s.paneID, &opts)
 	a.awaitFirstHook(s)
-	t, err := a.StartTerminal(opts)
+	t, run, err := a.startSandboxedTerminal(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
@@ -210,8 +213,9 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 	if s.kind != sandbox.KindAgent {
 		a.abandonStart(s.paneID, "")
 	}
-	sess := &session{term: t, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now}
+	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, shared: s.shared}
 	sess.pasteMac, sess.pasteInside = a.pasteTargets(s)
+	a.sandboxedAgent(sess, s)
 	a.sessions[s.paneID] = sess
 	delete(a.sbx.starting, s.paneID)
 	a.endStartContext(s.paneID)
@@ -306,13 +310,8 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 		}
 		m.env = append(m.env, e.Name+"="+sandbox.ExpandTools(v, s.toolsAt))
 	}
-	for _, mt := range s.sb.Mounts {
-		if mt.ReadOnly {
-			m.reads = append(m.reads, mt.Source)
-		} else {
-			m.writes = append(m.writes, mt.Source)
-		}
-	}
+	reads, writes := macFolders(s.sb.Mounts, m.home)
+	m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
 	m.writes = append(m.writes, m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp)
 	for _, c := range s.sb.Caches {
 		k := caches.KindOf(c)
@@ -475,7 +474,15 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 					return term.Options{}, core.PaneSandbox{}, err
 				}
 				m.reads = append(m.reads, entry.Source)
+				for _, l := range entry.Links {
+					m.reads = append(m.reads, l.Source)
+				}
 			}
+			reads, writes, err := macCodexSkills(a.Files, state, a.terminalCodexHome(), m.home, s.sb.Skills)
+			if err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+			m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
 			m.writes = append(m.writes, state)
 			l.Key.Env = codexEnvWithoutHome(l.Key.Env)
 			l.Key.Env = append(l.Key.Env, "CODEX_HOME="+state)
@@ -513,24 +520,34 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			l.AskMCP, l.DenyMCP = s.mcp.out.ask, s.mcp.out.deny
 		}
 		endConfig := s.step("Claude Code config")
-		cdir, projects, err := macClaudeConfig(a.Files, m.d.claude, claudeHome, m.home, s.startDir, s.sb.Home, s.mcp.out.swapped)
+		cdir, err := macClaudeConfig(a.Files, m.d.claude, claudeHome, m.home, s.startDir, s.sb.Home, s.mcp.out.swapped)
+		var conversations []string
+		if err == nil && s.sb.Home == core.HomeNone {
+			err = unlinkConversations(a.Files, m.d.claude)
+		}
+		if err == nil && s.sb.Home != core.HomeNone {
+			var share, space []sandbox.ConversationFolder
+			if share, space, err = a.macConversations(s, claudeHome); err == nil {
+				conversations, err = linkConversations(a.Files, m.d.claude, share, space)
+			}
+			if err == nil {
+				s.shared = conversations
+				removePlantedLinks(a.Files, s.shared)
+			}
+		}
 		endConfig(err)
 		if err != nil {
 			return term.Options{}, core.PaneSandbox{}, err
 		}
 		m.reads = append(m.reads, cdir...)
 		m.writes = append(m.writes, m.d.claude)
-		if projects != "" {
-			m.writes = append(m.writes, projects)
+		m.writes = append(m.writes, conversations...)
+		reads, writes, err := macClaudeSkills(a.Files, m.d.claude, claudeHome, s.sb.Skills)
+		if err != nil {
+			return term.Options{}, core.PaneSandbox{}, err
 		}
+		m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
 		if s.forkFrom != "" {
-			fork, err := macForkConfig(a.Files, m.d.claude, claudeHome, s.forkDir, s.startDir, s.sb.Home)
-			if err != nil {
-				return term.Options{}, core.PaneSandbox{}, err
-			}
-			if fork != "" {
-				m.writes = append(m.writes, fork)
-			}
 			switch {
 			case claudeTranscriptIn(a.Files, m.d.claude, s.sessionID):
 				l.ForkFrom, l.Resume = "", true
@@ -675,60 +692,115 @@ func setupWords(c string) string {
 	return strings.Join(f, " ")
 }
 
-func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir string, mode core.HomeMode, swapped map[string]bool) (reads []string, projects string, err error) {
+func macClaudeConfig(fsys files.FS, dir, claudeHome, home, startDir string, mode core.HomeMode, swapped map[string]bool) (reads []string, err error) {
 	if mode == core.HomeNone {
-		return nil, "", nil
+		return nil, nil
 	}
+	own, err := ownFolder(fsys, dir)
+	if err != nil {
+		return nil, err
+	}
+	defer own.close()
 	for _, e := range inspect.Home(fsys, claudeHome) {
-		link := filepath.Join(dir, e.Name)
-		_ = fsys.Remove(link)
-		if err := fsys.Symlink(e.Source, link); err != nil {
-			return nil, "", err
+		if err := own.relink(e.Name, e.Source); err != nil {
+			return nil, err
 		}
 		reads = append(reads, e.Source)
+		for _, l := range e.Links {
+			reads = append(reads, l.Source)
+		}
 	}
 	if b, err := fsys.ReadFile(filepath.Join(claudeHome, "settings.json")); err == nil {
-		if err := fsys.WriteFile(filepath.Join(dir, "settings.json"), []byte(safeSettings(b)), 0o600); err != nil {
-			return nil, "", err
+		if err := own.replace("settings.json", strings.NewReader(safeSettings(b)), time.Now()); err != nil {
+			return nil, err
 		}
 	}
 	cj, _ := fsys.ReadFile(filepath.Join(home, ".claude.json"))
 	if keys := swappedKeys(claudeJSONKeys(cj, startDir), startDir, swapped); keys != "" {
-		if err := mergeJSONFile(fsys, filepath.Join(dir, ".claude.json"), keys); err != nil {
-			return nil, "", err
+		if err := mergeJSONIn(own, ".claude.json", keys); err != nil {
+			return nil, err
 		}
 	}
-	project, err := inspect.ProjectDir(fsys, claudeHome, startDir)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := fsys.MkdirAll(filepath.Join(dir, "projects"), 0o700); err != nil {
-		return nil, "", err
-	}
-	link := filepath.Join(dir, "projects", sandbox.ProjectDirName(startDir))
-	if _, err := fsys.Lstat(link); err != nil {
-		if err := fsys.Symlink(project, link); err != nil {
-			return nil, "", err
-		}
-	}
-	return reads, project, nil
+	return reads, nil
 }
 
-func macForkConfig(fsys files.FS, dir, claudeHome, forkDir, startDir string, mode core.HomeMode) (string, error) {
-	if mode == core.HomeNone || forkDir == "" || sandbox.ProjectDirName(forkDir) == sandbox.ProjectDirName(startDir) {
-		return "", nil
+func skillsFolders(fsys files.FS, kind core.AgentKind, claudeHome, codexHome, macHome string) []sandbox.SkillsFolder {
+	type place struct{ dir, at string }
+	places := []place{{filepath.Join(claudeHome, "skills"), ".claude/skills"}}
+	if kind == core.AgentCodex {
+		places = []place{{filepath.Join(macHome, ".agents", "skills"), ".agents/skills"}, {filepath.Join(codexHome, "skills"), ".codex/skills"}}
 	}
-	project, err := inspect.ProjectDir(fsys, claudeHome, forkDir)
-	if err != nil {
-		return "", err
-	}
-	link := filepath.Join(dir, "projects", sandbox.ProjectDirName(forkDir))
-	if _, err := fsys.Lstat(link); err != nil {
-		if err := fsys.Symlink(project, link); err != nil {
-			return "", err
+	var out []sandbox.SkillsFolder
+	for _, p := range places {
+		if s, ok := inspect.Skills(fsys, p.dir, p.at); ok {
+			out = append(out, s)
 		}
 	}
-	return project, nil
+	return out
+}
+
+func skillsPaths(folders []sandbox.SkillsFolder, mode core.SkillsMode) (reads, writes []string) {
+	var paths []string
+	for _, s := range folders {
+		paths = append(paths, s.Source)
+		for _, l := range s.Links {
+			paths = append(paths, l.Source)
+		}
+	}
+	if mode == core.SkillsWrite {
+		return nil, paths
+	}
+	return paths, nil
+}
+
+func linkSkills(fsys files.FS, link, source string) (bool, error) {
+	if st, err := fsys.Lstat(link); err == nil {
+		if st.Mode()&os.ModeSymlink == 0 {
+			return false, nil
+		}
+		if err := fsys.Remove(link); err != nil {
+			return false, err
+		}
+	}
+	if source == "" {
+		return false, nil
+	}
+	return true, fsys.Symlink(source, link)
+}
+
+func macClaudeSkills(fsys files.FS, dir, claudeHome string, mode core.SkillsMode) (reads, writes []string, err error) {
+	var folders []sandbox.SkillsFolder
+	if mode != core.SkillsOff {
+		folders = skillsFolders(fsys, core.AgentClaude, claudeHome, "", "")
+	}
+	source := ""
+	if len(folders) > 0 {
+		source = folders[0].Source
+	}
+	linked, err := linkSkills(fsys, filepath.Join(dir, "skills"), source)
+	if err != nil || !linked {
+		return nil, nil, err
+	}
+	reads, writes = skillsPaths(folders, mode)
+	return reads, writes, nil
+}
+
+func macCodexSkills(fsys files.FS, state, codexHome, macHome string, mode core.SkillsMode) (reads, writes []string, err error) {
+	var folders []sandbox.SkillsFolder
+	if mode != core.SkillsOff {
+		folders = skillsFolders(fsys, core.AgentCodex, "", codexHome, macHome)
+	}
+	source := ""
+	for _, s := range folders {
+		if s.At == ".codex/skills" {
+			source = s.Source
+		}
+	}
+	if _, err := linkSkills(fsys, filepath.Join(state, "skills"), source); err != nil {
+		return nil, nil, err
+	}
+	reads, writes = skillsPaths(folders, mode)
+	return reads, writes, nil
 }
 
 func claudeTranscriptIn(fsys files.FS, dir, id string) bool {
@@ -739,14 +811,18 @@ func claudeTranscriptIn(fsys files.FS, dir, id string) bool {
 	return err == nil && len(m) > 0
 }
 
-func mergeJSONFile(fsys files.FS, path, keys string) error {
+func mergeJSONIn(t tree, name, keys string) error {
 	var add map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(keys), &add); err != nil {
 		return err
 	}
 	cur := map[string]json.RawMessage{}
-	if b, err := fsys.ReadFile(path); err == nil {
-		_ = json.Unmarshal(b, &cur)
+	if f, err := t.open(name); err == nil {
+		b, err := io.ReadAll(f)
+		f.Close()
+		if err == nil {
+			_ = json.Unmarshal(b, &cur)
+		}
 	}
 	for k, v := range add {
 		if k != "projects" {
@@ -778,7 +854,7 @@ func mergeJSONFile(fsys files.FS, path, keys string) error {
 	if err != nil {
 		return err
 	}
-	return fsys.WriteFile(path, b, 0o600)
+	return t.replace(name, bytes.NewReader(b), time.Now())
 }
 
 func firstNonEmpty(vs ...string) string {
@@ -788,4 +864,16 @@ func firstNonEmpty(vs ...string) string {
 		}
 	}
 	return ""
+}
+
+func macFolders(mounts []core.SandboxMount, home string) (reads, writes []string) {
+	for _, mt := range mounts {
+		source, _ := mt.Paths(home, home)
+		if mt.ReadOnly {
+			reads = append(reads, source)
+		} else {
+			writes = append(writes, source)
+		}
+	}
+	return reads, writes
 }

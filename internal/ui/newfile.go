@@ -17,7 +17,12 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/newfile"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 type newWhat int
@@ -64,7 +69,7 @@ func (r newRow) icon() string {
 	case newKind:
 		return "x" + r.kind.Ext
 	case newDir:
-		return iconDir
+		return menus.IconDir
 	}
 	return "x"
 }
@@ -72,7 +77,7 @@ func (r newRow) icon() string {
 type newFileState struct {
 	wt        core.ID
 	dir       string
-	area      focusArea
+	area      uiview.FocusArea
 	kinds     []newfile.Kind
 	exts      []string
 	rows      []newRow
@@ -91,7 +96,7 @@ type newMemo struct {
 	ok      bool
 }
 
-func (u *UI) newState(area focusArea, wt core.ID, dir string) *newFileState {
+func (u *UI) newState(area uiview.FocusArea, wt core.ID, dir string) *newFileState {
 	st := &newFileState{wt: wt, dir: dir, area: area}
 	if u.editorSrc == nil {
 		return st
@@ -149,20 +154,20 @@ func (u *UI) newDirTitle(st *newFileState) string {
 	return "the worktree"
 }
 
-func (u *UI) newTarget() (focusArea, core.ID, string, bool) {
+func (u *UI) newTarget() (uiview.FocusArea, core.ID, string, bool) {
 	switch u.focusArea {
-	case areaFiles:
-		active, ok := u.dockWorktree()
+	case uiview.AreaFiles:
+		active, ok := u.DockWorktree()
 		if !ok {
 			return 0, "", "", false
 		}
-		if wt, p, cut := strings.Cut(u.filesSelFile, "\x00"); cut && core.ID(wt) == active.ID && p != "" {
-			return areaFiles, active.ID, u.pasteDir(active.ID, p), true
+		if wt, p, cut := strings.Cut(u.FilesSelFile, "\x00"); cut && core.ID(wt) == active.ID && p != "" {
+			return uiview.AreaFiles, active.ID, u.PasteDir(active.ID, p), true
 		}
-		return areaFiles, active.ID, "", true
-	case areaSpaces:
-		if wt, p, cut := strings.Cut(u.spacesSelFile, "\x00"); cut && p != "" && !isHiddenSel(u.spacesSelFile) {
-			return areaSpaces, core.ID(wt), u.pasteDir(core.ID(wt), p), true
+		return uiview.AreaFiles, active.ID, "", true
+	case uiview.AreaSpaces:
+		if wt, p, cut := strings.Cut(u.SpacesSelFile, "\x00"); cut && p != "" && !windowview.IsHiddenSel(u.SpacesSelFile) {
+			return uiview.AreaSpaces, core.ID(wt), u.PasteDir(core.ID(wt), p), true
 		}
 	}
 	return 0, "", "", false
@@ -176,11 +181,11 @@ func (u *UI) newInTree() bool {
 	return ok
 }
 
-func (u *UI) openNewList(area focusArea, wt core.ID, dir string) {
+func (u *UI) openNewList(area uiview.FocusArea, wt core.ID, dir string) {
 	st := u.newState(area, wt, dir)
 	st.rows = st.allRows()
-	u.popup = popupState{kind: popupNew, newf: st}
-	u.popup.query.SingleLine, u.popup.query.Submit = true, true
+	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupNew}, newf: st}
+	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 }
 
 func (u *UI) openNewName(st *newFileState, row newRow, text string) {
@@ -193,64 +198,57 @@ func (u *UI) openNewName(st *newFileState, row newRow, text string) {
 		st.tpls = newfile.Templates(row.kind.Ext)
 	}
 	st.tplClicks = make([]widget.Clickable, len(st.tpls))
-	u.popup = popupState{kind: popupNewName, newf: st}
-	u.popup.query.SingleLine, u.popup.query.Submit = true, true
+	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupNewName}, newf: st}
+	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 	if text != "" {
-		u.popup.query.SetText(text)
+		u.popup.Query.SetText(text)
 		n := utf8.RuneCountInString(text)
-		u.popup.query.SetCaret(n, n)
+		u.popup.Query.SetCaret(n, n)
 	}
 }
 
-func (u *UI) newMenuItem(area focusArea, wt core.ID, dir string) menuItem {
+func (u *UI) NewMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.MenuItem {
 	st := u.newState(area, wt, dir)
-	var sub []menuItem
+	var sub []menus.MenuItem
 	for _, r := range st.allRows() {
 		if r.rule {
-			sub = append(sub, separator())
+			sub = append(sub, menus.Separator())
 			continue
 		}
-		it := menuItem{id: "new-" + r.id(), label: r.label(), icon: r.icon(), action: func() { u.openNewName(u.newState(area, wt, dir), r, "") }}
+		it := menus.MenuItem{Id: "new-" + r.id(), Label: r.label(), Icon: r.icon(), Action: func() { u.openNewName(u.newState(area, wt, dir), r, "") }}
 		switch r.what {
 		case newByName:
-			it.hint = "name.ext"
+			it.Hint = "name.ext"
 		case newScratch:
-			it.hint = u.hint(keymap.NewScratch)
+			it.Hint = u.Hint(keymap.NewScratch)
 		}
 		sub = append(sub, it)
 	}
-	return menuItem{id: "tree-new", label: "New", sub: sub}
-}
-
-func areaOfHost(host string) focusArea {
-	if host == "window-" {
-		return areaFiles
-	}
-	return areaSpaces
+	return menus.MenuItem{Id: "tree-new", Label: "New", Sub: sub}
 }
 
 func (u *UI) layoutNewList(gtx layout.Context) {
 	p := &u.popup
 	st := p.newf
-	if !p.focused {
-		p.focused = true
-		gtx.Execute(key.FocusCmd{Tag: &p.query})
+	if !p.Focused {
+		p.Focused = true
+		gtx.Execute(key.FocusCmd{Tag: &p.Query})
 	}
 	pickable := func(i int) bool { return i >= 0 && i < len(st.rows) && !st.rows[i].rule }
 	step := func(delta int) {
 		n := len(st.rows)
 		for i := 1; i <= n; i++ {
-			if next := ((p.selected+delta*i)%n + n) % n; pickable(next) {
-				p.selected = next
+			if next := ((p.Selected+delta*i)%n + n) % n; pickable(next) {
+				p.Selected = next
 				return
 			}
 		}
 	}
 	pick := func() {
-		text := strings.TrimSpace(p.query.Text())
+		text := strings.TrimSpace(p.Query.Text())
 		switch {
-		case pickable(p.selected):
-			u.openNewName(st, st.rows[p.selected], "")
+		case pickable(p.Selected):
+			u.openNewName(st, st.rows[p.Selected], "")
 		case text != "":
 			st.row = newRow{what: newByName}
 			if c := u.checkNew(st, text); c.create {
@@ -262,10 +260,10 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 	}
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &p.query, Name: key.NameUpArrow},
-			key.Filter{Focus: &p.query, Name: key.NameDownArrow},
-			key.Filter{Focus: &p.query, Name: key.NameReturn},
-			key.Filter{Focus: &p.query, Name: key.NameEscape},
+			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
+			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
+			key.Filter{Focus: &p.Query, Name: key.NameReturn},
+			key.Filter{Focus: &p.Query, Name: key.NameEscape},
 		)
 		if !ok {
 			break
@@ -276,7 +274,7 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 		}
 		switch e.Name {
 		case key.NameEscape:
-			u.escape()
+			u.Escape()
 			return
 		case key.NameDownArrow:
 			step(1)
@@ -288,41 +286,41 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 		}
 	}
 	for {
-		ev, ok := p.query.Update(gtx)
+		ev, ok := p.Query.Update(gtx)
 		if !ok {
 			break
 		}
 		switch ev.(type) {
 		case widget.ChangeEvent:
-			st.rows = st.filtered(p.query.Text())
-			p.selected = 0
+			st.rows = st.filtered(p.Query.Text())
+			p.Selected = 0
 		case widget.SubmitEvent:
 			pick()
 			return
 		}
 	}
-	for len(p.clicks) < len(st.rows) {
-		p.clicks = append(p.clicks, widget.Clickable{})
+	for len(p.Clicks) < len(st.rows) {
+		p.Clicks = append(p.Clicks, widget.Clickable{})
 	}
 	for i := range st.rows {
-		if pickable(i) && p.clicks[i].Clicked(gtx) {
-			p.selected = i
+		if pickable(i) && p.Clicks[i].Clicked(gtx) {
+			p.Selected = i
 			pick()
 			return
 		}
 	}
-	u.overlay(gtx, layout.N, 120, 340, "popup:new", func(gtx layout.Context) layout.Dimensions {
+	u.Overlay(gtx, layout.N, 120, 340, "popup:new", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx,
-					u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "New in "+u.newDirTitle(st)).Layout)
+					u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "New in "+u.newDirTitle(st)).Layout)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.inputBox(gtx, theme.BorderLight, theme.Bg, u.area("field:new", func(gtx layout.Context) layout.Dimensions {
-						return u.editor(&p.query, "Kind, or a file name").Layout(gtx)
+					return u.InputBox(gtx, theme.BorderLight, theme.Bg, u.Area("field:new", func(gtx layout.Context) layout.Dimensions {
+						return u.Editor(&p.Query, "Kind, or a file name").Layout(gtx)
 					}))
 				})
 			}),
@@ -330,26 +328,26 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 		for i, r := range st.rows {
 			if r.rule {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, hline(theme.BorderLight))
+					return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, kit.Hline(theme.BorderLight))
 				}))
 				continue
 			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.newListRow(gtx, &p.clicks[i], "new:"+r.id(), r.icon(), r.label(), u.newRowDetail(r), i == p.selected)
+				return u.newListRow(gtx, &p.Clicks[i], "new:"+r.id(), r.icon(), r.label(), u.newRowDetail(r), i == p.Selected)
 			}))
 		}
 		if len(st.rows) == 0 {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 4}.Layout(gtx,
-					labelledBox("new:by-name", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↩ creates a file with this name").Layout))
+					kit.LabelledBox("new:by-name", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↩ creates a file with this name").Layout))
 			}))
 		}
 		children = append(children,
-			vspace(4),
-			layout.Rigid(hline(theme.BorderLight)),
+			kit.Vspace(4),
+			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type to filter · ↑↓ · ↩ next · Esc closes").Layout)
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type to filter · ↑↓ · ↩ next · Esc closes").Layout)
 			}),
 		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -361,7 +359,7 @@ func (u *UI) newRowDetail(r newRow) string {
 	case newByName:
 		return "name.ext"
 	case newScratch:
-		return u.hint(keymap.NewScratch)
+		return u.Hint(keymap.NewScratch)
 	case newDir:
 		return ""
 	}
@@ -375,14 +373,14 @@ func (u *UI) newRowDetail(r newRow) string {
 }
 
 func (u *UI) newListRow(gtx layout.Context, c *widget.Clickable, id, icon, label, detail string, selected bool) layout.Dimensions {
-	return u.clickRow(gtx, c, id, selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+	return u.ClickRow(gtx, c, id, selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.newIcon(id, icon)),
-				hspace(theme.Pad),
-				layout.Rigid(u.label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
 				layout.Flexed(1, layout.Spacer{}.Layout),
-				layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
 			)
 		})
 	})
@@ -390,10 +388,10 @@ func (u *UI) newListRow(gtx layout.Context, c *widget.Clickable, id, icon, label
 
 func (u *UI) newIcon(id, icon string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		if icon == iconDir {
-			return smallIconColour(gtx, u.icons.folder, theme.IconInline, theme.TextDim)
+		if icon == menus.IconDir {
+			return kit.SmallIconColour(gtx, u.icons.Folder, theme.IconInline, theme.TextDim)
 		}
-		return u.fileIcon(id, icon, theme.IconInline)(gtx)
+		return u.FileIcon(id, icon, theme.IconInline)(gtx)
 	}
 }
 
@@ -417,7 +415,7 @@ func (u *UI) checkNew(st *newFileState, typed string) newCheck {
 		return newCheck{err: err.Error()}
 	}
 	c := newCheck{path: p}
-	t, ok := u.fileTreeOf(st.wt)
+	t, ok := u.FileTreeOf(st.wt)
 	if !ok {
 		c.create, c.note = true, "Creates "+p
 		return c
@@ -425,25 +423,25 @@ func (u *UI) checkNew(st *newFileState, typed string) newCheck {
 	var missing []string
 	for d := path.Dir(p); d != "."; d = path.Dir(d) {
 		switch {
-		case t.files[d]:
+		case t.Files[d]:
 			c.err = path.Base(d) + " is a file, not a directory"
 			return c
-		case !t.dirs[d]:
+		case !t.Dirs[d]:
 			missing = append(missing, d)
 		}
 	}
 	name := path.Base(p)
 	switch {
-	case req.IsDir && t.dirs[p]:
+	case req.IsDir && t.Dirs[p]:
 		c.open, c.err = true, name+" already exists · ↩ selects it"
 		return c
-	case req.IsDir && t.files[p]:
+	case req.IsDir && t.Files[p]:
 		c.err = name + " is a file"
 		return c
-	case !req.IsDir && t.files[p]:
+	case !req.IsDir && t.Files[p]:
 		c.open, c.err = true, name+" already exists · ↩ opens it"
 		return c
-	case !req.IsDir && t.dirs[p]:
+	case !req.IsDir && t.Dirs[p]:
 		c.err = name + " is a directory"
 		return c
 	}
@@ -477,45 +475,45 @@ func (u *UI) commitNew(gtx layout.Context, st *newFileState, c newCheck) {
 		u.sink.Push(core.OpenFile{WorktreeID: st.wt, Path: c.path, Pin: true})
 	}
 	for d := path.Dir(c.path); d != "."; d = path.Dir(d) {
-		u.dirOpen.set(dirKey(st.wt, d), true)
+		u.DirOpen.Set(uiview.DirKey(st.wt, d), true)
 	}
-	sel := &u.filesSelFile
-	if st.area == areaSpaces {
-		sel = &u.spacesSelFile
+	sel := &u.FilesSelFile
+	if st.area == uiview.AreaSpaces {
+		sel = &u.SpacesSelFile
 	}
-	*sel = dirKey(st.wt, c.path)
+	*sel = uiview.DirKey(st.wt, c.path)
 	u.files.scrollTo = true
 	u.popup = popupState{}
 	if isDir {
-		u.dirOpen.set(dirKey(st.wt, c.path), true)
-		u.focusToolWindow(gtx, windowOfArea(st.area))
+		u.DirOpen.Set(uiview.DirKey(st.wt, c.path), true)
+		u.FocusToolWindow(gtx, windowOfArea(st.area))
 		return
 	}
-	u.focusArea = areaPane
+	u.focusArea = uiview.AreaPane
 	u.refocus = true
 }
 
 func (u *UI) layoutNewName(gtx layout.Context) {
 	p := &u.popup
 	st := p.newf
-	if !p.focused {
-		p.focused = true
-		gtx.Execute(key.FocusCmd{Tag: &p.query})
+	if !p.Focused {
+		p.Focused = true
+		gtx.Execute(key.FocusCmd{Tag: &p.Query})
 	}
 	byName := st.row.what == newByName
 	ghost := func() string {
-		typed := p.query.Text()
-		if start, end := p.query.Selection(); !byName || start != end || start != utf8.RuneCountInString(typed) {
+		typed := p.Query.Text()
+		if start, end := p.Query.Selection(); !byName || start != end || start != utf8.RuneCountInString(typed) {
 			return ""
 		}
 		return newfile.Complete(typed, st.exts)
 	}
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &p.query, Name: key.NameUpArrow},
-			key.Filter{Focus: &p.query, Name: key.NameDownArrow},
-			key.Filter{Focus: &p.query, Name: key.NameTab},
-			key.Filter{Focus: &p.query, Name: key.NameEscape},
+			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
+			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
+			key.Filter{Focus: &p.Query, Name: key.NameTab},
+			key.Filter{Focus: &p.Query, Name: key.NameEscape},
 		)
 		if !ok {
 			break
@@ -526,7 +524,7 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 		}
 		switch e.Name {
 		case key.NameEscape:
-			u.escape()
+			u.Escape()
 			return
 		case key.NameDownArrow:
 			if n := len(st.tpls); n > 0 {
@@ -538,16 +536,16 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 			}
 		case key.NameTab:
 			if g := ghost(); g != "" {
-				text := p.query.Text() + g
-				p.query.SetText(text)
+				text := p.Query.Text() + g
+				p.Query.SetText(text)
 				n := utf8.RuneCountInString(text)
-				p.query.SetCaret(n, n)
+				p.Query.SetCaret(n, n)
 			}
 		}
 	}
 	submit := false
 	for {
-		ev, ok := p.query.Update(gtx)
+		ev, ok := p.Query.Update(gtx)
 		if !ok {
 			break
 		}
@@ -560,7 +558,7 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 			st.tpl, submit = i, true
 		}
 	}
-	typed, rest := p.query.Text(), ghost()
+	typed, rest := p.Query.Text(), ghost()
 	c := u.checkNew(st, typed)
 	if submit {
 		if c.create || c.open {
@@ -582,7 +580,7 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 	}
 	lang := ""
 	if byName && c.path != "" {
-		if l := languageName(c.path); l != "Plain text" || path.Ext(c.path) != "" {
+		if l := codeview.LanguageName(c.path); l != "Plain text" || path.Ext(c.path) != "" {
 			lang = l
 		}
 	}
@@ -590,36 +588,36 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 	if c.err != "" {
 		border = theme.Danger
 	}
-	u.overlay(gtx, layout.N, 120, 400, "popup:new-name", func(gtx layout.Context) layout.Dimensions {
+	u.Overlay(gtx, layout.N, 120, 400, "popup:new-name", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 12, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return layout.Center.Layout(gtx, labelledBox("new-name:title", u.label(theme.FontUIMedium, theme.TextSize, theme.Text, title).Layout))
+					return layout.Center.Layout(gtx, kit.LabelledBox("new-name:title", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, title).Layout))
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.inputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(u.newIcon("new-name", icon)),
-							hspace(theme.PadSmall+2),
+							kit.Hspace(theme.PadSmall+2),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								return u.newNameField(gtx, &p.query, hint, typed, rest)
+								return u.newNameField(gtx, &p.Query, hint, typed, rest)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if lang == "" {
 									return layout.Dimensions{}
 								}
-								return layout.Inset{Left: theme.Pad}.Layout(gtx, labelledBox("new-name:language", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, lang).Layout))
+								return layout.Inset{Left: theme.Pad}.Layout(gtx, kit.LabelledBox("new-name:language", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, lang).Layout))
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if rest == "" {
 									return layout.Dimensions{}
 								}
-								return layout.Inset{Left: theme.Pad}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Tab").Layout)
+								return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Tab").Layout)
 							}),
 						)
 					})
@@ -633,27 +631,27 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 				if text == "" {
 					return layout.Spacer{Height: 10}.Layout(gtx)
 				}
-				l := u.label(theme.FontUI, theme.TextSizeSmall, colour, text)
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, colour, text)
 				l.MaxLines = 1
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 10}.Layout(gtx, labelledBox(id, l.Layout))
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 10}.Layout(gtx, kit.LabelledBox(id, l.Layout))
 			}),
 		}
 		if len(st.tpls) > 0 {
-			children = append(children, layout.Rigid(hline(theme.BorderLight)), vspace(4))
+			children = append(children, layout.Rigid(kit.Hline(theme.BorderLight)), kit.Vspace(4))
 			for i, tpl := range st.tpls {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.newListRow(gtx, &st.tplClicks[i], "new-tpl:"+tpl.Label, icon, tpl.Label, tpl.Detail, i == st.tpl)
 				}))
 			}
-			children = append(children, vspace(4))
+			children = append(children, kit.Vspace(4))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 
 func (u *UI) newNameField(gtx layout.Context, ed *widget.Editor, hint, typed, ghost string) layout.Dimensions {
-	dims := u.area("field:new-name", func(gtx layout.Context) layout.Dimensions {
-		return u.editor(ed, hint).Layout(gtx)
+	dims := u.Area("field:new-name", func(gtx layout.Context) layout.Dimensions {
+		return u.Editor(ed, hint).Layout(gtx)
 	})(gtx)
 	if ghost == "" {
 		return dims
@@ -661,18 +659,18 @@ func (u *UI) newNameField(gtx layout.Context, ed *widget.Editor, hint, typed, gh
 	measure := gtx
 	measure.Constraints = layout.Constraints{Max: image.Pt(1<<20, dims.Size.Y)}
 	m := op.Record(gtx.Ops)
-	w := material.Label(u.th.Theme, u.th.TextSize, typed).Layout(measure).Size.X
+	w := material.Label(u.Th.Theme, u.Th.TextSize, typed).Layout(measure).Size.X
 	m.Stop()
 	w += gtx.Dp(2)
 	if w >= dims.Size.X {
 		return dims
 	}
 	defer op.Offset(image.Pt(w, 0)).Push(gtx.Ops).Pop()
-	g := material.Label(u.th.Theme, u.th.TextSize, ghost)
+	g := material.Label(u.Th.Theme, u.Th.TextSize, ghost)
 	g.Color = theme.TextFaint
 	g.MaxLines = 1
 	ggtx := gtx
 	ggtx.Constraints = layout.Constraints{Max: image.Pt(dims.Size.X-w, dims.Size.Y)}
-	labelledBox("new-name:ghost", g.Layout)(ggtx)
+	kit.LabelledBox("new-name:ghost", g.Layout)(ggtx)
 	return dims
 }

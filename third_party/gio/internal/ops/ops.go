@@ -395,6 +395,26 @@ func DecodeSave(data []byte) int {
 	return int(bo.Uint32(data[1:]))
 }
 
+// StateKey is a saved state's key. Save numbers its states per Ops, so
+// two Ops of one frame (a macro recorded into an Ops of its own and
+// called from the frame's) use the same ids; the Ops tells them apart.
+type StateKey struct {
+	ops *Ops
+	id  int
+}
+
+// SaveKey is the key of the state a save op saves, or a load op loads:
+// a load is written into the Ops of its save (StateOp.Load).
+func SaveKey(e EncodedOp) StateKey {
+	switch OpType(e.Data[0]) {
+	case TypeSave:
+		return StateKey{ops: e.Key.ops, id: DecodeSave(e.Data)}
+	case TypeLoad:
+		return StateKey{ops: e.Key.ops, id: DecodeLoad(e.Data)}
+	}
+	panic("invalid op")
+}
+
 // DecodeLoad decodes the state id of a load op.
 func DecodeLoad(data []byte) int {
 	if OpType(data[0]) != TypeLoad {

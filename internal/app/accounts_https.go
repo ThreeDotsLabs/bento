@@ -375,10 +375,14 @@ func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	key, _, err := a.proxyKey(req.Context(), b, false)
 	if err != nil {
-		a.keyFailed(b.account, t.paneID, err)
+		if !b.test {
+			a.keyFailed(b.account, t.paneID, err)
+		}
 		return nil, keyError{"bento couldn't get " + b.account.Name + "'s key: " + err.Error() + ". Settings › Accounts › " + b.account.Name + "."}
 	}
-	a.keyCame(b.account)
+	if !b.test {
+		a.keyCame(b.account)
+	}
 	var body []byte
 	again := req.Header.Get("Upgrade") == "" && req.ContentLength >= 0 && req.ContentLength <= proxyMaxBody
 	if again && req.Body != nil && req.Body != http.NoBody {

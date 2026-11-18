@@ -68,6 +68,7 @@ type NewWorktree struct {
 	Base           string
 	Tab            PaneKind
 	Prompt         string
+	Images         []PromptImage
 	PullRequest    int
 	Remote         string
 	Repo           string
@@ -86,6 +87,7 @@ type NewWorktree struct {
 type SetTaskDraft struct {
 	SpaceID ID
 	Text    string
+	Images  []PromptImage
 }
 
 type ImportWorktrees struct {
@@ -122,6 +124,7 @@ type RemoveWorktree struct {
 	NoHooks      bool
 	Undoable     bool
 	Merged       bool
+	Confirmed    bool
 	By           string
 	OrClose      ID
 }
@@ -139,7 +142,9 @@ type NewTab struct {
 	Agent      string
 	Background bool
 	Prompt     string
+	Images     []PromptImage
 	Effort     string
+	FromOutbox ID
 }
 
 type CloseTab struct {

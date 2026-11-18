@@ -19,11 +19,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-func (u *UI) perfBentoCharts(gtx layout.Context, v *perfView, samples []perf.Sample, store *perf.Store) layout.Dimensions {
-	span, end := v.window(gtx.Now)
+func (u *UI) perfBentoCharts(gtx layout.Context, v *settingsview.PerfView, samples []perf.Sample, store *perf.Store) layout.Dimensions {
+	span, end := v.Window(gtx.Now)
 	marks := perfMarks{
 		events:  inWindow(store.Events(perf.DefaultKeep), span, end, func(e perf.Event) time.Time { return e.At }),
 		freezes: inWindow(store.Freezes(), span, end, func(f perf.Freeze) time.Time { return f.Start }),
@@ -78,16 +80,16 @@ func (u *UI) perfBentoCharts(gtx layout.Context, v *perfView, samples []perf.Sam
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.layoutChart(gtx, v, 0, cpu, samples, marks, span, end)
 		}),
-		vspace(12),
+		kit.Vspace(12),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.layoutChart(gtx, v, 1, mem, samples, marks, span, end)
 		}),
-		vspace(12),
+		kit.Vspace(12),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, 0, len(small)*2)
 			for i, c := range small {
 				if i > 0 {
-					children = append(children, hspace(16))
+					children = append(children, kit.Hspace(16))
 				}
 				children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return u.layoutChart(gtx, v, 2+i, c, samples, marks, span, end)
@@ -95,9 +97,9 @@ func (u *UI) perfBentoCharts(gtx layout.Context, v *perfView, samples []perf.Sam
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
 		}),
-		vspace(6),
+		kit.Vspace(6),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfAxis(gtx, span) }),
-		vspace(6),
+		kit.Vspace(6),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfHoverCard(gtx, v, samples) }),
 	)
 }
@@ -114,7 +116,7 @@ func (u *UI) perfAxis(gtx layout.Context, span time.Duration) layout.Dimensions 
 			if i == len(labels)-1 {
 				align = layout.E
 			}
-			return align.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, l).Layout)
+			return align.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, l).Layout)
 		}))
 	}
 	return layout.Inset{Left: perfAxisWidth}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -123,27 +125,27 @@ func (u *UI) perfAxis(gtx layout.Context, span time.Duration) layout.Dimensions 
 }
 
 func perfSpanName(d time.Duration) string {
-	for _, r := range perfRanges {
-		if r.d == d {
-			return r.name
+	for _, r := range settingsview.PerfRanges {
+		if r.D == d {
+			return r.Name
 		}
 	}
 	return d.String()
 }
 
-func (u *UI) perfHoverCard(gtx layout.Context, v *perfView, samples []perf.Sample) layout.Dimensions {
-	s, ok := v.hoverSample(samples)
+func (u *UI) perfHoverCard(gtx layout.Context, v *settingsview.PerfView, samples []perf.Sample) layout.Dimensions {
+	s, ok := v.HoverSample(samples)
 	if !ok {
 		return layout.Dimensions{}
 	}
-	if v.hovering {
+	if v.Hovering {
 		return layout.Dimensions{}
 	}
 	when := "now"
 	line := fmt.Sprintf("%s · drawing %s · emulation %s · other %s · GC %s · busiest thread %s · %d goroutines · frame p95 %s",
 		when, perfPercent(s.CPU.Draw), perfPercent(s.CPU.Emulation), perfPercent(s.CPU.Other), perfPercent(s.CPU.GC),
 		perfPercent(s.Busiest.CPU), s.Goroutines, perfMillis(s.FrameP95))
-	return u.area("perf:hover", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout)(gtx)
+	return u.Area("perf:hover", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line).Layout)(gtx)
 }
 
 func inWindow[T any](in []T, span time.Duration, end time.Time, at func(T) time.Time) []T {
@@ -157,14 +159,14 @@ func inWindow[T any](in []T, span time.Duration, end time.Time, at func(T) time.
 	return out
 }
 
-func (u *UI) perfTerminals(gtx layout.Context, v *perfView, samples []perf.Sample) layout.Dimensions {
-	last, ok := v.hoverSample(samples)
+func (u *UI) perfTerminals(gtx layout.Context, v *settingsview.PerfView, samples []perf.Sample) layout.Dimensions {
+	last, ok := v.HoverSample(samples)
 	if !ok || len(last.Terminals) == 0 {
-		return u.area("perf:no-terminals", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
+		return u.Area("perf:no-terminals", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
 			"No terminals are running.").Layout)(gtx)
 	}
 	order := perfTerminalOrder(samples)
-	span, end := v.window(gtx.Now)
+	span, end := v.Window(gtx.Now)
 	cpu := perfChart{
 		id: "term-cpu", title: "CPU", value: "% of one core · 100% = one core busy",
 		stacked: true, format: perfPercent, minTop: 50, height: 78,
@@ -180,11 +182,11 @@ func (u *UI) perfTerminals(gtx layout.Context, v *perfView, samples []perf.Sampl
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.layoutChart(gtx, v, 5, cpu, samples, perfMarks{}, span, end)
 		}),
-		vspace(10),
+		kit.Vspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.layoutChart(gtx, v, 6, mem, samples, perfMarks{}, span, end)
 		}),
-		vspace(10),
+		kit.Vspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.perfTerminalTable(gtx, v, last, order)
 		}),
@@ -210,8 +212,8 @@ func (u *UI) perfEngineRow(gtx layout.Context, e perf.EngineSample) layout.Dimen
 			colour = theme.Batch
 		}
 	}
-	return layout.Inset{Bottom: 10}.Layout(gtx, u.area("perf:engine",
-		u.label(theme.FontUI, theme.TextSizeSmall, colour, strings.Join(parts, " · ")).Layout))
+	return layout.Inset{Bottom: 10}.Layout(gtx, u.Area("perf:engine",
+		u.Label(theme.FontUI, theme.TextSizeSmall, colour, strings.Join(parts, " · ")).Layout))
 }
 
 func perfTerminalOrder(samples []perf.Sample) []string {
@@ -258,7 +260,7 @@ func perfTerminalSeries(order []string, at func(perf.TerminalSample) float64) []
 	if len(order) > perfNamed {
 		rest := order[perfNamed:]
 		out = append(out, perfSeries{
-			name:   plural(len(rest), "more process", "more processes"),
+			name:   kit.Plural(len(rest), "more process", "more processes"),
 			colour: theme.PerfOther,
 			at: func(s perf.Sample) float64 {
 				total := 0.0
@@ -276,7 +278,7 @@ func perfTerminalSeries(order []string, at func(perf.TerminalSample) float64) []
 	return out
 }
 
-func (u *UI) perfTerminalTable(gtx layout.Context, v *perfView, s perf.Sample, order []string) layout.Dimensions {
+func (u *UI) perfTerminalTable(gtx layout.Context, v *settingsview.PerfView, s perf.Sample, order []string) layout.Dimensions {
 	terms := make([]perf.TerminalSample, 0, len(s.Terminals))
 	for _, id := range order {
 		for _, t := range s.Terminals {
@@ -292,7 +294,7 @@ func (u *UI) perfTerminalTable(gtx layout.Context, v *perfView, s perf.Sample, o
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.perfTerminalRow(gtx, v, t, i)
 		}))
-		if v.expanded["terminal:"+t.ID] {
+		if v.Expanded["terminal:"+t.ID] {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.perfProcessTree(gtx, t.ID)
 			}))
@@ -311,21 +313,21 @@ func (u *UI) perfTableHead(gtx layout.Context) layout.Dimensions {
 			if right {
 				align = layout.E
 			}
-			return align.Layout(gtx, u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, text).Layout)
+			return align.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, text).Layout)
 		})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		cell("Terminal", perfColumns.name, false),
 		cell("CPU", perfColumns.cpu, true),
 		cell("Memory", perfColumns.mem, true),
-		hspace(10),
+		kit.Hspace(10),
 		cell("In bento", perfColumns.emu, true),
 		cell("Output", perfColumns.out, true),
 		cell("Buffer ≈", perfColumns.buf, true),
 	)
 }
 
-func (u *UI) perfTerminalRow(gtx layout.Context, v *perfView, t perf.TerminalSample, i int) layout.Dimensions {
+func (u *UI) perfTerminalRow(gtx layout.Context, v *settingsview.PerfView, t perf.TerminalSample, i int) layout.Dimensions {
 	colour := theme.PerfOther
 	if i < perfNamed {
 		colour = theme.PerfSeries[i]
@@ -340,7 +342,7 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *perfView, t perf.TerminalSam
 	cell := func(text string, w unit.Dp, c color.NRGBA) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(w), gtx.Dp(w)
-			return layout.E.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, c, text).Layout)
+			return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, c, text).Layout)
 		})
 	}
 	bufColour := theme.Text
@@ -364,33 +366,33 @@ func (u *UI) perfTerminalRow(gtx layout.Context, v *perfView, t perf.TerminalSam
 			notes += " · net " + perfRate(t.NetIn+t.NetOut)
 		}
 	}
-	click := v.row(t.ID)
+	click := v.Row(t.ID)
 	if click.Clicked(gtx) {
-		v.expanded["terminal:"+t.ID] = !v.expanded["terminal:"+t.ID]
+		v.Expanded["terminal:"+t.ID] = !v.Expanded["terminal:"+t.ID]
 	}
-	open := v.expanded["terminal:"+t.ID]
-	return u.clickRow(gtx, click, "perf:terminal:"+t.ID, open, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	open := v.Expanded["terminal:"+t.ID]
+	return u.ClickRow(gtx, click, "perf:terminal:"+t.ID, open, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.name), gtx.Dp(perfColumns.name)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						sz := gtx.Dp(8)
-						fillRoundRect(gtx, image.Pt(sz, sz), colour, gtx.Dp(2))
+						kit.FillRoundRect(gtx, image.Pt(sz, sz), colour, gtx.Dp(2))
 						return layout.Dimensions{Size: image.Pt(sz, sz)}
 					}),
-					hspace(6),
-					layout.Rigid(u.label(theme.FontMono, theme.TextSizeMono, theme.Text, name).Layout),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, name).Layout),
 				)
 			}),
 			cell(perfPercent(t.CPU), perfColumns.cpu, theme.Text),
 			cell(memText, perfColumns.mem, memColour),
-			hspace(10),
+			kit.Hspace(10),
 			cell(perfPercent(t.EmuCPU), perfColumns.emu, theme.TextDim),
 			cell(perfRate(t.Output), perfColumns.out, theme.TextDim),
 			cell(perfBytes(t.Buffer), perfColumns.buf, bufColour),
-			hspace(12),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notes).Layout),
+			kit.Hspace(12),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notes).Layout),
 		)
 	})
 }
@@ -401,7 +403,7 @@ func (u *UI) perfProcessTree(gtx layout.Context, id string) layout.Dimensions {
 	}
 	tree := u.perf.Tree(id)
 	if len(tree) == 0 {
-		return layout.Inset{Left: 24, Bottom: 4}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
+		return layout.Inset{Left: 24, Bottom: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
 			"No processes: the program ended, or it is not ours to look at.").Layout)
 	}
 	children := make([]layout.FlexChild, 0, len(tree))
@@ -415,7 +417,7 @@ func (u *UI) perfProcessTree(gtx layout.Context, id string) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.name-24), gtx.Dp(perfColumns.name-24)
-						return layout.W.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim,
+						return layout.W.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim,
 							fmt.Sprintf("%s  %d", name, p.Pid)).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -424,17 +426,17 @@ func (u *UI) perfProcessTree(gtx layout.Context, id string) layout.Dimensions {
 						if p.CPUTime > 0 || p.CPU == 0 && p.Memory > 0 && sandboxedTree(tree) {
 							cpu = perfCPUTime(p.CPUTime)
 						}
-						return layout.E.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, cpu).Layout)
+						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, cpu).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(perfColumns.mem), gtx.Dp(perfColumns.mem)
-						return layout.E.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfBytes(p.Memory)).Layout)
+						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfBytes(p.Memory)).Layout)
 					}),
 				)
 			})
 		}))
 	}
-	children = append(children, vspace(4))
+	children = append(children, kit.Vspace(4))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
@@ -454,10 +456,10 @@ func perfCPUTime(d time.Duration) string {
 	return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
-func (u *UI) perfRecords(gtx layout.Context, v *perfView, store *perf.Store) layout.Dimensions {
+func (u *UI) perfRecords(gtx layout.Context, v *settingsview.PerfView, store *perf.Store) layout.Dimensions {
 	freezes, pegged, ooms := store.Freezes(), store.Pegged(), store.OOMs()
 	if len(freezes) == 0 && len(pegged) == 0 && len(ooms) == 0 {
-		return u.area("perf:no-records", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
+		return u.Area("perf:no-records", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
 			"No freezes, no pegged cores and no sandbox out of memory since launch.").Layout)(gtx)
 	}
 	children := []layout.FlexChild{}
@@ -466,7 +468,7 @@ func (u *UI) perfRecords(gtx layout.Context, v *perfView, store *perf.Store) lay
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.perfSection(gtx, "Out of memory", "a sandbox's container killed by the kernel at its memory limit")
 			}),
-			vspace(6),
+			kit.Vspace(6),
 		)
 		for i, o := range ooms {
 			if i >= 10 {
@@ -483,25 +485,25 @@ func (u *UI) perfRecords(gtx layout.Context, v *perfView, store *perf.Store) lay
 				}
 				return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, o.At.Format("15:04:05")).Layout),
-						hspace(10),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Danger, "killed").Layout),
-						hspace(10),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, what).Layout),
-						hspace(10),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, limit).Layout),
+						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, o.At.Format("15:04:05")).Layout),
+						kit.Hspace(10),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, "killed").Layout),
+						kit.Hspace(10),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, what).Layout),
+						kit.Hspace(10),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, limit).Layout),
 					)
 				})
 			}))
 		}
-		children = append(children, vspace(14))
+		children = append(children, kit.Vspace(14))
 	}
 	if len(freezes) > 0 {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.perfSection(gtx, "Freezes", "the window stopped drawing for 250 ms or more")
 			}),
-			vspace(6),
+			kit.Vspace(6),
 		)
 		for i, f := range freezes {
 			if i >= 10 {
@@ -511,14 +513,14 @@ func (u *UI) perfRecords(gtx layout.Context, v *perfView, store *perf.Store) lay
 				return u.perfFreezeRow(gtx, v, f)
 			}))
 		}
-		children = append(children, vspace(14))
+		children = append(children, kit.Vspace(14))
 	}
 	if len(pegged) > 0 {
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.perfSection(gtx, "One core pegged", "a thread at 85% of a core for five seconds")
 			}),
-			vspace(6),
+			kit.Vspace(6),
 		)
 		for i, p := range pegged {
 			if i >= 10 {
@@ -532,28 +534,28 @@ func (u *UI) perfRecords(gtx layout.Context, v *perfView, store *perf.Store) lay
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (u *UI) perfFreezeRow(gtx layout.Context, v *perfView, f perf.Freeze) layout.Dimensions {
+func (u *UI) perfFreezeRow(gtx layout.Context, v *settingsview.PerfView, f perf.Freeze) layout.Dimensions {
 	id := "freeze:" + f.Start.Format(time.RFC3339Nano)
-	click := v.row(id)
+	click := v.Row(id)
 	if click.Clicked(gtx) {
-		v.expanded[id] = !v.expanded[id]
+		v.Expanded[id] = !v.Expanded[id]
 	}
 	when := f.Start.Format("15:04:05")
 	if f.BeforeQuit {
 		when += " · before quit"
 	}
-	head := u.clickRow(gtx, click, "perf:"+id, v.expanded[id], theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	head := u.ClickRow(gtx, click, "perf:"+id, v.Expanded[id], theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, when).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontMonoBold, theme.TextSizeSmall, theme.Danger, perfSeconds(f.Length)).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, f.Verdict).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, f.Where).Layout),
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, when).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontMonoBold, theme.TextSizeSmall, theme.Danger, perfSeconds(f.Length)).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, f.Verdict).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, f.Where).Layout),
 		)
 	})
-	if !v.expanded[id] {
+	if !v.Expanded[id] {
 		return head
 	}
 	detail := []string{}
@@ -583,16 +585,16 @@ func (u *UI) perfFreezeRow(gtx layout.Context, v *perfView, f perf.Freeze) layou
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 16, Top: 4, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(detail, " · ")).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(detail, " · ")).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if len(context) == 0 {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Top: 2}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(context, "\n")).Layout)
+						return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(context, "\n")).Layout)
 					}),
-					vspace(4),
+					kit.Vspace(4),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfStackHead(f.Stacks))
+						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfStackHead(f.Stacks))
 						l.MaxLines = 8
 						return l.Layout(gtx)
 					}),
@@ -613,13 +615,13 @@ func perfStackHead(stacks string) string {
 func (u *UI) perfPeggedRow(gtx layout.Context, p perf.Pegged) layout.Dimensions {
 	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, p.Start.Format("15:04:05")).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontMonoBold, theme.TextSizeSmall, theme.Batch, perfSeconds(p.Duration())).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, p.Thread).Layout),
-			hspace(10),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, p.Start.Format("15:04:05")).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontMonoBold, theme.TextSizeSmall, theme.Batch, perfSeconds(p.Duration())).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, p.Thread).Layout),
+			kit.Hspace(10),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim,
 				fmt.Sprintf("peak %s · busiest band: %s", perfPercent(p.Peak), p.Band)).Layout),
 		)
 	})
@@ -742,4 +744,12 @@ func createProfileFile(fsys files.FS, prefix string) (string, files.File, error)
 	path := filepath.Join(dir, fmt.Sprintf("%s-%s.pprof", prefix, time.Now().Format("2006-01-02-1504")))
 	f, err := fsys.Create(path)
 	return path, f, err
+}
+
+func (u *UI) ShowCPUUse(terminal string) {
+	v := &u.perfTab
+	v.Init()
+	v.Expanded["terminal:"+terminal] = true
+	v.Reveal = terminal
+	u.sink.Push(core.OpenPerformance{})
 }

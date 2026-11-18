@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -34,6 +35,7 @@ type freshSpace struct {
 	busy              bool
 	again, againFetch bool
 	told              core.ID
+	thens             []func(fetchOutcome)
 	merged            map[string]github.MergedPR
 }
 
@@ -271,12 +273,17 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			again, againFetch := s.again, s.againFetch
 			s.again, s.againFetch = false, false
 			told := core.ID("")
+			var thens []func(fetchOutcome)
 			if fetch {
 				told, s.told = s.told, ""
+				thens, s.thens = s.thens, nil
 			}
 			a.fresh.mu.Unlock()
 			if told != "" {
 				a.fetchTold(told, spaceID, got)
+			}
+			for _, then := range thens {
+				then(got)
 			}
 			if again {
 				a.fetchMain(spaceID, againFetch)
@@ -295,13 +302,23 @@ type fetchOutcome struct {
 }
 
 func (a *App) fetchByHand(now time.Time, spaceID core.ID) {
+	a.fetchByHandThen(now, spaceID, nil)
+}
+
+func (a *App) fetchByHandThen(now time.Time, spaceID core.ID, then func(fetchOutcome)) {
 	sp, ok := a.State.Space(spaceID)
 	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
+		if then != nil {
+			then(fetchOutcome{err: errors.New("the space has no git checkout to fetch in")})
+		}
 		return
 	}
 	ref := "origin/" + a.Worktrees.DefaultBranch(expandHome(a.Files, sp.Path))
 	a.fresh.mu.Lock()
 	running := a.fresh.space(spaceID).told
+	if then != nil {
+		a.fresh.space(spaceID).thens = append(a.fresh.space(spaceID).thens, then)
+	}
 	a.fresh.mu.Unlock()
 	if _, shown := a.notice(running); shown {
 		return

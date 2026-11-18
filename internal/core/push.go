@@ -91,11 +91,12 @@ func (s ProgressStep) Quiet(now time.Time) bool {
 }
 
 type NoticeAction struct {
-	Label  string
-	Cmd    Command
-	Danger bool
-	Quiet  bool
-	Plain  bool
+	Label           string
+	Cmd             Command
+	Danger          bool
+	Quiet           bool
+	Plain           bool
+	InDots, Variant bool
 }
 
 type PushTarget struct {

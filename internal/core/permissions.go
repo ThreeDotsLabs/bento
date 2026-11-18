@@ -42,6 +42,18 @@ func (r MCPRule) Word() string {
 	return "As marked"
 }
 
+func (r MCPRule) Level() string {
+	switch r {
+	case MCPRuleOff:
+		return "Off"
+	case MCPRuleAsks:
+		return "Ask"
+	case MCPRuleRuns:
+		return "Allow"
+	}
+	return "As marked"
+}
+
 func ParseMCPRule(s string) (MCPRule, bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "off":

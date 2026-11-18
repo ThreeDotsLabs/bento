@@ -347,8 +347,14 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 		if len(r.items) == 1 && r.items[0].res.Kept != "" {
 			it := r.items[0]
 			done.Body = fmt.Sprintf("Merged into %s, nothing uncommitted. The branch is kept.", it.base)
+			if it.confirmed && !it.merged {
+				done.Body = "Nothing uncommitted. Its commits stay on the branch " + it.branch + "."
+			}
 			if it.merged {
 				done.Body = "Its pull request merged, nothing uncommitted. The branch is kept."
+				if pr, ok := strings.CutPrefix(it.by, "with #"); ok {
+					done.Title = fmt.Sprintf("Removed %s: #%s merged", it.name, pr)
+				}
 			}
 			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: core.UndoRemove{ID: it.wt}}}
 			if it.orClose != "" {
@@ -420,6 +426,20 @@ func (r *removeRun) removedBody() string {
 	return strings.Join(parts, " ")
 }
 
+const dirtyRowsShown = 5
+
+func dirtyRows(files []string) []core.NoticeRow {
+	var rows []core.NoticeRow
+	for i, f := range files {
+		if i == dirtyRowsShown {
+			rows = append(rows, core.NoticeRow{Kind: "And", Value: plural(len(files)-i, "more file", "more files")})
+			break
+		}
+		rows = append(rows, core.NoticeRow{Kind: "Uncommitted", Value: f, Mono: true})
+	}
+	return rows
+}
+
 func (r *removeRun) failedNotice(done *core.Notice, it *removeItem) {
 	again := core.RemoveWorktrees{IDs: []core.ID{it.wt}, Force: it.force, DeleteBranch: it.deleteBranch, NoHooks: it.noHooks}
 	terminal := core.RemoveInTerminal{ID: it.wt, Force: it.force, DeleteBranch: it.deleteBranch}
@@ -437,17 +457,18 @@ func (r *removeRun) failedNotice(done *core.Notice, it *removeItem) {
 	done.Progress.Opened = true
 	switch it.stop {
 	case worktree.StopDirty:
-		done.Title = it.name + " has uncommitted files"
+		done.Title = it.name + " wasn't removed: uncommitted files"
 		if n := len(it.dirty); n > 0 {
-			done.Title = fmt.Sprintf("%s has %s", it.name, plural(n, "uncommitted file", "uncommitted files"))
+			done.Title = fmt.Sprintf("%s wasn't removed: %s", it.name, plural(n, "uncommitted file", "uncommitted files"))
 		}
-		force := again
-		force.Force = true
-		done.Actions = []core.NoticeAction{{Label: "Remove Anyway", Cmd: force, Danger: true}}
+		done.Rows = dirtyRows(it.dirty)
+		done.Progress.Opened = false
 		if it.checked {
 			done.Body = "Nothing was closed or removed."
 			done.Actions = append(done.Actions, core.NoticeAction{Label: "Show Changes", Cmd: core.ShowChanges{WorktreeID: it.wt}, Plain: true})
 		}
+		done.Actions = append(done.Actions, core.NoticeAction{Label: "Remove Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: it.wt, Files: slices.Clone(it.dirty),
+			DeleteBranch: it.deleteBranch, BranchSet: true}}})
 	case worktree.StopUnread:
 		done.Title = "Could not check " + it.name + " for uncommitted files"
 		if it.checked {

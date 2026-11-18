@@ -33,6 +33,7 @@ type frameTracer struct {
 	maxGap     time.Duration
 	every      time.Duration
 	noPictures bool
+	only       map[string]bool
 	frames     int
 	closed     bool
 	failure    string
@@ -82,9 +83,21 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 	case f.booting:
 		b.WriteString(" screen=booting")
 	case tr.Playing:
-		fmt.Fprintf(&b, " screen=demo step=%d/%d kind=%s scene=%.2f speed=%d shot=%d cam=%.3f,%.0f,%.0f pull=%.3f exit=%t setup=%t mode=%d area=%s", tr.Step, tr.Steps, tr.Kind, tr.Scene.Seconds(), tr.Speed, tr.Shot, tr.CamZ, tr.CamX, tr.CamY, tr.Pull, tr.Exiting, tr.Setup, tr.Mode, rectText(tr.Area))
+		fmt.Fprintf(&b, " screen=demo step=%d/%d kind=%s scene=%.2f n=%d waiting=%t hint=%t shot=%d cam=%.3f,%.0f,%.0f pull=%.3f exit=%t mode=%d area=%s", tr.Step, tr.Steps, tr.Kind, tr.Scene.Seconds(), tr.SceneN, tr.Waiting, tr.Hint, tr.Shot, tr.CamZ, tr.CamX, tr.CamY, tr.Pull, tr.Exiting, tr.Mode, rectText(tr.Area))
 		if tr.HandShown {
 			fmt.Fprintf(&b, " hand=%d,%d", tr.Hand.X, tr.Hand.Y)
+		}
+		if tr.Unfocused {
+			b.WriteString(" window=unfocused")
+		}
+		if tr.Press != "" {
+			fmt.Fprintf(&b, " press=%q", tr.Press)
+		}
+		if tr.Key != "" {
+			fmt.Fprintf(&b, " key=%q", tr.Key)
+		}
+		if tr.Began != "" {
+			fmt.Fprintf(&b, " began=%q", tr.Began)
 		}
 	case tr.First:
 		b.WriteString(" screen=first")
@@ -100,21 +113,11 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 	if tr.PausedBy != "" && tr.Mode != 0 {
 		fmt.Fprintf(&b, " pausedby=%q", tr.PausedBy)
 	}
-	if tr.Stop != "" {
-		fmt.Fprintf(&b, " stop=%q line=%q panel=%s", tr.Stop, tr.StopLine, rectText(tr.StopPanel))
-	}
 	if tr.Title {
 		b.WriteString(" title=true")
 	}
 	if tr.Err != nil {
 		fmt.Fprintf(&b, " err=%q", tr.Err.Error())
-	}
-	b.WriteString("\n")
-	_, _ = t.log.WriteString(b.String())
-	_ = t.log.Flush()
-	t.frames++
-	if own := gap - t.own; tr.Playing && own > t.maxGap {
-		t.maxGap = own
 	}
 
 	step := -1
@@ -125,15 +128,29 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 		t.step = step
 		t.shot = f.at.Add(stepSettle - t.every)
 	}
+	var pictures []string
 	if tr.Err != nil && !t.failed {
 		t.failed = true
-		t.picture(ops, f.size, fmt.Sprintf("%04d-failed", t.n))
+		pictures = append(pictures, fmt.Sprintf("%04d-failed", t.n))
 		t.n++
 	}
-	if f.at.Sub(t.shot) >= t.every && !tr.Title {
-		t.picture(ops, f.size, fmt.Sprintf("%04d-%s", t.n, stepName(tr)))
+	if f.at.Sub(t.shot) >= t.every && !tr.Title && (t.only == nil || t.only[tr.Kind]) {
+		pictures = append(pictures, fmt.Sprintf("%04d-%s", t.n, stepName(tr)))
 		t.n++
 		t.shot = f.at
+	}
+	for _, p := range pictures {
+		fmt.Fprintf(&b, " pic=%s", p)
+	}
+	b.WriteString("\n")
+	_, _ = t.log.WriteString(b.String())
+	_ = t.log.Flush()
+	t.frames++
+	if own := gap - t.own; tr.Playing && own > t.maxGap {
+		t.maxGap = own
+	}
+	for _, p := range pictures {
+		t.picture(ops, f.size, p)
 	}
 	t.own = time.Since(began)
 }
@@ -146,6 +163,8 @@ func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond)
 
 func stepName(tr live.Trace) string {
 	switch {
+	case tr.Playing && tr.Exiting:
+		return fmt.Sprintf("s%02d-%s-out", tr.Step, tr.Kind)
 	case tr.Playing:
 		return fmt.Sprintf("s%02d-%s", tr.Step, tr.Kind)
 	case tr.First:

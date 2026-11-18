@@ -9,6 +9,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 type Lack struct {
@@ -17,10 +18,14 @@ type Lack struct {
 	Had, Now string
 	Keys     []string
 	Fresh    bool
+	Items    bool
 }
 
 func (l Lack) Words() string {
-	if l.Now == "" {
+	switch {
+	case l.Items:
+		return l.Now
+	case l.Now == "":
 		return l.Label
 	}
 	return l.Label + " " + l.Now
@@ -53,7 +58,15 @@ func Diff(had, now core.StartRecord) []Lack {
 		sbLacks = sandbox.StartChanges(hadSB, nowSB)
 	}
 	for _, c := range sbLacks {
-		out = append(out, Lack{Key: "sandbox:" + c.Label, Label: c.Label, Had: c.Before, Now: c.After, Keys: c.Keys})
+		l := Lack{Key: "sandbox:" + c.Label, Label: c.Label, Had: c.Before, Now: c.After, Keys: c.Keys}
+		if len(c.Items) > 0 {
+			names, words := make([]string, len(c.Items)), make([]string, len(c.Items))
+			for i, it := range c.Items {
+				names[i], words[i] = it.Name, it.Words
+			}
+			l.Label, l.Now, l.Items = AndWords(names), AndWords(words), true
+		}
+		out = append(out, l)
 	}
 	if !kind && !sameLines(had.Command, now.Command) {
 		out = append(out, commandLacks(had.Command, now.Command, len(sbLacks) > 0, &out)...)
@@ -163,7 +176,7 @@ func mcpLacks(had, now []core.MCPServerUse) []Lack {
 		n, inNow := find(now, name)
 		switch {
 		case inHad && inNow:
-			if h.Route == n.Route && h.Hash == n.Hash && (h.Why == mcp.WhyBetaOff) == (n.Why == mcp.WhyBetaOff) {
+			if h.Route == n.Route && h.Hash == n.Hash {
 				continue
 			}
 		case inHad && !on(h), inNow && !on(n):
@@ -212,8 +225,18 @@ func Holds(lacks []Lack, key string) bool {
 	})
 }
 
+func AndWords(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
 func keyMatch(pattern, key string) bool {
-	p, k := strings.Split(pattern, "."), strings.Split(key, ".")
+	p, k := spacefile.SplitPath(pattern), spacefile.SplitPath(key)
 	if len(p) != len(k) {
 		return false
 	}

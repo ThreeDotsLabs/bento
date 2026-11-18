@@ -4,8 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
@@ -54,6 +57,7 @@ type Mount struct {
 	Target   string
 	ReadOnly bool
 	Why      string
+	Spare    bool
 }
 
 type VolumeSpec struct {
@@ -149,54 +153,75 @@ type OtherWorktree struct {
 
 func (o OtherWorktree) DotGit() string { return o.Path + "/.git" }
 
+type OtherSpaceFiles struct {
+	Space core.ID
+	Name  string
+	Paths []string
+}
+
 type HomeEntry struct {
 	Name   string
 	Source string
 	Dir    bool
+	Links  []HomeLink
+}
+
+type SkillsFolder struct {
+	At     string
+	Source string
+	Links  []HomeLink
+}
+
+type HomeLink struct {
+	Name, To string
+	Source   string
 }
 
 type Facts struct {
-	GPU                     GPU
-	Agent                   core.AgentKind
-	Kind                    string
-	SpaceID                 core.ID
-	PaneID                  core.ID
-	InstallID               string
-	Main                    string
-	Worktree                string
-	StartDir                string
-	Git                     GitFacts
-	MacHome                 string
-	ClaudeHome              string
-	CodexState              string
-	Home                    []HomeEntry
-	ProjectDir              string
-	ForkProjectDir, ForkDir string
-	SharedConfig            string
-	ClaudeJSON              string
-	AgentsSkills            string
-	DefaultImage            string
-	ImageUser               string
-	ImageHome               string
-	HelperDir               string
-	ClaudeBinDir            string
-	CodexBinDir             string
-	PasteDir                string
-	EmptyFile               string
-	ShellIntegration        string
-	Caches                  []CacheMount
-	SocketGID               string
-	UserName, UserEmail     string
-	GoPrivate               string
-	EngineMemory            int64
-	EngineCPUs              int
-	ReceiverPort            int
-	BentoEnv                []string
-	MacEnv                  func(string) string
-	ToolsVolume             string
-	ToolsPaths              []string
-	ToolsEnv                []string
-	ToolsAt                 map[string]string
+	GPU                 GPU
+	Agent               core.AgentKind
+	Kind                string
+	SpaceID             core.ID
+	SpaceName           string
+	PaneID              core.ID
+	InstallID           string
+	Main                string
+	Worktree            string
+	StartDir            string
+	Git                 GitFacts
+	MacHome             string
+	ClaudeHome          string
+	CodexState          string
+	Home                []HomeEntry
+	Seed                []HomeEntry
+	Conversations       []ConversationFolder
+	SharedConfig        string
+	ClaudeJSON          string
+	Skills              []SkillsFolder
+	DefaultImage        string
+	ImageUser           string
+	ImageHome           string
+	HelperDir           string
+	ClaudeBinDir        string
+	CodexBinDir         string
+	PasteDir            string
+	EmptyFile           string
+	ShellIntegration    string
+	Caches              []CacheMount
+	SocketGID           string
+	UserName, UserEmail string
+	GoPrivate           string
+	EngineMemory        int64
+	EngineCPUs          int
+	ReceiverPort        int
+	BentoEnv            []string
+	MacEnv              func(string) string
+	ToolsVolume         string
+	ToolsPaths          []string
+	ToolsEnv            []string
+	ToolsAt             map[string]string
+	OtherSpaces         []OtherSpaceFiles
+	OtherSpacesMissing  []string
 }
 
 type CacheMount struct {
@@ -267,7 +292,11 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	p.Cmd = []string{kind}
 
 	p.worktree(sb, f)
-	p.home(sb, f)
+	if kind == KindAgent {
+		p.otherSpaces(f)
+	}
+	live := p.home(sb, f)
+	p.skills(sb, f)
 	p.caches(sb, f)
 	for _, dir := range sb.Folders {
 		dir = strings.Trim(path.Clean("/"+dir), "/")
@@ -291,14 +320,14 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 		p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: f.ToolsVolume, Target: ToolsDir, ReadOnly: true, Why: "the space's tools, from the store every space shares"})
 	}
 	if kind == KindShell && f.ShellIntegration != "" {
-		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ShellIntegration, Target: ShellDir, ReadOnly: true, Why: "bento's shell integration: how each command ended"})
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ShellIntegration, Target: ShellDir, ReadOnly: true, Why: "bento's shell integration: how each command ended", Spare: true})
 	}
 	for _, m := range sb.Mounts {
-		target := m.Target
-		if target == "" {
-			target = m.Source
-		}
-		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: m.Source, Target: target, ReadOnly: m.ReadOnly, Why: "an extra folder you allowed"})
+		source, target := m.Paths(f.MacHome, p.Home)
+		p.Mounts = slices.DeleteFunc(p.Mounts, func(x Mount) bool {
+			return x.Target == target && x.Kind == Bind && x.ReadOnly && strings.HasPrefix(x.Target, p.Home+"/")
+		})
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: source, Target: target, ReadOnly: m.ReadOnly, Why: "an extra folder you allowed"})
 	}
 	if sb.Docker == core.DockerSocket {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: SocketPath, Target: SocketPath, Why: "your Docker's socket"})
@@ -306,6 +335,8 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 			p.GroupAdd = append(p.GroupAdd, f.SocketGID)
 		}
 	}
+	p.linkTargets(live, f.Home)
+	p.skillLinks(sb, f)
 
 	p.env(sb, f)
 	for _, s := range sb.Secrets {
@@ -472,6 +503,20 @@ func (p *Plan) others(sb core.Sandbox, f Facts) {
 	}
 }
 
+func (p *Plan) otherSpaces(f Facts) {
+	for _, o := range f.OtherSpaces {
+		for _, dir := range o.Paths {
+			if dir == f.Worktree {
+				continue
+			}
+			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: dir, Target: dir, ReadOnly: true, Why: o.Name + "'s files, read-only (Your other spaces)"})
+		}
+	}
+	for _, m := range f.OtherSpacesMissing {
+		p.Notes = append(p.Notes, m)
+	}
+}
+
 func (p *Plan) pin() {
 	at := map[string]Mount{}
 	for _, m := range p.Mounts {
@@ -505,7 +550,7 @@ func (p *Plan) pin() {
 	}
 }
 
-func (p *Plan) home(sb core.Sandbox, f Facts) {
+func (p *Plan) home(sb core.Sandbox, f Facts) string {
 	if f.Agent == core.AgentCodex {
 		home := volumeName(f.InstallID, f.SpaceID, "home", "")
 		p.volume(VolumeSpec{Name: home, Owned: true})
@@ -515,7 +560,7 @@ func (p *Plan) home(sb core.Sandbox, f Facts) {
 		for _, e := range f.Home {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: codex + "/" + e.Name, ReadOnly: true, Why: "your " + e.Name + ", live"})
 		}
-		return
+		return codex
 	}
 	switch sb.Home {
 	case core.HomeLive:
@@ -527,14 +572,8 @@ func (p *Plan) home(sb core.Sandbox, f Facts) {
 		for _, e := range f.Home {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: claude + "/" + e.Name, ReadOnly: true, Why: "your " + e.Name + ", live"})
 		}
-		if f.ProjectDir != "" {
-			dir := claude + "/projects/" + ProjectDirName(f.StartDir)
-			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ProjectDir, Target: dir, Why: "this worktree's transcripts, shared with the Mac"})
-		}
-		if f.ForkProjectDir != "" && f.ForkDir != "" && ProjectDirName(f.ForkDir) != ProjectDirName(f.StartDir) {
-			dir := claude + "/projects/" + ProjectDirName(f.ForkDir)
-			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ForkProjectDir, Target: dir, Why: "the transcripts of the worktree its conversation comes from, shared with the Mac"})
-		}
+		p.conversations(claude, f)
+		return claude
 	case core.HomeShared:
 		claude := p.Home + "/.claude"
 		if f.SharedConfig != "" {
@@ -542,19 +581,94 @@ func (p *Plan) home(sb core.Sandbox, f Facts) {
 		} else {
 			p.volume(VolumeSpec{Name: "claude_config"})
 			p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: "claude_config", Target: claude, Why: "the shared Claude Code volume"})
+			for _, e := range f.Seed {
+				p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: p.Home + "/.claude-host/" + e.Name, ReadOnly: true, Why: "your " + e.Name + ", to seed the volume"})
+			}
+			if len(f.Conversations) > 0 {
+				p.Prepare = append(p.Prepare, Prepared{Path: claude + "/projects"})
+			}
 		}
-		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeHome, Target: p.Home + "/.claude-host", ReadOnly: true, Why: "your ~/.claude, to seed the volume"})
 		if f.ClaudeJSON != "" {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeJSON, Target: p.Home + "/.claude.json.host", ReadOnly: true, Why: "a snapshot of your ~/.claude.json"})
 		}
-		if f.AgentsSkills != "" {
-			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.AgentsSkills, Target: claude + "/skills", ReadOnly: true, Why: "your ~/.agents/skills"})
-		}
+		p.conversations(claude, f)
 	case core.HomeNone:
 		home := volumeName(f.InstallID, f.SpaceID, "home", "")
 		p.volume(VolumeSpec{Name: home, Owned: true})
 		p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: home, Target: p.Home, Why: "the agent's home, per space"})
 	}
+	return ""
+}
+
+func (p *Plan) conversations(claude string, f Facts) {
+	for _, c := range f.Conversations {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: c.Path, Target: claude + "/projects/" + c.Name,
+			Why: ConversationsWhy(c.Of, f.SpaceName), Spare: c.Of == OfAWorktree || c.Of == OfARemovedWorktree})
+	}
+}
+
+func (p *Plan) skills(sb core.Sandbox, f Facts) {
+	claude := f.Agent != core.AgentCodex
+	if sb.Skills == core.SkillsOff {
+		if claude && sb.Home == core.HomeShared {
+			p.Mounts = append(p.Mounts, Mount{Kind: Tmpfs, Target: p.Home + "/.claude/skills", ReadOnly: true, Why: "skills from your home folder off: the copy's hidden"})
+		}
+		return
+	}
+	ro, mode := sb.Skills != core.SkillsWrite, "read-only"
+	if !ro {
+		mode = "writable"
+	}
+	ownHome := !claude || sb.Home != core.HomeShared
+	for _, s := range f.Skills {
+		at := p.Home + "/" + s.At
+		if ownHome {
+			if dir := path.Dir(at); dir != p.Home && !slices.Contains(p.Prepare, Prepared{Path: dir}) && !p.mounted(dir) {
+				p.Prepare = append(p.Prepare, Prepared{Path: dir})
+			}
+		}
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: s.Source, Target: at, ReadOnly: ro, Why: "your skills (~/" + s.At + "), " + mode})
+	}
+}
+
+func (p *Plan) skillLinks(sb core.Sandbox, f Facts) {
+	if sb.Skills == core.SkillsOff {
+		return
+	}
+	for _, s := range f.Skills {
+		p.linkMounts(p.Home+"/"+s.At, "skills", s.Links, sb.Skills != core.SkillsWrite)
+	}
+}
+
+func (p *Plan) linkTargets(live string, home []HomeEntry) {
+	if live == "" {
+		return
+	}
+	for _, e := range home {
+		p.linkMounts(live+"/"+e.Name, e.Name, e.Links, true)
+	}
+}
+
+func (p *Plan) linkMounts(dir, name string, links []HomeLink, ro bool) {
+	for _, l := range links {
+		at := l.To
+		if !path.IsAbs(at) {
+			at = path.Join(dir, at)
+		}
+		if p.mounted(at) {
+			continue
+		}
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: l.Source, Target: at, ReadOnly: ro, Why: "your " + name + "/" + l.Name + ", where its link leads", Spare: true})
+	}
+}
+
+func (p *Plan) mounted(at string) bool {
+	for _, m := range p.Mounts {
+		if m.Target != p.Home && (at == m.Target || strings.HasPrefix(at, m.Target+"/")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *Plan) caches(sb core.Sandbox, f Facts) {
@@ -673,14 +787,41 @@ func VolumeName(install string, space core.ID, what, extra string) string {
 
 func depth(p string) int { return strings.Count(strings.TrimRight(p, "/"), "/") }
 
+const maxProjectDirName = 200
+
 func ProjectDirName(dir string) string {
-	b := []byte(dir)
-	for i, c := range b {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-			b[i] = '-'
+	name := dashed(dir)
+	if len(name) <= maxProjectDirName {
+		return name
+	}
+	return name[:maxProjectDirName] + "-" + projectDirHash(dir)
+}
+
+func dashed(dir string) string {
+	var b strings.Builder
+	for _, r := range dir {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			b.WriteString("--")
+		default:
+			b.WriteByte('-')
 		}
 	}
-	return string(b)
+	return b.String()
+}
+
+func projectDirHash(dir string) string {
+	var h int32
+	for _, u := range utf16.Encode([]rune(dir)) {
+		h = h<<5 - h + int32(u)
+	}
+	v := int64(h)
+	if v < 0 {
+		v = -v
+	}
+	return strconv.FormatInt(v, 36)
 }
 
 func shortHash(s string) string {

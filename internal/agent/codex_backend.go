@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,7 +34,7 @@ type SessionSnapshot struct {
 type CodexSnapshot = SessionSnapshot
 
 type SessionController interface {
-	Deliver(context.Context, string) error
+	Deliver(ctx context.Context, text string, images ...string) error
 	Snapshot() SessionSnapshot
 	BackgroundCommands(context.Context) ([]string, error)
 	Close() error
@@ -369,7 +370,7 @@ func (l Launch) codexBackendOptions(endpoint string, overrides []string) term.Op
 	if shell == "" {
 		shell = defaultShell(l.Files)
 	}
-	return term.Options{Command: shell, Args: []string{"-lc", "umask 077; " + l.macKey().Prelude() + line}, Env: l.env(), Dir: l.Dir}
+	return term.Options{Command: shell, Args: []string{"-lc", "umask 077; " + l.MacKey().Prelude() + line}, Env: l.env(), Dir: l.Dir}
 }
 
 func codexDeferredMCPOverride(o string) bool {
@@ -649,12 +650,12 @@ func (b *CodexBackend) followNativeThread(result json.RawMessage, fresh bool) {
 	}
 }
 
-func (b *CodexBackend) Deliver(ctx context.Context, text string) error {
+func (b *CodexBackend) Deliver(ctx context.Context, text string, images ...string) error {
 	s := b.Snapshot()
 	if !s.Connected {
 		return errors.New("Codex's session controls are disconnected")
 	}
-	params := map[string]any{"threadId": s.ThreadID, "input": []map[string]any{{"type": "text", "text": text, "text_elements": []any{}}}}
+	params := map[string]any{"threadId": s.ThreadID, "input": codexInput(text, images)}
 	method := "turn/start"
 	if s.TurnID != "" {
 		method, params["expectedTurnId"] = "turn/steer", s.TurnID
@@ -770,4 +771,25 @@ func codexThreadMethod(l Launch) (method, threadID string) {
 		return "thread/resume", l.SessionID
 	}
 	return "thread/start", ""
+}
+
+func codexInput(text string, images []string) []map[string]any {
+	elements := []any{}
+	for i := range images {
+		token := "[Image #" + strconv.Itoa(i+1) + "]"
+		for at := 0; ; {
+			j := strings.Index(text[at:], token)
+			if j < 0 {
+				break
+			}
+			start := at + j
+			elements = append(elements, map[string]any{"byteRange": map[string]any{"start": start, "end": start + len(token)}, "placeholder": token})
+			at = start + len(token)
+		}
+	}
+	input := []map[string]any{{"type": "text", "text": text, "text_elements": elements}}
+	for _, path := range images {
+		input = append(input, map[string]any{"type": "localImage", "path": path})
+	}
+	return input
 }

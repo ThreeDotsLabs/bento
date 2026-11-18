@@ -24,10 +24,12 @@ type Caller struct {
 	ProjectReader bool
 	ID            core.ID
 	Access        core.AgentAccess
-	MCPOff        bool
+	Terminals     core.AgentTerminals
 	SpaceToolsOff bool
-	Configure     bool
-	Catalogue     bool
+	Kind          core.AgentKind
+	Sandbox       core.SandboxType
+	Home          core.HomeMode
+	Skills        core.SkillsMode
 }
 
 func (c Caller) Agent() bool { return c.ID != core.CallerConcierge }
@@ -35,9 +37,10 @@ func (c Caller) Agent() bool { return c.ID != core.CallerConcierge }
 type Handler func(ctx context.Context, caller Caller, tool string, args json.RawMessage) (any, error)
 
 type Server struct {
-	Handle       Handler
-	Instructions string
-	Every        time.Duration
+	Handle          Handler
+	Instructions    string
+	InstructionsFor func(Caller) string
+	Every           time.Duration
 }
 
 type waitKey struct{}
@@ -45,6 +48,10 @@ type waitKey struct{}
 func WaitOf(ctx context.Context) (mcp.Waiting, bool) {
 	w, ok := ctx.Value(waitKey{}).(mcp.Waiting)
 	return w, ok
+}
+
+func Holding(ctx context.Context, say func(words string)) context.Context {
+	return context.WithValue(ctx, waitKey{}, mcp.Waiting(say))
 }
 
 func (s *Server) Serve(w http.ResponseWriter, req *http.Request, caller Caller) {
@@ -179,8 +186,12 @@ func (s *Server) one(ctx context.Context, caller Caller, msg json.RawMessage) (r
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": ServerName, "title": "bento", "version": "1"},
 		}
-		if s.Instructions != "" {
-			result["instructions"] = s.Instructions
+		instructions := s.Instructions
+		if s.InstructionsFor != nil {
+			instructions = s.InstructionsFor(caller)
+		}
+		if instructions != "" {
+			result["instructions"] = instructions
 		}
 		return ok(result)
 	case "ping":
@@ -199,17 +210,10 @@ func (s *Server) one(ctx context.Context, caller Caller, msg json.RawMessage) (r
 		if err := json.Unmarshal(r.Params, &p); err != nil {
 			return errorResponse(r.ID, codeInvalidParams, err.Error()), true
 		}
-		if p.Name == RetiredShip {
-			return ok(map[string]any{"content": []map[string]any{{"type": "text", "text": ShipSplit}}, "isError": true})
+		if _, found := LookupFor(caller, p.Name); !found && p.Name != RetiredShip {
+			return errorResponse(r.ID, codeInvalidParams, UnknownTool(caller, p.Name).Error()), true
 		}
-		_, found := LookupFor(caller, p.Name)
-		if !found {
-			return errorResponse(r.ID, codeInvalidParams, "unknown tool "+p.Name), true
-		}
-		if len(p.Arguments) == 0 || string(p.Arguments) == "null" {
-			p.Arguments = json.RawMessage("{}")
-		}
-		return ok(s.call(ctx, caller, p.Name, p.Arguments))
+		return ok(s.Call(ctx, caller, p.Name, p.Arguments).content())
 	case "resources/list":
 		return ok(map[string]any{"resources": []any{}})
 	case "prompts/list":
@@ -218,7 +222,29 @@ func (s *Server) one(ctx context.Context, caller Caller, msg json.RawMessage) (r
 	return errorResponse(r.ID, codeNoMethod, "method not found: "+r.Method), true
 }
 
-func (s *Server) call(ctx context.Context, caller Caller, name string, args json.RawMessage) map[string]any {
+type Result struct {
+	Text    string
+	IsError bool
+}
+
+func (r Result) content() map[string]any {
+	out := map[string]any{"content": []map[string]any{{"type": "text", "text": r.Text}}}
+	if r.IsError {
+		out["isError"] = true
+	}
+	return out
+}
+
+func (s *Server) Call(ctx context.Context, caller Caller, name string, args json.RawMessage) Result {
+	if name == RetiredShip {
+		return Result{Text: ShipSplit, IsError: true}
+	}
+	if _, found := LookupFor(caller, name); !found {
+		return Result{Text: UnknownTool(caller, name).Error(), IsError: true}
+	}
+	if len(args) == 0 || string(args) == "null" {
+		args = json.RawMessage("{}")
+	}
 	if s.Handle == nil {
 		return toolError(errors.New("the app is not ready"))
 	}
@@ -239,14 +265,11 @@ func (s *Server) call(ctx context.Context, caller Caller, name string, args json
 		}
 		text = string(b)
 	}
-	return map[string]any{"content": []map[string]any{{"type": "text", "text": text}}}
+	return Result{Text: text}
 }
 
-func toolError(err error) map[string]any {
-	return map[string]any{
-		"content": []map[string]any{{"type": "text", "text": err.Error()}},
-		"isError": true,
-	}
+func toolError(err error) Result {
+	return Result{Text: err.Error(), IsError: true}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

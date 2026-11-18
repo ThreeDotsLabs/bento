@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 )
 
 type markChoice struct {
@@ -222,7 +223,7 @@ type reviewTable struct {
 func (t reviewTable) set() review.PatternSet {
 	all := make([]review.Pattern, 0, len(t.own)+len(t.rest))
 	for _, p := range t.own {
-		all = append(all, review.Pattern{Glob: p.Glob, Is: review.Is(p.Is), From: sourceOf(p.Layer)})
+		all = append(all, review.Pattern{Glob: p.Glob, Is: review.Is(p.Is), From: settingsview.SourceOf(p.Layer)})
 	}
 	return review.NewPatternSet(append(all, t.rest...), t.disabled)
 }

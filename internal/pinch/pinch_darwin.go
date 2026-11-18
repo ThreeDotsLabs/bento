@@ -26,7 +26,11 @@ package pinch
 //}
 import "C"
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
+)
 
 var (
 	mu   sync.Mutex
@@ -58,6 +62,6 @@ func pinched(m float64) {
 	w := wake
 	mu.Unlock()
 	if w != nil {
-		w()
+		crash.Go("redrawing after a pinch", w)
 	}
 }

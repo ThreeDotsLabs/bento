@@ -10,94 +10,78 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-type noteMoving struct{ wt, thread core.ID }
-
-func (u *UI) threadTarget(wt core.Worktree, t core.Thread) reviewTarget {
+func (u *UI) ThreadTarget(wt core.Worktree, t core.Thread) uiview.ReviewTarget {
 	if card, ok := u.state.ShipShown(wt.ID); ok && card.Open() {
-		if ag := u.callerOf(card); ag != "" {
-			return reviewTarget{agent: ag}
+		if ag := u.CallerOf(card); ag != "" {
+			return uiview.ReviewTarget{Agent: ag}
 		}
 	}
-	return u.targetFor(wt, t.Path)
+	return u.TargetFor(wt, t.Path)
 }
 
-func (u *UI) noteFor(wt core.Worktree, c *composerState) (reviewTarget, bool) {
-	t := reviewTarget{agent: c.agent}
-	if t.agent == "" && strings.HasPrefix(c.seg, "ship:") {
+func (u *UI) NoteFor(wt core.Worktree, c *codeview.ComposerState) (uiview.ReviewTarget, bool) {
+	t := uiview.ReviewTarget{Agent: c.Agent}
+	if t.Agent == "" && strings.HasPrefix(c.Seg, "ship:") {
 		if card, ok := u.state.ShipShown(wt.ID); ok {
-			t.agent = u.callerOf(card)
+			t.Agent = u.CallerOf(card)
 		}
 	}
-	if t.agent == "" {
-		t = u.targetFor(wt, c.path)
+	if t.Agent == "" {
+		t = u.TargetFor(wt, c.Path)
 	}
-	if t.agent == "" {
+	if t.Agent == "" {
 		return t, false
 	}
-	_, ok := u.state.WaitingCard(t.agent, wt.ID)
+	_, ok := u.state.WaitingCard(t.Agent, wt.ID)
 	return t, ok
 }
 
-func (u *UI) agentName(id core.ID) string {
+func (u *UI) AgentName(id core.ID) string {
 	if ag, ok := u.state.Agent(id); ok && ag.Name != "" {
 		return ag.Name
 	}
 	return "the agent"
 }
 
-func (u *UI) noteTitle(wt core.Worktree, c *composerState, toCard bool) string {
-	on := noteOnWords(c.ctx, c.path, c.start, c.end)
+func (u *UI) NoteTitle(wt core.Worktree, c *codeview.ComposerState, toCard bool) string {
+	on := codeview.NoteOnWords(c.Ctx, c.Path, c.Start, c.End)
 	if toCard {
-		t, _ := u.noteFor(wt, c)
-		return "Note for " + u.agentName(t.agent) + " · " + on
+		t, _ := u.NoteFor(wt, c)
+		return "Note for " + u.AgentName(t.Agent) + " · " + on
 	}
-	if c.ctx.Kind == core.ContextCard {
-		return "Note on " + core.CardPlaceWords(c.ctx)
+	if c.Ctx.Kind == core.ContextCard {
+		return "Note on " + core.CardPlaceWords(c.Ctx)
 	}
 	return "Comment on " + on
 }
 
-func quotesText(ctx core.ThreadContext, quote []string) bool {
-	return len(quote) > 0 && (ctx.Kind != core.ContextCard || ctx.Field != "")
-}
-
-func suggestionFrom(quote []string) string {
-	return strings.ReplaceAll(strings.Join(quote, "\n"), "\t", "    ")
-}
-
-func noteOnWords(ctx core.ThreadContext, path string, start, end int) string {
-	switch {
-	case ctx.Kind == core.ContextCard:
-		return core.CardPlaceWords(ctx)
-	case end > start:
-		return fmt.Sprintf("lines %d–%d", start, end)
-	}
-	return fmt.Sprintf("line %d", start)
-}
-
-func (u *UI) noteOnStep(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) {
-	c, ok := u.placeComposer(composerState{ctx: core.ThreadContext{Kind: core.ContextCard, Ref: it.RefOf()}, quote: []string{it.Title}, card: card.ID, agent: u.callerOf(card),
-		cardOnly: !u.notesToBatch(card)})
+func (u *UI) NoteOnStep(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) {
+	c, ok := u.PlaceComposer(codeview.ComposerState{Ctx: core.ThreadContext{Kind: core.ContextCard, Ref: it.RefOf()}, Quote: []string{it.Title}, Card: card.ID, Agent: u.CallerOf(card),
+		CardOnly: !u.NotesToBatch(card)})
 	if !ok {
 		return
 	}
-	if c.cardOnly && it.Suggestion != "" {
-		setEditorText(&c.editor, it.Suggestion)
-		c.editing = true
+	if c.CardOnly && it.Suggestion != "" {
+		kit.SetEditorText(&c.Editor, it.Suggestion)
+		c.Editing = true
 	}
-	gtx.Execute(key.FocusCmd{Tag: &c.editor})
+	gtx.Execute(key.FocusCmd{Tag: &c.Editor})
 }
 
-func (u *UI) noteOnHoveredStep(wt core.Worktree, card core.ApprovalCard, view string) {
+func (u *UI) NoteOnHoveredStep(wt core.Worktree, card core.ApprovalCard, view string) {
 	if !card.Open() || core.IsShipCaller(card.Caller) {
 		return
 	}
-	ref := u.shipOf(card.ID).hoverStep
-	if ref == "" && u.sendBackShows(card) {
-		u.openSendBack(card)
+	ref := u.ShipOf(card.ID).HoverStep
+	if ref == "" && u.SendBackShows(card) {
+		u.OpenSendBack(card)
 		return
 	}
 	for _, it := range card.Items {
@@ -105,30 +89,36 @@ func (u *UI) noteOnHoveredStep(wt core.Worktree, card core.ApprovalCard, view st
 			continue
 		}
 		if ref == "" || it.RefOf() == ref {
-			u.placeComposer(composerState{ctx: core.ThreadContext{Kind: core.ContextCard, Ref: it.RefOf()}, quote: []string{it.Title}, card: card.ID, agent: u.callerOf(card)})
+			u.PlaceComposer(codeview.ComposerState{Ctx: core.ThreadContext{Kind: core.ContextCard, Ref: it.RefOf()}, Quote: []string{it.Title}, Card: card.ID, Agent: u.CallerOf(card)})
 			return
 		}
 	}
 }
 
-func (u *UI) noteOnCard(gtx layout.Context, card core.ApprovalCard) {
-	c, ok := u.placeComposer(composerState{ctx: core.ThreadContext{Kind: core.ContextCard}, quote: []string{u.cardTitle(card)}, card: card.ID, agent: u.callerOf(card),
-		cardOnly: !u.notesToBatch(card)})
-	if !ok {
-		return
+func (u *UI) NoteOnCard(gtx layout.Context, card core.ApprovalCard) {
+	if c, ok := u.cardNoteComposer(card); ok {
+		gtx.Execute(key.FocusCmd{Tag: &c.Editor})
 	}
-	if c.cardOnly && card.Suggestion != "" {
-		setEditorText(&c.editor, card.Suggestion)
-		c.editing = true
-	}
-	gtx.Execute(key.FocusCmd{Tag: &c.editor})
 }
 
-func (u *UI) sendCardNote(c *composerState, now bool) {
-	card, ok := u.state.Card(c.card)
-	body := strings.TrimSpace(c.editor.Text())
-	if c.suggesting {
-		if w := strings.TrimSpace(c.suggestion.Text()); w != "" {
+func (u *UI) cardNoteComposer(card core.ApprovalCard) (*codeview.ComposerState, bool) {
+	c, ok := u.PlaceComposer(codeview.ComposerState{Ctx: core.ThreadContext{Kind: core.ContextCard}, Quote: []string{u.CardTitle(card)}, Card: card.ID, Agent: u.CallerOf(card),
+		CardOnly: !u.NotesToBatch(card)})
+	if !ok {
+		return nil, false
+	}
+	if c.CardOnly && card.Suggestion != "" {
+		kit.SetEditorText(&c.Editor, card.Suggestion)
+		c.Editing = true
+	}
+	return c, true
+}
+
+func (u *UI) SendCardNote(c *codeview.ComposerState, now bool) {
+	card, ok := u.state.Card(c.Card)
+	body := strings.TrimSpace(c.Editor.Text())
+	if c.Suggesting {
+		if w := strings.TrimSpace(c.Suggestion.Text()); w != "" {
 			body = strings.TrimSpace(body + "\n\nSuggested wording:\n" + w)
 		}
 	}
@@ -136,91 +126,91 @@ func (u *UI) sendCardNote(c *composerState, now bool) {
 		return
 	}
 	if card.MCP {
-		threads, _ := u.cardBatch(card)
+		threads, _ := u.CardBatch(card)
 		u.sink.Push(core.ReviseCard{CardID: card.ID, Note: body, Threads: threads, At: u.now})
-		u.closeComposer()
+		u.CloseComposer()
 		return
 	}
 	item, had := core.ID(""), card.Suggestion
-	if c.ctx.Ref != "" {
+	if c.Ctx.Ref != "" {
 		for _, it := range card.Items {
-			if it.RefOf() == c.ctx.Ref {
+			if it.RefOf() == c.Ctx.Ref {
 				item, had = it.ID, it.Suggestion
 			}
 		}
 	}
 	text := body
-	if had != "" && !c.editing {
+	if had != "" && !c.Editing {
 		text = had + "\n\n" + body
 	}
 	u.sink.Push(core.SuggestChange{CardID: card.ID, ItemID: item, Text: text})
 	if now {
 		u.sink.Push(core.ReviseCard{CardID: card.ID, At: u.now})
 	}
-	u.closeComposer()
+	u.CloseComposer()
 }
 
-func (u *UI) composerChord(gtx layout.Context, wt core.Worktree, send bool) bool {
-	c := &u.review.composer
-	if !c.open || !gtx.Source.Focused(&c.editor) && !gtx.Source.Focused(&c.suggestion) {
+func (u *UI) ComposerChord(gtx layout.Context, wt core.Worktree, send bool) bool {
+	c := &u.review.Composer
+	if !c.Open || !gtx.Source.Focused(&c.Editor) && !gtx.Source.Focused(&c.Suggestion) {
 		return false
 	}
-	if c.cardOnly {
-		u.sendCardNote(c, send)
+	if c.CardOnly {
+		u.SendCardNote(c, send)
 		return true
 	}
-	if send && c.sendBack {
-		u.sendBackNow(wt)
+	if send && c.SendBack {
+		u.SendBackNow(wt)
 		return true
 	}
 	if send {
-		target, _ := u.noteFor(wt, c)
-		u.sendComposer(wt, target, u.sendMode())
+		target, _ := u.NoteFor(wt, c)
+		u.SendComposer(wt, target, u.SendMode())
 	} else {
-		u.sendComposer(wt, reviewTarget{}, core.AddToBatch)
+		u.SendComposer(wt, uiview.ReviewTarget{}, core.AddToBatch)
 	}
 	return true
 }
 
-func (u *UI) reviseIsNote(card core.ApprovalCard) bool {
-	return card.Caller != core.CallerStart && !core.IsShipCaller(card.Caller)
+func (u *UI) ReviseIsNote(card core.ApprovalCard) bool {
+	return card.Caller != core.CallerStart && !core.IsShipCaller(card.Caller) && !card.Ask
 }
 
-func (u *UI) notesToBatch(card core.ApprovalCard) bool {
-	return card.WorktreeID != "" && !card.MCP && u.callerOf(card) != ""
+func (u *UI) NotesToBatch(card core.ApprovalCard) bool {
+	return card.WorktreeID != "" && !card.MCP && u.CallerOf(card) != ""
 }
 
-func (u *UI) cardHasNotes(card core.ApprovalCard) bool {
-	if !u.notesToBatch(card) {
+func (u *UI) CardHasNotes(card core.ApprovalCard) bool {
+	if !u.NotesToBatch(card) {
 		return card.Suggestion != ""
 	}
-	return len(u.cardNotes(card.WorktreeID, "")) > 0
+	return len(u.CardNotes(card.WorktreeID, "")) > 0
 }
 
-func (u *UI) cardNoteBox(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
+func (u *UI) CardNoteBox(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
 	var rows []layout.FlexChild
-	wt, inWorktree := u.worktreeByID(card.WorktreeID)
-	if u.notesToBatch(card) && inWorktree {
-		for _, t := range u.cardNotes(wt.ID, "") {
+	wt, inWorktree := u.WorktreeByID(card.WorktreeID)
+	if u.NotesToBatch(card) && inWorktree {
+		for _, t := range u.CardNotes(wt.ID, "") {
 			t := t
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.layoutThreadIn(gtx, wt, t, int(u.frameN), false)
+				return u.LayoutThreadIn(gtx, wt, t, int(u.frameN), false)
 			}))
 		}
 	} else {
 		wt = core.Worktree{}
-		if card.Suggestion != "" && !u.noteHere(card, "card") {
-			w := u.cardWidgets(card.ID)
+		if card.Suggestion != "" && !u.NoteHere(card, "card") {
+			w := u.CardWidgets(card.ID)
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.keptNote(gtx, "card:"+string(card.Caller)+":card-note", "Your note on the card", card.Suggestion, &w.noteEdit, &w.noteDelete,
-					func(gtx layout.Context) { u.noteOnCard(gtx, card) },
+				return u.keptNote(gtx, "card:"+string(card.Caller)+":card-note", "Your note on the card", card.Suggestion, &w.NoteEdit, &w.NoteDelete,
+					func(gtx layout.Context) { u.NoteOnCard(gtx, card) },
 					func() { u.sink.Push(core.SuggestChange{CardID: card.ID}) })
 			}))
 		}
 	}
-	if u.noteHere(card, "card") {
+	if u.NoteHere(card, "card") {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.layoutComposer(gtx, wt)
+			return u.LayoutComposer(gtx, wt)
 		}))
 	}
 	if len(rows) == 0 {
@@ -240,99 +230,99 @@ func (u *UI) keptNote(gtx layout.Context, id, head, text string, edit, del *widg
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, head+": "+text)
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, head+": "+text)
 			l.MaxLines = 3
-			return u.area(id, l.Layout)(gtx)
+			return u.Area(id, l.Layout)(gtx)
 		}),
-		hspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.link(gtx, edit, id+":edit", "Edit") }),
-		hspace(8),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.link(gtx, del, id+":delete", "Delete") }),
+		kit.Hspace(8),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, edit, id+":edit", "Edit") }),
+		kit.Hspace(8),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, del, id+":delete", "Delete") }),
 	)
 }
 
-func (u *UI) rowNoteBox(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) layout.Dimensions {
-	wt, ok := u.worktreeByID(card.WorktreeID)
-	if !u.notesToBatch(card) || !ok {
-		if !u.noteHere(card, it.RefOf()) {
+func (u *UI) RowNoteBox(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) layout.Dimensions {
+	wt, ok := u.WorktreeByID(card.WorktreeID)
+	if !u.NotesToBatch(card) || !ok {
+		if !u.NoteHere(card, it.RefOf()) {
 			return layout.Dimensions{}
 		}
-		return u.layoutComposer(gtx, core.Worktree{})
+		return u.LayoutComposer(gtx, core.Worktree{})
 	}
 	var rows []layout.FlexChild
-	for _, t := range u.cardNotes(wt.ID, it.RefOf()) {
+	for _, t := range u.CardNotes(wt.ID, it.RefOf()) {
 		t := t
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.layoutThreadIn(gtx, wt, t, int(u.frameN), false)
+			return u.LayoutThreadIn(gtx, wt, t, int(u.frameN), false)
 		}))
 	}
-	if u.noteHere(card, it.RefOf()) {
+	if u.NoteHere(card, it.RefOf()) {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.layoutComposer(gtx, wt)
+			return u.LayoutComposer(gtx, wt)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func (u *UI) callerOf(card core.ApprovalCard) core.ID {
+func (u *UI) CallerOf(card core.ApprovalCard) core.ID {
 	if ag, ok := u.state.AgentForPane(card.Caller); ok {
 		return ag.ID
 	}
 	return ""
 }
 
-func (u *UI) noteHere(card core.ApprovalCard, ref string) bool {
-	c := &u.review.composer
-	if !c.open || c.ctx.Kind != core.ContextCard || c.card != card.ID {
+func (u *UI) NoteHere(card core.ApprovalCard, ref string) bool {
+	c := &u.review.Composer
+	if !c.Open || c.Ctx.Kind != core.ContextCard || c.Card != card.ID {
 		return false
 	}
 	if ref == "card" {
-		return c.ctx.Ref == ""
+		return c.Ctx.Ref == ""
 	}
-	return c.ctx.Ref == ref
+	return c.Ctx.Ref == ref
 }
 
-func (u *UI) keepNote(wt core.Worktree, c *composerState) {
-	if c.pane != "" || c.cardOnly || wt.ID == "" {
+func (u *UI) KeepNote(wt core.Worktree, c *codeview.ComposerState) {
+	if c.Pane != "" || c.CardOnly || wt.ID == "" {
 		return
 	}
 	suggestion := ""
-	if c.suggesting {
-		suggestion = c.suggestion.Text()
+	if c.Suggesting {
+		suggestion = c.Suggestion.Text()
 	}
-	text := c.editor.Text()
+	text := c.Editor.Text()
 	key := text + "\x00" + suggestion
-	if key == c.kept {
+	if key == c.Kept {
 		return
 	}
-	first := c.kept == ""
-	c.kept = key
+	first := c.Kept == ""
+	c.Kept = key
 	if first && strings.TrimSpace(text) == "" && strings.TrimSpace(suggestion) == "" {
 		return
 	}
 	u.sink.Push(core.SetNoteDraft{WorktreeID: wt.ID, Draft: &core.NoteDraft{
-		Context: c.ctx, Path: c.path, HunkID: c.hunkID, Start: c.start, End: c.end, Side: c.side,
-		Quote: c.quote, Before: c.before, After: c.after, Place: c.seg, Text: text, Suggestion: suggestion,
+		Context: c.Ctx, Path: c.Path, HunkID: c.HunkID, Start: c.Start, End: c.End, Side: c.Side,
+		Quote: c.Quote, Before: c.Before, After: c.After, Place: c.Seg, Text: text, Suggestion: suggestion,
 	}})
 }
 
-func (u *UI) forgetNote(wt core.ID) {
-	if w, ok := u.worktreeByID(wt); ok && w.Review.Note != nil {
+func (u *UI) ForgetNote(wt core.ID) {
+	if w, ok := u.WorktreeByID(wt); ok && w.Review.Note != nil {
 		u.sink.Push(core.SetNoteDraft{WorktreeID: wt})
 	}
 }
 
-func (u *UI) restoreNote(wt core.Worktree, view string, card core.ApprovalCard) bool {
+func (u *UI) RestoreNote(wt core.Worktree, view string, card core.ApprovalCard) bool {
 	key := string(wt.ID) + "\x00" + view
-	if u.review.restored[key] {
+	if u.review.Restored[key] {
 		return false
 	}
-	if u.review.restored == nil {
-		u.review.restored = map[string]bool{}
+	if u.review.Restored == nil {
+		u.review.Restored = map[string]bool{}
 	}
-	u.review.restored[key] = true
+	u.review.Restored[key] = true
 	d := wt.Review.Note
-	if d == nil || u.review.composer.open {
+	if d == nil || u.review.Composer.Open {
 		return false
 	}
 	switch {
@@ -341,25 +331,25 @@ func (u *UI) restoreNote(wt core.Worktree, view string, card core.ApprovalCard) 
 	default:
 		return false
 	}
-	next := composerState{ctx: d.Context, path: d.Path, hunkID: d.HunkID, start: d.Start, end: d.End, side: d.Side, quote: d.Quote, anchor: -1, seg: d.Place}
+	next := codeview.ComposerState{Ctx: d.Context, Path: d.Path, HunkID: d.HunkID, Start: d.Start, End: d.End, Side: d.Side, Quote: d.Quote, Anchor: -1, Seg: d.Place}
 	if view == "ship" && card.ID != "" {
-		next.agent = u.callerOf(card)
+		next.Agent = u.CallerOf(card)
 		if d.Context.Kind == core.ContextCard {
-			next.card = card.ID
+			next.Card = card.ID
 		}
 	}
-	c, ok := u.placeComposer(next)
+	c, ok := u.PlaceComposer(next)
 	if !ok {
 		return false
 	}
-	c.before, c.after = d.Before, d.After
-	setEditorText(&c.editor, d.Text)
+	c.Before, c.After = d.Before, d.After
+	kit.SetEditorText(&c.Editor, d.Text)
 	if d.Suggestion != "" {
-		c.suggesting = true
-		setEditorText(&c.suggestion, d.Suggestion)
+		c.Suggesting = true
+		kit.SetEditorText(&c.Suggestion, d.Suggestion)
 	}
-	c.kept = d.Text + "\x00" + d.Suggestion
-	if view == "diff" && d.Path != u.diff.path {
+	c.Kept = d.Text + "\x00" + d.Suggestion
+	if view == "diff" && d.Path != u.diff.Path {
 		switch d.Context.Kind {
 		case core.ContextPR:
 			u.sink.Push(core.SelectPRFile{WorktreeID: wt.ID, Path: d.Path, Open: true})
@@ -372,40 +362,40 @@ func (u *UI) restoreNote(wt core.Worktree, view string, card core.ApprovalCard) 
 	return true
 }
 
-func (u *UI) repointNote(next composerState) {
-	m := u.review.moving
-	u.review.moving = noteMoving{}
-	u.sink.Push(core.RepointThread{WorktreeID: m.wt, ThreadID: m.thread, Context: next.ctx, Path: next.path, HunkID: next.hunkID,
-		Start: next.start, End: next.end, Side: next.side, Quote: next.quote, Before: next.before, After: next.after})
+func (u *UI) RepointNote(next codeview.ComposerState) {
+	m := u.review.Moving
+	u.review.Moving = codeview.NoteMoving{}
+	u.sink.Push(core.RepointThread{WorktreeID: m.Wt, ThreadID: m.Thread, Context: next.Ctx, Path: next.Path, HunkID: next.HunkID,
+		Start: next.Start, End: next.End, Side: next.Side, Quote: next.Quote, Before: next.Before, After: next.After})
 }
 
 func (u *UI) movingLine(gtx layout.Context, wt core.Worktree, cancel *widget.Clickable) layout.Dimensions {
-	m := u.review.moving
-	if m.thread == "" || m.wt != wt.ID {
+	m := u.review.Moving
+	if m.Thread == "" || m.Wt != wt.ID {
 		return layout.Dimensions{}
 	}
 	if cancel.Clicked(gtx) {
-		u.review.moving = noteMoving{}
+		u.review.Moving = codeview.NoteMoving{}
 		return layout.Dimensions{}
 	}
-	return hbar(gtx, 30, theme.Selected, func(gtx layout.Context) layout.Dimensions {
+	return kit.Hbar(gtx, 30, theme.Selected, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Moving a note: point at its place, a line's +, selected lines or a step's Suggest a Change…")
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Moving a note: point at its place, a line's +, selected lines or a step's Suggest a Change…")
 					l.MaxLines = 1
-					return u.area("note:moving", l.Layout)(gtx)
+					return u.Area("note:moving", l.Layout)(gtx)
 				}),
-				hspace(theme.Pad),
+				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.link(gtx, cancel, "note:moving-cancel", "Cancel")
+					return u.Link(gtx, cancel, "note:moving-cancel", "Cancel")
 				}),
 			)
 		})
 	})
 }
 
-func (u *UI) cardNotes(wt core.ID, ref string) []core.Thread {
+func (u *UI) CardNotes(wt core.ID, ref string) []core.Thread {
 	var out []core.Thread
 	for _, t := range u.batch(wt) {
 		if t.OnCard() && t.Context.Ref == ref {
@@ -415,8 +405,8 @@ func (u *UI) cardNotes(wt core.ID, ref string) []core.Thread {
 	return out
 }
 
-func (u *UI) stepNotes(gtx layout.Context, c *shipCtx, it core.ApprovalItem, r *approvalRow, id string) layout.Dimensions {
-	if !c.card.Open() {
+func (u *UI) StepNotes(gtx layout.Context, c *shipview.ShipCtx, it core.ApprovalItem, r *uiview.ApprovalRow, id string) layout.Dimensions {
+	if !c.Card.Open() {
 		return layout.Dimensions{}
 	}
 	var rows []layout.FlexChild
@@ -425,27 +415,27 @@ func (u *UI) stepNotes(gtx layout.Context, c *shipCtx, it core.ApprovalItem, r *
 			return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Your suggestion: "+it.Suggestion)
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Your suggestion: "+it.Suggestion)
 						l.MaxLines = 3
-						return u.area(id+":suggested", l.Layout)(gtx)
+						return u.Area(id+":suggested", l.Layout)(gtx)
 					}),
-					hspace(theme.Pad),
+					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.linkSized(gtx, &r.drop, id+":drop", "Delete", theme.TextSizeNote)
+						return u.LinkSized(gtx, &r.Drop, id+":drop", "Delete", theme.TextSizeNote)
 					}),
 				)
 			})
 		}))
 	}
-	for _, t := range u.cardNotes(c.wt.ID, it.RefOf()) {
+	for _, t := range u.CardNotes(c.Wt.ID, it.RefOf()) {
 		t := t
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.layoutThreadIn(gtx, c.wt, t, int(u.frameN), false)
+			return u.LayoutThreadIn(gtx, c.Wt, t, int(u.frameN), false)
 		}))
 	}
-	if cs := &u.review.composer; u.noteHere(c.card, it.RefOf()) && !(cs.ctx.Field != "" && shipDrawsFieldNote(it, cs.ctx.Field)) {
+	if cs := &u.review.Composer; u.NoteHere(c.Card, it.RefOf()) && !(cs.Ctx.Field != "" && shipDrawsFieldNote(it, cs.Ctx.Field)) {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.layoutComposer(gtx, c.wt)
+			return u.LayoutComposer(gtx, c.Wt)
 		}))
 	}
 	if len(rows) == 0 {
@@ -454,15 +444,15 @@ func (u *UI) stepNotes(gtx layout.Context, c *shipCtx, it core.ApprovalItem, r *
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func (u *UI) shipFieldNote(gtx layout.Context, c *shipCtx, ref, field string) layout.Dimensions {
-	if !u.shipFieldNoteOpen(c, ref, field) {
+func (u *UI) ShipFieldNote(gtx layout.Context, c *shipview.ShipCtx, ref, field string) layout.Dimensions {
+	if !u.ShipFieldNoteOpen(c, ref, field) {
 		return layout.Dimensions{}
 	}
-	return u.layoutComposer(gtx, c.wt)
+	return u.LayoutComposer(gtx, c.Wt)
 }
 
-func (u *UI) shipFieldNoteOpen(c *shipCtx, ref, field string) bool {
-	return c != nil && c.card.Open() && u.noteHere(c.card, ref) && u.review.composer.ctx.Field == field
+func (u *UI) ShipFieldNoteOpen(c *shipview.ShipCtx, ref, field string) bool {
+	return c != nil && c.Card.Open() && u.NoteHere(c.Card, ref) && u.review.Composer.Ctx.Field == field
 }
 
 func shipDrawsFieldNote(it core.ApprovalItem, field string) bool {
@@ -491,7 +481,7 @@ func batchOnWords(batch []core.Thread) string {
 	}
 	var parts []string
 	if len(files) > 0 {
-		parts = append(parts, plural(len(files), "file", "files"))
+		parts = append(parts, kit.Plural(len(files), "file", "files"))
 	}
 	parts = append(parts, steps...)
 	if len(parts) == 0 {
@@ -503,49 +493,44 @@ func batchOnWords(batch []core.Thread) string {
 	return "on " + strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-type shipNotesWidgets struct {
-	prev, next, discard, cancelMove widget.Clickable
-	cursor                          core.ID
-}
-
-func (u *UI) shipNotesBar(gtx layout.Context, c *shipCtx) layout.Dimensions {
-	b := &c.st.notes
-	moving := u.movingLine(gtx, c.wt, &b.cancelMove)
-	if !c.card.Open() || c.batch == 0 {
+func (u *UI) ShipNotesBar(gtx layout.Context, c *shipview.ShipCtx) layout.Dimensions {
+	b := &c.St.Notes
+	moving := u.movingLine(gtx, c.Wt, &b.CancelMove)
+	if !c.Card.Open() || c.Batch == 0 {
 		return moving
 	}
-	batch := u.batch(c.wt.ID)
-	if b.prev.Clicked(gtx) {
+	batch := u.batch(c.Wt.ID)
+	if b.Prev.Clicked(gtx) {
 		u.shipStepNote(c, batch, -1)
 	}
-	if b.next.Clicked(gtx) {
+	if b.Next.Clicked(gtx) {
 		u.shipStepNote(c, batch, 1)
 	}
-	if b.discard.Clicked(gtx) {
-		u.discardBatch(c.wt)
+	if b.Discard.Clicked(gtx) {
+		u.discardBatch(c.Wt)
 	}
 	detail := batchOnWords(batch)
-	if n := c.card.Suggestions(); n > 0 {
+	if n := c.Card.Suggestions(); n > 0 {
 		if detail != "" {
 			detail += " · "
 		}
-		detail += plural(n, "suggestion on a step", "suggestions on steps")
+		detail += kit.Plural(n, "suggestion on a step", "suggestions on steps")
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return hbar(gtx, 34, theme.Selected, func(gtx layout.Context) layout.Dimensions {
+			return kit.Hbar(gtx, 34, theme.Selected, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 28, Right: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, u.icons.comment, theme.IconInline, theme.Batch)
+							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.Batch)
 						}),
-						hspace(theme.Pad),
-						layout.Rigid(u.area("ship:notes", u.label(theme.FontUIBold, theme.TextSize, theme.Text, fmt.Sprintf("Notes for %s · %d", c.callee, c.batch)).Layout)),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(u.Area("ship:notes", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, fmt.Sprintf("Notes for %s · %d", c.Callee, c.Batch)).Layout)),
+						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail)
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail)
 							l.MaxLines = 1
-							return u.area("ship:notes:on", l.Layout)(gtx)
+							return u.Area("ship:notes:on", l.Layout)(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if len(batch) == 0 {
@@ -553,14 +538,14 @@ func (u *UI) shipNotesBar(gtx layout.Context, c *shipCtx) layout.Dimensions {
 							}
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.iconButton(gtx, &b.prev, "ship:notes-prev", u.icons.up, false, 22)
+									return u.IconButton(gtx, &b.Prev, "ship:notes-prev", u.icons.Up, false, 22)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.iconButton(gtx, &b.next, "ship:notes-next", u.icons.down, false, 22)
+									return u.IconButton(gtx, &b.Next, "ship:notes-next", u.icons.Down, false, 22)
 								}),
-								hspace(theme.Pad),
+								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.link(gtx, &b.discard, "ship:notes-discard", "Discard")
+									return u.Link(gtx, &b.Discard, "ship:notes-discard", "Discard")
 								}),
 							)
 						}),
@@ -569,16 +554,16 @@ func (u *UI) shipNotesBar(gtx layout.Context, c *shipCtx) layout.Dimensions {
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return moving }),
-		layout.Rigid(hline(theme.Border)),
+		layout.Rigid(kit.Hline(theme.Border)),
 	)
 }
 
-func (u *UI) shipStepNote(c *shipCtx, batch []core.Thread, step int) {
+func (u *UI) shipStepNote(c *shipview.ShipCtx, batch []core.Thread, step int) {
 	if len(batch) == 0 {
 		return
 	}
-	b := &c.st.notes
-	cur := slices.IndexFunc(batch, func(t core.Thread) bool { return t.ID == b.cursor })
+	b := &c.St.Notes
+	cur := slices.IndexFunc(batch, func(t core.Thread) bool { return t.ID == b.Cursor })
 	next := cur + step
 	if cur < 0 {
 		next = 0
@@ -587,43 +572,43 @@ func (u *UI) shipStepNote(c *shipCtx, batch []core.Thread, step int) {
 		}
 	}
 	next = (next%len(batch) + len(batch)) % len(batch)
-	b.cursor = batch[next].ID
+	b.Cursor = batch[next].ID
 	u.shipRevealNote(c, batch[next])
 }
 
-func (u *UI) shipRevealNote(c *shipCtx, t core.Thread) {
+func (u *UI) shipRevealNote(c *shipview.ShipCtx, t core.Thread) {
 	tab, ok := u.state.ActiveTab()
-	if !ok || tab.ID != c.tab || len(tab.Panes) == 0 {
+	if !ok || tab.ID != c.Tab || len(tab.Panes) == 0 {
 		return
 	}
 	pane := tab.Active().ID
 	if t.OnCard() {
 		view := core.ShipViewChanges
-		for _, it := range c.card.Items {
+		for _, it := range c.Card.Items {
 			if it.RefOf() == t.Context.Ref {
 				view = core.ShipStepView(it.Kind)
 			}
 		}
-		u.setShipView(c.st, pane, view)
+		u.SetShipView(c.St, pane, view)
 		return
 	}
-	u.setShipView(c.st, pane, core.ShipViewChanges)
-	sc := u.shipChangesOf(homeShip)
+	u.SetShipView(c.St, pane, core.ShipViewChanges)
+	sc := u.ShipChangesOf(uiview.HomeShip)
 	seg := ""
-	for _, f := range sc.ship.order {
-		if f.file.Path != t.Path {
+	for _, f := range sc.Ship.Order {
+		if f.File.Path != t.Path {
 			continue
 		}
-		branch := f.src == srcScope
+		branch := f.Src == shipview.SrcScope
 		if seg == "" || branch == (t.Context.Kind == core.ContextBranch) {
-			seg = f.seg
+			seg = f.Seg
 		}
 		if branch == (t.Context.Kind == core.ContextBranch) {
 			break
 		}
 	}
 	if seg != "" {
-		sc.showLater(seg, t.ID)
-		sc.pendingHand = true
+		sc.ShowLater(seg, t.ID)
+		sc.PendingHand = true
 	}
 }

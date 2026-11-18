@@ -4,9 +4,12 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 )
 
-func (u *UI) gitItems(wt core.Worktree, prefix string, files []gitdiff.File) []menuItem {
+func (u *UI) GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []menus.MenuItem {
 	var unversioned, added []string
 	for _, f := range files {
 		switch f.Kind {
@@ -25,22 +28,22 @@ func (u *UI) gitItems(wt core.Worktree, prefix string, files []gitdiff.File) []m
 	push := func(action core.ChangesActionKind, paths []string) func() {
 		return func() { u.sink.Push(core.ChangesAction{WorktreeID: wt.ID, Action: action, Paths: paths}) }
 	}
-	add := menuItem{id: id("add-to-git"), label: "Add to Git", disabled: len(unversioned) == 0, action: push(core.ActionTrack, unversioned)}
-	keep := menuItem{id: id("keep-on-disk"), label: "Keep on Disk", disabled: len(added) == 0, action: push(core.ActionUntrack, added)}
+	add := menus.MenuItem{Id: id("add-to-git"), Label: "Add to Git", Hint: u.Hint(keymap.AddToGit), Disabled: len(unversioned) == 0, Action: push(core.ActionTrack, unversioned)}
+	keep := menus.MenuItem{Id: id("keep-on-disk"), Label: "Keep on Disk", Hint: u.Hint(keymap.KeepOnDisk), Disabled: len(added) == 0, Action: push(core.ActionUntrack, added)}
 	if len(files) > 1 {
 		if len(unversioned) > 0 {
-			add.hint = plural(len(unversioned), "file", "files")
+			add.Hint = kit.Plural(len(unversioned), "file", "files")
 		}
 		if len(added) > 0 {
-			keep.hint = plural(len(added), "new file", "new files")
+			keep.Hint = kit.Plural(len(added), "new file", "new files")
 		}
 	}
 	return append(u.leftOutItems(wt, prefix, files),
 		add,
-		menuItem{id: id("remove-from-changes"), label: "Remove from Changes", sub: []menuItem{
-			{id: id("rollback"), label: "Rollback", hint: u.hint(keymap.RollbackSelected), danger: true, action: func() { u.rollback(wt, files) }},
+		menus.MenuItem{Id: id("remove-from-changes"), Label: "Remove from Changes", Sub: []menus.MenuItem{
+			{Id: id("rollback"), Label: "Rollback", Hint: u.Hint(keymap.RollbackSelected), Danger: true, Action: func() { u.Rollback(wt, files) }},
 			keep,
 		}},
-		u.deleteItem(id("delete"), keymap.DeleteFiles, onDisk(files), func() { u.deleteCommitFiles(wt, files) }),
+		u.DeleteItem(id("delete"), keymap.DeleteFiles, shipview.OnDisk(files), func() { u.DeleteCommitFiles(wt, files) }),
 	)
 }

@@ -9,6 +9,7 @@ const (
 	OptGit       Option = "git"
 	OptWorktrees Option = "worktrees"
 	OptHome      Option = "home"
+	OptSkills    Option = "skills"
 	OptCaches    Option = "caches"
 	OptNetwork   Option = "network"
 	OptSecrets   Option = "secrets"
@@ -24,9 +25,9 @@ const (
 	OptGPU       Option = "gpu"
 )
 
-var Options = []Option{OptFiles, OptGit, OptWorktrees, OptHome, OptCaches, OptNetwork, OptSecrets, OptDocker, OptTools, OptPorts, OptLimits}
+var Options = []Option{OptFiles, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptTools, OptPorts, OptLimits}
 
-var SettingsRows = []Option{OptGit, OptWorktrees, OptHome, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
+var SettingsRows = []Option{OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
 
 func (o Option) Name() string {
 	switch o {
@@ -38,6 +39,8 @@ func (o Option) Name() string {
 		return "Other worktrees"
 	case OptHome:
 		return "Home config"
+	case OptSkills:
+		return "Skills from your home folder"
 	case OptCaches:
 		return "Caches"
 	case OptNetwork:
@@ -106,9 +109,15 @@ var table = map[Option]map[core.SandboxType]Cell{
 	},
 	OptHome: {
 		core.SandboxNone:   na("the agent uses your real ~/.claude, writable"),
-		core.SandboxMac:    works("a folder of the space's own; your CLAUDE.md, skills and the rest read-only; settings as a safe subset"),
+		core.SandboxMac:    works("a folder of the space's own; ~/.claude's CLAUDE.md and the rest read-only; settings as a safe subset"),
 		core.SandboxDocker: works("mounted read-only and live; settings as a safe subset"),
 		core.SandboxVM:     works("mounted read-only and live, as in Docker"),
+	},
+	OptSkills: {
+		core.SandboxNone:   na("the agent uses your skills as they are, writable"),
+		core.SandboxMac:    works("read-only, off or writable, by file rules; where their links lead too"),
+		core.SandboxDocker: works("mounted read-only, off or writable; where their links lead too"),
+		core.SandboxVM:     works("mounted read-only, off or writable, as in Docker"),
 	},
 	OptCaches: {
 		core.SandboxNone:   na("tools use your Mac's own caches"),

@@ -18,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 )
 
 const sharedName = "claude_config"
@@ -62,8 +63,10 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 		return "", fmt.Errorf("moving the claude_config volume to %s: %w", dir, err)
 	}
 	if !moved {
-		if err := copyLinks(a.Files, claudeHome, dir, map[string]bool{".credentials.json": true}); err != nil {
-			return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
+		for _, name := range inspect.SeedNames {
+			if err := copyLinks(a.Files, filepath.Join(claudeHome, name), filepath.Join(dir, name)); err != nil {
+				return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
+			}
 		}
 	}
 	return dir, a.Files.WriteFile(ready, []byte(a.now().Format(time.RFC3339)+"\n"), 0o600)
@@ -118,7 +121,7 @@ func moveVolume(ctx context.Context, eng sandbox.Engine, volume, image, dir stri
 	return err == nil, err
 }
 
-func copyLinks(fsys files.FS, from, to string, skip map[string]bool) error {
+func copyLinks(fsys files.FS, from, to string) error {
 	return fsys.WalkDir(from, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == from && errors.Is(err, fs.ErrNotExist) {
@@ -127,15 +130,6 @@ func copyLinks(fsys files.FS, from, to string, skip map[string]bool) error {
 			return err
 		}
 		rel, _ := filepath.Rel(from, p)
-		if rel == "." {
-			return nil
-		}
-		if skip[rel] {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
 		dst := filepath.Join(to, rel)
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:

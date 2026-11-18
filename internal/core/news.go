@@ -275,6 +275,23 @@ func (n PRNews) NeedText() string {
 	return strings.Join(parts, " · ")
 }
 
+func (n PRNews) Verdict() (approved, written bool) {
+	first := true
+	for i := range n.Items {
+		k := n.KindOf(i)
+		if k.AboutChecks() {
+			continue
+		}
+		if first {
+			approved, first = k == NewsApproved, false
+		}
+		if k != NewsApproved {
+			written = true
+		}
+	}
+	return approved, written
+}
+
 func (n PRNews) KindOf(i int) NewsKind {
 	if i < len(n.Kinds) {
 		return n.Kinds[i]
@@ -516,6 +533,11 @@ func (a *applier) applyNews(cmd Command) error {
 		return nil
 	case MuteNotifications:
 		a.mute(c)
+		return nil
+	case MuteTimeUp:
+		if a.s.Settings.MuteEnded(a.now) {
+			a.mute(MuteNotifications{})
+		}
 		return nil
 	}
 	return ErrUnknownCommand

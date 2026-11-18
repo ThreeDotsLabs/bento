@@ -114,14 +114,15 @@ sandbox:
   allow-sudo: true                                # sudo works in a Docker container (root inside it only)
   git:      read-only | hidden | commit
   worktrees: hidden | read | write                # the other worktrees
-  home:     live | none | shared                  # the agent's Claude Code config
+  home:     live | none | shared                  # what of ~/.claude (Codex: ~/.codex) the agent gets
+  skills:   read | off | write                    # the skills in your home folder: ~/.claude/skills and where its links lead (Codex: ~/.agents/skills, ~/.codex/skills)
   tools:    space | all | off                     # bento's tools
   image:    dockerfile, context, tag, user, own-claude, args: {NAME: value | {run: command on the Mac, every: 6h}}
   agent:    the agent's command line inside, over agent.command (older)
   env:      {NAME: value | {from-mac: true}}
   caches:   {name: fresh | gomac | copy | shared | mac | off | {path, volume, start, env}}
   built-inside: [folders of the worktree kept in the sandbox]
-  folders:  {~/on/the/mac: /inside | {at: /inside, read-only: true}}
+  folders:  {~/on/the/mac: /inside | ~/inside | {at: /inside, read-only: true}}   # ~: each side's home
   secrets:  {NAME: command on the Mac | {run, env, keychain, from-file (tried in this order as written), file: /inside/path, for: agent | all | services, required, signin, then}}
   setup:    script run where the agent runs, before it, at every start; a failing line stops the start
   services: {name: {run: command on the Mac, health: url, secrets: [NAME]}}
@@ -142,11 +143,13 @@ worktree:
   on-remove: script or .bento/file, on the Mac, in the checkout, before it is removed
 tools:      {node: 24, python: "3.14", go: latest}  # bento's catalogue: latest, lts, 24, 24.11 or 24.11.1
             # bento's image (Docker, the VM) has no languages: name every one the project runs
+            # a tool by its name in mise's registry, where most command-line tools are; npm:<package> needs node too
 packages:   [postgresql-client]                # apt names, a layer on bento's image; Docker and the VM only
 frozen:     {tool: {for, version, backend, files: {linux-arm64: {url, checksum}}}}  # written by bento: each tool's files, checked at every start
 review:
   disabled:  ["**/testdata/**"]                    # built-in or .gitattributes globs switched off here
-  patterns:  [{glob: "**/gen-*.go", is: generated | vendored | lock | fixture | always-review}]
+  patterns:  [{glob: "**/gen-*.go", is: generated | vendored | lock | fixture | always-review, command: make gen}]
+             # command: what made a generated pattern's files, run from the worktree's root; optional
   rules:     {rule: fold | lower | off | {effect: lower, points: -3}}
 Keys bento doesn't know are ignored, and kept when bento writes the file.
 Each script on the Mac asks the first time it would run, for its exact text. A script written in the file stops at its first failing line.`
@@ -622,13 +625,38 @@ var (
 	gitWords     = map[string]core.GitLevel{"read-only": core.GitReadOnly, "hidden": core.GitHidden, "commit": core.GitCommit}
 	othersWords  = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
 	homeWords    = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
+	skillsWords  = map[string]core.SkillsMode{"off": core.SkillsOff, "read": core.SkillsRead, "write": core.SkillsWrite}
 	dockerWords  = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
 	toolsWords   = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
 	cacheWords   = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
 	deliverWords = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
-var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "tools", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
+var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
+
+func (d decoder) otherSpaces(n *yaml.Node) (core.OtherSpaces, error) {
+	var o core.OtherSpaces
+	err := d.pairs(n, "other-spaces", func(key string, k, v *yaml.Node) error {
+		words, err := d.strings(v, "other-spaces."+key)
+		if err != nil {
+			return err
+		}
+		r, ok := core.ReachOf(words)
+		if !ok {
+			return d.errf(v, "other-spaces.%s is a list of know, see and read, not %q", key, strings.Join(words, ", "))
+		}
+		if key == core.OtherSpacesEvery {
+			o.Every = r
+			return nil
+		}
+		if strings.TrimSpace(key) == "" {
+			return d.errf(k, "other-spaces: a space is named by its folder")
+		}
+		o = o.With(key, r)
+		return nil
+	})
+	return o, err
+}
 
 func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 	var sb core.Sandbox
@@ -652,8 +680,12 @@ func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 			sb.Worktrees, err = one(d, v, "worktrees", othersWords, "hidden", "read", "write")
 		case "home":
 			sb.Home, err = one(d, v, "home", homeWords, "live", "none", "shared")
+		case "skills":
+			sb.Skills, err = one(d, v, "skills", skillsWords, "off", "read", "write")
 		case "tools":
 			sb.Tools, err = one(d, v, "tools", toolsWords, "space", "all", "off")
+		case "other-spaces":
+			sb.OtherSpaces, err = d.otherSpaces(v)
 		case "image":
 			sb.Image, err = d.image(v)
 		case "agent":
@@ -1014,7 +1046,12 @@ func (d decoder) folders(n *yaml.Node) ([]core.SandboxMount, error) {
 	err := d.pairs(n, "folders", func(source string, k, v *yaml.Node) error {
 		m := core.SandboxMount{Source: source}
 		if v.Kind == yaml.ScalarNode {
-			m.Target = v.Value
+			if v.Tag != "!!null" {
+				m.Target = v.Value
+			}
+			if p := m.Problem(); p != "" {
+				return d.errf(k, "sandbox.folders: %s", p)
+			}
 			out = append(out, m)
 			return nil
 		}
@@ -1029,10 +1066,32 @@ func (d decoder) folders(n *yaml.Node) ([]core.SandboxMount, error) {
 			}
 			return err
 		})
+		if p := m.Problem(); err == nil && p != "" {
+			err = d.errf(k, "sandbox.folders: %s", p)
+		}
 		out = append(out, m)
 		return err
 	})
 	return out, err
+}
+
+func FolderProblem(source, text string) string {
+	m := core.SandboxMount{Source: source}
+	if n, err := ParseValue(text); err == nil && n != nil {
+		switch n.Kind {
+		case yaml.ScalarNode:
+			if n.Tag != "!!null" {
+				m.Target = n.Value
+			}
+		case yaml.MappingNode:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				if n.Content[i].Value == "at" {
+					m.Target = n.Content[i+1].Value
+				}
+			}
+		}
+	}
+	return m.Problem()
 }
 
 func (d decoder) secrets(n *yaml.Node) ([]core.Secret, error) {

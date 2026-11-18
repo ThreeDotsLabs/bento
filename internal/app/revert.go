@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,9 @@ type rollbackSnap struct {
 	wt      core.ID
 	back    gitdiff.RolledBack
 	trashed []core.TrashedFile
+	at      time.Time
+	title   string
+	path    string
 }
 
 type reverts struct {
@@ -50,7 +54,7 @@ func (r *reverts) keep(s rollbackSnap) string {
 
 func rollbackKind(tok string) string { return "rollback:" + tok }
 
-func (r *reverts) prune(notices []core.Notice) {
+func (r *reverts) prune(notices []core.Notice, now time.Time) {
 	if len(r.snaps) == 0 {
 		return
 	}
@@ -62,16 +66,34 @@ func (r *reverts) prune(notices []core.Notice) {
 			}
 		}
 	}
-	for tok := range r.snaps {
-		if !offered[tok] {
+	var kept []string
+	for tok, s := range r.snaps {
+		switch {
+		case offered[tok]:
+		case now.Sub(s.at) < RestoreFor:
+			kept = append(kept, tok)
+		default:
 			delete(r.snaps, tok)
 		}
 	}
+	if len(kept) <= restoreKept {
+		return
+	}
+	slices.SortFunc(kept, func(x, y string) int { return r.snaps[y].at.Compare(r.snaps[x].at) })
+	for _, tok := range kept[restoreKept:] {
+		delete(r.snaps, tok)
+	}
 }
 
-func (a *App) revert(ev core.RevertRequested) {
+func (a *App) revert(ev core.RevertRequested) { a.revertThen(ev, nil) }
+
+func (a *App) revertThen(ev core.RevertRequested, then func(error)) {
+	if then == nil {
+		then = func(error) {}
+	}
 	_, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
+		then(errors.New("the worktree is gone"))
 		return
 	}
 	dir := expandHome(a.Files, wt.Path)
@@ -92,15 +114,18 @@ func (a *App) revert(ev core.RevertRequested) {
 			switch {
 			case errors.Is(err, gitdiff.ErrStale):
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: name + " changed; nothing rolled back", Body: "The change moved on before the rollback ran. Look again and retry."}})
+				then(fmt.Errorf("%s changed since: nothing was rolled back", ev.Path))
 				return
 			case err != nil:
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Rollback failed", Body: err.Error()}})
+				then(err)
 				return
 			}
 			a.apply(now, core.ShipRolledBack{WorktreeID: wt.ID, Paths: []string{ev.Path}, Changes: len(ev.Blocks)})
-			tok := a.reverts.keep(rollbackSnap{wt: wt.ID, back: gitdiff.RolledBack{Files: []gitdiff.FileSnap{snap}}})
+			title := fmt.Sprintf("Rolled back %s in %s", plural(len(ev.Blocks), "change", "changes"), name)
+			tok := a.reverts.keep(rollbackSnap{wt: wt.ID, back: gitdiff.RolledBack{Files: []gitdiff.FileSnap{snap}}, at: now, title: title, path: ev.Path})
 			a.apply(now, core.AddNotice{Notice: core.Notice{
-				Title:      fmt.Sprintf("Rolled back %s in %s", plural(len(ev.Blocks), "change", "changes"), name),
+				Title:      title,
 				Body:       ev.Path,
 				Info:       true,
 				Until:      now.Add(RevertUndoFor),
@@ -108,13 +133,20 @@ func (a *App) revert(ev core.RevertRequested) {
 				WorktreeID: wt.ID,
 				Actions:    []core.NoticeAction{{Label: "Undo", Cmd: core.UndoRevert{WorktreeID: wt.ID, Path: ev.Path, Token: tok}}},
 			}})
+			then(nil)
 		})
 	})
 }
 
-func (a *App) rollback(ev core.ChangesActionRequested) {
+func (a *App) rollback(ev core.ChangesActionRequested) { a.rollbackThen(ev, nil) }
+
+func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
+	if then == nil {
+		then = func(error) {}
+	}
 	_, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
+		then(errors.New("the worktree is gone"))
 		return
 	}
 	dir := expandHome(a.Files, wt.Path)
@@ -146,6 +178,7 @@ func (a *App) rollback(ev core.ChangesActionRequested) {
 			if err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Rollback failed", Body: err.Error()}})
 			}
+			defer then(err)
 			n := len(back.Files) + len(trashed)
 			if n == 0 {
 				return
@@ -158,12 +191,12 @@ func (a *App) rollback(ev core.ChangesActionRequested) {
 				paths = append(paths, f.Path)
 			}
 			a.apply(now, core.ShipRolledBack{WorktreeID: wt.ID, Paths: paths})
-			tok := a.reverts.keep(rollbackSnap{wt: wt.ID, back: back, trashed: trashed})
 			first := ev.Paths[0]
 			title, body := "Rolled back "+path.Base(first), first
 			if len(ev.Paths) > 1 {
 				title, body = "Rolled back "+plural(n, "file", "files"), rolledBackBody(len(back.Files), len(trashed))
 			}
+			tok := a.reverts.keep(rollbackSnap{wt: wt.ID, back: back, trashed: trashed, at: now, title: title, path: first})
 			a.apply(now, core.AddNotice{Notice: core.Notice{
 				Title:      title,
 				Body:       body,

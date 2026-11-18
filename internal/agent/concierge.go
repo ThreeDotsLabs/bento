@@ -69,7 +69,7 @@ func (l ConciergeLaunch) CommandLine() string {
 	if bin == "" || bin == "claude" {
 		bin = shellQuote(ResolveClaude(l.FS))
 	}
-	line := Launch{Files: l.FS, HookURL: l.HookURL, Key: l.Key}.macKey().Prelude() + bin
+	line := Launch{Files: l.FS, HookURL: l.HookURL, Key: l.Key}.MacKey().Prelude() + bin
 	for _, a := range l.Args() {
 		line += " " + shellQuote(a)
 	}

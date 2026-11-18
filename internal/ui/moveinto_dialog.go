@@ -10,6 +10,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -111,17 +113,17 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(labelledBox("move:into-label", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Into").Layout)),
-		vspace(4),
+		layout.Rigid(kit.LabelledBox("move:into-label", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Into").Layout)),
+		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(targets) == 0 {
-				return u.label(theme.FontUI, theme.TextSize, theme.TextDim, "No other worktree in this space").Layout(gtx)
+				return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No other worktree in this space").Layout(gtx)
 			}
 			rows := min(len(targets), moveIntoRows)
 			h := gtx.Dp(theme.RowHeight) * rows
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 			return u.moveFrame(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.materialList(gtx, &f.targets, len(targets), func(gtx layout.Context, i int) layout.Dimensions {
+				return u.MaterialList(gtx, &f.targets, len(targets), func(gtx layout.Context, i int) layout.Dimensions {
 					return u.moveTargetRow(gtx, f, targets[i])
 				})
 			})
@@ -131,14 +133,14 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 			if text == "" {
 				return layout.Dimensions{}
 			}
-			l := u.label(theme.FontUI, theme.TextSizeSmall, ink, text)
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
 			l.MaxLines = 0
-			return layout.Inset{Top: 6}.Layout(gtx, labelledBox("move:into-note", l.Layout))
+			return layout.Inset{Top: 6}.Layout(gtx, kit.LabelledBox("move:into-note", l.Layout))
 		}),
 	)
 }
 
-func (u *UI) moveIntoNote(f *moveForm, src core.Worktree, files []gitdiff.File) (string, colour) {
+func (u *UI) moveIntoNote(f *moveForm, src core.Worktree, files []gitdiff.File) (string, kit.Colour) {
 	if f.target == "" {
 		return "Pick the worktree the changes go into.", theme.TextDim
 	}
@@ -162,59 +164,59 @@ func (u *UI) moveIntoNote(f *moveForm, src core.Worktree, files []gitdiff.File) 
 
 func (u *UI) moveTargetRow(gtx layout.Context, f *moveForm, wt core.Worktree) layout.Dimensions {
 	picked := f.target == wt.ID
-	return u.treeRowQuiet(gtx, f.picks[wt.ID], "move-into:"+wt.DisplayName(), picked, false, u.focusArea, colour{}, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	return u.TreeRowQuiet(gtx, f.picks[wt.ID], "move-into:"+wt.DisplayName(), picked, false, u.focusArea, kit.Colour{}, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			ic, c := u.icons.todo, theme.TextFaint
+			ic, c := u.icons.Todo, theme.TextFaint
 			if picked {
-				ic, c = u.icons.radioOn, theme.Accent
+				ic, c = u.icons.RadioOn, theme.Accent
 			}
 			status := u.state.WorktreeStatus(wt.ID)
 			words := u.moveAgentWords(wt)
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return smallIconColour(gtx, ic, 16, c) }),
-				hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return kit.SmallIconColour(gtx, ic, 16, c) }),
+				kit.Hspace(theme.Pad),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSize, theme.Text, wt.DisplayName())
+					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, wt.DisplayName())
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
-				hspace(theme.Pad),
-				layout.Rigid(u.dotWidget(status, words == "no agent")),
-				hspace(theme.PadSmall),
-				layout.Rigid(labelledBox("move-into-agent:"+wt.DisplayName(), u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout)),
+				kit.Hspace(theme.Pad),
+				layout.Rigid(u.DotWidget(status, words == "no agent")),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(kit.LabelledBox("move-into-agent:"+wt.DisplayName(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout)),
 			)
 		})
 	})
 }
 
-func (u *UI) moveIntoFilesItem(id string, wt core.Worktree, paths []string) menuItem {
-	item := menuItem{id: id, label: "Move to Another Worktree…", disabled: len(paths) == 0, action: func() { u.openMoveInto(wt, paths) }}
+func (u *UI) MoveIntoFilesItem(id string, wt core.Worktree, paths []string) menus.MenuItem {
+	item := menus.MenuItem{Id: id, Label: "Move to Another Worktree…", Disabled: len(paths) == 0, Action: func() { u.openMoveInto(wt, paths) }}
 	u.moveIntoOff(&item, wt)
 	return item
 }
 
-func (u *UI) moveIntoMenuItem(wt core.Worktree) menuItem {
-	item := menuItem{id: "move-changes-into", label: "Move Changes to Another Worktree…", action: func() { u.openMoveInto(wt, nil) }}
-	if d, ok := u.dirtyOf(wt.ID); ok && d.Known && d.Err == "" {
+func (u *UI) moveIntoMenuItem(wt core.Worktree) menus.MenuItem {
+	item := menus.MenuItem{Id: "move-changes-into", Label: "Move Changes to Another Worktree…", Action: func() { u.openMoveInto(wt, nil) }}
+	if d, ok := u.DirtyOf(wt.ID); ok && d.Known && d.Err == "" {
 		if d.Files == 0 {
-			item.disabled, item.hint = true, "no uncommitted changes"
+			item.Disabled, item.Hint = true, "no uncommitted changes"
 		} else {
-			item.hint = plural(d.Files, "file", "files")
+			item.Hint = kit.Plural(d.Files, "file", "files")
 		}
 	}
 	u.moveIntoOff(&item, wt)
 	return item
 }
 
-func (u *UI) moveIntoOff(item *menuItem, wt core.Worktree) {
+func (u *UI) moveIntoOff(item *menus.MenuItem, wt core.Worktree) {
 	if _, running := u.state.RunningMove(wt.ID); running {
-		item.disabled, item.hint = true, "moving"
+		item.Disabled, item.Hint = true, "moving"
 		return
 	}
 	for _, sp := range u.state.Spaces {
 		for _, w := range sp.Worktrees {
 			if w.ID == wt.ID && len(sp.Worktrees) < 2 {
-				item.disabled, item.hint = true, "no other worktree"
+				item.Disabled, item.Hint = true, "no other worktree"
 			}
 		}
 	}

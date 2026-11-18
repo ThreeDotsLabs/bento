@@ -31,6 +31,8 @@ func (s *State) ownWaitKind(ag *Agent) WaitKind {
 		return WaitSignIn
 	case s.waitsForRead(ag.PaneID):
 		return WaitRead
+	case s.holdAsks(ag):
+		return WaitHold
 	case s.waitsOnCard(ag):
 		return WaitCard
 	case s.waitsOnScript(ag.PaneID):
@@ -73,6 +75,18 @@ func (s *State) waitsForRead(caller ID) bool {
 }
 
 func (s *State) WaitingFor(ag *Agent) Waiting {
+	w := s.waitingFor(ag)
+	if w.Kind != WaitNone {
+		var card *ApprovalCard
+		if w.Kind == WaitCard {
+			card, _ = s.waitingCardOf(ag)
+		}
+		w.Wider = s.waitWidens(ag, w.Kind, card)
+	}
+	return w
+}
+
+func (s *State) waitingFor(ag *Agent) Waiting {
 	kind := s.WaitKindOf(ag)
 	switch kind {
 	case WaitNone:
@@ -87,6 +101,8 @@ func (s *State) WaitingFor(ag *Agent) Waiting {
 	case WaitRead:
 		r, _ := s.readOf(ag.PaneID)
 		return Waiting{Kind: WaitRead, Detail: r.Object()}
+	case WaitHold:
+		return s.holdWaiting(ag)
 	case WaitPR:
 		n, _ := s.PRNeedOf(ag.WorktreeID)
 		return Waiting{Kind: WaitPR, Detail: n.Words()}
@@ -94,7 +110,7 @@ func (s *State) WaitingFor(ag *Agent) Waiting {
 		if ask, ok := s.ScriptHolding(ag.PaneID); ok && !ag.StartHeld {
 			return Waiting{Kind: WaitStart, Detail: "whether " + ask.Script.Name + "'s key script runs"}
 		}
-		return Waiting{Kind: WaitStart, Detail: "how to start"}
+		return Waiting{Kind: WaitStart, Detail: "its command on your Mac"}
 	}
 	return Waiting{Kind: kind, Detail: ag.Waiting.Detail}
 }
@@ -158,6 +174,9 @@ func (s *State) waitingSince(ag *Agent) time.Time {
 	if r, ok := s.readOf(ag.PaneID); ok && !r.At.IsZero() {
 		return r.At
 	}
+	if s.holdAsks(ag) {
+		return ag.Hold.Since
+	}
 	if c, ok := s.waitingCardOf(ag); ok && !c.Created.IsZero() {
 		return c.Created
 	}
@@ -184,6 +203,9 @@ type Need struct {
 
 func (s *State) needs(ag *Agent) (since time.Time, kind WaitKind, waits, ok bool) {
 	if kind := s.WaitKindOf(ag); kind != WaitNone {
+		if kind == WaitHold && !s.holdRepresents(ag) {
+			return time.Time{}, WaitNone, false, false
+		}
 		return s.waitingSince(ag), kind, true, true
 	}
 	switch {

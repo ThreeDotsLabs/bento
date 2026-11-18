@@ -11,18 +11,12 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
-
-type continueRowWords struct {
-	who, whoRest      string
-	shells, shellCmds string
-	files, filesWhy   string
-	open              bool
-	openWhy           string
-	grants            string
-}
 
 func (u *UI) continueCaller(card core.ApprovalCard) (agent, from string, ag core.Agent, ok bool) {
 	agent, from = string(core.AgentClaude), "its worktree"
@@ -36,34 +30,34 @@ func (u *UI) continueCaller(card core.ApprovalCard) (agent, from string, ag core
 	return agent, from, ag, ok
 }
 
-func (u *UI) continueWords(card core.ApprovalCard, it core.ApprovalItem) continueRowWords {
+func (u *UI) continueWords(card core.ApprovalCard, it core.ApprovalItem) uiview.ContinueRowWords {
 	agent, from, ag, found := u.continueCaller(card)
 	goes := core.ContinueGoes(it)
-	var w continueRowWords
+	var w uiview.ContinueRowWords
 	if goes {
-		w.who, w.whoRest = agent+" continues there", " with this conversation · this tab closes once it runs"
+		w.Who, w.WhoRest = agent+" continues there", " with this conversation · this tab closes once it runs"
 		if found && ag.Shells > 0 {
-			w.shells = shellsStopWords(agent, ag.Shells)
-			w.shellCmds = strings.Join(slices.DeleteFunc(slices.Clone(ag.ShellCommands), func(c string) bool { return strings.TrimSpace(c) == "" }), " · ")
+			w.Shells = shellsStopWords(agent, ag.Shells)
+			w.ShellCmds = strings.Join(slices.DeleteFunc(slices.Clone(ag.ShellCommands), func(c string) bool { return strings.TrimSpace(c) == "" }), " · ")
 		}
 	} else {
-		w.who, w.whoRest = "A copy of "+agent+" continues there", " with this conversation · "+agent+" stays here"
+		w.Who, w.WhoRest = "A copy of "+agent+" continues there", " with this conversation · "+agent+" stays here"
 	}
 	goesTo := ""
 	if !goes {
 		goesTo = core.ContinueGoesTo(card, it.ID)
 	}
 	if goesTo != "" {
-		w.whoRest = " with this conversation · " + agent + " goes on in " + goesTo
+		w.WhoRest = " with this conversation · " + agent + " goes on in " + goesTo
 	}
-	w.files = continueFilesWords(agent, from, goes || goesTo != "", core.ContinueUncommitted(it), core.ContinueFiles(it))
-	w.filesWhy = callerSaid(agent, it.Param(core.ParamFilesWhy))
-	w.open = it.Param(core.ParamOpen) == "true"
-	w.openWhy = callerSaid(agent, it.Param(core.ParamOpenWhy))
+	w.Files = continueFilesWords(agent, from, goes || goesTo != "", core.ContinueUncommitted(it), core.ContinueFiles(it))
+	w.FilesWhy = callerSaid(agent, it.Param(core.ParamFilesWhy))
+	w.Open = it.Param(core.ParamOpen) == "true"
+	w.OpenWhy = callerSaid(agent, it.Param(core.ParamOpenWhy))
 	if core.OpenFlipped(it) {
-		w.openWhy = "You changed it."
+		w.OpenWhy = "You changed it."
 	}
-	w.grants = "this tab's grants don't come along"
+	w.Grants = "this tab's grants don't come along"
 	return w
 }
 
@@ -79,7 +73,7 @@ func shellsStopWords(agent string, n int) string {
 	if n == 1 {
 		return "1 background shell runs: it stops when " + agent + " goes"
 	}
-	return plural(n, "background shell", "background shells") + " run: they stop when " + agent + " goes"
+	return kit.Plural(n, "background shell", "background shells") + " run: they stop when " + agent + " goes"
 }
 
 func continueFilesWords(agent, from string, goes bool, all []core.UncommittedFile, chosen []string) string {
@@ -100,9 +94,9 @@ func continueFilesWords(agent, from string, goes bool, all []core.UncommittedFil
 	}
 	switch {
 	case len(leaves) == 0:
-		return "Brings its " + plural(len(brings), "uncommitted file", "uncommitted files") + ": " + fileNames(brings)
+		return "Brings its " + kit.Plural(len(brings), "uncommitted file", "uncommitted files") + ": " + fileNames(brings)
 	case len(brings) == 0:
-		return "Leaves its " + plural(len(leaves), "uncommitted file", "uncommitted files") + " " + stays + ": " + fileNames(leaves)
+		return "Leaves its " + kit.Plural(len(leaves), "uncommitted file", "uncommitted files") + " " + stays + ": " + fileNames(leaves)
 	}
 	return "Brings " + fileNames(brings) + " · leaves " + fileNames(leaves) + " " + stays
 }
@@ -112,10 +106,10 @@ func fileNames(names []string) string {
 	if len(names) <= listed {
 		return strings.Join(names, ", ")
 	}
-	return strings.Join(names[:listed], ", ") + " and " + plural(len(names)-listed, "more file", "more files")
+	return strings.Join(names[:listed], ", ") + " and " + kit.Plural(len(names)-listed, "more file", "more files")
 }
 
-func (u *UI) continueHead(card core.ApprovalCard, it core.ApprovalItem) (title, detail string) {
+func (u *UI) ContinueHead(card core.ApprovalCard, it core.ApprovalItem) (title, detail string) {
 	agent, from, _, _ := u.continueCaller(card)
 	runs := agent + " · its own mode"
 	if e := u.continueEffort(card, it); e != "" {
@@ -139,11 +133,11 @@ func (u *UI) continueEffort(card core.ApprovalCard, it core.ApprovalItem) string
 	if !ok {
 		return ""
 	}
-	return cmpOr(p.Effort, u.spaceConfigOf(sp, u.now).Agent.Effort)
+	return kit.CmpOr(p.Effort, u.SpaceConfigOf(sp, u.now).Agent.Effort)
 }
 
 func (u *UI) continueTitle(card core.ApprovalCard, it core.ApprovalItem) string {
-	title, _ := u.continueHead(card, it)
+	title, _ := u.ContinueHead(card, it)
 	return title
 }
 
@@ -155,13 +149,13 @@ func (u *UI) continueMessageWords(card core.ApprovalCard, it core.ApprovalItem) 
 		w.GoesTo = core.ContinueGoesTo(card, it.ID)
 	}
 	if _, own, _, ok := u.state.Pane(card.Caller); ok {
-		w.From, w.FromFolder, w.FromBranch = own.DisplayName(), expandHomeUI(u.home(), own.Path), own.Branch
+		w.From, w.FromFolder, w.FromBranch = own.DisplayName(), uiview.ExpandHomeUI(u.Home(), own.Path), own.Branch
 	}
 	if sp, ok := u.state.Space(core.ID(it.Param("space"))); ok {
-		w.Folder = continueFolder(u.home(), sp, it)
+		w.Folder = continueFolder(u.Home(), sp, it)
 	}
 	if w.Existing {
-		w.Folder = expandHomeUI(u.home(), it.Param(core.ParamInWorktree))
+		w.Folder = uiview.ExpandHomeUI(u.Home(), it.Param(core.ParamInWorktree))
 	}
 	chosen := core.ContinueFiles(it)
 	for _, f := range core.ContinueUncommitted(it) {
@@ -175,7 +169,7 @@ func (u *UI) continueMessageWords(card core.ApprovalCard, it core.ApprovalItem) 
 }
 
 func continueFolder(home string, sp core.Space, it core.ApprovalItem) string {
-	place, err := worktree.Place(home, filepath.Clean(expandHomeUI(home, sp.Path)), it.Param(core.ParamWorktreePath), it.Param("branch"))
+	place, err := worktree.Place(home, filepath.Clean(uiview.ExpandHomeUI(home, sp.Path)), it.Param(core.ParamWorktreePath), it.Param("branch"))
 	if err != nil {
 		return ""
 	}
@@ -183,21 +177,35 @@ func continueFolder(home string, sp core.Space, it core.ApprovalItem) string {
 }
 
 func (u *UI) continueWaits(card core.ApprovalCard, now time.Time) (string, bool) {
+	return u.ContinueWaitsSaid(card, now, true)
+}
+
+func (u *UI) ContinueWaitsSaid(card core.ApprovalCard, now time.Time, withClock bool) (string, bool) {
 	pc, ok := u.state.ContinueWaitsOn(card)
 	if !ok {
 		return "", false
 	}
 	agent, _, ag, found := u.continueCaller(card)
-	words := "Waits for " + agent + "'s turn to end · " + clock(now.Sub(pc.Since))
+	answer := false
 	if found {
-		if k := u.state.WaitKindOf(&ag); k != core.WaitNone && k != core.WaitPR {
-			words += " · " + agent + " waits for your answer"
-		}
+		k := u.state.WaitKindOf(&ag)
+		answer = k != core.WaitNone && k != core.WaitPR
 	}
-	return words, true
+	return continueWaitWords(agent, answer, now.Sub(pc.Since), withClock), true
 }
 
-func (u *UI) continueOpenOf(it core.ApprovalItem) (core.ID, core.ID, bool) {
+func continueWaitWords(agent string, answer bool, waited time.Duration, withClock bool) string {
+	words := "Waits for " + agent + "'s turn to end"
+	if withClock {
+		words += " · " + settingsview.Clock(waited)
+	}
+	if answer {
+		words += " · " + agent + " waits for your answer"
+	}
+	return words
+}
+
+func (u *UI) ContinueOpenOf(it core.ApprovalItem) (core.ID, core.ID, bool) {
 	if !core.Continues(it) || it.Result != core.ResultDone {
 		return "", "", false
 	}
@@ -210,23 +218,23 @@ func (u *UI) continueOpenOf(it core.ApprovalItem) (core.ID, core.ID, bool) {
 	return "", "", false
 }
 
-func (u *UI) openContinued(it core.ApprovalItem) {
-	ag, wt, ok := u.continueOpenOf(it)
+func (u *UI) OpenContinued(it core.ApprovalItem) {
+	ag, wt, ok := u.ContinueOpenOf(it)
 	switch {
 	case !ok:
 	case ag != "":
-		u.goToAgent(ag)
+		u.GoToAgent(ag)
 	default:
 		u.sink.Push(core.OpenWorktree{ID: wt})
 	}
 }
 
-func (u *UI) continueWordsOf(x *rowView) continueRowWords {
-	if x.words == nil {
-		w := u.continueWords(x.card, x.it)
-		x.words = &w
+func (u *UI) continueWordsOf(x *uiview.RowView) uiview.ContinueRowWords {
+	if x.Words == nil {
+		w := u.continueWords(x.Card, x.It)
+		x.Words = &w
 	}
-	return *x.words
+	return *x.Words
 }
 
 const continueGap = theme.PadSmall
@@ -237,34 +245,34 @@ func continueNotShows(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
 	return !core.Continues(it)
 }
 
-func (u *UI) continueWho(gtx layout.Context, x *rowView) layout.Dimensions {
+func (u *UI) continueWho(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	w := u.continueWordsOf(x)
 	who := func(gtx layout.Context) layout.Dimensions {
-		return u.boxPadded(gtx, theme.BorderLight, theme.Surface, theme.PadSmall, func(gtx layout.Context) layout.Dimensions {
+		return u.BoxPadded(gtx, theme.BorderLight, theme.Surface, theme.PadSmall, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.area(x.secID("who", "who"), u.label(theme.FontUIBold, theme.TextSizeNote, theme.Text, w.who).Layout)),
+				layout.Rigid(u.Area(x.SecID("who", "who"), u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, w.Who).Layout)),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeNote, theme.Text, w.whoRest)
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, w.WhoRest)
 					l.MaxLines = 2
-					return u.area(x.secID("who", "rest"), l.Layout)(gtx)
+					return u.Area(x.SecID("who", "rest"), l.Layout)(gtx)
 				}),
 			)
 		})
 	}
 	shells := func(gtx layout.Context) layout.Dimensions {
-		if w.shells == "" {
+		if w.Shells == "" {
 			return layout.Dimensions{}
 		}
 		return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.area(x.secID("who", "shells"), u.label(theme.FontUI, theme.TextSizeNote, theme.Batch, w.shells).Layout)),
+				layout.Rigid(u.Area(x.SecID("who", "shells"), u.Label(theme.FontUI, theme.TextSizeNote, theme.Batch, w.Shells).Layout)),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					if w.shellCmds == "" {
+					if w.ShellCmds == "" {
 						return layout.Dimensions{}
 					}
-					l := u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, w.shellCmds)
+					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, w.ShellCmds)
 					l.MaxLines = 1
-					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.area(x.secID("who", "commands"), l.Layout))
+					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Area(x.SecID("who", "commands"), l.Layout))
 				}),
 			)
 		})
@@ -274,51 +282,51 @@ func (u *UI) continueWho(gtx layout.Context, x *rowView) layout.Dimensions {
 	})
 }
 
-func (u *UI) continueFiles(gtx layout.Context, x *rowView) layout.Dimensions {
+func (u *UI) continueFiles(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	w := u.continueWordsOf(x)
 	return layout.Inset{Bottom: continueGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUI, theme.TextSizeNote, theme.Text, w.files)
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, w.Files)
 				l.MaxLines = 0
-				return u.area(x.secID("files", "files"), l.Layout)(gtx)
+				return u.Area(x.SecID("files", "files"), l.Layout)(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if w.filesWhy == "" {
+				if w.FilesWhy == "" {
 					return layout.Dimensions{}
 				}
-				l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.filesWhy)
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.FilesWhy)
 				l.MaxLines = 3
-				return layout.Inset{Top: 2}.Layout(gtx, u.area(x.secID("files", "why"), l.Layout))
+				return layout.Inset{Top: 2}.Layout(gtx, u.Area(x.SecID("files", "why"), l.Layout))
 			}),
 		)
 	})
 }
 
-func (u *UI) continueOpen(gtx layout.Context, x *rowView) layout.Dimensions {
+func (u *UI) continueOpen(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	w := u.continueWordsOf(x)
-	return u.rowTickLine(gtx, x, "open", w.open, "Open it when it starts", w.openWhy)
+	return u.rowTickLine(gtx, x, "open", w.Open, "Open it when it starts", w.OpenWhy)
 }
 
-func (u *UI) rowTickLine(gtx layout.Context, x *rowView, sec string, on bool, words, why string) layout.Dimensions {
-	open := x.card.Open() && x.r != nil
-	ic, ink := u.icons.unchecked, theme.TextDim
+func (u *UI) rowTickLine(gtx layout.Context, x *uiview.RowView, sec string, on bool, words, why string) layout.Dimensions {
+	open := x.Card.Open() && x.R != nil
+	ic, ink := u.icons.Unchecked, theme.TextDim
 	if on {
-		ic, ink = u.icons.checked, theme.Accent
+		ic, ink = u.icons.Checked, theme.Accent
 	}
 	size := theme.IconInline
 	tick := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if open {
-					if held := u.held(&x.r.openTick, x.id+":"+sec); held || x.r.openTick.Hovered() {
-						fillRoundRect(gtx, image.Pt(gtx.Dp(size), gtx.Dp(size)), stateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), gtx.Dp(theme.Radius))
+					if held := u.Held(&x.R.OpenTick, x.Id+":"+sec); held || x.R.OpenTick.Hovered() {
+						kit.FillRoundRect(gtx, image.Pt(gtx.Dp(size), gtx.Dp(size)), kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), gtx.Dp(theme.Radius))
 					}
 				}
-				return smallIconColour(gtx, ic, size, ink)
+				return kit.SmallIconColour(gtx, ic, size, ink)
 			}),
-			hspace(theme.PadSmall),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeNote, theme.Text, words).Layout),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, words).Layout),
 		)
 	}
 	state := "off"
@@ -329,9 +337,9 @@ func (u *UI) rowTickLine(gtx layout.Context, x *rowView, sec string, on bool, wo
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !open {
-					return u.area(x.secID(sec, "tick-"+state), tick)(gtx)
+					return u.Area(x.SecID(sec, "tick-"+state), tick)(gtx)
 				}
-				return x.r.openTick.Layout(gtx, labelled(x.id+":"+sec+":"+state, func(gtx layout.Context) layout.Dimensions {
+				return x.R.OpenTick.Layout(gtx, kit.Labelled(x.Id+":"+sec+":"+state, func(gtx layout.Context) layout.Dimensions {
 					pointer.CursorPointer.Add(gtx.Ops)
 					return tick(gtx)
 				}))
@@ -340,20 +348,20 @@ func (u *UI) rowTickLine(gtx layout.Context, x *rowView, sec string, on bool, wo
 				if why == "" {
 					return layout.Dimensions{}
 				}
-				l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why)
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why)
 				l.MaxLines = 3
-				return layout.Inset{Top: 2, Left: size + theme.PadSmall}.Layout(gtx, u.area(x.secID(sec, "why"), l.Layout))
+				return layout.Inset{Top: 2, Left: size + theme.PadSmall}.Layout(gtx, u.Area(x.SecID(sec, "why"), l.Layout))
 			}),
 		)
 	})
 }
 
-func (u *UI) continueGrants(gtx layout.Context, x *rowView) layout.Dimensions {
+func (u *UI) continueGrants(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	w := u.continueWordsOf(x)
-	return layout.Inset{Bottom: continueGap}.Layout(gtx, u.area(x.secID("grants", "grants"), u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.grants).Layout))
+	return layout.Inset{Bottom: continueGap}.Layout(gtx, u.Area(x.SecID("grants", "grants"), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, w.Grants).Layout))
 }
 
-func (u *UI) flipOpen(card core.ApprovalCard, it core.ApprovalItem) {
+func (u *UI) FlipOpen(card core.ApprovalCard, it core.ApprovalItem) {
 	value := "true"
 	if it.Param(core.ParamOpen) == "true" {
 		value = "false"
@@ -361,8 +369,8 @@ func (u *UI) flipOpen(card core.ApprovalCard, it core.ApprovalItem) {
 	u.sink.Push(core.EditApprovalItem{CardID: card.ID, ItemID: it.ID, Key: core.ParamOpen, Value: value})
 }
 
-func (u *UI) continueLive(card core.ApprovalCard, it core.ApprovalItem, r *approvalRow, id string) layout.Widget {
-	x := &rowView{card: card, it: it, r: r, id: id, wide: true}
+func (u *UI) continueLive(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string) layout.Widget {
+	x := &uiview.RowView{Card: card, It: it, R: r, Id: id, Wide: true}
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.continueWho(gtx, x) }),

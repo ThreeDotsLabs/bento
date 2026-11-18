@@ -42,6 +42,36 @@ func (a *App) createWorktrees(ctx context.Context, caller concierge.Caller, t co
 	if err != nil {
 		return nil, err
 	}
+	var repos []askItem
+	var answers []string
+	if lerr := a.onLoop(ctx, func() {
+		if err = a.notAnAgentTab(caller); err != nil {
+			return
+		}
+		var hidden, byHand []askItem
+		items, hidden, byHand, repos, answers = a.sortAsks(caller.ID, items)
+		a.stageByHand(a.now(), caller.ID, byHand)
+		a.lookForAsked(caller.ID, hidden)
+	}); lerr != nil {
+		return nil, lerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(repos) > 0 {
+		more, cerr := a.stageRepoClones(ctx, caller, repos)
+		if cerr != nil {
+			return nil, cerr
+		}
+		items = append(items, more...)
+	}
+	if len(items) == 0 {
+		if len(answers) == 1 {
+			_, answer, _ := strings.Cut(answers[0], ": ")
+			return answer, nil
+		}
+		return strings.Join(answers, "\n"), nil
+	}
 	seen := make([]*preflightSeen, len(items))
 	var token, viewer string
 	var stage continueStage
@@ -80,6 +110,9 @@ func (a *App) createWorktrees(ctx context.Context, caller concierge.Caller, t co
 			continue
 		}
 		r := a.preflight(ctx, token, viewer, *s)
+		if arg(items[i], core.ParamStart) == core.StartNone {
+			r.facts = nil
+		}
 		if where := r.params[core.ParamExisting]; where != "" && r.params[core.ParamInWorktree] == "" && arg(items[i], core.ParamConversation) != "" {
 			return nil, fmt.Errorf("item %d: %w", i+1, continueOnBranch(s.branch, where))
 		}
@@ -116,6 +149,9 @@ func (a *App) createWorktrees(ctx context.Context, caller concierge.Caller, t co
 	if text, ok := out.(string); ok && len(summary) > 0 {
 		out = text + "\nChecked before the work starts (the card shows it, and each agent gets its own after its prompt):\n- " + strings.Join(summary, "\n- ")
 	}
+	if text, ok := out.(string); ok && len(answers) > 0 {
+		out = text + "\n" + strings.Join(answers, "\n")
+	}
 	return out, nil
 }
 
@@ -149,8 +185,8 @@ func (a *App) preflightSnapshot(sc toolScope, m map[string]any) *preflightSeen {
 		})
 		return s
 	}
-	sp, err := a.findSpace(sc, space)
-	if err != nil {
+	sp, err := a.startSpace(sc, space)
+	if err != nil || !sc.sees(sp.ID) {
 		return nil
 	}
 	s.dir = expandPath(a.Files, sp.Path)
@@ -247,7 +283,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 		add(core.RowFact{Kind: core.FactPush, Text: text, No: true})
 		reach.Remotes = append(reach.Remotes, s.added...)
 	}
-	var c *github.Client
+	var c github.API
 	if token != "" && onGitHub && s.repo.Name != "" {
 		c = a.client(token)
 	}
@@ -420,7 +456,7 @@ type githubReach struct {
 	rules             string
 }
 
-func (a *App) githubFacts(ctx context.Context, c *github.Client, repo github.Repo, add func(core.RowFact)) githubReach {
+func (a *App) githubFacts(ctx context.Context, c github.API, repo github.Repo, add func(core.RowFact)) githubReach {
 	var g githubReach
 	f, err := c.Repository(ctx, repo)
 	if err != nil {
@@ -464,7 +500,7 @@ func (a *App) githubFacts(ctx context.Context, c *github.Client, repo github.Rep
 	return g
 }
 
-func (a *App) issueFacts(ctx context.Context, c *github.Client, l github.Link, r *preflightRead, add func(core.RowFact)) {
+func (a *App) issueFacts(ctx context.Context, c github.API, l github.Link, r *preflightRead, add func(core.RowFact)) {
 	d, err := c.Issue(ctx, l.Repo, l.Number)
 	if err != nil {
 		add(core.RowFact{Kind: core.FactIssueAuthor, Text: "Could not read " + l.String() + ": " + err.Error(), Warn: true})
@@ -495,7 +531,7 @@ func (a *App) issueFacts(ctx context.Context, c *github.Client, l github.Link, r
 	}
 }
 
-func prHeadFact(ctx context.Context, c *github.Client, d github.Detail, n int, base github.Repo, add func(core.RowFact)) (headPush, maintainer, basePush bool) {
+func prHeadFact(ctx context.Context, c github.API, d github.Detail, n int, base github.Repo, add func(core.RowFact)) (headPush, maintainer, basePush bool) {
 	if !d.CrossRepo {
 		return false, false, false
 	}

@@ -8,7 +8,7 @@ import (
 
 func (a *applier) proposalCard(caller ID) *ApprovalCard {
 	for i := len(a.s.Approvals) - 1; i >= 0; i-- {
-		if cd := &a.s.Approvals[i]; cd.Caller == caller && !cd.MCP && (cd.Open() || cd.State == CardRevising) {
+		if cd := &a.s.Approvals[i]; cd.Caller == caller && !cd.Apart() && (cd.Open() || cd.State == CardRevising) {
 			return cd
 		}
 	}
@@ -68,6 +68,7 @@ func (a *applier) joinRows(card *ApprovalCard, items []ApprovalItem) {
 		if raw.Replaces != "" {
 			if j := slices.IndexFunc(card.Items, func(o ApprovalItem) bool { return o.CallerRef() == raw.Replaces }); j >= 0 {
 				card.Items[j] = carry(card.Items[j], raw, true)
+				a.sideKept(card, card.Items[j])
 				continue
 			}
 		}
@@ -240,6 +241,9 @@ func (a *applier) closeRevision(card *ApprovalCard, l landingOf) error {
 		card.UserWrote, card.WroteTold = time.Time{}, time.Time{}
 	}
 	card.RevisingSince, card.Next, card.InterruptedByUser = time.Time{}, nil, false
+	for _, it := range card.Items {
+		a.sideKept(card, it)
+	}
 	return nil
 }
 
@@ -472,6 +476,12 @@ func callerVersion(o ApprovalItem) ApprovalItem {
 
 var judgedParams = []string{ChangeParamValueLabel, ChangeParamDirection, ChangeParamEffect, ChangeParamAfter, ChangeParamYours}
 
+func (a *applier) sideKept(card *ApprovalCard, it ApprovalItem) {
+	if _, ok := it.Proposed[ChangeParamSide]; ok && it.Kind == KindChangeSetting {
+		a.emit(ApprovalItemEdited{card.ID, it.ID})
+	}
+}
+
 func sameRows(card *ApprovalCard, rows []string) bool {
 	items := make([]ApprovalItem, 0, len(card.Items))
 	for _, it := range card.Items {
@@ -650,7 +660,7 @@ func (a *applier) userWrote(c UserWroteToCaller) {
 func (a *applier) wroteWhileApplying(c UserWroteToCaller) {
 	for i := len(a.s.Approvals) - 1; i >= 0; i-- {
 		card := &a.s.Approvals[i]
-		if card.Caller != c.Caller || card.MCP || !card.Running() {
+		if card.Caller != c.Caller || card.Apart() || !card.Running() {
 			continue
 		}
 		if c.Prompt && !card.WroteWhileApplying.IsZero() && c.At.Sub(card.WroteWhileApplying) < sameMessageWithin {
@@ -697,7 +707,7 @@ func (a *applier) undoReject(c UndoReject) error {
 	case !card.RejectUndoable(c.At):
 		return ValidationError{"it's too late to take the discard back: ask the agent again instead"}
 	}
-	told := card.Delivered && card.Caller != CallerStart && !IsShipCaller(card.Caller)
+	told := card.Delivered && card.Caller != CallerStart && !IsShipCaller(card.Caller) && !card.Ask
 	if !told {
 		a.dropCardOutbox(card)
 	}

@@ -91,7 +91,9 @@ func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("Content-Type", "application/octet-stream")
-	resp, err := c.http().Do(req)
+	hc := *c.http()
+	hc.Timeout = 0
+	resp, err := hc.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -158,6 +160,39 @@ func PlaceAttachments(body string, paths []string, urls map[string]string) strin
 		}
 	}
 	return body
+}
+
+func UnplaceAttachment(body, path string) string {
+	for _, name := range []string{"./" + path, path} {
+		from := 0
+		for {
+			at := strings.Index(body[from:], "]("+name+")")
+			if at < 0 {
+				break
+			}
+			end := from + at
+			start := strings.LastIndex(body[:end], "![")
+			if start < 0 || strings.ContainsAny(body[start+2:end], "[]") {
+				from = end + 1
+				continue
+			}
+			body = body[:start] + body[end+len("]("+name+")"):]
+			from = start
+		}
+	}
+	lines := strings.Split(body, "\n")
+	out := lines[:0]
+	for _, l := range lines {
+		if t := strings.TrimSpace(l); t == path || t == "./"+path {
+			continue
+		}
+		out = append(out, l)
+	}
+	body = strings.Join(out, "\n")
+	for strings.Contains(body, "\n\n\n") {
+		body = strings.ReplaceAll(body, "\n\n\n", "\n\n")
+	}
+	return strings.TrimRight(body, "\n ")
 }
 
 func (c *Client) UpdatePRBody(ctx context.Context, repo Repo, number int, body string) error {

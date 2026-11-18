@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 const keychainService = "Claude Code-credentials"

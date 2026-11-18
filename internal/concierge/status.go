@@ -15,18 +15,19 @@ const (
 )
 
 type Status struct {
-	Provider    string
-	Account     string
-	Model       string
-	ContextUsed int
-	Cost        float64
-	CostKnown   bool
-	APIDuration time.Duration
-	State       State
-	Version     string
-	Detail      string
-	ExitCode    int
-	Line        string
-	Dir         string
-	ManagedMCP  bool
+	Provider         string
+	Account          string
+	Model            string
+	ContextUsed      int
+	Cost             float64
+	CostKnown        bool
+	APIDuration      time.Duration
+	State            State
+	Version          string
+	Checked, Missing bool
+	Detail           string
+	ExitCode         int
+	Line             string
+	Dir              string
+	ManagedMCP       bool
 }

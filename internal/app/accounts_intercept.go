@@ -1,9 +1,11 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,10 +21,17 @@ type apiSaid struct {
 	mu     sync.Mutex
 	panes  map[core.ID]core.APITrouble
 	counts map[core.ID]core.APIDay
+	tokens map[tokensOf]core.Tokens
+	unread map[tokensOf]int
 	posted bool
 }
 
-func (a *App) countRequest(acc core.ID, add core.APIDay) {
+type tokensOf struct {
+	account, pane core.ID
+	model         string
+}
+
+func (a *App) countRequest(acc, pane core.ID, model string, add core.APIDay, unread bool) {
 	a.said.mu.Lock()
 	if a.said.counts == nil {
 		a.said.counts = map[core.ID]core.APIDay{}
@@ -35,6 +44,18 @@ func (a *App) countRequest(acc core.ID, add core.APIDay) {
 	c.CacheRead += add.CacheRead
 	c.CacheWrite += add.CacheWrite
 	a.said.counts[acc] = c
+	if used := (core.Tokens{Input: add.Input, Output: add.Output, CacheRead: add.CacheRead, CacheWrite: add.CacheWrite}); used != (core.Tokens{}) {
+		if a.said.tokens == nil {
+			a.said.tokens = map[tokensOf]core.Tokens{}
+		}
+		of := tokensOf{account: acc, pane: pane, model: model}
+		a.said.tokens[of] = a.said.tokens[of].Add(used)
+	} else if unread {
+		if a.said.unread == nil {
+			a.said.unread = map[tokensOf]int{}
+		}
+		a.said.unread[tokensOf{account: acc, pane: pane, model: model}]++
+	}
 	if a.said.posted {
 		a.said.mu.Unlock()
 		return
@@ -50,14 +71,43 @@ func (a *App) countRequest(acc core.ID, add core.APIDay) {
 
 func (a *App) takeCounts() {
 	a.said.mu.Lock()
-	counts := a.said.counts
-	a.said.counts, a.said.posted = nil, false
+	counts, tokens, unread := a.said.counts, a.said.tokens, a.said.unread
+	a.said.counts, a.said.tokens, a.said.unread, a.said.posted = nil, nil, nil, false
 	a.said.mu.Unlock()
 	at := a.clock()
 	for acc, c := range counts {
 		a.apply(at, core.CountAPIRequests{AccountID: acc, At: at, Add: c})
 	}
+	whose := make([]tokensOf, 0, len(tokens)+len(unread))
+	for of := range tokens {
+		whose = append(whose, of)
+	}
+	for of := range unread {
+		if _, counted := tokens[of]; !counted {
+			whose = append(whose, of)
+		}
+	}
+	slices.SortFunc(whose, func(x, y tokensOf) int {
+		return cmp.Or(cmp.Compare(x.account, y.account), cmp.Compare(x.pane, y.pane), cmp.Compare(x.model, y.model))
+	})
+	for _, of := range whose {
+		a.apply(at, core.CountAgentTokens{PaneID: of.pane, AccountID: of.account, Model: of.model, Tokens: tokens[of], Unread: unread[of], At: at})
+	}
 }
+
+type answerWatcher interface {
+	head(status int, h http.Header)
+	body(p []byte)
+	unreachable(err error)
+	end(err error)
+}
+
+type noWatch struct{}
+
+func (noWatch) head(int, http.Header) {}
+func (noWatch) body([]byte)           {}
+func (noWatch) unreachable(error)     {}
+func (noWatch) end(error)             {}
 
 type answerWatch struct {
 	a           *App
@@ -150,7 +200,7 @@ func (w *answerWatch) unreachable(err error) {
 	w.stop()
 	if modelAnswerPath(w.path) {
 		w.a.tellTrouble(w.pane, core.APITrouble{Kind: core.TroubleUnreachable, Service: w.service, Line: err.Error(), At: w.a.clock()})
-		w.a.countRequest(w.acc.ID, core.APIDay{Requests: 1, Failed: 1})
+		w.a.countRequest(w.acc.ID, w.pane, "", core.APIDay{Requests: 1, Failed: 1}, false)
 	}
 	w.log(intercept.Report{Trouble: core.APITrouble{Kind: core.TroubleUnreachable, Line: err.Error()}}, false)
 }
@@ -188,7 +238,7 @@ func (w *answerWatch) end(err error) {
 		if !left && !r.Trouble.None() {
 			add.Failed = 1
 		}
-		w.a.countRequest(w.acc.ID, add)
+		w.a.countRequest(w.acc.ID, w.pane, r.Model, add, !left && r.Trouble.None() && r.Complete)
 		if w.acc.Agent == core.AgentCodex {
 			elapsed := time.Since(w.sent)
 			w.a.postIfRoom(func() {

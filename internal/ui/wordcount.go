@@ -7,23 +7,11 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 )
 
-type wordCount struct {
-	total    int
-	ver      uint64
-	have     bool
-	selected int
-	selVer   uint64
-	sels     []buffer.Selection
-	docSel   string
-	text     string
-	shown    [2]int
-}
-
 func countsWords(p string) bool {
-	if isMarkdownPath(p) {
+	if codeview.IsMarkdownPath(p) {
 		return true
 	}
 	switch strings.ToLower(path.Ext(p)) {
@@ -85,54 +73,54 @@ func wordsText(selected, total int, selecting bool) string {
 	return groupThousands(total) + unit
 }
 
-func (u *UI) wordsStatus(st *editorState) string {
-	if st.buf == nil || u.state.Settings.Editor.NoWordCount || !countsWords(st.path) {
+func (u *UI) wordsStatus(st *codeview.EditorState) string {
+	if st.Buf == nil || u.state.Settings.Editor.NoWordCount || !countsWords(st.Path) {
 		return ""
 	}
-	w := &st.words
-	ver := st.buf.Version()
-	if !w.have || w.ver != ver {
+	w := &st.Words
+	ver := st.Buf.Version()
+	if !w.Have || w.Ver != ver {
 		total := 0
-		for i := range st.buf.LineCount() {
-			total += countWords(st.buf.Line(i))
+		for i := range st.Buf.LineCount() {
+			total += countWords(st.Buf.Line(i))
 		}
-		w.total, w.ver, w.have = total, ver, true
+		w.Total, w.Ver, w.Have = total, ver, true
 	}
 	selecting := false
-	if st.rendered {
+	if st.Rendered {
 		sel := ""
-		if st.doc != nil {
-			sel = st.doc.mdSelectedText()
+		if st.Doc != nil {
+			sel = st.Doc.MdSelectedText()
 		}
 		selecting = sel != ""
-		if sel != w.docSel {
-			w.docSel, w.selected = sel, countWords(sel)
+		if sel != w.DocSel {
+			w.DocSel, w.Selected = sel, countWords(sel)
 		}
-		w.sels = w.sels[:0]
+		w.Sels = w.Sels[:0]
 	} else {
-		for _, s := range st.sels {
+		for _, s := range st.Sels {
 			if !s.Range().Empty() {
 				selecting = true
 				break
 			}
 		}
-		if w.selVer != ver || w.docSel != "" || !slices.Equal(w.sels, st.sels) {
+		if w.SelVer != ver || w.DocSel != "" || !slices.Equal(w.Sels, st.Sels) {
 			n := 0
-			for _, s := range st.sels {
+			for _, s := range st.Sels {
 				if r := s.Range(); !r.Empty() {
-					n += countWords(st.buf.Slice(r))
+					n += countWords(st.Buf.Slice(r))
 				}
 			}
-			w.selected, w.selVer, w.docSel = n, ver, ""
-			w.sels = append(w.sels[:0], st.sels...)
+			w.Selected, w.SelVer, w.DocSel = n, ver, ""
+			w.Sels = append(w.Sels[:0], st.Sels...)
 		}
 	}
 	selected := -1
 	if selecting {
-		selected = w.selected
+		selected = w.Selected
 	}
-	if key := [2]int{selected, w.total}; w.text == "" || w.shown != key {
-		w.text, w.shown = wordsText(w.selected, w.total, selecting), key
+	if key := [2]int{selected, w.Total}; w.Text == "" || w.Shown != key {
+		w.Text, w.Shown = wordsText(w.Selected, w.Total, selecting), key
 	}
-	return w.text
+	return w.Text
 }

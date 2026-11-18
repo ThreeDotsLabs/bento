@@ -221,6 +221,9 @@ func FromText(project, mine []byte) (File, error) {
 		if err != nil {
 			return f, err
 		}
+		if l == Project {
+			dropPersonalOnly(doc)
+		}
 		docs[l] = doc
 		rules[l] = c.MCP.Rules
 		unknown[l] = c.Unknown
@@ -250,6 +253,22 @@ func FromText(project, mine []byte) (File, error) {
 	f.MCP.Rules = append(slices.Clone(rules[Project]), rules[Mine]...)
 	f.Unknown = append(slices.Clone(unknown[Project]), unknown[Mine]...)
 	return f, nil
+}
+
+var PersonalOnly = []string{"other-spaces"}
+
+func dropPersonalOnly(doc *yaml.Node) {
+	_, sec := find(rootOf(doc), "sandbox")
+	if sec == nil || sec.Kind != yaml.MappingNode {
+		return
+	}
+	for i := 0; i+1 < len(sec.Content); {
+		if slices.Contains(PersonalOnly, sec.Content[i].Value) {
+			sec.Content = append(sec.Content[:i], sec.Content[i+2:]...)
+			continue
+		}
+		i += 2
+	}
 }
 
 func Parse(rel string, b []byte) (Config, error) {
@@ -453,6 +472,24 @@ func text(key string, v *yaml.Node) string {
 }
 
 func SetSandbox(fsys files.FS, root string, l Layer, sb core.Sandbox, keys []string) error {
+	if l == Project {
+		var mine []string
+		keys = slices.DeleteFunc(slices.Clone(keys), func(k string) bool {
+			if slices.Contains(PersonalOnly, k) {
+				mine = append(mine, k)
+				return true
+			}
+			return false
+		})
+		if len(mine) > 0 {
+			if err := SetSandbox(fsys, root, Mine, sb, mine); err != nil {
+				return err
+			}
+			if len(keys) == 0 {
+				return nil
+			}
+		}
+	}
 	vals := sandboxValues(sb)
 	set := map[string]*yaml.Node{}
 	for _, k := range keys {

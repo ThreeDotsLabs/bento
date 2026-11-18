@@ -367,7 +367,7 @@ func setupHome(home string, h sandbox.BootHome) error {
 		}
 		return mergeClaudeJSON(filepath.Join(home, ".claude.json"), h.ClaudeJSON)
 	case "shared":
-		return sharedHome(home, h)
+		return sharedHome(home, h, claudeJSONPatience)
 	}
 	return nil
 }

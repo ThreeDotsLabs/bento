@@ -1,14 +1,22 @@
 package app
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
+	"github.com/ThreeDotsLabs/bento/internal/videoframe"
 )
 
 const remoteImageRetry = time.Minute
@@ -22,13 +30,19 @@ type remoteImages struct {
 }
 
 type remoteImage struct {
-	pic     diffimage.Picture
+	media   diffimage.AttachmentPicture
+	file    string
 	ok      bool
 	reading bool
 	failed  time.Time
 }
 
 func (a *App) RemoteImage(url string) (pic diffimage.Picture, ok bool) {
+	m, _, ok := a.RemoteMedia(url)
+	return m.Pic, ok
+}
+
+func (a *App) RemoteMedia(url string) (m diffimage.AttachmentPicture, file string, ok bool) {
 	a.remote.mu.Lock()
 	if a.remote.entries == nil {
 		a.remote.entries = map[string]*remoteImage{}
@@ -46,37 +60,126 @@ func (a *App) RemoteImage(url string) (pic diffimage.Picture, ok bool) {
 		retry = remoteImageRetry
 	}
 	stale := !e.failed.IsZero() && a.now().Sub(e.failed) >= retry
-	pic, ok = e.pic, e.ok
+	m, file, ok = e.media, e.file, e.ok
 	start := !e.reading && (!e.ok || stale)
 	if start {
 		e.reading = true
 	}
 	a.remote.mu.Unlock()
 	if !start {
-		return pic, ok
+		return m, file, ok
 	}
 	fetch := a.FetchImage
 	if fetch == nil {
 		fetch = fetchImage
 	}
+	token := ""
+	if gitHubUpload(url) {
+		token = a.currentToken()
+	}
+	dir := filepath.Join(a.sandboxCache(), "github-pictures")
 	a.background(func() {
-		var p diffimage.Picture
-		b, err := fetch(url)
+		var m diffimage.AttachmentPicture
+		var file string
+		b, err := fetch(url, token)
 		if err != nil {
-			p = diffimage.Picture{Err: err.Error()}
+			m.Pic = diffimage.Picture{Err: err.Error()}
 		} else {
-			p = diffimage.Decode(b, false)
+			m, file = a.keepRemote(dir, url, b)
 		}
 		a.post(func() {
 			a.remote.mu.Lock()
 			defer a.remote.mu.Unlock()
-			e.pic, e.ok, e.reading, e.failed = p, true, false, time.Time{}
+			e.media, e.file, e.ok, e.reading, e.failed = m, file, true, false, time.Time{}
 			if err != nil {
 				e.failed = a.now()
 			}
 		})
 	})
-	return pic, ok
+	return m, file, ok
+}
+
+func (a *App) keepRemote(dir, link string, b []byte) (diffimage.AttachmentPicture, string) {
+	m := diffimage.AttachmentPicture{Size: int64(len(b))}
+	ext, video := mediaKind(b)
+	file := filepath.Join(dir, remoteName(link)+ext)
+	err := a.Files.MkdirAll(dir, 0o755)
+	if err == nil {
+		err = a.Files.WriteFile(file, b, 0o644)
+	}
+	if err != nil {
+		file = ""
+	}
+	if !video {
+		m.Pic = diffimage.Decode(b, false)
+		return m, file
+	}
+	m.Video = true
+	if file == "" {
+		m.Pic = diffimage.Picture{Err: "could not keep the video: " + err.Error(), Size: len(b)}
+		return m, ""
+	}
+	f, err := videoframe.Read(file)
+	m.Length = f.Length
+	m.Pic = diffimage.Picture{Image: f.Image, Size: len(b)}
+	if err != nil {
+		m.Pic.Err = err.Error()
+	}
+	return m, file
+}
+
+func gitHubUpload(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil {
+		return false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	switch {
+	case len(parts) >= 3 && parts[0] == "user-attachments" && parts[1] == "assets":
+		return true
+	case len(parts) >= 4 && parts[2] == "assets":
+		return true
+	}
+	return false
+}
+
+func remoteName(link string) string {
+	u, err := url.Parse(link)
+	if err == nil {
+		base := path.Base(u.Path)
+		base = strings.TrimSuffix(base, path.Ext(base))
+		if len(base) >= 4 && len(base) <= 80 && strings.Trim(base, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_") == "" {
+			return base
+		}
+	}
+	sum := sha256.Sum256([]byte(link))
+	return hex.EncodeToString(sum[:8])
+}
+
+func mediaKind(b []byte) (ext string, video bool) {
+	if len(b) >= 12 && string(b[4:8]) == "ftyp" {
+		if string(b[8:10]) == "qt" {
+			return ".mov", true
+		}
+		return ".mp4", true
+	}
+	if bytes.HasPrefix(b, []byte{0x1a, 0x45, 0xdf, 0xa3}) {
+		return ".webm", true
+	}
+	switch http.DetectContentType(b) {
+	case "image/png":
+		return ".png", false
+	case "image/jpeg":
+		return ".jpg", false
+	case "image/gif":
+		return ".gif", false
+	case "image/webp":
+		return ".webp", false
+	}
+	if bytes.Contains(b[:min(len(b), 512)], []byte("<svg")) {
+		return ".svg", false
+	}
+	return "", false
 }
 
 var imageClient = newImageClient(nil)
@@ -97,10 +200,23 @@ func newImageClient(rt http.RoundTripper) *http.Client {
 	}
 }
 
-func fetchImage(url string) ([]byte, error) { return fetchImageWith(imageClient, url) }
+func fetchImage(url, token string) ([]byte, error) {
+	return fetchImageWith(imageClient, url, token)
+}
 
-func fetchImageWith(c *http.Client, url string) ([]byte, error) {
-	resp, err := c.Get(url)
+const videoLimit = 100 << 20
+
+func fetchImageWith(c *http.Client, url, token string) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	limit := int64(diffimage.Limit)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+		limit = videoLimit
+	}
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -108,5 +224,5 @@ func fetchImageWith(c *http.Client, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s", resp.Status)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, diffimage.Limit+1))
+	return io.ReadAll(io.LimitReader(resp.Body, limit+1))
 }

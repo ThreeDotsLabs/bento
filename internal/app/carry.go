@@ -65,6 +65,7 @@ type carryPlan struct {
 	from, to, mac string
 	id            string
 	saved         bool
+	into          bool
 	worktree      string
 	pane          core.Pane
 	cfg           spaceconfig.Agent
@@ -84,7 +85,7 @@ func (a *App) planCarry(paneID core.ID, c core.ConversationCarry) (carryPlan, er
 	}
 	pl := carryPlan{kind: c.Kind, from: box, to: mac, mac: mac, id: p.SessionID, saved: a.State.ConversationSaved(paneID), worktree: wt.Path, pane: p}
 	if c.Move == core.RestartInItsSandbox {
-		pl.from, pl.to = mac, box
+		pl.from, pl.to, pl.into = mac, box, true
 	}
 	if c.Kind != core.AgentCodex {
 		if pl.cfg, err = a.paneAgentConfig(sp, p, true); err != nil {
@@ -103,6 +104,11 @@ func (pl carryPlan) run(fsys files.FS) error {
 		return err
 	}
 	project := sandbox.ProjectDirName(dir)
+	if pl.into {
+		if err := unlinkConversations(fsys, pl.to); err != nil {
+			return err
+		}
+	}
 	return carryClaude(fsys, pl.from, pl.to, project, filepath.Join(pl.mac, "projects", project), pl.id, pl.saved)
 }
 
@@ -118,11 +124,8 @@ func (a *App) conversationFolders(sp core.Space, c core.ConversationCarry) (mac,
 	if err != nil {
 		return "", "", err
 	}
-	switch {
-	case c.Sandbox.Type == core.SandboxMac:
+	if c.Sandbox.Type == core.SandboxMac {
 		return mac, a.macDirs(sp.ID).claude, nil
-	case c.Sandbox.Home == core.HomeShared && a.sharedDir() != "":
-		return mac, a.sharedDir(), nil
 	}
 	return "", "", fmt.Errorf("%s's sandbox keeps its conversations in a volume bento can't read", sp.Name)
 }
@@ -483,6 +486,34 @@ func openTree(fsys files.FS, dir string, create bool) (tree, error) {
 
 func (t tree) close() { _ = unix.Close(t.fd) }
 
+func ownFolder(fsys files.FS, dir string) (tree, error) {
+	parent, err := openTree(fsys, filepath.Dir(dir), true)
+	if err != nil {
+		return tree{}, err
+	}
+	defer parent.close()
+	name := filepath.Base(dir)
+	if st, err := parent.stat(name); err == nil && kindOf(st) == unix.S_IFLNK {
+		if err := unix.Unlinkat(parent.fd, name, 0); err != nil && !errors.Is(err, unix.ENOENT) {
+			return tree{}, &fs.PathError{Op: "remove", Path: dir, Err: err}
+		}
+	}
+	return parent.walk(true, name)
+}
+
+func (t tree) relink(name, source string) error {
+	if err := plainName(t.path, name); err != nil {
+		return err
+	}
+	if unix.Unlinkat(t.fd, name, 0) != nil {
+		_ = unix.Unlinkat(t.fd, name, unix.AT_REMOVEDIR)
+	}
+	if err := unix.Symlinkat(source, t.fd, name); err != nil {
+		return &fs.PathError{Op: "link", Path: filepath.Join(t.path, name), Err: err}
+	}
+	return nil
+}
+
 func (t tree) walk(create bool, names ...string) (tree, error) {
 	cur := tree{fd: -1, path: t.path}
 	fd := t.fd
@@ -535,15 +566,26 @@ func (t tree) linksTo(rel, want string) (bool, error) {
 	if err != nil || kindOf(st) != unix.S_IFLNK {
 		return false, nil
 	}
-	buf := make([]byte, 4096)
-	n, err := unix.Readlinkat(parent.fd, name, buf)
+	to, err := parent.readlink(name)
 	if err != nil {
 		return false, err
 	}
-	if filepath.Clean(string(buf[:n])) != filepath.Clean(want) {
+	if filepath.Clean(to) != filepath.Clean(want) {
 		return false, fmt.Errorf("%s is a link bento didn't make: bento doesn't follow it", filepath.Join(parent.path, name))
 	}
 	return true, nil
+}
+
+func (t tree) readlink(name string) (string, error) {
+	if err := plainName(t.path, name); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 4096)
+	n, err := unix.Readlinkat(t.fd, name, buf)
+	if err != nil {
+		return "", &fs.PathError{Op: "readlink", Path: filepath.Join(t.path, name), Err: err}
+	}
+	return string(buf[:n]), nil
 }
 
 func plainName(dir, name string) error {
@@ -589,6 +631,14 @@ func (t tree) open(name string) (*os.File, error) {
 }
 
 func (t tree) replace(name string, r io.Reader, at time.Time) error {
+	return t.fresh(name, r, at, func(tmp string) error { return unix.Renameat(t.fd, tmp, t.fd, name) })
+}
+
+func (t tree) place(name string, r io.Reader, at time.Time) error {
+	return t.fresh(name, r, at, func(tmp string) error { return unix.Linkat(t.fd, tmp, t.fd, name, 0) })
+}
+
+func (t tree) fresh(name string, r io.Reader, at time.Time, give func(tmp string) error) error {
 	if err := plainName(t.path, name); err != nil {
 		return err
 	}
@@ -609,10 +659,10 @@ func (t tree) replace(name string, r io.Reader, at time.Time) error {
 		err = cerr
 	}
 	if err == nil {
-		err = unix.Renameat(t.fd, tmp, t.fd, name)
+		err = give(tmp)
 	}
+	_ = unix.Unlinkat(t.fd, tmp, 0)
 	if err != nil {
-		_ = unix.Unlinkat(t.fd, tmp, 0)
 		return &fs.PathError{Op: "write", Path: filepath.Join(t.path, name), Err: err}
 	}
 	return nil
@@ -653,6 +703,11 @@ func (t tree) elsewhere(project, name string) (string, error) {
 		return "", err
 	}
 	defer projects.close()
+	return projects.holding(project, name)
+}
+
+func (t tree) holding(project, name string) (string, error) {
+	projects := t
 	if err := plainName(projects.path, name); err != nil {
 		return "", err
 	}

@@ -58,6 +58,19 @@ func (r *Resolver) Status(space core.ID, name string) sandbox.SecretStatus {
 	return r.cache[string(space)+"\x00"+name].status
 }
 
+func (r *Resolver) Known(space core.ID) map[string]Value {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := map[string]Value{}
+	prefix := string(space) + "\x00"
+	for k, e := range r.cache {
+		if name, ok := strings.CutPrefix(k, prefix); ok && !e.value.Empty() {
+			out[name] = e.value
+		}
+	}
+	return out
+}
+
 func (r *Resolver) Testing(space core.ID, name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

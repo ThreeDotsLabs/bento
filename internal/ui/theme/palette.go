@@ -51,6 +51,8 @@ var (
 	Shadow                     color.NRGBA
 	BlockedTint                color.NRGBA
 	WarnTint                   color.NRGBA
+	Caution, CautionInk        color.NRGBA
+	Well, Hair                 color.NRGBA
 
 	CodeBox                                           color.NRGBA
 	CodeBoxCard                                       color.NRGBA
@@ -101,6 +103,7 @@ type palette struct {
 	text, textDim, textFaint, textOnAccent                   color.NRGBA
 	accent, danger, promptCursor, cursorBlock, textSelection color.NRGBA
 	overlay, shadow, blockedTint, warnTint                   color.NRGBA
+	caution, cautionInk, well, hair                          color.NRGBA
 	diffAddBg, diffDelBg, diffAddSoft, diffDelSoft           color.NRGBA
 	diffAddSel, diffAddWord, diffDelWord                     color.NRGBA
 	syntaxText, syntaxKeyword, syntaxString, syntaxComment   color.NRGBA
@@ -124,6 +127,7 @@ var darkPalette = palette{
 	text: rgb(0xd8dde5), textDim: rgb(0x99a2ae), textFaint: rgb(0x6c7684), textOnAccent: rgb(0x1c1f24),
 	accent: rgb(0x74ade8), danger: rgb(0xe06c75), promptCursor: rgb(0x74ade8), cursorBlock: rgb(0x4a6a94),
 	textSelection: rgb(0x33435a), overlay: color.NRGBA{A: 0x66}, shadow: color.NRGBA{A: 0x12}, blockedTint: rgb(0x2c2325), warnTint: rgb(0x2f2b22),
+	caution: rgb(0xe5c07b), cautionInk: rgb(0x1c1f24), well: rgb(0x24272d), hair: rgb(0x33373e),
 	diffAddBg: rgb(0x243228), diffDelBg: rgb(0x3a2629), diffAddSoft: rgb(0x1f2a22), diffDelSoft: rgb(0x2d2224),
 	diffAddSel: rgb(0x2b4a36), diffAddWord: rgb(0x346341), diffDelWord: rgb(0x6a3439),
 	syntaxText: rgb(0xbcbec4), syntaxKeyword: rgb(0xc678dd), syntaxString: rgb(0x98c379), syntaxComment: rgb(0x6c7684),
@@ -158,6 +162,7 @@ var lightPalette = palette{
 	text: rgb(0x1f2328), textDim: rgb(0x59636e), textFaint: rgb(0x808995), textOnAccent: rgb(0xffffff),
 	accent: rgb(0x2f6fd0), danger: rgb(0xcf222e), promptCursor: rgb(0x2f6fd0), cursorBlock: rgb(0xa9c5ef),
 	textSelection: rgb(0xcfe0fa), overlay: color.NRGBA{A: 0x40}, shadow: color.NRGBA{A: 0x06}, blockedTint: rgb(0xfcf0f1), warnTint: rgb(0xfff8e5),
+	caution: rgb(0xd29922), cautionInk: rgb(0x1c1f24), well: rgb(0xf4f5f7), hair: rgb(0xe4e7eb),
 	diffAddBg: rgb(0xe7f5eb), diffDelBg: rgb(0xfcebea), diffAddSoft: rgb(0xf3faf5), diffDelSoft: rgb(0xfdf5f4),
 	diffAddSel: rgb(0xc9ead3), diffAddWord: rgb(0xaee6bd), diffDelWord: rgb(0xf8c4c0),
 	syntaxText: rgb(0x1f2328), syntaxKeyword: rgb(0xa626a4), syntaxString: rgb(0x3c7d3a), syntaxComment: rgb(0x7a828c),
@@ -232,6 +237,7 @@ func Set(m Mode) {
 	Text, TextDim, TextFaint, TextOnAccent = p.text, p.textDim, p.textFaint, p.textOnAccent
 	Accent, Danger, PromptCursor, CursorBlock, TextSelection = p.accent, p.danger, p.promptCursor, p.cursorBlock, p.textSelection
 	Overlay, Shadow, BlockedTint, WarnTint = p.overlay, p.shadow, p.blockedTint, p.warnTint
+	Caution, CautionInk, Well, Hair = p.caution, p.cautionInk, p.well, p.hair
 	if moreContrast {
 		TextFaint, TextDim = TextDim, Mix(TextDim, Text, 0.5)
 		Border, BorderLight = BorderLight, Mix(BorderLight, Text, 0.35)

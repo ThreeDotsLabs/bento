@@ -164,9 +164,9 @@ func (a *App) suggestPR(now time.Time, wtID core.ID, p *pendingPush) {
 		title = fmt.Sprintf("%s pushed %s, no pull request yet", p.by, wt.Branch)
 	}
 	actions := []core.NoticeAction{{Label: "Create Pull Request…", Cmd: core.OpenCreatePR{WorktreeID: wtID}}}
-	actions = append(actions, notForThisBranch(wtID))
+	actions = append(actions, turnOffForThisBranch(wtID))
 	a.apply(now,
-		core.AddNotice{Notice: core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Title: title, Body: wantBody(want), Actions: actions}},
+		core.AddNotice{Notice: core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Asks: true, Title: title, Body: wantBody(want), Actions: actions}},
 		core.MarkPRSuggested{WorktreeID: wtID, Key: key})
 }
 
@@ -207,12 +207,12 @@ func (a *App) offerPRAfterPush(now time.Time, wtID core.ID, what gitdiff.AheadIn
 	}
 	n.Body += fmt.Sprintf("\nNo pull request yet · %s ahead of %s", plural(ahead, "commit", "commits"), f.Base)
 	n.Until = time.Time{}
-	n.Actions = append(n.Actions, core.NoticeAction{Label: label, Cmd: core.OpenCreatePR{WorktreeID: wtID}}, notForThisBranch(wtID))
+	n.Actions = append(n.Actions, core.NoticeAction{Label: label, Cmd: core.OpenCreatePR{WorktreeID: wtID}})
 	a.apply(now, core.MarkPRSuggested{WorktreeID: wtID, Key: key})
 }
 
-func notForThisBranch(wtID core.ID) core.NoticeAction {
-	return core.NoticeAction{Label: "Not for this branch", Quiet: true, Cmd: core.SetPRSuggestOff{WorktreeID: wtID, Off: true}}
+func turnOffForThisBranch(wtID core.ID) core.NoticeAction {
+	return core.NoticeAction{Label: "Turn Off for This Branch", InDots: true, Cmd: core.SetPRSuggestOff{WorktreeID: wtID, Off: true}}
 }
 
 func wantBody(w core.PRWant) string {

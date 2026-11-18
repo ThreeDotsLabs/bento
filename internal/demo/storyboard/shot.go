@@ -2,7 +2,6 @@ package storyboard
 
 import (
 	"image"
-	"math"
 	"strings"
 
 	"gioui.org/f32"
@@ -35,38 +34,6 @@ func EmptyShare(img *image.RGBA, r image.Rectangle) float64 {
 }
 
 const inkStep = 40
-
-func InkNear(img *image.RGBA, p f32.Point, radius float32) bool {
-	g := ground(img, p, int(radius)+24)
-	c := image.Pt(int(p.X), int(p.Y))
-	rr := int(math.Ceil(float64(radius)))
-	for y := c.Y - rr; y <= c.Y+rr; y++ {
-		for x := c.X - rr; x <= c.X+rr; x++ {
-			if (x-c.X)*(x-c.X)+(y-c.Y)*(y-c.Y) > rr*rr || !image.Pt(x, y).In(img.Bounds()) {
-				continue
-			}
-			if abs(lum(img, x, y)-g) > inkStep {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func InkAlong(img *image.RGBA, a, b f32.Point, w float32) bool {
-	d := b.Sub(a)
-	n := int(math.Hypot(float64(d.X), float64(d.Y)) / 2)
-	runs, in := 0, false
-	for i := 0; i <= n; i++ {
-		p := a.Add(d.Mul(float32(i) / float32(max(n, 1))))
-		hit := InkNear(img, p, w)
-		if hit && !in {
-			runs++
-		}
-		in = hit
-	}
-	return runs >= 3
-}
 
 func ground(img *image.RGBA, p f32.Point, r int) int {
 	var hist [33]int
@@ -182,24 +149,4 @@ func glyph(ink func(x, y int) bool, x, y int) bool {
 		n++
 	}
 	return n >= 6
-}
-
-func GlyphsUnder(img *image.RGBA, r image.Rectangle) int {
-	return newGlyphMask(img, r).under(r)
-}
-
-func modeLum(img *image.RGBA, r image.Rectangle) int {
-	var hist [33]int
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		for x := r.Min.X; x < r.Max.X; x++ {
-			hist[lum(img, x, y)/8]++
-		}
-	}
-	best := 0
-	for i, h := range hist {
-		if h > hist[best] {
-			best = i
-		}
-	}
-	return best*8 + 4
 }

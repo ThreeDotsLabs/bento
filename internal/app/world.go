@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -19,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/usage"
+	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
 
 type World struct {
@@ -30,12 +32,14 @@ type World struct {
 	GitHub GitHubConfig
 
 	StartTerminal   TerminalStarter
+	Agents          agents.Runner
 	StartCodex      func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
 	StartController func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
 	NewEmulator     NewEmulator
 	ExtraEnv        []string
 	UserSettings    string
 	Shell           string
+	AdoptEnv        func(env []string)
 	ContinueGrace   time.Duration
 	SessionExists   func(kind core.AgentKind, sessionID string) bool
 	PickedProgram   func(word string) string
@@ -56,13 +60,14 @@ type World struct {
 	Player               notify.Player
 	Toaster              notify.Toaster
 	NotifyLog            *notify.Log
+	UsageRecord          usagerec.Record
 	NotificationSettings func() error
 	DockBadge            func(n int)
 	DockBounce           func()
 	OpenFile             func(path string) error
 	OpenTarget           func(target string) error
 	Trash                Trasher
-	FetchImage           func(url string) ([]byte, error)
+	FetchImage           func(url, token string) ([]byte, error)
 	DrawDiagram          func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error)
 	NewWatcher           func(roots []string) (fswatch.Source, error)
 	DirExists            func(dir string) bool
@@ -111,7 +116,7 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 			info, err := fsys.Stat(dir)
 			return err == nil && info.IsDir()
 		},
-		FetchImage: func(url string) ([]byte, error) { return nil, errors.New("this world has no network: " + url) },
+		FetchImage: func(url, _ string) ([]byte, error) { return nil, errors.New("this world has no network: " + url) },
 	}
 	w.Accounts.Tokens = &memoryTokens{}
 	w.Accounts.CodexHomes = in("codex-homes")

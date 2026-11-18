@@ -237,13 +237,14 @@ func (a *applier) teamAnswerNotice(sp *Space, done []TeamChange, allow bool) {
 	title := "Allowed for " + sp.Name + ": " + strings.Join(names, ", ")
 	body := "New agents of " + sp.Name + " get it; running ones keep theirs until a restart."
 	if !allow {
-		title = "Kept yours for " + sp.Name + ": " + strings.Join(names, ", ")
-		body = "The team's change stays out until the team changes it again."
+		title = "Not allowed for " + sp.Name + ": " + strings.Join(names, ", ")
+		body = "Its agents keep yours; the team's change stays out until the team changes it again."
 	}
 	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TeamAnswerKind && n.SpaceID == sp.ID })
 	a.s.Notices = append(a.s.Notices, Notice{
 		ID: a.s.newID("notice"), Kind: TeamAnswerKind, SpaceID: sp.ID, Info: true,
-		Title: title, Body: body, Until: a.now.Add(TeamUndoFor),
+		Hidden: true,
+		Title:  title, Body: body, Until: a.now.Add(TeamUndoFor),
 		Actions: []NoticeAction{{Label: "Undo", Cmd: UndoTeamAnswer{SpaceID: sp.ID, Changes: slices.Clone(done), Allowed: allow}}},
 	})
 	a.emit(NoticesChanged{})

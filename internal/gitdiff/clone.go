@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 )
 
 const MaxLenders = 3

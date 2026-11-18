@@ -56,6 +56,12 @@ func (a *App) SignInMCP(url string) {
 	a.runSignIn(ctx, url, run)
 }
 
+func (a *App) stopSignIns() {
+	for _, run := range a.mcpx.signing {
+		run.cancel()
+	}
+}
+
 func (a *App) CancelMCPSignIn(url string) {
 	run := a.mcpRT().signing[url]
 	if run == nil || !run.view.Active() {
@@ -101,7 +107,7 @@ func (a *App) runSignIn(ctx context.Context, url string, run *mcpSignInRun) {
 		tok, err := p.Wait(wctx)
 		stop()
 		if ctx.Err() != nil {
-			linger, done := context.WithTimeout(context.Background(), wait)
+			linger, done := context.WithTimeout(a.closing, wait)
 			came := p.Linger(linger)
 			done()
 			p.Close()

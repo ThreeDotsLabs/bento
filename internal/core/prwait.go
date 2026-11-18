@@ -13,41 +13,70 @@ type PRWait struct {
 	Since        time.Time
 	Failed       []string
 	ChecksUnread string
+	Weak         []string
+	Head         string
 }
 
 type PRHandled struct {
-	Number int      `json:"number,omitempty"`
-	Failed []string `json:"failed,omitempty"`
-	News   string   `json:"news,omitempty"`
-	Sent   bool     `json:"sent,omitempty"`
+	Number int       `json:"number,omitempty"`
+	Failed []string  `json:"failed,omitempty"`
+	News   string    `json:"news,omitempty"`
+	Head   string    `json:"head,omitempty"`
+	Sent   bool      `json:"sent,omitempty"`
+	To     ID        `json:"to,omitempty"`
+	At     time.Time `json:"at,omitempty"`
 }
 
 type PRNeed struct {
-	Worktree     ID
-	Number       int
-	Title        string
-	Failed       []string
-	News         string
-	ChecksUnread string
+	Worktree          ID
+	Number            int
+	Title             string
+	Failed            []string
+	Weak              []string
+	News              string
+	ChecksUnread      string
+	Head              string
+	Approved, Written bool
+}
+
+func (n PRNeed) ToFix() bool {
+	return len(n.Failed)+len(n.Weak) > 0 || n.Written
 }
 
 func (n PRNeed) Words() string {
 	var parts []string
-	if len(n.Failed) > 0 {
-		if names := strings.Join(n.Failed, ", "); names == "" && n.ChecksUnread != "" {
-			parts = append(parts, "checks failed; which block the merge is unknown ("+n.ChecksUnread+")")
-		} else if names == "" {
-			parts = append(parts, "checks failed")
-		} else if len(n.Failed) == 1 {
-			parts = append(parts, "1 check failed ("+names+")")
-		} else {
-			parts = append(parts, fmt.Sprintf("%d checks failed (%s)", len(n.Failed), names))
-		}
+	if c := n.checksWords(); c != "" {
+		parts = append(parts, c)
 	}
 	if n.News != "" {
 		parts = append(parts, n.News)
 	}
 	return fmt.Sprintf("#%d: %s", n.Number, strings.Join(parts, " · "))
+}
+
+func (n PRNeed) checksWords() string {
+	names := strings.Join(n.Failed, ", ")
+	switch {
+	case len(n.Failed) > 0 && names == "" && n.ChecksUnread != "":
+		return "checks failed; which block the merge is unknown (" + n.ChecksUnread + ")"
+	case len(n.Failed) > 0 && names == "":
+		return "checks failed"
+	case len(n.Failed)+len(n.Weak) == 0:
+		return ""
+	}
+	count := "1 check failed"
+	if total := len(n.Failed) + len(n.Weak); total > 1 {
+		count = fmt.Sprintf("%d checks failed", total)
+	}
+	switch {
+	case len(n.Weak) == 0:
+		return count + " (" + names + ")"
+	case len(n.Failed) == 0:
+		return count + " (none blocks the merge)"
+	case len(n.Failed) == 1:
+		return count + " (" + names + " blocks the merge)"
+	}
+	return count + " (" + names + " block the merge)"
 }
 
 type SetPRWaits struct {
@@ -58,10 +87,17 @@ type SetPRWaits struct {
 type HandlePR struct {
 	WorktreeID ID
 	Sent       bool
+	To         ID
+}
+
+type UnhandlePR struct {
+	WorktreeID ID
+	Was        *PRHandled
 }
 
 func (SetPRWaits) isCommand() {}
 func (HandlePR) isCommand()   {}
+func (UnhandlePR) isCommand() {}
 
 type PRWaitChanged struct{}
 
@@ -89,14 +125,14 @@ func (a *applier) applyPRWait(cmd Command) error {
 			was, had := a.s.PRWaits[wt.ID]
 			if ok {
 				w.Since = a.now
-				if had && w.Number == was.Number && slices.Equal(w.Failed, was.Failed) && w.ChecksUnread == was.ChecksUnread {
+				if had && w.Number == was.Number && slices.Equal(w.Failed, was.Failed) && w.ChecksUnread == was.ChecksUnread && w.Head == was.Head {
 					w.Since = was.Since
 				}
 				a.s.PRWaits[wt.ID] = w
 			} else {
 				delete(a.s.PRWaits, wt.ID)
 			}
-			changed = changed || ok != had || ok && (w.Number != was.Number || w.Title != was.Title || !slices.Equal(w.Failed, was.Failed) || w.ChecksUnread != was.ChecksUnread)
+			changed = changed || ok != had || ok && (w.Number != was.Number || w.Title != was.Title || !slices.Equal(w.Failed, was.Failed) || !slices.Equal(w.Weak, was.Weak) || w.ChecksUnread != was.ChecksUnread || w.Head != was.Head)
 			if h, answered := a.s.PRHandled[wt.ID]; answered && (!ok || w.Number != h.Number) {
 				delete(a.s.PRHandled, wt.ID)
 				changed = true
@@ -127,7 +163,27 @@ func (a *applier) applyPRWait(cmd Command) error {
 		if a.s.PRHandled == nil {
 			a.s.PRHandled = map[ID]PRHandled{}
 		}
-		a.s.PRHandled[wt.ID] = PRHandled{Number: n.Number, Failed: slices.Clone(n.Failed), News: n.News, Sent: c.Sent}
+		h := PRHandled{Number: n.Number, Failed: slices.Clone(n.Failed), News: n.News, Head: n.Head, Sent: c.Sent}
+		if c.Sent {
+			h.To, h.At = c.To, a.now
+		}
+		a.s.PRHandled[wt.ID] = h
+		a.emit(PRWaitChanged{})
+		return nil
+	case UnhandlePR:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if c.Was == nil {
+			delete(a.s.PRHandled, c.WorktreeID)
+		} else {
+			if a.s.PRHandled == nil {
+				a.s.PRHandled = map[ID]PRHandled{}
+			}
+			h := *c.Was
+			h.Failed = slices.Clone(h.Failed)
+			a.s.PRHandled[c.WorktreeID] = h
+		}
 		a.emit(PRWaitChanged{})
 		return nil
 	}
@@ -162,15 +218,25 @@ func (s *State) prNeedRaw(wt *Worktree) (PRNeed, bool) {
 	if !ok {
 		return PRNeed{}, false
 	}
-	n := PRNeed{Worktree: wt.ID, Number: w.Number, Title: w.Title, Failed: w.Failed, ChecksUnread: w.ChecksUnread}
-	if news, ok := s.NewsOf(s.PRKeyOf(wt.ID, w.Number)); ok {
+	n, ok := s.PRNeedOfKey(s.PRKeyOf(wt.ID, w.Number), w)
+	n.Worktree = wt.ID
+	return n, ok
+}
+
+func (s *State) PRNeedOfKey(k PRKey, w PRWait) (PRNeed, bool) {
+	n := PRNeed{Number: w.Number, Title: w.Title, Failed: w.Failed, Weak: w.Weak, ChecksUnread: w.ChecksUnread, Head: w.Head}
+	if news, ok := s.NewsOf(k); ok {
 		n.News = news.NeedText()
+		n.Approved, n.Written = news.Verdict()
 	}
 	return n, len(n.Failed) > 0 || n.News != ""
 }
 
 func answered(n PRNeed, h PRHandled) bool {
 	if h.Number != n.Number {
+		return false
+	}
+	if len(n.Failed) > 0 && h.Head != "" && n.Head != "" && n.Head != h.Head {
 		return false
 	}
 	for _, f := range n.Failed {
@@ -218,4 +284,22 @@ func (s *State) prPane(wt ID) ID {
 		}
 	}
 	return first
+}
+
+func (a *applier) unsentPR(ag *Agent, it OutboxItem) {
+	if it.PR == 0 {
+		return
+	}
+	h, ok := a.s.PRHandled[it.WorktreeID]
+	if !ok || !h.Sent || h.Number != it.PR || h.To != ag.ID || h.At.Before(it.Created) {
+		return
+	}
+	newer := slices.ContainsFunc(ag.Outbox, func(o OutboxItem) bool {
+		return o.ID != it.ID && o.PR == it.PR && o.Created.After(it.Created)
+	})
+	if newer {
+		return
+	}
+	delete(a.s.PRHandled, it.WorktreeID)
+	a.emit(PRWaitChanged{})
 }

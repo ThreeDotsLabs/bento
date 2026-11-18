@@ -53,3 +53,9 @@ func bentoMenuWatchDemo() {
 	defer crash.Recover("choosing Watch the Demo in the menu")
 	watchDemoChosen()
 }
+
+//export bentoMenuSetUp
+func bentoMenuSetUp() {
+	defer crash.Recover("choosing Set Up bento with the Concierge in the menu")
+	setUpChosen()
+}

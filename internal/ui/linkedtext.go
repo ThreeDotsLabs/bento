@@ -11,18 +11,19 @@ import (
 	"gioui.org/widget"
 	"golang.org/x/image/math/fixed"
 
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-func (u *UI) linkedText(gtx layout.Context, id, s, page string, click *widget.Clickable, linkID string, size unit.Sp, ink colour) layout.Dimensions {
+func (u *UI) LinkedText(gtx layout.Context, id, s, page string, click *widget.Clickable, linkID string, size unit.Sp, ink kit.Colour) layout.Dimensions {
 	i := -1
 	if page != "" && click != nil {
 		i = strings.LastIndex(s, page)
 	}
 	if i < 0 {
-		l := u.label(theme.FontUI, size, ink, s)
+		l := u.Label(theme.FontUI, size, ink, s)
 		l.MaxLines = 0
-		return labelledBox(id, l.Layout)(gtx)
+		return kit.LabelledBox(id, l.Layout)(gtx)
 	}
 	before, after := strings.TrimRight(s[:i], " "), s[i+len(page):]
 	maxW := gtx.Constraints.Max.X
@@ -30,18 +31,18 @@ func (u *UI) linkedText(gtx layout.Context, id, s, page string, click *widget.Cl
 	var dims layout.Dimensions
 	right, base := 0, 0
 	if before != "" {
-		l := u.label(theme.FontUI, size, ink, before)
+		l := u.Label(theme.FontUI, size, ink, before)
 		l.MaxLines = 0
-		dims = labelledBox(id, l.Layout)(gtx)
+		dims = kit.LabelledBox(id, l.Layout)(gtx)
 		right, base = u.lastLine(gtx, size, before, maxW)
 	}
 	rec := op.Record(gtx.Ops)
-	link := u.linkSized(gtx, click, linkID, page, size)
+	link := u.LinkSized(gtx, click, linkID, page, size)
 	linkCall := rec.Stop()
 	var tail layout.Dimensions
 	rec = op.Record(gtx.Ops)
 	if after != "" {
-		tail = u.label(theme.FontUI, size, ink, after).Layout(gtx)
+		tail = u.Label(theme.FontUI, size, ink, after).Layout(gtx)
 	}
 	tailCall := rec.Stop()
 	linkBase := link.Size.Y - link.Baseline
@@ -61,7 +62,7 @@ func (u *UI) linkedText(gtx layout.Context, id, s, page string, click *widget.Cl
 }
 
 func (u *UI) lastLine(gtx layout.Context, size unit.Sp, s string, maxW int) (right, baseline int) {
-	sh := u.th.Shaper
+	sh := u.Th.Shaper
 	sh.LayoutString(text.Parameters{Font: theme.FontUI, PxPerEm: fixed.I(gtx.Sp(size)), MaxWidth: maxW, Locale: gtx.Locale}, s)
 	var last text.Glyph
 	for g, ok := sh.NextGlyph(); ok; g, ok = sh.NextGlyph() {

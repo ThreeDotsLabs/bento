@@ -10,14 +10,12 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-type DiagramSource interface {
-	Diagram(src string, scale float32, dark bool) (img image.Image, err error, ok bool)
-}
-
-func (u *UI) SetDiagramSource(s DiagramSource) { u.diagrams = s }
+func (u *UI) SetDiagramSource(s uiview.DiagramSource) { u.diagrams = s }
 
 type diagramOps struct {
 	ops   map[image.Image]paint.ImageOp
@@ -45,7 +43,7 @@ func (d *diagramOps) op(img image.Image) paint.ImageOp {
 	return o
 }
 
-func (u *UI) mdDiagram(gtx layout.Context, id, src string) layout.Dimensions {
+func (u *UI) MdDiagram(gtx layout.Context, id, src string) layout.Dimensions {
 	scale := gtx.Metric.PxPerDp
 	img, err, ok := u.diagrams.Diagram(src, scale, theme.Current() == theme.Dark)
 	if !ok || err != nil || img == nil {
@@ -54,14 +52,14 @@ func (u *UI) mdDiagram(gtx layout.Context, id, src string) layout.Dimensions {
 			note, colour = "Diagram not drawn: "+firstLine(err), theme.Danger
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.mdCode(gtx, id, "mermaid", src) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.MdCode(gtx, id, "mermaid", src) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 3}.Layout(gtx, labelledBox("md-diagram-note", u.label(theme.FontUI, theme.TextSizeSmall, colour, note).Layout))
+				return layout.Inset{Top: 3}.Layout(gtx, kit.LabelledBox("md-diagram-note", u.Label(theme.FontUI, theme.TextSizeSmall, colour, note).Layout))
 			}),
 		)
 	}
-	return u.box(gtx, theme.Border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(theme.Pad).Layout(gtx, labelledBox("md-diagram", func(gtx layout.Context) layout.Dimensions {
+	return u.Box(gtx, theme.Border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(theme.Pad).Layout(gtx, kit.LabelledBox("md-diagram", func(gtx layout.Context) layout.Dimensions {
 			b := img.Bounds().Size()
 			k := min(1, float32(gtx.Constraints.Max.X)/float32(max(b.X, 1)))
 			size := image.Pt(int(float32(b.X)*k), int(float32(b.Y)*k))

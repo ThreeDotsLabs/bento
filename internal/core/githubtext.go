@@ -15,6 +15,7 @@ var gitHubTexts = map[ApprovalKind]GitHubText{
 	KindReview:        {Params: []string{"body", "comment.N.body"}},
 	KindMergeOn:       {Why: "the commit written on main: GitHub shows a commit's message as plain text, not Markdown"},
 	KindRequestReview: {Why: "a review request names its reviewers and sends no text"},
+	KindUpdatePR:      {Why: "a pull request's state changes on GitHub; no text is posted"},
 }
 
 func GitHubTextOf(k ApprovalKind) (GitHubText, bool) {
@@ -51,7 +52,7 @@ func (k PRActionKind) PostsMarkdown() (markdown, known bool) {
 		return true, true
 	case PRMerge, PRAutoMerge:
 		return false, true
-	case PRResolve, PRStartReview, PRAutoMergeOff, PRUpdateBranch, PRReady, PRRebaseStack, PRStackWith, PRUnstack, PRRequestReview:
+	case PRResolve, PRStartReview, PRAutoMergeOff, PRUpdateBranch, PRReady, PRToDraft, PRRebaseStack, PRStackWith, PRUnstack, PRRequestReview:
 		return false, true
 	}
 	return false, false

@@ -1,250 +1,176 @@
 package ui
 
 import (
-	"fmt"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-const (
-	signInLabel       = "Sign In…"
-	openAgainLabel    = "Open Again"
-	copyLinkLabel     = "Copy Link"
-	cancelSignInLabel = "Cancel Sign-In"
-	signInTip         = "Opens the browser; the sign-in is kept in the Keychain as \"bento MCP\", never given to the agent."
-	openAgainTip      = "The same sign-in page opens again in your browser: no new sign-in starts."
-	copyLinkTip       = "Paste it into another browser on this Mac: the sign-in comes back to bento on this Mac only."
-	cancelSignInTip   = "The wait ends: nothing is kept."
-)
-
-type signInLook uint8
-
-const (
-	signInPill signInLook = iota
-	signInSmall
-	signInLink
-)
-
-type signInView struct {
-	url, name      string
-	run            mcp.SignInRun
-	words, detail  string
-	ink, detailInk colour
-	loading        bool
-	main           string
-	busy           bool
-	waits          bool
-	link           string
-	where          string
-	whereInk       colour
-	openFailed     bool
-	clockLine      string
-}
-
-func (v signInView) over() bool {
-	return v.run.Step != mcp.SignInNone && v.run.Step != mcp.SignInDone
-}
-
-func (v signInView) narrow() signInView {
-	if v.run.Step == mcp.SignInWaiting {
-		v.words, v.detail, v.detailInk = "Waiting for the browser", v.clockLine, theme.TextDim
-	}
-	return v
-}
-
-func (v signInView) done() bool { return v.run.Step == mcp.SignInDone }
-
-func (u *UI) signInViewOf(url, name string, now time.Time) signInView {
+func (u *UI) SignInViewOf(url, name string, now time.Time) uiview.SignInView {
 	var run mcp.SignInRun
-	if u.mcpSrc != nil {
-		run = u.mcpSrc.MCPSignIn(url)
+	if u.McpSrc != nil {
+		run = u.McpSrc.MCPSignIn(url)
 	}
-	name = cmpOr(name, cmpOr(run.Name, hostOf(url)))
-	v := signInView{url: url, name: name, run: run, main: signInLabel, ink: theme.Text, detailInk: theme.TextDim}
+	name = kit.CmpOr(name, kit.CmpOr(run.Name, settingsview.HostOf(url)))
+	v := uiview.SignInView{Url: url, Name: name, Run: run, Main: uiview.SignInLabel, Ink: theme.Text, DetailInk: theme.TextDim}
 	switch run.Step {
 	case mcp.SignInFinding:
-		v.words, v.ink, v.loading, v.busy, v.waits = "Finding "+name+"'s sign-in page…", theme.TextDim, true, true, true
+		v.Words, v.Ink, v.Loading, v.Busy, v.Waits = "Finding "+name+"'s sign-in page…", theme.TextDim, true, true, true
 	case mcp.SignInWaiting:
 		opened := run.Opened
 		if opened.IsZero() {
 			opened = run.Started
 		}
-		v.words, v.loading, v.waits, v.link, v.main = "Waiting for the browser · "+clock(now.Sub(opened)), true, true, run.Link, openAgainLabel
-		v.where, v.whereInk = name+"'s sign-in page opened in "+cmpOr(run.Browser, "your browser"), theme.TextDim
+		v.Words, v.Loading, v.Waits, v.Link, v.Main = "Waiting for the browser · "+settingsview.Clock(now.Sub(opened)), true, true, run.Link, uiview.OpenAgainLabel
+		v.Where, v.WhereInk = name+"'s sign-in page opened in "+kit.CmpOr(run.Browser, "your browser"), theme.TextDim
 		if run.OpenErr != "" {
-			v.where, v.whereInk, v.openFailed = run.OpenErr, sbAmber(), true
+			v.Where, v.WhereInk, v.OpenFailed = run.OpenErr, uiview.SbAmber(), true
 		}
-		v.detail, v.detailInk = v.where, v.whereInk
-		v.clockLine = cmpOr(run.Host, hostOf(url)) + " · " + clock(now.Sub(opened))
-		u.wakeAt(opened.Add(now.Sub(opened).Truncate(time.Second) + time.Second))
+		v.Detail, v.DetailInk = v.Where, v.WhereInk
+		v.ClockLine = kit.CmpOr(run.Host, settingsview.HostOf(url)) + " · " + settingsview.Clock(now.Sub(opened))
+		u.WakeAt(opened.Add(now.Sub(opened).Truncate(time.Second) + time.Second))
 	case mcp.SignInFailed:
-		v.words, v.ink = "The sign-in didn't finish: "+lowerFirst(run.Err), sbRed()
+		v.Words, v.Ink = "The sign-in didn't finish: "+kit.LowerFirst(run.Err), settingsview.SbRed()
 	case mcp.SignInTimedOut:
-		v.words, v.ink = run.Err, sbAmber()
+		v.Words, v.Ink = run.Err, uiview.SbAmber()
 	case mcp.SignInCancelled:
-		v.words, v.ink = run.Err, theme.TextDim
+		v.Words, v.Ink = run.Err, theme.TextDim
 	}
 	return v
 }
 
-func (u *UI) mcpCredential(url string) (mcp.CredentialInfo, bool) {
-	if u.mcpSrc == nil {
+func (u *UI) McpCredential(url string) (mcp.CredentialInfo, bool) {
+	if u.McpSrc == nil {
 		return mcp.CredentialInfo{}, false
 	}
-	return u.mcpSrc.MCPCredential(url)
+	return u.McpSrc.MCPCredential(url)
 }
 
-func clock(d time.Duration) string {
-	if d < 0 {
-		d = 0
+func (u *UI) SignInControlsOf(key string) *uiview.SignInControls {
+	v := &u.Mcpv
+	if v.SignIns == nil {
+		v.SignIns = map[string]*uiview.SignInControls{}
 	}
-	s := int(d / time.Second)
-	return fmt.Sprintf("%d:%02d", s/60, s%60)
-}
-
-type signInControls struct {
-	copy, cancel widget.Clickable
-	copied       time.Time
-	shown        string
-	swapped      time.Time
-}
-
-func (u *UI) signInControlsOf(key string) *signInControls {
-	v := &u.mcpv
-	if v.signIns == nil {
-		v.signIns = map[string]*signInControls{}
-	}
-	c, ok := v.signIns[key]
+	c, ok := v.SignIns[key]
 	if !ok {
-		c = &signInControls{}
-		v.signIns[key] = c
+		c = &uiview.SignInControls{}
+		v.SignIns[key] = c
 	}
 	return c
 }
 
-func (c *signInControls) note(now time.Time, label string) {
-	if label != c.shown {
-		if c.shown != "" {
-			c.swapped = now
-		}
-		c.shown = label
-	}
-}
-
-func (c *signInControls) deaf(now time.Time) bool {
-	return !c.swapped.IsZero() && now.Sub(c.swapped) < noticeSwapGuard
-}
-
-func (u *UI) signInPress(c *signInControls, v signInView, now time.Time) {
-	if v.busy || c.deaf(now) || u.mcpSrc == nil {
+func (u *UI) SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time) {
+	if v.Busy || c.Deaf(now) || u.McpSrc == nil {
 		return
 	}
-	u.mcpSrc.SignInMCP(v.url)
-	u.wakeAt(now)
+	u.McpSrc.SignInMCP(v.Url)
+	u.WakeAt(now)
 }
 
-func (u *UI) signInExtras(gtx layout.Context, c *signInControls, v signInView) {
-	if c.copy.Clicked(gtx) && v.link != "" {
-		u.pendingCopy, c.copied = v.link, gtx.Now
-		u.wakeAt(gtx.Now)
+func (u *UI) SignInExtras(gtx layout.Context, c *uiview.SignInControls, v uiview.SignInView) {
+	if c.Copy.Clicked(gtx) && v.Link != "" {
+		u.pendingCopy, c.Copied = v.Link, gtx.Now
+		u.WakeAt(gtx.Now)
 	}
-	if c.cancel.Clicked(gtx) && u.mcpSrc != nil && v.waits {
-		u.mcpSrc.CancelMCPSignIn(v.url)
-		u.wakeAt(gtx.Now)
+	if c.Cancel.Clicked(gtx) && u.McpSrc != nil && v.Waits {
+		u.McpSrc.CancelMCPSignIn(v.Url)
+		u.WakeAt(gtx.Now)
 	}
 }
 
-func (u *UI) copyLinkWords(c *signInControls, now time.Time) string {
-	if !c.copied.IsZero() && now.Sub(c.copied) < 2*time.Second {
-		u.wakeAt(c.copied.Add(2 * time.Second))
+func (u *UI) CopyLinkWords(c *uiview.SignInControls, now time.Time) string {
+	if !c.Copied.IsZero() && now.Sub(c.Copied) < 2*time.Second {
+		u.WakeAt(c.Copied.Add(2 * time.Second))
 		return "Copied"
 	}
-	return copyLinkLabel
+	return uiview.CopyLinkLabel
 }
 
-func (u *UI) signInState(gtx layout.Context, id string, v signInView) layout.Dimensions {
+func (u *UI) SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions {
 	words := func(gtx layout.Context) layout.Dimensions {
-		l := u.label(theme.FontUI, theme.TextSizeNote, v.ink, v.words)
+		l := u.Label(theme.FontUI, theme.TextSizeNote, v.Ink, v.Words)
 		l.MaxLines = 2
-		w := u.area(id, l.Layout)
-		if !v.loading {
+		w := u.Area(id, l.Layout)
+		if !v.Loading {
 			return w(gtx)
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(u.spinnerSmall(theme.TextDim)),
-			hspace(6),
+			kit.Hspace(6),
 			layout.Flexed(1, w),
 		)
 	}
-	if v.detail == "" {
+	if v.Detail == "" {
 		return words(gtx)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(words),
-		layout.Rigid(u.area(id+":detail", u.noteColour(v.detail, v.detailInk))),
+		layout.Rigid(u.Area(id+":detail", u.NoteColour(v.Detail, v.DetailInk))),
 	)
 }
 
-func (u *UI) signInMain(gtx layout.Context, b *widget.Clickable, c *signInControls, id string, v signInView, look signInLook) layout.Dimensions {
-	c.note(gtx.Now, v.main)
-	tip := signInTip
-	if v.main == openAgainLabel {
-		tip = openAgainTip
+func (u *UI) SignInMain(gtx layout.Context, b *widget.Clickable, c *uiview.SignInControls, id string, v uiview.SignInView, look uiview.SignInLook) layout.Dimensions {
+	c.Note(gtx.Now, v.Main)
+	tip := uiview.SignInTip
+	if v.Main == uiview.OpenAgainLabel {
+		tip = uiview.OpenAgainTip
 	}
 	draw := func(gtx layout.Context) layout.Dimensions {
 		switch look {
-		case signInPill:
-			if v.busy {
-				return u.nowButtonBusy(gtx, b, id, v.main)
+		case uiview.SignInPill:
+			if v.Busy {
+				return u.NowButtonBusy(gtx, b, id, v.Main)
 			}
-			return u.nowButton(gtx, b, id, v.main)
-		case signInSmall:
-			if v.busy {
-				return u.smallBusyButton(gtx, b, id, v.main)
+			return u.NowButton(gtx, b, id, v.Main)
+		case uiview.SignInSmall:
+			if v.Busy {
+				return u.SmallBusyButton(gtx, b, id, v.Main)
 			}
-			return u.smallButton(gtx, b, id, v.main, false)
+			return u.SmallButton(gtx, b, id, v.Main, false)
 		}
-		if v.busy {
-			return u.busyLink(gtx, b, id, v.main, true)
+		if v.Busy {
+			return u.BusyLink(gtx, b, id, v.Main, true)
 		}
-		return u.linkSized(gtx, b, id, v.main, theme.TextSizeNote)
+		return u.LinkSized(gtx, b, id, v.Main, theme.TextSizeNote)
 	}
-	if v.busy {
+	if v.Busy {
 		return draw(gtx)
 	}
-	return u.tipped(gtx, "tooltip:"+id, tip, draw)
+	return u.Tipped(gtx, "tooltip:"+id, tip, draw)
 }
 
-func (u *UI) signInLinks(gtx layout.Context, c *signInControls, prefix, key string, v signInView, sentence bool) layout.Dimensions {
-	if !v.waits {
+func (u *UI) SignInLinks(gtx layout.Context, c *uiview.SignInControls, prefix, key string, v uiview.SignInView, sentence bool) layout.Dimensions {
+	if !v.Waits {
 		return layout.Dimensions{}
 	}
 	var parts []layout.FlexChild
-	if sentence && v.where != "" {
-		words, ink := v.where+". Not the browser you use for "+v.name+"? Copy the link and paste it there, on this Mac.", theme.TextDim
-		if v.openFailed {
-			words, ink = v.where, v.whereInk
+	if sentence && v.Where != "" {
+		words, ink := v.Where+". Not the browser you use for "+v.Name+"? Copy the link and paste it there, on this Mac.", theme.TextDim
+		if v.OpenFailed {
+			words, ink = v.Where, v.WhereInk
 		}
-		parts = append(parts, layout.Flexed(1, u.area("btn:"+prefix+"sign-in-where:"+key, u.noteColour(words, ink))), hspace(theme.Pad))
+		parts = append(parts, layout.Flexed(1, u.Area("btn:"+prefix+"sign-in-where:"+key, u.NoteColour(words, ink))), kit.Hspace(theme.Pad))
 	}
-	if v.link != "" {
+	if v.Link != "" {
 		id := "btn:" + prefix + "copy-link:" + key
-		words := u.copyLinkWords(c, gtx.Now)
+		words := u.CopyLinkWords(c, gtx.Now)
 		parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.tipped(gtx, "tooltip:"+id, copyLinkTip, func(gtx layout.Context) layout.Dimensions {
-				return u.quietLink(gtx, &c.copy, id, words)
+			return u.Tipped(gtx, "tooltip:"+id, uiview.CopyLinkTip, func(gtx layout.Context) layout.Dimensions {
+				return u.QuietLink(gtx, &c.Copy, id, words)
 			})
-		}), layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "  ·  ").Layout))
+		}), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "  ·  ").Layout))
 	}
 	id := "btn:" + prefix + "cancel-sign-in:" + key
 	parts = append(parts, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.tipped(gtx, "tooltip:"+id, cancelSignInTip, func(gtx layout.Context) layout.Dimensions {
-			return u.quietLink(gtx, &c.cancel, id, cancelSignInLabel)
+		return u.Tipped(gtx, "tooltip:"+id, uiview.CancelSignInTip, func(gtx layout.Context) layout.Dimensions {
+			return u.QuietLink(gtx, &c.Cancel, id, uiview.CancelSignInLabel)
 		})
 	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, parts...)

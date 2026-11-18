@@ -1,65 +1,40 @@
 package ui
 
 import (
-	"fmt"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const noticeStepsWidth unit.Dp = 420
-
-func stepTime(d time.Duration) string {
-	switch {
-	case d < 10*time.Second:
-		return fmt.Sprintf("%.1f s", d.Seconds())
-	case d < time.Minute:
-		return fmt.Sprintf("%d s", int(d.Seconds()))
-	}
-	return fmt.Sprintf("%d min %02d s", int(d.Minutes()), int(d.Seconds())%60)
-}
 
 func showsSteps(n core.Notice) bool {
 	p := n.Progress
 	return p != nil && len(p.Steps) > 0 && (p.Running || p.Failed())
 }
 
-func pushLine(n core.Notice, now time.Time) string {
-	text := n.Title
-	cur, ok := n.Progress.Current()
-	switch {
-	case ok && cur.Percent > 0:
-		text += fmt.Sprintf(" · %s %d%%", cur.Name, cur.Percent)
-	case ok:
-		text += " · " + cur.Name
-	case n.Progress.Line != "":
-		text += " · " + n.Progress.Line
-	}
-	if !n.Progress.Started.IsZero() {
-		text += " · " + stepTime(n.Progress.Total(now))
-	}
-	return text
-}
-
-func (u *UI) noticeTotal(gtx layout.Context, n core.Notice, b *noticeButtons) layout.Dimensions {
+func (u *UI) noticeTotal(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
 	p := n.Progress
 	if p == nil || p.Started.IsZero() {
 		return layout.Dimensions{}
 	}
 	id := string(n.ID)
 	total := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 8, Right: 6}.Layout(gtx, labelledBox("notice-total:"+id, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, stepTime(p.Total(gtx.Now))).Layout))
+		return layout.Inset{Left: 8, Right: 6}.Layout(gtx, kit.LabelledBox("notice-total:"+id, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.StepTime(p.Total(gtx.Now))).Layout))
 	}
 	if p.Running || len(p.Steps) == 0 {
 		return total(gtx)
 	}
-	dims := u.hoverArea(gtx, &b.total, total)
-	if b.total.showing(gtx.Now) && u.modal() == "" {
-		u.tooltipBox(gtx, "tooltip:notice-steps:"+id, dims.Size, tipAbove, 300, func(gtx layout.Context) layout.Dimensions {
+	dims := u.HoverArea(gtx, &b.Total, total)
+	if b.Total.Showing(gtx.Now) && u.Modal() == "" {
+		u.TooltipBox(gtx, "tooltip:notice-steps:"+id, dims.Size, kit.TipAbove, 300, func(gtx layout.Context) layout.Dimensions {
 			rows := make([]layout.FlexChild, 0, len(p.Steps))
 			for _, s := range p.Steps {
 				if s.Start.IsZero() {
@@ -67,9 +42,9 @@ func (u *UI) noticeTotal(gtx layout.Context, n core.Notice, b *noticeButtons) la
 				}
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Flexed(1, u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, s.Name).Layout),
-						hspace(12),
-						layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, stepTime(s.Took(gtx.Now))).Layout),
+						layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, s.Name).Layout),
+						kit.Hspace(12),
+						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.StepTime(s.Took(gtx.Now))).Layout),
 					)
 				}))
 			}
@@ -79,29 +54,17 @@ func (u *UI) noticeTotal(gtx layout.Context, n core.Notice, b *noticeButtons) la
 	return dims
 }
 
-func (u *UI) noticeSteps(gtx layout.Context, n core.Notice, b *noticeButtons) layout.Dimensions {
+func (u *UI) noticeSteps(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
 	rows := make([]layout.FlexChild, 0, len(n.Progress.Steps))
 	for _, s := range n.Progress.Steps {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.noticeStep(gtx, n, s, b)
+			return u.NoticeStep(gtx, n, s, b)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func stepStateName(s core.StepState) string {
-	switch s {
-	case core.StepNow:
-		return "now"
-	case core.StepDone:
-		return "done"
-	case core.StepFailed:
-		return "failed"
-	}
-	return "todo"
-}
-
-func (u *UI) noticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, b *noticeButtons) layout.Dimensions {
+func (u *UI) NoticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, b *shipview.NoticeButtons) layout.Dimensions {
 	id := string(n.ID)
 	const markW unit.Dp = 20
 	name, font := theme.Text, theme.FontUI
@@ -117,19 +80,19 @@ func (u *UI) noticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 		gtx.Constraints.Min.X = gtx.Dp(markW)
 		switch s.State {
 		case core.StepNow:
-			return u.loader(theme.StatusColor(core.Working), loaderSmall)(gtx)
+			return u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)(gtx)
 		case core.StepDone:
-			return u.label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Done), "✓").Layout(gtx)
+			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Done), "✓").Layout(gtx)
 		case core.StepFailed:
-			return u.label(theme.FontUIBold, theme.TextSizeSmall, theme.Danger, "✕").Layout(gtx)
+			return u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Danger, "✕").Layout(gtx)
 		}
-		return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "○").Layout(gtx)
+		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "○").Layout(gtx)
 	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Rigid(mark),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.label(font, theme.TextSizeNote, name, s.Name)
+				l := u.Label(font, theme.TextSizeNote, name, s.Name)
 				l.MaxLines = 1
 				return l.Layout(gtx)
 			}),
@@ -141,7 +104,7 @@ func (u *UI) noticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 				if s.State == core.StepTodo {
 					sub = theme.TextFaint
 				}
-				return layout.Inset{Left: 8}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, sub, s.Sub).Layout)
+				return layout.Inset{Left: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, sub, s.Sub).Layout)
 			}),
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -152,19 +115,19 @@ func (u *UI) noticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 				if s.State == core.StepNow {
 					colour = theme.StatusColor(core.Working)
 				}
-				return labelledBox("notice-step-time:"+id+":"+s.Kind, u.label(theme.FontMono, theme.TextSizeSmall, colour, stepTime(s.Took(gtx.Now))).Layout)(gtx)
+				return kit.LabelledBox("notice-step-time:"+id+":"+s.Kind, u.Label(theme.FontMono, theme.TextSizeSmall, colour, uiview.StepTime(s.Took(gtx.Now))).Layout)(gtx)
 			}),
 		)
 	}
-	rows := []layout.FlexChild{layout.Rigid(u.area("notice-step:"+id+":"+s.Kind+":"+stepStateName(s.State), head))}
+	rows := []layout.FlexChild{layout.Rigid(u.Area("notice-step:"+id+":"+s.Kind+":"+shipview.StepStateName(s.State), head))}
 	if s.State == core.StepNow {
 		under := layout.Inset{Left: markW, Top: 1}
 		if s.Line != "" {
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return under.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, s.Line)
+					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, s.Line)
 					l.MaxLines = 1
-					return labelledBox("notice-step-line:"+id, l.Layout)(gtx)
+					return kit.LabelledBox("notice-step-line:"+id, l.Layout)(gtx)
 				})
 			}))
 		}
@@ -180,16 +143,16 @@ func (u *UI) noticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 				return under.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSizeSmall, theme.CheckPending, s.QuietText)
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.CheckPending, s.QuietText)
 							l.MaxLines = 0
-							return labelledBox("notice-quiet:"+id, l.Layout)(gtx)
+							return kit.LabelledBox("notice-quiet:"+id, l.Layout)(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if s.QuietAction == nil {
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.link(gtx, &b.quiet, "notice-quiet-action:"+id, s.QuietAction.Label)
+								return u.Link(gtx, &b.Quiet, "notice-quiet-action:"+id, s.QuietAction.Label)
 							})
 						}),
 					)

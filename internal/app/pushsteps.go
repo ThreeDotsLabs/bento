@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,9 +11,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
@@ -252,6 +253,15 @@ func hookPrompt(branch, output string) string {
 		lines = lines[len(lines)-hookPromptLines:]
 	}
 	return fmt.Sprintf("The pre-push hook refused my push of %s. Fix what it reports:\n\n%s", branch, strings.Join(lines, "\n"))
+}
+
+func (a *App) worktreeAgentName(wtID core.ID) string {
+	for _, ag := range a.State.Agents {
+		if ag.WorktreeID == wtID {
+			return cmp.Or(ag.Name, string(core.AgentClaude))
+		}
+	}
+	return string(core.AgentClaude)
 }
 
 func (a *App) worktreeHasAgent(wtID core.ID) bool {

@@ -19,14 +19,20 @@ func (a *App) tickBlocks(now time.Time) {
 	}
 	a.blocksAt = now.Add(blocksEvery)
 	for id, s := range a.sessions {
-		if s.term == nil || s.exited {
+		if !s.live() || s.exited {
 			continue
 		}
-		if s.blocks == nil {
-			s.blocks = &blocks.Scanner{}
-			s.term.Watch(s.blocks)
+		var hits []blocks.Hit
+		if s.run != nil {
+			hits = s.run.Blocks()
+		} else {
+			if s.blocks == nil {
+				s.blocks = &blocks.Scanner{}
+				s.term.Watch(s.blocks)
+			}
+			hits = s.blocks.Take()
 		}
-		if hits := s.blocks.Take(); len(hits) > 0 {
+		if len(hits) > 0 {
 			a.noteBlocks(now, id, hits)
 		}
 	}

@@ -232,6 +232,9 @@ func (a *App) permissionRow(sc toolScope, row core.ApprovalItem, p map[string]st
 	if sc.pane == "" && where == "everywhere" && mark != core.MarkReadOnly {
 		return row, errEverywhereBeyondReads
 	}
+	if sc.pane != "" && where == "everywhere" {
+		return row, errEverywhereAgents
+	}
 	if rule == core.MCPRuleRuns && where == "everywhere" && mark != core.MarkReadOnly {
 		return row, errors.New("refused: everywhere lets only a tool its server marks read-only run; propose it for your space")
 	}
@@ -259,6 +262,8 @@ func (a *App) permissionRow(sc toolScope, row core.ApprovalItem, p map[string]st
 }
 
 var errEverywhereBeyondReads = errors.New("a rule for every space on changes or deletes is out of your reach: Settings › Permissions' Everywhere rules beyond reads are the user's own. Propose it for this space (where: space), or say so and that they set it in Settings › Permissions")
+
+var errEverywhereAgents = errors.New("a rule for every space is out of your reach: only the user sets it, in Settings › Permissions. Propose it for your space (where: space), or say so and that they set it there")
 
 func (a *App) markOf(pane core.ID, server, tool string) core.MCPMark {
 	if tool == "" {

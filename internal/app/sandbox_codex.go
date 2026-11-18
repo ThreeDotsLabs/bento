@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/codexbin"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -91,10 +92,14 @@ func codexConfig(fsys files.FS, home, dir string, mode core.HomeMode, swapped ma
 				return nil, err
 			}
 		}
-		for _, name := range []string{"AGENTS.md", "skills", "rules", "prompts", "plugins", "agents"} {
+		for _, name := range inspect.CodexNames {
 			path := filepath.Join(home, name)
 			if st, err := fsys.Stat(path); err == nil {
-				entries = append(entries, sandbox.HomeEntry{Name: name, Source: path, Dir: st.IsDir()})
+				e := sandbox.HomeEntry{Name: name, Source: path, Dir: st.IsDir()}
+				if e.Dir {
+					e.Links = inspect.Links(fsys, path)
+				}
+				entries = append(entries, e)
 			}
 		}
 	}

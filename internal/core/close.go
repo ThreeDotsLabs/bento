@@ -135,7 +135,7 @@ func canPark(t Tab) bool {
 	return Splittable(t.Kind())
 }
 
-const closeNowLabel = "Close Now"
+const closeNowLabel = "Stop Now"
 
 func (a *applier) closeBalloon(wt *Worktree, closed []closedTab, until time.Time, in int) {
 	ids := make([]ID, 0, len(closed))

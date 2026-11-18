@@ -13,16 +13,12 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-type CrashInfo struct {
-	Version string
-	ShowLog func()
-	Restart func()
-}
-
-func (u *UI) SetCrashInfo(c CrashInfo) { u.crash = c }
+func (u *UI) SetCrashInfo(c uiview.CrashInfo) { u.crash = c }
 
 func (u *UI) ContainPanics(rec *crash.Recorder) { u.loud, u.rec = false, rec }
 
@@ -57,28 +53,14 @@ func (u *UI) reportText(rep crash.Report) string {
 	return rep.Text(u.crash.Version, u.Screen())
 }
 
-func upperFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func lowerFirst(s string) string {
-	if s == "" {
-		return s
-	}
-	return strings.ToLower(s[:1]) + s[1:]
-}
-
 func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layout.Dimensions {
 	size := gtx.Constraints.Max
 	if c.try.Clicked(gtx) {
-		u.wakeAt(gtx.Now)
+		u.WakeAt(gtx.Now)
 	}
 	if c.copy.Clicked(gtx) {
 		u.pendingCopy = u.reportText(c.rep)
-		u.wakeAt(gtx.Now)
+		u.WakeAt(gtx.Now)
 	}
 	if c.show.Clicked(gtx) && u.crash.ShowLog != nil {
 		u.crash.ShowLog()
@@ -88,7 +70,7 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 	}
 	if name == partTab && c.closeTab.Clicked(gtx) {
 		if tab, ok := u.state.ActiveTab(); ok {
-			u.closeTab(tab)
+			u.CloseTab(tab)
 		}
 	}
 	narrow := size.X < gtx.Dp(480)
@@ -97,18 +79,18 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 	if narrow {
 		sentence = "The rest of the window works."
 	}
-	title := upperFirst(name) + " couldn't be drawn"
+	title := uiview.UpperFirst(name) + " couldn't be drawn"
 	if narrow {
-		title = upperFirst(strings.TrimSuffix(strings.TrimPrefix(name, "the "), " window")) + " couldn't be drawn"
+		title = uiview.UpperFirst(strings.TrimSuffix(strings.TrimPrefix(name, "the "), " window")) + " couldn't be drawn"
 	}
 	body := func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.crashTitle(gtx, title, theme.TextSizeTitle)
 			}),
-			vspace(6),
+			kit.Vspace(6),
 			layout.Rigid(u.wrapped(theme.TextDim, sentence)),
-			vspace(12),
+			kit.Vspace(12),
 		}
 		if narrow {
 			children = append(children, layout.Rigid(u.monoWrapped(c.rep.Origin)))
@@ -117,25 +99,25 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.crashFacts(gtx, c.rep.Origin, u.Screen(), c.when())
 				}),
-				vspace(10),
+				kit.Vspace(10),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.crashDetails(gtx, name, c)
 				}),
 			)
 		}
-		children = append(children, vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		children = append(children, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			buttons := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &c.try, "crash-try:"+name, "Try Again", true)
+					return u.Button(gtx, &c.try, "crash-try:"+name, "Try Again", true)
 				}),
-				hspace(theme.Pad),
+				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &c.copy, "crash-copy:"+name, "Copy Report", false)
+					return u.Button(gtx, &c.copy, "crash-copy:"+name, "Copy Report", false)
 				}),
 			}
 			if !narrow && u.crash.ShowLog != nil {
-				buttons = append(buttons, hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &c.show, "crash-show:"+name, "Show crash.log", false)
+				buttons = append(buttons, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &c.show, "crash-show:"+name, "Show crash.log", false)
 				}))
 			}
 			if !narrow && name == partTab {
@@ -144,7 +126,7 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.link(gtx, &c.closeTab, "crash-close:"+name, "Close Tab")
+						return u.Link(gtx, &c.closeTab, "crash-close:"+name, "Close Tab")
 					}),
 				)
 			}
@@ -152,10 +134,10 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 		}))
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	}
-	return u.area("broken:"+name, func(gtx layout.Context) layout.Dimensions {
+	return u.Area("broken:"+name, func(gtx layout.Context) layout.Dimensions {
 		layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, size.Y)}
-			return u.surface(gtx, 8, func(gtx layout.Context) layout.Dimensions {
+			return u.Surface(gtx, 8, func(gtx layout.Context) layout.Dimensions {
 				return layout.UniformInset(unit.Dp(18)).Layout(gtx, body)
 			})
 		})
@@ -165,10 +147,10 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 
 func (u *UI) crashTitle(gtx layout.Context, title string, size unit.Sp) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.warningTriangle(gtx, gtx.Dp(16)) }),
-		hspace(theme.Pad),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(16)) }),
+		kit.Hspace(theme.Pad),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUIBold, size, theme.Text, title)
+			l := u.Label(theme.FontUIBold, size, theme.Text, title)
 			l.MaxLines = 2
 			return l.Layout(gtx)
 		}),
@@ -176,13 +158,13 @@ func (u *UI) crashTitle(gtx layout.Context, title string, size unit.Sp) layout.D
 }
 
 func (u *UI) wrapped(c color.NRGBA, s string) layout.Widget {
-	l := u.label(theme.FontUI, theme.TextSize, c, s)
+	l := u.Label(theme.FontUI, theme.TextSize, c, s)
 	l.MaxLines = 0
 	return l.Layout
 }
 
 func (u *UI) monoWrapped(s string) layout.Widget {
-	l := u.label(theme.FontMono, theme.TextSizeNote, theme.Text, s)
+	l := u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, s)
 	l.MaxLines = 0
 	return l.Layout
 }
@@ -197,9 +179,9 @@ func (u *UI) crashFacts(gtx layout.Context, origin, screen, when string) layout.
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(84)
-						return u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, k).Layout(gtx)
+						return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, k).Layout(gtx)
 					}),
-					layout.Flexed(1, labelledBox("crash-fact:"+k, u.monoWrapped(v))),
+					layout.Flexed(1, kit.LabelledBox("crash-fact:"+k, u.monoWrapped(v))),
 				)
 			})
 		})
@@ -221,28 +203,28 @@ func (u *UI) crashDetails(gtx layout.Context, name string, c *crashCard) layout.
 		label = "▾ Details"
 	}
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.link(gtx, &c.details, "crash-details:"+name, label)
+		return u.Link(gtx, &c.details, "crash-details:"+name, label)
 	})}
 	if c.open {
-		children = append(children, vspace(6))
+		children = append(children, kit.Vspace(6))
 		for i, f := range frames {
 			if i == crashFramesShown {
 				more := fmt.Sprintf("… %d more in the report", len(frames)-i)
-				children = append(children, layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, more).Layout))
+				children = append(children, layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, more).Layout))
 				break
 			}
 			colour := theme.TextDim
 			if i == 0 {
 				colour = theme.Text
 			}
-			children = append(children, layout.Rigid(labelledBox(fmt.Sprintf("crash-frame:%d", i), u.label(theme.FontMono, theme.TextSizeSmall, colour, f.Func+"  "+f.File).Layout)))
+			children = append(children, layout.Rigid(kit.LabelledBox(fmt.Sprintf("crash-frame:%d", i), u.Label(theme.FontMono, theme.TextSizeSmall, colour, f.Func+"  "+f.File).Layout)))
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (u *UI) recoveredNotice(name string, rep crash.Report) core.AddNotice {
-	body := upperFirst(name) + " failed once and was drawn again at once; nothing was lost."
+	body := uiview.UpperFirst(name) + " failed once and was drawn again at once; nothing was lost."
 	if rep.Origin != "" {
 		body += " It started in " + rep.Origin + "."
 	}

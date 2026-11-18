@@ -451,6 +451,10 @@ func trimFreezeFiles(fsys files.FS, dir string) {
 }
 
 func LoadFreezes(fsys files.FS, dir string) []Freeze {
+	return ReadFreezes(fsys, dir, FreezeNames(fsys, dir))
+}
+
+func FreezeNames(fsys files.FS, dir string) []string {
 	entries, err := fsys.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -462,6 +466,10 @@ func LoadFreezes(fsys files.FS, dir string) []Freeze {
 		}
 	}
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	return names
+}
+
+func ReadFreezes(fsys files.FS, dir string, names []string) []Freeze {
 	out := make([]Freeze, 0, len(names))
 	for _, n := range names {
 		b, err := fsys.ReadFile(filepath.Join(dir, n))

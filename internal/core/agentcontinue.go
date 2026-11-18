@@ -8,20 +8,21 @@ import (
 )
 
 type PendingContinue struct {
-	WorktreeID ID        `json:"worktreeId"`
-	Name       string    `json:"name"`
-	Goes       bool      `json:"goes,omitempty"`
-	Files      []string  `json:"files,omitempty"`
-	Open       bool      `json:"open,omitempty"`
-	Part       string    `json:"part,omitempty"`
-	Message    string    `json:"message,omitempty"`
-	Effort     string    `json:"effort,omitempty"`
-	CardID     ID        `json:"cardId,omitempty"`
-	RowID      ID        `json:"rowId,omitempty"`
-	Since      time.Time `json:"since"`
-	Starting   bool      `json:"starting,omitempty"`
-	Session    string    `json:"session,omitempty"`
-	Pane       ID        `json:"pane,omitempty"`
+	WorktreeID ID            `json:"worktreeId"`
+	Name       string        `json:"name"`
+	Goes       bool          `json:"goes,omitempty"`
+	Files      []string      `json:"files,omitempty"`
+	Open       bool          `json:"open,omitempty"`
+	Part       string        `json:"part,omitempty"`
+	Message    string        `json:"message,omitempty"`
+	Images     []PromptImage `json:"images,omitempty"`
+	Effort     string        `json:"effort,omitempty"`
+	CardID     ID            `json:"cardId,omitempty"`
+	RowID      ID            `json:"rowId,omitempty"`
+	Since      time.Time     `json:"since"`
+	Starting   bool          `json:"starting,omitempty"`
+	Session    string        `json:"session,omitempty"`
+	Pane       ID            `json:"pane,omitempty"`
 }
 
 func (c PendingContinue) ByHand() bool { return c.CardID == "" }
@@ -59,6 +60,7 @@ type OpenContinue struct {
 	PaneID         ID
 	Dir            string
 	Message, Title string
+	Images         []PromptImage
 }
 
 type ForgetFork struct{ PaneID ID }
@@ -429,7 +431,7 @@ func (a *applier) openContinue(c OpenContinue) error {
 	np.AgentRan, np.AgentPick, np.Effort = kind, p.AgentPick, cmp.Or(next.Effort, p.Effort)
 	nag := &a.s.Agents[len(a.s.Agents)-1]
 	if msg := strings.TrimSpace(c.Message); msg != "" {
-		nag.Outbox = append(nag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: target.ID, Text: msg, Created: a.now})
+		nag.Outbox = append(nag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: target.ID, Text: msg, Images: ImagesIn(msg, c.Images), Created: a.now})
 		a.emit(OutboxChanged{nag.ID})
 	}
 	next.Pane = np.ID

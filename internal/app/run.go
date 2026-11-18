@@ -23,7 +23,7 @@ func (a *App) startRun(now time.Time, paneID core.ID) {
 	}
 	a.withScript(now, sp, sc, "Run in "+wt.DisplayName(), wt.ID, func(now time.Time, run bool) {
 		if !run {
-			a.apply(now, core.SetPaneStart{PaneID: paneID, Error: "Not run: you answered Don't Run for " + sp.Name + "'s Run command.", At: now})
+			a.apply(now, core.SetPaneStart{PaneID: paneID, Error: "Not run: you answered Don't Allow for " + sp.Name + "'s Run command.", At: now})
 			return
 		}
 		a.runNow(now, paneID)

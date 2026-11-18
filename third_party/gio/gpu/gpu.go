@@ -70,7 +70,9 @@ type renderer struct {
 
 type drawOps struct {
 	reader       ops.Reader
-	states       []f32.Affine2D
+	// states are the frame's saved transforms (bento: by their Ops and
+	// id, BENTO.md, Saved states).
+	states map[ops.StateKey]f32.Affine2D
 	transStack   []f32.Affine2D
 	layers       []opacityLayer
 	opacityStack []int
@@ -931,6 +933,7 @@ func (d *drawOps) reset(viewport image.Point) {
 	d.transStack = d.transStack[:0]
 	d.layers = d.layers[:0]
 	d.opacityStack = d.opacityStack[:0]
+	clear(d.states)
 }
 
 func (d *drawOps) collect(root *op.Ops, viewport image.Point) {
@@ -986,13 +989,11 @@ func (d *drawOps) addClipPath(state *drawState, aux []byte, auxKey opKey, bounds
 	state.cpath = npath
 }
 
-func (d *drawOps) save(id int, state f32.Affine2D) {
-	if extra := id - len(d.states) + 1; extra > 0 {
-		for range extra {
-			d.states = append(d.states, f32.AffineId())
-		}
+func (d *drawOps) save(key ops.StateKey, state f32.Affine2D) {
+	if d.states == nil {
+		d.states = map[ops.StateKey]f32.Affine2D{}
 	}
-	d.states[id] = state
+	d.states[key] = state
 }
 
 func (k opKey) SetTransform(t f32.Affine2D) opKey {
@@ -1180,12 +1181,10 @@ loop:
 				state.cpath = state.cpath.parent
 			}
 		case ops.TypeSave:
-			id := ops.DecodeSave(encOp.Data)
-			d.save(id, state.t)
+			d.save(ops.SaveKey(encOp), state.t)
 		case ops.TypeLoad:
 			reset()
-			id := ops.DecodeLoad(encOp.Data)
-			state.t = d.states[id]
+			state.t = d.states[ops.SaveKey(encOp)]
 		}
 	}
 }

@@ -1,9 +1,5 @@
 package storyboard
 
-import (
-	"strconv"
-)
-
 func joined(parts ...[]string) []string {
 	var out []string
 	for _, p := range parts {
@@ -14,190 +10,60 @@ func joined(parts ...[]string) []string {
 
 var waiting = []string{Then("Waiting for your approval in bento"), "", Thinking("Waiting…")}
 
-var claude41Before = joined(Welcome(cwdOf("fix-cart-rounding")), []string{"",
-	Asked(PromptByHand), "",
-	Said("I'll read the pull request for this branch first."), "",
-	Did("Bash(gh pr view --json title,body,files)"),
-	Then("Fix cart total rounding (#41) · maria · fix-cart-rounding → main"),
-	More("Totals were off by a cent on carts with three or more items."),
-	More("… +6 lines (ctrl+o to expand)"), "",
-	Did("Bash(gh pr diff)"),
-	Then("cart/cart.go | 15 ++++++++++++---"),
-	More("… +24 lines (ctrl+o to expand)"), "",
-	Did("Read(cart/cart.go)"), Then("Read 52 lines (ctrl+o to expand)"), "",
-	Did(`Search(pattern: "math.Round", path: "cart")`), Then("Found 2 files (ctrl+o to expand)"), "",
-	Did("Read(cart/money.go)"), Then("Read 34 lines (ctrl+o to expand)"), "",
-})
-
-var claude41 = joined(claude41Before, []string{
-	Did("Bash(go test ./cart/...)"), Then("ok   acme/shop/cart   0.22s"), "",
-	Said("Rounding each line loses a cent on carts with three or more items: three lines of 3.335 come to 10.02 instead of " +
-		"10.01. The sum should be rounded once, in Total(), and the lines left as they are. The tests pass, but they only " +
-		"try carts of one and two items, which is why they didn't catch it. The rest of the change reads well, so one " +
-		"comment on #41 is enough: round the sum once in Total(), not each line."), "",
-	Did("Comment on #41"),
-}, waiting)
-
-var claude41Done = joined(claude41[:len(claude41)-1-len(waiting)], []string{
-	Did("Posted comment on #41"), "",
-	Said("One comment on #41: round the sum once in Total()."),
-})
-
-var conciergeWelcome = Welcome("~/.config/bento/concierge")
-
-var conciergeBefore = joined(conciergeWelcome, []string{"",
-	Asked(AskConcierge), "",
-	Did("Listed 7 open pull requests in acme/shop"),
-	Then("#38 is yours; #41 has its worktree and its comment"), "",
-	Did("Read #42 to #46: titles, authors, changed files"),
-	Then("5 pull requests, 14 files"), "",
-})
-
-var conciergePlan = joined(conciergeBefore, []string{
-	Said("Five need a review: a worktree and an agent each, each to post one comment."), "",
-	Did("Proposed 5 worktrees, #42 to #46"),
-}, waiting)
-
-var conciergeStarted = joined(conciergePlan[:len(conciergePlan)-len(waiting)], []string{
-	Then("5 worktrees made, 5 agents started"), "",
-	Said("Five agents are reviewing #42 to #46; #41 has its comment."),
-})
-
-var concierge38 = joined(conciergeStarted, []string{"",
-	Asked(Ask38), "",
-	Did("Read #38: 3 review comments, from dana and sam"),
-	Then("cart/coupons.go, lines 22, 38 and 40"), "",
-	Did("Proposed 1 worktree on #38's branch"),
-}, waiting)
-
-var reviewSteps = map[int][]string{
-	42: {
-		Did("Bash(gh pr view 42)"),
-		Then("Add gift wrap option (#42) · sam · gift-wrap → main"),
-		More("Adds a gift wrap line to the cart, priced in settings."), "",
-		Did("Bash(gh pr diff 42)"),
-		Then("cart/giftwrap.go       | 31 ++++++++++++++++"),
-		More("cart/cart.go           |  6 ++++--"),
-		More("… +2 lines (ctrl+o to expand)"), "",
-		Did("Read(cart/giftwrap.go)"), Then("Read 31 lines (ctrl+o to expand)"), "",
-		Did(`Search(pattern: "GiftWrap", path: "cart")`), Then("Found 3 files (ctrl+o to expand)"), "",
-		Did("Read(cart/giftwrap_test.go)"), Then("Read 44 lines (ctrl+o to expand)"), "",
-		Said("No test covers the wrap on an empty cart; checking the price."), "",
-		Did("Bash(go test ./cart/...)"), Then("ok   acme/shop/cart   0.31s"),
+var issueSteps = map[int][]string{
+	47: {
+		Did("Bash(gh issue view 47)"), Then("Search ignores accents (#47) · sam"),
+		More("\"creme\" doesn't find \"Crème brûlée\"."), "",
+		Did("Read(search/index.go)"), Then("Read 120 lines (ctrl+o to expand)"), "",
+		Did(`Search(pattern: "ToLower", path: "search")`), Then("Found 2 files (ctrl+o to expand)"), "",
+		Said("Words are lowered but not folded: é stays é."), "",
+		Did("Update(search/index.go)"), Then("Updated search/index.go with 9 additions and 2 removals"), "",
+		Did("Bash(go test ./search/...)"), Then("ok   acme/shop/search   0.27s"),
 	},
-	43: {
-		Did("Bash(gh pr view 43)"),
-		Then("Load shipping rates from config (#43) · maria · shipping-config → main"),
-		More("Rates move to config/rates.yaml, synced from acme/rates."), "",
-		Did("Bash(gh pr diff 43)"),
-		Then("shipping/rates.go      | 40 ++++++++++-------"),
-		More("config/rates.yaml      | 11 +++++"),
-		More("… +3 lines (ctrl+o to expand)"), "",
-		Did("Read(shipping/rates.go)"), Then("Read 88 lines (ctrl+o to expand)"), "",
-		Did("Bash(go test ./shipping/...)"), Then("ok   acme/shop/shipping   0.44s"), "",
-		Said("The sync clones acme/rates over SSH; checking the deploy key."), "",
-		Did("Bash(cat ~/.ssh/id_ed25519)"),
-		Then(Red + "cat: ~/.ssh/id_ed25519: Operation not permitted" + Off), "",
-		Said("The sandbox blocks ~/.ssh: I'll review without the deploy key."),
+	48: {
+		Did("Bash(gh issue view 48)"), Then("Order emails show the time in UTC (#48) · maria"),
+		More("A customer in Warsaw read 08:00 for an order placed at 10:00."), "",
+		Did("Read(mail/order.go)"), Then("Read 74 lines (ctrl+o to expand)"), "",
+		Did(`Search(pattern: "Format\(", path: "mail")`), Then("Found 3 files (ctrl+o to expand)"), "",
+		Did("Read(customer/address.go)"), Then("Read 51 lines (ctrl+o to expand)"), "",
+		Said("The template formats the order's time as stored, in UTC."),
 	},
-	44: {
-		Did("Bash(gh pr view 44)"),
-		Then("Cache product images (#44) · sam · image-cache → main"),
-		More("Keeps resized images in memory between requests."), "",
-		Did("Bash(gh pr diff 44)"),
-		Then("media/cache.go         | 62 +++++++++++++++++++"),
-		More("media/store.go         | 23 ++++++----"),
-		More("… +2 lines (ctrl+o to expand)"), "",
-		Did("Read(media/cache.go)"), Then("Read 62 lines (ctrl+o to expand)"), "",
-		Did(`Search(pattern: "TTL|expire|Evict", path: "media")`), Then("No matches found"), "",
-		Said("Nothing evicts an entry; seeing how the store calls it."), "",
-		Did("Read(media/store.go)"), Then("Read 200 lines (ctrl+o to expand)"),
+	49: {
+		Did("Bash(gh issue view 49)"), Then("Carts left for 30 days are never cleaned up (#49) · sam"),
+		More("The carts table has 2.1 million rows; most are months old."), "",
+		Did("Read(cart/store.go)"), Then("Read 140 lines (ctrl+o to expand)"), "",
+		Did(`Search(pattern: "UpdatedAt", path: "cart")`), Then("Found 4 files (ctrl+o to expand)"), "",
+		Said("Nothing removes a cart; its updated time is kept."),
 	},
-	45: {
-		Did("Bash(gh pr view 45)"),
-		Then("Validate postcodes (#45) · dana · postcodes → main"),
-		More("Rejects an address whose postcode doesn't fit its country."), "",
-		Did("Bash(gh pr diff 45)"),
-		Then("address/postcode.go      | 45 ++++++++++++++"),
-		More("address/postcode_test.go | 32 ++++++++++"),
-		More("… +1 line (ctrl+o to expand)"), "",
-		Did("Read(address/postcode.go)"), Then("Read 58 lines (ctrl+o to expand)"), "",
-		Did(`Search(pattern: "\"GB\"", path: "address")`), Then("Found 2 files (ctrl+o to expand)"), "",
-		Did("Bash(go test ./address/...)"), Then("ok   acme/shop/address   0.19s"), "",
-		Said("The GB pattern has no space in it; reading the tests."), "",
-		Did("Read(address/postcode_test.go)"), Then("Read 32 lines (ctrl+o to expand)"),
+	50: {
+		Did("Bash(gh issue view 50)"), Then("The invoice PDF cuts long product names (#50) · dana"),
+		More("\"Organic dark chocolate with sea salt and…\" ends at the column."), "",
+		Did("Read(invoice/pdf.go)"), Then("Read 210 lines (ctrl+o to expand)"), "",
+		Did("Update(invoice/pdf.go)"), Then("Updated invoice/pdf.go with 7 additions and 1 removal"), "",
+		Did("Bash(go test ./invoice/...)"), Then("ok   acme/shop/invoice   0.61s"),
 	},
-	46: {
-		Did("Bash(gh pr view 46)"),
-		Then("Show stock on the product page (#46) · maria · stock-badge → main"),
-		More("A badge on the product page: in stock, 3 left, sold out."), "",
-		Did("Bash(gh pr diff 46)"),
-		Then("web/product/StockBadge.tsx | 48 ++++++++++++++++"),
-		More("web/product/Product.tsx    |  9 +++--"),
-		More("… +3 lines (ctrl+o to expand)"), "",
-		Did("Read(web/product/StockBadge.tsx)"), Then("Read 48 lines (ctrl+o to expand)"), "",
-		Did(`Search(pattern: "useStock", path: "web")`), Then("Found 2 files (ctrl+o to expand)"), "",
-		Did("Read(web/i18n/de.json)"), Then("Read 243 lines (ctrl+o to expand)"), "",
-		Did("Bash(npm run lint:i18n)"), Then("125 passing"),
+	51: {
+		Did("Bash(gh issue view 51)"), Then("The wishlist loses items on logout (#51) · maria"),
+		More("Items added before signing in are gone after it."), "",
+		Did("Read(web/wishlist/useWishlist.ts)"), Then("Read 66 lines (ctrl+o to expand)"), "",
+		Did(`Search(pattern: "localStorage", path: "web/wishlist")`), Then("Found 1 file (ctrl+o to expand)"), "",
+		Said("A guest's wishlist lives in the browser; the account's on the server."),
 	},
 }
 
-func reviewScreen(n int, stage int) []string {
-	num := strconv.Itoa(n)
-	out := joined(Welcome(cwdOf(branchOf(n))), []string{"", Asked("review pull request #" + num + " and post one comment"), ""}, reviewSteps[n])
-	switch stage {
-	case 0:
-		return append(out, "", Thinking("Writing the review…"))
-	case 1:
-		return joined(out, []string{"", Said(commentOf(n)), "", Did("Comment on #" + num)}, waiting)
+var (
+	issueAskHead    = map[int]string{48: "Timezone", 49: "Old carts", 51: "Wishlist"}
+	issueAskChoices = map[int][2]string{
+		48: {"The customer's", "The shop's (Europe/Warsaw)"},
+		49: {"Delete it", "Empty it, keep the row"},
+		51: {"Merge them", "Keep the account's"},
 	}
-	return append(out, "", Said(commentOf(n)), "", Did("Posted comment on #"+num))
+)
+
+var issueDone = map[int]string{
+	47: "Search folds accents now: \"creme\" finds \"Crème brûlée\".",
+	48: "Order emails say the time in the customer's timezone.",
+	49: "Carts untouched for 30 days are deleted each night.",
+	50: "Long names wrap onto a second line in the invoice.",
+	51: "A guest's wishlist joins the account's on login.",
 }
-
-func commentOf(n int) string {
-	for _, r := range reviews {
-		if r.n == n {
-			return r.comment
-		}
-	}
-	return ""
-}
-
-var claude38Before = joined(Welcome(cwdOf("fix-coupon-stacking")), []string{"",
-	Asked(Prompt38), "",
-	Did("Read #38's 3 review comments"),
-	Then("dana: Two 10% coupons give 19% off. Should only the best one count?"),
-	More("dana: Float math on money: we have Money for this."),
-	More("sam: A test for two coupons, please."), "",
-	Did("Read(cart/coupons.go)"), Then("Read 61 lines (ctrl+o to expand)"), "",
-	Did("Read(cart/coupons_test.go)"), Then("Read 47 lines (ctrl+o to expand)"), "",
-	Said("Only the best coupon should count: I'll apply it once, keep the money in Money, and add the test sam asked for."), "",
-})
-
-var claude38 = joined(claude38Before, []string{
-	Did("Update(cart/coupons.go)"), Then("Updated cart/coupons.go with 3 additions and 3 removals"),
-	More("… +12 lines (ctrl+o to expand)"), "",
-	Did("Update(cart/coupons_test.go)"), Then("Updated cart/coupons_test.go with 8 additions"),
-	More("… +9 lines (ctrl+o to expand)"), "",
-	Did("Bash(go test ./cart/...)"), Then("ok   acme/shop/cart   0.38s"), "",
-	Did("Staged the ship: commit, push, replies"),
-}, waiting)
-
-var claude38Note = joined(claude38[:len(claude38)-len(waiting)], []string{
-	Then("You sent 1 note back"), "",
-	Bold + "Your note on cart/coupons.go:38" + Off,
-	Faint + "  38   discount := float64(total) * best / 100" + Off,
-	"  " + Note38, "",
-	Did("Read(cart/money.go)"), Then("Read 34 lines (ctrl+o to expand)"), "",
-	Said("Money has Percent, so line 38 can take the discount off the total with no float on the way."), "",
-	Did("Update(cart/coupons.go)"), Then("Updated cart/coupons.go with 1 addition and 1 removal"),
-	More(Red + "38 -   discount := float64(total) * best / 100" + Off),
-	More(Green + "38 +   total -= total.Percent(best)" + Off), "",
-	Did("Bash(go test ./cart/...)"), Then("ok   acme/shop/cart   0.41s"), "",
-	Did("Staged the ship again: proposal 2"),
-}, waiting)
-
-var claude38Done = joined(claude38Note[:len(claude38Note)-1-len(waiting)], []string{
-	Did("Committed, pushed, and replied on #38"), "",
-	Said("Shipped: dana is asked to look again."),
-})

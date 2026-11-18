@@ -86,7 +86,7 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 		draft, _ := strconv.ParseBool(it.Param("draft"))
 		target := gitdiff.Target{Remote: cmp.Or(in["remote"], it.Step.Target.Remote), Branch: cmp.Or(in["branch"], it.Step.Target.Branch)}
 		req := core.CreatePR{WorktreeID: wt.ID, Base: it.Param("base"), Title: it.Param("title"), Body: it.Param("body"), Draft: draft,
-			Head: target.Branch, HeadRepoID: it.Step.HeadRepoID, Reviewers: core.Logins(it.Param("reviewers"))}
+			Head: target.Branch, HeadRepoID: it.Step.HeadRepoID, Reviewers: core.Logins(it.Param("reviewers")), Attachments: core.AttachmentsOf(it)}
 		if it.Param("stack") == "true" {
 			if list, ok := a.PullRequests(wt.ID); ok {
 				for _, pr := range list.PRs {
@@ -505,7 +505,18 @@ func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree
 				}
 				return
 			}
-			a.apply(now, core.ShipPullAfterRun{CardID: cardID, Pull: pullRow(wt, r, true, false, card.CallerName), At: now})
+			reopen := func() {
+				now := a.now()
+				a.apply(now, core.ShipPullAfterRun{CardID: cardID, Pull: pullRow(wt, r, true, false, card.CallerName), At: now})
+			}
+			if card.CallOpen && !card.Delivered {
+				if a.afterDelivery == nil {
+					a.afterDelivery = map[core.ID]func(){}
+				}
+				a.afterDelivery[cardID] = reopen
+				return
+			}
+			reopen()
 		})
 	})
 }
@@ -771,7 +782,7 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 					args.Commit = commit
 					row := a.pushRow(wt, r, args, commit != nil, unpushed)
 					if commit == nil {
-						row.Step.LeftOut = shipLeftOut(seen, r, args)
+						row.Step.LeftOut = shipLeftOut(seen, r, args, nil)
 					}
 					if row.Step.Moved == core.MovedRemote && r.pull != nil {
 						byBento := true
@@ -1008,8 +1019,16 @@ func wtPushTo(a *App, wtID core.ID) core.PushTarget {
 }
 
 func (a *App) undoCommit(now time.Time, ev core.UndoCommitRequested) {
+	a.undoCommitThen(ev, nil)
+}
+
+func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
+	if then == nil {
+		then = func(error) {}
+	}
 	_, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
+		then(errors.New("the worktree is gone"))
 		return
 	}
 	dir, target := expandHome(a.Files, wt.Path), pushTarget(wt, wt.Branch)
@@ -1028,10 +1047,12 @@ func (a *App) undoCommit(now time.Time, ev core.UndoCommitRequested) {
 			defer a.readFreshness(wt.ID)
 			if err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not undo the commit", Body: err.Error(), WorktreeID: wt.ID}})
+				then(err)
 				return
 			}
 			a.apply(now, core.SetCommitMessage{WorktreeID: wt.ID, Message: strings.TrimSpace(msg)})
 			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The commit is back in the draft", Body: subject(msg), Info: true, WorktreeID: wt.ID, Until: now.Add(DoneNoticeFor)}})
+			then(nil)
 		})
 	})
 }

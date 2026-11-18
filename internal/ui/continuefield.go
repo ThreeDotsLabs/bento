@@ -16,13 +16,18 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
 const (
 	continueRow                 = "continue-worktree"
-	continueFieldWidth          = 680
+	continueFieldWidth          = 760
 	continueFilesListed         = 5
 	continueTreeHeight  unit.Dp = 240
 )
@@ -58,11 +63,11 @@ func (u *UI) continueWhy(pane core.ID) string {
 			return why
 		}
 	}
-	return upperFirst(why)
+	return uiview.UpperFirst(why)
 }
 
 func (u *UI) continueLaunchWhy(sp core.Space, p core.Pane, kind core.AgentKind) string {
-	command := u.spaceConfigOf(sp, u.now).Agent.Command
+	command := u.SpaceConfigOf(sp, u.now).Agent.Command
 	if p.AgentPick != "" {
 		command = p.AgentPick
 	}
@@ -75,13 +80,13 @@ func (u *UI) continueLaunchWhy(sp core.Space, p core.Pane, kind core.AgentKind) 
 	return core.LaunchCantForkWhy(kind, sp.Name, command)
 }
 
-func (u *UI) continueMenuItem(pane core.ID) menuItem {
-	item := menuItem{id: "agent-continue", label: "Continue in a New Worktree…", action: func() { u.openContinueField(pane) }}
+func (u *UI) ContinueMenuItem(pane core.ID) menus.MenuItem {
+	item := menus.MenuItem{Id: "agent-continue", Label: "Continue in a New Worktree…", Action: func() { u.openContinueField(pane) }}
 	switch why := u.continueWhy(pane); {
 	case u.paneNoGit(pane):
-		item.disabled, item.hint, item.action = true, core.NeedsGit, nil
+		item.Disabled, item.Hint, item.Action = true, core.NeedsGit, nil
 	case why != "":
-		item.disabled, item.line, item.action = true, why, nil
+		item.Disabled, item.Line, item.Action = true, why, nil
 	}
 	return item
 }
@@ -91,19 +96,19 @@ func (u *UI) paneNoGit(pane core.ID) bool {
 	return ok && sp.NoGit
 }
 
-func (u *UI) continueEntries(pane core.ID) []switcherEntry {
+func (u *UI) continueEntries(pane core.ID) []uiview.SwitcherEntry {
 	ag, ok := u.state.AgentForPane(pane)
 	if !ok {
 		return nil
 	}
-	row := switcherEntry{id: continueRow, label: "Continue in a New Worktree", detail: "a copy, with this conversation", inFront: true}
+	row := uiview.SwitcherEntry{Id: continueRow, Label: "Continue in a New Worktree", Detail: "a copy, with this conversation", InFront: true}
 	switch why := u.continueWhy(pane); {
 	case u.paneNoGit(pane):
-		row.detail, row.off, row.dim = core.NeedsGit, true, true
+		row.Detail, row.Off, row.Dim = core.NeedsGit, true, true
 	case why != "":
-		row.detail, row.line, row.off, row.dim = "", why, true, true
+		row.Detail, row.Line, row.Off, row.Dim = "", why, true, true
 	}
-	return []switcherEntry{{id: "head:continue", label: u.agentTitle(&ag), head: true}, row}
+	return []uiview.SwitcherEntry{{Id: "head:continue", Label: u.AgentTitle(&ag), Head: true}, row}
 }
 
 func (u *UI) frontAgentPane(wt core.Worktree) (core.ID, bool) {
@@ -116,15 +121,15 @@ func (u *UI) openContinueField(pane core.ID) {
 	if !ok {
 		return
 	}
-	u.openPopup(popupState{kind: popupNewTab})
-	at := newTabPlace{sp: sp, wt: wt}
+	u.openPopup(popupState{PopupList: uiview.PopupList{Kind: uiview.PopupNewTab}})
+	at := windowview.NewTabPlace{Sp: sp, Wt: wt}
 	if wt.ID != u.state.ActiveWorktreeID {
 		u.popup.at = &at
 	}
 	u.enterContinueField(at, pane)
 }
 
-func (u *UI) enterContinueField(at newTabPlace, pane core.ID) {
+func (u *UI) enterContinueField(at windowview.NewTabPlace, pane core.ID) {
 	sp, wt, p, ok := u.state.Pane(pane)
 	ag, found := u.state.AgentForPane(pane)
 	if !ok || !found {
@@ -132,7 +137,7 @@ func (u *UI) enterContinueField(at newTabPlace, pane core.ID) {
 	}
 	u.enterTaskField(at, &wt)
 	f := u.popup.task
-	c := &continueField{pane: pane, agent: cmp.Or(ag.Name, string(core.AgentClaude)), tab: u.agentTitle(&ag), from: wt,
+	c := &continueField{pane: pane, agent: cmp.Or(ag.Name, string(core.AgentClaude)), tab: u.AgentTitle(&ag), from: wt,
 		seen: map[string]bool{}, clicks: map[string]*widget.Clickable{}}
 	c.sub = len(sp.Worktrees) == 0 || sp.Worktrees[0].ID != wt.ID
 	c.files = moveForm{wt: wt.ID, only: []string{}, unticked: map[string]bool{}, folded: map[string]bool{}, rows: map[string]*mcRowState{}, choose: true}
@@ -140,7 +145,7 @@ func (u *UI) enterContinueField(at newTabPlace, pane core.ID) {
 	c.files.filter.SingleLine = true
 	f.cont = c
 	f.kind = cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name))
-	f.spaceEffort = cmp.Or(p.Effort, f.kind.EffortFor(u.spaceConfigOf(sp, u.now).Agent.Effort))
+	f.spaceEffort = cmp.Or(p.Effort, f.kind.EffortFor(u.SpaceConfigOf(sp, u.now).Agent.Effort))
 	f.effort = f.spaceEffort
 	draft, kept := u.continueDrafts[pane]
 	if back := u.state.ContinueWordsBack(pane); !kept && back != "" {
@@ -149,6 +154,9 @@ func (u *UI) enterContinueField(at newTabPlace, pane core.ID) {
 	}
 	f.draft = draft
 	f.text.SetText(f.draft)
+	if kept {
+		f.images.reset(u.continueDraftImages[pane])
+	}
 	f.text.SetCaret(f.text.Len(), f.text.Len())
 	f.named, f.edited = "", false
 	f.branch.SetText("")
@@ -181,7 +189,7 @@ func (u *UI) startContinue(f *taskField, open bool) {
 		return
 	}
 	files, _ := u.continueFileList(c)
-	cmd := core.ContinueByHand{PaneID: c.pane, Branch: strings.TrimSpace(f.branch.Text()), Part: strings.TrimSpace(f.text.Text()), Open: open}
+	cmd := core.ContinueByHand{PaneID: c.pane, Branch: strings.TrimSpace(f.branch.Text()), Part: strings.TrimSpace(f.text.Text()), Images: f.images.images, Open: open}
 	for _, file := range c.files.ticked(files) {
 		cmd.Files = append(cmd.Files, file.Path)
 	}
@@ -190,7 +198,11 @@ func (u *UI) startContinue(f *taskField, open bool) {
 	}
 	f.started = true
 	delete(u.continueDrafts, c.pane)
-	u.closePopup()
+	delete(u.continueDraftImages, c.pane)
+	u.ClosePopup()
+	if open && !u.OverviewOpen() {
+		u.focusArea = uiview.AreaPane
+	}
 	u.sink.Push(cmd)
 }
 
@@ -206,6 +218,10 @@ func (u *UI) keepContinueDraft(f *taskField) {
 		text = ""
 	}
 	u.continueDrafts[f.cont.pane] = text
+	if u.continueDraftImages == nil {
+		u.continueDraftImages = map[core.ID][]core.PromptImage{}
+	}
+	u.continueDraftImages[f.cont.pane] = core.ImagesIn(text, f.images.images)
 }
 
 func (u *UI) continueFileList(c *continueField) ([]gitdiff.File, bool) {
@@ -285,13 +301,13 @@ func (u *UI) continueFieldFiles(gtx layout.Context, f *taskField) layout.Dimensi
 	if focused {
 		hot = ids[c.sel]
 	}
-	return areaWith(gtx, &c.tag, "continue-files", func(gtx layout.Context) layout.Dimensions {
+	return kit.AreaWith(gtx, &c.tag, "continue-files", func(gtx layout.Context) layout.Dimensions {
 		return u.continueFileRows(gtx, c, files, hot)
 	})
 }
 
 func (u *UI) continueNote(gtx layout.Context, id, text string) layout.Dimensions {
-	return labelledBox(id, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
+	return kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
 }
 
 func (u *UI) continueFileRows(gtx layout.Context, c *continueField, files []gitdiff.File, hot string) layout.Dimensions {
@@ -300,7 +316,7 @@ func (u *UI) continueFileRows(gtx layout.Context, c *continueField, files []gitd
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.continueNote(gtx, "continue-files:head", "Uncommitted files of "+wt+": tick the ones that come along")
 		}),
-		vspace(theme.PadSmall),
+		kit.Vspace(theme.PadSmall),
 	}
 	if len(files) <= continueFilesListed {
 		for _, file := range files {
@@ -318,7 +334,7 @@ func (u *UI) continueFileRows(gtx layout.Context, c *continueField, files []gitd
 	}))
 	if c.open {
 		c.files.hot = hot
-		children = append(children, vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		children = append(children, kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.continueTree(gtx, c, files)
 		}))
 	}
@@ -335,26 +351,26 @@ func (u *UI) continueFileRow(gtx layout.Context, c *continueField, file gitdiff.
 		c.files.unticked[file.Path] = !c.files.unticked[file.Path]
 	}
 	on := !c.files.unticked[file.Path]
-	return u.clickRow(gtx, click, "continue-file:"+file.Path, hot, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	return u.ClickRow(gtx, click, "continue-file:"+file.Path, hot, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					ic, ink, state := u.icons.unchecked, theme.TextDim, "off"
+					ic, ink, state := u.icons.Unchecked, theme.TextDim, "off"
 					if on {
-						ic, ink, state = u.icons.checked, theme.Accent, "on"
+						ic, ink, state = u.icons.Checked, theme.Accent, "on"
 					}
-					return labelledBox("continue-tick:"+file.Path+":"+state, func(gtx layout.Context) layout.Dimensions {
-						return smallIconColour(gtx, ic, theme.IconInline, ink)
+					return kit.LabelledBox("continue-tick:"+file.Path+":"+state, func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, ic, theme.IconInline, ink)
 					})(gtx)
 				}),
-				hspace(theme.PadSmall),
+				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontMono, theme.TextSizeSmall, theme.Text, file.Path)
+					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, file.Path)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}),
-				hspace(theme.PadSmall),
-				layout.Rigid(u.stats(max(file.Added, 0), max(file.Deleted, 0))),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Stats(max(file.Added, 0), max(file.Deleted, 0))),
 			)
 		})
 	})
@@ -368,12 +384,12 @@ func (u *UI) continueChooseRow(gtx layout.Context, c *continueField, files []git
 		for _, file := range ticked {
 			names = append(names, file.Path)
 		}
-		words = plural(n, "file comes", "files come") + " along: " + fileNames(names)
+		words = kit.Plural(n, "file comes", "files come") + " along: " + fileNames(names)
 	}
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			if hot {
-				fillRect(gtx, gtx.Constraints.Min, theme.Selected)
+				kit.FillRect(gtx, gtx.Constraints.Min, theme.Selected)
 			}
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
@@ -381,13 +397,13 @@ func (u *UI) continueChooseRow(gtx layout.Context, c *continueField, files []git
 			return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall, Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.link(gtx, &c.choose, "continue-choose", "Choose files… ("+strconv.Itoa(len(files))+")")
+						return u.Link(gtx, &c.choose, "continue-choose", "Choose files… ("+strconv.Itoa(len(files))+")")
 					}),
-					hspace(theme.Pad),
+					kit.Hspace(theme.Pad),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words)
 						l.MaxLines = 1
-						return labelledBox("continue-chosen", l.Layout)(gtx)
+						return kit.LabelledBox("continue-chosen", l.Layout)(gtx)
 					}),
 				)
 			})
@@ -412,19 +428,19 @@ func (u *UI) continueTree(gtx layout.Context, c *continueField, files []gitdiff.
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, u.field("field:continue-filter", "", &f.filter, "Filter files", false)),
-				hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.link(gtx, &f.all, "continue:all", "All") }),
-				hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.link(gtx, &f.none, "continue:none", "None") }),
+				layout.Flexed(1, u.Field("field:continue-filter", "", &f.filter, "Filter files", false)),
+				kit.Hspace(10),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &f.all, "continue:all", "All") }),
+				kit.Hspace(10),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &f.none, "continue:none", "None") }),
 			)
 		}),
-		vspace(theme.PadSmall),
+		kit.Vspace(theme.PadSmall),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			h := min(gtx.Dp(continueTreeHeight), len(rows)*gtx.Dp(theme.RowHeight)+2)
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 			return u.moveFrame(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.materialList(gtx, &f.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return u.MaterialList(gtx, &f.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 					return u.moveRowLayout(gtx, f, rows[i])
 				})
 			})
@@ -440,9 +456,9 @@ func (u *UI) continueAddsText(f *taskField) string {
 	c := f.cont
 	branch := strings.TrimSpace(f.branch.Text())
 	w := core.ContinueWords{Agent: c.agent, Worktree: branch, Branch: branch,
-		From: c.from.DisplayName(), FromFolder: expandHomeUI(u.home(), c.from.Path), FromBranch: c.from.Branch}
+		From: c.from.DisplayName(), FromFolder: uiview.ExpandHomeUI(u.Home(), c.from.Path), FromBranch: c.from.Branch}
 	if sp, ok := u.state.Space(f.space); ok {
-		if place, err := worktree.Place(u.home(), filepath.Clean(expandHomeUI(u.home(), sp.Path)), u.spaceConfigOf(sp, u.now).WorktreePath, branch); err == nil {
+		if place, err := worktree.Place(u.Home(), filepath.Clean(uiview.ExpandHomeUI(u.Home(), sp.Path)), u.SpaceConfigOf(sp, u.now).WorktreePath, branch); err == nil {
 			w.Folder = place
 		}
 	}
@@ -456,7 +472,7 @@ func (u *UI) continueAddsText(f *taskField) string {
 	}
 	if u.changes != nil {
 		if ch, ok := u.changes.Changes(c.from.ID); ok && ch.Head != "" {
-			w.At = shortHash(ch.Head)
+			w.At = codeview.ShortHash(ch.Head)
 		}
 	}
 	return core.ContinueMessage(w)
@@ -467,20 +483,20 @@ func (u *UI) continueAdds(gtx layout.Context, f *taskField) layout.Dimensions {
 	if c.adds.Clicked(gtx) {
 		c.addsOpen = !c.addsOpen
 	}
-	ic := u.icons.collapsed
+	ic := u.icons.Collapsed
 	if c.addsOpen {
-		ic = u.icons.expanded
+		ic = u.icons.Expanded
 	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.iconButton(gtx, &c.adds, "continue-adds-fold", ic, false, 20)
+				return u.IconButton(gtx, &c.adds, "continue-adds-fold", ic, false, 20)
 			}),
-			hspace(4),
+			kit.Hspace(4),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.addsLine())
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.addsLine())
 				l.MaxLines = 2
-				return labelledBox("continue-adds", l.Layout)(gtx)
+				return kit.LabelledBox("continue-adds", l.Layout)(gtx)
 			}),
 		)
 	}
@@ -489,45 +505,45 @@ func (u *UI) continueAdds(gtx layout.Context, f *taskField) layout.Dimensions {
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(head),
-		vspace(4),
+		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			m := op.Record(gtx.Ops)
 			dims := layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUI, theme.TextSizeNote, theme.Text, u.continueAddsText(f))
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, u.continueAddsText(f))
 				l.MaxLines = 0
-				return labelledBox("continue-adds-text", l.Layout)(gtx)
+				return kit.LabelledBox("continue-adds-text", l.Layout)(gtx)
 			})
 			call := m.Stop()
-			fillRect(gtx, image.Pt(gtx.Dp(2), dims.Size.Y), theme.BorderLight)
+			kit.FillRect(gtx, image.Pt(gtx.Dp(2), dims.Size.Y), theme.BorderLight)
 			call.Add(gtx.Ops)
 			return dims
 		}),
 	)
 }
 
-func (u *UI) continueBar(pane core.Pane) slotView {
+func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	pc := pane.ContinueNext
 	agent := string(core.AgentClaude)
 	if ag, ok := u.state.AgentForPane(pane.ID); ok && ag.Name != "" {
 		agent = ag.Name
 	}
 	working := theme.StatusColor(core.Working)
-	v := slotView{strip: "continue:" + string(pane.ID), accent: working, icon: u.icons.history, iconInk: working, textID: "continue-bar", ink: theme.Text}
+	v := uiview.SlotView{Strip: "continue:" + string(pane.ID), Accent: working, Icon: u.icons.History, IconInk: working, TextID: "continue-bar", Ink: theme.Text}
 	if pc.Starting {
-		v.loading = true
-		v.text, v.note = "A copy of "+agent+" is starting in "+pc.Name+"…", agent+" takes keys again once the copy runs"
+		v.Loading = true
+		v.Text, v.Note = "A copy of "+agent+" is starting in "+pc.Name+"…", agent+" takes keys again once the copy runs"
 		if pc.Goes {
-			v.text, v.note = agent+" goes on in "+pc.Name+"…", "this tab takes no keys: it closes once "+agent+" runs there"
+			v.Text, v.Note = agent+" goes on in "+pc.Name+"…", "this tab takes no keys: it closes once "+agent+" runs there"
 		}
 		if n := len(pc.Files); n > 0 {
-			v.note = "moving " + plural(n, "file", "files") + " · " + v.note
+			v.Note = "moving " + kit.Plural(n, "file", "files") + " · " + v.Note
 		}
 		return v
 	}
-	v.text = continueBarWords(agent, pc.Name)
-	v.note = "with this conversation · " + agent + " here stays"
-	v.actions = []stripAction{
-		{id: "continue-bar-cancel", label: "Cancel", tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", do: func() {
+	v.Text = continueBarWords(agent, pc.Name)
+	v.Note = "with this conversation · " + agent + " here stays"
+	v.Actions = []uiview.StripAction{
+		{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
 			u.sink.Push(core.CancelContinue{PaneID: pane.ID})
 		}},
 	}
@@ -538,11 +554,7 @@ func continueBarWords(agent, worktree string) string {
 	return "A copy continues in " + worktree + " when " + agent + "'s turn ends"
 }
 
-func continueBarShown(pane core.Pane) bool {
-	return pane.ContinueNext != nil && (pane.ContinueNext.ByHand() || pane.ContinueNext.Starting)
-}
-
-func (u *UI) continueHolds(pane core.ID) bool {
+func (u *UI) ContinueHolds(pane core.ID) bool {
 	_, ok := u.state.ContinueHolds(pane)
 	return ok
 }

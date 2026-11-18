@@ -40,21 +40,44 @@ func evalValue(desc string) map[string]any {
 }
 
 func init() {
+	for i := range configureTools {
+		configureTools[i].Configures = true
+	}
 	Catalog = append(Catalog, configureTools...)
 }
 
 var configureTools = []Tool{
 	{
-		Name: "get_settings", Title: "Get settings", Tier: Free, Configure: ConfigureOn,
-		Description: "Reads bento's settings as Settings shows them: the rows of This Mac (app-wide, this user only) and of each space. Each row has its key, its label and page as Settings shows them, its value, where the value comes from (Team: the space's .bento/space.yml, committed, for everyone who clones the repository; You: the space's space.local.yml, this user only; This Mac: bento's own state; Default), the values it takes, which way each value goes (loosens, tightens or neutral: what it lets reach the user's Mac, files and accounts), and what a change reaches (at once, each agent's next call, new agents: running ones keep theirs until a restart). Pass words (\"terminal size\", \"database port\") or keys; pass space for a space's rows. Use only keys this returns: a guessed key is refused. A secret's value is never returned.",
+		Name: "get_settings", Title: "Get settings", Tier: Free, ForAgents: true, Agents: agentsGetSettings,
+		Description: getSettingsWords + " " + getSettingsFolderWords,
 		Schema: evalObject(map[string]any{
+			"space":  evalStr("A space's name, for its rows; omit for This Mac's."),
+			"query":  evalStr("Words to find rows by: their label, help, key or value."),
+			"keys":   evalList("Keys to read, as an earlier answer listed them.", evalStr("")),
+			"folder": evalStr("A folder (~/src/shop) or a git link that is no space yet: the rows its space would have."),
+			"runs":   evalEnum("With folder: how its agents would run, as propose_space takes it.", RunsWords...),
+		}),
+		AgentsSchema: evalObject(map[string]any{
 			"space": evalStr("A space's name, for its rows; omit for This Mac's."),
 			"query": evalStr("Words to find rows by: their label, help, key or value."),
 			"keys":  evalList("Keys to read, as an earlier answer listed them.", evalStr("")),
 		}),
 	},
 	{
-		Name: "propose_settings", Title: "Propose settings", Tier: AlwaysAsk, Kind: core.KindChangeSetting, Configure: ConfigureOn,
+		Name: "request_folder_read", Title: "Ask to read a folder that is no space yet", Tier: AlwaysAsk, Kind: core.KindFolderRead,
+		Description: "Asks the user, on a card of its own, to let you read a folder that is not one of bento's spaces yet: read, list and search its text files (.env files too) with read_project_file and search_project_files (folder), until it is added as a space or this conversation is closed; never change or run anything, never outside it. Ask it right after the user named the folder (check_folder first: a git link not cloned has nothing to read; a space already is read as a space), on its own: stage nothing else, then call request_approval. Tell the user before, in the question that asks for the folder, that you can't read files yet and bento will ask them. Don't Allow stops nothing: go on from check_folder's findings and say what you couldn't read.",
+		Schema: evalObject(map[string]any{
+			"path": evalStr("The folder (~/src/shop), as the user named it."),
+			"why":  evalStr("What you will read it for, in a sentence the user reads."),
+		}, "path", "why"),
+	},
+	{
+		Name: "check_mac", Title: "Check what is on this Mac", Tier: Free,
+		Description: "What this Mac has for bento, as Settings › Sandboxing, Accounts and GitHub show it: each way a space's agents can run (runs, as propose_space takes it) and whether this Mac can run it now, with why (Docker running or not, the Mac sandbox, Lima for the Private VM); what new spaces run in out of Settings; the agent programs bento finds (Claude Code, Codex), where and which version; and whether GitHub is signed in (only the user signs in, by hand, in Settings › GitHub). Reads only. Read it before asking about any of these: never ask what it answers.",
+		Schema:      evalObject(map[string]any{}),
+	},
+	{
+		Name: "propose_settings", Title: "Propose settings", Tier: AlwaysAsk, Kind: core.KindChangeSetting, ForAgents: true, Agents: agentsProposeSettings,
 		Description: "Changes settings by the keys get_settings returns, as the user would in Settings. Each item: key; value, as the row names its values; space, for a space's row; side (you: space.local.yml, this user only, the default; team: .bento/space.yml, for everyone who clones the repository, only when the user said so); why: the user's words or the fact that led to it, shown under the row. bento checks each item against its row and refuses what the row can't take, with why. A change that loosens nothing and stays with this user (a This Mac row, or a space's row on side you) is made at once: the answer says what changed, and the user has Undo and History for it. Anything that loosens, every team change, and where a space's agents run (sandbox.runs-in) with every setting of that space sent with it, is staged on your card: then call request_approval. A team change isn't the team's until it is committed: stage a commit of .bento/space.yml after it. Propose what the user asked for and what it needs, nothing else, at the narrowest value that does it; a concern goes in why. A secret: send its key with no value; the user pastes the value on the card, never in the chat. " +
 			"Where a space's agents run (sandbox.runs-in) is set up to work the first time and asked about before anything changes: an agent in a sandbox that lacks a tool, a folder or an address fails in the middle of its work. " +
 			"First read check_folder on the space's folder: its findings say what the project needs there, each with the setting that fixes it. " +
@@ -71,14 +94,14 @@ var configureTools = []Tool{
 		}, "items"),
 	},
 	{
-		Name: "check_folder", Title: "Check a folder for New Space", Tier: Free, Configure: ConfigureOn,
+		Name: "check_folder", Title: "Check a folder for New Space", Tier: Free,
 		Description: "What New Space would see in a folder, or a git link, before it becomes a space: git or not, its branch and origin, its team settings (.bento/space.yml) if it has them, and the repository check: what its files need under a sandbox (a port docker-compose publishes, Playwright, Xcode, a tool's version), each finding with the setting and value that fix it. Reads only; runs nothing from the folder. A folder that is a space already is read the same way (already_a_space names it): read it before changing where that space's agents run. checked_for says which sandbox the findings are for: the one the folder would get (its own files', else Settings' default), or Docker when that is none.",
 		Schema: evalObject(map[string]any{
 			"path": evalStr("A folder (~/src/shop) or a git link."),
 		}, "path"),
 	},
 	{
-		Name: "propose_space", Title: "Propose a new space", Tier: AlwaysAsk, Kind: core.KindUseSpace, Configure: ConfigureOn,
+		Name: "propose_space", Title: "Propose a new space", Tier: AlwaysAsk, Kind: core.KindUseSpace,
 		Description: "Adds a folder, or a git link to clone, as a new space, the way New Space does. Give: folder (or link); name (omit for the folder's); runs, how its agents run: on_your_mac (no sandbox: agents run as the user, can read the whole home folder), mac_sandbox (macOS's sandbox; writes stay in the worktree), docker (a Linux container: only what bento mounts exists), private_vm (a Linux VM per space, Beta); account, a name list_accounts gives (omit for bento's default); settings for it, items as in propose_settings without space (a finding of check_folder names the key and value). Read check_folder first. How its agents run is asked about before it is staged, even when the user named it, as propose_settings says for sandbox.runs-in: tell the user what check_folder found and what each way of running gives and costs here, and stage once they answered. Staged on your card: nothing is cloned, written or added until the user approves; one call per space, then one request_approval for all. A folder that is already a space, or doesn't exist, is refused.",
 		Schema: evalObject(map[string]any{
 			"folder":  evalStr(""),
@@ -94,7 +117,7 @@ var configureTools = []Tool{
 		}, "folder", "runs", "why"),
 	},
 	{
-		Name: "get_history", Title: "Get settings history", Tier: Free, Configure: ConfigureOn,
+		Name: "get_history", Title: "Get settings history", Tier: Free, ForAgents: true,
 		Description: "Every change of a setting, a space or a permission in the last 90 days, newest first: when, the row (key and label), before → after (each the row's value, with its label), who made it (the user by hand, you on the user's approval, the team in a commit) and why. Filter by space, key or since (\"yesterday\", an ISO date). To put a change back, propose_settings its before value (the value, not the label), with why saying which change it undoes.",
 		Schema: evalObject(map[string]any{
 			"space": evalStr(""),
@@ -103,24 +126,19 @@ var configureTools = []Tool{
 		}),
 	},
 	{
-		Name: "list_spaces", Title: "List spaces", Tier: Free, Configure: ConfigureOn,
-		Description: "The user's spaces: name, folder, git or not, how its agents run, its account.",
+		Name: "list_accounts", Title: "List accounts", Tier: Free,
+		Description: "The accounts bento can sign agents in with: name, provider, whether it is the default (the account new agents start with). Use the name as listed for a space's account row, propose_space's account, or default_account.<agent> (claude, codex), the row of the default.",
 		Schema:      evalObject(map[string]any{}),
 	},
 	{
-		Name: "list_accounts", Title: "List accounts", Tier: Free, Configure: ConfigureOn,
-		Description: "The accounts bento can sign agents in with: name, provider, whether it is the default. Use the name as listed for a space's account row or propose_space's account.",
-		Schema:      evalObject(map[string]any{}),
-	},
-	{
-		Name: "list_mcp_servers", Title: "List a space's MCP servers", Tier: Free, MCP: true, Configure: ConfigureOn,
+		Name: "list_mcp_servers", Title: "List a space's MCP servers", Tier: Free,
 		Description: "A space's MCP servers: each one's name and address, where it comes from (the repository's .mcp.json, bento's own, the user's), whether it waits for the user's review, and its rules (off, asks, runs) for reads, changes and deletes.",
 		Schema: evalObject(map[string]any{
 			"space": evalStr(""),
 		}, "space"),
 	},
 	{
-		Name: "propose_permission", Title: "Propose what a space's agents may do with an MCP server", Tier: AlwaysAsk, Kind: core.KindPermission, MCP: true, Configure: ConfigureOn,
+		Name: "propose_permission", Title: "Propose what a space's agents may do with an MCP server", Tier: AlwaysAsk, Kind: core.KindPermission,
 		Description: "Changes what a space's agents may do with an MCP server, staged on your card (permissions always ask). server: its name. use (required when list_mcp_servers says the server waits for the user's review): this_space (every agent of the space, from its next start), only_for_a_task, never_here. reads, changes, deletes: off, asks or runs. where: space (the default; this user's space.local.yml) or everywhere (reads only). Propose only the access the user asked for: reads that run don't make changes or deletes run.",
 		Schema: evalObject(map[string]any{
 			"space":   evalStr(""),
@@ -134,30 +152,54 @@ var configureTools = []Tool{
 		}, "space", "server", "why"),
 	},
 	{
-		Name: "list_grants", Title: "List the grants that stand", Tier: Free, Configure: ConfigureOn,
-		Description: "Every grant that stands now: what an agent, a worktree's agents, every agent in a space or in every space, or you, the Concierge, may do without asking, because the user allowed it on a prompt, on a card or with Send to claude…, as Get Info › Allowed and the Settings pages with Revoke list them. Each: id; who holds it (\"claude in fix-1375-typo\", \"every agent in fix-1375-typo\", \"every agent in threedotslabs, now and later\", \"the Concierge\"); what it allows (\"calls linear · save_issue without asking\", \"reads the issues of ThreeDotsLabs/watermill on GitHub without asking\", \"reads the output of make test\"); where; its space; until when (\"until you close its tab\", \"until fix-1375-typo is removed\", \"until you quit bento\", \"until you take it back in threedotslabs Settings › Permissions\"); what it doesn't allow; who set it. Pass space for that space's grants and those that hold in every space. Reads only.",
+		Name: "list_grants", Title: "List the grants that stand", Tier: Free, ForAgents: true, Agents: agentsListGrants,
+		Description: "Every grant that stands now: what an agent, a worktree's agents, every agent in a space or in every space, or you, the Concierge, may do without asking, because the user allowed it on a prompt, on a card or with Send to claude…, as Get Info › Allowed and the Settings pages with Revoke list them; and what a space's sandbox runs on the Mac or mounts from it because the user answered Allow on This Mac, as its Runs on your Mac page lists it (\"runs mosquitto -c mqtt.conf on your Mac, as you, outside it, for the service mqtt\", until its text changes). Each: id; who holds it (\"claude in fix-1375-typo\", \"every agent in fix-1375-typo\", \"every agent in threedotslabs, now and later\", \"the Concierge\"); what it allows (\"calls linear · save_issue without asking\", \"reads the issues of ThreeDotsLabs/watermill on GitHub without asking\", \"reads the output of make test\"); where; its space; until when (\"until you close its tab\", \"until fix-1375-typo is removed\", \"until you quit bento\", \"until you take it back in threedotslabs Settings › Permissions\"); what it doesn't allow; who set it. Pass space for that space's grants and those that hold in every space. Reads only.",
 		Schema: evalObject(map[string]any{
 			"space": evalStr("A space's name, as list_spaces gives it, not a worktree's (who names the worktree); omit for every grant."),
 		}),
 	},
 	{
-		Name: "revoke_grant", Title: "Take a grant back", Tier: AlwaysAsk, Kind: core.KindTakeBack, Configure: ConfigureOn,
-		Description: "Takes back one grant list_grants lists, by its id, at once, as the user's Revoke does: from its holder's next call that call asks the user again; a call running now finishes. It only takes back: it never gives, widens or changes a grant, and nothing else of the holder's changes (to ask for a rule, propose_permission puts it on your card). why: the user's words or the fact that led to it, shown to the user. The user gets a balloon with Undo, and Undo This in Settings › History. With Settings › Concierge's Ask first on, it is staged on your card instead: then call request_approval.",
+		Name: "revoke_grant", Title: "Take a grant back", Tier: AlwaysAsk, Kind: core.KindTakeBack, ForAgents: true, Agents: agentsRevokeGrant,
+		Description: "Takes back one grant list_grants lists, by its id, at once, as the user's Revoke does: from its holder's next call that call asks the user again; a call running now finishes. It only takes back: it never gives, widens or changes a grant, and nothing else of the holder's changes (to ask for a rule, propose_permission puts it on your card). why: the user's words or the fact that led to it, shown to the user. The user gets a balloon with Undo, and Undo This in Settings › History; an answer of Allow on This Mac has neither: it asks the user again where it runs, and they give it there. With Settings › Concierge's Ask first on, it is staged on your card instead: then call request_approval.",
 		Schema: evalObject(map[string]any{
 			"id":  evalStr("The grant's id, as list_grants gave it."),
 			"why": evalStr(""),
 		}, "id", "why"),
 	},
 	{
-		Name: "commit", Title: "Commit a team change", Tier: AlwaysAsk, Kind: core.KindCommit, Configure: ConfigureOn,
-		Description: "Commits as a step of your card. For you, the Concierge, it commits one file: after a team change (propose_settings with side team), .bento/space.yml in that space's main checkout. Pass space and message (a subject line, a blank line, then why); files, if given, must be [\".bento/space.yml\"]: anything else is refused. Stage it after the change it commits. Nothing is pushed: the user pushes.",
+		Name: "commit", Title: "Commit a team change", Tier: AlwaysAsk, Kind: core.KindCommit,
+		Description: "Commits as a step of your card. For you, the Concierge, it commits one file: after a team change (propose_settings with side team), .bento/space.yml in that space's main checkout. Pass space and message (a subject line, a blank line, then why); files, if given, must be [\".bento/space.yml\"]: anything else is refused. Stage it after the change it commits. Nothing is pushed: the user pushes. " +
+			"A worktree's own changes: pass worktree (\"space/branch\", from list_worktrees) instead of space, and files (omit for every changed file): one commit of them, a step of your card the user approves, as an agent's commit; stage push and open_pr after it when the user asked for them.",
 		Schema: evalObject(map[string]any{
-			"space":   evalStr(""),
-			"message": evalStr(""),
-			"files":   evalList("", evalStr("")),
-		}, "space", "message"),
+			"space":    evalStr(""),
+			"worktree": evalStr("A worktree whose changes this commits, instead of space's team file."),
+			"message":  evalStr(""),
+			"files":    evalList("", evalStr("")),
+		}, "message"),
 	},
 }
+
+const getSettingsWords = "Reads bento's settings as Settings shows them: the rows of This Mac (app-wide, this user only) and of each space. Each row has its key, its label and page as Settings shows them, its value, where the value comes from (Team: the space's .bento/space.yml, committed, for everyone who clones the repository; You: the space's space.local.yml, this user only; This Mac: bento's own state; Default), the values it takes, which way each value goes (loosens, tightens or neutral: what it lets reach the user's Mac, files and accounts), and what a change reaches (at once, each agent's next call, new agents: running ones keep theirs until a restart). Pass words (\"terminal size\", \"database port\") or keys; pass space for a space's rows. Use only keys this returns: a guessed key is refused. A secret's value is never returned."
+
+const getSettingsFolderWords = "Pass folder (and runs) instead of space for the rows of a space not made yet, as New Space would make it for that folder: its own files' values, and how it would run (runs, else the folder's .bento/space.yml, else Settings' usual for new spaces). " +
+	"Each row says when it doesn't apply: doesnt_apply is why it means nothing for that space as it runs now (no network rule On your Mac, no worktrees without git), and, with keys or words, applies and not_with say where it applies and why not elsewhere, by runs."
+
+const (
+	sandboxRows           = "when your sandbox stops you: a folder of the Mac it keeps read-only or out, an address it can't reach, a tool or a package it lacks are rows of your space (Extra folder, Addresses let through, Tool, Packages)"
+	agentsGetSettings     = "Use this when you need a setting's row: to answer about one, before propose_settings, or " + sandboxRows + ". " + getSettingsWords
+	agentsProposeSettings = "Use this when the user asks to change a setting of bento or of a space, as they would in Settings, or " + sandboxRows + ": by the keys get_settings returns (a name in a key goes as it is, a folder's path too: sandbox.folders.~/datasets). " +
+		"Each item: key; value, as the row names its values; space, for a space's row: your own, or another you see (your card marks it outside your space); side (you: space.local.yml, this user only, the default; team: .bento/space.yml, for everyone who clones the repository, only when the user said so: then stage commit with that space after it); why: the user's words or the fact that led to it, shown under the row. " +
+		"bento checks each item against its row and refuses what the row can't take, with why. Every change of yours waits on your card: stage everything for the request, then call request_approval. New agents get it; running ones, you too, keep theirs until a restart. " +
+		"Propose what the user asked for and what it needs, nothing else, at the narrowest value that does it; a concern goes in why. A secret: send its key with no value; the user pastes the value on the card, never in the chat. " +
+		"Where a space's agents run (sandbox.runs-in) is asked about before it is staged: read the project's files for what its work needs there (tools, folders, addresses), tell the user the whole configuration with what each choice gives and costs, and once they answered send runs-in with every setting it needs in one call. " +
+		"Do not use for Settings › Concierge or Settings › Permissions' rules for every space: they are the user's alone, by hand; say so and name the page. Never edit a file under .bento/ by hand instead."
+	agentsListGrants = "Use this when you need what you may do without asking: the grants that hold for you now, because the user allowed it on a prompt, on a card or with Send to claude…, as Get Info › Allowed lists them, and what your space's sandbox runs on the Mac or mounts from it because the user answered Allow on This Mac, as its Runs on your Mac page lists it. " +
+		"Each: id; who holds it (\"claude in fix-1375-typo\", \"every agent in fix-1375-typo\", \"every agent in threedotslabs, now and later\"); what it allows (\"calls linear · save_issue without asking\", \"reads the output of make test\"); where; its space; until when (\"until you close its tab\", \"until fix-1375-typo is removed\", \"until you take it back in threedotslabs Settings › Permissions\"); what it doesn't allow; who set it. " +
+		"Pass space for that space's grants and those that hold in every space. Reads only; revoke_grant takes one back."
+	agentsRevokeGrant = "Use this when the user asks to take back one of your grants that list_grants lists, by its id, as the user's Revoke does. It goes on your card: once the user approves, your next call that needs it asks the user again. " +
+		"It only takes back: it never gives, widens or changes a grant, and nothing else changes. why: the user's words or the fact that led to it, shown to the user. Then call request_approval. " +
+		"Do not use for a grant that holds for every agent in every space: that is Settings › Permissions, the user's alone."
+)
 
 var RunsWords = []string{"on_your_mac", "mac_sandbox", "docker", "private_vm"}
 

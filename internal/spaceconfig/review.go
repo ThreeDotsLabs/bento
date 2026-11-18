@@ -17,9 +17,10 @@ import (
 )
 
 type ReviewPattern struct {
-	Glob  string
-	Is    string
-	Layer Layer
+	Glob    string
+	Is      string
+	Command string
+	Layer   Layer
 }
 
 type ReviewDisabled struct {
@@ -46,8 +47,9 @@ type fileReview struct {
 }
 
 type filePattern struct {
-	Glob string `toml:"glob"`
-	Is   string `toml:"is"`
+	Glob    string `toml:"glob"`
+	Is      string `toml:"is"`
+	Command string `toml:"command"`
 }
 
 type reviewDoc struct {
@@ -76,7 +78,11 @@ func parseReview(rel string, b []byte, f fileReview) (reviewDoc, error) {
 		if !slices.Contains(review.Kinds, review.Is(is)) {
 			return d, fail(p.Glob, fmt.Sprintf("pattern %q: is must be one of generated, vendored, lock, fixture, always-review", p.Glob))
 		}
-		d.patterns = append(d.patterns, filePattern{Glob: g.Text, Is: is})
+		command := strings.TrimSpace(p.Command)
+		if command != "" && is != string(review.IsGenerated) {
+			return d, fail(p.Glob, fmt.Sprintf("pattern %q: a command goes with is: generated only", p.Glob))
+		}
+		d.patterns = append(d.patterns, filePattern{Glob: g.Text, Is: is, Command: command})
 	}
 	for name, v := range f.Rules {
 		if !slices.Contains(review.Rules, review.Rule(name)) {
@@ -143,7 +149,7 @@ func lineOf(b []byte, needle string) int {
 
 func (r *Review) merge(d reviewDoc, layer Layer) {
 	for _, p := range d.patterns {
-		r.Patterns = append(r.Patterns, ReviewPattern{Glob: p.Glob, Is: p.Is, Layer: layer})
+		r.Patterns = append(r.Patterns, ReviewPattern{Glob: p.Glob, Is: p.Is, Command: p.Command, Layer: layer})
 	}
 	for _, g := range d.disabled {
 		i := slices.IndexFunc(r.Disabled, func(x ReviewDisabled) bool { return x.Glob == g })
@@ -172,7 +178,11 @@ func (d reviewDoc) render() string {
 		parts = append(parts, "[review]\ndisabled = ["+strings.Join(q, ", ")+"]\n")
 	}
 	for _, p := range d.patterns {
-		parts = append(parts, "[[review.pattern]]\nglob = "+quote(p.Glob)+"\nis = "+quote(p.Is)+"\n")
+		pattern := "[[review.pattern]]\nglob = " + quote(p.Glob) + "\nis = " + quote(p.Is) + "\n"
+		if p.Command != "" {
+			pattern += "command = " + quote(p.Command) + "\n"
+		}
+		parts = append(parts, pattern)
 	}
 	if len(d.rules) > 0 {
 		var b strings.Builder
@@ -208,10 +218,33 @@ func AddReviewPattern(fsys files.FS, root string, layer Layer, glob, is string) 
 		for i, p := range d.patterns {
 			if p.Glob == g.Text {
 				d.patterns[i].Is = is
+				if is != string(review.IsGenerated) {
+					d.patterns[i].Command = ""
+				}
 				return
 			}
 		}
 		d.patterns = append(d.patterns, filePattern{Glob: g.Text, Is: is})
+	})
+}
+
+func AddGeneratedPattern(fsys files.FS, root string, layer Layer, glob, command string) error {
+	g, err := review.ParseGlob(glob)
+	if err != nil {
+		return err
+	}
+	if g.Always {
+		return errors.New("an exception (!) is reviewed: it has no command")
+	}
+	command = strings.TrimSpace(command)
+	return editReview(fsys, root, layer, func(d *reviewDoc) {
+		for i, p := range d.patterns {
+			if p.Glob == g.Text {
+				d.patterns[i].Is, d.patterns[i].Command = string(review.IsGenerated), command
+				return
+			}
+		}
+		d.patterns = append(d.patterns, filePattern{Glob: g.Text, Is: string(review.IsGenerated), Command: command})
 	})
 }
 
@@ -293,7 +326,7 @@ func fromYAML(r spacefile.Review) fileReview {
 		f.Disabled = append(f.Disabled, d.Glob)
 	}
 	for _, p := range r.Patterns {
-		f.Pattern = append(f.Pattern, filePattern{Glob: p.Glob, Is: p.Is})
+		f.Pattern = append(f.Pattern, filePattern{Glob: p.Glob, Is: p.Is, Command: p.Command})
 	}
 	for _, rule := range r.Rules {
 		if f.Rules == nil {
@@ -328,7 +361,11 @@ func (d reviewDoc) yamlTexts() map[string]string {
 	if len(d.patterns) > 0 {
 		n := &yaml.Node{Kind: yaml.SequenceNode}
 		for _, p := range d.patterns {
-			n.Content = append(n.Content, &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: []*yaml.Node{str("glob"), str(p.Glob), str("is"), str(p.Is)}})
+			pair := []*yaml.Node{str("glob"), str(p.Glob), str("is"), str(p.Is)}
+			if p.Command != "" {
+				pair = append(pair, str("command"), str(p.Command))
+			}
+			n.Content = append(n.Content, &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle, Content: pair})
 		}
 		out["review.patterns"] = text(n)
 	}

@@ -1,0 +1,288 @@
+package settingsview
+
+import (
+	"image"
+	"image/color"
+	"time"
+
+	"gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
+	"github.com/ThreeDotsLabs/bento/internal/telemetry"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/worktree"
+)
+
+type SettingsView struct {
+	*kit.Kit
+	Host
+	Concierge    ConciergeView
+	ConciergeSrc ConciergeSource
+	SbTabs       map[core.ID]*uiview.SandboxTab
+	McpSrc       MCPSource
+	Mcpv         McpViews
+	PermSearch   PermSearchCache
+	Settings     SettingsState
+	SettingsWas  SettingsWhere
+	RepoFiles    RepoFilesSource
+	RepoReads    map[string]*RepoRead
+	ToolsSrc     ToolsSource
+	GhChecker    GitHubChecker
+	ReviewSrc    ReviewSource
+	SbxPage      SandboxesView
+	Sheets       AskSheets
+}
+
+type Host interface {
+	BudgetPlaceName(owner core.BudgetOwner) string
+	BudgetRows(owner core.BudgetOwner) []menus.MenuItem
+	HoldBarPrimary(pane core.Pane, ag core.Agent) bool
+	MenusOf() *menus.Menus
+	AccountsSrc() uiview.AccountsSource
+	ActiveAgent() (core.Agent, string, bool)
+	ActivityText(ag core.Agent, now time.Time) string
+	AddDangerID(id string)
+	AgeLit(gtx layout.Context, st *uiview.LiveRow, seeing bool, mode string) float32
+	AgentGets(space core.ID, kind core.AgentKind, setting string, staged core.CommandInputs, from string, keep func(core.CommandLine) bool) layout.Widget
+	AgentSourceSet() bool
+	AppProposalMarks(b *PageRows) map[int]core.ApprovalItem
+	AppProposalRow(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, w layout.Widget) layout.Dimensions
+	AppearanceTiles(gtx layout.Context) layout.Dimensions
+	ApplyingLine(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
+	ConciergeAtOnce(gtx layout.Context) layout.Dimensions
+	ApprovalCard(gtx layout.Context, card core.ApprovalCard, large bool) layout.Dimensions
+	AskDeafFor(pane core.ID, now time.Time) bool
+	AskInPlace(gtx layout.Context, pane core.Pane, home uiview.PromptHome) layout.Dimensions
+	AskPrimary(pane core.ID, home uiview.PromptHome) bool
+	AskShown(pane core.ID, home uiview.PromptHome) bool
+	BarCard(caller core.ID) (core.ApprovalCard, bool)
+	Beta(f core.BetaFeature) bool
+	BetaMark(gtx layout.Context, f core.BetaFeature) layout.Dimensions
+	BetaMarkWidth(gtx layout.Context) int
+	BetaPage(gtx layout.Context) layout.Dimensions
+	BetaRows(b *PageRows)
+	BlockShut(pane core.ID, k core.BlockKind) (*widget.Clickable, string)
+	BusyButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, busy bool) layout.Dimensions
+	ButtonHeight(gtx layout.Context, size kit.ButtonSize) int
+	CardCallee(card core.ApprovalCard) string
+	CardShown(card core.ApprovalCard, now time.Time) bool
+	CellHeight(gtx layout.Context, f font.Font, size unit.Sp) (height int, baseline int)
+	CellWidth(gtx layout.Context, f font.Font, size unit.Sp) int
+	ChangedRowBar(gtx layout.Context, yours bool, w layout.Widget) layout.Dimensions
+	Changes() uiview.ChangesSource
+	Checkbox(id string, b *widget.Bool, label string) layout.Widget
+	CheckboxGreyed(id string, on bool, label string) layout.Widget
+	CheckboxSmall(id string, b *widget.Bool, label string) layout.Widget
+	Chip(gtx layout.Context, c *widget.Clickable, id string, label string, on bool) layout.Dimensions
+	CloseDialog()
+	ComboField(id string, label string, c *kit.Combo, hint string) layout.Widget
+	ComboRow(id string, c *kit.Combo, hint string) layout.Widget
+	RowField(id string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
+	CommandHeader(gtx layout.Context, key string, title string, lines []core.CommandLine) layout.Dimensions
+	CommandLines(gtx layout.Context, key string, sp core.Space, lines []core.CommandLine, maxHeight unit.Dp) layout.Dimensions
+	CompareRow(gtx layout.Context, card core.ApprovalCard, r *uiview.ApprovalRow, id string, key string, newer string) layout.Dimensions
+	CompareView(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
+	ConciergeInColumn() bool
+	ConciergeFillsPane() bool
+	ConciergeOpen() bool
+	ConciergePulse(gtx layout.Context) float32
+	CopyCommand(gtx layout.Context, key string, lines []core.CommandLine) layout.Dimensions
+	CopyLinkWords(c *uiview.SignInControls, now time.Time) string
+	DangerButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
+	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	DisabledButtonFace(gtx layout.Context) layout.Dimensions
+	Dot(gtx layout.Context, s core.Status, none bool) layout.Dimensions
+	DotSized(gtx layout.Context, s core.Status, none bool, size unit.Dp) layout.Dimensions
+	DotWidget(s core.Status, none bool) layout.Widget
+	DrawConciergeTerm(gtx layout.Context, t uiview.Terminal) layout.Dimensions
+	DropButton(gtx layout.Context, c *widget.Clickable, id string, icon *widget.Icon, label string, open bool) layout.Dimensions
+	Editor(ed *widget.Editor, hint string) material.EditorStyle
+	Editors() map[*widget.Editor]bool
+	EffectWords(sp core.Space, eff spacesettings.Effect, keys []string) (string, kit.Colour)
+	EmptyHint(gtx layout.Context, s string) layout.Dimensions
+	Field(id string, label string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
+	FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, key string, multi bool) (ed *widget.Editor, editable bool)
+	FlushProposal(card core.ApprovalCard, cmds []core.Command)
+	FocusArea() uiview.FocusArea
+	FromTheTeam(gtx layout.Context, p *SpacePage)
+	GoToCard(c core.ApprovalCard)
+	HeldInProposal() bool
+	HideToolWindow(id uiview.ToolWindowID)
+	Hint(a keymap.Action) string
+	Home() string
+	Icons() kit.IconSet
+	InProposal() bool
+	InfoShownFor(pane core.ID) bool
+	InspectRepoAt(path string) (worktree.Repo, error)
+	InstallLangServer(langID string)
+	InstalledAgentList() (list []core.FoundAgent, looked bool)
+	InterfaceZoom() int
+	KeepProposalWhere()
+	Km() keymap.Keymap
+	LangSourceSet() bool
+	LayoutDialog(gtx layout.Context)
+	LayoutPerf(gtx layout.Context, v *PerfView) layout.Dimensions
+	LayoutSlot(gtx layout.Context, pane core.Pane, ag core.Agent, urg [uiview.SlotKinds]int8, n int) layout.Dimensions
+	LinkedText(gtx layout.Context, id string, s string, page string, click *widget.Clickable, linkID string, size unit.Sp, ink kit.Colour) layout.Dimensions
+	Live() *core.State
+	LiveMode() string
+	Look() uiview.Presentation
+	McpCredential(url string) (mcp.CredentialInfo, bool)
+	McpPrimary(pane core.ID, home uiview.PromptHome) bool
+	McpWaitOf(pane core.ID) uiview.McpWait
+	MdBodySize() unit.Sp
+	MuteSetting(gtx layout.Context) layout.Dimensions
+	NewAgentCommand(space core.ID, kind core.AgentKind, staged core.CommandInputs) ([]core.CommandLine, bool)
+	NewDialog(kind uiview.DialogKind, target core.ID) SettingsDialog
+	NewSpaceProposalItems(gtx layout.Context, p *SpacePage)
+	NoteDrawn(card core.ID, item core.ID, key string, text string)
+	NoteNetworkShut(pane core.ID, total int)
+	NoteProposalDrawn(card core.ApprovalCard, now time.Time)
+	NotificationLog() string
+	NotifyState() func() NotifyState
+	Now() time.Time
+	OpenAgentInfo(pane core.ID)
+	OpenCommandSetting(sp core.Space, setting string)
+	OpenCommitWindow(wt core.Worktree)
+	OpenPermissions(c core.OpenPermissions)
+	OpenUsagePopup()
+	OpenWhileSheet()
+	OutlineTag(gtx layout.Context, id string, text string, c color.NRGBA) layout.Dimensions
+	OverviewArrivalHolds(paneID core.ID, home uiview.PromptHome) bool
+	OverviewInside() bool
+	OverviewOpen() bool
+	PageInProposal(card core.ApprovalCard) bool
+	PaneAskCount(paneID core.ID, home uiview.PromptHome) int
+	PaneAskDrawnLast(paneID core.ID, home uiview.PromptHome) bool
+	PaneNotRunning(pane core.Pane) string
+	ParamRow(gtx layout.Context, id string, f uiview.ParamField, ed *widget.Editor, editable bool, large bool) layout.Dimensions
+	PermsBesideBlocks(gtx layout.Context, f *SpaceMCPForm, sp core.Space, s *uiview.PermServer) layout.Dimensions
+	PermsReviewBlock(gtx layout.Context, f *SpaceMCPForm, sp core.Space, s *uiview.PermServer, id string) layout.Dimensions
+	Pill(gtx layout.Context, bg color.NRGBA, fg color.NRGBA, s string) layout.Dimensions
+	PressCount(gtx layout.Context, key string) int
+	PressedNow(gtx layout.Context, c *widget.Clickable) (key.Modifiers, bool)
+	PromptCount(caller core.ID) int
+	PromptSee(caller core.ID, home uiview.PromptHome)
+	ProposalAsk(card core.ApprovalCard) asksheet.Ask
+	ProposalAnswered(now time.Time) (asksheet.Result, []core.ID, bool)
+	UndoAnsweredProposal(now time.Time) bool
+	ProposalPressed(gtx layout.Context, card core.ApprovalCard, press asksheet.Press)
+	ProposalNote(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
+	ProposalChangesAt(card core.ApprovalCard, space core.ID, keys []string) []core.ApprovalItem
+	ProposalCommitPage(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem) layout.Dimensions
+	ProposalFoot(gtx layout.Context, card core.ApprovalCard) layout.Dimensions
+	ProposalInput(gtx layout.Context, card core.ApprovalCard)
+	ProposalKeys(gtx layout.Context, card core.ApprovalCard)
+	ProposalNavHead(gtx layout.Context, p uiview.ProposalPage) layout.Dimensions
+	ProposalNavRow(gtx layout.Context, p uiview.ProposalPage, i int) layout.Dimensions
+	ProposalPages(card core.ApprovalCard) []uiview.ProposalPage
+	ProposalRowLines(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, ch core.SettingChange, effect bool) []layout.FlexChild
+	ProposalSettingsOf(sp core.Space) *spacesettings.Space
+	ProposalSpacePage(p *SpacePage)
+	ProposalTag(gtx layout.Context, id string, yours bool) layout.Dimensions
+	ProposalWhy(ch core.SettingChange) string
+	ProposalAskAbout(ch core.SettingChange)
+	ProposalWaitsLine(card core.ApprovalCard) asksheet.Result
+	ProposalWaitsPressed(card core.ApprovalCard, press asksheet.ResultPress)
+	ProposedSpaceHead(gtx layout.Context, sp core.Space) layout.Dimensions
+	Pulls() uiview.PullSource
+	Radio(id string, e *widget.Enum, key string, label string) layout.Widget
+	RadioButton(gtx layout.Context, c *widget.Clickable, id string, label string, note string, on bool) layout.Dimensions
+	RadioDot(gtx layout.Context, on bool) layout.Dimensions
+	ReduceMotion() bool
+	RefocusConcierge()
+	RefreshInstalledAgents()
+	ReposKnown() bool
+	Restart(panes []core.ID, how core.PendingRestart)
+	RestartLacksAction(pane core.Pane, ag core.Agent) (uiview.StripAction, bool)
+	RestartOfferBar(gtx layout.Context) layout.Dimensions
+	RestartSheetAt(gtx layout.Context, size image.Point, footH int)
+	ReviewServer(pane core.ID, name string)
+	ReviewWaitingProposal()
+	RowEffect(p *SpacePage, keys []string) (spacesettings.Effect, bool)
+	RowOrder(pane core.Pane, ag core.Agent, urg [uiview.SlotKinds]int8, out []uiview.SlotKind) []uiview.SlotKind
+	RuleIcon(r review.Rule) *widget.Icon
+	Sandbox() SandboxSource
+	SandboxRuns(t core.SandboxType) bool
+	SandboxTypeName(t core.SandboxType, w layout.Widget) layout.Widget
+	SandboxTypeOffered(t core.SandboxType, keep core.SandboxType) bool
+	SbIcons() uiview.SandboxIcons
+	ScriptInfoRow(id string, label string, value string, help string) layout.Widget
+	ScriptNoneRow(k core.ScriptKind) layout.Widget
+	ScriptRow(gtx layout.Context, p *SpacePage, sc core.Script) layout.Widget
+	SetDialog(d SettingsDialog)
+	SetUpWithConcierge()
+	SetUpWhy() string
+	SetFocusArea(a uiview.FocusArea)
+	SetLastToolWindow(w uiview.ToolWindowID)
+	SetPendingCopy(text string)
+	SettingsLangStatus(wt core.ID, path string) lang.Status
+	Shells() uiview.ShellLookup
+	ShowToolWindow(id uiview.ToolWindowID)
+	ShownDialog() SettingsDialog
+	ShownPageKey() string
+	ShownProposal() (core.ApprovalCard, bool)
+	SignInControlsOf(key string) *uiview.SignInControls
+	SignInExtras(gtx layout.Context, c *uiview.SignInControls, v uiview.SignInView)
+	SignInLinks(gtx layout.Context, c *uiview.SignInControls, prefix string, key string, v uiview.SignInView, sentence bool) layout.Dimensions
+	SignInMain(gtx layout.Context, b *widget.Clickable, c *uiview.SignInControls, id string, v uiview.SignInView, look uiview.SignInLook) layout.Dimensions
+	SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time)
+	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
+	SignInTabBar(pane core.Pane) uiview.SlotView
+	SignInTabsSet() bool
+	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
+	Sink() *uiview.Sink
+	SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int)
+	SmallBusyButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
+	SmallButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool) layout.Dimensions
+	SpaceAgent(sp core.Space) (word string, name string)
+	SpaceCfgReads() func(read func())
+	SpaceConfig() SpaceConfigSource
+	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
+	SpaceProposalChanges(d SettingsDialog, sp core.Space) layout.Widget
+	SpaceSettings() uiview.SpaceSettingsSource
+	SpaceTeamWaitLine(gtx layout.Context, d SettingsDialog, sp core.Space) layout.Dimensions
+	SpaceWaiting(sp core.Space) []uiview.WaitingUse
+	SpeedCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions
+	SpeedSummary() string
+	SpeedTableCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions
+	Spinner(c kit.Colour) layout.Widget
+	StackDialog(open func())
+	StartLogin()
+	Startup() *telemetry.Recorder
+	State() *core.State
+	StemTable(gtx layout.Context, f font.Font, size unit.Sp) *theme.StemTable
+	StripButton(strip string, id string) *widget.Clickable
+	StrokeRoundRect(gtx layout.Context, size image.Point, c color.NRGBA, radius int)
+	SyncProposal(gtx layout.Context)
+	TeamAnswered(gtx layout.Context, sp core.Space) layout.Dimensions
+	TeamAnsweredShown(sp core.Space) bool
+	TeamWaitBar(gtx layout.Context, p *SpacePage, asking []core.TeamChange) layout.Dimensions
+	TerminalFontSize() unit.Sp
+	TerminalModeNow() theme.Mode
+	TextField(ed event.Tag, area uiview.FocusArea)
+	TextWidth(gtx layout.Context, f font.Font, size unit.Sp, text string) int
+	ToolWindow(gtx layout.Context, title string, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
+	ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
+	UiFontRadios(gtx layout.Context) layout.Dimensions
+	WaitingProposal() (core.ApprovalCard, bool)
+	WalkConciergeAsks(gtx layout.Context) (asked int, folded bool)
+	WarningTriangle(gtx layout.Context, size int) layout.Dimensions
+	WhileSettingsButton() *widget.Clickable
+	WithStateOver(st *core.State, fn func())
+}

@@ -12,6 +12,7 @@ type MCPAsk struct {
 	SpaceID            ID
 	Server, Tool, Args string
 	Fields             []MCPArg
+	Object             string
 	Description        string
 	Asks               string
 	Why                string
@@ -25,6 +26,15 @@ type MCPAsk struct {
 type MCPArg struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+const (
+	BentoServer      = "bento"
+	ReadTerminalTool = "read_terminal"
+)
+
+func readsTerminal(server, tool string) bool {
+	return server == BentoServer && tool == ReadTerminalTool
 }
 
 const MCPAskAnsweredFor = 3 * time.Second

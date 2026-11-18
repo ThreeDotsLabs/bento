@@ -16,8 +16,9 @@ import (
 var errShipSplit = errors.New(concierge.ShipSplit)
 
 type stepArgs struct {
-	Ref   string   `json:"ref"`
-	After []string `json:"after"`
+	Ref      string   `json:"ref"`
+	After    []string `json:"after"`
+	Worktree string   `json:"worktree"`
 }
 
 func (a *App) commitTool(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {

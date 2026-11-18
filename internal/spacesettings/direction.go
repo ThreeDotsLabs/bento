@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
 func decode(text string) any {
@@ -45,6 +47,38 @@ func ranked(words ...string) func(Row, string, string) Direction {
 		}
 		return Neutral
 	}
+}
+
+func reachOf(text string) core.Reach {
+	if strings.TrimSpace(text) == "" {
+		return core.Reach{}
+	}
+	var words []string
+	switch v := decode(text).(type) {
+	case []any:
+		for _, x := range v {
+			s, _ := x.(string)
+			words = append(words, s)
+		}
+	case string:
+		words = []string{v}
+	}
+	r, ok := core.ReachOf(words)
+	if !ok {
+		return core.Reach{Know: true, See: true, Read: true}
+	}
+	return r
+}
+
+func reachChange(_ Row, old, new string) Direction {
+	a, b := reachOf(old), reachOf(new)
+	switch {
+	case b.Looser(a):
+		return Looser
+	case a.Looser(b):
+		return Tighter
+	}
+	return Neutral
 }
 
 func onLooser(r Row, old, new string) Direction {

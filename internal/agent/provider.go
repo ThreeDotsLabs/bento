@@ -168,7 +168,7 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	p := ProviderFor(l.Kind())
 	n := p.Configure(l)
 	env := append(l.commonEnv(), n.Env...)
-	key := l.macKey()
+	key := l.MacKey()
 	if from.Words == "" {
 		from.Words = strings.TrimSpace(l.Command)
 	}

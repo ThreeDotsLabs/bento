@@ -11,6 +11,7 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/term"
@@ -21,14 +22,15 @@ const AgentStartsAtOnce = 4
 const AgentStartSettles = 3 * time.Second
 
 type bootQueue struct {
-	drawn    bool
-	queue    []core.ID
-	starting map[core.ID]time.Time
-	stills   map[core.ID]*term.Session
-	listing  int
-	onDisk   map[core.ID]bool
-	done     time.Time
-	queued   int
+	drawn      bool
+	queue      []core.ID
+	starting   map[core.ID]time.Time
+	stills     map[core.ID]*term.Session
+	listing    int
+	onDisk     map[core.ID]bool
+	envPending bool
+	done       time.Time
+	queued     int
 }
 
 type NewEmulator func(cols, rows int) (term.Emulator, error)
@@ -48,6 +50,7 @@ func (a *App) StartDeferred(ctx context.Context, now time.Time) {
 	a.noteQueue(now)
 	a.lookOnDisk()
 	a.lookManagedMCP()
+	a.adoptShellEnv(ctx)
 	span.SetAttributes(attribute.Int("agents", n), telemetry.Detail(fmt.Sprintf("%d queued", n)))
 	span.End()
 	a.remindMuted(now)
@@ -176,7 +179,7 @@ func (a *App) unqueue(paneID core.ID) {
 }
 
 func (a *App) tickBoot(now time.Time) {
-	if !a.boot.drawn || a.managedMCPPending() {
+	if !a.boot.drawn || a.managedMCPPending() || a.boot.envPending {
 		return
 	}
 	for id, st := range a.boot.stills {
@@ -205,6 +208,24 @@ func (a *App) tickBoot(now time.Time) {
 	if len(a.boot.queue) == 0 && len(a.boot.starting) == 0 && a.boot.done.IsZero() {
 		a.boot.done = now
 	}
+}
+
+func (a *App) adoptShellEnv(ctx context.Context) {
+	if a.AdoptEnv == nil {
+		return
+	}
+	a.boot.envPending = true
+	_, span := telemetry.Tracer(ctx, "bento/app").Start(ctx, "Shell environment")
+	a.background(func() {
+		env := a.userShellEnv()
+		span.End()
+		a.post(func() {
+			if env != nil {
+				a.AdoptEnv(env)
+			}
+			a.boot.envPending = false
+		})
+	})
 }
 
 func (a *App) lookOnDisk() {
@@ -249,7 +270,7 @@ func (a *App) startSettled(id core.ID, at, now time.Time) bool {
 		return true
 	}
 	s, ok := a.sessions[id]
-	return ok && !s.term.Placeholder()
+	return ok && !s.still()
 }
 
 func (a *App) nextBootWake() (time.Time, bool) {
@@ -284,6 +305,19 @@ func (a *App) fromStill(paneID core.ID, opts *term.Options) {
 	opts.Typeahead = st.TakeTyped()
 	opts.Cols, opts.Rows = st.Size()
 	_ = st.Close()
+}
+
+func (a *App) stillInto(paneID core.ID, st *agents.Start) {
+	s, ok := a.boot.stills[paneID]
+	if !ok {
+		return
+	}
+	delete(a.boot.stills, paneID)
+	sc := s.Screen()
+	st.Still = &sc
+	st.Typeahead = s.TakeTyped()
+	st.Cols, st.Rows = s.Size()
+	_ = s.Close()
 }
 
 func (a *App) screenFile(paneID core.ID) string {

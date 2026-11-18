@@ -43,10 +43,23 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 			return
 		}
 	}
+	held := &heldRequest{pane: pane, w: w, body: body, ping: responsesPing, codex: true, refuse: func(w http.ResponseWriter, sentence string) {
+		responsesRefuse(w, http.StatusForbidden, "permission_error", sentence)
+	}}
+	if modelAnswerPath(path) && !a.wait(req.Context(), held) {
+		return
+	}
+	refuse := func(code int, kind, msg string) {
+		if held.committed {
+			streamError(w, nil, kind, msg)
+			return
+		}
+		responsesRefuse(w, code, kind, msg)
+	}
 	key, signin, err := a.proxyKey(req.Context(), b, false)
 	if err != nil {
 		a.keyFailed(b.account, pane, err)
-		responsesRefuse(w, http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error())
+		refuse(http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error())
 		return
 	}
 	a.keyCame(b.account)
@@ -67,10 +80,23 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 			return
 		}
 		watch.unreachable(err)
-		responsesRefuse(w, http.StatusBadGateway, "server_error", "bento couldn't reach the selected model service")
+		refuse(http.StatusBadGateway, "server_error", "bento couldn't reach the selected model service")
 		return
 	}
 	defer resp.Body.Close()
+	if held.committed && resp.StatusCode != http.StatusOK {
+		said, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		watch.head(resp.StatusCode, resp.Header)
+		watch.body(said)
+		watch.end(nil)
+		msg := "the model's API answered " + resp.Status
+		if resp.StatusCode == http.StatusUnauthorized {
+			msg = refusedSignInWords(b.account, said)
+			said = nil
+		}
+		streamError(w, said, "api_error", msg)
+		return
+	}
 	if resp.StatusCode == http.StatusUnauthorized {
 		said, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -82,12 +108,14 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 		return
 	}
 	watch.head(resp.StatusCode, resp.Header)
-	for k, vs := range resp.Header {
-		if !hopByHop(k) {
-			w.Header()[k] = vs
+	if !held.committed {
+		for k, vs := range resp.Header {
+			if !hopByHop(k) {
+				w.Header()[k] = vs
+			}
 		}
+		w.WriteHeader(resp.StatusCode)
 	}
-	w.WriteHeader(resp.StatusCode)
 	flush := http.NewResponseController(w)
 	buf := make([]byte, 32<<10)
 	for {

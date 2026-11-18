@@ -10,20 +10,21 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/fileicons"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-func (u *UI) fileIcon(label, p string, size unit.Dp) layout.Widget {
+func (u *UI) FileIcon(label, p string, size unit.Dp) layout.Widget {
 	ic, _ := fileicons.For(p)
 	c := color.NRGBA{R: uint8(ic.Colour >> 16), G: uint8(ic.Colour >> 8), B: uint8(ic.Colour), A: 0xff}
-	return labelledBox("file-icon:"+label, func(gtx layout.Context) layout.Dimensions {
+	return kit.LabelledBox("file-icon:"+label, func(gtx layout.Context) layout.Dimensions {
 		c := theme.IconColour(c)
 		px := gtx.Dp(size)
 		sp := unit.Sp(float32(size) * 1.4)
 		lgtx := gtx
 		lgtx.Constraints = layout.Constraints{Max: image.Pt(px*4, px*4)}
 		m := op.Record(gtx.Ops)
-		dims := u.label(theme.FontSeti, sp, c, string(ic.Rune)).Layout(lgtx)
+		dims := u.Label(theme.FontSeti, sp, c, string(ic.Rune)).Layout(lgtx)
 		call := m.Stop()
 		off := image.Pt((px-dims.Size.X)/2, (px-dims.Size.Y)/2)
 		st := op.Offset(off).Push(gtx.Ops)

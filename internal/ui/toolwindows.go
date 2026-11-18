@@ -11,22 +11,12 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
-)
-
-type toolWindowID uint8
-
-const (
-	twNone toolWindowID = iota
-	twSpaces
-	twAgents
-	twCommit
-	twPulls
-	twFind
-	twFiles
-	twConcierge
-	twCompose
-	twCount
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 type dock uint8
@@ -47,141 +37,137 @@ var (
 type toolWindowSpec struct {
 	strip     string
 	title     string
-	area      focusArea
+	area      uiview.FocusArea
 	dock      dock
 	action    keymap.Action
-	icon      stripGlyph
+	icon      uiview.StripGlyph
 	badge     func(*UI, layout.Context) layout.Widget
 	badgeTip  func(*UI) string
 	body      func(*UI) layout.Widget
 	height    func(*UI, layout.Context) int
 	minHeight func(*UI) unit.Dp
 	available func(*UI) bool
-	beta      core.BetaFeature
 	onShow    func(*UI)
 	toggle    func(*UI)
 }
 
-var toolWindows [twCount]toolWindowSpec
+var toolWindows [uiview.TwCount]toolWindowSpec
 
 func init() {
-	toolWindows = [twCount]toolWindowSpec{
-		twSpaces: {
-			strip: "strip:spaces", title: "Spaces", area: areaSpaces, dock: dockLeftTop, action: keymap.ToggleSpaces,
-			icon: setIcon(func(ic *iconSet) *widget.Icon { return ic.spaces }),
-			body: func(u *UI) layout.Widget { return u.spaces.layout(u) },
+	toolWindows = [uiview.TwCount]toolWindowSpec{
+		uiview.TwSpaces: {
+			strip: "strip:spaces", title: "Spaces", area: uiview.AreaSpaces, dock: dockLeftTop, action: keymap.ToggleSpaces,
+			icon: setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Spaces }),
+			body: func(u *UI) layout.Widget { return u.Spaces.Layout(&u.WindowView) },
 			height: func(u *UI, gtx layout.Context) int {
-				n := len(u.spaces.rows(u))
+				n := len(u.Spaces.Rows(&u.WindowView))
 				rows := max(n, 2)
 				field := 0
-				if f, ok := u.treeFilters[spacesNamesKey]; ok && f.open {
-					field = gtx.Dp(treeFilterHeight)
+				if f, ok := u.treeFilters[uiview.SpacesNamesKey]; ok && f.Open {
+					field = gtx.Dp(windowview.TreeFilterHeight)
 				} else if n > 0 {
 					rows++
 				}
 				return min(gtx.Dp(theme.ToolHeaderHeight)+field+rows*gtx.Dp(theme.RowHeight)+gtx.Dp(theme.PadSmall), gtx.Constraints.Max.Y/3)
 			},
 		},
-		twAgents: {
-			strip: "strip:agents", title: "Agents", area: areaAgents, dock: dockLeftBottom, action: keymap.ToggleAgents,
-			icon: setIcon(func(ic *iconSet) *widget.Icon { return ic.agents }),
-			body: func(u *UI) layout.Widget { return u.agents.layout(u) },
+		uiview.TwAgents: {
+			strip: "strip:agents", title: "Agents", area: uiview.AreaAgents, dock: dockLeftBottom, action: keymap.ToggleAgents,
+			icon: setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Agents }),
+			body: func(u *UI) layout.Widget { return u.Agents.Layout(&u.WindowView) },
 		},
-		twCommit: {
-			strip: "strip:commit", title: "Commit", area: areaCommit, dock: dockLeftBottom, action: keymap.ToggleCommit,
-			icon: setIcon(func(ic *iconSet) *widget.Icon { return ic.commit }),
-			body: func(u *UI) layout.Widget { return u.commit.layout(u) },
+		uiview.TwCommit: {
+			strip: "strip:commit", title: "Commit", area: uiview.AreaCommit, dock: dockLeftBottom, action: keymap.ToggleCommit,
+			icon: setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Commit }),
+			body: func(u *UI) layout.Widget { return u.Commit.Layout(&u.ShipView) },
 			minHeight: func(u *UI) unit.Dp {
 				h := defaultMinHeight
 				if !u.state.Settings.CommitFormHidden {
-					h += commitFormHeight
+					h += uiview.CommitFormHeight
 				}
 				return h
 			},
 			onShow: func(u *UI) {
-				if wt, ok := u.dockWorktree(); ok {
+				if wt, ok := u.DockWorktree(); ok {
 					u.sink.Push(core.RefreshChanges{WorktreeID: wt.ID})
 				}
 			},
 		},
-		twPulls: {
-			strip: "strip:pulls", title: "Pull Requests", area: areaPulls, dock: dockLeftBottom, action: keymap.TogglePullRequests,
-			icon:  setIcon(func(ic *iconSet) *widget.Icon { return ic.pr }),
-			badge: func(u *UI, gtx layout.Context) layout.Widget { return u.pullsUnread() },
-			body:  func(u *UI) layout.Widget { return u.prs.layout(u) },
+		uiview.TwPulls: {
+			strip: "strip:pulls", title: "Pull Requests", area: uiview.AreaPulls, dock: dockLeftBottom, action: keymap.TogglePullRequests,
+			icon:  setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Pr }),
+			badge: func(u *UI, gtx layout.Context) layout.Widget { return u.PullsUnread() },
+			body:  func(u *UI) layout.Widget { return u.Prs.Layout(&u.ShipView) },
 			onShow: func(u *UI) {
-				if wt, ok := u.dockWorktree(); ok {
+				if wt, ok := u.DockWorktree(); ok {
 					u.sink.Push(core.RefreshPRs{WorktreeID: wt.ID})
 				}
 			},
 		},
-		twFind: {
-			strip: "strip:find", title: "Find", area: areaFind, dock: dockLeftBottom, action: keymap.FindInFiles,
-			body: func(u *UI) layout.Widget { return u.layoutFindWindow },
+		uiview.TwFind: {
+			strip: "strip:find", title: "Find", area: uiview.AreaFind, dock: dockLeftBottom, action: keymap.FindInFiles,
+			body: func(u *UI) layout.Widget { return u.LayoutFindWindow },
 		},
-		twFiles: {
-			strip: "strip:files", title: "Worktree", area: areaFiles, dock: dockLeftBottom, action: keymap.ToggleFiles,
-			icon:   setIcon(func(ic *iconSet) *widget.Icon { return ic.folder }),
+		uiview.TwFiles: {
+			strip: "strip:files", title: "Worktree", area: uiview.AreaFiles, dock: dockLeftBottom, action: keymap.ToggleFiles,
+			icon:   setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Folder }),
 			body:   func(u *UI) layout.Widget { return u.files.layout(u) },
 			onShow: func(u *UI) { u.files.tracked = "" },
 		},
-		twConcierge: {
-			strip: "strip:concierge", title: "Concierge", area: areaConcierge, dock: dockRightTop, action: keymap.ToggleConcierge,
-			icon: func(_ *UI, gtx layout.Context, c color.NRGBA) layout.Dimensions {
-				return hatIcon(gtx, gtx.Constraints.Max.X, c)
+		uiview.TwConcierge: {
+			strip: "strip:concierge", title: "Concierge", area: uiview.AreaConcierge, dock: dockRightTop, action: keymap.ToggleConcierge,
+			icon: func(_ *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
+				return kit.HatIcon(gtx, gtx.Constraints.Max.X, c)
 			},
-			badge:     func(u *UI, gtx layout.Context) layout.Widget { return u.conciergeWaiting(gtx) },
-			badgeTip:  (*UI).conciergeWaitingTip,
-			toggle:    (*UI).toggleConcierge,
-			body:      func(u *UI) layout.Widget { return u.conciergeBody },
-			available: func(u *UI) bool { return u.conciergeSrc != nil },
-			beta:      core.BetaConcierge,
+			badge:     func(u *UI, gtx layout.Context) layout.Widget { return u.ConciergeWaiting(gtx) },
+			badgeTip:  (*UI).ConciergeWaitingTip,
+			toggle:    (*UI).ToggleConcierge,
+			body:      func(u *UI) layout.Widget { return u.ConciergeBody },
+			available: func(u *UI) bool { return u.ConciergeSrc != nil },
 		},
-		twCompose: {
-			strip: "strip:compose", title: "Compose", area: areaCompose, dock: dockRightTop, action: keymap.ToggleCompose,
-			icon: setIcon(func(ic *iconSet) *widget.Icon { return ic.stack }),
+		uiview.TwCompose: {
+			strip: "strip:compose", title: "Compose", area: uiview.AreaCompose, dock: dockRightTop, action: keymap.ToggleCompose,
+			icon: setIcon(func(ic *kit.IconSet) *widget.Icon { return ic.Stack }),
 			body: func(u *UI) layout.Widget { return u.composeBody },
 		},
 	}
 }
 
-type stripGlyph func(u *UI, gtx layout.Context, c color.NRGBA) layout.Dimensions
-
-func setIcon(pick func(*iconSet) *widget.Icon) stripGlyph {
-	return func(u *UI, gtx layout.Context, c color.NRGBA) layout.Dimensions {
-		return drawIcon(gtx, pick(&u.icons), c)
+func setIcon(pick func(*kit.IconSet) *widget.Icon) uiview.StripGlyph {
+	return func(icons *kit.IconSet, gtx layout.Context, c color.NRGBA) layout.Dimensions {
+		return kit.DrawIcon(gtx, pick(icons), c)
 	}
 }
 
 func (s *toolWindowSpec) key() string { return strings.TrimPrefix(s.strip, "strip:") }
 
-func windowOfKey(key string) toolWindowID {
-	for id := twSpaces; id < twCount; id++ {
+func windowOfKey(key string) uiview.ToolWindowID {
+	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 		if toolWindows[id].key() == key {
 			return id
 		}
 	}
-	return twNone
+	return uiview.TwNone
 }
 
-func windowOfArea(a focusArea) toolWindowID {
-	for id := twSpaces; id < twCount; id++ {
+func windowOfArea(a uiview.FocusArea) uiview.ToolWindowID {
+	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 		if toolWindows[id].area == a {
 			return id
 		}
 	}
-	return twNone
+	return uiview.TwNone
 }
 
 type docks struct {
-	place  [twCount]dock
-	order  []toolWindowID
-	active [dockCount]toolWindowID
+	place  [uiview.TwCount]dock
+	order  []uiview.ToolWindowID
+	active [dockCount]uiview.ToolWindowID
 }
 
 func newDocks() docks {
 	var d docks
-	for id := twSpaces; id < twCount; id++ {
+	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 		d.place[id] = toolWindows[id].dock
 		d.order = append(d.order, id)
 	}
@@ -189,16 +175,16 @@ func newDocks() docks {
 }
 
 func (d *docks) load(places []core.ToolWindowPlace) {
-	var order []toolWindowID
+	var order []uiview.ToolWindowID
 	for _, p := range places {
 		id, k := windowOfKey(p.Window), slices.Index(dockKeys[:], p.Dock)
-		if id == twNone || k < 0 || slices.Contains(order, id) {
+		if id == uiview.TwNone || k < 0 || slices.Contains(order, id) {
 			continue
 		}
 		d.place[id] = dock(k)
 		order = append(order, id)
 	}
-	for id := twSpaces; id < twCount; id++ {
+	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
 		if !slices.Contains(order, id) {
 			order = append(order, id)
 		}
@@ -214,8 +200,8 @@ func (d *docks) layout() []core.ToolWindowPlace {
 	return places
 }
 
-func (d *docks) in(k dock) []toolWindowID {
-	var ids []toolWindowID
+func (d *docks) in(k dock) []uiview.ToolWindowID {
+	var ids []uiview.ToolWindowID
 	for _, id := range d.order {
 		if d.place[id] == k {
 			ids = append(ids, id)
@@ -224,13 +210,13 @@ func (d *docks) in(k dock) []toolWindowID {
 	return ids
 }
 
-func (d *docks) move(id toolWindowID, k dock, before toolWindowID) {
+func (d *docks) move(id uiview.ToolWindowID, k dock, before uiview.ToolWindowID) {
 	shown := d.shown(id)
 	d.hide(id)
-	d.order = slices.DeleteFunc(d.order, func(o toolWindowID) bool { return o == id })
+	d.order = slices.DeleteFunc(d.order, func(o uiview.ToolWindowID) bool { return o == id })
 	d.place[id] = k
 	at := len(d.order)
-	if before != twNone && before != id && d.place[before] == k {
+	if before != uiview.TwNone && before != id && d.place[before] == k {
 		at = slices.Index(d.order, before)
 	} else if others := d.in(k); len(others) > 0 {
 		at = slices.Index(d.order, others[len(others)-1]) + 1
@@ -241,33 +227,33 @@ func (d *docks) move(id toolWindowID, k dock, before toolWindowID) {
 	}
 }
 
-func (d *docks) shown(id toolWindowID) bool {
-	return id != twNone && d.active[d.place[id]] == id
+func (d *docks) shown(id uiview.ToolWindowID) bool {
+	return id != uiview.TwNone && d.active[d.place[id]] == id
 }
 
 func (d *docks) anyShown(ks ...dock) bool {
 	for _, k := range ks {
-		if d.active[k] != twNone {
+		if d.active[k] != uiview.TwNone {
 			return true
 		}
 	}
 	return false
 }
 
-func (d *docks) show(id toolWindowID) {
+func (d *docks) show(id uiview.ToolWindowID) {
 	d.active[d.place[id]] = id
 }
 
-func (d *docks) hide(id toolWindowID) {
+func (d *docks) hide(id uiview.ToolWindowID) {
 	if d.shown(id) {
-		d.active[d.place[id]] = twNone
+		d.active[d.place[id]] = uiview.TwNone
 	}
 }
 
 func (d *docks) openKeys() []string {
 	keys := []string{}
 	for _, id := range d.active {
-		if id != twNone && id != twFind {
+		if id != uiview.TwNone && id != uiview.TwFind {
 			keys = append(keys, toolWindows[id].key())
 		}
 	}
@@ -287,11 +273,11 @@ func (u *UI) changeOpen(change func()) {
 func (u *UI) restoreToolWindows() {
 	keys := u.state.OpenToolWindows
 	if keys == nil {
-		keys = []string{toolWindows[twSpaces].key(), toolWindows[twAgents].key()}
+		keys = []string{toolWindows[uiview.TwSpaces].key(), toolWindows[uiview.TwAgents].key()}
 	}
 	for _, key := range keys {
 		id := windowOfKey(key)
-		if id == twNone || id == twFind || !u.toolWindowAvailable(id) {
+		if id == uiview.TwNone || id == uiview.TwFind || !u.toolWindowAvailable(id) {
 			continue
 		}
 		u.docks.show(id)
@@ -301,15 +287,15 @@ func (u *UI) restoreToolWindows() {
 	}
 }
 
-func (u *UI) showToolWindow(id toolWindowID) {
+func (u *UI) ShowToolWindow(id uiview.ToolWindowID) {
 	if u.docks.shown(id) || !u.toolWindowAvailable(id) {
 		return
 	}
 	u.changeOpen(func() {
 		off := u.docks.active[u.docks.place[id]]
 		u.docks.show(id)
-		if off != twNone && u.focusArea == toolWindows[off].area {
-			u.focusArea = u.restArea()
+		if off != uiview.TwNone && u.focusArea == toolWindows[off].area {
+			u.focusArea = u.RestArea()
 		}
 	})
 	if f := toolWindows[id].onShow; f != nil {
@@ -317,19 +303,19 @@ func (u *UI) showToolWindow(id toolWindowID) {
 	}
 }
 
-func (u *UI) hideToolWindow(id toolWindowID) {
+func (u *UI) HideToolWindow(id uiview.ToolWindowID) {
 	if !u.docks.shown(id) {
 		return
 	}
 	u.changeOpen(func() { u.docks.hide(id) })
 	if u.focusArea == toolWindows[id].area {
-		u.focusArea = u.restArea()
+		u.focusArea = u.RestArea()
 		u.focusedTab = ""
 	}
 }
 
-func (u *UI) moveToolWindow(id toolWindowID, k dock, before toolWindowID) {
-	off := twNone
+func (u *UI) moveToolWindow(id uiview.ToolWindowID, k dock, before uiview.ToolWindowID) {
+	off := uiview.TwNone
 	if u.docks.shown(id) && u.docks.place[id] != k {
 		off = u.docks.active[k]
 	}
@@ -339,8 +325,8 @@ func (u *UI) moveToolWindow(id toolWindowID, k dock, before toolWindowID) {
 	if slices.Equal(prev, next) {
 		return
 	}
-	if off != twNone && u.focusArea == toolWindows[off].area {
-		u.focusArea = u.restArea()
+	if off != uiview.TwNone && u.focusArea == toolWindows[off].area {
+		u.focusArea = u.RestArea()
 	}
 	def := newDocks()
 	if slices.Equal(next, def.layout()) {
@@ -349,42 +335,42 @@ func (u *UI) moveToolWindow(id toolWindowID, k dock, before toolWindowID) {
 	u.sink.Push(core.SetToolWindowLayout{Places: next})
 }
 
-func (u *UI) toolWindowMenu(id toolWindowID) []menuItem {
+func (u *UI) toolWindowMenu(id uiview.ToolWindowID) []menus.MenuItem {
 	spec := &toolWindows[id]
-	toggle := menuItem{id: "show-" + spec.key(), label: "Show " + spec.title, hint: u.hint(spec.action), action: func() { u.toggleToolWindow(id) }}
+	toggle := menus.MenuItem{Id: "show-" + spec.key(), Label: "Show " + spec.title, Hint: u.Hint(spec.action), Action: func() { u.toggleToolWindow(id) }}
 	if u.docks.shown(id) {
-		toggle.id, toggle.label = "hide-"+spec.key(), "Hide "+spec.title
-	} else if sp, ok := u.activeNoGit(); ok && gitWindow(id) {
-		toggle = needsGit(sp, toggle)
+		toggle.Id, toggle.Label = "hide-"+spec.key(), "Hide "+spec.title
+	} else if sp, ok := u.ActiveNoGit(); ok && uiview.GitWindow(id) {
+		toggle = shipview.NeedsGit(sp, toggle)
 	}
-	var to []menuItem
+	var to []menus.MenuItem
 	for k := range dockCount {
-		to = append(to, menuItem{
-			id: "move-to:" + dockKeys[k], label: dockTitles[k], ticked: u.docks.place[id] == k,
-			action: func() { u.moveToolWindow(id, k, twNone) },
+		to = append(to, menus.MenuItem{
+			Id: "move-to:" + dockKeys[k], Label: dockTitles[k], Radio: true, Ticked: u.docks.place[id] == k,
+			Action: func() { u.moveToolWindow(id, k, uiview.TwNone) },
 		})
 	}
-	return []menuItem{toggle, separator(), {id: "move-to", label: "Move To", sub: to}}
+	return []menus.MenuItem{toggle, menus.Separator(), {Id: "move-to", Label: "Move To", Sub: to}}
 }
 
-func (u *UI) toggleToolWindow(id toolWindowID) {
+func (u *UI) toggleToolWindow(id uiview.ToolWindowID) {
 	if f := toolWindows[id].toggle; f != nil {
 		f(u)
 		return
 	}
-	if sp, ok := u.activeNoGit(); ok && gitWindow(id) && !u.docks.shown(id) {
+	if sp, ok := u.ActiveNoGit(); ok && uiview.GitWindow(id) && !u.docks.shown(id) {
 		u.sayNoGit(sp)
 		return
 	}
 	if u.docks.shown(id) {
-		u.hideToolWindow(id)
+		u.HideToolWindow(id)
 	} else {
-		u.showToolWindow(id)
+		u.ShowToolWindow(id)
 	}
 }
 
-func (u *UI) railButton(id toolWindowID) {
-	if u.overviewOpen() || u.overview.opening {
+func (u *UI) railButton(id uiview.ToolWindowID) {
+	if u.OverviewOpen() || u.Overview.Opening {
 		u.overviewRailButton(id)
 		return
 	}
@@ -396,23 +382,20 @@ func (u *UI) hideAllToolWindows() {
 		return
 	}
 	u.changeOpen(func() {
-		for id := twSpaces; id < twCount; id++ {
-			u.hideToolWindow(id)
+		for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
+			u.HideToolWindow(id)
 		}
 	})
-	u.focusArea = u.restArea()
+	u.focusArea = u.RestArea()
 }
 
-func (u *UI) toolWindowAvailable(id toolWindowID) bool {
+func (u *UI) toolWindowAvailable(id uiview.ToolWindowID) bool {
 	spec := toolWindows[id]
-	if spec.beta != "" && !u.beta(spec.beta) {
-		return false
-	}
 	return spec.available == nil || spec.available(u)
 }
 
-func (u *UI) toolWindowBody(id toolWindowID) layout.Widget {
-	if id == twNone {
+func (u *UI) toolWindowBody(id uiview.ToolWindowID) layout.Widget {
+	if id == uiview.TwNone {
 		return func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 	}
 	return func(gtx layout.Context) layout.Dimensions {
@@ -422,7 +405,7 @@ func (u *UI) toolWindowBody(id toolWindowID) layout.Widget {
 	}
 }
 
-func (u *UI) toolWindowHeight(id toolWindowID, gtx layout.Context) int {
+func (u *UI) toolWindowHeight(id uiview.ToolWindowID, gtx layout.Context) int {
 	if f := toolWindows[id].height; f != nil {
 		return f(u, gtx)
 	}
@@ -431,7 +414,7 @@ func (u *UI) toolWindowHeight(id toolWindowID, gtx layout.Context) int {
 
 const defaultMinHeight = theme.ToolHeaderHeight + 6*theme.RowHeight
 
-func (u *UI) toolWindowMinHeight(id toolWindowID) unit.Dp {
+func (u *UI) toolWindowMinHeight(id uiview.ToolWindowID) unit.Dp {
 	if f := toolWindows[id].minHeight; f != nil {
 		return f(u)
 	}

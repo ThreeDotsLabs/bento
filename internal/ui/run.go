@@ -10,7 +10,10 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type runView struct {
@@ -59,15 +62,15 @@ func (u *UI) stopRun(wt core.Worktree, pane core.Pane) {
 	u.sink.Push(core.StopRun{WorktreeID: wt.ID})
 }
 
-func (u *UI) runMenuItem(sp core.Space, wt core.Worktree) menuItem {
+func (u *UI) runMenuItem(sp core.Space, wt core.Worktree) menus.MenuItem {
 	if sp.Run == "" {
-		return menuItem{id: "run", label: "Run", disabled: true, hint: "no run command: Space Settings › Agent"}
+		return menus.MenuItem{Id: "run", Label: "Run", Disabled: true, Hint: "no run command: Space Settings › Agent"}
 	}
 	label := "Run"
 	if _, running := u.runOf(wt); running {
 		label = "Stop"
 	}
-	return menuItem{id: "run", label: label + " " + sp.Run, hint: u.hint(keymap.RunToggle), action: func() { u.toggleRun(wt) }}
+	return menus.MenuItem{Id: "run", Label: label + " " + sp.Run, Hint: u.Hint(keymap.RunToggle), Action: func() { u.toggleRun(wt) }}
 }
 
 func (v *runView) deaf(now time.Time, does string) bool {
@@ -77,7 +80,7 @@ func (v *runView) deaf(now time.Time, does string) bool {
 		}
 		v.was = does
 	}
-	return !v.swapped.IsZero() && now.Sub(v.swapped) < noticeSwapGuard
+	return !v.swapped.IsZero() && now.Sub(v.swapped) < uiview.NoticeSwapGuard
 }
 
 func (u *UI) runButton(gtx layout.Context, sp core.Space, wt core.Worktree) layout.Dimensions {
@@ -92,9 +95,9 @@ func (u *UI) runButton(gtx layout.Context, sp core.Space, wt core.Worktree) layo
 		delete(v.stopping, pane.ID)
 		stopping = false
 	}
-	does, id, tip, icon, colour := "run", "btn:run", "Run "+sp.Run, u.icons.play, theme.TextDim
+	does, id, tip, icon, colour := "run", "btn:run", "Run "+sp.Run, u.icons.Play, theme.TextDim
 	if running {
-		does, id, tip, icon, colour = "stop", "btn:run-stop", "Stop "+sp.Run, u.icons.stop, theme.Danger
+		does, id, tip, icon, colour = "stop", "btn:run-stop", "Stop "+sp.Run, u.icons.Stop, theme.Danger
 	}
 	if sp.Run == "" {
 		tip = "Stop " + pane.Command
@@ -108,19 +111,19 @@ func (u *UI) runButton(gtx layout.Context, sp core.Space, wt core.Worktree) layo
 		}
 	}
 	if stopping {
-		u.wakeAt(gtx.Now.Add(runStopWait))
-		return v.click.Layout(gtx, labelled(id+":busy", func(gtx layout.Context) layout.Dimensions {
+		u.WakeAt(gtx.Now.Add(runStopWait))
+		return v.click.Layout(gtx, kit.Labelled(id+":busy", func(gtx layout.Context) layout.Dimensions {
 			px := gtx.Dp(28)
 			gtx.Constraints = layout.Exact(image.Pt(px, px))
-			return layout.Center.Layout(gtx, u.loader(theme.TextDim, loaderSmall))
+			return layout.Center.Layout(gtx, u.Loader(theme.TextDim, uiview.LoaderSmall))
 		}))
 	}
 	button := func(gtx layout.Context) layout.Dimensions {
-		return u.glyphButton(gtx, &v.click, id, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {
-			return drawIcon(gtx, icon, colour)
+		return u.GlyphButton(gtx, &v.click, id, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {
+			return kit.DrawIcon(gtx, icon, colour)
 		}, false, 28)
 	}
-	return u.tipWith(gtx, id, tip, u.hint(keymap.RunToggle), tipBelowEnd, button)
+	return u.TipWith(gtx, id, tip, u.Hint(keymap.RunToggle), kit.TipBelowEnd, button)
 }
 
 const runStopWait = 6 * time.Second

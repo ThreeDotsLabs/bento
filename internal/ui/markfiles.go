@@ -15,9 +15,12 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const (
@@ -27,11 +30,6 @@ const (
 	markListed               = 50
 	markTypingPause          = 250 * time.Millisecond
 )
-
-type markChange struct {
-	files  []gitdiff.File
-	scores map[string]review.Score
-}
 
 var markKinds = []review.Is{review.IsGenerated, review.IsVendored, review.IsLock, review.IsFixture}
 
@@ -45,7 +43,7 @@ type markForm struct {
 	root   string
 	table  reviewTable
 	cfg    review.Config
-	change markChange
+	change uiview.MarkChange
 
 	choices   []markChoice
 	compiled  [][]review.Glob
@@ -57,12 +55,13 @@ type markForm struct {
 
 	rows    []widget.Clickable
 	custom  widget.Editor
+	command widget.Editor
 	typed   string
 	typedAt time.Time
 	glob    string
 	globErr string
 
-	kindMenu, layerMenu menu
+	kindMenu, layerMenu menus.Menu
 	kindBtn, layerBtn   widget.Clickable
 	patterns            widget.Clickable
 	showAll             widget.Clickable
@@ -86,6 +85,7 @@ func (f *markForm) init(u *UI, choices []markChoice, pick int) {
 	f.here = make([]int, len(choices))
 	f.totals = map[int]int{}
 	f.custom.SingleLine, f.custom.Submit = true, true
+	f.command.SingleLine, f.command.Submit = true, true
 	f.list.Axis = layout.Vertical
 	for i, c := range choices {
 		for _, g := range c.globs {
@@ -97,7 +97,7 @@ func (f *markForm) init(u *UI, choices []markChoice, pick int) {
 
 func (f *markForm) countHere(globs []review.Glob) int {
 	n := 0
-	for _, file := range f.change.files {
+	for _, file := range f.change.Files {
 		if matchesAny(globs, file.Path) {
 			n++
 		}
@@ -121,19 +121,19 @@ func (u *UI) reviewSetup() (core.Space, reviewTable, review.Config) {
 	for _, d := range cfg.Review.Disabled {
 		t.disabled = append(t.disabled, d.Glob)
 	}
-	if u.reviewSrc != nil {
-		attrs, _ := u.reviewSrc.RepoPatterns(sp.Path)
+	if u.ReviewSrc != nil {
+		attrs, _ := u.ReviewSrc.RepoPatterns(sp.Path)
 		t.rest = append(t.rest, attrs...)
 	}
 	t.rest = append(t.rest, review.BuiltinPatterns()...)
-	rc := reviewConfig(u.state.Settings.Review)
+	rc := settingsview.ReviewConfig(u.state.Settings.Review)
 	for name, r := range cfg.Review.Rules {
 		rc.Rules[review.Rule(name)] = review.RuleSetting{Effect: review.Effect(r.Effect), Points: r.Points}
 	}
 	return sp, t, rc
 }
 
-func (u *UI) openMarkGenerated(paths []string, change markChange) {
+func (u *UI) openMarkGenerated(paths []string, change uiview.MarkChange) {
 	if len(paths) == 0 {
 		return
 	}
@@ -143,29 +143,29 @@ func (u *UI) openMarkGenerated(paths []string, change markChange) {
 		choices, pick := generatedChoices(paths[0])
 		f.init(u, choices, pick)
 	} else {
-		f.subject = plural(len(paths), "file", "files")
+		f.subject = kit.Plural(len(paths), "file", "files")
 		f.init(u, selectionChoices(paths), 0)
 	}
-	u.dialog = &dialogState{kind: dialogMark, mark: f}
+	u.dialog = &dialogState{kind: uiview.DialogMark, mark: f}
 }
 
-func (u *UI) openMarkDirectory(dir string, change markChange) {
+func (u *UI) openMarkDirectory(dir string, change uiview.MarkChange) {
 	dir = strings.TrimSuffix(dir, "/")
 	if dir == "" {
 		return
 	}
 	var under []string
-	for _, file := range change.files {
+	for _, file := range change.Files {
 		if strings.HasPrefix(file.Path, dir+"/") {
 			under = append(under, file.Path)
 		}
 	}
 	f := markForm{on: true, subject: dir + "/ · directory", started: under, change: change}
 	f.init(u, directoryChoices(dir, under), 0)
-	u.dialog = &dialogState{kind: dialogMark, mark: f}
+	u.dialog = &dialogState{kind: uiview.DialogMark, mark: f}
 }
 
-func (u *UI) markNotGenerated(p string, change markChange) {
+func (u *UI) MarkNotGenerated(p string, change uiview.MarkChange) {
 	sp, table, _ := u.reviewSetup()
 	pat, matched := table.set().Match(p)
 	byPattern := matched && pat.Is == review.IsGenerated
@@ -188,12 +188,12 @@ func (u *UI) markNotGenerated(p string, change markChange) {
 		f.why = fmt.Sprintf("Generated because it matches %s, your pattern (only me).", pat.Glob)
 	default:
 		f.why = "Generated because of its header."
-		if h, ok := strings.CutPrefix(change.scores[p].Why, "header "); ok {
+		if h, ok := strings.CutPrefix(change.Scores[p].Why, "header "); ok {
 			f.why = "Generated because of its header: " + h
 		}
 	}
 	f.init(u, notGeneratedChoices(p, pat, byPattern), 0)
-	u.dialog = &dialogState{kind: dialogMark, mark: f}
+	u.dialog = &dialogState{kind: uiview.DialogMark, mark: f}
 }
 
 func (u *UI) pushReviewEdits(sp core.Space, table reviewTable, edits []core.EditSpaceReview, title, body string) {
@@ -205,30 +205,30 @@ func (u *UI) pushReviewEdits(sp core.Space, table reviewTable, edits []core.Edit
 	u.forgetSpaceConfig()
 }
 
-func (u *UI) markItems(p string, sc review.Score, change func() markChange) []menuItem {
+func (u *UI) MarkItems(p string, sc review.Score, change func() uiview.MarkChange) []menus.MenuItem {
 	if sc.Kind == review.KindGenerated {
-		return []menuItem{
-			{id: "mark-why", label: "Generated · " + shortWhy(sc.Why), disabled: true},
-			{id: "mark-not-generated", label: "Mark as Not Generated…", action: func() { u.markNotGenerated(p, change()) }},
+		return []menus.MenuItem{
+			{Id: "mark-why", Label: "Generated · " + shortWhy(sc.Why), Disabled: true},
+			{Id: "mark-not-generated", Label: "Mark as Not Generated…", Action: func() { u.MarkNotGenerated(p, change()) }},
 		}
 	}
-	items := []menuItem{
-		{id: "mark-generated", label: "Mark as Generated…", action: func() { u.openMarkGenerated([]string{p}, change()) }},
+	items := []menus.MenuItem{
+		{Id: "mark-generated", Label: "Mark as Generated…", Action: func() { u.openMarkGenerated([]string{p}, change()) }},
 	}
 	if sc.Fold != "" || len(sc.Lowered) > 0 {
-		items = append(items, menuItem{id: "always-review", label: "Always Review This File", action: func() { u.alwaysReview(p) }})
+		items = append(items, menus.MenuItem{Id: "always-review", Label: "Always Review This File", Action: func() { u.AlwaysReview(p) }})
 	}
 	return items
 }
 
-func (u *UI) markSelectionItem(paths []string, change func() markChange) menuItem {
-	return menuItem{id: "selection-mark-generated", label: fmt.Sprintf("Mark %s as Generated…", plural(len(paths), "File", "Files")), action: func() {
+func (u *UI) MarkSelectionItem(paths []string, change func() uiview.MarkChange) menus.MenuItem {
+	return menus.MenuItem{Id: "selection-mark-generated", Label: fmt.Sprintf("Mark %s as Generated…", kit.Plural(len(paths), "File", "Files")), Action: func() {
 		u.openMarkGenerated(paths, change())
 	}}
 }
 
-func (u *UI) markDirectoryItem(dir string, change func() markChange) menuItem {
-	return menuItem{id: "dir-mark-generated", label: "Mark Directory as Generated…", action: func() { u.openMarkDirectory(dir, change()) }}
+func (u *UI) MarkDirectoryItem(dir string, change func() uiview.MarkChange) menus.MenuItem {
+	return menus.MenuItem{Id: "dir-mark-generated", Label: "Mark Directory as Generated…", Action: func() { u.openMarkDirectory(dir, change()) }}
 }
 
 func (f *markForm) chosen() (markChoice, []review.Glob, bool) {
@@ -255,18 +255,18 @@ func (f *markForm) target() review.Rule {
 
 func (u *UI) markMatched(f *markForm, globs []string) ([]string, map[string]string, bool) {
 	headers := map[string]string{}
-	for _, file := range f.change.files {
-		if h, ok := strings.CutPrefix(f.change.scores[file.Path].Why, "header "); ok {
+	for _, file := range f.change.Files {
+		if h, ok := strings.CutPrefix(f.change.Scores[file.Path].Why, "header "); ok {
 			headers[file.Path] = h
 		}
 	}
-	if u.reviewSrc == nil {
+	if u.ReviewSrc == nil {
 		return nil, headers, true
 	}
 	var tracked []string
 	ready := true
 	for _, g := range globs {
-		m, ok := u.reviewSrc.MatchedFiles(f.root, g)
+		m, ok := u.ReviewSrc.MatchedFiles(f.root, g)
 		if !ok {
 			ready = false
 			continue
@@ -292,7 +292,7 @@ func (u *UI) currentPreview(f *markForm) (markPreview, bool) {
 	edits := c.edits(f.is, f.shared)
 	f.preview = buildPreview(previewInput{
 		before: f.table.set(), after: f.table.with(edits).set(), cfg: f.cfg,
-		target: f.target(), on: f.on, globs: globs, tracked: tracked, change: f.change.files, headers: headers,
+		target: f.target(), on: f.on, globs: globs, tracked: tracked, change: f.change.Files, headers: headers,
 	})
 	f.previewKey, f.previewReady = key, ready
 	return f.preview, ready
@@ -314,7 +314,7 @@ func (u *UI) markTotal(f *markForm, i int) (int, bool) {
 	for _, p := range tracked {
 		seen[p] = true
 	}
-	for _, file := range f.change.files {
+	for _, file := range f.change.Files {
 		if matchesAny(f.compiled[i], file.Path) {
 			seen[file.Path] = true
 		}
@@ -358,11 +358,11 @@ func (u *UI) markOKLabel(f *markForm) string {
 	case ok && c.op == core.ReviewRemovePattern:
 		return "Remove the Pattern"
 	case !f.on && counted:
-		return fmt.Sprintf("Mark %s as Not Generated", plural(p.changing, "File", "Files"))
+		return fmt.Sprintf("Mark %s as Not Generated", kit.Plural(p.changing, "File", "Files"))
 	case !f.on:
 		return "Mark as Not Generated"
 	case counted:
-		return fmt.Sprintf("Mark %s as %s", plural(p.changing, "File", "Files"), kindTitle(f.is, p.changing))
+		return fmt.Sprintf("Mark %s as %s", kit.Plural(p.changing, "File", "Files"), kindTitle(f.is, p.changing))
 	}
 	return "Mark as " + kindTitle(f.is, 2)
 }
@@ -376,13 +376,22 @@ func (u *UI) submitMark() bool {
 	}
 	p, ready := u.currentPreview(f)
 	edits := c.edits(f.is, f.shared)
+	command := ""
+	if f.takesCommand() {
+		command = strings.TrimSpace(f.command.Text())
+	}
+	for i := range edits {
+		if edits[i].Op == core.ReviewAddPattern && edits[i].Is == string(review.IsGenerated) {
+			edits[i].Command = command
+		}
+	}
 	layer := "only me"
 	if edits[0].Project {
 		layer = "project"
 	}
 	what := c.globs[0]
 	if len(c.globs) > 1 {
-		what = plural(len(c.globs), "pattern", "patterns")
+		what = kit.Plural(len(c.globs), "pattern", "patterns")
 	}
 	var title string
 	switch {
@@ -391,15 +400,27 @@ func (u *UI) submitMark() bool {
 	case c.op == core.ReviewRemovePattern:
 		title, what = "Removed the pattern", "removed "+what
 	case !f.on && ready && p.changing > 0:
-		title, what = fmt.Sprintf("Marked %s as not generated", plural(p.changing, "file", "files")), "!"+what
+		title, what = fmt.Sprintf("Marked %s as not generated", kit.Plural(p.changing, "file", "files")), "!"+what
 	case !f.on:
 		title, what = "Added the exception", "!"+what
 	case ready && p.changing > 0:
-		title = fmt.Sprintf("Marked %s as %s", plural(p.changing, "file", "files"), ruleWord(f.is.Rule(), p.changing))
+		title = fmt.Sprintf("Marked %s as %s", kit.Plural(p.changing, "file", "files"), ruleWord(f.is.Rule(), p.changing))
 	default:
-		title = "Added " + plural(len(c.globs), "pattern", "patterns")
+		title = "Added " + kit.Plural(len(c.globs), "pattern", "patterns")
+	}
+	if command != "" {
+		what += " · made by " + command
 	}
 	u.pushReviewEdits(sp, f.table, edits, title, what+" · "+layer)
+	if command != "" && edits[0].Project {
+		var allow []core.Script
+		for _, e := range edits {
+			if e.Command != "" {
+				allow = append(allow, core.GeneratorScript(e.Glob, e.Command))
+			}
+		}
+		u.sink.Push(core.AllowScripts{Repo: sp.Repo(), Scripts: allow})
+	}
 	if !c.ownLayer && f.shared != f.wasShared {
 		u.sink.Push(core.SetSpaceReviewLayer{SpaceID: f.space, Project: f.shared})
 	}
@@ -449,19 +470,21 @@ func (u *UI) updateMark(gtx layout.Context) bool {
 	}
 	if f.patterns.Clicked(gtx) {
 		if sp, ok := u.state.Space(f.space); ok {
-			u.closeDialog()
-			u.openSpaceSettingsOn(sp, spaceTabReview)
+			u.CloseDialog()
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabReview)
 			return false
 		}
 	}
 	submit := false
-	for {
-		ev, ok := f.custom.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, ok := ev.(widget.SubmitEvent); ok {
-			submit = true
+	for _, ed := range []*widget.Editor{&f.custom, &f.command} {
+		for {
+			ev, ok := ed.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, ok := ev.(widget.SubmitEvent); ok {
+				submit = true
+			}
 		}
 	}
 	text := strings.TrimPrefix(strings.TrimSpace(f.custom.Text()), "!")
@@ -470,7 +493,7 @@ func (u *UI) updateMark(gtx layout.Context) bool {
 	}
 	if f.glob != f.typed {
 		if due := f.typedAt.Add(markTypingPause); gtx.Now.Before(due) && !submit {
-			u.wakeAt(due)
+			u.WakeAt(due)
 		} else {
 			f.glob, f.globErr = f.typed, ""
 			if f.glob != "" {
@@ -482,6 +505,11 @@ func (u *UI) updateMark(gtx layout.Context) bool {
 		}
 	}
 	return submit
+}
+
+func (f *markForm) takesCommand() bool {
+	c, _, ok := f.chosen()
+	return f.on && f.is == review.IsGenerated && (!ok || c.op == core.ReviewAddPattern && !c.always)
 }
 
 func (f *markForm) ready() bool {
@@ -501,8 +529,8 @@ func (f *markForm) notReadyWhy() string {
 
 func (u *UI) markBody(gtx layout.Context) layout.Dimensions {
 	f := &u.dialog.mark
-	f.kindMenu.area.Activation = pointer.ButtonPrimary
-	f.layerMenu.area.Activation = pointer.ButtonPrimary
+	f.kindMenu.Area.Activation = pointer.ButtonPrimary
+	f.layerMenu.Area.Activation = pointer.ButtonPrimary
 	f.kindBtn.Clicked(gtx)
 	f.layerBtn.Clicked(gtx)
 	intro := f.why
@@ -514,55 +542,80 @@ func (u *UI) markBody(gtx layout.Context) layout.Dimensions {
 		left = "What to change"
 	}
 	head := func(s string) layout.Widget {
-		return u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s).Layout
+		return u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s).Layout
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(labelledBox("mark:subject", u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, shortPath(f.subject, 100)).Layout)),
-		vspace(4),
-		layout.Rigid(labelledBox("mark:intro", func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, intro)
+		layout.Rigid(kit.LabelledBox("mark:subject", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, uiview.ShortPath(f.subject, 100)).Layout)),
+		kit.Vspace(4),
+		layout.Rigid(kit.LabelledBox("mark:intro", func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, intro)
 			l.MaxLines = 2
 			return l.Layout(gtx)
 		})),
-		vspace(12),
+		kit.Vspace(12),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					w := gtx.Dp(markChoicesWidth)
 					gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-					rows := []layout.FlexChild{layout.Rigid(head(left)), vspace(6)}
+					rows := []layout.FlexChild{layout.Rigid(head(left)), kit.Vspace(6)}
 					for i := range f.choices {
 						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.markChoiceRow(gtx, f, i) }))
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 				}),
-				hspace(16),
+				kit.Hspace(16),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(head(right)),
-						vspace(6),
+						kit.Vspace(6),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.markPreviewBox(gtx, f) }),
 					)
 				}),
 			)
 		}),
-		vspace(14),
+		kit.Vspace(14),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.markSaveRow(gtx, f) }),
-		vspace(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.markCommandRow(gtx, f) }),
+		kit.Vspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return smallIconColour(gtx, u.icons.info, theme.IconInline, theme.TextFaint)
+					return kit.SmallIconColour(gtx, u.icons.Info, theme.IconInline, theme.TextFaint)
 				}),
-				hspace(6),
-				layout.Flexed(1, u.area("mark:effect", func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.markEffect(f))
+				kit.Hspace(6),
+				layout.Flexed(1, u.Area("mark:effect", func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.markEffect(f))
 					l.MaxLines = 2
 					return l.Layout(gtx)
 				})),
 			)
 		}),
 	)
+}
+
+func (u *UI) markCommandRow(gtx layout.Context, f *markForm) layout.Dimensions {
+	if !f.takesCommand() {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Command").Layout),
+					kit.Hspace(8),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return u.PlainInput(gtx, "field:mark-command", &f.command, "buf generate · optional", true)
+					}),
+				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "What made these files, run from the worktree's root: kept with the pattern, so a ship that carries them can run it again and compare.")
+				l.MaxLines = 2
+				return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("mark:command-hint", l.Layout))
+			}),
+		)
+	})
 }
 
 func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimensions {
@@ -578,7 +631,7 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 		}
 		count = "…"
 		if ok {
-			count = plural(total, "file", "files")
+			count = kit.Plural(total, "file", "files")
 		}
 		here = fmt.Sprintf("%d in this change", hereN)
 	}
@@ -588,15 +641,15 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.plainInput(gtx, "field:mark-pattern", &f.custom, "web/src/**/*.gen.ts", true)
+						return u.PlainInput(gtx, "field:mark-pattern", &f.custom, "web/src/**/*.gen.ts", true)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						text, colour := "** any directories · * and ? within a name · no slash: the name in any directory", theme.TextDim
 						if f.globErr != "" {
 							text, colour = f.globErr, theme.Danger
 						}
-						return layout.Inset{Top: 4}.Layout(gtx, labelledBox("mark:pattern-hint", func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSizeSmall, colour, text)
+						return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("mark:pattern-hint", func(gtx layout.Context) layout.Dimensions {
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, colour, text)
 							l.MaxLines = 2
 							return l.Layout(gtx)
 						}))
@@ -604,7 +657,7 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 				)
 			})
 		case c.custom:
-			return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type a glob, the preview follows").Layout(gtx)
+			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type a glob, the preview follows").Layout(gtx)
 		}
 		text := c.sub
 		font := theme.FontUI
@@ -615,19 +668,19 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 				text = "!" + text
 			}
 			if len(c.globs) > 1 {
-				font, text = theme.FontUI, plural(len(c.globs), "pattern", "patterns")+", one for each file"
+				font, text = theme.FontUI, kit.Plural(len(c.globs), "pattern", "patterns")+", one for each file"
 			}
 		}
-		l := u.label(font, theme.TextSizeSmall, theme.TextDim, text)
+		l := u.Label(font, theme.TextSizeSmall, theme.TextDim, text)
 		l.MaxLines = 1
 		return l.Layout(gtx)
 	}
-	return f.rows[i].Layout(gtx, labelledBox("mark-choice:"+c.id, func(gtx layout.Context) layout.Dimensions {
+	return f.rows[i].Layout(gtx, kit.LabelledBox("mark-choice:"+c.id, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				if on {
-					fillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(5))
+					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(5))
 				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
@@ -635,24 +688,24 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 				return layout.Inset{Top: 5, Bottom: 5, Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.radioDot(gtx, on) })
+							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) })
 						}),
-						hspace(10),
+						kit.Hspace(10),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									l := u.label(theme.FontUI, theme.TextSize, theme.Text, c.label)
+									l := u.Label(theme.FontUI, theme.TextSize, theme.Text, c.label)
 									l.MaxLines = 1
 									return l.Layout(gtx)
 								}),
 								layout.Rigid(second),
 							)
 						}),
-						hspace(8),
+						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
-								layout.Rigid(labelledBox("mark-count:"+c.id, u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, count).Layout)),
-								layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, here).Layout),
+								layout.Rigid(kit.LabelledBox("mark-count:"+c.id, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, count).Layout)),
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, here).Layout),
 							)
 						}),
 					)
@@ -667,7 +720,7 @@ func (f *markForm) heading(c markChoice, p markPreview) (string, string) {
 	var main, rest string
 	switch {
 	case f.on:
-		main = plural(n, "file becomes", "files become") + " " + ruleWord(f.target(), n)
+		main = kit.Plural(n, "file becomes", "files become") + " " + ruleWord(f.target(), n)
 		switch {
 		case p.unchanged == 1:
 			rest = "1 stays as it is"
@@ -675,12 +728,12 @@ func (f *markForm) heading(c markChoice, p markPreview) (string, string) {
 			rest = fmt.Sprintf("%d stay as they are", p.unchanged)
 		}
 	case c.op == core.ReviewAddPattern:
-		main = plural(n, "file is", "files are") + " reviewed again"
+		main = kit.Plural(n, "file is", "files are") + " reviewed again"
 	default:
-		main = plural(n, "file stops", "files stop") + " being generated"
+		main = kit.Plural(n, "file stops", "files stop") + " being generated"
 	}
 	if !f.on && p.unchanged > 0 {
-		rest = plural(p.unchanged, "stays", "stay")
+		rest = kit.Plural(p.unchanged, "stays", "stay")
 	}
 	return main, rest
 }
@@ -707,10 +760,10 @@ func (f *markForm) warnings(c markChoice, globs []review.Glob, p markPreview, re
 			out = append(out, "The pattern matches none of the files you started from.")
 		}
 	}
-	if ready && p.wide(len(f.change.files)) {
-		text := fmt.Sprintf("A wide pattern: %s in %s", plural(p.matched, "file", "files"), plural(p.dirs, "directory", "directories"))
+	if ready && p.wide(len(f.change.Files)) {
+		text := fmt.Sprintf("A wide pattern: %s in %s", kit.Plural(p.matched, "file", "files"), kit.Plural(p.dirs, "directory", "directories"))
 		if p.hereMatched > 0 {
-			text += fmt.Sprintf(", and %d of the %s of this change", p.hereMatched, plural(len(f.change.files), "file", "files"))
+			text += fmt.Sprintf(", and %d of the %s of this change", p.hereMatched, kit.Plural(len(f.change.Files), "file", "files"))
 		}
 		out = append(out, text+".")
 	}
@@ -775,19 +828,19 @@ func (u *UI) markPreviewBox(gtx layout.Context, f *markForm) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := image.Rectangle{Max: gtx.Constraints.Min}
-			fillRoundRect(gtx, r.Max, theme.Bg, gtx.Dp(6))
-			u.strokes.rrect(gtx, r, gtx.Dp(6), 1, theme.BorderLight)
+			kit.FillRoundRect(gtx, r.Max, theme.Bg, gtx.Dp(6))
+			u.Strokes.Rrect(gtx, r, gtx.Dp(6), 1, theme.BorderLight)
 			return layout.Dimensions{Size: r.Max}
 		},
-		labelledBox("mark-preview", func(gtx layout.Context) layout.Dimensions {
+		kit.LabelledBox("mark-preview", func(gtx layout.Context) layout.Dimensions {
 			defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(6)).Push(gtx.Ops).Pop()
 			children := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 7, Bottom: 7, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(labelledBox("mark-heading", u.label(theme.FontUIBold, theme.TextSize, theme.Text, main).Layout)),
-							hspace(8),
-							layout.Rigid(labelledBox("mark-heading-rest", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, rest).Layout)),
+							layout.Rigid(kit.LabelledBox("mark-heading", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, main).Layout)),
+							kit.Hspace(8),
+							layout.Rigid(kit.LabelledBox("mark-heading-rest", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, rest).Layout)),
 						)
 					})
 				}),
@@ -796,10 +849,10 @@ func (u *UI) markPreviewBox(gtx layout.Context, f *markForm) layout.Dimensions {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Bottom: 6, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Working), "▲").Layout),
-							hspace(6),
-							layout.Flexed(1, labelledBox("mark-warning", func(gtx layout.Context) layout.Dimensions {
-								l := u.label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Working), w)
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Working), "▲").Layout),
+							kit.Hspace(6),
+							layout.Flexed(1, kit.LabelledBox("mark-warning", func(gtx layout.Context) layout.Dimensions {
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Working), w)
 								l.MaxLines = 2
 								return l.Layout(gtx)
 							})),
@@ -809,7 +862,7 @@ func (u *UI) markPreviewBox(gtx layout.Context, f *markForm) layout.Dimensions {
 			}
 			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = gtx.Constraints.Max
-				return u.materialList(gtx, &f.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+				return u.MaterialList(gtx, &f.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 					return u.markPreviewItem(gtx, f, items[i])
 				})
 			}))
@@ -824,32 +877,32 @@ func (u *UI) markPreviewItem(gtx layout.Context, f *markForm, it previewItem) la
 	case it.group != "":
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				fillRectAt(gtx, image.Rectangle{Max: gtx.Constraints.Min}, theme.Surface)
+				kit.FillRectAt(gtx, image.Rectangle{Max: gtx.Constraints.Min}, theme.Surface)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 4, Bottom: 4, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					count := plural(it.n, "file", "files")
+					count := kit.Plural(it.n, "file", "files")
 					if it.n < 0 {
 						count = "…"
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, it.group).Layout),
-						hspace(6),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, count).Layout),
+						layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, it.group).Layout),
+						kit.Hspace(6),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, count).Layout),
 					)
 				})
 			},
 		)
 	case it.note != "":
-		return layout.Inset{Top: 6, Bottom: 6, Left: 34, Right: 10}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.note).Layout)
+		return layout.Inset{Top: 6, Bottom: 6, Left: 34, Right: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.note).Layout)
 	case it.more > 0:
 		return layout.Inset{Top: 4, Bottom: 6, Left: 34, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, plural(it.more, "more file", "more files")+" ·").Layout),
-				hspace(6),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(it.more, "more file", "more files")+" ·").Layout),
+				kit.Hspace(6),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.link(gtx, &f.showAll, "mark:show-all", "Show all")
+					return u.Link(gtx, &f.showAll, "mark:show-all", "Show all")
 				}),
 			)
 		})
@@ -867,7 +920,7 @@ func (u *UI) markPreviewItem(gtx layout.Context, f *markForm, it previewItem) la
 	if !r.changes {
 		state = "stays"
 	}
-	return layout.Inset{Top: 3, Bottom: 3, Left: 10, Right: 10}.Layout(gtx, labelledBox("mark-file:"+state+":"+r.path, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: 3, Bottom: 3, Left: 10, Right: 10}.Layout(gtx, kit.LabelledBox("mark-file:"+state+":"+r.path, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(14)
@@ -875,34 +928,34 @@ func (u *UI) markPreviewItem(gtx layout.Context, f *markForm, it previewItem) la
 				if r.here {
 					letter = string(r.file.Kind)
 				}
-				return u.label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, letter).Layout(gtx)
+				return u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, letter).Layout(gtx)
 			}),
-			layout.Rigid(u.fileIcon("mark:"+r.path, r.path, theme.IconInline)),
-			hspace(6),
+			layout.Rigid(u.FileIcon("mark:"+r.path, r.path, theme.IconInline)),
+			kit.Hspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUI, theme.TextSize, nameColour, name)
+				l := u.Label(theme.FontUI, theme.TextSize, nameColour, name)
 				l.MaxLines = 1
 				return l.Layout(gtx)
 			}),
-			hspace(6),
+			kit.Hspace(6),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				dirColour := theme.TextDim
 				if !r.changes {
 					dirColour = theme.TextFaint
 				}
-				l := u.label(theme.FontUI, theme.TextSizeSmall, dirColour, dir)
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, dirColour, dir)
 				l.MaxLines = 1
 				return l.Layout(gtx)
 			}),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if r.keep != "" {
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.keep)
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.keep)
 					l.MaxLines = 1
 					return l.Layout(gtx)
 				}
 				if r.here && (r.file.Added > 0 || r.file.Deleted > 0) {
-					return u.stats(r.file.Added, r.file.Deleted)(gtx)
+					return u.Stats(r.file.Added, r.file.Deleted)(gtx)
 				}
 				return layout.Dimensions{}
 			}),
@@ -912,51 +965,51 @@ func (u *UI) markPreviewItem(gtx layout.Context, f *markForm, it previewItem) la
 
 func (u *UI) markSaveRow(gtx layout.Context, f *markForm) layout.Dimensions {
 	c, _, _ := f.chosen()
-	var kinds []menuItem
+	var kinds []menus.MenuItem
 	for _, k := range markKinds {
-		kinds = append(kinds, menuItem{id: "mark-kind-" + string(k), label: k.Label(), action: func() { f.is = k; f.totals = map[int]int{} }})
+		kinds = append(kinds, menus.MenuItem{Id: "mark-kind-" + string(k), Label: k.Label(), Action: func() { f.is = k; f.totals = map[int]int{} }})
 	}
 	layerLabel, file := "Only me", ".bento/space.local.yml"
 	if f.shared {
 		layerLabel, file = "Project", ".bento/space.yml · committed"
 	}
-	layers := []menuItem{
-		{id: "mark-layer-local", label: "Only me", action: func() { f.shared = false }},
-		{id: "mark-layer-project", label: "Project", action: func() { f.shared = true }},
+	layers := []menus.MenuItem{
+		{Id: "mark-layer-local", Label: "Only me", Action: func() { f.shared = false }},
+		{Id: "mark-layer-project", Label: "Project", Action: func() { f.shared = true }},
 	}
 	dim := func(s string) layout.Widget {
-		return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s).Layout
+		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s).Layout
 	}
 	children := []layout.FlexChild{}
 	if f.on {
 		children = append(children,
 			layout.Rigid(dim("Mark as")),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return f.kindMenu.layout(u, gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.dropdown(gtx, &f.kindBtn, "mark:kind", f.is.Label(), 130)
+				return f.kindMenu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.Dropdown(gtx, &f.kindBtn, "mark:kind", f.is.Label(), 130)
 				}, kinds)
 			}),
-			hspace(14),
+			kit.Hspace(14),
 		)
 	}
 	if !c.ownLayer {
 		children = append(children,
 			layout.Rigid(dim("Save for")),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return f.layerMenu.layout(u, gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.dropdown(gtx, &f.layerBtn, "mark:layer", layerLabel, 110)
+				return f.layerMenu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.Dropdown(gtx, &f.layerBtn, "mark:layer", layerLabel, 110)
 				}, layers)
 			}),
-			hspace(8),
-			layout.Rigid(labelledBox("mark:file", u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, file).Layout)),
+			kit.Hspace(8),
+			layout.Rigid(kit.LabelledBox("mark:file", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, file).Layout)),
 		)
 	}
 	children = append(children,
 		layout.Flexed(1, layout.Spacer{}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.link(gtx, &f.patterns, "mark:patterns", "Review Patterns…")
+			return u.Link(gtx, &f.patterns, "mark:patterns", "Review Patterns…")
 		}),
 	)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
@@ -991,9 +1044,9 @@ func (u *UI) markEffect(f *markForm) string {
 	n := p.hereChanging
 	switch set.Effect {
 	case review.EffectLower:
-		return fmt.Sprintf("%s of this change %s.", plural(n, "file", "files"), map[bool]string{true: "loses points", false: "lose points"}[n == 1])
+		return fmt.Sprintf("%s of this change %s.", kit.Plural(n, "file", "files"), map[bool]string{true: "loses points", false: "lose points"}[n == 1])
 	case review.EffectOff:
 		return "No file of this change moves: the rule is off."
 	}
-	return fmt.Sprintf("%s of this change %s into No review needed.", plural(n, "file", "files"), map[bool]string{true: "folds", false: "fold"}[n == 1])
+	return fmt.Sprintf("%s of this change %s into No review needed.", kit.Plural(n, "file", "files"), map[bool]string{true: "folds", false: "fold"}[n == 1])
 }

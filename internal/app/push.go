@@ -490,20 +490,20 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		done.Retry = retry
 	case res.Rejected:
 		behind := len(incoming)
-		done.Title = fmt.Sprintf("Push rejected: %s moved", opts.target)
-		done.Body = fmt.Sprintf("%s arrived there that you don't have.", plural(behind, "commit", "commits"))
-		if behind == 0 {
-			done.Body = opts.target.Remote + " has commits you don't have."
+		done.Title = rejectedTitle(opts.target, branch, behind)
+		done.Reason, done.ReasonBy = rejectedLine(res.Output), "git"
+		if a.worktreeHasAgent(wtID) {
+			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to " + a.worktreeAgentName(wtID), Plain: true,
+				Cmd: core.SendToAgent{WorktreeID: wtID, Text: rejectedPrompt(branch, opts.target.String(), res.Output)}})
 		}
-		done.Actions = []core.NoticeAction{
-			{Label: "Pull, then push", Cmd: core.ConfirmPush{WorktreeID: wtID, PullFirst: true}},
-			{Label: overwriteLabel(behind), Cmd: askForcePush(wtID, opts.target.String(), incoming), Plain: true},
-		}
-		done.ActionsFirst = true
+		done.Actions = append(done.Actions,
+			core.NoticeAction{Label: "Pull and Retry", Cmd: core.ConfirmPush{WorktreeID: wtID, PullFirst: true}},
+			core.NoticeAction{Label: overwriteLabel(behind), Cmd: askForcePush(wtID, opts.target.String(), incoming), InDots: true},
+		)
 	case res.Stopped == gitdiff.PushHook:
 		done.Title, done.Body = "Push stopped by pre-push", "Nothing was sent."
 		if a.worktreeHasAgent(wtID) {
-			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to Agent", Cmd: core.SendToAgent{WorktreeID: wtID, Text: hookPrompt(branch, res.Output)}})
+			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to " + a.worktreeAgentName(wtID), Cmd: core.SendToAgent{WorktreeID: wtID, Text: hookPrompt(branch, res.Output)}})
 		}
 		done.Actions = append(done.Actions, core.NoticeAction{Label: "Run in Terminal", Cmd: core.PushInTerminal{WorktreeID: wtID, Force: opts.force}, Plain: len(done.Actions) > 0})
 		done.Retry = retry
@@ -525,9 +525,30 @@ func overwriteLabel(behind int) string {
 	case 0:
 		return "Overwrite origin…"
 	case 1:
-		return "Overwrite 1 Commit…"
+		return "Overwrite 1 Commit on origin…"
 	}
-	return fmt.Sprintf("Overwrite %d Commits…", behind)
+	return fmt.Sprintf("Overwrite %d Commits on origin…", behind)
+}
+
+func rejectedTitle(target gitdiff.Target, branch string, behind int) string {
+	why := target.Remote + " has commits that " + branch + " doesn't"
+	if behind > 0 {
+		why = fmt.Sprintf("%s has %s that %s doesn't", target.Remote, plural(behind, "commit", "commits"), branch)
+	}
+	return "The push to " + target.String() + " was refused: " + why
+}
+
+func rejectedLine(output string) string {
+	for _, l := range strings.Split(output, "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "! [rejected]") {
+			return strings.Join(strings.Fields(t), " ")
+		}
+	}
+	return lastGitLine(output)
+}
+
+func rejectedPrompt(branch, target, output string) string {
+	return fmt.Sprintf("My push of %s to %s was refused: it has commits %s doesn't. Bring them in (pull with a rebase, or merge), keep what both sides did, then push again. git said:\n\n%s", branch, target, branch, rejectedLine(output))
 }
 
 func askForcePush(wtID core.ID, upstream string, incoming []gitdiff.OutCommit) core.AskForcePush {

@@ -24,8 +24,10 @@ var placeKinds = map[PaneKind]placeKind{
 	PaneShip:      shipPlace{},
 	PanePushed:    pushedPlace{},
 	PanePerf:      perfPlace{},
+	PaneUsage:     usagePlace{},
 	PaneSandboxes: sandboxesPlace{},
 	PaneLogs:      logsPlace{},
+	PaneGitHub:    gitHubPlace{},
 }
 
 var notPlaces = map[PaneKind]string{

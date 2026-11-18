@@ -1,0 +1,288 @@
+package windowview
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"gioui.org/io/key"
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type AgentAt struct {
+	Rename, info func()
+	RestartChord keymap.Action
+}
+
+var AgentGroupRows = map[string]bool{
+	"mark-agent-unread": true, "resume-agent": true, "mark-agent-idle": true,
+	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-move-account": true, "agent-restart-unsandboxed": true,
+	"agent-restart-sandboxed": true, "agent-interrupt": true, "agent-rename": true,
+	"agent-info": true, "agent-budget": true, "agent-space-settings": true, "copy-agent-path": true, "kill-agent": true,
+}
+
+const RenameBringForward = 6
+
+func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
+	sp, _, pane, ok := u.State().Pane(ag.PaneID)
+	if !ok {
+		return nil
+	}
+	if at.Rename == nil {
+		at.Rename = func() { u.RenameAgent(ag) }
+	}
+	if at.info == nil {
+		at.info = func() {
+			u.Sink().Push(core.FocusAgent{ID: ag.ID})
+			u.OpenAgentInfo(ag.PaneID)
+		}
+	}
+	if at.RestartChord == "" {
+		at.RestartChord = keymap.AgentRestart
+	}
+	starting := pane.StartUnderway()
+	one := []core.ID{pane.ID}
+	items := []menus.MenuItem{
+		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Disabled: ag.Status != core.Idle, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
+	}
+	if uiview.Resumable(ag) {
+		items = append(items,
+			menus.MenuItem{Id: "resume-agent", Label: "Resume", Action: func() { u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
+			menus.MenuItem{Id: "mark-agent-idle", Label: "Mark as Idle", Action: func() { u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID}) }},
+		)
+	}
+	restart := menus.MenuItem{Id: "agent-restart", Label: "Restart", Hint: u.restartHint(sp, pane, ag, at.RestartChord), Action: func() { u.Restart(one, core.PendingRestart{}) }}
+	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Action: func() {
+		u.Restart(one, core.PendingRestart{Fresh: true})
+	}}
+	if starting {
+		restart.Disabled, restart.Hint = true, "starting"
+		fresh.Disabled, fresh.Hint = true, "starting"
+	}
+	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.MoveToAccountItem(ag))
+	if u.State().RunsSandboxed(pane.ID) {
+		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Disabled: starting, Action: func() { u.askRestartUnsandboxed(pane.ID) }})
+	}
+	if u.State().RunsUnsandboxed(pane.ID) {
+		items = append(items, menus.MenuItem{Id: "agent-restart-sandboxed", Label: "Restart in Its Sandbox", Disabled: starting, Action: func() {
+			u.Restart(one, core.PendingRestart{Sandbox: core.RestartInItsSandbox})
+		}})
+	}
+	if ag.Status == core.Working {
+		items = append(items, menus.MenuItem{Id: "agent-interrupt", Label: "Interrupt", Hint: "Esc", Action: func() { u.interruptAgent(ag) }})
+	}
+	return append(items,
+		menus.Separator(),
+		menus.MenuItem{Id: "agent-rename", Label: "Rename", Hint: u.Hint(keymap.RenamePane), Action: at.Rename},
+		menus.MenuItem{Id: "agent-info", Label: "Get Info", Hint: u.Hint(keymap.AgentInfo), Action: at.info},
+		u.BudgetMenuItem(ag),
+		menus.MenuItem{Id: "agent-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Action: func() { u.OpenSpaceSettings(sp) }},
+		menus.MenuItem{Id: "copy-agent-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyAgentPath), Action: func() {
+			u.SetPendingCopy(u.agentPath(ag))
+			u.WakeAt(u.Now())
+		}},
+		menus.Separator(),
+		menus.MenuItem{Id: "kill-agent", Label: "Close", Hint: u.Hint(keymap.CloseTab), Action: func() { u.Sink().Push(core.KillAgent{ID: ag.ID}) }},
+	)
+}
+
+func (u *WindowView) restartHint(sp core.Space, pane core.Pane, ag core.Agent, chord keymap.Action) string {
+	hint := u.Hint(chord)
+	if n := len(u.RestartChanges(sp, pane, ag)); n > 0 {
+		return strings.TrimSpace(kit.Plural(n, "change", "changes") + "  " + hint)
+	}
+	return hint
+}
+
+func (u *WindowView) interruptAgent(ag core.Agent) {
+	if u.Shells() == nil {
+		return
+	}
+	t := u.Shells()(ag.PaneID)
+	if t == nil {
+		return
+	}
+	if sent, _ := t.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, ""); sent {
+		u.Sink().Push(core.AgentInterrupted{AgentID: ag.ID})
+	}
+}
+
+func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
+	cmd := core.RestartAgents{PaneIDs: panes, Fresh: how.Fresh, Sandbox: how.Sandbox}
+	var busy []core.Agent
+	for _, p := range panes {
+		if ag, ok := u.State().AgentForPane(p); ok && ag.InTurn() {
+			busy = append(busy, ag)
+		}
+	}
+	if len(busy) == 0 {
+		u.Sink().Push(cmd)
+		return
+	}
+	later := cmd
+	later.Later = true
+	spec := uiview.ConfirmSpec{Safe: true, Wide: true, Cmd: later, Other: "Restart Now", OtherDo: func() { u.Sink().Push(cmd) }}
+	result := "the conversation resumes."
+	if how.Fresh {
+		result = "a new conversation starts; Undo brings the old one back."
+	}
+	spec.OtherLine = "Stops the turn where it is; " + result
+	if len(panes) == 1 {
+		ag := busy[0]
+		spec.Title = u.busyLine(ag)
+		spec.Message = "Restarting now stops this turn; " + result
+		if ag.Status == core.Blocked {
+			spec.Message = "Restarting now drops the prompt; " + result
+		}
+		spec.Rows = []uiview.ConfirmRow{{Id: string(ag.ID), Kind: ag.Name, Name: u.agentWhere(ag), Prose: true, What: u.busyFor(ag)}}
+		spec.Action = RestartLaterLabel(1)
+		u.OpenConfirm(spec)
+		return
+	}
+	spec.Title = fmt.Sprintf("%d of the %d agents are busy.", len(busy), len(panes))
+	spec.Message = "Restarting now stops their turns; " + strings.Replace(result, "the conversation resumes", "the conversations resume", 1)
+	for _, p := range panes {
+		ag, ok := u.State().AgentForPane(p)
+		if !ok {
+			continue
+		}
+		what := "is idle and restarts at once"
+		switch ag.Status {
+		case core.Working:
+			what = "is working on “" + u.AgentTitle(&ag) + "”"
+		case core.Blocked:
+			what = "waits on a prompt: the prompt is dropped"
+		}
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: ag.Name, Name: u.AgentWorktree(ag), What: what, Stays: !ag.InTurn()})
+	}
+	spec.Action = RestartLaterLabel(len(panes))
+	u.OpenConfirm(spec)
+}
+
+func RestartLaterLabel(n int) string {
+	if n == 1 {
+		return "Restart When Its Turn Ends"
+	}
+	return "Restart When Their Turns End"
+}
+
+func (u *WindowView) askRestartUnsandboxed(paneID core.ID) {
+	ag, ok := u.State().AgentForPane(paneID)
+	sp, wt, _, found := u.State().Pane(paneID)
+	if !ok || !found {
+		return
+	}
+	cmd := core.RestartAgents{PaneIDs: []core.ID{paneID}, Sandbox: core.RestartWithoutSandbox}
+	name := ag.Name
+	where := kit.CmpOr(sp.Sandbox.Type.Name(), "its sandbox")
+	asks := "Claude Code's own permission prompts still ask before it acts"
+	if agent.SkipsPermissions(u.SpaceConfigOf(sp, u.Now()).Agent.Command) {
+		asks = "nothing: its command skips Claude Code's permission prompts"
+	}
+	spec := uiview.ConfirmSpec{
+		Title:   "Restart " + name + " without a sandbox?",
+		Message: fmt.Sprintf("%s in %s then runs as you on this Mac.", name, wt.DisplayName()),
+		Rows: []uiview.ConfirmRow{
+			{Id: "reaches", Kind: "Reaches", Prose: true, Name: "every file you can, as you; your network without the sandbox's rules; your credentials (SSH keys, tokens, the tools you are signed in to)"},
+			{Id: "until", Kind: "Until", Prose: true, Name: fmt.Sprintf("you restart it in its sandbox; this tab only. The other agents of %s stay in %s.", sp.Name, where)},
+			{Id: "asks", Kind: "Asks", Prose: true, Name: asks},
+		},
+		Action: "Restart Without a Sandbox",
+		Cmd:    cmd,
+		Widens: true,
+		Wide:   true,
+	}
+	sb, kind := u.State().RestartCrossing(paneID, core.RestartWithoutSandbox)
+	switch sb.Conversations(kind) {
+	case core.ConversationsCarried:
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "keeps", Kind: "Keeps", Prose: true,
+			Name: "its conversation: bento copies it from " + sp.Name + "'s " + sb.ConversationsKeptIn(kind) + " to your Mac's, and back when it returns to its sandbox"})
+	case core.ConversationsApart:
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "starts", Kind: "Starts", Prose: true,
+			Name: "a new conversation. This one can't come along: " + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + ". It waits in the sandbox, and Undo or Restart in Its Sandbox brings it back."})
+		spec.Action = "Restart Without a Sandbox in a New Conversation"
+		cmd.Fresh = true
+		spec.Cmd = cmd
+	}
+	if ag.InTurn() {
+		later := cmd
+		later.Later = true
+		spec.Cmd = later
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "when", Kind: "When", Prose: true, Name: u.busyLine(ag) + " It restarts when the turn ends."})
+		spec.Other, spec.OtherDo = "Restart Now", func() { u.Sink().Push(cmd) }
+		spec.OtherLine = "Stops " + name + "'s turn where it is, and restarts it outside the sandbox at once."
+	}
+	u.OpenConfirm(spec)
+}
+
+func (u *WindowView) busyLine(ag core.Agent) string {
+	title := u.AgentTitle(&ag)
+	switch {
+	case ag.Status == core.Blocked && title != ag.Name:
+		return ag.Name + " waits on a prompt in “" + title + "”."
+	case ag.Status == core.Blocked:
+		return ag.Name + " waits on a prompt."
+	case title != ag.Name:
+		return ag.Name + " is working on “" + title + "”."
+	}
+	return ag.Name + " is working."
+}
+
+func (u *WindowView) busyFor(ag core.Agent) string {
+	if ag.Status == core.Blocked {
+		return "waits on a prompt"
+	}
+	if d := u.Now().Sub(ag.TurnAt); !ag.TurnAt.IsZero() && d >= time.Minute {
+		return "working for " + core.FormatDuration(d)
+	}
+	return "working"
+}
+
+func (u *WindowView) agentWhere(ag core.Agent) string {
+	sp, _ := u.State().Space(ag.SpaceID)
+	return sp.Name + " › " + u.AgentWorktree(ag)
+}
+
+func (u *WindowView) AgentWorktree(ag core.Agent) string {
+	if wt, ok := u.WorktreeByID(ag.WorktreeID); ok {
+		return wt.DisplayName()
+	}
+	return ""
+}
+
+func (u *WindowView) RestartBar(pane core.Pane) uiview.SlotView {
+	working := theme.StatusColor(core.Working)
+	note := "the conversation resumes"
+	if r := pane.RestartNext; r != nil {
+		where := ""
+		switch r.Sandbox {
+		case core.RestartWithoutSandbox:
+			where = "without a sandbox · "
+		case core.RestartInItsSandbox:
+			where = "in its sandbox · "
+		}
+		sb, kind := u.State().RestartCrossing(pane.ID, r.Sandbox)
+		apart := r.Sandbox != core.RestartKeepsSandbox && sb.Conversations(kind) == core.ConversationsApart
+		switch {
+		case r.Fresh, apart && (r.Sandbox == core.RestartWithoutSandbox || pane.LeftInSandbox == nil):
+			note = where + "in a new conversation"
+		case apart:
+			note = where + "back in the conversation it had there"
+		default:
+			note = where + "the conversation resumes"
+		}
+	}
+	return uiview.SlotView{
+		Strip: "restart:" + string(pane.ID), Accent: working, Icon: u.Icons().History, IconInk: working,
+		TextID: "restart-bar", Text: "Restarts when its turn ends", Ink: theme.Text, Note: note,
+		Actions: []uiview.StripAction{
+			{Id: "restart-bar-cancel", Label: "Cancel", Do: func() { u.Sink().Push(core.CancelRestart{PaneID: pane.ID}) }},
+		},
+	}
+}

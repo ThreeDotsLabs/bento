@@ -15,7 +15,9 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const dragSlop unit.Dp = 4
@@ -24,29 +26,29 @@ const dropReach unit.Dp = 48
 
 type stripDrag struct {
 	tag       struct{}
-	id        toolWindowID
+	id        uiview.ToolWindowID
 	from, pos f32.Point
 	active    bool
 	grab      f32.Point
 }
 
 type stripIcon struct {
-	id toolWindowID
+	id uiview.ToolWindowID
 	r  image.Rectangle
 }
 
 type dropTarget struct {
 	s      *side
 	k      dock
-	before toolWindowID
+	before uiview.ToolWindowID
 	lineY  int
 }
 
-func (d *stripDrag) arm(id toolWindowID, grab f32.Point) { d.id, d.grab = id, grab }
+func (d *stripDrag) arm(id uiview.ToolWindowID, grab f32.Point) { d.id, d.grab = id, grab }
 
-func (d *stripDrag) dragging(id toolWindowID) bool { return d.active && d.id == id }
+func (d *stripDrag) dragging(id uiview.ToolWindowID) bool { return d.active && d.id == id }
 
-func (d *stripDrag) reset() { d.id, d.active = twNone, false }
+func (d *stripDrag) reset() { d.id, d.active = uiview.TwNone, false }
 
 func (d *stripDrag) cancel(u *UI) bool {
 	if !d.active {
@@ -59,10 +61,10 @@ func (d *stripDrag) cancel(u *UI) bool {
 func (d *stripDrag) end(u *UI) {
 	if d.active {
 		switch u.focusArea {
-		case areaPane:
+		case uiview.AreaPane:
 			u.refocus = true
-		case areaConcierge:
-			u.term.refocus = core.CallerConcierge
+		case uiview.AreaConcierge:
+			u.Term.Refocus = core.CallerConcierge
 		}
 	}
 	d.reset()
@@ -83,7 +85,7 @@ func (d *stripDrag) update(u *UI, gtx layout.Context) {
 			d.reset()
 			d.from, d.pos = e.Position, e.Position
 		case pointer.Drag:
-			if d.id == twNone {
+			if d.id == uiview.TwNone {
 				continue
 			}
 			d.pos = e.Position
@@ -119,7 +121,7 @@ func (d *stripDrag) target(u *UI, gtx layout.Context) (dropTarget, bool) {
 		if y >= r.Dy()/2 {
 			g = 1
 		}
-		t := dropTarget{s: s, k: s.top, before: twNone}
+		t := dropTarget{s: s, k: s.top, before: uiview.TwNone}
 		if g == 1 {
 			t.k = s.bottom
 		}
@@ -160,26 +162,26 @@ func (d *stripDrag) layout(u *UI, gtx layout.Context) {
 		r := t.s.stripAt
 		inset, h := gtx.Dp(2), gtx.Dp(2)
 		y := r.Min.Y + t.lineY - h/2
-		fillRectAt(gtx, image.Rect(r.Min.X+inset, y, r.Max.X-inset, y+h), theme.Accent)
+		kit.FillRectAt(gtx, image.Rect(r.Min.X+inset, y, r.Max.X-inset, y+h), theme.Accent)
 	}
 	size := gtx.Dp(32)
 	at := image.Pt(int(d.pos.X-d.grab.X), int(d.pos.Y-d.grab.Y))
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	func() {
 		defer clip.Rect{Max: image.Pt(size, size)}.Push(gtx.Ops).Pop()
-		semanticArea(gtx, "strip:in-hand")
+		kit.SemanticArea(gtx, "strip:in-hand")
 	}()
 	defer paint.PushOpacity(gtx.Ops, 0.6).Pop()
-	fillRoundRect(gtx, image.Pt(size, size), theme.Selected, gtx.Dp(theme.Radius))
+	kit.FillRoundRect(gtx, image.Pt(size, size), theme.Selected, gtx.Dp(theme.Radius))
 	gtx.Constraints = layout.Exact(image.Pt(size, size))
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		s := gtx.Dp(theme.IconStrip)
 		gtx.Constraints = layout.Exact(image.Pt(s, s))
-		return toolWindows[d.id].icon(u, gtx, theme.Text)
+		return toolWindows[d.id].icon(&u.icons, gtx, theme.Text)
 	})
 }
 
-func (u *UI) pressArea(gtx layout.Context, tag *bool, id toolWindowID, w layout.Widget) layout.Dimensions {
+func (u *UI) pressArea(gtx layout.Context, tag *bool, id uiview.ToolWindowID, w layout.Widget) layout.Dimensions {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Press})
 		if !ok {

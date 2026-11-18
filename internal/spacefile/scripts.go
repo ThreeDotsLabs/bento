@@ -31,6 +31,29 @@ func (f File) Scripts() []core.Script {
 		sc.Mine = !slices.ContainsFunc(SandboxScripts(f.Project.Sandbox), func(p core.Script) bool { return p.Hash() == sc.Hash() })
 		add(sc)
 	}
+	team := generatorScripts(f.Project.Review, false)
+	for _, sc := range team {
+		add(sc)
+	}
+	if f.IsMine("review", "patterns") {
+		for _, sc := range generatorScripts(f.Config.Review, true) {
+			if !slices.ContainsFunc(team, func(t core.Script) bool { return t.Hash() == sc.Hash() }) {
+				add(sc)
+			}
+		}
+	}
+	return out
+}
+
+func generatorScripts(r Review, mine bool) []core.Script {
+	var out []core.Script
+	for _, p := range r.Patterns {
+		if p.Is == "generated" && strings.TrimSpace(p.Command) != "" {
+			sc := core.GeneratorScript(p.Glob, p.Command)
+			sc.Mine = mine
+			out = append(out, sc)
+		}
+	}
 	return out
 }
 

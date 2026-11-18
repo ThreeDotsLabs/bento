@@ -50,3 +50,25 @@ func InWorktreeWords(agent, branch string, kept []string) string {
 func AgentWorksIn(branch string, ag Agent) string {
 	return fmt.Sprintf("an agent already works in %s (%s, %s): send it a prompt with send_prompts instead", branch, cmpOr(ag.Name, string(AgentClaude)), ag.Status)
 }
+
+const (
+	ParamStart  = "start"
+	StartAgent  = "agent"
+	StartNone   = "none"
+	StartBeside = "beside"
+	ParamBeside = "beside_of"
+)
+
+var StartWords = []string{StartAgent, StartNone, StartBeside}
+
+func NoAgent(it ApprovalItem) bool {
+	return it.Kind == KindCreateWorktree && it.Param(ParamStart) == StartNone
+}
+
+func BesideHead(agent, branch, others string) string {
+	return "Start " + cmpOr(agent, string(AgentClaude)) + " in " + branch + " beside " + others
+}
+
+func NoAgentNote(branch string) string {
+	return branch + " is there with a shell tab and no agent: nothing was typed. open_tabs starts an agent in it, send_prompts then gives it a prompt"
+}

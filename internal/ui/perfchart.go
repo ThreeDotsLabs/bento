@@ -20,6 +20,8 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -50,7 +52,7 @@ type perfMarks struct {
 	pegged  []perf.Pegged
 }
 
-func (u *UI) layoutChart(gtx layout.Context, v *perfView, n int, c perfChart, samples []perf.Sample, marks perfMarks, span time.Duration, end time.Time) layout.Dimensions {
+func (u *UI) layoutChart(gtx layout.Context, v *settingsview.PerfView, n int, c perfChart, samples []perf.Sample, marks perfMarks, span time.Duration, end time.Time) layout.Dimensions {
 	height := c.height
 	if height == 0 {
 		height = perfChartHeight
@@ -59,13 +61,13 @@ func (u *UI) layoutChart(gtx layout.Context, v *perfView, n int, c perfChart, sa
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: perfAxisWidth}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, c.title).Layout),
-					hspace(8),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.value).Layout),
+					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, c.title).Layout),
+					kit.Hspace(8),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, c.value).Layout),
 				)
 			})
 		}),
-		vspace(4),
+		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.chartBody(gtx, v, n, c, samples, marks, height, span, end)
 		}),
@@ -80,7 +82,7 @@ func (u *UI) layoutChart(gtx layout.Context, v *perfView, n int, c perfChart, sa
 	)
 }
 
-func (u *UI) chartBody(gtx layout.Context, v *perfView, n int, c perfChart, samples []perf.Sample, marks perfMarks, height unit.Dp, span time.Duration, end time.Time) layout.Dimensions {
+func (u *UI) chartBody(gtx layout.Context, v *settingsview.PerfView, n int, c perfChart, samples []perf.Sample, marks perfMarks, height unit.Dp, span time.Duration, end time.Time) layout.Dimensions {
 	c = c.shown(v)
 	h := gtx.Dp(height)
 	axisW := gtx.Dp(perfAxisWidth)
@@ -107,7 +109,7 @@ func (u *UI) chartBody(gtx layout.Context, v *perfView, n int, c perfChart, samp
 	}
 	for {
 		ev, ok := gtx.Event(pointer.Filter{
-			Target: v.tag(n),
+			Target: v.Tag(n),
 			Kinds:  pointer.Move | pointer.Leave | pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel,
 		})
 		if !ok {
@@ -119,47 +121,47 @@ func (u *UI) chartBody(gtx layout.Context, v *perfView, n int, c perfChart, samp
 		}
 		switch pe.Kind {
 		case pointer.Move, pointer.Drag:
-			v.hover = at(pe.Position)
-			v.hovering, v.hoverIn, v.hoverPos = true, n, pe.Position
-			if pe.Kind == pointer.Drag && v.dragging {
-				v.dragTo = v.hover
+			v.Hover = at(pe.Position)
+			v.Hovering, v.HoverIn, v.HoverPos = true, n, pe.Position
+			if pe.Kind == pointer.Drag && v.Dragging {
+				v.DragTo = v.Hover
 			}
 		case pointer.Press:
-			v.dragging, v.dragFrom, v.dragTo = true, at(pe.Position), at(pe.Position)
+			v.Dragging, v.DragFrom, v.DragTo = true, at(pe.Position), at(pe.Position)
 		case pointer.Release:
-			if v.dragging {
-				v.dragging = false
-				from, to := v.dragFrom, at(pe.Position)
+			if v.Dragging {
+				v.Dragging = false
+				from, to := v.DragFrom, at(pe.Position)
 				if to.Before(from) {
 					from, to = to, from
 				}
 				if to.Sub(from) >= time.Second {
-					v.zoomFrom, v.zoomTo = from, to
+					v.ZoomFrom, v.ZoomTo = from, to
 				}
 			}
 		case pointer.Cancel:
-			v.dragging = false
+			v.Dragging = false
 		case pointer.Leave:
-			if v.hoverIn == n {
-				v.hovering = false
+			if v.HoverIn == n {
+				v.Hovering = false
 			}
 		}
 	}
-	event.Op(gtx.Ops, v.tag(n))
-	if v.dragging && !v.dragTo.Equal(v.dragFrom) {
-		x0, x1 := x(v.dragFrom), x(v.dragTo)
+	event.Op(gtx.Ops, v.Tag(n))
+	if v.Dragging && !v.DragTo.Equal(v.DragFrom) {
+		x0, x1 := x(v.DragFrom), x(v.DragTo)
 		if x1 < x0 {
 			x0, x1 = x1, x0
 		}
-		fillRectAt(gtx, image.Rect(int(x0), 0, int(x1), h), theme.MultiSelected)
+		kit.FillRectAt(gtx, image.Rect(int(x0), 0, int(x1), h), theme.MultiSelected)
 	}
 
-	cache := v.chart(n)
-	if key := c.plotKey(gtx, samples, marks, span, end); cache.key != key {
-		cache.key = key
-		cache.ops.Reset()
+	cache := v.Chart(n)
+	if key := c.plotKey(gtx, samples, marks, span, end); cache.Key != key {
+		cache.Key = key
+		cache.Ops.Reset()
 		pgtx := gtx
-		pgtx.Ops = &cache.ops
+		pgtx.Ops = &cache.Ops
 		rec := op.Record(pgtx.Ops)
 		u.chartGrid(pgtx, c, top, axisW, width, h, y)
 		u.chartMarks(pgtx, marks, span, end, x, h)
@@ -169,23 +171,17 @@ func (u *UI) chartBody(gtx layout.Context, v *perfView, n int, c perfChart, samp
 			}
 			u.chartLines(pgtx, c, drawn, x, y)
 		}
-		cache.plot = rec.Stop()
+		cache.Plot = rec.Stop()
 	}
-	cache.plot.Add(gtx.Ops)
-	if v.hovering {
-		hx := x(v.hover)
-		fillRectAt(gtx, image.Rect(int(hx), 0, int(hx)+1, h), theme.Text)
-		if v.hoverIn == n {
+	cache.Plot.Add(gtx.Ops)
+	if v.Hovering {
+		hx := x(v.Hover)
+		kit.FillRectAt(gtx, image.Rect(int(hx), 0, int(hx)+1, h), theme.Text)
+		if v.HoverIn == n {
 			u.chartCard(gtx, v, c, samples, marks, size)
 		}
 	}
 	return layout.Dimensions{Size: size}
-}
-
-type chartPlot struct {
-	key  string
-	ops  op.Ops
-	plot op.CallOp
 }
 
 func (c perfChart) plotKey(gtx layout.Context, samples []perf.Sample, marks perfMarks, span time.Duration, end time.Time) string {
@@ -244,7 +240,7 @@ func (u *UI) chartGrid(gtx layout.Context, c perfChart, top float64, axisW, widt
 		if yy >= h {
 			yy = h - 1
 		}
-		fillRectAt(gtx, image.Rect(axisW, yy, width, yy+1), theme.Border)
+		kit.FillRectAt(gtx, image.Rect(axisW, yy, width, yy+1), theme.Border)
 		u.drawLabel(gtx, theme.FontMono, theme.TextDim, c.format(val), func(dims image.Point) image.Point {
 			return image.Pt(axisW-6-dims.X, min(max(yy-dims.Y/2, 0), h-dims.Y))
 		})
@@ -252,7 +248,7 @@ func (u *UI) chartGrid(gtx layout.Context, c perfChart, top float64, axisW, widt
 	if c.ref > 0 && c.ref <= top {
 		yy := int(y(c.ref))
 		for xx := axisW; xx < width; xx += 7 {
-			fillRectAt(gtx, image.Rect(xx, yy, min(xx+4, width), yy+1), theme.Batch)
+			kit.FillRectAt(gtx, image.Rect(xx, yy, min(xx+4, width), yy+1), theme.Batch)
 		}
 		if c.refLabel != "" {
 			u.drawLabel(gtx, theme.FontUI, theme.Batch, c.refLabel, func(dims image.Point) image.Point {
@@ -262,8 +258,8 @@ func (u *UI) chartGrid(gtx layout.Context, c perfChart, top float64, axisW, widt
 	}
 }
 
-func (u *UI) chartCard(gtx layout.Context, v *perfView, c perfChart, samples []perf.Sample, marks perfMarks, size image.Point) {
-	s, ok := v.hoverSample(samples)
+func (u *UI) chartCard(gtx layout.Context, v *settingsview.PerfView, c perfChart, samples []perf.Sample, marks perfMarks, size image.Point) {
+	s, ok := v.HoverSample(samples)
 	if !ok {
 		return
 	}
@@ -286,7 +282,7 @@ func (u *UI) chartCard(gtx layout.Context, v *perfView, c perfChart, samples []p
 		lines = append(lines, line{name: "total", value: c.format(total), colour: theme.Text})
 	}
 	for _, e := range marks.events {
-		if abs(e.At.Sub(s.At)) <= 2*time.Second {
+		if settingsview.Abs(e.At.Sub(s.At)) <= 2*time.Second {
 			name := e.Name
 			if e.Detail != "" {
 				name += " · " + e.Detail
@@ -318,14 +314,14 @@ func (u *UI) chartCard(gtx layout.Context, v *perfView, c perfChart, samples []p
 						if l.swatch == (color.NRGBA{}) {
 							return layout.Dimensions{Size: image.Pt(sz, sz)}
 						}
-						fillRoundRect(gtx, image.Pt(sz, sz), l.swatch, gtx.Dp(2))
+						kit.FillRoundRect(gtx, image.Pt(sz, sz), l.swatch, gtx.Dp(2))
 						return layout.Dimensions{Size: image.Pt(sz, sz)}
 					}),
-					hspace(6),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, l.colour, l.name).Layout),
-					hspace(12),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, l.colour, l.name).Layout),
+					kit.Hspace(12),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.E.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, l.colour, l.value).Layout)
+						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, l.colour, l.value).Layout)
 					}),
 				)
 			}))
@@ -333,14 +329,14 @@ func (u *UI) chartCard(gtx layout.Context, v *perfView, c perfChart, samples []p
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 	call := macro.Stop()
-	pos := image.Pt(int(v.hoverPos.X)+14, 4)
+	pos := image.Pt(int(v.HoverPos.X)+14, 4)
 	if pos.X+dims.Size.X > size.X {
-		pos.X = max(0, int(v.hoverPos.X)-dims.Size.X-8)
+		pos.X = max(0, int(v.HoverPos.X)-dims.Size.X-8)
 	}
 	off := op.Offset(pos).Push(gtx.Ops)
 	rr := clip.RRect{Rect: image.Rectangle{Max: dims.Size}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
-	fillRoundRect(gtx, dims.Size, theme.Popup, gtx.Dp(theme.Radius))
-	u.strokes.rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, theme.BorderLight)
+	kit.FillRoundRect(gtx, dims.Size, theme.Popup, gtx.Dp(theme.Radius))
+	u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, theme.BorderLight)
 	call.Add(gtx.Ops)
 	off.Pop()
 }
@@ -349,7 +345,7 @@ func (u *UI) drawLabel(gtx layout.Context, font font.Font, colour color.NRGBA, t
 	mgtx := gtx
 	mgtx.Constraints.Min = image.Point{}
 	rec := op.Record(gtx.Ops)
-	dims := u.label(font, theme.TextSizeSmall, colour, text).Layout(mgtx)
+	dims := u.Label(font, theme.TextSizeSmall, colour, text).Layout(mgtx)
 	call := rec.Stop()
 	off := op.Offset(at(dims.Size)).Push(gtx.Ops)
 	call.Add(gtx.Ops)
@@ -506,20 +502,20 @@ func (u *UI) dashedSeries(gtx layout.Context, samples []perf.Sample, ser perfSer
 	}
 }
 
-func (u *UI) chartLegend(gtx layout.Context, v *perfView, c perfChart) layout.Dimensions {
+func (u *UI) chartLegend(gtx layout.Context, v *settingsview.PerfView, c perfChart) layout.Dimensions {
 	children := make([]layout.FlexChild, 0, len(c.series)*2)
 	for i, ser := range c.series {
 		if i > 0 {
-			children = append(children, hspace(14))
+			children = append(children, kit.Hspace(14))
 		}
 		key := c.id + ":" + ser.name
-		click := v.row("legend:" + key)
+		click := v.Row("legend:" + key)
 		if click.Clicked(gtx) {
-			v.hidden[key] = !v.hidden[key]
+			v.Hidden[key] = !v.Hidden[key]
 		}
-		off := v.hidden[key]
+		off := v.Hidden[key]
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return click.Layout(gtx, labelled("perf:legend:"+key, func(gtx layout.Context) layout.Dimensions {
+			return click.Layout(gtx, kit.Labelled("perf:legend:"+key, func(gtx layout.Context) layout.Dimensions {
 				swatch, text := ser.colour, theme.TextDim
 				if off {
 					swatch, text = theme.Border, theme.TextFaint
@@ -527,11 +523,11 @@ func (u *UI) chartLegend(gtx layout.Context, v *perfView, c perfChart) layout.Di
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						sz := gtx.Dp(8)
-						fillRoundRect(gtx, image.Pt(sz, sz), swatch, gtx.Dp(2))
+						kit.FillRoundRect(gtx, image.Pt(sz, sz), swatch, gtx.Dp(2))
 						return layout.Dimensions{Size: image.Pt(sz, sz)}
 					}),
-					hspace(5),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, text, ser.name).Layout),
+					kit.Hspace(5),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, text, ser.name).Layout),
 				)
 			}))
 		}))
@@ -539,11 +535,11 @@ func (u *UI) chartLegend(gtx layout.Context, v *perfView, c perfChart) layout.Di
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (c perfChart) shown(v *perfView) perfChart {
+func (c perfChart) shown(v *settingsview.PerfView) perfChart {
 	out := c
 	out.series = make([]perfSeries, 0, len(c.series))
 	for _, ser := range c.series {
-		if !v.hidden[c.id+":"+ser.name] {
+		if !v.Hidden[c.id+":"+ser.name] {
 			out.series = append(out.series, ser)
 		}
 	}

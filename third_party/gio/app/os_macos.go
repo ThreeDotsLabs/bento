@@ -377,8 +377,9 @@ type window struct {
 }
 
 type cmdKeys struct {
-	eventStr  string
-	eventMods key.Modifiers
+	eventStr    string
+	eventMods   key.Modifiers
+	eventRepeat bool
 }
 
 // launched is closed when applicationDidFinishLaunching is called.
@@ -581,7 +582,7 @@ func (w *window) runOnMain(f func()) {
 }
 
 //export gio_onKeys
-func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double, mods C.NSUInteger, keyDown C.bool) {
+func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double, mods C.NSUInteger, keyDown C.bool, repeat C.bool) {
 	w := windowFor(h)
 	if w.keysDown == nil {
 		w.keysDown = make(map[key.Name]struct{})
@@ -593,6 +594,7 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 		ks = key.Press
 		w.cmdKeys.eventStr = str
 		w.cmdKeys.eventMods = kmods
+		w.cmdKeys.eventRepeat = bool(repeat)
 		C.interpretKeyEvents(w.view, event)
 	}
 	for _, k := range str {
@@ -601,6 +603,7 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 				Name:      n,
 				Modifiers: kmods,
 				State:     ks,
+				Repeat:    bool(repeat),
 			}
 			if keyDown {
 				w.keysDown[ke.Name] = struct{}{}
@@ -637,6 +640,7 @@ func gio_onCommandBySelector(h C.uintptr_t) C.bool {
 			Name:      n,
 			Modifiers: ev.eventMods,
 			State:     key.Press,
+			Repeat:    ev.eventRepeat,
 		}
 		handled = w.processEvent(ke) || handled
 	}

@@ -10,8 +10,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/noio"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 type Programs interface {

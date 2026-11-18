@@ -1,0 +1,440 @@
+package appsettings
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+)
+
+const (
+	pageAccounts      = "Accounts"
+	defaultAccountKey = core.DefaultAccountKeyPrefix + "*"
+	accountNameKey    = core.AccountNameKeyPrefix + "*"
+	offerKey          = "new_tab.offer.*"
+)
+
+var accountWrites = []core.Command{core.SwitchNewAgents{}}
+
+func accountRows() []Row {
+	return []Row{defaultAccountRow(), accountNameRow(), macAccountRow(), offerRow()}
+}
+
+const macAccountKey = core.MacAccountKeyPrefix + "*"
+
+func macAccountRow() Row {
+	return Row{Key: macAccountKey, Page: pageAccounts, Label: "Account of This Mac",
+		Help: "One of This Mac's accounts as a whole (mac_account.<name>): {for: claude | codex | your agent's command, kind: plan | api-key | gateway, key: {script | env | file: …, keep: minutes | until-quit}, gateway: {url, opus, sonnet, haiku, model}}, as a space's accounts: entry is written. A new name adds an account, an existing one changes it; its agents get it at their next request. A pasted token or a browser sign-in is never a value: the user adds those in Settings › Accounts › Add Account….",
+		Type: Text, Effect: NewAgents, change: macAccountDirection, AlwaysAsks: true,
+		get: func(s *core.State, key string) string {
+			a, ok := macAccountNamed(s, name(macAccountKey, key), "")
+			if !ok || !fileWay(a.Way) {
+				return ""
+			}
+			return spacefile.AccountText(a)
+		},
+		set: func(s *core.State, key, v string) (core.Command, error) {
+			n := strings.TrimSpace(name(macAccountKey, key))
+			if refusesKey(v) {
+				return nil, errors.New("a token or a sign-in is the user's, by hand: Settings › Accounts › Add Account…")
+			}
+			a, err := spacefile.ParseAccount(n, v)
+			if err != nil {
+				return nil, err
+			}
+			was, ok := macAccountNamed(s, n, a.Agent)
+			if ok && was.Way == core.WayTerminal {
+				if a.Way != core.WayTerminal || a.Kind != core.AccountPlan {
+					return nil, errors.New(was.Name + " is This Mac's sign-in: it has no kind or way to change")
+				}
+				was.Keep, was.Handover = a.Keep, a.Handover
+				return core.UpdateAccount{Account: was}, nil
+			}
+			if !ok {
+				if err := s.ValidateAccount(a); err != nil {
+					return nil, err
+				}
+				return core.AddAccount{Account: a}, nil
+			}
+			a.ID, a.Name, a.OwnSignIn = was.ID, was.Name, was.OwnSignIn
+			if err := s.ValidateAccount(a); err != nil {
+				return nil, err
+			}
+			return core.UpdateAccount{Account: a}, nil
+		},
+		each: func(s *core.State) map[string]string {
+			out := map[string]string{}
+			for _, kind := range s.AccountAgentTypes() {
+				for _, a := range s.MacAccounts(kind) {
+					if fileWay(a.Way) {
+						out[core.MacAccountKeyPrefix+a.Name] = spacefile.AccountText(a)
+					}
+				}
+			}
+			return out
+		},
+		words: macAccountWords,
+	}
+}
+
+func macAccountNamed(s *core.State, n string, kind core.AgentKind) (core.Account, bool) {
+	for _, k := range s.AccountAgentTypes() {
+		if kind != "" && k.Name() != kind.Name() {
+			continue
+		}
+		for _, a := range s.MacAccounts(k) {
+			if core.SameAccountName(a.Name, n) {
+				return a, true
+			}
+		}
+	}
+	return core.Account{}, false
+}
+
+func fileWay(w core.AccountWay) bool {
+	return w == core.WayScript || w == core.WayEnv || w == core.WayFile || w == core.WayTerminal
+}
+
+func macAccountLets(key, new string) Lets {
+	n := name(macAccountKey, key)
+	a, err := spacefile.ParseAccount(n, new)
+	if err != nil {
+		return Lets{}
+	}
+	when := "when an agent on " + n + " needs its key"
+	switch a.Way {
+	case core.WayScript:
+		return say("bento", "runs "+firstLine(a.Value)+" on your Mac, as you, in your login shell, "+when, "no agent sees what it prints")
+	case core.WayEnv:
+		return say("bento", "reads $"+a.Value+" from your login shell "+when, "no agent sees it")
+	case core.WayFile:
+		return say("bento", "reads the file "+a.Value+" "+when, "no agent sees it")
+	}
+	return Lets{}
+}
+
+func refusesKey(v string) bool {
+	for _, w := range []string{"token:", "paste:", "browser:", "sk-ant-", "sk-or-"} {
+		if strings.Contains(v, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func macAccountDirection(_ Row, old, new string) Direction {
+	if strings.TrimSpace(old) == strings.TrimSpace(new) {
+		return neutralDir
+	}
+	a, errA := spacefile.ParseAccount("x", old)
+	b, errB := spacefile.ParseAccount("x", new)
+	switch {
+	case errB != nil:
+		return neutralDir
+	case errA != nil || a.Way != b.Way || a.Value != b.Value || a.Gateway.URL != b.Gateway.URL:
+		return looser
+	}
+	return neutralDir
+}
+
+func macAccountWords(v string) (string, bool) {
+	if strings.TrimSpace(v) == "" {
+		return "", false
+	}
+	a, err := spacefile.ParseAccount("x", v)
+	if err != nil {
+		return "", false
+	}
+	parts := []string{map[string]string{"claude": "Claude Code", "codex": "Codex"}[a.Agent.Name()]}
+	if parts[0] == "" {
+		parts[0] = string(a.Agent)
+	}
+	parts = append(parts, map[core.AccountKind]string{core.AccountPlan: "a plan", core.AccountAPIKey: "an API key", core.AccountGateway: "a gateway"}[a.Kind])
+	switch a.Way {
+	case core.WayScript:
+		parts = append(parts, "a script, run on your Mac in your login shell: "+firstLine(a.Value))
+	case core.WayEnv:
+		parts = append(parts, "the variable $"+a.Value+" from your terminal")
+	case core.WayFile:
+		parts = append(parts, "the file "+a.Value)
+	}
+	if a.Kind == core.AccountGateway && a.Gateway.URL != "" {
+		parts = append(parts, a.Gateway.URL)
+	}
+	keep := "kept for an hour"
+	switch {
+	case a.Keep == core.KeepUntilQuit:
+		keep = "kept until bento quits"
+	case a.Keep > 0 && a.Keep != core.DefaultKeep:
+		keep = "kept for " + strconv.Itoa(a.Keep) + " minutes"
+	}
+	return strings.Join(append(parts, keep), " · "), true
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i] + " …"
+	}
+	return s
+}
+
+func defaultAccountRow() Row {
+	return Row{Key: defaultAccountKey, Page: pageAccounts, Label: "Use for New Agents",
+		Help:   "Which of This Mac's accounts new agents of a type start with (default_account.claude, default_account.codex, or a type of the user's own), in every space and tab that names none; agents running now keep theirs.",
+		Type:   OneOf,
+		Effect: NewAgents, change: neutral, AlwaysAsks: true,
+		CardLine: "Spaces that name their own account keep theirs.",
+		choices: func(s *core.State, key string) []Choice {
+			kind, ok := accountType(s, key)
+			if !ok {
+				return nil
+			}
+			var out []Choice
+			for _, a := range s.MacAccounts(kind) {
+				out = append(out, Choice{Value: a.Name, Label: a.Name})
+			}
+			return out
+		},
+		get: func(s *core.State, key string) string {
+			kind, ok := accountType(s, key)
+			if !ok {
+				return ""
+			}
+			a, _ := s.DefaultAccount(kind)
+			return a.Name
+		},
+		set: func(s *core.State, key, v string) (core.Command, error) {
+			kind, ok := accountType(s, key)
+			if !ok {
+				return nil, fmt.Errorf("no agent type %s: %s", name(defaultAccountKey, key), wordList(defaultAccountKeys(s)))
+			}
+			a, ok := s.AccountNamed("", kind, v)
+			if !ok {
+				var names []string
+				for _, a := range s.MacAccounts(kind) {
+					names = append(names, a.Name)
+				}
+				return nil, fmt.Errorf("%q is no account of %s on this Mac: %s", v, s.AgentTypeName(kind), wordList(names))
+			}
+			return core.SetDefaultAccount{Agent: kind, ID: a.ID}, nil
+		},
+		each: func(s *core.State) map[string]string {
+			out := map[string]string{}
+			for _, kind := range s.AccountAgentTypes() {
+				if a, ok := s.DefaultAccount(kind); ok {
+					out[core.DefaultAccountKey(kind)] = a.Name
+				}
+			}
+			return out
+		},
+	}
+}
+
+func accountNameRow() Row {
+	return Row{Key: accountNameKey, Page: pageAccounts, Label: "Name",
+		Help: "An account's name on This Mac (account_name.<id>, by the account's id), as Settings › Accounts and list_accounts name it; a space's files pick an account by its name, so a rename always waits on the user's card, which names the spaces whose new agents it moves.",
+		Type: Text, Effect: NewAgents, change: neutral, AlwaysAsks: true,
+		get: func(s *core.State, key string) string {
+			a, _ := macAccount(s, key)
+			return a.Name
+		},
+		set: func(s *core.State, key, v string) (core.Command, error) {
+			a, ok := macAccount(s, key)
+			if !ok {
+				return nil, fmt.Errorf("no account %s on this Mac: account_name.<id>, the ids get_settings lists", name(accountNameKey, key))
+			}
+			for _, other := range s.MacAccounts(a.Agent) {
+				if other.ID != a.ID && core.SameAccountName(other.Name, v) {
+					return nil, fmt.Errorf("%s is the name of another %s account already: a name tells accounts apart, and a space's files pick one by it", other.Name, s.AgentTypeName(a.Agent))
+				}
+			}
+			a.Name = v
+			if err := s.ValidateAccount(a); err != nil {
+				return nil, err
+			}
+			return core.UpdateAccount{Account: a}, nil
+		},
+		each: func(s *core.State) map[string]string {
+			out := map[string]string{}
+			for _, kind := range s.AccountAgentTypes() {
+				for _, a := range s.MacAccounts(kind) {
+					out[core.AccountNameKeyPrefix+string(a.ID)] = a.Name
+				}
+			}
+			return out
+		},
+	}
+}
+
+func macAccount(s *core.State, key string) (core.Account, bool) {
+	a, ok := s.Account(core.ID(name(accountNameKey, key)))
+	if !ok || a.Project() {
+		return core.Account{}, false
+	}
+	return a, true
+}
+
+func renamed(s *core.State, key, old, new string) (olds, news []string, isDefault, moves bool) {
+	a, ok := macAccount(s, key)
+	if !ok {
+		return nil, nil, false, false
+	}
+	for _, sp := range s.Spaces {
+		if sp.Account == "" {
+			continue
+		}
+		if own, ok := s.AccountNamed(sp.ID, a.Agent, sp.Account); ok && own.Project() {
+			continue
+		}
+		switch {
+		case core.SameAccountName(sp.Account, old):
+			olds = append(olds, sp.Name)
+		case core.SameAccountName(sp.Account, new):
+			news = append(news, sp.Name)
+		}
+	}
+	d, ok := s.DefaultAccount(a.Agent)
+	isDefault = ok && d.ID == a.ID
+	return olds, news, isDefault, len(news) > 0 || len(olds) > 0 && !isDefault
+}
+
+func RenameWords(s *core.State, key, old, new string) string {
+	olds, news, isDefault, _ := renamed(s, key, old, new)
+	var parts []string
+	switch {
+	case len(olds) > 0 && isDefault:
+		parts = append(parts, spaceList(olds)+": new agents keep starting on it, bento's default")
+	case len(olds) > 0:
+		parts = append(parts, spaceList(olds)+": new agents start on bento's default")
+	}
+	switch {
+	case len(news) > 0 && len(parts) > 0:
+		parts = append(parts, spaceList(news)+": on this account")
+	case len(news) > 0:
+		parts = append(parts, spaceList(news)+": new agents start on this account")
+	}
+	if len(parts) == 0 {
+		return "No space's files name " + old + " or " + new
+	}
+	return strings.Join(parts, "; ")
+}
+
+func spaceList(names []string) string {
+	if len(names) <= 3 {
+		return andList(names)
+	}
+	return strings.Join(names[:3], ", ") + " and " + strconv.Itoa(len(names)-3) + " more"
+}
+
+func andList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+func offerRow() Row {
+	return Row{Key: offerKey, Page: pageAccounts, Label: "Offer in New Tab",
+		Help: "Whether New Agent Tab with… offers the agent when its program is on this Mac (new_tab.offer.claude, new_tab.offer.codex, or an agent type of the user's own by its command's word).",
+		Type: Switch, Effect: AtOnce, change: switchNeutral,
+		get: func(s *core.State, key string) string {
+			return strconv.FormatBool(s.AgentOffered(name(offerKey, key)))
+		},
+		set: func(s *core.State, key, v string) (core.Command, error) {
+			word := name(offerKey, key)
+			if !slices.ContainsFunc(s.AgentCandidates(), func(f core.FoundAgent) bool { return f.Word == word }) {
+				var words []string
+				for _, f := range s.AgentCandidates() {
+					words = append(words, f.Word)
+				}
+				return nil, fmt.Errorf("no agent %s: %s", word, wordList(words))
+			}
+			b, err := parseBool(v)
+			if err != nil {
+				return nil, err
+			}
+			not := []string{}
+			for _, w := range s.Settings.AgentsNotOffered {
+				if w != word {
+					not = append(not, w)
+				}
+			}
+			if !b {
+				not = append(not, word)
+			}
+			slices.Sort(not)
+			return core.SetAgentsOffered{NotOffered: not}, nil
+		},
+		each: func(s *core.State) map[string]string {
+			out := map[string]string{}
+			for _, f := range s.AgentCandidates() {
+				out["new_tab.offer."+f.Word] = strconv.FormatBool(s.AgentOffered(f.Word))
+			}
+			return out
+		},
+	}
+}
+
+func accountType(s *core.State, key string) (core.AgentKind, bool) {
+	word := name(defaultAccountKey, key)
+	for _, kind := range s.AccountAgentTypes() {
+		if kind.Name() == word {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+func defaultAccountKeys(s *core.State) []string {
+	var out []string
+	for _, kind := range s.AccountAgentTypes() {
+		if _, ok := s.DefaultAccount(kind); ok {
+			out = append(out, core.DefaultAccountKey(kind))
+		}
+	}
+	return out
+}
+
+func newAgentsOf(s *core.State, key string) string {
+	word := name(defaultAccountKey, key)
+	switch word {
+	case string(core.AgentClaude), string(core.AgentCodex):
+		return "New " + core.AgentKind(word).Display() + " agents"
+	}
+	if s != nil {
+		return "New " + s.AgentTypeName(core.AgentKind(word)) + " agents"
+	}
+	return "New " + word + " agents"
+}
+
+func accountNameLets(old, new string) Lets {
+	return say("new agents in spaces whose files name "+old+" or "+new, "start on another account once it is renamed", "agents running now keep theirs")
+}
+
+func offerOf(s *core.State, key string) string {
+	word := name(offerKey, key)
+	agent := word
+	switch word {
+	case string(core.AgentClaude), string(core.AgentCodex):
+		agent = core.AgentKind(word).Display()
+	default:
+		if s != nil {
+			for _, f := range s.AgentCandidates() {
+				if f.Word == word {
+					agent = f.Name
+				}
+			}
+		}
+	}
+	return "Offer " + agent + " in New Tab"
+}
+
+func DefaultAccountWords(key, new string) string {
+	return say(lowerFirst(newAgentsOf(nil, key)), "start on "+new,
+		"agents running now, and spaces that name their own account, keep theirs").String()
+}

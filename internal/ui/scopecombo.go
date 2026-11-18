@@ -6,27 +6,25 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/unit"
-	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const scopeMenuCommits = 10
 
 const scopeComboWidth unit.Dp = 320
 
-type scopeCombo struct {
-	menu menu
-	btn  widget.Clickable
-}
-
 func inScopeCommits(commits []gitdiff.Commit, s core.CommitScope) []gitdiff.Commit {
 	var in []gitdiff.Commit
 	for i, c := range commits {
-		if inScope(commits, s, i) {
+		if shipview.InScope(commits, s, i) {
 			in = append(in, c)
 		}
 	}
@@ -38,7 +36,7 @@ func scopeLabel(commits []gitdiff.Commit, s core.CommitScope) string {
 		if len(commits) == 0 {
 			return "All commits"
 		}
-		return "All " + plural(len(commits), "commit", "commits")
+		return "All " + kit.Plural(len(commits), "commit", "commits")
 	}
 	in := inScopeCommits(commits, s)
 	switch {
@@ -47,7 +45,7 @@ func scopeLabel(commits []gitdiff.Commit, s core.CommitScope) string {
 	case len(in) > 1:
 		return fmt.Sprintf("%d of %d commits", len(in), len(commits))
 	}
-	return plural(s.Count, "commit", "commits")
+	return kit.Plural(s.Count, "commit", "commits")
 }
 
 func scopeTip(commits []gitdiff.Commit, s core.CommitScope) string {
@@ -61,72 +59,72 @@ func scopeTip(commits []gitdiff.Commit, s core.CommitScope) string {
 	return fmt.Sprintf("Every commit in this review · %s → %s", oldest.Short, newest.Short)
 }
 
-func (u *UI) scopeCommits(wt core.Worktree, src fileSource) ([]gitdiff.Commit, bool) {
+func (u *UI) scopeCommits(wt core.Worktree, src uiview.FileSource) ([]gitdiff.Commit, bool) {
 	if u.history == nil {
 		return nil, false
 	}
-	return u.history.ReviewCommits(wt.ID, src.number)
+	return u.history.ReviewCommits(wt.ID, src.Number)
 }
 
-func (u *UI) reviewCommitAt(wt core.Worktree, src fileSource, oid string) ([]gitdiff.Commit, int) {
+func (u *UI) ReviewCommitAt(wt core.Worktree, src uiview.FileSource, oid string) ([]gitdiff.Commit, int) {
 	commits, _ := u.scopeCommits(wt, src)
-	return commits, oidIndex(commits, oid)
+	return commits, shipview.OidIndex(commits, oid)
 }
 
-func (u *UI) setScope(wt core.Worktree, src fileSource, s core.CommitScope) {
-	u.sink.Push(core.SetCommitScope{WorktreeID: wt.ID, Branch: src.branch, Scope: s})
+func (u *UI) setScope(wt core.Worktree, src uiview.FileSource, s core.CommitScope) {
+	u.sink.Push(core.SetCommitScope{WorktreeID: wt.ID, Branch: src.Branch, Scope: s})
 }
 
-func (u *UI) hasScopeCombo(wt core.Worktree, src fileSource) bool {
-	if u.history == nil || (src.number == 0 && !src.branch) {
+func (u *UI) HasScopeCombo(wt core.Worktree, src uiview.FileSource) bool {
+	if u.history == nil || (src.Number == 0 && !src.Branch) {
 		return false
 	}
 	commits, ok := u.scopeCommits(wt, src)
 	return ok && len(commits) > 1
 }
 
-func (u *UI) layoutScopeChip(gtx layout.Context, c *scopeCombo, id string, wt core.Worktree, src fileSource, d github.Detail) layout.Dimensions {
+func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions {
 	commits, _ := u.scopeCommits(wt, src)
-	scope := scopeOf(wt, src)
+	scope := shipview.ScopeOf(wt, src)
 	on := !scope.All()
-	c.menu.area.Activation = pointer.ButtonPrimary
-	c.menu.width = scopeComboWidth
+	c.Menu.Area.Activation = pointer.ButtonPrimary
+	c.Menu.Width = scopeComboWidth
 	items := u.scopeMenuItems(gtx, wt, src, d)
-	return c.menu.layout(u, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.tipped(gtx, "tip:"+id, scopeTip(commits, scope), func(gtx layout.Context) layout.Dimensions {
-			return c.btn.Layout(gtx, labelled(id, func(gtx layout.Context) layout.Dimensions {
+	return c.Menu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.Tipped(gtx, "tip:"+id, scopeTip(commits, scope), func(gtx layout.Context) layout.Dimensions {
+			return c.Btn.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 				text, icon := theme.TextDim, theme.TextDim
 				if on {
 					text, icon = theme.Text, theme.Accent
 				}
 				return layout.Background{}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						r := buttonRadius(gtx)
-						held, over := u.held(&c.btn, id), c.btn.Hovered()
+						r := kit.ButtonRadius(gtx)
+						held, over := u.Held(&c.Btn, id), c.Btn.Hovered()
 						switch {
 						case held:
-							fillRoundRect(gtx, gtx.Constraints.Min, theme.Pressed, r)
+							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Pressed, r)
 						case on:
-							fillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
+							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
 						case over:
-							fillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, r)
+							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, r)
 						}
-						u.strokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, r)
+						u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, r)
 						return layout.Dimensions{Size: gtx.Constraints.Min}
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: 6, Right: 2, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return smallIconColour(gtx, u.icons.compare, theme.IconInline, icon)
+									return kit.SmallIconColour(gtx, u.icons.Compare, theme.IconInline, icon)
 								}),
-								hspace(theme.PadSmall),
+								kit.Hspace(theme.PadSmall),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									label := scopeLabel(commits, scope)
-									return u.area("scope-label:"+label, u.label(theme.FontUI, theme.TextSizeSmall, text, label).Layout)(gtx)
+									return u.Area("scope-label:"+label, u.Label(theme.FontUI, theme.TextSizeSmall, text, label).Layout)(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return smallIcon(gtx, u.icons.dropdown, theme.IconChevron)
+									return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconChevron)
 								}),
 							)
 						})
@@ -137,107 +135,95 @@ func (u *UI) layoutScopeChip(gtx layout.Context, c *scopeCombo, id string, wt co
 	}, items)
 }
 
-func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src fileSource, d github.Detail) []menuItem {
+func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.FileSource, d github.Detail) []menus.MenuItem {
 	commits, _ := u.scopeCommits(wt, src)
-	scope := scopeOf(wt, src)
+	scope := shipview.ScopeOf(wt, src)
 	set := func(s core.CommitScope) {
 		u.setScope(wt, src, s)
-		u.prs.hist.stopCompare()
+		u.Prs.Hist.StopCompare()
 	}
-	items := []menuItem{{
-		id:       "scope-all",
-		label:    "All commits",
-		hint:     plural(len(commits), "commit", "commits"),
-		ticked:   scope.All(),
-		disabled: scope.All(),
-		action:   func() { set(core.CommitScope{}) },
+	items := []menus.MenuItem{{
+		Id:       "scope-all",
+		Label:    "All commits",
+		Hint:     kit.Plural(len(commits), "commit", "commits"),
+		Radio:    true,
+		Ticked:   scope.All(),
+		Disabled: scope.All(),
+		Action:   func() { set(core.CommitScope{}) },
 	}}
-	if src.number > 0 {
-		since, why := sinceReview(commits, d, src.number)
-		it := menuItem{id: "scope-since", label: "Since my last review"}
+	if src.Number > 0 {
+		since, why := shipview.SinceReview(commits, d, src.Number)
+		it := menus.MenuItem{Id: "scope-since", Label: "Since my last review", Radio: true}
 		if why == "" {
-			it.hint = fmt.Sprintf("%s · %s → head", plural(since.Count, "commit", "commits"), shortOID(since.From))
-			it.ticked = scope == since
-			it.action = func() { set(since) }
+			it.Hint = fmt.Sprintf("%s · %s → head", kit.Plural(since.Count, "commit", "commits"), uiview.ShortOID(since.From))
+			it.Ticked = scope == since
+			it.Action = func() { set(since) }
 		} else {
-			it.disabled, it.hint = true, why
+			it.Disabled, it.Hint = true, why
 		}
 		items = append(items, it)
 	}
 	if len(commits) > 0 {
 		latest := core.CommitScope{From: commits[0].OID + "^", To: commits[0].OID, Count: 1}
-		items = append(items, menuItem{
-			id:     "scope-latest",
-			label:  "Latest commit",
-			hint:   commits[0].Short + " · " + ago(gtx.Now, commits[0].When),
-			ticked: scope == latest,
-			action: func() { set(latest) },
+		items = append(items, menus.MenuItem{
+			Id:     "scope-latest",
+			Label:  "Latest commit",
+			Radio:  true,
+			Hint:   commits[0].Short + " · " + uiview.Ago(gtx.Now, commits[0].When),
+			Ticked: scope == latest,
+			Action: func() { set(latest) },
 		})
 	}
-	items = append(items, separator(), menuItem{
-		id:     "scope-compare",
-		label:  "Compare Two Commits…",
-		action: func() { u.startCompare(src) },
+	items = append(items, menus.Separator(), menus.MenuItem{
+		Id:     "scope-compare",
+		Label:  "Compare Two Commits…",
+		Action: func() { u.StartCompare(src) },
 	})
 	if len(commits) == 0 {
 		return items
 	}
-	items = append(items, separator())
+	items = append(items, menus.Separator())
 	for i, c := range commits {
 		if i >= scopeMenuCommits {
 			break
 		}
 		one := core.CommitScope{From: c.OID + "^", To: c.OID, Count: 1}
-		items = append(items, menuItem{
-			id:     "scope-commit:" + c.Short,
-			label:  c.Short + " · " + c.Subject,
-			hint:   c.When.Format("15:04"),
-			ticked: inScope(commits, scope, i),
-			action: func() { set(one) },
+		items = append(items, menus.MenuItem{
+			Id:     "scope-commit:" + c.Short,
+			Label:  c.Short + " · " + c.Subject,
+			Hint:   c.When.Format("15:04"),
+			Ticked: shipview.InScope(commits, scope, i),
+			Action: func() { set(one) },
 		})
 	}
 	if rest := len(commits) - scopeMenuCommits; rest > 0 {
-		items = append(items, menuItem{
-			id:     "scope-older",
-			label:  fmt.Sprintf("… %d older commits", rest),
-			hint:   "Show All Commits",
-			action: func() { u.showAllCommits() },
+		items = append(items, menus.MenuItem{
+			Id:     "scope-older",
+			Label:  fmt.Sprintf("… %d older commits", rest),
+			Hint:   "Show All Commits",
+			Action: func() { u.showAllCommits() },
 		})
 	}
 	return items
 }
 
-func (v *pullsView) layoutScopeRow(u *UI, gtx layout.Context, wt core.Worktree, src fileSource, d github.Detail) layout.Dimensions {
-	if !u.hasScopeCombo(wt, src) {
-		return layout.Dimensions{}
-	}
-	return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.layoutScopeChip(gtx, &v.scope, "scope-chip", wt, src, d)
-			}),
-			layout.Flexed(1, layout.Spacer{}.Layout),
-		)
-	})
-}
-
-func (u *UI) startCompare(src fileSource) {
-	h := &u.prs.hist
-	h.folded = false
-	h.comparing = true
-	h.compareBranch = src.branch
+func (u *UI) StartCompare(src uiview.FileSource) {
+	h := &u.Prs.Hist
+	h.Folded = false
+	h.Comparing = true
+	h.CompareBranch = src.Branch
 	u.dismissMenus()
 }
 
 func (u *UI) showAllCommits() {
-	u.prs.hist.folded = false
+	u.Prs.Hist.Folded = false
 	u.dismissMenus()
 }
 
 func (u *UI) cancelCompare() bool {
-	if !u.prs.hist.comparing {
+	if !u.Prs.Hist.Comparing {
 		return false
 	}
-	u.prs.hist.stopCompare()
+	u.Prs.Hist.StopCompare()
 	return true
 }

@@ -24,7 +24,6 @@ type EditorSettings struct {
 	VimHintsOff             bool              `json:"vimHintsOff,omitempty"`
 	VimBannerOff            bool              `json:"vimBannerOff,omitempty"`
 	VimNudgesOff            bool              `json:"vimNudgesOff,omitempty"`
-	DeleteNoConfirm         bool              `json:"deleteNoConfirm,omitempty"`
 	UsagesPopup             bool              `json:"usagesPopup,omitempty"`
 	FindPanel               bool              `json:"findPanel,omitempty"`
 	MarkdownView            string            `json:"markdownView,omitempty"`

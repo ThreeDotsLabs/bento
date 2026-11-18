@@ -15,7 +15,7 @@ func (a *App) tickMute(now time.Time) {
 	}
 	cards := a.State.CameWhileMuted()
 	began, ended := st.MutedAt, st.MutedUntil
-	a.apply(now, core.MuteNotifications{})
+	a.apply(now, core.MuteTimeUp{})
 	if len(cards) == 0 {
 		return
 	}

@@ -72,6 +72,30 @@ type PR struct {
 
 func (p PR) Open() bool { return p.State != "MERGED" && p.State != "CLOSED" }
 
+func (p PR) HasToSend() bool {
+	return p.Open() && (len(p.Failed) > 0 || len(p.FailedWeak) > 0 || p.Mergeable == "CONFLICTING" || p.MergeState == "DIRTY")
+}
+
+func (p PR) WaitFailed() (failed []string, unread string) {
+	s := p.ChecksSummary
+	switch {
+	case s.Known && !s.Blocking():
+		return nil, ""
+	case s.Known && len(p.Failed) > 0:
+		return p.Failed, ""
+	case s.Known, p.Checks == "FAILURE", p.Checks == "ERROR":
+		return []string{""}, s.Unread
+	}
+	return nil, ""
+}
+
+func (p PR) WaitWeak() []string {
+	if !p.ChecksSummary.Known {
+		return nil
+	}
+	return p.FailedWeak
+}
+
 func (p PR) OwnedBy(viewer string) bool {
 	if viewer == "" {
 		return false
@@ -974,6 +998,10 @@ func (c *Client) ReadyForReview(ctx context.Context, prID string) error {
 	return c.GraphQL(ctx, `mutation($id:ID!){ markPullRequestReadyForReview(input:{pullRequestId:$id}){pullRequest{isDraft}} }`, map[string]any{"id": prID}, nil)
 }
 
+func (c *Client) ConvertToDraft(ctx context.Context, prID string) error {
+	return c.GraphQL(ctx, `mutation($id:ID!){ convertPullRequestToDraft(input:{pullRequestId:$id}){pullRequest{isDraft}} }`, map[string]any{"id": prID}, nil)
+}
+
 func (c *Client) CreatePR(ctx context.Context, repoID, base, head, headRepoID, title, body string, draft bool) (int, string, error) {
 	var out struct {
 		Create struct {
@@ -1068,4 +1096,18 @@ func (c *Client) AddToStack(ctx context.Context, repo Repo, stack int, prs []int
 func (c *Client) Unstack(ctx context.Context, repo Repo, stack int) error {
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/unstack", repo.Owner, repo.Name, stack), nil, nil)
 	return err
+}
+
+func (c *Client) Private(ctx context.Context, fullName string) (bool, error) {
+	var got struct {
+		Private bool `json:"private"`
+	}
+	status, err := c.REST(ctx, http.MethodGet, "/repos/"+fullName, nil, &got)
+	if err != nil {
+		return false, err
+	}
+	if status != http.StatusOK {
+		return false, fmt.Errorf("GitHub answered %d for %s", status, fullName)
+	}
+	return got.Private, nil
 }

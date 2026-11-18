@@ -35,11 +35,13 @@ const (
 
 func (k ApprovalKind) AlwaysAsks() bool {
 	return k == KindRemoveWorktree || k == KindKillAgent || k == KindMergePR || k == KindSpaceFile || k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindUseSpace ||
-		k == KindRestartAgent || k == KindMoveAccount || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack
+		k == KindRestartAgent || k == KindMoveAccount || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack ||
+		k == KindSetBudget || k == KindRollback || k == KindRewriteCommits || k == KindCloseSpace ||
+		k == KindRunOnMac || k == KindFolderRead
 }
 
 func (k ApprovalKind) LeavesMac() bool {
-	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview
+	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR
 }
 
 func (k ApprovalKind) Skippable() bool { return !k.AlwaysAsks() && !k.LeavesMac() }
@@ -48,7 +50,7 @@ func (k ApprovalKind) LeavesApp() string {
 	switch k {
 	case KindSendPrompt:
 		return "leaves the app"
-	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview:
+	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR:
 		return "posts to GitHub"
 	case KindPush:
 		return "leaves the Mac"
@@ -112,6 +114,8 @@ func (k ApprovalKind) Label() string {
 		return "restart agent"
 	case KindMoveAccount:
 		return "move to another account"
+	case KindSetBudget:
+		return "loosen a budget or a rule on pace"
 	case KindPermission:
 		return "permission rule"
 	case KindChangeSetting:
@@ -120,6 +124,30 @@ func (k ApprovalKind) Label() string {
 		return "tool of a space"
 	case KindTakeBack:
 		return "take back a grant"
+	case KindFolderRead:
+		return "read a folder"
+	case KindRollback:
+		return "roll back changes"
+	case KindTrackFiles:
+		return "add to git or ignore files"
+	case KindUpdateWorktree:
+		return "update a worktree"
+	case KindRewriteCommits:
+		return "rewrite commits not pushed"
+	case KindUpdatePR:
+		return "update a pull request"
+	case KindOpenTab:
+		return "open a tab"
+	case KindInterrupt:
+		return "interrupt an agent"
+	case KindCloseSpace:
+		return "close a space"
+	case KindMark:
+		return "mark as read, muted or done"
+	case KindRunOnMac:
+		return "run a named command on the Mac"
+	case KindRestore:
+		return "restore what an Undo would"
 	}
 	return string(k)
 }
@@ -257,6 +285,8 @@ type ApprovalCard struct {
 	LeaveOut          []LeftOutFile  `json:"leaveOut,omitempty"`
 	StopAfter         ID             `json:"stopAfter,omitempty"`
 	MCP               bool           `json:"mcp,omitempty"`
+	Ask               bool           `json:"ask,omitempty"`
+	AskedMore         int            `json:"askedMore,omitempty"`
 	CallOpen          bool           `json:"-"`
 	CallBackground    bool           `json:"-"`
 	InterruptedByUser bool           `json:"interruptedByUser,omitempty"`
@@ -293,6 +323,8 @@ const RejectUndoFor = 10 * time.Second
 func (c ApprovalCard) RejectUndoable(now time.Time) bool {
 	return c.State == CardRejected && !c.MCP && !c.ActedOn && now.Sub(c.Decided) < RejectUndoFor
 }
+
+func (c ApprovalCard) Apart() bool { return c.MCP || c.Ask }
 
 func (c ApprovalCard) HeldCall() bool { return c.MCP && len(c.Items) == 1 }
 
@@ -405,25 +437,80 @@ const (
 	FilesOff   FilesAccess = "off"
 )
 
+const (
+	AgentsGroupLabel  = "Agents in your tabs"
+	AgentTabsCanLabel = "Agent tabs can"
+	TerminalsLabel    = "Agents can read terminals"
+	AgentsPlace       = "Settings › Concierge › " + AgentsGroupLabel
+	AgentTabsCanPlace = AgentsPlace + " › " + AgentTabsCanLabel
+	TerminalsPlace    = AgentsPlace + " › " + TerminalsLabel
+)
+
 type AgentAccess string
 
 const (
-	AgentsRead    AgentAccess = ""
+	AgentsReadAsk AgentAccess = ""
+	AgentsRead    AgentAccess = "read"
 	AgentsNone    AgentAccess = "none"
-	AgentsReadAsk AgentAccess = "ask"
 )
 
-type ConciergeSettings struct {
-	Provider AgentKind             `json:"provider,omitempty"`
-	Account  ID                    `json:"account,omitempty"`
-	Command  string                `json:"command,omitempty"`
-	Files    FilesAccess           `json:"files,omitempty"`
-	Tools    []string              `json:"tools,omitempty"`
-	Args     string                `json:"args,omitempty"`
-	Allow    map[ApprovalKind]bool `json:"allow,omitempty"`
-	Agents   AgentAccess           `json:"agents,omitempty"`
-	AskFirst bool                  `json:"askFirst,omitempty"`
+type AgentTerminals string
+
+const (
+	TerminalsOwnSpace AgentTerminals = ""
+	TerminalsNone     AgentTerminals = "none"
+	TerminalsSeen     AgentTerminals = "seen"
+)
+
+const agentsAskBefore AgentAccess = "ask"
+
+const AgentsAccessKey = "concierge.agents"
+
+const agentsAccessLabel = "Concierge › " + AgentsGroupLabel + " › " + AgentTabsCanLabel
+
+func (a AgentAccess) Label() string {
+	switch a {
+	case AgentsNone:
+		return "Nothing"
+	case AgentsRead:
+		return "Read"
+	}
+	return "Read and ask"
 }
+
+func (s *State) MigrateAgentAccess() {
+	c := &s.Settings.Concierge
+	if c.Agents == agentsAskBefore {
+		c.Agents = AgentsReadAsk
+		s.Settings.AgentsAskSaid = true
+	}
+	if c.Agents != AgentsReadAsk {
+		s.Settings.AgentsAskSaid = true
+	}
+}
+
+const AgentsAskWords = "Agents can now propose changes on a card: " + AgentsPlace + ". Choose Read to go back."
+
+type SayAgentsAskDefault struct{ At time.Time }
+
+type SetAgentAccess struct{ Access AgentAccess }
+
+type OpenConciergeSettings struct{}
+
+type ConciergeSettings struct {
+	Provider  AgentKind             `json:"provider,omitempty"`
+	Account   ID                    `json:"account,omitempty"`
+	Command   string                `json:"command,omitempty"`
+	Files     FilesAccess           `json:"files,omitempty"`
+	Tools     []string              `json:"tools,omitempty"`
+	Args      string                `json:"args,omitempty"`
+	Allow     map[ApprovalKind]bool `json:"allow,omitempty"`
+	Agents    AgentAccess           `json:"agents,omitempty"`
+	Terminals AgentTerminals        `json:"terminals,omitempty"`
+	AtOnce    bool                  `json:"atOnce,omitempty"`
+}
+
+func (c ConciergeSettings) AskFirst() bool { return !c.AtOnce }
 
 func (c ConciergeSettings) AgentKind() AgentKind {
 	if c.Provider != "" {
@@ -433,10 +520,11 @@ func (c ConciergeSettings) AgentKind() AgentKind {
 }
 
 type ConciergeConversation struct {
-	SessionID  string       `json:"sessionId,omitempty"`
-	Prompted   bool         `json:"prompted,omitempty"`
-	AccountRan ID           `json:"accountRan,omitempty"`
-	Outbox     []OutboxItem `json:"outbox,omitempty"`
+	SessionID  string        `json:"sessionId,omitempty"`
+	Prompted   bool          `json:"prompted,omitempty"`
+	AccountRan ID            `json:"accountRan,omitempty"`
+	Outbox     []OutboxItem  `json:"outbox,omitempty"`
+	AtOnce     *AtOnceRecord `json:"atOnce,omitempty"`
 }
 
 type Concierge struct {
@@ -444,8 +532,11 @@ type Concierge struct {
 	Conversations map[AgentKind]ConciergeConversation `json:"conversations,omitempty"`
 	SessionID     string                              `json:"sessionId,omitempty"`
 	Prompted      bool                                `json:"prompted,omitempty"`
+	SetUpSession  string                              `json:"setUpSession,omitempty"`
+	FolderReads   []FolderRead                        `json:"folderReads,omitempty"`
 	Width         int                                 `json:"width,omitempty"`
 	Outbox        []OutboxItem                        `json:"outbox,omitempty"`
+	AtOnce        *AtOnceRecord                       `json:"atOnce,omitempty"`
 	Unsent        bool                                `json:"-"`
 	Working       bool                                `json:"-"`
 	Grants        []PaneGrant                         `json:"-"`
@@ -494,7 +585,10 @@ type ConciergePrompted struct{}
 type QueuePrompt struct {
 	AgentID ID
 	Text    string
+	Images  []PromptImage
 	At      time.Time
+	Now     bool
+	PR      int
 }
 
 type RestartConcierge struct{ Fresh bool }
@@ -502,6 +596,17 @@ type RestartConcierge struct{ Fresh bool }
 type ConciergeType struct {
 	Text   string
 	Submit bool
+	SetUp  bool
+}
+
+const SetUpMessage = "Set up bento with me."
+
+type MarkConciergeSetUp struct{}
+
+func (MarkConciergeSetUp) isCommand() {}
+
+func (c Concierge) SettingUp() bool {
+	return c.SetUpSession != "" && c.SetUpSession == c.SessionID
 }
 
 type ConciergeRestartRequested struct{ Fresh bool }
@@ -509,10 +614,35 @@ type ConciergeRestartRequested struct{ Fresh bool }
 type ConciergeTypeRequested struct {
 	Text   string
 	Submit bool
+	SetUp  bool
 }
 
 func (a *applier) applyConcierge(cmd Command) error {
 	switch c := cmd.(type) {
+	case SayAgentsAskDefault:
+		if a.s.Settings.AgentsAskSaid {
+			return nil
+		}
+		a.s.Settings.AgentsAskSaid = true
+		if a.s.Settings.Concierge.Agents != AgentsReadAsk {
+			return nil
+		}
+		if err := a.apply(RecordSettingsChanges{Changes: []SettingsChange{{At: c.At, Kind: ChangeOfSetting, Key: AgentsAccessKey, Label: agentsAccessLabel,
+			Before: string(AgentsRead), BeforeLabel: AgentsRead.Label(), After: string(AgentsReadAsk), AfterLabel: AgentsReadAsk.Label(), By: SetByUpdate, Why: AgentsAskWords}}}); err != nil {
+			return err
+		}
+		return a.apply(AddNotice{Notice: Notice{Title: "Agents can propose changes", Body: AgentsAskWords, Info: true,
+			Open: OpenConciergeSettings{}, OpenLabel: AgentsPlace, OpenInBody: true,
+			Actions: []NoticeAction{{Label: "Choose Read", Cmd: SetAgentAccess{Access: AgentsRead}, Plain: true}}}})
+	case SetAgentAccess:
+		switch c.Access {
+		case AgentsRead, AgentsNone, AgentsReadAsk:
+		default:
+			return ValidationError{"unknown agent access " + string(c.Access)}
+		}
+		a.s.Settings.Concierge.Agents = c.Access
+		a.emit(SettingsChanged{})
+		return nil
 	case SetConciergeSettings:
 		st := c.Settings
 		st.Command = strings.TrimSpace(st.Command)
@@ -550,6 +680,11 @@ func (a *applier) applyConcierge(cmd Command) error {
 		default:
 			return ValidationError{"unknown agent access " + string(st.Agents)}
 		}
+		switch st.Terminals {
+		case TerminalsOwnSpace, TerminalsNone, TerminalsSeen:
+		default:
+			return ValidationError{"unknown terminals agents read " + string(st.Terminals)}
+		}
 		var tools []string
 		for _, t := range st.Tools {
 			t = strings.TrimSpace(t)
@@ -577,9 +712,9 @@ func (a *applier) applyConcierge(cmd Command) error {
 			if chat.Conversations == nil {
 				chat.Conversations = map[AgentKind]ConciergeConversation{}
 			}
-			chat.Conversations[previous.AgentKind()] = ConciergeConversation{SessionID: chat.SessionID, Prompted: chat.Prompted, AccountRan: chat.AccountRan, Outbox: chat.Outbox}
+			chat.Conversations[previous.AgentKind()] = ConciergeConversation{SessionID: chat.SessionID, Prompted: chat.Prompted, AccountRan: chat.AccountRan, Outbox: chat.Outbox, AtOnce: chat.AtOnce}
 			next := chat.Conversations[kind]
-			chat.SessionID, chat.Prompted, chat.AccountRan, chat.Outbox = next.SessionID, next.Prompted, next.AccountRan, next.Outbox
+			chat.SessionID, chat.Prompted, chat.AccountRan, chat.Outbox, chat.AtOnce = next.SessionID, next.Prompted, next.AccountRan, next.Outbox, next.AtOnce
 			chat.Unsent = false
 		}
 		a.s.Settings.Concierge = st
@@ -609,6 +744,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if c.Fresh {
 			a.s.Concierge.Prompted = false
 			a.s.Concierge.AccountRan = ""
+			a.s.Concierge.AtOnce = nil
 		}
 		a.emit(SettingsChanged{})
 		return nil
@@ -626,7 +762,14 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if strings.TrimSpace(c.Text) == "" {
 			return ValidationError{"nothing to type"}
 		}
-		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit})
+		a.emit(ConciergeTypeRequested{Text: c.Text, Submit: c.Submit, SetUp: c.SetUp})
+		return nil
+	case MarkConciergeSetUp:
+		if a.s.Concierge.SessionID == "" || a.s.Concierge.SetUpSession == a.s.Concierge.SessionID {
+			return nil
+		}
+		a.s.Concierge.SetUpSession = a.s.Concierge.SessionID
+		a.emit(SettingsChanged{})
 		return nil
 	case ConciergeOutboxDelivered:
 		for _, it := range a.s.Concierge.Outbox {
@@ -665,7 +808,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if text == "" {
 			return ValidationError{"the prompt is empty"}
 		}
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Created: c.At})
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Images: ImagesIn(text, c.Images), Now: c.Now, PR: c.PR, Created: c.At})
 		a.emit(OutboxChanged{ag.ID})
 		return nil
 	}
@@ -678,6 +821,9 @@ func (a *applier) newRuntimeID(prefix string) ID {
 }
 
 func (SetConciergeSettings) isCommand()     {}
+func (SayAgentsAskDefault) isCommand()      {}
+func (SetAgentAccess) isCommand()           {}
+func (OpenConciergeSettings) isCommand()    {}
 func (SetConciergeSession) isCommand()      {}
 func (SetConciergeAccount) isCommand()      {}
 func (SetConciergeTurn) isCommand()         {}

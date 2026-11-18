@@ -21,21 +21,12 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
-
-type hereWidgets struct {
-	dismiss widget.Clickable
-}
-
-type batchWidgets struct {
-	send, discard, prev, next, balloonOK widget.Clickable
-	button                               widget.Clickable
-	cursor                               core.ID
-	here                                 map[core.ID]*hereWidgets
-	dismissed                            map[core.ID]string
-	commitRow, pullsRow                  widget.Clickable
-}
 
 const hereSentFor = 10 * time.Second
 
@@ -93,18 +84,11 @@ func (u *UI) batch(wt core.ID) []core.Thread {
 	if u.state.BatchCount(wt) == 0 {
 		return nil
 	}
-	return u.state.BatchFor(wt, u.ownPR(wt))
+	return u.state.BatchFor(wt, u.OwnPR(wt))
 }
 
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return fmt.Sprintf("%d %s", n, one)
-	}
-	return fmt.Sprintf("%d %s", n, many)
-}
-
-func (u *UI) threadCounts(wt core.ID, ctx core.ThreadContext, p string) (batch, other int) {
-	for _, t := range u.threadsFor(wt, ctx, p) {
+func (u *UI) ThreadCounts(wt core.ID, ctx core.ThreadContext, p string) (batch, other int) {
+	for _, t := range u.ThreadsFor(wt, ctx, p) {
 		if t.InBatch() {
 			batch++
 		} else {
@@ -114,71 +98,71 @@ func (u *UI) threadCounts(wt core.ID, ctx core.ThreadContext, p string) (batch, 
 	return batch, other
 }
 
-func (u *UI) commentCount(gtx layout.Context, id string, n int, c colour) layout.Dimensions {
+func (u *UI) CommentCount(gtx layout.Context, id string, n int, c kit.Colour) layout.Dimensions {
 	if n == 0 {
 		return layout.Dimensions{}
 	}
-	sentence := plural(n, "comment", "comments") + " on it"
+	sentence := kit.Plural(n, "comment", "comments") + " on it"
 	if c == theme.Batch {
-		sentence = plural(n, "note waits", "notes wait") + " in the batch, not sent yet"
+		sentence = kit.Plural(n, "note waits", "notes wait") + " in the batch, not sent yet"
 	}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.iconCount(gtx, id, u.icons.comment, n, c, sentence)
+		return u.IconCount(gtx, id, u.icons.Comment, n, c, sentence)
 	})
 }
 
-func (u *UI) iconCount(gtx layout.Context, id string, ic *widget.Icon, n int, c colour, sentence string) layout.Dimensions {
-	return u.textTip(gtx, id, sentence, u.area(id, func(gtx layout.Context) layout.Dimensions {
+func (u *UI) IconCount(gtx layout.Context, id string, ic *widget.Icon, n int, c kit.Colour, sentence string) layout.Dimensions {
+	return u.TextTip(gtx, id, sentence, u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return smallIconColour(gtx, ic, 12, c)
+				return kit.SmallIconColour(gtx, ic, 12, c)
 			}),
-			hspace(2),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, c, itoa(n)).Layout),
+			kit.Hspace(2),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, c, uiview.Itoa(n)).Layout),
 		)
 	}))
 }
 
-func (u *UI) fileComments(gtx layout.Context, wt core.ID, ctx core.ThreadContext, p string) layout.Dimensions {
-	batch, other := u.threadCounts(wt, ctx, p)
-	if !u.roomForBars() {
+func (u *UI) FileComments(gtx layout.Context, wt core.ID, ctx core.ThreadContext, p string) layout.Dimensions {
+	batch, other := u.ThreadCounts(wt, ctx, p)
+	if !u.RoomForBars() {
 		other = 0
 	}
 	return u.commentCounts(gtx, "", p, batch, other)
 }
 
-func (u *UI) treeFileComments(gtx layout.Context, wt core.ID, p string) layout.Dimensions {
-	batch, other := u.threadCounts(wt, core.ThreadContext{Kind: core.ContextFile}, p)
+func (u *UI) TreeFileComments(gtx layout.Context, wt core.ID, p string) layout.Dimensions {
+	batch, other := u.ThreadCounts(wt, core.ThreadContext{Kind: core.ContextFile}, p)
 	return u.commentCounts(gtx, "tree-", p, batch, other)
 }
 
 func (u *UI) commentCounts(gtx layout.Context, prefix, p string, batch, other int) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.commentCount(gtx, prefix+"file-batch:"+p, batch, theme.Batch)
+			return u.CommentCount(gtx, prefix+"file-batch:"+p, batch, theme.Batch)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.commentCount(gtx, prefix+"file-comments:"+p, other, theme.TextDim)
+			return u.CommentCount(gtx, prefix+"file-comments:"+p, other, theme.TextDim)
 		}),
 	)
 }
 
-func (u *UI) batchButton(gtx layout.Context, wt core.Worktree) layout.Dimensions {
-	b := &u.review.batch
+func (u *UI) BatchButton(gtx layout.Context, wt core.Worktree) layout.Dimensions {
+	b := &u.review.Batch
 	if u.state.BatchCount(wt.ID) > 0 {
 		return layout.Dimensions{}
 	}
-	if b.button.Clicked(gtx) {
-		u.popup = popupState{kind: popupBatchHelp}
+	if b.Button.Clicked(gtx) {
+		u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupBatchHelp}}
 	}
-	return u.buttonWith(gtx, &b.button, "diff:batch", buttonPlain, buttonSmall, func(ink color.NRGBA) layout.Widget {
+	return u.ButtonWith(gtx, &b.Button, "diff:batch", kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return smallIconColour(gtx, u.icons.comment, theme.IconInline, ink)
+					return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, ink)
 				}),
-				hspace(theme.PadSmall),
-				layout.Rigid(u.label(theme.FontUIMedium, theme.TextSizeSmall, ink, "Batch").Layout),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, "Batch").Layout),
 			)
 		}
 	})
@@ -191,27 +175,27 @@ func pxDp(gtx layout.Context, px int) unit.Dp {
 func (u *UI) layoutBatchHelp(gtx layout.Context) {
 	p := &u.popup
 	u.popupEscape(gtx)
-	if p.kind != popupBatchHelp {
+	if p.Kind != uiview.PopupBatchHelp {
 		return
 	}
 	top := pxDp(gtx, u.lastPress.Y+gtx.Dp(14))
-	right := pxDp(gtx, max(u.winSize.X-u.lastPress.X-gtx.Dp(60), 0))
-	u.overlayAt(gtx, layout.NE, layout.Inset{Top: top, Right: right}, 400, "popup:batch-help", func(gtx layout.Context) layout.Dimensions {
+	right := pxDp(gtx, max(u.WinSize.X-u.lastPress.X-gtx.Dp(60), 0))
+	u.OverlayAt(gtx, layout.NE, layout.Inset{Top: top, Right: right}, 400, "popup:batch-help", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		step := func(n int, text string) layout.FlexChild {
 			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							size := gtx.Dp(18)
-							fillRoundRect(gtx, image.Pt(size, size), theme.Accent, size/2)
+							kit.FillRoundRect(gtx, image.Pt(size, size), theme.Accent, size/2)
 							gtx.Constraints = layout.Exact(image.Pt(size, size))
-							return layout.Center.Layout(gtx, u.label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, fmt.Sprint(n)).Layout)
+							return layout.Center.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, fmt.Sprint(n)).Layout)
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSize, theme.Text, text)
+							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, text)
 							l.MaxLines = 0
 							return l.Layout(gtx)
 						}),
@@ -224,20 +208,20 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, u.icons.comment, theme.IconInline, theme.Accent)
+							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.Accent)
 						}),
-						hspace(theme.Pad),
-						layout.Rigid(u.label(theme.FontUIBold, theme.TextSize, theme.Text, "Batch comments for an agent").Layout),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Batch comments for an agent").Layout),
 					)
 				}),
-				vspace(theme.PadSmall),
-				step(1, "Hover a line number and click +, or select lines and press "+u.hint(keymap.CommentOnLines)+"."),
+				kit.Vspace(theme.PadSmall),
+				step(1, "Hover a line number and click +, or select lines and press "+u.Hint(keymap.CommentOnLines)+"."),
 				step(2, "Add to Batch (⌘↩). Repeat in any file of this worktree: uncommitted changes, the branch, a pull request."),
 				step(3, "Send Batch to Agent… sends them as one message, with your instruction on top, to an agent you pick then, or a new one."),
-				vspace(theme.Pad),
-				layout.Rigid(hline(theme.BorderLight)),
-				vspace(theme.PadSmall),
-				layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "The batch of this worktree is empty.").Layout),
+				kit.Vspace(theme.Pad),
+				layout.Rigid(kit.Hline(theme.BorderLight)),
+				kit.Vspace(theme.PadSmall),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "The batch of this worktree is empty.").Layout),
 			)
 		})
 	})
@@ -245,120 +229,120 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 
 func (u *UI) popupEscape(gtx layout.Context) {
 	p := &u.popup
-	if !p.focused {
-		p.focused = true
-		gtx.Execute(key.FocusCmd{Tag: &p.tag})
+	if !p.Focused {
+		p.Focused = true
+		gtx.Execute(key.FocusCmd{Tag: &p.Tag})
 	}
 	for {
-		ev, ok := gtx.Event(key.FocusFilter{Target: &p.tag}, key.Filter{Focus: &p.tag, Name: key.NameEscape})
+		ev, ok := gtx.Event(key.FocusFilter{Target: &p.Tag}, key.Filter{Focus: &p.Tag, Name: key.NameEscape})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press && e.Name == key.NameEscape {
-			u.escape()
+			u.Escape()
 			return
 		}
 	}
 }
 
-func (u *UI) layoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensions {
+func (u *UI) LayoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensions {
 	batch := u.batch(wt.ID)
 	if len(batch) == 0 {
 		return layout.Dimensions{}
 	}
-	b := &u.review.batch
-	if b.send.Clicked(gtx) {
-		u.openBatchSheet(wt, u.targetFor(wt, ""))
+	b := &u.review.Batch
+	if b.Send.Clicked(gtx) {
+		u.OpenBatchSheet(wt, u.TargetFor(wt, ""))
 	}
-	if b.discard.Clicked(gtx) {
+	if b.Discard.Clicked(gtx) {
 		u.discardBatch(wt)
 	}
-	if b.prev.Clicked(gtx) {
+	if b.Prev.Clicked(gtx) {
 		u.stepBatch(wt, -1)
 	}
-	if b.next.Clicked(gtx) {
+	if b.Next.Clicked(gtx) {
 		u.stepBatch(wt, 1)
 	}
-	if b.balloonOK.Clicked(gtx) {
+	if b.BalloonOK.Clicked(gtx) {
 		u.sink.Push(core.DismissHint{Hint: core.HintBatchBalloon})
 	}
-	files, split := batchSummary(batch, u.ownPR(wt.ID))
-	detail := "in " + plural(files, "file", "files")
+	files, split := batchSummary(batch, u.OwnPR(wt.ID))
+	detail := "in " + kit.Plural(files, "file", "files")
 	if split != "" {
 		detail += " · " + split
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return hbar(gtx, 34, theme.Selected, func(gtx layout.Context) layout.Dimensions {
+			return kit.Hbar(gtx, 34, theme.Selected, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, u.icons.comment, theme.IconInline, theme.Batch)
+							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.Batch)
 						}),
-						hspace(theme.Pad),
-						layout.Rigid(u.area("batch-bar", u.label(theme.FontUIBold, theme.TextSize, theme.Text, "Batch · "+plural(len(batch), "comment", "comments")).Layout)),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(u.Area("batch-bar", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Batch · "+kit.Plural(len(batch), "comment", "comments")).Layout)),
+						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail)
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail)
 							l.MaxLines = 1
 							return l.Layout(gtx)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.iconButton(gtx, &b.prev, "batch-prev", u.icons.up, false, 22)
+							return u.IconButton(gtx, &b.Prev, "batch-prev", u.icons.Up, false, 22)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.iconButton(gtx, &b.next, "batch-next", u.icons.down, false, 22)
+							return u.IconButton(gtx, &b.Next, "batch-next", u.icons.Down, false, 22)
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.link(gtx, &b.discard, "batch-discard", "Discard")
+							return u.Link(gtx, &b.Discard, "batch-discard", "Discard")
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.button(gtx, &b.send, "btn:batch-send", "Send Batch to Agent…", true)
+							return u.Button(gtx, &b.Send, "btn:batch-send", "Send Batch to Agent…", true)
 						}),
-						hspace(theme.PadSmall),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.hint(keymap.SendBatch)).Layout),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.Hint(keymap.SendBatch)).Layout),
 					)
 				})
 			})
 		}),
-		layout.Rigid(hline(theme.Border)),
+		layout.Rigid(kit.Hline(theme.Border)),
 	)
-	if !u.state.Settings.BatchBalloonDone && u.modal() == "" && !u.anyMenuOpen() {
+	if !u.state.Settings.BatchBalloonDone && u.Modal() == "" && !u.AnyMenuOpen() {
 		u.batchBalloon(gtx, dims.Size.Y)
 	}
 	return dims
 }
 
 func (u *UI) batchBalloon(gtx layout.Context, y int) {
-	b := &u.review.batch
+	b := &u.review.Batch
 	macro := op.Record(gtx.Ops)
 	off := op.Offset(image.Pt(gtx.Dp(theme.Pad), y+gtx.Dp(6))).Push(gtx.Ops)
 	g := gtx
 	g.Constraints = layout.Constraints{Max: image.Pt(min(gtx.Dp(480), gtx.Constraints.Max.X-2*gtx.Dp(theme.Pad)), gtx.Dp(200))}
-	u.area("batch-balloon", func(gtx layout.Context) layout.Dimensions {
+	u.Area("batch-balloon", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				fillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(8))
-				u.strokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, gtx.Dp(8))
+				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(8))
+				u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, gtx.Dp(8))
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.UniformInset(theme.Pad+2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, u.icons.checkOK, theme.IconInline, theme.StatusColor(core.Done))
+							return kit.SmallIconColour(gtx, u.icons.CheckOK, theme.IconInline, theme.StatusColor(core.Done))
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSize, theme.Text, "Added to the batch. Keep commenting anywhere in this worktree, then send everything together with Send Batch to Agent…")
+							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, "Added to the batch. Keep commenting anywhere in this worktree, then send everything together with Send Batch to Agent…")
 							l.MaxLines = 0
 							return l.Layout(gtx)
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.link(gtx, &b.balloonOK, "batch-balloon-got-it", "Got it")
+							return u.Link(gtx, &b.BalloonOK, "batch-balloon-got-it", "Got it")
 						}),
 					)
 				})
@@ -381,10 +365,10 @@ func (u *UI) stepBatch(wt core.Worktree, step int) {
 	if len(batch) == 0 {
 		return
 	}
-	b := &u.review.batch
+	b := &u.review.Batch
 	cur := -1
 	for i, t := range batch {
-		if t.ID == b.cursor {
+		if t.ID == b.Cursor {
 			cur = i
 		}
 	}
@@ -396,16 +380,16 @@ func (u *UI) stepBatch(wt core.Worktree, step int) {
 		}
 	}
 	next = (next%len(batch) + len(batch)) % len(batch)
-	b.cursor = batch[next].ID
+	b.Cursor = batch[next].ID
 	u.revealThread(wt, batch[next])
 }
 
 func (u *UI) revealThread(wt core.Worktree, t core.Thread) {
-	u.focusArea = areaPane
-	if t.Shared(u.ownPR(wt.ID)) {
+	u.focusArea = uiview.AreaPane
+	if t.Shared(u.OwnPR(wt.ID)) {
 		if cmd, ok := u.diffOnScreenWith(wt, t.Path); ok {
 			u.sink.Push(cmd)
-			u.diff.scrollTo = t.ID
+			u.diff.ScrollTo = t.ID
 			return
 		}
 		if t.Side != core.SideOld {
@@ -414,7 +398,7 @@ func (u *UI) revealThread(wt core.Worktree, t core.Thread) {
 		}
 	}
 	u.sink.Push(core.RevealThread{WorktreeID: wt.ID, ThreadID: t.ID})
-	u.diff.scrollTo = t.ID
+	u.diff.ScrollTo = t.ID
 }
 
 func (u *UI) diffOnScreenWith(wt core.Worktree, p string) (core.Command, bool) {
@@ -425,12 +409,12 @@ func (u *UI) diffOnScreenWith(wt core.Worktree, p string) (core.Command, bool) {
 		return ok && slices.ContainsFunc(ch.Files, func(f gitdiff.File) bool { return f.Path == p })
 	}
 	switch {
-	case u.branchDiffActive(wt):
+	case u.BranchDiffActive(wt):
 		if has(u.branches.BranchChanges(wt.ID)) {
 			return core.SelectBranchFile{WorktreeID: wt.ID, Path: p, Open: true}, true
 		}
-	case u.prDiffActive(wt):
-		if wt.PR.Number == u.ownPR(wt.ID) && has(u.pulls.PRChanges(wt.ID, wt.PR.Number)) {
+	case u.PrDiffActive(wt):
+		if wt.PR.Number == u.OwnPR(wt.ID) && has(u.pulls.PRChanges(wt.ID, wt.PR.Number)) {
 			return core.SelectPRFile{WorktreeID: wt.ID, Path: p, Open: true}, true
 		}
 	case u.changes != nil:
@@ -443,7 +427,7 @@ func (u *UI) diffOnScreenWith(wt core.Worktree, p string) (core.Command, bool) {
 
 type sendSheet struct {
 	worktree    core.ID
-	target      reviewTarget
+	target      uiview.ReviewTarget
 	now         bool
 	unticked    map[core.ID]bool
 	editing     core.ID
@@ -452,7 +436,7 @@ type sendSheet struct {
 	done        bool
 
 	to, whenDone, whenNow, send, cancel widget.Clickable
-	toMenu                              menu
+	toMenu                              menus.Menu
 	list                                widget.List
 	rows                                map[core.ID]*sheetRow
 }
@@ -473,14 +457,14 @@ func (sh *sendSheet) row(id core.ID) *sheetRow {
 	return r
 }
 
-func (u *UI) openBatchSheet(wt core.Worktree, target reviewTarget) {
+func (u *UI) OpenBatchSheet(wt core.Worktree, target uiview.ReviewTarget) {
 	if u.state.BatchCount(wt.ID) == 0 {
 		return
 	}
-	sh := &sendSheet{worktree: wt.ID, target: target, now: u.review.now, unticked: map[core.ID]bool{}, instruction: wt.Review.BatchInstruction}
+	sh := &sendSheet{worktree: wt.ID, target: target, now: u.review.Now, unticked: map[core.ID]bool{}, instruction: wt.Review.BatchInstruction}
 	sh.list.Axis = layout.Vertical
-	u.popup = popupState{kind: popupBatch, sheet: sh}
-	u.popup.query.SetText(wt.Review.BatchInstruction)
+	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupBatch}, sheet: sh}
+	u.popup.Query.SetText(wt.Review.BatchInstruction)
 }
 
 func (sh *sendSheet) selectedThreads(batch []core.Thread) []core.ID {
@@ -494,7 +478,7 @@ func (sh *sendSheet) selectedThreads(batch []core.Thread) []core.ID {
 }
 
 func (u *UI) keepInstruction(sh *sendSheet) {
-	if text := u.popup.query.Text(); text != sh.instruction {
+	if text := u.popup.Query.Text(); text != sh.instruction {
 		u.sink.Push(core.SetBatchInstruction{WorktreeID: sh.worktree, Text: text})
 	}
 }
@@ -504,55 +488,55 @@ func (u *UI) sendSheetNow(sh *sendSheet, batch []core.Thread) {
 	if len(ids) == 0 {
 		return
 	}
-	cmd := core.SendBatch{WorktreeID: sh.worktree, ThreadIDs: ids, Instruction: u.popup.query.Text(), Now: sh.now, OwnPR: u.ownPR(sh.worktree)}
-	if sh.target.newAgent {
+	cmd := core.SendBatch{WorktreeID: sh.worktree, ThreadIDs: ids, Instruction: u.popup.Query.Text(), Now: sh.now, OwnPR: u.OwnPR(sh.worktree)}
+	if sh.target.NewAgent {
 		cmd.NewAgent = true
 	} else {
-		cmd.AgentID = sh.target.agent
+		cmd.AgentID = sh.target.Agent
 	}
-	u.pickTarget(sh.worktree, sh.target)
-	u.review.now = sh.now
+	u.review.Now = sh.now
 	u.sink.Push(cmd)
+	u.PickTarget(sh.worktree, sh.target)
 	sh.done = true
-	u.closePopup()
+	u.ClosePopup()
 }
 
 func (u *UI) layoutBatchPopup(gtx layout.Context) {
 	p := &u.popup
 	sh := p.sheet
-	wt, ok := u.worktreeByID(sh.worktree)
+	wt, ok := u.WorktreeByID(sh.worktree)
 	batch := u.batch(sh.worktree)
 	if !ok || len(batch) == 0 {
-		u.closePopup()
+		u.ClosePopup()
 		return
 	}
-	if !p.focused {
-		p.focused = true
-		gtx.Execute(key.FocusCmd{Tag: &p.query})
+	if !p.Focused {
+		p.Focused = true
+		gtx.Execute(key.FocusCmd{Tag: &p.Query})
 	}
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &p.query, Name: key.NameEscape}, key.Filter{Focus: &p.query, Name: key.NameReturn, Required: key.ModCommand})
+		ev, ok := gtx.Event(key.Filter{Focus: &p.Query, Name: key.NameEscape}, key.Filter{Focus: &p.Query, Name: key.NameReturn, Required: key.ModCommand})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
 			if e.Name == key.NameEscape {
-				u.escape()
+				u.Escape()
 				return
 			}
 			u.sendSheetNow(sh, batch)
 			return
 		}
 	}
-	if !sh.target.newAgent {
-		if ag, ok := u.state.Agent(sh.target.agent); !ok || ag.WorktreeID != sh.worktree {
-			sh.target = u.targetFor(wt, "")
+	if !sh.target.NewAgent {
+		if ag, ok := u.state.Agent(sh.target.Agent); !ok || ag.WorktreeID != sh.worktree {
+			sh.target = u.TargetFor(wt, "")
 		}
 	}
-	sh.toMenu.area.Activation = pointer.ButtonPrimary
+	sh.toMenu.Area.Activation = pointer.ButtonPrimary
 	switch {
 	case sh.cancel.Clicked(gtx):
-		u.closePopup()
+		u.ClosePopup()
 		return
 	case sh.send.Clicked(gtx):
 		u.sendSheetNow(sh, batch)
@@ -564,7 +548,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 	if sh.whenNow.Clicked(gtx) {
 		sh.now = true
 	}
-	saved, _ := submitChord(gtx, &sh.editor)
+	saved, _ := uiview.SubmitChord(gtx, &sh.editor)
 	for _, t := range batch {
 		r := sh.row(t.ID)
 		if r.tick.Clicked(gtx) {
@@ -572,7 +556,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 		}
 		if r.edit.Clicked(gtx) {
 			sh.editing = t.ID
-			setEditorText(&sh.editor, lastOwnComment(t))
+			kit.SetEditorText(&sh.editor, codeview.LastOwnComment(t))
 			gtx.Execute(key.FocusCmd{Tag: &sh.editor})
 		}
 		if r.cancel.Clicked(gtx) {
@@ -590,24 +574,24 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 	target := sh.target
 	var ag core.Agent
 	hasAgent := false
-	if !target.newAgent {
-		ag, hasAgent = u.state.Agent(target.agent)
+	if !target.NewAgent {
+		ag, hasAgent = u.state.Agent(target.Agent)
 	}
 	showWhen := hasAgent && (ag.Status == core.Working || ag.Held())
-	pick := func(id core.ID, newAgent bool) { sh.target = reviewTarget{agent: id, newAgent: newAgent} }
+	pick := func(id core.ID, newAgent bool) { sh.target = uiview.ReviewTarget{Agent: id, NewAgent: newAgent} }
 	maxList := gtx.Constraints.Max.Y * 2 / 5
-	u.overlay(gtx, layout.N, 80, 640, "popup:batch", func(gtx layout.Context) layout.Dimensions {
+	u.Overlay(gtx, layout.N, 80, 640, "popup:batch", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		formRow := func(label string, content layout.Widget) layout.FlexChild {
 			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 16, Right: 16, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Dp(84)
-							return layout.Inset{Top: 5}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, label).Layout)
+							return layout.Inset{Top: 5}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, label).Layout)
 						}),
-						hspace(12),
+						kit.Hspace(12),
 						layout.Flexed(1, content),
 					)
 				})
@@ -615,68 +599,68 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 		}
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return hbar(gtx, 40, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 40, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Send Batch to Agent").Layout),
+							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Send Batch to Agent").Layout),
 							layout.Flexed(1, layout.Spacer{}.Layout),
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Esc").Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Esc").Layout),
 						)
 					})
 				})
 			}),
-			layout.Rigid(hline(theme.BorderLight)),
-			vspace(6),
+			layout.Rigid(kit.Hline(theme.BorderLight)),
+			kit.Vspace(6),
 			formRow("To", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return sh.toMenu.layout(u, gtx, func(gtx layout.Context) layout.Dimensions {
-							return sh.to.Layout(gtx, labelled("sheet:to", func(gtx layout.Context) layout.Dimensions {
-								return u.inputBox(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+						return sh.toMenu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+							return sh.to.Layout(gtx, kit.Labelled("sheet:to", func(gtx layout.Context) layout.Dimensions {
+								return u.InputBox(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if target.newAgent {
-												return smallIconColour(gtx, u.icons.add, theme.IconInline, theme.Accent)
+											if target.NewAgent {
+												return kit.SmallIconColour(gtx, u.icons.Add, theme.IconInline, theme.Accent)
 											}
-											return u.dotSized(gtx, u.state.AgentStatus(&ag), false, theme.DotSmall)
+											return u.DotSized(gtx, u.state.AgentStatus(&ag), false, theme.DotSmall)
 										}),
-										hspace(theme.Pad),
+										kit.Hspace(theme.Pad),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if target.newAgent {
-												return u.label(theme.FontUI, theme.TextSize, theme.Text, u.sendToNewAgentLabel(wt)).Layout(gtx)
+											if target.NewAgent {
+												return u.Label(theme.FontUI, theme.TextSize, theme.Text, u.SendToNewAgentLabel(wt)).Layout(gtx)
 											}
-											return u.label(theme.FontUI, theme.TextSize, theme.Text, truncate(u.agentLabel(ag), 40)).Layout(gtx)
+											return u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.Truncate(u.AgentLabel(ag), 40)).Layout(gtx)
 										}),
-										hspace(theme.Pad),
+										kit.Hspace(theme.Pad),
 										layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-											if target.newAgent {
+											if target.NewAgent {
 												return layout.Dimensions{}
 											}
 											c := theme.TextDim
 											if ag.Status == core.Working || ag.Held() {
 												c = theme.StatusColor(core.Working)
 											}
-											l := u.label(theme.FontUI, theme.TextSizeSmall, c, u.activityText(ag, gtx.Now))
+											l := u.Label(theme.FontUI, theme.TextSizeSmall, c, u.ActivityText(ag, gtx.Now))
 											l.MaxLines = 1
 											return l.Layout(gtx)
 										}),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return smallIcon(gtx, u.icons.dropdown, theme.IconInline)
+											return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconInline)
 										}),
 									)
 								})
 							}))
-						}, append([]menuItem{{id: "sheet-to-head", label: "Agents in " + wt.DisplayName(), disabled: true}}, u.agentItems(gtx, wt, target, pick)...))
+						}, append([]menus.MenuItem{{Id: "sheet-to-head", Label: "Agents in " + wt.DisplayName(), Disabled: true}}, u.AgentItems(gtx, wt, target, pick)...))
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !target.newAgent {
+						if !target.NewAgent {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							product := u.activeAgentKind(gtx.Now).Display()
-							l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Opens a "+product+" tab in this worktree. The message is typed when "+product+" has started.")
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Opens a "+product+" tab in this worktree. The message is typed when "+product+" has started.")
 							l.MaxLines = 0
-							return u.area("sheet:new-agent-note", l.Layout)(gtx)
+							return u.Area("sheet:new-agent-note", l.Layout)(gtx)
 						})
 					}),
 				)
@@ -686,11 +670,11 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 			children = append(children, formRow("When", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.radioButton(gtx, &sh.whenDone, "sheet:when-done", "When its turn ends", "", !sh.now)
+						return u.RadioButton(gtx, &sh.whenDone, "sheet:when-done", "When its turn ends", "", !sh.now)
 					}),
-					hspace(18),
+					kit.Hspace(18),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.radioButton(gtx, &sh.whenNow, "sheet:when-now", "Now", "the agent queues it", sh.now)
+						return u.RadioButton(gtx, &sh.whenNow, "sheet:when-now", "Now", "the agent queues it", sh.now)
 					}),
 				)
 			}))
@@ -701,45 +685,45 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.Y = gtx.Dp(52)
 						gtx.Constraints.Max.Y = gtx.Dp(120)
-						return u.box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-							es := u.editor(&p.query, "How to approach these…")
+						return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+							es := u.Editor(&p.Query, "How to approach these…")
 							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-							return u.area("field:batch-instruction", es.Layout)(gtx)
+							return u.Area("field:batch-instruction", es.Layout)(gtx)
 						})
 					}),
-					vspace(theme.PadSmall),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Optional. Goes first in the message.").Layout),
+					kit.Vspace(theme.PadSmall),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Optional. Goes first in the message.").Layout),
 				)
 			}),
-			vspace(6),
+			kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.Y = max(maxList, gtx.Dp(120))
 				return u.sheetComments(gtx, wt, sh, batch)
 			}),
-			layout.Rigid(hline(theme.BorderLight)),
+			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return hbar(gtx, 48, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
+				return kit.Hbar(gtx, 48, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 16, Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						summary := fmt.Sprintf("%d of %d selected · one message", len(selected), len(batch))
 						if n := len(batch) - len(selected); n > 0 {
 							summary += " · the unticked stay in the batch"
 						}
-						label := "Send " + plural(len(selected), "Comment", "Comments")
+						label := "Send " + kit.Plural(len(selected), "Comment", "Comments")
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary)
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, summary)
 								l.MaxLines = 1
-								return u.area("sheet:summary", l.Layout)(gtx)
+								return u.Area("sheet:summary", l.Layout)(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.button(gtx, &sh.cancel, "btn:batch-cancel", "Cancel", false)
+								return u.Button(gtx, &sh.cancel, "btn:batch-cancel", "Cancel", false)
 							}),
-							hspace(theme.Pad),
+							kit.Hspace(theme.Pad),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.button(gtx, &sh.send, "btn:batch-send-sheet", label, len(selected) > 0)
+								return u.Button(gtx, &sh.send, "btn:batch-send-sheet", label, len(selected) > 0)
 							}),
-							hspace(theme.PadSmall),
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "⌘↩").Layout),
+							kit.Hspace(theme.PadSmall),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "⌘↩").Layout),
 						)
 					})
 				})
@@ -757,7 +741,7 @@ func (u *UI) sheetComments(gtx layout.Context, wt core.Worktree, sh *sendSheet, 
 	}
 	var items []item
 	n := 0
-	ownPR := u.ownPR(wt.ID)
+	ownPR := u.OwnPR(wt.ID)
 	group := func(t core.Thread) string {
 		if pr := otherPR(t, ownPR); pr != 0 {
 			return fmt.Sprintf("PR #%d", pr)
@@ -773,7 +757,7 @@ func (u *UI) sheetComments(gtx layout.Context, wt core.Worktree, sh *sendSheet, 
 				}
 				count++
 			}
-			items = append(items, item{head: g + " · " + plural(count, "comment", "comments")})
+			items = append(items, item{head: g + " · " + kit.Plural(count, "comment", "comments")})
 		}
 		number := 0
 		if !sh.unticked[t.ID] {
@@ -782,17 +766,17 @@ func (u *UI) sheetComments(gtx layout.Context, wt core.Worktree, sh *sendSheet, 
 		}
 		items = append(items, item{thread: t, number: number})
 	}
-	return u.materialList(gtx, &sh.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.MaterialList(gtx, &sh.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 		it := items[i]
 		if it.head != "" {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(hline(theme.Border)),
+				layout.Rigid(kit.Hline(theme.Border)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return hbar(gtx, 26, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 16, Right: 16}.Layout(gtx, u.area("sheet-group:"+it.head, u.label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, it.head).Layout))
+					return kit.Hbar(gtx, 26, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 16, Right: 16}.Layout(gtx, u.Area("sheet-group:"+it.head, u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, it.head).Layout))
 					})
 				}),
-				layout.Rigid(hline(theme.Border)),
+				layout.Rigid(kit.Hline(theme.Border)),
 			)
 		}
 		return u.sheetRow(gtx, sh, it.thread, it.number, otherPR(it.thread, ownPR) != 0)
@@ -813,7 +797,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	if withPath {
 		where = t.Path + " · " + where
 	}
-	body := lastOwnComment(t)
+	body := codeview.LastOwnComment(t)
 	if body == "" && len(t.Comments) > 0 {
 		c := t.Comments[len(t.Comments)-1]
 		body = c.Author + ": " + c.Body
@@ -826,12 +810,12 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	return layout.Inset{Left: 16, Right: 16, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				ic, c := u.icons.unchecked, theme.TextFaint
+				ic, c := u.icons.Unchecked, theme.TextFaint
 				if on {
-					ic, c = u.icons.checked, theme.Accent
+					ic, c = u.icons.Checked, theme.Accent
 				}
-				return r.tick.Layout(gtx, labelled("sheet-tick:"+id, func(gtx layout.Context) layout.Dimensions {
-					return smallIconColour(gtx, ic, 16, c)
+				return r.tick.Layout(gtx, kit.Labelled("sheet-tick:"+id, func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, ic, 16, c)
 				}))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -839,32 +823,32 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 				if number == 0 {
 					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 1)}
 				}
-				return layout.Inset{Left: 6}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, fmt.Sprint(number)).Layout)
+				return layout.Inset{Left: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, fmt.Sprint(number)).Layout)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				if sh.editing == t.ID {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
-						vspace(theme.PadSmall),
+						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
+						kit.Vspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Max.Y = gtx.Dp(120)
-							return u.box(gtx, theme.Accent, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-								es := u.editor(&sh.editor, "Comment")
+							return u.Box(gtx, theme.Accent, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+								es := u.Editor(&sh.editor, "Comment")
 								es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-								return u.area("field:sheet-edit:"+id, es.Layout)(gtx)
+								return u.Area("field:sheet-edit:"+id, es.Layout)(gtx)
 							})
 						}),
-						vspace(theme.PadSmall),
+						kit.Vspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 								layout.Flexed(1, layout.Spacer{}.Layout),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.button(gtx, &r.cancel, "btn:sheet-edit-cancel:"+id, "Cancel", false)
+									return u.Button(gtx, &r.cancel, "btn:sheet-edit-cancel:"+id, "Cancel", false)
 								}),
-								hspace(theme.Pad),
+								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.tipWith(gtx, "tip:sheet-edit-save:"+id, "Save", submitHint, tipAbove, func(gtx layout.Context) layout.Dimensions {
-										return u.button(gtx, &r.save, "btn:sheet-edit-save:"+id, "Save", true)
+									return u.TipWith(gtx, "tip:sheet-edit-save:"+id, "Save", uiview.SubmitHint, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+										return u.Button(gtx, &r.save, "btn:sheet-edit-save:"+id, "Save", true)
 									})
 								}),
 							)
@@ -872,29 +856,29 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 					)
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
-					vspace(2),
+					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, where).Layout),
+					kit.Vspace(2),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSize, textColour, body)
+						l := u.Label(theme.FontUI, theme.TextSize, textColour, body)
 						l.MaxLines = 1
-						return u.area("sheet-comment:"+id, l.Layout)(gtx)
+						return u.Area("sheet-comment:"+id, l.Layout)(gtx)
 					}),
 				)
 			}),
-			hspace(theme.Pad),
+			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if sh.editing == t.ID || !t.InBatch() {
 					return layout.Dimensions{}
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if lastOwnIndex(t) < 0 {
+						if codeview.LastOwnIndex(t) < 0 {
 							return layout.Dimensions{}
 						}
-						return u.iconButton(gtx, &r.edit, "sheet-edit:"+id, u.icons.edit, false, 20)
+						return u.IconButton(gtx, &r.edit, "sheet-edit:"+id, u.icons.Edit, false, 20)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.iconButton(gtx, &r.remove, "sheet-delete:"+id, u.icons.trash, false, 20)
+						return u.IconButton(gtx, &r.remove, "sheet-delete:"+id, u.icons.Trash, false, 20)
 					}),
 				)
 			}),
@@ -902,90 +886,127 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 	})
 }
 
-func (u *UI) radioDot(gtx layout.Context, on bool) layout.Dimensions {
+func (u *UI) RadioDot(gtx layout.Context, on bool) layout.Dimensions {
 	size := gtx.Dp(14)
 	ring := theme.TextFaint
 	if on {
 		ring = theme.Accent
 	}
-	u.strokeRoundRect(gtx, image.Pt(size, size), ring, size/2)
+	u.StrokeRoundRect(gtx, image.Pt(size, size), ring, size/2)
 	if on {
 		inner := gtx.Dp(6)
 		o := (size - inner) / 2
 		st := op.Offset(image.Pt(o, o)).Push(gtx.Ops)
-		fillRoundRect(gtx, image.Pt(inner, inner), theme.Accent, inner/2)
+		kit.FillRoundRect(gtx, image.Pt(inner, inner), theme.Accent, inner/2)
 		st.Pop()
 	}
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
-func (u *UI) radioButton(gtx layout.Context, c *widget.Clickable, id, label, note string, on bool) layout.Dimensions {
-	return c.Layout(gtx, labelled(id, func(gtx layout.Context) layout.Dimensions {
+func (u *UI) RadioButton(gtx layout.Context, c *widget.Clickable, id, label, note string, on bool) layout.Dimensions {
+	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.radioDot(gtx, on) }),
-			hspace(6),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) }),
+			kit.Hspace(6),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if note == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note).Layout)
+				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note).Layout)
 			}),
 		)
 	}))
 }
 
-func (u *UI) hereOf(ag core.ID) *hereWidgets {
-	b := &u.review.batch
-	w := b.here[ag]
+func (u *UI) hereOf(ag core.ID) *uiview.HereWidgets {
+	b := &u.review.Batch
+	w := b.Here[ag]
 	if w == nil {
-		if b.here == nil {
-			b.here = map[core.ID]*hereWidgets{}
+		if b.Here == nil {
+			b.Here = map[core.ID]*uiview.HereWidgets{}
 		}
-		for id := range b.here {
+		for id := range b.Here {
 			if _, ok := u.state.Agent(id); !ok {
-				delete(b.here, id)
+				delete(b.Here, id)
 			}
 		}
-		w = &hereWidgets{}
-		b.here[ag] = w
+		w = &uiview.HereWidgets{}
+		b.Here[ag] = w
 	}
 	return w
 }
 
-func (u *UI) sendHereShown(ag core.Agent) bool {
+func (u *UI) SendHereShown(ag core.Agent) bool {
 	if u.state.BatchCount(ag.WorktreeID) == 0 {
 		return false
 	}
-	closed, ok := u.review.batch.dismissed[ag.ID]
+	closed, ok := u.review.Batch.Dismissed[ag.ID]
 	return !ok || closed != batchSignature(u.batch(ag.WorktreeID))
 }
 
-func (u *UI) outboxBar(ag core.Agent, now time.Time) slotView {
-	if silent := ag.StartedAt.Add(silentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
-		u.wakeAt(silent)
+func (u *UI) OutboxBar(ag core.Agent, now time.Time) uiview.SlotView {
+	if u.AgentExited(ag) {
+		return u.outboxExitedBar(ag)
+	}
+	if silent := ag.StartedAt.Add(codeview.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
+		u.WakeAt(silent)
 	}
 	working := theme.StatusColor(core.Working)
-	return slotView{
-		strip: "outbox:" + string(ag.ID), accent: working, icon: u.icons.history, iconInk: working,
-		textID: "outbox-bar", text: u.outboxText(ag, now), ink: theme.Text,
-		actions: []stripAction{
-			{id: "outbox-bar-show", label: "Show", do: u.openOutboxPopup},
-			{id: "outbox-bar-send-now", label: "Send Now", do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }},
+	return uiview.SlotView{
+		Strip: "outbox:" + string(ag.ID), Accent: working, Icon: u.icons.History, IconInk: working,
+		TextID: "outbox-bar", Text: u.OutboxText(ag, now), Ink: theme.Text,
+		Actions: []uiview.StripAction{
+			{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup},
+			{Id: "outbox-bar-send-now", Label: "Send Now", Do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }},
 		},
 	}
 }
 
-func (u *UI) sendHereBar(gtx layout.Context, ag core.Agent) slotView {
+func (u *UI) outboxExitedBar(ag core.Agent) uiview.SlotView {
+	one, many := core.OutboxNoun(ag.Outbox)
+	v := uiview.SlotView{
+		Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
+		TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + ag.Name + " exited", Ink: theme.Text,
+		Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
+	}
+	movable := 0
+	for _, it := range ag.Outbox {
+		if it.Movable() {
+			movable++
+		}
+	}
+	if movable == 0 {
+		return v
+	}
+	word := core.AgentKindOfName(ag.Name).Name()
+	cmd := core.NewTab{WorktreeID: ag.WorktreeID, Kind: core.PaneAgent, FromOutbox: ag.ID}
+	if own, _ := u.SpaceAgent(u.SpaceOfWorktree(ag.WorktreeID)); own != word {
+		cmd.Agent = word
+	}
+	v.Actions = append(v.Actions, uiview.StripAction{Id: "outbox-bar-start", Label: startWithLabel(word, movable), Primary: true, Do: func() {
+		u.sink.Push(cmd)
+	}})
+	return v
+}
+
+func startWithLabel(word string, n int) string {
+	if n > 1 {
+		return "Start " + word + " with Them"
+	}
+	return "Start " + word + " with It"
+}
+
+func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
 	w := u.hereOf(ag.ID)
-	if w.dismiss.Clicked(gtx) {
+	if w.Dismiss.Clicked(gtx) {
 		u.closeSendHere(ag)
-		u.wakeAt(gtx.Now)
+		u.WakeAt(gtx.Now)
 	}
 	now := gtx.Now
 	batch := u.batch(ag.WorktreeID)
-	wt, _ := u.worktreeByID(ag.WorktreeID)
-	name := truncate(u.agentLabel(ag), 30)
+	wt, _ := u.WorktreeByID(ag.WorktreeID)
+	name := uiview.Truncate(u.AgentLabel(ag), 30)
 	label, detail, primary := "Send Here", "from your review of this worktree", true
 	switch {
 	case !ag.Ready:
@@ -995,75 +1016,75 @@ func (u *UI) sendHereBar(gtx layout.Context, ag core.Agent) slotView {
 	case ag.Status == core.Working:
 		label, detail, primary = "Send Here When Done", name+" is working", false
 	case len(ag.Outbox) > 0:
-		label, detail, primary = "Send Here When Done", "after "+plural(len(ag.Outbox), "message that waits", "messages that wait"), false
+		label, detail, primary = "Send Here When Done", "after "+kit.Plural(len(ag.Outbox), "message that waits", "messages that wait"), false
 	}
-	v := slotView{
-		strip: "here:" + string(ag.ID), accent: theme.Batch, icon: u.icons.comment, iconInk: theme.Batch,
-		textID: "here-bar", text: "Batch · " + plural(len(batch), "comment", "comments"), ink: theme.Text, bold: true,
-		note: detail, shut: &w.dismiss, shutID: "here-dismiss",
+	v := uiview.SlotView{
+		Strip: "here:" + string(ag.ID), Accent: theme.Batch, Icon: u.icons.Comment, IconInk: theme.Batch,
+		TextID: "here-bar", Text: "Batch · " + kit.Plural(len(batch), "comment", "comments"), Ink: theme.Text, Bold: true,
+		Note: detail, Shut: &w.Dismiss, ShutID: "here-dismiss",
 	}
 	if strings.TrimSpace(wt.Review.BatchInstruction) != "" {
-		v.tag, v.tagID = "with your instruction", "here-instruction"
+		v.Tag, v.TagID = "with your instruction", "here-instruction"
 	}
-	v.actions = []stripAction{
-		{id: "here-review", label: "Send Batch to Agent…", do: func() { u.openBatchSheet(wt, reviewTarget{agent: ag.ID}) }},
-		{id: "btn:here-send", label: label, primary: primary, do: func() {
+	v.Actions = []uiview.StripAction{
+		{Id: "here-review", Label: "Send Batch to Agent…", Do: func() { u.OpenBatchSheet(wt, uiview.ReviewTarget{Agent: ag.ID}) }},
+		{Id: "btn:here-send", Label: label, Primary: primary, Do: func() {
 			if len(batch) == 0 {
 				return
 			}
-			u.sink.Push(core.SendBatch{WorktreeID: ag.WorktreeID, AgentID: ag.ID, OwnPR: u.ownPR(ag.WorktreeID), Instruction: wt.Review.BatchInstruction})
-			u.pickTarget(ag.WorktreeID, reviewTarget{agent: ag.ID})
+			u.sink.Push(core.SendBatch{WorktreeID: ag.WorktreeID, AgentID: ag.ID, OwnPR: u.OwnPR(ag.WorktreeID), Instruction: wt.Review.BatchInstruction})
 			u.sink.Push(core.AddNotice{Notice: core.Notice{
-				Title:     fmt.Sprintf("Sent %s to %s", plural(len(batch), "comment", "comments"), name),
+				Title:     fmt.Sprintf("Sent %s to %s", kit.Plural(len(batch), "comment", "comments"), name),
 				Info:      true,
 				Open:      core.RevealThread{WorktreeID: ag.WorktreeID, ThreadID: batch[0].ID},
 				OpenLabel: "Show in Diff",
 				Until:     now.Add(hereSentFor),
 			}})
+			u.PickTarget(ag.WorktreeID, uiview.ReviewTarget{Agent: ag.ID})
 		}},
 	}
 	return v
 }
 
 func (u *UI) closeSendHere(ag core.Agent) {
-	b := &u.review.batch
-	if b.dismissed == nil {
-		b.dismissed = map[core.ID]string{}
+	b := &u.review.Batch
+	if b.Dismissed == nil {
+		b.Dismissed = map[core.ID]string{}
 	}
-	b.dismissed[ag.ID] = batchSignature(u.batch(ag.WorktreeID))
+	b.Dismissed[ag.ID] = batchSignature(u.batch(ag.WorktreeID))
 }
 
-func (u *UI) batchRow(gtx layout.Context, wt core.Worktree, c *widget.Clickable, id string) layout.Dimensions {
+func (u *UI) BatchRow(gtx layout.Context, wt core.Worktree, c *widget.Clickable, id string) layout.Dimensions {
 	n := u.state.BatchCount(wt.ID)
 	if n == 0 {
 		return layout.Dimensions{}
 	}
 	if c.Clicked(gtx) {
-		u.openBatchSheet(wt, u.targetFor(wt, ""))
+		u.OpenBatchSheet(wt, u.TargetFor(wt, ""))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(hline(theme.Border)),
+		layout.Rigid(kit.Hline(theme.Border)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return hbar(gtx, 32, theme.Selected, func(gtx layout.Context) layout.Dimensions {
+			return kit.Hbar(gtx, 32, theme.Selected, func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, u.icons.comment, theme.IconInline, theme.Batch)
+							return kit.SmallIconColour(gtx, u.icons.Comment, theme.IconInline, theme.Batch)
 						}),
-						hspace(theme.Pad),
+						kit.Hspace(theme.Pad),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							text := "Batch · " + plural(n, "comment", "comments")
-							if u.textWidth(gtx, theme.FontUIBold, theme.TextSizeSmall, text) > gtx.Constraints.Max.X {
-								text = plural(n, "comment", "comments")
+							text := "Batch · " + kit.Plural(n, "comment", "comments")
+							if u.TextWidth(gtx, theme.FontUIBold, theme.TextSizeSmall, text) > gtx.Constraints.Max.X {
+								text = kit.Plural(n, "comment", "comments")
 							}
-							l := u.label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, text)
+							l := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, text)
 							l.MaxLines = 1
-							dims := u.area(id, l.Layout)(gtx)
+							dims := u.Area(id, l.Layout)(gtx)
 							return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, dims.Size.Y), Baseline: dims.Baseline}
 						}),
-						hspace(theme.PadSmall),
+						kit.Hspace(theme.PadSmall),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.link(gtx, c, id+"-send", "Send Batch to Agent…")
+							return u.Link(gtx, c, id+"-send", "Send Batch to Agent…")
 						}),
 					)
 				})
@@ -1072,18 +1093,18 @@ func (u *UI) batchRow(gtx layout.Context, wt core.Worktree, c *widget.Clickable,
 	)
 }
 
-func (u *UI) batchChip(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions {
+func (u *UI) BatchChip(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions {
 	n := u.state.BatchCount(wt.ID)
-	return u.commentCount(gtx, fmt.Sprintf("worktree-batch:%s/%s", spaceName, wt.Branch), n, theme.Batch)
+	return u.CommentCount(gtx, fmt.Sprintf("worktree-batch:%s/%s", spaceName, wt.Branch), n, theme.Batch)
 }
 
-func (u *UI) batchTargetHere(wt core.Worktree) reviewTarget {
+func (u *UI) batchTargetHere(wt core.Worktree) uiview.ReviewTarget {
 	if tab, ok := u.state.ActiveTab(); ok && len(tab.Panes) > 0 {
 		if ag, ok := u.state.AgentForPane(tab.Active().ID); ok && ag.WorktreeID == wt.ID {
-			return reviewTarget{agent: ag.ID}
+			return uiview.ReviewTarget{Agent: ag.ID}
 		}
 	}
-	return u.targetFor(wt, "")
+	return u.TargetFor(wt, "")
 }
 
 func (u *UI) firstBatchThread(wt core.Worktree) (core.Thread, bool) {

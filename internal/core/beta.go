@@ -4,51 +4,24 @@ import "slices"
 
 type BetaFeature string
 
-const (
-	BetaConcierge BetaFeature = "concierge"
-	BetaOverview  BetaFeature = "overview"
-	BetaPrivateVM BetaFeature = "private-vm"
-	BetaMCP       BetaFeature = "mcp"
-	BetaConfigure BetaFeature = "configure"
-	BetaDemo      BetaFeature = "demo"
-	BetaTools     BetaFeature = "tools"
-)
+const BetaPrivateVM BetaFeature = "private-vm"
 
-var BetaFeatures = []BetaFeature{BetaConcierge, BetaOverview, BetaPrivateVM, BetaMCP, BetaConfigure, BetaDemo, BetaTools}
+var BetaFeatures = []BetaFeature{BetaPrivateVM}
 
-func (f BetaFeature) OnOutOfTheBox() bool {
-	return f != BetaMCP && f != BetaConfigure && f != BetaTools
-}
+func BetaKey(f BetaFeature) string { return BetaKeyPrefix + string(f) }
+
+const BetaKeyPrefix = "beta."
+
+func (f BetaFeature) InSentence() string { return "the " + f.Name() }
 
 func (f BetaFeature) Name() string {
-	switch f {
-	case BetaConcierge:
-		return "Concierge"
-	case BetaOverview:
-		return "Overview"
-	case BetaPrivateVM:
+	if f == BetaPrivateVM {
 		return "Private VM sandbox"
-	case BetaMCP:
-		return "MCP through bento"
-	case BetaConfigure:
-		return "Configure with the Concierge"
-	case BetaDemo:
-		return "The demo"
-	case BetaTools:
-		return "Tools catalogue"
 	}
 	return string(f)
 }
 
-func (s Settings) Beta(f BetaFeature) bool {
-	switch {
-	case slices.Contains(s.BetaOn, f):
-		return true
-	case slices.Contains(s.BetaOff, f):
-		return false
-	}
-	return f.OnOutOfTheBox()
-}
+func (s Settings) Beta(f BetaFeature) bool { return !slices.Contains(s.BetaOff, f) }
 
 type SetBetaFeatures struct{ Off []BetaFeature }
 
@@ -59,21 +32,19 @@ func (a *applier) applyBeta(cmd Command) error {
 	if !ok {
 		return ErrUnknownCommand
 	}
-	for _, f := range c.Off {
-		if !slices.Contains(BetaFeatures, f) {
-			return ValidationError{"no beta feature is called " + string(f)}
-		}
-	}
-	var on, off []BetaFeature
-	for _, f := range BetaFeatures {
-		switch {
-		case slices.Contains(c.Off, f):
-			off = append(off, f)
-		case !f.OnOutOfTheBox():
-			on = append(on, f)
-		}
-	}
-	a.s.Settings.BetaOn, a.s.Settings.BetaOff = on, off
+	a.s.Settings.BetaOff = knownBeta(c.Off)
 	a.emit(SettingsChanged{})
 	return nil
+}
+
+func (s *State) upgradeBeta() { s.Settings.BetaOff = knownBeta(s.Settings.BetaOff) }
+
+func knownBeta(fs []BetaFeature) []BetaFeature {
+	var out []BetaFeature
+	for _, f := range BetaFeatures {
+		if slices.Contains(fs, f) {
+			out = append(out, f)
+		}
+	}
+	return out
 }

@@ -8,7 +8,6 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -23,29 +22,51 @@ type closeUndoKey struct {
 }
 
 func (u *UI) closeUndoNotice(now time.Time) (core.Notice, bool) {
-	if u.quiet || u.overviewOpen() || u.modal() != "" {
+	if u.Quiet || u.OverviewOpen() || u.Modal() != "" {
 		return core.Notice{}, false
 	}
 	for i := len(u.state.Notices) - 1; i >= 0; i-- {
 		n := u.state.Notices[i]
-		if n.Kind != core.CloseNoticeKind || n.Hidden || len(n.Actions) == 0 {
+		if !hasUndo(n) || n.Hidden {
 			continue
 		}
 		if n.Held || n.Until.IsZero() || now.Before(n.Until) {
 			return n, true
 		}
 	}
-	return core.Notice{}, false
+	return u.cardUndoNotice(now)
+}
+
+const cardUndoPrefix = "card-undo:"
+
+func (u *UI) cardUndoNotice(now time.Time) (core.Notice, bool) {
+	var best *core.ApprovalCard
+	for i := range u.state.Approvals {
+		c := &u.state.Approvals[i]
+		undoable := c.State == core.CardRejected && c.RejectUndoable(now) || c.ProposalUndoable(now) && u.ProposalDone(*c)
+		if undoable && (best == nil || c.Decided.After(best.Decided)) {
+			best = c
+		}
+	}
+	if best == nil {
+		return core.Notice{}, false
+	}
+	if best.State == core.CardDone {
+		return core.Notice{ID: core.ID(cardUndoPrefix) + best.ID, Title: "Settings Change",
+			Actions: []core.NoticeAction{{Label: "Undo", Cmd: core.UndoProposal{CardID: best.ID, At: now}}}}, true
+	}
+	return core.Notice{ID: core.ID(cardUndoPrefix) + best.ID, Title: "Discard",
+		Actions: []core.NoticeAction{{Label: "Undo", Cmd: core.UndoReject{CardID: best.ID, At: now}}}}, true
 }
 
 func (u *UI) textTarget(field event.Tag) any {
 	if field != nil {
 		return field
 	}
-	if st, _, ok := u.activeEditor(); ok && u.editorFocused() {
+	if st, _, ok := u.ActiveEditor(); ok && u.EditorFocused() {
 		return st
 	}
-	if st := u.diff.edit.st; st != nil && u.diffEditFocused() {
+	if st := u.diff.Edit.St; st != nil && u.DiffEditFocused() {
 		return st
 	}
 	return nil
@@ -76,7 +97,7 @@ func (u *UI) closeUndoArmed(n core.Notice) bool {
 }
 
 func (u *UI) isUndoCloseFilter(f key.Filter) bool {
-	for _, c := range u.km().Chord(keymap.UndoClose).Filters() {
+	for _, c := range u.Km().Chord(keymap.UndoClose).Filters() {
 		if c == f {
 			return true
 		}
@@ -89,20 +110,45 @@ func (u *UI) undoCloseKey(now time.Time) {
 	if !ok || !u.closeUndoArmed(n) {
 		return
 	}
-	u.sink.Push(core.DismissNotice{ID: n.ID})
-	u.runCommand(n.Actions[0].Cmd)
+	if strings.HasPrefix(string(n.ID), cardUndoPrefix) {
+		u.sink.Push(n.Actions[0].Cmd)
+	} else {
+		u.noticeUndo(n)
+	}
 	u.closeUndo = closeUndoKey{}
 }
 
 func closeUndoMenuTitle(n core.Notice) string {
+	if n.Kind == core.DeleteNoticeKind {
+		if r, ok := n.Actions[0].Cmd.(core.RestoreDeleted); ok && len(r.Files) > 1 {
+			return fmt.Sprintf("Undo Delete %d Items", len(r.Files))
+		}
+		return `Undo Delete "` + strings.TrimPrefix(n.Title, "Deleted ") + `"`
+	}
+	if strings.HasPrefix(string(n.ID), cardUndoPrefix) {
+		return "Undo " + n.Title
+	}
+	if n.Kind != core.CloseNoticeKind {
+		title := []rune(n.Title)
+		if len(title) > undoMenuTitle {
+			title = append(title[:undoMenuTitle-1], '…')
+		}
+		return `Undo "` + string(title) + `"`
+	}
 	if len(n.TabIDs) > 1 {
 		return fmt.Sprintf("Undo Close %d Tabs", len(n.TabIDs))
 	}
 	return `Undo Close "` + strings.TrimPrefix(n.Title, "Closed ") + `"`
 }
 
+const undoMenuTitle = 48
+
+func hasUndo(n core.Notice) bool {
+	return undoOf(n) >= 0 || n.Open != nil && n.OpenLabel == "Undo"
+}
+
 func (u *UI) EditUndoMenu() (title string, shown, enabled bool) {
-	if u.overviewOpen() {
+	if u.OverviewOpen() {
 		return u.OverviewUndoMenu()
 	}
 	if n, ok := u.closeUndoNotice(u.now); ok && u.closeUndoArmed(n) {
@@ -112,7 +158,7 @@ func (u *UI) EditUndoMenu() (title string, shown, enabled bool) {
 }
 
 func (u *UI) EditUndo() {
-	if u.overviewOpen() {
+	if u.OverviewOpen() {
 		u.UndoOverview()
 		return
 	}
@@ -126,44 +172,8 @@ func (u *UI) followMenuUndoClose(now time.Time) {
 	}
 }
 
-func (u *UI) closeNoticeAction(gtx layout.Context, n core.Notice, i int, a core.NoticeAction, c *widget.Clickable, id string) layout.Dimensions {
-	if a.Quiet {
-		tip := "Ends its process now. " + u.hint(keymap.CloseTabNow) + " closes a tab without the wait."
-		return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.tipped(gtx, id, tip, func(gtx layout.Context) layout.Dimensions {
-				return u.link(gtx, c, id, a.Label)
-			})
-		})
-	}
-	armed := i == 0 && u.closeUndoArmed(n)
-	hint := ""
-	if armed {
-		hint = u.hint(keymap.UndoClose)
-	}
-	return u.tipped(gtx, id, closeUndoTip(n, armed, u.hint(keymap.UndoClose), u.hint(keymap.ReopenClosedTab)), func(gtx layout.Context) layout.Dimensions {
-		return u.chordButton(gtx, c, id, a.Label, hint, !a.Plain)
-	})
-}
-
-func closeUndoTip(n core.Notice, armed bool, undoKey, reopenKey string) string {
-	what, keys := "Brings it back, still running", []string{}
-	if len(n.TabIDs) > 1 {
-		what = "Brings them back, still running"
-	}
-	if armed && undoKey != "" {
-		keys = append(keys, undoKey)
-	}
-	if len(n.TabIDs) <= 1 && reopenKey != "" {
-		keys = append(keys, reopenKey)
-	}
-	if len(keys) == 0 {
-		return what
-	}
-	return what + " · " + strings.Join(keys, " or ")
-}
-
-func (u *UI) paneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool) {
-	a, ok := u.km().Match(e, scopes...)
+func (u *UI) PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool) {
+	a, ok := u.Km().Match(e, scopes...)
 	if ok && a == keymap.UndoClose {
 		return "", false
 	}

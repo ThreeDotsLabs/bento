@@ -11,19 +11,24 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func (u *UI) navWindow(p core.NavPlace) {
-	show := func(on, off toolWindowID) {
+	show := func(on, off uiview.ToolWindowID) {
 		u.docks.hide(off)
 		u.docks.show(on)
 	}
 	switch {
 	case p.Kind == core.PanePR, p.Kind == core.PaneDiff && (p.PR > 0 || p.Branch):
-		show(twPulls, twCommit)
+		show(uiview.TwPulls, uiview.TwCommit)
 	case p.Kind == core.PaneDiff:
-		show(twCommit, twPulls)
+		show(uiview.TwCommit, uiview.TwPulls)
 	}
 }
 
@@ -45,30 +50,30 @@ func (u *UI) syncNav() {
 		u.navWindow(p)
 	}
 	if asked && navTakesKeyboard(p) {
-		u.focusArea = areaPane
+		u.focusArea = uiview.AreaPane
 		u.refocus = true
 	}
 	switch p.Kind {
 	case core.PaneDiff:
 		if p.Anchor != "" {
-			u.diff.scrollTo = p.Anchor
+			u.diff.ScrollTo = p.Anchor
 		}
 		if p.InView.Line > 0 {
 			side := core.SideNew
 			if p.InView.Old {
 				side = core.SideOld
 			}
-			u.diff.backTo = diffBack{path: p.Path, pr: p.PR, branch: p.Branch, at: lineAnchor{ok: true, side: side, no: p.InView.Line}}
+			u.diff.BackTo = codeview.DiffBack{Path: p.Path, Pr: p.PR, Branch: p.Branch, At: codeview.LineAnchor{Ok: true, Side: side, No: p.InView.Line}}
 		}
 	case core.PanePR:
-		u.prTab.backTo, u.prTab.backPending = p.Anchor, true
+		u.PrTab.BackTo, u.PrTab.BackPending = p.Anchor, true
 	case core.PaneShip:
 		if quiet && p.Path != "" {
-			u.shipChangesOf(homeShip).restoreTo(p.TabID, p.Path)
+			u.ShipChangesOf(uiview.HomeShip).RestoreTo(p.TabID, p.Path)
 		}
 	}
 	if o := p.Overview; quiet && o != nil && o.File != "" {
-		u.shipChangesOf(homeOverviewShip).restoreTo(o.Card, o.File)
+		u.ShipChangesOf(uiview.HomeOverviewShip).RestoreTo(o.Card, o.File)
 	}
 }
 
@@ -78,9 +83,9 @@ type navInSent struct {
 }
 
 func (u *UI) reportPlace() {
-	u.reportCaret()
+	u.ReportCaret()
 	tab, ok := u.state.ActiveTab()
-	if !ok || u.overviewOpen() {
+	if !ok || u.OverviewOpen() {
 		return
 	}
 	cur, ok := u.state.Nav.Current()
@@ -90,11 +95,11 @@ func (u *UI) reportPlace() {
 	in := core.NoteNavIn{TabID: tab.ID, Anchor: cur.Anchor, InView: cur.InView}
 	switch tab.Kind() {
 	case core.PaneDiff:
-		if in.InView, ok = u.diff.inView(cur); !ok {
+		if in.InView, ok = u.diff.InView(cur); !ok {
 			return
 		}
 	case core.PanePR:
-		if in.Anchor, ok = u.prTab.inView(cur); !ok {
+		if in.Anchor, ok = u.PrTab.InView(cur); !ok {
 			return
 		}
 	default:
@@ -105,26 +110,26 @@ func (u *UI) reportPlace() {
 		return
 	}
 	u.navInSent = sent
-	u.sink.cmds = append(u.sink.cmds, in)
+	u.sink.Cmds = append(u.sink.Cmds, in)
 }
 
-func (u *UI) jumpIn(anchor core.ID) {
+func (u *UI) JumpIn(anchor core.ID) {
 	if tab, ok := u.state.ActiveTab(); ok {
 		u.sink.Push(core.NavJump{TabID: tab.ID, Anchor: anchor})
 	}
 }
 
-func (u *UI) navGo(cmd core.Command) {
+func (u *UI) NavGo(cmd core.Command) {
 	u.navAsked = true
-	u.overview.cards.byHistory = true
+	u.Overview.Cards.ByHistory = true
 	u.sink.Push(cmd)
 }
 
 func navTakesKeyboard(p core.NavPlace) bool { return p.Kind == core.PaneEditor }
 
-func (u *UI) navLine(p core.NavPlace) (string, string) {
+func (u *UI) NavLine(p core.NavPlace) (string, string) {
 	if p.Overview != nil {
-		return u.overviewPlaceLine(*p.Overview)
+		return u.OverviewPlaceLine(*p.Overview)
 	}
 	sp, ok := u.state.Space(p.SpaceID)
 	if !ok {
@@ -144,8 +149,8 @@ func (u *UI) navLine(p core.NavPlace) (string, string) {
 		}
 		return p.Title, kind + " · " + sp.Name + " / " + wt.DisplayName()
 	case core.PanePR:
-		pr, _ := u.knownPR(wt.ID, p.PR)
-		return p.Title, "pull request · " + prStateWord(pr) + " · " + sp.Name + " / " + wt.DisplayName()
+		pr, _ := u.KnownPR(wt.ID, p.PR)
+		return p.Title, "pull request · " + shipview.PrStateWord(pr) + " · " + sp.Name + " / " + wt.DisplayName()
 	case core.PaneEditor:
 		title := p.Title
 		if p.Line > 0 {
@@ -155,7 +160,7 @@ func (u *UI) navLine(p core.NavPlace) (string, string) {
 	}
 	detail := recentDetail(p.Kind, sp, wt, false)
 	title := p.Title
-	if _, t, open := u.tabByID(p.TabID); !open {
+	if _, t, open := u.TabByID(p.TabID); !open {
 		detail = navReopens + " · " + detail
 	} else if t.Title != "" {
 		title = t.Title
@@ -165,26 +170,26 @@ func (u *UI) navLine(p core.NavPlace) (string, string) {
 
 const navReopens = "closed · reopens"
 
-func (u *UI) navMenu(dir int) []menuItem {
+func (u *UI) navMenu(dir int) []menus.MenuItem {
 	places := u.state.Nav.Behind(navMenuRows)
 	if dir > 0 {
 		places = u.state.Nav.Ahead(navMenuRows)
 	}
-	items := make([]menuItem, 0, len(places))
+	items := make([]menus.MenuItem, 0, len(places))
 	steps := 0
 	for i, p := range places {
-		title, detail := u.navLine(p)
+		title, detail := u.NavLine(p)
 		if !u.state.Reachable(p) {
-			items = append(items, menuItem{id: fmt.Sprintf("nav-passed:%d", i), label: title, hint: u.navPassed(p) + " · " + detail, disabled: true})
+			items = append(items, menus.MenuItem{Id: fmt.Sprintf("nav-passed:%d", i), Label: title, Hint: u.navPassed(p) + " · " + detail, Disabled: true})
 			continue
 		}
 		steps++
 		delta := steps * dir
-		items = append(items, menuItem{
-			id:     fmt.Sprintf("nav-step:%d", delta),
-			label:  title,
-			hint:   detail,
-			action: func() { u.navGo(core.NavigateSteps{Delta: delta}) },
+		items = append(items, menus.MenuItem{
+			Id:     fmt.Sprintf("nav-step:%d", delta),
+			Label:  title,
+			Hint:   detail,
+			Action: func() { u.NavGo(core.NavigateSteps{Delta: delta}) },
 		})
 	}
 	return items
@@ -205,97 +210,97 @@ const (
 	navMenuWidth unit.Dp = 360
 )
 
-func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *tooltip, m *menu, dir int, id string, ic *widget.Icon, enabled bool, act keymap.Action, place core.NavPlace) layout.Dimensions {
+func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, m *menus.Menu, dir int, id string, ic *widget.Icon, enabled bool, act keymap.Action, place core.NavPlace) layout.Dimensions {
 	const size = 26
 	if !enabled {
 		px := gtx.Dp(size)
 		gtx.Constraints = layout.Exact(image.Pt(px, px))
-		return u.area(id+":off", func(gtx layout.Context) layout.Dimensions {
+		return u.Area(id+":off", func(gtx layout.Context) layout.Dimensions {
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				s := gtx.Dp(theme.IconToolbar)
 				gtx.Constraints = layout.Exact(image.Pt(s, s))
-				return drawIcon(gtx, ic, theme.TextFaint)
+				return kit.DrawIcon(gtx, ic, theme.TextFaint)
 			})
 		})(gtx)
 	}
-	m.area.AbsolutePosition = true
-	m.width = navMenuWidth
+	m.Area.AbsolutePosition = true
+	m.Width = navMenuWidth
 	chevron := func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, labelled(id, func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 			px := gtx.Dp(size)
 			gtx.Constraints = layout.Exact(image.Pt(px, px))
-			if c.Hovered() || m.area.Active() {
+			if c.Hovered() || m.Area.Active() {
 				bg := theme.SurfaceRaised
-				if m.area.Active() {
+				if m.Area.Active() {
 					bg = theme.Selected
 				}
-				fillRoundRect(gtx, gtx.Constraints.Max, bg, gtx.Dp(theme.Radius))
+				kit.FillRoundRect(gtx, gtx.Constraints.Max, bg, gtx.Dp(theme.Radius))
 			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				s := gtx.Dp(theme.IconToolbar)
 				gtx.Constraints = layout.Exact(image.Pt(s, s))
-				return drawIcon(gtx, ic, theme.Text)
+				return kit.DrawIcon(gtx, ic, theme.Text)
 			})
 		}))
 	}
 	trigger := func(gtx layout.Context) layout.Dimensions {
-		return u.hoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
+		return u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
 			dims := chevron(gtx)
-			if !t.showing(gtx.Now) || m.area.Active() {
+			if !t.Showing(gtx.Now) || m.Area.Active() {
 				return dims
 			}
-			title, detail := u.navLine(place)
+			title, detail := u.NavLine(place)
 			tip := string(act)
 			if info, ok := keymap.Lookup(act); ok {
 				tip = info.Label
 			}
-			u.tooltipBox(gtx, "tooltip:"+id, dims.Size, tipBelow, 300, func(gtx layout.Context) layout.Dimensions {
+			u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipBelow, 300, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip).Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip).Layout),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 							}),
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.hint(act)).Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.Hint(act)).Layout),
 						)
 					}),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, title).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, title).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if detail == "" {
 							return layout.Dimensions{}
 						}
-						return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout(gtx)
+						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout(gtx)
 					}),
 				)
 			})
 			return dims
 		})
 	}
-	return m.layoutLazy(u, gtx, trigger, func() []menuItem { return u.navMenu(dir) })
+	return m.LayoutLazy(&u.Menus, gtx, trigger, func() []menus.MenuItem { return u.navMenu(dir) })
 }
 
 func (v *titleBarView) navButtons(u *UI) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if v.navBack.Clicked(gtx) {
-			u.navGo(core.NavigateBack{})
+			u.NavGo(core.NavigateBack{})
 		}
 		if v.navForward.Clicked(gtx) {
-			u.navGo(core.NavigateForward{})
+			u.NavGo(core.NavigateForward{})
 		}
 		back, forward := u.state.CanNavigate(-1), u.state.CanNavigate(1)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.navButton(gtx, &v.navBack, &v.navBackTip, &v.navBackMenu, -1, "btn:nav-back", u.icons.navBack, back, keymap.NavigateBack, u.navStep(-1))
+				return u.navButton(gtx, &v.navBack, &v.navBackTip, &v.navBackMenu, -1, "btn:nav-back", u.icons.NavBack, back, keymap.NavigateBack, u.navStep(-1))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.navButton(gtx, &v.navForward, &v.navForwardTip, &v.navForwardMenu, 1, "btn:nav-forward", u.icons.navForward, forward, keymap.NavigateForward, u.navStep(1))
+				return u.navButton(gtx, &v.navForward, &v.navForwardTip, &v.navForwardMenu, 1, "btn:nav-forward", u.icons.NavForward, forward, keymap.NavigateForward, u.navStep(1))
 			}),
 		)
 	}
 }
 
-func (u *UI) navFrom() string {
+func (u *UI) NavFrom() string {
 	behind := u.state.Nav.Behind(1)
 	if len(behind) == 0 {
 		return ""

@@ -16,8 +16,12 @@ package notify
 //- (void)userNotificationCenter:(UNUserNotificationCenter *)center
 //    didReceiveNotificationResponse:(UNNotificationResponse *)response
 //             withCompletionHandler:(void (^)(void))done {
+//	NSString *ident = response.notification.request.identifier;
 //	if ([response.actionIdentifier isEqualToString:UNNotificationDefaultActionIdentifier]) {
-//		bentoNotificationClicked((char *)response.notification.request.identifier.UTF8String);
+//		bentoNotificationClicked((char *)ident.UTF8String);
+//	} else if (![response.actionIdentifier isEqualToString:UNNotificationDismissActionIdentifier]) {
+//		NSString *click = [NSString stringWithFormat:@"%@#%@", ident, response.actionIdentifier];
+//		bentoNotificationClicked((char *)click.UTF8String);
 //	}
 //	done();
 //}
@@ -54,11 +58,34 @@ package notify
 //		}
 //	}];
 //}
-//static void bentoNotificationsPost(const char *ident, const char *title, const char *subtitle, const char *body) {
+//static NSMutableDictionary<NSString *, UNNotificationCategory *> *bentoCategories;
+//static NSString *bentoCategory(NSString *actionID, NSString *actionTitle) {
+//	NSString *cid = [NSString stringWithFormat:@"bento.%@.%@", actionID, actionTitle];
+//	@synchronized ([UNUserNotificationCenter class]) {
+//		if (bentoCategories == nil) {
+//			bentoCategories = [NSMutableDictionary new];
+//		}
+//		if (bentoCategories[cid] == nil) {
+//			UNNotificationAction *action = [UNNotificationAction actionWithIdentifier:actionID
+//			                                                                    title:actionTitle
+//			                                                                  options:UNNotificationActionOptionForeground];
+//			bentoCategories[cid] = [UNNotificationCategory categoryWithIdentifier:cid
+//			                                                              actions:@[action]
+//			                                                    intentIdentifiers:@[]
+//			                                                              options:UNNotificationCategoryOptionNone];
+//			[[UNUserNotificationCenter currentNotificationCenter] setNotificationCategories:[NSSet setWithArray:bentoCategories.allValues]];
+//		}
+//	}
+//	return cid;
+//}
+//static void bentoNotificationsPost(const char *ident, const char *title, const char *subtitle, const char *body, const char *actionID, const char *actionTitle) {
 //	UNMutableNotificationContent *content = [UNMutableNotificationContent new];
 //	content.title = [NSString stringWithUTF8String:title];
 //	content.subtitle = [NSString stringWithUTF8String:subtitle];
 //	content.body = [NSString stringWithUTF8String:body];
+//	if (actionID[0] != 0) {
+//		content.categoryIdentifier = bentoCategory([NSString stringWithUTF8String:actionID], [NSString stringWithUTF8String:actionTitle]);
+//	}
 //	NSString *identifier = [NSString stringWithUTF8String:ident];
 //	UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:identifier
 //	                                                                  content:content
@@ -129,13 +156,13 @@ func (n *NativeToaster) Toast(t Toast) error {
 		e.Result = "native"
 	}
 	native.log.Load().Record(e)
-	cs := []*C.char{C.CString(t.ID), C.CString(t.Title), C.CString(t.Subtitle), C.CString(t.Body)}
+	cs := []*C.char{C.CString(t.ID), C.CString(t.Title), C.CString(t.Subtitle), C.CString(t.Body), C.CString(t.Action.ID), C.CString(t.Action.Title)}
 	defer func() {
 		for _, c := range cs {
 			C.free(unsafe.Pointer(c))
 		}
 	}()
-	C.bentoNotificationsPost(cs[0], cs[1], cs[2], cs[3])
+	C.bentoNotificationsPost(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5])
 	return nil
 }
 

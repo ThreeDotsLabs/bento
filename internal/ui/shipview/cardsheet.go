@@ -1,0 +1,315 @@
+package shipview
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+
+	"gioui.org/layout"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type CardSheetOpts struct {
+	ID     string
+	Home   uiview.HomeKind
+	Head   *uiview.AskHeadParts
+	Deaf   bool
+	Lit    string
+	InCard bool
+	Keys   func(gtx layout.Context)
+}
+
+const (
+	cardDotLarger   = "large"
+	cardDotClose    = "close"
+	cardDotShowIn   = "show-in-settings"
+	cardDotKeyboard = "ask:keyboard"
+	cardMoreSession = "concierge-allow-session"
+)
+
+func (u *ShipView) SheetTitle(card core.ApprovalCard, overview bool) (string, bool) {
+	if !u.sentenced(card) {
+		return u.CardTitle(card), u.State().CardWidens(card)
+	}
+	who := u.cardWho(card)
+	if overview {
+		who = ""
+	}
+	return u.State().CardSentence(card, who, u.cardLogin())
+}
+
+func (u *ShipView) sentenced(card core.ApprovalCard) bool {
+	switch {
+	case !card.Open(), card.Revising(), card.Ask:
+		return false
+	case card.MCP && len(card.Items) == 1:
+		return false
+	case card.InterruptedByUser && card.Caller == core.CallerConcierge:
+		return false
+	}
+	return true
+}
+
+func (u *ShipView) cardWho(card core.ApprovalCard) string {
+	if card.Caller == core.CallerConcierge {
+		return "The Concierge"
+	}
+	if who := u.CardCallee(card); who != "the agent" {
+		return who
+	}
+	return "The agent"
+}
+
+func (u *ShipView) cardLogin() string {
+	if u.Pulls() == nil {
+		return ""
+	}
+	return u.Pulls().GitHubAuth().Login
+}
+
+func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, o CardSheetOpts, well layout.Widget) layout.Dimensions {
+	w := u.CardWidgets(card.ID)
+	_, batch := u.CardBatch(card)
+	foot := u.CardFootButtons(card, w, batch, newer, gtx.Now)
+	cid := "card:" + string(card.Caller)
+	title, caution := u.SheetTitle(card, o.Home == uiview.HomeOverview || o.InCard)
+	titleID := o.ID + ":title"
+	if o.Home == uiview.HomeAsk {
+		titleID = cid + ":title"
+	}
+	a := asksheet.Ask{ID: o.ID, TitleID: titleID, Title: title, Caution: caution, Reason: card.Reason(), Deaf: o.Deaf, Lit: o.Lit, Well: well,
+		Dots: w.dots[:0], More: w.more[:0]}
+	behind := newer.ID != ""
+	var no string
+	for _, b := range foot {
+		switch {
+		case b.Name == "reject":
+			a.No = asksheet.Button{ID: cid + ":reject", Label: b.Label, Off: b.Why, Click: b.Click}
+			no = b.Label
+		case b.Name == "approve" && batch > 0:
+			a.More = append(a.More, asksheet.Item{ID: cid + ":approve", Label: b.Label, Line: b.Why, Off: b.Why != ""})
+		case b.Name == "send" || b.Name == "approve" && batch == 0:
+			kind := kit.ButtonPlain
+			if b.Primary {
+				kind = kit.ButtonPrimary
+			}
+			a.Yes = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kind, Off: b.Why, Click: b.Click}
+			if b.Chord {
+				a.Yes.Chord, a.Yes.ChordOff = u.BarChord(), o.Home == uiview.HomeAsk && u.ShipTermLineTyped(card.Caller)
+			}
+		default:
+			item := asksheet.Item{ID: cid + ":" + b.Name, Label: b.Label, Line: kit.CmpOr(b.Why, b.Tip), Off: b.Why != ""}
+			if b.Name == "review-settings" {
+				item.Hint = u.Hint(keymap.ReviewProposal)
+			}
+			a.Dots = append(a.Dots, item)
+		}
+	}
+	if o.Home == uiview.HomeAsk && u.State().CardPreparing(card) && a.Yes.Off == "" && a.Yes.Label != "" {
+		a.Yes.Off = uiview.UpperFirst(u.CardCallee(card)) + " is " + core.PreparingWords(card) + " this card: it asks when it is done"
+	}
+	wt := card.ShipFor()
+	if a.Yes.Label != "" && batch == 0 {
+		avail := gtx.Constraints.Max.X - gtx.Dp(26+2*theme.Pad+26) - u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, "⌘↩")
+		before := []string{no}
+		if wt != "" {
+			before = append(before, uiview.ShipReviewLabel)
+		}
+		a.Yes.Label, _ = u.shipFit(gtx, avail, before, card.ActionLabel(), card.ShortActionLabel(), "")
+		if offer, ok := u.State().SessionAllowOffer(card); ok && card.Blocked() == "" && !behind {
+			a.More = append(a.More, asksheet.Item{ID: cardMoreSession, Label: offer.Label,
+				Line: offer.Words.Line() + " " + uiview.UpperFirst(offer.Words.Not) + ".", Caution: true})
+		}
+	}
+	if wt != "" && a.Yes.Label != "" {
+		a.Other = a.Yes
+		a.Other.Kind, a.Other.Chord, a.Other.ChordOff = kit.ButtonPlain, "", false
+		a.Yes = asksheet.Button{ID: cid + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Kind: a.Yes.Kind, Chord: a.Yes.Chord, ChordOff: a.Yes.ChordOff}
+	}
+	a.Dots = u.sideItems(card, cid, a.Dots)
+	if _, ok := firstSetting(card); ok || hasRule(card) {
+		a.Dots = append(a.Dots, asksheet.Item{ID: cid + ":" + cardDotShowIn, Label: "Show in Settings"})
+	}
+	for i, it := range card.Items {
+		if !githubRow(it.Kind) || it.Param("number") == "" {
+			continue
+		}
+		label := "Open #" + it.Param("number")
+		if it.Param("thread") != "" {
+			label = "Open the Thread on #" + it.Param("number")
+		} else if slices.ContainsFunc(card.Items[:i], func(o core.ApprovalItem) bool {
+			return githubRow(o.Kind) && o.Param("thread") == "" && o.Param("number") == it.Param("number")
+		}) {
+			continue
+		}
+		a.Dots = append(a.Dots, asksheet.Item{ID: cid + ":row:" + string(it.ID) + ":open-thread", Label: label})
+	}
+	switch o.Home {
+	case uiview.HomeColumn, uiview.HomeAsk:
+		if wt == "" {
+			a.Dots = append(a.Dots, asksheet.Item{ID: cid + ":" + cardDotLarger, Label: "Show Larger"})
+		}
+	case uiview.HomeSheet:
+		a.Dots = append(a.Dots, asksheet.Item{ID: o.ID + ":" + cardDotClose, Label: "Close"})
+	}
+	if o.Keys != nil {
+		a.Dots = append(a.Dots, asksheet.Item{ID: cardDotKeyboard, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	}
+	if o.Head != nil {
+		a.Then = o.Head.Then
+		a.Fold = o.Head.Fold != nil
+	}
+	for _, b := range foot {
+		if (b.Name == "approve" || b.Name == "reject" || b.Name == "send") && b.Click != nil && b.Click.Clicked(gtx) {
+			w.Press = b.Name
+		}
+	}
+	w.dots, w.more = a.Dots, a.More
+	dims, press := w.Sheet.Layout(u.MenusOf(), gtx, &a)
+	if press.Kind == asksheet.PressYes && wt != "" {
+		u.ReviewShip(card, o.InCard)
+	} else if press.Kind != asksheet.PressNone {
+		u.cardSheetPress(gtx, card, o, press, foot)
+	}
+	return dims
+}
+
+func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o CardSheetOpts, press asksheet.Press, foot []uiview.FootButton) {
+	w := u.CardWidgets(card.ID)
+	cid := "card:" + string(card.Caller)
+	switch press.Kind {
+	case asksheet.PressThen:
+		if o.Head != nil && o.Head.Pick != nil {
+			o.Head.Pick(press.ID)
+		}
+	case asksheet.PressFold:
+		if o.Head != nil && o.Head.Fold != nil {
+			o.Head.Fold()
+		}
+	case asksheet.PressMore:
+		switch press.ID {
+		case cid + ":approve":
+			w.Press = "approve"
+			u.WakeAt(gtx.Now)
+		case cardMoreSession:
+			if card.Open() && card.Blocked() == "" && !o.Deaf {
+				u.Sink().Push(core.ApproveCard{CardID: card.ID, AllowSession: true, At: gtx.Now})
+			}
+		}
+	case asksheet.PressDots:
+		if row := openThreadOf(press.ID); row != "" {
+			for _, it := range card.Items {
+				n, _ := strconv.Atoi(it.Param("number"))
+				if string(it.ID) != row || n == 0 {
+					continue
+				}
+				if wt, ok := u.rowPRWorktree(card, it); ok {
+					u.Sink().Push(core.OpenPR{WorktreeID: wt, Number: n, As: core.TabPR, At: core.ID(it.Param("thread"))})
+				}
+			}
+			return
+		}
+		switch press.ID {
+		case cid + ":" + cardDotLarger:
+			if !o.Deaf {
+				u.Sink().Push(core.SetCardLarge{CardID: card.ID, Large: true})
+			}
+		case o.ID + ":" + cardDotClose:
+			w.Open = false
+			u.Sink().Push(core.SetCardLarge{CardID: card.ID, Large: false})
+		case cid + ":" + cardDotShowIn:
+			if ch, ok := firstSetting(card); ok {
+				u.ShowSettingRow(ch)
+			} else if open, ok := firstRule(card); ok {
+				u.OpenPermissions(open)
+			}
+		case cid + ":" + cardDotForTeam, cid + ":" + cardDotForYou:
+			side := core.SideTeam
+			if press.ID == cid+":"+cardDotForYou {
+				side = core.SideYou
+			}
+			if rows := u.sideRows(card, side); len(rows) > 0 && card.Open() {
+				u.Sink().Push(core.SwitchCardSide{CardID: card.ID, Items: rows, Side: side})
+			}
+		case cardDotKeyboard:
+			if o.Keys != nil {
+				o.Keys(gtx)
+			}
+		default:
+			name := strings.TrimPrefix(press.ID, cid+":")
+			if i := slices.IndexFunc(foot, func(b uiview.FootButton) bool { return b.Name == name }); i >= 0 && foot[i].Why == "" {
+				b := foot[i]
+				switch {
+				case b.Do != nil:
+					b.Do()
+				default:
+					w.Press = b.Name
+					u.WakeAt(gtx.Now)
+				}
+			}
+		}
+	}
+}
+
+func githubRow(k core.ApprovalKind) bool {
+	switch k {
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview:
+		return true
+	}
+	return false
+}
+
+func (u *ShipView) rowPRWorktree(card core.ApprovalCard, it core.ApprovalItem) (core.ID, bool) {
+	if _, wt, _, ok := u.State().Pane(card.Caller); ok {
+		return wt.ID, true
+	}
+	if sp, ok := u.State().Space(core.ID(it.Param("space"))); ok && len(sp.Worktrees) > 0 {
+		return sp.Worktrees[0].ID, true
+	}
+	return "", false
+}
+
+func openThreadOf(id string) string {
+	rest, ok := strings.CutSuffix(id, ":open-thread")
+	if !ok {
+		return ""
+	}
+	if i := strings.LastIndex(rest, ":row:"); i >= 0 {
+		return rest[i+len(":row:"):]
+	}
+	return ""
+}
+
+func hasRule(card core.ApprovalCard) bool {
+	_, ok := firstRule(card)
+	return ok
+}
+
+func firstRule(card core.ApprovalCard) (core.OpenPermissions, bool) {
+	for _, it := range card.Items {
+		if it.Kind != core.KindPermission || it.Off {
+			continue
+		}
+		open := core.OpenPermissions{Server: it.Param("server"), Tool: it.Param("tool")}
+		if it.Param("where") != "everywhere" {
+			open.SpaceID = core.ID(it.Param("space"))
+		}
+		return open, true
+	}
+	return core.OpenPermissions{}, false
+}
+
+func firstSetting(card core.ApprovalCard) (core.SettingChange, bool) {
+	for _, it := range card.Items {
+		if ch, ok := core.SettingChangeOf(it); ok && !it.Off {
+			return ch, true
+		}
+	}
+	return core.SettingChange{}, false
+}

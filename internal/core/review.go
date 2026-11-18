@@ -171,17 +171,20 @@ const (
 )
 
 type OutboxItem struct {
-	ID          ID        `json:"id"`
-	WorktreeID  ID        `json:"worktreeId"`
-	ThreadIDs   []ID      `json:"threadIds"`
-	Instruction string    `json:"instruction,omitempty"`
-	Text        string    `json:"text,omitempty"`
-	CardID      ID        `json:"cardId,omitempty"`
-	Late        bool      `json:"late,omitempty"`
-	Note        bool      `json:"note,omitempty"`
-	Now         bool      `json:"now,omitempty"`
-	Forced      bool      `json:"forced,omitempty"`
-	Created     time.Time `json:"created"`
+	ID          ID            `json:"id"`
+	WorktreeID  ID            `json:"worktreeId"`
+	ThreadIDs   []ID          `json:"threadIds"`
+	Instruction string        `json:"instruction,omitempty"`
+	Text        string        `json:"text,omitempty"`
+	Images      []PromptImage `json:"images,omitempty"`
+	CardID      ID            `json:"cardId,omitempty"`
+	Late        bool          `json:"late,omitempty"`
+	Note        bool          `json:"note,omitempty"`
+	Now         bool          `json:"now,omitempty"`
+	Forced      bool          `json:"forced,omitempty"`
+	PR          int           `json:"pr,omitempty"`
+	Created     time.Time     `json:"created"`
+	Delivering  bool          `json:"-"`
 }
 
 func OutboxNoun(items []OutboxItem) (one, many string) {
@@ -339,6 +342,10 @@ type OutboxDelivered struct {
 	ItemIDs []ID
 }
 
+type OutboxDelivering struct {
+	AgentID, ItemID ID
+}
+
 type AgentSetActivity struct {
 	AgentID   ID
 	Activity  string
@@ -394,6 +401,7 @@ func (RemoveOutboxItem) isCommand()    {}
 func (SendOutboxNow) isCommand()       {}
 func (SetAgentUnsent) isCommand()      {}
 func (OutboxDelivered) isCommand()     {}
+func (OutboxDelivering) isCommand()    {}
 func (AgentSetActivity) isCommand()    {}
 func (AgentSetRunning) isCommand()     {}
 func (AgentReady) isCommand()          {}
@@ -871,6 +879,7 @@ func (a *applier) applyReview(cmd Command) error {
 		for _, it := range ag.Outbox {
 			if it.ID == c.ItemID {
 				a.backToBatch(it.WorktreeID, it.ThreadIDs)
+				a.unsentPR(ag, it)
 			}
 		}
 		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.ID == c.ItemID })
@@ -899,6 +908,17 @@ func (a *applier) applyReview(cmd Command) error {
 		}
 		ag.OutboxHeld = false
 		a.emit(OutboxChanged{ag.ID})
+		return nil
+	case OutboxDelivering:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		for i := range ag.Outbox {
+			if ag.Outbox[i].ID == c.ItemID {
+				ag.Outbox[i].Delivering = true
+			}
+		}
 		return nil
 	case OutboxDelivered:
 		ag := a.s.agent(c.AgentID)
@@ -1124,9 +1144,12 @@ func (s *State) Upgrade() {
 		s.Sandboxing.InstallID = NewSessionID()[:8]
 	}
 	s.upgradeShipViews()
+	s.upgradeBeta()
 	s.upgradeCommitSteps()
 	s.upgradeMergeNeeds()
 	s.fitUsageShares()
+	s.weighByTokens()
+	s.relearnRates()
 	for si := range s.Spaces {
 		for wi := range s.Spaces[si].Worktrees {
 			if ch := &s.Spaces[si].Worktrees[wi].Changes; ch.Pinned != nil {
@@ -1424,4 +1447,28 @@ func (a *applier) clock() time.Time {
 		return a.now
 	}
 	return Now()
+}
+
+func (it OutboxItem) Movable() bool { return it.CardID == "" && !it.Late && !it.Note }
+
+func (a *applier) moveOutbox(from, to ID) {
+	src, dst := a.s.agent(from), a.s.agent(to)
+	if src == nil || dst == nil {
+		return
+	}
+	var kept []OutboxItem
+	for _, it := range src.Outbox {
+		if it.Movable() {
+			dst.Outbox = append(dst.Outbox, it)
+			if h, ok := a.s.PRHandled[it.WorktreeID]; ok && it.PR > 0 && h.Number == it.PR && h.To == from {
+				h.To = to
+				a.s.PRHandled[it.WorktreeID] = h
+			}
+		} else {
+			kept = append(kept, it)
+		}
+	}
+	src.Outbox = kept
+	a.emit(OutboxChanged{src.ID})
+	a.emit(OutboxChanged{dst.ID})
 }

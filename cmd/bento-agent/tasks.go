@@ -217,7 +217,7 @@ func copyTree(from, to string, uid, gid int, skip map[string]bool) error {
 	})
 }
 
-func sharedHome(home string, h sandbox.BootHome) error {
+func sharedHome(home string, h sandbox.BootHome, patience time.Duration) error {
 	claude := filepath.Join(home, ".claude")
 	host := filepath.Join(home, ".claude-host")
 	lock, err := os.OpenFile(filepath.Join(claude, ".entrypoint.lock"), os.O_CREATE|os.O_RDWR, 0o600)
@@ -250,7 +250,7 @@ func sharedHome(home string, h sandbox.BootHome) error {
 	_ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 
 	target := filepath.Join(home, ".claude.json")
-	b, err := readJSON(filepath.Join(home, ".claude.json.host"), 2*time.Second)
+	b, err := readJSON(filepath.Join(home, ".claude.json.host"), patience)
 	switch {
 	case err == nil:
 		if err := writeFile(sandbox.BootFile{Path: target, Mode: 0o600, Content: string(b)}); err != nil {
@@ -264,6 +264,8 @@ func sharedHome(home string, h sandbox.BootHome) error {
 	}
 	return mergeClaudeJSON(target, `{"tipsHistory":{"terminal-setup":99999999}}`+"\n")
 }
+
+const claudeJSONPatience = 2 * time.Second
 
 func readJSON(path string, patience time.Duration) ([]byte, error) {
 	deadline := time.Now().Add(patience)

@@ -12,6 +12,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 type pathSeg struct {
@@ -297,12 +298,12 @@ func mustVector(d string, box float32) vectorGlyph {
 	return vectorGlyph{segs: segs, box: box}
 }
 
-func (g vectorGlyph) layout(gtx layout.Context, size int, c colour) layout.Dimensions {
+func (g vectorGlyph) layout(gtx layout.Context, size int, c kit.Colour) layout.Dimensions {
 	paint.FillShape(gtx.Ops, c, clip.Outline{Path: g.path(gtx, size, false)}.Op())
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
-func (g vectorGlyph) stroke(gtx layout.Context, size int, width float32, c colour) layout.Dimensions {
+func (g vectorGlyph) stroke(gtx layout.Context, size int, width float32, c kit.Colour) layout.Dimensions {
 	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: g.path(gtx, size, true), Width: width}.Op())
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }

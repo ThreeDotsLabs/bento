@@ -33,6 +33,26 @@ func (d PRDraft) Gave(field string) string {
 	return ""
 }
 
+const ParamAttachments = "attachments"
+
+const ParamAttachmentsIn = "attachments_in"
+
+func AttachmentsOf(it ApprovalItem) []string {
+	return SplitAttachments(it.Param(ParamAttachments))
+}
+
+func SplitAttachments(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func JoinAttachments(paths []string) string { return strings.Join(paths, "\n") }
+
 var PRDraftFields = []string{"title", "body", "base", "draft", "reviewers"}
 
 func Logins(s string) []string {
@@ -48,7 +68,7 @@ func Logins(s string) []string {
 
 func PRDraftOf(it ApprovalItem) PRDraft {
 	d := PRDraft{Title: it.Param("title"), Body: it.Param("body"), Base: it.Param("base"),
-		Draft: it.Param("draft") == "true", Reviewers: Logins(it.Param("reviewers"))}
+		Draft: it.Param("draft") == "true", Reviewers: Logins(it.Param("reviewers")), Attachments: AttachmentsOf(it)}
 	for _, k := range []string{"title", "body"} {
 		if v, ok := it.Proposed[k]; ok {
 			if d.Proposed == nil {
@@ -70,7 +90,10 @@ func (a *applier) syncPRDraft(card *ApprovalCard, it *ApprovalItem) {
 	}
 	d := PRDraftOf(*it)
 	if old := wt.PR.Draft; old != nil {
-		d.By, d.At, d.Took, d.Commits, d.Attachments = old.By, old.At, old.Took, old.Commits, old.Attachments
+		d.By, d.At, d.Took, d.Commits = old.By, old.At, old.Took, old.Commits
+		if _, own := it.Params[ParamAttachments]; !own {
+			d.Attachments = old.Attachments
+		}
 	}
 	if d.By == "" {
 		d.By = card.CallerName

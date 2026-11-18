@@ -49,6 +49,10 @@ func (s *State) TurnOf(ag *Agent) Turn {
 		case WaitRead:
 			r, _ := s.readOf(ag.PaneID)
 			t.Read, t.Since = true, r.At
+		case WaitHold:
+			if !s.holdRepresents(ag) {
+				return Turn{}
+			}
 		}
 		return t
 	}
@@ -101,6 +105,23 @@ func (c DeckCard) ComesForward() bool {
 }
 
 func (c DeckCard) Shell() bool { return c.Turn.Why == ResultShell && c.AgentID == "" }
+
+type DeckCounts struct{ Asks, Finished, Interrupted, Failed int }
+
+func (n *DeckCounts) Count(cards []DeckCard) {
+	for _, c := range cards {
+		switch {
+		case c.Asks():
+			n.Asks++
+		case c.Turn.Why == ResultCut:
+			n.Interrupted++
+		case c.Shell():
+			n.Failed++
+		default:
+			n.Finished++
+		}
+	}
+}
 
 func (s *State) Deck() []DeckCard { return s.AppendDeck(nil) }
 

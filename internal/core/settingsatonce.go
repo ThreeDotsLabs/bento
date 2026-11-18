@@ -35,6 +35,32 @@ type NoteChangesAtOnce struct {
 type UndoSettingsChanges struct {
 	IDs     []ID
 	Restore []Command
+	AtOnce  bool
+}
+
+type AtOnceRecord struct {
+	What   string `json:"what"`
+	Many   bool   `json:"many,omitempty"`
+	Space  ID     `json:"space,omitempty"`
+	Change ID     `json:"change,omitempty"`
+	Undone bool   `json:"undone,omitempty"`
+}
+
+func (r AtOnceRecord) Words() (what, line string) {
+	if r.Undone {
+		if r.Many {
+			return r.What + ", undone.", "They are back as they were; History keeps both."
+		}
+		return r.What + ", undone.", "It is back as it was; History keeps both."
+	}
+	if r.Many {
+		return r.What + ", at once.", "The Undo is over; History keeps them."
+	}
+	return r.What + ", at once.", "The Undo is over; History keeps it."
+}
+
+func (r AtOnceRecord) History() OpenSettingsHistory {
+	return OpenSettingsHistory{Space: r.Space, Change: r.Change}
 }
 
 type OpenSettingsHistory struct {
@@ -69,6 +95,11 @@ func (a *applier) applyAtOnce(cmd Command) error {
 			if err := a.apply(r); err != nil {
 				return err
 			}
+		}
+		if rec := a.s.Concierge.AtOnce; c.AtOnce && rec != nil {
+			undone := *rec
+			undone.Undone = true
+			a.s.Concierge.AtOnce = &undone
 		}
 		return nil
 	case OpenSettingsHistory:
@@ -110,8 +141,9 @@ func (a *applier) joinAtOnce(add func(run *AtOnceRun)) error {
 	}
 	add(run)
 	run.Last = a.now
-	n := a.s.atOnceNotice(run)
+	n, rec := a.s.atOnceNotice(run)
 	n.Until = a.now.Add(AtOnceFor)
+	a.s.Concierge.AtOnce = &rec
 	if i < 0 {
 		return a.apply(AddNotice{Notice: n})
 	}
@@ -125,7 +157,7 @@ type atOnceRow struct {
 	first, last SettingsChange
 }
 
-func (s *State) atOnceNotice(run *AtOnceRun) Notice {
+func (s *State) atOnceNotice(run *AtOnceRun) (Notice, AtOnceRecord) {
 	var rows []*atOnceRow
 	byRow := map[[3]string]*atOnceRow{}
 	for _, id := range run.Changes {
@@ -166,13 +198,18 @@ func (s *State) atOnceNotice(run *AtOnceRun) Notice {
 		restore = append(restore, t.Restore)
 		at(t.Space)
 	}
+	var rec AtOnceRecord
 	switch {
 	case len(lines) == 0:
 	case len(rows) == 1 && len(run.TookBack) == 0:
 		n.Title = "The Concierge changed " + lines[0]
+		rec.What = lines[0]
+		said := []string{landedWords(rows[0].last) + " It loosens nothing, so it didn't ask."}
+		blocks = append(said, blocks...)
 	case len(rows) == 0 && len(run.TookBack) == 1:
 		t := run.TookBack[0]
 		n.Title = "The Concierge took back: " + t.sentence()
+		rec.What = "Took back: " + t.sentence()
 		blocks = []string{t.Holds}
 		if why := strings.TrimSpace(t.Why); why != "" {
 			blocks = []string{"“" + why + "”", t.Holds}
@@ -186,6 +223,7 @@ func (s *State) atOnceNotice(run *AtOnceRun) Notice {
 			did = append(did, "took back "+count(len(run.TookBack), "grant", "grants"))
 		}
 		n.Title = "The Concierge " + strings.Join(did, " and ")
+		rec.What, rec.Many = upperFirst(strings.Join(did, " and ")), true
 		shown := lines
 		if more := len(lines) - AtOnceLines; more > 0 {
 			shown = append(slices.Clone(lines[:AtOnceLines]), fmt.Sprintf("and %d more: History lists them", more))
@@ -204,10 +242,26 @@ func (s *State) atOnceNotice(run *AtOnceRun) Notice {
 		last = run.Changes[len(run.Changes)-1]
 	}
 	n.Actions = []NoticeAction{
-		{Label: "Undo", Cmd: UndoSettingsChanges{IDs: undo, Restore: restore}},
-		{Label: "History ›", Cmd: OpenSettingsHistory{Space: space, Change: last}, Plain: true},
+		{Label: "Undo", Cmd: UndoSettingsChanges{IDs: undo, Restore: restore, AtOnce: true}},
+		{Label: "Show in History", Cmd: OpenSettingsHistory{Space: space, Change: last}, Plain: true, InDots: true},
 	}
-	return n
+	rec.Space, rec.Change = space, last
+	return n, rec
+}
+
+func landedWords(c SettingsChange) string {
+	if c.ThisMac() {
+		return "On this Mac."
+	}
+	switch c.Side {
+	case SideYou:
+		return "In " + c.SpaceName + ", for you."
+	case SideTeam:
+		return "In " + c.SpaceName + ", for the team."
+	case SideMac:
+		return "In " + c.SpaceName + ", on this Mac."
+	}
+	return "In " + c.SpaceName + "."
 }
 
 func (t TookBack) sentence() string {

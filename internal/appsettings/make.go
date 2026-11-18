@@ -28,8 +28,10 @@ func choiceRow(key, page, label, help string, effect Effect, dir change, choices
 	return pick(false, key, page, label, help, effect, dir, choices, get, cmd)
 }
 
-func defaultChoiceRow(key, page, label, help string, effect Effect, dir change, choices []Choice, get func(*core.State) string, cmd func(*core.State, string) core.Command) Row {
-	return pick(true, key, page, label, help, effect, emptyIsDefault(dir), choices, get, cmd)
+func defaultChoiceRow(key, page, label, help string, effect Effect, dir change, choices []Choice, empty string, get func(*core.State) string, cmd func(*core.State, string) core.Command) Row {
+	r := pick(true, key, page, label, help, effect, emptyIsDefault(dir), choices, get, cmd)
+	r.words = func(v string) (string, bool) { return empty, strings.TrimSpace(v) == "" }
+	return r
 }
 
 func emptyIsDefault(dir change) change {

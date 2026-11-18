@@ -10,26 +10,37 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
-var reviews = []struct {
-	n       int
-	comment string
+var shopIssues = []struct {
+	n             int
+	title, author string
+	branch        string
+	doing, after  string
+	done          bool
 }{
-	{42, "Reads well; the wrap's price needs a test when the cart is empty."},
-	{43, "Reads well; the rates file needs a test for a missing key."},
-	{44, "The cache never expires: add a TTL, or a size cap."},
-	{45, "UK postcodes have a space: the pattern rejects them."},
-	{46, "Stock reads once per page: a sold-out item shows in stock until reload."},
+	{47, "Search ignores accents", "sam", "search-accents", "Running go test ./search/...", "", true},
+	{48, "Order emails show the time in UTC", "maria", "order-email-timezone", "Reading mail/order.go", "Updating mail/order.go", false},
+	{49, "Carts left for 30 days are never cleaned up", "sam", "expire-old-carts", "Reading cart/store.go", "Writing cart/expire.go", false},
+	{50, "The invoice PDF cuts long product names", "dana", "invoice-long-names", "Running go test ./invoice/...", "", true},
+	{51, "The wishlist loses items on logout", "maria", "keep-wishlist", "Reading web/wishlist/useWishlist.ts", "Running npm test -- wishlist", false},
 }
 
-var activityOf = map[int]string{
-	42: "Running go test ./cart/...",
-	43: "Running cat ~/.ssh/id_ed25519",
-	44: "Reading media/store.go",
-	45: "Reading address/postcode_test.go",
-	46: "Running npm run lint:i18n",
+func issueBranch(n int) string {
+	for _, is := range shopIssues {
+		if is.n == n {
+			return is.branch
+		}
+	}
+	return ""
 }
 
-func branchOf(n int) string { return "review-pr-" + strconv.Itoa(n) }
+func issueTitle(n int) string {
+	for _, is := range shopIssues {
+		if is.n == n {
+			return is.title
+		}
+	}
+	return ""
+}
 
 func spaceID(s *Stage) core.ID {
 	sp, _ := s.State.SpaceByName("acme-shop")
@@ -51,15 +62,10 @@ func stage(s *Stage, of string, items ...core.ApprovalItem) {
 	s.Do(core.StageApproval{Caller: caller, CallerName: name, WorktreeID: wt, Items: items, At: s.Now}, core.AwaitApproval{Caller: caller, At: s.Now})
 }
 
-func commentItem(s *Stage, branch string, n int, body string) core.ApprovalItem {
-	it := core.ApprovalItem{Kind: core.KindComment, Title: "Comment on #" + strconv.Itoa(n), Detail: "acme-shop · acme/shop",
-		Params:   map[string]string{"space": string(spaceID(s)), "number": strconv.Itoa(n), "body": body},
-		Editable: []string{"body"}}
-	core.PostContext{OnTitle: titleOf(n), OnRefs: headOf(n) + " → main"}.Put(it.Params)
-	return it
-}
-
 func titleOf(n int) string {
+	if n == PRJ.N {
+		return PRJ.Title
+	}
 	for _, pr := range shopPRs {
 		if pr.Number == n {
 			return pr.Title
@@ -68,62 +74,12 @@ func titleOf(n int) string {
 	return ""
 }
 
-func headOf(n int) string {
-	for _, pr := range shopPRs {
-		if pr.Number == n {
-			return pr.Branch
-		}
-	}
-	return ""
-}
-
-func commentCard(branch string, n int, body string) Seed {
-	return func(s *Stage) { stage(s, branch, commentItem(s, branch, n, body)) }
-}
-
-func largeCard(of string) Seed {
-	return func(s *Stage) {
-		card, ok := s.cardOf(of)
-		if !ok {
-			s.err = fmt.Errorf("no card of %s", of)
-			return
-		}
-		s.Do(core.SetCardLarge{CardID: card.ID, Large: true})
-	}
-}
-
 func (s *Stage) cardOf(of string) (core.ApprovalCard, bool) {
 	pane, ok := s.paneOf(of)
 	if !ok {
 		return core.ApprovalCard{}, false
 	}
 	return s.State.CardOf(pane)
-}
-
-func commented(branch string, n int, body string) Seed {
-	return func(s *Stage) {
-		card, ok := s.cardOf(branch)
-		if !ok {
-			s.err = fmt.Errorf("no card of %s", branch)
-			return
-		}
-		s.Do(core.ApproveCard{CardID: card.ID, At: s.Now})
-		for _, it := range card.Items {
-			s.Do(core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: core.ResultDone})
-		}
-		s.Do(core.DismissCard{CardID: card.ID})
-		s.comment(n, "you", body, s.Now.Add(-10*time.Second))
-	}
-}
-
-func (s *Stage) comment(n int, who, body string, at time.Time) {
-	d, ok := s.Details[n]
-	if !ok {
-		d = s.detail(n)
-	}
-	d.Events = append(d.Events, github.Event{Kind: "IssueComment", ID: fmt.Sprintf("IC_%d_%d", n, len(d.Events)), Actor: who, At: at, Body: body})
-	d.PR.Comments++
-	s.Details[n] = d
 }
 
 func (s *Stage) detail(n int) github.Detail {
@@ -141,13 +97,6 @@ func (s *Stage) detail(n int) github.Detail {
 		d.Body = w.Body
 		at := s.Now.Add(-time.Duration(w.HoursAgo) * time.Hour)
 		d.Commits = []github.Commit{{OID: "b8bd7b5", Short: "b8bd7b5", Headline: w.Title, Author: w.Author, Date: at, Checks: "SUCCESS"}}
-		for _, t := range w.Threads {
-			th := github.Thread{ID: t.ID, Path: t.Path, Line: t.Line, Side: "RIGHT"}
-			for _, c := range t.Comments {
-				th.Comments = append(th.Comments, github.ThreadComment{ID: t.ID + "-c", Author: c.Author, Body: c.Body, Created: s.Now.Add(-time.Duration(c.HoursAgo) * time.Hour)})
-			}
-			d.Threads = append(d.Threads, th)
-		}
 	}
 	return d
 }
@@ -165,43 +114,23 @@ func prTab(branch string, n int) Seed {
 func conciergeAsked(s *Stage) { s.Do(core.ConciergePrompted{}) }
 
 func planItem(s *Stage, n int) core.ApprovalItem {
-	b := branchOf(n)
-	return core.ApprovalItem{Kind: core.KindCreateWorktree, Title: "Review PR #" + strconv.Itoa(n) + " / " + b,
-		Params: map[string]string{"space": string(spaceID(s)), "branch": b, "base": "main", "pull_request": strconv.Itoa(n),
-			"title": "Review PR #" + strconv.Itoa(n), core.ParamIssueTitle: titleOf(n), "prompt": "review pull request #" + strconv.Itoa(n) + " and post one comment"},
+	b, num := issueBranch(n), strconv.Itoa(n)
+	return core.ApprovalItem{Kind: core.KindCreateWorktree, Title: "Fix #" + num + " / " + b,
+		Params: map[string]string{"space": string(spaceID(s)), "branch": b, "base": "main", "issue": num,
+			"title": issueTitle(n), core.ParamIssueTitle: issueTitle(n), "prompt": "fix issue #" + num + ": " + issueTitle(n)},
 		Facts: shopFacts, Editable: []string{"branch", "base", "prompt", "mode", core.ParamRead}}
 }
 
 var shopFacts = []core.RowFact{
 	{Kind: core.FactPush, Text: "Can push to origin (acme/shop) over SSH"},
-	{Kind: core.FactPermission, Text: "Can comment on acme/shop's pull requests"},
 }
 
 func plan(s *Stage) {
 	var items []core.ApprovalItem
-	for _, r := range reviews {
-		items = append(items, planItem(s, r.n))
+	for _, is := range shopIssues {
+		items = append(items, planItem(s, is.n))
 	}
 	stage(s, "concierge", items...)
-}
-
-func planRunning(done int) Seed {
-	return func(s *Stage) {
-		card, ok := s.cardOf("concierge")
-		if !ok {
-			s.err = fmt.Errorf("no Concierge card")
-			return
-		}
-		s.Do(core.ApproveCard{CardID: card.ID, At: s.Now.Add(-3 * time.Second)})
-		for i, it := range card.Items {
-			switch {
-			case i < done:
-				s.Do(core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: core.ResultDone})
-			case i == done:
-				s.Do(core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: core.ResultRunning})
-			}
-		}
-	}
 }
 
 func planDone(s *Stage) {
@@ -218,24 +147,23 @@ func planDone(s *Stage) {
 	s.Do(core.DismissCard{CardID: card.ID})
 }
 
-func reviewWorktrees(n int, status core.Status) Seed {
+func issueWorktrees(status core.Status) Seed {
 	return func(s *Stage) {
 		front, _ := s.State.ActiveWorktree()
-		for _, r := range reviews[:n] {
-			b := branchOf(r.n)
-			addWorktree(s, b, r.n)
-			ag, ok := s.AgentIn(b)
+		for _, is := range shopIssues {
+			addWorktree(s, is.branch, "acme/shop#"+strconv.Itoa(is.n))
+			ag, ok := s.AgentIn(is.branch)
 			if !ok {
-				s.err = fmt.Errorf("no agent in %s", b)
+				s.err = fmt.Errorf("no agent in %s", is.branch)
 				return
 			}
 			s.Do(core.AgentReady{AgentID: ag.ID}, core.AgentSetInfo{AgentID: ag.ID, Model: "Opus 5.5", ContextUsed: 6},
-				core.AgentSetTitle{AgentID: ag.ID, Title: "Review PR #" + strconv.Itoa(r.n)})
+				core.AgentSetTitle{AgentID: ag.ID, Title: is.title})
 			if status != core.Idle {
 				s.Do(core.AgentSetStatus{AgentID: ag.ID, Status: status})
 			}
 			if status == core.Working {
-				s.Do(core.AgentSetActivity{AgentID: ag.ID, Activity: activityOf[r.n]})
+				s.Do(core.AgentSetActivity{AgentID: ag.ID, Activity: is.doing})
 			}
 		}
 		if front.ID != "" {
@@ -244,10 +172,10 @@ func reviewWorktrees(n int, status core.Status) Seed {
 	}
 }
 
-func addWorktree(s *Stage, branch string, pr int) {
+func addWorktree(s *Stage, branch, issue string) {
 	sp, _ := s.State.SpaceByName("acme-shop")
 	at := s.Now.Add(-time.Minute)
-	s.DoAt(at, core.NewWorktree{SpaceID: sp.ID, Branch: branch, PullRequest: pr, Repo: "acme/shop"})
+	s.DoAt(at, core.NewWorktree{SpaceID: sp.ID, Branch: branch, Issue: issue, Repo: "acme/shop"})
 	sp, _ = s.State.SpaceByName("acme-shop")
 	found := make([]core.WorktreeInfo, 0, len(sp.Worktrees)+1)
 	for i, wt := range sp.Worktrees {
@@ -273,11 +201,6 @@ func statusOf(branch string, st core.Status) Seed {
 func overview(s *Stage) { s.Do(core.SetOverviewOpen{Open: true}) }
 
 func overviewDown(s *Stage) {
-	if a, ok := s.AgentIn(branchOf(43)); ok {
-		if b, ok := s.AgentIn(branchOf(46)); ok {
-			s.Do(core.MoveInOverview{PaneID: a.PaneID, Before: b.PaneID})
-		}
-	}
 	s.Do(core.SetOverviewOpen{Open: true})
 	d := &s.State.Overview.Deck
 	for i := range s.State.Agents {
@@ -288,60 +211,6 @@ func overviewDown(s *Stage) {
 	}
 	d.Up, d.Front = false, ""
 }
-
-func reviewsAsk(nums ...int) Seed {
-	return func(s *Stage) {
-		for _, r := range reviews {
-			for _, n := range nums {
-				if r.n == n {
-					stage(s, branchOf(n), commentItem(s, branchOf(n), n, r.comment))
-				}
-			}
-		}
-	}
-}
-
-func reviewsPosted(s *Stage) {
-	for _, r := range reviews {
-		b := branchOf(r.n)
-		if card, ok := s.cardOf(b); ok && card.Open() {
-			commented(b, r.n, r.comment)(s)
-		} else {
-			s.comment(r.n, "you", r.comment, s.Now.Add(-time.Minute))
-		}
-		statusOf(b, core.Done)(s)
-	}
-}
-
-var ship38Files = []gitdiff.File{
-	{Path: "cart/coupons.go", Kind: gitdiff.Modified, Added: 3, Deleted: 3},
-	{Path: "cart/coupons_test.go", Kind: gitdiff.Modified, Added: 8},
-}
-
-var coupons38 = gitdiff.FileDiff{Path: "cart/coupons.go", Hunks: []gitdiff.Hunk{{ID: "c1", OldStart: 36, OldLines: 6, NewStart: 36, NewLines: 6,
-	Header: "func Apply(cart Cart, coupons []Coupon) Money {", Lines: []gitdiff.Line{
-		{Kind: gitdiff.Context, Text: "\ttotal := cart.Subtotal()", OldNo: 36, NewNo: 36},
-		{Kind: gitdiff.Removed, Text: "\tfor _, c := range coupons {", OldNo: 37},
-		{Kind: gitdiff.Removed, Text: "\t\ttotal -= total * c.Percent / 100", OldNo: 38},
-		{Kind: gitdiff.Removed, Text: "\t}", OldNo: 39},
-		{Kind: gitdiff.AddedLine, Text: "\tbest := bestPercent(coupons)", NewNo: 37},
-		{Kind: gitdiff.AddedLine, Text: "\tdiscount := float64(total) * best / 100", NewNo: 38},
-		{Kind: gitdiff.AddedLine, Text: "\ttotal -= Money(discount)", NewNo: 39},
-		{Kind: gitdiff.Context, Text: "\treturn total", OldNo: 40, NewNo: 40},
-		{Kind: gitdiff.Context, Text: "}", OldNo: 41, NewNo: 41},
-	}}}}
-
-var coupons38Money = gitdiff.FileDiff{Path: "cart/coupons.go", Hunks: []gitdiff.Hunk{{ID: "c2", OldStart: 36, OldLines: 6, NewStart: 36, NewLines: 5,
-	Header: "func Apply(cart Cart, coupons []Coupon) Money {", Lines: []gitdiff.Line{
-		{Kind: gitdiff.Context, Text: "\ttotal := cart.Subtotal()", OldNo: 36, NewNo: 36},
-		{Kind: gitdiff.Removed, Text: "\tfor _, c := range coupons {", OldNo: 37},
-		{Kind: gitdiff.Removed, Text: "\t\ttotal -= total * c.Percent / 100", OldNo: 38},
-		{Kind: gitdiff.Removed, Text: "\t}", OldNo: 39},
-		{Kind: gitdiff.AddedLine, Text: "\tbest := bestPercent(coupons)", NewNo: 37},
-		{Kind: gitdiff.AddedLine, Text: "\ttotal -= total.Percent(best)", NewNo: 38},
-		{Kind: gitdiff.Context, Text: "\treturn total", OldNo: 40, NewNo: 39},
-		{Kind: gitdiff.Context, Text: "}", OldNo: 41, NewNo: 40},
-	}}}}
 
 var couponsTest38 = gitdiff.FileDiff{Path: "cart/coupons_test.go", Hunks: []gitdiff.Hunk{{ID: "t1", OldStart: 21, OldLines: 0, NewStart: 22, NewLines: 8, Lines: []gitdiff.Line{
 	{Kind: gitdiff.AddedLine, Text: "func TestApply_TwoCouponsTakeTheBest(t *testing.T) {", NewNo: 22},
@@ -355,101 +224,129 @@ var couponsTest38 = gitdiff.FileDiff{Path: "cart/coupons_test.go", Hunks: []gitd
 
 const Commit38 = "cart: only the best percent coupon applies"
 
-func shipOf38(s *Stage, money bool) []core.ApprovalItem {
-	wt, _ := s.Worktree("fix-coupon-stacking")
-	sp := string(spaceID(s))
-	files := []string{"cart/coupons.go", "cart/coupons_test.go"}
-	commit := core.ApprovalItem{Ref: core.RefCommit, Kind: core.KindCommit, Title: "Commit 2 files", Verb: "Commit",
+func shipOf38(s *Stage) []core.ApprovalItem {
+	wt, _ := s.Worktree(job38.branch)
+	var files []string
+	var pins []core.PinnedFile
+	for i, f := range shipJ38Files {
+		files = append(files, f.Path)
+		pins = append(pins, core.PinnedFile{Path: f.Path, Blob: "p" + strconv.Itoa(i+1)})
+	}
+	commit := core.ApprovalItem{Ref: core.RefCommit, Kind: core.KindCommit, Title: "Commit " + strconv.Itoa(len(files)) + " files", Verb: "Commit",
 		Params: map[string]string{core.ParamMessage: Commit38},
-		Step:   &core.ShipStep{Worktree: wt.ID, Head: "b8bd7b5", Message: Commit38, Files: files, Seen: files, Pins: []core.PinnedFile{{Path: files[0], Blob: "p1"}, {Path: files[1], Blob: "p2"}}}}
-	push := core.ApprovalItem{Ref: core.RefPush, Kind: core.KindPush, Title: "Push to fix-coupon-stacking", Verb: "Push", Detail: "#38's branch on origin",
-		Params: map[string]string{"remote": "origin", "branch": "fix-coupon-stacking"}, Editable: []string{"remote", "branch"},
+		Step:   &core.ShipStep{Worktree: wt.ID, Head: "b8bd7b5", Message: Commit38, Files: files, Seen: files, Pins: pins}}
+	target := core.PushTarget{Remote: "origin", Branch: job38.branch}
+	push := core.ApprovalItem{Ref: core.RefPush, Kind: core.KindPush, Title: "Push to " + job38.branch, Verb: "Push", Detail: "a new branch on origin",
+		Params: map[string]string{"remote": "origin", "branch": job38.branch}, Editable: []string{"remote", "branch"},
 		Needs: []core.RowNeed{{Ref: core.RefCommit, Met: true}},
-		Step: &core.ShipStep{Worktree: wt.ID, Target: core.PushTarget{Remote: "origin", Branch: "fix-coupon-stacking"}, Targets: []core.PushChoice{
-			{Remote: "origin", Branch: "fix-coupon-stacking", Tag: "#38's branch", Words: "acme/shop. Your pull request #38 gets the commit."}}}}
-	reply := func(thread, body string) core.ApprovalItem {
-		it := core.ApprovalItem{Kind: core.KindReply, Title: "Reply on #38 cart/coupons.go", Params: map[string]string{"space": sp, "number": "38", "thread": thread, "body": body}}
-		for _, pr := range shopPRs {
-			for _, t := range pr.Threads {
-				if t.ID == thread && len(t.Comments) > 0 {
-					c := t.Comments[0]
-					core.PostContext{OnTitle: pr.Title, OnRefs: pr.Branch + " → main", Path: t.Path, Line: t.Line,
-						Answers: c.Body, AnswersAuthor: c.Author, AnswersAt: s.Now.Add(-time.Duration(c.HoursAgo) * time.Hour)}.Put(it.Params)
-				}
-			}
-		}
-		return it
-	}
-	rows := []core.ApprovalItem{
-		reply("T38-best", "Only the best percent coupon counts now, in <sha>."),
-		reply("T38-test", "Added TestApply_TwoCouponsTakeTheBest in <sha>."),
-	}
-	if money {
-		rows = append(rows, reply("T38-money", "Uses Money's Percent now, in <sha>."))
-	}
-	p, editable := core.ShipReplyParams(rows)
-	replies := core.ApprovalItem{Ref: core.RefReply, Kind: core.KindShipReply, Verb: "Reply", Title: strconv.Itoa(len(rows)) + " replies on #38", Params: p, Editable: editable,
-		Needs: []core.RowNeed{{Ref: core.RefPush}}, Step: &core.ShipStep{Worktree: wt.ID}}
-	again := core.ApprovalItem{Ref: "again", Kind: core.KindRequestReview, Title: core.RequestReviewTitle([]string{"dana"}), Detail: "#38 Fix coupon stacking · acme-shop",
-		Params: map[string]string{"space": sp, "number": "38", "title": "Fix coupon stacking", core.ParamReviewers: "dana", core.CommentParamRepo: "acme/shop"}, Editable: []string{core.ParamReviewers},
-		Needs: []core.RowNeed{{Ref: core.RefReply}}}
-	return []core.ApprovalItem{commit, push, replies, again}
+		Step: &core.ShipStep{Worktree: wt.ID, Target: target, Targets: []core.PushChoice{
+			{Remote: "origin", Branch: job38.branch, Tag: "new branch", Words: "acme/shop. A new branch, for the pull request."}}}}
+	open := core.ApprovalItem{Ref: core.RefOpenPR, Kind: core.KindOpenPR, Verb: "Open PR",
+		Title:    "Open PR into main: " + PRJ.Title,
+		Detail:   "acme/shop · " + job38.branch,
+		Params:   map[string]string{"title": PRJ.Title, "body": PRJ.Body, "base": "main", "draft": "false", "reviewers": ""},
+		Editable: []string{"title", "body", "base", "draft", "reviewers", "stack"},
+		Needs:    []core.RowNeed{{Ref: core.RefPush, Why: job38.branch + " isn't on origin yet"}},
+		Step:     &core.ShipStep{Worktree: wt.ID, Target: target, Base: "main", Sha: "b8bd7b5"}}
+	return []core.ApprovalItem{commit, push, open}
 }
 
-func ship38(money bool) Seed {
+func shipWith38(money bool) Seed {
 	return func(s *Stage) {
-		s.Changes["fix-coupon-stacking"] = ship38Files
-		s.Diffs["cart/coupons.go"] = coupons38
+		s.Changes[job38.branch] = shipJ38Files
+		s.Diffs["cart/coupons.go"] = couponsJ38
 		if money {
-			s.Diffs["cart/coupons.go"] = coupons38Money
+			s.Diffs["cart/coupons.go"] = couponsJMoney
 		}
 		s.Diffs["cart/coupons_test.go"] = couponsTest38
-		if _, ok := s.Details[38]; !ok {
-			s.Details[38] = s.detail(38)
-		}
-		wt, _ := s.Worktree("fix-coupon-stacking")
-		stage(s, "fix-coupon-stacking", shipOf38(s, false)...)
+		wt, _ := s.Worktree(job38.branch)
+		stage(s, job38.branch, shipOf38(s)...)
 		if money {
-			card, _ := s.cardOf("fix-coupon-stacking")
-			s.Do(core.ReviseCard{CardID: card.ID, Note: Note38, At: s.Now.Add(-time.Minute)})
-			stage(s, "fix-coupon-stacking", shipOf38(s, true)...)
+			card, _ := s.cardOf(job38.branch)
+			s.Do(core.ReviseCard{CardID: card.ID, Note: NoteJ, At: s.Now.Add(-time.Minute)})
+			items := shipOf38(s)
+			for i, p := range items[0].Step.Pins {
+				if p.Path == "cart/coupons.go" {
+					items[0].Step.Pins[i].Blob = "p-money"
+				}
+			}
+			stage(s, job38.branch, items...)
 		}
 		s.Do(core.OpenShip{WorktreeID: wt.ID})
 	}
 }
 
-func replied38(s *Stage) {
-	card, ok := s.cardOf("fix-coupon-stacking")
-	if ok {
-		s.Do(core.ApproveCard{CardID: card.ID, At: s.Now.Add(-20 * time.Second)})
-		for _, it := range card.Items {
-			s.Do(core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: core.ResultDone})
+func shipped38(s *Stage) {
+	card, ok := s.cardOf(job38.branch)
+	if !ok {
+		return
+	}
+	s.Do(core.ApproveCard{CardID: card.ID, At: s.Now.Add(-20 * time.Second)})
+	for _, it := range card.Items {
+		r := core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: core.ResultDone}
+		if it.Kind == core.KindOpenPR {
+			r.Out = map[string]string{"pr": strconv.Itoa(PRJ.N)}
 		}
+		s.Do(r)
 	}
-	d := s.Details[38]
-	answers := map[string]string{
-		"T38-best":  "Only the best percent coupon counts now, in a1b2c3d.",
-		"T38-money": "Uses Money's Percent now, in a1b2c3d.",
-		"T38-test":  "Added TestApply_TwoCouponsTakeTheBest in a1b2c3d.",
-	}
-	for i, t := range d.Threads {
-		if a, ok := answers[t.ID]; ok {
-			d.Threads[i].Comments = append(d.Threads[i].Comments, github.ThreadComment{ID: t.ID + "-you", Author: "you", Body: a, Created: s.Now.Add(-15 * time.Second)})
-		}
-	}
-	d.Commits = append(d.Commits, github.Commit{OID: "a1b2c3d", Short: "a1b2c3d", Headline: Commit38, Author: "you", Date: s.Now.Add(-20 * time.Second), Checks: "PENDING"})
-	d.Reviews = append(d.Reviews, github.Review{ID: "R38-dana", Author: "dana", State: "COMMENTED", Submitted: s.Now.Add(-20 * time.Hour)})
-	d.Reviewers = append(d.Reviewers, "dana")
-	d.Events = append(d.Events, github.Event{Kind: "ReviewRequestedEvent", Actor: "you", At: s.Now.Add(-14 * time.Second), Detail: "dana"})
-	s.Details[38] = d
 }
 
-func plan38(s *Stage) {
-	it := core.ApprovalItem{Kind: core.KindCreateWorktree, Title: "Fix coupon stacking / fix-coupon-stacking",
-		Params: map[string]string{"space": string(spaceID(s)), "branch": "fix-coupon-stacking", "base": "main", "pull_request": "38",
-			"title": "Fix coupon stacking", "prompt": Prompt38},
-		Facts: shopFacts, Editable: []string{"branch", "base", "prompt", "mode", core.ParamRead}}
-	stage(s, "concierge", it)
+func read38(path string) Seed {
+	return func(s *Stage) {
+		wt, _ := s.Worktree(job38.branch)
+		card, _ := s.cardOf(job38.branch)
+		for _, it := range card.Items {
+			for _, pin := range it.Step.Pins {
+				if pin.Path == path {
+					s.Do(core.SeeChanges{WorktreeID: wt.ID, Path: path, Content: gitdiff.ContentKey("", pin.Blob)})
+					return
+				}
+			}
+		}
+		s.err = fmt.Errorf("%s is not in %s's ship", path, job38.branch)
+	}
+}
+
+func focus(branch string) Seed {
+	return func(s *Stage) {
+		ag, ok := s.AgentIn(branch)
+		if !ok {
+			s.err = fmt.Errorf("no agent in %s", branch)
+			return
+		}
+		s.Do(core.FocusAgent{ID: ag.ID})
+	}
+}
+
+func inFrontOf(branch string) Seed {
+	return func(s *Stage) {
+		ag, ok := s.AgentIn(branch)
+		if !ok {
+			s.err = fmt.Errorf("no agent in %s", branch)
+			return
+		}
+		s.Do(core.DeckOpen{PaneID: ag.PaneID})
+	}
+}
+
+func shipView(branch, view string) Seed {
+	return func(s *Stage) {
+		wt, _ := s.Worktree(branch)
+		for _, sp := range s.State.Spaces {
+			for _, w := range sp.Worktrees {
+				if w.ID != wt.ID {
+					continue
+				}
+				for _, tb := range w.Tabs {
+					for _, p := range tb.Panes {
+						if p.Kind == core.PaneShip {
+							s.Do(core.SetPaneView{PaneID: p.ID, View: view})
+						}
+					}
+				}
+			}
+		}
+	}
 }
 
 func unified(s *Stage) { s.Do(core.SetDiffUnified{On: true}) }

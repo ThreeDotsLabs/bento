@@ -81,11 +81,11 @@ func replaceNoFollow(fsys files.FS, path string, b []byte) error {
 		return err
 	}
 	_, err = tmp.Write(b)
+	if err == nil {
+		err = tmp.Chmod(0o600)
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
-	}
-	if err == nil {
-		err = fsys.Chmod(tmp.Name(), 0o600)
 	}
 	if err == nil {
 		err = fsys.Rename(tmp.Name(), path)

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"path"
 	"time"
 
 	"gioui.org/layout"
@@ -8,6 +9,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const spaceConfigTTL = 2 * time.Second
@@ -23,7 +28,7 @@ func (u *UI) activeSpaceConfig(now time.Time) (core.Space, spaceconfig.Config) {
 	if !ok {
 		return sp, spaceconfig.Config{}
 	}
-	return sp, u.spaceConfigOf(sp, now)
+	return sp, u.SpaceConfigOf(sp, now)
 }
 
 func (u *UI) forgetSpaceConfig() {
@@ -33,9 +38,9 @@ func (u *UI) forgetSpaceConfig() {
 	}
 }
 
-func (u *UI) ruleMenu(gtx layout.Context, rule review.Rule, rest ...menuItem) []menuItem {
+func (u *UI) RuleMenu(gtx layout.Context, rule review.Rule, rest ...menus.MenuItem) []menus.MenuItem {
 	sp, cfg := u.activeSpaceConfig(gtx.Now)
-	personal := reviewConfig(u.state.Settings.Review)
+	personal := settingsview.ReviewConfig(u.state.Settings.Review)
 	cur := personal.Rule(rule)
 	if o, ok := cfg.Review.Rules[string(rule)]; ok && !u.ruleScopeAll {
 		cur = review.Config{Rules: map[review.Rule]review.RuleSetting{rule: {Effect: review.Effect(o.Effect), Points: o.Points}}}.Rule(rule)
@@ -58,33 +63,33 @@ func (u *UI) ruleMenu(gtx layout.Context, rule review.Rule, rest ...menuItem) []
 			u.forgetSpaceConfig()
 		}
 	}
-	items := []menuItem{
-		{id: "rule-head", label: rule.Label(), disabled: true},
-		{id: "rule-fold", label: checkMark(cur.Effect == review.EffectFold) + "Fold", action: set(review.EffectFold)},
-		{id: "rule-lower", label: checkMark(cur.Effect == review.EffectLower) + "Lower", hint: signed(points), action: set(review.EffectLower)},
-		{id: "rule-off", label: checkMark(cur.Effect == review.EffectOff) + "Off", action: set(review.EffectOff)},
-		separator(),
-		{id: "rule-scope-head", label: "Apply To", disabled: true},
-		{id: "rule-scope-space", label: checkMark(!u.ruleScopeAll) + "This Space (only me)", action: func() { u.ruleScopeAll = false }},
-		{id: "rule-scope-all", label: checkMark(u.ruleScopeAll) + "All Spaces", action: func() { u.ruleScopeAll = true }},
-		separator(),
-		{id: "rule-settings", label: "Review Rules…", action: u.openReviewSettings},
+	items := []menus.MenuItem{
+		{Id: "rule-head", Label: rule.Label(), Disabled: true},
+		{Id: "rule-fold", Label: codeview.CheckMark(cur.Effect == review.EffectFold) + "Fold", Action: set(review.EffectFold)},
+		{Id: "rule-lower", Label: codeview.CheckMark(cur.Effect == review.EffectLower) + "Lower", Hint: uiview.Signed(points), Action: set(review.EffectLower)},
+		{Id: "rule-off", Label: codeview.CheckMark(cur.Effect == review.EffectOff) + "Off", Action: set(review.EffectOff)},
+		menus.Separator(),
+		{Id: "rule-scope-head", Label: "Apply To", Disabled: true},
+		{Id: "rule-scope-space", Label: codeview.CheckMark(!u.ruleScopeAll) + "This Space (only me)", Action: func() { u.ruleScopeAll = false }},
+		{Id: "rule-scope-all", Label: codeview.CheckMark(u.ruleScopeAll) + "All Spaces", Action: func() { u.ruleScopeAll = true }},
+		menus.Separator(),
+		{Id: "rule-settings", Label: "Review Rules…", Action: u.OpenReviewSettings},
 	}
 	if len(rest) > 0 {
-		items = append(append(items, separator()), rest...)
+		items = append(append(items, menus.Separator()), rest...)
 	}
 	return items
 }
 
-func (u *UI) openReviewSettings() {
-	u.openSettingsOn(pageReview, "rules")
+func (u *UI) OpenReviewSettings() {
+	u.OpenSettingsOn(uiview.PageReview, "rules")
 }
 
-func (u *UI) alwaysReview(p string) {
-	sp, ok := u.state.Space(u.state.ActiveSpaceID)
-	if !ok {
+func (u *UI) AlwaysReview(p string) {
+	if _, ok := u.state.Space(u.state.ActiveSpaceID); !ok {
 		return
 	}
-	u.sink.Push(core.EditSpaceReview{SpaceID: sp.ID, Op: core.ReviewAddPattern, Glob: "!" + p, Is: string(review.IsAlways)})
-	u.forgetSpaceConfig()
+	sp, table, _ := u.reviewSetup()
+	edits := []core.EditSpaceReview{{Op: core.ReviewAddPattern, Glob: "!" + p, Is: string(review.IsAlways)}}
+	u.pushReviewEdits(sp, table, edits, path.Base(p)+" is always reviewed", "!"+p+" · only me")
 }

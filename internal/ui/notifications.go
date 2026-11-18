@@ -19,7 +19,13 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const (
@@ -37,7 +43,7 @@ type notifView struct {
 	earlierFolded         bool
 	unfolded              map[core.ID]bool
 	more                  widget.Clickable
-	moreMenu              menu
+	moreMenu              menus.Menu
 	unmute                widget.Clickable
 	selected              int
 	rows                  []notifRow
@@ -68,20 +74,20 @@ type notifRow struct {
 	empty   bool
 }
 
-func (u *UI) openHistory() {
+func (u *UI) OpenHistory() {
 	v := &u.notifs
 	v.selected = -1
 	v.list.Axis = layout.Vertical
 	v.list.Position = layout.Position{}
-	u.popup = popupState{kind: popupHistory}
+	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupHistory}}
 }
 
 func (u *UI) toggleHistory() {
-	if u.popup.kind == popupHistory {
-		u.closePopup()
+	if u.popup.Kind == uiview.PopupHistory {
+		u.ClosePopup()
 		return
 	}
-	u.openHistory()
+	u.OpenHistory()
 }
 
 func (u *UI) anyDealt() bool {
@@ -155,12 +161,12 @@ func (u *UI) notifRows(now time.Time) []notifRow {
 	if u.notifs.earlierFolded {
 		return rows
 	}
-	day := dayStart(now)
+	day := settingsview.DayStart(now)
 	for i := len(h) - 1; i >= 0; i-- {
 		if !h[i].Dealt() {
 			continue
 		}
-		if d := dayStart(h[i].At); !d.Equal(day) {
+		if d := settingsview.DayStart(h[i].At); !d.Equal(day) {
 			day = d
 			rows = append(rows, notifRow{label: dayLabel(now, h[i].At)})
 		}
@@ -178,7 +184,7 @@ func (u *UI) waitingCard(n core.Need) (core.HistoryEntry, bool) {
 		return e, false
 	}
 	if n.AgentID == "" && n.For == core.WaitRead {
-		reads := u.readsOf(core.CallerConcierge)
+		reads := u.ReadsOf(core.CallerConcierge)
 		if len(reads) == 0 {
 			return e, false
 		}
@@ -199,7 +205,7 @@ func (u *UI) waitingCard(n core.Need) (core.HistoryEntry, bool) {
 	if !ok {
 		return e, false
 	}
-	e.Stack, e.Title = ag.ID, u.agentTitle(&ag)
+	e.Stack, e.Title = ag.ID, u.AgentTitle(&ag)
 	e.What, e.Detail = u.state.WaitingFor(&ag).Words()
 	return e, true
 }
@@ -217,13 +223,8 @@ func (u *UI) anyDismissable() bool {
 	return false
 }
 
-func dayStart(t time.Time) time.Time {
-	y, m, d := t.Local().Date()
-	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
-}
-
 func dayLabel(now, t time.Time) string {
-	switch days := int(dayStart(now).Sub(dayStart(t)).Hours()/24 + 0.5); days {
+	switch days := int(settingsview.DayStart(now).Sub(settingsview.DayStart(t)).Hours()/24 + 0.5); days {
 	case 0:
 		return "Today"
 	case 1:
@@ -233,7 +234,7 @@ func dayLabel(now, t time.Time) string {
 }
 
 func notifAge(now, t time.Time) string {
-	if !dayStart(now).Equal(dayStart(t)) {
+	if !settingsview.DayStart(now).Equal(settingsview.DayStart(t)) {
 		return t.Local().Format("15:04")
 	}
 	switch d := now.Sub(t); {
@@ -262,89 +263,85 @@ func (u *UI) notifOpenWord(e core.HistoryEntry) string {
 }
 
 func (u *UI) openNotifCard(e core.HistoryEntry) {
-	if u.popup.kind == popupHistory {
-		u.closePopup()
+	if u.popup.Kind == uiview.PopupHistory {
+		u.ClosePopup()
 	}
 	u.sink.Push(core.SeeHistoryOf{Stack: e.Stack})
 	switch {
 	case !e.PR.IsZero():
-		u.openPRKey(e.PR, e.Title, e.Focus)
+		u.OpenPRKey(e.PR, e.Title, e.Focus)
 	case e.URL != "":
-		u.openPage(e.URL)
+		u.OpenPage(e.URL)
 	case e.CardID != "":
 		if c, ok := u.state.Card(e.CardID); ok && c.Open() {
-			u.goToCard(c)
+			u.GoToCard(c)
 		} else if e.AgentID != "" {
-			u.goToAgent(e.AgentID)
+			u.GoToAgent(e.AgentID)
 		} else if e.Concierge {
-			u.showConcierge()
+			u.ShowConcierge()
 		}
 	case e.AgentID != "":
-		u.goToAgent(e.AgentID)
+		u.GoToAgent(e.AgentID)
 	case e.PaneID != "":
-		u.goToPane(e.PaneID)
+		u.GoToPane(e.PaneID)
 	case e.Concierge || e.Kind == core.PingMessage:
-		u.showConcierge()
+		u.ShowConcierge()
 	case e.Kind == core.PingUsage:
-		u.openUsagePopup()
+		u.OpenUsagePopup()
 	}
 }
 
-func (u *UI) notifMenu(now time.Time) []menuItem {
+func (u *UI) notifMenu(now time.Time) []menus.MenuItem {
 	st := u.state.Settings
 	set := func(change func(*core.SetPRNotify)) func() {
 		return func() {
-			c := prNotifyOf(st)
+			c := settingsview.PrNotifyOf(st)
 			change(&c)
 			u.sink.Push(c)
 		}
 	}
 	off := st.PRNotifyOff
-	items := []menuItem{{id: "history-mute", label: "Mute Notifications", sub: u.muteChoice(now)}}
-	items = append(items, separator(),
-		menuItem{id: "history-pr", label: "Notify Me About My Pull Requests", ticked: !off, action: set(func(c *core.SetPRNotify) { c.On = !c.On })},
-		menuItem{id: "history-pr-comments", label: "Comments", ticked: !st.PRCommentsOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.Comments = !c.Comments })},
-		menuItem{id: "history-pr-reviews", label: "Reviews", ticked: !st.PRReviewsOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.Reviews = !c.Reviews })},
-		menuItem{id: "history-pr-checks", label: "Checks Failed on the Branch", ticked: !st.PRChecksOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.Checks = !c.Checks })},
-		menuItem{id: "history-pr-checks-pass", label: "Checks Passed on the Branch", ticked: !st.PRChecksPassOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.ChecksPass = !c.ChecksPass })},
-		menuItem{id: "history-pr-after-merge", label: "Checks After the Merge", ticked: !st.PRAfterMergeOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.AfterMerge = !c.AfterMerge })},
-		menuItem{id: "history-pr-after-push", label: "Checks After a Push to the Default Branch", ticked: !st.PRAfterPushOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.AfterPush = !c.AfterPush })},
-		menuItem{id: "history-pr-review-requests", label: "Review Requested from You", ticked: !st.PRReviewAskOff, disabled: off, action: set(func(c *core.SetPRNotify) { c.ReviewRequests = !c.ReviewRequests })},
-		separator(),
-		menuItem{id: "history-read-all", label: "Mark All Pull Requests as Read", disabled: len(u.state.PRNews) == 0, action: func() { u.sink.Push(core.ReadAllPRs{}) }},
-		menuItem{id: "history-clear-earlier", label: "Clear Earlier", disabled: !u.anyDealt(), action: func() { u.sink.Push(core.ClearHistory{Dealt: true}) }},
-		separator(),
-		menuItem{id: "history-settings", label: "Notification Settings…", action: func() {
-			u.closePopup()
-			u.openSettingsAt(pageNotifications)
+	items := []menus.MenuItem{{Id: "history-mute", Label: "Mute Notifications", Sub: u.muteChoice(now)}}
+	items = append(items, menus.Separator(),
+		menus.MenuItem{Id: "history-pr", Label: "Notify Me About My Pull Requests", Ticked: !off, Action: set(func(c *core.SetPRNotify) { c.On = !c.On })},
+		menus.MenuItem{Id: "history-pr-comments", Label: "Comments", Ticked: !st.PRCommentsOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Comments = !c.Comments })},
+		menus.MenuItem{Id: "history-pr-reviews", Label: "Reviews", Ticked: !st.PRReviewsOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Reviews = !c.Reviews })},
+		menus.MenuItem{Id: "history-pr-checks", Label: "Checks Failed on the Branch", Ticked: !st.PRChecksOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.Checks = !c.Checks })},
+		menus.MenuItem{Id: "history-pr-checks-pass", Label: "Checks Passed on the Branch", Ticked: !st.PRChecksPassOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.ChecksPass = !c.ChecksPass })},
+		menus.MenuItem{Id: "history-pr-after-merge", Label: "Checks After the Merge", Ticked: !st.PRAfterMergeOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.AfterMerge = !c.AfterMerge })},
+		menus.MenuItem{Id: "history-pr-after-push", Label: "Checks After a Push to the Default Branch", Ticked: !st.PRAfterPushOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.AfterPush = !c.AfterPush })},
+		menus.MenuItem{Id: "history-pr-review-requests", Label: "Review Requested from You", Ticked: !st.PRReviewAskOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.ReviewRequests = !c.ReviewRequests })},
+		menus.Separator(),
+		menus.MenuItem{Id: "history-dismiss-notices", Label: "Dismiss All Notifications", Hint: u.Hint(keymap.DismissAllNotifications), Disabled: len(u.ShownPings()) == 0, Action: func() { u.DismissAllPings(now) }},
+		menus.MenuItem{Id: "history-read-all", Label: "Mark All Pull Requests as Read", Disabled: len(u.state.PRNews) == 0, Action: func() { u.sink.Push(core.ReadAllPRs{}) }},
+		menus.MenuItem{Id: "history-clear-earlier", Label: "Clear Earlier", Disabled: !u.anyDealt(), Action: func() { u.sink.Push(core.ClearHistory{Dealt: true}) }},
+		menus.Separator(),
+		menus.MenuItem{Id: "history-settings", Label: "Notification Settings…", Action: func() {
+			u.ClosePopup()
+			u.OpenSettingsAt(uiview.PageNotifications)
 		}},
 	)
 	return items
 }
 
-func tomorrowMorning(now time.Time) time.Time {
-	y, m, d := now.Local().Date()
-	return time.Date(y, m, d+1, 8, 0, 0, 0, time.Local)
-}
-
 func (u *UI) notifMuted(gtx layout.Context) layout.Dimensions {
 	until, left := muteState(u.state.Settings, gtx.Now)
-	return u.area("history:muted", func(gtx layout.Context) layout.Dimensions {
+	return u.Area("history:muted", func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 12, Right: 12, Top: 2, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return smallIconColour(gtx, u.icons.bellPaused, 14, theme.Batch)
+					return kit.SmallIconColour(gtx, u.icons.BellPaused, 14, theme.Batch)
 				}),
-				hspace(6),
-				layout.Rigid(u.label(theme.FontUIBold, theme.TextSizeNote, theme.Batch, until).Layout),
+				kit.Hspace(6),
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Batch, until).Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					if left == "" {
 						return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 					}
-					return layout.Inset{Left: 5}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeNote, theme.Batch, "· "+left).Layout)
+					return layout.Inset{Left: 5}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.Batch, "· "+left).Layout)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.linkSized(gtx, &u.notifs.unmute, "btn:history-unmute", "Unmute", theme.TextSizeNote)
+					return u.LinkSized(gtx, &u.notifs.unmute, "btn:history-unmute", "Unmute", theme.TextSizeNote)
 				}),
 			)
 		})
@@ -430,9 +427,9 @@ func (u *UI) notifKey(e key.Event, rows []notifRow) {
 
 func (u *UI) layoutHistory(gtx layout.Context) {
 	p, v := &u.popup, &u.notifs
-	if !p.focused {
-		p.focused = true
-		gtx.Execute(key.FocusCmd{Tag: &p.tag})
+	if !p.Focused {
+		p.Focused = true
+		gtx.Execute(key.FocusCmd{Tag: &p.Tag})
 	}
 	v.list.Axis = layout.Vertical
 	rows := u.notifRows(gtx.Now)
@@ -441,14 +438,14 @@ func (u *UI) layoutHistory(gtx layout.Context) {
 	}
 	for {
 		ev, ok := gtx.Event(
-			key.FocusFilter{Target: &p.tag},
-			key.Filter{Focus: &p.tag, Name: key.NameUpArrow},
-			key.Filter{Focus: &p.tag, Name: key.NameDownArrow},
-			key.Filter{Focus: &p.tag, Name: key.NameLeftArrow},
-			key.Filter{Focus: &p.tag, Name: key.NameRightArrow},
-			key.Filter{Focus: &p.tag, Name: key.NameReturn},
-			key.Filter{Focus: &p.tag, Name: key.NameDeleteBackward},
-			key.Filter{Focus: &p.tag, Name: key.NameEscape},
+			key.FocusFilter{Target: &p.Tag},
+			key.Filter{Focus: &p.Tag, Name: key.NameUpArrow},
+			key.Filter{Focus: &p.Tag, Name: key.NameDownArrow},
+			key.Filter{Focus: &p.Tag, Name: key.NameLeftArrow},
+			key.Filter{Focus: &p.Tag, Name: key.NameRightArrow},
+			key.Filter{Focus: &p.Tag, Name: key.NameReturn},
+			key.Filter{Focus: &p.Tag, Name: key.NameDeleteBackward},
+			key.Filter{Focus: &p.Tag, Name: key.NameEscape},
 		)
 		if !ok {
 			break
@@ -458,11 +455,11 @@ func (u *UI) layoutHistory(gtx layout.Context) {
 			continue
 		}
 		if e.Name == key.NameEscape {
-			u.escape()
+			u.Escape()
 			return
 		}
 		u.notifKey(e, rows)
-		if u.popup.kind != popupHistory {
+		if u.popup.Kind != uiview.PopupHistory {
 			return
 		}
 	}
@@ -521,21 +518,21 @@ func (u *UI) layoutHistory(gtx layout.Context) {
 			delete(v.unfolded, id)
 		}
 	}
-	v.moreMenu.area.Activation = pointer.ButtonPrimary
-	v.moreMenu.area.AbsolutePosition = true
+	v.moreMenu.Area.Activation = pointer.ButtonPrimary
+	v.moreMenu.Area.AbsolutePosition = true
 	v.more.Clicked(gtx)
 
 	px := func(n int) unit.Dp { return unit.Dp(float32(n) / gtx.Metric.PxPerDp) }
 	inset := layout.Inset{Top: px(u.bodyTop) + 4, Right: 8, Bottom: 12}
-	u.overlayAt(gtx, layout.NE, inset, notifWidth, popupIDs[popupHistory], func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{layout.Rigid(u.notifHeader), layout.Rigid(hline(theme.Border))}
+	u.OverlayAt(gtx, layout.NE, inset, notifWidth, uiview.PopupIDs[uiview.PopupHistory], func(gtx layout.Context) layout.Dimensions {
+		children := []layout.FlexChild{layout.Rigid(u.notifHeader), layout.Rigid(kit.Hline(theme.Border))}
 		if u.state.Settings.Muted(gtx.Now) {
 			u.wakeForMute(gtx.Now)
 			children = append(children, layout.Rigid(u.notifMuted))
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 5, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layoutList(gtx, &v.list.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+				return kit.LayoutList(gtx, &v.list.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 					side := unit.Dp(12)
 					if rows[i].line != nil {
 						side = 4
@@ -550,7 +547,7 @@ func (u *UI) layoutHistory(gtx layout.Context) {
 		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		call := m.Stop()
 		defer clip.UniformRRect(image.Rectangle{Max: dims.Size}, gtx.Dp(6)).Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		call.Add(gtx.Ops)
 		return dims
 	})
@@ -561,18 +558,18 @@ func (u *UI) notifHeader(gtx layout.Context) layout.Dimensions {
 	some := u.anyDismissable()
 	return layout.Inset{Left: 12, Right: 6, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, u.label(theme.FontUIBold, theme.TextSize, theme.Text, "Notifications").Layout),
+			layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Notifications").Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !some {
 					return layout.Dimensions{}
 				}
-				return u.linkSized(gtx, &v.doneAll, "btn:history-done-all", "Dismiss All", theme.TextSizeNote)
+				return u.LinkSized(gtx, &v.doneAll, "btn:history-done-all", "Dismiss All", theme.TextSizeNote)
 			}),
-			hspace(4),
+			kit.Hspace(4),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.moreMenu.layoutLazy(u, gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.iconButton(gtx, &v.more, "btn:history-more", u.icons.more, false, 24)
-				}, func() []menuItem { return u.notifMenu(gtx.Now) })
+				return v.moreMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.IconButton(gtx, &v.more, "btn:history-more", u.icons.More, false, 24)
+				}, func() []menus.MenuItem { return u.notifMenu(gtx.Now) })
 			}),
 		)
 	})
@@ -582,15 +579,15 @@ func (u *UI) notifRow(gtx layout.Context, r notifRow, selected bool) layout.Dime
 	v := &u.notifs
 	switch {
 	case r.empty:
-		return u.area("history:empty", func(gtx layout.Context) layout.Dimensions {
+		return u.Area("history:empty", func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 36, Bottom: 36}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return smallIconColour(gtx, u.icons.checkOK, 28, theme.BorderLight)
+						return kit.SmallIconColour(gtx, u.icons.CheckOK, 28, theme.BorderLight)
 					}),
-					vspace(6),
-					layout.Rigid(u.label(theme.FontUIBold, theme.TextSize, theme.TextDim, "Nothing waits for you").Layout),
+					kit.Vspace(6),
+					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "Nothing waits for you").Layout),
 				)
 			})
 		})(gtx)
@@ -598,21 +595,21 @@ func (u *UI) notifRow(gtx layout.Context, r notifRow, selected bool) layout.Dime
 		return u.notifEarlierRow(gtx, r.count, selected)
 	case r.card != nil:
 		b := v.buttons(&v.cards, r.card[0].Stack)
-		return b.open.Layout(gtx, labelled("history-card:"+string(r.card[0].Stack), func(gtx layout.Context) layout.Dimensions {
+		return b.open.Layout(gtx, kit.Labelled("history-card:"+string(r.card[0].Stack), func(gtx layout.Context) layout.Dimensions {
 			return u.notifCard(gtx, r.card, b, selected)
 		}))
 	case r.line != nil:
 		b := v.buttons(&v.lines, r.line.ID)
-		return b.open.Layout(gtx, labelled("history-line:"+string(r.line.ID), func(gtx layout.Context) layout.Dimensions {
+		return b.open.Layout(gtx, kit.Labelled("history-line:"+string(r.line.ID), func(gtx layout.Context) layout.Dimensions {
 			return u.notifEntry(gtx, *r.line, b, selected)
 		}))
 	}
 	return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		children := []layout.FlexChild{layout.Rigid(u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.label).Layout)}
+		children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.label).Layout)}
 		if r.count > 0 {
-			children = append(children, hspace(6), layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, plural(r.count, "notification", "notifications")).Layout))
+			children = append(children, kit.Hspace(6), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(r.count, "notification", "notifications")).Layout))
 		}
-		return u.area("history-group:"+r.label, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("history-group:"+r.label, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
 		})(gtx)
 	})
@@ -620,9 +617,9 @@ func (u *UI) notifRow(gtx layout.Context, r notifRow, selected bool) layout.Dime
 
 func (u *UI) notifEarlierRow(gtx layout.Context, n int, selected bool) layout.Dimensions {
 	v := &u.notifs
-	chevron, state := u.icons.expanded, "open"
+	chevron, state := u.icons.Expanded, "open"
 	if v.earlierFolded {
-		chevron, state = u.icons.collapsed, "closed"
+		chevron, state = u.icons.Collapsed, "closed"
 	}
 	c := theme.TextDim
 	if selected || v.earlier.Hovered() {
@@ -630,23 +627,25 @@ func (u *UI) notifEarlierRow(gtx layout.Context, n int, selected bool) layout.Di
 	}
 	return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(hline(theme.BorderLight)),
+			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.earlier.Layout(gtx, labelled("history-earlier:"+state, func(gtx layout.Context) layout.Dimensions {
+				return v.earlier.Layout(gtx, kit.Labelled("history-earlier:"+state, func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 8, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return smallIconColour(gtx, chevron, 14, theme.TextFaint) }),
-							hspace(4),
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeNote, c, "Earlier").Layout),
-							hspace(6),
-							layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, plural(n, "notification", "notifications")).Layout),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, chevron, 14, theme.TextFaint)
+							}),
+							kit.Hspace(4),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, c, "Earlier").Layout),
+							kit.Hspace(6),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(n, "notification", "notifications")).Layout),
 							layout.Flexed(1, layout.Spacer{}.Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if v.earlierFolded {
 									return layout.Dimensions{}
 								}
-								return u.linkSized(gtx, &v.clearEarlier, "btn:history-clear-earlier", "Clear", theme.TextSizeNote)
+								return u.LinkSized(gtx, &v.clearEarlier, "btn:history-clear-earlier", "Clear", theme.TextSizeNote)
 							}),
 						)
 					})
@@ -659,7 +658,7 @@ func (u *UI) notifEarlierRow(gtx layout.Context, n int, selected bool) layout.Di
 func entryColour(e core.HistoryEntry) color.NRGBA {
 	switch {
 	case e.Kind == core.PingPR:
-		return newsColour(e.News)
+		return shipview.NewsColour(e.News)
 	case e.Kind == core.PingInput || e.Kind == core.PingApproval:
 		return theme.StatusColor(core.Blocked)
 	}
@@ -674,16 +673,16 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 	beside := ""
 	switch {
 	case !e.PR.IsZero():
-		beside = prNumber(e.PR)
+		beside = shipview.PrNumber(e.PR)
 	case place.IsZero():
 		beside = e.Where
 	}
-	title := u.label(theme.FontUIBold, theme.TextSize, theme.Text, e.Title)
+	title := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, e.Title)
 	title.MaxLines = 1
 	border := theme.BorderLight
 	if lit := e.At.Add(notifLit); gtx.Now.Before(lit) {
 		border = theme.Accent
-		u.wakeAt(lit)
+		u.WakeAt(lit)
 	}
 	if hot {
 		border = theme.Accent
@@ -705,23 +704,23 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.notifIcon(gtx, e, false) }),
-					hspace(8),
+					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(110), 0)
 						return title.Layout(gtx)
 					}),
-					hspace(6),
-					layout.Flexed(1, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout),
+					kit.Hspace(6),
+					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						m := op.Record(gtx.Ops)
-						age := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, e.At)).Layout(gtx)
+						age := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, e.At)).Layout(gtx)
 						ageCall := m.Stop()
 						if holds {
 							ageCall.Add(gtx.Ops)
 							return age
 						}
 						m = op.Record(gtx.Ops)
-						btn := u.linkSized(gtx, &b.done, "history-done:"+string(e.Stack), "Dismiss", theme.TextSizeSmall)
+						btn := u.LinkSized(gtx, &b.done, "history-done:"+string(e.Stack), "Dismiss", theme.TextSizeSmall)
 						btnCall := m.Stop()
 						slot := image.Pt(max(age.Size.X, btn.Size.X), max(age.Size.Y, btn.Size.Y))
 						shown, call := age, ageCall
@@ -744,17 +743,17 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 		for i, w := range whats {
 			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 22, Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					what := layout.Flexed(1, u.label(theme.FontUIBold, theme.TextSizeNote, entryColour(w), w.What).Layout)
+					what := layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSizeNote, entryColour(w), w.What).Layout)
 					if len(whats) == 1 || i == 0 {
 						return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, what)
 					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, what,
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, w.At)).Layout))
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, notifAge(gtx.Now, w.At)).Layout))
 				})
 			}))
 		}
 		if e.Detail != "" {
-			detail := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, e.Detail)
+			detail := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, e.Detail)
 			detail.MaxLines = 1
 			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 22, Top: 1}.Layout(gtx, detail.Layout)
@@ -764,33 +763,33 @@ func (u *UI) notifCard(gtx layout.Context, card []core.HistoryEntry, b *notifBut
 	})
 	call := m.Stop()
 	rect := image.Rectangle{Max: dims.Size}
-	fillRoundRectAt(gtx, rect, theme.SurfaceRaised, gtx.Dp(8))
-	u.strokes.rrect(gtx, rect, gtx.Dp(8), 1, border)
+	kit.FillRoundRectAt(gtx, rect, theme.SurfaceRaised, gtx.Dp(8))
+	u.Strokes.Rrect(gtx, rect, gtx.Dp(8), 1, border)
 	call.Add(gtx.Ops)
-	if e.At.After(dayStart(gtx.Now)) {
-		u.wakeAt(gtx.Now.Add(time.Minute))
+	if e.At.After(settingsview.DayStart(gtx.Now)) {
+		u.WakeAt(gtx.Now.Add(time.Minute))
 	}
 	return dims
 }
 
 func (u *UI) notifWhere(gtx layout.Context, p core.HistoryPlace) layout.Dimensions {
 	faint := func(s string) layout.Widget {
-		return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, s).Layout
+		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, s).Layout
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return smallIconColour(gtx, u.icons.branch, 12, theme.TextFaint)
+			return kit.SmallIconColour(gtx, u.icons.Branch, 12, theme.TextFaint)
 		}),
-		hspace(4),
-		layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.Space).Layout),
+		kit.Hspace(4),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.Space).Layout),
 	}
 	switch {
 	case p.Worktree != "":
-		wt := u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, p.Worktree)
+		wt := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, p.Worktree)
 		wt.MaxLines = 1
-		children = append(children, hspace(4), layout.Rigid(faint("›")), hspace(4), layout.Flexed(1, wt.Layout))
+		children = append(children, kit.Hspace(4), layout.Rigid(faint("›")), kit.Hspace(4), layout.Flexed(1, wt.Layout))
 	case p.Branch != "":
-		tail := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · "+p.Branch+", no worktree")
+		tail := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · "+p.Branch+", no worktree")
 		tail.MaxLines = 1
 		children = append(children, layout.Flexed(1, tail.Layout))
 	}
@@ -800,7 +799,7 @@ func (u *UI) notifWhere(gtx layout.Context, p core.HistoryPlace) layout.Dimensio
 	} else if p.Branch != "" {
 		id += "/" + p.Branch + ", no worktree"
 	}
-	return labelledBox(id, func(gtx layout.Context) layout.Dimensions {
+	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})(gtx)
 }
@@ -810,26 +809,26 @@ func (u *UI) notifEntryWhere(gtx layout.Context, p core.HistoryPlace) layout.Dim
 		return layout.Dimensions{}
 	}
 	gtx.Constraints.Min = image.Point{}
-	space := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.Space)
+	space := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.Space)
 	space.MaxLines = 1
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return smallIconColour(gtx, u.icons.branch, 11, theme.TextFaint)
+			return kit.SmallIconColour(gtx, u.icons.Branch, 11, theme.TextFaint)
 		}),
-		hspace(3),
+		kit.Hspace(3),
 	}
 	id := "history-where:" + p.Space
 	if p.Worktree == "" {
 		children = append(children, layout.Rigid(space.Layout))
 	} else {
 		id += "/" + p.Worktree
-		wt := u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, p.Worktree)
+		wt := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, p.Worktree)
 		wt.MaxLines = 1
 		m := op.Record(gtx.Ops)
 		tail := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			hspace(4),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "›").Layout),
-			hspace(4),
+			kit.Hspace(4),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "›").Layout),
+			kit.Hspace(4),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(140))
 				return wt.Layout(gtx)
@@ -847,7 +846,7 @@ func (u *UI) notifEntryWhere(gtx layout.Context, p core.HistoryPlace) layout.Dim
 			}),
 		)
 	}
-	return labelledBox(id, func(gtx layout.Context) layout.Dimensions {
+	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})(gtx)
 }
@@ -866,9 +865,9 @@ func (u *UI) notifEntry(gtx layout.Context, e core.HistoryEntry, b *notifButtons
 	hot := b.open.Hovered() || selected
 	place := u.state.PlaceOf(e)
 	id := string(e.ID)
-	title := u.label(theme.FontUI, theme.TextSize, theme.Text, e.Title)
+	title := u.Label(theme.FontUI, theme.TextSize, theme.Text, e.Title)
 	title.MaxLines = 1
-	what := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, entryWhat(e))
+	what := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, entryWhat(e))
 	what.MaxLines = 1
 	m := op.Record(gtx.Ops)
 	dims := layout.Inset{Left: 8, Right: 8, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -877,26 +876,26 @@ func (u *UI) notifEntry(gtx layout.Context, e core.HistoryEntry, b *notifButtons
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.notifIcon(gtx, e, true) })
 			}),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				width := gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.titleAndNumber(gtx, title, e.PR) }),
-							hspace(10),
+							kit.Hspace(10),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								m := op.Record(gtx.Ops)
-								when := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.At.Local().Format("15:04")).Layout(gtx)
+								when := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.At.Local().Format("15:04")).Layout(gtx)
 								whenCall := m.Stop()
 								m = op.Record(gtx.Ops)
 								btns := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return u.linkSized(gtx, &b.goTo, "history-open:"+id, u.notifOpenWord(e), theme.TextSizeSmall)
+										return u.LinkSized(gtx, &b.goTo, "history-open:"+id, u.notifOpenWord(e), theme.TextSizeSmall)
 									}),
-									hspace(6),
+									kit.Hspace(6),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return u.textButton(gtx, &b.done, "history-clear:"+id, "×")
+										return u.TextButton(gtx, &b.done, "history-clear:"+id, "×")
 									}),
 								)
 								btnsCall := m.Stop()
@@ -916,7 +915,7 @@ func (u *UI) notifEntry(gtx layout.Context, e core.HistoryEntry, b *notifButtons
 						return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Flexed(1, what.Layout),
-								hspace(10),
+								kit.Hspace(10),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, width*3/5)
 									return u.notifEntryWhere(gtx, place)
@@ -930,7 +929,7 @@ func (u *UI) notifEntry(gtx layout.Context, e core.HistoryEntry, b *notifButtons
 	})
 	call := m.Stop()
 	if hot {
-		fillRoundRect(gtx, dims.Size, theme.Hover, gtx.Dp(6))
+		kit.FillRoundRect(gtx, dims.Size, theme.Hover, gtx.Dp(6))
 	}
 	call.Add(gtx.Ops)
 	return dims
@@ -943,7 +942,7 @@ func (u *UI) titleAndNumber(gtx layout.Context, title material.LabelStyle, pr co
 	ngtx := gtx
 	ngtx.Constraints.Min = image.Point{}
 	m := op.Record(gtx.Ops)
-	num := u.label(theme.FontUI, theme.TextSize, theme.TextDim, prNumber(pr)).Layout(ngtx)
+	num := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, shipview.PrNumber(pr)).Layout(ngtx)
 	numCall := m.Stop()
 	gap := gtx.Dp(5)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
@@ -966,7 +965,7 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 	id := string(e.ID)
 	name := e.Title
 	if !e.PR.IsZero() {
-		name += " " + prNumber(e.PR)
+		name += " " + shipview.PrNumber(e.PR)
 	}
 	border := theme.BorderLight
 	if selected {
@@ -974,7 +973,7 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 	}
 	text := func(c color.NRGBA, s string, top unit.Dp) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: top}.Layout(gtx, u.label(theme.FontUI, theme.TextSizeNote, c, s).Layout)
+			return layout.Inset{Top: top}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, c, s).Layout)
 		})
 	}
 	return layout.Inset{Top: 1, Bottom: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -985,14 +984,14 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.notifIcon(gtx, e, true) })
 				}),
-				hspace(8),
+				kit.Hspace(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					rows := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-								layout.Flexed(1, u.label(theme.FontUIBold, theme.TextSize, theme.Text, name).Layout),
-								hspace(10),
-								layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.At.Local().Format("15:04")).Layout),
+								layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, name).Layout),
+								kit.Hspace(10),
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, e.At.Local().Format("15:04")).Layout),
 							)
 						}),
 					}
@@ -1011,11 +1010,11 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 						return layout.Inset{Top: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.smallButton(gtx, &b.goTo, "history-goto:"+id, u.notifOpenWord(e), false)
+									return u.SmallButton(gtx, &b.goTo, "history-goto:"+id, u.notifOpenWord(e), false)
 								}),
-								hspace(theme.Pad),
+								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.quietLink(gtx, &b.done, "history-remove:"+id, "Remove")
+									return u.QuietLink(gtx, &b.done, "history-remove:"+id, "Remove")
 								}),
 							)
 						})
@@ -1026,8 +1025,8 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 		})
 		call := m.Stop()
 		rect := image.Rectangle{Max: dims.Size}
-		fillRoundRectAt(gtx, rect, theme.SurfaceRaised, gtx.Dp(8))
-		u.strokes.rrect(gtx, rect, gtx.Dp(8), 1, border)
+		kit.FillRoundRectAt(gtx, rect, theme.SurfaceRaised, gtx.Dp(8))
+		u.Strokes.Rrect(gtx, rect, gtx.Dp(8), 1, border)
 		call.Add(gtx.Ops)
 		return dims
 	})
@@ -1036,21 +1035,21 @@ func (u *UI) notifEntryOpen(gtx layout.Context, e core.HistoryEntry, b *notifBut
 func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout.Dimensions {
 	switch {
 	case e.Kind == core.PingPR && dim:
-		return smallIconColour(gtx, u.newsGlyph(e.News), 14, theme.TextFaint)
+		return kit.SmallIconColour(gtx, u.NewsGlyph(e.News), 14, theme.TextFaint)
 	case e.Kind == core.PingPR:
-		return u.newsIcon(gtx, e.News, 14)
+		return u.NewsIcon(gtx, e.News, 14)
 	case e.Concierge || e.Kind == core.PingMessage:
 		c := theme.Accent
 		if dim {
 			c = theme.TextFaint
 		}
-		return hatIcon(gtx, gtx.Dp(14), c)
+		return kit.HatIcon(gtx, gtx.Dp(14), c)
 	case e.Kind == core.PingUsage:
 		c := theme.Batch
 		if dim {
 			c = theme.TextFaint
 		}
-		return smallIconColour(gtx, u.icons.usage(), 14, c)
+		return kit.SmallIconColour(gtx, u.icons.Usage(), 14, c)
 	}
 	status := core.Done
 	if e.Kind == core.PingInput || e.Kind == core.PingApproval {
@@ -1062,7 +1061,7 @@ func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout
 	}
 	box, dot := gtx.Dp(14), gtx.Dp(theme.Dot)
 	t := op.Offset(image.Pt((box-dot)/2, (box-dot)/2)).Push(gtx.Ops)
-	filledDot(gtx, c, dot)
+	uiview.FilledDot(gtx, c, dot)
 	t.Pop()
 	return layout.Dimensions{Size: image.Pt(box, box)}
 }
@@ -1070,9 +1069,9 @@ func (u *UI) notifIcon(gtx layout.Context, e core.HistoryEntry, dim bool) layout
 func (u *UI) notifBell(gtx layout.Context, c *widget.Clickable) layout.Dimensions {
 	n, waiting := u.state.HistoryNew()
 	muted := u.state.Settings.Muted(gtx.Now)
-	ic, state, fill := u.icons.bell, "", color.NRGBA{}
+	ic, state, fill := u.icons.Bell, "", color.NRGBA{}
 	if muted {
-		ic = u.icons.bellPaused
+		ic = u.icons.BellPaused
 	}
 	switch {
 	case waiting:
@@ -1080,23 +1079,23 @@ func (u *UI) notifBell(gtx layout.Context, c *widget.Clickable) layout.Dimension
 	case n > 0:
 		state, fill = "news", theme.Accent
 	}
-	open := u.popup.kind == popupHistory
+	open := u.popup.Kind == uiview.PopupHistory
 	dims := u.bellTip(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.iconButton(gtx, c, "btn:notifications", ic, open, 28)
+		return u.IconButton(gtx, c, "btn:notifications", ic, open, 28)
 	})
 	if muted {
-		labelledBox("notifications:muted", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
+		kit.LabelledBox("notifications:muted", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
 	}
 	if state == "" {
 		return dims
 	}
 	size, ring := gtx.Dp(7), gtx.Dp(1.5)
 	t := op.Offset(image.Pt(dims.Size.X-size-gtx.Dp(4), gtx.Dp(4))).Push(gtx.Ops)
-	labelledBox("notifications:"+state, func(gtx layout.Context) layout.Dimensions {
+	kit.LabelledBox("notifications:"+state, func(gtx layout.Context) layout.Dimensions {
 		r := op.Offset(image.Pt(-ring, -ring)).Push(gtx.Ops)
-		filledDot(gtx, theme.Surface, size+2*ring)
+		uiview.FilledDot(gtx, theme.Surface, size+2*ring)
 		r.Pop()
-		return filledDot(gtx, fill, size)
+		return uiview.FilledDot(gtx, fill, size)
 	})(gtx)
 	t.Pop()
 	return dims

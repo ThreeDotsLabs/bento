@@ -3,8 +3,23 @@ package core
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
+
+func (c ApprovalCard) Reaches() bool {
+	return slices.ContainsFunc(c.Items, func(it ApprovalItem) bool { return !it.Off && it.Param(ParamReach) != "" })
+}
+
+func (c ApprovalCard) NotItsWorktree() []string {
+	var out []string
+	for _, it := range c.Items {
+		if !it.Off && it.Param(ParamReach) == ReachWorktree && !slices.Contains(out, it.Param(ParamReachName)) {
+			out = append(out, it.Param(ParamReachName))
+		}
+	}
+	return out
+}
 
 func (c ApprovalCard) Configures() bool {
 	return slices.ContainsFunc(c.Items, func(it ApprovalItem) bool {
@@ -67,11 +82,16 @@ func (s *State) ProposalPins(c ApprovalCard) ProposalPins {
 		case it.Kind == KindChangeSetting:
 			ch, _ := SettingChangeOf(it)
 			what := ch.Label + " → " + cmpOr(ch.ValueLabel, cmpOr(ch.Value, "not set"))
-			if ch.Looser() {
-				why := ch.Why
-				if it.ByUser {
-					why = AddedByYou
-				}
+			why := ch.Why
+			if it.ByUser {
+				why = AddedByYou
+			}
+			switch {
+			case ch.Reach == ReachOutside:
+				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: ReachWords(ch.Reach), What: ch.SpaceName + " › " + what, Why: why})
+			case ch.Reach == ReachEvery:
+				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: ReachWords(ch.Reach), What: what, Why: why})
+			case ch.Looser():
 				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: ch.Where(), What: what, Why: why})
 			}
 			if ch.ThisMac() {
@@ -103,6 +123,13 @@ func (s *State) ProposalPins(c ApprovalCard) ProposalPins {
 			if loose {
 				newLoose++
 			}
+		case it.Param(ParamReach) == ReachWorktree:
+			where, name := ReachWords(ReachWorktree), it.Param(ParamReachName)
+			if !slices.ContainsFunc(p.Loose, func(l PinLine) bool { return l.Where == where && l.What == name }) {
+				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: where, What: name})
+			}
+		case it.Param(ParamReach) != "":
+			p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: ReachWords(it.Param(ParamReach)), What: strings.TrimSuffix(it.Title, " (every space)"), Why: it.Param("why")})
 		case it.Kind == KindPermission:
 			what, looser := s.permissionGain(it)
 			if !looser {

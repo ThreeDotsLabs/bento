@@ -6,12 +6,13 @@ import (
 )
 
 type OverviewDeck struct {
-	Front  ID         `json:"front,omitempty"`
-	Up     bool       `json:"up,omitempty"`
-	Behind []ID       `json:"behind,omitempty"`
-	Passed []ID       `json:"passed,omitempty"`
-	Seen   []DeckSeen `json:"seen,omitempty"`
-	Sent   []DeckSend `json:"-"`
+	Front   ID         `json:"front,omitempty"`
+	Up      bool       `json:"up,omitempty"`
+	Behind  []ID       `json:"behind,omitempty"`
+	Passed  []ID       `json:"passed,omitempty"`
+	Seen    []DeckSeen `json:"seen,omitempty"`
+	PutBack []DeckSeen `json:"putBack,omitempty"`
+	Sent    []DeckSend `json:"-"`
 }
 
 type DeckSend struct {
@@ -27,7 +28,7 @@ type DeckSeen struct {
 const maxDeckBehind = 50
 
 func (d OverviewDeck) IsZero() bool {
-	return d.Front == "" && !d.Up && len(d.Behind) == 0 && len(d.Passed) == 0 && len(d.Seen) == 0
+	return d.Front == "" && !d.Up && len(d.Behind) == 0 && len(d.Passed) == 0 && len(d.Seen) == 0 && len(d.PutBack) == 0
 }
 
 func (d *OverviewDeck) seen(c DeckCard) bool {
@@ -37,6 +38,21 @@ func (d *OverviewDeck) seen(c DeckCard) bool {
 		}
 	}
 	return false
+}
+
+func (d *OverviewDeck) putBack(c DeckCard) bool {
+	for _, x := range d.PutBack {
+		if x.PaneID == c.PaneID && x.Since.Equal(c.Turn.Since) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *OverviewDeck) unPutBack(id ID) {
+	if slices.ContainsFunc(d.PutBack, func(x DeckSeen) bool { return x.PaneID == id }) {
+		d.PutBack = slices.DeleteFunc(slices.Clone(d.PutBack), func(x DeckSeen) bool { return x.PaneID == id })
+	}
 }
 
 func (d *OverviewDeck) answered(c DeckCard) bool {
@@ -58,10 +74,19 @@ func (s *State) InFront() ID {
 func (s *State) DeckNow(out []DeckCard) []DeckCard {
 	out = s.AppendDeck(out)
 	d := &s.Overview.Deck
-	if len(d.Sent) == 0 {
+	if len(d.Sent) == 0 && len(d.PutBack) == 0 {
 		return out
 	}
-	return slices.DeleteFunc(out, d.answered)
+	return slices.DeleteFunc(out, func(c DeckCard) bool { return d.answered(c) || d.putBack(c) })
+}
+
+func (s *State) PutBackCards(out []DeckCard) []DeckCard {
+	d := &s.Overview.Deck
+	if len(d.PutBack) == 0 {
+		return out[:0]
+	}
+	out = s.AppendDeck(out)
+	return slices.DeleteFunc(out, func(c DeckCard) bool { return !d.putBack(c) || d.answered(c) })
 }
 
 func (s *State) Pile(deck []DeckCard) []DeckCard {
@@ -114,6 +139,7 @@ type (
 	DeckBack            struct{}
 	DeckFold            struct{}
 	DeckPickUp          struct{}
+	DeckPutBack         struct{ PaneID ID }
 	DeckSent            struct{ PaneID ID }
 	DeckDone            struct{ PaneID ID }
 	DeckLeave           struct{ PaneID ID }
@@ -126,6 +152,7 @@ func (DeckNext) isCommand()            {}
 func (DeckBack) isCommand()            {}
 func (DeckFold) isCommand()            {}
 func (DeckPickUp) isCommand()          {}
+func (DeckPutBack) isCommand()         {}
 func (DeckSent) isCommand()            {}
 func (DeckDone) isCommand()            {}
 func (DeckLeave) isCommand()           {}
@@ -174,6 +201,7 @@ func (a *applier) applyDeck(cmd Command) error {
 			}
 			d.Front, d.Up = back, true
 			d.Passed = without(d.Passed, back)
+			d.unPutBack(back)
 			a.emit(DeckChanged{})
 			return nil
 		}
@@ -196,6 +224,18 @@ func (a *applier) applyDeck(cmd Command) error {
 			d.Front = a.deckFirst(deck)
 		}
 		d.Up = true
+	case DeckPutBack:
+		i := slices.IndexFunc(a.s.DeckNow(nil), func(x DeckCard) bool { return x.PaneID == c.PaneID })
+		if i < 0 {
+			return ValidationError{"the card waits for nothing: nothing to put back"}
+		}
+		t, _ := a.s.turnOfPane(c.PaneID)
+		d.unPutBack(c.PaneID)
+		d.PutBack = append(d.PutBack, DeckSeen{PaneID: c.PaneID, Since: t.Since})
+		a.deckAfter(c.PaneID)
+		if !d.Up && c.PaneID != CallerConcierge {
+			a.s.Overview.Folded = c.PaneID
+		}
 	case DeckSent:
 		sent := slices.DeleteFunc(slices.Clone(d.Sent), func(x DeckSend) bool { return x.PaneID == c.PaneID })
 		d.Sent = append(sent, DeckSend{PaneID: c.PaneID, At: a.now})
@@ -235,6 +275,7 @@ func (a *applier) applyDeck(cmd Command) error {
 		d.Sent, d.Seen = sent, seen
 		d.Behind = slices.Clone(c.Deck.Behind)
 		d.Passed = slices.Clone(c.Deck.Passed)
+		d.PutBack = slices.Clone(c.Deck.PutBack)
 	default:
 		return ErrUnknownCommand
 	}
@@ -254,6 +295,7 @@ func (a *applier) deckTo(id ID) {
 		}
 	}
 	d.Passed = without(d.Passed, id)
+	d.unPutBack(id)
 	d.Front, d.Up = id, true
 }
 
@@ -326,6 +368,7 @@ func (s *State) agentHere() ID {
 func (a *applier) settleDeck() {
 	d := &a.s.Overview.Deck
 	a.settleSeen()
+	a.settlePutBack()
 	if d.Front == "" && len(d.Behind) == 0 && len(d.Passed) == 0 && len(d.Sent) == 0 {
 		return
 	}
@@ -376,6 +419,17 @@ func (a *applier) settleSeen() {
 	}
 	if !d.seen(DeckCard{PaneID: front, Turn: t}) {
 		d.Seen = append(slices.Clone(d.Seen), DeckSeen{PaneID: front, Since: t.Since})
+	}
+}
+
+func (a *applier) settlePutBack() {
+	d := &a.s.Overview.Deck
+	moved := func(x DeckSeen) bool {
+		t, ok := a.s.turnOfPane(x.PaneID)
+		return !ok || t.Kind == TurnNone || !t.Since.Equal(x.Since)
+	}
+	if slices.ContainsFunc(d.PutBack, moved) {
+		d.PutBack = slices.DeleteFunc(slices.Clone(d.PutBack), moved)
 	}
 }
 

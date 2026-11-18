@@ -18,17 +18,33 @@ import (
 )
 
 func (a *App) catalogueTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
+	var out any
+	var err error
 	switch t.Name {
 	case "search_tools":
-		return a.searchTools(ctx, caller, raw)
+		out, err = a.searchTools(ctx, caller, raw)
 	case "get_tool_source":
-		return a.getToolSource(ctx, caller, raw)
+		out, err = a.getToolSource(ctx, caller, raw)
 	case "list_tool_suggestions":
-		return a.listToolSuggestions(ctx, caller, raw)
+		out, err = a.listToolSuggestions(ctx, caller, raw)
 	case "propose_tools":
 		return a.proposeTools(ctx, caller, t, raw)
+	default:
+		return nil, fmt.Errorf("unknown tool %s", t.Name)
 	}
-	return nil, fmt.Errorf("unknown tool %s", t.Name)
+	return readsNext(caller, out), err
+}
+
+var atReadNext = "Adding a tool is propose_tools, which your access, Read, doesn't have: say so, and that the user can choose Read and ask in " +
+	core.AgentTabsCanPlace + ", or add it by hand in the space's Settings › Image and tools. Change nothing under .bento/ by hand."
+
+func readsNext(caller concierge.Caller, out any) any {
+	m, ok := out.(map[string]any)
+	if !ok || !caller.Agent() || caller.Access != core.AgentsRead {
+		return out
+	}
+	m["next"] = atReadNext
+	return m
 }
 
 func (a *App) toolSpace(ctx context.Context, caller concierge.Caller, name string) (core.Space, error) {

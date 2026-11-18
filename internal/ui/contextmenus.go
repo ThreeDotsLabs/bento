@@ -2,35 +2,38 @@ package ui
 
 import (
 	"fmt"
-	"io"
 	"path/filepath"
-	"strings"
 
-	"gioui.org/io/clipboard"
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
-func (u *UI) spaceMenu(sp core.Space, idx int) []menuItem {
+func (u *UI) SpaceMenu(sp core.Space, idx int) []menus.MenuItem {
 	refresh := core.RefreshWorktrees{SpaceID: sp.ID}
-	return []menuItem{
-		needsGit(sp, menuItem{id: "new-worktree", label: "New Worktree…", hint: u.hint(keymap.NewWorktree), action: func() { u.openNewWorktree(sp.ID) }}),
-		needsGit(sp, menuItem{id: "refresh-worktrees", label: "Refresh Worktrees", disabled: u.commandBusy(refresh), action: func() { u.sink.Push(refresh) }}),
-		{id: "rename-space", label: "Rename", hint: u.hint(keymap.RenameSpace), action: func() { u.startRename(renameSpace, sp.ID, sp.Name) }},
-		separator(),
-		{id: "move-space-up", label: "Move Up", disabled: idx == 0, action: func() { u.sink.Push(core.MoveSpace{ID: sp.ID, Delta: -1}) }},
-		{id: "move-space-down", label: "Move Down", disabled: idx == len(u.state.Spaces)-1, action: func() { u.sink.Push(core.MoveSpace{ID: sp.ID, Delta: +1}) }},
-		separator(),
+	return []menus.MenuItem{
+		shipview.NeedsGit(sp, menus.MenuItem{Id: "new-worktree", Label: "New Worktree…", Hint: u.Hint(keymap.NewWorktree), Action: func() { u.openNewWorktree(sp.ID) }}),
+		shipview.NeedsGit(sp, menus.MenuItem{Id: "refresh-worktrees", Label: "Refresh Worktrees", Disabled: u.CommandBusy(refresh), Action: func() { u.sink.Push(refresh) }}),
+		{Id: "rename-space", Label: "Rename", Hint: u.Hint(keymap.RenameSpace), Action: func() { u.StartRename(uiview.RenameSpace, sp.ID, sp.Name) }},
+		menus.Separator(),
+		{Id: "move-space-up", Label: "Move Up", Disabled: idx == 0, Action: func() { u.sink.Push(core.MoveSpace{ID: sp.ID, Delta: -1}) }},
+		{Id: "move-space-down", Label: "Move Down", Disabled: idx == len(u.state.Spaces)-1, Action: func() { u.sink.Push(core.MoveSpace{ID: sp.ID, Delta: +1}) }},
+		menus.Separator(),
+		u.placeBudgetItem("space-budget", core.BudgetOwner{Kind: core.BudgetOfSpace, ID: sp.ID}),
 		u.spaceSettingsItem("space-settings", sp),
-		separator(),
-		{id: "close-space", label: "Close Space", hint: u.hint(keymap.DeleteSelected), danger: true, action: func() { u.closeSpace(sp) }},
+		u.addRemoteItem(sp),
+		menus.Separator(),
+		{Id: "close-space", Label: "Close Space", Hint: u.Hint(keymap.DeleteSelected), Danger: true, Action: func() { u.closeSpace(sp) }},
 	}
 }
 
-func (u *UI) looserLines(picked core.Sandbox) []string {
+func (u *UI) LooserLines(picked core.Sandbox) []string {
 	var out []string
 	for _, o := range []sandbox.Option{sandbox.OptFiles, sandbox.OptHome, sandbox.OptNetwork} {
 		if c := sandbox.Availability(picked.Type, o); c.Avail == sandbox.NotAvailable {
@@ -43,203 +46,211 @@ func (u *UI) looserLines(picked core.Sandbox) []string {
 	return out
 }
 
-func (u *UI) newAgentTabIn(sp core.Space, wt core.Worktree) (menuItem, bool) {
-	var sub []menuItem
+func (u *UI) newAgentTabIn(sp core.Space, wt core.Worktree) (menus.MenuItem, bool) {
+	var sub []menus.MenuItem
 	for _, t := range core.SandboxTypes {
-		if !u.sandboxTypeOffered(t, sp.Sandbox.Type) {
+		if !u.SandboxTypeOffered(t, sp.Sandbox.Type) {
 			continue
 		}
-		can, why, _ := u.typeState(t)
+		can, why, _ := u.TypeState(t)
 		if w := sandboxBetaWord(t); w != "" {
 			why = w + " · " + why
 		}
-		pick := t
-		item := menuItem{
-			id: "new-agent-tab-in:" + t.Key(), label: t.Name(), hint: why,
-			disabled: !can, ticked: t == sp.Sandbox.Type, tickSlot: true,
-			action: func() { u.openAgentTab(sp, wt, "", &pick) },
+		if t == sp.Sandbox.Type {
+			why = "the space's · " + why
 		}
-		if why, planned := u.sandboxPlannedFor(sp, t); planned {
-			item.disabled, item.hint = true, why
+		pick := t
+		item := menus.MenuItem{
+			Id: "new-agent-tab-in:" + t.Key(), Label: t.Name(), Hint: why,
+			Disabled: !can,
+			Action:   func() { u.OpenAgentTab(sp, wt, "", &pick) },
+		}
+		if why, planned := u.SandboxPlannedFor(sp, t); planned {
+			item.Disabled, item.Hint = true, why
 		}
 		sub = append(sub, item)
 	}
-	return menuItem{id: "new-agent-tab-in", label: u.newAgentTabLabel(sp) + " in", sub: sub}, len(sub) > 0
+	return menus.MenuItem{Id: "new-agent-tab-in", Label: u.NewAgentTabLabel(sp) + " in", Sub: sub}, len(sub) > 0
 }
 
-func (u *UI) worktreeMenu(gtx layout.Context, sp core.Space, wt core.Worktree) []menuItem {
+func (u *UI) WorktreeMenu(gtx layout.Context, sp core.Space, wt core.Worktree) []menus.MenuItem {
 	if wt.Removing {
-		return []menuItem{
-			{id: "removing-worktree", label: "Removing…", disabled: true},
-			separator(),
-			{id: "copy-path", label: "Copy Path", hint: u.hint(keymap.CopyWorktreePath), action: func() { copyText(gtx, wt.Path) }},
+		return []menus.MenuItem{
+			{Id: "removing-worktree", Label: "Removing…", Disabled: true},
+			menus.Separator(),
+			{Id: "copy-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyWorktreePath), Action: func() { uiview.CopyText(gtx, wt.Path) }},
 		}
 	}
 	last := len(sp.Worktrees) == 1
-	remove := menuItem{id: "remove-worktree", label: "Remove Worktree", hint: u.hint(keymap.DeleteSelected), disabled: last, danger: true, action: func() { u.removeWorktree(sp, wt) }}
+	remove := menus.MenuItem{Id: "remove-worktree", Label: "Remove Worktree", Hint: u.Hint(keymap.DeleteSelected), Disabled: last, Danger: true, Action: func() { u.RemoveWorktree(sp, wt) }}
 	if sp.Worktrees[0].ID == wt.ID {
-		remove.disabled, remove.hint = true, "the main checkout stays"
+		remove.Disabled, remove.Hint = true, "the main checkout stays"
 	}
-	remove = needsGit(sp, remove)
-	items := []menuItem{
-		{id: "open-worktree", label: "Open", action: func() { u.sink.Push(core.OpenWorktree{ID: wt.ID}) }},
+	remove = shipview.NeedsGit(sp, remove)
+	items := []menus.MenuItem{
+		{Id: "open-worktree", Label: "Open", Action: func() { u.sink.Push(core.OpenWorktree{ID: wt.ID}) }},
 	}
-	merged := u.mergedShown(wt.ID)
+	merged := u.MergedShown(wt.ID)
 	if merged {
 		items = append(items, remove)
 	}
 	items = append(items,
-		menuItem{id: "new-agent-tab", label: u.newAgentTabLabel(sp), hint: u.hint(keymap.NewAgentTab), action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
-		menuItem{id: "new-shell-tab", label: "New Shell Tab", hint: u.hint(keymap.NewShellTab), action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneShell}) }},
+		menus.MenuItem{Id: "new-agent-tab", Label: u.NewAgentTabLabel(sp), Hint: u.Hint(keymap.NewAgentTab), Action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
+		menus.MenuItem{Id: "new-shell-tab", Label: "New Shell Tab", Hint: u.Hint(keymap.NewShellTab), Action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneShell}) }},
 	)
-	if with, ok := u.newAgentTabWith(sp, wt); ok {
+	if with, ok := u.NewAgentTabWith(sp, wt); ok {
 		items = append(items, with)
 	}
 	if in, ok := u.newAgentTabIn(sp, wt); ok {
 		items = append(items, in)
 	}
-	items = append(items, separator(), u.runMenuItem(sp, wt))
-	items = append(items, separator())
-	items = append(items, needsGitAll(sp, u.prMenuItems(sp, wt))...)
+	items = append(items, menus.Separator(), u.runMenuItem(sp, wt))
+	items = append(items, menus.Separator())
+	items = append(items, shipview.NeedsGitAll(sp, u.PrMenuItems(sp, wt))...)
 	if fresh := u.freshMenuItems(sp, wt); len(fresh) > 0 {
-		items = append(items, separator())
-		items = append(items, needsGitAll(sp, fresh)...)
+		items = append(items, menus.Separator())
+		items = append(items, shipview.NeedsGitAll(sp, fresh)...)
 	}
-	items = append(items, separator(), needsGit(sp, u.newWorktreeFromHereItem(sp, wt)), needsGit(sp, u.newWorktreeFromItem(sp, wt)), needsGit(sp, u.moveMenuItem(wt)), needsGit(sp, u.moveIntoMenuItem(wt)))
+	items = append(items, menus.Separator(), shipview.NeedsGit(sp, u.newWorktreeFromHereItem(sp, wt)), shipview.NeedsGit(sp, u.newWorktreeFromItem(sp, wt)), shipview.NeedsGit(sp, u.moveMenuItem(wt)), shipview.NeedsGit(sp, u.moveIntoMenuItem(wt)))
 	if !merged {
-		items = append(items, separator(), remove)
+		items = append(items, menus.Separator(), remove)
 	}
-	if keep, ok := u.keepItItem(wt); ok {
+	if keep, ok := u.KeepItItem(wt); ok {
 		items = append(items, keep)
+	} else if !merged {
+		items = append(items, shipview.NeedsGit(sp, u.RemoveWhenMergedItem(sp, wt)))
 	}
 	return append(items,
-		separator(),
-		menuItem{id: "copy-path", label: "Copy Path", hint: u.hint(keymap.CopyWorktreePath), action: func() { copyText(gtx, wt.Path) }},
+		menus.Separator(),
+		menus.MenuItem{Id: "copy-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyWorktreePath), Action: func() { uiview.CopyText(gtx, wt.Path) }},
+		u.placeBudgetItem("worktree-budget", core.BudgetOwner{Kind: core.BudgetOfWorktree, ID: wt.ID}),
 		u.spaceSettingsItem("worktree-space-settings", sp),
 	)
 }
 
-func (u *UI) spaceSettingsItem(id string, sp core.Space) menuItem {
-	item := menuItem{id: id, label: "Space Settings…", action: func() { u.openSpaceSettings(sp) }}
+func (u *UI) spaceSettingsItem(id string, sp core.Space) menus.MenuItem {
+	item := menus.MenuItem{Id: id, Label: "Space Settings…", Action: func() { u.OpenSpaceSettings(sp) }}
 	if sp.ID == u.state.ActiveSpaceID {
-		item.hint = u.hint(keymap.SpaceSettings)
+		item.Hint = u.Hint(keymap.SpaceSettings)
 	}
 	return item
 }
 
-func (u *UI) newWorktreeFromItem(sp core.Space, wt core.Worktree) menuItem {
-	item := menuItem{id: "new-worktree-from", label: "New Worktree from This Branch…", action: func() { u.openNewWorktreeFrom(sp.ID, wt.Branch) }}
+func (u *UI) newWorktreeFromItem(sp core.Space, wt core.Worktree) menus.MenuItem {
+	item := menus.MenuItem{Id: "new-worktree-from", Label: "New Worktree from This Branch…", Action: func() { u.openNewWorktreeFrom(sp.ID, wt.Branch) }}
 	if wt.Branch == "" || wt.Branch == "HEAD" {
-		item.disabled, item.hint = true, "no branch checked out"
+		item.Disabled, item.Hint = true, "no branch checked out"
 	}
 	return item
 }
 
-func (u *UI) plusMenu() []menuItem {
-	var items []menuItem
+func (u *UI) plusMenu() []menus.MenuItem {
+	var items []menus.MenuItem
 	if sp, ok := u.state.Space(u.state.ActiveSpaceID); ok {
 		if wt, ok := u.state.ActiveWorktree(); ok {
 			items = append(items,
-				menuItem{id: "plus:new-agent-tab", label: u.newAgentTabLabel(sp), hint: u.hint(keymap.NewAgentTab), action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
-				menuItem{id: "plus:new-shell-tab", label: "New Shell Tab", hint: u.hint(keymap.NewShellTab), action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneShell}) }},
+				menus.MenuItem{Id: "plus:new-agent-tab", Label: u.NewAgentTabLabel(sp), Hint: u.Hint(keymap.NewAgentTab), Action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
+				menus.MenuItem{Id: "plus:new-shell-tab", Label: "New Shell Tab", Hint: u.Hint(keymap.NewShellTab), Action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneShell}) }},
 			)
 		}
-		items = append(items, needsGit(sp, menuItem{id: "plus:new-worktree", label: "New Worktree…", hint: u.hint(keymap.NewWorktree), action: func() { u.openNewWorktree(sp.ID) }}), separator())
+		items = append(items, shipview.NeedsGit(sp, menus.MenuItem{Id: "plus:new-worktree", Label: "New Worktree…", Hint: u.Hint(keymap.NewWorktree), Action: func() { u.openNewWorktree(sp.ID) }}), menus.Separator())
 	}
-	return append(items, menuItem{id: "new-space", label: "New Space…", hint: u.hint(keymap.NewSpace), action: u.openNewSpace})
+	return append(items, menus.MenuItem{Id: "new-space", Label: "New Space…", Hint: u.Hint(keymap.NewSpace), Action: u.OpenNewSpaceSheet})
 }
 
-func (u *UI) spacesEmptyMenu() []menuItem {
-	return []menuItem{
-		{id: "new-space", label: "New Space…", hint: u.hint(keymap.NewSpace), action: u.openNewSpace},
+func (u *UI) SpacesEmptyMenu() []menus.MenuItem {
+	return []menus.MenuItem{
+		{Id: "new-space", Label: "New Space…", Hint: u.Hint(keymap.NewSpace), Action: u.OpenNewSpaceSheet},
 	}
 }
 
-func (u *UI) agentMenu(ag core.Agent, paneName string) []menuItem {
-	items := []menuItem{
-		{id: "open-agent", label: "Open Its Tab", action: func() { u.leaveForTab(core.FocusAgent{ID: ag.ID}) }},
-		separator(),
+func (u *UI) AgentMenu(ag core.Agent, paneName string) []menus.MenuItem {
+	items := []menus.MenuItem{
+		{Id: "open-agent", Label: "Open Its Tab", Action: func() { u.LeaveForTab(core.FocusAgent{ID: ag.ID}) }},
+		menus.Separator(),
 	}
-	items = append(items, u.agentGroup(ag, agentAt{
-		rename:       func() { u.startRename(renamePane, ag.PaneID, paneName) },
-		restartChord: keymap.AgentsRestart,
+	items = append(items, u.AgentGroup(ag, windowview.AgentAt{
+		Rename:       func() { u.StartRename(uiview.RenamePane, ag.PaneID, paneName) },
+		RestartChord: keymap.AgentsRestart,
 	})...)
 	return append(items,
-		separator(),
-		menuItem{id: "show-cpu-use", label: "Show CPU Use", action: func() { u.showCPUUse(string(ag.PaneID)) }},
+		menus.Separator(),
+		menus.MenuItem{Id: "show-cpu-use", Label: "Show CPU Use", Action: func() { u.ShowCPUUse(string(ag.PaneID)) }},
 	)
 }
 
-func (u *UI) tabMenu(wt core.Worktree, tab core.Tab, idx int) []menuItem {
+func (u *UI) tabMenu(wt core.Worktree, tab core.Tab, idx int) []menus.MenuItem {
 	sp, _ := u.state.Space(u.state.ActiveSpaceID)
-	var group []menuItem
+	var group []menus.MenuItem
 	if len(tab.Panes) == 1 {
 		if ag, ok := u.state.AgentForPane(tab.Panes[0].ID); ok {
-			group = append(u.agentGroup(ag, agentAt{}), separator())
+			group = append(u.AgentGroup(ag, windowview.AgentAt{}), menus.Separator())
 		}
 	}
-	items := []menuItem{
-		{id: "new-agent-tab", label: u.newAgentTabLabel(sp), hint: u.hint(keymap.NewAgentTab), action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
-		{id: "new-shell-tab", label: "New Shell Tab", hint: u.hint(keymap.NewShellTab), action: func() { u.newShellTab(wt, tab) }},
+	var prItems []menus.MenuItem
+	if len(tab.Panes) == 1 && tab.Panes[0].Kind == core.PanePR {
+		if prItems = u.PRTabItems(wt, tab.Panes[0].PR); len(prItems) > 0 {
+			prItems = append(prItems, menus.Separator())
+		}
+	}
+	items := []menus.MenuItem{
+		{Id: "new-agent-tab", Label: u.NewAgentTabLabel(sp), Hint: u.Hint(keymap.NewAgentTab), Action: func() { u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent}) }},
+		{Id: "new-shell-tab", Label: "New Shell Tab", Hint: u.Hint(keymap.NewShellTab), Action: func() { u.newShellTab(wt, tab) }},
 	}
 	if dir := fileDir(tab); dir != "" {
-		items = append(items, menuItem{id: "file-new-shell-tab", label: "New Shell Tab in " + shortDir(filepath.ToSlash(dir)) + "/", action: func() {
+		items = append(items, menus.MenuItem{Id: "file-new-shell-tab", Label: "New Shell Tab in " + uiview.ShortDir(filepath.ToSlash(dir)) + "/", Action: func() {
 			u.sink.Push(core.NewTab{WorktreeID: wt.ID, Kind: core.PaneShell, Dir: filepath.Join(wt.Path, dir)})
-			u.focusArea = areaPane
+			u.focusArea = uiview.AreaPane
 		}})
 	}
-	if with, ok := u.newAgentTabWith(sp, wt); ok {
+	if with, ok := u.NewAgentTabWith(sp, wt); ok {
 		items = append(items, with)
 	}
 	if in, ok := u.newAgentTabIn(sp, wt); ok {
 		items = append(items, in)
 	}
 	if group == nil {
-		items = append(items, separator(),
-			menuItem{id: "rename-tab", label: "Rename", hint: u.hint(keymap.RenameTab), action: func() { u.startRename(renameTab, tab.ID, tab.Title) }})
+		items = append(items, menus.Separator(),
+			menus.MenuItem{Id: "rename-tab", Label: "Rename", Hint: u.Hint(keymap.RenameTab), Action: func() { u.StartRename(uiview.RenameTab, tab.ID, tab.Title) }})
 		if p, ok := shellFailure(tab); ok {
-			items = append(items, menuItem{id: "mark-shell-unread", label: "Mark as Unread", disabled: p.Ended.Unread, action: func() { u.sink.Push(core.MarkShellUnread{PaneID: p.ID}) }})
+			items = append(items, menus.MenuItem{Id: "mark-shell-unread", Label: "Mark as Unread", Disabled: p.Ended.Unread, Action: func() { u.sink.Push(core.MarkShellUnread{PaneID: p.ID}) }})
 		}
 	}
-	items = append(items, []menuItem{
-		separator(),
-		{id: "move-tab-left", label: "Move Left", hint: u.hint(keymap.MoveTabLeft), disabled: idx == 0, action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: -1}) }},
-		{id: "move-tab-right", label: "Move Right", hint: u.hint(keymap.MoveTabRight), disabled: idx == len(wt.Tabs)-1, action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: +1}) }},
-		separator(),
+	items = append(items, []menus.MenuItem{
+		menus.Separator(),
+		{Id: "move-tab-left", Label: "Move Left", Hint: u.Hint(keymap.MoveTabLeft), Disabled: idx == 0, Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: -1}) }},
+		{Id: "move-tab-right", Label: "Move Right", Hint: u.Hint(keymap.MoveTabRight), Disabled: idx == len(wt.Tabs)-1, Action: func() { u.sink.Push(core.MoveTab{ID: tab.ID, Delta: +1}) }},
+		menus.Separator(),
 	}...)
 	switch n := len(tab.Panes); {
 	case group != nil:
 	case n > 1:
 		items = append(items,
-			menuItem{id: "close-pane", label: "Close Pane", hint: u.hint(keymap.CloseTab), action: func() { u.sink.Push(core.ClosePane{PaneID: tab.Active().ID}) }},
-			menuItem{id: "close-tab", label: fmt.Sprintf("Close Tab (%d panes)", n), action: func() { u.closeTab(tab) }},
+			menus.MenuItem{Id: "close-pane", Label: "Close Pane", Hint: u.Hint(keymap.CloseTab), Action: func() { u.sink.Push(core.ClosePane{PaneID: tab.Active().ID}) }},
+			menus.MenuItem{Id: "close-tab", Label: fmt.Sprintf("Close Tab (%d panes)", n), Action: func() { u.CloseTab(tab) }},
 		)
 	default:
-		items = append(items, menuItem{id: "close-tab", label: "Close", hint: u.hint(keymap.CloseTab), action: func() { u.closeTab(tab) }})
+		items = append(items, menus.MenuItem{Id: "close-tab", Label: "Close", Hint: u.Hint(keymap.CloseTab), Action: func() { u.CloseTab(tab) }})
 	}
 	items = append(items,
-		menuItem{id: "close-other-tabs", label: "Close Others", disabled: len(wt.Tabs) == 1, action: func() { u.closeOtherTabs(wt, tab) }},
-		menuItem{id: "close-all-tabs", label: "Close All", hint: u.hint(keymap.CloseAllTabs), action: func() { u.closeAllTabs(wt) }},
+		menus.MenuItem{Id: "close-other-tabs", Label: "Close Others", Disabled: len(wt.Tabs) == 1, Action: func() { u.CloseOtherTabs(wt, tab) }},
+		menus.MenuItem{Id: "close-all-tabs", Label: "Close All", Hint: u.Hint(keymap.CloseAllTabs), Action: func() { u.CloseAllTabs(wt) }},
 	)
-	return append(group, items...)
+	return append(append(group, prItems...), items...)
 }
 
-func (u *UI) spaceSwitcherMenu() []menuItem {
-	items := make([]menuItem, 0, len(u.state.Spaces)+2)
+func (u *UI) spaceSwitcherMenu() []menus.MenuItem {
+	items := make([]menus.MenuItem, 0, len(u.state.Spaces)+2)
 	for i, sp := range u.state.Spaces {
 		hint := ""
 		if i < len(keymap.SelectSpaceActions) {
-			hint = u.hint(keymap.SelectSpaceActions[i])
+			hint = u.Hint(keymap.SelectSpaceActions[i])
 		}
-		items = append(items, menuItem{id: "switch-space:" + sp.Name, label: sp.Name, hint: hint, action: func() { u.sink.Push(core.SelectSpace{ID: sp.ID}) }})
+		items = append(items, menus.MenuItem{Id: "switch-space:" + sp.Name, Label: sp.Name, Hint: hint, Action: func() { u.sink.Push(core.SelectSpace{ID: sp.ID}) }})
 	}
-	items = append(items, separator(), menuItem{id: "new-space", label: "New Space…", hint: u.hint(keymap.NewSpace), action: u.openNewSpace})
+	items = append(items, menus.Separator(), menus.MenuItem{Id: "new-space", Label: "New Space…", Hint: u.Hint(keymap.NewSpace), Action: u.OpenNewSpaceSheet})
 	if sp, ok := u.state.Space(u.state.ActiveSpaceID); ok {
-		items = append(items, separator(), menuItem{id: "title-space-settings", label: spaceSettingsName(sp) + "…", hint: u.hint(keymap.SpaceSettings), action: func() { u.openSpaceSettings(sp) }})
+		items = append(items, menus.Separator(), menus.MenuItem{Id: "title-space-settings", Label: uiview.SpaceSettingsName(sp) + "…", Hint: u.Hint(keymap.SpaceSettings), Action: func() { u.OpenSpaceSettings(sp) }})
 	}
 	return items
-}
-
-func copyText(gtx layout.Context, s string) {
-	gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(s))})
 }

@@ -1,0 +1,149 @@
+package settingsview
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+)
+
+func (u *SettingsView) McpNewAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, bool) {
+	waiting := u.McpWaiting(pane)
+	if len(waiting) == 0 {
+		return asksheet.Ask{}, false
+	}
+	sp, wt, _, _ := u.State().Pane(pane.ID)
+	x := waiting[0]
+	facts, known := u.ServerFactsOf(sp.ID, wt.ID, x)
+	by, _, written := u.ServerWritten(wt.ID, x, facts, known)
+	a := asksheet.Ask{ID: "mcp-new:" + x.Name, Caution: true,
+		Title: "The repository wants agents in " + sp.Name + " to use " + x.Name,
+		No:    asksheet.Button{Label: "Don't Allow"},
+		Yes:   asksheet.Button{Label: "Allow in " + sp.Name, Chord: "⌘↩", Kind: kit.ButtonPrimary},
+		More: []asksheet.Item{{ID: "task", Label: "Allow in " + wt.DisplayName() + " Only",
+			Line: "Agents in " + wt.DisplayName() + ", from their next start, until the worktree is removed. Other worktrees of " + sp.Name + " don't get it."}},
+		Dots: []asksheet.Item{
+			{ID: "off", Label: "Turn " + x.Name + " Off in " + sp.Name, Line: "It stays off, and nothing asks about this definition again, until you change it in Settings › " + sp.Name + " › Tools and permissions."},
+			{ID: "review", Label: "Review in Settings…"},
+		},
+	}
+	switch {
+	case written:
+		a.Title = by + " wrote " + x.Name + " into .mcp.json: it wants agents in " + wt.DisplayName() + " to use it"
+		a.Yes = asksheet.Button{Label: "Allow in " + wt.DisplayName() + " Only", Chord: "⌘↩", Kind: kit.ButtonPrimary}
+		a.More = nil
+	case known && facts.Commit != "":
+		a.Reason, a.By = "added "+x.Name+" to .mcp.json", facts.Author+", "+facts.Commit
+	}
+	if r := mcpAskedWhy(u, pane.ID, x.Name); r != "" {
+		a.Reason, a.By = r, kit.CmpOr(ag.Name, "the agent")
+	}
+	a.Rows = append(a.Rows, asksheet.Row{ID: "server", Kind: "Server", Value: x.Name, Mono: true})
+	from := ".mcp.json"
+	if known && !facts.Committed {
+		from = ".mcp.json in " + wt.DisplayName() + ", not committed"
+	}
+	a.Rows = append(a.Rows, asksheet.Row{ID: "from", Kind: "From", Value: from, Mono: true})
+	talks := "runs beside the agent, as you: " + x.Command
+	if x.URL != "" {
+		talks = mcp.Shown(x.URL)
+		if mcpLocal(x.URL) {
+			talks += " · a service on your Mac"
+		}
+	}
+	a.Rows = append(a.Rows, asksheet.Row{ID: "talks", Kind: "Talks to", Value: talks, Mono: x.URL == ""})
+	sends := x.Sends
+	switch {
+	case sends != "":
+	case x.URL == "":
+		sends = "what its command reads: bento can't hold it"
+	case mcpLocal(x.URL):
+		sends = "nothing bento keeps · the service signs you in itself"
+	default:
+		sends = "your sign-in to it, held by bento"
+	}
+	a.Rows = append(a.Rows, asksheet.Row{ID: "sends", Kind: "Sends", Value: sends})
+	if known && facts.Listed {
+		a.Rows = append(a.Rows, asksheet.Row{ID: "tools", Kind: "Tools", Value: toolsWords(facts)})
+	}
+	if len(waiting) > 1 {
+		names := make([]string, 0, len(waiting)-1)
+		for _, w := range waiting[1:] {
+			names = append(names, w.Name)
+		}
+		a.Then = append(a.Then, asksheet.Then{ID: "more", Title: "Then: " + joinAnd(names) + ", from the same .mcp.json"})
+	}
+	return a, true
+}
+
+func toolsWords(f mcp.ServerFacts) string {
+	if f.ToolsErr != "" {
+		return "not listed yet: " + f.ToolsErr
+	}
+	reads := 0
+	for _, t := range f.Tools {
+		if t.Tier == mcp.ReadOnly {
+			reads++
+		}
+	}
+	n := len(f.Tools)
+	if n == 0 {
+		return "none listed"
+	}
+	return strconv.Itoa(n) + ": " + kit.Plural(reads, "read allowed", "reads allowed") + ", " + kit.Plural(n-reads, "change asks", "changes ask")
+}
+
+func mcpAskedWhy(u *SettingsView, pane core.ID, name string) string {
+	for _, r := range u.State().MCP.Requests {
+		if r.Caller == pane && r.Name == name && r.Why != "" {
+			return r.Why
+		}
+	}
+	return ""
+}
+
+func (u *SettingsView) McpNewAnswer(pane core.Pane, press asksheet.Press) {
+	waiting := u.McpWaiting(pane)
+	if len(waiting) == 0 || press.Kind == asksheet.PressNone {
+		return
+	}
+	sp, wt, _, _ := u.State().Pane(pane.ID)
+	x := waiting[0]
+	facts, known := u.ServerFactsOf(sp.ID, wt.ID, x)
+	_, _, written := u.ServerWritten(wt.ID, x, facts, known)
+	decide := func(scope core.MCPScope) {
+		cmd := core.DecideMCPServer{SpaceID: sp.ID, Name: x.Name, Hash: x.Hash, Scope: scope, At: time.Now()}
+		if scope == core.MCPForTask {
+			cmd.WorktreeID = wt.ID
+		}
+		u.Sink().Push(cmd)
+	}
+	switch press.Kind {
+	case asksheet.PressNo:
+		aside := make([]core.MCPServerRef, len(waiting))
+		for i, w := range waiting {
+			aside[i] = core.MCPServerRef{Name: w.Name, Hash: w.Hash}
+		}
+		u.Sink().Push(core.PutMCPServersAside{SpaceID: sp.ID, Servers: aside, At: time.Now()})
+	case asksheet.PressYes:
+		if written {
+			decide(core.MCPForTask)
+		} else {
+			decide(core.MCPForSpace)
+		}
+	case asksheet.PressMore:
+		if press.ID == "task" {
+			decide(core.MCPForTask)
+		}
+	case asksheet.PressDots:
+		switch press.ID {
+		case "off":
+			decide(core.MCPNever)
+		case "review":
+			u.ReviewServer(pane.ID, x.Name)
+		}
+	}
+}

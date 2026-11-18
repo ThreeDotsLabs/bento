@@ -12,22 +12,13 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
-)
-
-type renameKind int
-
-const (
-	renameNone renameKind = iota
-	renameSpace
-	renameTab
-	renamePane
-	renameFile
-	renameProfile
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type renameState struct {
-	kind      renameKind
+	kind      uiview.RenameKind
 	id        core.ID
 	ed        widget.Editor
 	focused   bool
@@ -46,18 +37,18 @@ func (u *UI) endRename() {
 	u.refocus = true
 }
 
-func (u *UI) startRename(kind renameKind, id core.ID, current string) {
+func (u *UI) StartRename(kind uiview.RenameKind, id core.ID, current string) {
 	u.rename = renameState{kind: kind, id: id, selectAll: true, initial: current}
 	u.rename.ed.SingleLine, u.rename.ed.Submit = true, true
 	u.rename.ed.SetText(current)
 }
 
-func (r *renameState) active(kind renameKind, id core.ID) bool {
+func (r *renameState) active(kind uiview.RenameKind, id core.ID) bool {
 	return r.kind == kind && r.id == id
 }
 
 func (r *renameState) update(u *UI, gtx layout.Context) {
-	if r.kind == renameNone {
+	if r.kind == uiview.RenameNone {
 		return
 	}
 	for {
@@ -121,18 +112,18 @@ func (r *renameState) commit(u *UI, changed bool) bool {
 		return true
 	}
 	switch r.kind {
-	case renameSpace:
+	case uiview.RenameSpace:
 		u.sink.Push(core.RenameSpace{ID: r.id, Name: text})
-	case renameTab:
+	case uiview.RenameTab:
 		u.sink.Push(core.RenameTab{ID: r.id, Title: text})
-	case renamePane:
+	case uiview.RenamePane:
 		u.sink.Push(core.RenamePane{ID: r.id, Name: text})
-	case renameFile:
+	case uiview.RenameFile:
 		if u.fileRenameError(r.id, text) != "" {
 			return false
 		}
 		u.commitFileRename(r.id, text)
-	case renameProfile:
+	case uiview.RenameProfile:
 		u.commitComposeProfile(r.id, text)
 	}
 	return true
@@ -156,23 +147,23 @@ func (r *renameState) editor(u *UI, gtx layout.Context, id string) layout.Dimens
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	gtx.Constraints.Min.X = min(gtx.Constraints.Max.X, gtx.Dp(180))
 	border, wrong := theme.Accent, ""
-	if r.kind == renameFile {
+	if r.kind == uiview.RenameFile {
 		if wrong = u.fileRenameError(r.id, strings.TrimSpace(r.ed.Text())); wrong != "" {
 			border = theme.Danger
 		}
 	}
 	m := op.Record(gtx.Ops)
-	dims := u.inputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-		es := u.editor(&r.ed, "")
+	dims := u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		es := u.Editor(&r.ed, "")
 		es.Font = theme.FontUI
 		es.TextSize = theme.TextSize
 		es.Color = theme.Text
 		es.SelectionColor = theme.TextSelection
-		return u.area(id, es.Layout)(gtx)
+		return u.Area(id, es.Layout)(gtx)
 	})
 	box := m.Stop()
 	if wrong != "" {
-		u.tooltipBox(gtx, "rename:error", dims.Size, tipBelow, 320, u.label(theme.FontUI, theme.TextSizeSmall, theme.Danger, wrong).Layout)
+		u.TooltipBox(gtx, "rename:error", dims.Size, kit.TipBelow, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, wrong).Layout)
 	}
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &r.inside)

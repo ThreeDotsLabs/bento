@@ -62,6 +62,7 @@ func (a *applier) applyRestart(cmd Command) error {
 		a.cardsRestarted()
 		a.markOldResults()
 		a.asksRestarted()
+		a.holdsRestarted()
 		mode := a.s.Settings.AfterRestart
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]

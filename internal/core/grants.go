@@ -188,6 +188,7 @@ type AskSubject struct {
 	Mark                   MCPMark
 	Yours                  bool
 	Read                   *GitHubRead
+	Object                 string
 }
 
 func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
@@ -207,7 +208,7 @@ func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
 			return sub, false
 		}
 		x := s.MCP.Asks[i]
-		sub.Caller, sub.Server, sub.Tool, sub.Mark, sub.Yours, sub.SpaceID = x.Caller, x.Server, x.Tool, x.Mark, x.Yours, x.SpaceID
+		sub.Caller, sub.Server, sub.Tool, sub.Mark, sub.Yours, sub.SpaceID, sub.Object = x.Caller, x.Server, x.Tool, x.Mark, x.Yours, x.SpaceID, x.Object
 	case AskRead:
 		i := slices.IndexFunc(s.MCP.GitHubReads, func(r GitHubRead) bool { return r.ID == ask.ID })
 		if i < 0 {
@@ -236,6 +237,10 @@ func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
 	return sub, true
 }
 
+func ReadMuchWords(r GitHubRead, much ReadMuch) string {
+	return readGrantOf(r, much, time.Time{}).Words()
+}
+
 func readGrantOf(r GitHubRead, much ReadMuch, at time.Time) GitHubGrant {
 	g := GitHubGrant{Repo: r.Repo, Area: r.Area, At: at}
 	switch much {
@@ -248,7 +253,7 @@ func readGrantOf(r GitHubRead, much ReadMuch, at time.Time) GitHubGrant {
 }
 
 func subjectWords(sub AskSubject, scope GrantScope, much ReadMuch, at time.Time) PermWords {
-	ps := PermSubject{Scope: scope, Agent: sub.Agent, Worktree: sub.Worktree, Space: sub.Space, Server: sub.Server, Tool: sub.Tool}
+	ps := PermSubject{Scope: scope, Agent: sub.Agent, Worktree: sub.Worktree, Space: sub.Space, Server: sub.Server, Tool: sub.Tool, Object: sub.Object}
 	if sub.Read != nil {
 		if scope == ScopeOnce && sub.Read.Number > 0 {
 			much = MuchObject
@@ -274,7 +279,7 @@ func (s *State) Ladder(ask AskRef, much ReadMuch) []Rung {
 	if !ok {
 		return nil
 	}
-	labels := map[GrantScope]string{ScopeOnce: "Allow Once", ScopeSession: "Allow for This Session", ScopeSpace: "Allow in " + cmpOr(sub.Space, "This Space"), ScopeEverywhere: "Allow Everywhere"}
+	labels := map[GrantScope]string{ScopeOnce: "Allow Once", ScopeSession: "Allow Until You Close This Tab", ScopeSpace: "Always Allow in " + cmpOr(sub.Space, "This Space"), ScopeEverywhere: "Always Allow Everywhere"}
 	if sub.Caller == CallerConcierge {
 		labels[ScopeSession] = "Allow Until You Quit bento"
 	}
@@ -309,8 +314,11 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 		return Refusal{}, false
 	}
 	next := "the next " + sub.Tool
-	if sub.Read != nil {
+	switch {
+	case sub.Read != nil:
 		next = "the next read of " + sub.Read.Repo
+	case readsTerminal(sub.Server, sub.Tool):
+		next = "the next read"
 	}
 	agent := sub.Agent
 	if strings.HasPrefix(agent, "the ") {
@@ -318,7 +326,10 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 	}
 	ref := Refusal{Words: agent + " hears no and goes on without it; " + next + " asks again."}
 	space := cmpOr(sub.Space, "This Space")
-	off := Rung{Label: "Don't Allow, and Turn It Off in " + space}
+	off := Rung{Label: "Turn " + sub.Tool + " Off in " + space}
+	if sub.Read != nil {
+		off.Label = "Turn Reads of " + sub.Read.Repo + " Off in " + space
+	}
 	ps := PermSubject{Rule: MCPRuleOff, Space: sub.Space, Server: sub.Server, Tool: sub.Tool, Kept: KeptMine}
 	if sub.Read != nil {
 		g := readGrantOf(*sub.Read, MuchArea, time.Time{})
@@ -365,6 +376,9 @@ func ladderWhy(sub AskSubject, scope GrantScope, much ReadMuch) string {
 		}
 		return ""
 	case ScopeEverywhere:
+		if readsTerminal(sub.Server, sub.Tool) {
+			return "every agent's reach is " + TerminalsPlace + ": Every space they see there"
+		}
 		if sub.Read != nil {
 			if much == MuchObject && sub.Read.Number > 0 {
 				return EverywhereNotForOne
@@ -1173,11 +1187,7 @@ func (s *State) SessionAllowOffer(card ApprovalCard) (SessionAllowOffer, bool) {
 	if len(o.Kinds) == 0 {
 		return SessionAllowOffer{}, false
 	}
-	labels := make([]string, len(o.Kinds))
-	for i, k := range o.Kinds {
-		labels[i] = k.Label()
-	}
-	o.Label = "Approve, and Don't Ask Again Until You Quit bento: " + strings.Join(labels, ", ")
+	o.Label = "Approve, and Allow Until You Quit bento"
 	o.Words = sessionAllowWords(o.Kinds)
 	return o, true
 }

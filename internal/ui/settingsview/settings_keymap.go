@@ -1,0 +1,472 @@
+package settingsview
+
+import (
+	"image"
+	"strings"
+
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+)
+
+type presetUndo struct {
+	preset    string
+	overrides map[keymap.Action]*string
+	lost      []string
+}
+
+func (u *SettingsView) stagedOverrides() map[keymap.Action]*string {
+	s := &u.Settings
+	out := map[keymap.Action]*string{}
+	if s.preset == u.Km().Preset {
+		for a, c := range u.State().Settings.Keybindings {
+			out[keymap.Action(a)] = &c
+		}
+	}
+	for a, c := range s.pending {
+		out[a] = c
+	}
+	return out
+}
+
+func (u *SettingsView) pickPreset(name string) {
+	s := &u.Settings
+	if name == s.preset {
+		return
+	}
+	if was := s.presetWas; was != nil && was.preset == name {
+		u.undoPreset()
+		return
+	}
+	km := u.stagedKeymap()
+	var lost []string
+	for _, info := range keymap.Actions {
+		if !km.IsDefault(info.ID) {
+			lost = append(lost, info.Label)
+		}
+	}
+	if len(lost) > 0 {
+		s.presetWas = &presetUndo{preset: s.preset, overrides: u.stagedOverrides(), lost: lost}
+	}
+	s.preset = name
+	s.pending = map[keymap.Action]*string{}
+}
+
+func (u *SettingsView) undoPreset() {
+	s := &u.Settings
+	if s.presetWas == nil {
+		return
+	}
+	s.preset, s.pending = s.presetWas.preset, s.presetWas.overrides
+	s.presetWas = nil
+}
+
+func presetLost(preset string, lost []string) string {
+	const shown = 3
+	names := lost
+	more := ""
+	if len(names) > shown {
+		names, more = names[:shown], " and "+kit.Plural(len(lost)-shown, "other", "others")
+	}
+	if len(lost) == 1 {
+		return preset + " starts without your custom shortcut for " + names[0] + ": picking it drops it, ⌘Z brings it back."
+	}
+	return preset + " starts without your " + kit.Plural(len(lost), "custom shortcut", "custom shortcuts") + " (" + strings.Join(names, ", ") + more + "): picking it drops them, ⌘Z brings them back."
+}
+
+func (u *SettingsView) keymapPage(gtx layout.Context, km keymap.Keymap) layout.Dimensions {
+	s := &u.Settings
+	s.presetMenu.Area.Activation = pointer.ButtonPrimary
+	s.presetMenu.Area.AbsolutePosition = true
+	s.presetBtn.Clicked(gtx)
+	if s.presetBack.Clicked(gtx) {
+		u.undoPreset()
+		km = u.stagedKeymap()
+	}
+	var presetItems []menus.MenuItem
+	for _, name := range keymap.PresetNames() {
+		presetItems = append(presetItems, menus.MenuItem{Id: "preset:" + strings.ToLower(strings.ReplaceAll(name, " ", "-")), Label: name, Action: func() { u.pickPreset(name) }})
+	}
+	for {
+		if _, ok := s.search.Update(gtx); !ok {
+			break
+		}
+	}
+	query := strings.ToLower(strings.TrimSpace(s.search.Text()))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			preset := func(gtx layout.Context) layout.Dimensions {
+				return s.presetMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.presetBtn.Layout(gtx, kit.Labelled("settings:preset", func(gtx layout.Context) layout.Dimensions {
+						return u.lookField(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, s.preset).Layout),
+								kit.Hspace(8),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextDim)
+								}),
+							)
+						})
+					}))
+				}, presetItems)
+			}
+			reset := u.smallButton(&s.resetAll, "settings:reset-all", "Reset All to Default")
+			row := LookRow{ID: "settings:preset", Label: "Keymap", Control: besides(preset, reset)}
+			if was := s.presetWas; was != nil {
+				row.LineW = func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, u.Area("keymap:preset-lost", u.NoteColour(presetLost(s.preset, was.lost), theme.Text))),
+						kit.Hspace(8),
+						layout.Rigid(u.smallButton(&s.presetBack, "keymap:preset-undo", "Undo")),
+					)
+				}
+			}
+			return InWell(gtx, wellAlone, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
+		}),
+		kit.Vspace(14),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return u.lookEditor(gtx, "settings:search", &s.search, "Search actions", false)
+		}),
+		kit.Vspace(8),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return u.keymapRows(gtx, km, query)
+		}),
+	)
+}
+
+func (u *SettingsView) keymapRows(gtx layout.Context, km keymap.Keymap, query string) layout.Dimensions {
+	s := &u.Settings
+	type line struct {
+		group string
+		info  keymap.Info
+	}
+	var lines []line
+	for _, group := range keymap.Groups() {
+		var matched []keymap.Info
+		for _, info := range keymap.InGroup(group) {
+			if query == "" || strings.Contains(strings.ToLower(info.Label), query) || strings.Contains(strings.ToLower(km.Hint(info.ID)), query) {
+				matched = append(matched, info)
+			}
+		}
+		if len(matched) == 0 {
+			continue
+		}
+		lines = append(lines, line{group: group})
+		for _, info := range matched {
+			lines = append(lines, line{info: info})
+		}
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Well, gtx.Dp(lookWellR))
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = gtx.Constraints.Max
+			height := gtx.Constraints.Max.Y
+			next, y := s.list.Position.First, -s.list.Position.Offset
+			return kit.LayoutList(gtx, &s.list.List, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
+				l := lines[i]
+				var dims layout.Dimensions
+				if l.group != "" {
+					dims = layout.Inset{Left: 14, Top: 10, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, l.group).Layout)
+				} else {
+					over := i == next && y+gtx.Dp(theme.MenuRowHeight)+gtx.Dp(captureHeight) > height
+					dims = u.keymapRow(gtx, km, l.info, over)
+				}
+				if i == next {
+					next, y = next+1, y+dims.Size.Y
+				}
+				return dims
+			})
+		},
+	)
+}
+
+const captureHeight = 230
+
+func (u *SettingsView) keymapRow(gtx layout.Context, km keymap.Keymap, info keymap.Info, over bool) layout.Dimensions {
+	s := &u.Settings
+	r := u.settingsRow(info.ID)
+	modified := !km.IsDefault(info.ID)
+	chord := km.Hint(info.ID)
+	if info.ID == keymap.SearchEverywhere {
+		chord = "⇧⇧"
+	}
+	orphan := chord == "" && km.Chord(info.ID).Prefix
+	capturing := s.Capturing && s.capture.Action == info.ID
+	measure := func(w layout.Widget) (op.CallOp, layout.Dimensions) {
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints.Min = image.Point{}
+		d := w(g)
+		return m.Stop(), d
+	}
+	scopeCall, scope := measure(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Dp(70)
+		return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, info.Scope.String()).Layout(gtx)
+	})
+	chordCall, chordDims := measure(func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Dp(80)
+		return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if orphan {
+				return u.Area("keymap-orphan:"+string(info.ID), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "needs Prefix Key").Layout)(gtx)
+			}
+			if chord == "" {
+				return u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "—").Layout(gtx)
+			}
+			return u.Keycap(gtx, chord)
+		})
+	})
+	var wordCall op.CallOp
+	var word layout.Dimensions
+	if modified {
+		wordCall, word = measure(u.Area("keymap-word:"+string(info.ID), func(gtx layout.Context) layout.Dimensions {
+			return u.sourceWord(gtx, "word:keymap:"+string(info.ID), "setting-tag:keymap.shortcuts."+string(info.ID)+":you", "this Mac", func() []menus.MenuItem {
+				return u.keymapWordItems(info)
+			})
+		}))
+	}
+	gap := gtx.Dp(12)
+	dims := u.ClickRow(gtx, &r.cell, "keymap-row:"+string(info.ID), capturing, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, info.Label).Layout),
+				layout.Flexed(1, layout.Spacer{}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !modified {
+						return layout.Dimensions{}
+					}
+					return layout.Dimensions{Size: image.Pt(word.Size.X+gap, 0)}
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { scopeCall.Add(gtx.Ops); return scope }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { chordCall.Add(gtx.Ops); return chordDims }),
+			)
+		})
+	})
+	if modified {
+		x := dims.Size.X - gtx.Dp(12) - chordDims.Size.X - scope.Size.X - gap - word.Size.X
+		st := op.Offset(image.Pt(x, (dims.Size.Y-word.Size.Y)/2)).Push(gtx.Ops)
+		wordCall.Add(gtx.Ops)
+		st.Pop()
+	}
+	if capturing {
+		u.captureAtRow(gtx, dims.Size, over)
+	}
+	return dims
+}
+
+func (u *SettingsView) keymapWordItems(info keymap.Info) []menus.MenuItem {
+	s := &u.Settings
+	def := keymap.Presets[s.preset][info.ID]
+	words := "none"
+	if !def.IsZero() {
+		words = u.stagedKeymap().Format(def)
+	}
+	return []menus.MenuItem{
+		menuHead("word-head:keymap."+string(info.ID), "Set in bento's settings on this Mac"),
+		{Id: "keymap-reset:" + string(info.ID), Label: "Reset to Default", Line: s.preset + "'s: " + words, Action: func() { s.pending[info.ID] = nil }},
+	}
+}
+
+func (u *SettingsView) Keycap(gtx layout.Context, s string) layout.Dimensions {
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
+			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(theme.Radius))
+			u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, theme.BorderLight)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 6, Right: 6, Top: 2, Bottom: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, s).Layout)
+		},
+	)
+}
+
+func (u *SettingsView) CaptureInput(gtx layout.Context) {
+	s := &u.Settings
+	if !s.Capturing {
+		return
+	}
+	c := &s.capture
+	km := u.stagedKeymap()
+	if !gtx.Source.Focused(&s.captTag) {
+		gtx.Execute(key.FocusCmd{Tag: &s.captTag})
+	}
+	mods := key.ModCtrl | key.ModAlt | key.ModShift | key.ModCommand | key.ModSuper
+	_, conflict := c.Conflict(km)
+	for {
+		ev, ok := gtx.Event(key.FocusFilter{Target: &s.captTag}, key.Filter{Focus: &s.captTag, Optional: mods}, key.Filter{Focus: &s.captTag, Name: key.NameTab, Optional: mods}, key.Filter{Focus: &s.captTag, Name: key.NameEscape, Optional: mods})
+		if !ok {
+			break
+		}
+		e, ok := ev.(key.Event)
+		if !ok {
+			continue
+		}
+		switch c.Handle(e) {
+		case CaptureCancel:
+			s.Capturing = false
+			return
+		case CaptureAssign:
+			if _, has := c.Conflict(km); has {
+				break
+			}
+			u.commitCapture(false)
+			return
+		}
+	}
+	if s.captureNo.Clicked(gtx) {
+		s.Capturing = false
+		return
+	}
+	if s.captureRm.Clicked(gtx) {
+		c.Chord, c.Cleared = keymap.Chord{}, true
+		u.commitCapture(false)
+		return
+	}
+	if s.captureOK.Clicked(gtx) && (!c.Chord.IsZero() || c.Cleared) && !conflict {
+		u.commitCapture(false)
+		return
+	}
+	if s.leave.Clicked(gtx) {
+		s.Capturing = false
+		return
+	}
+	if s.reassign.Clicked(gtx) {
+		u.commitCapture(true)
+		return
+	}
+}
+
+func (u *SettingsView) captureAtRow(gtx layout.Context, row image.Point, over bool) {
+	s := &u.Settings
+	s.captureAt = gtx.Now
+	width := min(gtx.Dp(420), row.X)
+	measure := op.Record(gtx.Ops)
+	pgtx := gtx
+	pgtx.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, gtx.Dp(600))}
+	dims := u.Surface(pgtx, 6, u.Area("capture", u.captureBody))
+	box := measure.Stop()
+
+	at := op.Record(gtx.Ops)
+	far := gtx.Dp(8000)
+	scrim := op.Offset(image.Pt(-far, -far)).Push(gtx.Ops)
+	u.Area("capture:scrim", func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: image.Pt(2*far, 2*far)}
+	})(gtx)
+	scrim.Pop()
+	gap := gtx.Dp(4)
+	y := row.Y + gap
+	if over {
+		y = -dims.Size.Y - gap
+	}
+	op.Offset(image.Pt(row.X-dims.Size.X-gtx.Dp(12), y)).Add(gtx.Ops)
+	box.Add(gtx.Ops)
+	op.Defer(gtx.Ops, at.Stop())
+}
+
+func (u *SettingsView) LayoutCapture(gtx layout.Context) {
+	s := &u.Settings
+	if !s.Capturing || s.captureAt.Equal(gtx.Now) {
+		return
+	}
+	u.Overlay(gtx, layout.Center, 0, 420, "capture", u.captureBody)
+}
+
+func (u *SettingsView) captureBody(gtx layout.Context) layout.Dimensions {
+	s := &u.Settings
+	c := &s.capture
+	km := u.stagedKeymap()
+	conflictAction, conflict := c.Conflict(km)
+	info, _ := keymap.Lookup(c.Action)
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &s.captTag)
+	return layout.UniformInset(16).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Keyboard Shortcut").Layout),
+			kit.Vspace(10),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Press the shortcut for "+info.Label).Layout),
+			kit.Vspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				h := gtx.Dp(44)
+				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, h)
+				return u.Box(gtx, theme.Accent, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						switch {
+						case c.Awaiting:
+							return u.Area("capture:chord", func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, c.Prefix.String()+" …") })(gtx)
+						case c.Cleared && c.Chord.IsZero():
+							return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "no shortcut").Layout(gtx)
+						case c.Chord.IsZero():
+							return u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "waiting for keys…").Layout(gtx)
+						}
+						return u.Area("capture:chord", func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, km.Format(c.Chord)) })(gtx)
+					})
+				})
+			}),
+			kit.Vspace(8),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !conflict {
+					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↩ assign · ⌫ remove current · Esc cancel · a prefix shortcut: the prefix key first").Layout(gtx)
+				}
+				other, _ := keymap.Lookup(conflictAction)
+				return u.Area("capture:conflict", u.NoteColour(km.Format(c.Chord)+" is already assigned to "+other.Label+". Reassign it to "+info.Label+" and leave "+other.Label+" without a shortcut?", theme.StatusColor(core.Working)))(gtx)
+			}),
+			kit.Vspace(14),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if conflict {
+							return u.Button(gtx, &s.leave, "capture:leave", "Leave", false)
+						}
+						return u.Button(gtx, &s.captureNo, "capture:cancel", "Cancel", false)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if conflict {
+							return u.Button(gtx, &s.reassign, "capture:reassign", "Reassign", true)
+						}
+						return u.Button(gtx, &s.captureRm, "capture:remove", "Remove", false)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if conflict {
+							return layout.Dimensions{}
+						}
+						return u.Button(gtx, &s.captureOK, "capture:ok", "OK", true)
+					}),
+				)
+			}),
+		)
+	})
+}
+
+func (u *SettingsView) commitCapture(reassign bool) {
+	s := &u.Settings
+	c := &s.capture
+	km := u.stagedKeymap()
+	if reassign {
+		if other, ok := c.Conflict(km); ok {
+			empty := ""
+			s.pending[other] = &empty
+		}
+	}
+	enc := c.Chord.Encode()
+	s.pending[c.Action] = &enc
+	if keymap.Presets[s.preset][c.Action] == c.Chord {
+		s.pending[c.Action] = nil
+	}
+	s.Capturing = false
+}

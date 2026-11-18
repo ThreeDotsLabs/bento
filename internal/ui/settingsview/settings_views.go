@@ -1,0 +1,95 @@
+package settingsview
+
+import (
+	"cmp"
+
+	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
+
+type viewSwitches struct {
+	commitStaged, commitPreview                                  widget.Bool
+	commitHideReviewed, commitHideGenerated, commitHideIdentical widget.Bool
+	prTree                                                       widget.Bool
+	prHideReviewed, prHideGenerated, prHideIdentical             widget.Bool
+	agentsSort                                                   widget.Enum
+	agentsGrouped                                                widget.Bool
+}
+
+func (v *viewSwitches) seed(s *core.State) {
+	st := s.Settings
+	ch, pr := st.ChangesHide(), st.PRHide()
+	v.commitStaged.Value, v.commitPreview.Value = st.ChangesStaged, !st.ChangesPreviewOff
+	v.commitHideReviewed.Value, v.commitHideGenerated.Value, v.commitHideIdentical.Value = ch.Reviewed, ch.Generated, ch.Identical
+	v.prTree.Value = st.PRTree
+	v.prHideReviewed.Value, v.prHideGenerated.Value, v.prHideIdentical.Value = pr.Reviewed, pr.Generated, pr.Identical
+	v.agentsSort.Value = string(agentsSortOf(s.Sidebar))
+	v.agentsGrouped.Value = s.Sidebar.AgentsGrouped
+}
+
+func agentsSortOf(sb core.Sidebar) core.AgentSort {
+	return cmp.Or(sb.AgentsSort, core.SortByRecent)
+}
+
+func (v *viewSwitches) treeCommands(st core.Settings) []core.Command {
+	var out []core.Command
+	ch, pr := st.ChangesHide(), st.PRHide()
+	for _, c := range []struct {
+		on, was bool
+		cmd     func(bool) core.Command
+	}{
+		{v.commitStaged.Value, st.ChangesStaged, func(b bool) core.Command { return core.SetChangesView{Staged: b} }},
+		{v.commitPreview.Value, !st.ChangesPreviewOff, func(b bool) core.Command { return core.SetChangesPreview{On: b} }},
+		{v.commitHideReviewed.Value, ch.Reviewed, func(b bool) core.Command { return core.SetHideReviewed{On: b} }},
+		{v.commitHideGenerated.Value, ch.Generated, func(b bool) core.Command { return core.SetHideGenerated{On: b} }},
+		{v.commitHideIdentical.Value, ch.Identical, func(b bool) core.Command { return core.SetHideIdentical{On: b} }},
+		{v.prTree.Value, st.PRTree, func(b bool) core.Command { return core.SetPRTree{On: b} }},
+		{v.prHideReviewed.Value, pr.Reviewed, func(b bool) core.Command { return core.SetPRHideReviewed{On: b} }},
+		{v.prHideGenerated.Value, pr.Generated, func(b bool) core.Command { return core.SetPRHideGenerated{On: b} }},
+		{v.prHideIdentical.Value, pr.Identical, func(b bool) core.Command { return core.SetPRHideIdentical{On: b} }},
+	} {
+		if c.on != c.was {
+			out = append(out, c.cmd(c.on))
+		}
+	}
+	return out
+}
+
+func (v *viewSwitches) agentCommands(sb core.Sidebar) []core.Command {
+	var out []core.Command
+	if want := core.AgentSort(v.agentsSort.Value); want != "" && want != agentsSortOf(sb) {
+		out = append(out, core.SetAgentsSort{Sort: want})
+	}
+	if v.agentsGrouped.Value != sb.AgentsGrouped {
+		out = append(out, core.SetAgentsGrouped{Grouped: v.agentsGrouped.Value})
+	}
+	return out
+}
+
+func (u *SettingsView) treeRows(b *PageRows) {
+	v := &u.Settings.views
+	const help = "The same switches as the Commit and Pull Requests windows' own: View Options and Hide over the Commit window's files, Tree and Hide over a pull request's."
+	row := func(key, id string, val *widget.Bool, label string) {
+		b.Row(u.macRow(key, LookRow{ID: id, Label: label, Control: u.boolSwitch(id, val)}), help)
+	}
+	b.Group("windows", "Commit window", nil)
+	row("commit.staged_split", "settings:commit-staged", &v.commitStaged, "Split the list into Staged and Unstaged")
+	row("commit.preview_diff", "settings:commit-preview", &v.commitPreview, "Open the diff on a click")
+	row("commit.hide_reviewed", "settings:commit-hide-reviewed", &v.commitHideReviewed, "Hide reviewed files")
+	row("commit.hide_generated", "settings:commit-hide-generated", &v.commitHideGenerated, "Hide generated files")
+	row("commit.hide_identical", "settings:commit-hide-identical", &v.commitHideIdentical, "Hide identical files")
+	b.Group("windows-pr", "Pull Requests window", nil)
+	row("pull_requests.tree", "settings:pr-tree", &v.prTree, "Nest files in a directory tree")
+	row("pull_requests.hide_reviewed", "settings:pr-hide-reviewed", &v.prHideReviewed, "Hide reviewed files")
+	row("pull_requests.hide_generated", "settings:pr-hide-generated", &v.prHideGenerated, "Hide generated files")
+	row("pull_requests.hide_identical", "settings:pr-hide-identical", &v.prHideIdentical, "Hide identical files")
+}
+
+func (u *SettingsView) agentsPanelRows(b *PageRows) {
+	v := &u.Settings.views
+	b.Group("agents-panel", "Agents panel", nil)
+	b.Row(u.macRow("agents.sort", LookRow{ID: "settings:agents-sort", Label: "Sort agents by",
+		Control: u.enumTrack("settings:agents-sort", &v.agentsSort, []string{string(core.SortByRecent), string(core.SortBySpace)}, []string{"Recent activity", "Space order"})}),
+		"The same as the sort button in the panel's header.")
+	b.Row(u.macRow("agents.grouped", LookRow{ID: "settings:agents-grouped", Label: "Group agents by space", Control: u.boolSwitch("settings:agents-grouped", &v.agentsGrouped)}), "")
+}

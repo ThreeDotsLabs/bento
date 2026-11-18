@@ -9,25 +9,18 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const projectFilterCap = 200
 
-type projectMatches struct {
-	wt      core.ID
-	version uint64
-	text    string
-	paths   map[string]bool
-	dirs    map[string]bool
-	total   int
+func (u *UI) projectFilter(host string, wt core.ID) *uiview.TreeFilter {
+	return u.TreeFilterFor(host + ":" + string(wt))
 }
 
-func (u *UI) projectFilter(host string, wt core.ID) *treeFilter {
-	return u.treeFilterFor(host + ":" + string(wt))
-}
-
-func (u *UI) projectMatchesOf(f *treeFilter, wt core.ID) (*projectMatches, bool) {
+func (u *UI) projectMatchesOf(f *uiview.TreeFilter, wt core.ID) (*uiview.ProjectMatches, bool) {
 	if u.editorSrc == nil {
 		return nil, false
 	}
@@ -35,35 +28,35 @@ func (u *UI) projectMatchesOf(f *treeFilter, wt core.ID) (*projectMatches, bool)
 	if !ok {
 		return nil, false
 	}
-	f.sync()
-	if m := f.project; m != nil && m.wt == wt && m.version == version && m.text == f.text {
+	f.Sync()
+	if m := f.Project; m != nil && m.Wt == wt && m.Version == version && m.Text == f.Text {
 		return m, true
 	}
-	m := &projectMatches{wt: wt, version: version, text: f.text, paths: map[string]bool{}, dirs: map[string]bool{}}
+	m := &uiview.ProjectMatches{Wt: wt, Version: version, Text: f.Text, Paths: map[string]bool{}, Dirs: map[string]bool{}}
 	match := func(p string) {
-		if !f.match(p) {
+		if !f.Match(p) {
 			return
 		}
-		m.total++
-		if len(m.paths) >= projectFilterCap {
+		m.Total++
+		if len(m.Paths) >= projectFilterCap {
 			return
 		}
-		m.paths[p] = true
+		m.Paths[p] = true
 		for dir := parentDir(p); dir != ""; dir = parentDir(dir) {
-			m.dirs[dir] = true
+			m.Dirs[dir] = true
 		}
 	}
 	for _, p := range paths {
 		match(p)
 	}
-	if src, ok := u.editorSrc.(ignoredSource); ok {
+	if src, ok := u.editorSrc.(uiview.IgnoredSource); ok {
 		for _, p := range src.IgnoredFiles(wt) {
 			if !strings.HasSuffix(p, "/") {
 				match(p)
 			}
 		}
 	}
-	f.project = m
+	f.Project = m
 	return m, true
 }
 
@@ -74,21 +67,21 @@ func parentDir(p string) string {
 	return ""
 }
 
-func (u *UI) filteredFileRows(rows []treeRow, sp *core.Space, idx int, wt *core.Worktree, f *treeFilter) []treeRow {
-	t, ok := u.fileTreeOf(wt.ID)
+func (u *UI) FilteredFileRows(rows []uiview.TreeRow, sp *core.Space, idx int, wt *core.Worktree, f *uiview.TreeFilter) []uiview.TreeRow {
+	t, ok := u.FileTreeOf(wt.ID)
 	m, mok := u.projectMatchesOf(f, wt.ID)
 	if !ok || !mok {
-		return append(rows, treeRow{space: sp, index: idx, worktree: wt, file: &fileRow{loading: true}})
+		return append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Loading: true}})
 	}
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
-		for _, e := range t.children[dir] {
+		for _, e := range t.Children[dir] {
 			switch {
-			case e.dir && m.dirs[e.path]:
-				rows = append(rows, treeRow{space: sp, index: idx, worktree: wt, file: &fileRow{path: e.path, name: e.name, dir: true, depth: depth, forcedOpen: true, ignored: e.ignored, marks: f.marks(e.path, e.name)}})
-				walk(e.path, depth+1)
-			case !e.dir && m.paths[e.path]:
-				rows = append(rows, treeRow{space: sp, index: idx, worktree: wt, file: &fileRow{path: e.path, name: e.name, depth: depth, ignored: e.ignored, marks: f.marks(e.path, e.name)}})
+			case e.Dir && m.Dirs[e.Path]:
+				rows = append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Path: e.Path, Name: e.Name, Dir: true, Depth: depth, ForcedOpen: true, Ignored: e.Ignored, Marks: f.Marks(e.Path, e.Name)}})
+				walk(e.Path, depth+1)
+			case !e.Dir && m.Paths[e.Path]:
+				rows = append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Path: e.Path, Name: e.Name, Depth: depth, Ignored: e.Ignored, Marks: f.Marks(e.Path, e.Name)}})
 			}
 		}
 	}
@@ -96,44 +89,44 @@ func (u *UI) filteredFileRows(rows []treeRow, sp *core.Space, idx int, wt *core.
 	return rows
 }
 
-func projectFilterCount(m *projectMatches) string {
+func projectFilterCount(m *uiview.ProjectMatches) string {
 	if m == nil {
 		return ""
 	}
-	if m.total > len(m.paths) {
-		return fmt.Sprintf("%d of %d files shown", len(m.paths), m.total)
+	if m.Total > len(m.Paths) {
+		return fmt.Sprintf("%d of %d files shown", len(m.Paths), m.Total)
 	}
-	return plural(m.total, "file", "files")
+	return kit.Plural(m.Total, "file", "files")
 }
 
-func (u *UI) projectFilterFoot(gtx layout.Context, f *treeFilter, id string, wt core.Worktree, indent unit.Dp) layout.Dimensions {
-	if !f.active() {
+func (u *UI) projectFilterFoot(gtx layout.Context, f *uiview.TreeFilter, id string, wt core.Worktree, indent unit.Dp) layout.Dimensions {
+	if !f.Active() {
 		return layout.Dimensions{}
 	}
-	m := f.project
-	if f.gotoFile.Clicked(gtx) {
-		u.openGotoFileWith(wt, f.query())
+	m := f.Project
+	if f.GotoFile.Clicked(gtx) {
+		u.openGotoFileWith(wt, f.Query())
 	}
-	if f.contents.Clicked(gtx) {
-		setEditorText(&u.find.query, f.query())
-		u.openFindInFiles()
+	if f.Contents.Clicked(gtx) {
+		kit.SetEditorText(&u.Find.Query, f.Query())
+		u.OpenFindInFiles()
 	}
 	return layout.Inset{Left: indent, Right: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if m == nil || m.total <= len(m.paths) {
+				if m == nil || m.Total <= len(m.Paths) {
 					return layout.Dimensions{}
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(labelledBox(fmt.Sprintf("tree-filter-more:%s:%d", id, m.total-len(m.paths)), u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d more · ", m.total-len(m.paths))).Layout)),
+					layout.Rigid(kit.LabelledBox(fmt.Sprintf("tree-filter-more:%s:%d", id, m.Total-len(m.Paths)), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d more · ", m.Total-len(m.Paths))).Layout)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.link(gtx, &f.gotoFile, "tree-filter-goto:"+id, "Go to File "+u.hint(keymap.GotoFile))
+						return u.Link(gtx, &f.GotoFile, "tree-filter-goto:"+id, "Go to File "+u.Hint(keymap.GotoFile))
 					}),
 				)
 			}),
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.link(gtx, &f.contents, "tree-filter-contents:"+id, "Search contents "+u.hint(keymap.FindInFiles))
+				return u.Link(gtx, &f.Contents, "tree-filter-contents:"+id, "Search contents "+u.Hint(keymap.FindInFiles))
 			}),
 		)
 	})
@@ -141,21 +134,21 @@ func (u *UI) projectFilterFoot(gtx layout.Context, f *treeFilter, id string, wt 
 
 func (u *UI) openGotoFileWith(wt core.Worktree, q string) {
 	u.openGotoFile()
-	if u.popup.kind != popupGotoFile {
+	if u.popup.Kind != uiview.PopupGotoFile {
 		return
 	}
-	setEditorText(&u.popup.query, q)
+	kit.SetEditorText(&u.popup.Query, q)
 	u.popup.gotoEntries = u.gotoFileEntries(wt, q)
 }
 
-func stepFileMatch(rows []treeRow, wt core.ID, sel *string, step int) bool {
+func stepFileMatch(rows []uiview.TreeRow, wt core.ID, sel *string, step int) bool {
 	var files []int
 	cur := -1
 	for i, r := range rows {
-		if r.file == nil || r.file.dir || r.file.loading || r.file.filter || r.worktree == nil || r.worktree.ID != wt {
+		if r.File == nil || r.File.Dir || r.File.Loading || r.File.Filter || r.Worktree == nil || r.Worktree.ID != wt {
 			continue
 		}
-		if dirKey(wt, r.file.path) == *sel {
+		if uiview.DirKey(wt, r.File.Path) == *sel {
 			cur = len(files)
 		}
 		files = append(files, i)
@@ -171,36 +164,36 @@ func stepFileMatch(rows []treeRow, wt core.ID, sel *string, step int) bool {
 		}
 	}
 	next = min(max(next, 0), len(files)-1)
-	*sel = dirKey(wt, rows[files[next]].file.path)
+	*sel = uiview.DirKey(wt, rows[files[next]].File.Path)
 	return true
 }
 
-func (u *UI) openFileMatch(rows []treeRow, wt core.ID, sel *string) {
+func (u *UI) openFileMatch(rows []uiview.TreeRow, wt core.ID, sel *string) {
 	if !stepFileMatch(rows, wt, sel, 0) {
 		return
 	}
-	if i := fileCursor(rows, *sel); i >= 0 {
-		u.openFileRow(rows[i])
+	if i := uiview.FileCursor(rows, *sel); i >= 0 {
+		u.OpenFileRow(rows[i])
 	}
 }
 
-func (u *UI) layoutSpacesFilterRow(gtx layout.Context, r treeRow, h fileHost) layout.Dimensions {
-	f := u.projectFilter("spaces", r.worktree.ID)
-	id := "spaces:" + r.space.Name + "/" + r.worktree.DisplayName()
-	if r.file.foot {
-		return u.projectFilterFoot(gtx, f, id, *r.worktree, h.indent)
+func (u *UI) LayoutSpacesFilterRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions {
+	f := u.projectFilter("spaces", r.Worktree.ID)
+	id := "spaces:" + r.Space.Name + "/" + r.Worktree.DisplayName()
+	if r.File.Foot {
+		return u.projectFilterFoot(gtx, f, id, *r.Worktree, h.Indent)
 	}
-	m := f.project
+	m := f.Project
 	count, none := "", false
-	if f.active() && m != nil {
-		count, none = projectFilterCount(m), m.total == 0
+	if f.Active() && m != nil {
+		count, none = projectFilterCount(m), m.Total == 0
 	}
-	return layout.Inset{Left: h.indent - theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.layoutTreeFilter(gtx, f, id, areaSpaces, count, none)
+	return layout.Inset{Left: h.Indent - theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.LayoutTreeFilter(gtx, f, id, uiview.AreaSpaces, count, none)
 	})
 }
 
-func (u *UI) spacesFilterInput(gtx layout.Context) {
+func (u *UI) SpacesFilterInput(gtx layout.Context) {
 	for _, sp := range u.state.Spaces {
 		for i := range sp.Worktrees {
 			wt := sp.Worktrees[i].ID
@@ -208,9 +201,9 @@ func (u *UI) spacesFilterInput(gtx layout.Context) {
 			if !ok || !u.filesOpen[wt] {
 				continue
 			}
-			u.treeFilterInput(gtx, f, treeFilterNav{
-				step: func(n int) { stepFileMatch(u.spaces.rows(u), wt, &u.spacesSelFile, n) },
-				open: func() { u.openFileMatch(u.spaces.rows(u), wt, &u.spacesSelFile) },
+			u.TreeFilterInput(gtx, f, uiview.TreeFilterNav{
+				Step: func(n int) { stepFileMatch(u.Spaces.Rows(&u.WindowView), wt, &u.SpacesSelFile, n) },
+				Open: func() { u.openFileMatch(u.Spaces.Rows(&u.WindowView), wt, &u.SpacesSelFile) },
 			})
 		}
 	}

@@ -30,6 +30,8 @@ func changedBy(ch SettingsChange) string {
 		return "a teammate's pull"
 	case SetByUndo:
 		return "Undo This"
+	case SetByUpdate:
+		return "bento's update"
 	case SetByYouInProposal:
 		return "you, in the Concierge's proposal"
 	}

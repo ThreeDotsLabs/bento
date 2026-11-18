@@ -22,6 +22,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
@@ -50,6 +51,10 @@ type sandboxStart struct {
 	hookOwn                              []cnf.Own
 	hookReady                            bool
 	provider                             core.AgentKind
+	otherFiles                           []sandbox.OtherSpaceFiles
+	spaces                               []sandbox.SpaceFolders
+	spaceAt                              int
+	shared                               []string
 	worktree                             string
 	startDir                             string
 	relDir                               string
@@ -105,10 +110,37 @@ type sandboxContainer struct {
 
 func (a *App) scopeFor(sp core.Space, sb core.Sandbox) toolScope {
 	rank := sandbox.Rank(sb)
-	if rank == 0 || sb.Tools == core.ToolsAll {
+	if rank == 0 {
 		return toolScope{rank: rank, sandboxed: sb.On(), others: sb.Worktrees}
 	}
 	return toolScope{space: sp.ID, rank: rank, sandboxed: sb.On(), others: sb.Worktrees}
+}
+
+func (a *App) otherFilesOf(sp core.Space) []sandbox.OtherSpaceFiles {
+	var out []sandbox.OtherSpaceFiles
+	for _, other := range a.State.Spaces {
+		if other.ID == sp.ID || !a.State.ReachFrom(sp, other).Read {
+			continue
+		}
+		o := sandbox.OtherSpaceFiles{Space: other.ID, Name: other.Name}
+		seen := map[string]bool{}
+		for _, p := range append([]string{other.Path}, worktreePaths(other)...) {
+			if p = filepath.Clean(expandPath(a.Files, p)); !seen[p] {
+				seen[p] = true
+				o.Paths = append(o.Paths, p)
+			}
+		}
+		out = append(out, o)
+	}
+	return out
+}
+
+func worktreePaths(sp core.Space) []string {
+	out := make([]string, 0, len(sp.Worktrees))
+	for _, wt := range sp.Worktrees {
+		out = append(out, wt.Path)
+	}
+	return out
 }
 
 func startSpace(sp core.Space) core.Space {
@@ -169,6 +201,12 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		diskOK: a.sbx.diskOK[paneID],
 	}
 	s.forkOf(p)
+	if kind == sandbox.KindAgent && sb.Contains() {
+		s.otherFiles = a.otherFilesOf(sp)
+	}
+	if kind == sandbox.KindAgent {
+		s.spaces, s.spaceAt = a.conversationSpaces(sp)
+	}
 	commandSandbox := s.sb
 	if p.AgentPick != "" && kind == sandbox.KindAgent {
 		commandSandbox.Agent = ""
@@ -180,7 +218,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	if kind == sandbox.KindShell && !a.State.Settings.ShellIntegrationOff && a.shellInteg.Load() {
 		s.integ = a.ShellIntegrationDir
 	}
-	if (kind == sandbox.KindAgent || kind == sandbox.KindShell) && sb.Type.Containers() && a.catalogueOn() {
+	if (kind == sandbox.KindAgent || kind == sandbox.KindShell) && sb.Type.Containers() {
 		s.hook, s.hookOwn = true, a.ownToolsForHook()
 	}
 	s.provider = a.State.AgentTypeOf(cfg.Command)
@@ -215,7 +253,14 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), s.startDir, true, s.sb.Home == core.HomeShared)
 		s.mcp.in.managed, s.mcp.in.base = false, s.hookURL
 	}
-	a.setToolScope(paneID, a.scopeFor(sp, s.sb))
+	sc := a.scopeFor(sp, s.sb)
+	for _, o := range s.otherFiles {
+		if sc.mounted == nil {
+			sc.mounted = map[core.ID]bool{}
+		}
+		sc.mounted[o.Space] = true
+	}
+	a.setToolScope(paneID, sc)
 	if kind == sandbox.KindAgent {
 		s.key, s.account = a.handOverKey(paneID, s.agentKind(), sp, false, resume)
 		a.setTunnelRule(paneID, tunnelRuleOf(s.sb))
@@ -431,6 +476,10 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		return
 	}
 	facts.ToolsVolume, facts.ToolsPaths, facts.ToolsEnv, facts.ToolsAt = toolsVolume, toolsPaths, toolsEnv, s.toolsAt
+	for _, c := range facts.Conversations {
+		s.shared = append(s.shared, c.Path)
+	}
+	removePlantedLinks(a.Files, s.shared)
 	var noGPU string
 	if s.sb.GPU() {
 		if facts.GPU, noGPU = a.startGPU(ctx, s, eng, info, imgRef, helperDir); noGPU != "" {
@@ -440,6 +489,13 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	if s.agentKind() != core.AgentCodex && s.sb.Home == core.HomeShared && a.Sandbox.SharedConfig != "" {
 		done = s.step("Claude config")
 		facts.SharedConfig, err = a.sharedConfig(ctx, facts.ClaudeHome, a.macEngine(ctx, s, eng), imgRef)
+		done(err)
+		if err != nil {
+			fail(err.Error())
+			return
+		}
+		done = s.step("Conversations into the Mac's folders")
+		err = a.sharedConversationsHome(s, facts)
 		done(err)
 		if err != nil {
 			fail(err.Error())
@@ -612,17 +668,15 @@ func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan) []string {
 func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, eng sandbox.Engine, bootTok string, locked bool, ps core.PaneSandbox) {
 	now := a.now()
 	_, _, _, alive := a.State.Pane(s.paneID)
-	if !alive || a.sbx.gen[s.paneID] != s.gen || a.StartTerminal == nil {
+	if !alive || a.sbx.gen[s.paneID] != s.gen || a.agentRunner() == nil {
 		a.dropBoot(bootTok)
 		a.removeContainer(sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID})
 		s.trace.Finish(errorString("the pane closed or restarted before its sandbox was ready"))
 		return
 	}
 	opts := a.sandboxTerminal(s, plan, id, eng)
-	opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
-	a.fromStill(s.paneID, &opts)
 	a.awaitBoot(s)
-	t, err := a.StartTerminal(opts)
+	t, run, err := a.startSandboxedTerminal(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
 		a.dropBoot(bootTok)
@@ -630,8 +684,9 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
 		return
 	}
-	sess := &session{term: t, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, fallback: s.fallback}
+	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, fallback: s.fallback, shared: s.shared}
 	sess.pasteMac, sess.pasteInside = a.pasteTargets(s)
+	a.sandboxedAgent(sess, s)
 	a.sessions[s.paneID] = sess
 	delete(a.sbx.starting, s.paneID)
 	a.endStartContext(s.paneID)
@@ -963,7 +1018,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	cache := a.sandboxCache()
 	f := sandbox.Facts{
 		Agent: s.agentKind(),
-		Kind:  s.kind, SpaceID: s.sp.ID, PaneID: s.paneID, InstallID: s.settings.InstallID,
+		Kind:  s.kind, SpaceID: s.sp.ID, SpaceName: s.sp.Name, PaneID: s.paneID, InstallID: s.settings.InstallID,
 		Main: main, Worktree: s.worktree, StartDir: s.startDir, Git: g,
 		MacHome: macHome, ClaudeHome: claudeHome,
 		DefaultImage: firstNonEmpty(s.image, image.Tag()), ImageUser: who.User, ImageHome: who.Home,
@@ -1003,6 +1058,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			}
 		}
 	}
+	f.OtherSpaces, f.OtherSpacesMissing = presentOtherFiles(a.Files, s.otherFiles)
 	if a.Sandbox.Identity != nil {
 		f.UserName, f.UserEmail = a.Sandbox.Identity()
 	} else {
@@ -1018,23 +1074,17 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			return f, err
 		}
 	} else {
+		if s.kind == sandbox.KindAgent && s.sb.Home != core.HomeNone {
+			var err error
+			if f.Conversations, err = a.conversationsOf(s, claudeHome); err != nil {
+				return f, err
+			}
+		}
 		switch s.sb.Home {
 		case core.HomeLive:
 			f.Home = inspect.Home(a.Files, claudeHome)
-			if s.kind == sandbox.KindAgent {
-				dir, err := inspect.ProjectDir(a.Files, claudeHome, s.startDir)
-				if err != nil {
-					return f, err
-				}
-				f.ProjectDir = dir
-				if s.forkDir != "" && s.forkDir != s.startDir {
-					if f.ForkProjectDir, err = inspect.ProjectDir(a.Files, claudeHome, s.forkDir); err != nil {
-						return f, err
-					}
-					f.ForkDir = s.forkDir
-				}
-			}
 		case core.HomeShared:
+			f.Seed = inspect.Seed(a.Files, claudeHome)
 			snap := filepath.Join(a.paneCache(s.sb.Type, s.sp.ID, "claude-json"), string(s.paneID)+".json")
 			if b, err := readWholeJSON(a.Files, filepath.Join(macHome, ".claude.json")); err == nil {
 				if b, err = agent.MCPKindOf(core.AgentClaude).Swap(b, s.startDir, s.mcp.out.swapped); err != nil {
@@ -1044,10 +1094,10 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 					f.ClaudeJSON = snap
 				}
 			}
-			if st, err := a.Files.Stat(filepath.Join(macHome, ".agents", "skills")); err == nil && st.IsDir() {
-				f.AgentsSkills = filepath.Join(macHome, ".agents", "skills")
-			}
 		}
+	}
+	if s.sb.Skills != core.SkillsOff {
+		f.Skills = skillsFolders(a.Files, f.Agent, claudeHome, a.terminalCodexHome(), macHome)
 	}
 	for _, name := range []string{"paste", "empty"} {
 		if err := a.Files.MkdirAll(filepath.Join(cache, name), 0o755); err != nil {
@@ -1479,4 +1529,21 @@ func (a *App) bootKey(ctx context.Context, s *sandboxStart, b *sandbox.Boot) err
 		return a.bootProxy(ctx, s, b)
 	}
 	return nil
+}
+
+func presentOtherFiles(fs files.FS, others []sandbox.OtherSpaceFiles) (have []sandbox.OtherSpaceFiles, missing []string) {
+	for _, o := range others {
+		there := sandbox.OtherSpaceFiles{Space: o.Space, Name: o.Name}
+		for _, p := range o.Paths {
+			if _, err := fs.Stat(p); err != nil {
+				missing = append(missing, o.Name+"'s folder "+p+" isn't there: this agent started without it")
+				continue
+			}
+			there.Paths = append(there.Paths, p)
+		}
+		if len(there.Paths) > 0 {
+			have = append(have, there)
+		}
+	}
+	return have, missing
 }

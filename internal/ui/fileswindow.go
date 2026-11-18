@@ -11,7 +11,10 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type filesView struct {
@@ -21,12 +24,12 @@ type filesView struct {
 	kept           bool
 	search, locate widget.Clickable
 	add            widget.Clickable
-	spare          menu
+	spare          menus.Menu
 }
 
 func (u *UI) activeWorktreeRow() (*core.Space, int, *core.Worktree, bool) {
 	id := u.state.ActiveWorktreeID
-	if wt, ok := u.dockWorktree(); ok {
+	if wt, ok := u.DockWorktree(); ok {
 		id = wt.ID
 	}
 	for idx := range u.state.Spaces {
@@ -40,15 +43,15 @@ func (u *UI) activeWorktreeRow() (*core.Space, int, *core.Worktree, bool) {
 	return nil, 0, nil, false
 }
 
-func (v *filesView) rows(u *UI) []treeRow {
+func (v *filesView) rows(u *UI) []uiview.TreeRow {
 	sp, idx, wt, ok := u.activeWorktreeRow()
 	if !ok {
 		return nil
 	}
-	if f := u.projectFilter("files", wt.ID); f.active() {
-		return u.filteredFileRows(nil, sp, idx, wt, f)
+	if f := u.projectFilter("files", wt.ID); f.Active() {
+		return u.FilteredFileRows(nil, sp, idx, wt, f)
 	}
-	return u.allFileRows(nil, sp, idx, wt)
+	return u.AllFileRows(nil, sp, idx, wt)
 }
 
 func (v *filesView) layout(u *UI) layout.Widget {
@@ -56,20 +59,20 @@ func (v *filesView) layout(u *UI) layout.Widget {
 		sp, _, wt, ok := u.activeWorktreeRow()
 		var sub layout.Widget
 		if ok {
-			sub = u.area("files:worktree", u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "· "+sp.Name+" / "+wt.DisplayName()).Layout)
+			sub = u.Area("files:worktree", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "· "+sp.Name+" / "+wt.DisplayName()).Layout)
 		}
-		var flt *treeFilter
+		var flt *uiview.TreeFilter
 		if ok {
 			flt = u.projectFilter("files", wt.ID)
 			if v.search.Clicked(gtx) {
-				u.focusArea, u.lastToolWindow = areaFiles, twFiles
-				flt.show()
+				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
+				flt.Show()
 			}
 			if v.locate.Clicked(gtx) {
 				u.selectOpenedFile(gtx)
 			}
 			if v.add.Clicked(gtx) {
-				u.focusArea, u.lastToolWindow = areaFiles, twFiles
+				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
 				u.newInTree()
 			}
 		}
@@ -79,50 +82,50 @@ func (v *filesView) layout(u *UI) layout.Widget {
 			}
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.actionTip(gtx, "files:new", "New…", keymap.NewInTree, tipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.iconButton(gtx, &v.add, "files:new", u.icons.add, false, 22)
+					return u.ActionTip(gtx, "files:new", "New…", keymap.NewInTree, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.add, "files:new", u.icons.Add, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.actionTip(gtx, "files:locate", "Select Opened File", keymap.SelectOpenedFile, tipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.iconButton(gtx, &v.locate, "files:locate", u.icons.locate, false, 22)
+					return u.ActionTip(gtx, "files:locate", "Select Opened File", keymap.SelectOpenedFile, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.locate, "files:locate", u.icons.Locate, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.actionTip(gtx, "files:filter", "Filter Files", keymap.FilterFiles, tipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.iconButton(gtx, &v.search, "files:filter", u.icons.search, flt.open, 22)
+					return u.ActionTip(gtx, "files:filter", "Filter Files", keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.search, "files:filter", u.icons.Search, flt.Open, 22)
 					})
 				}),
 			)
 		}
-		return u.toolWindowSub(gtx, "Worktree", sub, areaFiles, toolbar, func(gtx layout.Context) layout.Dimensions {
+		return u.ToolWindowSub(gtx, "Worktree", sub, uiview.AreaFiles, toolbar, func(gtx layout.Context) layout.Dimensions {
 			if !ok {
-				return u.emptyHint(gtx, "No worktree open.")
+				return u.EmptyHint(gtx, "No worktree open.")
 			}
 			v.track(u, wt.ID)
-			u.treeFilterInput(gtx, flt, treeFilterNav{
-				step: func(n int) {
-					if stepFileMatch(v.rows(u), wt.ID, &u.filesSelFile, n) {
+			u.TreeFilterInput(gtx, flt, uiview.TreeFilterNav{
+				Step: func(n int) {
+					if stepFileMatch(v.rows(u), wt.ID, &u.FilesSelFile, n) {
 						v.scrollTo = true
 					}
 				},
-				open: func() { u.openFileMatch(v.rows(u), wt.ID, &u.filesSelFile) },
+				Open: func() { u.openFileMatch(v.rows(u), wt.ID, &u.FilesSelFile) },
 			})
 			rows := v.rows(u)
-			if flt.open {
+			if flt.Open {
 				count, none := "", false
-				if flt.active() && flt.project != nil {
-					count, none = projectFilterCount(flt.project), flt.project.total == 0
+				if flt.Active() && flt.Project != nil {
+					count, none = projectFilterCount(flt.Project), flt.Project.Total == 0
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.layoutTreeFilter(gtx, flt, "files", areaFiles, count, none)
+							return u.LayoutTreeFilter(gtx, flt, "files", uiview.AreaFiles, count, none)
 						})
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if flt.active() && len(rows) == 0 {
-							return u.treeFilterEmpty(gtx, flt, "files")
+						if flt.Active() && len(rows) == 0 {
+							return u.TreeFilterEmpty(gtx, flt, "files")
 						}
 						return v.layoutRows(u, gtx, rows, wt.ID)
 					}),
@@ -132,35 +135,35 @@ func (v *filesView) layout(u *UI) layout.Widget {
 				)
 			}
 			if len(rows) == 0 {
-				return u.emptyHint(gtx, "No files.")
+				return u.EmptyHint(gtx, "No files.")
 			}
 			return v.layoutRows(u, gtx, rows, wt.ID)
 		})
 	}
 }
 
-func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []treeRow, wt core.ID) layout.Dimensions {
+func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow, wt core.ID) layout.Dimensions {
 	if v.scrollTo {
 		v.scrollTo = false
-		if i := fileCursor(rows, u.filesSelFile); i >= 0 {
+		if i := uiview.FileCursor(rows, u.FilesSelFile); i >= 0 {
 			if p := &v.list.Position; i < p.First || i >= p.First+p.Count-1 {
 				p.First, p.Offset = max(i-3, 0), 0
 			}
 		}
 	}
 	u.holdTop(gtx, &v.list.List, &u.keep.windowTop, rows)
-	h := u.windowFileHost()
+	h := u.WindowFileHost()
 	spare := max(gtx.Constraints.Max.Y-len(rows)*gtx.Dp(theme.RowHeight), 0)
-	return layoutList(gtx, &v.list.List, len(rows)+1, func(gtx layout.Context, i int) layout.Dimensions {
+	return kit.LayoutList(gtx, &v.list.List, len(rows)+1, func(gtx layout.Context, i int) layout.Dimensions {
 		if i < len(rows) {
-			return u.layoutFileRow(gtx, rows[i], h)
+			return u.LayoutFileRow(gtx, rows[i], h)
 		}
-		return v.spare.layoutLazy(u, gtx, labelled("files:spare", func(gtx layout.Context) layout.Dimensions {
+		return v.spare.LayoutLazy(&u.Menus, gtx, kit.Labelled("files:spare", func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, spare)}
-		}), func() []menuItem {
-			return []menuItem{
-				u.newMenuItem(areaFiles, wt, ""),
-				{id: "tree-paste", label: "Paste", hint: u.hint(keymap.PasteFiles), action: func() { u.pasteFiles(wt, "") }},
+		}), func() []menus.MenuItem {
+			return []menus.MenuItem{
+				u.NewMenuItem(uiview.AreaFiles, wt, ""),
+				{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt, "") }},
 			}
 		})
 	})
@@ -181,7 +184,7 @@ func (u *UI) frontFile() string {
 		if !ok {
 			return ""
 		}
-		if _, sel, tree := u.treeSourceFor(wt); tree {
+		if _, sel, tree := u.TreeSourceFor(wt); tree {
 			return sel
 		}
 		if core.SelectedFile(wt.Changes.Selected) {
@@ -206,20 +209,20 @@ func (v *filesView) track(u *UI, wt core.ID) {
 		return
 	}
 	for dir := path.Dir(p); dir != "." && dir != ""; dir = path.Dir(dir) {
-		u.dirOpen.set(dirKey(wt, dir), true)
+		u.DirOpen.Set(uiview.DirKey(wt, dir), true)
 	}
-	u.filesSelFile = dirKey(wt, p)
+	u.FilesSelFile = uiview.DirKey(wt, p)
 	v.scrollTo = true
 }
 
 func (u *UI) selectOpenedFile(gtx layout.Context) {
-	if !u.docks.shown(twFiles) {
-		u.showToolWindow(twFiles)
+	if !u.docks.shown(uiview.TwFiles) {
+		u.ShowToolWindow(uiview.TwFiles)
 	}
-	u.focusToolWindow(gtx, twFiles)
-	if wt, ok := u.dockWorktree(); ok {
-		if f := u.projectFilter("files", wt.ID); f.open {
-			f.close()
+	u.FocusToolWindow(gtx, uiview.TwFiles)
+	if wt, ok := u.DockWorktree(); ok {
+		if f := u.projectFilter("files", wt.ID); f.Open {
+			f.Close()
 		}
 	}
 	u.files.tracked = ""
@@ -230,7 +233,7 @@ func (u *UI) navigateFiles(e key.Event) bool {
 		return false
 	}
 	rows := u.files.rows(u)
-	i := fileCursor(rows, u.filesSelFile)
+	i := uiview.FileCursor(rows, u.FilesSelFile)
 	switch e.Name {
 	case key.NameUpArrow, key.NameDownArrow:
 		step := 1
@@ -241,18 +244,18 @@ func (u *UI) navigateFiles(e key.Event) bool {
 		if i < 0 {
 			next = 0
 		}
-		if next >= 0 && next != i && rows[next].file != nil && !rows[next].file.loading {
-			u.filesSelFile = dirKey(rows[next].worktree.ID, rows[next].file.path)
+		if next >= 0 && next != i && rows[next].File != nil && !rows[next].File.Loading {
+			u.FilesSelFile = uiview.DirKey(rows[next].Worktree.ID, rows[next].File.Path)
 			u.files.scrollTo = true
 		}
 	case key.NameLeftArrow, key.NameRightArrow:
 		if i >= 0 {
-			u.foldFileRow(rows[i], e.Name == key.NameRightArrow, &u.filesSelFile)
+			u.FoldFileRow(rows[i], e.Name == key.NameRightArrow, &u.FilesSelFile)
 			u.files.scrollTo = true
 		}
 	case key.NameReturn:
-		if i < 0 || !u.openFileRow(rows[i]) {
-			u.focusArea = areaPane
+		if i < 0 || !u.OpenFileRow(rows[i]) {
+			u.focusArea = uiview.AreaPane
 			u.focusedTab = ""
 		}
 	default:

@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/seatbelt"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -106,11 +109,21 @@ func localConfig(fsys files.FS, dir, key string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-var HomeNames = []string{"CLAUDE.md", "skills", "agents", "commands", "plugins", "output-styles"}
+var HomeNames = []string{"CLAUDE.md", "agents", "commands", "plugins", "output-styles"}
+
+var SeedNames = append(append([]string{}, HomeNames...), "settings.json")
 
 func Home(fsys files.FS, claudeDir string) []sandbox.HomeEntry {
+	return parts(fsys, claudeDir, HomeNames)
+}
+
+func Seed(fsys files.FS, claudeDir string) []sandbox.HomeEntry {
+	return parts(fsys, claudeDir, SeedNames)
+}
+
+func parts(fsys files.FS, claudeDir string, names []string) []sandbox.HomeEntry {
 	var out []sandbox.HomeEntry
-	for _, name := range HomeNames {
+	for _, name := range names {
 		p := filepath.Join(claudeDir, name)
 		real, err := fsys.EvalSymlinks(p)
 		if err != nil {
@@ -120,9 +133,69 @@ func Home(fsys files.FS, claudeDir string) []sandbox.HomeEntry {
 		if err != nil {
 			continue
 		}
-		out = append(out, sandbox.HomeEntry{Name: name, Source: real, Dir: st.IsDir()})
+		e := sandbox.HomeEntry{Name: name, Source: real, Dir: st.IsDir()}
+		if e.Dir {
+			e.Links = Links(fsys, real)
+		}
+		out = append(out, e)
 	}
 	return out
+}
+
+func Skills(fsys files.FS, dir, at string) (sandbox.SkillsFolder, bool) {
+	real, err := fsys.EvalSymlinks(dir)
+	if err != nil {
+		return sandbox.SkillsFolder{}, false
+	}
+	if st, err := fsys.Stat(real); err != nil || !st.IsDir() {
+		return sandbox.SkillsFolder{}, false
+	}
+	return sandbox.SkillsFolder{At: at, Source: real, Links: Links(fsys, real)}, true
+}
+
+func Links(fsys files.FS, dir string) []sandbox.HomeLink {
+	entries, err := fsys.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	home, err := fsys.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	var out []sandbox.HomeLink
+	for _, e := range entries {
+		if e.Type()&fs.ModeSymlink == 0 {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		to, err := fsys.Readlink(p)
+		if err != nil {
+			continue
+		}
+		real, err := fsys.EvalSymlinks(p)
+		if err != nil || tooOpen(home, real) {
+			continue
+		}
+		out = append(out, sandbox.HomeLink{Name: e.Name(), To: to, Source: real})
+	}
+	return out
+}
+
+func tooOpen(home, p string) bool {
+	within := func(a, b string) bool {
+		rel, err := filepath.Rel(b, a)
+		return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	}
+	if within(home, p) {
+		return true
+	}
+	for _, s := range seatbelt.Secrets {
+		s = filepath.Join(home, s)
+		if within(p, s) || within(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func ClaudeDir(fsys files.FS) (string, error) {
@@ -134,14 +207,6 @@ func ClaudeDir(fsys files.FS) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, ".claude"), nil
-}
-
-func ProjectDir(fsys files.FS, claudeDir, dir string) (string, error) {
-	p := filepath.Join(claudeDir, "projects", sandbox.ProjectDirName(dir))
-	if err := fsys.MkdirAll(p, 0o700); err != nil {
-		return "", err
-	}
-	return p, nil
 }
 
 func Identity(fsys files.FS) (name, email string) {
@@ -223,4 +288,65 @@ func UserTemp(fsys files.FS, run Run) string {
 		return ""
 	}
 	return dir
+}
+
+var CodexNames = []string{"AGENTS.md", "rules", "prompts", "plugins", "agents"}
+
+func ReadMacConfig(fsys files.FS, claudeHome, codexHome, macHome string) sandbox.MacConfig {
+	tilde := func(p string) string { return Tilde(macHome, p) }
+	cfg := sandbox.MacConfig{
+		ClaudeSkills: skillNames(fsys, filepath.Join(claudeHome, "skills"), tilde),
+		AgentsSkills: skillNames(fsys, filepath.Join(macHome, ".agents", "skills"), tilde),
+		CodexSkills:  skillNames(fsys, filepath.Join(codexHome, "skills"), tilde),
+	}
+	for _, n := range HomeNames {
+		if _, err := fsys.Stat(filepath.Join(claudeHome, n)); err == nil {
+			cfg.ClaudeParts = append(cfg.ClaudeParts, n)
+		}
+	}
+	for _, n := range CodexNames {
+		if _, err := fsys.Stat(filepath.Join(codexHome, n)); err == nil {
+			cfg.CodexParts = append(cfg.CodexParts, n)
+		}
+	}
+	return cfg
+}
+
+func skillNames(fsys files.FS, dir string, tilde func(string) string) sandbox.SkillNames {
+	out := sandbox.SkillNames{Folder: tilde(dir)}
+	entries, err := fsys.ReadDir(dir)
+	if err != nil {
+		return out
+	}
+	into := map[string]bool{}
+	for _, e := range entries {
+		p := filepath.Join(dir, e.Name())
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if _, err := fsys.Stat(filepath.Join(p, "SKILL.md")); err != nil {
+			continue
+		}
+		out.Names = append(out.Names, e.Name())
+		if e.Type()&fs.ModeSymlink != 0 {
+			out.Linked++
+			if real, err := fsys.EvalSymlinks(p); err == nil {
+				into[filepath.Dir(real)] = true
+			}
+		}
+	}
+	sort.Strings(out.Names)
+	if len(into) == 1 {
+		for d := range into {
+			out.LinkedInto = tilde(d)
+		}
+	}
+	return out
+}
+
+func Tilde(macHome, p string) string {
+	if rel, err := filepath.Rel(macHome, p); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "~/" + filepath.ToSlash(rel)
+	}
+	return p
 }

@@ -28,7 +28,7 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 	if !f.PR.HeadMatches {
 		a.mergeStays(now, wt, name+" stays: committed after #"+fmt.Sprint(f.PR.Number)+" merged",
 			"Its branch has commits its pull request did not merge. Nothing was removed.",
-			core.NoticeAction{Label: "Remove Anyway", Cmd: core.RemoveWorktree{ID: id, DeleteBranch: false, KeepDefaults: true, Undoable: true, Merged: true}, Danger: true})
+			removeAnyway(id, nil, "", w.DeleteBranch))
 		return
 	}
 	if a.State.ActiveWorktreeID == id {
@@ -67,11 +67,11 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 			case err != nil:
 				a.mergeStays(now, wt, name+" stays: bento could not read it",
 					"git: "+lastGitLine(err.Error())+". Nothing was removed.",
-					core.NoticeAction{Label: "Remove Anyway", Cmd: core.RemoveWorktree{ID: id, KeepDefaults: true, Undoable: true}, Danger: true})
+					removeAnyway(id, nil, lastGitLine(err.Error()), w.DeleteBranch))
 			case len(files) > 0:
 				a.mergeStays(now, wt, name+" stays: "+filesWords(files),
 					fmt.Sprintf("#%d merged, but these are in no commit. Nothing was removed.", pr),
-					core.NoticeAction{Label: "Remove Anyway", Cmd: core.RemoveWorktrees{IDs: []core.ID{id}, Force: true, DeleteBranch: w.DeleteBranch}, Danger: true})
+					removeAnyway(id, dirty, "", w.DeleteBranch))
 			case a.State.ActiveWorktreeID == id:
 				a.mergedRemoval(now, id, core.Freshness{PR: &core.MergedPR{Number: pr, MergedAt: mergedAt, HeadMatches: true}})
 			default:
@@ -80,6 +80,11 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 			}
 		})
 	})
+}
+
+func removeAnyway(id core.ID, dirty []string, unread string, deleteBranch bool) core.NoticeAction {
+	return core.NoticeAction{Label: "Remove Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: id, Files: dirty, Unread: unread,
+		DeleteBranch: deleteBranch, BranchSet: true}}}
 }
 
 func (a *App) mergeStays(now time.Time, wt core.Worktree, title, body string, anyway core.NoticeAction) {
@@ -154,7 +159,7 @@ func (a *App) closedPRCheck(sp core.Space, id core.ID, n int) {
 			Title: fmt.Sprintf("#%d was closed without merging: %s stays", n, wt.DisplayName()),
 			Body:  byWords(wt.RemoveOnMerge.By) + " asked to remove it once #" + fmt.Sprint(n) + " merged. Keep it, or remove it now (with Undo).",
 			Actions: []core.NoticeAction{{Label: "Keep It", Cmd: core.KeepWorktree{ID: id, User: true}, Plain: true},
-				{Label: "Remove", Cmd: core.RemoveWorktree{ID: id, DeleteBranch: wt.RemoveOnMerge.DeleteBranch, KeepDefaults: true, Undoable: true}, Danger: true}}}})
+				{Label: "Remove…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: id, DeleteBranch: wt.RemoveOnMerge.DeleteBranch, BranchSet: true}}}}}})
 	})
 	a.refreshPRDetail(sp.Worktrees[0].ID, n)
 }

@@ -33,6 +33,7 @@ const (
 	ParamIssueTheirs   = "issue_theirs"
 	ParamIssueQuote    = "issue_quote"
 	ParamRead          = "read"
+	ParamImages        = "images"
 	ParamFacts         = "facts"
 	ParamExisting      = "existing"
 	ParamInWorktree    = "in_worktree"

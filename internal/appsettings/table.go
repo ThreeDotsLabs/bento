@@ -31,20 +31,29 @@ var Rows = rows()
 
 func rows() []Row {
 	var out []Row
-	for _, page := range [][]Row{generalRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), sandboxingRows(), githubRows(), searchRows(), usageRows(), debugRows()} {
+	for _, page := range [][]Row{generalRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), sandboxingRows(), githubRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), betaRows(), debugRows()} {
 		out = append(out, page...)
+	}
+	for i := range out {
+		out[i].Reach = reachOf(out[i].Key)
 	}
 	return out
 }
 
 func generalRows() []Row {
+	rows := windowRows()
+	rows = append(rows, agentsRows()...)
+	return append(rows, restartRows()...)
+}
+
+func windowRows() []Row {
 	return []Row{
 		choiceRow("appearance", pageGeneral, "Appearance", "Light or dark, or as macOS is.", AtOnce, choiceNeutral,
 			choices(core.AppearanceAuto, "Auto", core.AppearanceLight, "Light", core.AppearanceDark, "Dark"),
 			func(s *core.State) string { return cmp.Or(s.Settings.Appearance, core.AppearanceAuto) },
 			func(_ *core.State, v string) core.Command { return core.SetAppearance{Mode: v} }),
 		defaultChoiceRow("interface.font", pageGeneral, "Interface font", "Typeface of the window's own text (menus, tabs, dialogs); empty for the default.", AtOnce, choiceNeutral,
-			choices("Inter", "Inter", "IBM Plex Sans", "IBM Plex Sans"),
+			choices("Inter", "Inter", "IBM Plex Sans", "IBM Plex Sans"), "Inter",
 			func(s *core.State) string { return s.Settings.UIFont },
 			func(_ *core.State, v string) core.Command { return core.SetUIFont{Family: v} }),
 		choiceRow("interface.zoom", pageGeneral, "Interface zoom", "Size of the whole window, in percent.", AtOnce, choiceNeutral,
@@ -54,8 +63,8 @@ func generalRows() []Row {
 				n, _ := strconv.Atoi(v)
 				return core.SetInterfaceZoom{Percent: n}
 			}),
-		choiceRow("tabs.close_grace", pageGeneral, "Keep a closed tab's process for", "How long a closed tab's process is kept, so Undo brings the tab back as it was.", AtOnce, choiceNeutral,
-			choices("off", "Off", "10", "10 seconds", "60", "1 minute", "300", "5 minutes"),
+		choiceRow("tabs.close_grace", pageGeneral, "Keep a closed tab's process", "How long a closed tab's process is kept, so Undo brings the tab back as it was; Off kills it at once.", AtOnce, choiceNeutral,
+			choices("off", "Off", "10", "10 s", "60", "1 min", "300", "5 min"),
 			func(s *core.State) string {
 				c := closeOf(s.Settings)
 				if c.GraceOff {
@@ -71,24 +80,29 @@ func generalRows() []Row {
 				}
 				return c
 			}),
-		switchRow("tabs.close_on_clean_exit", pageGeneral, "Close the tab when its program exits cleanly (/exit, Ctrl-D, exit)", "A program that ends without an error closes its tab.", AtOnce, switchNeutral,
+		switchRow("tabs.close_on_clean_exit", pageGeneral, "Close a tab when its program exits cleanly", "A program that ends without an error (/exit, Ctrl-D, exit) closes its tab.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.CleanExitKeepsTab },
 			func(s *core.State, b bool) core.Command { c := closeOf(s.Settings); c.CleanExitKeepsTab = !b; return c }),
-		switchRow("tabs.stop_working_agent", pageGeneral, "Stop a working agent when its tab closes (Esc); off, it works on until the grace ends", "Closing an agent's tab while it works sends it Esc.", AtOnce, switchNeutral,
+		switchRow("tabs.stop_working_agent", pageGeneral, "Stop a working agent when its tab closes", "Closing an agent's tab while it works sends it Esc; off, it works on until its process is let go.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.InterruptWorking },
 			func(s *core.State, b bool) core.Command { c := closeOf(s.Settings); c.InterruptWorking = b; return c }),
-		switchRow("tabs.shell_titles", pageGeneral, "Name shell tabs after the shell (zsh), not the running command", "A shell tab keeps its shell's name.", AtOnce, switchNeutral,
+		switchRow("tabs.shell_titles", pageGeneral, "Name shell tabs after the shell", "A shell tab keeps its shell's name (zsh), not the running command's.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.FixedShellTitles },
 			func(s *core.State, b bool) core.Command {
 				return core.SetTabTitles{FixedShell: b, FixedAgent: s.Settings.FixedAgentTitles}
 			}),
-		switchRow("tabs.agent_titles", pageGeneral, "Name agent tabs after the agent (claude, codex), not the session", "An agent's tab keeps the agent's name.", AtOnce, switchNeutral,
+		switchRow("tabs.agent_titles", pageGeneral, "Name agent tabs after the agent", "An agent's tab keeps the agent's name (claude, codex), not its session's.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.FixedAgentTitles },
 			func(s *core.State, b bool) core.Command {
 				return core.SetTabTitles{FixedShell: s.Settings.FixedShellTitles, FixedAgent: b}
 			}),
-		choiceRow("restart.working_agent", pageGeneral, "An agent that was working when bento quit", "What an agent whose turn bento's quit cut off does at the next start: marked, resumed at once with the resume prompt typed unasked, or idle.", NextStart, towards("resume"),
-			choices("mark", "Is marked Interrupted and waits for Resume", core.AfterRestartResume, "Is resumed at once (types the prompt below without asking)", core.AfterRestartIdle, "Comes back idle, with no mark"),
+	}
+}
+
+func restartRows() []Row {
+	return []Row{
+		choiceRow("restart.working_agent", pageGeneral, "A working agent", "What an agent that was working when bento quit, its turn cut off, does at the next start: marked, resumed at once with the resume prompt typed unasked, or idle.", NextStart, towards("resume"),
+			choices("mark", "Waits, marked Interrupted", core.AfterRestartResume, "Is resumed at once", core.AfterRestartIdle, "Comes back idle"),
 			func(s *core.State) string { return cmp.Or(s.Settings.AfterRestart, "mark") },
 			func(s *core.State, v string) core.Command {
 				if v == "mark" {
@@ -96,7 +110,7 @@ func generalRows() []Row {
 				}
 				return core.SetRestartSettings{After: v, Prompt: s.Settings.ResumePromptText()}
 			}),
-		{Key: "restart.resume_prompt", Page: pageGeneral, Label: "Resume prompt, typed into the session as you would type it", Help: "What a resumed agent is sent; empty for \"continue\".", Type: Text, Effect: NextStart, change: typed,
+		{Key: "restart.resume_prompt", Page: pageGeneral, Label: "Resume prompt", Help: "What a resumed agent is sent, typed into its session as you would type it; empty for \"continue\".", Type: Text, Effect: NextStart, change: typed,
 			get: func(s *core.State, _ string) string { return s.Settings.ResumePromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				return core.SetRestartSettings{After: s.Settings.AfterRestart, Prompt: cmp.Or(v, core.DefaultResumePrompt)}, nil
@@ -107,7 +121,7 @@ func generalRows() []Row {
 			func(s *core.State, v string) core.Command {
 				return core.SetSendPauses{Send: pause(v), Working: s.Settings.SendPauseFor(true)}
 			}),
-		choiceRow("overview.working_pause", pageGeneral, "…when the agent is working (Claude queues it)", "How long the Overview's card stays after a send to a working agent, in seconds.", AtOnce, choiceNeutral,
+		choiceRow("overview.working_pause", pageGeneral, "…while the agent works", "How long the Overview's card stays after a send to a working agent, in seconds; Claude queues what you send while it works.", AtOnce, choiceNeutral,
 			pauseChoices(),
 			func(s *core.State) string { return seconds(s.Settings.SendPauseFor(true)) },
 			func(s *core.State, v string) core.Command {
@@ -172,14 +186,15 @@ func notificationRows() []Row {
 			func(s *core.State, b bool) core.Command {
 				return core.SetAnnounce{Notice: b, Pulse: !s.Settings.PulseOff}
 			}),
-		switchRow("notifications.pulse", pageNotifications, "Pulse the agent's status dot (held still with Reduce motion)", "Pulse the agent's status dot for a few seconds when it finishes or needs input.", AtOnce, switchNeutral,
+		switchRow("notifications.pulse", pageNotifications, "Pulse the agent's status dot", "Pulse the agent's status dot for a few seconds when it finishes or needs input; held still with Reduce motion.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.PulseOff },
 			func(s *core.State, b bool) core.Command {
 				return core.SetAnnounce{Notice: !s.Settings.NoticeOff, Pulse: b}
 			}),
-		switchRow("notifications.toast", pageNotifications, "Show a system notification when the window is in the background", "Show a system notification when a background agent finishes or needs input and the app is not in front.", AtOnce, switchNeutral,
+		switchRow("notifications.toast", pageNotifications, "Show a system notification", "Show a system notification when a background agent finishes or needs input and the window is in the background.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.ToastOff },
 			func(s *core.State, b bool) core.Command { c := notify(s.Settings); c.Toast = b; return c }),
+		muteRow(),
 		sound("notifications.sound_needs_you", "Needs you sound", "The file played when an agent needs you; empty for the built-in.",
 			func(st core.Settings) string { return st.SoundInput }, func(c *core.SetNotifications, v string) { c.InputPath = v }),
 		sound("notifications.sound_finished", "Finished sound", "The file played when an agent finishes; empty for the built-in.",
@@ -238,7 +253,7 @@ func terminalRows() []Row {
 			func(st core.Settings) bool { return st.BlockAgentEscape },
 			func(_ *core.State, b bool) core.Command { return core.SetBlockAgentEscape{Enabled: b} }),
 		defaultChoiceRow("terminal.font", pageTerminal, "Font", "Typeface of the terminals; empty for the default.", AtOnce, choiceNeutral,
-			choices("JetBrains Mono", "JetBrains Mono", "Source Code Pro", "Source Code Pro"),
+			choices("JetBrains Mono", "JetBrains Mono", "Source Code Pro", "Source Code Pro"), "JetBrains Mono",
 			func(s *core.State) string { return s.Settings.TerminalFont },
 			func(_ *core.State, v string) core.Command { return core.SetTerminalFont{Family: v} }),
 		{Key: "terminal.font_size", Page: pageTerminal, Label: "Size (points)", Help: "Text size of every terminal in points (8–32); empty for the default.", Type: Number, Min: core.MinTerminalFontSize, Max: core.MaxTerminalFontSize, Effect: AtOnce, change: numberNeutral,
@@ -251,7 +266,7 @@ func terminalRows() []Row {
 				return core.SetTerminalFontSize{Size: n}, nil
 			}},
 		defaultChoiceRow("terminal.weight", pageTerminal, "Weight", "Weight preset of terminal text; empty for the default.", AtOnce, choiceNeutral,
-			choices("Light", "Light", "Regular", "Regular", "Medium", "Medium"),
+			choices("Light", "Light", "Regular", "Regular", "Medium", "Medium"), "Regular",
 			func(s *core.State) string { return s.Settings.TerminalWeight },
 			func(_ *core.State, v string) core.Command { return core.SetTerminalWeight{Weight: v} }),
 		choiceRow("terminal.thickness", pageTerminal, "Thickness", "Ink of terminal, editor and diff text in steps of a tenth; 0 draws what Ghostty draws.", AtOnce, choiceNeutral,
@@ -268,7 +283,7 @@ func terminalRows() []Row {
 		switchRow("terminal.copy_on_select", pageTerminal, "Copy what I select", "Text selected with the mouse goes to the clipboard.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.NoCopyOnSelect },
 			func(_ *core.State, b bool) core.Command { return core.SetCopyOnSelect{Off: !b} }),
-		switchRow("terminal.shell_integration", pageTerminal, "Tell me how a long command in a shell tab ended", "zsh, bash and fish start with bento's startup file, which reports each command's end and exit code.", NewShells, onLooser,
+		switchRow("terminal.shell_integration", pageTerminal, "Say how a long shell command ended", "zsh, bash and fish start with bento's startup file, which reports each command's end and exit code: a long one that ends says how.", NewShells, onLooser,
 			func(st core.Settings) bool { return !st.ShellIntegrationOff },
 			func(_ *core.State, b bool) core.Command { return core.SetShellIntegration{Off: !b} }),
 		switchRow("terminal.offer_rerun", pageTerminal, "Offer to run again what a shell tab was running", "A reopened shell tab offers its command again; nothing runs by itself.", NextStart, switchNeutral,

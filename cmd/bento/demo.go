@@ -20,13 +20,21 @@ func demoPlayer() live.PlayOpener {
 		if err != nil {
 			return nil, err
 		}
-		o := storyboard.Options{Size: size, Scale: scale, Theme: th, Icon: appIconOp()}
-		return storyboard.NewPlayer(o, user, storyboard.Keyframes)
+		o := storyboard.Options{Size: size, Scale: scale, Theme: th, Icon: appIconOp(), AppIcon: wholeIconOp()}
+		return storyboard.NewPlayer(o, user, storyboard.Journey)
 	}
 }
 
 func appIconOp() paint.ImageOp {
 	img, err := png.Decode(bytes.NewReader(appicon.PlainPNG()))
+	if err != nil {
+		return paint.ImageOp{}
+	}
+	return paint.NewImageOp(img)
+}
+
+func wholeIconOp() paint.ImageOp {
+	img, err := png.Decode(bytes.NewReader(appicon.PNG()))
 	if err != nil {
 		return paint.ImageOp{}
 	}

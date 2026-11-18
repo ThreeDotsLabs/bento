@@ -31,6 +31,7 @@ type Event struct {
 	AgentID         string
 	Notification    string
 	Prompt          string
+	Reason          string
 	Cwd             string
 	ToolName        string
 	ToolPath        string
@@ -49,10 +50,12 @@ type Event struct {
 	APIDuration     time.Duration
 	Limits          []core.UsageLimit
 	Agent           core.AgentKind
+	Up              bool
 }
 
 type Receiver struct {
 	ln         net.Listener
+	inAddr     string
 	srv        *http.Server
 	onEvent    func()
 	now        func() time.Time
@@ -64,6 +67,7 @@ type Receiver struct {
 	connect    func(paneID core.ID, w http.ResponseWriter, req *http.Request)
 	ships      func(paneID core.ID) bool
 	turnNotes  func(paneID core.ID) string
+	promptNote func(paneID core.ID) string
 	ask        func(ctx context.Context, paneID core.ID, payload []byte) []byte
 	proxy      func(paneID core.ID, server string, w http.ResponseWriter, req *http.Request)
 	mcpConfig  func(core.ID, http.ResponseWriter, *http.Request)
@@ -97,10 +101,15 @@ func Listen(onEvent func()) (*Receiver, error) {
 
 func (r *Receiver) Addr() string {
 	if r.ln == nil {
+		if r.inAddr != "" {
+			return r.inAddr
+		}
 		return inProcessAddr
 	}
 	return r.ln.Addr().String()
 }
+
+func (r *Receiver) Listening() bool { return r.ln != nil }
 
 type Tokens struct{ Hook, Tools string }
 
@@ -117,7 +126,7 @@ func (r *Receiver) Base() string { return "http://" + r.Addr() }
 
 func (r *Receiver) Port() int {
 	if r.ln == nil {
-		_, port, _ := net.SplitHostPort(inProcessAddr)
+		_, port, _ := net.SplitHostPort(r.Addr())
 		n, _ := strconv.Atoi(port)
 		return n
 	}
@@ -136,6 +145,20 @@ func (r *Receiver) Issue(paneID core.ID, tools bool) Tokens {
 	}
 	r.panes[paneID] = t
 	return t
+}
+
+func (r *Receiver) IssuedTokens() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, t := range r.panes {
+		for _, tok := range []string{t.Hook, t.Tools} {
+			if tok != "" {
+				out = append(out, tok)
+			}
+		}
+	}
+	return out
 }
 
 func (r *Receiver) Register(paneID core.ID) string {
@@ -520,10 +543,19 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if ev.Hook == HookUserPromptSubmit {
+		context := ToolSelectionInstructions
+		r.mu.Lock()
+		note := r.promptNote
+		r.mu.Unlock()
+		if note != nil {
+			if line := note(paneID); line != "" {
+				context += " " + line
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":     HookUserPromptSubmit,
-			"additionalContext": ToolSelectionInstructions,
+			"additionalContext": context,
 		}})
 		return
 	}
@@ -534,6 +566,12 @@ func (r *Receiver) SetTurnNotes(f func(paneID core.ID) string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.turnNotes = f
+}
+
+func (r *Receiver) SetPromptNote(f func(paneID core.ID) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.promptNote = f
 }
 
 func (r *Receiver) SetShips(f func(paneID core.ID) bool) {
@@ -612,6 +650,7 @@ func parse(event string, body []byte) (Event, error) {
 		AgentID          string `json:"agent_id"`
 		NotificationType string `json:"notification_type"`
 		Prompt           string `json:"prompt"`
+		Reason           string `json:"reason"`
 		Message          string `json:"message"`
 		Reply            string `json:"last_assistant_message"`
 		BackgroundTasks  []struct {
@@ -642,6 +681,9 @@ func parse(event string, body []byte) (Event, error) {
 		ev.Hook = p.HookEventName
 	}
 	ev.SessionID, ev.AgentID, ev.Notification, ev.Prompt, ev.Cwd = p.SessionID, p.AgentID, p.NotificationType, p.Prompt, p.Cwd
+	if p.HookEventName == HookSessionEnd {
+		ev.Reason = p.Reason
+	}
 	ev.ToolName, ev.ToolCommand, ev.ToolDescription = p.ToolName, p.ToolInput.Command, p.ToolInput.Description
 	if ev.ToolCommand == "" {
 		ev.ToolCommand = p.ToolInput.Cmd

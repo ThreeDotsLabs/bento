@@ -1,0 +1,598 @@
+package settingsview
+
+import (
+	"slices"
+	"strings"
+
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type imagePageState struct {
+	seen     map[string]string
+	bad      map[string]string
+	pkg      widget.Editor
+	pkgBad   string
+	added    []uiview.SetRow
+	addedMac bool
+}
+
+func baseWords(from string) string {
+	switch from {
+	case "debian:trixie-slim":
+		return "Debian 13 slim"
+	}
+	return from
+}
+
+func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
+	f := p.D.Sandbox()
+	sb := f.Sb
+	mac := sb.Type == core.SandboxMac
+	own := sb.Image.Dockerfile != ""
+	var ts tools.State
+	var im sandbox.SpaceImage
+	if u.Sandbox() != nil && p.Sp.ID != "" && p.Sp.ID != core.DraftSpaceID {
+		ts, im = u.Sandbox().SpaceTools(p.Sp.ID), u.Sandbox().SpaceImage(p.Sp.ID)
+	}
+	if im.Base == "" {
+		im.Base, im.Tag = image.Tag(), image.Tag()
+	}
+	where := ""
+	switch {
+	case mac:
+		where = "In the Mac sandbox · no image: agents run on macOS, with the same tools as in Docker, from this Mac's store."
+	case !sb.On():
+		where = "On your Mac: no sandbox, so agents use your Mac's own tools. What's set here is for when " + p.Sp.Name + " runs in a sandbox."
+	case own:
+		where = "In " + sb.Type.Name() + " · your Dockerfile, " + sb.Image.Dockerfile + ", built on this Mac"
+	}
+	if where != "" {
+		p.Text("image:where", where)
+	}
+	if u.toolsOn() {
+		u.toolsInit(p)
+		u.toolsJobs(gtx, p)
+		u.toolsBars(gtx, p, ts)
+		u.toolSuggestions(gtx, p)
+		u.imageBase(gtx, p, im, mac, own)
+		u.betaTools(gtx, p, ts, mac, own)
+		u.betaPackages(gtx, p, mac, own)
+		u.frozenSection(gtx, p)
+	} else {
+		u.imageBase(gtx, p, im, mac, own)
+		u.imageTools(gtx, p, ts, mac)
+		u.imagePackages(gtx, p, mac, own)
+	}
+	u.imageAdded(p, mac)
+	u.imageOwn(gtx, p, mac)
+}
+
+func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.SpaceImage, mac, own bool) {
+	w := &u.Settings.Win.Sp
+	p.Heading("image-base", "Base", "")
+	grey := ""
+	if mac {
+		grey = "No image: agents run on macOS. It applies again in Docker or the Private VM."
+	}
+	whatOpen := w.Toggle(gtx, "btn:image-floor") && !mac
+	var floor layout.Widget
+	if whatOpen {
+		floor = u.rowBox(func(gtx layout.Context) layout.Dimensions {
+			var rows []layout.FlexChild
+			for i, part := range image.Floor() {
+				if i > 0 {
+					rows = append(rows, kit.Vspace(4))
+				}
+				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Dp(230)
+							gtx.Constraints.Max.X = gtx.Dp(230)
+							return u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, part.Packages).Layout(gtx)
+						}),
+						kit.Hspace(10),
+						layout.Flexed(1, u.NoteColour(part.Why, theme.TextDim)),
+					)
+				}))
+			}
+			return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			})
+		})
+	}
+	p.Row(uiview.SetRow{Id: "image.base", Label: baseWords(image.Base()), NoTag: true, Grey: grey, More: floor,
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return flowOnLine(gtx, 10, 4,
+				u.Area("image-floor", u.PlainValue("System basics: git, curl, gcc, make, ripgrep, jq, sudo", mac)),
+				func(gtx layout.Context) layout.Dimensions {
+					if mac {
+						return layout.Dimensions{}
+					}
+					word := "What's in It"
+					if whatOpen {
+						word = "Hide"
+					}
+					return u.moreLink(gtx, w.Click("btn:image-floor"), "btn:image-floor", word)
+				},
+			)
+		}})
+
+	showFile := w.Toggle(gtx, "btn:image-dockerfile") && !mac
+	showLog := w.Toggle(gtx, "btn:image-log") && !mac
+	rebuild := w.Click("btn:image-rebuild")
+	canRebuild := !mac && !own && p.Sp.Sandbox.Type == core.SandboxDocker && im.Doing == "" && p.Sp.ID != core.DraftSpaceID
+	if rebuild.Clicked(gtx) && canRebuild && u.Sandbox() != nil && !u.HeldInProposal() {
+		u.Sandbox().RebuildSpaceImage(p.Sp.ID)
+	}
+	failed := im.Last.Err != "" && im.Last.Tag == im.Tag
+	state, ink := "Built on this Mac the first time an agent needs it.", theme.TextDim
+	switch {
+	case im.Doing != "":
+		state = im.Doing + "…"
+	case failed:
+		state, ink = "The last build failed: "+uiview.FirstLineOf(im.Last.Err), theme.Text
+	case im.Last.Tag == im.Tag && !im.Last.At.IsZero():
+		state = "Built " + resolvedAgo(im.Last.At) + " in " + im.Last.Took.Round(1e9).String() + "."
+	case im.Good == im.Tag:
+		state = "Built on this Mac; agents start from it."
+	}
+	var more []layout.FlexChild
+	if failed {
+		kept := "Running agents keep their image; a new agent's start waits for a build that works."
+		if im.Good != "" && im.Good != im.Tag {
+			kept = "Running agents keep " + im.Good + ", the image that built last; a new agent's start waits for a build that works."
+		}
+		more = append(more, layout.Rigid(u.Area("image-kept", u.NoteColour(kept, theme.TextDim))))
+	}
+	if showFile {
+		text := image.Dockerfile()
+		if len(p.D.Sandbox().Sb.Packages) > 0 && !own {
+			text += "\n# The space's packages: a layer on it, " + image.PackagesTag(im.Base, p.D.Sandbox().Sb.Packages) + "\n" + image.PackagesDockerfile(im.Base, p.D.Sandbox().Sb.Packages)
+		}
+		more = append(more, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.CodeBox(gtx, u.Area("image-dockerfile-text", func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, strings.TrimRight(text, "\n"))
+				l.MaxLines = 0
+				return l.Layout(gtx)
+			}))
+		}))
+	}
+	if showLog {
+		log := im.Last.Log
+		if log == "" {
+			log = "No build of this space's image since bento started: the image there was built before."
+		}
+		lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
+		if len(lines) > 40 {
+			lines = lines[len(lines)-40:]
+		}
+		more = append(more, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.CodeBox(gtx, u.Area("image-log-text", func(gtx layout.Context) layout.Dimensions {
+				var rows []layout.FlexChild
+				for _, l := range lines {
+					ink := theme.TextDim
+					if strings.HasPrefix(l, "E: ") || strings.Contains(l, "ERROR") || strings.Contains(l, "returned a non-zero code") {
+						ink = theme.Text
+					}
+					rows = append(rows, layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, ink, l).Layout))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			}))
+		}))
+	}
+	tag := im.Tag
+	switch {
+	case mac:
+		tag, state, ink = "none", "Agents run on macOS here: there is no image to show, log or rebuild.", theme.TextDim
+		more = nil
+	case own:
+		tag = "your image"
+	}
+	var moreW layout.Widget
+	if len(more) > 0 {
+		moreW = func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, more...)
+		}
+	}
+	p.Row(uiview.SetRow{Id: "image.built", Label: "Image", NoTag: true, More: moreW, GreyW: nil,
+		Help: "",
+		Control: func(gtx layout.Context) layout.Dimensions {
+			button := func(id, label string, disabled bool) layout.Widget {
+				return func(gtx layout.Context) layout.Dimensions {
+					if disabled {
+						return u.disabledRowButton(gtx, id, label)
+					}
+					return u.rowButton(gtx, w.Click(id), id, label)
+				}
+			}
+			fileWord, logWord := "Show Dockerfile", "Build Log"
+			if showFile {
+				fileWord = "Hide Dockerfile"
+			}
+			if showLog {
+				logWord = "Hide Build Log"
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return flowOnLine(gtx, 8, 6,
+						u.Area("image-tag", func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, tag).Layout)
+						}),
+						button("btn:image-dockerfile", fileWord, mac || own),
+						button("btn:image-log", logWord, mac),
+						button("btn:image-rebuild", "Rebuild", !canRebuild),
+					)
+				}),
+				kit.Vspace(4),
+				layout.Rigid(u.Area("image-state", u.NoteColour(state, ink))),
+			)
+		}})
+}
+
+func (u *SettingsView) disabledSmallButton(gtx layout.Context, id, label string) layout.Dimensions {
+	return u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx, u.DisabledButtonFace, func(gtx layout.Context) layout.Dimensions {
+			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), theme.TextFaint, label).Layout)
+		})
+	})(gtx)
+}
+
+func toolchainNames(m map[string]string) []string {
+	var out []string
+	for _, t := range tools.Catalogue {
+		if _, ok := m[t.Name]; ok {
+			out = append(out, t.Name)
+		}
+	}
+	var rest []string
+	for n := range m {
+		if _, ok := tools.Find(n); !ok {
+			rest = append(rest, n)
+		}
+	}
+	slices.Sort(rest)
+	return append(out, rest...)
+}
+
+func withTool(m map[string]string, name, spec string) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		out[k] = v
+	}
+	if spec == "" {
+		delete(out, name)
+	} else {
+		out[name] = spec
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (u *SettingsView) imageTools(gtx layout.Context, p *SpacePage, ts tools.State, mac bool) {
+	f := p.D.Sandbox()
+	p.Heading("image-tools", "Tools", "")
+	for _, name := range toolchainNames(f.Sb.Toolchains) {
+		u.toolRow(gtx, p, name, ts)
+	}
+	var free []tools.Tool
+	for _, t := range tools.Catalogue {
+		if _, ok := f.Sb.Toolchains[t.Name]; !ok {
+			free = append(free, t)
+		}
+	}
+	add := func(t tools.Tool) {
+		spec := "latest"
+		if t.LTS != tools.NoLTS {
+			spec = "lts"
+		}
+		f.Sb.Toolchains = withTool(f.Sb.Toolchains, t.Name, spec)
+		u.Settings.Win.nextWhat = t.Title + " " + spec + " added to " + p.Sp.Name + "'s tools, for " + whoOf(p.D.SaveFor().Project) + "."
+	}
+	p.Row(uiview.SetRow{Id: "tools.add", Keys: []string{"tools.*"}, Label: "Add a tool", NoTag: true,
+		Control: func(gtx layout.Context) layout.Dimensions {
+			if len(free) == 0 {
+				return u.PlainValue("Every tool of the catalogue is here", true)(gtx)
+			}
+			var names []string
+			for _, t := range free {
+				names = append(names, t.Title)
+			}
+			value := strings.Join(names, ", ")
+			if len(names) > 4 {
+				value = strings.Join(names[:4], ", ") + "…"
+			}
+			return u.PopUp(gtx, "btn:image-add-tool", value, "", func() []menus.MenuItem {
+				out := make([]menus.MenuItem, len(free))
+				for i, t := range free {
+					out[i] = menus.MenuItem{Id: "btn:add-tool:" + t.Name, Label: t.Title, Line: t.About, Action: func() { add(t) }}
+				}
+				return out
+			})
+		}})
+}
+
+const toolSpecWidth = unit.Dp(96)
+
+func (u *SettingsView) toolRow(gtx layout.Context, p *SpacePage, name string, ts tools.State) {
+	f := p.D.Sandbox()
+	w := &u.Settings.Win.Sp
+	st := &w.image
+	if st.seen == nil {
+		st.seen, st.bad = map[string]string{}, map[string]string{}
+	}
+	t, known := tools.Find(name)
+	title := name
+	if known {
+		title = t.Title
+	}
+	spec := f.Sb.Toolchains[name]
+	id := "tool-spec:" + name
+	ed := w.editor("field:" + id)
+	if seen, ok := st.seen[name]; !ok || seen != spec {
+		ed.SetText(spec)
+		st.seen[name] = spec
+	}
+	switch typed := strings.TrimSpace(ed.Text()); {
+	case typed == spec:
+		delete(st.bad, name)
+	case typed == "":
+		st.bad[name] = "Write a version, or Remove."
+	default:
+		if _, err := tools.ParseSpec(typed); err != nil {
+			st.bad[name] = uiview.Capitalise(err.Error()) + "."
+		} else {
+			delete(st.bad, name)
+			f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, typed)
+			st.seen[name], spec = typed, typed
+		}
+	}
+	e, locked := ts.Lock[name]
+	locked = locked && e.Spec == spec && e.Version != ""
+	parsed, _ := tools.ParseSpec(spec)
+	var beside, problem string
+	switch {
+	case !known && f.Sb.Frozen[name].Version != "":
+		beside = "→ " + f.Sb.Frozen[name].Version + ", frozen, checked at every start"
+	case !known:
+		problem = "Not in bento's catalogue: " + strings.Join(tools.Titles(), ", ")
+	case st.bad[name] != "":
+		problem = st.bad[name]
+	case ts.Problems[name] != "" && !locked:
+		problem = uiview.Capitalise(ts.Problems[name])
+	case locked && parsed.Kind == tools.Exact:
+		beside = "→ " + e.Version + ", pinned"
+	case locked:
+		beside = "→ " + e.Version + ", " + parsed.Words()
+	default:
+		beside = parsed.Words() + ": resolved at the next agent's start"
+	}
+	pin, update, remove := w.Click("btn:tool-pin:"+name), w.Click("btn:tool-update:"+name), w.Click("btn:tool-remove:"+name)
+	doPin := func() {
+		if locked && parsed.Kind != tools.Exact {
+			f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, e.Version)
+			u.Settings.Win.nextWhat = title + " pinned at " + e.Version + " for " + p.Sp.Name + ", for " + whoOf(p.D.SaveFor().Project) + "."
+		}
+	}
+	doRemove := func() {
+		f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, "")
+		delete(st.seen, name)
+		delete(st.bad, name)
+		u.Settings.Win.nextWhat = title + " taken out of " + p.Sp.Name + "'s tools, for " + whoOf(p.D.SaveFor().Project) + "."
+	}
+	if pin.Clicked(gtx) {
+		doPin()
+	}
+	if update.Clicked(gtx) && locked && e.Newer != "" {
+		f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, e.Newer)
+		u.Settings.Win.nextWhat = title + " " + e.Version + " → " + e.Newer + " for " + p.Sp.Name + ", for " + whoOf(p.D.SaveFor().Project) + "."
+	}
+	if remove.Clicked(gtx) {
+		doRemove()
+		return
+	}
+	extra := func() []menus.MenuItem {
+		var out []menus.MenuItem
+		if locked && parsed.Kind != tools.Exact {
+			out = append(out, menus.MenuItem{Id: "btn:tool-pin:" + name, Label: "Pin " + e.Version, Line: "write the exact version agents get today", Action: doPin})
+		}
+		return append(out, menus.MenuItem{Id: "btn:tool-remove:" + name, Label: "Remove", Line: "take " + title + " out of " + p.Sp.Name + "'s tools", Action: doRemove})
+	}
+	newer := ""
+	if locked && e.Newer != "" {
+		newer = e.Newer
+	}
+	p.Row(uiview.SetRow{Key: "tools." + name, Id: "tools." + name, Label: title,
+		Tag:     u.toolWord(p, "tools."+name, extra),
+		More:    problemLine("tool-problem:"+name, problem, u),
+		Control: u.toolControl(name, id, ed, beside, newer, update, false, "")})
+}
+
+func (u *SettingsView) imagePackages(gtx layout.Context, p *SpacePage, mac, own bool) {
+	f := p.D.Sandbox()
+	w := &u.Settings.Win.Sp
+	st := &w.image
+	grey := ""
+	switch {
+	case mac:
+		grey = "The Mac sandbox runs on macOS: apt packages have no place there. They apply again in Docker or the Private VM."
+	case own:
+		grey = "Your Dockerfile installs what its image needs: packages are a layer on bento's image only."
+	}
+	p.Heading("image-packages", "Debian packages", "")
+	for _, name := range f.Sb.Packages {
+		if w.Click("btn:package-remove:"+name).Clicked(gtx) && grey == "" {
+			f.Sb.Packages = slices.DeleteFunc(slices.Clone(f.Sb.Packages), func(x string) bool { return x == name })
+			if len(f.Sb.Packages) == 0 {
+				f.Sb.Packages = nil
+			}
+			u.Settings.Win.nextWhat = name + " taken out of " + p.Sp.Name + "'s packages, for " + whoOf(p.D.SaveFor().Project) + "."
+		}
+	}
+	st.pkg.SingleLine, st.pkg.Submit = true, true
+	addClick := w.Click("btn:package-add")
+	submitted := false
+	for {
+		ev, ok := st.pkg.Update(gtx)
+		if !ok {
+			break
+		}
+		if _, ok := ev.(widget.SubmitEvent); ok {
+			submitted = true
+		}
+	}
+	if (submitted || addClick.Clicked(gtx)) && grey == "" {
+		var added []string
+		st.pkgBad = ""
+		for _, name := range strings.Fields(st.pkg.Text()) {
+			if !packageName(name) {
+				st.pkgBad = "“" + name + "” isn't an apt package's name: lower case letters, digits and + . -"
+				break
+			}
+			if !slices.Contains(f.Sb.Packages, name) && !slices.Contains(added, name) {
+				added = append(added, name)
+			}
+		}
+		if st.pkgBad == "" && len(added) > 0 {
+			f.Sb.Packages = append(slices.Clone(f.Sb.Packages), added...)
+			st.pkg.SetText("")
+			u.Settings.Win.nextWhat = strings.Join(added, ", ") + " added to " + p.Sp.Name + "'s packages, for " + whoOf(p.D.SaveFor().Project) + "."
+		}
+	}
+	var more layout.Widget
+	if st.pkgBad != "" && grey == "" {
+		more = u.Area("package-bad", u.NoteColour(st.pkgBad, theme.Danger))
+	}
+	p.Row(uiview.SetRow{Key: "packages", Label: "Packages", Grey: grey, More: more, Control: func(gtx layout.Context) layout.Dimensions {
+		var items []layout.Widget
+		for _, name := range f.Sb.Packages {
+			items = append(items, func(gtx layout.Context) layout.Dimensions {
+				if grey != "" {
+					gtx = gtx.Disabled()
+				}
+				return u.packageChip(gtx, w.Click("btn:package-remove:"+name), "btn:package-remove:"+name, name)
+			})
+		}
+		if grey == "" {
+			items = append(items, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(160), gtx.Dp(160)
+						return u.plainField(gtx, "field:package-add", &st.pkg, "libpq-dev", true)
+					}),
+					kit.Hspace(6),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.rowButton(gtx, addClick, "btn:package-add", "Add")
+					}),
+				)
+			})
+		} else if len(items) == 0 {
+			items = append(items, u.PlainValue("None", true))
+		}
+		return flowOnLine(gtx, 6, 6, items...)
+	}})
+}
+
+func packageName(s string) bool {
+	if s == "" || !(s[0] >= 'a' && s[0] <= 'z' || s[0] >= '0' && s[0] <= '9') {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '+' || r == '.' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func (u *SettingsView) imageAdded(p *SpacePage, mac bool) {
+	p.Heading("image-added", "Added when an agent starts", "")
+	type added struct{ id, label, where, help string }
+	rows := []added{
+		{"claude", "Claude Code", "/opt/bento/claude", "Your Mac's version, for Linux, its SHA-256 checked; Codex the same, at /opt/bento/codex."},
+		{"helper", "bento-agent", "/opt/bento/bin", "Fetches the command line, secrets and your home config at start; posts the agent's hooks."},
+		{"tools", "The tools", tools.StoreDir, "The store above, read-only, on PATH after bento's own folders."},
+		{"home", "Home config", "~/.claude, read-only", "As Sandbox › Home config says; skills as Skills from your home folder says."},
+		{"worktree", "The worktree", "its own path", "Writable; .bento inside it is read-only."},
+	}
+	if mac {
+		rows = []added{
+			{"claude", "Claude Code", "your Mac's claude", "As it is on your Mac: no copy, no download."},
+			{"tools", "The tools", "~/Library/Caches/bento/tools", "The store above, read-only to the agent, on PATH before your Mac's own."},
+			{"home", "Home config", "~/.claude", "As Sandbox › Home config says; skills as Skills from your home folder says."},
+			{"worktree", "The worktree", "its own folder", "Writable; .bento inside it is read-only."},
+		}
+	}
+	st := &u.Settings.Win.Sp.image
+	if st.added == nil || st.addedMac != mac {
+		st.added, st.addedMac = make([]uiview.SetRow, len(rows)), mac
+		for i, r := range rows {
+			st.added[i] = uiview.SetRow{Id: "image.added." + r.id, Label: r.label, NoTag: true, Help: r.help, Control: u.Area("image-added:"+r.id, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, r.where).Layout)
+			})}
+		}
+	}
+	for _, r := range st.added {
+		p.Row(r)
+	}
+}
+
+func (u *SettingsView) imageOwn(gtx layout.Context, p *SpacePage, mac bool) {
+	f := p.D.Sandbox()
+	w := &u.Settings.Win.Sp
+	p.Heading("image-own", "Your own image", "")
+	grey := ""
+	if mac {
+		grey = "The Mac sandbox has no image: your Dockerfile applies in Docker or the Private VM."
+	}
+	id := "sandbox-option:" + string(sandbox.OptImage)
+	open := w.Toggle(gtx, id) && grey == ""
+	var more layout.Widget
+	if open {
+		more = u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.inlineList(gtx, f, sandbox.OptImage) })
+	}
+	value, word := "None: bento's image", "Use a Dockerfile…"
+	if f.Sb.Image.Dockerfile != "" {
+		value, word = f.Sb.Image.Dockerfile+", built from the main checkout", "Change…"
+	}
+	if open {
+		word = "Hide"
+	}
+	p.Row(uiview.SetRow{Key: "sandbox.image.dockerfile", Keys: listRowKeys[sandbox.OptImage][1:], Id: "sandbox.image", Label: "Dockerfile", Grey: grey, More: more,
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Area("sandbox-effect:image", u.PlainValue(value, f.Sb.Image.Dockerfile == ""))),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if grey != "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.rowButton(gtx, w.Click(id), id, word)
+					})
+				}),
+			)
+		}})
+}
+
+func (u *SettingsView) toolsWrong() string {
+	st := &u.Settings.Win.Sp.image
+	for name, why := range st.bad {
+		title := name
+		if t, ok := tools.Find(name); ok {
+			title = t.Title
+		}
+		return title + ": " + why
+	}
+	return ""
+}

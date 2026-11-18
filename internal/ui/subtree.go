@@ -8,6 +8,7 @@ import (
 	"gioui.org/op"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -97,7 +98,7 @@ func parentName(sp *core.Space, id core.ID) string {
 	return ""
 }
 
-func (u *UI) nestedFrom(sp *core.Space, wt *core.Worktree) string {
+func (u *UI) NestedFrom(sp *core.Space, wt *core.Worktree) string {
 	if name := parentName(sp, wt.Parent); name != "" {
 		return name
 	}
@@ -114,20 +115,20 @@ func (h *nestHold) remember(child core.ID, parent string) {
 	h.from[child] = parent
 }
 
-func (u *UI) releaseNested() {
+func (u *UI) ReleaseNested() {
 	if len(u.nest.from) > 0 {
 		u.nest.from = nil
 	}
 }
 
-func (u *UI) spacesTreeDrawn() {
+func (u *UI) SpacesTreeDrawn() {
 	if u.nest.drawn+1 < u.frameN || u.state.WindowAway {
-		u.releaseNested()
+		u.ReleaseNested()
 	}
 	u.nest.drawn = u.frameN
 }
 
-func (u *UI) letChildrenGo(ids ...core.ID) {
+func (u *UI) LetChildrenGo(ids ...core.ID) {
 	if u.nest.letGo == nil {
 		u.nest.letGo = map[core.ID]bool{}
 	}
@@ -136,8 +137,8 @@ func (u *UI) letChildrenGo(ids ...core.ID) {
 	}
 }
 
-func (u *UI) fromWhenRoom(gtx layout.Context, id, parent string) layout.Dimensions {
-	l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "from "+parent)
+func (u *UI) FromWhenRoom(gtx layout.Context, id, parent string) layout.Dimensions {
+	l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "from "+parent)
 	l.MaxLines = 1
 	measure := gtx
 	measure.Constraints = layout.Constraints{Max: image.Pt(1<<20, gtx.Constraints.Max.Y)}
@@ -147,5 +148,5 @@ func (u *UI) fromWhenRoom(gtx layout.Context, id, parent string) layout.Dimensio
 	if natural.Size.X+gtx.Dp(theme.PadSmall) > gtx.Constraints.Max.X {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, labelledBox(id, l.Layout))
+	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox(id, l.Layout))
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -335,7 +336,7 @@ func (a *App) postIfRoom(f func()) bool {
 }
 
 func (a *App) tickChanges(now time.Time) {
-	a.reverts.prune(a.State.Notices)
+	a.reverts.prune(a.State.Notices, now)
 	for {
 		select {
 		case f := <-a.changes.results:
@@ -506,12 +507,20 @@ func (a *App) worktreeOf(id core.ID) (core.Space, core.Worktree, bool) {
 }
 
 func (a *App) changesAction(now time.Time, ev core.ChangesActionRequested) {
+	a.changesActionThen(ev, nil)
+}
+
+func (a *App) changesActionThen(ev core.ChangesActionRequested, then func(error)) {
 	if ev.Action == core.ActionRollback {
-		a.rollback(ev)
+		a.rollbackThen(ev, then)
 		return
+	}
+	if then == nil {
+		then = func(error) {}
 	}
 	_, wt, ok := a.worktreeOf(ev.WorktreeID)
 	if !ok {
+		then(errors.New("the worktree is gone"))
 		return
 	}
 	dir := expandHome(a.Files, wt.Path)
@@ -524,6 +533,7 @@ func (a *App) changesAction(now time.Time, ev core.ChangesActionRequested) {
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: changesActionName(ev.Action) + " failed", Body: err.Error()}})
 			}
 			a.refreshChanges(wt.ID)
+			then(err)
 		})
 	})
 }

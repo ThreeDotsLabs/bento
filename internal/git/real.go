@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 type Git struct{ fsys files.FS }

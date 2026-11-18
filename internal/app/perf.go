@@ -51,7 +51,7 @@ func (a *App) nextPerfSample() (time.Time, bool) {
 func (a *App) liveTerminals() []perf.Terminal {
 	out := make([]perf.Terminal, 0, len(a.sessions)+1)
 	for id, s := range a.sessions {
-		if s.exited || s.term == nil {
+		if s.exited || !s.live() {
 			continue
 		}
 		t := perf.Terminal{ID: string(id)}
@@ -65,7 +65,7 @@ func (a *App) liveTerminals() []perf.Terminal {
 		out = append(out, t)
 	}
 	out = append(out, a.serviceTerminals()...)
-	if s := a.conc.session; s != nil && !s.exited && s.term != nil {
+	if s := a.conc.session; s != nil && !s.exited && s.live() {
 		t := perf.Terminal{ID: string(core.CallerConcierge), Space: "Concierge", Program: "claude"}
 		fillTerminalCost(&t, s)
 		out = append(out, t)
@@ -84,6 +84,11 @@ func paneProgram(pane core.Pane, s *session) string {
 }
 
 func fillTerminalCost(t *perf.Terminal, s *session) {
+	if s.run != nil {
+		c := s.run.Cost()
+		t.Pid, t.EmuCPU, t.OutBytes, t.ScrollbackLines, t.Cols = c.Pid, c.Emulation, c.Output, c.ScrollbackLines, c.Cols
+		return
+	}
 	t.Pid = s.term.Pid()
 	t.EmuCPU, t.OutBytes = s.term.Cost()
 	t.ScrollbackLines, t.Cols = s.term.Scrollback()

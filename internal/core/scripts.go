@@ -17,9 +17,10 @@ const (
 	ScriptAgent      ScriptKind = "agent"
 	ScriptAccountKey ScriptKind = "account-key"
 	ScriptSandbox    ScriptKind = "sandbox"
+	ScriptGenerator  ScriptKind = "generator"
 )
 
-var ScriptKinds = []ScriptKind{ScriptOnCreate, ScriptOnRemove, ScriptRun, ScriptAgent, ScriptAccountKey, ScriptSandbox}
+var ScriptKinds = []ScriptKind{ScriptOnCreate, ScriptOnRemove, ScriptRun, ScriptAgent, ScriptAccountKey, ScriptSandbox, ScriptGenerator}
 
 func (k ScriptKind) Label() string {
 	switch k {
@@ -35,6 +36,8 @@ func (k ScriptKind) Label() string {
 		return "An account's key"
 	case ScriptSandbox:
 		return "A command the sandbox runs on your Mac"
+	case ScriptGenerator:
+		return "Regenerate and Compare"
 	}
 	return string(k)
 }
@@ -438,20 +441,20 @@ func (s *State) scriptNotice(ask ScriptAsk) Notice {
 	if sp := s.space(ask.SpaceID); sp != nil {
 		name = sp.Name
 	}
-	title := name + "'s " + ask.Script.Words() + " wants to run on your Mac"
-	if ask.Where != "" {
-		title = ask.Where + ": " + title
-	}
 	acts := []NoticeAction{
 		{Label: "Run Once", Cmd: AnswerScript{AskID: ask.ID, Answer: RunOnce}},
-		{Label: "Always for " + name, Cmd: AnswerScript{AskID: ask.ID, Answer: RunAlways}, Plain: true},
-		{Label: "Don't Run", Cmd: AnswerScript{AskID: ask.ID, Answer: DontRun}, Plain: true},
+		{Label: "Always Allow in " + name, Cmd: AnswerScript{AskID: ask.ID, Answer: RunAlways}, Plain: true},
+		{Label: "Don't Allow", Cmd: AnswerScript{AskID: ask.ID, Answer: DontRun}, Plain: true},
 	}
 	if ask.Refused > 0 {
-		acts = append(acts, NoticeAction{Label: "Don't Ask Again for " + name, Cmd: AnswerScript{AskID: ask.ID, Answer: DontAskAgain}, Quiet: true})
+		acts = append(acts, NoticeAction{Label: "Turn Off in " + name, Cmd: AnswerScript{AskID: ask.ID, Answer: DontAskAgain}, Quiet: true})
 	}
 	return Notice{ID: ask.Notice, Kind: ScriptAskKind, SpaceID: ask.SpaceID, WorktreeID: ask.WorktreeID,
-		Title: title, Code: ask.Script.Text, Body: ScriptMeans(ask.Script), Actions: acts}
+		Title: ScriptAskTitle(name, ask.Script), Code: ask.Script.Text, Body: ScriptMeans(ask.Script, ask.Where), Actions: acts}
+}
+
+func ScriptAskTitle(space string, sc Script) string {
+	return space + "'s " + sc.Words() + " wants to run on your Mac, as you, outside the sandbox"
 }
 
 func (s Script) Words() string {
@@ -474,13 +477,25 @@ func (s Script) Words() string {
 			return "command for " + s.Name
 		}
 		return "sandbox command"
+	case ScriptGenerator:
+		if s.Name != "" {
+			return "command that makes " + s.Name
+		}
+		return "generator command"
 	}
 	return "script"
 }
 
-func ScriptMeans(sc Script) string {
-	return "From " + sc.Key + " in .bento/space.yml. It runs as you, with your files and keys: no sandbox holds it. " +
-		"Always is for this exact text: a changed text asks again. It doesn't allow what the script runs later, or any sandbox setting."
+func ScriptMeans(sc Script, where string) string {
+	from := "From .bento/space.yml › " + sc.Key
+	if where != "" {
+		from += " · for " + where
+	}
+	return from + "."
+}
+
+func ScriptAlwaysLine(space string) string {
+	return "Every run in " + space + " of this exact text, as you, on your Mac, until the text changes or you take it back in Settings › " + space + " › Runs on your Mac. Not what it runs later, nor any sandbox setting."
 }
 
 func compactBy[T any](xs []T, key func(T) string) []T {

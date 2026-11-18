@@ -24,6 +24,7 @@ type PermSubject struct {
 	Server, Tool           string
 	Group                  MCPGroup
 	Read                   *GitHubGrant
+	Object                 string
 	Kept                   RuleKept
 	Note                   *RuleNote
 	By                     string
@@ -67,6 +68,13 @@ func PermissionsPage(space string) string {
 		return "Settings › Permissions"
 	}
 	return "Settings › " + space + " › Tools and permissions"
+}
+
+func RunsOnMacPage(space string) string {
+	if space == "" {
+		return "the space's Settings › Runs on your Mac"
+	}
+	return "Settings › " + space + " › Runs on your Mac"
 }
 
 func (w PermWords) Parts() [5]string { return [5]string{w.Who, w.What, w.Where, w.Until, w.Not} }
@@ -137,6 +145,15 @@ func permObject(s PermSubject) (what func(standing bool) string, object, others 
 			return "reads " + obj + " on GitHub"
 		}
 		return what, "read of " + r.Repo, "it can't comment, approve, push or merge: writes always ask"
+	}
+	if readsTerminal(s.Server, s.Tool) {
+		what = func(standing bool) string {
+			if standing || s.Object == "" {
+				return "reads the terminal of any agent or shell without asking"
+			}
+			return "reads " + s.Object
+		}
+		return what, "read", "it can't type there"
 	}
 	server := MCPServerWords(s.Server)
 	if s.Tool == "" {

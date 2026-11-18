@@ -43,14 +43,13 @@ type SpacePlan struct {
 }
 
 type Facts struct {
-	Sandboxed     bool
-	OwnConfig     bool
-	Managed       bool
-	AsClaudeHasIt bool
-	Settings      core.MCPSettings
-	Consented     func(Server) bool
-	Holds         func(Server) bool
-	Off           func(Server) bool
+	Sandboxed bool
+	OwnConfig bool
+	Managed   bool
+	Settings  core.MCPSettings
+	Consented func(Server) bool
+	Holds     func(Server) bool
+	Off       func(Server) bool
 }
 
 func (s Server) Yours() bool { return s.Source == FromUser || s.Source == FromLocal }
@@ -68,7 +67,6 @@ const (
 	WhyWaiting      = "new in .mcp.json: waiting for you"
 	WhyAgentsChoice = "mcp: says the agent logs in itself"
 	WhyNotHere      = "not in this sandbox: its config leaves your own servers out"
-	WhyBetaOff      = "MCP through bento is off: as Claude Code has it"
 	WhyTurnedOff    = "off in this space: the user turned every tool of it off"
 	WhyReplaced     = "bento's own github takes its name in bento's agents: the same GitHub, read-only, its writes on cards"
 )
@@ -102,7 +100,7 @@ func plan(s Server, f Facts) Use {
 	u := Use{Server: s, Route: AsTheAgentHasIt}
 	mine := s.Yours()
 	holds := f.holds(s)
-	if f.Off != nil && f.Off(s) && f.Sandboxed && !f.AsClaudeHasIt && !f.Managed {
+	if f.Off != nil && f.Off(s) && f.Sandboxed && !f.Managed {
 		u.Route, u.Why = TurnedOff, WhyTurnedOff
 		return u
 	}
@@ -117,15 +115,6 @@ func plan(s Server, f Facts) Use {
 		return u
 	case s.Source == FromBento:
 		u.Route, u.Hold = ThroughBento, HeldByProxy
-		return u
-	case f.AsClaudeHasIt && mine && f.Sandboxed && !f.OwnConfig:
-		u.Route, u.Why = NotHere, WhyNotHere
-		return u
-	case f.AsClaudeHasIt:
-		if !s.Remote() {
-			u.Route = Beside
-		}
-		u.Why = WhyBetaOff
 		return u
 	case !f.Sandboxed:
 		if !s.Remote() {
@@ -249,18 +238,10 @@ func Connectors(claudeJSON []byte) []string {
 
 func Summary(uses []Use) string {
 	count := map[Route]int{}
-	asClaude := 0
 	for _, u := range uses {
-		if u.Why == WhyBetaOff {
-			asClaude++
-			continue
-		}
 		count[u.Route]++
 	}
 	var parts []string
-	if asClaude > 0 {
-		parts = append(parts, strconv.Itoa(asClaude)+" as Claude Code has it")
-	}
 	for _, r := range []struct {
 		route Route
 		words string

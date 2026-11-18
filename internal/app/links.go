@@ -72,6 +72,33 @@ func (a *App) LinkTargets(paneID core.ID, text string) core.LinkTargets {
 	return a.linkTargetsBy(a.frameLook(), paneID, text)
 }
 
+func (a *App) FileTargets(wt core.ID, text string) core.LinkTargets {
+	out := core.LinkTargets{Text: text}
+	root, ok := a.worktreeDir(wt)
+	if !ok {
+		return out
+	}
+	rel := strings.TrimPrefix(lineSuffix.ReplaceAllString(text, ""), "./")
+	for _, m := range a.linkIndex(wt).Find(rel) {
+		if !m.EndsWith(rel) {
+			return out
+		}
+		out.Targets = append(out.Targets, core.LinkTarget{Full: filepath.Join(root, filepath.FromSlash(m.Path)), WorktreeID: wt, Path: m.Path, Dir: m.Dir})
+	}
+	if len(out.Targets) == 0 {
+		return out
+	}
+	out.Whole = true
+	if m := lineSuffix.FindStringSubmatch(text); m != nil {
+		out.Line, _ = strconv.Atoi(m[1])
+		if m[2] != "" {
+			col, _ := strconv.Atoi(m[2])
+			out.Col = max(col-1, 0)
+		}
+	}
+	return out
+}
+
 func (a *App) linkTargetsBy(l *pathLook, paneID core.ID, text string) core.LinkTargets {
 	spellings := []string{text}
 	if cut := strings.TrimRight(text, sentenceEnd); cut != "" && cut != text {

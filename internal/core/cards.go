@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -33,7 +34,7 @@ func (s *State) CardOf(caller ID) (ApprovalCard, bool) {
 
 func (s *State) ProposalOf(caller ID) (ApprovalCard, bool) {
 	for i := len(s.Approvals) - 1; i >= 0; i-- {
-		if c := s.Approvals[i]; c.Caller == caller && !c.MCP {
+		if c := s.Approvals[i]; c.Caller == caller && !c.Apart() {
 			return c, true
 		}
 	}
@@ -152,6 +153,8 @@ const RevisingBlocked = "waits for the new proposal"
 
 var kindNewSpace = ApprovalKind("new_space")
 
+var kindAddSetting = ApprovalKind("add_setting")
+
 func (k ApprovalKind) Verb(n int) string {
 	one, many := "", ""
 	switch k {
@@ -163,6 +166,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Change Setting", "Change %d Settings"
 	case KindChangeSetting:
 		one, many = "Change 1 Setting", "Change %d Settings"
+	case kindAddSetting:
+		one, many = "Add 1 Setting", "Add %d Settings"
 	case KindReviewRule:
 		one, many = "Change Review Rule", "Change %d Review Rules"
 	case KindSpaceFile:
@@ -185,6 +190,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Restart Agent", "Restart %d Agents"
 	case KindMoveAccount:
 		one, many = "Move Agent", "Move %d Agents"
+	case KindSetBudget:
+		one, many = "Change Budget", "Change %d Budgets"
 	case KindMergePR:
 		one, many = "Merge", "Merge %d"
 	case KindRequestReview:
@@ -213,6 +220,30 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Approve Tool", "Approve %d Tools"
 	case KindTakeBack:
 		one, many = "Take Back", "Take Back %d Grants"
+	case KindFolderRead:
+		one, many = "Allow Reading", "Allow Reading %d Folders"
+	case KindRollback:
+		one, many = "Roll Back", "Roll Back %d"
+	case KindTrackFiles:
+		one, many = "Apply", "Apply %d"
+	case KindUpdateWorktree:
+		one, many = "Update", "Update %d"
+	case KindRewriteCommits:
+		one, many = "Rewrite", "Rewrite %d"
+	case KindUpdatePR:
+		one, many = "Update Pull Request", "Update %d Pull Requests"
+	case KindOpenTab:
+		one, many = "Open Tab", "Open %d Tabs"
+	case KindInterrupt:
+		one, many = "Interrupt", "Interrupt %d Agents"
+	case KindCloseSpace:
+		one, many = "Close Space", "Close %d Spaces"
+	case KindMark:
+		one, many = "Mark", "Mark %d"
+	case KindRunOnMac:
+		one, many = "Run", "Run %d Commands"
+	case KindRestore:
+		one, many = "Restore", "Restore %d"
 	case kindNewSpace:
 		one, many = "Add 1 Space", "Add %d Spaces"
 	default:
@@ -353,6 +384,13 @@ func (c ApprovalCard) actionWords() []string {
 			verbs = append(verbs, verb{kind: it.Kind, n: 1})
 		}
 	}
+	if c.addsOnly() {
+		for i := range verbs {
+			if verbs[i].kind == KindChangeSetting && verbs[i].text == "" {
+				verbs[i].kind = kindAddSetting
+			}
+		}
+	}
 	words := make([]string, len(verbs))
 	for i, v := range verbs {
 		words[i] = v.text
@@ -361,6 +399,19 @@ func (c ApprovalCard) actionWords() []string {
 		}
 	}
 	return words
+}
+
+func (c ApprovalCard) addsOnly() bool {
+	any := false
+	for _, it := range c.Items {
+		if ch, ok := SettingChangeOf(it); ok && !it.Off {
+			if !SettingAdds(ch) {
+				return false
+			}
+			any = true
+		}
+	}
+	return any
 }
 
 type StageApproval struct {
@@ -870,7 +921,7 @@ func (a *applier) applyCards(cmd Command) error {
 	case InterruptCaller:
 		for i := len(a.s.Approvals) - 1; i >= 0; i-- {
 			card := &a.s.Approvals[i]
-			if card.Caller != c.Caller || card.MCP || !card.Open() {
+			if card.Caller != c.Caller || card.Apart() || !card.Open() {
 				continue
 			}
 			a.abandonRevision(card)
@@ -964,10 +1015,22 @@ func (a *applier) applyCards(cmd Command) error {
 			}
 		}
 		a.emit(ApprovalsChanged{card.ID})
+		if it.Result != ResultRunning {
+			a.tellAsker(card, *it)
+		}
 		if card.Running() {
 			a.runNext(card, c.At)
 		}
 		return nil
+	case StageAsk:
+		return a.stageAsk(c)
+	case HandOverRow:
+		return a.handOverRow(c)
+	case AskedHow:
+		a.askedHow(c)
+		return nil
+	case SetAskedBy:
+		return a.setAskedBy(c)
 	case ContinueCard:
 		card := a.s.card(c.CardID)
 		if card == nil {
@@ -1088,7 +1151,7 @@ func (a *applier) applyCards(cmd Command) error {
 func (a *applier) withdraw(caller ID, why string, at time.Time, byCaller bool) {
 	for i := range a.s.Approvals {
 		card := &a.s.Approvals[i]
-		if card.Caller != caller || (!card.Open() && card.State != CardRevising) || byCaller && card.MCP {
+		if card.Caller != caller || (!card.Open() && card.State != CardRevising) || byCaller && card.Apart() {
 			continue
 		}
 		a.abandonRevision(card)
@@ -1420,6 +1483,7 @@ func proposalText(it ApprovalItem) map[string]string {
 			}
 		}
 		out[WasMessage], out[WasFiles] = it.Step.Message, strings.Join(it.Step.Files, "\n")
+		out[WasCode] = CodeOf(it.Step.Pins)
 	}
 	return out
 }
@@ -1427,7 +1491,43 @@ func proposalText(it ApprovalItem) map[string]string {
 const (
 	WasMessage = "(message)"
 	WasFiles   = "(files)"
+	WasCode    = "(code)"
 )
+
+func CodeOf(pins []PinnedFile) string {
+	lines := make([]string, 0, len(pins))
+	for _, p := range pins {
+		lines = append(lines, p.Path+"\t"+p.Blob+"\t"+p.Mode+"\t"+strconv.FormatBool(p.Gone))
+	}
+	slices.Sort(lines)
+	return strings.Join(lines, "\n")
+}
+
+func ChangedCode(was, now string) []string {
+	byPath := func(code string) map[string]string {
+		out := map[string]string{}
+		for _, l := range strings.Split(code, "\n") {
+			if path, _, ok := strings.Cut(l, "\t"); ok {
+				out[path] = l
+			}
+		}
+		return out
+	}
+	a, b := byPath(was), byPath(now)
+	var paths []string
+	for p, l := range a {
+		if b[p] != l {
+			paths = append(paths, p)
+		}
+	}
+	for p := range b {
+		if _, ok := a[p]; !ok {
+			paths = append(paths, p)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
 
 func cloneParams(m map[string]string) map[string]string {
 	if m == nil {
@@ -1505,7 +1605,7 @@ func (a *applier) cardThreadsSent(card *ApprovalCard, from ThreadState) {
 func (s *State) waitingCard(agentID, worktreeID ID) *ApprovalCard {
 	for i := range s.Approvals {
 		card := &s.Approvals[i]
-		if !card.Open() || card.Revising() || card.MCP || card.WorktreeID == "" || card.WorktreeID != worktreeID {
+		if !card.Open() || card.Revising() || card.Apart() || card.WorktreeID == "" || card.WorktreeID != worktreeID {
 			continue
 		}
 		if ag := s.agentByPane(card.Caller); ag != nil && ag.ID == agentID {
@@ -1523,8 +1623,11 @@ func (s *State) WaitingCard(agentID, worktreeID ID) (ApprovalCard, bool) {
 }
 
 func (a *applier) decided(card *ApprovalCard) {
-	if card.Caller == CallerStart || IsShipCaller(card.Caller) {
+	if card.Caller == CallerStart || IsShipCaller(card.Caller) || card.Ask {
 		card.Delivered = true
+	}
+	if card.Ask && card.State == CardRejected {
+		a.tellDiscarded(card)
 	}
 	card.TakenBack = false
 	card.UserWrote, card.WroteTold = time.Time{}, time.Time{}
@@ -1752,7 +1855,7 @@ func writeRows(b *strings.Builder, card ApprovalCard, results bool) {
 			fmt.Fprintf(b, "\n  %s: %s", k, it.Out[k])
 		}
 		if it.ByUser {
-			b.WriteString("\n  added by the user in Settings: not in your proposal")
+			b.WriteString("\n  added by the user (in Settings, or on the card): not in your proposal")
 		}
 		for _, k := range sortedKeys(it.Proposed) {
 			fmt.Fprintf(b, "\n  %s, edited by the user: %s", k, it.Params[k])

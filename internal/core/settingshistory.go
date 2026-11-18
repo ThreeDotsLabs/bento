@@ -27,6 +27,7 @@ const (
 	SetByTeam            SetBy = "team"
 	SetByUndo            SetBy = "undo"
 	SetByYouInProposal   SetBy = "you-in-proposal"
+	SetByUpdate          SetBy = "update"
 	SetByYou             SetBy = "you"
 )
 
@@ -70,6 +71,7 @@ type SettingsChange struct {
 	AfterLabel    string             `json:"afterLabel,omitempty"`
 	By            SetBy              `json:"by"`
 	Agent         string             `json:"agent,omitempty"`
+	Pane          ID                 `json:"pane,omitempty"`
 	Why           string             `json:"why,omitempty"`
 	From          TeamCommit         `json:"from,omitzero"`
 	Undoes        ID                 `json:"undoes,omitempty"`
@@ -99,8 +101,12 @@ func (c SettingsChange) UndoWhy() string {
 		return "a space closed is added again with New Space"
 	case c.ThisMac() && c.Kind == ChangeOfPermission:
 		return "a rule for every space is changed in Settings › Permissions"
+	case strings.HasPrefix(c.Key, "concierge."):
+		return "Settings › Concierge is changed there, by hand"
 	case c.Key == AgentToolsKey:
 		return "it is the switch on the space's Agent page"
+	case c.Key == SandboxGrantKey(GrantCommand) || c.Key == SandboxGrantKey(GrantMount):
+		return "Allow on This Mac's answer is taken back on the space's Runs on your Mac page, and given where it asks"
 	case strings.HasPrefix(c.Key, "mac.sandbox-grants."):
 		return "a sandbox value allowed is taken back on the space's Sandbox page"
 	case strings.HasPrefix(c.Key, "mac.scripts."):
@@ -438,7 +444,7 @@ func ruleLabel(r MCPRule) string {
 	if r == MCPRuleMark {
 		return ""
 	}
-	return r.Word()
+	return r.Level()
 }
 
 func ServerReviewKey(name string) string { return "mac.server-reviews." + name }

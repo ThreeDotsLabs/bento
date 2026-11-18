@@ -668,6 +668,13 @@ func (s *Session) Text(vt bool) string {
 	return s.emu.Text(vt)
 }
 
+func (s *Session) ReadText() (text string, above int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	above, _ = s.emu.Scrollback()
+	return s.emu.Text(false), above
+}
+
 func (s *Session) History() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

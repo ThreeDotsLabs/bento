@@ -8,7 +8,9 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const perfMeterAlarm = perfProfileSeconds * 2
@@ -22,8 +24,8 @@ func (u *UI) perfMeter(gtx layout.Context, click *widget.Clickable) layout.Dimen
 		return layout.Dimensions{}
 	}
 	if click.Clicked(gtx) {
-		u.openSettingsAt(pageDebug)
-		u.settings.debugTab = 1
+		u.OpenSettingsAt(uiview.PageDebug)
+		u.Settings.DebugTab = 1
 	}
 	prefs := u.state.Settings.Perf
 	parts := make([]string, 0, 4)
@@ -61,17 +63,17 @@ func (u *UI) perfMeter(gtx layout.Context, click *widget.Clickable) layout.Dimen
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.quietControl(gtx, click, "status:perf-meter", func(gtx layout.Context) layout.Dimensions {
+			return u.QuietControl(gtx, click, "status:perf-meter", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return smallIconColour(gtx, u.icons.perf(), theme.IconInline, colour)
+						return kit.SmallIconColour(gtx, u.icons.Perf(), theme.IconInline, colour)
 					}),
-					hspace(5),
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, colour, text).Layout),
+					kit.Hspace(5),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, colour, text).Layout),
 				)
 			})
 		}),
-		hspace(14),
+		kit.Hspace(14),
 	)
 }
 

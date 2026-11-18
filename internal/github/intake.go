@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Link struct {
@@ -85,9 +86,10 @@ type LinkedPR struct {
 }
 
 type IssueComment struct {
-	ID     string
-	Author string
-	Body   string
+	ID      string
+	Author  string
+	Body    string
+	Created time.Time
 }
 
 type IssueDetail struct {
@@ -99,6 +101,7 @@ type IssueDetail struct {
 	Author      string
 	Association string
 	Labels      []string
+	Created     time.Time
 	Linked      []LinkedPR
 	Comments    []IssueComment
 	IsPull      bool
@@ -153,13 +156,14 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	var out struct {
 		Repository struct {
 			Item *struct {
-				Typename    string `json:"__typename"`
-				Number      int    `json:"number"`
-				Title       string `json:"title"`
-				Body        string `json:"body"`
-				State       string `json:"state"`
-				URL         string `json:"url"`
-				Association string `json:"authorAssociation"`
+				Typename    string    `json:"__typename"`
+				Number      int       `json:"number"`
+				Title       string    `json:"title"`
+				Body        string    `json:"body"`
+				State       string    `json:"state"`
+				URL         string    `json:"url"`
+				Association string    `json:"authorAssociation"`
+				Created     time.Time `json:"createdAt"`
 				Author      *struct {
 					Login string `json:"login"`
 				} `json:"author"`
@@ -179,9 +183,10 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 				} `json:"timelineItems"`
 				Comments *struct {
 					Nodes []struct {
-						ID     string `json:"id"`
-						Body   string `json:"body"`
-						Author *struct {
+						ID      string    `json:"id"`
+						Body    string    `json:"body"`
+						Created time.Time `json:"createdAt"`
+						Author  *struct {
 							Login string `json:"login"`
 						} `json:"author"`
 					} `json:"nodes"`
@@ -192,8 +197,8 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	err := c.GraphQL(ctx, `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename
     ... on PullRequest{number title body state url authorAssociation author{login}}
-    ... on Issue{number title body state url authorAssociation author{login} labels(first:20){nodes{name}}
-      comments(last:50){nodes{id body author{login}}}
+    ... on Issue{number title body state url authorAssociation createdAt author{login} labels(first:20){nodes{name}}
+      comments(last:50){nodes{id body createdAt author{login}}}
       closedByPullRequestsReferences(first:10,includeClosedPrs:true){nodes{`+prOfIssue+`}}
       timelineItems(first:50,itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){nodes{
         ... on CrossReferencedEvent{source{... on PullRequest{`+prOfIssue+`}}}
@@ -206,7 +211,7 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	if it == nil {
 		return IssueDetail{}, &Error{Status: 404, Message: fmt.Sprintf("no issue #%d in %s", number, repo)}
 	}
-	d := IssueDetail{Number: it.Number, Title: it.Title, Body: it.Body, State: it.State, URL: it.URL, Association: it.Association, IsPull: it.Typename == "PullRequest"}
+	d := IssueDetail{Number: it.Number, Title: it.Title, Body: it.Body, State: it.State, URL: it.URL, Association: it.Association, Created: it.Created, IsPull: it.Typename == "PullRequest"}
 	if it.Author != nil {
 		d.Author = it.Author.Login
 	}
@@ -217,7 +222,7 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	}
 	if it.Comments != nil {
 		for _, n := range it.Comments.Nodes {
-			c := IssueComment{ID: n.ID, Body: n.Body}
+			c := IssueComment{ID: n.ID, Body: n.Body, Created: n.Created}
 			if n.Author != nil {
 				c.Author = n.Author.Login
 			}

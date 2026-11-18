@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -15,11 +16,15 @@ import (
 
 const inProcessAddr = "127.0.0.1:1"
 
+var inProcessCount atomic.Int64
+
 func InProcess(onEvent func(), now func() time.Time) *Receiver {
 	if now == nil {
 		now = time.Now
 	}
-	return &Receiver{onEvent: onEvent, now: now, hooks: map[string]core.ID{}, tools: map[string]core.ID{}, panes: map[core.ID]Tokens{}, boots: map[string]boot{}}
+	n := inProcessCount.Add(1)
+	addr := fmt.Sprintf("127.0.0.1:%d", 1+(n-1)%1000)
+	return &Receiver{inAddr: addr, onEvent: onEvent, now: now, hooks: map[string]core.ID{}, tools: map[string]core.ID{}, panes: map[core.ID]Tokens{}, boots: map[string]boot{}}
 }
 
 func (r *Receiver) Transport() http.RoundTripper { return inProcessTransport{r} }

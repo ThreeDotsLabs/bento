@@ -49,12 +49,13 @@ type shipArgs struct {
 }
 
 type openPRArg struct {
-	Title     string   `json:"title"`
-	Body      string   `json:"body"`
-	Base      string   `json:"base"`
-	Draft     bool     `json:"draft"`
-	HeadRepo  string   `json:"head_repo"`
-	Reviewers []string `json:"reviewers"`
+	Title       string   `json:"title"`
+	Body        string   `json:"body"`
+	Base        string   `json:"base"`
+	Draft       bool     `json:"draft"`
+	HeadRepo    string   `json:"head_repo"`
+	Reviewers   []string `json:"reviewers"`
+	Attachments []string `json:"attachments"`
 }
 
 type shipCommitArg struct {
@@ -71,6 +72,8 @@ type shipCommitArg struct {
 type generatedArg struct {
 	Paths   []string `json:"paths"`
 	Command string   `json:"command"`
+	from    string
+	team    bool
 }
 
 func (a shipArgs) leaveOut() map[string]string {
@@ -103,6 +106,7 @@ type shipSeen struct {
 	prBase     string
 	parent     *parentOut
 	drafts     []string
+	place      gitPlace
 }
 
 type shipRead struct {
@@ -135,16 +139,17 @@ type shipRead struct {
 	pushFacts  []core.RowFact
 	pull       *core.PullCheck
 
-	host     string
-	baseRepo github.RepoFacts
-	headRepo github.RepoFacts
-	ghErr    error
-	prFacts  []core.RowFact
-	existing github.PR
-	exists   bool
-	rules    github.BranchRules
-	detail   github.Detail
-	replies  []core.ApprovalItem
+	host        string
+	baseRepo    github.RepoFacts
+	headRepo    github.RepoFacts
+	ghErr       error
+	prFacts     []core.RowFact
+	existing    github.PR
+	exists      bool
+	rules       github.BranchRules
+	detail      github.Detail
+	replies     []core.ApprovalItem
+	attachments []string
 }
 
 func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
@@ -157,6 +162,9 @@ func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMes
 	}
 	if len(args.Comment) > 0 && args.Push == nil {
 		return nil, errors.New("comment answers what the push sends and goes after it: give push too, or post with the comment tool")
+	}
+	if hasAttachments(args.Comment) {
+		return nil, errors.New("comment: files go with the comment tool, which uploads them when its row runs")
 	}
 	for i, c := range args.Comment {
 		if c.Review != nil {
@@ -209,26 +217,32 @@ func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMes
 }
 
 func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, error) {
-	if !caller.Agent() {
-		return shipSeen{}, errors.New("ship is for an agent in a worktree: it ships that worktree's work")
+	place, err := a.gitPlaceOf(a.scopeOf(caller.ID), args.step.Worktree)
+	if err != nil {
+		return shipSeen{}, err
 	}
-	sp, wt, p, ok := a.State.Pane(caller.ID)
-	if !ok || p.Kind != core.PaneAgent {
-		return shipSeen{}, errors.New("this session is not an agent tab of the app")
-	}
+	sp, wt := place.sp, place.wt
 	if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller != caller.ID {
 		name := cmp.Or(other.CallerName, "another agent")
 		return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without shipping", name)
 	}
+	if card, ok := a.State.ProposalOf(caller.ID); ok && (card.Open() || card.State == core.CardRevising) {
+		if ships := shipsOn(card); ships != "" && ships != wt.ID {
+			_, other, _ := a.worktreeOf(ships)
+			return shipSeen{}, fmt.Errorf("your card ships %s already, and a card ships one worktree: call request_approval for it first, then stage %s's steps", other.DisplayName(), wt.DisplayName())
+		}
+	}
 	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller.ID, by: a.callerName(caller.ID),
 		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), userEdited: slices.Clone(wt.UserEdited),
-		review: a.reviewRules()}
+		review: a.reviewRules(), place: place}
 	seen.made = slices.Clone(wt.Made)
 	if parent := a.parentOf(wt); parent != nil && parent.PR > 0 {
 		seen.parent = parent
 	}
 	if ag, ok := a.State.AgentForPane(caller.ID); ok {
-		seen.edited = slices.Clone(ag.Edited)
+		if !place.notIts {
+			seen.edited = slices.Clone(ag.Edited)
+		}
 		seen.agent = ag.ID
 	}
 	if args.Push != nil {
@@ -417,6 +431,13 @@ func draftPaths(card core.ApprovalCard) []string {
 
 func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRead, error) {
 	r := shipRead{target: s.target, git: a.gitAt(s.dir)}
+	if args.OpenPR != nil && len(args.OpenPR.Attachments) > 0 {
+		paths, err := checkAttachments(a.Files, s.dir, args.OpenPR.Attachments)
+		if err != nil {
+			return r, fmt.Errorf("open_pr: %w", err)
+		}
+		r.attachments = paths
+	}
 	ch, err := gitdiff.Status(ctx, r.git)
 	if err != nil {
 		return r, fmt.Errorf("reading the worktree's status: %w", err)
@@ -675,8 +696,8 @@ func (a *App) shipCommitReads(s shipSeen, args shipArgs, r *shipRead) error {
 		r.commitFacts = append(r.commitFacts, core.RowFact{Kind: core.FactWaits, Text: waits})
 	}
 	r.commitFacts = append(r.commitFacts, a.shipFileFacts(s, r)...)
-	if len(args.Commit.Generated) > 0 {
-		r.generated = checkGenerated(a.Files, ctx, r.git, s.dir, args.Commit.Generated, generatedCandidates(ctx, r.git, r))
+	if labels := append(slices.Clone(args.Commit.Generated), spaceGenerated(a.Files, s.root)...); len(labels) > 0 {
+		r.generated = checkGenerated(a.Files, ctx, r.git, s.dir, labels, generatedCandidates(ctx, r.git, r))
 		if f, ok := generatedFact(s.by, r.generated); ok {
 			r.commitFacts = append(r.commitFacts, f)
 		}
@@ -920,7 +941,7 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 			facts[strings.ToLower(f.Name)] = f
 		}
 	}
-	var c *github.Client
+	var c github.API
 	if s.token != "" {
 		c = a.client(s.token)
 	}
@@ -1067,7 +1088,7 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 			Detail: r.headRepo.Name + " · " + target.Branch,
 			Params: map[string]string{"title": strings.TrimSpace(args.OpenPR.Title), "body": args.OpenPR.Body, "base": base, "draft": strconv.FormatBool(args.OpenPR.Draft),
 				"reviewers": strings.Join(core.Logins(strings.Join(args.OpenPR.Reviewers, ",")), ", ")},
-			Editable: []string{"title", "body", "base", "draft", "reviewers", "stack"},
+			Editable: []string{"title", "body", "base", "draft", "reviewers", "stack", core.ParamAttachments},
 			Needs:    []core.RowNeed{{Ref: core.RefPush, Met: r.remoteHead != "", Why: target.Branch + " isn't on " + target.Remote + " yet"}},
 			Step:     &core.ShipStep{Worktree: wt.ID, Target: tgt, Base: base, Sha: r.head}}
 		if r.headRepo.ID != "" && r.headRepo.ID != r.baseRepo.ID {
@@ -1079,8 +1100,11 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 		if args.OpenPR.Draft {
 			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactDraftPR, Text: "Opens as a draft: it does not auto-merge"})
 		}
+		if len(r.attachments) > 0 {
+			row.Params[core.ParamAttachments] = core.JoinAttachments(r.attachments)
+		}
 		rows = append(rows, row)
-		prDraft = &core.PRDraft{Title: row.Params["title"], Body: row.Params["body"], Base: base, Draft: args.OpenPR.Draft, Reviewers: core.Logins(row.Params["reviewers"]), By: s.by, At: now, Commits: len(r.commits)}
+		prDraft = &core.PRDraft{Title: row.Params["title"], Body: row.Params["body"], Base: base, Draft: args.OpenPR.Draft, Reviewers: core.Logins(row.Params["reviewers"]), Attachments: r.attachments, By: s.by, At: now, Commits: len(r.commits)}
 	}
 	if len(r.replies) > 0 {
 		rows = append(rows, replyRow(wt, r.replies))
@@ -1088,8 +1112,11 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 	if args.Merge != nil {
 		rows = append(rows, a.mergeRow(wt, r, args))
 	}
-	if left := shipLeftOut(s, r, args); len(left) > 0 && len(rows) > 0 && rows[0].Step != nil {
+	if left := shipLeftOut(s, r, args, a.stagedCommitFiles(caller.ID, wt.ID, args.step.Ref)); len(left) > 0 && len(rows) > 0 && rows[0].Step != nil {
 		rows[0].Step.LeftOut = left
+	}
+	if len(rows) > 0 {
+		s.place.pin(rows, stepNoun(rows[0].Kind))
 	}
 	a.stepRowsOf(caller.ID, args, rows)
 	if err := a.Dispatch(now, core.StageApproval{Caller: caller.ID, CallerName: s.by, WorktreeID: wt.ID, Items: rows, At: now}); err != nil {
@@ -1145,13 +1172,13 @@ func shipCommitsOf(r shipRead) []core.ShipCommit {
 	return commits
 }
 
-func shipLeftOut(s shipSeen, r shipRead, args shipArgs) []core.LeftOutFile {
+func shipLeftOut(s shipSeen, r shipRead, args shipArgs, staged []string) []core.LeftOutFile {
 	if core.IsShipCaller(s.caller) {
 		return nil
 	}
 	leave := args.leaveOut()
-	inDraft := make(map[string]bool, len(r.draft))
-	for _, p := range r.draft {
+	inDraft := make(map[string]bool, len(r.draft)+len(staged))
+	for _, p := range slices.Concat(r.draft, staged) {
 		inDraft[p] = true
 	}
 	wt := s.wt
@@ -1172,6 +1199,30 @@ func shipLeftOut(s shipSeen, r shipRead, args shipArgs) []core.LeftOutFile {
 			l.Why, l.Bento = string(review.HoldBack(f.Path, f.Size, f.Binary, f.NewMode)), true
 		}
 		out = append(out, l)
+	}
+	return out
+}
+
+func (a *App) stagedCommitFiles(caller, wt core.ID, ref string) []string {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok {
+		return nil
+	}
+	held := card.Items
+	if card.Waiting || card.State == core.CardRevising || card.Revising() {
+		held = card.Next
+	}
+	var out []string
+	for _, it := range held {
+		if it.Kind != core.KindCommit || it.Step == nil || it.Step.Worktree != wt || ref != "" && it.CallerRef() == ref {
+			continue
+		}
+		d := it.CommitDraft()
+		for _, p := range it.Step.Files {
+			if d.Ticked(p, false) {
+				out = append(out, p)
+			}
+		}
 	}
 	return out
 }
@@ -1457,7 +1508,7 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 		}
 	}
 	if len(unsaid) > 0 {
-		out.Next = "Left out, not explained: " + strings.Join(unsaid, ", ") + ". Take each in commit.files, or call ship again with leave_out [{path, why}] saying why it stays out; then call request_approval. " + out.Next
+		out.Next = "Left out, not explained: " + strings.Join(unsaid, ", ") + ". Take each in a commit's files, or say why it stays out with leave_out [{path, why}] on commit or request_approval. " + out.Next
 	}
 	for _, it := range card.Items {
 		if !it.Kind.Ships() {

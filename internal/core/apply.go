@@ -38,6 +38,7 @@ func NewState() *State {
 			AgentsGrouped: true,
 			AgentsSort:    SortByRecent,
 		},
+		Settings: Settings{AgentsAskSaid: true},
 	}
 }
 
@@ -58,6 +59,7 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	a.prunePings()
 	a.settleShellGrants()
 	a.settleHistory()
+	a.noteUsageTab()
 	return a.events, nil
 }
 
@@ -106,7 +108,7 @@ func (a *applier) apply(cmd Command) error {
 		if sp == nil {
 			return NotFoundError{"space", c.SpaceID}
 		}
-		sp.TaskDraft = c.Text
+		sp.TaskDraft, sp.TaskDraftImages = c.Text, ImagesIn(c.Text, c.Images)
 		return nil
 	case OpenFirstTab:
 		sp, wt := a.s.worktree(c.WorktreeID)
@@ -267,12 +269,23 @@ func (a *applier) apply(cmd Command) error {
 		if c.Effort != "" && kind != PaneAgent {
 			return ValidationError{"only an agent tab takes an effort"}
 		}
+		if c.FromOutbox != "" {
+			if kind != PaneAgent {
+				return ValidationError{"only an agent tab takes another agent's outbox"}
+			}
+			if from := a.s.agent(c.FromOutbox); from == nil || from.WorktreeID != wt.ID {
+				return NotFoundError{"agent", c.FromOutbox}
+			}
+		}
 		before := len(a.s.Agents)
 		a.openTab(wt, c.Title, kind, c.Command, c.Background)
 		if prompt != "" && len(a.s.Agents) > before {
 			ag := &a.s.Agents[len(a.s.Agents)-1]
-			ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Created: a.now})
+			ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Images: ImagesIn(prompt, c.Images), Created: a.now})
 			a.emit(OutboxChanged{ag.ID})
+		}
+		if c.FromOutbox != "" && len(a.s.Agents) > before {
+			a.moveOutbox(c.FromOutbox, a.s.Agents[len(a.s.Agents)-1].ID)
 		}
 		if kind == PaneShell {
 			a.setNewPaneCwd(wt, c.Dir)
@@ -932,6 +945,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyMergeRemoval(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyAddRemote(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyMove(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -945,6 +961,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyRegen(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyFolderRead(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyConcierge(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -966,6 +985,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyCards(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyTeamSide(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyRowProgress(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1002,6 +1024,21 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyAPIDay(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyUsageTokens(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyUsageRecord(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyUsageBudgets(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyUsageTab(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyGitHubTab(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyOverview(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1085,6 +1122,12 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyPRWait(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyMark(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applySendPick(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	return fmt.Errorf("%w: %T", ErrUnknownCommand, cmd)
 }
 
@@ -1161,6 +1204,7 @@ func (a *applier) closeSpace(c CloseSpace) error {
 			return ValidationError{fmt.Sprintf("the worktree %s is being removed; close the space when that has ended", wt.DisplayName())}
 		}
 	}
+	a.closedSpaceRows(a.s.Spaces[idx])
 	a.forgetInBalloons(a.s.parkedIn(func(r RecentTab) bool { return r.SpaceID == c.ID }))
 	for i := range a.s.Recent {
 		if r := &a.s.Recent[i]; r.SpaceID == c.ID {
@@ -1293,7 +1337,7 @@ func (a *applier) newWorktree(c NewWorktree) error {
 		first.Base = sp.Worktrees[0].Branch
 	}
 	a.s.FirstTabs[firstTabKey(sp.ID, branch)] = first
-	a.emit(WorktreeRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt),
+	a.emit(WorktreeRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
 		Effort: c.Effort, Parent: c.Parent, FromDefault: c.FromDefault, Background: c.Background, NoTab: c.NoTab})
 	return nil
 }
@@ -1430,7 +1474,7 @@ func (a *applier) openFirstTab(spaceID ID, wt *Worktree, background bool) {
 	}
 	if prompt := strings.TrimSpace(first.Prompt); prompt != "" && len(a.s.Agents) > before {
 		ag := &a.s.Agents[len(a.s.Agents)-1]
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Created: a.now})
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Images: ImagesIn(prompt, first.Images), Created: a.now})
 		a.emit(OutboxChanged{ag.ID})
 	}
 }
@@ -1560,6 +1604,8 @@ func (a *applier) newPane(sp *Space, wt *Worktree, tabID ID, kind PaneKind, comm
 		pane.Name = "diff"
 	case PanePerf:
 		pane.Name = "performance"
+	case PaneUsage:
+		pane.Name = "usage"
 	case PanePushed:
 		pane.Name = "pushed"
 	case PaneShip:
@@ -1568,6 +1614,8 @@ func (a *applier) newPane(sp *Space, wt *Worktree, tabID ID, kind PaneKind, comm
 		pane.Name = "logs"
 	case PaneSandboxes:
 		pane.Name = "sandboxes"
+	case PaneGitHub:
+		pane.Name = "github"
 	case PaneEditor:
 		pane.Name = "editor"
 	}
@@ -1907,6 +1955,7 @@ func (a *applier) setStatus(ag *Agent, to Status) {
 	a.continueTurnEnded(ag, from, to)
 	a.accountTurnEnded(ag, from, to)
 	a.restartTurnEnded(ag, from, to)
+	a.holdTurnEnded(ag, from, to)
 	if from == Interrupted {
 		ag.Resuming = false
 		if a.s.Interrupted() == 0 {

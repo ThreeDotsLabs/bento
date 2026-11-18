@@ -11,6 +11,8 @@ const wordLimit = 250_000
 
 const wordSimilarity = 0.4
 
+const codeSimilarity = 0.6
+
 type token struct {
 	start, end int
 	text       string
@@ -48,6 +50,36 @@ func tokens(s string) []token {
 }
 
 func WordDiff(a, b string) (old, neu []Span, ok bool) {
+	return wordDiff(a, b, wordSimilarity)
+}
+
+func CodeWordDiff(a, b string) (old, neu []Span, ok bool) {
+	old, neu, ok = wordDiff(a, b, codeSimilarity)
+	if !ok {
+		return nil, nil, false
+	}
+	return solidSpans(a, old), solidSpans(b, neu), true
+}
+
+func solidSpans(s string, spans []Span) []Span {
+	var out []Span
+	for _, sp := range spans {
+		for sp.Start < sp.End && isBlank(s[sp.Start]) {
+			sp.Start++
+		}
+		for sp.End > sp.Start && isBlank(s[sp.End-1]) {
+			sp.End--
+		}
+		if sp.Start < sp.End {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+func isBlank(b byte) bool { return b == ' ' || b == '\t' }
+
+func wordDiff(a, b string, alike float64) (old, neu []Span, ok bool) {
 	ta, tb := tokens(a), tokens(b)
 	if len(ta) == 0 || len(tb) == 0 || len(ta)*len(tb) > wordLimit {
 		return nil, nil, false
@@ -95,7 +127,7 @@ func WordDiff(a, b string) (old, neu []Span, ok bool) {
 		return n
 	}
 	total := solid(ta) + solid(tb)
-	if total > 0 && float64(2*matched)/float64(total) < wordSimilarity {
+	if total > 0 && float64(2*matched)/float64(total) < alike {
 		return nil, nil, false
 	}
 	return spans(ta, keepA), spans(tb, keepB), true

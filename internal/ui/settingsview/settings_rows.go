@@ -1,0 +1,349 @@
+package settingsview
+
+import (
+	"image"
+	"image/color"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/io/semantic"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type pageUI interface {
+	Label(f font.Font, size unit.Sp, c color.NRGBA, s string) material.LabelStyle
+	Area(id string, w layout.Widget) layout.Widget
+	NoteColour(text string, c kit.Colour) layout.Widget
+	rowCheckbox(id string, b *widget.Bool, label string) layout.Widget
+	rowRadio(id string, e *widget.Enum, key, label string) layout.Widget
+	checkedField(id, label string, ed *widget.Editor, placeholder string) layout.Widget
+	problemLine(id string) layout.Widget
+	lookRow(gtx layout.Context, r LookRow) layout.Dimensions
+	lookHeading(id, title string, right layout.Widget) layout.Widget
+}
+
+func (u *SettingsView) lookRow(gtx layout.Context, r LookRow) layout.Dimensions {
+	return u.LookRowView(gtx, r)
+}
+
+func (u *SettingsView) rowCheckbox(id string, b *widget.Bool, label string) layout.Widget {
+	return u.Checkbox(id, b, label)
+}
+
+func (u *SettingsView) rowRadio(id string, e *widget.Enum, key, label string) layout.Widget {
+	return u.Radio(id, e, key, label)
+}
+
+type PageRows struct {
+	u           pageUI
+	Page        uiview.SettingsPage
+	rows        []pageRow
+	sections    []pageSection
+	Entries     []SettingEntry
+	in          string
+	well, wells int
+	next        unit.Dp
+}
+
+type pageRow struct {
+	top  unit.Dp
+	w    layout.Widget
+	well int
+	look *LookRow
+}
+
+type pageSection struct {
+	id, title string
+	row       int
+}
+
+type SettingEntry struct {
+	page        uiview.SettingsPage
+	section     string
+	id          string
+	Label, hint string
+	Row         int
+	Heading     bool
+	then        func(*SettingsState)
+	space       core.ID
+	spaceAs     string
+	tab         uiview.SpaceTab
+	Setting     string
+	value       string
+	source      spacesettings.Source
+}
+
+func (e SettingEntry) Key() string {
+	if e.space != "" {
+		return e.spaceAs + ":" + e.Setting
+	}
+	if e.id != "" {
+		return e.id
+	}
+	return e.section + "#" + e.Label
+}
+
+func (u *SettingsView) NewRows(p uiview.SettingsPage) *PageRows { return &PageRows{u: u, Page: p} }
+
+func (b *PageRows) Widget(top unit.Dp, w layout.Widget) {
+	b.rows = append(b.rows, pageRow{top: top, w: w})
+}
+
+func (b *PageRows) Group(id, title string, right layout.Widget) {
+	top := unit.Dp(18)
+	if len(b.rows) == 0 {
+		top = 0
+	}
+	b.in = id
+	b.sections = append(b.sections, pageSection{id: id, title: title, row: len(b.rows)})
+	b.well = 0
+	if title != "" {
+		b.Widget(top, b.u.lookHeading("settings-section:"+id, title, right))
+		b.Entry("", title)
+		b.Entries[len(b.Entries)-1].Heading = true
+		top = 0
+	}
+	b.wells++
+	b.well = b.wells
+	b.next = top
+}
+
+func (b *PageRows) Row(r LookRow, help string) {
+	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.lookRow(gtx, r) })
+	b.rows[len(b.rows)-1].look = &r
+	label := r.Label
+	if r.Named != "" {
+		label = r.Named
+	}
+	b.found(r.ID, label, strings.TrimSpace(r.Line+" "+help))
+}
+
+func (b *PageRows) InGroup(w layout.Widget) {
+	b.rows = append(b.rows, pageRow{top: b.next, w: w, well: b.well})
+	b.next = 0
+}
+
+func (b *PageRows) OnPage(top unit.Dp, w layout.Widget) {
+	b.Widget(top, w)
+	b.wells++
+	b.well = b.wells
+	b.next = 8
+}
+
+func (b *PageRows) Entry(id, label string) { b.found(id, label, "") }
+
+func (b *PageRows) found(id, label, hint string) {
+	b.Entries = append(b.Entries, SettingEntry{page: b.Page, section: b.in, id: id, Label: label, hint: hint, Row: len(b.rows) - 1})
+}
+
+func (b *PageRows) Section(id, title string) {
+	top := unit.Dp(20)
+	if len(b.rows) == 0 {
+		top = 0
+	}
+	b.in = id
+	b.well = 0
+	b.sections = append(b.sections, pageSection{id: id, title: title, row: len(b.rows)})
+	l := b.u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title)
+	l.MaxLines = 0
+	b.Widget(top, b.u.Area("settings-section:"+id, l.Layout))
+	b.Entry("", title)
+	b.Entries[len(b.Entries)-1].Heading = true
+}
+
+func (b *PageRows) sub(title string) {
+	b.Widget(12, b.u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, title).Layout)
+	b.Entry("", title)
+}
+
+func (b *PageRows) lead(text string) {
+	b.Widget(10, b.u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text).Layout)
+	b.Entry("", text)
+}
+
+func (b *PageRows) check(id string, v *widget.Bool, label string) {
+	b.Widget(6, b.u.rowCheckbox(id, v, label))
+	b.Entry(id, label)
+}
+
+func (b *PageRows) radio(id string, e *widget.Enum, key, label string) {
+	b.Widget(4, b.u.rowRadio(id, e, key, label))
+	b.Entry(id, label)
+}
+
+func (b *PageRows) field(id, label string, ed *widget.Editor, placeholder string) {
+	b.Widget(12, b.u.checkedField(id, label, ed, placeholder))
+	b.Entry(id, label)
+}
+
+func (b *PageRows) problem(id string) {
+	b.Widget(0, b.u.problemLine(id))
+}
+
+func (b *PageRows) Note(text string) { b.noteIn(0, text) }
+
+func (b *PageRows) Hint(text string) { b.noteIn(UnderLabel, text) }
+
+func (b *PageRows) aside(text string) {
+	b.Widget(8, b.u.NoteColour(text, theme.TextDim))
+}
+
+const UnderLabel = unit.Dp(36)
+
+func (b *PageRows) noteIn(left unit.Dp, text string) {
+	b.Widget(4, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: left}.Layout(gtx, b.u.NoteColour(text, theme.TextDim))
+	})
+	if n := len(b.Entries); n > 0 && b.Entries[n-1].section == b.in {
+		e := &b.Entries[n-1]
+		if e.hint != "" {
+			e.hint += " "
+		}
+		e.hint += text
+	}
+}
+
+func (b *PageRows) sectionRow(id string) (int, bool) {
+	for _, s := range b.sections {
+		if s.id == id {
+			return s.row, true
+		}
+	}
+	return 0, false
+}
+
+type settingsJump struct {
+	pending bool
+	page    uiview.SettingsPage
+	section string
+	entry   string
+}
+
+type landing struct {
+	page uiview.SettingsPage
+	row  int
+	mark uiview.LiveRow
+}
+
+const landingLead = 4
+
+func (s *SettingsState) pageList(p uiview.SettingsPage) *widget.List {
+	if s.lists == nil {
+		s.lists = map[uiview.SettingsPage]*widget.List{}
+	}
+	l, ok := s.lists[p]
+	if !ok {
+		l = &widget.List{}
+		l.Axis = layout.Vertical
+		s.lists[p] = l
+	}
+	return l
+}
+
+func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimensions {
+	s := &u.Settings
+	l := s.pageList(b.Page)
+	if j := &s.jump; j.pending && j.page == b.Page {
+		j.pending = false
+		first, mark, found := 0, 0, false
+		if row, ok := b.sectionRow(j.section); ok {
+			first, mark, found = row, row, true
+		}
+		for _, e := range b.Entries {
+			if j.entry == "" || e.Key() != j.entry {
+				continue
+			}
+			top, _ := b.sectionRow(e.section)
+			first, mark, found = max(top, e.Row-landingLead), e.Row, true
+			break
+		}
+		if found {
+			l.Position = layout.Position{BeforeEnd: true, First: first}
+			s.landed = landing{page: b.Page, row: mark, mark: uiview.LiveRow{Lit: true}}
+		}
+	}
+	marked := -1
+	alpha := float32(0)
+	if s.landed.page == b.Page && s.landed.mark.Lit {
+		alpha = u.AgeLit(gtx, &s.landed.mark, true, uiview.CardLiveMode(u.ReduceMotion()))
+		if s.landed.mark.Lit {
+			marked = s.landed.row
+		}
+	}
+	marks := u.AppProposalMarks(b)
+	card, _ := u.ShownProposal()
+	if pv := &u.Settings.Win.Proposal; pv.LandApp != "" {
+		for i, it := range marks {
+			if it.Param(core.ChangeParamKey) == pv.LandApp {
+				l.Position = layout.Position{BeforeEnd: true, First: max(0, i-2)}
+				pv.LandApp = ""
+			}
+		}
+	}
+	rows := make([]int, 0, len(b.rows))
+	wells := make([]int, 0, len(b.rows))
+	for i := range b.rows {
+		if _, ok := marks[i]; ok || !u.Settings.Win.Proposal.Only || card.ID == "" {
+			rows = append(rows, i)
+			wells = append(wells, b.rows[i].well)
+		}
+	}
+	return u.MaterialList(gtx, l, len(rows), func(gtx layout.Context, k int) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(12)
+		gtx.Constraints.Max.X = gtx.Constraints.Min.X
+		i := rows[k]
+		r := b.rows[i]
+		w := r.w
+		if it, ok := marks[i]; ok {
+			if r.look != nil {
+				look := *r.look
+				w = func(gtx layout.Context) layout.Dimensions { return u.proposalLookRow(gtx, card, it, look) }
+			} else {
+				w = func(gtx layout.Context) layout.Dimensions { return u.AppProposalRow(gtx, card, it, r.w) }
+			}
+		}
+		part := wellOf(wells, k)
+		return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if i != marked {
+				return InWell(gtx, part, w)
+			}
+			return u.landedRow(gtx, func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, w) }, alpha)
+		})
+	})
+}
+
+func (u *SettingsView) proposalLookRow(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r LookRow) layout.Dimensions {
+	ch, _ := core.SettingChangeOf(it)
+	_, yours := uiview.ValueYours(it)
+	lines := u.ProposalRowLines(gtx, card, it, ch, false)
+	r.Word = func(gtx layout.Context) layout.Dimensions { return u.proposalWord(gtx, ch, yours) }
+	r.Caution = r.Caution || ch.Looser()
+	r.LineW = func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+	}
+	return u.Area("proposal-row:"+ch.Key, func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, r) })(gtx)
+}
+
+func (u *SettingsView) landedRow(gtx layout.Context, w layout.Widget, alpha float32) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	dims := w(gtx)
+	call := m.Stop()
+	pad := gtx.Dp(6)
+	c := theme.Accent
+	c.A = uint8(0xff * alpha)
+	u.Strokes.Rrect(gtx, image.Rect(-pad, -gtx.Dp(2), dims.Size.X, dims.Size.Y+gtx.Dp(2)), gtx.Dp(theme.Radius), float32(gtx.Dp(2)), c)
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	semantic.LabelOp("settings:landed").Add(gtx.Ops)
+	call.Add(gtx.Ops)
+	return dims
+}

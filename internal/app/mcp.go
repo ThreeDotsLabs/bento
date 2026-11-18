@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 type MCPConfig struct {
@@ -150,8 +150,6 @@ func (a *App) noteReach(url string, r mcp.Reach) {
 }
 
 func (a *App) MCPKeyRefused(url string) (mcp.KeyRefused, bool) { return a.mcpRT().creds.Refusal(url) }
-
-func (a *App) mcpOn() bool { return a.State.Settings.Beta(core.BetaMCP) }
 
 func (a *App) githubMCPURL() string {
 	if a.MCPServers.GitHubURL != "" {
@@ -372,7 +370,7 @@ type mcpStart struct {
 	sandboxed, ownConfig, managed bool
 	settings                      core.MCPSettings
 	consents                      []core.MCPConsent
-	github, asClaude              bool
+	github                        bool
 	base                          string
 	main                          string
 	secrets                       []core.Secret
@@ -399,9 +397,8 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, root: dirOrHome(a.Files, wt.Path),
 		config: config, sandboxed: sandboxed, ownConfig: ownConfig, managed: kind == core.AgentClaude && a.managedMCPOn(),
 		settings: sp.MCP, consents: slices.Clone(a.State.MCP.Consents),
-		github:   a.currentToken() != "" && a.State.Settings.Concierge.Agents != core.AgentsNone,
-		asClaude: !a.mcpOn(),
-		main:     expandPath(a.Files, sp.Path), secrets: slices.Clone(sp.Sandbox.Secrets),
+		github: a.currentToken() != "" && a.State.Settings.Concierge.Agents != core.AgentsNone,
+		main:   expandPath(a.Files, sp.Path), secrets: slices.Clone(sp.Sandbox.Secrets),
 	}
 }
 
@@ -420,7 +417,7 @@ func (a *App) planUses(st mcpStart) []mcp.Use {
 	}
 	book := a.permBook()
 	uses := mcp.Plan(servers, mcp.Facts{
-		Sandboxed: st.sandboxed, OwnConfig: st.ownConfig, Managed: st.managed, Settings: st.settings, AsClaudeHasIt: st.asClaude,
+		Sandboxed: st.sandboxed, OwnConfig: st.ownConfig, Managed: st.managed, Settings: st.settings,
 		Consented: func(s mcp.Server) bool {
 			_, use := core.ConsentOf(st.consents, st.space, st.worktree, s.Name, s.Hash())
 			return use
@@ -447,7 +444,7 @@ func askedWhy(asked map[string]string) map[string]string {
 }
 
 func (a *App) connectorsFor(st mcpStart) []string {
-	if !st.sandboxed || st.asClaude || st.kind == core.AgentCodex || st.config == "" {
+	if !st.sandboxed || st.kind == core.AgentCodex || st.config == "" {
 		return nil
 	}
 	b, err := a.Files.ReadFile(st.config)
@@ -569,9 +566,7 @@ func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Wor
 		}
 	}
 	st.base = l.HookURL
-	if !st.asClaude {
-		a.offWithoutSandbox(l, sp, kind, st.config)
-	}
+	a.offWithoutSandbox(l, sp, kind, st.config)
 	if st.github && (!l.ManagedMCP || kind != core.AgentClaude) && l.HookURL != "" {
 		gh := a.githubServer()
 		a.registerMCP(pane, &paneMCP{space: sp.ID, worktree: wt.ID, main: st.main, secrets: st.secrets, settings: sp.MCP, targets: map[string]mcp.Target{
@@ -831,11 +826,14 @@ func (a *App) holdCall(ctx context.Context, c heldCall, wait mcp.Waiting) heldOu
 		select {
 		case <-woken:
 		case <-ctx.Done():
+		case <-a.closing.Done():
+			resume()
+			return heldOutcome{card: cardID, text: errClosing.Error(), decision: mcp.DecisionCallEnded}
 		}
 		resume()
 		agent.Turn(ctx, "~card"+string(cardID))
 		var out *heldOutcome
-		_ = a.onLoop(context.WithoutCancel(ctx), func() {
+		if err := a.onLoop(context.WithoutCancel(ctx), func() {
 			a.dropWaiter(cardID, woken)
 			card, ok := a.State.Card(cardID)
 			switch {
@@ -852,7 +850,9 @@ func (a *App) holdCall(ctx context.Context, c heldCall, wait mcp.Waiting) heldOu
 			default:
 				woken = a.addWaiter(cardID)
 			}
-		})
+		}); err != nil {
+			return heldOutcome{card: cardID, text: err.Error(), decision: mcp.DecisionCallEnded}
+		}
 		if out != nil {
 			return *out
 		}
@@ -1208,6 +1208,8 @@ func (a *App) waitForSignIn(ctx context.Context, caller core.ID, server, url, to
 	case <-ctx.Done():
 		_ = a.onLoop(context.Background(), func() { a.signInCallGone(url, caller, ch) })
 		return ctx.Err()
+	case <-a.closing.Done():
+		return errClosing
 	}
 }
 
@@ -1386,6 +1388,8 @@ func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, 
 	case <-ctx.Done():
 		_ = a.onLoop(context.Background(), func() { a.readCallGone(id, ch) })
 		return ctx.Err()
+	case <-a.closing.Done():
+		return errClosing
 	}
 }
 
@@ -1471,19 +1475,17 @@ func (a *App) repoPrivate(ctx context.Context, repo string) (private, ok bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	var got struct {
-		Private bool `json:"private"`
-	}
-	if status, err := a.client(token).REST(ctx, http.MethodGet, "/repos/"+repo, nil, &got); err != nil || status != http.StatusOK {
+	private, err := a.client(token).Private(ctx, repo)
+	if err != nil {
 		return false, false
 	}
 	r.mu.Lock()
 	if r.private == nil {
 		r.private = map[string]bool{}
 	}
-	r.private[repo] = got.Private
+	r.private[repo] = private
 	r.mu.Unlock()
-	return got.Private, true
+	return private, true
 }
 
 func (a *App) handleMCP(now time.Time, e core.Event) {

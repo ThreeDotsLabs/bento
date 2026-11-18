@@ -9,6 +9,7 @@ import (
 	"gioui.org/op"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const tabDragSlop = 5
@@ -45,7 +46,7 @@ func (d *tabDrag) update(u *UI, gtx layout.Context, scrollX int, at func(x int) 
 				continue
 			}
 			tab, ok := at(int(e.Position.X) + scrollX)
-			if !ok || u.row(tab.ID).extra.Hovered() || u.rename.active(renameTab, tab.ID) {
+			if !ok || u.Row(tab.ID).Extra.Hovered() || u.rename.active(uiview.RenameTab, tab.ID) {
 				continue
 			}
 			d.id, d.pressX, d.pressScroll, d.x = tab.ID, e.Position.X, scrollX, e.Position.X
@@ -134,7 +135,7 @@ func tabSlots(xs, ws []int, from, dx int) (dragX, target, gapX int, placed []int
 	return dragX, target, gapX, placed
 }
 
-const tabSlideTau = tauQuick
+const tabSlideTau = uiview.TauQuick
 
 type tabSlide struct {
 	shown map[core.ID]float64

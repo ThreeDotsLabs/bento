@@ -1,24 +1,29 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 type standingGrant struct {
-	id    string
-	space core.Space
-	words core.PermWords
-	grant *core.GrantRef
-	shell *core.ShellGrant
+	id      string
+	space   core.Space
+	words   core.PermWords
+	grant   *core.GrantRef
+	shell   *core.ShellGrant
+	folder  *core.FolderRead
+	sandbox *core.RevokeSandboxGrant
 }
 
 type grantOut struct {
@@ -66,6 +71,13 @@ func (a *App) standingGrants() []standingGrant {
 	for _, x := range a.State.StandingEverywhere() {
 		add(core.Space{}, x)
 	}
+	for _, sp := range a.State.Spaces {
+		for _, g := range sandbox.RunGrants(sp, a.State.Sandboxing) {
+			revoke := core.RevokeSandboxGrant{Kind: g.Kind, SpaceID: sp.ID, Value: g.Value}
+			id := grantID("sandbox\x00" + string(sp.ID) + "\x00" + string(g.Kind) + "\x00" + g.Value)
+			out = append(out, standingGrant{id: id, space: sp, words: runGrantWords(sp, g), sandbox: &revoke})
+		}
+	}
 	for _, g := range a.State.ShellGrants {
 		g := g
 		sp, wt, _, ok := a.State.Pane(g.PaneID)
@@ -81,7 +93,71 @@ func (a *App) standingGrants() []standingGrant {
 		id := grantID("shell\x00" + string(g.AgentID) + "\x00" + string(g.PaneID) + "\x00" + strconv.Itoa(g.Seq))
 		out = append(out, standingGrant{id: id, space: sp, words: w, shell: &g})
 	}
+	for _, r := range a.State.FolderReadsStanding(a.expand) {
+		r := r
+		out = append(out, standingGrant{id: grantID("folder\x00" + r.Path + "\x00" + r.Session), words: folderReadWords(r, a.State.Settings.Concierge.AgentKind().Display()), folder: &r})
+	}
 	return out
+}
+
+func folderReadWords(r core.FolderRead, program string) core.PermWords {
+	shown := cmp.Or(r.Shown, r.Path)
+	return core.PermWords{Who: "the Concierge (" + program + " on this Mac)", What: "reads, lists and searches the text files of " + shown + ", .env files too",
+		Where: core.FolderReadWhere(shown), Until: "until " + core.FolderReadUntil(shown, filepath.Base(r.Path)),
+		Not: "can't change or run anything; can't read outside this folder", SetBy: "you, on its read card"}
+}
+
+func runGrantWords(sp core.Space, g sandbox.RunGrant) core.PermWords {
+	w := core.PermWords{Who: sp.Name + "'s sandbox", Where: "for every agent in " + sp.Name,
+		Until: "until its text changes, or you take it back in " + core.RunsOnMacPage(sp.Name),
+		SetBy: "you, with Allow on This Mac, " + g.At.Local().Format("2 Jan")}
+	if g.Kind == core.GrantMount {
+		w.What = "mounts " + g.Text + ", of your Mac for its agents"
+		w.Not = "only this folder at this path and mode: another asks again"
+		return w
+	}
+	w.What = "runs " + g.Text + " on your Mac, as you, outside it, for " + g.For
+	w.Not = "only this exact text: a changed one asks again; it allows nothing the command runs next"
+	return w
+}
+
+func (a *App) holdsFor(pane core.ID, g standingGrant) bool {
+	sp, wt, _, ok := a.State.Pane(pane)
+	if !ok {
+		return false
+	}
+	if g.shell != nil {
+		ag, ok := a.State.AgentForPane(pane)
+		return ok && g.shell.AgentID == ag.ID
+	}
+	if g.sandbox != nil {
+		return g.sandbox.SpaceID == sp.ID
+	}
+	if g.folder != nil {
+		return false
+	}
+	r := g.grant
+	switch r.Scope {
+	case core.ScopeOnce, core.ScopeSession:
+		return r.Caller == pane
+	case core.ScopeTask:
+		return r.WorktreeID == wt.ID
+	case core.ScopeSpace:
+		return r.SpaceID == sp.ID
+	case core.ScopeEverywhere:
+		return true
+	}
+	return false
+}
+
+func (a *App) ownGrant(pane core.ID, g standingGrant) error {
+	if !a.holdsFor(pane, g) {
+		return fmt.Errorf("grant %q doesn't hold for you: list_grants lists yours. Another's is the user's to take back, with Revoke in its agent's Get Info › Allowed or Settings › Permissions", g.id)
+	}
+	if g.grant != nil && g.grant.Scope == core.ScopeEverywhere {
+		return errors.New("a grant for every agent in every space is out of your reach: only the user takes it back, in Settings › Permissions. Say so")
+	}
+	return nil
 }
 
 func (a *App) listGrants(caller concierge.Caller, raw json.RawMessage) (any, error) {
@@ -102,6 +178,9 @@ func (a *App) listGrants(caller concierge.Caller, raw json.RawMessage) (any, err
 	out := []grantOut{}
 	for _, g := range a.standingGrants() {
 		if only != "" && g.space.ID != "" && g.space.ID != only {
+			continue
+		}
+		if caller.Agent() && !a.holdsFor(caller.ID, g) {
 			continue
 		}
 		w := g.words
@@ -137,20 +216,39 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 	if !found {
 		return nil, fmt.Errorf("no grant %q stands now: it was taken back, or ended with its tab, its worktree or bento's quit; call list_grants for the ids that stand", id)
 	}
+	if caller.Agent() {
+		if err := a.ownGrant(caller.ID, g); err != nil {
+			return nil, err
+		}
+	}
 	w := g.words
 	took := w.Who + " may no longer " + infinitive(w.What)
-	if a.State.Settings.Concierge.AskFirst {
+	if g.folder != nil {
+		a.apply(now, core.RevokeFolderRead{Path: g.folder.Path})
+		return fmt.Sprintf("took back at once: %s may no longer read %s. Tell the user; nothing else to call.", w.Who, cmp.Or(g.folder.Shown, g.folder.Path)), nil
+	}
+	if caller.Agent() || a.State.Settings.Concierge.AskFirst() {
+		because := "Settings › Concierge says Ask first"
+		if caller.Agent() {
+			because = "an agent's change waits for the user's approval"
+		}
 		row := core.TakeBackRow(g.grant, g.shell, w, why)
+		if g.sandbox != nil {
+			row = core.TakeBackSandboxRow(*g.sandbox, w, why)
+		}
 		if _, err := a.stageBuilt(now, caller, t, []core.ApprovalItem{row}); err != nil {
 			return nil, err
 		}
-		return fmt.Sprintf("%s staged: %s (Settings › Concierge says Ask first); when everything for this request is staged, call request_approval with every row, in the order they run",
-			a.stagedRef(caller.ID, row.Ref), took), nil
+		return fmt.Sprintf("%s staged: %s (%s); when everything for this request is staged, call request_approval with every row, in the order they run",
+			a.stagedRef(caller.ID, row.Ref), took, because), nil
 	}
 	var cmd core.Command
-	if g.grant != nil {
+	switch {
+	case g.grant != nil:
 		cmd = core.RevokeGrant{Grant: *g.grant, AtOnce: true, Why: why, At: now}
-	} else {
+	case g.sandbox != nil:
+		cmd = *g.sandbox
+	default:
 		cmd = core.RevokeShellGrant{AgentID: g.shell.AgentID, PaneID: g.shell.PaneID, Seq: g.shell.Seq, AtOnce: true, Why: why}
 	}
 	restore := a.actAs(changeBy{by: core.SetByConciergeAtOnce, why: why})
@@ -159,12 +257,16 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 	if err != nil {
 		return nil, err
 	}
+	if g.sandbox != nil {
+		return fmt.Sprintf("took back at once: %s (it held %s, %s). From now it asks the user again where it would run or be reached. "+
+			"It is in Settings › History; giving it back is the user's, with Allow on This Mac on %s's Sandbox page: tell them what you took back; nothing else to call.", took, w.Where, w.Until, g.space.Name), nil
+	}
 	return fmt.Sprintf("took back at once: %s (it held %s, %s). From its next call it asks the user again; a call running now finishes. "+
 		"The user has Undo on the balloon and Undo This in Settings › History: tell them what you took back; nothing else to call.", took, w.Where, w.Until), nil
 }
 
 func infinitive(what string) string {
-	for _, v := range []string{"calls ", "reads ", "runs "} {
+	for _, v := range []string{"calls ", "reads ", "runs ", "mounts "} {
 		if strings.HasPrefix(what, v) {
 			return strings.TrimSuffix(v, "s ") + " " + strings.TrimPrefix(what, v)
 		}

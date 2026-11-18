@@ -17,14 +17,19 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type shellNote struct {
 	ed                 widget.Editor
 	open, focus, fresh bool
 	agent              core.ID
-	to                 menu
+	to                 menus.Menu
 	filled             string
 	seq                int
 	send, cancel, who  widget.Clickable
@@ -47,7 +52,7 @@ func (u *UI) shellNoteOf(pane core.ID) *shellNote {
 	return n
 }
 
-func (u *UI) shellNoteOpen(pane core.ID, seq int) bool {
+func (u *UI) ShellNoteOpen(pane core.ID, seq int) bool {
 	n := u.shellNoteOf(pane)
 	if n.open && n.seq != seq {
 		n.open, n.filled = false, ""
@@ -83,7 +88,7 @@ func (u *UI) shellAgents(pane core.ID) []core.Agent {
 	return out
 }
 
-func (u *UI) shellSendLabel(pane core.ID) (label string, start bool) {
+func (u *UI) ShellSendLabel(pane core.ID) (label string, start bool) {
 	n := u.shellNoteOf(pane)
 	ags := u.shellAgents(pane)
 	if len(ags) == 0 || n.fresh {
@@ -96,16 +101,16 @@ func (u *UI) shellSendLabel(pane core.ID) (label string, start bool) {
 	return "Send to " + name + "…", false
 }
 
-func (u *UI) shellAgentItems(gtx layout.Context, pane core.ID, news *core.ShellNews) []menuItem {
+func (u *UI) shellAgentItems(gtx layout.Context, pane core.ID, news *core.ShellNews) []menus.MenuItem {
 	_, wt, _, _ := u.state.Pane(pane)
 	n := u.shellNoteOf(pane)
-	current := reviewTarget{agent: n.agent, newAgent: n.agent == ""}
+	current := uiview.ReviewTarget{Agent: n.agent, NewAgent: n.agent == ""}
 	pick := func(id core.ID, fresh bool) { u.pickShellTarget(pane, news, id, fresh) }
-	items := []menuItem{{id: "shell-note-to-head", label: "Agents in " + wt.DisplayName(), disabled: true}}
+	items := []menus.MenuItem{{Id: "shell-note-to-head", Label: "Agents in " + wt.DisplayName(), Disabled: true}}
 	for _, ag := range u.shellAgents(pane) {
-		items = append(items, u.agentItem(gtx, ag, current, pick))
+		items = append(items, u.AgentItem(gtx, ag, current, pick))
 	}
-	return append(items, menuItem{id: "agent-new", label: checkMark(current.newAgent) + "New claude in " + wt.DisplayName(), action: func() { pick("", true) }})
+	return append(items, menus.MenuItem{Id: "agent-new", Label: codeview.CheckMark(current.NewAgent) + "New claude in " + wt.DisplayName(), Action: func() { pick("", true) }})
 }
 
 func (u *UI) pickShellTarget(pane core.ID, news *core.ShellNews, id core.ID, fresh bool) {
@@ -120,7 +125,7 @@ func (u *UI) pickShellTarget(pane core.ID, news *core.ShellNews, id core.ID, fre
 	n.focus = true
 }
 
-func (u *UI) openShellNote(pane core.ID, news *core.ShellNews) {
+func (u *UI) OpenShellNote(pane core.ID, news *core.ShellNews) {
 	n := u.shellNoteOf(pane)
 	if ags := u.shellAgents(pane); len(ags) > 0 && !n.fresh {
 		if !slices.ContainsFunc(ags, func(a core.Agent) bool { return a.ID == n.agent }) {
@@ -169,7 +174,7 @@ func (u *UI) shellNoteGo(pane core.ID, news *core.ShellNews) bool {
 	return true
 }
 
-func (u *UI) shellNewsOf(pane core.ID) (*core.ShellNews, bool) {
+func (u *UI) ShellNewsOf(pane core.ID) (*core.ShellNews, bool) {
 	for i := range u.state.Pings {
 		if p := &u.state.Pings[i]; p.Kind == core.PingShell && p.PaneID == pane && p.Shell != nil {
 			return p.Shell, true
@@ -186,9 +191,9 @@ func (u *UI) shellNewsOf(pane core.ID) (*core.ShellNews, bool) {
 	return n, true
 }
 
-func (u *UI) goToPane(pane core.ID) {
-	if u.overviewOpen() {
-		u.overview.open(u, pane)
+func (u *UI) GoToPane(pane core.ID) {
+	if u.OverviewOpen() {
+		u.Overview.Open(&u.WindowView, pane)
 		return
 	}
 	tab, ok := u.state.TabOfPane(pane)
@@ -204,25 +209,25 @@ func (u *UI) shellPingInput(gtx layout.Context, p core.Ping) bool {
 	ping := u.pingButtons(p.ID)
 	switch {
 	case b.sendTo.Clicked(gtx):
-		ping.open.Clicked(gtx)
-		u.openShellNote(p.PaneID, p.Shell)
+		ping.Open.Clicked(gtx)
+		u.OpenShellNote(p.PaneID, p.Shell)
 		u.sink.Push(core.HoverPing{ID: p.ID, Hover: true, At: gtx.Now})
 		return true
 	case b.again.Clicked(gtx):
-		ping.open.Clicked(gtx)
+		ping.Open.Clicked(gtx)
 		u.sink.Push(core.ShellRunAgain{PaneID: p.PaneID})
 		u.sink.Push(core.DismissPing{ID: p.ID})
 		return true
 	case b.openTab.Clicked(gtx):
-		ping.open.Clicked(gtx)
+		ping.Open.Clicked(gtx)
 		u.sink.Push(core.DismissPing{ID: p.ID})
 		u.sink.Push(core.ShellEndHandled{PaneID: p.PaneID})
 		u.sink.Push(core.SeeHistoryOf{Stack: p.Stack()})
-		u.goToPane(p.PaneID)
+		u.GoToPane(p.PaneID)
 		return true
 	}
-	if u.shellNoteOpen(p.PaneID, p.Shell.End.Seq) {
-		ping.open.Clicked(gtx)
+	if u.ShellNoteOpen(p.PaneID, p.Shell.End.Seq) {
+		ping.Open.Clicked(gtx)
 		return true
 	}
 	return false
@@ -254,25 +259,11 @@ func shellEndGlyph(n *core.ShellNews) string {
 	return "–"
 }
 
-func shellDiscWord(n *core.ShellNews) string {
-	switch {
-	case n.Wait != "":
-		return "waiting"
-	case n.End.Kind.Failure():
-		return "failure"
-	case n.End.Kind == core.EndPassed:
-		return "passed"
-	case n.End.Kind == core.EndUnknown:
-		return "unknown"
-	}
-	return "plain"
-}
-
-func (u *UI) shellDisc(gtx layout.Context, n *core.ShellNews) layout.Dimensions {
+func (u *UI) ShellDisc(gtx layout.Context, n *core.ShellNews) layout.Dimensions {
 	size := gtx.Dp(16)
 	sz := image.Pt(size, size)
-	fillEllipse(gtx, image.Rectangle{Max: sz}, shellEndColour(n))
-	g := u.label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, shellEndGlyph(n))
+	kit.FillEllipse(gtx, image.Rectangle{Max: sz}, shellEndColour(n))
+	g := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextOnAccent, shellEndGlyph(n))
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(sz)
 	layout.Center.Layout(cgtx, g.Layout)
@@ -283,13 +274,13 @@ func (u *UI) shellNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 	pb := u.pingButtons(p.ID)
 	n := p.Shell
 	id := string(p.ID)
-	noteOpen := n.Wait == "" && u.shellNoteOpen(p.PaneID, n.End.Seq)
-	acts := pb.open.Hovered() || noteOpen
-	return pb.open.Layout(gtx, labelled("ping:"+id, func(gtx layout.Context) layout.Dimensions {
-		return u.surface(gtx, 8, func(gtx layout.Context) layout.Dimensions {
+	noteOpen := n.Wait == "" && u.ShellNoteOpen(p.PaneID, n.End.Seq)
+	acts := pb.Open.Hovered() || noteOpen
+	return pb.Open.Layout(gtx, kit.Labelled("ping:"+id, func(gtx layout.Context) layout.Dimensions {
+		return u.Surface(gtx, 8, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shellHead(gtx, p, &pb.close) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shellHead(gtx, p, &pb.Close) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: 24, Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.shellSub(gtx, p) })
 					}),
@@ -303,16 +294,16 @@ func (u *UI) shellNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						why := n.End.Why
 						if n.End.Kind == core.EndUnknown {
-							why = upperFirst(why)
+							why = uiview.UpperFirst(why)
 						}
-						l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why)
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why)
 						l.MaxLines = 0
-						return layout.Inset{Left: 24, Top: 6}.Layout(gtx, u.area("shell-why:"+id, l.Layout))
+						return layout.Inset{Left: 24, Top: 6}.Layout(gtx, u.Area("shell-why:"+id, l.Layout))
 					}))
 				}
 				if noteOpen {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 24, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.shellNoteField(gtx, p.PaneID, n) })
+						return layout.Inset{Left: 24, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.ShellNoteField(gtx, p.PaneID, n) })
 					}))
 				} else if acts {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -332,25 +323,25 @@ func (u *UI) shellHead(gtx layout.Context, p core.Ping, close *widget.Clickable)
 	if n.Wait != "" {
 		verdict, code = "may be waiting", ""
 		if pane, ok := u.paneOf(p.PaneID); ok && pane.Waiting != nil {
-			code = "quiet " + shortDuration(u.now.Sub(pane.Waiting.Since)+core.ShellQuiet)
+			code = "quiet " + uiview.ShortDuration(u.now.Sub(pane.Waiting.Since)+core.ShellQuiet)
 		}
 	}
-	cmd := u.label(theme.FontMono, theme.TextSizeMono, theme.Text, p.Title)
+	cmd := u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, p.Title)
 	cmd.MaxLines = 1
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shellDisc(gtx, n) }),
-		hspace(8),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.ShellDisc(gtx, n) }),
+		kit.Hspace(8),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
 			m := op.Record(gtx.Ops)
-			vd := u.area("shell-verdict:"+id+":"+verdict, u.label(theme.FontUIBold, theme.TextSize, theme.Text, verdict).Layout)(gtx)
+			vd := u.Area("shell-verdict:"+id+":"+verdict, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, verdict).Layout)(gtx)
 			vcall := m.Stop()
 			gap := gtx.Dp(5)
 			cgtx := gtx
 			cgtx.Constraints.Min.X = 0
 			cgtx.Constraints.Max.X = max(gtx.Constraints.Max.X-vd.Size.X-gap, gtx.Dp(40))
 			m = op.Record(gtx.Ops)
-			cd := u.area("shell-cmd:"+id, cmd.Layout)(cgtx)
+			cd := u.Area("shell-cmd:"+id, cmd.Layout)(cgtx)
 			ccall := m.Stop()
 			base := max(cd.Baseline, vd.Baseline)
 			h := max(cd.Size.Y, vd.Size.Y)
@@ -366,10 +357,10 @@ func (u *UI) shellHead(gtx layout.Context, p core.Ping, close *widget.Clickable)
 			if code == "" {
 				return layout.Dimensions{}
 			}
-			return layout.Inset{Left: 6}.Layout(gtx, u.area("shell-code:"+id, u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, code).Layout))
+			return layout.Inset{Left: 6}.Layout(gtx, u.Area("shell-code:"+id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, code).Layout))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.textButton(gtx, close, "ping-close:"+id, "×")
+			return u.TextButton(gtx, close, "ping-close:"+id, "×")
 		}),
 	)
 }
@@ -382,19 +373,19 @@ func (u *UI) paneOf(id core.ID) (core.Pane, bool) {
 func (u *UI) shellSub(gtx layout.Context, p core.Ping) layout.Dimensions {
 	n := p.Shell
 	if n.Wait != "" {
-		line := u.label(theme.FontMono, theme.TextSizeSmall, theme.Text, n.Wait)
+		line := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, n.Wait)
 		line.MaxLines = 2
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, n.Where()+" · its last line:").Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, n.Where()+" · its last line:").Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 2}.Layout(gtx, u.area("shell-wait:"+string(p.ID), line.Layout))
+				return layout.Inset{Top: 2}.Layout(gtx, u.Area("shell-wait:"+string(p.ID), line.Layout))
 			}),
 		)
 	}
-	sub := n.Where() + " · ran " + shortDuration(n.End.Ran())
-	l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
+	sub := n.Where() + " · ran " + uiview.ShortDuration(n.End.Ran())
+	l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
 	l.MaxLines = 1
-	return u.area("shell-sub:"+string(p.ID), l.Layout)(gtx)
+	return u.Area("shell-sub:"+string(p.ID), l.Layout)(gtx)
 }
 
 const (
@@ -406,7 +397,7 @@ func (u *UI) pingWidthOf(p core.Ping) unit.Dp {
 	switch {
 	case p.Kind != core.PingShell:
 		return pingWidth
-	case p.Shell != nil && p.Shell.Wait == "" && u.shellNoteOpen(p.PaneID, p.Shell.End.Seq):
+	case p.Shell != nil && p.Shell.Wait == "" && u.ShellNoteOpen(p.PaneID, p.Shell.End.Seq):
 		return shellNoteWidth
 	}
 	return shellPingWidth
@@ -427,14 +418,14 @@ func (u *UI) shellRows(gtx layout.Context, id string, e core.CommandEnd) layout.
 	})
 	call := m.Stop()
 	sz := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
-	fillRoundRect(gtx, sz, theme.Bg, r)
-	u.strokes.rrect(gtx, image.Rectangle{Max: sz}, r, 1, theme.Border)
+	kit.FillRoundRect(gtx, sz, theme.Bg, r)
+	u.Strokes.Rrect(gtx, image.Rectangle{Max: sz}, r, 1, theme.Border)
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: sz}
 }
 
 func (u *UI) shellRow(gtx layout.Context, id string, i int, row string, picked bool) layout.Dimensions {
-	l := u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, row)
+	l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, row)
 	l.MaxLines = 1
 	label := "shell-row:" + id + ":" + strconv.Itoa(i)
 	if picked {
@@ -442,7 +433,7 @@ func (u *UI) shellRow(gtx layout.Context, id string, i int, row string, picked b
 		label += ":picked"
 	}
 	m := op.Record(gtx.Ops)
-	dims := layout.Inset{Left: 10, Right: 8}.Layout(gtx, u.area(label, l.Layout))
+	dims := layout.Inset{Left: 10, Right: 8}.Layout(gtx, u.Area(label, l.Layout))
 	call := m.Stop()
 	if picked {
 		sz := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
@@ -457,11 +448,11 @@ func (u *UI) shellActs(gtx layout.Context, p core.Ping) layout.Dimensions {
 	b := u.shellButtonsOf(p.ID)
 	id := string(p.ID)
 	var row []layout.FlexChild
-	gap := func() { row = append(row, hspace(6)) }
+	gap := func() { row = append(row, kit.Hspace(6)) }
 	if p.Shell.Wait == "" && p.Shell.End.Kind.Failure() {
-		label, _ := u.shellSendLabel(p.PaneID)
+		label, _ := u.ShellSendLabel(p.PaneID)
 		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.smallButton(gtx, &b.sendTo, "shell-send:"+id, label, true)
+			return u.SmallButton(gtx, &b.sendTo, "shell-send:"+id, label, true)
 		}))
 		gap()
 		again := "Run Again"
@@ -469,17 +460,17 @@ func (u *UI) shellActs(gtx layout.Context, p core.Ping) layout.Dimensions {
 			again = "Run"
 		}
 		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.smallButtonKind(gtx, &b.again, "shell-again:"+id, again, buttonTintWork)
+			return u.SmallButtonKind(gtx, &b.again, "shell-again:"+id, again, kit.ButtonTintWork)
 		}))
 		gap()
 	}
 	row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.smallButtonKind(gtx, &b.openTab, "shell-open:"+id, "Open Its Tab", buttonTintOpen)
+		return u.SmallButtonKind(gtx, &b.openTab, "shell-open:"+id, "Open Its Tab", kit.ButtonTintOpen)
 	}))
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, row...)
 }
 
-func (u *UI) shellNoteField(gtx layout.Context, pane core.ID, news *core.ShellNews) layout.Dimensions {
+func (u *UI) ShellNoteField(gtx layout.Context, pane core.ID, news *core.ShellNews) layout.Dimensions {
 	n := u.shellNoteOf(pane)
 	u.shellNoteKeys(gtx, pane, news)
 	if n.send.Clicked(gtx) {
@@ -490,8 +481,8 @@ func (u *UI) shellNoteField(gtx layout.Context, pane core.ID, news *core.ShellNe
 		u.refocus = true
 	}
 	ags := u.shellAgents(pane)
-	if n.who.Clicked(gtx) && len(ags) > 0 && !endedPress(gtx, &n.who) {
-		n.to.openByKey(gtx, u, &n.ed)
+	if n.who.Clicked(gtx) && len(ags) > 0 && !uiview.EndedPress(gtx, &n.who) {
+		n.to.OpenByKey(gtx, &u.Menus, &n.ed)
 	}
 	if !n.open {
 		return layout.Dimensions{}
@@ -513,75 +504,75 @@ func (u *UI) shellNoteField(gtx layout.Context, pane core.ID, news *core.ShellNe
 	if len(ags) > 0 {
 		head += " ▾"
 	}
-	n.to.area.Activation = pointer.ButtonPrimary
-	n.to.area.AbsolutePosition = true
-	n.to.width = 320
+	n.to.Area.Activation = pointer.ButtonPrimary
+	n.to.Area.AbsolutePosition = true
+	n.to.Width = 320
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if len(ags) == 0 {
-						return u.area("shell-note-who:"+id, u.label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, head).Layout)(gtx)
+						return u.Area("shell-note-who:"+id, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, head).Layout)(gtx)
 					}
-					return n.to.layoutLazy(u, gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.linkSized(gtx, &n.who, "shell-note-who:"+id, head, theme.TextSizeNote)
-					}, func() []menuItem { return u.shellAgentItems(gtx, pane, news) })
+					return n.to.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.LinkSized(gtx, &n.who, "shell-note-who:"+id, head, theme.TextSizeNote)
+					}, func() []menus.MenuItem { return u.shellAgentItems(gtx, pane, news) })
 				}),
-				layout.Rigid(u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · "+wt.DisplayName()).Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · "+wt.DisplayName()).Layout),
 			)
 		}),
-		vspace(4),
+		kit.Vspace(4),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.shellNoteEditor(gtx, n, id)
 		}),
 	}
 	if !start && news != nil {
 		line := core.ShellGrantLine(who, wt.DisplayName(), news.End.Line, news.End.End, news.End.Shell)
-		children = append(children, vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line)
+		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line)
 			l.MaxLines = 0
-			return u.area("shell-grant:"+id, l.Layout)(gtx)
+			return u.Area("shell-grant:"+id, l.Layout)(gtx)
 		}))
 	} else {
-		children = append(children, vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Goes to a new claude in "+wt.DisplayName()+" as its first message")
+		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Goes to a new claude in "+wt.DisplayName()+" as its first message")
 			l.MaxLines = 0
-			return u.area("shell-grant:"+id, l.Layout)(gtx)
+			return u.Area("shell-grant:"+id, l.Layout)(gtx)
 		}))
 	}
 	label := "Send"
 	if start {
 		label = "Start claude"
 	}
-	children = append(children, vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.chordButtonSized(gtx, &n.send, "shell-note-send:"+id, label, "⌘↩", true, buttonSmall)
+				return u.ChordButtonSized(gtx, &n.send, "shell-note-send:"+id, label, "⌘↩", true, kit.ButtonSmall)
 			}),
-			hspace(6),
+			kit.Hspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.chordButtonSized(gtx, &n.cancel, "shell-note-cancel:"+id, "Cancel", "esc", false, buttonSmall)
+				return u.ChordButtonSized(gtx, &n.cancel, "shell-note-cancel:"+id, "Cancel", "esc", false, kit.ButtonSmall)
 			}),
 		)
 	}))
-	return u.area("shell-note:"+id, func(gtx layout.Context) layout.Dimensions {
+	return u.Area("shell-note:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})(gtx)
 }
 
 func (u *UI) shellNoteEditor(gtx layout.Context, n *shellNote, id string) layout.Dimensions {
-	u.textField(&n.ed, areaPane)
+	u.TextField(&n.ed, uiview.AreaPane)
 	border := theme.BorderLight
 	if gtx.Source.Focused(&n.ed) {
 		border = theme.Accent
 	}
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(160))
-	return u.boxPadded(gtx, border, theme.Bg, theme.PadSmall+2, func(gtx layout.Context) layout.Dimensions {
+	return u.BoxPadded(gtx, border, theme.Bg, theme.PadSmall+2, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		gtx.Constraints.Min.Y = gtx.Dp(56)
-		es := material.Editor(u.th.Theme, &n.ed, "")
+		es := material.Editor(u.Th.Theme, &n.ed, "")
 		es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeSmall, theme.Text, theme.TextSelection
-		return u.area("field:shell-note:"+id, es.Layout)(gtx)
+		return u.Area("field:shell-note:"+id, es.Layout)(gtx)
 	})
 }
 
@@ -622,15 +613,15 @@ func shellMarkGlyph(m core.ShellTabMark) (glyph string, ink color.NRGBA, word st
 func (u *UI) shellMarkWidget(kind, id string, m core.ShellTabMark) layout.Widget {
 	glyph, ink, word, ok := shellMarkGlyph(m)
 	if !ok {
-		return noWidget
+		return shipview.NoWidget
 	}
-	return labelledBox(kind+":"+id+":"+word, u.label(theme.FontUIBold, theme.TextSizeNote, ink, glyph).Layout)
+	return kit.LabelledBox(kind+":"+id+":"+word, u.Label(theme.FontUIBold, theme.TextSizeNote, ink, glyph).Layout)
 }
 
 func (u *UI) tabShellMark(gtx layout.Context, tab core.Tab) layout.Dimensions {
 	for i := range tab.Panes {
 		if at, ok := tab.Panes[i].BusySince(); ok && gtx.Now.Sub(at) < core.ShellReportAfter {
-			u.wakeAt(at.Add(core.ShellReportAfter))
+			u.WakeAt(at.Add(core.ShellReportAfter))
 		}
 	}
 	m := tab.ShellMark(gtx.Now)
@@ -649,52 +640,6 @@ func shellFailure(tab core.Tab) (core.Pane, bool) {
 	return core.Pane{}, false
 }
 
-func shellWord(p *core.Pane) (string, color.NRGBA, bool) {
-	if p == nil {
-		return "", color.NRGBA{}, false
-	}
-	if p.Waiting != nil {
-		return "may be waiting", theme.Batch, true
-	}
-	e := p.Ended
-	if e == nil || e.Stale || p.Cmd != nil || !p.Running.None() {
-		return "", color.NRGBA{}, false
-	}
-	switch {
-	case e.Kind.Failure() && e.Unread:
-		return e.Word(), theme.PRClosed, true
-	case e.Kind == core.EndPassed:
-		return e.Word(), theme.PROpen, true
-	case e.Kind == core.EndPlain:
-		return e.Word(), theme.TextDim, true
-	case e.Kind == core.EndUnknown:
-		return e.Word(), theme.TextFaint, true
-	}
-	return "", color.NRGBA{}, false
-}
-
-func shellLine(p *core.Pane) (string, bool) {
-	if p == nil {
-		return "", false
-	}
-	if p.Waiting != nil {
-		return p.Waiting.Line, true
-	}
-	e := p.Ended
-	if e == nil || e.Stale || p.Cmd != nil || !p.Running.None() {
-		return "", false
-	}
-	if len(e.Picked) > 0 && e.Picked[0] < len(e.Rows) {
-		return strings.TrimSpace(e.Rows[e.Picked[0]]), true
-	}
-	for i := len(e.Rows) - 1; i >= 0; i-- {
-		if t := strings.TrimSpace(e.Rows[i]); t != "" {
-			return t, true
-		}
-	}
-	return "", false
-}
-
 func (u *UI) shellGrantsOf(pane core.ID) []core.ShellGrant {
 	ag, ok := u.state.AgentForPane(pane)
 	if !ok {
@@ -707,11 +652,7 @@ func shellGrantKey(g core.ShellGrant) string {
 	return "shell:" + string(g.PaneID) + ":" + strconv.Itoa(g.Seq)
 }
 
-func (u *UI) shellGrantWords(g core.ShellGrant) (title, sub string) {
-	who := "the agent"
-	if ag, ok := u.state.Agent(g.AgentID); ok && ag.Name != "" {
-		who = ag.Name
-	}
+func (u *UI) shellGrantWords(g core.ShellGrant) (says, line string) {
 	shell, place := "shell", ""
 	if _, wt, p, ok := u.state.Pane(g.PaneID); ok {
 		place = " in " + wt.DisplayName()
@@ -721,9 +662,12 @@ func (u *UI) shellGrantWords(g core.ShellGrant) (title, sub string) {
 			shell = "Run"
 		}
 	}
-	title = who + " · reads the output of " + g.Line + " (" + g.End.Local().Format("15:04") + ")" + place
-	sub = "read-only, until you close the " + shell + " tab · can't type into the shell or read other commands"
-	return title, sub
+	says = "Reads the output of " + g.Line + " (" + g.End.Local().Format("15:04") + ")" + place
+	line = "until you close the " + shell + " tab · you, with Send to the agent · read-only: can't type into the shell or read other commands"
+	if ag, ok := u.state.Agent(g.AgentID); ok && ag.Name != "" {
+		line = "until you close the " + shell + " tab · you, with Send to " + ag.Name + " · read-only: can't type into the shell or read other commands"
+	}
+	return says, line
 }
 
 func (u *UI) shellGrantRow(c *infoPanel, g core.ShellGrant) layout.FlexChild {
@@ -733,25 +677,8 @@ func (u *UI) shellGrantRow(c *infoPanel, g core.ShellGrant) layout.FlexChild {
 		b = &widget.Clickable{}
 		c.revoke[k] = b
 	}
-	title, sub := u.shellGrantWords(g)
+	says, line := u.shellGrantWords(g)
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, u.area("info-allowed:"+k, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, title)
-							l.MaxLines = 2
-							return l.Layout(gtx)
-						}),
-						layout.Rigid(u.noteColour(sub, theme.TextDim)),
-					)
-				}),
-				hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.smallButton(gtx, b, "btn:info-revoke:"+k, "Revoke", false)
-				}),
-			)
-		}))
+		return u.GrantRowView(gtx, kit.GrantRow{Id: "info-allowed:" + k, RevokeID: "btn:info-revoke:" + k, Says: says, Line: line, Revoke: b})
 	})
 }

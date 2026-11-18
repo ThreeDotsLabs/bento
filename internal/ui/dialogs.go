@@ -1,9 +1,8 @@
 package ui
 
 import (
+	"cmp"
 	"image"
-	"path/filepath"
-	"strings"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -17,41 +16,29 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
-type dialogKind int
-
-const (
-	dialogNone dialogKind = iota
-	dialogNewSpace
-	dialogSpaceSettings
-	dialogConfirm
-	dialogSettings
-	dialogCreatePR
-	dialogGitHubLogin
-	dialogMark
-	dialogSandboxPlan
-	dialogSandboxMove
-	dialogPush
-	dialogMoveChanges
-	dialogMCPCalls
-)
-
 type dialogState struct {
-	kind    dialogKind
+	kind    uiview.DialogKind
 	target  core.ID
-	confirm confirmSpec
+	confirm uiview.ConfirmSpec
 
 	name      widget.Editor
 	path      widget.Editor
-	agent     agentForm
+	agent     settingsview.AgentForm
 	agentList widget.List
-	draft     *newSpaceDraft
+	draft     *settingsview.NewSpaceDraft
 	off       bool
-	base      combo
+	base      kit.Combo
 
 	ok            widget.Clickable
 	cancel        widget.Clickable
@@ -61,69 +48,45 @@ type dialogState struct {
 	footH         int
 	bodyList      widget.List
 	focused       bool
-	force         widget.Bool
 	deleteBranch  widget.Bool
-	remember      widget.Bool
-	dontAsk       widget.Bool
+	sheet         asksheet.Sheet
+	ticks         []widget.Bool
+	okMore        widget.Clickable
+	okMenu        menus.Menu
+	pickOther     bool
 	checkedPath   string
 	repo          worktree.Repo
 	repoErr       string
-	pr            prDialog
-	spaceTab      spaceTab
-	review        spaceReviewForm
-	sandbox       sandboxForm
+	pr            shipview.PrDialog
+	spaceTab      uiview.SpaceTab
+	review        settingsview.SpaceReviewForm
+	sandbox       settingsview.SandboxForm
 	sandboxList   widget.List
-	mcp           spaceMCPForm
-	github        spaceGitHubForm
+	mcp           settingsview.SpaceMCPForm
+	github        settingsview.SpaceGitHubForm
 	agentTools    widget.Bool
 	agentToolsWas bool
-	worktrees     worktreesForm
-	saveFor       saveForChoice
-	spaceMenu     menu
+	worktrees     settingsview.WorktreesForm
+	saveFor       uiview.SaveForChoice
+	spaceMenu     menus.Menu
 	spaceTitle    widget.Clickable
 	unsaved       bool
 	planText      string
 	copyPlan      widget.Clickable
 	mark          markForm
-	move          moveSpec
-	push          pushDialog
+	move          settingsview.MoveSpec
+	push          shipview.PushDialog
 	mc            moveForm
 	heading       string
 }
 
-type confirmSpec struct {
-	title         string
-	message       string
-	action        string
-	cmd           core.Command
-	after         core.Command
-	worktree      bool
-	branch        bool
-	note          func(force bool) string
-	aside         string
-	also          []core.Command
-	do            func()
-	dontAsk       func()
-	list          []confirmRow
-	safe          bool
-	plain         bool
-	other         string
-	otherDo       func()
-	otherApart    bool
-	wide          bool
-	quote, quoted string
-	afterClose    func()
-}
-
 const confirmWideWidth unit.Dp = 600
 
-func (c confirmSpec) warns() bool { return !c.safe && !c.plain }
-
 func (d *dialogState) destructive() bool {
-	return d.kind == dialogConfirm && !d.confirm.safe || d.kind == dialogSandboxMove && d.move.stop
+	return d.kind == uiview.DialogConfirm && !d.confirm.Safe || d.kind == uiview.DialogSandboxMove && d.move.Stop
 }
 
-func (u *UI) sandboxRuns(t core.SandboxType) bool {
+func (u *UI) SandboxRuns(t core.SandboxType) bool {
 	if t == core.SandboxNone {
 		return true
 	}
@@ -136,6 +99,17 @@ func (u *UI) sandboxRuns(t core.SandboxType) bool {
 
 func (u *UI) openNewWorktree(spaceID core.ID) { u.openNewWorktreeFrom(spaceID, "") }
 
+func (u *UI) newWorktreeKey(sp core.Space, hasSpace bool) {
+	switch {
+	case !hasSpace:
+		u.OpenNewSpaceSheet()
+	case sp.NoGit:
+		u.sayNoGit(sp)
+	default:
+		u.openNewWorktree(sp.ID)
+	}
+}
+
 func (u *UI) openNewWorktreeFrom(spaceID core.ID, base string) {
 	sp, ok := u.state.Space(spaceID)
 	if !ok || sp.NoGit || len(sp.Worktrees) == 0 {
@@ -145,37 +119,37 @@ func (u *UI) openNewWorktreeFrom(spaceID core.ID, base string) {
 	if active, ok := u.state.ActiveWorktree(); ok && u.state.ActiveSpaceID == sp.ID {
 		wt = active
 	}
-	u.openTaskField(newTabPlace{sp: sp, wt: wt}, nil)
+	u.openTaskField(windowview.NewTabPlace{Sp: sp, Wt: wt}, nil)
 	if f := u.popup.task; f != nil && base != "" {
-		f.base.setText(base)
+		f.base.SetText(base)
 	}
 }
 
-func (u *UI) openConfirm(spec confirmSpec) {
-	u.dialog = &dialogState{kind: dialogConfirm, confirm: spec}
-	if spec.worktree {
-		opts := u.state.Settings.RemoveWorktree
-		u.dialog.deleteBranch.Value, u.dialog.remember.Value = opts.DeleteBranch, opts.Remember
+func (u *UI) OpenConfirm(spec uiview.ConfirmSpec) {
+	u.dialog = &dialogState{kind: uiview.DialogConfirm, confirm: spec}
+	u.dialog.confirmTicks(spec)
+	if spec.Branch {
+		u.dialog.deleteBranch.Value = false
 	}
 }
 
-func (u *UI) closeDialog() {
-	if settingsWindow(u.dialog.kind) && !u.dialog.isDraft() {
-		w := &u.settings.win
-		if why := u.settingsWrong(); why != "" {
-			if !w.closeAnyway && !w.leaving {
-				w.closeAnyway, w.held = true, why
+func (u *UI) CloseDialog() {
+	if settingsview.SettingsWindow(u.dialog.kind) && !u.dialog.isDraft() {
+		w := &u.Settings.Win
+		if why := u.SettingsWrong(); why != "" {
+			if !w.CloseAnyway && !w.Leaving {
+				w.CloseAnyway, w.Held = true, why
 				return
 			}
 			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Settings closed without a value that was wrong", Body: why + ". Nothing of it was applied.", Info: true}})
 		}
-		w.closeAnyway, w.held, w.leaving = false, "", false
-		u.closeSettings()
+		w.CloseAnyway, w.Held, w.Leaving = false, "", false
+		u.CloseSettings()
 	}
-	if d := u.dialog; d.kind == dialogCreatePR {
+	if d := u.dialog; d.kind == uiview.DialogCreatePR {
 		u.keepPRText(d)
 	}
-	if u.dialog.kind == dialogPush {
+	if u.dialog.kind == uiview.DialogPush {
 		u.sink.Push(core.ClosePushDialog{})
 	}
 	u.dialog = &dialogState{}
@@ -185,22 +159,22 @@ func (u *UI) closeDialog() {
 		u.stacked = u.stacked[:n-1]
 		u.dialog = under.d
 		u.dialog.focused = false
-		if under.d.kind == dialogSettings {
-			u.settings = under.settings
-			u.settings.focused = false
+		if under.d.kind == uiview.DialogSettings {
+			u.Settings = under.settings
+			u.Settings.Focused = false
 		}
 	}
 }
 
 type stackedDialog struct {
 	d        *dialogState
-	settings settingsState
+	settings settingsview.SettingsState
 }
 
-func (u *UI) stackDialog(open func()) {
+func (u *UI) StackDialog(open func()) {
 	under := stackedDialog{d: u.dialog}
-	if under.d.kind == dialogSettings {
-		under.settings = u.settings
+	if under.d.kind == uiview.DialogSettings {
+		under.settings = u.Settings
 	}
 	n := len(u.stacked)
 	u.stacked = append(u.stacked, under)
@@ -208,28 +182,28 @@ func (u *UI) stackDialog(open func()) {
 	if len(u.stacked) > n && u.stacked[n].d == under.d && u.dialog == under.d {
 		u.stacked = u.stacked[:n]
 	}
-	if len(u.stacked) > n && settingsWindow(under.d.kind) && settingsWindow(u.dialog.kind) {
+	if len(u.stacked) > n && settingsview.SettingsWindow(under.d.kind) && settingsview.SettingsWindow(u.dialog.kind) {
 		u.stacked = u.stacked[:n]
 	}
 }
 
 func (d *dialogState) closeCombos() bool {
-	return d.base.closeCombo() || d.agent.dir.closeCombo() || d.pr.base.closeCombo() || d.pr.reviewers.closeCombo()
+	return d.base.CloseCombo() || d.agent.Dir.CloseCombo() || d.pr.Base.CloseCombo() || d.pr.Reviewers.CloseCombo()
 }
 
 const dialogFootGuess = 45
 
-func (u *UI) layoutDialog(gtx layout.Context) {
+func (u *UI) LayoutDialog(gtx layout.Context) {
 	d := u.dialog
-	if d.kind == dialogNone {
+	if d.kind == uiview.DialogNone {
 		return
 	}
-	if d.kind == dialogSettings {
+	if d.kind == uiview.DialogSettings {
 		u.layoutSettingsModal(gtx)
 		return
 	}
-	if d.kind == dialogNewSpace {
-		d.off = u.newSpaceWhy(d) != ""
+	if d.kind == uiview.DialogNewSpace {
+		d.off = u.NewSpaceWhy(d) != ""
 	}
 	targets := d.focusTargets()
 	filters := []event.Filter{key.Filter{Name: key.NameTab, Optional: key.ModShift}}
@@ -246,7 +220,7 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 			continue
 		}
 		if e.Name == key.NameEscape {
-			u.escape()
+			u.Escape()
 			return
 		}
 		cur := -1
@@ -263,7 +237,7 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 		gtx.Execute(key.FocusCmd{Tag: targets[((cur+step)%n+n)%n]})
 	}
 	for {
-		if d.kind != dialogConfirm && d.kind != dialogPush && d.kind != dialogMark && !d.destructive() {
+		if d.kind != uiview.DialogConfirm && d.kind != uiview.DialogPush && d.kind != uiview.DialogMark && !d.destructive() {
 			break
 		}
 		filters := []event.Filter{key.FocusFilter{Target: &d.tag}, key.Filter{Focus: &d.tag, Name: key.NameReturn}}
@@ -279,7 +253,7 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
 			u.submitDialog()
-			if u.dialog.kind == dialogNone {
+			if u.dialog.kind == uiview.DialogNone {
 				return
 			}
 		}
@@ -292,29 +266,31 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 			break
 		}
 		switch d.kind {
-		case dialogConfirm:
+		case uiview.DialogConfirm:
 			if !d.destructive() {
 				gtx.Execute(key.FocusCmd{Tag: &d.tag})
 			}
-		case dialogGitHubLogin, dialogPush:
+		case uiview.DialogGitHubLogin, uiview.DialogPush:
 			gtx.Execute(key.FocusCmd{Tag: &d.tag})
-		case dialogMark:
+		case uiview.DialogMark:
 			gtx.Execute(key.FocusCmd{Tag: &d.tag})
 			if c := d.mark.choices[d.mark.choice]; c.custom {
 				gtx.Execute(key.FocusCmd{Tag: &d.mark.custom})
 			}
-		case dialogSpaceSettings:
-			gtx.Execute(key.FocusCmd{Tag: &d.agent.cmd})
-		case dialogSandboxMove:
-		case dialogNewSpace:
+		case uiview.DialogSpaceSettings:
+			gtx.Execute(key.FocusCmd{Tag: &d.agent.Cmd})
+		case uiview.DialogSandboxMove:
+		case uiview.DialogNewSpace:
 			gtx.Execute(key.FocusCmd{Tag: &d.path})
-		case dialogCreatePR:
-			gtx.Execute(key.FocusCmd{Tag: &d.pr.title})
+		case uiview.DialogCreatePR:
+			gtx.Execute(key.FocusCmd{Tag: &d.pr.Title})
+		case uiview.DialogAddRemote:
+			gtx.Execute(key.FocusCmd{Tag: &d.path})
 		default:
 			gtx.Execute(key.FocusCmd{Tag: &d.name})
 		}
 	}
-	if d.kind == dialogMark {
+	if d.kind == uiview.DialogMark {
 		submit := u.updateMark(gtx)
 		if u.dialog != d {
 			return
@@ -324,49 +300,45 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 			return
 		}
 	}
-	if d.move.keep.Clicked(gtx) && d.kind == dialogSandboxMove {
-		u.answerSandboxMove(false)
-		return
-	}
-	if d.kind == dialogConfirm && d.confirm.otherDo != nil && d.other.Clicked(gtx) {
-		do := d.confirm.otherDo
-		u.closeDialog()
+	if d.kind == uiview.DialogConfirm && d.confirm.Native && d.confirm.OtherDo != nil && d.other.Clicked(gtx) {
+		do := d.confirm.OtherDo
+		u.CloseDialog()
 		do()
 		return
 	}
 	if d.cancel.Clicked(gtx) {
-		if d.kind == dialogGitHubLogin && u.pulls != nil {
+		if d.kind == uiview.DialogGitHubLogin && u.pulls != nil {
 			u.pulls.CancelLogin()
 		}
-		if d.kind == dialogSandboxMove {
-			u.cancelSandboxMove()
+		if d.kind == uiview.DialogSandboxMove {
+			u.CancelSandboxMove()
 			return
 		}
-		if !u.prStopCreate() {
-			u.closeDialog()
+		if !u.PrStopCreate() {
+			u.CloseDialog()
 			return
 		}
 	}
 	if d.ok.Clicked(gtx) {
-		if d.kind == dialogGitHubLogin {
+		if d.kind == uiview.DialogGitHubLogin {
 			u.submitLogin(gtx)
 			return
 		}
 		u.submitDialog()
 		return
 	}
-	if d.kind == dialogNewSpace && u.newSpaceLinks(gtx, d) {
+	if d.kind == uiview.DialogNewSpace && u.NewSpaceLinks(gtx, d) {
 		return
 	}
-	if d.kind == dialogSpaceSettings && u.updateAgentForm(gtx, &d.agent) {
-		if d.kind == dialogSpaceSettings {
-			u.flushSettings()
+	if d.kind == uiview.DialogSpaceSettings && u.UpdateAgentForm(gtx, &d.agent) {
+		if d.kind == uiview.DialogSpaceSettings {
+			u.FlushSettings()
 		} else {
 			u.submitDialog()
 			return
 		}
 	}
-	for _, ed := range []*widget.Editor{&d.name, &d.path, &d.pr.title} {
+	for _, ed := range []*widget.Editor{&d.name, &d.path, &d.pr.Title} {
 		for {
 			ev, ok := ed.Update(gtx)
 			if !ok {
@@ -374,7 +346,7 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 			}
 			if _, ok := ev.(widget.SubmitEvent); ok {
 				if d.prWindowed() {
-					d.pr.titleReturn(gtx)
+					d.pr.TitleReturn(gtx)
 					continue
 				}
 				u.submitDialog()
@@ -384,30 +356,30 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 			}
 		}
 	}
-	if d.prWindowed() && d.pr.base.update(gtx) {
-		gtx.Execute(key.FocusCmd{Tag: &d.pr.title})
+	if d.prWindowed() && d.pr.Base.Update(gtx) {
+		gtx.Execute(key.FocusCmd{Tag: &d.pr.Title})
 	}
-	if !d.prWindowed() && d.base.update(gtx) {
+	if !d.prWindowed() && d.base.Update(gtx) {
 		u.submitDialog()
 		if u.dialog != d {
 			return
 		}
 	}
 	if d.prWindowed() {
-		u.updatePRReviewers(gtx, &d.pr.prForm)
-		if u.prCreateChord(gtx) {
+		u.UpdatePRReviewers(gtx, &d.pr.PrForm)
+		if u.PrCreateChord(gtx) {
 			u.submitDialog()
 			if u.dialog != d {
 				return
 			}
 		}
 	}
-	if d.kind == dialogNone {
+	if d.kind == uiview.DialogNone {
 		return
 	}
-	u.pollPRDefaults()
-	u.pollShipPR()
-	if d.kind == dialogSpaceSettings {
+	u.PollPRDefaults()
+	u.PollShipPR()
+	if d.kind == uiview.DialogSpaceSettings {
 		u.layoutSettingsModal(gtx)
 		return
 	}
@@ -416,43 +388,53 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 	size := gtx.Constraints.Max
 	stack := clip.Rect{Max: size}.Push(gtx.Ops)
 	u.scrim(gtx, size)
+	if d.sheetConfirm() {
+		u.layoutConfirmSheet(gtx, d)
+		stack.Pop()
+		op.Defer(gtx.Ops, macro.Stop())
+		if d.pickOther {
+			d.pickOther = false
+			u.answerOther(d)
+		}
+		return
+	}
 	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		if d.prWindowed() {
-			return u.createPRWindow(gtx)
+			return u.CreatePRWindow(gtx)
 		}
 		w := gtx.Dp(theme.DialogWidth)
-		if d.kind == dialogSandboxMove {
+		if d.kind == uiview.DialogSandboxMove {
 			w = min(gtx.Dp(620), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogMark {
+		if d.kind == uiview.DialogMark {
 			w = min(gtx.Dp(markDialogWidth), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogConfirm && d.confirm.wide {
+		if d.kind == uiview.DialogConfirm && d.confirm.Wide {
 			w = min(gtx.Dp(confirmWideWidth), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogSandboxPlan || d.kind == dialogMCPCalls {
+		if d.kind == uiview.DialogSandboxPlan || d.kind == uiview.DialogMCPCalls {
 			w = min(gtx.Dp(840), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogNewSpace {
-			w = min(gtx.Dp(newSpaceWidth), gtx.Constraints.Max.X-gtx.Dp(40))
+		if d.kind == uiview.DialogNewSpace {
+			w = min(gtx.Dp(settingsview.NewSpaceWidth), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogPush {
-			w = min(gtx.Dp(pushDialogWidth), gtx.Constraints.Max.X-gtx.Dp(40))
+		if d.kind == uiview.DialogPush {
+			w = min(gtx.Dp(shipview.PushDialogWidth), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
-		if d.kind == dialogMoveChanges {
+		if d.kind == uiview.DialogMoveChanges {
 			w = min(gtx.Dp(moveDialogWidth), gtx.Constraints.Max.X-gtx.Dp(40))
 		}
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 		full := max(0, gtx.Constraints.Max.Y-gtx.Dp(40))
 		gtx.Constraints.Max.Y = full
-		return u.surface(gtx, 6, func(gtx layout.Context) layout.Dimensions {
-			return labelled("dialog:"+d.id(), func(gtx layout.Context) layout.Dimensions {
+		return u.Surface(gtx, 6, func(gtx layout.Context) layout.Dimensions {
+			return kit.Labelled("dialog:"+d.id(), func(gtx layout.Context) layout.Dimensions {
 				defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 				event.Op(gtx.Ops, &d.tag)
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Top: 16, Left: 20, Right: 20, Bottom: 14}.Layout(gtx,
-							u.label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, d.title()).Layout)
+							u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, d.title()).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						foot := d.footH
@@ -467,7 +449,7 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 						dims := layout.Inset{Left: 20, Right: 20, Bottom: 16}.Layout(gtx, u.dialogButtons)
 						if dims.Size.Y != d.footH {
 							d.footH = dims.Size.Y
-							u.wakeAt(gtx.Now)
+							u.WakeAt(gtx.Now)
 						}
 						return dims
 					}),
@@ -480,123 +462,150 @@ func (u *UI) layoutDialog(gtx layout.Context) {
 	op.Defer(gtx.Ops, call)
 }
 
+func (u *UI) answerOther(d *dialogState) {
+	if d.kind == uiview.DialogSandboxMove {
+		u.AnswerSandboxMove(false)
+		return
+	}
+	if d.kind == uiview.DialogConfirm && d.confirm.OtherDo != nil {
+		do := d.confirm.OtherDo
+		u.CloseDialog()
+		do()
+	}
+}
+
 func (d *dialogState) focusTargets() []event.Tag {
 	switch d.kind {
-	case dialogNewSpace:
+	case uiview.DialogNewSpace:
 		targets := []event.Tag{&d.path, &d.name, &d.cancel}
 		if !d.off {
 			targets = append(targets, &d.ok)
 		}
 		return targets
-	case dialogMoveChanges:
-		return []event.Tag{&d.mc.filter, &d.name, &d.base.ed, &d.cancel, &d.ok}
-	case dialogSpaceSettings:
-		head := d.saveFor.targets()
+	case uiview.DialogMoveChanges:
+		return []event.Tag{&d.mc.filter, &d.name, &d.base.Ed, &d.cancel, &d.ok}
+	case uiview.DialogAddRemote:
+		return []event.Tag{&d.name, &d.path, &d.cancel, &d.ok}
+	case uiview.DialogSpaceSettings:
+		head := d.saveFor.Targets()
 		switch {
-		case d.spaceTab == spaceTabReview:
-			return append(head, &d.review.filter, &d.review.addGlob, &d.review.test)
+		case d.spaceTab == uiview.SpaceTabReview:
+			return append(head, &d.review.Filter, &d.review.AddGlob, &d.review.Test)
 		case d.inSheet():
-			return []event.Tag{&d.sandbox.confirm.back, &d.sandbox.confirm.ok}
-		case d.spaceTab == spaceTabSandbox, d.spaceTab == spaceTabOverview:
+			return []event.Tag{&d.sandbox.Confirm.Back, &d.sandbox.Confirm.Ok}
+		case d.spaceTab == uiview.SpaceTabSandbox, d.spaceTab == uiview.SpaceTabOverview:
 			return head
-		case d.spaceTab == spaceTabWorktrees:
-			return append(head, &d.worktrees.path)
-		case d.spaceTab == spaceTabMCP && d.mcp.perms.chosen == permChosenGitHub:
-			return append(d.mcp.permsKeyTargets(), d.github.targets()...)
-		case d.spaceTab == spaceTabMCP:
-			return append(head, d.mcp.permsKeyTargets()...)
-		case d.spaceTab == spaceTabGitHub:
+		case d.spaceTab == uiview.SpaceTabWorktrees:
+			return append(head, &d.worktrees.Path)
+		case d.spaceTab == uiview.SpaceTabMCP && d.mcp.Perms.Chosen == settingsview.PermChosenGitHub:
+			return append(d.mcp.PermsKeyTargets(), d.github.Targets()...)
+		case d.spaceTab == uiview.SpaceTabMCP:
+			return append(head, d.mcp.PermsKeyTargets()...)
+		case d.spaceTab == uiview.SpaceTabGitHub:
 			return nil
 		}
-		return append(head, &d.agent.cmd, &d.agent.dir.ed, &d.agent.run)
-	case dialogConfirm:
-		if d.confirm.worktree {
-			return []event.Tag{&d.force, &d.deleteBranch, &d.remember, &d.cancel, &d.ok}
-		}
-		if d.confirm.branch {
-			return []event.Tag{&d.deleteBranch, &d.cancel, &d.ok}
-		}
-		if d.confirm.dontAsk != nil {
-			return []event.Tag{&d.dontAsk, &d.cancel, &d.ok}
-		}
-		if d.confirm.other != "" {
-			return []event.Tag{&d.other, &d.cancel, &d.ok}
-		}
-		return []event.Tag{&d.cancel, &d.ok}
-	case dialogSandboxMove:
-		if d.move.stop {
+		return append(head, &d.agent.Cmd, &d.agent.Dir.Ed, &d.agent.Run)
+	case uiview.DialogConfirm:
+		if d.confirm.Native {
+			if d.confirm.Other != "" {
+				return []event.Tag{&d.other, &d.cancel, &d.ok}
+			}
 			return []event.Tag{&d.cancel, &d.ok}
 		}
-		return []event.Tag{&d.cancel, &d.move.keep, &d.ok}
-	case dialogPush:
-		return []event.Tag{&d.cancel, &d.push.createPR, &d.ok}
-	case dialogMark:
-		if c := d.mark.choices[d.mark.choice]; c.custom {
-			return []event.Tag{&d.mark.custom, &d.cancel, &d.ok}
+		targets := make([]event.Tag, 0, len(d.ticks)+4)
+		for i := range d.ticks {
+			targets = append(targets, &d.ticks[i])
 		}
-		return []event.Tag{&d.cancel, &d.ok}
+		if d.confirm.Branch {
+			targets = append(targets, &d.deleteBranch)
+		}
+		targets = append(targets, &d.cancel, &d.ok)
+		if d.confirm.Other != "" {
+			targets = append(targets, &d.okMore)
+		}
+		return targets
+	case uiview.DialogSandboxMove:
+		if d.move.Stop {
+			return []event.Tag{&d.cancel, &d.ok}
+		}
+		return []event.Tag{&d.cancel, &d.ok, &d.okMore}
+	case uiview.DialogPush:
+		return []event.Tag{&d.cancel, &d.push.CreatePR, &d.ok}
+	case uiview.DialogMark:
+		var targets []event.Tag
+		if c := d.mark.choices[d.mark.choice]; c.custom {
+			targets = append(targets, &d.mark.custom)
+		}
+		if d.mark.takesCommand() {
+			targets = append(targets, &d.mark.command)
+		}
+		return append(targets, &d.cancel, &d.ok)
 	}
 	return d.prFocusTargets()
 }
 
 func (d *dialogState) id() string {
 	switch d.kind {
-	case dialogNewSpace:
+	case uiview.DialogNewSpace:
 		return "new-space"
-	case dialogSpaceSettings:
+	case uiview.DialogSpaceSettings:
 		return "space-settings"
-	case dialogConfirm:
+	case uiview.DialogConfirm:
 		return "confirm"
-	case dialogCreatePR:
+	case uiview.DialogCreatePR:
 		return "create-pr"
-	case dialogGitHubLogin:
+	case uiview.DialogGitHubLogin:
 		return "github-login"
-	case dialogMark:
+	case uiview.DialogMark:
 		return "mark-files"
-	case dialogSandboxPlan:
+	case uiview.DialogSandboxPlan:
 		return "sandbox-plan"
-	case dialogMCPCalls:
+	case uiview.DialogMCPCalls:
 		return "mcp-calls"
-	case dialogSandboxMove:
-		if d.move.stop {
+	case uiview.DialogSandboxMove:
+		if d.move.Stop {
 			return "vm-stop"
 		}
 		return "sandbox-move"
-	case dialogPush:
+	case uiview.DialogPush:
 		return "push"
-	case dialogMoveChanges:
+	case uiview.DialogMoveChanges:
 		return "move-changes"
+	case uiview.DialogAddRemote:
+		return "add-remote"
 	}
 	return ""
 }
 
 func (d *dialogState) title() string {
 	switch d.kind {
-	case dialogNewSpace:
+	case uiview.DialogNewSpace:
 		return "New Space"
-	case dialogSpaceSettings:
+	case uiview.DialogSpaceSettings:
 		return "Space Settings"
-	case dialogConfirm:
-		return d.confirm.title
-	case dialogCreatePR:
+	case uiview.DialogConfirm:
+		return d.confirm.Title
+	case uiview.DialogCreatePR:
 		return "Create Pull Request"
-	case dialogGitHubLogin:
+	case uiview.DialogGitHubLogin:
 		return "Sign In to GitHub"
-	case dialogMark:
+	case uiview.DialogMark:
 		return d.mark.title()
-	case dialogSandboxPlan:
+	case uiview.DialogSandboxPlan:
 		return "Sandbox Commands"
-	case dialogMCPCalls:
+	case uiview.DialogMCPCalls:
 		return d.heading
-	case dialogSandboxMove:
-		return d.move.title()
-	case dialogPush:
+	case uiview.DialogSandboxMove:
+		return d.move.Title()
+	case uiview.DialogPush:
 		return "Push Commits"
-	case dialogMoveChanges:
+	case uiview.DialogMoveChanges:
 		if d.mc.into {
 			return "Move Changes to Another Worktree"
 		}
 		return "Move Changes to a New Worktree"
+	case uiview.DialogAddRemote:
+		return "Add Remote"
 	}
 	return ""
 }
@@ -604,113 +613,53 @@ func (d *dialogState) title() string {
 func (u *UI) dialogBody(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
 	switch d.kind {
-	case dialogNewSpace:
-		return u.newSpaceSheet(gtx, d)
-	case dialogConfirm:
-		var indent unit.Dp
-		if d.confirm.warns() {
-			indent = 48
-		}
+	case uiview.DialogNewSpace:
+		return u.NewSpaceSheet(gtx, d)
+	case uiview.DialogConfirm:
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				message := layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSize, theme.Text, d.confirm.message)
-					l.MaxLines = 0
-					return l.Layout(gtx)
-				})
-				if !d.confirm.warns() {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, message)
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Rigid(u.area("confirm:warning", func(gtx layout.Context) layout.Dimensions {
-						return u.warningTriangle(gtx, gtx.Dp(32))
-					})),
-					hspace(16),
-					message,
-				)
+				l := u.Label(theme.FontUI, theme.TextSize, theme.Text, d.confirm.Message)
+				l.MaxLines = 0
+				return l.Layout(gtx)
 			}),
 		}
-		if d.confirm.aside != "" {
-			children = append(children, vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSize, theme.TextDim, d.confirm.aside)
-					l.MaxLines = 0
-					return labelledBox("confirm:aside", l.Layout)(gtx)
-				})
+		if d.confirm.Quoted != "" {
+			children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.quoteBox(gtx, "confirm:quote", d.confirm.Quote, d.confirm.Quoted, theme.TextDim)
 			}))
 		}
-		if d.confirm.quoted != "" {
-			children = append(children, vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.quoteBox(gtx, "confirm:quote", d.confirm.quote, d.confirm.quoted, theme.TextDim)
-			}))
-		}
-		if len(d.confirm.list) > 0 {
-			children = append(children, vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.confirmList(gtx, d.confirm.list)
-				})
-			}))
-		}
-		if d.confirm.note != nil {
-			if note := d.confirm.note(d.force.Value); note != "" {
-				colour := theme.CheckPending
-				if d.force.Value {
-					colour = theme.Danger
-				}
-				children = append(children, vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSize, colour, note)
-						l.MaxLines = 0
-						return labelledBox("confirm:dirty-note", l.Layout)(gtx)
-					})
-				}))
-			}
-		}
-		if d.confirm.worktree {
-			children = append(children,
-				vspace(12),
-				layout.Rigid(u.checkbox("checkbox:force", &d.force, "Force: discard uncommitted changes")),
-				vspace(4),
-				layout.Rigid(u.checkbox("checkbox:delete-branch", &d.deleteBranch, "Delete the branch too")),
-				vspace(12),
-				layout.Rigid(u.checkbox("checkbox:remember", &d.remember, "Remember these options")),
-			)
-		}
-		if d.confirm.branch {
-			children = append(children, vspace(12), layout.Rigid(u.checkbox("checkbox:delete-branch", &d.deleteBranch, "Delete the branch too")))
-		}
-		if d.confirm.dontAsk != nil {
-			children = append(children, vspace(12), layout.Rigid(u.checkbox("checkbox:dont-ask", &d.dontAsk, "Don't ask again")))
-		}
-		if len(d.confirm.list) == 0 {
+		if len(d.confirm.List) == 0 {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
-		return u.scrolled(gtx, &d.bodyList, func(gtx layout.Context) layout.Dimensions {
+		children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.ConfirmList(gtx, d.confirm.List)
+		}))
+		return u.Scrolled(gtx, &d.bodyList, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
-	case dialogCreatePR:
+	case uiview.DialogCreatePR:
 		return u.createPRBody(gtx)
-	case dialogGitHubLogin:
+	case uiview.DialogGitHubLogin:
 		return u.loginBody(gtx)
-	case dialogMark:
+	case uiview.DialogMark:
 		return u.markBody(gtx)
-	case dialogSandboxPlan:
-		return u.sandboxPlanBody(gtx)
-	case dialogMCPCalls:
-		return u.mcpCallsBody(gtx)
-	case dialogSandboxMove:
-		return u.sandboxMoveBody(gtx)
-	case dialogPush:
-		return u.pushBody(gtx)
-	case dialogMoveChanges:
+	case uiview.DialogSandboxPlan:
+		return u.SandboxPlanBody(gtx)
+	case uiview.DialogMCPCalls:
+		return u.McpCallsBody(gtx)
+	case uiview.DialogPush:
+		return u.PushBody(gtx)
+	case uiview.DialogMoveChanges:
 		return u.moveBody(gtx)
+	case uiview.DialogAddRemote:
+		return u.addRemoteBody(gtx)
 	}
 	return layout.Dimensions{}
 }
 
-func (u *UI) checkbox(id string, b *widget.Bool, label string) layout.Widget {
-	return u.area(id, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.th.Theme, b, label)
+func (u *UI) Checkbox(id string, b *widget.Bool, label string) layout.Widget {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		cb := material.CheckBox(u.Th.Theme, b, label)
 		cb.Color = theme.Text
 		cb.IconColor = theme.TextDim
 		if b.Value {
@@ -722,16 +671,16 @@ func (u *UI) checkbox(id string, b *widget.Bool, label string) layout.Widget {
 	})
 }
 
-func (u *UI) checkboxGreyed(id string, on bool, label string) layout.Widget {
-	ic, state := u.th.Theme.Icon.CheckBoxUnchecked, "off"
+func (u *UI) CheckboxGreyed(id string, on bool, label string) layout.Widget {
+	ic, state := u.Th.Theme.Icon.CheckBoxUnchecked, "off"
 	if on {
-		ic, state = u.th.Theme.Icon.CheckBoxChecked, "on"
+		ic, state = u.Th.Theme.Icon.CheckBoxChecked, "on"
 	}
-	return u.area(id, labelledBox(id+":"+state, func(gtx layout.Context) layout.Dimensions {
+	return u.Area(id, kit.LabelledBox(id+":"+state, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(sbIcon(ic, theme.TextFaint, 16)),
-			hspace(6),
-			layout.Rigid(u.label(theme.FontUI, theme.TextSize, theme.TextFaint, label).Layout),
+			layout.Rigid(uiview.SbIcon(ic, theme.TextFaint, 16)),
+			kit.Hspace(6),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, label).Layout),
 		)
 	}))
 }
@@ -741,10 +690,10 @@ func (u *UI) checkboxOver(id string, b *widget.Bool, some bool, label string) la
 	if some && !b.Value {
 		state = "some"
 	}
-	return u.area(id, labelledBox(id+":"+state, func(gtx layout.Context) layout.Dimensions {
-		th := *u.th.Theme
+	return u.Area(id, kit.LabelledBox(id+":"+state, func(gtx layout.Context) layout.Dimensions {
+		th := *u.Th.Theme
 		if state == "some" {
-			th.Icon.CheckBoxUnchecked = u.icons.mixed
+			th.Icon.CheckBoxUnchecked = u.icons.Mixed
 		}
 		cb := material.CheckBox(&th, b, label)
 		cb.Color = theme.Text
@@ -758,10 +707,10 @@ func (u *UI) checkboxOver(id string, b *widget.Bool, some bool, label string) la
 	}))
 }
 
-func (u *UI) radio(id string, e *widget.Enum, key, label string) layout.Widget {
-	return u.area(id, func(gtx layout.Context) layout.Dimensions {
+func (u *UI) Radio(id string, e *widget.Enum, key, label string) layout.Widget {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(e.Value == key).Add(gtx.Ops)
-		rb := material.RadioButton(u.th.Theme, e, key, label)
+		rb := material.RadioButton(u.Th.Theme, e, key, label)
 		rb.Color = theme.Text
 		rb.IconColor = theme.TextDim
 		if e.Value == key {
@@ -773,59 +722,55 @@ func (u *UI) radio(id string, e *widget.Enum, key, label string) layout.Widget {
 	})
 }
 
-func expandHomeUI(home, p string) string {
-	if home != "" && (p == "~" || strings.HasPrefix(p, "~/")) {
-		return filepath.Join(home, strings.TrimPrefix(p, "~"))
-	}
-	return p
-}
-
 func (u *UI) dialogButtons(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
-	if d.kind == dialogPush {
-		return u.pushDialogButtons(gtx)
+	if d.kind == uiview.DialogPush {
+		return u.PushDialogButtons(gtx)
 	}
 	okLabel, danger := "Create", false
-	off, why := false, ""
+	off, why, tip := false, "", ""
 	switch d.kind {
-	case dialogConfirm:
-		okLabel, danger = d.confirm.action, d.confirm.warns()
-	case dialogNewSpace:
-		why = u.newSpaceWhy(d)
+	case uiview.DialogConfirm:
+		okLabel, danger = d.confirm.Action, d.confirm.Warns()
+	case uiview.DialogNewSpace:
+		why = u.NewSpaceWhy(d)
 		off = why != ""
-		if name := u.newSpaceName(d); name != "" {
+		if name := u.NewSpaceName(d); name != "" {
 			okLabel = "Create " + name
 		}
-	case dialogMark:
+	case uiview.DialogMark:
 		okLabel = u.markOKLabel(&d.mark)
-	case dialogMoveChanges:
+	case uiview.DialogMoveChanges:
 		okLabel = u.moveOKLabel(d)
-	case dialogSandboxPlan, dialogMCPCalls:
-		okLabel = "Close"
-	case dialogSandboxMove:
-		okLabel = "Restart Them in " + d.move.to.Name()
-		if d.move.stop {
-			okLabel, danger = "Stop the VM", true
+	case uiview.DialogAddRemote:
+		okLabel = "Add Remote"
+		var field string
+		why, field = u.addRemoteWhy(d)
+		off = why != ""
+		if field != "" {
+			why, tip = "", why
 		}
-	case dialogCreatePR:
+	case uiview.DialogSandboxPlan, uiview.DialogMCPCalls:
 		okLabel = "Close"
-	case dialogGitHubLogin:
+	case uiview.DialogCreatePR:
+		okLabel = "Close"
+	case uiview.DialogGitHubLogin:
 		okLabel = "Copy Code and Open GitHub"
 		if u.pulls != nil && u.pulls.GitHubAuth().Device == nil {
 			okLabel = "Try Again"
 		}
 	}
-	apart := d.kind == dialogConfirm && d.confirm.other != "" && d.confirm.otherApart
+	apart := d.kind == uiview.DialogConfirm && d.confirm.Other != "" && d.confirm.OtherApart
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if d.kind == dialogNewSpace {
-				return u.newSpaceFootLinks(gtx, d)
+			if d.kind == uiview.DialogNewSpace {
+				return u.NewSpaceFootLinks(gtx, d)
 			}
 			if !apart {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &d.other, "btn:other", d.confirm.other, false)
+				return u.Button(gtx, &d.other, "btn:other", d.confirm.Other, false)
 			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -834,52 +779,40 @@ func (u *UI) dialogButtons(gtx layout.Context) layout.Dimensions {
 				return dims
 			}
 			if why != "" {
-				return fill(layout.Inset{Right: theme.Pad}.Layout(gtx, u.area("dialog:why", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, why).Layout)))
+				return fill(layout.Inset{Right: theme.Pad}.Layout(gtx, u.Area("dialog:why", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, why).Layout)))
 			}
-			if !d.destructive() {
-				return fill(layout.Dimensions{})
-			}
-			hint := "↩ Cancel · " + keymap.Chord{Mods: key.ModShortcut, Name: key.NameReturn}.String() + " " + okLabel
-			return fill(u.area("dialog:keys", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint).Layout)(gtx))
+			return fill(layout.Dimensions{})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if d.kind != dialogConfirm || d.confirm.other == "" || apart {
+			if d.kind != uiview.DialogConfirm || d.confirm.Other == "" || apart {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &d.other, "btn:other", d.confirm.other, false)
+				return u.Button(gtx, &d.other, "btn:other", d.confirm.Other, false)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if d.kind == dialogMCPCalls {
+			if d.kind == uiview.DialogMCPCalls {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.button(gtx, &d.cancel, "btn:cancel", "Cancel", false)
+				return u.Button(gtx, &d.cancel, "btn:cancel", "Cancel", false)
 			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if d.kind == dialogSandboxMove && !d.move.stop {
-				return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &d.move.keep, "btn:keep-running", "Keep Them Running", false)
-				})
-			}
-			return layout.Dimensions{}
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if danger {
-				return u.dangerButton(gtx, &d.ok, "btn:ok", okLabel)
+				return u.DangerButton(gtx, &d.ok, "btn:ok", okLabel)
 			}
 			if off {
-				return u.disabledButton(gtx, "btn:ok", okLabel, upperFirst(why))
+				return u.DisabledButton(gtx, "btn:ok", okLabel, cmp.Or(tip, uiview.UpperFirst(why)))
 			}
-			if d.kind == dialogMark && !d.mark.ready() {
-				return u.disabledButton(gtx, "btn:ok", okLabel, d.mark.notReadyWhy())
+			if d.kind == uiview.DialogMark && !d.mark.ready() {
+				return u.DisabledButton(gtx, "btn:ok", okLabel, d.mark.notReadyWhy())
 			}
-			if d.kind == dialogMoveChanges && !u.moveReady(d) {
-				return u.disabledButton(gtx, "btn:ok", okLabel, u.moveNotReadyWhy(d))
+			if d.kind == uiview.DialogMoveChanges && !u.moveReady(d) {
+				return u.DisabledButton(gtx, "btn:ok", okLabel, u.moveNotReadyWhy(d))
 			}
-			return u.button(gtx, &d.ok, "btn:ok", okLabel, true)
+			return u.Button(gtx, &d.ok, "btn:ok", okLabel, true)
 		}),
 	)
 }
@@ -887,138 +820,76 @@ func (u *UI) dialogButtons(gtx layout.Context) layout.Dimensions {
 func (u *UI) submitDialog() {
 	d := u.dialog
 	switch d.kind {
-	case dialogPush:
-		u.submitPush()
+	case uiview.DialogPush:
+		u.SubmitPush()
 		return
-	case dialogNewSpace:
-		u.createDraft(d)
+	case uiview.DialogNewSpace:
+		u.CreateDraft(d)
 		return
-	case dialogSpaceSettings:
-		u.flushSettings()
+	case uiview.DialogSpaceSettings:
+		u.FlushSettings()
 		return
-	case dialogSandboxMove:
-		u.answerSandboxMove(true)
+	case uiview.DialogSandboxMove:
+		u.AnswerSandboxMove(true)
 		return
-	case dialogCreatePR:
+	case uiview.DialogCreatePR:
 		if !u.submitCreatePR() {
 			return
 		}
-	case dialogGitHubLogin:
+	case uiview.DialogGitHubLogin:
 		return
-	case dialogMark:
+	case uiview.DialogMark:
 		if !u.submitMark() {
 			return
 		}
-	case dialogMoveChanges:
+	case uiview.DialogMoveChanges:
 		if !u.submitMove() {
 			return
 		}
-	case dialogConfirm:
-		if d.confirm.dontAsk != nil && d.dontAsk.Value {
-			d.confirm.dontAsk()
+	case uiview.DialogAddRemote:
+		if !u.submitAddRemote() {
+			return
 		}
-		if d.confirm.do != nil {
-			d.confirm.do()
+	case uiview.DialogConfirm:
+		if _, ready := d.confirmAction(d.confirm); !ready {
+			return
 		}
-		for _, cmd := range append([]core.Command{d.confirm.cmd}, d.confirm.also...) {
+		if d.confirm.Do != nil {
+			d.confirm.Do()
+		}
+		cmds := make([]core.Command, 0, len(d.confirm.Rows)+1+len(d.confirm.Also))
+		i := 0
+		for _, r := range d.confirm.Rows {
+			if !r.Tick {
+				continue
+			}
+			if i < len(d.ticks) && d.ticks[i].Value && r.Cmd != nil {
+				cmds = append(cmds, r.Cmd)
+			}
+			i++
+		}
+		cmds = append(append(cmds, d.confirm.Cmd), d.confirm.Also...)
+		for _, cmd := range cmds {
 			if cmd == nil {
 				continue
 			}
-			if rm, ok := cmd.(core.RemoveWorktree); ok && d.confirm.worktree {
-				rm.Force, rm.DeleteBranch, rm.Remember = d.force.Value, d.deleteBranch.Value, d.remember.Value
-				cmd = rm
-			} else if ok && d.confirm.branch {
+			if rm, ok := cmd.(core.RemoveWorktree); ok && d.confirm.Branch {
 				rm.DeleteBranch = d.deleteBranch.Value
 				cmd = rm
 			}
 			u.sink.Push(cmd)
 		}
-		if d.confirm.after != nil {
-			u.sink.Push(d.confirm.after)
+		if d.confirm.After != nil {
+			u.sink.Push(d.confirm.After)
 		}
 	}
-	u.closeDialog()
-	if d.kind == dialogConfirm && d.confirm.afterClose != nil {
-		d.confirm.afterClose()
+	u.CloseDialog()
+	if d.kind == uiview.DialogConfirm && d.confirm.AfterClose != nil {
+		d.confirm.AfterClose()
 	}
 }
 
-func (u *UI) spaceFormsChanged(d *dialogState) bool {
-	sp, ok := u.state.Space(d.target)
-	if !ok {
-		return false
-	}
-	d.followSaveFor()
-	return d.agent.changed() || d.agent.accountChanged() || len(d.review.commands(sp.ID)) > 0 ||
-		len(d.sandbox.commands(sp.ID)) > 0 || len(d.worktrees.commands(sp.Path)) > 0 ||
-		len(d.mcp.commands(u.state, sp, d.saveFor.project)) > 0 || len(d.github.commands(sp.ID)) > 0 ||
-		d.agentTools.Value != d.agentToolsWas
-}
-
-func (u *UI) saveSpaceForms(d *dialogState, stay bool) bool {
-	f := &d.agent
-	d.followSaveFor()
-	if !d.sandbox.ready() {
-		return false
-	}
-	if !f.valid() {
-		return false
-	}
-	sp, ok := u.state.Space(d.target)
-	if !ok {
-		return true
-	}
-	cmds := u.spaceFormCommands(d)
-	if m, ask := u.strandedMove(sp, d.sandbox.sb, cmds); ask {
-		u.askSandboxMove(m, d, stay)
-		return false
-	}
-	for _, c := range cmds {
-		u.sink.Push(c)
-	}
-	if !d.isDraft() {
-		d.mcp.saved()
-	}
-	deepCopy(d.sandbox.sb, &d.sandbox.loaded)
-	d.sandbox.grants = nil
-	d.agent.settle()
-	d.review.settle()
-	d.worktrees.loaded = d.worktrees.value()
-	d.github.loaded = cloneGrantRows(d.github.rows)
-	d.agentToolsWas = d.agentTools.Value
-	d.unsaved = false
-	return true
-}
-
-func (u *UI) spaceFormCommands(d *dialogState) []core.Command {
-	f := &d.agent
-	d.followSaveFor()
-	sp, ok := u.state.Space(d.target)
-	if !ok {
-		return nil
-	}
-	var cmds []core.Command
-	if f.changed() {
-		cmds = append(cmds, f.save(sp.Path))
-	}
-	if f.accountChanged() {
-		cmds = append(cmds, f.accountCommand(u))
-	}
-	if f.spaceID != "" && f.runChanged() {
-		cmds = append(cmds, f.runCommand())
-	}
-	cmds = append(cmds, d.review.commands(sp.ID)...)
-	cmds = append(cmds, d.sandbox.commands(sp.ID)...)
-	cmds = append(cmds, d.worktrees.commands(sp.Path)...)
-	cmds = append(cmds, d.mcp.commands(u.state, sp, d.saveFor.project)...)
-	cmds = append(cmds, d.github.commands(sp.ID)...)
-	if d.agentTools.Value != d.agentToolsWas {
-		cmds = append(cmds, core.SetSpaceAgentTools{SpaceID: sp.ID, Off: !d.agentTools.Value})
-	}
-	return cmds
-}
-
-func (u *UI) field(id, label string, ed *widget.Editor, hint string, readOnly bool) layout.Widget {
+func (u *UI) Field(id, label string, ed *widget.Editor, hint string, readOnly bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		gap := unit.Dp(4)
 		if label == "" {
@@ -1029,9 +900,9 @@ func (u *UI) field(id, label string, ed *widget.Editor, hint string, readOnly bo
 				if label == "" {
 					return layout.Dimensions{}
 				}
-				return u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, label).Layout(gtx)
+				return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, label).Layout(gtx)
 			}),
-			vspace(gap),
+			kit.Vspace(gap),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				focused := gtx.Source.Focused(ed)
 				border, fill := theme.BorderLight, theme.Bg
@@ -1041,70 +912,51 @@ func (u *UI) field(id, label string, ed *widget.Editor, hint string, readOnly bo
 				if readOnly {
 					fill = theme.SurfaceRaised
 				}
-				return u.inputBox(gtx, border, fill, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					es := u.editor(ed, hint)
-					es.Font = theme.FontMono
-					es.TextSize = theme.TextSize
-					es.Color = theme.Text
-					es.HintColor = theme.TextFaint
-					es.SelectionColor = theme.TextSelection
-					return u.area(id, es.Layout)(gtx)
-				})
+				return u.InputBox(gtx, border, fill, u.fieldEditor(id, ed, hint, theme.TextSize))
 			}),
 		)
 	}
 }
 
-func (u *UI) inputBox(gtx layout.Context, border, fill colour, content layout.Widget) layout.Dimensions {
-	h := gtx.Dp(28)
-	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
-			fillRoundRect(gtx, gtx.Constraints.Min, fill, gtx.Dp(theme.Radius))
-			u.strokes.rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, border)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.Y = 0
-				return layout.Inset{Left: 8, Right: 8}.Layout(gtx, content)
-			})
-		},
-	)
+func (u *UI) RowField(id string, ed *widget.Editor, hint string, readOnly bool) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		border, fill := theme.BorderLight, theme.Bg
+		if gtx.Source.Focused(ed) {
+			border = theme.Accent
+		}
+		if readOnly {
+			fill = theme.SurfaceRaised
+		}
+		return u.rowFieldFrame(gtx, border, fill, u.fieldEditor(id, ed, hint, theme.TextSizeMono))
+	}
 }
 
-func (u *UI) surface(gtx layout.Context, radius int, content layout.Widget) layout.Dimensions {
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			r := image.Rectangle{Max: gtx.Constraints.Min}
-			for i := 1; i <= 4; i++ {
-				sr := r.Add(image.Pt(0, 4*i)).Inset(-2 * i)
-				fillRoundRectAt(gtx, sr, theme.Shadow, radius+i)
-			}
-			rr := clip.RRect{Rect: r, SE: radius, SW: radius, NE: radius, NW: radius}
-			fillRoundRectAt(gtx, r, theme.Popup, radius)
-			u.strokes.rrect(gtx, rr.Rect, radius, 1, theme.BorderLight)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		content,
-	)
+func (u *UI) fieldEditor(id string, ed *widget.Editor, hint string, size unit.Sp) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		es := u.Editor(ed, hint)
+		es.Font = theme.FontMono
+		es.TextSize = size
+		es.Color = theme.Text
+		es.HintColor = theme.TextFaint
+		es.SelectionColor = theme.TextSelection
+		return u.Area(id, es.Layout)(gtx)
+	}
 }
 
 func (u *UI) scrim(gtx layout.Context, size image.Point) {
 	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: size}.Op())
-	u.area("dialog:scrim", func(gtx layout.Context) layout.Dimensions {
+	u.Area("dialog:scrim", func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: size}
 	})(gtx)
 }
 
-func (u *UI) dangerButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+func (u *UI) DangerButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
 	u.dangerIDs = append(u.dangerIDs, id)
-	return u.buttonWith(gtx, c, id, buttonDanger, buttonRegular, u.buttonLabel(buttonRegular, label))
+	return u.ButtonWith(gtx, c, id, kit.ButtonDanger, kit.ButtonRegular, u.ButtonLabel(kit.ButtonRegular, label))
 }
 
-func (u *UI) warningTriangle(gtx layout.Context, size int) layout.Dimensions {
+func (u *UI) WarningTriangle(gtx layout.Context, size int) layout.Dimensions {
 	var p clip.Path
 	p.Begin(gtx.Ops)
 	p.MoveTo(f32Pt(size/2, 2))
@@ -1113,13 +965,13 @@ func (u *UI) warningTriangle(gtx layout.Context, size int) layout.Dimensions {
 	p.Close()
 	paint.FillShape(gtx.Ops, theme.Danger, clip.Outline{Path: p.End()}.Op())
 	bar := image.Rect(size/2-1, size/3, size/2+1, size*2/3)
-	fillRectAt(gtx, bar, theme.TextOnAccent)
-	fillRectAt(gtx, image.Rect(size/2-1, size*2/3+3, size/2+1, size*2/3+5), theme.TextOnAccent)
+	kit.FillRectAt(gtx, bar, theme.TextOnAccent)
+	kit.FillRectAt(gtx, image.Rect(size/2-1, size*2/3+3, size/2+1, size*2/3+5), theme.TextOnAccent)
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 
 func (u *UI) layoutSettingsModal(gtx layout.Context) {
-	u.withProposal(func() { u.layoutSettingsModalIn(gtx) })
+	u.WithProposal(func() { u.layoutSettingsModalIn(gtx) })
 }
 
 func (u *UI) layoutSettingsModalIn(gtx layout.Context) {
@@ -1145,19 +997,19 @@ func (u *UI) layoutSettingsModalIn(gtx layout.Context) {
 	g := gtx
 	g.Constraints = layout.Exact(free.Size())
 	dims := layout.Center.Layout(g, func(gtx layout.Context) layout.Dimensions {
-		d := u.surface(gtx, 6, u.area("dialog:settings", u.layoutSettingsDialog))
-		u.settings.win.shownAt = image.Rectangle{Max: d.Size}
+		d := u.Surface(gtx, 6, u.Area("dialog:settings", u.LayoutSettingsDialog))
+		u.Settings.Win.ShownAt = image.Rectangle{Max: d.Size}
 		return d
 	})
 	at.Pop()
-	u.settings.win.shownAt = u.settings.win.shownAt.Add(free.Min).Add(image.Pt((dims.Size.X-u.settings.win.shownAt.Dx())/2, (dims.Size.Y-u.settings.win.shownAt.Dy())/2))
+	u.Settings.Win.ShownAt = u.Settings.Win.ShownAt.Add(free.Min).Add(image.Pt((dims.Size.X-u.Settings.Win.ShownAt.Dx())/2, (dims.Size.Y-u.Settings.Win.ShownAt.Dy())/2))
 	stack.Pop()
 	call := macro.Stop()
-	if !u.settingsOpen() && u.dialog.kind == dialogNone {
+	if !u.SettingsOpen() && u.dialog.kind == uiview.DialogNone {
 		return
 	}
 	op.Defer(gtx.Ops, call)
-	if u.dialog.kind == dialogSettings {
-		u.layoutCapture(gtx)
+	if u.dialog.kind == uiview.DialogSettings {
+		u.LayoutCapture(gtx)
 	}
 }

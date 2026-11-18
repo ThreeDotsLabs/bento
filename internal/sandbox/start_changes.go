@@ -121,8 +121,37 @@ var startParts = func() []presetPart {
 			means:   func(t core.SandboxType, _ core.Sandbox) bool { return t.Containers() },
 			atStart: eq})
 	}
+	{
+		eq, cp := field(func(s *core.Sandbox) *core.OtherSpaces { return &s.OtherSpaces })
+		add(presetPart{opt: OptTools, label: "Your other spaces' files", keys: []string{"sandbox.other-spaces.*"}, equal: eq, copy: cp,
+			words:   OtherFilesWords,
+			means:   func(t core.SandboxType, _ core.Sandbox) bool { return t.Containers() },
+			atStart: func(a, b core.Sandbox) bool { return OtherFilesWords(a) == OtherFilesWords(b) }})
+	}
 	return out
 }()
+
+func OtherFilesWords(sb core.Sandbox) string {
+	o := sb.OtherSpaces
+	var read, not []string
+	for _, f := range o.Folders() {
+		if o.Spaces[f].Read {
+			read = append(read, f)
+		} else {
+			not = append(not, f)
+		}
+	}
+	if o.Every.Read {
+		if len(not) == 0 {
+			return "Every other space's"
+		}
+		return "Every other space's but " + strings.Join(not, ", ")
+	}
+	if len(read) == 0 {
+		return "None"
+	}
+	return strings.Join(read, ", ")
+}
 
 func ToolchainWords(m map[string]string) string {
 	if len(m) == 0 {
@@ -153,7 +182,11 @@ func StartChanges(had, now core.Sandbox) []Change {
 			if equal(had, now) || !p.meansIn(now.Type, now) {
 				continue
 			}
-			out = append(out, Change{Opt: p.opt, Label: p.label, Keys: p.keys, Before: p.words(had), After: p.words(now)})
+			c := Change{Opt: p.opt, Label: p.label, Keys: p.keys, Before: p.words(had), After: p.words(now)}
+			if items, ok := startItems[p.label]; ok {
+				c.Items = items(had, now)
+			}
+			out = append(out, c)
 		}
 	}
 	return out

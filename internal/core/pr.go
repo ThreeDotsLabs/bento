@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -115,7 +116,10 @@ type SelectPRFile struct {
 	Browse     bool
 }
 
-type RefreshPRs struct{ WorktreeID ID }
+type RefreshPRs struct {
+	WorktreeID ID
+	Number     int
+}
 
 type PRActionKind string
 
@@ -132,6 +136,7 @@ const (
 	PRAutoMergeOff   PRActionKind = "autoMergeOff"
 	PRUpdateBranch   PRActionKind = "updateBranch"
 	PRReady          PRActionKind = "ready"
+	PRToDraft        PRActionKind = "toDraft"
 	PRRebaseStack    PRActionKind = "rebaseStack"
 	PRStackWith      PRActionKind = "stackWith"
 	PRUnstack        PRActionKind = "unstack"
@@ -155,6 +160,11 @@ type PRAction struct {
 	Title      string
 	Head       string
 	Reviewers  []string
+	Files      []PostedFile
+}
+
+type PostedFile struct {
+	Name, Path string
 }
 
 type CreatePR struct {
@@ -215,7 +225,10 @@ type PROpened struct {
 
 type PRChanged struct{ WorktreeID ID }
 
-type PRRefreshRequested struct{ WorktreeID ID }
+type PRRefreshRequested struct {
+	WorktreeID ID
+	Number     int
+}
 
 type PRActionRequested struct{ Action PRAction }
 
@@ -409,7 +422,7 @@ func (a *applier) applyPR(cmd Command) error {
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		a.emit(PRRefreshRequested{c.WorktreeID})
+		a.emit(PRRefreshRequested{WorktreeID: c.WorktreeID, Number: c.Number})
 		return nil
 	case PRAction:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
@@ -569,5 +582,22 @@ func (a *applier) atThread(tabID, at ID, here bool) {
 	}
 	if a.atPlaceOf(tabID) {
 		a.s.Nav.Places[a.s.Nav.Cursor].Anchor = at
+	}
+}
+
+func PastedName(path string, fromClipboard bool, taken func(string) bool) string {
+	ext := strings.ToLower(filepath.Ext(path))
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	for n := 1; ; n++ {
+		name := base + ext
+		switch {
+		case fromClipboard:
+			name = fmt.Sprintf("pasted-%d%s", n, ext)
+		case n > 1:
+			name = fmt.Sprintf("%s-%d%s", base, n, ext)
+		}
+		if !taken(name) {
+			return name
+		}
 	}
 }

@@ -153,7 +153,7 @@ func (a *App) tickVMs(now time.Time) {
 	}
 	r.seeded = true
 	for id, at := range r.used {
-		if slices.ContainsFunc(a.State.ClosedSpaces, func(c core.ClosedSpace) bool { return c.Space.ID == id }) {
+		if slices.ContainsFunc(a.State.ClosedSpaces, func(c core.ClosedSpace) bool { return c.Space.ID == id && !c.Final }) {
 			r.used[id] = now
 			continue
 		}
@@ -296,10 +296,23 @@ func (a *App) vmBase(s *sandboxStart) []vm.Mount {
 		}
 	}
 	if h, err := a.Files.UserHomeDir(); err == nil {
-		add(filepath.Join(h, ".agents", "skills"), false)
+		add(filepath.Join(h, ".agents", "skills"), s.sb.Skills == core.SkillsWrite)
+		if s.sb.Skills == core.SkillsWrite {
+			for _, f := range skillsFolders(a.Files, s.agentKind(), claudeHome, a.terminalCodexHome(), h) {
+				add(f.Source, true)
+				for _, l := range f.Links {
+					add(l.Source, true)
+				}
+			}
+		}
 	}
 	for _, m := range s.sb.Mounts {
 		add(expandPath(a.Files, m.Source), !m.ReadOnly)
+	}
+	for _, o := range s.otherFiles {
+		for _, p := range o.Paths {
+			add(p, false)
+		}
 	}
 	return out
 }
@@ -372,8 +385,8 @@ func (a *App) vmCover(ctx context.Context, s *sandboxStart, plan sandbox.Plan) (
 	have := l.Remembered(name)
 	need := vmNeeds(a.Files, plan)
 	all := vm.Cover(have, need)
-	if len(all) > len(have) && s.vmBusy && s.integ != "" {
-		plan = withoutShellIntegration(plan)
+	if len(all) > len(have) && s.vmBusy {
+		plan = withoutUnseenSpares(a.Files, plan, have)
 		need = vmNeeds(a.Files, plan)
 		all = vm.Cover(have, need)
 	}
@@ -411,8 +424,10 @@ func vmNeeds(fsys files.FS, plan sandbox.Plan) []vm.Mount {
 	return need
 }
 
-func withoutShellIntegration(plan sandbox.Plan) sandbox.Plan {
-	plan.Mounts = slices.DeleteFunc(slices.Clone(plan.Mounts), func(m sandbox.Mount) bool { return m.Target == sandbox.ShellDir })
+func withoutUnseenSpares(fsys files.FS, plan sandbox.Plan, have []vm.Mount) sandbox.Plan {
+	plan.Mounts = slices.DeleteFunc(slices.Clone(plan.Mounts), func(m sandbox.Mount) bool {
+		return m.Spare && len(vm.Cover(have, vmNeeds(fsys, sandbox.Plan{Mounts: []sandbox.Mount{m}}))) > len(have)
+	})
 	return plan
 }
 

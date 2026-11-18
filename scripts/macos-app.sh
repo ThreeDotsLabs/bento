@@ -36,12 +36,15 @@ iconutil -c icns "$set_" -o "$app/Contents/Resources/icon.icns"
 cp "$bin" "$app/Contents/MacOS/bento"
 
 # Finder starts apps with launchd's bare PATH, where claude, gh, wt and
-# git are missing; a login shell gives the app the terminal's PATH. exec
-# keeps the PID, so the Dock still ties the window to this bundle.
+# git are missing; a login shell gives the app the profile's PATH (brew).
+# Not an interactive one: .zshrc took 0.3-0.5 s before the window, so
+# bento reads it after its first frame and its agents wait for it
+# (app.World.AdoptEnv). exec keeps the PID, so the Dock still ties the
+# window to this bundle.
 cat >"$app/Contents/MacOS/launcher" <<'SH'
 #!/bin/sh
 cd "$HOME"
-exec "${SHELL:-/bin/zsh}" -l -i -c 'exec "$0" "$@"' "$(dirname "$0")/bento" "$@" </dev/null
+exec "${SHELL:-/bin/zsh}" -l -c 'exec "$0" "$@"' "$(dirname "$0")/bento" "$@" </dev/null
 SH
 chmod +x "$app/Contents/MacOS/launcher"
 

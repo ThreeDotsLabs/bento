@@ -35,7 +35,11 @@ type TldrIn struct {
 	GitHubRepo         string
 	OnCreate, OnRemove string
 	Allowed            func(key string) bool
+	Others             []TldrOther
+	Home               string
 }
+
+type TldrOther struct{ Name, Path string }
 
 func ReadTldr(in TldrIn) Tldr {
 	var t Tldr
@@ -82,7 +86,13 @@ func ReadTldr(in TldrIn) Tldr {
 			can("Read "+s.Name, "a secret bento gets on your Mac", "sandbox.secrets.*")
 		}
 		if sb.Home == core.HomeNone {
-			cant("Use your Claude Code setup", "it starts with an empty configuration", "sandbox.home")
+			cant("Use ~/.claude on your Mac", "it starts with an empty config", "sandbox.home")
+		}
+		switch sb.Skills {
+		case core.SkillsWrite:
+			can("Change the skills in your home folder", "~/.claude/skills and where its links lead; Codex: ~/.agents/skills, ~/.codex/skills", "sandbox.skills")
+		case core.SkillsOff:
+			cant("Use the skills in your home folder", "the project's own stay", "sandbox.skills")
 		}
 		if t := toolsWords(sb.Toolchains); t != "" {
 			where := "on Linux"
@@ -106,13 +116,39 @@ func ReadTldr(in TldrIn) Tldr {
 		}
 	}
 
-	switch sb.Tools {
-	case core.ToolsOff:
-		cant("Use bento's tools", "off for this space", "sandbox.tools")
-	case core.ToolsAll:
-		can("Use bento's tools for every space", "read every space's agents, worktrees and pull requests", "sandbox.tools")
+	switch {
+	case sb.Tools == core.ToolsOff:
+		cant("Use bento's MCP", "off for this space: no cards from them (commit, push, pull request, new worktree); they work in their files and terminal only", "sandbox.tools")
+	case !sb.Contains():
+		can("Know and see every space of yours", "with no sandbox of theirs, bento can't hide one from them", "sandbox.other-spaces.*")
 	default:
-		can("Use bento's tools for "+cmpOr(in.Space, "this space"), "other spaces read as not found", "sandbox.tools")
+		every := sb.EveryOther()
+		switch {
+		case every.Read:
+			can("Read the files of your other spaces", "never change them", "sandbox.other-spaces.*")
+		case every.See:
+			can("See what is in progress in your other spaces", "no code", "sandbox.other-spaces.*")
+		case every.Know:
+			can("Know your other spaces exist", "name, folder and repository", "sandbox.other-spaces.*")
+		default:
+			cant("Know your other spaces", "they learn of one only if you name it", "sandbox.other-spaces.*")
+		}
+		for _, o := range in.Others {
+			r := sb.ReachIn(o.Path, in.Home)
+			if !sb.OtherSpaces.OwnIn(o.Path, in.Home) || r == every {
+				continue
+			}
+			switch {
+			case r.Read:
+				can("Read the files of "+o.Name, "never change them", "sandbox.other-spaces.*")
+			case r.See:
+				can("See what is in progress in "+o.Name, "no code", "sandbox.other-spaces.*")
+			case r.Know:
+				can("Know "+o.Name+" exists", "name, folder and repository", "sandbox.other-spaces.*")
+			default:
+				cant("Know "+o.Name, "they learn of it only if you name it", "sandbox.other-spaces.*")
+			}
+		}
 	}
 	if !in.NoGit {
 		asks("Push, open pull requests", "on a card for you", "")

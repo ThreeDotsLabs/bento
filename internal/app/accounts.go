@@ -7,25 +7,36 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 func (a *App) loadSpaceAccounts(now time.Time, sp core.Space, f spacefile.File) {
 	accts := slices.Clone(f.Accounts)
+	for i := range accts {
+		accts[i].Mine = f.IsMine("accounts", accts[i].Name)
+	}
 	hasClaude := slices.ContainsFunc(accts, func(x core.Account) bool { return x.Agent.Name() == string(core.AgentClaude) })
 	if !hasClaude {
 		if legacy, ok := core.LegacySignIn(f.Sandbox, sp.Name); ok {
 			legacy.ID = core.ID("space-" + string(sp.ID) + "-signin")
+			legacy.Mine = f.IsMine("sandbox", "secrets")
 			accts = append(accts, legacy)
 		}
 	}
+	for i := range accts {
+		team := teamAccountText(f, sp.Name, accts[i].Name)
+		accts[i].OverTeam = accts[i].Mine && team != ""
+		seen, ok := sp.AccountsSeen[accts[i].Name]
+		accts[i].TeamChanged = accts[i].OverTeam && ok && seen != team
+	}
 	if !slices.EqualFunc(accts, sp.Accounts, sameAccount) {
 		a.apply(now, core.SetSpaceAccounts{SpaceID: sp.ID, Accounts: accts})
+		a.rebindAccounts()
 	}
 	a.apply(now, core.SetSpaceAccount{SpaceID: sp.ID, Name: f.Account, Mine: f.AccountMine(), FromFile: true})
 }
@@ -34,7 +45,8 @@ func sameAccount(x, y core.Account) bool {
 	x.ID, y.ID, x.SpaceID, y.SpaceID = "", "", "", ""
 	return slices.Equal(x.Sources, y.Sources) && slices.Equal(x.Gets, y.Gets) &&
 		x.Name == y.Name && x.Agent == y.Agent && x.Kind == y.Kind && x.Way == y.Way && x.Value == y.Value &&
-		x.Keep == y.Keep && x.Handover == y.Handover && x.KeyVar == y.KeyVar && x.Gateway == y.Gateway
+		x.Keep == y.Keep && x.Handover == y.Handover && x.KeyVar == y.KeyVar && x.Gateway == y.Gateway &&
+		x.Mine == y.Mine && x.OverTeam == y.OverTeam && x.TeamChanged == y.TeamChanged && x.FromSecret == y.FromSecret
 }
 
 func (a *App) saveSpaceAccount(now time.Time, ev core.SpaceAccountChanged) {
@@ -105,7 +117,10 @@ type AccountsConfig struct {
 	OpenedURL      map[string]string
 	Intercept      func(core.AgentKind) intercept.Provider
 	StallAfter     time.Duration
+	HoldPing       time.Duration
 	SignInProgram  func(core.AgentKind) string
+	TestProgram    func(core.AgentKind) string
+	TestFor        time.Duration
 	SignInDir      string
 	ForgetKeychain func(service string) error
 	APILog         *LineLog

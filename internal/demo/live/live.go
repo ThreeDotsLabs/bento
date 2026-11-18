@@ -26,18 +26,15 @@ type UserApp struct {
 type PlayOpener func(size image.Point, scale float32, user *ui.UI) (*storyboard.Player, error)
 
 type Window struct {
-	User          *ui.UI
-	UserApp       UserApp
-	Icon          paint.ImageOp
-	First         bool
-	after         ui.DemoAction
-	leaving       time.Time
-	sentenceAfter int
-	sentence      bool
-	Sentence      func(space string) string
-	Play          PlayOpener
-	player        *storyboard.Player
-	wantPlay      bool
+	User         *ui.UI
+	UserApp      UserApp
+	Icon         paint.ImageOp
+	First, alone bool
+	leaving      time.Time
+	out          time.Duration
+	Play         PlayOpener
+	player       *storyboard.Player
+	wantPlay     bool
 }
 
 func New(user *ui.UI, userApp UserApp, play PlayOpener) *Window {
@@ -49,13 +46,27 @@ func (w *Window) Playing() bool {
 }
 
 func (w *Window) Watch(now time.Time) {
-	if w.player != nil || w.Play == nil || !w.Offered() {
+	if w.Playing() || w.Play == nil {
 		return
 	}
-	w.wantPlay = true
+	if w.First {
+		w.GoOn(now)
+		return
+	}
+	w.First, w.alone, w.leaving = true, true, now.Add(ui.IconAlone)
 }
 
-func (w *Window) Offered() bool { return w.UserApp.State.Settings.Beta(core.BetaDemo) }
+func (w *Window) Next() {
+	if w.player != nil {
+		w.player.Next()
+	}
+}
+
+func (w *Window) Back() {
+	if w.player != nil {
+		w.player.Back()
+	}
+}
 
 func (w *Window) Recover() { w.User.Recover() }
 
@@ -72,19 +83,11 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 	size := gtx.Constraints.Max
 	if w.wantPlay {
 		w.wantPlay = false
-		if w.Offered() {
-			w.startPlay(gtx)
-		}
-	}
-	if w.First && !w.Offered() {
-		w.skipFirst(now)
+		w.startPlay(gtx)
 	}
 	switch {
 	case w.player != nil:
 		act := w.player.Layout(gtx, w.User)
-		if !w.Offered() && !w.player.Leaving() {
-			act = ui.DemoExit
-		}
 		w.handlePlay(now, act)
 		if w.player == nil {
 			gtx.Execute(op.InvalidateCmd{})
@@ -98,23 +101,27 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 				total = 120 * time.Millisecond
 			}
 			if out >= total {
-				w.First, w.leaving = false, time.Time{}
-				w.Watch(now)
+				w.First, w.alone, w.leaving = false, false, time.Time{}
+				w.wantPlay = w.Play != nil
 				return w.Layout(gtx)
+			}
+			if out < 0 {
+				out = -1
 			}
 			gtx.Execute(op.InvalidateCmd{})
 		}
-		switch w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion()) {
+		w.out = out
+		switch w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion(), w.alone) {
 		case ui.DemoGoOn:
-			if w.leaving.IsZero() {
-				w.leaving = now
-				gtx.Execute(op.InvalidateCmd{})
-			}
-		case ui.DemoNewSpace:
+			w.GoOn(now)
+			gtx.Execute(op.InvalidateCmd{})
+		case ui.DemoSkip:
 			w.skipFirst(now)
+		case ui.DemoExit:
+			w.First, w.alone, w.leaving = false, false, time.Time{}
+			gtx.Execute(op.InvalidateCmd{})
 		}
 	default:
-		w.leaveSentence(now)
 		w.User.Layout(gtx)
 	}
 	return layout.Dimensions{Size: size}
@@ -123,21 +130,7 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 func (w *Window) skipFirst(now time.Time) {
 	w.First, w.leaving = false, time.Time{}
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
-	w.User.OpenNewSpace()
-}
-
-func (w *Window) leaveSentence(now time.Time) {
-	st := w.UserApp.State
-	if !w.sentence || len(st.Spaces) <= w.sentenceAfter {
-		return
-	}
-	w.sentence = false
-	sp := st.Spaces[len(st.Spaces)-1]
-	if a, ok := st.Space(st.ActiveSpaceID); ok {
-		sp = a
-	}
-	_ = w.UserApp.Dispatch(now, core.ConciergeType{Text: w.Sentence(sp.Name), Submit: false})
-	w.User.ShowConcierge()
+	w.User.StartScreenArrives(now)
 }
 
 func (w *Window) Close() {
@@ -148,46 +141,55 @@ func (w *Window) Close() {
 }
 
 type Trace struct {
-	First, Playing   bool
-	Step, Steps      int
-	Kind             string
-	Err              error
-	Done             bool
-	Scene            time.Duration
-	CamZ, CamX, CamY float64
-	Pull             float64
-	Exiting          bool
-	Setup            bool
-	Speed            int
-	Mode             ui.DemoMode
-	PausedBy         string
-	Stop, StopLine   string
-	StopPanel        image.Rectangle
-	Title            bool
-	Shot             int
-	Hand             image.Point
-	HandShown        bool
-	Area             image.Rectangle
+	First, Playing    bool
+	Step, Steps       int
+	Kind              string
+	Err               error
+	Done              bool
+	Scene             time.Duration
+	CamZ, CamX, CamY  float64
+	Pull              float64
+	Exiting           bool
+	Mode              ui.DemoMode
+	PausedBy          string
+	Title             bool
+	SceneN            int
+	Waiting, Hint     bool
+	Logo              ui.FirstWindowDrawn
+	Out               time.Duration
+	DemoScale         float32
+	Shot              int
+	Hand              image.Point
+	HandShown         bool
+	Area              image.Rectangle
+	Unfocused         bool
+	Press, Key, Began string
 }
 
 func (w *Window) Trace() Trace {
 	t := Trace{First: w.First}
+	if w.First {
+		t.Logo, t.Out = w.User.FirstWindowDrawn(), w.out
+	}
 	if p := w.player; p != nil {
 		i, k := p.Keyframe()
 		c, z := p.Camera()
-		t.Playing, t.Step, t.Steps, t.Kind, t.Err, t.Done = true, i, len(storyboard.Keyframes), k.Name, p.Err(), p.Done()
+		t.Playing, t.Step, t.Steps, t.Kind, t.Err, t.Done = true, i, p.Steps(), k.Name, p.Err(), p.Done()
 		t.Scene = p.Time()
 		t.CamZ, t.CamX, t.CamY = float64(z), float64(c.X), float64(c.Y)
-		t.Pull, t.Exiting, t.Setup, t.Speed, t.Mode = p.Pull(), p.Leaving(), k.Setup && p.Done(), max(k.Bar.Speed, 1), p.Mode()
+		t.Pull, t.Exiting, t.Mode = p.Pull(), p.Leaving(), p.Mode()
 		t.PausedBy = w.User.DemoPausedBy()
-		if head, line, ok := p.StopShown(); ok {
-			t.Stop, t.StopLine, t.StopPanel = head, line, w.User.DemoStopPanel()
-		}
 		t.Title = k.Title != ""
+		_, t.SceneN = p.Scene()
+		t.Waiting, t.Hint = p.Waiting(), p.Hint()
+		t.DemoScale = p.DemoScale()
 		t.Shot, t.Area = p.Shot(), p.Area()
 		if h, ok := p.Hand(); ok {
 			t.Hand, t.HandShown = h.Round(), true
 		}
+		t.Press, t.Key = p.Pressed()
+		t.Unfocused = w.User.WindowOut()
+		t.Began = p.Began()
 	}
 	return t
 }
@@ -221,15 +223,10 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 		p.GoOn()
 	case ui.DemoTakeOver:
 		p.TakeOver()
-	case ui.DemoDismiss:
-		p.Dismiss()
-	case ui.DemoNewSpace, ui.DemoStartWork:
-		w.after = act
-		p.Leave()
-	case ui.DemoWatchAgain:
-		p.Close()
-		w.player, w.wantPlay = nil, true
-		return
+	case ui.DemoNext:
+		p.Next()
+	case ui.DemoBack:
+		p.Back()
 	}
 	if !p.Gone() {
 		return
@@ -237,12 +234,5 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 	p.Close()
 	w.player = nil
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
-	switch w.after {
-	case ui.DemoNewSpace:
-		w.sentence, w.sentenceAfter = w.Sentence != nil, len(w.UserApp.State.Spaces)
-		w.User.OpenNewSpace()
-	case ui.DemoStartWork:
-		w.User.OpenStartWork()
-	}
-	w.after = ui.DemoNone
+	w.User.StartScreenArrives(now)
 }

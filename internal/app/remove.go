@@ -54,7 +54,7 @@ type removeItem struct {
 	output               strings.Builder
 	undoable             bool
 	base                 string
-	merged               bool
+	merged, confirmed    bool
 	asked                string
 	by                   string
 	orClose              core.ID
@@ -96,7 +96,7 @@ func (a *App) removalWith(now time.Time, ev core.WorktreeRemoveRequested, runScr
 		wt: wt.ID, name: wt.DisplayName(), branch: wt.Branch, path: expandHome(a.Files, wt.Path),
 		force: ev.Force, deleteBranch: ev.DeleteBranch, noHooks: ev.NoHooks,
 		foreground: a.State.Settings.RemoveForeground,
-		undoable:   ev.Undoable, merged: ev.Merged, by: ev.By, orClose: ev.OrClose,
+		undoable:   ev.Undoable, merged: ev.Merged, confirmed: ev.Confirmed, by: ev.By, orClose: ev.OrClose,
 	}
 	for _, ag := range a.State.Agents {
 		if ev.OrClose != "" && ag.TabID == ev.OrClose {
@@ -157,7 +157,7 @@ func (a *App) nextRemoval(now time.Time, run *removeRun) {
 		a.closeRemoved(now, run, item)
 		return
 	}
-	path, main, branch, undoable, merged := item.path, run.main, item.branch, item.undoable, item.merged
+	path, main, branch, undoable, merged := item.path, run.main, item.branch, item.undoable, item.merged || item.confirmed
 	hook := ""
 	if s := item.settings; undoable && s.OnRemove != "" && s.RunScript && !item.noHooks {
 		hook = worktree.ScriptName(s.OnRemove)

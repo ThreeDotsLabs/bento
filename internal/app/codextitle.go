@@ -10,7 +10,7 @@ import (
 
 func (a *App) tickCodexTitles(now time.Time) {
 	for id, s := range a.sessions {
-		if s.exited || s.term == nil {
+		if s.exited || s.term == nil || s.run != nil {
 			continue
 		}
 		title := s.term.Title()
@@ -33,5 +33,21 @@ func (a *App) tickCodexTitles(now time.Time) {
 			s.titled = true
 			a.apply(now, core.AgentSetTitle{AgentID: ag.ID, Title: name})
 		}
+	}
+}
+
+func (a *App) codexTitled(now time.Time, ev agent.Event) {
+	ag, ok := a.State.AgentForPane(ev.PaneID)
+	if !ok {
+		return
+	}
+	if ev.Up && !ag.Ready {
+		a.apply(now, core.AgentReady{AgentID: ag.ID})
+	}
+	if ev.SessionName != "" {
+		if s := a.sessions[ev.PaneID]; s != nil {
+			s.titled = true
+		}
+		a.apply(now, core.AgentSetTitle{AgentID: ag.ID, Title: ev.SessionName})
 	}
 }

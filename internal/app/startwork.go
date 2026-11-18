@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/prsend"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
@@ -73,6 +74,7 @@ func (a *App) readStartWork(link string, again bool, note string) {
 		a.post(func() {
 			now := a.now()
 			items := a.startRows(r)
+			a.startNeeds(r, items)
 			if note != "" {
 				items[len(items)-1].Params[core.ParamSignedIn] = note
 			}
@@ -220,6 +222,83 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 	return []core.ApprovalItem{use, row}
 }
 
+func (a *App) startNeeds(r startRead, items []core.ApprovalItem) {
+	if !r.link.Pull && !r.issue.IsPull {
+		return
+	}
+	i := slices.IndexFunc(items, func(it core.ApprovalItem) bool { return it.Kind == core.KindCreateWorktree })
+	if i < 0 {
+		return
+	}
+	row := &items[i]
+	sp, pr, ok := a.listedPR(r.link.Repo, r.link.Number)
+	if !ok {
+		return
+	}
+	for _, w := range sp.Worktrees {
+		if w.Branch == pr.HeadRef {
+			return
+		}
+	}
+	wait := core.PRWait{Number: pr.Number, Title: pr.Title}
+	wait.Failed, wait.ChecksUnread = pr.WaitFailed()
+	wait.Weak = pr.WaitWeak()
+	if _, needs := a.State.PRNeedOfKey(core.PRKey{SpaceID: sp.ID, Number: pr.Number}, wait); !needs {
+		return
+	}
+	row.Params[core.ParamPRNeedsIn] = string(sp.ID)
+	row.Editable = append(row.Editable, core.ParamPRNeeds)
+	if pr.HeadRef != "" && (pr.HeadOwner == "" || strings.EqualFold(pr.HeadOwner, r.link.Repo.Owner)) {
+		row.Params["branch"], row.Params[core.ParamPRHead] = pr.HeadRef, pr.HeadRef
+		_, name, _ := strings.Cut(r.link.Repo.String(), "/")
+		row.Title = name + " / " + pr.HeadRef
+	}
+}
+
+func (a *App) startToolRows(r startRead) []core.ApprovalItem {
+	items := a.startRows(r)
+	a.startNeeds(r, items)
+	row := &items[1]
+	sp, ok := a.State.Space(core.ID(row.Param(core.ParamPRNeedsIn)))
+	if !ok || len(sp.Worktrees) == 0 {
+		return items
+	}
+	_, pr, ok := a.listedPR(r.link.Repo, r.link.Number)
+	if !ok {
+		return items
+	}
+	k := core.PRKey{SpaceID: sp.ID, Number: pr.Number}
+	w := core.PRWait{Number: pr.Number, Title: pr.Title}
+	w.Failed, w.ChecksUnread = pr.WaitFailed()
+	w.Weak = pr.WaitWeak()
+	need, _ := a.State.PRNeedOfKey(k, w)
+	since := time.Time{}
+	if news, ok := a.State.NewsOf(k); ok {
+		since = news.From
+	}
+	d, read := a.PRDetail(sp.Worktrees[0].ID, pr.Number)
+	n := prsend.Need{Number: pr.Number, Failed: need.Failed, Weak: pr.FailedWeak, Unread: need.ChecksUnread, News: need.News}
+	row.Params[core.ParamPRNeeds] = prsend.Text(prsend.FactsOf(d, read, n, since))
+	return items
+}
+
+func (a *App) listedPR(repo github.Repo, number int) (core.Space, github.PR, bool) {
+	a.pulls.mu.Lock()
+	defer a.pulls.mu.Unlock()
+	for _, sp := range a.State.Spaces {
+		s, ok := a.pulls.bySpace[sp.ID]
+		if !ok || !sameRepo(s.list.Repo, repo) {
+			continue
+		}
+		for _, pr := range s.list.PRs {
+			if pr.Number == number && pr.Open() && pr.OwnedBy(s.list.Viewer) {
+				return sp, pr, true
+			}
+		}
+	}
+	return core.Space{}, github.PR{}, false
+}
+
 func pickedOf(options []core.UseOption, pick string) (core.UseOption, bool) {
 	i := slices.IndexFunc(options, func(o core.UseOption) bool { return o.Pick == pick })
 	if i < 0 {
@@ -316,6 +395,20 @@ func (a *App) recheckRow(card core.ApprovalCard, it core.ApprovalItem) {
 	})
 }
 
+var errNotYourRepository = errors.New("start_work starts work in your own space's repository only. For work in another repository, call create_worktrees with its owner/name as space and the link in the prompt: the user gets the request on your card")
+
+func (a *App) hasRemoteOf(sp core.Space, repo github.Repo) bool {
+	if sp.NoGit || sp.Path == "" {
+		return false
+	}
+	for _, r := range a.remotesOf(expandPath(a.Files, sp.Path)) {
+		if sameRepo(r.repo, repo) {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
 	var args struct {
 		Link        string `json:"link"`
@@ -338,9 +431,17 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 		return nil, fmt.Errorf("unknown mode %q", args.Mode)
 	}
 	var seen intakeSeen
+	var own core.Space
+	contained := false
 	if err := a.onLoop(ctx, func() {
-		if err = a.notAnAgentTab(caller); err == nil {
-			seen = a.intakeSnapshot()
+		if err = a.notAnAgentTab(caller); err != nil {
+			return
+		}
+		seen = a.intakeSnapshot()
+		if sc := a.scopeOf(caller.ID); sc.space != "" {
+			contained = true
+			own, _ = a.State.Space(sc.space)
+			seen.spaces, seen.ownOnly = a.intakeSpaces([]core.Space{own}), true
 		}
 	}); err != nil {
 		return nil, err
@@ -348,10 +449,13 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 	if err != nil {
 		return nil, err
 	}
+	if contained && !a.hasRemoteOf(own, l.Repo) {
+		return nil, errNotYourRepository
+	}
 	r := a.startRead(ctx, seen, l, args.Link)
 	var out any
 	if lerr := a.onLoop(ctx, func() {
-		items := a.startRows(r)
+		items := a.startToolRows(r)
 		use, row := &items[0], &items[1]
 		sc := a.scopeOf(caller.ID)
 		if pick := strings.TrimSpace(args.Space); pick != "" {

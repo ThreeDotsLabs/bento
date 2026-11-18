@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -21,10 +20,11 @@ import (
 )
 
 type Options struct {
-	Size  image.Point
-	Scale float32
-	Theme *theme.Theme
-	Icon  paint.ImageOp
+	Size    image.Point
+	Scale   float32
+	Theme   *theme.Theme
+	Icon    paint.ImageOp
+	AppIcon paint.ImageOp
 }
 
 type Picture struct {
@@ -33,12 +33,9 @@ type Picture struct {
 	Context, Subject image.Rectangle
 	Zoom             float32
 	Anchors          []Anchor
-	Panel, Stop      image.Rectangle
-	Watch            []image.Rectangle
-	Dot, End         f32.Point
 	Bare             *image.RGBA
-	Geom             Geom
 	Screens          map[string]string
+	Layer            map[string]image.Rectangle
 }
 
 type Anchor struct {
@@ -70,6 +67,9 @@ func matches(t scene.Target, l string) bool {
 var Start = time.Date(2026, 11, 4, 9, 2, 0, 0, time.Local)
 
 func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
+	if k.Film() {
+		return renderFilm(k, r, o)
+	}
 	user := ui.New(o.Theme, core.NewState(), &ui.Sink{}, nil)
 	s := newShow(o, user)
 	defer s.close()
@@ -82,7 +82,7 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 		var router input.Router
 		gtx := whole(Start)
 		gtx.Source = router.Source()
-		user.LayoutFirstWindow(gtx, o.Icon, -1, false)
+		user.LayoutFirstWindow(gtx, o.Icon, -1, false, false)
 		router.Frame(&ops)
 		img, err := r.Picture(&ops)
 		if err != nil {
@@ -96,27 +96,33 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 	if err := s.rest(k); err != nil {
 		return nil, err
 	}
+	s.settle(restFrames)
 
-	var geom Geom
-	cam, fit, err := placeCamera(k.Camera, k.Spec.Read, s.anchor, s.area.Size(), o.Scale)
+	cam, fit, err := placeCamera(k.Camera.withAlso(s.anchor), k.Spec.Read, s.anchor, s.area.Size(), o.Scale)
 	if err != nil {
 		return nil, fmt.Errorf("keyframe %s: %w", k.Name, err)
 	}
+	if need, ok := s.roomOf(k); ok && outlinedRest(k) {
+		cam = withRoom(cam, need, s.area.Size())
+	}
 	pull := float64(k.Pull)
 	p := s.placingOf(cam, pull)
-	f, err := s.layer(k, p, Geom{})
+	f, err := s.layer(k, p)
 	if err != nil {
 		return nil, err
 	}
-	pic := &Picture{Area: s.area, Screens: map[string]string{}}
-	var raw image.Rectangle
-	if f.Stop != nil {
-		raw = f.Stop.Anchor
-		pic.Stop, pic.Watch = f.Stop.Anchor, f.Stop.Watch
+	pic := &Picture{Area: s.area, Screens: map[string]string{}, Layer: map[string]image.Rectangle{}}
+	sc, n, rest := SceneOf(k.Name)
+	if rest {
+		look := k.Look
+		look.Focus = true
+		s.view.SetPresentation(look)
 	}
-	snap := k.Stop != nil && (k.Stop.At != ([2]f32.Point{}) || k.Stop.Ink)
 
 	window := func() error {
+		if f.Hand != nil {
+			s.pad.Move(f.Hand.At)
+		}
 		gtx := whole(s.now)
 		gtx.Source = s.router.Source()
 		s.recordYours(gtx, true)
@@ -128,37 +134,45 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 			return err
 		}
 		pic.Bare = bare
-		if snap {
-			f.Stop.Anchor = grow(InkBounds(bare, raw), int(10*o.Scale), int(7*o.Scale))
-			pic.Stop = f.Stop.Anchor
-			geom.Stop = partOf(f.Stop.Anchor, raw)
-		}
-		if pull == 0 || pull >= 1 {
+		over := pull == 0 || pull >= 1
+		late := over && k.Hand.Shown
+		if over && !late {
 			user.LayoutDemoOverIn(gtx, f, false, s.area)
 		}
-		s.router.Frame(&ops)
-		pic.Panel = user.DemoStopPanel()
-		pic.Dot, pic.End = user.DemoStopLeader()
+		s.pad.Frame(&ops)
+		if over && k.Title == "" {
+			dim := float32(0)
+			if rest {
+				dim = 1
+			}
+			d := s.drawMarks(gtx, k, p, dim)
+			for i, m := range d.marks {
+				pic.Layer[fmt.Sprintf("mark:%d", i)] = m
+			}
+			if !d.subject.Empty() {
+				pic.Layer["subject"] = d.subject
+			}
+			if n > 0 {
+				drawBand(gtx, user, s.band, captionOf(sc, n, !rest))
+				b := user.DemoBand()
+				pic.Layer["band"], pic.Layer["next"], pic.Layer["back"] = b.Band, b.Next, b.Back
+			}
+		}
+		if late {
+			user.LayoutDemoOverIn(gtx, f, false, s.area)
+		}
+		if k.Title != "" && k.GreyBar {
+			m := op.Record(gtx.Ops)
+			pic.Layer["exit"] = greyDemoBar(gtx, o.Theme, s.px)
+			op.Defer(gtx.Ops, m.Stop())
+		}
 		return nil
 	}
-	for i := range 2 {
+	for range 2 {
 		if err := window(); err != nil {
 			return nil, err
 		}
 		s.now = s.now.Add(16 * time.Millisecond)
-		if i == 0 && f.Stop != nil && !pic.Panel.Empty() && GlyphsUnder(pic.Bare, pic.Panel) > GlyphNoise {
-			frame := p.toWindow(image.Rectangle{Max: s.area.Size()}).Intersect(s.area).Inset(int(16 * o.Scale))
-			limit := k.Spec.Leader
-			if limit == 0 {
-				limit = 160
-			}
-			m := newGlyphMask(pic.Bare, frame)
-			at, ok := clearPlace(m, pic.Panel.Size(), f.Stop.Anchor, pic.Panel, f.Stop.Watch, frame, int(limit*o.Scale), int(4*o.Scale), int(12*o.Scale))
-			if ok {
-				f.Stop.At = at
-				geom.Panel = panelFrom(at, f.Stop.Anchor, s.area, o.Scale)
-			}
-		}
 	}
 	pic.View = p.toWindow(image.Rectangle{Max: s.area.Size()})
 	if !fit.Empty() {
@@ -172,12 +186,12 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 		}
 		pic.Subject = pic.Subject.Union(p.toWindow(a))
 	}
-	pic.Anchors = anchors(s.router.AppendSemantics(nil), nil)
+	pic.Anchors = anchors(s.pad.Semantics(), nil)
 	img, err := r.Picture(&ops)
 	if err != nil {
 		return nil, err
 	}
-	pic.Image, pic.Geom = img, geom
+	pic.Image = img
 	for _, t := range k.Terms {
 		pane, _ := s.stage.paneOf(t.Of)
 		sc := s.screens[pane]
@@ -193,11 +207,11 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 
 func (s *show) rest(k Keyframe) error {
 	for _, sc := range s.screens {
-		sc.lines, sc.typed = -1, -1
+		sc.lines, sc.typed, sc.liveFrom = -1, -1, 0
 	}
 	s.settle(3)
 	s.awaitGrids(2 * time.Second)
-	if err := s.write(); err != nil {
+	if err := s.write(restLive); err != nil {
 		return err
 	}
 	s.settle(2)
@@ -205,6 +219,15 @@ func (s *show) rest(k Keyframe) error {
 		if w, ok := step.(scene.Wait); ok {
 			s.now = s.now.Add(w.For)
 			s.settle(3)
+			continue
+		}
+		if r, ok := step.(scene.Reveal); ok {
+			for range revealNotches {
+				if !s.pad.reveal(r) {
+					break
+				}
+				s.settle(3)
+			}
 			continue
 		}
 		if err := act(s.pad, step, s.laid); err != nil {
@@ -219,11 +242,32 @@ func (s *show) rest(k Keyframe) error {
 	return nil
 }
 
+const restFrames = 60
+
+const revealNotches = 20
+
+func (p *Pad) reveal(r scene.Reveal) bool {
+	a, ok := p.Anchor(r.Target)
+	if !ok {
+		return false
+	}
+	above, ok := p.Anchor(r.Above)
+	if !ok || a.Max.Y+p.inset() <= above.Min.Y {
+		return false
+	}
+	in, ok := p.Anchor(r.In)
+	if !ok {
+		return false
+	}
+	p.ScrollAt(Centre(in), 40*max(p.Scale, 1))
+	return true
+}
+
 func act(pad *Pad, s scene.Step, laid placing) error {
 	_ = laid
 	switch s := s.(type) {
 	case scene.Click:
-		a, ok := pad.Anchor(s.Target)
+		at, ok := pad.PressPoint(s.Target, s.X, pad.inset(), nil)
 		if !ok {
 			return fmt.Errorf("%s is not on screen to click", s.Target)
 		}
@@ -235,13 +279,13 @@ func act(pad *Pad, s scene.Step, laid placing) error {
 		if err != nil {
 			return err
 		}
-		pad.Click(At(a, s.X), b, mods)
+		pad.Click(at, b, mods)
 	case scene.Hover:
-		a, ok := pad.Anchor(s.Target)
+		at, ok := pad.PressPoint(s.Target, 0, pad.inset(), nil)
 		if !ok {
 			return fmt.Errorf("%s is not on screen to hover", s.Target)
 		}
-		pad.Move(Centre(a))
+		pad.Move(at)
 	case scene.Key:
 		c, err := ParseChord(s.Chord)
 		if err != nil {

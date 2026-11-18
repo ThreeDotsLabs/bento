@@ -13,6 +13,9 @@ func WriteReview(fsys files.FS, dir string, e core.EditSpaceReview) error {
 	}
 	switch e.Op {
 	case core.ReviewAddPattern:
+		if e.Command != "" {
+			return spaceconfig.AddGeneratedPattern(fsys, dir, layer, e.Glob, e.Command)
+		}
 		return spaceconfig.AddReviewPattern(fsys, dir, layer, e.Glob, e.Is)
 	case core.ReviewRemovePattern:
 		return spaceconfig.RemoveReviewPattern(fsys, dir, layer, e.Glob)

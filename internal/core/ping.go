@@ -145,6 +145,12 @@ func (a *applier) applyPing(cmd Command) error {
 	case DismissPing:
 		a.dropPings("dismissed", func(p Ping) bool { return p.ID == c.ID })
 		return nil
+	case DismissPings:
+		a.dismissPings()
+		return nil
+	case RestorePings:
+		a.restorePings(c)
+		return nil
 	case HoverPing:
 		i := slices.IndexFunc(a.s.Pings, func(p Ping) bool { return p.ID == c.ID })
 		if i < 0 {

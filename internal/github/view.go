@@ -38,3 +38,12 @@ type CreatePRInfo struct {
 	Existing  int
 	Commits   []string
 }
+
+type Page struct {
+	PR       *Detail
+	Files    []PRFile
+	FilesErr string
+	Issue    *IssueDetail
+	Read     DetailRead
+	Off      string
+}

@@ -20,14 +20,15 @@ type RemovedWorktree struct {
 }
 
 type RemoveAsk struct {
-	WorktreeID ID
-	Files      []string
-	Commits    []string
-	Base       string
-	Hook       string
-	NoBranch   bool
-	Unread     string
-	NoUndo     bool
+	WorktreeID              ID
+	Files                   []string
+	Commits                 []string
+	Base                    string
+	Hook                    string
+	NoBranch                bool
+	Unread                  string
+	NoUndo                  bool
+	DeleteBranch, BranchSet bool
 }
 
 type UndoRemove struct{ ID ID }

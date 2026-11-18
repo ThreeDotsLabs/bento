@@ -65,7 +65,7 @@ func (SetRemoveSettings) isCommand() {}
 type WorktreeRemoveRequested struct {
 	ID, SpaceID                  ID
 	Force, DeleteBranch, NoHooks bool
-	Undoable, Merged             bool
+	Undoable, Merged, Confirmed  bool
 	By                           string
 	OrClose                      ID
 }
@@ -190,7 +190,7 @@ func (a *applier) removeWorktree(c RemoveWorktree) error {
 	}
 	wt.Removing = true
 	wt.RemoveOnMerge = nil
-	a.emit(WorktreeRemoveRequested{ID: c.ID, SpaceID: sp.ID, Force: c.Force, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, Undoable: c.Undoable && !c.Force, Merged: c.Merged, By: strings.TrimSpace(c.By), OrClose: c.OrClose})
+	a.emit(WorktreeRemoveRequested{ID: c.ID, SpaceID: sp.ID, Force: c.Force, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, Undoable: c.Undoable && !c.Force, Merged: c.Merged, Confirmed: c.Confirmed, By: strings.TrimSpace(c.By), OrClose: c.OrClose})
 	var opts RemoveWorktreeOptions
 	if c.Remember {
 		opts = RemoveWorktreeOptions{DeleteBranch: c.DeleteBranch, Remember: true}

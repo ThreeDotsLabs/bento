@@ -330,7 +330,7 @@ func composeFailure(ev core.ComposeRequested, file compose.File, err error) core
 
 func (a *App) restartLogs(paneID core.ID) {
 	if s, ok := a.sessions[paneID]; ok {
-		_ = s.term.Close()
+		_ = s.close()
 		delete(a.sessions, paneID)
 		if a.OnOutput != nil {
 			a.OnOutput()
@@ -349,7 +349,7 @@ func (a *App) followLogsAgain(wtID core.ID, file, service string) {
 				continue
 			}
 			if s, ok := a.sessions[p.ID]; ok && s.exited {
-				_ = s.term.Close()
+				_ = s.close()
 				delete(a.sessions, p.ID)
 				if a.OnOutput != nil {
 					a.OnOutput()

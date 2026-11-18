@@ -9,6 +9,7 @@ import (
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/appicon"
@@ -16,13 +17,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
 	"github.com/ThreeDotsLabs/bento/internal/git"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/mermaid"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/pasteboard"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/trash"
 	"github.com/ThreeDotsLabs/bento/internal/usage"
+	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
 
 var macFiles files.FS = files.OS{}
@@ -73,6 +74,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		},
 		ConciergeDir:   filepath.Join(root, "concierge"),
 		ManagedMCPPath: agent.ManagedMCPPath,
+		AdoptEnv:       adoptShellEnv,
 	}
 	native, ok := notify.NewNativeToaster(wd.Toaster, func(id string) {
 		select {
@@ -85,6 +87,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	if ok {
 		wd.Toaster = native
 	}
+	wd.UsageRecord = usagerec.NewLog(macFiles, filepath.Join(root, usagerec.FileName))
 	wd.Accounts.CodexHomes = filepath.Join(root, "codex-homes")
 	wd.Accounts.CADir = filepath.Join(root, "agents-ca")
 	wd.Accounts.SignInDir = filepath.Join(root, "sign-in")

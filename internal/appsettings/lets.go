@@ -61,11 +61,6 @@ func LetsOf(key, old, new string, d Direction) Lets {
 			return say("bento", "starts new shells without its startup file", "")
 		}
 		return say("bento", "starts new zsh, bash and fish shells with its startup file, which reports each command's end and exit code", "")
-	case r.Key == "editor.ask_before_delete":
-		if !looser {
-			return say("bento", "asks before deleting a file in a tree", "")
-		}
-		return say("bento", "deletes a file in a tree without asking first", "it still goes to the Trash")
 	case r.Key == "markdown.remote_images":
 		if !looser {
 			return say("bento", "no longer fetches a document's images from the web", "")
@@ -90,6 +85,14 @@ func LetsOf(key, old, new string, d Direction) Lets {
 		return say("every new space", "runs its agents "+where+" until it says otherwise", "spaces you have keep theirs")
 	case r.Key == "sandboxing.usual_network":
 		return say("every new space", "starts with "+r.ValueLabel(new)+" preselected for its network", "spaces you have keep theirs")
+	case r.Key == whileKey:
+		return whileLets(old, new, looser)
+	case strings.HasPrefix(r.Key, "usage.budget") || strings.HasPrefix(r.Key, "usage.rules."):
+		return usageLets(r, key, old, new, looser)
+	case r.Key == accountNameKey:
+		return accountNameLets(old, new)
+	case r.Key == macAccountKey:
+		return macAccountLets(key, new)
 	case r.Key == "github.viewed_sync":
 		if !looser {
 			return say("bento", "no longer ticks GitHub's Viewed box with your ✓", "")

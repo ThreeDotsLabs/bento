@@ -19,6 +19,8 @@ const (
 	ParamReads      = "reads"
 	ParamCameFrom   = "came_from"
 	ParamAgentName  = "agent_name"
+	ParamPRNeedsIn  = "pr_needs_in"
+	ParamPRNeeds    = "pr_needs"
 )
 
 const (
@@ -159,6 +161,9 @@ func (c ApprovalCard) StartRow() (ApprovalItem, bool) {
 	for _, it := range c.Items {
 		switch it.Kind {
 		case KindCreateWorktree:
+			if NoAgent(it) {
+				return ApprovalItem{}, false
+			}
 			n++
 			row = it
 		case KindUseSpace, KindAddRemote:

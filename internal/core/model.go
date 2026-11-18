@@ -12,8 +12,9 @@ import (
 type ID string
 
 type State struct {
-	Spaces []Space `json:"spaces"`
-	Agents []Agent `json:"agents"`
+	MacHome string  `json:"-"`
+	Spaces  []Space `json:"spaces"`
+	Agents  []Agent `json:"agents"`
 
 	DemoUnfinished bool `json:"demoUnfinished,omitempty"`
 
@@ -27,6 +28,8 @@ type State struct {
 	Settings        Settings            `json:"settings"`
 	Usage           Usage               `json:"usage,omitzero"`
 	AccountUsage    map[ID]AccountMeter `json:"accountUsage,omitempty"`
+	UsageRecord     UsageRecord         `json:"usageRecord,omitzero"`
+	UsageTabRev     uint64              `json:"-"`
 	Sandboxing      SandboxSettings     `json:"sandboxing,omitzero"`
 	ScriptAsks      []ScriptAsk         `json:"-"`
 
@@ -74,7 +77,14 @@ type State struct {
 	MCP              MCPState              `json:"mcp,omitzero"`
 	PRWaits          map[ID]PRWait         `json:"-"`
 	PRHandled        map[ID]PRHandled      `json:"prHandled,omitempty"`
-	FileTrees        FileTrees             `json:"fileTrees,omitzero"`
+	SendPicks        map[ID]SendTarget     `json:"-"`
+	UsageLately      []UsageLately         `json:"usageLately,omitempty"`
+	UsageReadAt      map[ID]time.Time      `json:"-"`
+	Budgets          []Budget              `json:"budgets,omitempty"`
+	Allowances       []Allowance           `json:"allowances,omitempty"`
+	usageTold        []paceTold
+	While            *BudgetWhile `json:"budgetWhile,omitempty"`
+	FileTrees        FileTrees    `json:"fileTrees,omitzero"`
 	runtimeID        int
 
 	LastID int `json:"lastId"`
@@ -163,7 +173,6 @@ type Settings struct {
 	MutedAt              time.Time             `json:"mutedAt,omitzero"`
 	RemoveWorktree       RemoveWorktreeOptions `json:"removeWorktree,omitzero"`
 	BetaOff              []BetaFeature         `json:"betaOff,omitempty"`
-	BetaOn               []BetaFeature         `json:"betaOn,omitempty"`
 	BlockAgentEscape     bool                  `json:"blockAgentEscape,omitempty"`
 	InterfaceZoom        int                   `json:"interfaceZoom,omitempty"`
 	NoCopyOnSelect       bool                  `json:"noCopyOnSelect,omitempty"`
@@ -180,6 +189,8 @@ type Settings struct {
 	UsageResetOff        bool                  `json:"usageResetOff,omitempty"`
 	UsageShares          bool                  `json:"usageShares,omitempty"`
 	SoundUsage           string                `json:"soundUsage,omitempty"`
+	UsageBurst           UsageRule             `json:"usageBurst,omitzero"`
+	UsageDay             UsageRule             `json:"usageDay,omitzero"`
 	CloseGrace           int                   `json:"closeGrace,omitempty"`
 	CloseGraceOff        bool                  `json:"closeGraceOff,omitempty"`
 	CleanExitKeepsTab    bool                  `json:"cleanExitKeepsTab,omitempty"`
@@ -240,6 +251,7 @@ type Settings struct {
 	AgentTypes           []AgentType           `json:"agentTypes,omitempty"`
 	AgentsNotOffered     []string              `json:"agentsNotOffered,omitempty"`
 	AccountsMigrated     bool                  `json:"accountsMigrated,omitempty"`
+	AgentsAskSaid        bool                  `json:"agentsAskSaid,omitempty"`
 }
 
 const (
@@ -293,62 +305,72 @@ func (s *AgentSort) UnmarshalJSON(b []byte) error {
 }
 
 type Space struct {
-	ID                 ID               `json:"id"`
-	Name               string           `json:"name"`
-	Path               string           `json:"path"`
-	RepoPath           string           `json:"repoPath,omitempty"`
-	Collapsed          bool             `json:"collapsed"`
-	Worktrees          []Worktree       `json:"worktrees"`
-	LegacyAgentCommand string           `json:"agentCommand,omitempty"`
-	Sandbox            Sandbox          `json:"sandbox,omitzero"`
-	Team               TeamSettings     `json:"team,omitzero"`
-	SandboxFiled       bool             `json:"sandboxFiled,omitempty"`
-	SandboxFrom        SandboxSource    `json:"sandboxFrom,omitempty"`
-	SandboxRepo        *Sandbox         `json:"sandboxRepo,omitempty"`
-	SandboxRepoHash    string           `json:"sandboxRepoHash,omitempty"`
-	SandboxKept        string           `json:"sandboxKept,omitempty"`
-	ReviewProject      bool             `json:"reviewProject,omitempty"`
-	TaskDraft          string           `json:"taskDraft,omitempty"`
-	Account            string           `json:"account,omitempty"`
-	AccountMine        bool             `json:"accountMine,omitempty"`
-	Accounts           []Account        `json:"accounts,omitempty"`
-	MCP                MCPSettings      `json:"mcp,omitzero"`
-	MCPMine            []string         `json:"mcpMine,omitempty"`
-	GitHub             []GitHubGrantRow `json:"github,omitempty"`
-	AgentToolsOff      bool             `json:"agentToolsOff,omitempty"`
-	UnseenCommand      string           `json:"unseenCommand,omitempty"`
-	UnseenWhy          string           `json:"unseenWhy,omitempty"`
-	Run                string           `json:"run,omitempty"`
-	RunMine            bool             `json:"runMine,omitempty"`
-	NoGit              bool             `json:"noGit,omitempty"`
+	ID                 ID                `json:"id"`
+	Name               string            `json:"name"`
+	Path               string            `json:"path"`
+	RepoPath           string            `json:"repoPath,omitempty"`
+	Collapsed          bool              `json:"collapsed"`
+	Worktrees          []Worktree        `json:"worktrees"`
+	LegacyAgentCommand string            `json:"agentCommand,omitempty"`
+	Sandbox            Sandbox           `json:"sandbox,omitzero"`
+	Team               TeamSettings      `json:"team,omitzero"`
+	SandboxFiled       bool              `json:"sandboxFiled,omitempty"`
+	SandboxFrom        SandboxSource     `json:"sandboxFrom,omitempty"`
+	SandboxRepo        *Sandbox          `json:"sandboxRepo,omitempty"`
+	SandboxRepoHash    string            `json:"sandboxRepoHash,omitempty"`
+	SandboxKept        string            `json:"sandboxKept,omitempty"`
+	ReviewProject      bool              `json:"reviewProject,omitempty"`
+	TaskDraft          string            `json:"taskDraft,omitempty"`
+	TaskDraftImages    []PromptImage     `json:"taskDraftImages,omitempty"`
+	Account            string            `json:"account,omitempty"`
+	AccountMine        bool              `json:"accountMine,omitempty"`
+	Accounts           []Account         `json:"accounts,omitempty"`
+	AccountsSeen       map[string]string `json:"accountsSeen,omitempty"`
+	MCP                MCPSettings       `json:"mcp,omitzero"`
+	MCPMine            []string          `json:"mcpMine,omitempty"`
+	GitHub             []GitHubGrantRow  `json:"github,omitempty"`
+	AgentToolsOff      bool              `json:"agentToolsOff,omitempty"`
+	UnseenCommand      string            `json:"unseenCommand,omitempty"`
+	UnseenWhy          string            `json:"unseenWhy,omitempty"`
+	Run                string            `json:"run,omitempty"`
+	RunMine            bool              `json:"runMine,omitempty"`
+	NoGit              bool              `json:"noGit,omitempty"`
 }
 
 type Notice struct {
-	ID           ID
-	Title        string
-	Body         string
-	Code         string
-	Retry        Command
-	SpacePath    string
-	Open         Command
-	OpenLabel    string
-	OpenInBody   bool
-	Info         bool
-	Until        time.Time
-	Kind         string
-	WorktreeID   ID
-	SpaceID      ID
-	AccountID    ID
-	PaneIDs      []ID
-	Branch       string
-	Progress     *NoticeProgress
-	Row          ID
-	Actions      []NoticeAction
-	ActionsFirst bool
-	TabIDs       []ID
-	Hidden       bool
-	Held         bool
-	AtOnce       *AtOnceRun
+	ID               ID
+	Title            string
+	Body             string
+	Code             string
+	Retry            Command
+	SpacePath        string
+	Open             Command
+	OpenLabel        string
+	OpenInBody       bool
+	Info             bool
+	Until            time.Time
+	Kind             string
+	WorktreeID       ID
+	SpaceID          ID
+	AccountID        ID
+	PaneIDs          []ID
+	Branch           string
+	Progress         *NoticeProgress
+	Row              ID
+	Actions          []NoticeAction
+	ActionsFirst     bool
+	TabIDs           []ID
+	Hidden           bool
+	Held             bool
+	AtOnce           *AtOnceRun
+	Reason, ReasonBy string
+	Rows             []NoticeRow
+	Asks             bool
+}
+
+type NoticeRow struct {
+	Kind, Value string
+	Lost, Mono  bool
 }
 
 type Worktree struct {
@@ -367,6 +389,8 @@ type Worktree struct {
 	Issue         string        `json:"issue,omitempty"`
 	Parent        ID            `json:"parent,omitempty"`
 	Base          string        `json:"base,omitempty"`
+	AskedBy       ID            `json:"askedBy,omitempty"`
+	AskedStopped  bool          `json:"askedStopped,omitempty"`
 	Unnamed       bool          `json:"unnamed,omitempty"`
 	RemoveOnMerge *MergeRemoval `json:"removeOnMerge,omitempty"`
 	Removing      bool          `json:"-"`
@@ -442,6 +466,7 @@ type Pane struct {
 	Waiting                *MayWait          `json:"-"`
 	SignIn                 ID                `json:"signIn,omitempty"`
 	PR                     int               `json:"pr,omitempty"`
+	Link                   string            `json:"link,omitempty"`
 	Pushed                 *Pushed           `json:"pushed,omitempty"`
 	Path                   string            `json:"path,omitempty"`
 	Pinned                 bool              `json:"pinned,omitempty"`
@@ -478,6 +503,7 @@ type Pane struct {
 	AccountRan             ID                `json:"accountRan,omitempty"`
 	AccountNext            ID                `json:"accountNext,omitempty"`
 	AccountFrom            ID                `json:"accountFrom,omitempty"`
+	MovedAtOnce            bool              `json:"-"`
 	RestartNext            *PendingRestart   `json:"-"`
 	ContinueNext           *PendingContinue  `json:"continueNext,omitempty"`
 	ContinueWords          string            `json:"-"`
@@ -503,49 +529,54 @@ const (
 )
 
 type Agent struct {
-	ID            ID            `json:"id"`
-	Name          string        `json:"name"`
-	SpaceID       ID            `json:"spaceId"`
-	WorktreeID    ID            `json:"worktreeId"`
-	TabID         ID            `json:"tabId"`
-	PaneID        ID            `json:"paneId"`
-	Status        Status        `json:"status"`
-	StartHeld     bool          `json:"-"`
-	LastEventAt   time.Time     `json:"lastEventAt,omitzero"`
-	LastNews      News          `json:"lastNews,omitempty"`
-	DoneAt        time.Time     `json:"seenAt,omitzero"`
-	DoneByLook    bool          `json:"doneByLook,omitempty"`
-	TurnAt        time.Time     `json:"turnAt,omitzero"`
-	TurnPrompted  bool          `json:"turnPrompted,omitempty"`
-	TurnStopped   bool          `json:"turnStopped,omitempty"`
-	ResultAt      time.Time     `json:"resultAt,omitzero"`
-	OutboxHeld    bool          `json:"-"`
-	Unsent        bool          `json:"-"`
-	Model         string        `json:"model,omitempty"`
-	ContextUsed   int           `json:"contextUsed,omitempty"`
-	Cost          float64       `json:"cost,omitempty"`
-	CostKnown     bool          `json:"costKnown,omitempty"`
-	APIDuration   time.Duration `json:"apiDuration,omitempty"`
-	Activity      string        `json:"-"`
-	ActivityAt    time.Time     `json:"-"`
-	Prompting     bool          `json:"-"`
-	Running       []string      `json:"-"`
-	API           APITrouble    `json:"-"`
-	Waiting       Waiting       `json:"-"`
-	LastReply     string        `json:"-"`
-	LeftLine      string        `json:"leftLine,omitempty"`
-	Verdict       string        `json:"verdict,omitempty"`
-	Said          *AgentReply   `json:"said,omitempty"`
-	Prompted      *TurnPrompt   `json:"prompted,omitempty"`
-	Shells        int           `json:"-"`
-	ShellCommands []string      `json:"-"`
-	Subagents     int           `json:"-"`
-	Ready         bool          `json:"-"`
-	Resuming      bool          `json:"-"`
-	StartedAt     time.Time     `json:"-"`
-	Edited        []string      `json:"edited,omitempty"`
-	EditedAt      time.Time     `json:"editedAt,omitzero"`
-	Outbox        []OutboxItem  `json:"outbox,omitempty"`
+	ID            ID                 `json:"id"`
+	Name          string             `json:"name"`
+	SpaceID       ID                 `json:"spaceId"`
+	WorktreeID    ID                 `json:"worktreeId"`
+	TabID         ID                 `json:"tabId"`
+	PaneID        ID                 `json:"paneId"`
+	Status        Status             `json:"status"`
+	StartHeld     bool               `json:"-"`
+	LastEventAt   time.Time          `json:"lastEventAt,omitzero"`
+	LastNews      News               `json:"lastNews,omitempty"`
+	DoneAt        time.Time          `json:"seenAt,omitzero"`
+	DoneByLook    bool               `json:"doneByLook,omitempty"`
+	TurnAt        time.Time          `json:"turnAt,omitzero"`
+	TurnPrompted  bool               `json:"turnPrompted,omitempty"`
+	TurnStopped   bool               `json:"turnStopped,omitempty"`
+	ResultAt      time.Time          `json:"resultAt,omitzero"`
+	OutboxHeld    bool               `json:"-"`
+	Unsent        bool               `json:"-"`
+	Model         string             `json:"model,omitempty"`
+	ContextUsed   int                `json:"contextUsed,omitempty"`
+	Cost          float64            `json:"cost,omitempty"`
+	CostKnown     bool               `json:"costKnown,omitempty"`
+	APIDuration   time.Duration      `json:"apiDuration,omitempty"`
+	Activity      string             `json:"-"`
+	ActivityAt    time.Time          `json:"-"`
+	Prompting     bool               `json:"-"`
+	Running       []string           `json:"-"`
+	API           APITrouble         `json:"-"`
+	Waiting       Waiting            `json:"-"`
+	LastReply     string             `json:"-"`
+	LeftLine      string             `json:"leftLine,omitempty"`
+	Verdict       string             `json:"verdict,omitempty"`
+	Said          *AgentReply        `json:"said,omitempty"`
+	Prompted      *TurnPrompt        `json:"prompted,omitempty"`
+	Shells        int                `json:"-"`
+	ShellCommands []string           `json:"-"`
+	Subagents     int                `json:"-"`
+	Ready         bool               `json:"-"`
+	Resuming      bool               `json:"-"`
+	StartedAt     time.Time          `json:"-"`
+	Edited        []string           `json:"edited,omitempty"`
+	EditedAt      time.Time          `json:"editedAt,omitzero"`
+	Outbox        []OutboxItem       `json:"outbox,omitempty"`
+	UsedBefore    map[string]float64 `json:"usedBefore,omitempty"`
+	Hold          *UsageHold         `json:"hold,omitempty"`
+	LastHeld      *HeldSpan          `json:"lastHeld,omitempty"`
+	UsageSaid     *UsageSaid         `json:"usageSaid,omitempty"`
+	Uncounted     *Uncounted         `json:"uncounted,omitempty"`
 }
 
 func (ag Agent) OrderAt() time.Time {
@@ -643,12 +674,14 @@ func (s *State) pane(id ID) *Pane {
 }
 
 func (s *State) Pane(id ID) (Space, Worktree, Pane, bool) {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
-			for _, t := range wt.Tabs {
-				for _, p := range t.Panes {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for j := range sp.Worktrees {
+			wt := &sp.Worktrees[j]
+			for k := range wt.Tabs {
+				for _, p := range wt.Tabs[k].Panes {
 					if p.ID == id {
-						return sp, wt, p, true
+						return *sp, *wt, p, true
 					}
 				}
 			}
@@ -844,6 +877,7 @@ const (
 	WaitPR
 	WaitStart
 	WaitRead
+	WaitHold
 )
 
 func (k WaitKind) String() string {
@@ -864,6 +898,8 @@ func (k WaitKind) String() string {
 		return "start"
 	case WaitRead:
 		return "read"
+	case WaitHold:
+		return "hold"
 	}
 	return ""
 }
@@ -873,6 +909,7 @@ type Waiting struct {
 	Detail string
 	Ship   bool `json:"ship,omitempty"`
 	Commit bool `json:"commit,omitempty"`
+	Wider  bool `json:"wider,omitempty"`
 }
 
 func (w Waiting) Words() (what, detail string) {
@@ -898,6 +935,8 @@ func (w Waiting) Words() (what, detail string) {
 		return "Needs a sign-in", w.Detail
 	case WaitRead:
 		return "Wants to read", w.Detail
+	case WaitHold:
+		return "Held", w.Detail
 	case WaitPR:
 		return "Pull request needs you", w.Detail
 	}

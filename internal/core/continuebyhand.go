@@ -8,6 +8,7 @@ import (
 type ContinueByHand struct {
 	PaneID       ID
 	Branch, Part string
+	Images       []PromptImage
 	Files        []string
 	Open         bool
 	Effort       string
@@ -18,6 +19,7 @@ func (ContinueByHand) isCommand() {}
 type ContinueByHandRequested struct {
 	PaneID       ID
 	Branch, Part string
+	Images       []PromptImage
 	Files        []string
 	Open         bool
 	Effort       string
@@ -49,7 +51,7 @@ func (a *applier) continueByHand(c ContinueByHand) error {
 		}
 	}
 	a.s.pane(c.PaneID).ContinueWords = c.Part
-	a.emit(ContinueByHandRequested{PaneID: c.PaneID, Branch: branch, Part: strings.TrimSpace(c.Part), Files: files, Open: c.Open, Effort: c.Effort})
+	a.emit(ContinueByHandRequested{PaneID: c.PaneID, Branch: branch, Part: strings.TrimSpace(c.Part), Images: ImagesIn(c.Part, c.Images), Files: files, Open: c.Open, Effort: c.Effort})
 	return nil
 }
 

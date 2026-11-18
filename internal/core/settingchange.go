@@ -28,6 +28,26 @@ const (
 )
 
 const (
+	ParamReach     = "reach"
+	ReachOutside   = "outside"
+	ReachEvery     = "every"
+	ReachWorktree  = "worktree"
+	ParamReachName = "reach_name"
+)
+
+func ReachWords(reach string) string {
+	switch reach {
+	case ReachOutside:
+		return "outside its space"
+	case ReachEvery:
+		return "every space"
+	case ReachWorktree:
+		return "not its worktree"
+	}
+	return ""
+}
+
+const (
 	DirectionNeutral = "neutral"
 	DirectionTighter = "tighter"
 	DirectionLooser  = "looser"
@@ -48,6 +68,7 @@ type SettingChange struct {
 	Secret               bool
 	After, Yours         string
 	Lets, LetsShort      string
+	Reach                string
 }
 
 func (c SettingChange) InEffect() string {
@@ -82,6 +103,9 @@ func (c SettingChange) Params() map[string]string {
 	if c.Yours != "" {
 		p[ChangeParamYours] = c.Yours
 	}
+	if c.Reach != "" {
+		p[ParamReach] = c.Reach
+	}
 	return p
 }
 
@@ -95,7 +119,7 @@ func SettingChangeOf(it ApprovalItem) (SettingChange, bool) {
 		Value: p(ChangeParamValue), Old: p(ChangeParamOld), ValueLabel: p(ChangeParamValueLabel), OldLabel: p(ChangeParamOldLabel),
 		Label: p(ChangeParamLabel), Direction: p(ChangeParamDirection), Effect: p(ChangeParamEffect), Why: p(ChangeParamWhy),
 		Secret: p(ChangeParamSecret) == "true", After: p(ChangeParamAfter), Yours: p(ChangeParamYours),
-		Lets: p(ChangeParamLets), LetsShort: p(ChangeParamLetsShort),
+		Lets: p(ChangeParamLets), LetsShort: p(ChangeParamLetsShort), Reach: p(ParamReach),
 	}, true
 }
 

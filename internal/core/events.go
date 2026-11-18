@@ -29,6 +29,7 @@ type WorktreeRequested struct {
 	Existing    bool
 	Tab         PaneKind
 	Prompt      string
+	Images      []PromptImage
 	Effort      string
 	Parent      ID
 	FromDefault bool

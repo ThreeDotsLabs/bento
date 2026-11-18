@@ -13,13 +13,17 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 const (
 	newWorktreeRow                   = "new-worktree"
 	newWorktreeLetter       key.Name = "N"
-	taskFieldWidth                   = 600
+	taskFieldWidth                   = 760
 	taskFieldMinHeight               = 64
 	taskFieldMaxHeight               = 180
 	taskFieldBranchWidth             = 240
@@ -55,16 +59,17 @@ type taskField struct {
 	space               core.ID
 	from                core.Worktree
 	fromDefault         string
-	base                combo
+	base                kit.Combo
 	baseDefault         string
 	text                widget.Editor
 	branch              widget.Editor
+	images              taskImages
 	named               string
 	edited              bool
 	taken, local        map[string]bool
 	goTo                widget.Clickable
 	effort, spaceEffort string
-	effortMenu          menu
+	effortMenu          menus.Menu
 	effortTag           int
 	start, open, clear  widget.Clickable
 	fromRows            bool
@@ -75,49 +80,50 @@ type taskField struct {
 	started             bool
 	kind                core.AgentKind
 	cont                *continueField
+	handOver            *core.HandOverRow
 }
 
-func (u *UI) newWorktreeEntry(sp core.Space, name string) switcherEntry {
+func (u *UI) newWorktreeEntry(sp core.Space, name string) uiview.SwitcherEntry {
 	from := "main"
 	if len(sp.Worktrees) > 0 && sp.Worktrees[0].Branch != "" {
 		from = sp.Worktrees[0].Branch
 	}
-	e := switcherEntry{id: newWorktreeRow, label: name + " in a New Worktree", detail: "from " + from + " · say what to do", letter: string(newWorktreeLetter)}
+	e := uiview.SwitcherEntry{Id: newWorktreeRow, Label: name + " in a New Worktree", Detail: "from " + from + " · say what to do", Letter: string(newWorktreeLetter)}
 	if sp.NoGit {
-		e.detail, e.off, e.dim = core.NeedsGit, true, true
+		e.Detail, e.Off, e.Dim = core.NeedsGit, true, true
 	}
 	return e
 }
 
 func (p *popupState) selectLetter(e key.Event) bool {
-	if p.kind != popupNewTab || p.top != nil || p.task != nil || e.State != key.Press || e.Modifiers != 0 {
+	if p.Kind != uiview.PopupNewTab || p.top != nil || p.task != nil || e.State != key.Press || e.Modifiers != 0 {
 		return false
 	}
-	for i, en := range p.entries {
-		if en.letter != "" && en.letter == string(e.Name) && en.pickable() {
-			p.selected = i
+	for i, en := range p.Entries {
+		if en.Letter != "" && en.Letter == string(e.Name) && en.Pickable() {
+			p.Selected = i
 			return true
 		}
 	}
 	return false
 }
 
-func (u *UI) openTaskField(at newTabPlace, from *core.Worktree) {
-	u.openPopup(popupState{kind: popupNewTab})
-	if at.wt.ID != u.state.ActiveWorktreeID || at.card {
+func (u *UI) openTaskField(at windowview.NewTabPlace, from *core.Worktree) {
+	u.openPopup(popupState{PopupList: uiview.PopupList{Kind: uiview.PopupNewTab}})
+	if at.Wt.ID != u.state.ActiveWorktreeID || at.Card {
 		u.popup.at = &at
 	}
 	u.enterTaskField(at, from)
 }
 
-func (u *UI) enterTaskField(at newTabPlace, from *core.Worktree) {
-	sp := at.sp
+func (u *UI) enterTaskField(at windowview.NewTabPlace, from *core.Worktree) {
+	sp := at.Sp
 	f := &taskField{space: sp.ID, draft: sp.TaskDraft}
 	f.text.Submit = true
 	f.branch.SingleLine, f.branch.Submit = true, true
-	f.effortMenu.area.Activation = pointer.ButtonPrimary
-	f.effortMenu.area.AbsolutePosition = true
-	f.effortMenu.width = 260
+	f.effortMenu.Area.Activation = pointer.ButtonPrimary
+	f.effortMenu.Area.AbsolutePosition = true
+	f.effortMenu.Width = 260
 	if from != nil {
 		f.from = *from
 	}
@@ -130,7 +136,7 @@ func (u *UI) enterTaskField(at newTabPlace, from *core.Worktree) {
 		f.fromDefault = sp.Worktrees[0].Branch
 	}
 	if u.repos != nil && sp.Path != "" {
-		dir := expandHomeUI(u.home(), sp.Path)
+		dir := uiview.ExpandHomeUI(u.Home(), sp.Path)
 		if def := u.repos.DefaultBranch(dir); def != "" {
 			f.fromDefault = def
 		}
@@ -138,22 +144,23 @@ func (u *UI) enterTaskField(at newTabPlace, from *core.Worktree) {
 			f.taken[b], f.local[b] = true, true
 		}
 	}
-	f.base.ed.SingleLine, f.base.ed.Submit = true, true
-	f.base.listWidth = 240
+	f.base.Ed.SingleLine, f.base.Ed.Submit = true, true
+	f.base.ListWidth = 240
 	if u.repos != nil && sp.Path != "" {
-		f.base.options = u.repos.Branches(expandHomeUI(u.home(), sp.Path))
+		f.base.Options = u.repos.Branches(uiview.ExpandHomeUI(u.Home(), sp.Path))
 	}
 	f.baseDefault = "origin/" + f.fromDefault
 	if f.from.ID != "" {
-		f.base.setText(f.from.Branch)
+		f.base.SetText(f.from.Branch)
 	} else {
-		f.base.setText(f.baseDefault)
+		f.base.SetText(f.baseDefault)
 	}
-	cfg := u.spaceConfigOf(sp, u.now).Agent
+	cfg := u.SpaceConfigOf(sp, u.now).Agent
 	f.kind = u.state.AgentTypeOf(cfg.Command)
 	f.spaceEffort = f.kind.EffortFor(cfg.Effort)
 	f.effort = f.spaceEffort
 	f.text.SetText(sp.TaskDraft)
+	f.images.reset(sp.TaskDraftImages)
 	f.text.SetCaret(f.text.Len(), f.text.Len())
 	f.followRule()
 	f.focusNow = true
@@ -253,21 +260,21 @@ func (f *taskField) baseProblem() string {
 	if f.cont != nil {
 		return ""
 	}
-	b := strings.TrimSpace(f.base.ed.Text())
+	b := strings.TrimSpace(f.base.Ed.Text())
 	switch {
 	case b == "":
 		return "Say where it starts from."
 	case b == f.baseDefault, f.from.ID != "" && b == f.from.Branch:
 		return ""
-	case len(f.base.options) > 0 && !slices.Contains(f.base.options, b):
+	case len(f.base.Options) > 0 && !slices.Contains(f.base.Options, b):
 		return "There is no branch " + b + " to start from."
 	}
 	return ""
 }
 
 func (f *taskField) closeBaseList() bool {
-	shown := f.base.open && len(f.base.shown) > 0
-	f.base.open = false
+	shown := f.base.Open && len(f.base.Shown) > 0
+	f.base.Open = false
 	return shown
 }
 
@@ -292,8 +299,8 @@ func (u *UI) keepTaskDraft(f *taskField) {
 	if f.started {
 		return
 	}
-	if text := f.text.Text(); strings.TrimSpace(text) != strings.TrimSpace(f.draft) {
-		u.sink.Push(core.SetTaskDraft{SpaceID: f.space, Text: text})
+	if text := f.text.Text(); strings.TrimSpace(text) != strings.TrimSpace(f.draft) || len(f.images.images) > 0 {
+		u.sink.Push(core.SetTaskDraft{SpaceID: f.space, Text: text, Images: f.images.images})
 	}
 }
 
@@ -307,13 +314,13 @@ func (u *UI) startTask(f *taskField, open bool) {
 	}
 	text := strings.TrimSpace(f.text.Text())
 	branch := strings.TrimSpace(f.branch.Text())
-	cmd := core.NewWorktree{SpaceID: f.space, Branch: branch, Prompt: text, Background: !open && text != ""}
+	cmd := core.NewWorktree{SpaceID: f.space, Branch: branch, Prompt: text, Images: f.images.images, Background: !open && text != ""}
 	cmd.Unnamed = text == "" && branch == f.named
 	if f.effort != f.spaceEffort {
 		cmd.Effort = f.effort
 	}
 	state, _ := u.taskBranch(f)
-	switch base := strings.TrimSpace(f.base.ed.Text()); {
+	switch base := strings.TrimSpace(f.base.Ed.Text()); {
 	case state == branchExists:
 		cmd.Existing = true
 	case f.from.ID != "" && base == f.from.Branch:
@@ -327,9 +334,16 @@ func (u *UI) startTask(f *taskField, open bool) {
 	if f.draft != "" {
 		u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
 	}
-	u.closePopup()
-	if !cmd.Background && u.overviewOpen() {
-		u.overview.expectWorktree(u, f.space, branch)
+	u.ClosePopup()
+	if f.handOver != nil {
+		u.sink.Push(*f.handOver)
+	}
+	switch {
+	case cmd.Background:
+	case u.OverviewOpen():
+		u.Overview.ExpectWorktree(&u.WindowView, f.space, branch)
+	default:
+		u.focusArea = uiview.AreaPane
 	}
 	u.sink.Push(cmd)
 }
@@ -346,7 +360,7 @@ func (f *taskField) taskTarget(at taskFocus) event.Tag {
 	case taskFocusBranch:
 		return &f.branch
 	case taskFocusBase:
-		return &f.base.ed
+		return &f.base.Ed
 	case taskFocusEffort:
 		return &f.effortTag
 	case taskFocusFiles:
@@ -372,7 +386,8 @@ func (f *taskField) effortLevels() []string {
 }
 
 func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
-	if f.cont == nil && f.base.update(gtx) {
+	u.taskPasteKeys(gtx, f)
+	if f.cont == nil && f.base.Update(gtx) {
 		u.startTask(f, false)
 		return u.popup.task != f
 	}
@@ -451,9 +466,9 @@ func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
 		return u.leaveTaskField()
 	case f.goTo.Clicked(gtx):
 		if state, wt := u.taskBranch(f); state == branchOpen {
-			u.closePopup()
+			u.ClosePopup()
 			u.sink.Push(core.OpenWorktree{ID: wt.ID})
-			u.spacesSelWorktree, u.spacesSelFile = true, ""
+			u.SpacesSelWorktree, u.SpacesSelFile = true, ""
 			return true
 		}
 	case f.start.Clicked(gtx):
@@ -464,6 +479,7 @@ func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
 		return u.popup.task != f
 	case f.clear.Clicked(gtx):
 		f.text.SetText("")
+		f.images.reset(nil)
 		f.focus, f.focusNow = taskFocusText, true
 		if f.draft != "" {
 			u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
@@ -474,7 +490,7 @@ func (u *UI) taskKeys(gtx layout.Context, f *taskField) bool {
 }
 
 func (p *popupState) taskHasRows() bool {
-	return p.kind == popupNewTab && p.task != nil && p.task.fromRows
+	return p.Kind == uiview.PopupNewTab && p.task != nil && p.task.fromRows
 }
 
 func (u *UI) leaveTaskField() bool {
@@ -483,7 +499,7 @@ func (u *UI) leaveTaskField() bool {
 		return false
 	}
 	u.keepTaskDraft(p.task)
-	p.task, p.focused = nil, false
+	p.task, p.Focused = nil, false
 	p.level.start(-1)
 	return true
 }
@@ -497,7 +513,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 	at := u.newTabAt()
 	sp, ok := u.state.Space(f.space)
 	if _, _, _, here := u.state.Pane(f.contPane()); !ok || f.cont != nil && !here {
-		u.closePopup()
+		u.ClosePopup()
 		return
 	}
 	if f.focusNow {
@@ -508,7 +524,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 		}
 	}
 	f.followRule()
-	word, name := u.spaceAgent(sp)
+	word, name := u.SpaceAgent(sp)
 	empty := strings.TrimSpace(f.text.Text()) == ""
 	problem, problemRed := u.taskProblem(f), true
 	goTo := false
@@ -533,8 +549,8 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 	crumb, back := "", p.taskHasRows()
 	title := place + " › " + what
 	switch {
-	case back && at.card:
-		crumb, title = sp.Name+" / "+at.wt.DisplayName(), "› "+what
+	case back && at.Card:
+		crumb, title = sp.Name+" / "+at.Wt.DisplayName(), "› "+what
 	case back:
 		crumb, title = "‹ New tab", "› "+what+" · "+place
 	}
@@ -542,13 +558,13 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 	if back {
 		escWords = "Esc goes back, keeps your words"
 	}
-	keys := "⇧Return new line · Tab branch, effort"
+	keys := "⇧Return new line · ⌘V image · Tab branch, effort"
 	if slices.Contains(u.taskFoci(f), taskFocusFiles) {
 		keys += ", files"
 	}
-	u.overlay(gtx, layout.N, 120, width, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
+	u.Overlay(gtx, layout.N, 120, width, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		event.Op(gtx.Ops, &p.tag)
+		event.Op(gtx.Ops, &p.Tag)
 		defer u.pushed(gtx, &p.level)()
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -558,7 +574,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 							if !back {
 								return layout.Dimensions{}
 							}
-							return u.quietLink(gtx, &f.back, "task-back", crumb)
+							return u.QuietLink(gtx, &f.back, "task-back", crumb)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if !back {
@@ -567,39 +583,52 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 							return layout.Spacer{Width: theme.PadSmall}.Layout(gtx)
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title)
+							l := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title)
 							l.MaxLines = 1
-							return labelledBox("task-title", l.Layout)(gtx)
+							return kit.LabelledBox("task-title", l.Layout)(gtx)
 						}),
-						hspace(theme.Pad),
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, escWords).Layout),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, escWords).Layout),
 					)
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					border := theme.BorderLight
-					if gtx.Source.Focused(&f.text) {
+					if gtx.Source.Focused(&f.text) && !u.look.Focus {
 						border = theme.Accent
 					}
 					gtx.Constraints.Min.Y = gtx.Dp(taskFieldMinHeight)
 					gtx.Constraints.Max.Y = gtx.Dp(taskFieldMaxHeight)
-					return u.box(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-						es := u.editor(&f.text, hint)
-						es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-							layout.Flexed(1, u.area("field:task", es.Layout)),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if strings.TrimSpace(f.text.Text()) == "" {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return u.link(gtx, &f.clear, "task-clear", "Clear")
-								})
-							}),
-						)
-					})
+					return kit.LabelledBox("field:task-box", func(gtx layout.Context) layout.Dimensions {
+						return u.Box(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+							es := u.Editor(&f.text, hint)
+							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = u.promptFont(gtx), u.TerminalFontSize(), theme.Text, theme.TextFaint, theme.TextSelection
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.Label(es.Font, es.TextSize, theme.TextFaint, "❯").Layout)
+								}),
+								layout.Flexed(1, u.Area("field:task", func(gtx layout.Context) layout.Dimensions { return u.taskWords(gtx, f, es.Layout) })),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									if strings.TrimSpace(f.text.Text()) == "" {
+										return layout.Dimensions{}
+									}
+									return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return u.Link(gtx, &f.clear, "task-clear", "Clear")
+									})
+								}),
+							)
+						})
+					})(gtx)
 				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if f.images.problem == "" {
+					return layout.Dimensions{}
+				}
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, f.images.problem)
+				l.MaxLines = 2
+				return layout.Inset{Left: 14, Right: 14, Top: 4}.Layout(gtx, kit.LabelledBox("task-image-problem", l.Layout))
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 2}.Layout(gtx, u.taskBranchLine(f))
@@ -614,7 +643,7 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 				return layout.Inset{Left: 14, Right: 14, Top: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.continueFieldFiles(gtx, f) }),
-						vspace(10),
+						kit.Vspace(10),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.continueAdds(gtx, f) }),
 					)
 				})
@@ -627,28 +656,28 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 				if !problemRed || problem == branchNeedsName && gtx.Source.Focused(&f.branch) {
 					ink, id = theme.TextDim, "task-problem:dim"
 				}
-				l := u.label(theme.FontUI, theme.TextSizeSmall, ink, problem)
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, problem)
 				l.MaxLines = 2
 				return layout.Inset{Left: 14, Right: 14, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-						layout.Rigid(labelledBox(id, l.Layout)),
+						layout.Rigid(kit.LabelledBox(id, l.Layout)),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if !goTo {
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Left: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.link(gtx, &f.goTo, "task-go-to", "Go to It")
+								return u.Link(gtx, &f.goTo, "task-go-to", "Go to It")
 							})
 						}),
 					)
 				})
 			}),
-			vspace(8),
-			layout.Rigid(hline(theme.BorderLight)),
+			kit.Vspace(8),
+			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keys).Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keys).Layout),
 						layout.Flexed(1, layout.Spacer{}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if empty && f.cont == nil {
@@ -656,9 +685,9 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 							}
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.taskButton(gtx, &f.open, "btn:task-open", "Start and Open", submitHint, false, stops)
+									return u.taskButton(gtx, &f.open, "btn:task-open", "Start and Open", uiview.SubmitHint, false, stops)
 								}),
-								hspace(theme.Pad),
+								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									return u.taskButton(gtx, &f.start, "btn:task-start", "Start in Background", "↩", true, stops)
 								}),
@@ -673,9 +702,9 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 
 func (u *UI) taskButton(gtx layout.Context, c *widget.Clickable, id, label, chord string, primary bool, why string) layout.Dimensions {
 	if why != "" {
-		return u.disabledButton(gtx, id, label, why)
+		return u.DisabledButton(gtx, id, label, why)
 	}
-	return u.chordButton(gtx, c, id, label, chord, primary)
+	return u.ChordButton(gtx, c, id, label, chord, primary)
 }
 
 func (u *UI) taskBranchLine(f *taskField) layout.Widget {
@@ -691,15 +720,15 @@ func (u *UI) taskBranchLine(f *taskField) layout.Widget {
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return smallIconColour(gtx, u.icons.branch, theme.IconInline, theme.TextDim)
+				return kit.SmallIconColour(gtx, u.icons.Branch, theme.IconInline, theme.TextDim)
 			}),
-			hspace(theme.PadSmall),
+			kit.Hspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(taskFieldBranchWidth))
 				focused := gtx.Source.Focused(&f.branch)
-				return u.area("field:task-branch", func(gtx layout.Context) layout.Dimensions {
+				return u.Area("field:task-branch", func(gtx layout.Context) layout.Dimensions {
 					draw := func(gtx layout.Context) layout.Dimensions {
-						es := u.editor(&f.branch, "branch")
+						es := u.Editor(&f.branch, "branch")
 						es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeSmall, theme.Text, theme.TextFaint, theme.TextSelection
 						return es.Layout(gtx)
 					}
@@ -708,38 +737,38 @@ func (u *UI) taskBranchLine(f *taskField) layout.Widget {
 						border = theme.Accent
 					}
 					gtx.Constraints.Min.X = min(gtx.Dp(taskFieldBranchMinWidth), gtx.Constraints.Max.X)
-					return u.boxPadded(gtx, border, theme.Bg, 2, func(gtx layout.Context) layout.Dimensions {
+					return u.BoxPadded(gtx, border, theme.Bg, 2, func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: 3, Right: 3}.Layout(gtx, draw)
 					})
 				})(gtx)
 			}),
-			hspace(theme.PadSmall),
+			kit.Hspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !picks {
 					return layout.Dimensions{}
 				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "from").Layout),
-					hspace(theme.PadSmall),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "from").Layout),
+					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(taskFieldBaseWidth))
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						return u.comboSmall("task-base", &f.base, f.baseDefault)(gtx)
 					}),
-					hspace(theme.PadSmall),
+					kit.Hspace(theme.PadSmall),
 				)
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, from)
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, from)
 				l.MaxLines = 1
-				return labelledBox("task-from", l.Layout)(gtx)
+				return kit.LabelledBox("task-from", l.Layout)(gtx)
 			}),
 		)
 	}
 }
 
 func (u *UI) baseNote(f *taskField) string {
-	switch base := strings.TrimSpace(f.base.ed.Text()); {
+	switch base := strings.TrimSpace(f.base.Ed.Text()); {
 	case base == f.baseDefault:
 		if local := u.originLocal(f.space); local != "" {
 			return local + ": from local " + f.fromDefault
@@ -756,18 +785,18 @@ func (u *UI) originLocal(space core.ID) string {
 	if !ok || len(sp.Worktrees) == 0 {
 		return ""
 	}
-	fr, _ := u.freshnessOf(sp.Worktrees[0].ID)
+	fr, _ := u.FreshnessOf(sp.Worktrees[0].ID)
 	return fr.Local
 }
 
 func (u *UI) fromHereNote(wt core.Worktree) string {
 	words := "at its last commit"
-	if fr, ok := u.freshnessOf(wt.ID); ok && fr.Ahead > 0 {
-		words = "on top of its " + plural(fr.Ahead, "commit", "commits")
+	if fr, ok := u.FreshnessOf(wt.ID); ok && fr.Ahead > 0 {
+		words = "on top of its " + kit.Plural(fr.Ahead, "commit", "commits")
 	}
 	if u.dirty != nil {
 		if d, ok := u.dirty.Dirty(wt.ID); ok && d.Known && d.Files > 0 {
-			words += " · its " + plural(d.Files, "uncommitted file stays", "uncommitted files stay") + " there"
+			words += " · its " + kit.Plural(d.Files, "uncommitted file stays", "uncommitted files stay") + " there"
 		}
 	}
 	return words
@@ -787,15 +816,15 @@ func (u *UI) taskAgentLine(f *taskField, sp core.Space, word string) layout.Widg
 			note = "the space's default"
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(labelledBox("task-agent", u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, word+" · "+where+" ·").Layout)),
-			hspace(theme.PadSmall),
+			layout.Rigid(kit.LabelledBox("task-agent", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, word+" · "+where+" ·").Layout)),
+			kit.Hspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return f.effortMenu.layout(u, gtx, func(gtx layout.Context) layout.Dimensions {
+				return f.effortMenu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
 					return u.taskEffortChip(gtx, f)
 				}, u.taskEffortItems(f))
 			}),
-			hspace(theme.PadSmall),
-			layout.Rigid(labelledBox("task-agent-note", u.label(theme.FontUI, theme.TextSizeSmall, ink, note).Layout)),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(kit.LabelledBox("task-agent-note", u.Label(theme.FontUI, theme.TextSizeSmall, ink, note).Layout)),
 		)
 	}
 }
@@ -805,15 +834,15 @@ func (u *UI) taskEffortChip(gtx layout.Context, f *taskField) layout.Dimensions 
 	if gtx.Source.Focused(&f.effortTag) {
 		border = theme.Accent
 	}
-	return areaWith(gtx, &f.effortTag, "task-effort:"+f.effort, func(gtx layout.Context) layout.Dimensions {
-		return u.boxPadded(gtx, border, theme.Bg, 3, func(gtx layout.Context) layout.Dimensions {
+	return kit.AreaWith(gtx, &f.effortTag, "task-effort:"+f.effort, func(gtx layout.Context) layout.Dimensions {
+		return u.BoxPadded(gtx, border, theme.Bg, 3, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
 			return layout.Inset{Left: 4, Right: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Effort: "+core.EffortName(f.effort)).Layout),
-					hspace(theme.PadSmall),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Effort: "+core.EffortName(f.effort)).Layout),
+					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return smallIcon(gtx, u.icons.dropdown, theme.IconChevron)
+						return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconChevron)
 					}),
 				)
 			})
@@ -821,8 +850,8 @@ func (u *UI) taskEffortChip(gtx layout.Context, f *taskField) layout.Dimensions 
 	})
 }
 
-func (u *UI) taskEffortItems(f *taskField) []menuItem {
-	var items []menuItem
+func (u *UI) taskEffortItems(f *taskField) []menus.MenuItem {
+	var items []menus.MenuItem
 	for _, level := range f.effortLevels() {
 		hint := ""
 		if level == f.spaceEffort && level != "" {
@@ -831,18 +860,18 @@ func (u *UI) taskEffortItems(f *taskField) []menuItem {
 				hint = "as " + f.cont.agent + " here"
 			}
 		}
-		items = append(items, menuItem{id: "task-effort:" + cmp.Or(level, "default"), label: core.EffortName(level), hint: hint, ticked: f.effort == level, tickSlot: true, action: func() { f.effort = level }})
+		items = append(items, menus.MenuItem{Id: "task-effort:" + cmp.Or(level, "default"), Label: core.EffortName(level), Hint: hint, Radio: true, Ticked: f.effort == level, TickSlot: true, Action: func() { f.effort = level }})
 	}
 	return items
 }
 
-func (u *UI) newWorktreeFromHereItem(sp core.Space, wt core.Worktree) menuItem {
-	_, name := u.spaceAgent(sp)
-	item := menuItem{id: "new-worktree-task-from", label: name + " in a New Worktree from Here…", action: func() {
-		u.openTaskField(newTabPlace{sp: sp, wt: wt}, &wt)
+func (u *UI) newWorktreeFromHereItem(sp core.Space, wt core.Worktree) menus.MenuItem {
+	_, name := u.SpaceAgent(sp)
+	item := menus.MenuItem{Id: "new-worktree-task-from", Label: name + " in a New Worktree from Here…", Action: func() {
+		u.openTaskField(windowview.NewTabPlace{Sp: sp, Wt: wt}, &wt)
 	}}
 	if wt.Branch == "" || wt.Branch == "HEAD" {
-		item.disabled, item.hint, item.action = true, "no branch checked out", nil
+		item.Disabled, item.Hint, item.Action = true, "no branch checked out", nil
 	}
 	return item
 }

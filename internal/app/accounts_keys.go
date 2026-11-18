@@ -11,11 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 type TerminalSignIn struct {
@@ -40,6 +40,8 @@ type keyBinding struct {
 	allowed bool
 	proxy   bool
 	net     tunnelRule
+	test    bool
+	given   secrets.Value
 }
 
 type keyEntry struct {
@@ -155,6 +157,23 @@ func (a *App) moveKey(now time.Time, paneID core.ID) {
 	}
 	if _, running := a.sessions[paneID]; running {
 		a.startAgent(now, paneID, true)
+	}
+}
+
+func (a *App) rebindAccounts() {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	for id, b := range a.keys.panes {
+		if b.test || !b.proxy {
+			continue
+		}
+		acc, ok := a.State.Account(b.account.ID)
+		if !ok || sameAccount(acc, b.account) {
+			continue
+		}
+		b.account = acc
+		a.keys.panes[id] = b
+		delete(a.keys.cache, acc.ID)
 	}
 }
 

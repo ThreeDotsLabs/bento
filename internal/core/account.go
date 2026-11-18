@@ -52,20 +52,24 @@ type Gateway struct {
 }
 
 type Account struct {
-	ID        ID             `json:"id"`
-	Name      string         `json:"name"`
-	Agent     AgentKind      `json:"agent,omitempty"`
-	Kind      AccountKind    `json:"kind,omitempty"`
-	Way       AccountWay     `json:"way,omitempty"`
-	Value     string         `json:"value,omitempty"`
-	Sources   []SecretSource `json:"sources,omitempty"`
-	Keep      int            `json:"keep,omitempty"`
-	Handover  Handover       `json:"handover,omitempty"`
-	KeyVar    string         `json:"keyVar,omitempty"`
-	Gets      []KeyValue     `json:"gets,omitempty"`
-	Gateway   Gateway        `json:"gateway,omitzero"`
-	SpaceID   ID             `json:"spaceId,omitempty"`
-	OwnSignIn bool           `json:"ownSignIn,omitempty"`
+	ID          ID             `json:"id"`
+	Name        string         `json:"name"`
+	Agent       AgentKind      `json:"agent,omitempty"`
+	Kind        AccountKind    `json:"kind,omitempty"`
+	Way         AccountWay     `json:"way,omitempty"`
+	Value       string         `json:"value,omitempty"`
+	Sources     []SecretSource `json:"sources,omitempty"`
+	Keep        int            `json:"keep,omitempty"`
+	Handover    Handover       `json:"handover,omitempty"`
+	KeyVar      string         `json:"keyVar,omitempty"`
+	Gets        []KeyValue     `json:"gets,omitempty"`
+	Gateway     Gateway        `json:"gateway,omitzero"`
+	SpaceID     ID             `json:"spaceId,omitempty"`
+	Mine        bool           `json:"mine,omitempty"`
+	OverTeam    bool           `json:"overTeam,omitempty"`
+	TeamChanged bool           `json:"teamChanged,omitempty"`
+	FromSecret  string         `json:"fromSecret,omitempty"`
+	OwnSignIn   bool           `json:"ownSignIn,omitempty"`
 }
 
 func (a Account) KeepMinutes() int {
@@ -292,6 +296,26 @@ func (s *State) DefaultAccount(kind AgentKind) (Account, bool) {
 	return accts[0], true
 }
 
+const DefaultAccountKeyPrefix = "default_account."
+
+func DefaultAccountKey(kind AgentKind) string { return DefaultAccountKeyPrefix + kind.Name() }
+
+const AccountNameKeyPrefix = "account_name."
+
+const MacAccountKeyPrefix = "mac_account."
+
+func SameAccountName(a, b string) bool { return sameAccountName(a, b) }
+
+func (s *State) AccountAgentTypes() []AgentKind {
+	out := []AgentKind{AgentClaude, AgentCodex}
+	for _, t := range s.Settings.AgentTypes {
+		if t.Provider == "" {
+			out = append(out, AgentKind(t.Command))
+		}
+	}
+	return out
+}
+
 func (s *State) SpaceAccount(spaceID ID, kind AgentKind) (Account, AccountSource, bool) {
 	sp, ok := s.Space(spaceID)
 	if !ok {
@@ -396,6 +420,12 @@ type SetSpaceAccounts struct {
 	Accounts []Account
 }
 
+type SeeTeamAccount struct {
+	SpaceID ID
+	Name    string
+	Text    string
+}
+
 type SetAgentTypes struct{ Types []AgentType }
 
 type MarkAccountsMigrated struct{}
@@ -421,6 +451,7 @@ func (SetPaneAccount) isCommand()       {}
 func (SetPaneAccountRan) isCommand()    {}
 func (SetSpaceAccount) isCommand()      {}
 func (SetSpaceAccounts) isCommand()     {}
+func (SeeTeamAccount) isCommand()       {}
 func (SetAgentTypes) isCommand()        {}
 func (MarkAccountsMigrated) isCommand() {}
 
@@ -492,6 +523,39 @@ func (s *State) ValidateAccount(a Account) error {
 	for _, other := range s.MacAccounts(a.Agent) {
 		if other.ID != a.ID && sameAccountName(other.Name, a.Name) {
 			return ValidationError{"there is already an account named " + other.Name}
+		}
+	}
+	return nil
+}
+
+func (s *State) ValidateSpaceAccount(spaceID ID, a Account, was string) error {
+	sp, ok := s.Space(spaceID)
+	if !ok {
+		return NotFoundError{"space", spaceID}
+	}
+	switch a.Way {
+	case WayBrowser:
+		return ValidationError{"A space's files say how to get a key, never the key: a sign-in stays in This Mac's Keychain."}
+	case WayPaste:
+		return ValidationError{"A space's files say how to get a key, never the key: a token stays in This Mac's Keychain."}
+	}
+	if len(a.Sources) > 0 {
+		for _, src := range a.Sources {
+			if strings.TrimSpace(src.Value) == "" {
+				return ValidationError{"each place to try says where: a command, a variable or a file"}
+			}
+		}
+		a.Way, a.Value = WayScript, a.Sources[0].Value
+	}
+	mac := *s
+	mac.Settings.Accounts = nil
+	a.ID = ""
+	if err := mac.ValidateAccount(a); err != nil {
+		return err
+	}
+	for _, other := range sp.Accounts {
+		if other.Agent.Name() == a.Agent.Name() && sameAccountName(other.Name, a.Name) && !sameAccountName(other.Name, was) {
+			return ValidationError{other.Name + " is the name of another account of " + sp.Name + " already: a name tells accounts apart, and its files pick one by it."}
 		}
 	}
 	return nil
@@ -622,6 +686,7 @@ func (a *applier) applyAccounts(cmd Command) error {
 				p.AccountFrom = p.AccountRan
 			}
 			p.AccountRan = c.ID
+			p.MovedAtOnce = false
 		}
 		return nil
 	case SetSpaceAccount:
@@ -651,6 +716,23 @@ func (a *applier) applyAccounts(cmd Command) error {
 			}
 		}
 		sp.Accounts = accts
+		return nil
+	case SeeTeamAccount:
+		sp := a.s.space(c.SpaceID)
+		if sp == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		if c.Text == "" {
+			delete(sp.AccountsSeen, c.Name)
+			if len(sp.AccountsSeen) == 0 {
+				sp.AccountsSeen = nil
+			}
+			return nil
+		}
+		if sp.AccountsSeen == nil {
+			sp.AccountsSeen = map[string]string{}
+		}
+		sp.AccountsSeen[c.Name] = c.Text
 		return nil
 	case MarkAccountsMigrated:
 		st.AccountsMigrated = true
@@ -705,6 +787,7 @@ func LegacySignIn(sb Sandbox, spaceName string) (Account, bool) {
 		if sec.Name != "CLAUDE_CODE_OAUTH_TOKEN" {
 			acc.KeyVar = sec.Name
 		}
+		acc.FromSecret = sec.Name
 		return acc, true
 	}
 	return Account{}, false

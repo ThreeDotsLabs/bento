@@ -7,87 +7,89 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/search"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
-func (u *UI) menuActions(gtx layout.Context) []searchItem {
-	out := []searchItem{}
+func (u *UI) menuActions(gtx layout.Context) []search.SearchItem {
+	out := []search.SearchItem{}
 	seen := map[string]bool{}
-	add := func(source, about string, items []menuItem) {
+	add := func(source, about string, items []menus.MenuItem) {
 		for _, it := range flattenMenu(items, "") {
-			key := strings.ToLower(it.label + "\x00" + about)
-			if seen[key] || spaceSettingsRows[it.id] || it.id == "newtab-start-work" {
+			key := strings.ToLower(it.Label + "\x00" + about)
+			if seen[key] || spaceSettingsRows[it.Id] || it.Id == "newtab-start-work" {
 				continue
 			}
 			seen[key] = true
-			run := it.action
-			out = append(out, searchItem{
-				kind: searchAction, id: "menu:" + source + ":" + it.id,
-				title: it.label, about: about, detail: strings.TrimSpace(about + "  " + it.hint),
-				runs: []func(){run},
+			run := it.Action
+			out = append(out, search.SearchItem{
+				Kind: search.SearchAction, Id: "menu:" + source + ":" + it.Id,
+				Title: it.Label, About: about, Detail: strings.TrimSpace(about + "  " + it.Hint),
+				Runs: []func(){run},
 			})
 		}
 	}
 
 	sp, spOK := u.state.Space(u.state.ActiveSpaceID)
 	if spOK {
-		add("space", "space "+sp.Name, u.spaceMenu(sp, slices.IndexFunc(u.state.Spaces, func(s core.Space) bool { return s.ID == sp.ID })))
+		add("space", "space "+sp.Name, u.SpaceMenu(sp, slices.IndexFunc(u.state.Spaces, func(s core.Space) bool { return s.ID == sp.ID })))
 	}
 	wt, wtOK := u.state.ActiveWorktree()
 	if spOK && wtOK {
-		add("worktree", "worktree "+wt.DisplayName(), u.worktreeMenu(gtx, sp, wt))
+		add("worktree", "worktree "+wt.DisplayName(), u.WorktreeMenu(gtx, sp, wt))
 		if tab, ok := u.state.ActiveTab(); ok {
 			idx := slices.IndexFunc(wt.Tabs, func(t core.Tab) bool { return t.ID == tab.ID })
 			add("tab", "tab "+tab.Title, withoutAgentGroup(u.tabMenu(wt, tab, idx)))
 			if pane := tab.Active(); pane.ID != "" {
-				var t Terminal
+				var t uiview.Terminal
 				if u.shells != nil {
 					t = u.shells(pane.ID)
 				}
 				switch {
 				case pane.Kind == core.PaneEditor:
-					add("editor", "editor "+tab.Title, u.code.menuItems(u, u.code.state(pane.ID), wt))
+					add("editor", "editor "+tab.Title, u.Code.MenuItems(&u.CodeView, u.Code.State(pane.ID), wt))
 				case t != nil:
-					add("terminal", "terminal "+tab.Title, withoutAgentGroup(u.termMenu(gtx, u.term.state(pane.ID), t, pane)))
+					add("terminal", "terminal "+tab.Title, withoutAgentGroup(u.TermMenu(gtx, u.Term.State(pane.ID), t, pane)))
 				default:
-					add("pane", "pane "+tab.Title, u.paneMenu(pane))
+					add("pane", "pane "+tab.Title, u.PaneMenu(pane))
 				}
 			}
 		}
-		add("commit", "commit", u.commit.treeMenu(u, wt))
+		add("commit", "commit", u.Commit.TreeMenu(&u.ShipView, wt))
 	}
-	if u.beta(core.BetaOverview) {
-		add("overview", "overview", u.overview.spacesMenu(u))
-	}
+	add("overview", "overview", u.Overview.SpacesMenu(&u.WindowView))
 	for _, sp := range u.state.Spaces {
 		for _, ag := range u.state.Agents {
 			if ag.SpaceID != sp.ID {
 				continue
 			}
-			name := u.agentTitle(&ag)
-			add("agent:"+string(ag.ID), "agent "+name, u.agentMenu(ag, name))
+			name := u.AgentTitle(&ag)
+			add("agent:"+string(ag.ID), "agent "+name, u.AgentMenu(ag, name))
 		}
 	}
 	if u.state.Sidebar.AgentsGrouped {
-		for _, r := range u.agents.openRows(u) {
-			if r.agent == nil {
-				add("agents-group:"+string(r.space.ID), "agents of "+r.space.Name, []menuItem{u.agents.groupFoldItem(u, r.space)})
+		for _, r := range u.Agents.OpenRows(&u.WindowView) {
+			if r.Agent == nil {
+				add("agents-group:"+string(r.Space.ID), "agents of "+r.Space.Name, []menus.MenuItem{u.Agents.GroupFoldItem(&u.WindowView, r.Space)})
 			}
 		}
-		add("agents-groups", "agents list", u.agents.allGroupsItems(u))
+		add("agents-groups", "agents list", u.Agents.AllGroupsItems(&u.WindowView))
 	}
 	for id := range toolWindows {
-		if toolWindowID(id) != twNone && u.toolWindowAvailable(toolWindowID(id)) {
-			add("window:"+toolWindows[id].key(), "", u.toolWindowMenu(toolWindowID(id)))
+		if uiview.ToolWindowID(id) != uiview.TwNone && u.toolWindowAvailable(uiview.ToolWindowID(id)) {
+			add("window:"+toolWindows[id].key(), "", u.toolWindowMenu(uiview.ToolWindowID(id)))
 		}
 	}
 	for _, sp := range u.state.Spaces {
 		if sp.ID == u.state.ActiveSpaceID {
 			continue
 		}
-		out = append(out, searchItem{
-			kind: searchAction, id: "action:space-settings:" + sp.Name,
-			title: spaceSettingsName(sp) + "…", about: "space " + sp.Name + " settings", detail: sp.Path,
-			runs: []func(){func() { u.openSpaceSettings(sp) }},
+		out = append(out, search.SearchItem{
+			Kind: search.SearchAction, Id: "action:space-settings:" + sp.Name,
+			Title: uiview.SpaceSettingsName(sp) + "…", About: "space " + sp.Name + " settings", Detail: sp.Path,
+			Runs: []func(){func() { u.OpenSpaceSettings(sp) }},
 		})
 	}
 	add("bell", "notifications", u.bellMenu(gtx.Now))
@@ -95,19 +97,19 @@ func (u *UI) menuActions(gtx layout.Context) []searchItem {
 	return out
 }
 
-func flattenMenu(items []menuItem, parent string) []menuItem {
-	var out []menuItem
+func flattenMenu(items []menus.MenuItem, parent string) []menus.MenuItem {
+	var out []menus.MenuItem
 	for _, it := range items {
-		label := it.label
+		label := it.Label
 		if parent != "" {
 			label = parent + " › " + label
 		}
 		switch {
-		case it.sub != nil:
-			out = append(out, flattenMenu(it.sub, label)...)
-		case it.disabled || it.action == nil || it.label == "":
+		case it.Sub != nil:
+			out = append(out, flattenMenu(it.Sub, label)...)
+		case it.Disabled || it.Action == nil || it.Label == "":
 		default:
-			it.label = label
+			it.Label = label
 			out = append(out, it)
 		}
 	}
@@ -116,6 +118,6 @@ func flattenMenu(items []menuItem, parent string) []menuItem {
 
 var spaceSettingsRows = map[string]bool{"space-settings": true, "worktree-space-settings": true, "agent-space-settings": true, "title-space-settings": true}
 
-func withoutAgentGroup(items []menuItem) []menuItem {
-	return slices.DeleteFunc(items, func(it menuItem) bool { return agentGroupRows[it.id] })
+func withoutAgentGroup(items []menus.MenuItem) []menus.MenuItem {
+	return slices.DeleteFunc(items, func(it menus.MenuItem) bool { return windowview.AgentGroupRows[it.Id] })
 }

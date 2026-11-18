@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/videoframe"
 )
 
 func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, error) {
@@ -31,14 +33,17 @@ func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, erro
 		if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return nil, fmt.Errorf("attachment %s is outside the worktree: name a file in it by its path there", p)
 		}
+		if err := insideWorktree(fsys, dir, rel); err != nil {
+			return nil, fmt.Errorf("attachment %s: %w", p, err)
+		}
 		info, err := fsys.Stat(filepath.Join(dir, rel))
 		switch {
 		case errors.Is(err, os.ErrNotExist):
 			return nil, fmt.Errorf("attachment %s: no such file in the worktree", p)
 		case err != nil:
 			return nil, fmt.Errorf("attachment %s: %w", p, err)
-		case info.IsDir():
-			return nil, fmt.Errorf("attachment %s is a directory", p)
+		case !info.Mode().IsRegular():
+			return nil, fmt.Errorf("attachment %s is not a file", p)
 		}
 		if err := github.CheckAttachment(rel, info.Size()); err != nil {
 			return nil, err
@@ -46,6 +51,21 @@ func checkAttachments(fsys files.FS, dir string, paths []string) ([]string, erro
 		out = append(out, filepath.ToSlash(rel))
 	}
 	return out, nil
+}
+
+func insideWorktree(fsys files.FS, dir, rel string) error {
+	root, err := fsys.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	real, err := fsys.EvalSymlinks(filepath.Join(dir, rel))
+	if err != nil {
+		return nil
+	}
+	if r, err := filepath.Rel(root, real); err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return errors.New("it leads outside the worktree: name a file in it, not a link")
+	}
+	return nil
 }
 
 type AttachmentFile = github.AttachmentFile
@@ -102,4 +122,89 @@ func statAttachments(fsys files.FS, dir string, found bool, paths []string) []At
 		out = append(out, f)
 	}
 	return out
+}
+
+type attachmentPic struct {
+	pic          diffimage.AttachmentPicture
+	loaded, busy bool
+	at           time.Time
+}
+
+func (a *App) AttachmentPicture(wtID core.ID, path string) (diffimage.AttachmentPicture, bool) {
+	if a.attachmentPics == nil {
+		a.attachmentPics = map[string]*attachmentPic{}
+	}
+	key := string(wtID) + "\x00" + path
+	e, ok := a.attachmentPics[key]
+	if !ok {
+		if len(a.attachmentPics) >= 64 {
+			clear(a.attachmentPics)
+		}
+		e = &attachmentPic{}
+		a.attachmentPics[key] = e
+	}
+	if !e.busy && (!e.loaded || a.now().Sub(e.at) >= AttachmentsFor) {
+		e.busy = true
+		dir, found := a.worktreeDir(wtID)
+		old := e.pic
+		a.background(func() {
+			pic := readAttachmentPicture(a.Files, dir, found, path, old)
+			a.post(func() { e.pic, e.loaded, e.busy, e.at = pic, true, false, a.now() })
+		})
+	}
+	return e.pic, e.loaded
+}
+
+func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, old diffimage.AttachmentPicture) diffimage.AttachmentPicture {
+	var out diffimage.AttachmentPicture
+	_, out.Video, _ = github.AttachmentType(path)
+	if !found && !filepath.IsAbs(path) {
+		out.Err = "the worktree is gone"
+		return out
+	}
+	full := filepath.Join(dir, filepath.FromSlash(path))
+	if filepath.IsAbs(path) {
+		full = path
+	} else if err := insideWorktree(fsys, dir, filepath.FromSlash(path)); err != nil {
+		out.Err = err.Error()
+		return out
+	}
+	info, err := fsys.Stat(full)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		out.Err = "no such file in the worktree"
+		return out
+	case err != nil:
+		out.Err = err.Error()
+		return out
+	}
+	out.Size = info.Size()
+	if err := github.CheckAttachment(path, out.Size); err != nil {
+		out.Err = err.Error()
+	}
+	if old.Size == out.Size && (old.Pic.Image != nil || old.Length > 0) {
+		out.Pic, out.Length = old.Pic, old.Length
+		return out
+	}
+	if out.Video {
+		f, err := videoframe.Read(full)
+		out.Length = f.Length
+		if err != nil {
+			out.Pic = diffimage.Picture{Err: err.Error(), Size: int(out.Size)}
+			return out
+		}
+		out.Pic = diffimage.Picture{Image: f.Image, Size: int(out.Size)}
+		return out
+	}
+	b, err := fsys.ReadFile(full)
+	if err != nil {
+		out.Pic = diffimage.Picture{Err: err.Error()}
+		return out
+	}
+	out.Pic = diffimage.Decode(b, false)
+	return out
+}
+
+func (a *App) AttachmentPath(wtID core.ID, path string) (string, bool) {
+	return a.filePath(wtID, path)
 }

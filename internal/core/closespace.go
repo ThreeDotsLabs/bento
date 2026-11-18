@@ -17,7 +17,10 @@ type ClosedSpace struct {
 	Active         bool
 	ActiveWorktree ID
 	Notice         ID
+	Final          bool
 }
+
+const ClosedSpaceKeptFor = 24 * time.Hour
 
 type UndoCloseSpace struct{ ID ID }
 
@@ -79,8 +82,17 @@ func (a *applier) applyCloseSpace(cmd Command) error {
 			if i < 0 {
 				continue
 			}
-			a.dropNotice(a.s.ClosedSpaces[i].Notice)
-			a.s.ClosedSpaces = slices.Delete(a.s.ClosedSpaces, i, i+1)
+			closed := &a.s.ClosedSpaces[i]
+			if closed.Final {
+				a.s.ClosedSpaces = slices.Delete(a.s.ClosedSpaces, i, i+1)
+				continue
+			}
+			a.dropNotice(closed.Notice)
+			closed.Final, closed.Parked, closed.Notice = true, false, ""
+			closed.Until = a.now.Add(ClosedSpaceKeptFor)
+			for j := range closed.Recent {
+				closed.Recent[j].ParkedUntil, closed.Recent[j].Agents = time.Time{}, nil
+			}
 			a.emit(SpaceCloseExpired{ID: id})
 		}
 		return nil
@@ -152,7 +164,7 @@ func (a *applier) keepClosedSpace(sp Space, index int) (interrupt []ID) {
 	if c.Parked && len(parts) > 0 {
 		n.Kind = CloseNoticeKind
 		n.Body += " · " + strings.Join(parts, ", ") + " · still running"
-		n.Actions = append(n.Actions, NoticeAction{Label: "Kill now", Cmd: ExpireClosedSpaces{IDs: []ID{sp.ID}}, Quiet: true})
+		n.Actions = append(n.Actions, NoticeAction{Label: closeNowLabel, Cmd: ExpireClosedSpaces{IDs: []ID{sp.ID}}, Quiet: true})
 	} else {
 		c.Parked = false
 	}

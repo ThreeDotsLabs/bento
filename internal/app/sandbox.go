@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -22,7 +23,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/vm"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 

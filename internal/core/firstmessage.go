@@ -6,12 +6,12 @@ import (
 )
 
 type FirstMessageParts struct {
-	Instruction, About, Issue, Facts string
+	Instruction, About, Needs, Issue, Facts string
 }
 
 func (m FirstMessageParts) After() string {
 	var added []string
-	for _, s := range []string{m.About, m.Issue, m.Facts} {
+	for _, s := range []string{m.About, m.Needs, m.Issue, m.Facts} {
 		if s != "" {
 			added = append(added, s)
 		}
@@ -26,6 +26,7 @@ func FirstMessageOf(p map[string]string) FirstMessageParts {
 		m.Instruction = ""
 	}
 	quote := strings.TrimSpace(p[ParamIssueQuote])
+	m.Needs = strings.TrimSpace(p[ParamPRNeeds])
 	kind := cmp.Or(p[ParamIssueKind], "issue")
 	if p[ParamLink] != "" {
 		ref := p["issue"]
@@ -40,7 +41,7 @@ func FirstMessageOf(p map[string]string) FirstMessageParts {
 		switch {
 		case m.Instruction != "":
 			m.About = "This is about " + about + "."
-		case quote == "":
+		case quote == "" && m.Needs == "":
 			m.About = "Work on " + about + ". Read it, then decide what to do."
 		default:
 			m.About = "Work on " + about + "."

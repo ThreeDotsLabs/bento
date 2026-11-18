@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
-	"github.com/ThreeDotsLabs/bento/internal/spawn"
 )
 
 func (r *repo) Head(ctx context.Context) (Head, error) {

@@ -35,6 +35,7 @@ type createRun struct {
 	asIs                  bool
 	tab                   core.PaneKind
 	prompt                string
+	images                []core.PromptImage
 	effort                string
 	agentName             string
 	parent                core.ID
@@ -192,7 +193,7 @@ func (r *createRun) end(at time.Time, failed bool, name string) {
 }
 
 func (r *createRun) again() core.NewWorktree {
-	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Tab: r.tab, Prompt: r.prompt,
+	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
 		Effort: r.effort, Parent: r.parent, FromDefault: r.fromDefault, Background: r.background, NoTab: r.noTab}
 }
 
@@ -259,7 +260,7 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	run := &createRun{
 		space: sp.ID, spaceName: sp.Name, main: ev.MainID, dir: expandHome(a.Files, sp.Path), branch: ev.Branch, base: ev.Base,
 		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, asIs: ev.Existing,
-		tab: ev.Tab, prompt: ev.Prompt, effort: ev.Effort, parent: ev.Parent, fromDefault: ev.FromDefault,
+		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, parent: ev.Parent, fromDefault: ev.FromDefault,
 		background: ev.Background, noTab: ev.NoTab,
 	}
 	cfg, _ := a.agentConfig(sp)
@@ -493,7 +494,7 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 		run.end(now, false, "")
 		run.mu.Unlock()
 		a.createDone(now, run, run.madeNotice(now, ""))
-		a.madeWithNoTab(run.space, run.branch)
+		a.worktreeMade(run.space, run.branch)
 		return
 	}
 	run.mu.Lock()
@@ -501,6 +502,7 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 	run.mu.Unlock()
 	agents := len(a.State.Agents)
 	a.apply(now, core.OpenFirstTab{WorktreeID: wt, Background: true})
+	a.worktreeMade(run.space, run.branch)
 	run.made = wt
 	if wtNow, tabNow := a.inFront(); !run.background && wtNow == run.fromWorktree && tabNow == run.fromTab {
 		a.apply(now, core.OpenWorktree{ID: wt})
@@ -575,13 +577,13 @@ func (r *createRun) giveBack(now time.Time, a *App) bool {
 	if r.prompt == "" || r.tab == core.PaneShell {
 		return false
 	}
-	text := r.prompt
+	text, images := r.prompt, r.images
 	if sp, ok := a.State.Space(r.space); ok {
 		if draft := strings.TrimSpace(sp.TaskDraft); draft != "" && draft != r.prompt {
-			text += "\n\n" + draft
+			text, images = core.JoinPrompts(text, images, draft, sp.TaskDraftImages)
 		}
 	}
-	a.apply(now, core.SetTaskDraft{SpaceID: r.space, Text: text})
+	a.apply(now, core.SetTaskDraft{SpaceID: r.space, Text: text, Images: images})
 	return true
 }
 
@@ -628,7 +630,7 @@ func (r *createRun) failed(res worktree.CreateResult, wt core.ID) core.Notice {
 		return n
 	}
 	n.Actions = []core.NoticeAction{
-		{Label: "Start " + r.agentName + " Anyway", Cmd: core.NewTab{WorktreeID: wt, Kind: core.PaneAgent, Prompt: r.prompt, Effort: r.effort}},
+		{Label: "Start " + r.agentName + " Anyway", Cmd: core.NewTab{WorktreeID: wt, Kind: core.PaneAgent, Prompt: r.prompt, Images: r.images, Effort: r.effort}},
 		remove,
 		show,
 	}
@@ -705,7 +707,7 @@ func (a *App) cancelCreate(ev core.CreateCancelRequested) {
 	a.createChanged(run)
 }
 
-func (a *App) madeWithNoTab(space core.ID, branch string) {
+func (a *App) worktreeMade(space core.ID, branch string) {
 	key := createKey(space, branch)
 	pw, ok := a.conc.worktrees[key]
 	if !ok || pw.made == nil {
@@ -788,7 +790,7 @@ func (a *App) createInTaskWith(now time.Time, ev core.CreateInTerminalRequested,
 	task := a.openTaskHeld(now, ev.MainID, "Create "+branch, cmd, func(_ time.Time, closeTab func()) {
 		a.openCreatedWorktree(ev.SpaceID, branch, func() {
 			closeTab()
-			a.madeWithNoTab(ev.SpaceID, branch)
+			a.worktreeMade(ev.SpaceID, branch)
 		})
 	}, nil)
 	a.onTaskFailure(task, func(code int) {

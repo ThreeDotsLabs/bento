@@ -44,7 +44,7 @@ func rowWords(it core.ApprovalItem, notes ...string) string {
 	return s
 }
 
-const addedByUserWords = "added by the user in Settings, not by you: it stays on your card through your next proposals; don't remove it or stage it again unless they ask"
+const addedByUserWords = "added by the user (in Settings, or on the card), not by you: it stays on your card through your next proposals; don't remove it or stage it again unless they ask"
 
 func runOrder(items []core.ApprovalItem) string {
 	parts := make([]string, len(items))

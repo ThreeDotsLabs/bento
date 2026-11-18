@@ -20,12 +20,13 @@ import (
 
 func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller, tool string, raw json.RawMessage) (any, error) {
 	var in struct {
-		Space string `json:"space"`
-		Path  string `json:"path"`
-		Start int    `json:"start_line"`
-		Count int    `json:"line_count"`
-		Query string `json:"query"`
-		Glob  string `json:"glob"`
+		Space  string `json:"space"`
+		Folder string `json:"folder"`
+		Path   string `json:"path"`
+		Start  int    `json:"start_line"`
+		Count  int    `json:"line_count"`
+		Query  string `json:"query"`
+		Glob   string `json:"glob"`
 	}
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -33,6 +34,18 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 	var root string
 	var refused error
 	if err := a.onLoop(ctx, func() {
+		if !caller.Agent() && strings.TrimSpace(in.Folder) != "" {
+			if a.State.Settings.Concierge.Files == core.FilesOff {
+				refused = errors.New("the Concierge cannot read project files; Settings › Concierge › Project files")
+				return
+			}
+			root, refused = a.folderReadRoot(in.Folder)
+			return
+		}
+		if !caller.Agent() && a.State.Settings.Concierge.AgentKind() != core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff {
+			refused = errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder)")
+			return
+		}
 		if caller.Agent() || a.State.Settings.Concierge.AgentKind() != core.AgentCodex || a.State.Settings.Concierge.Files == core.FilesOff {
 			refused = errors.New("the Concierge cannot read project files; Settings › Concierge › Project files")
 			return

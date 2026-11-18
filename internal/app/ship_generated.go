@@ -12,6 +12,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 func checkGeneratedArgs(labels []generatedArg) error {
@@ -58,10 +60,25 @@ func generatedCandidates(ctx context.Context, g git.Repo, r *shipRead) []string 
 
 func checkGenerated(fsys files.FS, ctx context.Context, g git.Repo, dir string, labels []generatedArg, candidates []string) []core.GeneratedLabel {
 	attrs := review.NewPatternSet(loadGitattributes(fsys, ctx, g, dir), nil)
+	type mark struct {
+		from string
+		glob review.Glob
+	}
+	var marks []mark
+	for _, l := range labels {
+		if l.from == "" {
+			continue
+		}
+		for _, p := range l.Paths {
+			if g, err := review.ParseGlob(p); err == nil {
+				marks = append(marks, mark{l.from, g})
+			}
+		}
+	}
 	taken := map[string]bool{}
 	var out []core.GeneratedLabel
 	for _, l := range labels {
-		gl := core.GeneratedLabel{Command: strings.TrimSpace(l.Command)}
+		gl := core.GeneratedLabel{Command: strings.TrimSpace(l.Command), Team: l.team}
 		var globs []review.Glob
 		for _, p := range l.Paths {
 			p = strings.TrimPrefix(strings.TrimSpace(p), "./")
@@ -79,11 +96,38 @@ func checkGenerated(fsys files.FS, ctx context.Context, g git.Repo, dir string, 
 			if f.Header == "" {
 				if p, ok := attrs.Match(c); ok && p.Is == review.IsGenerated {
 					f.Attr = cmpOr(p.File, ".gitattributes") + ": " + p.Glob + " linguist-generated"
+				} else if i := slices.IndexFunc(marks, func(m mark) bool { return m.glob.Match(c) }); i >= 0 {
+					f.Attr = marks[i].from
 				}
 			}
 			gl.Files = append(gl.Files, f)
 		}
+		if l.from != "" && len(gl.Files) == 0 {
+			continue
+		}
 		out = append(out, gl)
+	}
+	return out
+}
+
+func spaceGenerated(fsys files.FS, root string) []generatedArg {
+	if root == "" {
+		return nil
+	}
+	sc, err := spaceconfig.Load(fsys, root)
+	if err != nil {
+		return nil
+	}
+	var out []generatedArg
+	for _, p := range sc.Review.Patterns {
+		if p.Is != string(review.IsGenerated) || p.Command == "" {
+			continue
+		}
+		file, team := spacefile.Mine.Rel(), p.Layer == spaceconfig.LayerShared
+		if team {
+			file = spacefile.Project.Rel()
+		}
+		out = append(out, generatedArg{Paths: []string{p.Glob}, Command: p.Command, from: file + ": " + p.Glob, team: team})
 	}
 	return out
 }

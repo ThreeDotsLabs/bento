@@ -80,6 +80,26 @@ func (m *WorktreesMode) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type SkillsMode string
+
+const (
+	SkillsRead  SkillsMode = ""
+	SkillsOff   SkillsMode = "off"
+	SkillsWrite SkillsMode = "write"
+)
+
+func (m *SkillsMode) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	if s == "read" {
+		s = ""
+	}
+	*m = SkillsMode(s)
+	return nil
+}
+
 type HomeMode string
 
 const (
@@ -345,6 +365,7 @@ type Sandbox struct {
 	Git            GitLevel              `json:"git,omitempty"`
 	Worktrees      WorktreesMode         `json:"worktrees,omitempty"`
 	Home           HomeMode              `json:"home,omitempty"`
+	Skills         SkillsMode            `json:"skills,omitempty"`
 	Caches         []CacheChoice         `json:"caches,omitempty"`
 	Folders        []string              `json:"folders,omitempty"`
 	Network        NetworkMode           `json:"network,omitempty"`
@@ -354,6 +375,7 @@ type Sandbox struct {
 	Docker         DockerAccess          `json:"docker,omitempty"`
 	AllowSudo      bool                  `json:"allowSudo,omitempty"`
 	Tools          ToolsScope            `json:"tools,omitempty"`
+	OtherSpaces    OtherSpaces           `json:"otherSpaces,omitzero"`
 	Image          SandboxImage          `json:"image,omitzero"`
 	Agent          string                `json:"agent,omitempty"`
 	Env            []EnvVar              `json:"env,omitempty"`
@@ -431,20 +453,15 @@ func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
 		return ConversationsCarried
 	case sb.Type == SandboxMac && sb.Home == HomeNone:
 		return ConversationsCarried
-	case sb.Type == SandboxMac || sb.Home == HomeLive:
+	case sb.Type == SandboxMac || sb.Home == HomeLive || sb.Home == HomeShared:
 		return ConversationsShared
-	case sb.Home == HomeShared:
-		return ConversationsCarried
 	}
 	return ConversationsApart
 }
 
 func (sb Sandbox) ConversationsKeptIn(kind AgentKind) string {
-	switch {
-	case kind == AgentCodex:
+	if kind == AgentCodex {
 		return "Codex state"
-	case sb.Home == HomeShared:
-		return "shared home"
 	}
 	return "sandbox home"
 }
@@ -490,6 +507,7 @@ const (
 	GrantCacheMac    GrantKind = "cache-mac"
 	GrantToolsAll    GrantKind = "tools-all"
 	GrantWorktrees   GrantKind = "worktrees"
+	GrantSkills      GrantKind = "skills"
 	GrantExtra       GrantKind = "extra"
 )
 
@@ -538,6 +556,40 @@ func (s SandboxSettings) Granted(kind GrantKind, spaceID ID, repo, value string)
 		}
 	}
 	return false
+}
+
+func (s SandboxSettings) GrantAt(kind GrantKind, spaceID ID, value string) (time.Time, bool) {
+	hashes := []string{GrantHash(kind, value), GrantHash(kind, strings.TrimSpace(value))}
+	for _, g := range s.Grants {
+		if g.Kind == kind && g.SpaceID == spaceID && slices.Contains(hashes, g.Hash) {
+			return g.At, true
+		}
+	}
+	return time.Time{}, false
+}
+
+func (a *applier) revokeSandboxValue(c RevokeSandboxGrant) error {
+	sp := a.s.space(c.SpaceID)
+	if sp == nil {
+		return NotFoundError{"space", c.SpaceID}
+	}
+	st := &a.s.Sandboxing
+	_, granted := st.GrantAt(c.Kind, c.SpaceID, c.Value)
+	hashes := []string{GrantHash(c.Kind, c.Value), GrantHash(c.Kind, strings.TrimSpace(c.Value))}
+	st.Grants = slices.DeleteFunc(st.Grants, func(g Grant) bool {
+		return g.Kind == c.Kind && g.SpaceID == c.SpaceID && slices.Contains(hashes, g.Hash)
+	})
+	allowed := false
+	if c.Kind == GrantCommand {
+		_, allowed = st.Allows(sp.Repo(), ScriptSandbox, c.Value)
+		h := ScriptHash(ScriptSandbox, c.Value)
+		st.Scripts = slices.DeleteFunc(st.Scripts, func(x ScriptConsent) bool { return x.Repo == sp.Repo() && x.Hash == h })
+	}
+	if granted || allowed {
+		a.made(macChange(*sp, SandboxGrantKey(c.Kind), "Sandbox › allowed: "+string(c.Kind)+" "+strings.TrimSpace(c.Value), "allowed", ""))
+	}
+	a.emit(SandboxSettingsChanged{})
+	return nil
 }
 
 func RepoKey(path string) string {
@@ -746,6 +798,7 @@ type GrantSandbox struct {
 type RevokeSandboxGrant struct {
 	Kind    GrantKind
 	SpaceID ID
+	Value   string
 }
 
 type SetPaneSandbox struct {
@@ -940,6 +993,9 @@ func (a *applier) applySandbox(cmd Command) error {
 		return nil
 	case RevokeSandboxGrant:
 		st := &a.s.Sandboxing
+		if c.Value != "" {
+			return a.revokeSandboxValue(c)
+		}
 		if sp := a.s.space(c.SpaceID); sp != nil && slices.ContainsFunc(st.Grants, func(g Grant) bool { return g.Kind == c.Kind && g.SpaceID == c.SpaceID }) {
 			a.made(macChange(*sp, SandboxGrantKey(c.Kind), "Sandbox › allowed: "+string(c.Kind), "allowed", ""))
 		}
@@ -1027,6 +1083,11 @@ func checkSandbox(sb Sandbox) error {
 	default:
 		return ValidationError{"unknown home config " + string(sb.Home)}
 	}
+	switch sb.Skills {
+	case SkillsRead, SkillsOff, SkillsWrite:
+	default:
+		return ValidationError{"unknown setting for skills from your home folder " + string(sb.Skills)}
+	}
 	switch sb.Network {
 	case NetUnset, NetOpen, NetNoLocal, NetHost, NetListed:
 	default:
@@ -1066,4 +1127,36 @@ func validEnvName(s string) bool {
 		}
 	}
 	return true
+}
+
+func (m SandboxMount) Paths(macHome, home string) (source, target string) {
+	source = underHome(m.Source, macHome)
+	switch {
+	case m.Target != "":
+		target = underHome(m.Target, home)
+	case fromHome(m.Source):
+		target = underHome(m.Source, home)
+	default:
+		target = source
+	}
+	return source, target
+}
+
+func (m SandboxMount) Problem() string {
+	if !strings.HasPrefix(m.Source, "/") && !fromHome(m.Source) {
+		return m.Source + ": write a folder of the Mac from / or ~ (~/data, /Volumes/nas)"
+	}
+	if m.Target != "" && !strings.HasPrefix(m.Target, "/") && !fromHome(m.Target) {
+		return m.Target + ": write where it shows inside from / or ~ (/data, ~/data)"
+	}
+	return ""
+}
+
+func fromHome(p string) bool { return p == "~" || strings.HasPrefix(p, "~/") }
+
+func underHome(p, home string) string {
+	if !fromHome(p) {
+		return p
+	}
+	return home + strings.TrimPrefix(p, "~")
 }

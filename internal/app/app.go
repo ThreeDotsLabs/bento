@@ -14,19 +14,18 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"gioui.org/io/key"
-
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/blocks"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -45,8 +44,10 @@ const ResumeGrace = 10 * time.Second
 type TerminalStarter func(opts term.Options) (*term.Session, error)
 
 type App struct {
-	loopSeq uint64
-	State   *core.State
+	loopSeq   uint64
+	State     *core.State
+	closing   context.Context
+	closeDone context.CancelFunc
 
 	cardSecrets    cardSecrets
 	Clock          func() time.Time
@@ -76,6 +77,7 @@ type App struct {
 	windowFocused     bool
 	noticesDrawn      map[core.ID]time.Time
 	toastFailedSaid   bool
+	soundAt           time.Time
 	dockShown         int
 	dockSaid          bool
 	OverviewHandsAt   time.Time
@@ -85,11 +87,13 @@ type App struct {
 	outputsSwept      time.Time
 	Background        func(func())
 	usage             usagePoll
+	usageRec          usageRecording
 	remote            remoteImages
 	changes           changesCache
 	compose           composeCache
 	shellEnv          shellEnv
 	agents            agentsFound
+	macCfg            macConfigRead
 	reverts           reverts
 	commitRuns        map[core.ID]*commitRun
 	commitsAfterSaves map[core.ID]core.CommitRequested
@@ -99,7 +103,9 @@ type App struct {
 	viewed            map[core.ID]*viewedRun
 	ViewedEvery       time.Duration
 	regenRuns         map[string]context.CancelFunc
+	ghPages           map[string]*ghPage
 	attachments       map[string]*attachmentRead
+	attachmentPics    map[string]*attachmentPic
 	branches          branchCache
 	pushes            pushCache
 	removals          removals
@@ -111,6 +117,7 @@ type App struct {
 	fresh             freshCache
 	uncommitted       dirtyCache
 	repos             repoCache
+	remotes           remoteReads
 	texts             textCache
 	editor            editorFiles
 	searches          searches
@@ -125,6 +132,11 @@ type App struct {
 
 	ConciergeShown bool
 	Unsaved        func(wt core.ID) []string
+	Updates        BentoUpdates
+	RestartBento   func()
+	RestartUpdated func()
+	updatesDone    []doneUpdate
+	bentoRestart   *pendingRestart
 	ApprovalWait   time.Duration
 	AwayAfter      time.Duration
 	conc           conciergeRuntime
@@ -137,6 +149,7 @@ type App struct {
 	catalogue catalogueRuntime
 	keys      keys
 	said      apiSaid
+	holds     holdGates
 	accts     accountsUI
 
 	sessions        map[core.ID]*session
@@ -158,6 +171,7 @@ type App struct {
 	folderChecks    map[core.ID]int
 	rowStops        map[core.ID]context.CancelFunc
 	pullTabs        map[core.ID]bool
+	afterDelivery   map[core.ID]func()
 	spaceClones     map[string]*spaceClone
 	noLend          map[core.ID]bool
 	continues       map[core.ID]*continueRun
@@ -180,18 +194,23 @@ type App struct {
 
 type session struct {
 	term                           *term.Session
+	run                            agents.Session
 	agent                          bool
+	ending                         bool
 	resume                         bool
 	started                        time.Time
 	codex                          agent.CodexController
 	codexRun                       *codexStart
 	codexSending                   bool
+	typingImages                   bool
+	imagesUnsure                   *unsureImages
 	codexFailed                    core.ID
 	codexProblem                   bool
 	codexShellProblem              bool
 	badThread                      string
 	exited                         bool
 	fallback                       bool
+	shared                         []string
 	titled                         bool
 	termTitle                      string
 	blocks                         *blocks.Scanner
@@ -281,6 +300,7 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 		}
 	}
 	a := &App{State: state, World: w, store: st, hooks: hooks, sessions: map[core.ID]*session{}, parked: map[core.ID]*session{}, configOverrides: map[string]spaceconfig.Agent{}, goodConfigs: map[string]lastGood{}, staleSaid: map[core.ID]string{}, spaceFiles: map[core.ID]string{}, localChecked: map[core.ID]bool{}, scriptWaits: map[core.ID][]func(time.Time, bool){}, ranOnce: map[string]bool{}, heldOnce: map[core.ID]string{}, tasks: map[core.ID]func(time.Time, int){}, Notify: notify.New(), windowFocused: true, changes: changesCache{results: make(chan func(), 256)}}
+	a.closing, a.closeDone = context.WithCancel(context.Background())
 	a.Worktrees = worktree.Tool{Git: a.gitRepo, Files: w.Files}
 	a.Notify.Describe = a.describeNotification
 	a.Notify.Log = w.NotifyLog
@@ -335,6 +355,9 @@ func (a *App) announce(now time.Time, id core.ID) {
 	}
 	status := ag.Status
 	if status == core.Working && (ag.Waiting.Kind == core.WaitQuestion || ag.Waiting.Kind == core.WaitPlan) {
+		status = core.Blocked
+	}
+	if a.State.WaitKindOf(&ag) == core.WaitHold {
 		status = core.Blocked
 	}
 	if status == core.Done && a.State.WaitKindOf(&ag) == core.WaitCard {
@@ -406,6 +429,9 @@ const (
 
 func (a *App) Start(ctx context.Context, now time.Time) {
 	a.applyConnectionReuse()
+	if home, err := a.Files.UserHomeDir(); err == nil {
+		a.State.MacHome = home
+	}
 	tracer := telemetry.Tracer(ctx, "bento/app")
 	wctx, span := tracer.Start(ctx, SpanWorktrees, trace.WithAttributes(attribute.Int("spaces", len(a.State.Spaces))))
 	for _, sp := range a.State.Spaces {
@@ -432,12 +458,16 @@ func (a *App) afterWorktrees(now time.Time) {
 	a.migrateMCPRules()
 	a.fileSpaces(now)
 	a.migrateAccounts(now)
+	a.apply(now, core.SayAgentsAskDefault{At: now})
+	a.loadUsageRecord()
 	a.apply(now, core.ResumeNav{})
 	a.checkAllPlacedFiles()
 	a.sweepSandboxes()
 	a.closeLeftSignIns(now)
 	a.sweepKept()
+	a.cardsAnnouncedBefore()
 	a.apply(now, core.AgentsRestarted{})
+	a.rebuildHoldGates()
 	a.apply(now, core.ShellsRestarted{})
 }
 
@@ -648,12 +678,12 @@ func (a *App) startCommand(now time.Time, paneID core.ID) {
 	a.sessions[paneID] = &session{term: s, started: now}
 }
 
-func (a *App) Terminal(paneID core.ID) *term.Session {
+func (a *App) Terminal(paneID core.ID) agents.Terminal {
 	if paneID == core.CallerConcierge {
 		return a.conciergeTerminal()
 	}
 	if s, ok := a.sessions[paneID]; ok {
-		return s.term
+		return s.terminal()
 	}
 	if st, ok := a.still(paneID); ok {
 		return st
@@ -663,7 +693,10 @@ func (a *App) Terminal(paneID core.ID) *term.Session {
 	}
 	_, wt, p, ok := a.State.Pane(paneID)
 	if ok && p.Kind == core.PaneLogs {
-		return a.startLogs(paneID, wt, p)
+		if s := a.startLogs(paneID, wt, p); s != nil {
+			return s
+		}
+		return nil
 	}
 	if !ok || p.Kind != core.PaneShell {
 		return nil
@@ -753,7 +786,7 @@ func (a *App) stopAgentProcess(paneID core.ID) (gone func()) {
 	waits := []func(){a.cancelCodexStart(paneID)}
 	if old, ok := a.sessions[paneID]; ok {
 		waits = append(waits, a.releaseCodex(old))
-		_ = old.term.Close()
+		_ = old.close()
 		delete(a.sessions, paneID)
 	}
 	waits = append(waits, a.closeSandboxed(paneID))
@@ -792,7 +825,7 @@ func (a *App) forkTranscripts(pane core.ID, kind core.AgentKind, own, from strin
 }
 
 func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
-	if a.StartTerminal == nil {
+	if a.agentRunner() == nil {
 		return
 	}
 	sp, wt, p, ok := a.State.Pane(paneID)
@@ -941,17 +974,16 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	resolved := l.Resolve(agent.Provenance{Command: core.CommandFromAgents})
 	a.setPaneCommand(paneID, agent.Explain(resolved.Invocation))
 	a.setToolScope(paneID, allSpaces)
-	opts := resolved.Options()
-	opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
-	opts.Env = append(opts.Env, a.ExtraEnv...)
-	a.fromStill(paneID, &opts)
-	s, err := a.StartTerminal(opts)
+	st := agents.Start{Pane: paneID, Kind: kind, Launch: l, Cols: 80, Rows: 24}
+	a.stillInto(paneID, &st)
+	run, err := a.agentRunner().Start(context.Background(), st)
 	if err != nil {
 		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: err.Error(), At: now})
 		return
 	}
 	a.apply(now, core.SetPaneStart{PaneID: paneID, Dir: rel, At: now, ManagedMCP: l.MCPLeftOut(), NoEffort: noEffort})
-	a.sessions[paneID] = &session{term: s, agent: true, resume: resume, started: now}
+	sess := &session{run: run, agent: true, resume: resume, started: now}
+	a.sessions[paneID] = sess
 	a.claudeStarting(now, paneID, resume, p.SessionID)
 	if fromConcierge {
 		a.handOver(now, paneID, pending)
@@ -1008,7 +1040,7 @@ func (a *App) handOver(now time.Time, paneID core.ID, pw pendingWorktree) {
 		pw.done(errors.New("the new worktree has no agent"))
 		return
 	}
-	if err := a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: pw.prompt, At: now}); err != nil {
+	if err := a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: pw.prompt, Images: pw.images, At: now}); err != nil {
 		pw.done(err)
 		return
 	}
@@ -1107,7 +1139,8 @@ func (a *App) closeOrphans() {
 
 func (a *App) endSession(id core.ID, s *session) {
 	a.releaseCodex(s)
-	_ = s.term.Close()
+	a.sweepShared(s)
+	_ = s.close()
 	delete(a.tasks, id)
 	if a.HistoryDir != "" {
 		_ = a.Files.Remove(a.historyFile(id))
@@ -1120,8 +1153,8 @@ func (a *App) endSession(id core.ID, s *session) {
 
 func (a *App) interruptParked(paneIDs []core.ID) {
 	for _, id := range paneIDs {
-		if s, ok := a.sessions[id]; ok && s.agent {
-			_, _ = s.term.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, "")
+		if s, ok := a.sessions[id]; ok && s.agent && s.run != nil {
+			_, _ = s.run.Interrupt()
 		}
 	}
 }
@@ -1173,10 +1206,13 @@ func (a *App) nextParkedWake() (time.Time, bool) {
 }
 
 func (a *App) Close() {
+	a.closeDone()
+	a.stopSignIns()
 	a.editor.writes.Wait()
+	a.closeUsageRecord()
 	a.closeCodexStarts()
 	if a.conc.session != nil {
-		_ = a.conc.session.term.Close()
+		_ = a.conc.session.close()
 		a.releaseCodexNow(a.conc.session)
 		a.conc.session = nil
 	}
@@ -1194,17 +1230,17 @@ func (a *App) Close() {
 	}
 	now := a.now()
 	for _, s := range a.parked {
-		_ = s.term.Close()
+		_ = s.close()
 		a.releaseCodexNow(s)
 	}
 	a.parked = map[core.ID]*session{}
 	for id, s := range a.sessions {
 		a.recordShellDir(now, id, s)
 		a.saveHistory(id, s)
-		if s.agent {
-			a.saveScreen(id, s.term.Screen())
+		if s.agent && s.run != nil {
+			a.saveScreen(id, s.run.Terminal().Screen())
 		}
-		_ = s.term.Close()
+		_ = s.close()
 		a.releaseCodexNow(s)
 		delete(a.sessions, id)
 	}
@@ -1229,7 +1265,7 @@ func (a *App) Running(paneID core.ID) bool {
 	if !ok {
 		return false
 	}
-	_, exited := s.term.ExitCode()
+	_, exited := s.exitCode()
 	return !exited
 }
 
@@ -1277,53 +1313,16 @@ func sentenceCase(msg string) string {
 
 func (a *App) Tick(now time.Time) error {
 	a.claudeThemeNotice(now)
+	a.tickBentoRestart()
+	var events []agent.Event
 	if a.hooks != nil {
-		for _, ev := range a.hooks.Drain() {
-			a.firstHook(ev.PaneID)
-			a.startHooked(now, ev.PaneID)
-			if ev.PaneID == core.CallerConcierge {
-				a.conciergeHook(now, ev)
-				continue
-			}
-			if ev.Hook == agent.HookClipboard {
-				a.copyFromSandbox(ev)
-				continue
-			}
-			if ev.Hook == agent.HookBlocked {
-				a.blockedInSandbox(now, ev)
-				continue
-			}
-			if s, ok := a.parked[ev.PaneID]; ok {
-				if ev.AgentID == "" {
-					s.parkedNews = &ev
-				}
-				continue
-			}
-			a.apply(now, a.commandsFor(ev)...)
-			if agent.Committing(ev) {
-				a.noteCommitting(now, ev)
-			}
-			if ev.Hook == agent.HookStop {
-				a.scheduleUsage(now.Add(UsageAfterStop))
-			}
-			if ev.Hook == agent.HookPostToolUse || ev.Hook == agent.HookStop {
-				if _, wt, _, ok := a.State.Pane(ev.PaneID); ok {
-					a.refreshIfLoaded(wt.ID)
-					a.readDirty(wt.ID)
-					a.recheckFiles(wt.ID, nil)
-					if ev.Hook == agent.HookStop {
-						a.readFreshness(wt.ID)
-					}
-					if agent.Pushed(ev) || agent.WroteToGitHub(ev) {
-						if _, _, p, ok := a.State.Pane(ev.PaneID); ok {
-							if ag, ok := a.State.Agent(p.AgentID); ok {
-								a.notePush(now, wt.ID, pendingPush{by: ag.Name, agentID: ag.ID, paneID: ev.PaneID, waiting: true})
-							}
-						}
-					}
-				}
-			}
-		}
+		events = a.hooks.Drain()
+	}
+	if r := a.agentRunner(); r != nil {
+		events = append(events, r.Drain()...)
+	}
+	for _, ev := range events {
+		a.heard(now, ev)
 	}
 	a.hideDoneNotices(now)
 	a.tickBoot(now)
@@ -1339,6 +1338,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickConcierge(now)
 	a.tickApprovals(now)
 	a.tickUsage(now)
+	a.tickUsageClock(now)
 	a.tickChanges(now)
 	a.tickPulls(now)
 	a.tickViewed(now)
@@ -1349,6 +1349,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickWatch(now)
 	a.tickLang(now)
 	a.tickBackground(now)
+	a.tickImagesUnsure(now)
 	a.takeShellKeys(now)
 	a.tickShellTitles(now)
 	a.tickShellEnds(now)
@@ -1365,11 +1366,12 @@ func (a *App) Tick(now time.Time) error {
 		if s.exited {
 			continue
 		}
-		code, ok := s.term.ExitCode()
+		code, ok := s.exitCode()
 		if !ok {
 			continue
 		}
 		s.exited = true
+		a.sweepShared(s)
 		controlled := s.codex != nil || s.codexRun != nil
 		a.releaseCodex(s)
 		a.abandonStart(id, "exited before it could work")
@@ -1389,7 +1391,7 @@ func (a *App) Tick(now time.Time) error {
 			}
 			continue
 		}
-		if code == 0 && !a.State.Settings.CleanExitKeepsTab {
+		if code == 0 && !a.State.Settings.CleanExitKeepsTab && !a.outboxWaits(id) {
 			if _, ok := a.State.TabOfPane(id); ok {
 				a.apply(now, core.ClosePane{PaneID: id, Now: true})
 				continue
@@ -1407,7 +1409,7 @@ func (a *App) Tick(now time.Time) error {
 			a.apply(now, core.AgentSetSubagents{AgentID: ag.ID})
 		}
 		if _, _, p, ok := a.State.Pane(id); ok && p.AccountFrom != "" && code != 0 && now.Sub(s.started) < ResumeGrace {
-			a.apply(now, core.AccountRefused{PaneID: id, Line: lastScreenLine(s.term.Text(false))})
+			a.apply(now, core.AccountRefused{PaneID: id, Line: s.run.LastLine()})
 			continue
 		}
 		if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace && a.State.ConversationSaved(id) {
@@ -1457,6 +1459,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	if ev.SessionID != "" && !core.PlainSessionID(ev.SessionID) {
 		slog.Warn("a hook's session id is no plain id: ignored", "pane", ev.PaneID, "hook", ev.Hook, "id", firstRunes(ev.SessionID, 80))
 		ev.SessionID = ""
+	}
+	if s := a.sessions[ev.PaneID]; s != nil && ev.Hook != agent.HookStatusLine {
+		s.ending = ev.Hook == agent.HookSessionEnd && ev.Reason != "clear"
 	}
 	ag, ok := a.State.AgentForPane(ev.PaneID)
 	if !ok {
@@ -1632,6 +1637,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 			t, ok = n.Until, true
 		}
 	}
+	if end, due := a.usageClockWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
 	if end, due := a.signInWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
@@ -1739,10 +1747,13 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		a.handleConcierge(now, e)
 		a.handleStartWork(now, e)
 		a.handleMCP(now, e)
+		a.handleUsageRecord(e)
+		a.handleUsageHold(now, e)
 		switch ev := e.(type) {
 		case core.AgentStatusChanged:
 			a.announce(now, ev.AgentID)
 			a.agentTurnEnded(now, ev)
+			a.askedTurnEnded(now, ev)
 		case core.AgentWaitingChanged:
 			a.announce(now, ev.AgentID)
 		case core.SelectionChanged:
@@ -1861,6 +1872,9 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			if _, wt, ok := a.worktreeOf(ev.WorktreeID); ok && wt.PR.Number > 0 {
 				a.refreshPRDetail(wt.ID, wt.PR.Number)
 			}
+			if _, wt, ok := a.worktreeOf(ev.WorktreeID); ok && ev.Number > 0 && ev.Number != wt.PR.Number {
+				a.refreshPRDetail(wt.ID, ev.Number)
+			}
 		case core.PRActionRequested:
 			a.prAction(now, ev.Action)
 		case core.PRCreateRequested:
@@ -1944,6 +1958,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.startRun(now, ev.PaneID)
 		case core.ScriptAnswered:
 			a.scriptAnswered(now, ev)
+		case core.GitHubLinkOpenRequested:
+			a.openGitHubLink(now, ev)
 		case core.PaneScriptsAnswered:
 			a.paneScriptsAnswered(now, ev)
 		case core.TeamSettingsChanged:
@@ -1966,6 +1982,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.restartLogs(ev.PaneID)
 		case core.FetchMainRequested:
 			a.fetchByHand(now, ev.SpaceID)
+		case core.AddRemoteRequested:
+			a.addRemoteByHand(ev)
 		case core.UpdateFromMainRequested:
 			a.updateFromMain(now, ev.WorktreeID, ev.How, ev.Background)
 		case core.MergeWithAgentRequested:
@@ -1979,6 +1997,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.SettingsChanged:
 			a.applyConnectionReuse()
 		case core.AccountsChanged:
+			a.rebindAccounts()
 			if a.agents.known || a.agents.looking {
 				a.RefreshInstalledAgents()
 			}
@@ -2046,7 +2065,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			} else if p.Kind == core.PaneSignIn {
 				a.startSignInTab(now, ev.PaneID)
 			} else if s, ok := a.sessions[ev.PaneID]; ok {
-				_ = s.term.Close()
+				_ = s.close()
 				delete(a.sessions, ev.PaneID)
 				a.closeSandboxed(ev.PaneID)
 				delete(a.sbx.starting, ev.PaneID)
@@ -2105,13 +2124,15 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.UsageRefreshRequested:
 			a.scheduleUsage(now)
 			a.accts.codexAsked = time.Time{}
+		case core.UsageTold:
+			a.ringUsageTold(now, ev)
 		case core.UsageAlert:
 			a.ringUsage(now, ev)
 			switch ev.Kind {
 			case core.UsageLimitReached:
-				a.apply(now, core.AccountRanOut{AccountID: core.TerminalAccountID(core.AgentClaude), Limit: ev.Limit})
+				a.apply(now, core.AccountRanOut{AccountID: ev.AccountID, Limit: ev.Limit})
 			case core.UsageWindowReset:
-				a.apply(now, core.AccountBack{AccountID: core.TerminalAccountID(core.AgentClaude), Limit: ev.Limit})
+				a.apply(now, core.AccountBack{AccountID: ev.AccountID, Limit: ev.Limit})
 			}
 		case core.NotificationTestRequested:
 			a.ringTest(now)
@@ -2143,4 +2164,56 @@ func (a *App) now() time.Time {
 		return a.World.Now()
 	}
 	return time.Now()
+}
+
+func (a *App) heard(now time.Time, ev agent.Event) {
+	if ev.Hook == agent.HookTitle {
+		a.codexTitled(now, ev)
+		return
+	}
+	a.firstHook(ev.PaneID)
+	a.startHooked(now, ev.PaneID)
+	if ev.PaneID == core.CallerConcierge {
+		a.conciergeHook(now, ev)
+		return
+	}
+	if ev.Hook == agent.HookClipboard {
+		a.copyFromSandbox(ev)
+		return
+	}
+	if ev.Hook == agent.HookBlocked {
+		a.blockedInSandbox(now, ev)
+		return
+	}
+	if s, ok := a.parked[ev.PaneID]; ok {
+		if ev.AgentID == "" {
+			s.parkedNews = &ev
+		}
+		return
+	}
+	a.apply(now, a.commandsFor(ev)...)
+	a.checkImagesTaken(now, ev)
+	if agent.Committing(ev) {
+		a.noteCommitting(now, ev)
+	}
+	if ev.Hook == agent.HookStop {
+		a.scheduleUsage(now.Add(UsageAfterStop))
+	}
+	if ev.Hook == agent.HookPostToolUse || ev.Hook == agent.HookStop {
+		if _, wt, _, ok := a.State.Pane(ev.PaneID); ok {
+			a.refreshIfLoaded(wt.ID)
+			a.readDirty(wt.ID)
+			a.recheckFiles(wt.ID, nil)
+			if ev.Hook == agent.HookStop {
+				a.readFreshness(wt.ID)
+			}
+			if agent.Pushed(ev) || agent.WroteToGitHub(ev) {
+				if _, _, p, ok := a.State.Pane(ev.PaneID); ok {
+					if ag, ok := a.State.Agent(p.AgentID); ok {
+						a.notePush(now, wt.ID, pendingPush{by: ag.Name, agentID: ag.ID, paneID: ev.PaneID, waiting: true})
+					}
+				}
+			}
+		}
+	}
 }

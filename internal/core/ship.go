@@ -302,6 +302,7 @@ const (
 	FactAsked      FactKind = "agent_asked"
 	FactDraftOffer FactKind = "draft_offer"
 	FactRefused    FactKind = "refused"
+	FactAgentWorks FactKind = "agent_works"
 )
 
 type FactOffer string

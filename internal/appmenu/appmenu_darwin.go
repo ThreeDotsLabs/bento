@@ -14,6 +14,7 @@ package appmenu
 //extern void bentoMenuSettings(void);
 //extern void bentoMenuNewSpace(void);
 //extern void bentoMenuWatchDemo(void);
+//extern void bentoMenuSetUp(void);
 //static const NSInteger bentoQuitTag = 0x68717574;
 //static const NSInteger bentoRestartTag = 0x68727374;
 //static const NSInteger bentoRebuildTag = 0x68626c64;
@@ -31,6 +32,7 @@ package appmenu
 //- (void)settings:(id)sender;
 //- (void)newSpace:(id)sender;
 //- (void)watchDemo:(id)sender;
+//- (void)setUp:(id)sender;
 //@end
 //@implementation BentoMenuTarget
 //- (void)restart:(id)sender {
@@ -56,6 +58,9 @@ package appmenu
 //}
 //- (void)watchDemo:(id)sender {
 //	bentoMenuWatchDemo();
+//}
+//- (void)setUp:(id)sender {
+//	bentoMenuSetUp();
 //}
 //@end
 //static BentoMenuTarget *bentoTarget;
@@ -234,11 +239,8 @@ package appmenu
 //		[bar insertItem:top atIndex:MIN((NSInteger)1, bar.numberOfItems)];
 //	});
 //}
-//static BOOL bentoWatchDemoHidden;
-//static const NSInteger bentoWatchDemoTag = 0x68776474;
-//static void bentoAddHelp(const char *title, const char *beta) {
+//static void bentoAddHelp(const char *title) {
 //	NSString *name = [NSString stringWithUTF8String:title];
-//	NSString *word = [NSString stringWithUTF8String:beta];
 //	dispatch_async(dispatch_get_main_queue(), ^{
 //		NSMenu *bar = [NSApp mainMenu];
 //		if (bar == nil || [bar itemWithTag:bentoHelpTag] != nil) {
@@ -249,14 +251,7 @@ package appmenu
 //		}
 //		NSMenu *help = [[NSMenu alloc] initWithTitle:@"Help"];
 //		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(watchDemo:) keyEquivalent:@""];
-//		if (@available(macOS 14.0, *)) {
-//			it.badge = [[NSMenuItemBadge alloc] initWithString:word];
-//		} else {
-//			it.title = [NSString stringWithFormat:@"%@ (%@)", name, word];
-//		}
 //		it.target = bentoTarget;
-//		it.tag = bentoWatchDemoTag;
-//		it.hidden = bentoWatchDemoHidden;
 //		[help addItem:it];
 //		NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Help" action:nil keyEquivalent:@""];
 //		top.tag = bentoHelpTag;
@@ -265,11 +260,35 @@ package appmenu
 //		NSApp.helpMenu = help;
 //	});
 //}
-//static void bentoShowWatchDemo(int shown) {
+//static const NSInteger bentoSetUpTag = 0x68737570;
+//static NSString *bentoSetUpWhy = @"";
+//static void bentoAddSetUp(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
 //	dispatch_async(dispatch_get_main_queue(), ^{
-//		bentoWatchDemoHidden = shown == 0;
 //		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
-//		[top.submenu itemWithTag:bentoWatchDemoTag].hidden = bentoWatchDemoHidden;
+//		if (top == nil || [top.submenu itemWithTag:bentoSetUpTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(setUp:) keyEquivalent:@""];
+//		it.target = bentoTarget;
+//		it.tag = bentoSetUpTag;
+//		top.submenu.autoenablesItems = NO;
+//		it.enabled = bentoSetUpWhy.length == 0;
+//		it.toolTip = bentoSetUpWhy.length == 0 ? nil : bentoSetUpWhy;
+//		[top.submenu insertItem:it atIndex:0];
+//	});
+//}
+//static void bentoSetSetUp(const char *why) {
+//	NSString *w = [NSString stringWithUTF8String:why];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		bentoSetUpWhy = w;
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		NSMenuItem *it = [top.submenu itemWithTag:bentoSetUpTag];
+//		it.enabled = w.length == 0;
+//		it.toolTip = w.length == 0 ? nil : w;
 //	});
 //}
 //static void bentoSetUndo(const char *title, int shown, int enabled) {
@@ -337,12 +356,20 @@ func addNewSpace() {
 func addHelp() {
 	t := C.CString(WatchDemoTitle)
 	defer C.free(unsafe.Pointer(t))
-	b := C.CString(BetaWord)
-	defer C.free(unsafe.Pointer(b))
-	C.bentoAddHelp(t, b)
+	C.bentoAddHelp(t)
 }
 
-func showWatchDemo(shown bool) { C.bentoShowWatchDemo(cbool(shown)) }
+func addSetUp() {
+	t := C.CString(SetUpTitle)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddSetUp(t)
+}
+
+func setSetUp(why string) {
+	w := C.CString(why)
+	defer C.free(unsafe.Pointer(w))
+	C.bentoSetSetUp(w)
+}
 
 func setUndo(title string, shown, enabled bool) {
 	t := C.CString(title)

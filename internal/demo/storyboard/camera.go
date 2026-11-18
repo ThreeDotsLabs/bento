@@ -21,6 +21,20 @@ type camera struct {
 	half f32.Point
 }
 
+func (c Camera) withAlso(anchorOf func(scene.Target) (image.Rectangle, bool)) Camera {
+	if len(c.Also) == 0 {
+		return c
+	}
+	ctx := append([]scene.Target{}, c.Context...)
+	for _, t := range c.Also {
+		if _, ok := anchorOf(t); ok {
+			ctx = append(ctx, t)
+		}
+	}
+	c.Context, c.Also = ctx, nil
+	return c
+}
+
 func placeCamera(c Camera, reads []Read, anchorOf func(scene.Target) (image.Rectangle, bool), size image.Point, scale float32) (cam camera, fit image.Rectangle, err error) {
 	w, h := float32(size.X), float32(size.Y)
 	cam = camera{c: f32.Pt(w/2, h/2), z: 1, half: f32.Pt(w/2, h/2)}
@@ -38,8 +52,26 @@ func placeCamera(c Camera, reads []Read, anchorOf func(scene.Target) (image.Rect
 		u := fit.Inset(-int(16 * scale))
 		z := clampf(min(readZoom(reads, anchorOf, scale), fitZoom(u, size)), 1, MaxZoom)
 		cam = cameraOn(u, z, size)
+		if c.Left != (scene.Target{}) {
+			if _, ok := anchorOf(c.Left); !ok {
+				return cam, fit, fmt.Errorf("the camera's left edge %s is not on screen", c.Left)
+			}
+			cam = leftEdge(cam, c.Left, anchorOf, size)
+		}
 	}
 	return cam, fit, nil
+}
+
+func leftEdge(cam camera, left scene.Target, anchorOf func(scene.Target) (image.Rectangle, bool), size image.Point) camera {
+	a, ok := anchorOf(left)
+	if !ok || left == (scene.Target{}) {
+		return cam
+	}
+	w := float32(size.X)
+	if edge := cam.c.X - w/(2*cam.z); edge < float32(a.Min.X) {
+		cam.c.X = min(cam.c.X+float32(a.Min.X)-edge, w-w/(2*cam.z))
+	}
+	return cam
 }
 
 func landCamera(targets []scene.Target, anchorOf func(scene.Target) (image.Rectangle, bool), size image.Point, scale float32) (camera, error) {
@@ -119,6 +151,26 @@ func (c camera) holding(need image.Rectangle, size image.Point) (camera, bool) {
 	return moved, need.In(moved.seen().Inset(-1))
 }
 
+func withRoom(cam camera, need image.Rectangle, size image.Point) camera {
+	seen := cam.seen()
+	w, h := float32(size.X), float32(size.Y)
+	shift := func(lo, hi, nlo, nhi int) float32 {
+		switch {
+		case nhi-nlo > hi-lo:
+			return 0
+		case nlo < lo:
+			return float32(nlo - lo)
+		case nhi > hi:
+			return float32(nhi - hi)
+		}
+		return 0
+	}
+	c := cam
+	c.c.X = clampf(cam.c.X+shift(seen.Min.X, seen.Max.X, need.Min.X, need.Max.X), w/(2*cam.z), w-w/(2*cam.z))
+	c.c.Y = clampf(cam.c.Y+shift(seen.Min.Y, seen.Max.Y, need.Min.Y, need.Max.Y), h/(2*cam.z), h-h/(2*cam.z))
+	return c
+}
+
 func (c camera) near(o camera) bool {
 	if c.z <= 0 || o.z <= 0 {
 		return false
@@ -167,7 +219,7 @@ func smooth(u float64) float64 { return u * u * (3 - 2*u) }
 
 func clamp01(x float64) float64 { return math.Max(0, math.Min(1, x)) }
 
-func drawYours(gtx layout.Context, user *ui.UI, yours op.CallOp, p float64) {
+func drawYours(gtx layout.Context, user *ui.UI, yours op.CallOp, p float64, demoFoot int) {
 	size := gtx.Constraints.Max
 	small := 0.42
 	back := clamp01(p / 0.35)
@@ -187,7 +239,8 @@ func drawYours(gtx layout.Context, user *ui.UI, yours op.CallOp, p float64) {
 	cl.Pop()
 	t.Pop()
 	if back > 0.5 {
-		user.LayoutDemoCaption(gtx, image.Pt(int(x), int(y+float64(size.Y)*s)+gtx.Dp(10)), "Your bento · empty for now", alpha)
-		user.LayoutDemoCaption(gtx, image.Pt(int(float64(size.X)*0.54), int(y+float64(size.Y)*s)+gtx.Dp(10)), "Demo", alpha)
+		at := max(int(y+float64(size.Y)*s), demoFoot) + gtx.Dp(10)
+		user.LayoutDemoCaption(gtx, image.Pt(int(x), at), "Your bento · empty for now", alpha)
+		user.LayoutDemoCaption(gtx, image.Pt(int(float64(size.X)*0.54), at), "Demo", alpha)
 	}
 }

@@ -19,7 +19,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type ComposeSource interface {
@@ -31,7 +34,7 @@ func (u *UI) SetComposeSource(s ComposeSource) { u.composeSrc = s }
 type composeRowState struct {
 	click, fold                 widget.Clickable
 	primary, second, logs, more widget.Clickable
-	menu, moreMenu              menu
+	menu, moreMenu              menus.Menu
 	was                         compose.Op
 	seen                        bool
 	swapped                     time.Time
@@ -44,7 +47,7 @@ func (st *composeRowState) deaf(now time.Time, op compose.Op) bool {
 		}
 		st.was, st.seen = op, true
 	}
-	return !st.swapped.IsZero() && now.Sub(st.swapped) < noticeSwapGuard
+	return !st.swapped.IsZero() && now.Sub(st.swapped) < uiview.NoticeSwapGuard
 }
 
 type composeRow struct {
@@ -77,8 +80,8 @@ func (v *composeView) state(id string) *composeRowState {
 	st, ok := v.rows[id]
 	if !ok {
 		st = &composeRowState{}
-		st.moreMenu.area.Activation = pointer.ButtonPrimary
-		st.moreMenu.area.AbsolutePosition = true
+		st.moreMenu.Area.Activation = pointer.ButtonPrimary
+		st.moreMenu.Area.AbsolutePosition = true
 		v.rows[id] = st
 	}
 	return st
@@ -124,7 +127,7 @@ func (u *UI) composeBody(gtx layout.Context) layout.Dimensions {
 	if v.sel != "" && !live[v.sel] {
 		v.sel = ""
 	}
-	return u.toolWindow(gtx, "Compose", areaCompose, func(gtx layout.Context) layout.Dimensions {
+	return u.ToolWindow(gtx, "Compose", uiview.AreaCompose, func(gtx layout.Context) layout.Dimensions {
 		if !hasWT || !view.Loaded || view.Listed || len(view.Stacks) == 0 {
 			return layout.Dimensions{}
 		}
@@ -147,7 +150,7 @@ func (u *UI) composeBody(gtx layout.Context) layout.Dimensions {
 			}))
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return u.materialList(gtx, &v.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+			return u.MaterialList(gtx, &v.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 				r := rows[i]
 				selected := r.id == v.sel
 				if r.container != nil {
@@ -161,17 +164,17 @@ func (u *UI) composeBody(gtx layout.Context) layout.Dimensions {
 }
 
 func (u *UI) composeNote(gtx layout.Context, id, title, hint string) layout.Dimensions {
-	return u.area(id, func(gtx layout.Context) layout.Dimensions {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 28, Left: theme.Pad * 2, Right: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.label(theme.FontUIBold, theme.TextSize, theme.TextDim, title).Layout),
-				vspace(6),
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, title).Layout),
+				kit.Vspace(6),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if hint == "" {
 						return layout.Dimensions{}
 					}
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint)
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, hint)
 					l.Alignment = text.Middle
 					return l.Layout(gtx)
 				}),
@@ -181,13 +184,13 @@ func (u *UI) composeNote(gtx layout.Context, id, title, hint string) layout.Dime
 }
 
 func (u *UI) composeError(gtx layout.Context, msg string) layout.Dimensions {
-	return u.area("compose:error", func(gtx layout.Context) layout.Dimensions {
+	return u.Area("compose:error", func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.warningTriangle(gtx, gtx.Dp(14)) }),
-				hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }),
+				kit.Hspace(theme.Pad),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeNote, theme.TextDim, msg)
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, msg)
 					l.MaxLines = 2
 					return l.Layout(gtx)
 				}),
@@ -207,7 +210,7 @@ func (u *UI) composeInput(gtx layout.Context, wt core.Worktree, r composeRow) {
 	touch := func() {
 		pressed = true
 		v.sel = r.id
-		u.focusArea, u.lastToolWindow = areaCompose, twCompose
+		u.focusArea, u.lastToolWindow = uiview.AreaCompose, uiview.TwCompose
 	}
 	rowClicks := func(open func(pin bool)) {
 		spent := pressed
@@ -220,10 +223,10 @@ func (u *UI) composeInput(gtx layout.Context, wt core.Worktree, r composeRow) {
 				continue
 			}
 			touch()
-			pin := u.clickCount(gtx, "compose:"+r.id) >= 2
+			pin := u.ClickCount(gtx, "compose:"+r.id) >= 2
 			open(pin)
 			if pin {
-				u.focusArea = areaPane
+				u.focusArea = uiview.AreaPane
 				u.refocus = true
 			}
 		}
@@ -344,21 +347,21 @@ func stackStatus(st compose.Stack) string {
 	case up == 0:
 		return "stopped"
 	case up == len(st.Containers):
-		return plural(up, "container", "containers") + " running"
+		return kit.Plural(up, "container", "containers") + " running"
 	}
 	return fmt.Sprintf("%d of %d containers running", up, len(st.Containers))
 }
 
 func (u *UI) composeButton(gtx layout.Context, c *widget.Clickable, id, tip string, ic *widget.Icon, col color.NRGBA) layout.Dimensions {
-	return u.textTip(gtx, id, tip, func(gtx layout.Context) layout.Dimensions {
-		return u.glyphButton(gtx, c, id, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {
-			return drawIcon(gtx, ic, col)
+	return u.TextTip(gtx, id, tip, func(gtx layout.Context) layout.Dimensions {
+		return u.GlyphButton(gtx, c, id, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {
+			return kit.DrawIcon(gtx, ic, col)
 		}, false, 22)
 	})
 }
 
 func (u *UI) composeBusy(gtx layout.Context, id string) layout.Dimensions {
-	return labelledBox(id, func(gtx layout.Context) layout.Dimensions {
+	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		px := gtx.Dp(22)
 		gtx.Constraints = layout.Exact(image.Pt(px, px))
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -372,26 +375,26 @@ func (u *UI) composeStackRow(gtx layout.Context, wt core.Worktree, r composeRow,
 	st := v.state(r.id)
 	stack := r.stack
 	file := stack.File.Path
-	editing := u.rename.active(renameProfile, core.ID(composeKey(wt.ID, file)))
-	return st.menu.layoutLazy(u, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.treeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, areaCompose, theme.RowHeight+4, func(gtx layout.Context) layout.Dimensions {
+	editing := u.rename.active(uiview.RenameProfile, core.ID(composeKey(wt.ID, file)))
+	return st.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.TreeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, uiview.AreaCompose, theme.RowHeight+4, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !stack.Created() {
 							return layout.Spacer{Width: 18}.Layout(gtx)
 						}
-						chevron, state := u.icons.expanded, "open"
+						chevron, state := u.icons.Expanded, "open"
 						if v.folded[composeKey(wt.ID, file)] {
-							chevron, state = u.icons.collapsed, "closed"
+							chevron, state = u.icons.Collapsed, "closed"
 						}
-						return st.fold.Layout(gtx, labelled("compose-fold:"+file+":"+state, func(gtx layout.Context) layout.Dimensions {
+						return st.fold.Layout(gtx, kit.Labelled("compose-fold:"+file+":"+state, func(gtx layout.Context) layout.Dimensions {
 							return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return smallIconColour(gtx, chevron, 14, theme.TextDim)
+								return kit.SmallIconColour(gtx, chevron, 14, theme.TextDim)
 							})
 						}))
 					}),
-					hspace(2),
+					kit.Hspace(2),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						if editing {
 							return u.rename.editor(u, gtx, "rename:compose-profile:"+file)
@@ -405,9 +408,9 @@ func (u *UI) composeStackRow(gtx layout.Context, wt core.Worktree, r composeRow,
 						}
 						gtx.Constraints.Max.X = gtx.Constraints.Max.X / 2
 						return layout.Inset{Left: theme.Pad, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, status)
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, status)
 							l.MaxLines = 1
-							return labelledBox("compose-status:"+file+":"+status, l.Layout)(gtx)
+							return kit.LabelledBox("compose-status:"+file+":"+status, l.Layout)(gtx)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -416,7 +419,7 @@ func (u *UI) composeStackRow(gtx layout.Context, wt core.Worktree, r composeRow,
 				)
 			})
 		})
-	}, func() []menuItem { return u.composeStackMenu(wt, stack) })
+	}, func() []menus.MenuItem { return u.composeStackMenu(wt, stack) })
 }
 
 func (u *UI) composeStackName(gtx layout.Context, stack compose.Stack) layout.Dimensions {
@@ -424,7 +427,7 @@ func (u *UI) composeStackName(gtx layout.Context, stack compose.Stack) layout.Di
 	if dir := stack.File.Dir(); dir != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = gtx.Constraints.Max.X * 2 / 5
-			l := u.label(theme.FontUI, theme.TextSize, theme.TextDim, dir+"/")
+			l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, dir+"/")
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}))
@@ -433,15 +436,15 @@ func (u *UI) composeStackName(gtx layout.Context, stack compose.Stack) layout.Di
 	if !stack.Created() {
 		colour = theme.TextDim
 	}
-	name := u.label(theme.FontUIMedium, theme.TextSize, colour, stack.File.Name())
+	name := u.Label(theme.FontUIMedium, theme.TextSize, colour, stack.File.Name())
 	name.MaxLines = 1
 	children = append(children, layout.Rigid(name.Layout))
 	if len(stack.Profiles) > 0 {
 		profiles := strings.Join(stack.Profiles, ",")
-		children = append(children, hspace(theme.Pad), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.Accent, strings.Join(stack.Profiles, ", "))
+		children = append(children, kit.Hspace(theme.Pad), layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, strings.Join(stack.Profiles, ", "))
 			l.MaxLines = 1
-			return labelledBox("compose-profiles:"+stack.File.Path+":"+profiles, l.Layout)(gtx)
+			return kit.LabelledBox("compose-profiles:"+stack.File.Path+":"+profiles, l.Layout)(gtx)
 		}))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
@@ -455,32 +458,32 @@ func (u *UI) composeStackButtons(gtx layout.Context, wt core.Worktree, st *compo
 			case !ok:
 				return u.composeBusy(gtx, "compose-busy:"+file)
 			case op == compose.OpKill:
-				return u.composeButton(gtx, &st.primary, "compose-kill:"+file, "Kill: stop without waiting", u.icons.stop, theme.Danger)
+				return u.composeButton(gtx, &st.primary, "compose-kill:"+file, "Kill: stop without waiting", u.icons.Stop, theme.Danger)
 			case op == compose.OpStop:
-				return u.composeButton(gtx, &st.primary, "compose-stop:"+file, "Stop", u.icons.stop, theme.TextDim)
+				return u.composeButton(gtx, &st.primary, "compose-stop:"+file, "Stop", u.icons.Stop, theme.TextDim)
 			}
-			return u.composeButton(gtx, &st.primary, "compose-up:"+file, "Up: create and start", u.icons.play, theme.PROpen)
+			return u.composeButton(gtx, &st.primary, "compose-up:"+file, "Up: create and start", u.icons.Play, theme.PROpen)
 		}),
 	}
 	if stackCanDown(stack) {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.composeButton(gtx, &st.second, "compose-down:"+file, "Down: remove the containers", u.icons.trash, theme.TextDim)
+			return u.composeButton(gtx, &st.second, "compose-down:"+file, "Down: remove the containers", u.icons.Trash, theme.TextDim)
 		}))
 	}
 	if stack.Created() {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.composeButton(gtx, &st.logs, "compose-logs:"+file, "Logs of all containers", u.icons.logs, theme.TextDim)
+			return u.composeButton(gtx, &st.logs, "compose-logs:"+file, "Logs of all containers", u.icons.Logs, theme.TextDim)
 		}))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return st.moreMenu.layoutLazy(u, gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.iconButton(gtx, &st.more, "compose-more:"+file, u.icons.more, false, 22)
-		}, func() []menuItem { return u.composeStackMenu(wt, stack) })
+		return st.moreMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.IconButton(gtx, &st.more, "compose-more:"+file, u.icons.More, false, 22)
+		}, func() []menus.MenuItem { return u.composeStackMenu(wt, stack) })
 	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (u *UI) composeStackMenu(wt core.Worktree, stack compose.Stack) []menuItem {
+func (u *UI) composeStackMenu(wt core.Worktree, stack compose.Stack) []menus.MenuItem {
 	file := stack.File.Path
 	act := func(op compose.Op) func() {
 		return func() {
@@ -492,33 +495,33 @@ func (u *UI) composeStackMenu(wt core.Worktree, stack compose.Stack) []menuItem 
 	if stack.Up() {
 		up = "Up (Apply Changes)"
 	}
-	return []menuItem{
-		{id: "compose-up", label: up, disabled: busy, action: act(compose.OpUp)},
-		{id: "compose-stop", label: "Stop", disabled: busy || !stack.Up(), action: act(compose.OpStop)},
-		{id: "compose-restart", label: "Restart", disabled: busy || !stack.Up(), action: act(compose.OpRestart)},
-		{id: "compose-kill", label: "Kill", disabled: !stack.Up() || stack.Op == compose.OpKill, danger: true, action: act(compose.OpKill)},
-		{id: "compose-down", label: "Down (Remove Containers)", disabled: busy || !stack.Created(), danger: true, action: act(compose.OpDown)},
-		separator(),
-		{id: "compose-logs", label: "Show All Logs", disabled: !stack.Created(), action: func() {
+	return []menus.MenuItem{
+		{Id: "compose-up", Label: up, Disabled: busy, Action: act(compose.OpUp)},
+		{Id: "compose-stop", Label: "Stop", Disabled: busy || !stack.Up(), Action: act(compose.OpStop)},
+		{Id: "compose-restart", Label: "Restart", Disabled: busy || !stack.Up(), Action: act(compose.OpRestart)},
+		{Id: "compose-kill", Label: "Kill", Disabled: !stack.Up() || stack.Op == compose.OpKill, Danger: true, Action: act(compose.OpKill)},
+		{Id: "compose-down", Label: "Down (Remove Containers)", Disabled: busy || !stack.Created(), Danger: true, Action: act(compose.OpDown)},
+		menus.Separator(),
+		{Id: "compose-logs", Label: "Show All Logs", Disabled: !stack.Created(), Action: func() {
 			u.sink.Push(core.OpenComposeLogs{WorktreeID: wt.ID, File: file, Pin: true})
 		}},
-		{id: "compose-profiles", label: "Profiles", sub: u.composeProfilesMenu(wt, stack)},
-		separator(),
-		{id: "compose-open", label: "Open " + stack.File.Name(), action: func() {
+		{Id: "compose-profiles", Label: "Profiles", Sub: u.composeProfilesMenu(wt, stack)},
+		menus.Separator(),
+		{Id: "compose-open", Label: "Open " + stack.File.Name(), Action: func() {
 			u.sink.Push(core.OpenFile{WorktreeID: wt.ID, Path: file, Pin: true})
 		}},
 		u.composeHideItem(wt, stack),
 	}
 }
 
-func (u *UI) composeHideItem(wt core.Worktree, stack compose.Stack) menuItem {
+func (u *UI) composeHideItem(wt core.Worktree, stack compose.Stack) menus.MenuItem {
 	file := stack.File.Path
-	return menuItem{id: "compose-hide", label: "Hide (" + spaceconfig.Dir + "/" + spaceconfig.SharedFile + ")", action: func() {
+	return menus.MenuItem{Id: "compose-hide", Label: "Hide (" + spaceconfig.Dir + "/" + spaceconfig.SharedFile + ")", Action: func() {
 		u.sink.Push(core.SetComposeHidden{WorktreeID: wt.ID, File: file, Hidden: true})
 	}}
 }
 
-func (u *UI) composeProfilesMenu(wt core.Worktree, stack compose.Stack) []menuItem {
+func (u *UI) composeProfilesMenu(wt core.Worktree, stack compose.Stack) []menus.MenuItem {
 	file := stack.File.Path
 	set := func(profiles []string) {
 		u.sink.Push(core.SetComposeProfiles{WorktreeID: wt.ID, File: file, Profiles: profiles})
@@ -529,10 +532,10 @@ func (u *UI) composeProfilesMenu(wt core.Worktree, stack compose.Stack) []menuIt
 			names = append(names, p)
 		}
 	}
-	var items []menuItem
+	var items []menus.MenuItem
 	for _, p := range names {
 		on := slices.Contains(stack.Profiles, p)
-		items = append(items, menuItem{id: "compose-profile:" + p, label: p, ticked: on, action: func() {
+		items = append(items, menus.MenuItem{Id: "compose-profile:" + p, Label: p, Ticked: on, Action: func() {
 			next := slices.DeleteFunc(slices.Clone(stack.Profiles), func(x string) bool { return x == p })
 			if !on {
 				next = append(next, p)
@@ -541,13 +544,13 @@ func (u *UI) composeProfilesMenu(wt core.Worktree, stack compose.Stack) []menuIt
 		}})
 	}
 	if len(items) > 0 {
-		items = append(items, separator())
+		items = append(items, menus.Separator())
 	}
 	items = append(items,
-		menuItem{id: "compose-profile-other", label: "Other…", action: func() {
-			u.startRename(renameProfile, core.ID(composeKey(wt.ID, file)), "")
+		menus.MenuItem{Id: "compose-profile-other", Label: "Other…", Action: func() {
+			u.StartRename(uiview.RenameProfile, core.ID(composeKey(wt.ID, file)), "")
 		}},
-		menuItem{id: "compose-profile-none", label: "None", disabled: len(stack.Profiles) == 0, action: func() { set(nil) }},
+		menus.MenuItem{Id: "compose-profile-none", Label: "None", Disabled: len(stack.Profiles) == 0, Action: func() { set(nil) }},
 	)
 	return items
 }
@@ -583,27 +586,27 @@ func (u *UI) composeContainerRow(gtx layout.Context, wt core.Worktree, r compose
 	if name == "" || slices.ContainsFunc(r.stack.Containers, func(o compose.Container) bool { return o.Service == c.Service && o.Name != c.Name }) {
 		name = c.Name
 	}
-	return st.menu.layoutLazy(u, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.treeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, areaCompose, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	return st.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.TreeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, uiview.AreaCompose, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.PadSmall + 22, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(labelledBox("compose-state:"+ref+":"+c.Label(), func(gtx layout.Context) layout.Dimensions {
+					layout.Rigid(kit.LabelledBox("compose-state:"+ref+":"+c.Label(), func(gtx layout.Context) layout.Dimensions {
 						return u.composeStateIcon(gtx, c, 14)
 					})),
-					hspace(theme.Pad),
+					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Max.X = gtx.Constraints.Max.X * 3 / 5
 						colour := theme.Text
 						if !c.Up() {
 							colour = theme.TextDim
 						}
-						l := u.label(theme.FontMonoName, theme.TextSizeMono, colour, name)
+						l := u.Label(theme.FontMonoName, theme.TextSizeMono, colour, name)
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
-					hspace(theme.Pad),
+					kit.Hspace(theme.Pad),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, containerStatus(c))
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, containerStatus(c))
 						l.MaxLines = 1
 						return l.Layout(gtx)
 					}),
@@ -613,7 +616,7 @@ func (u *UI) composeContainerRow(gtx layout.Context, wt core.Worktree, r compose
 				)
 			})
 		})
-	}, func() []menuItem { return u.composeContainerMenu(wt, r.stack, c) })
+	}, func() []menus.MenuItem { return u.composeContainerMenu(wt, r.stack, c) })
 }
 
 func containerStatus(c compose.Container) string {
@@ -644,7 +647,7 @@ func (u *UI) composeContainerButtons(gtx layout.Context, st *composeRowState, st
 	op, ok := containerPrimary(stack, c)
 	if ok && c.Up() && op == compose.OpStop {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.composeButton(gtx, &st.second, "compose-restart:"+ref, "Restart", u.icons.restart, theme.TextDim)
+			return u.composeButton(gtx, &st.second, "compose-restart:"+ref, "Restart", u.icons.Restart, theme.TextDim)
 		}))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -652,16 +655,16 @@ func (u *UI) composeContainerButtons(gtx layout.Context, st *composeRowState, st
 		case !ok:
 			return u.composeBusy(gtx, "compose-busy:"+ref)
 		case op == compose.OpKill:
-			return u.composeButton(gtx, &st.primary, "compose-kill:"+ref, "Kill: stop without waiting", u.icons.stop, theme.Danger)
+			return u.composeButton(gtx, &st.primary, "compose-kill:"+ref, "Kill: stop without waiting", u.icons.Stop, theme.Danger)
 		case op == compose.OpStop:
-			return u.composeButton(gtx, &st.primary, "compose-stop:"+ref, "Stop", u.icons.stop, theme.TextDim)
+			return u.composeButton(gtx, &st.primary, "compose-stop:"+ref, "Stop", u.icons.Stop, theme.TextDim)
 		}
-		return u.composeButton(gtx, &st.primary, "compose-start:"+ref, "Start", u.icons.play, theme.PROpen)
+		return u.composeButton(gtx, &st.primary, "compose-start:"+ref, "Start", u.icons.Play, theme.PROpen)
 	}))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (u *UI) composeContainerMenu(wt core.Worktree, stack compose.Stack, c compose.Container) []menuItem {
+func (u *UI) composeContainerMenu(wt core.Worktree, stack compose.Stack, c compose.Container) []menus.MenuItem {
 	file := stack.File.Path
 	act := func(op compose.Op) func() {
 		return func() {
@@ -669,15 +672,15 @@ func (u *UI) composeContainerMenu(wt core.Worktree, stack compose.Stack, c compo
 		}
 	}
 	busy := stack.ServiceOps[c.Service] != ""
-	return []menuItem{
-		{id: "compose-logs", label: "Show Logs", action: func() {
+	return []menus.MenuItem{
+		{Id: "compose-logs", Label: "Show Logs", Action: func() {
 			u.sink.Push(core.OpenComposeLogs{WorktreeID: wt.ID, File: file, Service: c.Service, Pin: true})
 		}},
-		separator(),
-		{id: "compose-start", label: "Start", disabled: busy || c.Up(), action: act(compose.OpStart)},
-		{id: "compose-stop", label: "Stop", disabled: busy || !c.Up(), action: act(compose.OpStop)},
-		{id: "compose-restart", label: "Restart", disabled: busy || !c.Up(), action: act(compose.OpRestart)},
-		{id: "compose-kill", label: "Kill", disabled: !c.Up() || stack.ServiceOps[c.Service] == compose.OpKill, danger: true, action: act(compose.OpKill)},
+		menus.Separator(),
+		{Id: "compose-start", Label: "Start", Disabled: busy || c.Up(), Action: act(compose.OpStart)},
+		{Id: "compose-stop", Label: "Stop", Disabled: busy || !c.Up(), Action: act(compose.OpStop)},
+		{Id: "compose-restart", Label: "Restart", Disabled: busy || !c.Up(), Action: act(compose.OpRestart)},
+		{Id: "compose-kill", Label: "Kill", Disabled: !c.Up() || stack.ServiceOps[c.Service] == compose.OpKill, Danger: true, Action: act(compose.OpKill)},
 	}
 }
 
@@ -686,27 +689,27 @@ func (u *UI) composeStateIcon(gtx layout.Context, c compose.Container, size unit
 	dims := layout.Dimensions{Size: image.Pt(px, px)}
 	ring := func(col color.NRGBA) layout.Dimensions {
 		width := max(float32(px)*2/14, 1.5)
-		u.strokes.arc(gtx, px, float32(px)*5/14-width/2+1, 0, 2*math.Pi, width, col)
+		u.Strokes.Arc(gtx, px, float32(px)*5/14-width/2+1, 0, 2*math.Pi, width, col)
 		return dims
 	}
 	switch c.Phase() {
 	case compose.PhaseRunning:
 		d := px * 8 / 14
 		off := (px - d) / 2
-		fillEllipse(gtx, image.Rectangle{Min: image.Pt(off, off), Max: image.Pt(off+d, off+d)}, theme.PROpen)
+		kit.FillEllipse(gtx, image.Rectangle{Min: image.Pt(off, off), Max: image.Pt(off+d, off+d)}, theme.PROpen)
 		return dims
 	case compose.PhaseHealthy:
-		return smallIconColour(gtx, u.icons.checkOK, size, theme.PROpen)
+		return kit.SmallIconColour(gtx, u.icons.CheckOK, size, theme.PROpen)
 	case compose.PhaseStarting:
 		return u.checksRunning(gtx, size, theme.CheckPending)
 	case compose.PhaseUnhealthy:
-		return smallIconColour(gtx, u.icons.checkFail, size, theme.CheckPending)
+		return kit.SmallIconColour(gtx, u.icons.CheckFail, size, theme.CheckPending)
 	case compose.PhaseRestarting:
 		return u.checksRunning(gtx, size, theme.Danger)
 	case compose.PhasePaused:
-		return smallIconColour(gtx, u.icons.pause, size, theme.TextDim)
+		return kit.SmallIconColour(gtx, u.icons.Pause, size, theme.TextDim)
 	case compose.PhaseFailed:
-		return smallIconColour(gtx, u.icons.checkFail, size, theme.Danger)
+		return kit.SmallIconColour(gtx, u.icons.CheckFail, size, theme.Danger)
 	case compose.PhaseRemoving:
 		return u.checksRunning(gtx, size, theme.TextFaint)
 	case compose.PhaseExited:

@@ -54,9 +54,11 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 	seen := a.State.PRSeen()
 	var loud, pushes []core.Ping
 	prs := map[int]bool{}
+	acts := map[core.ID]notify.ToastAction{}
 	for _, ev := range events {
 		key := core.PRKey{SpaceID: sp.ID, Number: ev.number}
 		p := prPing(sp, ev)
+		acts[p.ID] = prToastAction(sp, ev)
 		if ev.push {
 			if a.tellPush(now, p, ev) {
 				pushes = append(pushes, p)
@@ -118,8 +120,26 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 		return
 	}
 	for i, p := range loud {
-		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, silent: i > 0, toast: prToast(p)})
+		t := prToast(p)
+		t.Action = acts[p.ID]
+		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, silent: i > 0, toast: t})
 	}
+}
+
+var prSendAction = notify.ToastAction{ID: "send", Title: "Send to Agent…"}
+
+var prStartAction = notify.ToastAction{ID: "start", Title: "Start Work on This…"}
+
+func prToastAction(sp core.Space, ev prEvent) notify.ToastAction {
+	if ev.kind != core.NewsFailed || ev.push || ev.branch == "" {
+		return notify.ToastAction{}
+	}
+	for _, w := range sp.Worktrees {
+		if w.Branch == ev.branch {
+			return prSendAction
+		}
+	}
+	return prStartAction
 }
 
 func (a *App) tellPush(now time.Time, p core.Ping, ev prEvent) (rings bool) {

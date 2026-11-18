@@ -15,10 +15,13 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *UI) cardDrawn(id core.ID) {
+func (u *UI) CardDrawn(id core.ID) {
 	if u.cardsDrawn == nil {
 		u.cardsDrawn = map[core.ID]uint64{}
 	}
@@ -33,7 +36,7 @@ func (u *UI) cardOnScreen(id core.ID) bool {
 func (u *UI) endFrameCards(gtx layout.Context) {
 	for _, id := range u.statusAssumed {
 		if u.cardsDrawn[id] != u.frameN {
-			u.wakeAt(gtx.Now)
+			u.WakeAt(gtx.Now)
 		}
 	}
 	u.statusAssumed = u.statusAssumed[:0]
@@ -46,26 +49,18 @@ func (u *UI) endFrameCards(gtx layout.Context) {
 	}
 }
 
-func liveWords(p core.RowProgress) string {
-	w := p.Words()
-	if p.Step != "" && p.Line != "" {
-		w += " · " + p.Line
-	}
-	return w
-}
-
 func rowStatusWords(p core.RowProgress, now time.Time) string {
 	parts := []string{p.Doing}
 	if w := p.Words(); w != "" {
 		parts = append(parts, w)
 	}
 	if !p.Started.IsZero() {
-		parts = append(parts, stepTime(max(now.Sub(p.Started), 0)))
+		parts = append(parts, uiview.StepTime(max(now.Sub(p.Started), 0)))
 	}
 	return strings.Join(parts, " · ")
 }
 
-func (u *UI) cancelOf(card core.ApprovalCard, now time.Time) (core.ApprovalItem, core.RowProgress, bool) {
+func (u *UI) CancelOf(card core.ApprovalCard, now time.Time) (core.ApprovalItem, core.RowProgress, bool) {
 	row, _, _, ok := card.Applying()
 	if !ok {
 		return core.ApprovalItem{}, core.RowProgress{}, false
@@ -75,27 +70,11 @@ func (u *UI) cancelOf(card core.ApprovalCard, now time.Time) (core.ApprovalItem,
 		p.Cancel, p.Cancelling = core.CancelRow{CardID: card.ID, ItemID: row.ID}, card.StopAfter == row.ID
 		p.EndsFirst = true
 	}
-	if !card.WroteWhileApplying.IsZero() || p.Started.IsZero() || now.Sub(p.Started) >= core.CancelAfter {
+	if !card.WroteWhileApplying.IsZero() || p.Started.IsZero() || now.Sub(p.Started) >= core.CancelAfter || u.AskApproved[card.ID] {
 		return row, p, true
 	}
-	u.wakeAt(p.Started.Add(core.CancelAfter))
+	u.WakeAt(p.Started.Add(core.CancelAfter))
 	return row, p, false
-}
-
-func cancelWords(it core.ApprovalItem, p core.RowProgress) string {
-	switch {
-	case p.Cancelling && p.EndsFirst:
-		return "Cancelled: " + core.RowNoun(it) + " ends, and the rows after it don't run."
-	case p.EndsFirst:
-		return "Cancel lets " + core.RowNoun(it) + " end; the rows after it don't run."
-	case it.Kind == core.KindUseSpace:
-		return "Cancel stops the clone and removes its half-made folder; the rows after it don't run."
-	case it.Kind == core.KindCreateWorktree && core.InWorktree(it):
-		return "Cancel stops " + core.RowNoun(it) + "; the worktree and its files stay; the rows after it don't run."
-	case it.Kind == core.KindCreateWorktree:
-		return "Cancel stops the worktree's creation and removes what it made; the rows after it don't run."
-	}
-	return "Cancel stops " + core.RowNoun(it) + "; the rows after it don't run."
 }
 
 func (u *UI) cancelPulse(gtx layout.Context, since time.Duration) float32 {
@@ -121,13 +100,13 @@ func (u *UI) pulsed(gtx layout.Context, level float32, w layout.Widget) layout.D
 	c := theme.Accent
 	c.A = uint8(float32(c.A) * 0.45 * level)
 	st := op.Offset(image.Pt(-grow, -grow)).Push(gtx.Ops)
-	fillRoundRect(gtx, image.Pt(dims.Size.X+2*grow, dims.Size.Y+2*grow), c, gtx.Dp(theme.Radius)+grow)
+	kit.FillRoundRect(gtx, image.Pt(dims.Size.X+2*grow, dims.Size.Y+2*grow), c, gtx.Dp(theme.Radius)+grow)
 	st.Pop()
 	call.Add(gtx.Ops)
 	return dims
 }
 
-func (u *UI) cancelButton(gtx layout.Context, card core.ApprovalCard, c *widget.Clickable, id string, p core.RowProgress) layout.Dimensions {
+func (u *UI) CancelButton(gtx layout.Context, card core.ApprovalCard, c *widget.Clickable, id string, p core.RowProgress) layout.Dimensions {
 	if c.Clicked(gtx) && !p.Cancelling {
 		u.sink.Push(p.Cancel)
 	}
@@ -136,7 +115,7 @@ func (u *UI) cancelButton(gtx layout.Context, card core.ApprovalCard, c *widget.
 		level = u.cancelPulse(gtx, gtx.Now.Sub(card.WroteWhileApplying))
 	}
 	return u.pulsed(gtx, level, func(gtx layout.Context) layout.Dimensions {
-		return u.busyButton(gtx, c, id, "Cancel", false, p.Cancelling)
+		return u.BusyButton(gtx, c, id, "Cancel", false, p.Cancelling)
 	})
 }
 
@@ -146,8 +125,14 @@ func (u *UI) rowTitle(it core.ApprovalItem) string {
 		title, _ := u.state.UseWords(it)
 		return title
 	case core.KindCreateWorktree:
+		if others := it.Param(core.ParamBeside); others != "" && core.InWorktree(it) {
+			return core.BesideHead(it.Param(core.ParamAgentName), it.Param("branch"), others)
+		}
 		if core.InWorktree(it) && !core.Continues(it) {
 			return core.InWorktreeHead(it.Param(core.ParamAgentName), it.Param("branch"))
+		}
+		if core.NoAgent(it) {
+			return strings.SplitN(it.Title, " / ", 2)[0] + " / " + it.Param("branch") + " · no agent"
 		}
 		return strings.SplitN(it.Title, " / ", 2)[0] + " / " + it.Param("branch")
 	}
@@ -162,8 +147,8 @@ func (u *UI) outcomeTitle(card core.ApprovalCard, it core.ApprovalItem) string {
 }
 
 func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
-	r := u.rowOf(card, it, large)
-	u.rowInput(gtx, card, it, r)
+	r := u.RowOf(card, it, large)
+	u.RowInput(gtx, card, it, r)
 	id := "card:" + string(card.Caller) + ":row:" + string(it.ID)
 	now := gtx.Now
 	p, live := u.state.RowNow(card, it)
@@ -178,96 +163,96 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	}
 	switch it.Result {
 	case core.ResultRunning:
-		detail = cmpOr(liveWords(p), p.Doing)
+		detail = kit.CmpOr(shipview.LiveWords(p), p.Doing)
 		if holds {
 			detail = waitWords
 		}
 	case core.ResultPending:
-		glyph, glyphInk, titleInk = u.icons.todo, theme.TextFaint, theme.TextDim
+		glyph, glyphInk, titleInk = u.icons.Todo, theme.TextFaint, theme.TextDim
 		detail = card.AfterWhat(it)
 	case core.ResultDone:
-		glyph, glyphInk = u.icons.checkOK, theme.PROpen
+		glyph, glyphInk = u.icons.CheckOK, theme.PROpen
 		detail = cmp.Or(u.tabWaitWords(it), it.Note, it.Detail)
 	case core.ResultFailed:
-		glyph, glyphInk, detailInk = u.icons.checkFail, theme.Danger, theme.Danger
+		glyph, glyphInk, detailInk = u.icons.CheckFail, theme.Danger, theme.Danger
 		detail = it.Error
 	case core.ResultCancelled, core.ResultNotRun:
-		glyph, titleInk = u.icons.hide, theme.TextDim
+		glyph, titleInk = u.icons.Hide, theme.TextDim
 		detail = it.Error
 	case core.ResultInterrupted:
-		glyph, glyphInk = u.icons.info, theme.Batch
+		glyph, glyphInk = u.icons.Info, theme.Batch
 		detail = "running when bento quit"
 	case core.ResultRejected:
-		glyph, glyphInk, titleInk = u.icons.close, theme.TextFaint, theme.TextFaint
+		glyph, glyphInk, titleInk = u.icons.Close, theme.TextFaint, theme.TextFaint
 		detail = "unticked, not run"
 	}
 	took := ""
 	switch {
 	case holds:
 	case live && !p.Started.IsZero():
-		took = stepTime(max(now.Sub(p.Started), 0))
+		took = uiview.StepTime(max(now.Sub(p.Started), 0))
 	case it.Result != core.ResultDone && it.Progress != nil && !it.Progress.Started.IsZero() && !it.Progress.Ended.IsZero():
-		took = stepTime(it.Progress.Ended.Sub(it.Progress.Started))
+		took = uiview.StepTime(it.Progress.Ended.Sub(it.Progress.Started))
 	}
 	output := it.Output
 	if live {
 		output = p.Output
 	}
-	if r.outputOpen == nil && it.Result == core.ResultFailed && output != "" {
+	if r.OutputOpen == nil && it.Result == core.ResultFailed && output != "" {
 		open := true
-		r.outputOpen = &open
+		r.OutputOpen = &open
 	}
-	if r.output.Clicked(gtx) {
-		open := !(r.outputOpen != nil && *r.outputOpen)
-		r.outputOpen = &open
+	if r.Output.Clicked(gtx) {
+		open := !(r.OutputOpen != nil && *r.OutputOpen)
+		r.OutputOpen = &open
 	}
 	waiting, waits := u.state.TabWaitOf(it)
 	engine := ""
 	if waits && waiting.Sandbox.EngineDown != "" && detect.App(waiting.Sandbox.EngineDown) != "" {
 		engine = waiting.Sandbox.EngineDown
 	}
-	if r.engine.Clicked(gtx) && engine != "" && u.sandbox != nil {
+	if r.Engine.Clicked(gtx) && engine != "" && u.sandbox != nil {
 		u.sandbox.OpenEngine(engine)
 	}
-	if r.again.Clicked(gtx) && waits {
+	if r.Again.Clicked(gtx) && waits {
 		u.sink.Push(core.RestartPane{PaneID: waiting.ID})
 	}
-	if r.openIt.Clicked(gtx) {
-		u.openContinued(it)
+	if r.OpenIt.Clicked(gtx) {
+		u.OpenContinued(it)
 	}
-	restartName, restarts := u.toolRestart(card, it)
-	if r.restartCaller.Clicked(gtx) && restarts {
-		u.restart([]core.ID{card.Caller}, core.PendingRestart{})
+	restartName, restarts := u.ToolRestart(card, it)
+	if r.RestartCaller.Clicked(gtx) && restarts {
+		u.Restart([]core.ID{card.Caller}, core.PendingRestart{})
 	}
-	_, _, opens := u.continueOpenOf(it)
+	_, _, opens := u.ContinueOpenOf(it)
 	retry := card.State == core.CardDone && (it.Result == core.ResultFailed || it.Result == core.ResultCancelled)
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				size := unit.Dp(16)
-				return u.area(id+":"+cmpOr(string(it.Result), "pending"), func(gtx layout.Context) layout.Dimensions {
+				return u.Area(id+":"+kit.CmpOr(string(it.Result), "pending"), func(gtx layout.Context) layout.Dimensions {
 					if glyph == nil {
 						gtx.Constraints.Min = image.Pt(gtx.Dp(size), gtx.Dp(size))
-						return layout.Center.Layout(gtx, u.loader(theme.Accent, loaderSmall))
+						return layout.Center.Layout(gtx, u.Loader(theme.Accent, uiview.LoaderSmall))
 					}
-					return smallIconColour(gtx, glyph, size, glyphInk)
+					return kit.SmallIconColour(gtx, glyph, size, glyphInk)
 				})(gtx)
 			}),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return smallIconColour(gtx, u.kindIcon(it.Kind), 15, theme.TextDim)
+				return kit.SmallIconColour(gtx, u.KindIcon(it.Kind), 15, theme.TextDim)
 			}),
-			hspace(8),
+			kit.Hspace(8),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				l := u.label(theme.FontUIMedium, theme.TextSize, titleInk, title)
+				l := u.Label(theme.FontUIMedium, theme.TextSize, titleInk, title)
 				l.MaxLines = 1
-				return u.area(id+":title", l.Layout)(gtx)
+				return u.Area(id+":title", l.Layout)(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if took == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Left: 8}.Layout(gtx, u.area(id+":took", u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, took).Layout))
+				return layout.Inset{Left: 8}.Layout(gtx, u.Area(id+":took", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, took).Layout))
 			}),
 		)
 	}
@@ -277,22 +262,22 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 			return
 		}
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, ink, text)
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
 			l.MaxLines = maxLines
-			return layout.Inset{Top: 2}.Layout(gtx, u.area(lid, l.Layout))
+			return layout.Inset{Top: 2}.Layout(gtx, u.Area(lid, l.Layout))
 		}))
 	}
 	if restarts {
 		label := "Restart " + restartName
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.linkedText(gtx, id+":detail", detail+" · "+label, label, &r.restartCaller, id+":restart-caller", theme.TextSizeSmall, detailInk)
+				return u.LinkedText(gtx, id+":detail", detail+" · "+label, label, &r.RestartCaller, id+":restart-caller", theme.TextSizeSmall, detailInk)
 			})
 		}))
 	} else if opens {
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.linkedText(gtx, id+":detail", detail+" · Open Its Tab", "Open Its Tab", &r.openIt, id+":open-it", theme.TextSizeSmall, detailInk)
+				return u.LinkedText(gtx, id+":detail", detail+" · Open Its Tab", "Open Its Tab", &r.OpenIt, id+":open-it", theme.TextSizeSmall, detailInk)
 			})
 		}))
 	} else {
@@ -312,11 +297,11 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 				links := []layout.FlexChild{}
 				if engine != "" {
 					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.linkSized(gtx, &r.engine, id+":start-engine", "Start "+engine, theme.TextSizeSmall)
-					}), hspace(theme.Pad))
+						return u.LinkSized(gtx, &r.Engine, id+":start-engine", "Start "+engine, theme.TextSizeSmall)
+					}), kit.Hspace(theme.Pad))
 				}
 				links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.linkSized(gtx, &r.again, id+":try-again", "Try Again", theme.TextSizeSmall)
+					return u.LinkSized(gtx, &r.Again, id+":try-again", "Try Again", theme.TextSizeSmall)
 				}))
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
 			})
@@ -328,11 +313,11 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 				links := []layout.FlexChild{}
 				if it.TeamCommit() && it.Result == core.ResultFailed && output != "" {
 					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.teamOutputLink(gtx, it, r, id, output)
-					}), hspace(theme.Pad))
+						return u.TeamOutputLink(gtx, it, r, id, output)
+					}), kit.Hspace(theme.Pad))
 				}
 				links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.linkSized(gtx, &r.retry, id+":retry", "Retry From Here", theme.TextSizeSmall)
+					return u.LinkSized(gtx, &r.Retry, id+":retry", "Retry From Here", theme.TextSizeSmall)
 				}))
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
 			})
@@ -354,20 +339,20 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		}
 	}
 	if output != "" {
-		open := r.outputOpen != nil && *r.outputOpen
+		open := r.OutputOpen != nil && *r.OutputOpen
 		label := "▸ Show output"
 		if open {
 			label = "▾ Hide output"
 		}
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.linkSized(gtx, &r.output, id+":output", label, theme.TextSizeSmall)
+				return u.LinkSized(gtx, &r.Output, id+":output", label, theme.TextSizeSmall)
 			})
 		}))
 		if open {
 			under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.outputBox(gtx, id+":output-text", output, &r.outputSel)
+					return u.OutputBox(gtx, id+":output-text", output, &r.OutputSel)
 				})
 			}))
 		}
@@ -396,14 +381,14 @@ func (u *UI) tabWaitWords(it core.ApprovalItem) string {
 	if !ok {
 		return ""
 	}
-	who := cmpOr(it.Param(core.ParamAgentName), string(core.AgentClaude))
+	who := kit.CmpOr(it.Param(core.ParamAgentName), string(core.AgentClaude))
 	switch p.Sandbox.Phase {
 	case core.PhaseBlocked:
 		problem := strings.TrimSuffix(p.Sandbox.Problem, ".")
 		if rest, ok := strings.CutPrefix(problem, "You "); ok {
 			problem = "you " + rest
 		}
-		return who + " waits in its tab: " + cmpOr(problem, "its start stopped")
+		return who + " waits in its tab: " + kit.CmpOr(problem, "its start stopped")
 	case core.PhasePreparing, core.PhaseBuilding:
 		return who + " is starting in its tab"
 	case core.PhaseRunning:
@@ -412,10 +397,10 @@ func (u *UI) tabWaitWords(it core.ApprovalItem) string {
 	return ""
 }
 
-func (u *UI) keptWords(card core.ApprovalCard) string {
+func (u *UI) KeptWords(card core.ApprovalCard) string {
 	for _, it := range card.Items {
 		if _, ok := u.state.TabWaitOf(it); ok {
-			return "This card stays until " + cmpOr(it.Param(core.ParamAgentName), string(core.AgentClaude)) + " starts in its tab."
+			return "This card stays until " + kit.CmpOr(it.Param(core.ParamAgentName), string(core.AgentClaude)) + " starts in its tab."
 		}
 	}
 	return ""
@@ -424,14 +409,14 @@ func (u *UI) keptWords(card core.ApprovalCard) string {
 func (u *UI) showCard(card core.ApprovalCard) {
 	switch {
 	case card.Caller == core.CallerConcierge:
-		u.showConcierge()
+		u.ShowConcierge()
 	case card.Caller == core.CallerStart:
 		u.sink.Push(core.SetCardLarge{CardID: card.ID, Large: true})
 	case card.ShipFor() != "":
 		u.sink.Push(core.OpenShip{WorktreeID: card.ShipFor()})
 	default:
 		if ag, ok := u.state.AgentForPane(card.Caller); ok {
-			u.goToAgent(ag.ID)
+			u.GoToAgent(ag.ID)
 		}
 	}
 }
@@ -462,15 +447,15 @@ func (u *UI) rowStatus(gtx layout.Context, c *widget.Clickable) layout.Dimension
 			text = waits
 		}
 		return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.quietControl(gtx, c, "status:applying", func(gtx layout.Context) layout.Dimensions {
+			return u.QuietControl(gtx, c, "status:applying", func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
-					layout.Rigid(u.loader(theme.StatusColor(core.Working), loaderSmall)),
-					hspace(theme.PadSmall),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
+					layout.Rigid(u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall)),
+					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
 						l.MaxLines = 1
-						return u.area("status:applying:text", l.Layout)(gtx)
+						return u.Area("status:applying:text", l.Layout)(gtx)
 					}),
 				)
 			})
@@ -484,34 +469,37 @@ func (u *UI) followsCardRow(n core.Notice) bool {
 	return ok
 }
 
-func (u *UI) applyingLine(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
-	u.cardDrawn(card.ID)
-	w := u.cardWidgets(card.ID)
+func (u *UI) ApplyingLine(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
+	u.CardDrawn(card.ID)
+	w := u.CardWidgets(card.ID)
 	id := "card:" + string(card.Caller) + ":applying"
-	text := u.cardTitle(card)
-	if row, _, _, ok := card.Applying(); ok {
+	text := u.CardTitle(card)
+	if _, _, of, ok := card.Applying(); ok && of == 1 {
+		name, detail, when := u.RowSentenceOf(card)
+		text = uiview.JoinNonEmpty(" · ", name, detail, when)
+	} else if row, _, _, ok := card.Applying(); ok {
 		if p, ok := u.state.RowNow(card, row); ok {
 			text += " · " + rowStatusWords(p, gtx.Now)
 		}
 	}
-	_, p, cancel := u.cancelOf(card, gtx.Now)
-	return u.box(gtx, theme.Accent, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+	_, p, cancel := u.CancelOf(card, gtx.Now)
+	return u.Box(gtx, theme.Accent, theme.Surface, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Inset{Left: 10, Right: 8, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.loader(theme.Accent, loaderRegular)),
-				hspace(8),
+				layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)),
+				kit.Hspace(8),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
 					l.MaxLines = 1
-					return u.area(id, l.Layout)(gtx)
+					return u.Area(id, l.Layout)(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !cancel {
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.cancelButton(gtx, card, &w.cancelRow, id+":cancel", p)
+						return u.CancelButton(gtx, card, &w.CancelRow, id+":cancel", p)
 					})
 				}),
 			)

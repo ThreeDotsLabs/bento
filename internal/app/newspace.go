@@ -181,9 +181,22 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 			said = append(said, "Not set: "+err.Error())
 		}
 	}
-	if len(said) > 0 {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Added " + sp.Name, Body: strings.Join(said, "\n"), Info: true, SpacePath: sp.Path, Until: now.Add(DoneCreateFor)}})
+	if sp, ok := a.State.Space(sp.ID); ok {
+		said = append([]string{runsInWords(sp.Sandbox)}, said...)
 	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Added " + sp.Name, Body: strings.Join(said, "\n"), Info: true, SpacePath: sp.Path, Until: now.Add(DoneCreateFor)}})
+}
+
+func runsInWords(sb core.Sandbox) string {
+	switch {
+	case !sb.On():
+		return "Its agents run on your Mac, with no sandbox."
+	case sb.Type == core.SandboxMac:
+		return "Its agents run in the Mac sandbox."
+	case sb.Type == core.SandboxVM:
+		return "Its agents run in the Private VM."
+	}
+	return "Its agents run in " + sb.Type.Name() + "."
 }
 
 func (a *App) SpaceYMLFile(path string) ([]byte, error) {

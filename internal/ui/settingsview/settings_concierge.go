@@ -1,0 +1,584 @@
+package settingsview
+
+import (
+	"image"
+	"maps"
+	"slices"
+	"strings"
+
+	"gioui.org/io/semantic"
+
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type conciergeSettings struct {
+	command, tools, args widget.Editor
+	provider             core.AgentKind
+	providers            [2]widget.Clickable
+	account              core.ID
+	accountMenu          menus.Menu
+	files                [3]widget.Clickable
+	filesOn              int
+	agents               [3]widget.Clickable
+	agentsOn             int
+	terminals            [3]widget.Clickable
+	terminalsOn          int
+	allow                map[core.ApprovalKind]bool
+	allowBtns            map[core.ApprovalKind]*[2]widget.Clickable
+	askFirst             [2]widget.Clickable
+	askFirstOn           bool
+	blocked              widget.Clickable
+	blockedOpen          bool
+	instructions         widget.Clickable
+	reset                widget.Clickable
+	list                 widget.List
+	revoke               map[string]*widget.Clickable
+}
+
+var (
+	filesChoices     = []core.FilesAccess{core.FilesOff, core.FilesAsk, core.FilesAllow}
+	agentsChoices    = []core.AgentAccess{core.AgentsNone, core.AgentsRead, core.AgentsReadAsk}
+	terminalsChoices = []core.AgentTerminals{core.TerminalsNone, core.TerminalsOwnSpace, core.TerminalsSeen}
+	askKinds         = []struct {
+		kind       core.ApprovalKind
+		name, what string
+	}{
+		{core.KindCreateWorktree, "create_worktrees", "new worktree and agent with a prompt, a worktree alone, an agent beside one"},
+		{core.KindMoveChanges, "move_changes", "uncommitted files to another worktree"},
+		{core.KindSendPrompt, "send_prompts, send_pull_request", "type into another agent: a prompt, or a pull request's failed checks, conflicts with its base and new review threads and comments"},
+		{core.KindReviewRule, "set_review_rules", "review rules and patterns, personal file only"},
+		{core.KindRename, "rename", "tabs and spaces"},
+		{core.KindCloseTab, "close_tabs", "tabs, by agent or tab"},
+	}
+	alwaysKinds = []struct{ name, what, why string }{
+		{"comment", "posts to GitHub as you, where it cannot be taken back", "it posts as you"},
+		{"remove_worktrees", "removes checkouts and their agents, with Undo; an agent at Read proposes only its own worktree and the ones it made from it, never the main checkout", "it removes checkouts"},
+		{"kill_agents", "stops agents and closes their tabs", "it stops agents"},
+		{"merge_pull_request", "merges on GitHub, or disables auto-merge", "it merges on GitHub"},
+	}
+	configureKinds = []struct{ name, what, why string }{
+		{"propose_space", "a new space, from a folder or a git link; nothing is made before you approve", "nothing is made before you approve"},
+		{"propose_permission", "what a space's agents may do with an MCP server", "it changes what a space's agents may do"},
+		{"commit", "a team change: .bento/space.yml in a space's main checkout, nothing else; you push", "it writes the team's file"},
+	}
+	proposeSettingsWhat = "every Settings row of This Mac and each space, Beta's switches on its card; never this page, Permissions' rules for every space or a secret's value (you paste it)"
+	notAvailable        = []struct{ what, why string }{
+		{"Task tabs with a shell line", "that is running commands"},
+		{"Settings › Concierge", "the Concierge would widen its own reach"},
+		{"Rules for every agent in every space", "yours, in Settings › Permissions; a space's own go through propose_permission"},
+		{"Secrets' values", "you paste them on the card; the Concierge names the key only"},
+		{"Accounts, GitHub and MCP sign-ins", "credentials: yours, by hand"},
+	}
+)
+
+type Choice struct{ Name, Means string }
+
+var AgentsCanMeans = []Choice{
+	{"Nothing", "Agents in every space get none of bento's tools: no cards, nothing read. They commit and push with git where their sandbox lets them."},
+	{"Read", "They read spaces, worktrees, pull requests and settings, and propose their own commits, pushes and pull requests on a card. No other change."},
+	{"Read and ask", "They also propose any change you can make by hand (a setting, a rename, a worktree…) on a card above their terminal. Nothing changes until you approve it."},
+}
+
+const AgentsCanFoot = "For every agent in every space, from its next start, until you choose another here."
+
+var TerminalsMeans = []Choice{
+	{"Nothing", "Agents read the lists and states of agents and shells, never a screen. You hand over one command's output with Send to claude…."},
+	{"Their own space", "An agent reads the screen and last lines of the agents and shells in its own space; bento's secrets hidden. Another space's asks you first. It can't type there."},
+	{"Every space they see", "Also the other spaces it sees, without asking; for an agent in Docker or a Private VM, as its space's Your other spaces says. It can't type there."},
+}
+
+const TerminalsFoot = "For every agent in every space, from its next call, until you choose another here."
+
+func (s *conciergeSettings) seed(st core.ConciergeSettings) {
+	s.provider, s.account = st.Provider, st.Account
+	for ed, text := range map[*widget.Editor]string{&s.command: st.Command, &s.tools: strings.Join(st.Tools, ", "), &s.args: st.Args} {
+		ed.SingleLine = true
+		ed.SetText(text)
+	}
+	s.filesOn = max(slices.Index(filesChoices, st.Files), 0)
+	s.agentsOn = max(slices.Index(agentsChoices, st.Agents), 0)
+	s.terminalsOn = max(slices.Index(terminalsChoices, st.Terminals), 0)
+	s.askFirstOn = st.AskFirst()
+	s.allow = maps.Clone(st.Allow)
+	if s.allow == nil {
+		s.allow = map[core.ApprovalKind]bool{}
+	}
+	s.allowBtns = map[core.ApprovalKind]*[2]widget.Clickable{}
+	s.list.Axis = layout.Vertical
+}
+
+func (s *conciergeSettings) staged() core.ConciergeSettings {
+	var tools []string
+	for _, t := range strings.FieldsFunc(s.tools.Text(), func(r rune) bool { return r == ',' || r == ' ' }) {
+		if t = strings.TrimSpace(t); t != "" {
+			tools = append(tools, t)
+		}
+	}
+	allow := map[core.ApprovalKind]bool{}
+	for k, v := range s.allow {
+		if v {
+			allow[k] = true
+		}
+	}
+	if len(allow) == 0 {
+		allow = nil
+	}
+	return core.ConciergeSettings{
+		Provider:  s.provider,
+		Account:   s.account,
+		Command:   strings.TrimSpace(s.command.Text()),
+		Files:     filesChoices[s.filesOn],
+		Tools:     tools,
+		Args:      strings.TrimSpace(s.args.Text()),
+		Allow:     allow,
+		Agents:    agentsChoices[s.agentsOn],
+		Terminals: terminalsChoices[s.terminalsOn],
+		AtOnce:    !s.askFirstOn,
+	}
+}
+
+func sameConcierge(a, b core.ConciergeSettings) bool {
+	return a.Provider == b.Provider && a.Account == b.Account && a.Command == b.Command && a.Files == b.Files && slices.Equal(a.Tools, b.Tools) && a.Args == b.Args &&
+		maps.Equal(a.Allow, b.Allow) && a.Agents == b.Agents && a.Terminals == b.Terminals && a.AtOnce == b.AtOnce
+}
+
+func (u *SettingsView) conciergeAccountPicker(s *conciergeSettings, kind core.AgentKind) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		def, _ := u.State().DefaultAccount(kind)
+		label := "Default · " + def.Name
+		missing := false
+		if s.account != "" {
+			if acc, ok := u.State().Account(s.account); ok && acc.Agent == kind {
+				label = acc.Name
+			} else {
+				label, missing = "Account unavailable · choose another", true
+			}
+		}
+		s.accountMenu.Area.Activation = pointer.ButtonPrimary
+		s.accountMenu.Area.AbsolutePosition = true
+		s.accountMenu.Width = 320
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(420))
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return s.accountMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			border := theme.BorderLight
+			if missing {
+				border = theme.Danger
+			}
+			return u.Area("settings:concierge-account", func(gtx layout.Context) layout.Dimensions {
+				return u.widePopUpFace(gtx, border, label)
+			})(gtx)
+		}, func() []menus.MenuItem {
+			items := []menus.MenuItem{{Id: "concierge-account:default", Label: "Use " + kind.Display() + " default", Hint: def.Name, Radio: true, Ticked: s.account == "", Action: func() { s.account = "" }}, menus.Separator()}
+			for _, acc := range u.State().MacAccounts(kind) {
+				items = append(items, menus.MenuItem{Id: "concierge-account:" + string(acc.ID), Label: acc.Name, Hint: u.accountMenuHint(acc), Radio: true, Ticked: s.account == acc.ID, Action: func() { s.account = acc.ID }})
+			}
+			return items
+		})
+	}
+}
+
+func (s *conciergeSettings) risky() []string {
+	var out []string
+	for _, t := range s.staged().Tools {
+		if slices.Contains(core.RiskyTools, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func (u *SettingsView) conciergePage(gtx layout.Context) layout.Dimensions {
+	s := &u.Settings.concierge
+	for i, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
+		if s.providers[i].Clicked(gtx) {
+			old := s.staged().AgentKind()
+			s.provider = kind
+			if old != kind {
+				s.account = ""
+				if command := strings.TrimSpace(s.command.Text()); command == "claude" || command == "codex" {
+					s.command.SetText(kind.Name())
+				}
+			}
+		}
+	}
+	for i := range s.files {
+		if s.files[i].Clicked(gtx) {
+			s.filesOn = i
+		}
+	}
+	for i := range s.agents {
+		if s.agents[i].Clicked(gtx) {
+			s.agentsOn = i
+		}
+	}
+	for i := range s.terminals {
+		if s.terminals[i].Clicked(gtx) {
+			s.terminalsOn = i
+		}
+	}
+	for i := range s.askFirst {
+		if s.askFirst[i].Clicked(gtx) {
+			s.askFirstOn = i == 0
+		}
+	}
+	for _, k := range askKinds {
+		btns := s.allowButtons(k.kind)
+		if btns[0].Clicked(gtx) {
+			s.allow[k.kind] = false
+		}
+		if btns[1].Clicked(gtx) {
+			s.allow[k.kind] = true
+		}
+	}
+	if s.blocked.Clicked(gtx) {
+		s.blockedOpen = !s.blockedOpen
+	}
+	if s.reset.Clicked(gtx) {
+		s.seed(core.ConciergeSettings{})
+	}
+	for _, g := range u.State().StandingEverywhere() {
+		if c := s.revoke[StandingKey(g)]; c != nil && c.Clicked(gtx) && g.Ref.Caller == core.CallerConcierge {
+			u.Sink().Push(core.RevokeGrant{Grant: g.Ref, At: u.Now()})
+		}
+	}
+	if s.instructions.Clicked(gtx) && u.ConciergeSrc != nil {
+		if dir := u.ConciergeSrc.Concierge().Dir; dir != "" {
+			u.OpenInBento(conciergeInstructions(dir), 0)
+		}
+	}
+	b := u.NewRows(uiview.PageConcierge)
+	u.conciergeRows(b)
+	return u.LayoutRows(gtx, b)
+}
+
+func (s *conciergeSettings) allowButtons(k core.ApprovalKind) *[2]widget.Clickable {
+	btns, ok := s.allowBtns[k]
+	if !ok {
+		btns = &[2]widget.Clickable{}
+		s.allowBtns[k] = btns
+	}
+	return btns
+}
+
+func (u *SettingsView) conciergeRows(b *PageRows) {
+	s := &u.Settings.concierge
+	var status struct {
+		version, line, dir string
+	}
+	if u.ConciergeSrc != nil {
+		st := u.ConciergeSrc.Concierge()
+		status.version, status.dir = st.Version, st.Dir
+		status.line = u.ConciergeSrc.ConciergeLine(s.staged())
+	}
+	field := func(id string, ed *widget.Editor, hint string, width int) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			w := min(gtx.Constraints.Max.X, gtx.Dp(UnitDp(width)))
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+			return u.lookEditor(gtx, id, ed, hint, true)
+		}
+	}
+	mono := func(id, text string) layout.Widget {
+		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, text)
+			l.MaxLines = 2
+			return l.Layout(gtx)
+		})
+	}
+	risky := s.risky()
+
+	b.Group("guard", "", nil)
+	b.OnPage(0, u.Area("settings:concierge-lead", u.NoteColour("Only you change this page: no tool of an agent or of the Concierge reaches it.", theme.TextDim)))
+
+	b.Group("agents", core.AgentsGroupLabel, nil)
+	agentIDs := []string{"settings:concierge-agents:none", "settings:concierge-agents:read", "settings:concierge-agents:ask"}
+	b.Row(LookRow{ID: "settings:concierge-agents:none", Label: core.AgentTabsCanLabel, Control: func(gtx layout.Context) layout.Dimensions {
+		return u.permChoices(gtx, s.agents[:], agentIDs, AgentsCanMeans, s.agentsOn, 2, nil, AgentsCanFoot)
+	}}, choicesHelp(AgentsCanMeans)+" "+AgentsCanFoot)
+	termIDs := []string{"settings:concierge-terminals:none", "settings:concierge-terminals:own", "settings:concierge-terminals:seen"}
+	b.Row(LookRow{ID: "settings:concierge-terminals:none", Label: core.TerminalsLabel, Caution: s.terminalsOn == 2, Control: func(gtx layout.Context) layout.Dimensions {
+		return u.permChoices(gtx, s.terminals[:], termIDs, TerminalsMeans, s.terminalsOn, 1, []bool{false, false, true}, TerminalsFoot)
+	}}, choicesHelp(TerminalsMeans)+" "+TerminalsFoot)
+
+	b.Group("launch", "The Concierge", nil)
+	kind := s.staged().AgentKind()
+	provider := func(gtx layout.Context) layout.Dimensions {
+		return u.LevelTrack(gtx, s.providers[:], nil, providerIDs[:], []string{"Claude Code", "Codex"}, max(slices.Index([]core.AgentKind{core.AgentClaude, core.AgentCodex}, kind), 0), "", nil)
+	}
+	version := kind.Display() + " " + kit.CmpOr(status.version, "not checked yet: the Concierge's window checks it")
+	b.Row(LookRow{ID: "settings:concierge-provider", Label: "Agent", Control: provider, LineW: u.Area("settings:concierge-version", u.NoteColour(version, theme.TextDim))}, "How bento starts the Concierge.")
+	b.Row(LookRow{ID: "settings:concierge-account", Label: "Account", Control: u.conciergeAccountPicker(s, kind)},
+		"The selected account pays for the Concierge through bento's proxy. Default follows this agent type when a conversation starts; running conversations keep their account until you switch it.")
+	b.Row(LookRow{ID: "settings:concierge-command", Label: "Command", Control: field("settings:concierge-command", &s.command, kind.Name(), 260), Line: "Runs on this Mac, not the space's agent command."}, "")
+	toolsNote := "Additional Claude Code tool names, comma-separated."
+	argsHint := "--model opus"
+	if kind == core.AgentCodex {
+		toolsNote = "Extra native tools are unavailable for Codex's restricted Concierge. Clear this field to use its supported tool set."
+		argsHint = "--model your-model"
+	}
+	other := LookRow{ID: "settings:concierge-tools", Label: "Other tools", Control: field("settings:concierge-tools", &s.tools, "none", 300), Line: toolsNote}
+	if len(risky) > 0 {
+		other.Caution = true
+		other.LineW = u.Area("settings:concierge-risky", u.NoteColour("With "+strings.Join(risky, ", ")+", the Concierge acts without asking you, and a pull request comment could ask it to.", theme.TextDim))
+	}
+	b.Row(other, toolsNote)
+	args := LookRow{ID: "settings:concierge-args", Label: "Extra arguments", Control: field("settings:concierge-args", &s.args, argsHint, 300)}
+	if kind == core.AgentCodex {
+		args.Line = "Model, reasoning, personality and service-tier options; nothing here widens its restricted session."
+	}
+	b.Row(args, "Codex accepts model, reasoning, personality and service-tier options here. Permissions, hooks, plugins, MCP and profile imports cannot widen this restricted session.")
+	b.Row(LookRow{ID: "btn:concierge-instructions", Label: "Your instructions", Control: func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, "concierge.md").Layout),
+			kit.Hspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.rowButton(gtx, &s.instructions, "btn:concierge-instructions", "Open in bento")
+			}),
+		)
+	}}, "Added to the Concierge's instructions, which the app rewrites on every start.")
+	b.Row(LookRow{ID: "settings:concierge-dir", Label: "Working directory", Control: mono("settings:concierge-dir", status.dir)}, "")
+	b.Row(LookRow{ID: "settings:concierge-line", Label: "Command line", Control: mono("settings:concierge-line", status.line)}, "")
+
+	u.conciergeLevelRows(b, s, kind)
+
+	b.OnPage(14, func(gtx layout.Context) layout.Dimensions {
+		return u.SmallButton(gtx, &s.reset, "settings:concierge-reset", "Reset Page to Defaults", false)
+	})
+	b.Entry("settings:concierge-reset", "Reset Page to Defaults")
+}
+
+var providerIDs = [2]string{"settings:concierge-provider:claude", "settings:concierge-provider:codex"}
+
+func choicesHelp(cs []Choice) string {
+	var b strings.Builder
+	for _, c := range cs {
+		b.WriteString(c.Name + ": " + c.Means + " ")
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func (u *SettingsView) permChoices(gtx layout.Context, clicks []widget.Clickable, ids []string, choices []Choice, on, def int, caution []bool, foot string) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	children := make([]layout.FlexChild, 0, len(choices)+1)
+	for i, c := range choices {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return clicks[i].Layout(gtx, kit.LabelledBox(ids[i], func(gtx layout.Context) layout.Dimensions {
+				semantic.SelectedOp(i == on).Add(gtx.Ops)
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						r := gtx.Dp(7)
+						switch {
+						case i == on:
+							kit.FillRoundRect(gtx, gtx.Constraints.Min, SegmentOn(), r)
+						case clicks[i].Hovered() || u.Held(&clicks[i], ids[i]):
+							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, r)
+						}
+						return layout.Dimensions{Size: gtx.Constraints.Min}
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return layout.Inset{Top: 6, Bottom: 7, Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Top: 2, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return radioMark(gtx, i == on) })
+								}),
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									name := func(gtx layout.Context) layout.Dimensions {
+										return flowMiddle(gtx, 6, 2,
+											u.Label(theme.FontUIBold, theme.TextSize, theme.Text, c.Name).Layout,
+											func(gtx layout.Context) layout.Dimensions {
+												if i != def {
+													return layout.Dimensions{}
+												}
+												return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "default").Layout(gtx)
+											},
+										)
+									}
+									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											if i < len(caution) && caution[i] {
+												return u.CautionBefore(gtx, ids[i], name)
+											}
+											return name(gtx)
+										}),
+										kit.Vspace(2),
+										layout.Rigid(u.NoteColour(c.Means, theme.TextDim)),
+									)
+								}),
+							)
+						})
+					},
+				)
+			}))
+		}))
+	}
+	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 6, Left: 8}.Layout(gtx, u.Area(ids[0]+":foot", u.NoteColour(foot, theme.TextDim)))
+	}))
+	lift := max(gtx.Dp(6)-(gtx.Dp(LookLine)-u.textLine(gtx, theme.FontUIBold, theme.TextSize))/2, 0)
+	m := op.Record(gtx.Ops)
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	call := m.Stop()
+	st := op.Offset(image.Pt(0, -lift)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	st.Pop()
+	dims.Size.Y -= lift
+	return dims
+}
+
+func radioMark(gtx layout.Context, on bool) layout.Dimensions {
+	n := gtx.Dp(14)
+	if on {
+		kit.FillEllipse(gtx, image.Rect(0, 0, n, n), theme.TextDim)
+		d := gtx.Dp(5)
+		o := (n - d) / 2
+		kit.FillEllipse(gtx, image.Rect(o, o, o+d, o+d), theme.Bg)
+	} else {
+		kit.FillEllipse(gtx, image.Rect(0, 0, n, n), theme.BorderLight)
+		w := max(gtx.Dp(1), 1)
+		kit.FillEllipse(gtx, image.Rect(w, w, n-w, n-w), theme.Well)
+	}
+	return layout.Dimensions{Size: image.Pt(n, n)}
+}
+
+var conciergeLegend = [3][2]string{{"Allow", "without a card, with Undo after"}, {"Ask", "on a card"}, {"Off", "never"}}
+
+func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kind core.AgentKind) {
+	level := func(r LookRow, entry, label, hint string) {
+		b.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, r) })
+		b.found(entry, label, hint)
+	}
+	words := func(id, text string) layout.Widget {
+		return u.Area(id+":fixed", func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text)
+			l.MaxLines = 2
+			return l.Layout(gtx)
+		})
+	}
+	fixed := func(name, why string) {
+		id := "settings:concierge-tool:" + name
+		level(LookRow{ID: id, Label: name, Mono: true, Control: words(id, "always asks: "+why)}, id, name, why)
+	}
+	b.Group("permissions", "Without a card", nil)
+	b.OnPage(0, u.LevelLegend("settings:concierge-legend", conciergeLegend[:], ""))
+	level(LookRow{ID: "settings:concierge-tool:Read the app", Label: "Read the app", Control: words("settings:concierge-tool:Read the app", "allowed: it only reads")}, "settings:concierge-tool:Read the app", "Read the app",
+		"spaces, worktrees, agents, changes, pull requests, settings; showing things")
+	askFirst := 1
+	if s.askFirstOn {
+		askFirst = 0
+	}
+	level(LookRow{ID: "settings:concierge-loosens-nothing", Label: "Settings that loosen nothing", Control: func(gtx layout.Context) layout.Dimensions {
+		return u.LevelTrack(gtx, s.askFirst[:], nil, askFirstIDs[:], LevelWords[1:], askFirst, "", nil)
+	}}, "settings:concierge-ask-first:at-once", "Changes that loosen nothing", AskFirstMeans)
+	filesNote := "Allow: never asks. Ask: Claude Code asks in the chat the first time. Off: it splits work without looking at code."
+	if kind == core.AgentCodex {
+		filesNote = "Allow: reads without asking. Ask: bento asks before opening files; allow once or until you quit. Off: it splits work without looking at code."
+	}
+	level(LookRow{ID: "settings:concierge-files", Label: "Project files", Control: func(gtx layout.Context) layout.Dimensions {
+		return u.LevelTrack(gtx, s.files[:], nil, filesIDs[:], LevelWords[:], s.filesOn, "", nil)
+	}}, "settings:concierge-files:allow", "Project files", "Read files in every space's repository. "+filesNote)
+	for _, k := range askKinds {
+		btns := s.allowButtons(k.kind)
+		on := 0
+		wider := ""
+		if s.allow[k.kind] {
+			on = 1
+			wider = "The Concierge does it without a card (" + k.what + "), from now until you set it back here; each comes with Undo."
+		}
+		ids := [2]string{"settings:concierge-allow:" + string(k.kind) + ":ask", "settings:concierge-allow:" + string(k.kind) + ":allow"}
+		level(LookRow{ID: "settings:concierge-tool:" + k.name, Label: k.name, Mono: true, Caution: wider != "", Line: wider, Control: func(gtx layout.Context) layout.Dimensions {
+			return u.LevelTrack(gtx, btns[:], nil, ids[:], LevelWords[1:], on, "", nil)
+		}}, ids[0], k.name, k.what)
+	}
+	fixed("propose_settings", "what loosens, nothing else")
+	for _, k := range configureKinds {
+		fixed(k.name, k.why)
+	}
+	for _, k := range alwaysKinds {
+		fixed(k.name, k.why)
+	}
+	b.InGroup(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 8, Bottom: 8, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.conciergeBlocked(gtx, s, notAvailable)
+		})
+	})
+
+	b.Group("concierge-until-quit", "Until you quit bento", nil)
+	if s.revoke == nil {
+		s.revoke = map[string]*widget.Clickable{}
+	}
+	any := false
+	for _, g := range u.State().StandingEverywhere() {
+		if g.Ref.Caller != core.CallerConcierge {
+			continue
+		}
+		any = true
+		k := StandingKey(g)
+		c := s.revoke[k]
+		if c == nil {
+			c = &widget.Clickable{}
+			s.revoke[k] = c
+		}
+		says, line := GrantWords(g, false)
+		id := "settings:concierge-grant:" + k
+		b.InGroup(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 4, Bottom: 4, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.GrantRowView(gtx, kit.GrantRow{Id: id, RevokeID: "btn:concierge-revoke:" + k, Says: says, Line: line, Wider: true, Revoke: c})
+			})
+		})
+		b.found(id, says, line)
+	}
+	if !any {
+		b.InGroup(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 9, Bottom: 9, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, u.Area("settings:concierge-no-grant", u.NoteColour("Nothing now. Approve, and Allow Until You Quit bento, in a card's arrow, is listed here with Revoke.", theme.TextDim)))
+		})
+	}
+}
+
+var (
+	askFirstIDs = [2]string{"settings:concierge-ask-first:ask-first", "settings:concierge-ask-first:at-once"}
+	filesIDs    = [3]string{"settings:concierge-files:off", "settings:concierge-files:ask", "settings:concierge-files:allow"}
+)
+
+func (u *SettingsView) conciergeBlocked(gtx layout.Context, s *conciergeSettings, blocked []struct{ what, why string }) layout.Dimensions {
+	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return s.blocked.Layout(gtx, kit.Labelled("settings:concierge-blocked", func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				ic := u.Icons().Collapsed
+				if s.blockedOpen {
+					ic = u.Icons().Expanded
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, kit.Plural(len(blocked), "tool", "tools")+" it can't use").Layout),
+				)
+			})
+		}))
+	})}
+	if s.blockedOpen {
+		for _, n := range blocked {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 24, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Dp(260)
+							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, n.what).Layout(gtx)
+						}),
+						layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, n.why).Layout),
+					)
+				})
+			}))
+		}
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+const AskFirstMeans = "Allow: a change that loosens nothing and stays with you (text size, a tighter network) is made without a card, with Undo after. Ask: it comes on a card like any other change. What loosens, a team change, a new space and where a space's agents run always ask."

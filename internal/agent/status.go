@@ -19,6 +19,7 @@ const (
 	HookSubagentStart     = "SubagentStart"
 	HookSubagentStop      = "SubagentStop"
 	HookStatusLine        = "statusline"
+	HookTitle             = "title"
 
 	NotificationPermission = "permission_prompt"
 	NotificationIdle       = "idle_prompt"

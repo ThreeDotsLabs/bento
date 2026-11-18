@@ -95,7 +95,9 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 		a.executeMCP(now, card.ID, it, finish)
 		return
 	}
-	a.execute(a.scopeOf(card.Caller), now, it, ev.In, finish)
+	sc := a.scopeOf(card.Caller)
+	sc.asked = card.Ask
+	a.execute(sc, now, it, ev.In, finish)
 }
 
 func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
@@ -142,7 +144,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 				}
 			}
 		}
-	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview:
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR:
 		return rowResult{Err: errQuitMidPost}, true
 	case core.KindMCPCall:
 		return rowResult{Err: errQuitMidCall}, true
@@ -191,7 +193,7 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 		holds = holds && a.holdsApproval(caller.ID)
 		for i := len(a.State.Approvals) - 1; i >= 0; i-- {
 			card := a.State.Approvals[i]
-			if card.Caller != caller.ID || card.MCP {
+			if card.Caller != caller.ID || card.Apart() {
 				continue
 			}
 			switch {
@@ -314,12 +316,14 @@ func (a *App) holdApproval(ctx context.Context, cardID core.ID, woken chan struc
 			wake = true
 		case <-tick.C:
 		case <-ctx.Done():
+		case <-a.closing.Done():
+			return nil, errClosing
 		}
 		resume()
 		agent.Turn(ctx, "~card"+string(cardID))
 		var answer any
 		done := false
-		_ = a.onLoop(context.WithoutCancel(ctx), func() {
+		if err := a.onLoop(context.WithoutCancel(ctx), func() {
 			now := a.now()
 			a.dropWaiter(cardID, woken)
 			card, ok := a.State.Card(cardID)
@@ -357,7 +361,9 @@ func (a *App) holdApproval(ctx context.Context, cardID core.ID, woken chan struc
 			default:
 				answer, done = a.deliverCard(cardID), true
 			}
-		})
+		}); err != nil {
+			return nil, err
+		}
 		if done {
 			if answer == nil {
 				return nil, ctx.Err()
@@ -413,6 +419,8 @@ func (a *App) heartbeat(ctx context.Context, caller concierge.Caller, cardID cor
 	case <-ctx.Done():
 		_ = a.onLoop(context.Background(), func() { a.dropWaiter(cardID, wait) })
 		return nil, ctx.Err()
+	case <-a.closing.Done():
+		return nil, errClosing
 	}
 	var answer any
 	if err := a.onLoop(ctx, func() { answer = a.answerWoken(cardID) }); err != nil {
@@ -603,6 +611,10 @@ func (a *App) deliverCard(id core.ID) any {
 		}
 	}
 	a.apply(a.now(), core.CardDelivered{CardID: id})
+	if reopen := a.afterDelivery[id]; reopen != nil {
+		delete(a.afterDelivery, id)
+		reopen()
+	}
 	return out
 }
 
@@ -634,6 +646,14 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 		a.describeShipEdited(now, card, it)
 		return
 	}
+	if core.GitToolKind(it.Kind) {
+		problem := ""
+		if slices.Contains(it.Editable, core.GitParamMessage) && strings.TrimSpace(it.Param(core.GitParamMessage)) == "" {
+			problem = "the commit needs a message"
+		}
+		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: it.Detail, Problem: problem})
+		return
+	}
 	if it.Kind == core.KindRequestReview {
 		logins := core.ReviewersOf(it)
 		problem := ""
@@ -652,7 +672,7 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: detail})
 		return
 	}
-	if it.Kind == core.KindCreateWorktree && core.NeedsFirstMessage(it.Params) {
+	if it.Kind == core.KindCreateWorktree && !core.NoAgent(it) && core.NeedsFirstMessage(it.Params) {
 		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: it.Detail,
 			Problem: core.FirstMessageMissing(cmp.Or(it.Param(core.ParamAgentName), string(core.AgentClaude)))})
 		return
@@ -668,12 +688,18 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 	if raw, ok := it.Params["paths"]; ok && it.Kind == core.KindMoveChanges {
 		m["paths"] = jsonList(raw)
 	}
+	if raw := it.Params[core.ParamImages]; raw != "" && it.Kind == core.KindCreateWorktree {
+		m[core.ParamImages] = strings.Split(raw, "\n")
+	}
 	again, err := a.stageRow(a.scopeOf(card.Caller), it.Kind, m)
 	if err != nil {
 		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Detail: it.Detail, Problem: err.Error()})
 		return
 	}
 	a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: again.Title, Detail: again.Detail, Problem: again.Problem})
+	if core.IsPRSend(it) {
+		a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: it.Facts, Params: map[string]string{"text": again.Param("text")}})
+	}
 	if it.Kind == core.KindChangeSetting {
 		a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: it.Facts, Params: again.Params})
 	}

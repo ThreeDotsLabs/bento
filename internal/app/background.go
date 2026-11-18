@@ -21,13 +21,13 @@ const (
 
 func (a *App) followBackground(now time.Time, ev agent.Event, st core.Status) bool {
 	s := a.sessions[ev.PaneID]
-	if s == nil || s.term == nil {
+	if s == nil || !s.live() {
 		return true
 	}
 	switch {
 	case ev.Hook == agent.HookStop:
 		s.shellsDue = now
-		if s.term.Busy() || len(s.subagents) > 0 {
+		if s.run != nil && s.run.Busy() || len(s.subagents) > 0 {
 			s.stopHeld, s.quietSince = now, time.Time{}
 			return false
 		}
@@ -40,7 +40,7 @@ func (a *App) followBackground(now time.Time, ev agent.Event, st core.Status) bo
 
 func (a *App) tickBackground(now time.Time) {
 	for id, s := range a.sessions {
-		if s.exited || s.term == nil {
+		if s.exited || !s.live() {
 			continue
 		}
 		ag, ok := a.State.AgentForPane(id)
@@ -56,7 +56,7 @@ func (a *App) tickBackground(now time.Time) {
 			a.apply(now, core.AgentSetSubagents{AgentID: ag.ID, Subagents: n})
 		}
 		if !s.stopHeld.IsZero() {
-			quiet := !s.term.Busy() && len(s.subagents) == 0
+			quiet := (s.run == nil || !s.run.Busy()) && len(s.subagents) == 0
 			if !quiet {
 				s.quietSince = time.Time{}
 			} else if s.quietSince.IsZero() {
@@ -124,6 +124,19 @@ func (a *App) shellProcs(id core.ID, s *session) func() ([][]string, error) {
 				}
 				return out, err
 			}
+		}
+	}
+	if s.run != nil {
+		run := s.run
+		return func() ([][]string, error) {
+			procs, err := run.Processes(context.Background())
+			var out [][]string
+			for i, p := range procs {
+				if i > 0 && len(p.Argv) > 0 {
+					out = append(out, p.Argv)
+				}
+			}
+			return out, err
 		}
 	}
 	term := s.term

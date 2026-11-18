@@ -1,0 +1,39 @@
+# The packages whose unit tests still use real ports, and which ports:
+# each line is a package and its ports (a space in a port's name is _).
+# It only shrinks: make noio-pending writes it anew from a run of every
+# test, and a package's tests that move to stubs leave it.
+internal/agent files
+internal/agent/demoagent files
+internal/app files
+internal/compose files
+internal/crash files
+internal/demo/live files
+internal/files files
+internal/fswatch files
+internal/git files
+internal/git/gittest files
+internal/gitdiff files
+internal/github files
+internal/mcp files
+internal/notify files
+internal/perf files
+internal/review files
+internal/sandbox/caches files
+internal/sandbox/claudebin files
+internal/sandbox/cnf files
+internal/sandbox/codexbin files
+internal/sandbox/detect files
+internal/sandbox/inspect files
+internal/sandbox/tools files
+internal/sandbox/vm files
+internal/search/filelist files
+internal/search/grep files
+internal/shellinteg files
+internal/spaceconfig files
+internal/spacefile files
+internal/spacesettings files
+internal/store files
+internal/testturn files
+internal/ui files
+internal/usagerec files
+internal/worktree files

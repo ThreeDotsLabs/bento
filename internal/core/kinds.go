@@ -9,9 +9,11 @@ import (
 var approvalKinds = []ApprovalKind{
 	KindUseSpace, KindAddRemote, KindCreateWorktree,
 	KindReply, KindComment, KindReview, KindMergePR, KindRequestReview,
-	KindSendPrompt, KindRestartAgent, KindMoveAccount, KindKillAgent, KindCloseTab, KindRename,
+	KindSendPrompt, KindRestartAgent, KindMoveAccount, KindSetBudget, KindKillAgent, KindCloseTab, KindRename,
 	KindRemoveWorktree, KindMoveChanges,
-	KindSpaceFile, KindReviewRule, KindSetSetting, KindChangeSetting, KindPermission, KindTool, KindTakeBack,
+	KindRollback, KindTrackFiles, KindUpdateWorktree, KindRewriteCommits, KindUpdatePR,
+	KindOpenTab, KindInterrupt, KindCloseSpace, KindMark, KindRunOnMac, KindRestore,
+	KindSpaceFile, KindReviewRule, KindSetSetting, KindChangeSetting, KindPermission, KindTool, KindTakeBack, KindFolderRead,
 	KindCommit, KindPull, KindPush, KindOpenPR, KindShipReply, KindMergeOn,
 	KindMCPCall,
 }
@@ -27,13 +29,16 @@ var (
 		KindReply:          func(ApprovalItem) []string { return []string{"body"} },
 		KindComment:        func(ApprovalItem) []string { return []string{"body"} },
 		KindReview:         reviewLeaving,
-		KindSendPrompt:     func(ApprovalItem) []string { return []string{"text"} },
+		KindSendPrompt:     promptLeaving,
 		KindCreateWorktree: func(ApprovalItem) []string { return []string{"prompt"} },
 		KindMergePR:        mergeLeaving,
 		KindMergeOn:        mergeLeaving,
 		KindSpaceFile:      func(ApprovalItem) []string { return []string{"content"} },
 		KindAddRemote:      func(ApprovalItem) []string { return []string{AddRemoteParamURL} },
 		KindOpenPR:         func(ApprovalItem) []string { return []string{"title", "body"} },
+		KindRewriteCommits: gitMessageLeaving,
+		KindOpenTab:        func(ApprovalItem) []string { return []string{TabParamCommand} },
+		KindRunOnMac:       func(ApprovalItem) []string { return []string{RunParamCommand} },
 		KindShipReply: func(it ApprovalItem) []string {
 			n, _ := strconv.Atoi(it.Param("count"))
 			out := make([]string, 0, n)
@@ -57,6 +62,7 @@ var (
 		KindUseSpace:       "a clone's folder and the space's name stay on this Mac; the repository's address is git's to read",
 		KindRestartAgent:   "a restart types nothing into the agent",
 		KindMoveAccount:    "only who pays changes: nothing is typed or sent",
+		KindSetBudget:      "a budget or a rule stays in bento on this Mac: nothing is typed or sent",
 		KindKillAgent:      "nothing is typed or sent: the agent stops",
 		KindCloseTab:       "nothing is typed or sent: the tab closes",
 		KindRename:         "a name stays in bento",
@@ -68,10 +74,19 @@ var (
 		KindPermission:     "the rule is written to the space's own file on this Mac, in the words the row says",
 		KindTool:           "the tool and its hashes are written to the space's file on this Mac; its files are downloaded at a start from the addresses the row shows, and nothing of the card is sent",
 		KindTakeBack:       "nothing is sent: a grant is taken back in bento, from its holder's next call",
+		KindFolderRead:     "nothing is sent: the Concierge may read a folder on this Mac, as the card says",
 		KindCommit:         "the commit's message is the worktree's draft (Changes.Message), drawn by the Commit form of the Changes step",
 		KindPush:           "a push sends commits, which the commit step and the Changes tree show, and no text of its own",
 		KindPull:           "a pull rebases onto commits already on the remote, which its step lists, and writes no text of its own",
 		KindRequestReview:  "a review request names its reviewers and sends no text",
+		KindRollback:       "nothing is sent: changes go back to HEAD on this Mac, new files to the Trash",
+		KindTrackFiles:     "the files the row names go into git's index or an ignore file on this Mac, as it lists them",
+		KindUpdateWorktree: "an update moves the branch on this Mac; a fetch reads the remote and sends nothing",
+		KindUpdatePR:       "a pull request's state changes on GitHub as the user; no text is posted",
+		KindInterrupt:      "nothing is typed: the agent gets Esc, as from the user's keyboard",
+		KindCloseSpace:     "nothing is sent: the space leaves bento, its files stay on disk",
+		KindMark:           "a mark stays in bento: what the user has read, muted or dealt with",
+		KindRestore:        "nothing is sent: what an Undo would bring back comes back on this Mac",
 	}
 )
 

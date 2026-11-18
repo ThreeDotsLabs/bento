@@ -355,7 +355,10 @@ func (c htmlReader) image(n *hnode, st style, r *inlineRun) {
 		r.text(alt, st, n.from, n.to)
 		return
 	}
-	r.add(Inline{Text: "🖼 " + alt + " ↗", Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code, Link: src, Image: true, Alt: alt}, n.from, n.to)
+	w, _ := n.attr("width")
+	h, _ := n.attr("height")
+	r.add(Inline{Text: "🖼 " + alt + " ↗", Bold: st.bold, Italic: st.italic, Strike: st.strike, Code: st.code, Link: src, Image: true, Alt: alt,
+		Width: pixels(w), Height: pixels(h)}, n.from, n.to)
 	r.blank = false
 }
 
@@ -726,4 +729,12 @@ func shiftLines(doc []Block, by, last int) {
 		}
 		shiftLines(b.Children, by, last)
 	}
+}
+
+func pixels(v string) int {
+	n, err := strconv.Atoi(strings.TrimSuffix(strings.TrimSpace(v), "px"))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
 }

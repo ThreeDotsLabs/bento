@@ -74,18 +74,21 @@ func sameRepo(a, b github.Repo) bool {
 }
 
 type intakeSpace struct {
-	id           core.ID
-	name, path   string
-	dir          string
-	listed, main string
-	worktrees    int
-	noGit        bool
+	id            core.ID
+	name, path    string
+	dir           string
+	listed, main  string
+	worktrees     int
+	noGit         bool
+	youCan        string
+	runs, account string
 }
 
 func (a *App) intakeSpaces(spaces []core.Space) []intakeSpace {
 	out := make([]intakeSpace, 0, len(spaces))
 	for _, sp := range spaces {
-		s := intakeSpace{id: sp.ID, name: sp.Name, path: sp.Path, dir: expandPath(a.Files, sp.Path), worktrees: len(sp.Worktrees), noGit: sp.NoGit}
+		s := intakeSpace{id: sp.ID, name: sp.Name, path: sp.Path, dir: expandPath(a.Files, sp.Path), worktrees: len(sp.Worktrees), noGit: sp.NoGit,
+			runs: runsWord(sp.Sandbox.Type), account: a.spaceAccountWords(sp)}
 		if len(sp.Worktrees) > 0 {
 			s.main = sp.Worktrees[0].Branch
 			if list, ok := a.PullRequests(sp.Worktrees[0].ID); ok {
@@ -97,12 +100,40 @@ func (a *App) intakeSpaces(spaces []core.Space) []intakeSpace {
 	return out
 }
 
+func reachWords(r core.Reach, mounted bool, path string) string {
+	parts := []string{"know it exists"}
+	if r.See {
+		parts = append(parts, "see what is in progress there (list_agents, list_worktrees, get_changes)")
+	}
+	switch {
+	case r.Read && mounted:
+		parts = append(parts, "read its files at "+path+" and its worktrees' paths, read-only")
+	case r.Read:
+		parts = append(parts, "read its files at "+path+" and its worktrees' paths, read-only, after your next restart")
+	}
+	if r.See {
+		return strings.Join(parts, "; ") + "; a change of its code: create_worktrees with this space; of its settings: propose_settings with this space, on your card, marked outside your space"
+	}
+	return strings.Join(parts, "; ") + "; a change there: create_worktrees with this space"
+}
+
 func (a *App) listSpaces(ctx context.Context, caller concierge.Caller) (any, error) {
 	var spaces []intakeSpace
 	var refused error
 	if err := a.onLoop(ctx, func() {
 		if refused = a.notAnAgentTab(caller); refused == nil {
-			spaces = a.intakeSpaces(a.spacesIn(a.scopeOf(caller.ID)))
+			sc := a.scopeOf(caller.ID)
+			spaces = a.intakeSpaces(a.knownSpaces(sc))
+			for i := range spaces {
+				if sc.allows(spaces[i].id) {
+					continue
+				}
+				r := sc.reach[spaces[i].id]
+				spaces[i].youCan = reachWords(r, sc.mounted[spaces[i].id], spaces[i].path)
+				if !r.See {
+					spaces[i].worktrees = 0
+				}
+			}
 		}
 	}); err != nil {
 		return nil, err
@@ -112,7 +143,7 @@ func (a *App) listSpaces(ctx context.Context, caller concierge.Caller) (any, err
 	}
 	out := []spaceOut{}
 	for _, s := range spaces {
-		o := spaceOut{ID: s.id, Name: s.name, Path: s.path, Git: !s.noGit, Worktrees: s.worktrees, Remotes: []remoteFact{}}
+		o := spaceOut{ID: s.id, Name: s.name, Path: s.path, Git: !s.noGit, Runs: s.runs, Account: s.account, Worktrees: s.worktrees, Remotes: []remoteFact{}, YouCan: s.youCan}
 		if !s.noGit {
 			o.DefaultBranch = cmp.Or(a.defaultBranchOf(s.dir), s.listed, s.main)
 			o.Remotes = append(o.Remotes, a.remotesOf(s.dir)...)
@@ -288,10 +319,11 @@ type findOut struct {
 }
 
 type intakeSeen struct {
-	spaces []intakeSpace
-	token  string
-	viewer string
-	clone  core.CloneSettings
+	spaces  []intakeSpace
+	token   string
+	viewer  string
+	clone   core.CloneSettings
+	ownOnly bool
 }
 
 func (a *App) intakeSnapshot() intakeSeen {
@@ -302,7 +334,7 @@ func (a *App) intakeSnapshot() intakeSeen {
 }
 
 type repoFacts struct {
-	c    *github.Client
+	c    github.API
 	seen map[string]github.RepoFacts
 	errs map[string]error
 }
@@ -410,6 +442,9 @@ func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target githu
 		match(s.dir, candidateOut{Pick: "space:" + string(s.id), Kind: "space", Space: s.name, Path: s.path}, "its remote ", "")
 	}
 	for _, dir := range cloneFolders(a.Files, expandPath(a.Files, seen.clone.FolderOrDefault())) {
+		if seen.ownOnly {
+			break
+		}
 		if taken[filepath.Clean(dir)] {
 			continue
 		}

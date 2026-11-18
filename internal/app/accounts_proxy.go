@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,9 @@ func (a *App) sharedSignIn(ctx context.Context, kind core.AgentKind, fresh bool)
 }
 
 func (a *App) proxyKey(ctx context.Context, b keyBinding, fresh bool) (secrets.Value, TerminalSignIn, error) {
+	if !b.given.Empty() {
+		return b.given, TerminalSignIn{}, nil
+	}
 	if b.account.Agent == core.AgentCodex && b.account.Kind == core.AccountPlan {
 		si, err := a.codexProxySignIn(ctx, b.account, fresh)
 		return si.AccessToken, si, err
@@ -94,7 +98,8 @@ func (a *App) bootProxy(ctx context.Context, s *sandboxStart, b *sandbox.Boot) e
 }
 
 func (a *App) proxyEnv(acc core.Account) []string {
-	env := []string{"DISABLE_LOGIN_COMMAND=1", "DISABLE_LOGOUT_COMMAND=1"}
+	env := []string{"DISABLE_LOGIN_COMMAND=1", "DISABLE_LOGOUT_COMMAND=1",
+		"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}
 	switch acc.Kind {
 	case core.AccountGateway:
 		env = append(env, "ANTHROPIC_AUTH_TOKEN="+proxyStandIn)
@@ -170,14 +175,33 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 		return
 	}
 	ctx := req.Context()
-	key, _, err := a.proxyKey(ctx, b, false)
-	if err != nil {
-		a.keyFailed(b.account, paneID, err)
-		proxyRefuse(w, http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error()+". Settings › Accounts › "+b.account.Name+".")
+	held := &heldRequest{pane: paneID, w: w, body: body, ping: anthropicPing, refuse: func(w http.ResponseWriter, sentence string) {
+		w.Header().Set("Retry-After", strconv.Itoa(holdRetryAfter))
+		proxyRefuse(w, http.StatusTooManyRequests, "rate_limit_error", sentence)
+	}}
+	if !b.test && modelAnswerPath(path) && !a.wait(ctx, held) {
 		return
 	}
-	a.keyCame(b.account)
-	watch := a.watchAnswer(paneID, b.account, req, path)
+	refuse := func(code int, kind, msg string) {
+		if held.committed {
+			streamError(w, nil, kind, msg)
+			return
+		}
+		proxyRefuse(w, code, kind, msg)
+	}
+	key, _, err := a.proxyKey(ctx, b, false)
+	if err != nil {
+		if !b.test {
+			a.keyFailed(b.account, paneID, err)
+		}
+		refuse(http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error()+". Settings › Accounts › "+b.account.Name+".")
+		return
+	}
+	var watch answerWatcher = noWatch{}
+	if !b.test {
+		a.keyCame(b.account)
+		watch = a.watchAnswer(paneID, b.account, req, path)
+	}
 	resp, err := a.proxySend(req, b.account, path, body, key)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		if again, _, err := a.proxyKey(ctx, b, true); err == nil && again.Reveal() != key.Reveal() {
@@ -191,17 +215,26 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 			return
 		}
 		watch.unreachable(err)
-		proxyRefuse(w, http.StatusBadGateway, "api_error", "bento couldn't reach "+proxyHost(a.proxyBase(b.account))+": "+err.Error())
+		refuse(http.StatusBadGateway, "api_error", "bento couldn't reach "+proxyHost(a.proxyBase(b.account))+": "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
 	watch.head(resp.StatusCode, resp.Header)
-	for k, vs := range resp.Header {
-		if !hopByHop(k) {
-			w.Header()[k] = vs
-		}
+	if held.committed && resp.StatusCode != http.StatusOK {
+		said, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		watch.body(said)
+		watch.end(nil)
+		streamError(w, said, "api_error", "the model's API answered "+resp.Status)
+		return
 	}
-	w.WriteHeader(resp.StatusCode)
+	if !held.committed {
+		for k, vs := range resp.Header {
+			if !hopByHop(k) {
+				w.Header()[k] = vs
+			}
+		}
+		w.WriteHeader(resp.StatusCode)
+	}
 	flush := http.NewResponseController(w)
 	buf := make([]byte, 32<<10)
 	for {

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 )
 
 func (r *repo) List(ctx context.Context) ([]WorktreeInfo, error) {
@@ -61,7 +61,7 @@ func (r *repo) Add(ctx context.Context, w AddWorktree) Op[Event, struct{}] {
 func (r *repo) long(ctx context.Context, what string, args ...string) Op[Event, struct{}] {
 	o := newOp[struct{}]()
 	cmd := gitcmd.Command(r.fsys, r.top, args...)
-	run, err := start(cmd, progressOrOutput(o.Emit), nil)
+	run, err := start(ctx, cmd, progressOrOutput(o.Emit), nil)
 	if err != nil {
 		o.Finish(struct{}{}, err)
 		return o

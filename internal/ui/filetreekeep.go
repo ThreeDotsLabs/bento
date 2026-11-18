@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const treeKeepFor = 10 * time.Second
@@ -35,15 +36,15 @@ type treeLook struct {
 
 func (u *UI) loadFileTrees(t core.FileTrees) {
 	for _, wt := range t.Shown {
-		u.setFilesOpen(wt, true)
+		u.SetFilesOpen(wt, true)
 	}
 	for wt, dirs := range t.Open {
 		for _, d := range dirs {
-			u.dirOpen.set(dirKey(wt, d), true)
+			u.DirOpen.Set(uiview.DirKey(wt, d), true)
 		}
 	}
-	u.spacesSelFile = selKey(t.SpacesSel)
-	u.filesSelFile = selKey(t.WindowSel)
+	u.SpacesSelFile = selKey(t.SpacesSel)
+	u.FilesSelFile = selKey(t.WindowSel)
 	u.files.kept = t.WindowSel != (core.TreeSel{})
 	u.keep.leaveReveal = len(t.Shown) > 0
 	u.keep.spacesTop = keptTop(t.SpacesTop)
@@ -58,8 +59,8 @@ func (u *UI) TakeFileTrees() (core.FileTrees, bool) {
 	}
 	u.keep.taken = look
 	t := core.FileTrees{
-		SpacesSel: treeSel(u.spacesSelFile),
-		WindowSel: treeSel(u.filesSelFile),
+		SpacesSel: treeSel(u.SpacesSelFile),
+		WindowSel: treeSel(u.FilesSelFile),
 		SpacesTop: look.spacesTop,
 		WindowTop: look.windowTop,
 	}
@@ -68,7 +69,7 @@ func (u *UI) TakeFileTrees() (core.FileTrees, bool) {
 			t.Shown = append(t.Shown, wt)
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(u.dirOpen.open)) {
+	for _, k := range slices.Sorted(maps.Keys(u.DirOpen.Open)) {
 		if s := treeSel(k); s.Worktree != "" {
 			if t.Open == nil {
 				t.Open = map[core.ID][]string{}
@@ -81,16 +82,16 @@ func (u *UI) TakeFileTrees() (core.FileTrees, bool) {
 
 func (u *UI) treeLook() treeLook {
 	return treeLook{
-		dirs:      u.dirOpen.gen,
+		dirs:      u.DirOpen.Gen,
 		files:     u.keep.filesGen,
-		spacesSel: u.spacesSelFile,
-		windowSel: u.filesSelFile,
-		spacesTop: treeTop(u.keep.spacesTop, u.spaces.list.Position),
+		spacesSel: u.SpacesSelFile,
+		windowSel: u.FilesSelFile,
+		spacesTop: treeTop(u.keep.spacesTop, u.Spaces.List.Position),
 		windowTop: treeTop(u.keep.windowTop, u.files.list.Position),
 	}
 }
 
-func (u *UI) setFilesOpen(wt core.ID, open bool) {
+func (u *UI) SetFilesOpen(wt core.ID, open bool) {
 	if u.filesOpen[wt] == open {
 		return
 	}
@@ -101,7 +102,7 @@ func (u *UI) setFilesOpen(wt core.ID, open bool) {
 	u.keep.filesGen++
 }
 
-func (u *UI) holdTop(gtx layout.Context, l *layout.List, top **layout.Position, rows []treeRow) {
+func (u *UI) holdTop(gtx layout.Context, l *layout.List, top **layout.Position, rows []uiview.TreeRow) {
 	p := *top
 	if p == nil {
 		return
@@ -115,15 +116,15 @@ func (u *UI) holdTop(gtx layout.Context, l *layout.List, top **layout.Position, 
 	}
 }
 
-func filesListing(rows []treeRow) bool {
-	return slices.ContainsFunc(rows, func(r treeRow) bool { return r.file != nil && r.file.loading })
+func filesListing(rows []uiview.TreeRow) bool {
+	return slices.ContainsFunc(rows, func(r uiview.TreeRow) bool { return r.File != nil && r.File.Loading })
 }
 
 func selKey(s core.TreeSel) string {
 	if s.Worktree == "" {
 		return ""
 	}
-	return dirKey(s.Worktree, s.Path)
+	return uiview.DirKey(s.Worktree, s.Path)
 }
 
 func treeSel(key string) core.TreeSel {

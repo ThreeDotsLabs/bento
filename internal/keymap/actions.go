@@ -3,193 +3,198 @@ package keymap
 import "gioui.org/io/key"
 
 const (
-	NewSpace               Action = "space.new"
-	SelectSpace1           Action = "space.select.1"
-	SelectSpace2           Action = "space.select.2"
-	SelectSpace3           Action = "space.select.3"
-	SelectSpace4           Action = "space.select.4"
-	SelectSpace5           Action = "space.select.5"
-	SelectSpace6           Action = "space.select.6"
-	SelectSpace7           Action = "space.select.7"
-	SelectSpace8           Action = "space.select.8"
-	SelectSpace9           Action = "space.select.9"
-	NextSpace              Action = "space.next"
-	PreviousSpace          Action = "space.previous"
-	RenameSpace            Action = "space.rename"
-	MoveSpaceUp            Action = "space.moveUp"
-	MoveSpaceDown          Action = "space.moveDown"
-	SpaceSettings          Action = "space.settings"
-	SpaceSettingsInSpaces  Action = "space.settingsInSpaces"
-	DeleteSelected         Action = "spaces.delete"
-	NewWorktree            Action = "worktree.new"
-	StartWork              Action = "work.start"
-	MoveChanges            Action = "worktree.moveChanges"
-	RemoveWorktree         Action = "worktree.remove"
-	CopyWorktreePath       Action = "worktree.copyPath"
-	RunToggle              Action = "worktree.run"
-	NewTab                 Action = "tab.new"
-	NewAgentTab            Action = "tab.newAgent"
-	NewShellTab            Action = "tab.newShell"
-	CloseTab               Action = "tab.close"
-	CloseTabNow            Action = "tab.closeNow"
-	ReopenClosedTab        Action = "tab.reopen"
-	UndoClose              Action = "tab.undoClose"
-	CloseAllTabs           Action = "tab.closeAll"
-	NextTab                Action = "tab.next"
-	PreviousTab            Action = "tab.previous"
-	SelectTab1             Action = "tab.select.1"
-	SelectTab2             Action = "tab.select.2"
-	SelectTab3             Action = "tab.select.3"
-	SelectTab4             Action = "tab.select.4"
-	SelectTab5             Action = "tab.select.5"
-	SelectTab6             Action = "tab.select.6"
-	SelectTab7             Action = "tab.select.7"
-	SelectTab8             Action = "tab.select.8"
-	SelectTab9             Action = "tab.select.9"
-	RenameTab              Action = "tab.rename"
-	MoveTabLeft            Action = "tab.moveLeft"
-	MoveTabRight           Action = "tab.moveRight"
-	KillAgent              Action = "agent.kill"
-	KillAgentNow           Action = "agent.killNow"
-	RenamePane             Action = "agent.rename"
-	CopyAgentPath          Action = "agent.copyPath"
-	MarkAgentUnread        Action = "agent.markUnread"
-	AgentInfo              Action = "agent.info"
-	AgentInfoInEditor      Action = "agent.info.editor"
-	AgentRestart           Action = "agent.restart"
-	AgentsRestart          Action = "agents.restart"
-	AgentRestartFresh      Action = "agent.restartFresh"
-	FilterAgents           Action = "agents.filter"
-	NextBlocked            Action = "agent.nextBlocked"
-	PreviousBlocked        Action = "agent.previousBlocked"
-	ToggleSpaces           Action = "tw.spaces"
-	ToggleAgents           Action = "tw.agents"
-	ToggleFiles            Action = "tw.files"
-	ToggleCompose          Action = "tw.compose"
-	ToggleTerminal         Action = "tw.terminal"
-	FocusPane              Action = "tw.pane"
-	HideActiveTool         Action = "tw.hideActive"
-	HideAllTools           Action = "tw.hideAll"
-	Switcher               Action = "nav.switcher"
-	RecentTabs             Action = "nav.recent"
-	ToggleOverview         Action = "nav.overview"
-	OverviewStepIn         Action = "overview.stepIn"
-	OverviewStepOut        Action = "overview.stepOut"
-	OverviewOpenTab        Action = "overview.openTab"
-	OverviewHide           Action = "overview.hide"
-	OverviewClose          Action = "overview.close"
-	OverviewNext           Action = "overview.next"
-	OverviewPrevious       Action = "overview.previous"
-	OverviewFilter         Action = "overview.filter"
-	OverviewZoomIn         Action = "overview.zoomIn"
-	OverviewZoomOut        Action = "overview.zoomOut"
-	OverviewZoomReset      Action = "overview.zoomReset"
-	OverviewNextKey        Action = "overview.nextAlt"
-	OverviewPreviousKey    Action = "overview.previousAlt"
-	OverviewNextPrefix     Action = "overview.nextPrefix"
-	OverviewPreviousPrefix Action = "overview.previousPrefix"
-	OverviewDone           Action = "overview.done"
-	OverviewDoneAll        Action = "overview.doneAll"
-	OverviewResumeAll      Action = "overview.resumeAll"
-	OverviewQuickLook      Action = "overview.quickLook"
-	OverviewRecent         Action = "overview.recent"
-	OverviewUndo           Action = "overview.undo"
-	OverviewBringForward   Action = "overview.bringForward"
-	OverviewQuiet          Action = "overview.quiet"
-	OverviewPin            Action = "overview.pin"
-	OverviewMoveLeft       Action = "overview.moveLeft"
-	OverviewMoveRight      Action = "overview.moveRight"
-	OverviewLarger         Action = "overview.larger"
-	OverviewSmaller        Action = "overview.smaller"
-	OverviewKeep           Action = "overview.keep"
-	OverviewLater          Action = "overview.later"
-	OverviewView           Action = "overview.view"
-	NotificationHistory    Action = "nav.notifications"
-	MuteNotifications      Action = "nav.mute-notifications"
-	ShowCPUUse             Action = "nav.cpu-use"
-	Sandboxes              Action = "nav.sandboxes"
-	SearchEverywhere       Action = "nav.searchEverywhere"
-	FindAction             Action = "nav.findAction"
-	Settings               Action = "nav.settings"
-	CycleAppearance        Action = "view.cycleAppearance"
-	TerminalCopy           Action = "term.copy"
-	TerminalPaste          Action = "term.paste"
-	TerminalSelAll         Action = "term.selectAll"
-	TerminalClear          Action = "term.clear"
-	TerminalFind           Action = "term.find"
-	TerminalRerun          Action = "term.rerun"
-	PromptKeys             Action = "prompt.keys"
-	TerminalPageUp         Action = "term.scrollPageUp"
-	TerminalPageDown       Action = "term.scrollPageDown"
-	TerminalToTop          Action = "term.scrollTop"
-	TerminalToBottom       Action = "term.scrollBottom"
-	EditCopy               Action = "page.copy"
-	EditSelectAll          Action = "page.selectAll"
-	FindInPage             Action = "page.find"
-	FilterFiles            Action = "tree.filter"
-	SelectOpenedFile       Action = "tree.selectOpened"
-	PasteFiles             Action = "tree.paste"
-	RenameFile             Action = "tree.rename"
-	NewInTree              Action = "tree.new"
-	DeleteTreeFiles        Action = "tree.delete"
-	TerminalZoomIn         Action = "term.zoomIn"
-	TerminalZoomOut        Action = "term.zoomOut"
-	TerminalZoomReset      Action = "term.zoomReset"
-	ZoomInterfaceIn        Action = "window.zoomIn"
-	ZoomInterfaceOut       Action = "window.zoomOut"
-	ZoomInterfaceReset     Action = "window.zoomReset"
-	ToggleCommit           Action = "tw.commit"
-	Commit                 Action = "commit.commit"
-	CommitNow              Action = "commit.now"
-	CommitAndPush          Action = "commit.andPush"
-	ShipApprove            Action = "ship.approve"
-	ShipSendBack           Action = "ship.sendBack"
-	ShipSendBackNote       Action = "ship.sendBackNote"
-	ShipView               Action = "ship.view"
-	ShipNextStep           Action = "ship.nextStep"
-	ShipPreviousStep       Action = "ship.previousStep"
-	ShipStart              Action = "ship.start"
-	ShipAsk                Action = "ship.ask"
-	ShipShow               Action = "ship.show"
-	Push                   Action = "commit.push"
-	ShowDiff               Action = "commit.showDiff"
-	RollbackSelected       Action = "commit.rollback"
-	DeleteFiles            Action = "commit.delete"
-	DeleteBranchFiles      Action = "branch.delete"
-	ToggleTicked           Action = "commit.toggle"
-	ExpandAll              Action = "commit.expandAll"
-	CollapseAll            Action = "commit.collapseAll"
-	RefreshChanges         Action = "commit.refresh"
-	NextChange             Action = "diff.nextChange"
-	PreviousChange         Action = "diff.previousChange"
-	NextFile               Action = "diff.nextFile"
-	PreviousFile           Action = "diff.previousFile"
-	ToggleUnified          Action = "diff.unified"
-	NextUnseen             Action = "diff.nextUnseen"
-	PreviousUnseen         Action = "diff.previousUnseen"
-	DiffExpandAll          Action = "diff.expandAll"
-	CommentOnLines         Action = "diff.comment"
-	DiffRevert             Action = "diff.revert"
-	AgentBeside            Action = "diff.beside"
-	Outbox                 Action = "review.outbox"
-	MarkReviewed           Action = "review.markReviewed"
-	SendBatch              Action = "review.sendBatch"
-	ShowBatch              Action = "review.showBatch"
-	DiscardBatch           Action = "review.discardBatch"
-	TogglePullRequests     Action = "tw.pulls"
-	CreatePullRequest      Action = "pr.create"
-	RefreshPulls           Action = "pr.refresh"
-	OpenOnGitHub           Action = "pr.openOnGitHub"
-	OpenConversation       Action = "pr.openConversation"
-	CompareCommits         Action = "diff.compareCommits"
-	ShowAllCommits         Action = "diff.showAllCommits"
-	DiffZoomIn             Action = "diff.zoomIn"
-	DiffZoomOut            Action = "diff.zoomOut"
-	DiffZoomReset          Action = "diff.zoomReset"
-	DiffSoftWrap           Action = "diff.softWrap"
-	ToggleConcierge        Action = "tw.concierge"
-	AskConcierge           Action = "concierge.ask"
-	ReviewProposal         Action = "concierge.reviewProposal"
+	NewSpace                Action = "space.new"
+	SelectSpace1            Action = "space.select.1"
+	SelectSpace2            Action = "space.select.2"
+	SelectSpace3            Action = "space.select.3"
+	SelectSpace4            Action = "space.select.4"
+	SelectSpace5            Action = "space.select.5"
+	SelectSpace6            Action = "space.select.6"
+	SelectSpace7            Action = "space.select.7"
+	SelectSpace8            Action = "space.select.8"
+	SelectSpace9            Action = "space.select.9"
+	NextSpace               Action = "space.next"
+	PreviousSpace           Action = "space.previous"
+	RenameSpace             Action = "space.rename"
+	MoveSpaceUp             Action = "space.moveUp"
+	MoveSpaceDown           Action = "space.moveDown"
+	SpaceSettings           Action = "space.settings"
+	SpaceSettingsInSpaces   Action = "space.settingsInSpaces"
+	DeleteSelected          Action = "spaces.delete"
+	NewWorktree             Action = "worktree.new"
+	StartWork               Action = "work.start"
+	OpenLink                Action = "work.openLink"
+	MoveChanges             Action = "worktree.moveChanges"
+	RemoveWorktree          Action = "worktree.remove"
+	CopyWorktreePath        Action = "worktree.copyPath"
+	RunToggle               Action = "worktree.run"
+	NewTab                  Action = "tab.new"
+	NewAgentTab             Action = "tab.newAgent"
+	NewShellTab             Action = "tab.newShell"
+	CloseTab                Action = "tab.close"
+	CloseTabNow             Action = "tab.closeNow"
+	ReopenClosedTab         Action = "tab.reopen"
+	UndoClose               Action = "tab.undoClose"
+	CloseAllTabs            Action = "tab.closeAll"
+	NextTab                 Action = "tab.next"
+	PreviousTab             Action = "tab.previous"
+	SelectTab1              Action = "tab.select.1"
+	SelectTab2              Action = "tab.select.2"
+	SelectTab3              Action = "tab.select.3"
+	SelectTab4              Action = "tab.select.4"
+	SelectTab5              Action = "tab.select.5"
+	SelectTab6              Action = "tab.select.6"
+	SelectTab7              Action = "tab.select.7"
+	SelectTab8              Action = "tab.select.8"
+	SelectTab9              Action = "tab.select.9"
+	RenameTab               Action = "tab.rename"
+	MoveTabLeft             Action = "tab.moveLeft"
+	MoveTabRight            Action = "tab.moveRight"
+	KillAgent               Action = "agent.kill"
+	KillAgentNow            Action = "agent.killNow"
+	RenamePane              Action = "agent.rename"
+	CopyAgentPath           Action = "agent.copyPath"
+	MarkAgentUnread         Action = "agent.markUnread"
+	AgentInfo               Action = "agent.info"
+	AgentInfoInEditor       Action = "agent.info.editor"
+	AgentRestart            Action = "agent.restart"
+	AgentsRestart           Action = "agents.restart"
+	AgentRestartFresh       Action = "agent.restartFresh"
+	FilterAgents            Action = "agents.filter"
+	NextBlocked             Action = "agent.nextBlocked"
+	PreviousBlocked         Action = "agent.previousBlocked"
+	ToggleSpaces            Action = "tw.spaces"
+	ToggleAgents            Action = "tw.agents"
+	ToggleFiles             Action = "tw.files"
+	ToggleCompose           Action = "tw.compose"
+	ToggleTerminal          Action = "tw.terminal"
+	FocusPane               Action = "tw.pane"
+	HideActiveTool          Action = "tw.hideActive"
+	HideAllTools            Action = "tw.hideAll"
+	Switcher                Action = "nav.switcher"
+	RecentTabs              Action = "nav.recent"
+	ToggleOverview          Action = "nav.overview"
+	OverviewStepIn          Action = "overview.stepIn"
+	OverviewStepOut         Action = "overview.stepOut"
+	OverviewPutDown         Action = "overview.putCardsDown"
+	OverviewOpenTab         Action = "overview.openTab"
+	OverviewHide            Action = "overview.hide"
+	OverviewClose           Action = "overview.close"
+	OverviewNext            Action = "overview.next"
+	OverviewPrevious        Action = "overview.previous"
+	OverviewFilter          Action = "overview.filter"
+	OverviewZoomIn          Action = "overview.zoomIn"
+	OverviewZoomOut         Action = "overview.zoomOut"
+	OverviewZoomReset       Action = "overview.zoomReset"
+	OverviewNextKey         Action = "overview.nextAlt"
+	OverviewPreviousKey     Action = "overview.previousAlt"
+	OverviewNextPrefix      Action = "overview.nextPrefix"
+	OverviewPreviousPrefix  Action = "overview.previousPrefix"
+	OverviewDone            Action = "overview.done"
+	OverviewDoneAll         Action = "overview.doneAll"
+	OverviewResumeAll       Action = "overview.resumeAll"
+	OverviewQuickLook       Action = "overview.quickLook"
+	OverviewRecent          Action = "overview.recent"
+	OverviewUndo            Action = "overview.undo"
+	OverviewBringForward    Action = "overview.bringForward"
+	OverviewQuiet           Action = "overview.quiet"
+	OverviewPin             Action = "overview.pin"
+	OverviewMoveLeft        Action = "overview.moveLeft"
+	OverviewMoveRight       Action = "overview.moveRight"
+	OverviewLarger          Action = "overview.larger"
+	OverviewSmaller         Action = "overview.smaller"
+	OverviewKeep            Action = "overview.keep"
+	OverviewLater           Action = "overview.later"
+	OverviewView            Action = "overview.view"
+	NotificationHistory     Action = "nav.notifications"
+	MuteNotifications       Action = "nav.mute-notifications"
+	DismissAllNotifications Action = "nav.dismiss-all-notifications"
+	ShowCPUUse              Action = "nav.cpu-use"
+	Sandboxes               Action = "nav.sandboxes"
+	SearchEverywhere        Action = "nav.searchEverywhere"
+	FindAction              Action = "nav.findAction"
+	Settings                Action = "nav.settings"
+	CycleAppearance         Action = "view.cycleAppearance"
+	TerminalCopy            Action = "term.copy"
+	TerminalPaste           Action = "term.paste"
+	TerminalSelAll          Action = "term.selectAll"
+	TerminalClear           Action = "term.clear"
+	TerminalFind            Action = "term.find"
+	TerminalRerun           Action = "term.rerun"
+	PromptKeys              Action = "prompt.keys"
+	TerminalPageUp          Action = "term.scrollPageUp"
+	TerminalPageDown        Action = "term.scrollPageDown"
+	TerminalToTop           Action = "term.scrollTop"
+	TerminalToBottom        Action = "term.scrollBottom"
+	EditCopy                Action = "page.copy"
+	EditSelectAll           Action = "page.selectAll"
+	FindInPage              Action = "page.find"
+	FilterFiles             Action = "tree.filter"
+	SelectOpenedFile        Action = "tree.selectOpened"
+	PasteFiles              Action = "tree.paste"
+	RenameFile              Action = "tree.rename"
+	NewInTree               Action = "tree.new"
+	DeleteTreeFiles         Action = "tree.delete"
+	TerminalZoomIn          Action = "term.zoomIn"
+	TerminalZoomOut         Action = "term.zoomOut"
+	TerminalZoomReset       Action = "term.zoomReset"
+	ZoomInterfaceIn         Action = "window.zoomIn"
+	ZoomInterfaceOut        Action = "window.zoomOut"
+	ZoomInterfaceReset      Action = "window.zoomReset"
+	ToggleCommit            Action = "tw.commit"
+	Commit                  Action = "commit.commit"
+	CommitNow               Action = "commit.now"
+	CommitAndPush           Action = "commit.andPush"
+	ShipApprove             Action = "ship.approve"
+	ShipSendBack            Action = "ship.sendBack"
+	ShipSendBackNote        Action = "ship.sendBackNote"
+	ShipView                Action = "ship.view"
+	ShipNextStep            Action = "ship.nextStep"
+	ShipPreviousStep        Action = "ship.previousStep"
+	ShipStart               Action = "ship.start"
+	ShipAsk                 Action = "ship.ask"
+	ShipShow                Action = "ship.show"
+	Push                    Action = "commit.push"
+	ShowDiff                Action = "commit.showDiff"
+	RollbackSelected        Action = "commit.rollback"
+	DeleteFiles             Action = "commit.delete"
+	DeleteBranchFiles       Action = "branch.delete"
+	ToggleTicked            Action = "commit.toggle"
+	ExpandAll               Action = "commit.expandAll"
+	CollapseAll             Action = "commit.collapseAll"
+	RefreshChanges          Action = "commit.refresh"
+	NextChange              Action = "diff.nextChange"
+	PreviousChange          Action = "diff.previousChange"
+	NextFile                Action = "diff.nextFile"
+	PreviousFile            Action = "diff.previousFile"
+	ToggleUnified           Action = "diff.unified"
+	NextUnseen              Action = "diff.nextUnseen"
+	PreviousUnseen          Action = "diff.previousUnseen"
+	DiffExpandAll           Action = "diff.expandAll"
+	CommentOnLines          Action = "diff.comment"
+	DiffRevert              Action = "diff.revert"
+	AgentBeside             Action = "diff.beside"
+	Outbox                  Action = "review.outbox"
+	MarkReviewed            Action = "review.markReviewed"
+	SendBatch               Action = "review.sendBatch"
+	ShowBatch               Action = "review.showBatch"
+	DiscardBatch            Action = "review.discardBatch"
+	TogglePullRequests      Action = "tw.pulls"
+	CreatePullRequest       Action = "pr.create"
+	RefreshPulls            Action = "pr.refresh"
+	OpenOnGitHub            Action = "pr.openOnGitHub"
+	OpenConversation        Action = "pr.openConversation"
+	SendPRToAgent           Action = "pr.sendToAgent"
+	CompareCommits          Action = "diff.compareCommits"
+	ShowAllCommits          Action = "diff.showAllCommits"
+	DiffZoomIn              Action = "diff.zoomIn"
+	DiffZoomOut             Action = "diff.zoomOut"
+	DiffZoomReset           Action = "diff.zoomReset"
+	DiffSoftWrap            Action = "diff.softWrap"
+	ToggleConcierge         Action = "tw.concierge"
+	AskConcierge            Action = "concierge.ask"
+	ReviewProposal          Action = "concierge.reviewProposal"
+	SetUpWithConcierge      Action = "concierge.setUp"
 
 	GotoFile             Action = "editor.gotoFile"
 	FindInFiles          Action = "editor.findInFiles"
@@ -251,6 +256,27 @@ const (
 	NextPane             Action = "pane.next"
 	ClosePane            Action = "pane.close"
 	ZoomPane             Action = "pane.zoom"
+	OpenUsage            Action = "usage.open"
+	StartBudgetWhile     Action = "usage.startWhile"
+	EndBudgetWhile       Action = "usage.endWhile"
+
+	PRToDraft         Action = "pr.toDraft"
+	PRReady           Action = "pr.ready"
+	AddToGit          Action = "commit.addToGit"
+	KeepOnDisk        Action = "commit.keepOnDisk"
+	AddToGitignore    Action = "commit.addToGitignore"
+	IgnoreForMe       Action = "commit.ignoreForMe"
+	UpdatePull        Action = "worktree.updatePull"
+	UpdateRebase      Action = "worktree.updateRebase"
+	UpdateMerge       Action = "worktree.updateMerge"
+	PullBranch        Action = "worktree.pullBranch"
+	FetchMain         Action = "worktree.fetchMain"
+	ShipReword        Action = "ship.reword"
+	ShipUndoCommit    Action = "ship.undoCommit"
+	RemoveWhenMerged  Action = "worktree.removeWhenMerged"
+	PRRerequestReview Action = "pr.rerequestReview"
+	MoveToAccount     Action = "agent.moveToAccount"
+	AddRemote         Action = "space.addRemote"
 )
 
 var SelectSpaceActions = []Action{
@@ -283,14 +309,22 @@ var Actions = []Info{
 	{MoveSpaceDown, "Move Space Down", "Spaces", Spaces},
 	{SpaceSettings, "Space Settings…", "Spaces", Global},
 	{SpaceSettingsInSpaces, "Space Settings… (Spaces Window)", "Spaces", Spaces},
+	{AddRemote, "Add Remote…", "Spaces", Global},
 	{DeleteSelected, "Delete Selected (Close Space / Remove Worktree)…", "Spaces", Spaces},
 
 	{NewWorktree, "New Worktree…", "Worktrees", Global},
 	{StartWork, "Start Work from a Link…", "Worktrees", Global},
+	{OpenLink, "Open a Link in bento…", "Worktrees", Global},
 	{RemoveWorktree, "Remove Worktree…", "Worktrees", Spaces},
 	{MoveChanges, "Move Changes to New Worktree…", "Worktrees", Global},
 	{CopyWorktreePath, "Copy Path", "Worktrees", Spaces},
 	{RunToggle, "Run / Stop", "Worktrees", Global},
+	{UpdatePull, "Update from Main: Pull (Fast-Forward Only)", "Worktrees", Global},
+	{UpdateRebase, "Update from Main: Rebase", "Worktrees", Global},
+	{UpdateMerge, "Update from Main: Merge", "Worktrees", Global},
+	{PullBranch, "Pull the Branch from origin", "Worktrees", Global},
+	{FetchMain, "Fetch Main from origin", "Worktrees", Global},
+	{RemoveWhenMerged, "Remove When Merged", "Worktrees", Global},
 
 	{NewTab, "New Tab…", "Tabs", Global},
 	{NewAgentTab, "New Agent Tab", "Tabs", Global},
@@ -298,7 +332,7 @@ var Actions = []Info{
 	{CloseTab, "Close Tab", "Tabs", Global},
 	{CloseTabNow, "Close Tab Now", "Tabs", Global},
 	{ReopenClosedTab, "Reopen Closed Tab", "Tabs", Global},
-	{UndoClose, "Undo Close", "Tabs", Global},
+	{UndoClose, "Undo from the Balloon", "Tabs", Global},
 	{CloseAllTabs, "Close All Tabs", "Tabs", Global},
 	{NextTab, "Next Tab", "Tabs", Global},
 	{PreviousTab, "Previous Tab", "Tabs", Global},
@@ -320,6 +354,7 @@ var Actions = []Info{
 	{RenamePane, "Rename Agent", "Agents", Agents},
 	{CopyAgentPath, "Copy Path", "Agents", Agents},
 	{MarkAgentUnread, "Mark as Unread", "Agents", Agents},
+	{MoveToAccount, "Move to Account…", "Agents", Global},
 	{AgentInfo, "Get Info on This Agent", "Agents", Pane},
 	{AgentInfoInEditor, "Get Info on This Worktree's Agent", "Agents", Editor},
 	{AgentRestart, "Restart Agent", "Agents", Pane},
@@ -338,13 +373,18 @@ var Actions = []Info{
 	{HideActiveTool, "Hide Active Tool Window", "Tool Windows", Global},
 	{HideAllTools, "Hide All Tool Windows", "Tool Windows", Global},
 
+	{OpenUsage, "Open Usage", "Usage", Global},
+	{StartBudgetWhile, "Budget for a While…", "Usage", Global},
+	{EndBudgetWhile, "End the Budget for a While", "Usage", Global},
+
 	{NavigateBack, "Back", "Navigation", Global},
 	{NavigateForward, "Forward", "Navigation", Global},
 	{Switcher, "Switcher", "Navigation", Global},
 	{RecentTabs, "Recent Tabs", "Navigation", Global},
 	{ToggleOverview, "Overview", "Navigation", Global},
 	{OverviewStepIn, "Open the Card", "Overview", Overview},
-	{OverviewStepOut, "Put the Cards Down", "Overview", Overview},
+	{OverviewStepOut, "Back to Board", "Overview", Overview},
+	{OverviewPutDown, "Put the Cards Down", "Overview", Overview},
 	{OverviewOpenTab, "Open Its Tab", "Overview", Overview},
 	{OverviewHide, "Hide or Show on the Board", "Overview", Overview},
 	{OverviewClose, "Close", "Overview", Overview},
@@ -366,6 +406,7 @@ var Actions = []Info{
 	{OverviewView, "Next View of the Card (Steps, Files, Terminal)", "Overview", Overview},
 	{NotificationHistory, "Notifications", "Navigation", Global},
 	{MuteNotifications, "Mute Notifications for 1 Hour / Unmute", "Navigation", Global},
+	{DismissAllNotifications, "Dismiss All Notifications", "Navigation", Global},
 	{ShowCPUUse, "Show CPU Use", "Navigation", Global},
 	{Sandboxes, "Sandboxes", "Navigation", Global},
 	{LastPane, "Last Pane", "Navigation", Global},
@@ -391,7 +432,7 @@ var Actions = []Info{
 	{NewInTree, "New…", "File Trees", Trees},
 	{PasteFiles, "Paste", "File Trees", Trees},
 	{RenameFile, "Rename", "File Trees", Trees},
-	{DeleteTreeFiles, "Delete…", "File Trees", Trees},
+	{DeleteTreeFiles, "Delete", "File Trees", Trees},
 	{EditCopy, "Copy", "Pane", Pane},
 	{EditSelectAll, "Select All", "Pane", Pane},
 	{TerminalZoomIn, "Increase Font Size", "Terminal", Terminal},
@@ -426,11 +467,17 @@ var Actions = []Info{
 	{ShipStart, "Ship…", "Ship", Global},
 	{ShipAsk, "Ask the Agent to Ship…", "Ship", Global},
 	{ShipShow, "Ship: Show", "Ship", Global},
+	{ShipReword, "Ship: Reword Commit…", "Ship", Global},
+	{ShipUndoCommit, "Ship: Undo Commit", "Ship", Global},
 	{ShowDiff, "Show Diff", "Commit", CommitWindow},
 	{RollbackSelected, "Rollback", "Commit", CommitWindow},
-	{DeleteFiles, "Delete…", "Commit", CommitWindow},
-	{DeleteBranchFiles, "Delete…", "Pull Requests", PullsWindow},
+	{DeleteFiles, "Delete", "Commit", CommitWindow},
+	{DeleteBranchFiles, "Delete", "Pull Requests", PullsWindow},
 	{ToggleTicked, "Include in Commit", "Commit", CommitWindow},
+	{AddToGit, "Add to Git", "Commit", CommitWindow},
+	{KeepOnDisk, "Keep on Disk", "Commit", CommitWindow},
+	{AddToGitignore, "Add to .gitignore", "Commit", CommitWindow},
+	{IgnoreForMe, "Ignore for Me", "Commit", CommitWindow},
 	{ExpandAll, "Expand All", "Commit", CommitWindow},
 	{CollapseAll, "Collapse All", "Commit", CommitWindow},
 	{RefreshChanges, "Refresh", "Commit", CommitWindow},
@@ -462,10 +509,15 @@ var Actions = []Info{
 	{RefreshPulls, "Refresh Pull Requests", "Pull Requests", PullsWindow},
 	{OpenOnGitHub, "Open on GitHub", "Pull Requests", Global},
 	{OpenConversation, "Open Pull Request Conversation", "Pull Requests", Global},
+	{SendPRToAgent, "Send Pull Request to Agent…", "Pull Requests", Global},
+	{PRToDraft, "Convert to Draft", "Pull Requests", Global},
+	{PRReady, "Ready for Review", "Pull Requests", Global},
+	{PRRerequestReview, "Re-request Review", "Pull Requests", Global},
 
 	{ToggleConcierge, "Concierge Tool Window", "Concierge", Global},
 	{AskConcierge, "Ask Concierge…", "Concierge", Global},
 	{ReviewProposal, "Review Proposal in Settings…", "Concierge", Global},
+	{SetUpWithConcierge, "Set Up bento with the Concierge…", "Concierge", Global},
 
 	{GotoFile, "Go to File…", "Editor", Global},
 	{FindInFiles, "Find in Files…", "Editor", Global},
@@ -558,7 +610,7 @@ var jetbrains = map[Action]Chord{
 	NextPane:               pre(plain("O")),
 	ZoomPane:               pre(plain("Z")),
 	ClosePane:              pre(plain("X")),
-	NewSpace:               cmd("N"),
+	NewWorktree:            cmd("N"),
 	SelectSpace1:           altCmd("1"),
 	SelectSpace2:           altCmd("2"),
 	SelectSpace3:           altCmd("3"),
@@ -704,6 +756,7 @@ var jetbrains = map[Action]Chord{
 	RefreshPulls:           altCmd("R"),
 	OpenOnGitHub:           altShiftCmd("G"),
 	OpenConversation:       shiftCmd("P"),
+	SendPRToAgent:          altShiftCmd("P"),
 	ToggleConcierge:        altCmd("C"),
 	ReviewProposal:         altCmd(","),
 	GotoFile:               shiftCmd("O"),

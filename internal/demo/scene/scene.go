@@ -41,35 +41,14 @@ type Paste struct{ Text string }
 
 type Wait struct{ For time.Duration }
 
-func (Click) step() {}
-func (Hover) step() {}
-func (Key) step()   {}
-func (Type) step()  {}
-func (Paste) step() {}
-func (Wait) step()  {}
+type Reveal struct{ Target, In, Above Target }
 
-const (
-	TypeRate    = 40
-	ReadBase    = 600 * time.Millisecond
-	ReadPerWord = 300 * time.Millisecond
-)
+func (Click) step()  {}
+func (Hover) step()  {}
+func (Key) step()    {}
+func (Type) step()   {}
+func (Paste) step()  {}
+func (Wait) step()   {}
+func (Reveal) step() {}
 
-func ReadingTime(texts ...string) time.Duration {
-	words := 0
-	for _, t := range texts {
-		words += countWords(t)
-	}
-	return ReadBase + time.Duration(words)*ReadPerWord
-}
-
-func countWords(s string) int {
-	n, in := 0, false
-	for _, r := range s {
-		space := r == ' ' || r == '\n' || r == '\t'
-		if !space && !in {
-			n++
-		}
-		in = !space
-	}
-	return n
-}
+const TypeRate = 50

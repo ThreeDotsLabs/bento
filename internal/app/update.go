@@ -89,11 +89,26 @@ func updatePlan(f updateFacts) gitdiff.Update {
 }
 
 func (a *App) runUpdate(now time.Time, wtID core.ID, how core.UpdateHow) {
+	a.runUpdateThen(now, wtID, how, nil)
+}
+
+type updateEnd struct {
+	facts updateFacts
+	res   gitdiff.UpdateResult
+	err   error
+}
+
+func (a *App) runUpdateThen(now time.Time, wtID core.ID, how core.UpdateHow, then func(updateEnd)) {
+	if then == nil {
+		then = func(updateEnd) {}
+	}
 	_, wt, ok := a.worktreeOf(wtID)
 	if !ok {
+		then(updateEnd{err: errors.New("the worktree is gone")})
 		return
 	}
 	if _, running := a.State.RunningUpdate(wtID); running {
+		then(updateEnd{err: errors.New("an update of " + wt.DisplayName() + " runs already: wait for its balloon to end")})
 		return
 	}
 	dir := expandHome(a.Files, wt.Path)
@@ -104,6 +119,7 @@ func (a *App) runUpdate(now time.Time, wtID core.ID, how core.UpdateHow) {
 	switch {
 	case how == core.UpdatePullBranch || how == core.UpdatePull:
 		if wt.Branch == "" || wt.Branch == "HEAD" {
+			then(updateEnd{err: errors.New(wt.DisplayName() + " has no branch checked out to pull")})
 			return
 		}
 		facts.fetch = pushTarget(wt, wt.Branch)
@@ -180,6 +196,7 @@ func (a *App) runUpdate(now time.Time, wtID core.ID, how core.UpdateHow) {
 			a.apply(ended, core.UpdateNotice{Notice: done})
 			a.readFreshness(wtID)
 			a.refreshChanges(wtID)
+			then(updateEnd{facts: facts, res: res})
 		})
 	})
 }
@@ -191,7 +208,9 @@ func (a *App) updateEnded(now time.Time, done *core.Notice, f updateFacts, res g
 	case res.Err == nil:
 		done.Title, done.Info, done.Until = f.done(res.Incoming), true, now.Add(DoneNoticeFor)
 		if res.Before != "" && res.After != "" && res.Before != res.After {
-			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: core.UndoUpdate{WorktreeID: wtID, Before: res.Before, After: res.After}}}
+			undo := core.UndoUpdate{WorktreeID: wtID, Before: res.Before, After: res.After}
+			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: undo}}
+			a.keepUpdate(now, done.Title, undo)
 		}
 	case res.Open != "":
 		done.Title = fmt.Sprintf("A %s is open in %s", res.Open, f.branch)
@@ -213,7 +232,7 @@ func (a *App) updateEnded(now time.Time, done *core.Notice, f updateFacts, res g
 		}
 		done.Body = strings.Join(names, ", ") + more + ".\nThe " + verb + " is open in the worktree until they are resolved."
 		if a.worktreeHasAgent(wtID) {
-			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to Agent", Cmd: core.SendToAgent{WorktreeID: wtID, Text: conflictPrompt(f, res.Conflicts)}})
+			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to " + a.worktreeAgentName(wtID), Cmd: core.SendToAgent{WorktreeID: wtID, Text: conflictPrompt(f, res.Conflicts)}})
 		}
 		done.Actions = append(done.Actions, core.NoticeAction{
 			Label: "Abort " + strings.ToUpper(verb[:1]) + verb[1:], Cmd: core.AbortUpdate{WorktreeID: wtID}, Plain: len(done.Actions) > 0,

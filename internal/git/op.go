@@ -29,7 +29,10 @@ type running struct {
 	traced chan struct{}
 }
 
-func start(cmd *exec.Cmd, line func(string), event func(traceEvent)) (*running, error) {
+func start(ctx context.Context, cmd *exec.Cmd, line func(string), event func(traceEvent)) (*running, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	r := &running{cmd: cmd, lines: &lineWriter{onLine: line}, traced: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = r.lines, r.lines

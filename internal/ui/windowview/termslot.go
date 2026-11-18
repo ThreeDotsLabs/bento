@@ -1,0 +1,254 @@
+package windowview
+
+import (
+	"time"
+
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/restart"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+const SlotHeight unit.Dp = 34
+
+func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int) {
+	if hasAgent {
+		if card, ok := u.BarCard(pane.ID); ok && u.CardShown(card, now) {
+			urg[uiview.SlotApproval] = uiview.SlotNote
+			if _, retry := uiview.FirstUndone(card); retry && card.State == core.CardDone {
+				urg[uiview.SlotApproval] = uiview.SlotWaits
+			}
+			if card.Open() || card.Running() || card.State == core.CardInterrupted {
+				urg[uiview.SlotApproval] = uiview.SlotBlocks
+			}
+		}
+		if run, ok := u.State().RunningCardOf(pane.ID); ok {
+			if card, ok := u.BarCard(pane.ID); !ok || card.ID != run.ID {
+				urg[uiview.SlotApplying] = uiview.SlotWaits
+			}
+		}
+		if ag.Status == core.Interrupted {
+			urg[uiview.SlotInterrupted] = uiview.SlotWaits
+		}
+		if len(ag.Outbox) > 0 {
+			urg[uiview.SlotOutbox] = uiview.SlotWaits
+		}
+		if u.SendHereShown(ag) {
+			urg[uiview.SlotBatch] = uiview.SlotWaits
+		}
+		if pane.ManagedMCP {
+			urg[uiview.SlotManagedMCP] = uiview.SlotQuiet
+		}
+		if pane.RestartNext != nil {
+			urg[uiview.SlotRestart] = uiview.SlotNote
+		} else if len(u.RowLacks(pane)) > 0 {
+			urg[uiview.SlotRestart] = uiview.SlotNote
+		}
+		if continueBarShown(pane) && !u.ContinueIsTheCards(pane) {
+			urg[uiview.SlotContinue] = uiview.SlotNote
+			if pane.ContinueNext.Starting {
+				urg[uiview.SlotContinue] = uiview.SlotBlocks
+			}
+		}
+		if pane.AccountNext != "" {
+			urg[uiview.SlotAccountMove] = uiview.SlotNote
+		}
+		if p, ok := u.PrAfterOf(ag.WorktreeID); ok {
+			urg[uiview.SlotPR] = uiview.SlotNote
+			if p.Needs() && !p.Answered {
+				urg[uiview.SlotPR] = uiview.SlotWaits
+			}
+		}
+		if _, ok := u.SignInOf(pane.ID); ok {
+			urg[uiview.SlotSignIn] = uiview.SlotBlocks
+		}
+		if u.PromptCount(pane.ID) > 0 {
+			urg[uiview.SlotPrompt] = uiview.SlotBlocks
+		}
+		if _, ok := u.McpAskAnsweredOf(pane.ID); ok {
+			urg[uiview.SlotMCPAsk] = uiview.SlotNote
+		}
+		urg[uiview.SlotHold], urg[uiview.SlotHoldAsk] = u.holdBars(ag)
+		if pane.MCP != nil {
+			if len(u.McpWaiting(pane)) > 0 {
+				urg[uiview.SlotMCPNew] = uiview.SlotWaits
+			}
+		}
+	}
+	if pane.Kind == core.PaneSignIn {
+		if _, ok := u.SignInTabOf(pane.ID); ok {
+			urg[uiview.SlotSignInTab] = uiview.SlotBlocks
+		}
+	}
+	s := &u.Term.State(pane.ID).Slot
+	s.Run = u.PaneRuns(pane)
+	urg[uiview.SlotSandbox], urg[uiview.SlotNetwork] = uiview.SandboxBars(pane, &s.Run)
+	if urg[uiview.SlotNetwork] > 0 && uiview.BlockedTotal(pane) <= u.NetworkShut()[pane.ID] {
+		urg[uiview.SlotNetwork] = 0
+	}
+	if len(pane.Blocks) > 0 {
+		urg[uiview.SlotNetwork] = max(urg[uiview.SlotNetwork], blockUrgency(pane, core.BlockAddress))
+		urg[uiview.SlotMemory] = blockUrgency(pane, core.BlockMemory)
+		urg[uiview.SlotCommand] = blockUrgency(pane, core.BlockCommand)
+	}
+	for _, v := range urg {
+		if v > 0 {
+			n++
+		}
+	}
+	return urg, n
+}
+
+func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uiview.SlotKind) uiview.SlotView {
+	switch k {
+	case uiview.SlotApproval:
+		card, _ := u.BarCard(pane.ID)
+		return u.ApprovalBar(card)
+	case uiview.SlotNetwork:
+		if len(pane.Sandbox.Blocked) == 0 {
+			return u.AddressBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
+		}
+		return u.NetworkBar(pane, &s.Run)
+	case uiview.SlotMemory:
+		return u.MemoryBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
+	case uiview.SlotCommand:
+		return u.CommandBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
+	case uiview.SlotInterrupted:
+		return u.InterruptedBar(ag, gtx.Now)
+	case uiview.SlotOutbox:
+		if pane.ID == core.CallerConcierge {
+			return u.ConciergeOutboxBar()
+		}
+		return u.OutboxBar(ag, gtx.Now)
+	case uiview.SlotBatch:
+		return u.SendHereBar(gtx, ag)
+	case uiview.SlotManagedMCP:
+		return u.managedMCPBar(pane)
+	case uiview.SlotApplying:
+		card, _ := u.State().RunningCardOf(pane.ID)
+		return u.ApprovalBar(card)
+	case uiview.SlotPR:
+		p, _ := u.PrAfterOf(ag.WorktreeID)
+		return u.PrAfterBar(pane, ag, p)
+	case uiview.SlotSignIn:
+		return u.SignInBar(pane, ag, "bar:")
+	case uiview.SlotMCPNew:
+		return u.McpNewBar(pane, ag)
+	case uiview.SlotMCPAsk:
+		return u.McpAskBar(pane)
+	case uiview.SlotRestart:
+		v, _ := u.PaneRestartBar(pane, ag)
+		return v
+	case uiview.SlotContinue:
+		return u.ContinueBar(pane)
+	case uiview.SlotAccountMove:
+		return u.AccountMoveBar(pane)
+	case uiview.SlotSignInTab:
+		return u.SignInTabBar(pane)
+	case uiview.SlotHold:
+		return u.holdBar(pane, ag)
+	case uiview.SlotHoldAsk:
+		return u.holdAskView(pane, ag)
+	}
+	return u.SandboxBar(gtx, pane, &s.Run)
+}
+
+func (u *WindowView) managedMCPBar(pane core.Pane) uiview.SlotView {
+	id := "managed-mcp:" + string(pane.ID)
+	return uiview.SlotView{Strip: id, Accent: theme.BorderLight, Icon: u.Icons().Info, IconInk: theme.TextDim, TextID: id, Text: uiview.ManagedMCPWords, Ink: theme.Text}
+}
+
+func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uiview.SlotKind) string {
+	switch k {
+	case uiview.SlotApproval:
+		card, _ := u.BarCard(pane.ID)
+		if card.Open() && card.IsShip() {
+			return uiview.ShipToWord(card) + " · " + card.Summary()
+		}
+		if card.Open() {
+			return uiview.Changes(len(card.Items)) + " to approve"
+		}
+		return u.CardTitle(card)
+	case uiview.SlotNetwork:
+		if b, ok := pane.BlockOf(core.BlockAddress); ok && len(pane.Sandbox.Blocked) == 0 {
+			return "Blocked: " + b.Detail
+		}
+		return "What the network turned away"
+	case uiview.SlotMemory:
+		b, _ := pane.BlockOf(core.BlockMemory)
+		return "Killed: out of memory at " + b.Detail
+	case uiview.SlotCommand:
+		b, _ := pane.BlockOf(core.BlockCommand)
+		return "Not found: " + b.Detail
+	case uiview.SlotInterrupted:
+		return "Interrupted by the restart"
+	case uiview.SlotOutbox:
+		one, many := core.OutboxNoun(ag.Outbox)
+		return kit.Plural(len(ag.Outbox), one+" waits", many+" wait")
+	case uiview.SlotBatch:
+		return "Batch · " + kit.Plural(u.State().BatchCount(ag.WorktreeID), "comment", "comments")
+	case uiview.SlotManagedMCP:
+		return "MCP managed by your organisation"
+	case uiview.SlotApplying:
+		card, _ := u.State().RunningCardOf(pane.ID)
+		return u.CardTitle(card)
+	case uiview.SlotPR:
+		p, _ := u.PrAfterOf(ag.WorktreeID)
+		return p.Words()
+	case uiview.SlotSignIn:
+		w, _ := u.SignInOf(pane.ID)
+		if u.SignInViewOf(w.URL, w.Server, u.Now()).Waits {
+			return w.Server + " · waiting for the browser"
+		}
+		return w.Server + " needs a sign-in"
+	case uiview.SlotMCPNew:
+		if w := u.McpWaiting(pane); len(w) > 0 {
+			return w[0].Name + ": not used yet"
+		}
+	case uiview.SlotMCPAsk:
+		if x, ok := u.McpAskAnsweredOf(pane.ID); ok {
+			return x.Answered
+		}
+	case uiview.SlotRestart:
+		if a, ok := u.RestartAsk(pane, ag); ok {
+			return a.Title
+		}
+		if lacks := restart.Restartable(u.PaneLacks(pane)); len(lacks) > 0 {
+			return "Lacks " + restart.Names(lacks)
+		}
+		return "Restarts when its turn ends"
+	case uiview.SlotContinue:
+		return u.ContinueBar(pane).Text
+	case uiview.SlotAccountMove:
+		if next, ok := u.State().Account(pane.AccountNext); ok {
+			return "Moves to " + next.Name + " when its turn ends"
+		}
+	case uiview.SlotSignInTab:
+		v, _ := u.SignInTabOf(pane.ID)
+		title, _ := SignInTabWords(v, u.Now())
+		return title
+	case uiview.SlotHold:
+		a, _ := u.holdOf(ag)
+		return a.Bar.Title
+	case uiview.SlotHoldAsk:
+		a, _ := u.holdOf(ag)
+		return a.Head
+	}
+	name, _, _ := uiview.SandboxName(pane, &s.Run)
+	return name
+}
+
+func (u *WindowView) ContinueIsTheCards(pane core.Pane) bool {
+	pc := pane.ContinueNext
+	if pc == nil || !pc.Starting || pc.ByHand() {
+		return false
+	}
+	if card, ok := u.BarCard(pane.ID); ok && card.Running() {
+		return true
+	}
+	_, ok := u.State().RunningCardOf(pane.ID)
+	return ok
+}

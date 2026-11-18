@@ -1,6 +1,9 @@
 package github
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 type CheckNode struct {
 	Name     string
@@ -150,4 +153,25 @@ func join2(parent, name string) string {
 		return name
 	}
 	return parent + "/" + name
+}
+
+func GroupSummary(leaves []Check) string {
+	failed, running := 0, 0
+	for _, c := range leaves {
+		switch CheckOutcome(c) {
+		case "FAILURE":
+			failed++
+		case "PENDING":
+			running++
+		}
+	}
+	switch {
+	case failed > 0:
+		return fmt.Sprintf("%d of %d jobs failed", failed, len(leaves))
+	case running > 0:
+		return fmt.Sprintf("%d of %d jobs running", running, len(leaves))
+	case len(leaves) == 1:
+		return "1 job"
+	}
+	return fmt.Sprintf("%d jobs", len(leaves))
 }

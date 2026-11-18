@@ -47,13 +47,17 @@ type claudeWatch struct {
 
 func (w *claudeWatch) Head(status int, h http.Header) {
 	w.r.Status = status
-	w.r.Limits = claudeLimits(h)
 	w.r.Plan = Plan{
 		Status:   h.Get("Anthropic-Ratelimit-Unified-Status"),
 		Claim:    h.Get("Anthropic-Ratelimit-Unified-Representative-Claim"),
 		Fallback: h.Get("Anthropic-Ratelimit-Unified-Fallback"),
 		Overage:  h.Get("Anthropic-Ratelimit-Unified-Overage-Status"),
 	}
+	refusedOn := ""
+	if planRefusal(status, h) {
+		refusedOn = w.r.Plan.Claim
+	}
+	w.r.Limits = claudeLimits(h, refusedOn)
 	if !w.model {
 		w.tooBig = true
 		return
@@ -192,29 +196,45 @@ func (u claudeUsage) over(out *Usage) {
 	}
 }
 
-func claudeLimits(h http.Header) []core.UsageLimit {
+func claudeLimits(h http.Header, refusedOn string) []core.UsageLimit {
 	var out []core.UsageLimit
-	for _, w := range []struct{ window, kind string }{{"5h", "session"}, {"7d", "weekly_all"}} {
+	for _, w := range []struct{ window, kind, claim string }{{"5h", "session", "five_hour"}, {"7d", "weekly_all", "seven_day"}} {
+		l := core.UsageLimit{Kind: w.kind, ResetsAt: unixHeader(h, "Anthropic-Ratelimit-Unified-"+w.window+"-Reset")}
 		used, err := strconv.ParseFloat(h.Get("Anthropic-Ratelimit-Unified-"+w.window+"-Utilization"), 64)
-		if err != nil || math.IsNaN(used) || math.IsInf(used, 0) {
+		switch {
+		case refusedOn == w.claim:
+			l.Percent = 100
+			if reset := unixHeader(h, "Anthropic-Ratelimit-Unified-Reset"); !reset.IsZero() {
+				l.ResetsAt = reset
+			}
+		case err == nil && !math.IsNaN(used) && !math.IsInf(used, 0):
+			l.Percent = math.Round(used * 100)
+		default:
 			continue
-		}
-		l := core.UsageLimit{Kind: w.kind, Percent: math.Round(used * 100)}
-		if reset, err := strconv.ParseInt(h.Get("Anthropic-Ratelimit-Unified-"+w.window+"-Reset"), 10, 64); err == nil && reset > 0 {
-			l.ResetsAt = time.Unix(reset, 0)
 		}
 		out = append(out, l)
 	}
 	return out
 }
 
+func unixHeader(h http.Header, name string) time.Time {
+	if s, err := strconv.ParseInt(h.Get(name), 10, 64); err == nil && s > 0 {
+		return time.Unix(s, 0)
+	}
+	return time.Time{}
+}
+
+func planRefusal(status int, h http.Header) bool {
+	return status == http.StatusTooManyRequests && strings.EqualFold(h.Get("Anthropic-Ratelimit-Unified-Status"), "rejected")
+}
+
 func claudeStatusTrouble(status int, h http.Header, now time.Time) core.APITrouble {
 	t := core.APITrouble{At: now, RetryAt: retryAfter(h, now)}
 	switch {
-	case status == http.StatusTooManyRequests && strings.EqualFold(h.Get("Anthropic-Ratelimit-Unified-Status"), "rejected"):
+	case planRefusal(status, h):
 		t.Kind = core.TroublePlanLimit
-		if reset, err := strconv.ParseInt(h.Get("Anthropic-Ratelimit-Unified-Reset"), 10, 64); err == nil && reset > 0 {
-			t.RetryAt = time.Unix(reset, 0)
+		if reset := unixHeader(h, "Anthropic-Ratelimit-Unified-Reset"); !reset.IsZero() {
+			t.RetryAt = reset
 		}
 	case status == http.StatusTooManyRequests:
 		t.Kind = core.TroubleRateLimited

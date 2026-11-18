@@ -11,6 +11,7 @@ type AccountTest struct {
 	Limited bool
 	Line    string
 	At      time.Time
+	Kind    AccountKind
 }
 
 type SignInStatus struct {
@@ -43,3 +44,7 @@ func LongContextName(m GatewayModel) string {
 	}
 	return m.ID
 }
+
+func CardTestID(item ID) ID { return "card-test-" + item }
+
+func IsCardTestID(id ID) bool { return strings.HasPrefix(string(id), "card-test-") }

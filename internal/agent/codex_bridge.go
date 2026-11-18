@@ -19,6 +19,7 @@ type codexBridgeFrame struct {
 	ID       uint64         `json:"id,omitempty"`
 	Op       string         `json:"op,omitempty"`
 	Text     string         `json:"text,omitempty"`
+	Images   []string       `json:"images,omitempty"`
 	Snapshot *CodexSnapshot `json:"snapshot,omitempty"`
 	Commands []string       `json:"commands,omitempty"`
 	Error    string         `json:"error,omitempty"`
@@ -138,8 +139,8 @@ func (b *codexRemote) request(ctx context.Context, msg codexBridgeFrame) (codexB
 	}
 }
 
-func (b *codexRemote) Deliver(ctx context.Context, text string) error {
-	_, err := b.request(ctx, codexBridgeFrame{Op: "deliver", Text: text})
+func (b *codexRemote) Deliver(ctx context.Context, text string, images ...string) error {
+	_, err := b.request(ctx, codexBridgeFrame{Op: "deliver", Text: text, Images: images})
 	return err
 }
 
@@ -223,7 +224,7 @@ func RunCodexControl(ctx context.Context, hookURL string, backend CodexControlle
 		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		switch msg.Op {
 		case "deliver":
-			err = backend.Deliver(callCtx, msg.Text)
+			err = backend.Deliver(callCtx, msg.Text, msg.Images...)
 		case "background":
 			reply.Commands, err = backend.BackgroundCommands(callCtx)
 		default:

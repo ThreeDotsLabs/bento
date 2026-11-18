@@ -1,7 +1,10 @@
 package notify
 
 import (
+	"cmp"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -43,6 +46,20 @@ type Toast struct {
 	Title    string
 	Subtitle string
 	Body     string
+	Action   ToastAction
+}
+
+type ToastAction struct{ ID, Title string }
+
+const actionSep = "#"
+
+func ActionClick(id, action string) string { return id + actionSep + action }
+
+func CutAction(click string) (id, action string) {
+	if i := strings.LastIndex(click, actionSep); i >= 0 {
+		return click[:i], click[i+len(actionSep):]
+	}
+	return click, ""
 }
 
 var ErrDenied = errors.New("notifications are turned off for bento in System Settings")
@@ -141,12 +158,16 @@ func (n *Notifier) Forget(now time.Time, key core.ID) {
 func (n *Notifier) Due(now time.Time) []Event {
 	var out []Event
 	for id, p := range n.pending {
-		if now.Before(p.at) {
-			continue
+		if !now.Before(p.at) {
+			out = append(out, Event{Key: id, Kind: p.kind})
 		}
-		out = append(out, Event{Key: id, Kind: p.kind})
-		delete(n.pending, id)
-		n.record(Entry{At: now, Event: "due", Key: string(id), Kind: p.kind.String()})
+	}
+	slices.SortFunc(out, func(a, b Event) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Key, b.Key))
+	})
+	for _, ev := range out {
+		delete(n.pending, ev.Key)
+		n.record(Entry{At: now, Event: "due", Key: string(ev.Key), Kind: ev.Kind.String()})
 	}
 	return out
 }

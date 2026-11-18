@@ -102,7 +102,7 @@ func (s *State) ReadsRefusal(asks []AskRef) (Refusal, bool) {
 		agent = capitalise(agent)
 	}
 	ref.Words = agent + " hears no to each and goes on without them; the next read of each asks again."
-	ref.Off.Why = "Turn It Off is for one read: Answer Each first"
+	ref.Off.Why = "Turn Off is for one read: ⋯ › Answer Each Read first"
 	ref.Off.Page, ref.Off.Open = "", OpenPermissions{}
 	return ref, true
 }

@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
-	"github.com/ThreeDotsLabs/bento/internal/gitcmd"
 )
 
 func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Event, struct{}] {
@@ -27,7 +27,7 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 		args = append(args, spec)
 	}
 	cmd := gitcmd.Fetch(r.fsys, r.top, args...)
-	run, err := start(cmd, progressOrOutput(o.Emit), nil)
+	run, err := start(ctx, cmd, progressOrOutput(o.Emit), nil)
 	if err != nil {
 		o.Finish(struct{}{}, err)
 		return o
@@ -104,7 +104,7 @@ func (r *repo) Push(ctx context.Context, p PushRequest) Op[Event, PushResult] {
 	cmd := gitcmd.Push(r.fsys, r.top, pushArgs(p, "--progress")...)
 	cmd.Env = append(cmd.Env, "GIT_LFS_FORCE_PROGRESS=1")
 	steps := &pushSteps{emit: o.Emit}
-	run, err := start(cmd, progressOrOutput(o.Emit), steps.event)
+	run, err := start(ctx, cmd, progressOrOutput(o.Emit), steps.event)
 	if err != nil {
 		o.Finish(PushResult{}, err)
 		return o
@@ -138,11 +138,8 @@ func pushError(err error, out string, steps *pushSteps) error {
 }
 
 func (r *repo) CanPush(ctx context.Context, p PushRequest) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
 	cmd := gitcmd.Fetch(r.fsys, r.top, pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")...)
-	run, err := start(cmd, nil, nil)
+	run, err := start(ctx, cmd, nil, nil)
 	if err != nil {
 		return err
 	}

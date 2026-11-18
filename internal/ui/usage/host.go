@@ -1,0 +1,43 @@
+package usage
+
+import (
+	"image"
+	"image/color"
+	"time"
+
+	"gioui.org/layout"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+type Usage struct {
+	*kit.Kit
+	Host
+}
+
+type Host interface {
+	AccountKindTag(a core.Account) string
+	AccountNoMeter(a core.Account, m core.AccountMeter, now time.Time) string
+	AgentWorktree(ag core.Agent) string
+	BadgeTip(gtx layout.Context, head string, lines []string, mono bool) layout.Dimensions
+	ClosePopup()
+	Escape()
+	FocusArea() uiview.FocusArea
+	Modal() string
+	Now() time.Time
+	OpenSettingsAt(p uiview.SettingsPage)
+	OpenSettingsOn(p uiview.SettingsPage, section string)
+	OpenWhileSheet()
+	Pill(gtx layout.Context, bg color.NRGBA, fg color.NRGBA, s string) layout.Dimensions
+	PopupColumn(gtx layout.Context, prefix string, title string, idx []int) layout.Dimensions
+	PopupList() *uiview.PopupList
+	PushCmd(cmd core.Command)
+	RadioDot(gtx layout.Context, on bool) layout.Dimensions
+	SetFocusArea(a uiview.FocusArea)
+	SetPopupList(l uiview.PopupList)
+	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
+	State() *core.State
+	StrokeRoundRect(gtx layout.Context, size image.Point, c color.NRGBA, radius int)
+}

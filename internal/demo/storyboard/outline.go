@@ -1,0 +1,410 @@
+package storyboard
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"gioui.org/f32"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
+
+	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+)
+
+func outlineWords(k Keyframe) []string {
+	var words []string
+	for _, o := range k.Outlines {
+		words = append(words, o.Words)
+	}
+	return append(words, subjectWords(k)...)
+}
+
+func (s *show) outlines(k Keyframe) []image.Rectangle {
+	var out []image.Rectangle
+	for _, o := range k.Outlines {
+		for _, r := range s.wordsOf(o) {
+			if !slices.Contains(out, r) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+func (s *show) wordsOf(o Outline) []image.Rectangle {
+	var out, under []image.Rectangle
+	for n := 0; ; n++ {
+		r, ok := s.anchor(scene.Target{Label: "term-word:" + o.Words, Nth: n})
+		if !ok {
+			break
+		}
+		if !s.within(r, o.In, true) {
+			continue
+		}
+		if o.Part != "" {
+			at := strings.Index(o.Words, o.Part)
+			n := utf8.RuneCountInString(o.Words)
+			if at >= 0 && n > 0 {
+				from := utf8.RuneCountInString(o.Words[:at])
+				w := float32(r.Dx()) / float32(n)
+				r.Min.X, r.Max.X = r.Min.X+int(w*float32(from)), r.Min.X+int(w*float32(from+utf8.RuneCountInString(o.Part)))
+			}
+		}
+		if s.within(r, o.Not, false) {
+			under = append(under, r)
+			continue
+		}
+		out = append(out, r)
+	}
+	if len(out) == 0 && len(under) > 0 {
+		return under[len(under)-1:]
+	}
+	return out
+}
+
+type subjectPart struct {
+	r, in, words image.Rectangle
+	ts           []scene.Target
+}
+
+func (s *show) subject(k Keyframe) []subjectPart {
+	sc, n, rest := SceneOf(k.Name)
+	if n == 0 || !rest {
+		return nil
+	}
+	var parts []subjectPart
+	for _, o := range sc.Subject {
+		if o.Words == "" {
+			if a, ok := s.anchor(o.In); ok {
+				if t, ok := s.anchor(o.Top); ok && o.Top != (scene.Target{}) {
+					a.Min.Y = min(a.Min.Y, t.Min.Y)
+				}
+				if c, ok := s.anchor(o.Across); ok && o.Across != (scene.Target{}) {
+					a.Min.X, a.Max.X = c.Min.X, c.Max.X
+				}
+				parts = append(parts, subjectPart{r: a, ts: []scene.Target{o.In}})
+			}
+			continue
+		}
+		rs := s.wordsOf(o)
+		if len(rs) == 0 {
+			continue
+		}
+		r := rs[len(rs)-1]
+		words := r
+		in, _ := s.anchor(o.In)
+		if !in.Empty() {
+			r.Min.X, r.Max.X = in.Min.X, in.Max.X
+		}
+		parts = append(parts, subjectPart{r: r, in: in, words: words, ts: []scene.Target{o.In}})
+	}
+	if sc.Apart || len(parts) == 0 {
+		return parts
+	}
+	u := parts[0]
+	u.ts = append([]scene.Target{}, u.ts...)
+	for _, p := range parts[1:] {
+		u.r, u.in, u.words = u.r.Union(p.r), u.in.Union(p.in), u.words.Union(p.words)
+		u.ts = append(u.ts, p.ts...)
+	}
+	return []subjectPart{u}
+}
+
+func (s *show) underlines(k Keyframe) []image.Rectangle {
+	var out []image.Rectangle
+	margin := int(2 * s.o.Scale)
+	for _, u := range k.Underlines {
+		in, ok := s.anchor(u.In)
+		if !ok {
+			continue
+		}
+		var place, words image.Rectangle
+		for n := 0; ; n++ {
+			a, ok := s.anchor(scene.Target{Prefix: "agent-place:", Nth: n})
+			if !ok {
+				break
+			}
+			if a.In(in) {
+				place = a
+				break
+			}
+		}
+		for n := 0; ; n++ {
+			a, ok := s.anchor(scene.Target{Label: u.Words, Nth: n})
+			if !ok {
+				break
+			}
+			if a.Min.In(place) {
+				words = a
+				break
+			}
+		}
+		if place.Empty() || words.Empty() {
+			continue
+		}
+		y := place.Max.Y - margin
+		out = append(out, image.Rect(words.Min.X, y-int(1*s.o.Scale), place.Max.X-margin, y+int(1*s.o.Scale)))
+	}
+	return out
+}
+
+func (s *show) within(r image.Rectangle, t scene.Target, none bool) bool {
+	if t == (scene.Target{}) {
+		return none
+	}
+	a, ok := s.anchor(t)
+	return ok && r.In(a)
+}
+
+func strokeRRect(gtx layout.Context, r image.Rectangle, rad int, w float32, c color.NRGBA) {
+	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: w}.Op())
+}
+
+const (
+	ringGap              = 4
+	wordsGapX, wordsGapY = 8, 3
+)
+
+const ringRoom = 8
+
+func (s *show) roomOf(k Keyframe) (image.Rectangle, bool) {
+	parts := s.subject(k)
+	if len(parts) == 0 {
+		return image.Rectangle{}, false
+	}
+	dp := func(v float32) int { return int(math.Ceil(float64(v * s.o.Scale))) }
+	content := image.Rectangle{Max: s.area.Size()}
+	var u image.Rectangle
+	for _, p := range parts {
+		var bars []image.Rectangle
+		for _, t := range barsOver {
+			if b, ok := s.anchor(t); ok && !s.pad.holds(p.ts, t) {
+				bars = append(bars, b)
+			}
+		}
+		r, _ := underBar(p.r.Intersect(content), bars)
+		r = r.Inset(-dp(ringGap))
+		if !p.in.Empty() {
+			r = grow(p.r, dp(wordsGapX), dp(wordsGapY)).Intersect(p.in.Inset(dp(1)))
+		}
+		u = u.Union(r)
+	}
+	return u.Inset(-dp(1 + ringRoom)).Intersect(content), true
+}
+
+var barsOver = []scene.Target{scene.Label("ship:foot")}
+
+func underBar(r image.Rectangle, bars []image.Rectangle) (image.Rectangle, image.Rectangle) {
+	for _, b := range bars {
+		over := b.Min.X <= r.Min.X && b.Max.X >= r.Max.X
+		if over && b.Min.Y > r.Min.Y && r.Max.Y-b.Min.Y > b.Dy()/3 {
+			r.Max.Y = b.Min.Y
+			return r, b
+		}
+	}
+	return r, image.Rectangle{}
+}
+
+type marksDrawn struct {
+	holes, rings, marks []image.Rectangle
+	of, in              []image.Rectangle
+	subject             image.Rectangle
+}
+
+func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32) marksDrawn {
+	m := op.Record(gtx.Ops)
+	defer func() { op.Defer(gtx.Ops, m.Stop()) }()
+	var d marksDrawn
+	for _, r := range s.outlines(k) {
+		r = p.toWindow(r)
+		r.Min.X, r.Max.X = r.Min.X-gtx.Dp(4), r.Max.X+gtx.Dp(4)
+		d.marks = append(d.marks, r)
+	}
+	outlined := len(d.marks)
+	for _, r := range s.underlines(k) {
+		d.marks = append(d.marks, p.toWindow(r))
+	}
+	if parts := s.subject(k); len(parts) > 0 && dim > 0 {
+		d.holes, d.of, d.in = s.holesOf(gtx, parts, p)
+		for _, h := range d.holes {
+			d.subject = d.subject.Union(h)
+		}
+		dimAround(gtx, s.area, d.holes, uint8(dimAlpha*dim))
+		for _, h := range d.holes {
+			if slices.ContainsFunc(d.marks, func(m image.Rectangle) bool { return m.Overlaps(h) }) {
+				continue
+			}
+			strokeRRect(gtx, h, gtx.Dp(6), float32(gtx.Dp(2)), withAlpha(outlineInk, uint8(255*dim)))
+			d.rings = append(d.rings, h)
+		}
+	}
+	for i, r := range d.marks {
+		if i < outlined {
+			strokeRRect(gtx, r, gtx.Dp(4), float32(gtx.Dp(2)), outlineInk)
+		} else {
+			fillRect(gtx, r, outlineInk)
+		}
+	}
+	return d
+}
+
+func (s *show) holesOf(gtx layout.Context, parts []subjectPart, p placing) (holes, of, in []image.Rectangle) {
+	beside := s.controls()
+	content := image.Rectangle{Max: s.area.Size()}
+	for _, part := range parts {
+		var bars []image.Rectangle
+		for _, t := range barsOver {
+			if b, ok := s.pad.Anchor(t); ok && !s.pad.holds(part.ts, t) {
+				bars = append(bars, b)
+			}
+		}
+		w, bar := underBar(p.toWindow(part.r.Intersect(content)), bars)
+		h := w.Inset(-gtx.Dp(ringGap))
+		if !bar.Empty() {
+			h.Max.Y = min(h.Max.Y, bar.Min.Y-gtx.Dp(ringRoom)-gtx.Dp(2)/2)
+		} else {
+			for _, b := range bars {
+				h = clearOf(h, w, b.Inset(gtx.Dp(2)))
+			}
+		}
+		if part.in.Empty() {
+			for _, n := range beside {
+				h = clearOf(h, w, n)
+			}
+			for _, n := range s.wordsBeside(w) {
+				h = clearOf(h, w, n)
+			}
+		} else {
+			h = grow(w, gtx.Dp(wordsGapX), gtx.Dp(wordsGapY)).Intersect(p.toWindow(part.in).Inset(gtx.Dp(1)))
+			w = p.toWindow(part.words)
+		}
+		var across image.Rectangle
+		if !part.in.Empty() {
+			across = p.toWindow(part.in)
+		}
+		holes, of, in = append(holes, h), append(of, w), append(in, across)
+	}
+	for i := range holes {
+		for j := range holes {
+			if i != j {
+				holes[i] = apart(holes[i], of[i], of[j])
+			}
+		}
+	}
+	view := s.area.Inset(gtx.Dp(ringRoom) + gtx.Dp(2)/2)
+	var keptHoles, keptOf, keptIn []image.Rectangle
+	for i, h := range holes {
+		if h = h.Intersect(view); !h.Empty() {
+			keptHoles, keptOf, keptIn = append(keptHoles, h), append(keptOf, of[i]), append(keptIn, in[i])
+		}
+	}
+	return keptHoles, keptOf, keptIn
+}
+
+func (s *show) wordsBeside(e image.Rectangle) []image.Rectangle {
+	var out []image.Rectangle
+	tall := int(48 * s.o.Scale)
+	for _, a := range anchors(s.pad.Semantics(), nil) {
+		r := a.Bounds
+		if anchorName(a.Label) || r.Dy() > tall || r.Dx() > s.area.Dx() || r.Inset(-1).Overlaps(e) || e.In(r) || slices.Contains(out, r) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func (s *show) controls() []image.Rectangle {
+	var out []image.Rectangle
+	for _, l := range s.pad.Labels() {
+		if !controlLabel(l) {
+			continue
+		}
+		for n := 0; ; n++ {
+			a, ok := s.pad.Anchor(scene.Target{Label: l, Nth: n})
+			if !ok {
+				break
+			}
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func controlLabel(l string) bool {
+	for _, p := range []string{"btn:", "ship:compare", "tab:", "segmented:", "ship-view:", "link:", "task-clear"} {
+		if strings.HasPrefix(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func clearOf(h, w, n image.Rectangle) image.Rectangle {
+	if n.Overlaps(w) || !n.Overlaps(h) {
+		return h
+	}
+	across := n.Min.Y < w.Max.Y && n.Max.Y > w.Min.Y
+	down := n.Min.X < w.Max.X && n.Max.X > w.Min.X
+	switch {
+	case across && n.Min.X >= w.Max.X:
+		h.Max.X = min(h.Max.X, (w.Max.X+n.Min.X)/2)
+	case across && n.Max.X <= w.Min.X:
+		h.Min.X = max(h.Min.X, (n.Max.X+w.Min.X)/2)
+	case down && n.Min.Y >= w.Max.Y:
+		h.Max.Y = min(h.Max.Y, (w.Max.Y+n.Min.Y)/2)
+	case down && n.Max.Y <= w.Min.Y:
+		h.Min.Y = max(h.Min.Y, (n.Max.Y+w.Min.Y)/2)
+	}
+	return h
+}
+
+func apart(h, w, o image.Rectangle) image.Rectangle {
+	switch {
+	case o.Min.X >= w.Max.X:
+		h.Max.X = min(h.Max.X, (w.Max.X+o.Min.X)/2)
+	case o.Max.X <= w.Min.X:
+		h.Min.X = max(h.Min.X, (o.Max.X+w.Min.X)/2)
+	}
+	switch {
+	case o.Min.Y >= w.Max.Y:
+		h.Max.Y = min(h.Max.Y, (w.Max.Y+o.Min.Y)/2)
+	case o.Max.Y <= w.Min.Y:
+		h.Min.Y = max(h.Min.Y, (o.Max.Y+w.Min.Y)/2)
+	}
+	return h
+}
+
+const dimAlpha = 200
+
+func dimAround(gtx layout.Context, area image.Rectangle, holes []image.Rectangle, alpha uint8) {
+	var path clip.Path
+	path.Begin(gtx.Ops)
+	box := func(r image.Rectangle, back bool) {
+		pts := []image.Point{r.Min, {X: r.Max.X, Y: r.Min.Y}, r.Max, {X: r.Min.X, Y: r.Max.Y}}
+		if back {
+			pts[1], pts[3] = pts[3], pts[1]
+		}
+		path.MoveTo(f32.Pt(float32(pts[0].X), float32(pts[0].Y)))
+		for _, q := range pts[1:] {
+			path.LineTo(f32.Pt(float32(q.X), float32(q.Y)))
+		}
+		path.Close()
+	}
+	box(area, false)
+	for _, h := range holes {
+		box(h.Intersect(area), true)
+	}
+	paint.FillShape(gtx.Ops, color.NRGBA{A: alpha}, clip.Outline{Path: path.End()}.Op())
+}
+
+func withAlpha(c color.NRGBA, a uint8) color.NRGBA {
+	c.A = uint8(int(c.A) * int(a) / 255)
+	return c
+}

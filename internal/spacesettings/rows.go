@@ -99,6 +99,9 @@ func (r Row) EffectOf(old, new string) Effect {
 	if r.Key == "agent.command" && agentKind(old) != agentKind(new) {
 		return NewConversation
 	}
+	if r.Key == "sandbox.other-spaces.*" && reachOf(old).Read != reachOf(new).Read {
+		return NewAgents
+	}
 	return r.Effect
 }
 
@@ -142,8 +145,10 @@ var Rows = []Row{
 	{Key: "sandbox.allow-sudo", Label: "Root (sudo)", Help: "Whether sudo works inside the container: root there, never on your Mac.", Files: InFiles, Default: "false", Effect: NewAgents, change: onLooser},
 	{Key: "sandbox.git", Label: "Git", Help: "What the agents can do with git: nothing, read, or commit.", Files: InFiles, Default: "read-only", Effect: NewAgents, change: ranked("hidden", "read-only", "commit")},
 	{Key: "sandbox.worktrees", Label: "Other worktrees", Help: "Whether an agent sees the space's other worktrees.", Files: InFiles, Default: "hidden", Effect: NewAgents, change: ranked("hidden", "read", "write")},
-	{Key: "sandbox.home", Label: "Home config", Help: "What of your Claude Code setup the agents get: yours live, a shared copy, or nothing.", Files: InFiles, Default: "live", Effect: NewAgents, change: ranked("none", "shared", "live")},
-	{Key: "sandbox.tools", Label: "bento's tools", Help: "Which spaces bento's tools reach from an agent: this one, every one, or none.", Files: InFiles, Default: "space", Effect: NewAgents, change: ranked("off", "space", "all")},
+	{Key: "sandbox.home", Label: "Home config", Help: "What of ~/.claude (Codex: ~/.codex) on your Mac the agents get: it live and read-only, a copy made once, or nothing.", Files: InFiles, Default: "live", Effect: NewAgents, change: ranked("none", "shared", "live")},
+	{Key: "sandbox.skills", Label: "Skills from your home folder", Help: "Whether the agents get the skills in your home folder (Claude Code: ~/.claude/skills and where its links lead; Codex: ~/.agents/skills and ~/.codex/skills): off, read-only, or read and write.", Files: InFiles, Default: "read", Effect: NewAgents, change: ranked("off", "read", "write")},
+	{Key: "sandbox.tools", Label: ToolsLabel, Help: "Whether the agents put commits, pushes, pull requests and new worktrees on a card for you, and read your Agents list, or work in their files and terminal only.", Files: InFiles, Default: "space", Effect: NewAgents, change: ranked("off", "space", "all")},
+	{Key: "sandbox.other-spaces.*", Label: "Your other spaces", Help: "What the agents know of another space of yours: that it exists, what is in progress there, its files to read; every other space, or one by its folder.", Files: InYou, Effect: NextCall, change: reachChange},
 	{Key: "sandbox.image.dockerfile", Label: "Dockerfile", Help: "The image is built from this Dockerfile instead of bento's.", Files: InFiles, Effect: NewAgents, change: script},
 	{Key: "sandbox.image.context", Label: "Build folder", Help: "The folder the Dockerfile is built in.", Files: InFiles, Effect: NewAgents, change: script},
 	{Key: "sandbox.image.tag", Label: "Image tag", Help: "The name the built image is kept under.", Files: InFiles, Effect: NewAgents, change: neutral},
@@ -198,3 +203,5 @@ var Rows = []Row{
 	{Key: "mac.scripts.*", Label: "Script on your Mac", Help: "Whether a script of the repository's files runs on your Mac without asking: allowed for its exact text, asks first, or doesn't run.", Files: InMac, Default: "asks", Effect: NextCall, change: ranked("never", "asks", "allowed")},
 	{Key: "mac.scripts.*.*", Label: "Script on your Mac", Help: "Whether a script of the repository's files runs on your Mac without asking: allowed for its exact text, asks first, or doesn't run.", Files: InMac, Default: "asks", Effect: NextCall, change: ranked("never", "asks", "allowed")},
 }
+
+const ToolsLabel = "Agents use bento's MCP"

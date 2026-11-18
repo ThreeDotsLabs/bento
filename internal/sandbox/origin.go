@@ -22,7 +22,7 @@ const OptType Option = "type"
 
 const OptVM Option = "vm"
 
-var Parts = []Option{OptType, OptVM, OptGit, OptWorktrees, OptHome, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
+var Parts = []Option{OptType, OptVM, OptGit, OptWorktrees, OptHome, OptSkills, OptCaches, OptNetwork, OptSecrets, OptDocker, OptSudo, OptTools, OptImage, OptAgent, OptSetup, OptLimits, OptGPU, OptExtras}
 
 var partFields = map[Option][]string{
 	OptType:      {"Type"},
@@ -30,6 +30,7 @@ var partFields = map[Option][]string{
 	OptGit:       {"Git"},
 	OptWorktrees: {"Worktrees"},
 	OptHome:      {"Home"},
+	OptSkills:    {"Skills"},
 	OptCaches:    {"Caches", "Folders"},
 	OptNetwork:   {"Network", "Except", "Ports"},
 	OptSecrets:   {"Secrets"},
@@ -162,7 +163,21 @@ func PartValue(sb core.Sandbox, o Option) string {
 		}
 		return "hidden"
 	case OptHome:
-		return orNone(string(sb.Home), "balanced")
+		switch sb.Home {
+		case core.HomeShared:
+			return "copy of ~/.claude"
+		case core.HomeNone:
+			return "nothing of ~/.claude"
+		}
+		return "~/.claude, live"
+	case OptSkills:
+		switch sb.Skills {
+		case core.SkillsOff:
+			return "off"
+		case core.SkillsWrite:
+			return "read and write"
+		}
+		return "read-only"
 	case OptCaches:
 		for _, c := range sb.Caches {
 			if !c.Off {
@@ -192,7 +207,13 @@ func PartValue(sb core.Sandbox, o Option) string {
 		}
 		return "not allowed"
 	case OptTools:
-		return orNone(string(sb.Tools), "this space only")
+		switch sb.Tools {
+		case core.ToolsAll:
+			return "on, and every other space known and seen"
+		case core.ToolsOff:
+			return "off"
+		}
+		return "on"
 	case OptImage:
 		switch {
 		case sb.Image.Dockerfile != "":

@@ -2,6 +2,7 @@ package storyboard
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/term"
@@ -31,12 +32,15 @@ func Asked(what string) string { return Faint + "> " + what + Off }
 func Thinking(what string) string { return Orange + "✻ " + what + Off }
 
 type screen struct {
-	t            Term
-	sess         *term.Session
-	tty          chan term.TTY
-	held         term.TTY
-	lines, typed int
-	wrote        string
+	t               Term
+	sess            *term.Session
+	tty             chan term.TTY
+	held            term.TTY
+	lines, typed    int
+	wrote           string
+	clock, liveFrom time.Duration
+	grey            bool
+	lineAt          time.Duration
 }
 
 const (
@@ -49,7 +53,7 @@ func startScreen(t Term) (*screen, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &screen{t: t, tty: make(chan term.TTY, 1), lines: -1, typed: -1}
+	s := &screen{t: t, tty: make(chan term.TTY, 1), lines: -1, typed: -1, liveFrom: -1}
 	s.sess, err = term.StartPipe(emu, term.Options{Cols: screenCols, Rows: screenRows}, func(tty term.TTY) error {
 		s.tty <- tty
 		buf := make([]byte, 256)
@@ -66,11 +70,8 @@ func (s *screen) write() error {
 	if s.held == nil {
 		s.held = <-s.tty
 	}
-	cols, _ := s.held.Size()
-	lines := s.t.Lines
-	if s.lines >= 0 && s.lines < len(lines) {
-		lines = lines[:s.lines]
-	}
+	cols, gridRows := s.held.Size()
+	lines := s.shown()
 	input := []rune(s.t.Input)
 	if s.typed >= 0 && s.typed < len(input) {
 		input = input[:s.typed]
@@ -85,6 +86,9 @@ func (s *screen) write() error {
 	var rows []string
 	for _, l := range lines {
 		rows = append(rows, wrap(l, cols)...)
+	}
+	if s.grey && !s.t.Box && gridRows > 0 && len(rows) > gridRows {
+		rows = rows[len(rows)-gridRows:]
 	}
 	last := 0
 	if s.t.Box {
@@ -108,32 +112,16 @@ func (s *screen) write() error {
 
 func (s *screen) close() { _ = s.sess.Close() }
 
-func Welcome(cwd string) []string {
-	inner := []string{Orange + "✻" + Off + " Welcome to " + Bold + "Claude Code" + Off + "!", "", Faint + "  /help for help, /status for your current setup" + Off, "", Faint + "  cwd: " + cwd + Off}
-	width := 0
-	for _, l := range []string{"✻ Welcome to Claude Code!", "  /help for help, /status for your current setup", "  cwd: " + cwd} {
-		width = max(width, len([]rune(l)))
-	}
-	out := []string{Orange + "╭" + strings.Repeat("─", width+2) + "╮" + Off}
-	plain := []string{"✻ Welcome to Claude Code!", "", "  /help for help, /status for your current setup", "", "  cwd: " + cwd}
-	for i, l := range inner {
-		pad := strings.Repeat(" ", width-len([]rune(plain[i])))
-		out = append(out, Orange+"│"+Off+" "+l+pad+" "+Orange+"│"+Off)
-	}
-	return append(out, Orange+"╰"+strings.Repeat("─", width+2)+"╯"+Off, "",
-		" Tips for getting started:", "",
-		" 1. Run /init to create a CLAUDE.md file with instructions for Claude",
-		" 2. Use Claude to help with file analysis, editing, bash commands and git",
-		" 3. Be as specific as you would with another engineer for the best results")
-}
-
 func wrap(line string, cols int) []string {
 	width := cols - 1
+	if width < 20 || len(line) <= width {
+		return []string{line}
+	}
 	type cell struct {
 		r   rune
 		sgr string
 	}
-	var cells []cell
+	cells := make([]cell, 0, len(line))
 	sgr := ""
 	for i := 0; i < len(line); {
 		if line[i] == 0x1b {

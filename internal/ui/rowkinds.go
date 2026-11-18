@@ -1,19 +1,29 @@
 package ui
 
 import (
-	"strings"
+	"path/filepath"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func postRowKind(k core.ApprovalKind) bool { return k == core.KindReply || k == core.KindComment }
 
-func startsFromLink(it core.ApprovalItem) bool {
-	return it.Kind == core.KindCreateWorktree && (it.Param("issue") != "" || it.Param("pull_request") != "" || it.Param(core.ParamLink) != "")
+func (u *UI) RowByKind(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
+	if card.Open() && u.CardWidgets(card.ID).Look {
+		r := u.RowOf(card, it, large)
+		if r.Label == "" {
+			r.Label = uiview.RowLabel(card, it)
+		}
+		return u.Area(r.Label, func(gtx layout.Context) layout.Dimensions { return u.rowByKind(gtx, card, it, large) })(gtx)
+	}
+	return u.rowByKind(gtx, card, it, large)
 }
 
 func (u *UI) rowByKind(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
@@ -25,32 +35,59 @@ func (u *UI) rowByKind(gtx layout.Context, card core.ApprovalCard, it core.Appro
 			return spec.row(u, gtx, card, it, large)
 		}
 	case it.TeamCommit():
-		return u.teamCommitOnCard(gtx, card, it, large)
+		if u.CardWidgets(card.ID).Look {
+			return u.LookTeamCommit(gtx, card, it, large)
+		}
+		return u.TeamCommitOnCard(gtx, card, it, large)
+	case u.CardWidgets(card.ID).Look && postRowKind(it.Kind):
+		return u.LookPost(gtx, card, it, large)
+	case u.CardWidgets(card.ID).Look && it.Kind == core.KindChangeSetting:
+		return u.lookSettingRow(gtx, card, it, large)
 	default:
 		if row := kindSpecOf(it.Kind).row; row != nil {
 			return row(u, gtx, card, it, large)
 		}
+		if u.CardWidgets(card.ID).Look {
+			return u.lookRow(gtx, card, it, large)
+		}
 	}
-	return u.approvalRow(gtx, card, it, large)
+	return u.ApprovalRow(gtx, card, it, large)
 }
 
 var permissionSections = []rowSection{{name: "rule"}, {name: "why"}}
 
 var takeBackSections = []rowSection{
-	{name: "grant", lines: func(u *UI, x *rowView) []mergeLine {
-		p := x.it.Param
-		return []mergeLine{
-			factLine("who", "Who", p(core.TakeBackParamWho)),
-			factLine("what", "Now", p(core.TakeBackParamWhat)+" "+p(core.TakeBackParamWhere)+", "+p(core.TakeBackParamUntil)),
-			factLine("after", "After", "from its next call it asks: a call running now finishes"),
+	{name: "grant", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		p := x.It.Param
+		return []uiview.MergeLine{
+			uiview.FactLine("who", "Who", p(core.TakeBackParamWho)),
+			uiview.FactLine("what", "Now", p(core.TakeBackParamWhat)+" "+p(core.TakeBackParamWhere)+", "+p(core.TakeBackParamUntil)),
+			uiview.FactLine("after", "After", "from its next call it asks: a call running now finishes"),
 		}
 	}},
-	{name: "why", lines: func(u *UI, x *rowView) []mergeLine {
-		if why := x.it.Param(core.TakeBackParamWhy); why != "" {
-			return []mergeLine{factLine("why", "Why", why)}
+	{name: "why", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		if why := x.It.Param(core.TakeBackParamWhy); why != "" {
+			return []uiview.MergeLine{uiview.FactLine("why", "Why", why)}
 		}
 		return nil
 	}},
+}
+
+var folderReadSections = []rowSection{
+	{name: "grant", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		shown := x.It.Param(core.FolderReadParamShown)
+		return []uiview.MergeLine{
+			uiview.FactLine("who", "Who", u.folderReadWho()),
+			uiview.FactLine("what", "What", core.FolderReadWhat),
+			uiview.FactLine("where", "Where", core.FolderReadWhere(shown)),
+			uiview.FactLine("until", "Until", core.FolderReadUntil(shown, filepath.Base(x.It.Param(core.FolderReadParamPath)))),
+			uiview.FactLine("not", "Not", core.FolderReadNot),
+		}
+	}},
+}
+
+func (u *UI) folderReadWho() string {
+	return core.FolderReadWho(u.state.Settings.Concierge.AgentKind().Display())
 }
 
 func (u *UI) permissionWordsOf(it core.ApprovalItem) (w core.PermWords, title, page string, open core.OpenPermissions) {
@@ -74,103 +111,24 @@ func (u *UI) permissionWordsOf(it core.ApprovalItem) (w core.PermWords, title, p
 	return w, verb + " " + w.Where, core.PermissionsPage(space), open
 }
 
-func (u *UI) permissionOnCard(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
-	r := u.rowOf(card, it, large)
-	u.rowInput(gtx, card, it, r)
-	id := "card:" + string(card.Caller) + ":row:" + string(it.ID)
-	w, title, page, open := u.permissionWordsOf(it)
-	if r.settings.Clicked(gtx) {
-		u.runCommand(open)
-	}
-	who := u.cardCallee(card)
-	if _, wt, _, ok := u.state.Pane(card.Caller); ok {
-		who += " in " + wt.DisplayName()
-	}
-	if strings.HasPrefix(who, "the ") {
-		who = capitalise(who)
-	}
-	ink := theme.Text
-	if it.Off {
-		ink = theme.TextFaint
-	}
-	return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						ic, c := u.icons.checked, theme.Accent
-						if it.Off {
-							ic, c = u.icons.unchecked, theme.TextFaint
-						}
-						return r.tick.Layout(gtx, labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-							return smallIconColour(gtx, ic, 16, c)
-						}))
-					}),
-					hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return smallIconColour(gtx, u.icons.lock, 15, theme.TextDim)
-					}),
-					hspace(8),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.label(theme.FontUIMedium, theme.TextSize, ink, title)
-						l.MaxLines = 2
-						return u.area(id+":title", l.Layout)(gtx)
-					}),
-				)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 46, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.area(id+":sec:rule", func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.linkedText(gtx, id+":rule", w.Line(), page, &r.settings, id+":page", theme.TextSizeNote, theme.Text)
-								}),
-								vspace(2),
-								layout.Rigid(u.area(id+":not", u.noteColour(upperFirst(w.Not)+".", theme.TextDim))),
-							)
-						})),
-						vspace(4),
-						layout.Rigid(u.area(id+":sec:why", u.area(id+":why", u.noteColour(who+" asks: “"+it.Param("why")+"”", theme.TextDim)))),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !u.suggestShown(card, it) {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.linkSized(gtx, &r.suggest, id+":suggest", "Suggest a Change…", theme.TextSizeSmall)
-							})
-						}),
-					)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if sug := u.rowSuggestion(card, it, r, id, large, 46); sug != nil {
-					return sug(gtx)
-				}
-				return layout.Dimensions{}
-			}),
-		)
-	})
-}
-
 func (u *UI) postOnCard(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
 	var wt core.ID
 	if _, w, _, ok := u.state.Pane(card.Caller); ok {
 		wt = w.ID
 	}
-	p := u.postOf(gtx, card, it, wt, true, large)
+	p := u.PostOf(gtx, card, it, wt, true, large)
 	id := "card:" + string(card.Caller) + ":row:" + string(it.ID)
 	return layout.UniformInset(12).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.postsBody(gtx, id, []post{p})
+		return u.PostsBody(gtx, id, []shipview.Post{p})
 	})
 }
 
 func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
-	r := u.rowOf(card, it, true)
-	u.rowInput(gtx, card, it, r)
+	r := u.RowOf(card, it, true)
+	u.RowInput(gtx, card, it, r)
 	id := "card:" + string(card.Caller) + ":row:" + string(it.ID)
 	use, hasUse := card.UseRow()
-	s := u.startState(it.ID)
+	s := u.StartState(it.ID)
 	docked := !large
 	side := unit.Dp(20)
 	if docked {
@@ -180,12 +138,12 @@ func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.App
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: side, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					ic, c := u.icons.checked, theme.Accent
+					ic, c := u.icons.Checked, theme.Accent
 					if it.Off {
-						ic, c = u.icons.unchecked, theme.TextFaint
+						ic, c = u.icons.Unchecked, theme.TextFaint
 					}
-					return r.tick.Layout(gtx, labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-						return smallIconColour(gtx, ic, 16, c)
+					return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, ic, 16, c)
 					}))
 				})
 			}),
@@ -194,13 +152,13 @@ func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.App
 			}),
 		)
 	}
-	fields := u.startForm(card, it, use, hasUse, r, s, id, docked, true)
+	fields := u.StartForm(card, it, use, hasUse, r, s, id, docked, true)
 	children := make([]layout.FlexChild, 0, len(fields)+2)
 	children = append(children, layout.Rigid(head))
 	for _, f := range fields {
 		children = append(children, layout.Rigid(f))
 	}
-	if sug := u.rowSuggestion(card, it, r, id, large, side); sug != nil {
+	if sug := u.RowSuggestion(card, it, r, id, large, side); sug != nil {
 		children = append(children, layout.Rigid(sug))
 	}
 	return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

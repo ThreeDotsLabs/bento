@@ -20,16 +20,33 @@ type Keyframe struct {
 	UI    []scene.Step
 	Look  ui.Presentation
 
-	Camera Camera
-	Pull   float32
-	Stop   *Stop
-	Hand   Hand
-	Bar    Bar
-	Title  string
-	Setup  bool
+	Camera  Camera
+	Pull    float32
+	Hand    Hand
+	Bar     Bar
+	Title   string
+	GreyBar bool
+	Least   time.Duration
+	Rest    bool
+
+	Opening    bool
+	Grey       *Grey
+	Problem    int
+	Spread     float32
+	Outlines   []Outline
+	Underlines []Outline
 
 	Spec Spec
 }
+
+type Outline struct {
+	Words, Part string
+	In, Not     scene.Target
+	Top         scene.Target
+	Across      scene.Target
+}
+
+func (k Keyframe) Film() bool { return k.Opening && k.Pull == 0 || k.Grey != nil }
 
 type Seed func(*Stage)
 
@@ -39,42 +56,33 @@ type Term struct {
 	New   int
 	Box   bool
 	Input string
+	Quiet bool
+	Every time.Duration
 }
 
 type Camera struct {
 	Subject []scene.Target
 	Context []scene.Target
+	Also    []scene.Target
 	Back    float32
 	Land    []scene.Target
+	Left    scene.Target
 }
 
 const MaxZoom = 1.35
 
-type Stop struct {
-	Head, Line string
-	Anchor     scene.Target
-	At         [2]f32.Point
-	FromFoot   bool
-	Ink        bool
-	Watch      []scene.Target
-	Panel      f32.Point
-}
-
 type Hand struct {
 	Shown   bool
 	On      scene.Target
+	X       float32
 	Off     f32.Point
 	At      f32.Point
 	Pressed bool
 }
 
 type Bar struct {
-	Chapter, Chapters int
-	Step              string
-	Elapsed, Length   time.Duration
-	Speed             int
-	Clock             time.Time
-	Keycap            string
+	Keycap      string
+	KeycapUnder scene.Target
 }
 
 type Spec struct {
@@ -82,7 +90,6 @@ type Spec struct {
 	Absent []scene.Target
 	Words  []string
 	Empty  float64
-	Leader float32
 	Cut    []scene.Target
 }
 

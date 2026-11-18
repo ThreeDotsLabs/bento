@@ -20,8 +20,8 @@ type ReviewItem struct {
 }
 
 type ReviewPattern struct {
-	Glob, Is string
-	Line     int
+	Glob, Is, Command string
+	Line              int
 }
 
 type ReviewRule struct {
@@ -57,7 +57,7 @@ func (d decoder) review(n *yaml.Node) (Review, error) {
 				return nil
 			}
 			if v.Kind != yaml.SequenceNode {
-				return d.errf(v, "review.patterns must be a list of {glob, is}")
+				return d.errf(v, "review.patterns must be a list of {glob, is, command}")
 			}
 			for _, e := range v.Content {
 				p := ReviewPattern{Line: e.Line}
@@ -67,6 +67,8 @@ func (d decoder) review(n *yaml.Node) (Review, error) {
 						p.Glob, err = d.str(v, "glob")
 					case "is":
 						p.Is, err = d.str(v, "is")
+					case "command":
+						p.Command, err = d.str(v, "command")
 					default:
 						err = d.ignore(k, "review.patterns")
 					}

@@ -10,6 +10,9 @@ import (
 
 type toolScope struct {
 	space     core.ID
+	reach     map[core.ID]core.Reach
+	mounted   map[core.ID]bool
+	asked     bool
 	rank      int
 	sandboxed bool
 	others    core.WorktreesMode
@@ -34,6 +37,14 @@ func (sc toolScope) allows(spaceID core.ID) bool {
 	return sc.space == "" || sc.space == spaceID
 }
 
+func (sc toolScope) knows(spaceID core.ID) bool {
+	return sc.allows(spaceID) || sc.reach[spaceID].Know
+}
+
+func (sc toolScope) sees(spaceID core.ID) bool {
+	return sc.allows(spaceID) || sc.reach[spaceID].See
+}
+
 func (a *App) scopeOf(caller core.ID) toolScope {
 	if caller == core.CallerConcierge {
 		return allSpaces
@@ -43,7 +54,27 @@ func (a *App) scopeOf(caller core.ID) toolScope {
 		sc = allSpaces
 	}
 	sc.pane = caller
+	if sc.space != "" {
+		sc.reach = a.reachOf(sc.space)
+	}
 	return sc
+}
+
+func (a *App) reachOf(home core.ID) map[core.ID]core.Reach {
+	sp, ok := a.State.Space(home)
+	if !ok {
+		return nil
+	}
+	out := map[core.ID]core.Reach{}
+	for _, other := range a.State.Spaces {
+		if other.ID == home {
+			continue
+		}
+		if r := a.State.ReachFrom(sp, other); !r.Hidden() {
+			out[other.ID] = r
+		}
+	}
+	return out
 }
 
 func (a *App) canWrite(sc toolScope, wt core.Worktree) error {
@@ -71,6 +102,32 @@ func (a *App) rankOf(paneID core.ID) int {
 
 func (a *App) spaceRank(sp core.Space) int {
 	return sandbox.Rank(sp.Sandbox)
+}
+
+func (a *App) knownSpaces(sc toolScope) []core.Space {
+	if sc.space == "" {
+		return a.State.Spaces
+	}
+	var out []core.Space
+	for _, sp := range a.State.Spaces {
+		if sc.knows(sp.ID) {
+			out = append(out, sp)
+		}
+	}
+	return out
+}
+
+func (a *App) seenAgents(sc toolScope) []core.Agent {
+	if sc.space == "" {
+		return a.State.Agents
+	}
+	var out []core.Agent
+	for _, ag := range a.State.Agents {
+		if sc.sees(ag.SpaceID) {
+			out = append(out, ag)
+		}
+	}
+	return out
 }
 
 func (a *App) spacesIn(sc toolScope) []core.Space {
@@ -115,24 +172,38 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 		}
 		return sp, nil
 	}
+	if core.HandToolKind(it.Kind) {
+		return a.handStillInScope(sc, it)
+	}
 	switch it.Kind {
 	case core.KindCreateWorktree:
-		sp, err := space(p["space"])
-		if err != nil {
-			return err
+		sp, ok := a.State.Space(core.ID(p["space"]))
+		if !ok || !sc.knows(sp.ID) && !sc.asked {
+			return errors.New("the space is gone")
+		}
+		if a.spaceRank(sp) < sc.rank && p[core.ParamAskedBy] != "" {
+			_, wt, _, _ := a.State.Pane(sc.pane)
+			home, _, _ := a.worktreeOf(wt.ID)
+			return errors.New(a.looserWords(home, sp))
 		}
 		return a.noWriteUp(sc, a.spaceRank(sp), sp.Name+"'s agents")
 	case core.KindSendPrompt, core.KindKillAgent, core.KindRestartAgent, core.KindMoveAccount:
 		ag, ok := a.State.Agent(core.ID(p["agent"]))
-		if !ok || !sc.allows(ag.SpaceID) {
+		prompt := it.Kind == core.KindSendPrompt && sc.sees(ag.SpaceID)
+		if !ok || !sc.allows(ag.SpaceID) && !prompt {
 			return errors.New("the agent is gone")
 		}
 		if it.Kind != core.KindKillAgent && ag.PaneID != sc.pane {
 			return a.noWriteUp(sc, a.rankOf(ag.PaneID), a.tabTitle(ag.TabID))
 		}
 	case core.KindPermission, core.KindTool:
+		if it.Kind == core.KindPermission && p["where"] == "everywhere" && sc.pane != "" && sc.pane != core.CallerConcierge {
+			return errEverywhereAgents
+		}
 		_, err := space(p["space"])
 		return err
+	case core.KindSetBudget:
+		return a.budgetStillInScope(sc, it)
 	case core.KindRename, core.KindCloseTab:
 		if p["tab"] != "" {
 			if _, _, _, ok := a.tabWhere(sc, core.ID(p["tab"])); !ok {
@@ -153,9 +224,14 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 			return errors.New("the worktree is gone")
 		}
 		return a.canWrite(sc, wt)
-	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview:
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR:
 		_, err := space(p["space"])
 		return err
+	case core.KindRollback, core.KindTrackFiles, core.KindUpdateWorktree, core.KindRewriteCommits:
+		sp, _, ok := a.worktreeOf(core.ID(p[core.GitParamWorktree]))
+		if !ok || !sc.allows(sp.ID) {
+			return errors.New("the worktree is gone")
+		}
 	case core.KindSpaceFile:
 		_, err := space(p["space"])
 		return err
@@ -163,8 +239,10 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 		if p[core.ChangeParamSpace] == "" {
 			return nil
 		}
-		_, err := space(p[core.ChangeParamSpace])
-		return err
+		sp, ok := a.State.Space(core.ID(p[core.ChangeParamSpace]))
+		if !ok || !sc.sees(sp.ID) {
+			return errors.New("the space is gone")
+		}
 	case core.KindReviewRule:
 		if p["space"] != "" {
 			_, err := a.findSpace(sc, p["space"])

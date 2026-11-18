@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -243,4 +244,26 @@ func shannonEntropy(s string) float64 {
 		e -= freq * math.Log2(freq)
 	}
 	return e
+}
+
+func Hide(text string, mark func(Finding) string) (string, []Finding) {
+	rs := Default().(*ruleset)
+	var lines []Line
+	for i, l := range strings.Split(text, "\n") {
+		lines = append(lines, Line{N: i + 1, Text: l})
+	}
+	var all []found
+	for _, run := range runs(lines) {
+		all = append(all, rs.scanRun("terminal", run)...)
+	}
+	kept := withoutGenericRepeats(all)
+	var out []Finding
+	for _, f := range all {
+		if !slices.ContainsFunc(kept, func(k Finding) bool { return k.Fingerprint == f.Fingerprint && k.RuleID == f.RuleID }) || f.secret == "" || !strings.Contains(text, f.secret) {
+			continue
+		}
+		text = strings.ReplaceAll(text, f.secret, mark(f.Finding))
+		out = append(out, f.Finding)
+	}
+	return text, out
 }

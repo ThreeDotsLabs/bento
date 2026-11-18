@@ -37,12 +37,6 @@ func (a *App) regenerate(now time.Time, ev core.RegenerateRequested) {
 		a.apply(now, core.RegenDone{CardID: card.ID, Label: ev.Label, Result: core.RegenResult{Proposal: card.Proposal, Err: "the worktree is gone"}})
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), regenFor)
-	if a.regenRuns == nil {
-		a.regenRuns = map[string]context.CancelFunc{}
-	}
-	key := regenKey(card.ID, ev.Label)
-	a.regenRuns[key] = cancel
 	run := regenRun{sp: sp, dir: expandHome(a.Files, wt.Path), label: label, pins: regenPins(card), proposal: card.Proposal}
 	if sp.Sandbox.Type == core.SandboxMac {
 		run.mac = a.macStart(sp, sandbox.KindVerify)
@@ -50,7 +44,36 @@ func (a *App) regenerate(now time.Time, ev core.RegenerateRequested) {
 	if sp.Sandbox.Type.Containers() {
 		run.container = a.regenStart(sp, wt)
 	}
+	if !label.Team || run.sandboxed() {
+		a.startRegen(card.ID, ev.Label, run)
+		return
+	}
 	cardID, labelIdx := card.ID, ev.Label
+	sc := label.Script()
+	ask := a.withScript(now, sp, sc, "Regenerate in "+wt.DisplayName(), wt.ID, func(now time.Time, ok bool) {
+		card, found := a.State.Card(cardID)
+		if r, waits := a.State.RegenOf(card, labelIdx); !found || !waits || !r.Running || card.Proposal != run.proposal {
+			return
+		}
+		if !ok {
+			a.apply(now, core.RegenDone{CardID: cardID, Label: labelIdx, Result: core.RegenResult{Proposal: run.proposal,
+				Err: "you answered Don't Allow for " + sp.Name + "'s " + sc.Words()}})
+			return
+		}
+		a.startRegen(cardID, labelIdx, run)
+	})
+	if ask != "" {
+		a.apply(now, core.RegenDone{CardID: cardID, Label: labelIdx, Result: core.RegenResult{Running: true, Asking: true, Proposal: run.proposal}})
+	}
+}
+
+func (a *App) startRegen(cardID core.ID, label int, run regenRun) {
+	ctx, cancel := context.WithTimeout(context.Background(), regenFor)
+	if a.regenRuns == nil {
+		a.regenRuns = map[string]context.CancelFunc{}
+	}
+	key := regenKey(cardID, label)
+	a.regenRuns[key] = cancel
 	a.background(func() {
 		var res core.RegenResult
 		if !crash.Guard("regenerating", func() { res = a.runRegen(ctx, run) }) {
@@ -63,7 +86,7 @@ func (a *App) regenerate(now time.Time, ev core.RegenerateRequested) {
 		cancel()
 		a.post(func() {
 			delete(a.regenRuns, key)
-			a.apply(a.now(), core.RegenDone{CardID: cardID, Label: labelIdx, Result: res})
+			a.apply(a.now(), core.RegenDone{CardID: cardID, Label: label, Result: res})
 		})
 	})
 }
@@ -82,6 +105,11 @@ type regenRun struct {
 	proposal  int
 	mac       *sandboxStart
 	container *sandboxStart
+}
+
+func (r regenRun) sandboxed() bool {
+	t := r.sp.Sandbox.Type
+	return t == core.SandboxMac && r.mac != nil || t.Containers() && r.container != nil
 }
 
 func (a *App) regenStart(sp core.Space, wt core.Worktree) *sandboxStart {

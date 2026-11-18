@@ -727,24 +727,32 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 		done.onErr(errors.New("the space is gone"))
 		return
 	}
-	dir, name := expandPath(a.Files, sp.Path), it.Param("name")
+	name := it.Param("name")
 	l, err := github.ParseLink(it.Param("remote"))
 	if err != nil {
 		done.onErr(err)
 		return
 	}
+	a.addRemoteTo(sp, name, l.Repo, it.Param(core.AddRemoteParamURL), func(err error, facts string) {
+		if err != nil {
+			done(rowResult{Err: err, Facts: facts})
+			return
+		}
+		done(rowResult{Out: map[string]string{"remote": name}})
+	})
+}
+
+func (a *App) addRemoteTo(sp core.Space, name string, repo github.Repo, staged string, done func(err error, facts string)) {
+	dir := expandPath(a.Files, sp.Path)
 	a.background(func() {
 		ssh := false
 		if u, err := a.remoteURLOf(dir, "origin"); err == nil {
 			ssh = isSSH(u)
 		}
-		url := a.cloneURL(l.Repo, ssh)
-		if staged := it.Param(core.AddRemoteParamURL); staged != "" {
-			url = staged
-		}
+		url := cmp.Or(staged, a.cloneURL(repo, ssh))
 		var err error
 		if have, gerr := a.remoteRepo(dir, name); gerr == nil {
-			if !sameRepo(have, l.Repo) {
+			if !sameRepo(have, repo) {
 				err = fmt.Errorf("%s has a remote %s already, for %s", sp.Name, name, have)
 			}
 		} else {
@@ -758,13 +766,7 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 			}
 			facts = sp.Name + "'s remotes now: " + cmp.Or(strings.Join(list, ", "), "none")
 		}
-		a.post(func() {
-			if err != nil {
-				done(rowResult{Err: err, Facts: facts})
-				return
-			}
-			done(rowResult{Out: map[string]string{"remote": name}})
-		})
+		a.post(func() { done(err, facts) })
 	})
 }
 

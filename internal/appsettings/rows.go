@@ -49,24 +49,80 @@ func (e Effect) Line() string {
 	return ""
 }
 
+type Reach int
+
+const (
+	NoReach Reach = iota
+	ForYou
+	EverySpace
+)
+
+var everySpace = []string{
+	"review.rules.", "review.signals.", "review.channels",
+	"worktrees.fetch_main", "worktrees.merge_prompt",
+	"sandboxing.",
+	"github.viewed_sync",
+	"usage.budget", "usage.rules.", "usage.while",
+}
+
+func reachOf(key string) Reach {
+	for _, k := range everySpace {
+		if key == k || strings.HasSuffix(k, ".") && strings.HasPrefix(key, k) || strings.HasPrefix(key, k+".") {
+			return EverySpace
+		}
+	}
+	return ForYou
+}
+
 type Choice struct {
 	Value, Label string
 }
 
 type Row struct {
-	Key      string
-	Page     string
-	Label    string
-	Group    string
-	Help     string
-	Type     Type
-	Choices  []Choice
-	Min, Max float64
-	Effect   Effect
-	change   func(r Row, old, new string) Direction
-	get      func(s *core.State, key string) string
-	set      func(s *core.State, key, v string) (core.Command, error)
-	each     func(s *core.State) map[string]string
+	Key        string
+	Page       string
+	Label      string
+	Group      string
+	Help       string
+	Type       Type
+	Choices    []Choice
+	Min, Max   float64
+	Effect     Effect
+	Reach      Reach
+	AlwaysAsks bool
+	CardLine   string
+	cardLine   func(v string) string
+	change     func(r Row, old, new string) Direction
+	get        func(s *core.State, key string) string
+	set        func(s *core.State, key, v string) (core.Command, error)
+	each       func(s *core.State) map[string]string
+	words      func(v string) (string, bool)
+	choices    func(s *core.State, key string) []Choice
+}
+
+func (r Row) CardLineOf(v string) string {
+	if r.cardLine != nil {
+		return r.cardLine(v)
+	}
+	return r.CardLine
+}
+
+func (r Row) ChoicesOn(s *core.State, key string) []Choice {
+	if r.choices != nil {
+		return r.choices(s, key)
+	}
+	return r.Choices
+}
+
+func (r Row) ValuesOn(s *core.State, key string) []string {
+	if r.choices == nil {
+		return r.Values()
+	}
+	var out []string
+	for _, c := range r.choices(s, key) {
+		out = append(out, c.Value)
+	}
+	return out
 }
 
 func (r Row) Values() []string {
@@ -87,6 +143,11 @@ func (r Row) ValueLabel(v string) string {
 	for _, c := range r.Choices {
 		if c.Value == v {
 			return c.Label
+		}
+	}
+	if r.words != nil {
+		if w, ok := r.words(v); ok {
+			return w
 		}
 	}
 	if r.Type == Switch {
@@ -158,10 +219,9 @@ func Refused(key string) (Unreachable, bool) {
 }
 
 var Unreached = []Unreachable{
-	{Key: "concierge.*", Page: "Concierge", Why: "Settings › Concierge sets how the Concierge starts and what it may do: it never changes its own access, only you do there."},
-	{Key: "beta.*", Page: "Beta", Why: "Settings › Beta turns features on and off: only you switch them there."},
+	{Key: "concierge.*", Page: "Concierge", Why: "Settings › Concierge sets how the Concierge starts and what it may do, and its rows under " + core.AgentsGroupLabel + " (" + core.AgentTabsCanLabel + ": Nothing, Read or Read and ask; " + core.TerminalsLabel + ") what agents in tabs may do: neither changes its own access, only you do there."},
 	{Key: "permissions.everywhere.*", Page: "Permissions", Why: "Settings › Permissions › Every agent in every space is set by you there; a space's own permissions are proposed with propose_permission."},
-	{Key: "accounts.*", Page: "Accounts", HandOnly: true, Why: "Settings › Accounts holds your sign-ins and keys: you add, test and pick them there, and their secrets never reach an agent."},
+	{Key: "accounts.*", Page: "Accounts", HandOnly: true, Why: "Settings › Accounts holds your sign-ins and keys: you sign an account in, paste, replace or test its key there, and no agent holds a credential. What an account is and where its key comes from (a script, a variable, a file) is a row, mac_account.<name>, and which account new agents start with is default_account.<agent> (get_settings)."},
 	{Key: "github.sign_in", Page: "GitHub", HandOnly: true, Why: "Settings › GitHub › Sign In to GitHub… is your own sign-in, made in your browser."},
 	{Key: "mcp.*", Page: "MCP Sign-ins", HandOnly: true, Why: "Settings › MCP Sign-ins holds the servers' sign-ins and keys and the commands that get them: you sign in there."},
 }

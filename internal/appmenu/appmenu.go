@@ -196,8 +196,6 @@ var watchDemo struct {
 
 const WatchDemoTitle = "Watch the Demo"
 
-const BetaWord = "Beta"
-
 func AddHelp(fn func()) {
 	watchDemo.Lock()
 	watchDemo.fn = fn
@@ -205,12 +203,35 @@ func AddHelp(fn func()) {
 	addHelp()
 }
 
-func ShowWatchDemo(shown bool) { showWatchDemo(shown) }
-
 func watchDemoChosen() {
 	watchDemo.Lock()
 	fn := watchDemo.fn
 	watchDemo.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var setUp struct {
+	sync.Mutex
+	fn func()
+}
+
+const SetUpTitle = "Set Up bento with the Concierge…"
+
+func AddSetUp(fn func()) {
+	setUp.Lock()
+	setUp.fn = fn
+	setUp.Unlock()
+	addSetUp()
+}
+
+func SetSetUp(why string) { setSetUp(why) }
+
+func setUpChosen() {
+	setUp.Lock()
+	fn := setUp.fn
+	setUp.Unlock()
 	if fn != nil {
 		crash.Go("running a menu action", fn)
 	}

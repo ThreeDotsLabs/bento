@@ -16,15 +16,16 @@ import (
 )
 
 type commentArg struct {
-	Space   string     `json:"space"`
-	Number  int        `json:"number"`
-	Body    string     `json:"body"`
-	Thread  string     `json:"thread"`
-	Resolve bool       `json:"resolve"`
-	ReplyTo string     `json:"reply_to"`
-	Review  *reviewArg `json:"review"`
-	On      string     `json:"on"`
-	Ref     string     `json:"ref"`
+	Space       string     `json:"space"`
+	Number      int        `json:"number"`
+	Body        string     `json:"body"`
+	Thread      string     `json:"thread"`
+	Resolve     bool       `json:"resolve"`
+	ReplyTo     string     `json:"reply_to"`
+	Review      *reviewArg `json:"review"`
+	Attachments []string   `json:"attachments"`
+	On          string     `json:"on"`
+	Ref         string     `json:"ref"`
 }
 
 func checkOn(it commentArg) error {
@@ -48,11 +49,12 @@ func checkOn(it commentArg) error {
 type reviewArg struct {
 	Event    string `json:"event"`
 	Comments []struct {
-		Path      string `json:"path"`
-		Line      int    `json:"line"`
-		StartLine int    `json:"start_line"`
-		Side      string `json:"side"`
-		Body      string `json:"body"`
+		Path        string   `json:"path"`
+		Line        int      `json:"line"`
+		StartLine   int      `json:"start_line"`
+		Side        string   `json:"side"`
+		Body        string   `json:"body"`
+		Attachments []string `json:"attachments"`
 	} `json:"comments"`
 }
 
@@ -79,13 +81,19 @@ func (a *App) comment(ctx context.Context, caller concierge.Caller, t concierge.
 	}
 	var seen []commentSeen
 	var token string
+	var files gitPlace
 	var err error
 	if lerr := a.onLoop(ctx, func() {
 		if err = a.notAnAgentTab(caller); err != nil {
 			return
 		}
 		token = a.currentToken()
-		seen, err = a.commentSeen(a.scopeOf(caller.ID), args.Items)
+		if seen, err = a.commentSeen(a.scopeOf(caller.ID), args.Items); err != nil {
+			return
+		}
+		if hasAttachments(args.Items) {
+			files, err = a.gitPlaceOf(a.scopeOf(caller.ID), "")
+		}
 	}); lerr != nil {
 		return nil, lerr
 	}
@@ -96,6 +104,9 @@ func (a *App) comment(ctx context.Context, caller concierge.Caller, t concierge.
 	for i, it := range args.Items {
 		row, err := a.commentRow(ctx, token, it, seen[i])
 		if err != nil {
+			return nil, fmt.Errorf("item %d: %w", i+1, err)
+		}
+		if err := a.attachToPost(&row, it, files); err != nil {
 			return nil, fmt.Errorf("item %d: %w", i+1, err)
 		}
 		row.Replaces = strings.TrimSpace(it.Ref)
@@ -449,16 +460,28 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
-	body := core.FillSha(p["body"], sha)
-	if quote := p[core.CommentParamQuote]; quote != "" {
-		body = core.QuotedReply(quote, body)
+	pt, err := a.postTextsOf(it)
+	if err != nil {
+		done.onErr(err)
+		return
 	}
+	body := core.FillSha(p["body"], sha)
+	quote := p[core.CommentParamQuote]
 	c := a.client(token)
 	space := core.ID(p["space"])
 	a.background(func() {
+		texts := map[string]string{"body": body}
+		err := pt.place(a, context.Background(), c, repo, texts)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		u, err := c.IssueComment(ctx, repo, n, body)
+		var u string
+		if err == nil {
+			body := texts["body"]
+			if quote != "" {
+				body = core.QuotedReply(quote, body)
+			}
+			u, err = c.IssueComment(ctx, repo, n, body)
+		}
 		a.post(func() {
 			a.postedOn(space, n)
 			if err != nil {
@@ -480,13 +503,24 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 	n, _ := strconv.Atoi(p["number"])
 	thread, body, resolve := p["thread"], core.FillSha(p["body"], sha), p["resolve"] == "true"
 	went := it.Went(core.PostedReply)
+	pt, err := a.postTextsOf(it)
+	if err != nil && !went {
+		done.onErr(err)
+		return
+	}
+	repo, _ := a.repoParam(p)
 	c := a.client(token)
 	space := core.ID(p["space"])
 	a.background(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
 		var err error
 		if !went {
+			texts := map[string]string{"body": body}
+			err = pt.place(a, context.Background(), c, repo, texts)
+			body = texts["body"]
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if !went && err == nil {
 			if _, err = c.Reply(ctx, thread, "", body); err == nil {
 				a.post(func() { a.markPosted(it.ID, core.PostedReply) })
 			}
@@ -527,6 +561,11 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
+	pt, err := a.postTextsOf(it)
+	if err != nil {
+		done.onErr(err)
+		return
+	}
 	count, _ := strconv.Atoi(p[core.ReviewParamComments])
 	drafts := make([]github.ReviewDraft, 0, count)
 	for i := range count {
@@ -539,9 +578,20 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 	c := a.client(token)
 	space := core.ID(p["space"])
 	a.background(func() {
+		texts := map[string]string{"body": body}
+		for i, d := range drafts {
+			texts[core.ReviewCommentKey(i, "body")] = d.Body
+		}
+		err := pt.place(a, context.Background(), c, repo, texts)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
-		u, err := c.PostReview(ctx, repo, n, event, body, drafts)
+		var u string
+		if err == nil {
+			for i := range drafts {
+				drafts[i].Body = texts[core.ReviewCommentKey(i, "body")]
+			}
+			u, err = c.PostReview(ctx, repo, n, event, texts["body"], drafts)
+		}
 		a.post(func() {
 			a.postedOn(space, n)
 			if err != nil {

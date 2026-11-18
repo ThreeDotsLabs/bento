@@ -30,8 +30,8 @@ func (u *UI) contain(gtx layout.Context, name string, w layout.Widget) layout.Di
 	if path := u.rec.Path(); path != "" {
 		msg += " The details are in " + path + "."
 	}
-	return u.area("broken:"+name, func(gtx layout.Context) layout.Dimensions {
-		u.emptyHint(gtx, msg)
+	return u.Area("broken:"+name, func(gtx layout.Context) layout.Dimensions {
+		u.EmptyHint(gtx, msg)
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	})(gtx)
 }

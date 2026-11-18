@@ -8,6 +8,8 @@ import (
 	"gioui.org/op"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const pulseFrame = 50 * time.Millisecond
@@ -23,7 +25,7 @@ func pulseLevel(since time.Duration, reduce bool) float32 {
 	return float32((1 + math.Cos(2*math.Pi*phase)) / 2)
 }
 
-func (u *UI) pingPulse(gtx layout.Context, p core.Ping) float32 {
+func (u *UI) PingPulse(gtx layout.Context, p core.Ping) float32 {
 	if u.state.Settings.PulseOff {
 		return 0
 	}
@@ -50,12 +52,12 @@ func (u *UI) pulseOf(gtx layout.Context, s core.Status, match func(core.Agent) b
 		if !ok || !match(ag) {
 			continue
 		}
-		level = max(level, u.pingPulse(gtx, p))
+		level = max(level, u.PingPulse(gtx, p))
 	}
 	return level
 }
 
-func (u *UI) agentPulse(id core.ID, s core.Status) func(layout.Context) float32 {
+func (u *UI) AgentPulse(id core.ID, s core.Status) func(layout.Context) float32 {
 	return func(gtx layout.Context) float32 {
 		return u.pulseOf(gtx, s, func(a core.Agent) bool { return a.ID == id })
 	}
@@ -67,24 +69,37 @@ func (u *UI) tabPulse(tabID core.ID, s core.Status) func(layout.Context) float32
 	}
 }
 
-func (u *UI) worktreePulse(wtID core.ID, s core.Status) func(layout.Context) float32 {
+func (u *UI) WorktreePulse(wtID core.ID, s core.Status) func(layout.Context) float32 {
 	return func(gtx layout.Context) float32 {
 		return u.pulseOf(gtx, s, func(a core.Agent) bool { return a.WorktreeID == wtID })
 	}
 }
 
-func (u *UI) spacePulse(spID core.ID, s core.Status) func(layout.Context) float32 {
+func (u *UI) SpacePulse(spID core.ID, s core.Status) func(layout.Context) float32 {
 	return func(gtx layout.Context) float32 {
 		return u.pulseOf(gtx, s, func(a core.Agent) bool { return a.SpaceID == spID })
 	}
 }
 
-func (u *UI) conciergePulse(gtx layout.Context) float32 {
+func (u *UI) ConciergePulse(gtx layout.Context) float32 {
 	var level float32
 	for _, p := range u.state.Pings {
 		if p.Concierge {
-			level = max(level, u.pingPulse(gtx, p))
+			level = max(level, u.PingPulse(gtx, p))
 		}
 	}
 	return level
+}
+
+func (u *UI) PulsedDot(gtx layout.Context, s core.Status, none bool, of uiview.PulseOf) layout.Dimensions {
+	var level float32
+	switch {
+	case of.Agent != "":
+		level = u.pulseOf(gtx, s, func(a core.Agent) bool { return a.ID == of.Agent })
+	case of.Worktree != "":
+		level = u.pulseOf(gtx, s, func(a core.Agent) bool { return a.WorktreeID == of.Worktree })
+	case of.Space != "":
+		level = u.pulseOf(gtx, s, func(a core.Agent) bool { return a.SpaceID == of.Space })
+	}
+	return u.dotPulsing(gtx, s, none, theme.Dot, level)
 }

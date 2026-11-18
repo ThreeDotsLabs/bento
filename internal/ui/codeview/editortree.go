@@ -1,0 +1,507 @@
+package codeview
+
+import (
+	"cmp"
+	"fmt"
+	"path"
+	"slices"
+	"sort"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"gioui.org/layout"
+	"gioui.org/unit"
+	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+func (u *CodeView) SpacesFileHost(inGroup bool, depth int8) uiview.FileHost {
+	indent := theme.PadSmall + theme.Indent*2 + unit.Dp(depth)*theme.Indent
+	if inGroup {
+		indent += theme.Indent
+	}
+	return uiview.FileHost{Area: uiview.AreaSpaces, Sel: u.SpacesSelFileRef(), Indent: indent}
+}
+
+func (u *CodeView) WindowFileHost() uiview.FileHost {
+	return uiview.FileHost{Area: uiview.AreaFiles, Sel: &u.FilesSelFile, Indent: theme.Pad, Key: "window-"}
+}
+
+func (u *CodeView) FileTreeOf(wt core.ID) (*uiview.FileTree, bool) {
+	if u.EditorSrc() == nil {
+		return nil, false
+	}
+	paths, version, ok := u.EditorSrc().FileList(wt)
+	if !ok {
+		return nil, false
+	}
+	if u.FileTrees == nil {
+		u.FileTrees = map[core.ID]*uiview.FileTree{}
+	}
+	var empty []string
+	if src, ok := u.EditorSrc().(interface{ EmptyDirs(core.ID) []string }); ok {
+		empty = src.EmptyDirs(wt)
+	}
+	t, have := u.FileTrees[wt]
+	if have && t.Version == version && t.Children != nil && slices.Equal(t.Empty, empty) {
+		return t, true
+	}
+	t = &uiview.FileTree{Version: version, Children: map[string][]uiview.TreeEntry{}, Files: map[string]bool{}, Dirs: map[string]bool{}, Empty: empty, Ignored: map[string]bool{}}
+	add := func(p string, isDir, ignored bool) {
+		dir := ""
+		rest := p
+		for {
+			i := strings.IndexByte(rest, '/')
+			if i < 0 && !isDir {
+				if !t.Files[p] {
+					t.Files[p] = true
+					t.Ignored[p] = ignored
+					t.Children[dir] = append(t.Children[dir], uiview.TreeEntry{Name: rest, Path: p, Ignored: ignored})
+				}
+				return
+			}
+			name := rest
+			if i >= 0 {
+				name = rest[:i]
+			}
+			sub := name
+			if dir != "" {
+				sub = dir + "/" + name
+			}
+			if !t.Dirs[sub] {
+				t.Dirs[sub] = true
+				t.Ignored[sub] = ignored
+				t.Children[dir] = append(t.Children[dir], uiview.TreeEntry{Name: name, Path: sub, Dir: true, Ignored: ignored})
+			}
+			if i < 0 {
+				return
+			}
+			dir, rest = sub, rest[i+1:]
+		}
+	}
+	for _, p := range paths {
+		add(p, false, false)
+	}
+	for _, d := range empty {
+		add(d, true, false)
+	}
+	if src, ok := u.EditorSrc().(uiview.IgnoredSource); ok {
+		for _, p := range src.IgnoredFiles(wt) {
+			dir := strings.HasSuffix(p, "/")
+			add(strings.TrimSuffix(p, "/"), dir, true)
+		}
+	}
+	for dir := range t.Children {
+		es := t.Children[dir]
+		sort.SliceStable(es, func(i, j int) bool {
+			if es[i].Dir != es[j].Dir {
+				return es[i].Dir
+			}
+			return compareNames(es[i].Name, es[j].Name) < 0
+		})
+	}
+	u.FileTrees[wt] = t
+	return t, true
+}
+
+func compareNames(a, b string) int {
+	x, y := a, b
+	for x != "" && y != "" {
+		if dx, dy := digitRun(x), digitRun(y); dx > 0 && dy > 0 {
+			nx, ny := strings.TrimLeft(x[:dx], "0"), strings.TrimLeft(y[:dy], "0")
+			if c := cmp.Compare(len(nx), len(ny)); c != 0 {
+				return c
+			}
+			if c := strings.Compare(nx, ny); c != 0 {
+				return c
+			}
+			x, y = x[dx:], y[dy:]
+			continue
+		}
+		rx, sx := utf8.DecodeRuneInString(x)
+		ry, sy := utf8.DecodeRuneInString(y)
+		if c := cmp.Compare(unicode.ToLower(rx), unicode.ToLower(ry)); c != 0 {
+			return c
+		}
+		x, y = x[sx:], y[sy:]
+	}
+	if c := cmp.Compare(len(x), len(y)); c != 0 {
+		return c
+	}
+	return strings.Compare(a, b)
+}
+
+func digitRun(s string) int {
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i
+}
+
+func (u *CodeView) loadIgnoredDir(wt core.ID, dir string) {
+	if src, ok := u.EditorSrc().(uiview.IgnoredSource); ok {
+		src.LoadIgnoredDir(wt, dir)
+	}
+}
+
+type OpenDirs struct {
+	Open map[string]bool
+	Gen  uint64
+}
+
+func (d *OpenDirs) Is(key string) bool { return d.Open[key] }
+
+func (d *OpenDirs) Set(key string, open bool) {
+	if d.Open[key] == open {
+		return
+	}
+	if d.Open == nil {
+		d.Open = map[string]bool{}
+	}
+	if open {
+		d.Open[key] = true
+	} else {
+		delete(d.Open, key)
+	}
+	d.Gen++
+}
+
+type FlatFiles struct {
+	tree *uiview.FileTree
+	gen  uint64
+	rows []uiview.FileRow
+}
+
+func (u *CodeView) FileRows(rows []uiview.TreeRow, sp *core.Space, idx int, wt *core.Worktree) []uiview.TreeRow {
+	if !u.FilesOpen()[wt.ID] {
+		return rows
+	}
+	f, ok := u.TreeFilters()["spaces:"+string(wt.ID)]
+	if !ok || !f.Open {
+		return u.AllFileRows(rows, sp, idx, wt)
+	}
+	rows = append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Filter: true}})
+	if !f.Active() {
+		return u.AllFileRows(rows, sp, idx, wt)
+	}
+	rows = u.FilteredFileRows(rows, sp, idx, wt, f)
+	return append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Foot: true}})
+}
+
+func (u *CodeView) AllFileRows(rows []uiview.TreeRow, sp *core.Space, idx int, wt *core.Worktree) []uiview.TreeRow {
+	t, ok := u.FileTreeOf(wt.ID)
+	if !ok {
+		return append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &uiview.FileRow{Loading: true}})
+	}
+	flat := u.FlatFiles[wt.ID]
+	if flat == nil || flat.tree != t || flat.gen != u.DirOpen.Gen {
+		flat = &FlatFiles{tree: t, gen: u.DirOpen.Gen}
+		var walk func(dir string, depth int)
+		walk = func(dir string, depth int) {
+			for _, e := range t.Children[dir] {
+				flat.rows = append(flat.rows, uiview.FileRow{Path: e.Path, Name: e.Name, Dir: e.Dir, Depth: depth, Ignored: e.Ignored})
+				if e.Dir && u.DirOpen.Is(uiview.DirKey(wt.ID, e.Path)) {
+					if e.Ignored {
+						u.loadIgnoredDir(wt.ID, e.Path)
+					}
+					walk(e.Path, depth+1)
+				}
+			}
+		}
+		walk("", 0)
+		if u.FlatFiles == nil {
+			u.FlatFiles = map[core.ID]*FlatFiles{}
+		}
+		u.FlatFiles[wt.ID] = flat
+	}
+	rows = slices.Grow(rows, len(flat.rows))
+	for i := range flat.rows {
+		rows = append(rows, uiview.TreeRow{Space: sp, Index: idx, Worktree: wt, File: &flat.rows[i]})
+	}
+	return rows
+}
+
+func (u *CodeView) fileStatus(wt core.ID, p string) gitdiff.Kind {
+	if u.Changes() == nil {
+		return ""
+	}
+	ch, ok := u.Changes().Changes(wt)
+	if !ok {
+		return ""
+	}
+	for _, f := range ch.Files {
+		if f.Path == p {
+			return f.Kind
+		}
+	}
+	return ""
+}
+
+func (u *CodeView) FileStatusForTest(wt core.ID, p string) string { return string(u.fileStatus(wt, p)) }
+
+func (u *CodeView) DirChangedForTest(wt core.ID, dir string) bool { return u.dirChanged(wt, dir) }
+
+func (u *CodeView) FileIgnoredForTest(wt core.ID, p string) bool {
+	t, ok := u.FileTreeOf(wt)
+	return ok && t.Ignored[p]
+}
+
+func statusColour(k gitdiff.Kind) (kit.Colour, bool) {
+	switch k {
+	case gitdiff.Modified, gitdiff.Renamed, gitdiff.Unmerged:
+		return theme.TreeModified, true
+	case gitdiff.Added, gitdiff.Untracked:
+		return theme.TreeAdded, true
+	case gitdiff.Deleted:
+		return theme.Danger, true
+	}
+	return kit.Colour{}, false
+}
+
+func (u *CodeView) dirChanged(wt core.ID, dir string) bool {
+	if u.Changes() == nil {
+		return false
+	}
+	ch, ok := u.Changes().Changes(wt)
+	if !ok {
+		return false
+	}
+	prefix := dir + "/"
+	for _, f := range ch.Files {
+		if strings.HasPrefix(f.Path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *CodeView) ToggleFiles(wt core.ID) {
+	u.SetFilesOpen(wt, !u.FilesOpen()[wt])
+	if !u.FilesOpen()[wt] && strings.HasPrefix(*u.SpacesSelFileRef(), string(wt)+"\x00") {
+		*u.SpacesSelFileRef() = ""
+	}
+}
+
+func (u *CodeView) ToggleDir(wt core.ID, dir string) {
+	u.DirOpen.Set(uiview.DirKey(wt, dir), !u.DirOpen.Is(uiview.DirKey(wt, dir)))
+}
+
+func (u *CodeView) RevealFile(wt core.ID, p string) {
+	if !u.FilesOpen()[wt] || path.IsAbs(p) {
+		return
+	}
+	dir := path.Dir(p)
+	for dir != "." && dir != "/" {
+		u.DirOpen.Set(uiview.DirKey(wt, dir), true)
+		dir = path.Dir(dir)
+	}
+	*u.SpacesSelFileRef() = uiview.DirKey(wt, p)
+}
+
+func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions {
+	wt := r.Worktree
+	f := r.File
+	indent := h.Indent + theme.Indent*unit.Dp(f.Depth)
+	if f.Filter || f.Foot {
+		return u.LayoutSpacesFilterRow(gtx, r, h)
+	}
+	if f.Loading {
+		return layout.Inset{Left: indent + theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = gtx.Dp(theme.RowHeight)
+			return layout.W.Layout(gtx, kit.Labelled(h.Key+"files-loading:"+r.Space.Name+"/"+wt.DisplayName(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "listing files…").Layout))
+		})
+	}
+	kind := "file"
+	if f.Dir {
+		kind = "dir"
+	}
+	id := fmt.Sprintf("%s%s:%s/%s/%s", h.Key, kind, r.Space.Name, wt.DisplayName(), f.Path)
+	click, menu := u.RowWidgets(core.ID(h.Key + uiview.DirKey(wt.ID, f.Path)))
+	clicked := click.Clicked(gtx)
+	_, pressed := u.PressedNow(gtx, click)
+	if pressed || (clicked && !uiview.EndedPress(gtx, click)) {
+		presses := 1
+		if pressed {
+			presses = u.PressCount(gtx, id)
+		}
+		*h.Sel = uiview.DirKey(wt.ID, f.Path)
+		switch {
+		case f.Dir && presses%2 == 0:
+			u.FocusToolWindowOf(gtx, h.Area)
+		case f.Dir:
+			u.ToggleDir(wt.ID, f.Path)
+			u.FocusToolWindowOf(gtx, h.Area)
+		case presses >= 2:
+			u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true})
+			u.SetFocusArea(uiview.AreaPane)
+			u.SetRefocus()
+		default:
+			u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path})
+			u.FocusToolWindowOf(gtx, h.Area)
+		}
+	}
+	selected := *h.Sel == uiview.DirKey(wt.ID, f.Path)
+	nameColour := theme.Text
+	var badge string
+	if f.Ignored {
+		nameColour = theme.TextDim
+	} else if f.Dir {
+		if u.dirChanged(wt.ID, f.Path) {
+			nameColour = theme.TreeModified
+		}
+	} else if c, ok := statusColour(u.fileStatus(wt.ID, f.Path)); ok {
+		nameColour = c
+	} else if u.EditorSrc() != nil && u.EditorSrc().Untracked(wt.ID, f.Path) {
+		nameColour = theme.TreeAdded
+	}
+	open := false
+	for _, t := range u.State().EditorTabs(wt.ID) {
+		if t.Active().Path == f.Path {
+			open = true
+		}
+	}
+	return menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, click, id, selected, u.FocusArea() == h.Area, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !f.Dir {
+							return layout.Spacer{Width: theme.IconChevron}.Layout(gtx)
+						}
+						ic := u.Icons().Collapsed
+						if u.DirOpen.Is(uiview.DirKey(wt.ID, f.Path)) || f.ForcedOpen {
+							ic = u.Icons().Expanded
+						}
+						return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+					}),
+					kit.Hspace(theme.PadSmall),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if f.Dir {
+							return kit.SmallIconColour(gtx, u.Icons().Folder, theme.IconInline, theme.TextDim)
+						}
+						return u.FileIcon(id, f.Path, theme.IconInline)(gtx)
+					}),
+					kit.Hspace(theme.PadSmall+2),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						if u.RenamingFile(h.Key, core.ID(uiview.DirKey(wt.ID, f.Path))) {
+							return u.LayoutRenameEditor(gtx, "rename:"+id)
+						}
+						return uiview.DrawMarked(gtx, u.Label(theme.FontUI, theme.TextSize, nameColour, f.Name), f.Marks)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if badge == "" {
+							return layout.Dimensions{}
+						}
+						return u.Label(theme.FontUI, theme.TextSizeSmall, nameColour, badge).Layout(gtx)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if f.Dir {
+							return layout.Dimensions{}
+						}
+						return u.TreeFileComments(gtx, wt.ID, f.Path)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !open {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "open").Layout)
+					}),
+				)
+			})
+		})
+	}, func() []menus.MenuItem { return u.FileRowMenu(h.Key, *wt, *f) })
+}
+
+func (u *CodeView) FoldFileRow(r uiview.TreeRow, expand bool, sel *string) bool {
+	wt, f := r.Worktree.ID, r.File
+	if f.Loading {
+		return expand
+	}
+	open := f.Dir && u.DirOpen.Is(uiview.DirKey(wt, f.Path))
+	switch {
+	case f.Dir && expand && !open:
+		u.ToggleDir(wt, f.Path)
+	case f.Dir && expand:
+		if t, ok := u.FileTreeOf(wt); ok && len(t.Children[f.Path]) > 0 {
+			*sel = uiview.DirKey(wt, t.Children[f.Path][0].Path)
+		}
+	case expand:
+	case open:
+		u.ToggleDir(wt, f.Path)
+	default:
+		parent := path.Dir(f.Path)
+		if parent == "." {
+			return false
+		}
+		*sel = uiview.DirKey(wt, parent)
+	}
+	return true
+}
+
+func (u *CodeView) OpenFileRow(r uiview.TreeRow) bool {
+	f := r.File
+	switch {
+	case f == nil || f.Loading || f.Filter || f.Foot:
+		return false
+	case f.Dir:
+		u.ToggleDir(r.Worktree.ID, f.Path)
+		return true
+	}
+	u.Sink().Push(core.OpenFile{WorktreeID: r.Worktree.ID, Path: f.Path})
+	u.SetFocusArea(uiview.AreaPane)
+	u.SetRefocus()
+	return true
+}
+
+func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) []menus.MenuItem {
+	rename := menus.MenuItem{Id: "tree-rename", Label: "Rename", Hint: u.Hint(keymap.RenameFile), Action: func() { u.StartFileRename(host, wt.ID, f.Path) }}
+	del := menus.MenuItem{Id: "tree-delete", Label: "Delete", Hint: u.Hint(keymap.DeleteTreeFiles), Danger: true, Action: func() { u.DeleteTreeRow(host, wt.ID, f.Path) }}
+	paste := menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, f.Path)) }}
+	create := u.NewMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
+	if f.Dir {
+		return []menus.MenuItem{
+			create,
+			menus.Separator(),
+			u.ShellHereItem(wt, f.Path),
+			u.FinderItem(wt, f.Path),
+			{Id: "dir-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
+			rename,
+			paste,
+			menus.Separator(),
+			del,
+		}
+	}
+	return []menus.MenuItem{
+		create,
+		menus.Separator(),
+		{Id: "file-open", Label: "Open", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }},
+		{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }},
+		{Id: "file-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
+		rename,
+		{Id: "file-system-editor", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, f.Path)}) }},
+		paste,
+		menus.Separator(),
+		del,
+	}
+}
+
+func (u *CodeView) FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree) layout.Dimensions {
+	if c.Clicked(gtx) {
+		u.ToggleFiles(wt.ID)
+	}
+	ic := u.Icons().Collapsed
+	if u.FilesOpen()[wt.ID] {
+		ic = u.Icons().Expanded
+	}
+	return c.Layout(gtx, kit.Labelled("worktree-files:"+sp.Name+"/"+wt.DisplayName(), func(gtx layout.Context) layout.Dimensions {
+		return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+	}))
+}

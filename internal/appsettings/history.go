@@ -1,7 +1,9 @@
 package appsettings
 
 import (
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,6 +31,9 @@ func Writes(cmd core.Command) bool {
 
 var writes = sync.OnceValue(func() map[reflect.Type]bool {
 	out := map[reflect.Type]bool{}
+	for _, c := range append(slices.Clone(usageWrites), accountWrites...) {
+		out[reflect.TypeOf(c)] = true
+	}
 	for _, r := range Rows {
 		key := r.Key
 		values := r.Values()
@@ -37,6 +42,12 @@ var writes = sync.OnceValue(func() map[reflect.Type]bool {
 			values = append(values, "default", "cmd+shift+t")
 		}
 		s := core.NewState()
+		if r.each != nil && r.Type != Shortcut {
+			if keys := slices.Sorted(maps.Keys(r.each(s))); len(keys) > 0 {
+				key = keys[0]
+				values = r.ValuesOn(s, key)
+			}
+		}
 		for _, v := range append(values, r.get(s, key)) {
 			if cmd, err := r.Set(s, key, v); err == nil {
 				out[reflect.TypeOf(cmd)] = true
@@ -50,6 +61,12 @@ func Name(key string) string {
 	r, ok := Find(key)
 	if !ok {
 		return key
+	}
+	switch r.Key {
+	case defaultAccountKey:
+		return pageAccounts + " › " + newAgentsOf(nil, key)
+	case offerKey:
+		return pageAccounts + " › " + offerOf(nil, key)
 	}
 	label := r.Label
 	if r.Type == Shortcut {

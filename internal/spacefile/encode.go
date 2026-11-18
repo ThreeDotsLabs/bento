@@ -2,6 +2,7 @@ package spacefile
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -99,8 +100,21 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 	if sb.Home != core.HomeLive {
 		out["home"] = str(word(homeWords, sb.Home))
 	}
+	if sb.Skills != core.SkillsRead {
+		out["skills"] = str(word(skillsWords, sb.Skills))
+	}
 	if sb.Tools != core.ToolsSpace {
 		out["tools"] = str(word(toolsWords, sb.Tools))
+	}
+	if o := sb.OtherSpaces; !o.IsZero() {
+		m := mapping()
+		if o.Every != (core.Reach{}) {
+			put(m, core.OtherSpacesEvery, flow(list(o.Every.Words())))
+		}
+		for _, f := range o.Folders() {
+			put(m, f, flow(list(o.Spaces[f].Words())))
+		}
+		out["other-spaces"] = m
 	}
 	if im := sb.Image; im.Dockerfile != "" || im.Context != "" || im.Tag != "" || im.User != "" || im.OwnClaude || len(im.Args) > 0 || len(im.Fresh) > 0 {
 		m := mapping()
@@ -203,32 +217,7 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 	if len(sb.Secrets) > 0 {
 		m := mapping()
 		for _, s := range sb.Secrets {
-			plain := s.Group == "" && s.Delivery == core.DeliverAgent && !s.Required && s.Setup == "" && len(s.Sources) == 1 && s.Sources[0].Kind == core.SourceCommand
-			if plain {
-				put(m, s.Name, str(s.Sources[0].Value))
-				continue
-			}
-			sm := mapping()
-			for _, src := range s.Sources {
-				key := map[core.SecretSourceKind]string{core.SourceCommand: "run", core.SourceEnv: "env", core.SourceKeychain: "keychain", core.SourceFile: "from-file"}[src.Kind]
-				put(sm, key, str(src.Value))
-			}
-			switch s.Delivery {
-			case core.DeliverFile:
-				put(sm, "file", str(s.Path))
-			case core.DeliverAll, core.DeliverServices, core.DeliverTools:
-				put(sm, "for", str(word(deliverWords, s.Delivery)))
-			}
-			if s.Required {
-				put(sm, "required", yes())
-			}
-			if s.Group == core.SecretSignIn {
-				put(sm, "signin", yes())
-			}
-			if s.Setup != "" {
-				put(sm, "then", str(s.Setup))
-			}
-			put(m, s.Name, sm)
+			put(m, s.Name, secretNode(s))
 		}
 		out["secrets"] = m
 	}
@@ -466,4 +455,158 @@ func Render(header string, c Config) []byte {
 		}
 	}
 	return []byte(b.String())
+}
+
+func secretNode(s core.Secret) *yaml.Node {
+	plain := s.Group == "" && s.Delivery == core.DeliverAgent && !s.Required && s.Setup == "" && len(s.Sources) == 1 && s.Sources[0].Kind == core.SourceCommand
+	if plain {
+		return textNode(s.Sources[0].Value)
+	}
+	sm := mapping()
+	for _, src := range s.Sources {
+		key := map[core.SecretSourceKind]string{core.SourceCommand: "run", core.SourceEnv: "env", core.SourceKeychain: "keychain", core.SourceFile: "from-file"}[src.Kind]
+		put(sm, key, textNode(src.Value))
+	}
+	switch s.Delivery {
+	case core.DeliverFile:
+		put(sm, "file", str(s.Path))
+	case core.DeliverAll, core.DeliverServices, core.DeliverTools:
+		put(sm, "for", str(word(deliverWords, s.Delivery)))
+	}
+	if s.Required {
+		put(sm, "required", yes())
+	}
+	if s.Group == core.SecretSignIn {
+		put(sm, "signin", yes())
+	}
+	if s.Setup != "" {
+		put(sm, "then", textNode(s.Setup))
+	}
+	return sm
+}
+
+func textNode(v string) *yaml.Node {
+	n := str(v)
+	if strings.Contains(strings.TrimRight(v, "\n"), "\n") {
+		n.Style = yaml.LiteralStyle
+	}
+	return n
+}
+
+func AccountNode(a core.Account) *yaml.Node {
+	m := mapping()
+	if a.Agent != "" && a.Agent.Name() != string(core.AgentClaude) {
+		put(m, "for", str(string(a.Agent)))
+	}
+	put(m, "kind", str(word(kindWords, a.Kind)))
+	key := mapping()
+	switch a.Way {
+	case core.WayScript:
+		put(key, "script", textNode(a.Value))
+	case core.WayEnv:
+		put(key, "env", str(a.Value))
+	case core.WayFile:
+		put(key, "file", str(a.Value))
+	case core.WayTerminal:
+		put(key, "terminal", yes())
+	}
+	if a.Handover == core.HandoverVariable {
+		put(key, "as", str("variable"))
+	}
+	if a.KeyVar != "" {
+		put(key, "variable", str(a.KeyVar))
+	}
+	switch {
+	case a.Keep == core.KeepUntilQuit:
+		put(key, "keep", str("until-quit"))
+	case a.Keep > 0:
+		put(key, "keep", num(a.Keep))
+	}
+	put(m, "key", key)
+	if a.Kind == core.AccountGateway {
+		g := mapping()
+		for _, kv := range [][2]string{{"url", a.Gateway.URL}, {"opus", a.Gateway.Opus}, {"sonnet", a.Gateway.Sonnet}, {"haiku", a.Gateway.Haiku}, {"model", a.Gateway.Model}} {
+			if kv[1] != "" {
+				put(g, kv[0], str(kv[1]))
+			}
+		}
+		put(m, "gateway", g)
+	}
+	if len(a.Gets) > 0 {
+		g := mapping()
+		for _, kv := range a.Gets {
+			put(g, kv.Key, str(kv.Value))
+		}
+		put(m, "gets", g)
+	}
+	return m
+}
+
+func AccountText(a core.Account) string { return BlockText(AccountNode(a)) }
+
+func SecretText(s core.Secret) string { return BlockText(secretNode(s)) }
+
+func BlockText(n *yaml.Node) string {
+	if n == nil {
+		return ""
+	}
+	b, err := yaml.Marshal(blockCopy(n))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(string(b), "\n")
+}
+
+func BlockOf(textValue string) string {
+	n, err := ParseValue(textValue)
+	if err != nil || n == nil {
+		return textValue
+	}
+	return BlockText(n)
+}
+
+func blockCopy(n *yaml.Node) *yaml.Node {
+	c := *n
+	c.HeadComment, c.LineComment, c.FootComment = "", "", ""
+	if c.Kind == yaml.MappingNode || c.Kind == yaml.SequenceNode {
+		c.Style &^= yaml.FlowStyle
+	}
+	if c.Kind == yaml.ScalarNode && strings.Contains(strings.TrimRight(c.Value, "\n"), "\n") {
+		c.Style = yaml.LiteralStyle
+	}
+	c.Content = make([]*yaml.Node, len(n.Content))
+	for i, x := range n.Content {
+		c.Content[i] = blockCopy(x)
+	}
+	return &c
+}
+
+func ParseAccount(name, text string) (core.Account, error) {
+	v, err := ParseValue(text)
+	if err != nil {
+		return core.Account{}, err
+	}
+	if v == nil {
+		return core.Account{}, errors.New("an account says what it is and where its key comes from: {kind: plan, key: {script: …}}")
+	}
+	inner := mapping()
+	put(inner, name, v)
+	root := mapping()
+	put(root, "accounts", inner)
+	b, err := yaml.Marshal(root)
+	if err != nil {
+		return core.Account{}, err
+	}
+	c, err := Parse("account", b)
+	if err != nil {
+		var e *Error
+		if errors.As(err, &e) {
+			return core.Account{}, errors.New(e.Msg)
+		}
+		return core.Account{}, err
+	}
+	if len(c.Accounts) != 1 {
+		return core.Account{}, errors.New("an account says what it is and where its key comes from: {kind: plan, key: {script: …}}")
+	}
+	return c.Accounts[0], nil
 }

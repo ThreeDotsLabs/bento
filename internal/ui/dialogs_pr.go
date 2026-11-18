@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"gioui.org/io/event"
 	"gioui.org/layout"
@@ -11,48 +10,33 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-type prDialog struct {
-	prForm
-	openPR   widget.Clickable
-	run      actionRun
-	copyCode widget.Clickable
-	created  bool
-}
-
-type prText struct {
-	title, body string
-	at          time.Time
-}
-
-type prTextKey struct {
-	wt     core.ID
-	branch string
-}
-
 func (u *UI) keepPRText(d *dialogState) {
-	wt, ok := u.worktreeByID(d.target)
+	wt, ok := u.WorktreeByID(d.target)
 	if !ok {
 		return
 	}
-	key := prTextKey{wt: wt.ID, branch: wt.Branch}
-	if d.pr.ship != nil {
-		delete(u.review.kept.prs, key)
+	key := uiview.PrTextKey{Wt: wt.ID, Branch: wt.Branch}
+	if d.pr.Ship != nil {
+		delete(u.review.Kept.Prs, key)
 		return
 	}
-	title, body := d.pr.title.Text(), d.pr.body.Text()
-	w := &d.pr.writer
-	untouched := prUntouched(title, d.pr.info.Title, w.setTitle) && prUntouched(body, d.pr.info.Body, w.setBody)
-	if d.pr.created || d.pr.info.Existing > 0 || untouched {
-		delete(u.review.kept.prs, key)
+	title, body := d.pr.Title.Text(), d.pr.Body.Text()
+	w := &d.pr.Writer
+	untouched := shipview.PrUntouched(title, d.pr.Info.Title, w.SetTitle) && shipview.PrUntouched(body, d.pr.Info.Body, w.SetBody)
+	if d.pr.Created || d.pr.Info.Existing > 0 || untouched {
+		delete(u.review.Kept.Prs, key)
 		return
 	}
-	if u.review.kept.prs == nil {
-		u.review.kept.prs = map[prTextKey]prText{}
+	if u.review.Kept.Prs == nil {
+		u.review.Kept.Prs = map[uiview.PrTextKey]uiview.PrText{}
 	}
-	u.review.kept.prs[key] = prText{title: title, body: body, at: u.now}
+	u.review.Kept.Prs[key] = uiview.PrText{Title: title, Body: body, At: u.now}
 }
 
 type prStash struct {
@@ -61,28 +45,28 @@ type prStash struct {
 	back   widget.Clickable
 }
 
-func (u *UI) openCreatePR(wt core.Worktree) {
+func (u *UI) OpenCreatePR(wt core.Worktree) {
 	if u.pulls == nil {
 		return
 	}
 	if !u.pulls.GitHubAuth().LoggedIn {
-		u.startLogin()
+		u.StartLogin()
 		return
 	}
-	u.dialog = &dialogState{kind: dialogCreatePR, target: wt.ID}
+	u.dialog = &dialogState{kind: uiview.DialogCreatePR, target: wt.ID}
 	d := u.dialog
-	d.pr.init()
-	if kept, ok := u.review.kept.prs[prTextKey{wt: wt.ID, branch: wt.Branch}]; ok {
-		d.pr.title.SetText(kept.title)
-		d.pr.body.SetText(kept.body)
-		d.pr.writer.keptAt = kept.at
+	d.pr.Init()
+	if kept, ok := u.review.Kept.Prs[uiview.PrTextKey{Wt: wt.ID, Branch: wt.Branch}]; ok {
+		d.pr.Title.SetText(kept.Title)
+		d.pr.Body.SetText(kept.Body)
+		d.pr.Writer.KeptAt = kept.At
 	}
-	if u.bindShipPR(&d.pr.prForm, wt) {
-		u.pollShipPR()
-		d.pr.preview.preview = strings.TrimSpace(d.pr.body.Text()) != ""
+	if u.BindShipPR(&d.pr.PrForm, wt) {
+		u.PollShipPR()
+		d.pr.Preview.Preview = strings.TrimSpace(d.pr.Body.Text()) != ""
 	}
 	if info, ok := u.pulls.CreatePRDefaults(wt.ID); ok {
-		u.fillCreatePR(&d.pr.prForm, wt, info)
+		u.FillCreatePR(&d.pr.PrForm, wt, info)
 	}
 	if list, ok := u.pulls.PullRequests(wt.ID); ok {
 		seen := map[string]bool{}
@@ -97,11 +81,11 @@ func (u *UI) openCreatePR(wt core.Worktree) {
 		for _, pr := range list.PRs {
 			add(pr.HeadRef)
 		}
-		d.pr.base.options = opts
+		d.pr.Base.Options = opts
 	}
 }
 
-func (u *UI) stashPRDialog(commit bool) {
+func (u *UI) StashPRDialog(commit bool) {
 	u.prStash = &prStash{dialog: u.dialog, commit: commit}
 	u.dialog = &dialogState{}
 }
@@ -120,7 +104,7 @@ func (u *UI) prStashBar(gtx layout.Context) layout.Dimensions {
 	if st == nil {
 		return layout.Dimensions{}
 	}
-	wt, ok := u.worktreeByID(st.dialog.target)
+	wt, ok := u.WorktreeByID(st.dialog.target)
 	if !ok {
 		u.prStash = nil
 		return layout.Dimensions{}
@@ -131,32 +115,34 @@ func (u *UI) prStashBar(gtx layout.Context) layout.Dimensions {
 	}
 	detail := ""
 	if st.commit {
-		n := u.uncommitted(wt.ID)
+		n := u.Uncommitted(wt.ID)
 		if n == 0 {
 			u.restorePRDialog()
 			return layout.Dimensions{}
 		}
-		detail = plural(n, "uncommitted file", "uncommitted files")
-	} else if reviewed, total, ok := u.branchReviewed(wt); ok {
+		detail = kit.Plural(n, "uncommitted file", "uncommitted files")
+	} else if reviewed, total, ok := u.BranchReviewed(wt); ok {
 		detail = fmt.Sprintf("%d of %d files reviewed", reviewed, total)
 	}
-	return hbar(gtx, theme.TabHeight, theme.Selected, func(gtx layout.Context) layout.Dimensions {
+	return kit.Hbar(gtx, theme.TabHeight, theme.Selected, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return smallIconColour(gtx, u.icons.pr, 15, theme.Accent) }),
-				hspace(8),
-				layout.Rigid(u.area("create-pr:stash", u.label(theme.FontUIBold, theme.TextSize, theme.Text, "Creating a pull request for "+wt.Branch).Layout)),
-				hspace(10),
-				layout.Flexed(1, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.button(gtx, &st.back, "btn:create-pr-back", "Back to Create Pull Request", true)
+					return kit.SmallIconColour(gtx, u.icons.Pr, 15, theme.Accent)
+				}),
+				kit.Hspace(8),
+				layout.Rigid(u.Area("create-pr:stash", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Creating a pull request for "+wt.Branch).Layout)),
+				kit.Hspace(10),
+				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &st.back, "btn:create-pr-back", "Back to Create Pull Request", true)
 				}),
 			)
 		})
 	})
 }
 
-func (u *UI) uncommitted(wt core.ID) int {
+func (u *UI) Uncommitted(wt core.ID) int {
 	if u.changes == nil {
 		return 0
 	}
@@ -167,7 +153,7 @@ func (u *UI) uncommitted(wt core.ID) int {
 	return len(ch.Files)
 }
 
-func (u *UI) branchReviewed(wt core.Worktree) (reviewed, total int, ok bool) {
+func (u *UI) BranchReviewed(wt core.Worktree) (reviewed, total int, ok bool) {
 	if u.branches == nil {
 		return 0, 0, false
 	}
@@ -176,55 +162,53 @@ func (u *UI) branchReviewed(wt core.Worktree) (reviewed, total int, ok bool) {
 		return 0, 0, false
 	}
 	for _, f := range ch.Files {
-		if wt.Review.Mark(branchFileKey(f.Path), "") == core.Reviewed {
+		if wt.Review.Mark(uiview.BranchFileKey(f.Path), "") == core.Reviewed {
 			reviewed++
 		}
 	}
 	return reviewed, len(ch.Files), true
 }
 
-func (u *UI) fillCreatePR(f *prForm, wt core.Worktree, info github.CreatePRInfo) {
-	f.info, f.loaded = info, true
-	if f.title.Text() == "" {
-		f.title.SetText(info.Title)
+func (u *UI) FillCreatePR(f *shipview.PrForm, wt core.Worktree, info github.CreatePRInfo) {
+	f.Info, f.Loaded = info, true
+	if f.Title.Text() == "" {
+		f.Title.SetText(info.Title)
 	}
-	if f.body.Text() == "" {
-		f.body.SetText(info.Body)
+	if f.Body.Text() == "" {
+		f.Body.SetText(info.Body)
 	}
-	if f.baseTyped() {
+	if f.BaseTyped() {
 		return
 	}
-	f.base.setText(info.Base)
-	if b := prBase(wt.PR.Branch.Base); b != "" && b != wt.Branch {
-		f.base.setText(b)
+	f.Base.SetText(info.Base)
+	if b := shipview.PrBase(wt.PR.Branch.Base); b != "" && b != wt.Branch {
+		f.Base.SetText(b)
 	}
 }
 
-func prBase(base string) string { return strings.TrimPrefix(base, "origin/") }
-
-func (u *UI) openLoginDialog() {
-	u.dialog = &dialogState{kind: dialogGitHubLogin}
+func (u *UI) OpenLoginDialog() {
+	u.dialog = &dialogState{kind: uiview.DialogGitHubLogin}
 }
 
 func (u *UI) createPRBody(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
-	wt, _ := u.worktreeByID(d.target)
-	info := d.pr.info
-	if d.pr.openPR.Clicked(gtx) {
+	wt, _ := u.WorktreeByID(d.target)
+	info := d.pr.Info
+	if d.pr.OpenPR.Clicked(gtx) {
 		u.sink.Push(core.OpenPR{WorktreeID: wt.ID, Number: info.Existing})
-		u.closeDialog()
+		u.CloseDialog()
 		return layout.Dimensions{}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.label(theme.FontUI, theme.TextSize, theme.Text, fmt.Sprintf("%s already has pull request #%d.", wt.Branch, info.Existing)).Layout),
-		vspace(8),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, fmt.Sprintf("%s already has pull request #%d.", wt.Branch, info.Existing)).Layout),
+		kit.Vspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.link(gtx, &d.pr.openPR, "create-pr:open-existing", fmt.Sprintf("Open #%d", info.Existing))
+			return u.Link(gtx, &d.pr.OpenPR, "create-pr:open-existing", fmt.Sprintf("Open #%d", info.Existing))
 		}),
 	)
 }
 
-func (u *UI) stackParent(wt core.ID, base string) (parent, top github.PR, why string, ok bool) {
+func (u *UI) StackParent(wt core.ID, base string) (parent, top github.PR, why string, ok bool) {
 	if u.pulls == nil {
 		return github.PR{}, github.PR{}, "", false
 	}
@@ -253,26 +237,26 @@ func (u *UI) stackParent(wt core.ID, base string) (parent, top github.PR, why st
 	return github.PR{}, github.PR{}, "", false
 }
 
-func (u *UI) stackRow(gtx layout.Context, f *prForm, wt core.ID) layout.Dimensions {
-	parent, top, why, ok := u.stackParent(wt, strings.TrimSpace(f.base.ed.Text()))
+func (u *UI) StackRow(gtx layout.Context, f *shipview.PrForm, wt core.ID) layout.Dimensions {
+	parent, top, why, ok := u.StackParent(wt, strings.TrimSpace(f.Base.Ed.Text()))
 	if !ok {
 		return layout.Dimensions{}
 	}
-	if f.baseOnTop.Clicked(gtx) && top.HeadRef != "" {
-		f.base.setText(top.HeadRef)
+	if f.BaseOnTop.Clicked(gtx) && top.HeadRef != "" {
+		f.Base.SetText(top.HeadRef)
 		return layout.Dimensions{}
 	}
-	if f.stackFor != parent.Number {
-		f.stackFor, f.stack.Value = parent.Number, why == ""
+	if f.StackFor != parent.Number {
+		f.StackFor, f.Stack.Value = parent.Number, why == ""
 	}
 	label := fmt.Sprintf("Stack on #%d (%s)", parent.Number, parent.Title)
 	return layout.Inset{Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if why != "" {
-					return u.area("create-pr:stack-disabled", u.label(theme.FontUI, theme.TextSize, theme.TextFaint, "☐ "+label).Layout)(gtx)
+					return u.Area("create-pr:stack-disabled", u.Label(theme.FontUI, theme.TextSize, theme.TextFaint, "☐ "+label).Layout)(gtx)
 				}
-				return u.checkbox("checkbox:pr-stack", &f.stack, label)(gtx)
+				return u.Checkbox("checkbox:pr-stack", &f.Stack, label)(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				note := "GitHub shows them as one stack and merges them bottom-up"
@@ -280,16 +264,16 @@ func (u *UI) stackRow(gtx layout.Context, f *prForm, wt core.ID) layout.Dimensio
 					note = why
 				}
 				return layout.Inset{Left: theme.Pad * 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note)
+					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, note)
 					l.MaxLines = 0
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(u.area("create-pr:stack-note:"+note, l.Layout)),
+						layout.Rigid(u.Area("create-pr:stack-note:"+note, l.Layout)),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if why == "" || top.HeadRef == "" {
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.link(gtx, &f.baseOnTop, "create-pr:stack-base-on", fmt.Sprintf("Base on #%d", top.Number))
+								return u.Link(gtx, &f.BaseOnTop, "create-pr:stack-base-on", fmt.Sprintf("Base on #%d", top.Number))
 							})
 						}),
 					)
@@ -299,37 +283,27 @@ func (u *UI) stackRow(gtx layout.Context, f *prForm, wt core.ID) layout.Dimensio
 	})
 }
 
-func splitLogins(s string) []string {
-	var out []string
-	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
-		if p = strings.TrimPrefix(strings.TrimSpace(p), "@"); p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 func (u *UI) submitCreatePR() bool {
 	d := u.dialog
-	if d.pr.info.Existing > 0 {
+	if d.pr.Info.Existing > 0 {
 		return true
 	}
-	if d.pr.blocked() != "" || d.pr.run.running() {
+	if d.pr.Blocked() != "" || d.pr.Run.Running() {
 		return false
 	}
-	title := strings.TrimSpace(d.pr.title.Text())
-	base := strings.TrimSpace(d.pr.base.ed.Text())
+	title := strings.TrimSpace(d.pr.Title.Text())
+	base := strings.TrimSpace(d.pr.Base.Ed.Text())
 	if title == "" || base == "" {
 		return false
 	}
 	stackOn := 0
-	if parent, _, why, ok := u.stackParent(d.target, base); ok && why == "" && d.pr.stack.Value {
+	if parent, _, why, ok := u.StackParent(d.target, base); ok && why == "" && d.pr.Stack.Value {
 		stackOn = parent.Number
 	}
-	d.pr.run.startAt(u, u.now, core.CreatePR{
-		WorktreeID: d.target, Base: base, Title: title, Body: strings.TrimSpace(d.pr.body.Text()),
-		Draft: d.pr.draft.Value, Reviewers: d.pr.reviewerLogins(), Push: !d.pr.info.Pushed,
-		StackOn: stackOn, Attachments: append([]string(nil), d.pr.writer.attachments...),
+	d.pr.Run.StartAt(u, u.now, core.CreatePR{
+		WorktreeID: d.target, Base: base, Title: title, Body: strings.TrimSpace(d.pr.Body.Text()),
+		Draft: d.pr.Draft.Value, Reviewers: d.pr.ReviewerLogins(), Push: !d.pr.Info.Pushed,
+		StackOn: stackOn, Attachments: append([]string(nil), d.pr.Writer.Attachments...),
 	})
 	return false
 }
@@ -337,47 +311,47 @@ func (u *UI) submitCreatePR() bool {
 func (u *UI) loginBody(gtx layout.Context) layout.Dimensions {
 	d := u.dialog
 	if u.pulls == nil {
-		u.closeDialog()
+		u.CloseDialog()
 		return layout.Dimensions{}
 	}
 	st := u.pulls.GitHubAuth()
 	if st.LoggedIn {
-		u.closeDialog()
+		u.CloseDialog()
 		return layout.Dimensions{}
 	}
-	if d.pr.copyCode.Clicked(gtx) && st.Device != nil {
-		copyText(gtx, st.Device.UserCode)
+	if d.pr.CopyCode.Clicked(gtx) && st.Device != nil {
+		uiview.CopyText(gtx, st.Device.UserCode)
 	}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.label(theme.FontUI, theme.TextSize, theme.Text, "Enter this code on GitHub to let bento read and review pull requests. The token is kept in the Keychain.")
+			l := u.Label(theme.FontUI, theme.TextSize, theme.Text, "Enter this code on GitHub to let bento read and review pull requests. The token is kept in the Keychain.")
 			l.MaxLines = 0
 			return l.Layout(gtx)
 		}),
-		vspace(16),
+		kit.Vspace(16),
 	}
 	switch {
 	case st.Device != nil:
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Center.Layout(gtx, u.area("github-login:code", u.label(theme.FontMonoBold, theme.TextSizeDisplay, theme.Text, st.Device.UserCode).Layout))
+				return layout.Center.Layout(gtx, u.Area("github-login:code", u.Label(theme.FontMonoBold, theme.TextSizeDisplay, theme.Text, st.Device.UserCode).Layout))
 			}),
-			vspace(8),
+			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.link(gtx, &d.pr.copyCode, "github-login:copy", "Copy code")
+					return u.Link(gtx, &d.pr.CopyCode, "github-login:copy", "Copy code")
 				})
 			}),
-			vspace(12),
+			kit.Vspace(12),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				v := signInView{words: "Waiting for GitHub · " + st.Device.VerificationURI, ink: theme.TextDim, loading: true}
-				return u.signInState(gtx, "github-login:waiting", v)
+				v := uiview.SignInView{Words: "Waiting for GitHub · " + st.Device.VerificationURI, Ink: theme.TextDim, Loading: true}
+				return u.SignInState(gtx, "github-login:waiting", v)
 			}),
 		)
 	case st.Err != "":
-		children = append(children, layout.Rigid(u.area("github-login:error", u.label(theme.FontUI, theme.TextSizeSmall, theme.Danger, st.Err).Layout)))
+		children = append(children, layout.Rigid(u.Area("github-login:error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, st.Err).Layout)))
 	default:
-		children = append(children, layout.Rigid(u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Asking GitHub for a code…").Layout))
+		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Asking GitHub for a code…").Layout))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -388,11 +362,11 @@ func (u *UI) submitLogin(gtx layout.Context) {
 		u.sink.Push(core.GitHubLogin{})
 		return
 	}
-	copyText(gtx, st.Device.UserCode)
+	uiview.CopyText(gtx, st.Device.UserCode)
 	u.pulls.OpenURL(st.Device.VerificationURI)
 }
 
-func (u *UI) worktreeByID(id core.ID) (core.Worktree, bool) {
+func (u *UI) WorktreeByID(id core.ID) (core.Worktree, bool) {
 	for _, sp := range u.state.Spaces {
 		for _, w := range sp.Worktrees {
 			if w.ID == id {
@@ -405,16 +379,16 @@ func (u *UI) worktreeByID(id core.ID) (core.Worktree, bool) {
 
 func (d *dialogState) prFocusTargets() []event.Tag {
 	switch d.kind {
-	case dialogCreatePR:
-		if d.pr.info.Existing > 0 {
+	case uiview.DialogCreatePR:
+		if d.pr.Info.Existing > 0 {
 			return []event.Tag{&d.cancel, &d.ok}
 		}
 		var targets []event.Tag
-		for _, t := range d.pr.fieldTags() {
+		for _, t := range d.pr.FieldTags() {
 			targets = append(targets, t)
 		}
 		return append(targets, &d.cancel, &d.ok)
-	case dialogGitHubLogin:
+	case uiview.DialogGitHubLogin:
 		return []event.Tag{&d.cancel, &d.ok}
 	}
 	return nil

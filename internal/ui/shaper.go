@@ -3,5 +3,5 @@ package ui
 import "gioui.org/text"
 
 func (u *UI) SetShaper(sh *text.Shaper) {
-	u.th.Shaper = sh
+	u.Th.Shaper = sh
 }

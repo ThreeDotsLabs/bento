@@ -6,9 +6,12 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/selfupdate"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type UpdateSource interface {
@@ -48,7 +51,7 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 			u.RestartToUpdate()
 		}
 		w = func(gtx layout.Context) layout.Dimensions {
-			return u.button(gtx, &v.button, "btn:app-update", "Restart to Update", true)
+			return u.Button(gtx, &v.button, "btn:app-update", "Restart to Update", true)
 		}
 	case s.Available || s.Error != "":
 		label := "Update"
@@ -66,7 +69,7 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 			}
 		}
 		w = func(gtx layout.Context) layout.Dimensions {
-			return u.button(gtx, &v.button, "btn:app-update", label, false)
+			return u.Button(gtx, &v.button, "btn:app-update", label, false)
 		}
 	default:
 		return layout.Dimensions{}
@@ -87,11 +90,11 @@ func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dime
 		stage += " · " + elapsedText(gtx.Now.Sub(s.Since))
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(u.area("btn:app-update", func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(u.Area("btn:app-update", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.spinner(theme.TextDim)),
-				hspace(6),
-				layout.Rigid(u.label(theme.FontUIMedium, theme.TextSize, theme.TextDim, stage).Layout),
+				layout.Rigid(u.Spinner(theme.TextDim)),
+				kit.Hspace(6),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.TextDim, stage).Layout),
 			)
 		})),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -99,7 +102,7 @@ func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dime
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.link(gtx, &v.cancel, "btn:app-update-cancel", "Cancel")
+				return u.Link(gtx, &v.cancel, "btn:app-update-cancel", "Cancel")
 			})
 		}),
 	)
@@ -109,7 +112,7 @@ func elapsedText(d time.Duration) string {
 	if d < time.Minute {
 		return fmt.Sprintf("%d s", int(max(d, 0).Seconds()))
 	}
-	return clockText(d)
+	return settingsview.ClockText(d)
 }
 
 func (u *UI) RestartToUpdate() {
@@ -117,28 +120,28 @@ func (u *UI) RestartToUpdate() {
 	if v.restart == nil || v.source == nil || !v.source.Snapshot().Ready {
 		return
 	}
-	if u.dialog.kind != dialogNone {
+	if u.dialog.kind != uiview.DialogNone {
 		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "The update is ready", Body: "Answer the open dialog first, then Restart to Update.", Info: true}})
 		return
 	}
-	var rows []confirmRow
+	var rows []uiview.ConfirmRow
 	now := time.Now()
 	for _, ag := range u.state.Agents {
 		if ag.Status != core.Working {
 			continue
 		}
-		rows = append(rows, confirmRow{id: string(ag.ID), name: u.brokenAgentName(ag), what: u.brokenAgentPlace(ag) + " · " + u.activityText(ag, now)})
+		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: u.brokenAgentName(ag), Name: u.brokenAgentPlace(ag), What: u.ActivityText(ag, now), Prose: true})
 	}
 	if len(rows) == 0 {
 		v.restart()
 		return
 	}
-	u.openConfirm(confirmSpec{
-		title:   "Restart to update?",
-		message: restartCost(len(rows)),
-		list:    rows,
-		action:  "Restart",
-		safe:    true,
-		do:      v.restart,
+	u.OpenConfirm(uiview.ConfirmSpec{
+		Title:   "Restart to update?",
+		Message: restartCost(len(rows)),
+		Rows:    rows,
+		Action:  "Restart",
+		Safe:    true,
+		Do:      v.restart,
 	})
 }

@@ -11,11 +11,22 @@ const (
 )
 
 type MuteNotifications struct {
-	Until time.Time
-	NoEnd bool
+	Until    time.Time
+	NoEnd    bool
+	For      time.Duration
+	Tomorrow bool
 }
 
 func (MuteNotifications) isCommand() {}
+
+type MuteTimeUp struct{}
+
+func (MuteTimeUp) isCommand() {}
+
+func TomorrowMorning(now time.Time) time.Time {
+	y, m, d := now.Local().Date()
+	return time.Date(y, m, d+1, 8, 0, 0, 0, time.Local)
+}
 
 func (st Settings) Muted(now time.Time) bool {
 	return st.MuteNoEnd || now.Before(st.MutedUntil)
@@ -27,6 +38,13 @@ func (st Settings) MuteEnded(now time.Time) bool {
 
 func (a *applier) mute(c MuteNotifications) {
 	st := &a.s.Settings
+	switch {
+	case c.NoEnd:
+	case c.For > 0:
+		c.Until = a.now.Add(c.For)
+	case c.Tomorrow:
+		c.Until = TomorrowMorning(a.now)
+	}
 	switch {
 	case !c.NoEnd && c.Until.IsZero():
 		st.MutedAt = time.Time{}

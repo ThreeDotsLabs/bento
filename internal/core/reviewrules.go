@@ -89,6 +89,7 @@ type EditSpaceReview struct {
 	Op      ReviewEditOp
 	Glob    string
 	Is      string
+	Command string
 	Rule    string
 	Effect  string
 	Points  int
@@ -243,6 +244,9 @@ func checkSpaceReviewEdit(c EditSpaceReview) error {
 		}
 		if c.Op == ReviewAddPattern && !strings.HasPrefix(glob, "!") && !slices.Contains(ReviewKinds, c.Is) {
 			return ValidationError{fmt.Sprintf("unknown kind %q", c.Is)}
+		}
+		if strings.TrimSpace(c.Command) != "" && (c.Op != ReviewAddPattern || c.Is != "generated" || strings.HasPrefix(glob, "!")) {
+			return ValidationError{"a command goes with a pattern of generated files only: it is the command that made them"}
 		}
 	case ReviewSetRule:
 		if err := checkReviewRule(c.Rule, c.Effect, c.Points); err != nil {

@@ -107,6 +107,10 @@ type Event struct {
 	Modifiers Modifiers
 	// State is the state of the key when the event was fired.
 	State State
+	// Repeat says a Press is the system's repeat of a key held down, not
+	// a new press (NSEvent isARepeat on macOS). bento: a key held from
+	// one ask never answers the next.
+	Repeat bool
 }
 
 // An EditEvent requests an edit by an input method.

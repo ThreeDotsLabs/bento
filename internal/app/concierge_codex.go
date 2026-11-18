@@ -98,6 +98,7 @@ func (a *App) startCodexConcierge(now time.Time, restricted agent.ConciergeLaunc
 			}
 			a.apply(a.now(), core.SetConciergeSession{SessionID: snapshot.ThreadID})
 			a.conc.session = &session{term: terminal, agent: true, resume: restricted.Resume, started: a.now(), codex: backend, codexRun: run}
+			a.attachRun(a.conc.session, core.CallerConcierge, core.AgentCodex)
 			a.conc.state, a.conc.detail, a.conc.ready = concierge.Running, "", false
 		})
 	})

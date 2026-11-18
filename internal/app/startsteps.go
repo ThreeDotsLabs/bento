@@ -215,7 +215,7 @@ func (a *App) tickStarts(now time.Time) {
 			continue
 		}
 		s := a.sessions[id]
-		if s != nil && s.term.Drew() {
+		if s != nil && s.shown() {
 			a.endStart(now, id)
 			a.startDrawn(id)
 			continue
@@ -266,6 +266,15 @@ func (a *App) readRunning(now time.Time, id core.ID, s *session, t *startTrack) 
 			out := make([]rawProc, 0, len(procs))
 			for _, p := range procs {
 				out = append(out, rawProc{pid: p.Pid, parent: p.Parent, argv: strings.Fields(p.Args), started: p.Started})
+			}
+			return out, err
+		}
+	} else if run := s.run; run != nil {
+		list = func() ([]rawProc, error) {
+			procs, err := run.Processes(context.Background())
+			out := make([]rawProc, 0, len(procs))
+			for _, p := range procs {
+				out = append(out, rawProc{pid: p.Pid, parent: p.Parent, argv: p.Argv, started: p.Started})
 			}
 			return out, err
 		}

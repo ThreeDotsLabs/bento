@@ -8,8 +8,8 @@ import (
 	"runtime"
 	"sync"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
-	"github.com/ThreeDotsLabs/bento/internal/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 

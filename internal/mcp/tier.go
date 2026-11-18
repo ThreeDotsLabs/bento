@@ -319,7 +319,7 @@ func CountWords(runs, asks, off int) string {
 	for _, p := range []struct {
 		n         int
 		one, many string
-	}{{runs, "runs", "run"}, {asks, "asks", "ask"}, {off, "off", "off"}} {
+	}{{runs, "allowed", "allowed"}, {asks, "asks", "ask"}, {off, "off", "off"}} {
 		if p.n == 0 {
 			continue
 		}

@@ -21,6 +21,11 @@ func shotsOf(ks []Keyframe) []int {
 	return out
 }
 
+func outlinedRest(k Keyframe) bool {
+	sc, n, rest := SceneOf(k.Name)
+	return n > 0 && rest && len(sc.Subject) > 0
+}
+
 func samePanel(a, b Keyframe) bool {
 	return len(a.Camera.Context) > 0 && len(b.Camera.Context) > 0 && a.Camera.Context[0] == b.Camera.Context[0]
 }

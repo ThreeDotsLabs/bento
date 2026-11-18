@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ type accountsUI struct {
 	models      map[string]GatewayModels
 	codexAsked  time.Time
 	codexAsking bool
+	testRuns    int
 }
 
 func (a *App) AddAccount(now time.Time, acc core.Account, token string) error {
@@ -120,7 +122,7 @@ func (a *App) TestAccount(acc core.Account, token string) {
 	b := keyBinding{account: acc}
 	if sp, ok := a.State.Space(acc.SpaceID); ok {
 		b.dir = expandPath(a.Files, sp.Path)
-		if sc, ok := keyScript(a.Files, sp, acc); !ok || a.scriptAllowed(sp, sc) {
+		if sc, ok := keyScript(a.Files, sp, acc); !ok || a.scriptAllowed(sp, sc) || acc.ID == "" || core.IsCardTestID(acc.ID) {
 			b.allowed = true
 		}
 	}
@@ -130,21 +132,26 @@ func (a *App) TestAccount(acc core.Account, token string) {
 			testCmd = t.Test
 		}
 	}
+	var claudeKey agent.AccountKey
+	var proxied bool
+	if acc.Agent.Name() == string(core.AgentClaude) {
+		claudeKey, _, proxied = a.claudeKeyFor(acc, acc.Agent, true)
+	}
 	a.setTest(id, AccountTest{Running: true})
 	run := a.Background
 	if run == nil {
 		run = func(f func()) { crash.Go("testing an account", f) }
 	}
 	run(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), a.testFor())
 		defer cancel()
-		t := a.runTest(ctx, acc, b, token, testCmd)
+		t := a.runTest(ctx, acc, b, token, testCmd, claudeKey, proxied)
 		t.At = a.clock()
 		a.setTest(id, t)
 	})
 }
 
-func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string) AccountTest {
+func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string, claudeKey agent.AccountKey, proxied bool) AccountTest {
 	codex := acc.Agent.Name() == string(core.AgentCodex)
 	if codex && acc.Kind == core.AccountPlan && a.Accounts.Ask == nil {
 		return a.testCodex(ctx, acc, secrets.Value{})
@@ -155,6 +162,9 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 	} else {
 		var err error
 		if key, err = a.accountKey(ctx, b, true); err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) && acc.Way == core.WayScript {
+				return AccountTest{Line: "The script didn't finish in " + minutesWords(a.testFor()) + ". It said: " + lastLine(err.Error())}
+			}
 			return AccountTest{Line: err.Error()}
 		}
 	}
@@ -163,7 +173,7 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 	}
 	switch acc.Agent.Name() {
 	case string(core.AgentClaude):
-		return askClaude(a.Files, ctx, a.programs(), agent.ResolveClaude(a.Files), acc, key, a.clock())
+		return a.askClaudeAsAgent(ctx, acc, b, key, claudeKey, proxied)
 	case string(core.AgentCodex):
 		return a.testCodex(ctx, acc, key)
 	}
@@ -173,7 +183,68 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 	return askOwnAgent(a.Files, ctx, a.programs(), acc, key, testCmd, a.Shell)
 }
 
-func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string, acc core.Account, key secrets.Value, now time.Time) AccountTest {
+func (a *App) testProgram(kind core.AgentKind) string {
+	if a.Accounts.TestProgram != nil {
+		return a.Accounts.TestProgram(kind)
+	}
+	return agent.ResolveClaude(a.Files)
+}
+
+func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBinding, key secrets.Value, k agent.AccountKey, proxied bool) AccountTest {
+	claude := a.testProgram(acc.Agent)
+	if !proxied {
+		return askClaude(a.Files, ctx, a.programs(), claude, acc, directRoute(acc, key), key, a.clock())
+	}
+	if a.hooks == nil || k.CAPath == "" {
+		return AccountTest{Line: "bento's HTTPS proxy is off in this build: no agent on this account gets its key"}
+	}
+	binding := a.testBinding()
+	b.proxy, b.test, b.given = true, true, key
+	a.bindKey(binding, b)
+	defer func() {
+		a.unbindKey(binding)
+		a.hooks.Unregister(binding)
+	}()
+	hook := a.hooks.Issue(binding, false).HookURL(a.hooks.Base())
+	return askClaude(a.Files, ctx, a.programs(), claude, acc, agentRoute(k, hook), key, a.clock())
+}
+
+func (a *App) testBinding() core.ID {
+	a.accts.mu.Lock()
+	defer a.accts.mu.Unlock()
+	a.accts.testRuns++
+	return core.ID(fmt.Sprintf("account-test-%d", a.accts.testRuns))
+}
+
+type claudeRoute struct {
+	clear    []string
+	env      []string
+	settings string
+}
+
+func agentRoute(k agent.AccountKey, hook string) claudeRoute {
+	k = agent.Launch{Key: k, HookURL: hook}.MacKey()
+	r := claudeRoute{clear: k.Clear, env: slices.Clone(k.Env)}
+	if k.Ask {
+		r.env = append(r.env, "BENTO_HOOK_URL="+hook, k.TTLEnv())
+		settings, _ := json.Marshal(map[string]string{"apiKeyHelper": agent.KeyHelper})
+		r.settings = string(settings)
+	}
+	return r
+}
+
+func directRoute(acc core.Account, key secrets.Value) claudeRoute {
+	r := claudeRoute{env: accountEnv(acc)}
+	if !acc.KeyAsked() {
+		r.env = append(r.env, acc.KeyVariable()+"="+key.Reveal())
+		return r
+	}
+	r.env = append(r.env, "BENTO_TEST_KEY="+key.Reveal())
+	r.settings = `{"apiKeyHelper":"printf %s \"$BENTO_TEST_KEY\""}`
+	return r
+}
+
+func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string, acc core.Account, route claudeRoute, key secrets.Value, now time.Time) AccountTest {
 	dir, err := fsys.MkdirTemp("", "bento-account-test-")
 	if err != nil {
 		return AccountTest{Line: err.Error()}
@@ -183,14 +254,16 @@ func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string
 	if acc.Kind != core.AccountGateway {
 		args = append(args, "--model", "haiku")
 	}
-	env := append(fsys.Environ(), "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_CODE_MAX_RETRIES=2")
-	env = withoutVars(env, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_MAX_RETRIES")
-	env = append(env, accountEnv(acc)...)
-	if !acc.KeyAsked() {
-		env = append(env, acc.KeyVariable()+"="+key.Reveal())
-	} else {
-		env = append(env, "BENTO_TEST_KEY="+key.Reveal())
-		args = append(args, "--settings", `{"apiKeyHelper":"printf %s \"$BENTO_TEST_KEY\""}`)
+	drop := append([]string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_MAX_RETRIES"}, route.clear...)
+	for _, kv := range route.env {
+		name, _, _ := strings.Cut(kv, "=")
+		drop = append(drop, name)
+	}
+	env := withoutVars(fsys.Environ(), drop...)
+	env = append(env, "CLAUDE_CONFIG_DIR="+dir, "CLAUDE_CODE_MAX_RETRIES=2")
+	env = append(env, route.env...)
+	if route.settings != "" {
+		args = append(args, "--settings", route.settings)
 	}
 	cmd := progs.Command(ctx, claude, args...)
 	cmd.Env, cmd.Dir, cmd.Stdin = env, dir, nil
@@ -198,7 +271,7 @@ func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string
 	var out, errOut strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	runErr := cmd.Run()
-	return readClaudeTest(out.String(), errOut.String(), runErr, key, now)
+	return readClaudeTest(out.String(), errOut.String(), runErr, acc, key, now)
 }
 
 type claudeLimit struct {
@@ -207,7 +280,7 @@ type claudeLimit struct {
 	RateLimitType string `json:"rateLimitType"`
 }
 
-func readClaudeTest(out, errOut string, runErr error, key secrets.Value, now time.Time) AccountTest {
+func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secrets.Value, now time.Time) AccountTest {
 	var limit *claudeLimit
 	answered, said, status := false, "", 0
 	for _, line := range strings.Split(out, "\n") {
@@ -251,7 +324,28 @@ func readClaudeTest(out, errOut string, runErr error, key secrets.Value, now tim
 	if status == 429 {
 		return AccountTest{OK: true, Limited: true, Line: "Signed in · " + why}
 	}
-	return AccountTest{Line: "Claude Code refused it: " + why}
+	line := "Claude Code refused it: " + why
+	if hint, kind := kindHint(acc, key); status == 401 && hint != "" {
+		if !strings.HasSuffix(line, ".") {
+			line += "."
+		}
+		return AccountTest{Line: line + " " + hint, Kind: kind}
+	}
+	return AccountTest{Line: line}
+}
+
+func kindHint(acc core.Account, key secrets.Value) (string, core.AccountKind) {
+	if acc.Agent.Name() != string(core.AgentClaude) {
+		return "", ""
+	}
+	k := key.Reveal()
+	switch {
+	case acc.Kind == core.AccountAPIKey && strings.HasPrefix(k, "sk-ant-oat"):
+		return "This is a Claude plan's token (from claude setup-token): add it as A Claude plan.", core.AccountPlan
+	case acc.Kind == core.AccountPlan && strings.HasPrefix(k, "sk-ant-api"):
+		return "This is an API key: add it as An API key.", core.AccountAPIKey
+	}
+	return "", ""
 }
 
 func limitLine(l claudeLimit, now time.Time) string {
@@ -573,4 +667,21 @@ func withoutVar(env []string, name string) []string {
 		}
 	}
 	return out
+}
+
+func (a *App) testFor() time.Duration {
+	if a.Accounts.TestFor > 0 {
+		return a.Accounts.TestFor
+	}
+	return 2 * time.Minute
+}
+
+func minutesWords(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%d seconds", int(d/time.Second))
+	}
+	if d == time.Minute {
+		return "a minute"
+	}
+	return fmt.Sprintf("%d minutes", int(d/time.Minute))
 }

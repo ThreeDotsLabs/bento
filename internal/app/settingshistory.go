@@ -16,6 +16,7 @@ import (
 type changeBy struct {
 	by                      core.SetBy
 	agent                   string
+	pane                    core.ID
 	why                     string
 	undoes                  core.ID
 	proposed, proposedLabel string
@@ -41,7 +42,7 @@ func (a *App) cardBy(sc toolScope, it core.ApprovalItem) changeBy {
 	}
 	by := changeBy{by: core.SetByConcierge, why: it.Param("why")}
 	if sc.pane != "" && sc.pane != core.CallerConcierge {
-		by.by = core.SetByAgent
+		by.by, by.pane = core.SetByAgent, sc.pane
 		if ag, ok := a.State.AgentForPane(sc.pane); ok {
 			by.agent = ag.Name
 		}
@@ -170,7 +171,7 @@ func (a *App) recordHistory(now time.Time, before historyRead, events []core.Eve
 		}
 	}
 	if before.app != nil {
-		changes = append(changes, appChanges(before.app, appsettings.Values(a.State))...)
+		changes = append(changes, appChanges(a.State, before.app, appsettings.Values(a.State))...)
 	}
 	for _, id := range slices.Sorted(maps.Keys(before.spaces)) {
 		if sp, ok := a.State.Space(id); ok {
@@ -187,7 +188,7 @@ func (a *App) keepChanges(now time.Time, by changeBy, changes []core.SettingsCha
 	for i := range changes {
 		c := &changes[i]
 		if c.By == "" || c.By == core.SetByYou && by.by != core.SetByHand {
-			c.By, c.Agent, c.Why, c.Undoes = by.by, by.agent, by.why, by.undoes
+			c.By, c.Agent, c.Pane, c.Why, c.Undoes = by.by, by.agent, by.pane, by.why, by.undoes
 			c.Proposed, c.ProposedLabel, c.Added = by.proposed, by.proposedLabel, by.added
 		}
 	}
@@ -198,7 +199,7 @@ func sideChanges(sp core.Space, was, now spaceSides) []core.SettingsChange {
 	return append(spaceChanges(sp, core.SideTeam, was.team, now.team), spaceChanges(sp, core.SideYou, was.you, now.you)...)
 }
 
-func appChanges(was, now map[string]string) []core.SettingsChange {
+func appChanges(s *core.State, was, now map[string]string) []core.SettingsChange {
 	var keys []string
 	for k, v := range now {
 		if was[k] != v {
@@ -221,7 +222,7 @@ func appChanges(was, now map[string]string) []core.SettingsChange {
 	out := make([]core.SettingsChange, 0, len(keys))
 	for _, k := range keys {
 		r, _ := appsettings.Find(k)
-		out = append(out, core.SettingsChange{Kind: core.ChangeOfSetting, Key: k, Label: appsettings.Name(k),
+		out = append(out, core.SettingsChange{Kind: core.ChangeOfSetting, Key: k, Label: appsettings.NameOn(s, k),
 			Before: was[k], After: now[k], BeforeLabel: r.ValueLabel(was[k]), AfterLabel: r.ValueLabel(now[k])})
 	}
 	return out

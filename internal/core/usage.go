@@ -20,23 +20,27 @@ const (
 )
 
 type Usage struct {
-	Snapshot UsageSnapshot         `json:"snapshot,omitzero"`
-	Error    string                `json:"-"`
-	ErrorAt  time.Time             `json:"-"`
-	Samples  []UsageSample         `json:"samples,omitempty"`
-	Fired    map[string]UsageFired `json:"fired,omitempty"`
-	Shares   []UsageShare          `json:"shares,omitempty"`
-	Pending  []UsageSpend          `json:"pending,omitempty"`
+	Snapshot    UsageSnapshot         `json:"snapshot,omitzero"`
+	Error       string                `json:"-"`
+	ErrorAt     time.Time             `json:"-"`
+	Samples     []UsageSample         `json:"samples,omitempty"`
+	Fired       map[string]UsageFired `json:"fired,omitempty"`
+	Shares      []UsageShare          `json:"shares,omitempty"`
+	Pending     []UsageSpend          `json:"pending,omitempty"`
+	Weighing    string                `json:"weighing,omitempty"`
+	Rates       map[string]UsageRate  `json:"rates,omitempty"`
+	RatesLearnt string                `json:"ratesLearnt,omitempty"`
 }
 
 type UsageSpend struct {
 	AccountID  ID      `json:"accountId"`
 	Limit      string  `json:"limit,omitempty"`
+	Model      string  `json:"model,omitempty"`
 	AgentID    ID      `json:"agentId"`
 	WorktreeID ID      `json:"worktreeId,omitempty"`
 	SpaceID    ID      `json:"spaceId,omitempty"`
 	Title      string  `json:"title,omitempty"`
-	Cost       float64 `json:"cost"`
+	Weight     float64 `json:"cost"`
 }
 
 type UsageSample struct {
@@ -168,9 +172,12 @@ const (
 
 type UsageAlert struct {
 	Kind      UsageAlertKind
+	AccountID ID
+	Who       string
 	Limit     UsageLimit
 	Threshold int
 	ETA       time.Time
+	Forecast  Forecast
 	Others    string
 }
 
@@ -178,16 +185,15 @@ func (e UsageAlert) Text(now time.Time) (title, body string) {
 	name := e.Limit.Name()
 	switch e.Kind {
 	case UsageLimitReached:
-		title = fmt.Sprintf("Claude usage: %s limit reached", name)
+		title = fmt.Sprintf("%s: %s limit reached", e.who(), name)
 		body = "Resets " + FormatReset(e.Limit.ResetsAt, now)
 	case UsagePaceWarning:
-		title = fmt.Sprintf("Claude usage: %s will run out", name)
-		body = fmt.Sprintf("At this pace ~%s, %s before the reset", FormatClock(e.ETA, now), FormatDuration(e.Limit.ResetsAt.Sub(e.ETA)))
+		title, body = e.paceText(now)
 	case UsageWindowReset:
-		title = fmt.Sprintf("Claude usage: %s reset", name)
+		title = fmt.Sprintf("%s: %s reset", e.who(), name)
 		body = "Usable again"
 	default:
-		title = fmt.Sprintf("Claude usage: %s at %d%%", name, int(e.Limit.Percent))
+		title = fmt.Sprintf("%s: %s at %d%%", e.who(), name, int(e.Limit.Percent))
 		body = "Resets " + FormatReset(e.Limit.ResetsAt, now)
 	}
 	if e.Others != "" {
@@ -255,53 +261,11 @@ func (a *applier) reportUsage(c ReportUsage) error {
 	u := &a.s.Usage
 	prev := u.Snapshot
 	now := c.Snapshot.At
-	prefs := a.s.Settings.UsagePrefs()
-	if u.Fired == nil {
-		u.Fired = map[string]UsageFired{}
-	}
 	u.attribute(a.s, TerminalAccountID(AgentClaude), prev.Limits, c.Snapshot.Limits, now)
-	for _, lim := range c.Snapshot.Limits {
-		key := lim.Key()
-		fired, had := u.Fired[key]
-		if had && !sameCycle(fired.ResetsAt, lim.ResetsAt) {
-			ended := windowMove(fired.ResetsAt, lim.ResetsAt, now) == windowNext
-			if ended && prefs.Reset && (len(fired.Thresholds) > 0 || fired.Pace) {
-				a.emit(UsageAlert{Kind: UsageWindowReset, Limit: lim, Others: others(c.Snapshot, key)})
-			}
-			fired = UsageFired{}
-			u.Samples = dropSamples(u.Samples, key)
-		}
-		fired.ResetsAt = lim.ResetsAt
-		u.Samples = append(u.Samples, UsageSample{Key: key, At: now, Percent: lim.Percent, ResetsAt: lim.ResetsAt})
-
-		var crossed int
-		for _, th := range []int{prefs.Warn, prefs.Alert, 100} {
-			if lim.Percent >= float64(th) && !containsInt(fired.Thresholds, th) {
-				fired.Thresholds = append(fired.Thresholds, th)
-				crossed = th
-			}
-		}
-		if crossed > 0 && prefs.Thresholds {
-			kind := UsageThresholdCrossed
-			if crossed == 100 {
-				kind = UsageLimitReached
-			}
-			a.emit(UsageAlert{Kind: kind, Limit: lim, Threshold: crossed, Others: others(c.Snapshot, key)})
-		}
-
-		if !fired.Pace && lim.Percent < 100 && !lim.ResetsAt.IsZero() {
-			if eta, ok := usagePace(u.Samples, key, now, lim.Length()); ok && eta.Before(lim.ResetsAt) {
-				fired.Pace = true
-				if prefs.Pace {
-					a.emit(UsageAlert{Kind: UsagePaceWarning, Limit: lim, ETA: eta, Others: others(c.Snapshot, key)})
-				}
-			}
-		}
-		u.Fired[key] = fired
-	}
-	u.Samples = pruneSamples(u.Samples, now)
+	a.usageRead(TerminalAccountID(AgentClaude), prev.Limits, c.Snapshot.Limits, now)
 	u.Snapshot = c.Snapshot
 	u.Error, u.ErrorAt = "", time.Time{}
+	a.judgeUsage(now)
 	a.emit(UsageChanged{})
 	return nil
 }
@@ -422,11 +386,13 @@ func pruneSamples(samples []UsageSample, now time.Time) []UsageSample {
 }
 
 func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time.Time) {
+	s.foldEndedShares(account, prev, cur, now)
 	u.Shares = pruneShares(u.Shares, now)
 	for _, lim := range cur {
 		key := lim.Key()
 		before, had := limitOf(prev, key)
 		var growth float64
+		between := false
 		switch {
 		case !had:
 			u.Shares = dropShares(u.Shares, account, key, lim.ResetsAt)
@@ -434,7 +400,7 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 		default:
 			switch windowMove(before.ResetsAt, lim.ResetsAt, now) {
 			case windowSame:
-				growth = lim.Percent - before.Percent
+				growth, between = lim.Percent-before.Percent, true
 			case windowNext:
 				u.Shares = dropShares(u.Shares, account, key, before.ResetsAt)
 				growth = lim.Percent
@@ -448,23 +414,27 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 		}
 		var total float64
 		for _, sp := range u.Pending {
-			if sp.AccountID == account && (sp.Limit == key || sp.Limit == "") {
-				total += sp.Cost
+			if sp.waitsOn(account, lim) {
+				total += sp.Weight
 			}
 		}
 		if total == 0 {
 			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, Percent: growth})
 			continue
 		}
+		if between {
+			u.learnRate(account, key, total, growth, now)
+		}
 		for _, sp := range u.Pending {
-			if sp.AccountID != account || (sp.Limit != key && sp.Limit != "") {
+			if !sp.waitsOn(account, lim) {
 				continue
 			}
 			title := sp.Title
 			if ag := s.agent(sp.AgentID); ag != nil {
 				title = s.agentTitle(ag)
 			}
-			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Percent: growth * sp.Cost / total})
+			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Percent: growth * sp.Weight / total})
+			s.agentUsed(account, lim, sp.AgentID, growth*sp.Weight/total, had, now)
 		}
 		u.Pending = dropSpend(u.Pending, account, key)
 	}
@@ -478,7 +448,7 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 	u.Pending = out
 }
 
-func meterReading(meter, reading []UsageLimit, now time.Time) []UsageLimit {
+func meterReading(meter, reading []UsageLimit, now time.Time, own bool) []UsageLimit {
 	out := make([]UsageLimit, 0, len(meter)+len(reading))
 	for _, r := range reading {
 		m, had := limitOf(meter, r.Key())
@@ -486,6 +456,7 @@ func meterReading(meter, reading []UsageLimit, now time.Time) []UsageLimit {
 		case !had:
 		case sameCycle(m.ResetsAt, r.ResetsAt):
 			r.ResetsAt, r.Percent = m.ResetsAt, max(m.Percent, r.Percent)
+		case own && r.ResetsAt.After(now):
 		case !m.ResetsAt.IsZero() && (r.ResetsAt.IsZero() || r.ResetsAt.Before(m.ResetsAt)):
 			r = m
 		}
@@ -581,27 +552,46 @@ func pruneShares(shares []UsageShare, now time.Time) []UsageShare {
 	return out
 }
 
-func (u *Usage) addSpend(s *State, account ID, ag *Agent, cost float64) {
+func (sp UsageSpend) waitsOn(account ID, lim UsageLimit) bool {
+	if sp.AccountID != account {
+		return false
+	}
+	if sp.Limit == "" {
+		return lim.DrawnOnBy(sp.Model)
+	}
+	return sp.Limit == lim.Key()
+}
+
+func (u *Usage) addSpend(s *State, account ID, ag *Agent, model string, weight float64) {
 	limits := s.AccountMeter(account).Limits
 	if len(limits) == 0 {
-		u.addSpendTo(s, account, "", ag, cost)
+		if acc, ok := s.Account(account); ok && acc.Kind != AccountPlan {
+			return
+		}
+		u.addSpendTo(s, account, "", model, ag, weight)
 		return
 	}
 	for _, l := range limits {
-		u.addSpendTo(s, account, l.Key(), ag, cost)
+		if l.DrawnOnBy(model) {
+			u.addSpendTo(s, account, l.Key(), "", ag, weight)
+		}
 	}
 }
 
-func (u *Usage) addSpendTo(s *State, account ID, limit string, ag *Agent, cost float64) {
+func (u *Usage) addSpendTo(s *State, account ID, limit, model string, ag *Agent, weight float64) {
+	add := UsageSpend{AccountID: account, Limit: limit, Model: model, Weight: weight}
+	if ag != nil {
+		add.AgentID, add.WorktreeID, add.SpaceID, add.Title = ag.ID, ag.WorktreeID, ag.SpaceID, s.agentTitle(ag)
+	}
 	for i := range u.Pending {
 		sp := &u.Pending[i]
-		if sp.AccountID == account && sp.Limit == limit && sp.AgentID == ag.ID {
-			sp.Cost += cost
-			sp.Title = s.agentTitle(ag)
+		if sp.AccountID == account && sp.Limit == limit && sp.Model == model && sp.AgentID == add.AgentID {
+			sp.Weight += weight
+			sp.Title = add.Title
 			return
 		}
 	}
-	u.Pending = append(u.Pending, UsageSpend{AccountID: account, Limit: limit, AgentID: ag.ID, WorktreeID: ag.WorktreeID, SpaceID: ag.SpaceID, Title: s.agentTitle(ag), Cost: cost})
+	u.Pending = append(u.Pending, add)
 }
 
 func dropSpend(pending []UsageSpend, account ID, limit string) []UsageSpend {

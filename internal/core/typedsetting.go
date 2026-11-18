@@ -63,10 +63,7 @@ func (a *applier) noteTypedSetting(c NoteTypedSetting) error {
 	title := first.Where() + ": " + before + " → " + after
 	undo := []Command{UndoSettingsChanges{IDs: c.IDs}}
 	n := Notice{ID: a.s.newID("notice"), Kind: TypedNoticeKind, Info: true, Until: a.now.Add(typedUndoFor), Title: title}
-	n.Actions = []NoticeAction{
-		{Label: "Undo", Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo}},
-		{Label: "Not what I meant", Quiet: true, Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true}},
-	}
+	n.Actions = []NoticeAction{{Label: "Undo", Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true}}}
 	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TypedNoticeKind })
 	a.s.Notices = append(a.s.Notices, n)
 	a.emit(NoticesChanged{})

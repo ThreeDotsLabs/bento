@@ -180,6 +180,63 @@ func (CancelAccountRestart) isCommand() {}
 func (AccountRefused) isCommand()       {}
 func (AccountUsageChanged) isEvent()    {}
 
+func (a *applier) reportAccountUsage(c ReportAccountUsage, own bool) error {
+	if _, ok := a.s.Account(c.AccountID); !ok || len(c.Limits) == 0 && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil {
+		return nil
+	}
+	m := a.s.AccountUsage[c.AccountID]
+	at := c.At
+	if at.IsZero() {
+		at = a.now
+	}
+	a.s.noteLimitsRead(c.AccountID, c.Limits, at)
+	limits := meterReading(m.Limits, c.Limits, at, own)
+	if len(c.Limits) == 0 {
+		limits = m.Limits
+	}
+	a.accountUsageRead(c, m.Limits, limits, at)
+	if slices.Equal(m.Limits, limits) && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil {
+		return nil
+	}
+	if len(c.Limits) > 0 {
+		a.s.Usage.attribute(a.s, c.AccountID, m.Limits, limits, at)
+		m.Limits = limits
+	}
+	m.At = at
+	if c.Plan != "" {
+		m.Plan = c.Plan
+	}
+	if c.Credits != nil {
+		credits := *c.Credits
+		if credits.Balance != nil {
+			balance := *credits.Balance
+			credits.Balance = &balance
+		}
+		m.Credits = &credits
+	}
+	if c.LifetimeTokens != nil {
+		tokens := *c.LifetimeTokens
+		m.LifetimeTokens = &tokens
+	}
+	a.setMeter(c.AccountID, m)
+	a.judgeUsage(at)
+	for _, l := range limits {
+		if _, out := m.Out[l.Key()]; out && l.Percent < 100 {
+			if err := a.apply(AccountBack{AccountID: c.AccountID, Limit: l}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, l := range limits {
+		if l.Percent >= 100 {
+			if err := a.apply(AccountRanOut{AccountID: c.AccountID, Limit: l}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (a *applier) applyAccountUsage(cmd Command) error {
 	switch c := cmd.(type) {
 	case ReportAccountLimits:
@@ -190,59 +247,12 @@ func (a *applier) applyAccountUsage(cmd Command) error {
 		if acc.ID == TerminalAccountID(AgentClaude) {
 			return nil
 		}
-		return a.apply(ReportAccountUsage{AccountID: acc.ID, Limits: c.Limits, At: c.At})
+		if p := a.s.pane(c.PaneID); p != nil && p.MovedAtOnce {
+			return nil
+		}
+		return a.reportAccountUsage(ReportAccountUsage{AccountID: acc.ID, Limits: c.Limits, At: c.At}, false)
 	case ReportAccountUsage:
-		if _, ok := a.s.Account(c.AccountID); !ok || len(c.Limits) == 0 && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil {
-			return nil
-		}
-		m := a.s.AccountUsage[c.AccountID]
-		at := c.At
-		if at.IsZero() {
-			at = a.now
-		}
-		limits := meterReading(m.Limits, c.Limits, at)
-		if len(c.Limits) == 0 {
-			limits = m.Limits
-		}
-		if slices.Equal(m.Limits, limits) && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil {
-			return nil
-		}
-		if len(c.Limits) > 0 {
-			a.s.Usage.attribute(a.s, c.AccountID, m.Limits, limits, at)
-			m.Limits = limits
-		}
-		m.At = at
-		if c.Plan != "" {
-			m.Plan = c.Plan
-		}
-		if c.Credits != nil {
-			credits := *c.Credits
-			if credits.Balance != nil {
-				balance := *credits.Balance
-				credits.Balance = &balance
-			}
-			m.Credits = &credits
-		}
-		if c.LifetimeTokens != nil {
-			tokens := *c.LifetimeTokens
-			m.LifetimeTokens = &tokens
-		}
-		a.setMeter(c.AccountID, m)
-		for _, l := range limits {
-			if _, out := m.Out[l.Key()]; out && l.Percent < 100 {
-				if err := a.apply(AccountBack{AccountID: c.AccountID, Limit: l}); err != nil {
-					return err
-				}
-			}
-		}
-		for _, l := range limits {
-			if l.Percent >= 100 {
-				if err := a.apply(AccountRanOut{AccountID: c.AccountID, Limit: l}); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		return a.reportAccountUsage(c, true)
 	case AccountRanOut:
 		return a.accountRanOut(c)
 	case RestartOnAccount:
@@ -296,7 +306,6 @@ func (a *applier) addSpent(ag *Agent, cost float64) {
 	if !ok {
 		return
 	}
-	a.s.Usage.addSpend(a.s, acc.ID, ag, spent)
 	m := a.s.AccountUsage[acc.ID]
 	month := time.Date(a.now.Year(), a.now.Month(), 1, 0, 0, 0, 0, a.now.Location())
 	if m.SpentFrom.Before(month) {
@@ -339,8 +348,8 @@ func (a *applier) accountRanOut(c AccountRanOut) error {
 		n.Actions = append(n.Actions, NoticeAction{Label: "Use " + next.Name + " for New Agents", Cmd: SwitchNewAgents{Agent: acc.Agent, From: acc.ID, To: next.ID}})
 	}
 	n.Actions = append(n.Actions,
-		NoticeAction{Label: "Another Account…", Cmd: OpenUsagePopup{}, Plain: true},
-		NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true},
+		NoticeAction{Label: "Another Account…", Cmd: OpenUsagePopup{}, Variant: len(n.Actions) > 0, Plain: len(n.Actions) == 0},
+		NoticeAction{Label: "Not Now", Cmd: NotNow{}, Plain: true},
 	)
 	return a.apply(AddNotice{Notice: n})
 }
@@ -508,7 +517,7 @@ func (a *applier) restartOnAccount(c RestartOnAccount) error {
 		}
 		return nil
 	}
-	n := Notice{Info: true, Kind: AccountSwitchNotice, Until: a.now.Add(30 * time.Second)}
+	n := Notice{Info: true, Kind: AccountSwitchNotice, Until: a.now.Add(AccountUndoFor)}
 	if len(moved) > 0 {
 		n.Title = movedTitle(moved, len(now)+len(waits) > 0) + " on " + to.Name
 		var body []string
@@ -604,6 +613,7 @@ func (s *State) AllMoveAtOnce(paneIDs []ID, to Account) bool {
 func (a *applier) moveAtOnce(p *Pane, to ID) {
 	p.AccountFrom = p.AccountRan
 	p.AccountPick, p.AccountRan, p.AccountNext = a.s.pickFor(p, to), to, ""
+	p.MovedAtOnce = true
 	a.emit(PaneAccountChanged{PaneID: p.ID})
 	a.emit(PaneKeyMoved{PaneID: p.ID})
 }
@@ -686,7 +696,7 @@ func (a *applier) accountRefused(c AccountRefused) error {
 	if ok {
 		n.Actions = []NoticeAction{{Label: "Go Back to " + back.Name, Cmd: RestartOnAccount{PaneIDs: []ID{c.PaneID}, AccountID: back.ID, Quiet: true}}}
 	}
-	n.Actions = append(n.Actions, NoticeAction{Label: "Leave It Stopped", Cmd: NotNow{}, Quiet: true})
+	n.Actions = append(n.Actions, NoticeAction{Label: "Not Now", Cmd: NotNow{}, Plain: true})
 	p.AccountFrom = ""
 	return a.apply(AddNotice{Notice: n})
 }
@@ -697,6 +707,10 @@ type TestAccountAgain struct{ AccountID ID }
 
 func (OpenAccountsSettings) isCommand() {}
 func (TestAccountAgain) isCommand()     {}
+
+type EditAccount struct{ AccountID ID }
+
+func (EditAccount) isCommand() {}
 
 const AccountKeyNotice = "account-key"
 
@@ -735,12 +749,15 @@ func (a *applier) accountKeyFailed(c AccountKeyFailed) error {
 	if acc.BrowserSignIn() {
 		n.Actions = []NoticeAction{
 			{Label: "Sign In Again…", Cmd: SignInAgain{AccountID: acc.ID}},
-			{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, Plain: true},
+			{Label: "Not Now", Cmd: NotNow{}, Plain: true},
+			{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, InDots: true},
 		}
 	} else {
 		n.Actions = []NoticeAction{
 			{Label: "Test Again", Cmd: TestAccountAgain{AccountID: acc.ID}},
-			{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, Plain: true},
+			{Label: "Edit…", Cmd: EditAccount{AccountID: acc.ID}},
+			{Label: "Not Now", Cmd: NotNow{}, Plain: true},
+			{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, InDots: true},
 		}
 	}
 	if i < 0 {

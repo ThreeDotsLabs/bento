@@ -10,6 +10,10 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/search"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 func linkKind(link string) string {
@@ -19,31 +23,24 @@ func linkKind(link string) string {
 	return "issue"
 }
 
-func (u *UI) linkRows(query string) []searchItem {
+func (u *UI) linkRows(query string) []search.SearchItem {
 	link := strings.TrimSpace(query)
 	ref, ok := core.IssueRefOf(link)
 	if !ok {
 		return nil
 	}
-	return []searchItem{
-		{kind: searchLink, id: "link:start", title: "Start Work on " + ref, detail: linkKind(link), runs: []func(){func() { u.startWorkFrom(link) }}},
-		{kind: searchLink, id: "link:open", title: "Open on GitHub", runs: []func(){func() { u.openPage(link) }}},
+	return []search.SearchItem{
+		{Kind: search.SearchLink, Id: "link:start", Title: "Start Work on " + ref, Detail: linkKind(link), Runs: []func(){func() { u.StartWorkFrom(link) }}},
+		{Kind: search.SearchLink, Id: "link:bento", Title: "Open in bento", Detail: u.Hint(keymap.OpenLink), Runs: []func(){func() { u.OpenLinkInBento(link) }}},
+		{Kind: search.SearchLink, Id: "link:open", Title: "Open on GitHub", Runs: []func(){func() { u.OpenPage(link) }}},
 	}
-}
-
-func linkEntry(link string) (switcherEntry, bool) {
-	ref, ok := core.IssueRefOf(link)
-	if !ok {
-		return switcherEntry{}, false
-	}
-	return switcherEntry{id: "link:" + strings.TrimSpace(link), label: "Start Work on " + ref}, true
 }
 
 func (u *UI) newTabPaste(gtx layout.Context, p *popupState) {
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &p.tag, Name: "V", Required: key.ModShortcut},
-			transfer.TargetFilter{Target: &p.tag, Type: "application/text"},
+			key.Filter{Focus: &p.Tag, Name: "V", Required: key.ModShortcut},
+			transfer.TargetFilter{Target: &p.Tag, Type: "application/text"},
 		)
 		if !ok {
 			return
@@ -51,7 +48,7 @@ func (u *UI) newTabPaste(gtx layout.Context, p *popupState) {
 		switch ev := ev.(type) {
 		case key.Event:
 			if ev.State == key.Press {
-				gtx.Execute(clipboard.ReadCmd{Tag: &p.tag})
+				gtx.Execute(clipboard.ReadCmd{Tag: &p.Tag})
 			}
 		case transfer.DataEvent:
 			r := ev.Open()
@@ -63,20 +60,20 @@ func (u *UI) newTabPaste(gtx layout.Context, p *popupState) {
 }
 
 func (u *UI) pastedLink(p *popupState, text string) {
-	e, ok := linkEntry(text)
+	e, ok := windowview.LinkEntry(text)
 	if !ok {
 		p.pasteNote = "Not an issue or pull request link"
 		return
 	}
 	p.pasteNote = ""
-	p.entries = append([]switcherEntry{e}, slicesDeleteLinks(p.entries)...)
-	p.selected = 0
+	p.Entries = append([]uiview.SwitcherEntry{e}, slicesDeleteLinks(p.Entries)...)
+	p.Selected = 0
 }
 
-func slicesDeleteLinks(entries []switcherEntry) []switcherEntry {
+func slicesDeleteLinks(entries []uiview.SwitcherEntry) []uiview.SwitcherEntry {
 	out := entries[:0:0]
 	for _, e := range entries {
-		if !strings.HasPrefix(e.id, "link:") {
+		if !strings.HasPrefix(e.Id, "link:") {
 			out = append(out, e)
 		}
 	}

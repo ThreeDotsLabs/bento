@@ -25,7 +25,9 @@ import (
 // Router tracks the [io/event.Tag] identifiers of user interface widgets
 // and routes events to them. [Source] is its interface exposed to widgets.
 type Router struct {
-	savedTrans []f32.Affine2D
+	// savedTrans are the frame's saved transforms (bento: by their Ops
+	// and id, BENTO.md, Saved states).
+	savedTrans map[ops.StateKey]f32.Affine2D
 	transStack []f32.Affine2D
 	handlers   map[event.Tag]*handler
 	pointer    struct {
@@ -786,6 +788,7 @@ func (q *Router) stateFor(tag event.Tag) *handler {
 
 func (q *Router) collect() {
 	q.transStack = q.transStack[:0]
+	clear(q.savedTrans)
 	pc := &q.pointer.collector
 	pc.q = &q.pointer.queue
 	pc.Reset()
@@ -795,16 +798,12 @@ func (q *Router) collect() {
 	for encOp, ok := q.reader.Decode(); ok; encOp, ok = q.reader.Decode() {
 		switch ops.OpType(encOp.Data[0]) {
 		case ops.TypeSave:
-			id := ops.DecodeSave(encOp.Data)
-			if extra := id - len(q.savedTrans) + 1; extra > 0 {
-				for range extra {
-					q.savedTrans = append(q.savedTrans, f32.AffineId())
-				}
+			if q.savedTrans == nil {
+				q.savedTrans = map[ops.StateKey]f32.Affine2D{}
 			}
-			q.savedTrans[id] = t
+			q.savedTrans[ops.SaveKey(encOp)] = t
 		case ops.TypeLoad:
-			id := ops.DecodeLoad(encOp.Data)
-			t = q.savedTrans[id]
+			t = q.savedTrans[ops.SaveKey(encOp)]
 			pc.resetState()
 			pc.setTrans(t)
 

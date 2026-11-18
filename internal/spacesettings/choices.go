@@ -7,6 +7,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
@@ -20,8 +21,9 @@ var choices = map[string][]Choice{
 	"sandbox.docker":            {{"none", "None"}, {"socket", "Your Docker's socket"}},
 	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Commit"}},
 	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
-	"sandbox.home":              {{"none", "Nothing"}, {"shared", "A shared copy"}, {"live", "Yours, live"}},
-	"sandbox.tools":             {{"off", "Off"}, {"space", "This space"}, {"all", "Every space"}},
+	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
+	"sandbox.skills":            {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},
+	"sandbox.tools":             {{"off", "Off"}, {"space", "On"}, {"all", "On, and every other space known and seen"}},
 	"sandbox.allow-sudo":        {{"false", "Off"}, {"true", "On"}},
 	"sandbox.image.own-claude":  {{"false", "Off"}, {"true", "On"}},
 	"mcp.through":               {{"bento", "bento"}, {"agent", "The agent"}},
@@ -149,6 +151,18 @@ func (s *Space) DirectionWith(key, old, new string, runsIn []RunsIn) Direction {
 	r, ok := Find(key)
 	if !ok {
 		return Looser
+	}
+	if r.Key == "sandbox.other-spaces.*" && key != "sandbox.other-spaces."+core.OtherSpacesEvery {
+		every := ""
+		if v, ok := s.Value("sandbox.other-spaces." + core.OtherSpacesEvery); ok {
+			every = v.Text
+		}
+		if strings.TrimSpace(old) == "" {
+			old = every
+		}
+		if strings.TrimSpace(new) == "" {
+			new = every
+		}
 	}
 	d := r.Direction(old, new)
 	if key != "agent.command" || d != Looser {

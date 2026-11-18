@@ -13,6 +13,8 @@ type CodexProvider struct {
 	KeepMinutes int
 }
 
+const CodexHeldIdleMs = 12 * 60 * 60 * 1000
+
 const CodexProviderID = "bento"
 
 func (p CodexProvider) Overrides() []string {
@@ -23,6 +25,7 @@ func (p CodexProvider) Overrides() []string {
 	}
 	if p.Proxy {
 		fields = append(fields, "supports_websockets=false")
+		fields = append(fields, "stream_idle_timeout_ms="+itoa(CodexHeldIdleMs))
 	}
 	if p.EnvKey != "" {
 		fields = append(fields, "env_key="+tomlString(p.EnvKey))

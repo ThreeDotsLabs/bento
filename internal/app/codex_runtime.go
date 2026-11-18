@@ -210,6 +210,7 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 			}
 			at := a.now()
 			a.sessions[id] = &session{term: terminal, agent: true, resume: resume, started: at, codex: backend, codexRun: run}
+			a.attachRun(a.sessions[id], id, core.AgentCodex)
 			a.apply(at, core.SetPaneStart{PaneID: id, Dir: rel, At: at})
 			a.claudeStarting(at, id, resume, snapshot.ThreadID)
 			if after != nil {
@@ -306,11 +307,18 @@ func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem
 		return true
 	}
 	s.codexSending = true
+	a.apply(a.now(), core.OutboxDelivering{AgentID: ag.ID, ItemID: item.ID})
 	controller := s.codex
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		err := controller.Deliver(ctx, text)
+		text, ordered := core.NumberedInOrder(text, item.Images)
+		inside := a.imagesInside(s, ordered)
+		images := make([]string, len(ordered))
+		for i, im := range ordered {
+			images[i] = inside(im)
+		}
+		err := controller.Deliver(ctx, text, images...)
 		a.post(func() {
 			if a.sessions[ag.PaneID] != s {
 				return

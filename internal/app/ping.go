@@ -23,6 +23,8 @@ type ringing struct {
 	balloon, always    bool
 }
 
+const SoundGap = time.Second
+
 func (a *App) ring(now time.Time, r ringing) {
 	st := a.State.Settings
 	p := r.ping
@@ -39,8 +41,12 @@ func (a *App) ring(now time.Time, r ringing) {
 		}
 		return
 	}
-	if (r.test || !st.SoundOff) && !r.silent && a.Player != nil {
-		e.Sound = "played"
+	switch {
+	case (!r.test && st.SoundOff) || r.silent || a.Player == nil:
+	case !r.test && !a.soundAt.IsZero() && now.Sub(a.soundAt) >= 0 && now.Sub(a.soundAt) < SoundGap:
+		e.Sound = "together"
+	default:
+		e.Sound, a.soundAt = "played", now
 		if err := a.Player.Play(r.sound, r.custom); err != nil {
 			e.Sound, e.Error = "failed", err.Error()
 		}
@@ -320,11 +326,19 @@ func (a *App) cardPing(id core.ID) (core.Ping, bool) {
 
 func (a *App) ringUsage(now time.Time, ev core.UsageAlert) {
 	title, body := ev.Text(now)
+	id := usagePingID(ev.AccountID)
 	a.ring(now, ringing{
-		ping:  core.Ping{ID: "usage", Kind: core.PingUsage, Title: title, What: body},
+		ping:  core.Ping{ID: core.ID(id), Kind: core.PingUsage, Title: title, What: body},
 		sound: notify.Usage, custom: a.State.Settings.SoundUsage,
-		toast: notify.Toast{ID: "usage", Title: title, Body: body},
+		toast: notify.Toast{ID: id, Title: title, Body: body},
 	})
+}
+
+func usagePingID(account core.ID) string {
+	if account == "" || account == core.TerminalAccountID(core.AgentClaude) {
+		return "usage"
+	}
+	return "usage:" + string(account)
 }
 
 func (a *App) ringTest(now time.Time) {

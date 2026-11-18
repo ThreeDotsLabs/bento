@@ -6,6 +6,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type pulls struct{ s *Stage }
@@ -68,6 +69,14 @@ func (pulls) CreatePRDefaults(core.ID) (github.CreatePRInfo, bool) {
 func (pulls) PRWant(core.ID) (core.PRWant, bool) { return core.PRWant{}, false }
 
 func (pulls) Attachments(core.ID, []string) ([]github.AttachmentFile, bool) { return nil, true }
+
+func (pulls) AttachmentPicture(core.ID, string) (uiview.AttachmentPicture, bool) {
+	return uiview.AttachmentPicture{}, false
+}
+
+func (pulls) AttachmentPath(_ core.ID, p string) (string, bool) { return p, true }
+
+func (pulls) PasteAttachment(then func([]string, bool, string)) { then(nil, false, "") }
 
 func (pulls) CreatePRSteps(core.ID) []core.ProgressStep { return nil }
 

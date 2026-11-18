@@ -40,7 +40,7 @@ func (a *App) PasteImage(paneID core.ID) {
 	dir, inside := s.pasteMac, s.pasteInside
 	pb := a.Sandbox.Pasteboard
 	if dir == "" || !s.agent || pb == nil {
-		_ = s.term.Write([]byte{0x16})
+		_ = s.terminal().Write([]byte{0x16})
 		return
 	}
 	a.background(func() {
@@ -53,10 +53,10 @@ func (a *App) PasteImage(paneID core.ID) {
 				return
 			}
 			if name == "" {
-				_ = s.term.Write([]byte{0x16})
+				_ = s.terminal().Write([]byte{0x16})
 				return
 			}
-			_ = s.term.Paste(filepath.Join(inside, name))
+			_ = s.terminal().Paste(filepath.Join(inside, name))
 		})
 	})
 }
@@ -86,7 +86,7 @@ func (a *App) PasteWithoutText(paneID core.ID) {
 				a.saidOnPaste(now, "Nothing to paste in a shell: the clipboard holds an image.",
 					"Images paste into agents: claude, codex. A shell takes text.")
 			case dir == "":
-				_, _ = s.term.SendKey(key.Event{Name: "V", Modifiers: key.ModCtrl, State: key.Press}, "")
+				_, _ = s.terminal().SendKey(key.Event{Name: "V", Modifiers: key.ModCtrl, State: key.Press}, "")
 			case len(img) > MaxPaste:
 				a.saidOnPaste(now, fmt.Sprintf("The image is too large to paste: %d MB.", (len(img)+1<<20-1)>>20),
 					fmt.Sprintf("Up to %d MB pastes into an agent.", MaxPaste>>20))
@@ -94,7 +94,7 @@ func (a *App) PasteWithoutText(paneID core.ID) {
 				a.saidOnPaste(now, "The image couldn't be pasted.",
 					fmt.Sprintf("Saving it where the sandbox reads it failed: %v.", saveErr))
 			default:
-				_ = s.term.Paste(filepath.Join(inside, name))
+				_ = s.terminal().Paste(filepath.Join(inside, name))
 			}
 		})
 	})

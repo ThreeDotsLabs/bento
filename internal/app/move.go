@@ -21,6 +21,7 @@ type moves struct {
 }
 
 type moveRun struct {
+	doneAt   time.Time
 	req      core.MoveChanges
 	space    core.ID
 	src      core.ID
@@ -188,8 +189,8 @@ func (a *App) moveWithText(now time.Time, ev core.MoveRequested, allowed, asked 
 }
 
 func (a *App) forgetMoves() {
-	for id := range a.moves.done {
-		if _, ok := a.notice(id); !ok {
+	for id, run := range a.moves.done {
+		if _, ok := a.notice(id); !ok && a.now().Sub(run.doneAt) >= RestoreFor {
 			delete(a.moves.done, id)
 		}
 	}
@@ -422,6 +423,7 @@ func (a *App) moveEnded(now time.Time, run *moveRun, done core.Notice) {
 	}
 	done.ID, done.Kind, done.WorktreeID, done.SpaceID = run.notice, core.MoveKind, run.src, run.space
 	if slices.ContainsFunc(done.Actions, func(act core.NoticeAction) bool { _, back := act.Cmd.(core.MoveBack); return back }) {
+		run.doneAt = now
 		a.moves.done[run.notice] = run
 	}
 	a.apply(now, core.UpdateNotice{Notice: done})
@@ -572,6 +574,15 @@ func (r *moveRun) createFailed(res worktree.CreateResult) core.Notice {
 	return n
 }
 
+func firstGitError(output string) string {
+	for _, l := range strings.Split(output, "\n") {
+		if t := strings.TrimSpace(l); strings.HasPrefix(t, "error:") {
+			return t
+		}
+	}
+	return ""
+}
+
 func (r *moveRun) doesNotApply(e gitdiff.ApplyError) core.Notice {
 	r.mu.Lock()
 	r.end(time.Now(), true, "The changes do not apply")
@@ -582,9 +593,13 @@ func (r *moveRun) doesNotApply(e gitdiff.ApplyError) core.Notice {
 		base = r.dstName
 	}
 	n := core.Notice{
-		Title:    "The changes do not apply to " + base,
-		Body:     fmt.Sprintf("Nothing was moved: %s is as it was and %s has none of the changes.", r.srcName, r.dstName),
-		Progress: &core.NoticeProgress{Opened: true},
+		Title:    "The changes don't apply to " + base + ": nothing was moved",
+		Body:     fmt.Sprintf("%s is as it was and %s has none of the changes.", r.srcName, r.dstName),
+		Reason:   firstGitError(e.Output),
+		Progress: &core.NoticeProgress{},
+	}
+	if n.Reason != "" {
+		n.ReasonBy = "git"
 	}
 	if r.created || r.req.Into != "" && !r.req.FromSource {
 		from := r.into()

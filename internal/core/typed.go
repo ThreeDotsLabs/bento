@@ -196,9 +196,11 @@ func (a *applier) runTyped(c RunTyped) error {
 		n.Body = strings.Join(lines, "\n")
 	}
 	if len(undo) > 0 {
-		n.Actions = append(n.Actions, NoticeAction{Label: "Undo", Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo}})
+		n.Actions = append(n.Actions, NoticeAction{Label: "Undo", Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true}})
 	}
-	n.Actions = append(n.Actions, NoticeAction{Label: "Not what I meant", Quiet: true, Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true, Stays: stays}})
+	if len(undo) == 0 || len(stays) > 0 {
+		n.Actions = append(n.Actions, NoticeAction{Label: "Not what I meant", Quiet: true, Cmd: UndoTyped{Sentence: c.Sentence, Cmds: undo, Misread: true, Stays: stays}})
+	}
 	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.Kind == TypedNoticeKind })
 	a.s.Notices = append(a.s.Notices, n)
 	a.emit(NoticesChanged{})

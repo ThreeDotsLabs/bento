@@ -86,7 +86,7 @@ func (k AccountKey) Prelude() string {
 	return k.prelude()
 }
 
-func (l Launch) macKey() AccountKey {
+func (l Launch) MacKey() AccountKey {
 	k := l.Key
 	if !k.Proxy || l.HookURL == "" {
 		return k

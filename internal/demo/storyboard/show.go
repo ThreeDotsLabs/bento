@@ -3,6 +3,7 @@ package storyboard
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"time"
 
@@ -21,26 +22,26 @@ import (
 )
 
 type show struct {
-	o        Options
-	px       image.Point
-	area     image.Rectangle
-	metric   unit.Metric
-	user     *ui.UI
-	view     *ui.UI
-	state    *core.State
-	stage    *Stage
-	sink     *ui.Sink
-	screens  map[core.ID]*screen
-	byOf     map[string]*screen
-	router   input.Router
-	pad      *Pad
-	now      time.Time
-	k        Keyframe
-	laid     placing
-	ops      op.Ops
-	yoursOps op.Ops
-	yours    op.CallOp
-	yoursAt  time.Time
+	o          Options
+	px         image.Point
+	area, band image.Rectangle
+	metric     unit.Metric
+	user       *ui.UI
+	view       *ui.UI
+	state      *core.State
+	stage      *Stage
+	sink       *ui.Sink
+	screens    map[core.ID]*screen
+	byOf       map[string]*screen
+	router     input.Router
+	pad        *Pad
+	now        time.Time
+	k          Keyframe
+	laid       placing
+	ops        op.Ops
+	yoursOps   op.Ops
+	yours      op.CallOp
+	yoursAt    time.Time
 }
 
 const yoursEvery = 500 * time.Millisecond
@@ -66,6 +67,17 @@ type placing struct {
 	scale float32
 }
 
+func (s *show) handFits(q f32.Point) bool {
+	v := s.laid.pointToView(q)
+	m, b := handEdge*s.o.Scale, handBox.Mul(s.o.Scale)
+	return v.X >= m && v.Y >= m && v.X+b.X <= float32(s.area.Dx())-m && v.Y+b.Y <= float32(s.area.Dy())-m
+}
+
+func (p placing) pointToView(q f32.Point) f32.Point {
+	v := q.Sub(p.at).Mul(1 / p.scale)
+	return v.Sub(p.cam.half).Mul(1 / p.cam.z).Add(p.cam.c)
+}
+
 func (p placing) toView(r image.Rectangle) image.Rectangle {
 	back := func(q image.Point) image.Point {
 		v := f32.Pt(float32(q.X), float32(q.Y)).Sub(p.at).Mul(1 / p.scale)
@@ -85,25 +97,46 @@ func (p placing) toWindow(r image.Rectangle) image.Rectangle {
 func (p placing) pointToWindow(q f32.Point) f32.Point { return p.cam.at(q).Mul(p.scale).Add(p.at) }
 
 func newShow(o Options, user *ui.UI) *show {
-	px := image.Pt(int(float32(o.Size.X)*o.Scale), int(float32(o.Size.Y)*o.Scale))
-	s := &show{o: o, px: px, metric: unit.Metric{PxPerDp: o.Scale, PxPerSp: o.Scale}, user: user,
-		stage: newStage(Start), sink: &ui.Sink{}, screens: map[core.ID]*screen{}, byOf: map[string]*screen{}, now: Start}
+	s := &show{user: user, stage: newStage(Start), sink: &ui.Sink{}, screens: map[core.ID]*screen{}, byOf: map[string]*screen{}, now: Start}
 	s.state = s.stage.State
-	s.area = image.Rect(0, int(math.Round(float64(float32(ui.DemoBarDp)*o.Scale))), px.X, px.Y)
 	s.pad = &Pad{Router: &s.router}
-	s.view = ui.New(o.Theme, s.state, s.sink, func(id core.ID) ui.Terminal {
+	s.sized(o)
+	s.view = s.newView()
+	s.laid = placing{cam: camera{z: 1}, scale: 1}
+	return s
+}
+
+func (s *show) sized(o Options) {
+	s.o = o
+	s.px = image.Pt(int(float32(o.Size.X)*o.Scale), int(float32(o.Size.Y)*o.Scale))
+	s.metric = unit.Metric{PxPerDp: o.Scale, PxPerSp: o.Scale}
+	bandTop := s.px.Y - int(math.Round(float64(float32(ui.DemoBandDp)*o.Scale)))
+	s.area = image.Rect(0, int(math.Round(float64(float32(ui.DemoBarDp)*o.Scale))), s.px.X, bandTop)
+	s.band = image.Rect(0, bandTop, s.px.X, s.px.Y)
+	s.pad.Scale = o.Scale
+}
+
+func (s *show) newView() *ui.UI {
+	v := ui.New(s.o.Theme, s.state, s.sink, func(id core.ID) ui.Terminal {
 		if sc, ok := s.screens[id]; ok {
 			return sc.sess
 		}
 		return nil
 	})
-	s.view.SetPullSource(pulls{s.stage})
-	s.view.SetChangesSource(changes{s.stage})
-	s.view.SetBranchSource(branches{s.stage})
-	s.view.SetConciergeSource(conciergeSource{s.stage})
-	s.view.SetQuiet(true)
-	s.laid = placing{cam: camera{z: 1}, scale: 1}
-	return s
+	v.SetPullSource(pulls{s.stage})
+	v.SetChangesSource(changes{s.stage})
+	v.SetBranchSource(branches{s.stage})
+	v.SetConciergeSource(conciergeSource{s.stage})
+	v.SetQuiet(true)
+	v.SetWindowFocused(true)
+	return v
+}
+
+func (s *show) freshView() {
+	s.view = s.newView()
+	s.router = input.Router{}
+	s.pad.Forget()
+	s.sink.Drain()
 }
 
 func (s *show) close() {
@@ -126,6 +159,7 @@ func (s *show) enter(k Keyframe) error {
 	*s.stage = *fresh
 	s.k = k
 	s.view.SetPresentation(k.Look)
+	s.view.SetTerminalWords(outlineWords(k))
 	s.view.ReopenToolWindows()
 	for _, t := range k.Terms {
 		pane, ok := s.stage.paneOf(t.Of)
@@ -143,14 +177,23 @@ func (s *show) enter(k Keyframe) error {
 				sc.lines, sc.typed = len(was.t.Lines), len([]rune(was.t.Input))
 			}
 		}
+		if sc.t.Of != t.Of || len(sc.t.Lines) != len(t.Lines) {
+			sc.liveFrom = -1
+		}
 		sc.t = t
 		s.byOf[t.Of] = sc
+	}
+	if k.Rest {
+		s.settle(2)
+		_, _ = core.ApplyAt(s.state, core.DoneWithAllFinished{}, s.now)
+		s.settle(1)
 	}
 	return nil
 }
 
-func (s *show) write() error {
+func (s *show) write(at time.Duration) error {
 	for _, sc := range s.screens {
+		sc.clock = at
 		if sc.held == nil {
 			select {
 			case sc.held = <-sc.tty:
@@ -184,7 +227,7 @@ func (s *show) settle(n int) {
 		s.ops.Reset()
 		gtx := layout.Context{Ops: &s.ops, Constraints: layout.Exact(s.area.Size()), Metric: s.metric, Source: s.router.Source(), Now: s.now}
 		s.view.Layout(gtx)
-		s.router.Frame(&s.ops)
+		s.pad.Frame(&s.ops)
 		s.laid = placing{cam: camera{z: 1, c: f32.Pt(float32(s.area.Dx())/2, float32(s.area.Dy())/2), half: f32.Pt(float32(s.area.Dx())/2, float32(s.area.Dy())/2)}, scale: 1}
 		s.apply()
 		s.now = s.now.Add(16 * time.Millisecond)
@@ -205,18 +248,20 @@ func (s *show) anchor(t scene.Target) (image.Rectangle, bool) {
 	return s.laid.toView(r), true
 }
 
-func (s *show) layer(k Keyframe, p placing, geom Geom) (ui.DemoFrame, error) {
-	f := ui.DemoFrame{Mode: ui.DemoPlaying, Chapter: k.Bar.Chapter, Chapters: k.Bar.Chapters, Step: k.Bar.Step,
-		Elapsed: k.Bar.Elapsed, Length: k.Bar.Length, Speed: k.Bar.Speed, Clock: k.Bar.Clock, Setup: k.Setup, Title: k.Title}
+func (s *show) layer(k Keyframe, p placing) (ui.DemoFrame, error) {
+	f := ui.DemoFrame{Mode: ui.DemoPlaying, Title: k.Title}
+	if _, n, _ := SceneOf(k.Name); n > 0 {
+		f.Scene, f.Scenes = n, len(Scenes)
+	}
 	if k.Bar.Keycap != "" {
 		f.Keycap, f.KeycapAge = k.Bar.Keycap, 200*time.Millisecond
-	}
-	if k.Stop != nil {
-		st, err := s.stopOf(k, p, geom)
-		if err != nil {
-			return f, err
+		if k.Bar.KeycapUnder != (scene.Target{}) {
+			a, ok := s.anchor(k.Bar.KeycapUnder)
+			if !ok {
+				return f, fmt.Errorf("keyframe %s: the keycap's %s is not on screen", k.Name, k.Bar.KeycapUnder)
+			}
+			f.KeycapUnder = p.toWindow(a)
 		}
-		f.Stop = st
 	}
 	if k.Hand.Shown {
 		at, err := s.handOf(k)
@@ -231,44 +276,6 @@ func (s *show) layer(k Keyframe, p placing, geom Geom) (ui.DemoFrame, error) {
 	return f, nil
 }
 
-func (s *show) stopOf(k Keyframe, p placing, geom Geom) (*ui.DemoStop, error) {
-	st := &ui.DemoStop{Head: k.Stop.Head, Line: k.Stop.Line, Age: 3 * time.Second, Left: 10 * time.Second}
-	if k.Stop.Anchor != (scene.Target{}) {
-		a, ok := s.anchor(k.Stop.Anchor)
-		if !ok {
-			return nil, fmt.Errorf("keyframe %s: the stop's anchor %s is not on screen; on screen: %v", k.Name, k.Stop.Anchor, s.pad.Labels())
-		}
-		if k.Stop.At != ([2]f32.Point{}) {
-			lo, hi := k.Stop.At[0].Mul(s.o.Scale), k.Stop.At[1].Mul(s.o.Scale)
-			top := a.Min.Y
-			if k.Stop.FromFoot {
-				top = a.Max.Y
-			}
-			a = image.Rect(a.Min.X+int(lo.X), top+int(lo.Y), a.Min.X+int(hi.X), top+int(hi.Y))
-		}
-		st.Anchor = p.toWindow(a)
-		if geom.Stop != (Part{}) {
-			st.Anchor = geom.Stop.of(st.Anchor)
-		}
-	}
-	for _, w := range k.Stop.Watch {
-		a, ok := s.anchor(w)
-		if !ok {
-			return nil, fmt.Errorf("keyframe %s: the stop's watch %s is not on screen", k.Name, w)
-		}
-		st.Watch = append(st.Watch, p.toWindow(a))
-	}
-	if geom.Panel != (f32.Point{}) {
-		st.At = panelAt(geom.Panel, st.Anchor, s.area, s.o.Scale)
-	}
-	if k.Stop.Panel != (f32.Point{}) {
-		a, _ := s.anchor(k.Stop.Anchor)
-		at := f32.Pt(float32(a.Min.X), float32(a.Min.Y)).Add(k.Stop.Panel.Mul(s.o.Scale))
-		st.At = p.pointToWindow(at).Round()
-	}
-	return st, nil
-}
-
 func (s *show) handOf(k Keyframe) (f32.Point, error) {
 	at := k.Hand.At.Mul(s.o.Scale)
 	if k.Hand.On != (scene.Target{}) {
@@ -276,7 +283,11 @@ func (s *show) handOf(k Keyframe) (f32.Point, error) {
 		if !ok {
 			return at, fmt.Errorf("keyframe %s: the hand's anchor %s is not on screen", k.Name, k.Hand.On)
 		}
-		at = Centre(a).Add(k.Hand.Off.Mul(s.o.Scale))
+		at = At(a, k.Hand.X).Add(k.Hand.Off.Mul(s.o.Scale))
+		if k.Hand.X == 0 && k.Hand.Off == (f32.Point{}) {
+			pt, _ := s.pad.PressPoint(k.Hand.On, 0, s.pad.inset(), s.handFits)
+			at = s.laid.pointToView(pt)
+		}
 	}
 	return at, nil
 }
@@ -296,7 +307,7 @@ func (s *show) drawView(gtx layout.Context, p placing, pull float64, routed *op.
 func (s *show) drawViewFrom(gtx layout.Context, src input.Source, p placing, pull float64, routed *op.Ops) {
 	paint.FillShape(gtx.Ops, theme.Surface, clip.Rect{Max: gtx.Constraints.Max}.Op())
 	if pull > 0 && pull < 1 {
-		drawYours(gtx, s.user, s.yours, pull)
+		drawYours(gtx, s.user, s.yours, pull, int(p.at.Y+float32(s.area.Dy())*p.scale))
 	}
 	m := op.Record(gtx.Ops)
 	vgtx := gtx
@@ -308,7 +319,11 @@ func (s *show) drawViewFrom(gtx layout.Context, src input.Source, p placing, pul
 	}
 	cs := op.Affine(p.cam.affine()).Push(vgtx.Ops)
 	cl := clip.Rect{Max: s.area.Size()}.Push(vgtx.Ops)
-	s.view.Layout(vgtx)
+	if s.k.Opening {
+		paint.FillShape(vgtx.Ops, color.NRGBA{A: 255}, clip.Rect{Max: s.area.Size()}.Op())
+	} else {
+		s.view.Layout(vgtx)
+	}
 	cl.Pop()
 	cs.Pop()
 	call := m.Stop()

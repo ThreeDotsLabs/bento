@@ -52,8 +52,11 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	case core.WorktreesWrite:
 		out = append(out, Loosening{Line: "Other worktrees: readable and writable", Short: "Other worktrees writable", Opt: OptWorktrees, Grant: core.GrantWorktrees, Value: string(core.WorktreesWrite)})
 	}
+	if sb.Skills == core.SkillsWrite {
+		out = append(out, Loosening{Line: "Skills from your home folder: readable and writable", Short: "Home skills writable", Opt: OptSkills, Grant: core.GrantSkills, Value: string(core.SkillsWrite)})
+	}
 	if sb.Tools == core.ToolsAll {
-		out = append(out, Loosening{Line: "bento's tools: every space", Short: "Tools of every space", Opt: OptTools, Grant: core.GrantToolsAll, Value: "all"})
+		out = append(out, Loosening{Line: "Your other spaces: agents know every other space exists and see what is in progress there (no code)", Short: "Every other space known and seen", Opt: OptTools, Grant: core.GrantToolsAll, Value: "all"})
 	}
 	for _, m := range sb.Mounts {
 		mode := "writable"

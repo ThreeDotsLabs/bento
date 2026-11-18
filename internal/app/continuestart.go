@@ -104,7 +104,7 @@ func (a *App) continueByHand(now time.Time, ev core.ContinueByHandRequested) {
 		parent = ""
 	}
 	a.beginContinue(now, sp, continueAsk{caller: ev.PaneID, branch: ev.Branch, base: own.Branch, parent: parent,
-		pc: core.PendingContinue{Files: slices.Clone(ev.Files), Open: ev.Open, Part: ev.Part, Effort: ev.Effort}}, nil)
+		pc: core.PendingContinue{Files: slices.Clone(ev.Files), Open: ev.Open, Part: ev.Part, Images: ev.Images, Effort: ev.Effort}}, nil)
 }
 
 func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done rowDone) {
@@ -745,7 +745,7 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 	}
 	msg := core.ContinueMessage(words)
 	front := paneInFront(a.State, run.caller)
-	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: msg, Title: run.title}); err != nil {
+	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: msg, Images: run.pc.Images, Title: run.title}); err != nil {
 		a.continueFailed(run, err)
 		return
 	}
@@ -780,11 +780,11 @@ func (a *App) tickContinues(now time.Time) {
 			continue
 		}
 		s, ok := a.sessions[run.pane]
-		if !ok || s.term == nil {
+		if !ok || !s.live() {
 			continue
 		}
-		if code, exited := s.term.ExitCode(); exited {
-			line := lastScreenLine(s.term.Text(false))
+		if code, exited := s.exitCode(); exited {
+			line := s.lastLine()
 			why := fmt.Sprintf("%s ended at once (exit %d)", name, code)
 			if line != "" {
 				why += ": " + line

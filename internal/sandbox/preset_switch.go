@@ -50,6 +50,7 @@ type Change struct {
 	Keys          []string
 	Before, After string
 	Why           string
+	Items         []ChangeItem
 }
 
 type presetPart struct {
@@ -141,24 +142,37 @@ var presetParts = func() []presetPart {
 			words: func(sb core.Sandbox) string {
 				switch sb.Home {
 				case core.HomeShared:
-					return "A shared copy"
+					return "Copy of ~/.claude"
 				case core.HomeNone:
-					return "Nothing of your Mac's"
+					return "Nothing of ~/.claude"
 				}
-				return "Yours, live and read-only"
+				return "~/.claude, live and read-only"
+			}})
+	}
+	{
+		eq, cp := field(func(s *core.Sandbox) *core.SkillsMode { return &s.Skills })
+		add(presetPart{opt: OptSkills, label: "Skills from your home folder", keys: []string{"sandbox.skills"}, equal: eq, copy: cp,
+			words: func(sb core.Sandbox) string {
+				switch sb.Skills {
+				case core.SkillsOff:
+					return "Off"
+				case core.SkillsWrite:
+					return "Readable and writable"
+				}
+				return "Read-only"
 			}})
 	}
 	{
 		eq, cp := field(func(s *core.Sandbox) *core.ToolsScope { return &s.Tools })
-		add(presetPart{opt: OptTools, label: "bento's tools", keys: []string{"sandbox.tools"}, equal: eq, copy: cp,
+		add(presetPart{opt: OptTools, label: "Agents use bento's MCP", keys: []string{"sandbox.tools"}, equal: eq, copy: cp,
 			words: func(sb core.Sandbox) string {
 				switch sb.Tools {
 				case core.ToolsAll:
-					return "Every space"
+					return "On, and every other space known and seen"
 				case core.ToolsOff:
 					return "Off"
 				}
-				return "This space"
+				return "On"
 			}})
 	}
 	add(presetPart{opt: OptLimits, label: "Memory", keys: []string{"sandbox.limits.memory-mb", "sandbox.limits.memory-percent"},
@@ -280,6 +294,7 @@ func SwitchPreset(sb core.Sandbox, to core.SandboxType) (core.Sandbox, Switch) {
 		for i := range sw.Dropped {
 			sw.Dropped[i].Why = "no sandbox holds it"
 		}
+		next.OtherSpaces = sb.OtherSpaces
 		return next, sw
 	}
 	keepOwn(&next, sb)
@@ -307,6 +322,7 @@ func keepOwn(to *core.Sandbox, from core.Sandbox) {
 	to.Image, to.Agent, to.Env = from.Image, from.Agent, from.Env
 	to.Setup, to.Services, to.Folders = from.Setup, from.Services, from.Folders
 	to.Toolchains, to.Packages = from.Toolchains, from.Packages
+	to.OtherSpaces = from.OtherSpaces
 }
 
 func dropWhy(p presetPart, to core.SandboxType) string {

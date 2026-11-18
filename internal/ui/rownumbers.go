@@ -3,29 +3,14 @@ package ui
 import (
 	"strconv"
 
-	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
-
-func fieldDigit(e key.Event, query string) int {
-	if e.State != key.Press || len(e.Name) != 1 || e.Name < "1" || e.Name > "9" {
-		return 0
-	}
-	switch e.Modifiers {
-	case recentNumberMods:
-	case 0:
-		if query != "" {
-			return 0
-		}
-	default:
-		return 0
-	}
-	return int(e.Name[0] - '0')
-}
 
 func fieldNumberLabel(n int, query string) string {
 	if n < 1 || n > 9 {
@@ -34,47 +19,38 @@ func fieldNumberLabel(n int, query string) string {
 	if query == "" {
 		return strconv.Itoa(n)
 	}
-	return keymap.Chord{Mods: recentNumberMods, Name: key.Name(strconv.Itoa(n))}.String()
+	return keymap.Chord{Mods: uiview.RecentNumberMods, Name: key.Name(strconv.Itoa(n))}.String()
 }
 
-func digitFilters(focus event.Tag, filters ...event.Filter) []event.Filter {
-	for _, m := range []key.Modifiers{0, recentNumberMods} {
-		for _, name := range "123456789" {
-			filters = append(filters, key.Filter{Focus: focus, Name: key.Name(string(name)), Required: m})
-		}
-	}
-	return filters
-}
-
-func (u *UI) rowNumber(id, label string) layout.FlexChild {
+func (u *UI) RowNumber(id, label string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Dp(28)
 		if label == "" {
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}
-		return labelledBox("number:"+id, u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, label).Layout)(gtx)
+		return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, label).Layout)(gtx)
 	})
 }
 
 func (u *UI) popupDigit(gtx layout.Context, e key.Event) bool {
 	p := &u.popup
 	q, ok := p.listQuery()
-	if !ok || e.Modifiers != recentNumberMods {
+	if !ok || e.Modifiers != uiview.RecentNumberMods {
 		return false
 	}
-	i := p.digitRow(fieldDigit(e, q))
+	i := p.digitRow(uiview.FieldDigit(e, q))
 	if i < 0 {
 		return false
 	}
-	p.selected, p.pickNow = i, true
-	u.wakeAt(gtx.Now)
+	p.Selected, p.PickNow = i, true
+	u.WakeAt(gtx.Now)
 	return true
 }
 
 func (p *popupState) listQuery() (string, bool) {
-	switch p.kind {
-	case popupGotoFile, popupSymbols, popupLinkPick:
-		return p.query.Text(), true
+	switch p.Kind {
+	case uiview.PopupGotoFile, uiview.PopupSymbols, uiview.PopupLinkPick:
+		return p.Query.Text(), true
 	}
 	return "", false
 }
@@ -91,8 +67,8 @@ func (p *popupState) digitRow(n int) int {
 		}
 		return -1
 	}
-	switch p.kind {
-	case popupGotoFile:
+	switch p.Kind {
+	case uiview.PopupGotoFile:
 		for i, e := range p.gotoEntries {
 			if e.head != "" {
 				continue
@@ -101,11 +77,11 @@ func (p *popupState) digitRow(n int) int {
 				return r
 			}
 		}
-	case popupSymbols, popupNavChooser:
-		if p.nav != nil && n <= len(p.nav.locs) {
+	case uiview.PopupSymbols, uiview.PopupNavChooser:
+		if p.Nav != nil && n <= len(p.Nav.Locs) {
 			return n - 1
 		}
-	case popupLinkPick:
+	case uiview.PopupLinkPick:
 		if p.pick != nil && n <= len(p.pick.shown) {
 			return n - 1
 		}

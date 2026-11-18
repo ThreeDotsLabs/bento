@@ -7,19 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
-
-func (a *App) catalogueOn() bool { return a.State.Settings.Beta(core.BetaTools) }
-
-func (a *App) catalogueNow() bool {
-	a.conc.agentsMu.Lock()
-	defer a.conc.agentsMu.Unlock()
-	return a.conc.catalogue
-}
 
 type catalogueRuntime struct {
 	mu     sync.Mutex
@@ -80,9 +71,6 @@ func (a *App) readCatalog(ctx context.Context) (catalog.Catalog, error) {
 }
 
 func (a *App) repoLookup(ctx context.Context) repocheck.Lookup {
-	if !a.catalogueNow() {
-		return nil
-	}
 	c, err := a.toolsCatalog(ctx)
 	if err != nil {
 		return nil

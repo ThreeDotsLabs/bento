@@ -24,18 +24,66 @@ type teamCommitSeen struct {
 	sp      core.Space
 	wt      core.Worktree
 	changes int
+	pin     string
+}
+
+func (a *App) agentTeamCommit(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, bool, error) {
+	var args struct {
+		Space    string   `json:"space"`
+		Worktree string   `json:"worktree"`
+		Message  string   `json:"message"`
+		Files    []string `json:"files"`
+	}
+	if !caller.Agent() || json.Unmarshal(raw, &args) != nil || strings.TrimSpace(args.Space) == "" {
+		return nil, false, nil
+	}
+	if strings.TrimSpace(args.Worktree) != "" {
+		return nil, true, errors.New("pass space for its team file or worktree for that worktree's changes, not both")
+	}
+	var name string
+	var refused error
+	if err := a.onLoop(ctx, func() {
+		sp, err := a.settingSpace(a.scopeOf(caller.ID), args.Space)
+		if err != nil {
+			refused = err
+			return
+		}
+		if caller.Access != core.AgentsReadAsk {
+			refused = errors.New("a team change is Read and ask's: ask the user, or to choose Read and ask in " + core.AgentTabsCanPlace)
+			return
+		}
+		name = sp.Name
+	}); err != nil {
+		return nil, true, err
+	}
+	if refused != nil {
+		return nil, true, refused
+	}
+	b, _ := json.Marshal(map[string]any{"space": name, "message": args.Message, "files": args.Files})
+	out, err := a.teamCommitTool(ctx, caller, t, b)
+	return out, true, err
 }
 
 func (a *App) teamCommitTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
 	var args struct {
-		Space   string   `json:"space"`
-		Message string   `json:"message"`
-		Files   []string `json:"files"`
+		Space    string   `json:"space"`
+		Worktree string   `json:"worktree"`
+		Message  string   `json:"message"`
+		Files    []string `json:"files"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
-		return nil, fmt.Errorf("arguments: %w: your commit takes space, message and files", err)
+		return nil, fmt.Errorf("arguments: %w: your commit takes space or worktree, message and files", err)
+	}
+	if strings.TrimSpace(args.Worktree) != "" {
+		if strings.TrimSpace(args.Space) != "" {
+			return nil, errors.New("pass space for its team file or worktree for that worktree's changes, not both")
+		}
+		return a.commitTool(ctx, caller, raw)
+	}
+	if strings.TrimSpace(args.Space) == "" {
+		return nil, errors.New("pass space, for the team file of that space's main checkout, or worktree, for that worktree's changes")
 	}
 	message := strings.TrimSpace(args.Message)
 	if message == "" {
@@ -52,39 +100,20 @@ func (a *App) teamCommitTool(ctx context.Context, caller concierge.Caller, t con
 	if refused != nil {
 		return nil, refused
 	}
-	dir := expandHome(a.Files, seen.wt.Path)
-	g := a.gitAt(dir)
-	st, err := gitdiff.Status(ctx, g)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s's main checkout: %w", seen.sp.Name, err)
-	}
-	head, _, err := gitdiff.ShowBytes(a.Files, ctx, g, dir, "HEAD", core.TeamFile)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s at HEAD: %w", core.TeamFile, err)
-	}
-	disk, err := readTeamFile(a.Files, dir)
+	row, err := a.readTeamCommit(ctx, seen.sp, seen.wt, message)
 	if err != nil {
 		return nil, err
 	}
-	step := &core.TeamStep{Space: seen.sp.ID, SpaceName: seen.sp.Name, Branch: cmp.Or(st.Branch, seen.wt.Branch), Head: string(head), Disk: string(disk)}
+	step, left := row.Step.Team, row.Step.LeftOut
 	if seen.changes == 0 && !step.OwnEdits() {
 		return nil, fmt.Errorf("nothing in %s's %s changes on your card or uncommitted in its main checkout: stage the team change first (propose_settings with side team), then commit", seen.sp.Name, core.TeamFile)
 	}
-	var left []core.LeftOutFile
-	var paths []string
-	for _, f := range st.Files {
-		paths = append(paths, f.Path)
-		if f.Path != core.TeamFile {
-			left = append(left, core.LeftOutFile{Path: f.Path, Why: "changed in the main checkout: not in this commit", Bento: true})
+	if seen.pin != "" {
+		row.Params[core.ParamReach], row.Params[core.ParamReachName] = seen.pin, seen.wt.DisplayName()
+		if seen.pin == core.ReachOutside {
+			delete(row.Params, core.ParamReachName)
 		}
 	}
-	row := core.ApprovalItem{Ref: "commit:" + string(seen.sp.ID), Kind: core.KindCommit, Verb: "Commit",
-		Title:    "Commit " + core.TeamFile + " in " + seen.sp.Name,
-		Detail:   firstLine(message),
-		Params:   map[string]string{core.ParamMessage: message},
-		Editable: []string{core.ParamMessage, core.ParamYours},
-		Step: &core.ShipStep{Worktree: seen.wt.ID, Head: st.Head, Seen: paths, Files: []string{core.TeamFile}, Message: message,
-			LeftOut: left, Team: step}}
 	var out any
 	if err := a.onLoop(ctx, func() {
 		now := a.now()
@@ -96,6 +125,69 @@ func (a *App) teamCommitTool(ctx context.Context, caller concierge.Caller, t con
 		return nil, err
 	}
 	return out, err
+}
+
+func (a *App) readTeamCommit(ctx context.Context, sp core.Space, wt core.Worktree, message string) (core.ApprovalItem, error) {
+	dir := expandHome(a.Files, wt.Path)
+	g := a.gitAt(dir)
+	st, err := gitdiff.Status(ctx, g)
+	if err != nil {
+		return core.ApprovalItem{}, fmt.Errorf("reading %s's main checkout: %w", sp.Name, err)
+	}
+	head, _, err := gitdiff.ShowBytes(a.Files, ctx, g, dir, "HEAD", core.TeamFile)
+	if err != nil {
+		return core.ApprovalItem{}, fmt.Errorf("reading %s at HEAD: %w", core.TeamFile, err)
+	}
+	disk, err := readTeamFile(a.Files, dir)
+	if err != nil {
+		return core.ApprovalItem{}, err
+	}
+	step := &core.TeamStep{Space: sp.ID, SpaceName: sp.Name, Branch: cmp.Or(st.Branch, wt.Branch), Head: string(head), Disk: string(disk)}
+	var left []core.LeftOutFile
+	var paths []string
+	for _, f := range st.Files {
+		paths = append(paths, f.Path)
+		if f.Path != core.TeamFile {
+			left = append(left, core.LeftOutFile{Path: f.Path, Why: "changed in the main checkout: not in this commit", Bento: true})
+		}
+	}
+	return core.ApprovalItem{Ref: "commit:" + string(sp.ID), Kind: core.KindCommit, Verb: "Commit", Params: map[string]string{core.ParamMessage: message},
+		Title:    "Commit " + core.TeamFile + " in " + sp.Name,
+		Detail:   firstLine(message),
+		Editable: []string{core.ParamMessage, core.ParamYours},
+		Step: &core.ShipStep{Worktree: wt.ID, Head: st.Head, Seen: paths, Files: []string{core.TeamFile}, Message: message,
+			LeftOut: left, Team: step}}, nil
+}
+
+func (a *App) stageTeamCommits(ev core.TeamCommitWanted) {
+	card, ok := a.State.Card(ev.CardID)
+	if !ok || !card.Open() {
+		return
+	}
+	for _, id := range ev.Spaces {
+		sp, ok := a.State.Space(id)
+		if !ok {
+			continue
+		}
+		wt, ok := sp.MainCheckout()
+		if sp.NoGit || !ok {
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "No commit of " + sp.Name + "'s " + core.TeamFile,
+				Body: sp.Name + " has no git checkout: its team's settings are written, never committed.", SpaceID: sp.ID}})
+			continue
+		}
+		message := core.TeamCommitMessage(card, sp.ID)
+		a.background(func() {
+			row, err := a.readTeamCommit(context.Background(), sp, wt, message)
+			a.post(func() {
+				if err != nil {
+					a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "No commit of " + sp.Name + "'s " + core.TeamFile + " staged",
+						Body: err.Error() + "\nThe settings stay on the team's side of the card: For Only You Instead in its ⋯ takes them back.", SpaceID: sp.ID}})
+					return
+				}
+				a.apply(a.now(), core.AddTeamCommit{CardID: ev.CardID, Item: row})
+			})
+		})
+	}
 }
 
 func (a *App) teamCommitSnapshot(caller core.ID, name string) (teamCommitSeen, error) {
@@ -111,6 +203,13 @@ func (a *App) teamCommitSnapshot(caller core.ID, name string) (teamCommitSeen, e
 		return teamCommitSeen{}, fmt.Errorf("%s has no main checkout", sp.Name)
 	}
 	seen := teamCommitSeen{sp: sp, wt: wt}
+	if caller != core.CallerConcierge {
+		if own, ownWt, _, ok := a.State.Pane(caller); ok && own.ID != sp.ID {
+			seen.pin = core.ReachOutside
+		} else if ok && ownWt.ID != wt.ID {
+			seen.pin = core.ReachWorktree
+		}
+	}
 	if card, ok := a.State.ProposalOf(caller); ok {
 		for _, it := range slices.Concat(card.Items, card.Next) {
 			if ch, ok := core.SettingChangeOf(it); ok && ch.Side == core.SideTeam && ch.SpaceID == sp.ID {

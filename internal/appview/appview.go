@@ -9,7 +9,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
+	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/videoplay"
 )
 
 func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
@@ -38,15 +40,25 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetFiles(a.Files)
 	view.SetLangSource(a)
 	view.SetPullSource(a)
+	view.SetGitHubPageSource(a)
 	view.SetPushSource(a)
 	view.SetActions(a)
 	view.SetTextSource(a)
 	view.SetImageSource(a)
 	view.SetRemoteImageSource(a)
+	view.SetVideoOpener(func(path string) (codeview.VideoPlayer, error) {
+		p, err := videoplay.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		return p, nil
+	})
+	view.SetPromptImageSource(a)
 	view.SetDiagramSource(a)
 	view.SetHistorySource(a)
 	view.SetBranchSource(a)
 	view.SetFreshnessSource(a)
+	view.SetRemoteSource(a)
 	view.SetDirtySource(a)
 	view.SetComposeSource(a)
 	view.SetReviewSource(a)
@@ -77,6 +89,7 @@ func AfterFrame(a *app.App, view *ui.UI, sink *ui.Sink, now time.Time) bool {
 		crash.Guard(fmt.Sprintf("applying %T", cmd), func() {
 			if err := a.DispatchUser(now, cmd); err != nil {
 				log.Printf("%T: %v", cmd, err)
+				view.NoteRefused(cmd, err)
 			}
 		})
 	}

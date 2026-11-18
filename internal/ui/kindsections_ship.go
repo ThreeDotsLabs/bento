@@ -2,6 +2,7 @@ package ui
 
 import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 )
 
 var commitStepSections = []rowSection{{name: "files"}, {name: "diff"}, {name: "message"}}
@@ -22,14 +23,6 @@ var mergeStepSections = []rowSection{
 			return false
 		}
 		d, read := u.pulls.PRDetail(it.Step.Worktree, n)
-		return read && d.PR.Number == n && stackBelow(d) > 0
+		return read && d.PR.Number == n && shipview.StackBelow(d) > 0
 	}},
-}
-
-func stepSecID(ref, name string) string { return "ship:step:" + ref + ":sec:" + name }
-
-var mergeLineSections = map[string]string{
-	"checks": "standing", "review": "standing", "branch": "standing", "moved": "standing",
-	"commits": "landing", "files": "landing", "closes": "landing",
-	"commit": "commit", "when": "when", "stack": "stack",
 }

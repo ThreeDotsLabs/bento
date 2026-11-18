@@ -4,52 +4,45 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-type stopView struct {
-	row         core.ApprovalItem
-	n           int
-	words       string
-	why         string
-	retry, skip bool
-	skipLabel   string
-}
-
-func (u *UI) stopOf(card core.ApprovalCard, num func(core.ApprovalItem) int) (stopView, bool) {
+func (u *UI) StopOf(card core.ApprovalCard, num func(core.ApprovalItem) int) (uiview.StopView, bool) {
 	f, ok := card.Failed()
 	if !ok || card.State != core.CardDone {
-		return stopView{}, false
+		return uiview.StopView{}, false
 	}
-	v := stopView{row: f.Item, n: num(f.Item)}
-	v.words = card.StopWords(v.n)
-	mark := core.StepMark(v.n)
+	v := uiview.StopView{Row: f.Item, N: num(f.Item)}
+	v.Words = card.StopWords(v.N)
+	mark := core.StepMark(v.N)
 	var why []string
 	fixing := false
 	if ag, ok := u.state.AgentForPane(card.Caller); ok && card.Delivered && ag.Status == core.Working {
 		fixing = true
-		v.words = "Stopped at " + mark + " " + core.StepWord(f.Item) + " · " + u.cardCallee(card) + " is fixing it"
+		v.Words = "Stopped at " + mark + " " + core.StepWord(f.Item) + " · " + u.CardCallee(card) + " is fixing it"
 		if a := strings.TrimSpace(ag.Activity); a != "" {
-			v.words = "Stopped at " + mark + " " + core.StepWord(f.Item) + " · " + u.cardCallee(card) + " is fixing " + mark + ": " + a
+			v.Words = "Stopped at " + mark + " " + core.StepWord(f.Item) + " · " + u.CardCallee(card) + " is fixing " + mark + ": " + a
 		}
 	}
-	v.retry = !f.Item.NoRetry
+	v.Retry = !f.Item.NoRetry
 	if fixing {
 		_, no := card.CanSkip(f.Item.ID)
-		v.skip = no == ""
-		if v.skip {
-			v.skipLabel = "Skip " + mark + " and Go On"
+		v.Skip = no == ""
+		if v.Skip {
+			v.SkipLabel = "Skip " + mark + " and Go On"
 		}
 		return v, true
 	}
-	if !v.retry {
-		why = append(why, "Retry is hidden: "+strings.TrimSuffix(cmpOr(f.Item.RetryWhy, "it would fail the same way"), ".")+".")
+	if !v.Retry {
+		why = append(why, "Retry is hidden: "+strings.TrimSuffix(kit.CmpOr(f.Item.RetryWhy, "it would fail the same way"), ".")+".")
 	}
 	if ok, no := card.CanSkip(f.Item.ID); ok {
-		v.skip, v.skipLabel = true, "Skip "+mark+" and Go On"
+		v.Skip, v.SkipLabel = true, "Skip "+mark+" and Go On"
 	} else if no != "" {
 		why = append(why, "Skip and Go On is not offered: "+strings.TrimSuffix(no, ".")+".")
 	}
-	v.why = strings.Join(why, " ")
+	v.Why = strings.Join(why, " ")
 	return v, true
 }
 

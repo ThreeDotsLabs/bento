@@ -70,6 +70,14 @@ func (a *App) restartRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if err != nil {
 		return row, err
 	}
+	if act := p["action"]; act != "" && act != "restart" {
+		if ag.PaneID != sc.pane {
+			if err := a.noWriteUp(sc, a.rankOf(ag.PaneID), a.tabTitle(ag.TabID)); err != nil {
+				return row, err
+			}
+		}
+		return a.restartActionRow(row, ag, p)
+	}
 	self := ag.PaneID == sc.pane
 	if !self {
 		if err := a.noWriteUp(sc, a.rankOf(ag.PaneID), a.tabTitle(ag.TabID)); err != nil {
@@ -216,6 +224,9 @@ func (a *App) moveRow(sc toolScope, row core.ApprovalItem, p map[string]string) 
 			return row, err
 		}
 	}
+	if p["cancel"] == "true" {
+		return a.cancelMoveRow(row, ag, p)
+	}
 	to, err := a.accountOf(ag, p["account"])
 	if err != nil {
 		return row, err
@@ -258,14 +269,16 @@ func (a *App) listAccounts(sc toolScope, ref string) (any, error) {
 	out := []accountOut{}
 	for _, acc := range a.State.SwitchAccounts(ag.PaneID) {
 		o := accountOut{ID: acc.ID, Name: acc.Name, Agent: acc.Agent.Name(), Kind: string(acc.Kind), NewAgentsUse: acc.ID == def.ID, Move: a.moveWords(ag, acc)}
-		if sp, ok := a.State.Space(acc.SpaceID); ok && acc.Project() {
+		if sp, ok := a.State.Space(acc.SpaceID); ok && acc.Project() && sc.knows(sp.ID) {
 			o.Space = sp.Name
 		}
 		for _, l := range a.State.AccountMeter(acc.ID).Limits {
 			o.Windows = append(o.Windows, windowOut{Name: l.Name(), Percent: int(l.Percent), ResetsAt: l.ResetsAt})
 		}
 		for _, on := range a.State.AgentsOn(acc.ID) {
-			o.Agents = append(o.Agents, on.ID)
+			if sc.sees(on.SpaceID) {
+				o.Agents = append(o.Agents, on.ID)
+			}
 		}
 		out = append(out, o)
 	}

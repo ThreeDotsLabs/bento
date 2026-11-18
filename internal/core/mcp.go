@@ -190,7 +190,11 @@ func (a *applier) applyMCP(cmd Command) error {
 		a.s.MCP.Consents = append(a.s.MCP.Consents, consent)
 		a.s.MCP.Later = slices.DeleteFunc(a.s.MCP.Later, func(l MCPLater) bool { return l.SpaceID == c.SpaceID && l.Name == c.Name })
 		a.s.MCP.Requests = slices.DeleteFunc(a.s.MCP.Requests, func(r MCPRequest) bool {
-			return r.SpaceID == c.SpaceID && r.Name == c.Name && (c.Scope != MCPForTask || r.WorktreeID == c.WorktreeID)
+			answered := r.SpaceID == c.SpaceID && r.Name == c.Name && (c.Scope != MCPForTask || r.WorktreeID == c.WorktreeID)
+			if answered && consent.Use {
+				a.s.MCP.Allowed = append(a.s.MCP.Allowed, MCPAllowed{Caller: r.Caller, Name: r.Name, At: c.At})
+			}
+			return answered
 		})
 		a.emit(MCPChanged{})
 		a.emit(MCPServerDecided{SpaceID: c.SpaceID, Name: c.Name, Use: consent.Use})
@@ -268,6 +272,7 @@ func (a *applier) applyMCP(cmd Command) error {
 		return nil
 	case ForgetMCPCaller:
 		a.s.MCP.Requests = slices.DeleteFunc(a.s.MCP.Requests, func(r MCPRequest) bool { return r.Caller == c.Caller })
+		a.s.MCP.Allowed = slices.DeleteFunc(a.s.MCP.Allowed, func(r MCPAllowed) bool { return r.Caller == c.Caller })
 		a.s.MCP.SignIns = slices.DeleteFunc(a.s.MCP.SignIns, func(w MCPSignIn) bool { return w.Caller == c.Caller })
 		a.s.MCP.GitHubReads = slices.DeleteFunc(a.s.MCP.GitHubReads, func(r GitHubRead) bool { return r.Caller == c.Caller })
 		a.endMCPAsks(c.Caller, "")
@@ -328,6 +333,7 @@ type MCPState struct {
 	Later       []MCPLater     `json:"later,omitempty"`
 	Requests    []MCPRequest   `json:"-"`
 	SignIns     []MCPSignIn    `json:"signIns,omitempty"`
+	Allowed     []MCPAllowed   `json:"-"`
 	GitHubReads []GitHubRead   `json:"githubReads,omitempty"`
 	Concierge   []GitHubGrant  `json:"-"`
 	Passes      []GitHubPass   `json:"-"`
@@ -385,6 +391,12 @@ type MCPRequest struct {
 	Hash       string
 	Why        string
 	At         time.Time
+}
+
+type MCPAllowed struct {
+	Caller ID
+	Name   string
+	At     time.Time
 }
 
 type MCPSignIn struct {

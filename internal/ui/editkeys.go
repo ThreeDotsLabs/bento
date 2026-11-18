@@ -6,16 +6,14 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-
-	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
-func (u *UI) editor(ed *widget.Editor, hint string) material.EditorStyle {
+func (u *UI) Editor(ed *widget.Editor, hint string) material.EditorStyle {
 	if u.editors == nil {
 		u.editors = map[*widget.Editor]bool{}
 	}
 	u.editors[ed] = true
-	return material.Editor(u.th.Theme, ed, hint)
+	return material.Editor(u.Th.Theme, ed, hint)
 }
 
 var editingChords = []key.Name{
@@ -103,22 +101,4 @@ func lineEnd(text []rune, pos int) int {
 		pos++
 	}
 	return pos
-}
-
-var (
-	submitHint  = keymap.Chord{Mods: key.ModShortcut, Name: key.NameReturn}.String()
-	sendNowHint = keymap.Chord{Mods: key.ModShortcut | key.ModAlt, Name: key.NameReturn}.String()
-)
-
-func submitChord(gtx layout.Context, ed *widget.Editor) (pressed, alt bool) {
-	for {
-		ev, ok := gtx.Event(key.Filter{Focus: ed, Name: key.NameReturn, Required: key.ModShortcut, Optional: key.ModAlt})
-		if !ok {
-			return pressed, alt
-		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			pressed = true
-			alt = alt || e.Modifiers.Contain(key.ModAlt)
-		}
-	}
 }

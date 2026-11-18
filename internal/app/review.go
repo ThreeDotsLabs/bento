@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -9,8 +10,14 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
+
+func (a *App) outboxWaits(pane core.ID) bool {
+	ag, ok := a.State.AgentForPane(pane)
+	return ok && slices.ContainsFunc(ag.Outbox, core.OutboxItem.Movable)
+}
 
 func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 	ag, ok := a.State.Agent(agentID)
@@ -18,13 +25,13 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 		return
 	}
 	s := a.sessions[ag.PaneID]
-	if s == nil || s.exited {
+	if s == nil || s.exited || s.ending {
 		return
 	}
 	if _, holds := a.State.ContinueHolds(ag.PaneID); holds {
 		return
 	}
-	if s.codexSending {
+	if s.codexSending || s.typingImages {
 		return
 	}
 	if s.codexFailed != "" {
@@ -60,6 +67,12 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 			delivered = append(delivered, item.ID)
 			continue
 		}
+		if len(item.Images) > 0 {
+			if !a.deliverCodexOutbox(s, ag, item, msg) && !ag.Held() {
+				a.typeWithImages(s, ag, item, msg)
+			}
+			break
+		}
 		if channel {
 			if a.hooks.SendChannel(ag.PaneID, agent.ChannelMessage{Content: msg, Meta: map[string]string{"source": "bento_review"}}) {
 				delivered = append(delivered, item.ID)
@@ -72,7 +85,7 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 		if ag.Held() {
 			break
 		}
-		if err := typeMessage(s, msg); err != nil {
+		if _, err := s.run.Prompt(context.Background(), agents.Prompt{Text: msg}); err != nil {
 			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to " + agentName(ag), Body: err.Error()}})
 			return
 		}
@@ -147,13 +160,6 @@ func (a *App) messageSource(agentID core.ID, item core.OutboxItem) (core.Message
 		})
 	})
 	return src, false
-}
-
-func typeMessage(s *session, msg string) error {
-	if err := s.term.Write([]byte("\x1b[200~" + msg + "\x1b[201~")); err != nil {
-		return err
-	}
-	return s.term.Write([]byte("\r"))
 }
 
 func agentName(ag core.Agent) string {

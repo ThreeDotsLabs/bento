@@ -28,6 +28,7 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/agentrun"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/appearance"
@@ -40,7 +41,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ctrltab"
 	"github.com/ThreeDotsLabs/bento/internal/cursorkeep"
 	"github.com/ThreeDotsLabs/bento/internal/demo/live"
-	"github.com/ThreeDotsLabs/bento/internal/demo/storyboard"
 	"github.com/ThreeDotsLabs/bento/internal/display"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -225,16 +225,21 @@ func run(statePath string) error {
 	crash.Go("parsing the fonts", func() { _, _ = theme.Faces() })
 	rec := telemetry.New()
 	ctx, startup := rec.Start(context.Background(), "Startup", "")
+	_, recording := rec.Start(ctx, "Performance recorder", "")
 	meters := &perf.Meters{}
 	sources := perf.NewSources()
 	sampler := perf.New(perf.Config{Sources: sources, Meters: meters, Store: perf.NewStore(perf.DefaultKeep), Args: term.ProcessArgs})
 	freezeDir := perf.DefaultFreezeDir(macFiles)
-	sampler.Store().SetFreezes(perf.LoadFreezes(macFiles, freezeDir))
+	reports := perf.FreezeNames(macFiles, freezeDir)
+	crash.Go("reading the freeze reports", func() {
+		sampler.Store().SetFreezes(perf.ReadFreezes(macFiles, freezeDir, reports))
+	})
 	sampler.Store().SetStartLog(macFiles, perf.DefaultStartLog(macFiles))
 	watchdog := perf.NewWatchdog(perf.WatchdogConfig{
 		Files:  macFiles,
 		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: perf.NewMainThread(), GC: perf.ReadGC,
 	})
+	recording.End()
 	perfCtx, stopPerf := context.WithCancel(context.Background())
 	defer stopPerf()
 	if perf.Supported {
@@ -350,11 +355,12 @@ func run(statePath string) error {
 			shown, on bool
 		}
 		undoChosen     atomic.Bool
-		demoMenu       = true
 		settingsChosen atomic.Bool
 		newSpaceChosen atomic.Bool
 		win            *live.Window
 		watchAsked     atomic.Bool
+		setUpChosen    atomic.Bool
+		setUpWhy       = "-"
 		fullscreen     bool
 		focused        = true
 		scrollAtOnce   bool
@@ -418,7 +424,7 @@ func run(statePath string) error {
 		}
 		tracer = t
 		if play != nil {
-			tracer.every = play.every
+			tracer.every, tracer.only = play.every, play.picturesOf
 		}
 		defer tracer.close()
 	}
@@ -470,6 +476,10 @@ func run(statePath string) error {
 			})
 			appmenu.AddHelp(func() {
 				watchAsked.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddSetUp(func() {
+				setUpChosen.Store(true)
 				w.Invalidate()
 			})
 			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, theme.TitleBarHeight)
@@ -526,16 +536,19 @@ func run(statePath string) error {
 					ready, a, view = true, b.app, b.view
 					win = live.New(view, live.UserApp{State: a.State, Dispatch: a.Dispatch}, demoPlayer())
 					win.Icon = appIconOp()
-					win.Sentence = storyboard.SentenceFor
+					view.SetIcon(win.Icon)
 					win.First = live.FirstLaunch(stateExisted, a.State)
 					view.SetWatchDemo(func() { watchAsked.Store(true) })
 					if updates.source != nil {
 						view.SetUpdates(updates.source)
-						view.SetUpdateRestart(func() {
+						restartUpdated := func() {
 							updatedExecutable = filepath.Join(updates.bundle, "Contents", "MacOS", "bento")
 							restart()
-						})
+						}
+						view.SetUpdateRestart(restartUpdated)
+						a.Updates, a.RestartUpdated = updates.source, restartUpdated
 					}
+					a.RestartBento = restart
 					view.SetWindowFocused(focused)
 					a.Unsaved = view.UnsavedIn
 					view.SetCrashInfo(ui.CrashInfo{
@@ -553,6 +566,7 @@ func run(statePath string) error {
 							firstUntil = time.Now().Add(firstFor)
 							time.AfterFunc(firstFor, w.Invalidate)
 						} else {
+							win.First = false
 							watchAsked.Store(true)
 						}
 					}
@@ -628,6 +642,9 @@ func run(statePath string) error {
 			if newSpaceChosen.Swap(false) {
 				view.OpenNewSpace()
 			}
+			if setUpChosen.Swap(false) {
+				view.SetUpWithConcierge()
+			}
 			select {
 			case full := <-b.fonts:
 				view.SetShaper(full.Shaper)
@@ -635,7 +652,6 @@ func run(statePath string) error {
 			default:
 			}
 			if watchAsked.Swap(false) {
-				win.First = false
 				win.Watch(now)
 			}
 			layStart := time.Now()
@@ -657,9 +673,9 @@ func run(statePath string) error {
 				undoMenu.title, undoMenu.shown, undoMenu.on = title, shown, on
 				appmenu.SetUndo(title, shown, on)
 			}
-			if on := win.Offered(); on != demoMenu {
-				demoMenu = on
-				appmenu.ShowWatchDemo(on)
+			if why := view.SetUpWhy(); why != setUpWhy {
+				setUpWhy = why
+				appmenu.SetSetUp(why)
 			}
 			gate.needs.Store(view.LeaveNeedsAnswer())
 			titlebar.SetDragRegions(view.TitleDragRegions())
@@ -685,7 +701,10 @@ func run(statePath string) error {
 					tracer.frame(frameInfo{at: now, size: e.Size, scale: e.Metric.PxPerDp, dropped: n != dropsSeen, panics: panics, trace: tr, work: time.Since(now), layout: layTook, after: afterTook, submit: submitTook}, gtx.Ops)
 					dropsSeen = n
 				}
-				if play != nil && play.quitAfter && playUntil.IsZero() && (tr.Setup || tr.Err != nil || tr.Playing && tr.Done) {
+				if play != nil && play.nextAfter > 0 {
+					play.press(win, now, tr)
+				}
+				if play != nil && play.quitAfter && playUntil.IsZero() && (tr.Err != nil || play.over(tr)) {
 					if tr.Err != nil {
 						fmt.Fprintf(os.Stderr, "demo-play: the run failed at step %d: %v\n", tr.Step, tr.Err)
 					}
@@ -726,6 +745,7 @@ func run(statePath string) error {
 			}
 			if at, ok := a.AgentsStarted(); ok && !launchLog.written {
 				launchLog.Agents, launchLog.written = launchLog.ms(at), true
+				launchLog.Steps = launchSteps(rec.Snapshot(), launchLog)
 				crash.Go("writing the launch log", (*launchLog).save)
 			}
 		}
@@ -734,6 +754,9 @@ func run(statePath string) error {
 
 func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks *agent.Receiver, sink *ui.Sink, statePath string, st store.Store, state *core.State, clicks chan<- string, fonts chan<- *theme.Theme) (*app.App, *ui.UI, error) {
 	a := app.NewFrom(st, state, hooks, realWorld(statePath, w, clicks))
+	a.Agents = agentrun.New(func() agentrun.Config {
+		return agentrun.Config{Start: a.StartTerminal, OnOutput: a.OnOutput, ExtraEnv: a.ExtraEnv}
+	})
 	set := a.State.Settings
 	size := unit.Sp(max(set.TerminalFontSize, set.DiffFontSize))
 	crash.Go("loading the system fonts", func() {

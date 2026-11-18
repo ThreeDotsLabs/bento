@@ -114,8 +114,12 @@ func LetsOf(c LetsChange) Lets {
 		return worktreesLets(agents, word(r, c.New), looser)
 	case "sandbox.home":
 		return homeLets(agents, word(r, c.New), looser)
+	case "sandbox.skills":
+		return skillsLets(agents, word(r, c.New), looser)
 	case "sandbox.tools":
 		return toolsLets(agents, c.Space, word(r, c.New), looser)
+	case "sandbox.other-spaces.*":
+		return otherSpacesLets(agents, name, c.Old, c.New)
 	case "sandbox.env.*":
 		return envLets(agents, name, c.New, looser)
 	case "sandbox.folders.*":
@@ -467,13 +471,27 @@ func worktreesLets(agents, now string, looser bool) Lets {
 func homeLets(agents, now string, looser bool) Lets {
 	switch {
 	case looser && now == "live":
-		return Lets{agents, "read your Claude Code setup as it is now: CLAUDE.md, skills, agents, commands and plugins", "read-only"}
+		return Lets{agents, "read ~/.claude on your Mac as it is now: CLAUDE.md, agents, commands, plugins and a safe part of settings.json", "read-only; skills as Skills from your home folder says"}
 	case looser && now == "shared":
-		return Lets{agents, "get a shared copy of your Claude Code setup, seeded once from ~/.claude", "not yours, live"}
+		return Lets{agents, "get one copy of ~/.claude for every agent of the space, made once at the first start", "not ~/.claude as it is now"}
 	case !looser && now == "none":
-		return Lets{agents, "no longer get your Claude Code setup: they start with an empty one", ""}
+		return Lets{agents, "no longer get anything of ~/.claude but the skills: they start with an empty config", ""}
 	case !looser && now == "shared":
-		return Lets{agents, "get a shared copy of your Claude Code setup instead of yours, live", ""}
+		return Lets{agents, "get one copy of ~/.claude made once instead of ~/.claude as it is now", ""}
+	}
+	return Lets{}
+}
+
+func skillsLets(agents, now string, looser bool) Lets {
+	switch {
+	case looser && now == "write":
+		return Lets{agents, "change, add and delete skills in your home folder: ~/.claude/skills and where its links lead, ~/.agents/skills and ~/.codex/skills; Claude Code and Codex on your Mac use what they change", "the rest of ~/.claude stays as Home config says"}
+	case looser && now == "read":
+		return Lets{agents, "read the skills in your home folder as they are now: ~/.claude/skills and where its links lead, ~/.agents/skills and ~/.codex/skills", "they can't change them"}
+	case !looser && now == "off":
+		return Lets{agents, "no longer get the skills in your home folder", "the project's own skills stay"}
+	case !looser && now == "read":
+		return Lets{agents, "no longer change the skills in your home folder", "they still read them"}
 	}
 	return Lets{}
 }
@@ -481,15 +499,50 @@ func homeLets(agents, now string, looser bool) Lets {
 func toolsLets(agents, space, now string, looser bool) Lets {
 	switch {
 	case looser && now == "all":
-		return Lets{agents, "read every space's agents, worktrees and pull requests with bento's tools, and stage prompts to agents in other spaces", ""}
+		return Lets{agents, "know every other space of yours exists and see what is in progress there: its Agents list's rows, branches, pull request numbers, changed files' names", "no code, no settings; they change nothing there"}
 	case looser && now == "space":
-		return Lets{agents, "use bento's tools for " + space, "other spaces read as not found"}
+		return Lets{agents, "put commits, pushes, pull requests and new worktrees on a card for you, and read " + space + "'s Agents list", "other spaces only as Your other spaces lets them"}
 	case !looser && now == "off":
-		return Lets{agents, "no longer have bento's tools", ""}
+		return Lets{agents, "no longer use bento's MCP: no cards from them (commit, push, pull request, new worktree) and no reading of your Agents list; they work in their files and terminal only", ""}
 	case !looser && now == "space":
-		return Lets{agents, "no longer read other spaces with bento's tools", ""}
+		return Lets{agents, "no longer know every other space nor see what is in progress there; they know only what Your other spaces ticks", ""}
 	}
 	return Lets{}
+}
+
+func otherSpacesLets(agents, name, old, now string) Lets {
+	where := "every other space of yours, also the ones you add later"
+	if name != core.OtherSpacesEvery {
+		where = name
+	}
+	was, r := reachOf(old), reachOf(now)
+	var gets []string
+	if r.Know && !was.Know {
+		gets = append(gets, "know "+where+" exists: name, folder and GitHub repository")
+	}
+	if r.See && !was.See {
+		gets = append(gets, "see what is in progress in "+where+": its Agents list's rows, branches, pull request numbers, changed files' names")
+	}
+	if r.Read && !was.Read {
+		gets = append(gets, "read the files of "+where+", uncommitted work and ignored files included, from their next restart")
+	}
+	if len(gets) > 0 {
+		return Lets{agents, strings.Join(gets, "; "), "never change a file there, nor its agents or settings"}
+	}
+	var lose []string
+	if was.Read && !r.Read {
+		lose = append(lose, "read its files once they restart")
+	}
+	if was.See && !r.See {
+		lose = append(lose, "see what is in progress there")
+	}
+	if was.Know && !r.Know {
+		lose = append(lose, "know it exists: they learn of it only if you name it")
+	}
+	if len(lose) == 0 {
+		return Lets{}
+	}
+	return Lets{agents, "no longer " + strings.Join(lose, ", ") + " (" + where + ")", "what they already read stays in their conversations"}
 }
 
 func envLets(agents, name, now string, looser bool) Lets {
@@ -651,6 +704,11 @@ func stringsOf(text string) []string {
 		}
 	}
 	return out
+}
+
+func ListGone(old, now string) []string {
+	_, gone := listDiff(old, now)
+	return gone
 }
 
 func listDiff(old, now string) (added, gone []string) {

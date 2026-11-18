@@ -32,7 +32,7 @@ func (a *App) ownRemovalsOnly(caller concierge.Caller, raw []byte) error {
 			return fmt.Errorf("item %d: %w", i+1, err)
 		}
 		if wt.ID != own.ID && wt.Parent != own.ID {
-			return fmt.Errorf("item %d: %s is not your worktree (%s) or one made from it: your access removes only those. Ask the user to remove it, or to give agents Read and ask in Settings › Concierge", i+1, wt.DisplayName(), own.DisplayName())
+			return fmt.Errorf("item %d: %s is not your worktree (%s) or one made from it: your access removes only those. Ask the user to remove it, or to choose Read and ask in %s", i+1, wt.DisplayName(), own.DisplayName(), core.AgentTabsCanPlace)
 		}
 	}
 	return nil

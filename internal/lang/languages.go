@@ -1,9 +1,9 @@
 package lang
 
 import (
-	"github.com/ThreeDotsLabs/bento/internal/lang/gopls"
-	"github.com/ThreeDotsLabs/bento/internal/lang/rustanalyzer"
-	"github.com/ThreeDotsLabs/bento/internal/lang/vtsls"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/gopls"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/rustanalyzer"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/vtsls"
 )
 
 var (

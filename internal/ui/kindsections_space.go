@@ -14,15 +14,22 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *UI) rowField(gtx layout.Context, x *rowView, f paramField) layout.Dimensions {
-	ed, editable := u.fieldOf(x.card, x.it, x.r, f.key, f.multi)
-	if core.IsGitHubMarkdown(x.it.Kind, f.key) {
-		return u.githubRowField(gtx, x.card, x.it, x.r, x.id+":"+f.key, f, ed, editable)
+func (u *UI) rowField(gtx layout.Context, x *uiview.RowView, f uiview.ParamField) layout.Dimensions {
+	if x.KindW > 0 && x.R != nil && !core.IsGitHubMarkdown(x.It.Kind, f.Key) {
+		mono := f.Key == core.TabParamCommand || f.Key == core.RunParamCommand || f.Key == core.GitParamMessage
+		return u.LookPlainText(gtx, x.Card, x.It, x.R, f.Key, x.Id+":"+f.Key, mono)
 	}
-	return u.paramRow(gtx, x.id+":"+f.key, f, ed, editable, x.wide)
+	ed, editable := u.FieldOf(x.Card, x.It, x.R, f.Key, f.Multi)
+	if core.IsGitHubMarkdown(x.It.Kind, f.Key) {
+		return u.GithubRowField(gtx, x.Card, x.It, x.R, x.Id+":"+f.Key, f, ed, editable)
+	}
+	return u.ParamRow(gtx, x.Id+":"+f.Key, f, ed, editable, x.Wide)
 }
 
 func spaceFileOf(it core.ApprovalItem) (rel, old, next string) {
@@ -59,41 +66,41 @@ func (u *UI) spaceFileOfRow(it core.ApprovalItem) *spaceFileRead {
 }
 
 var spaceFileSections = []rowSection{
-	{name: "diff", full: func(u *UI, gtx layout.Context, x *rowView) layout.Dimensions {
-		f := u.spaceFileOfRow(x.it)
+	{name: "diff", opened: true, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
+		f := u.spaceFileOfRow(x.It)
 		rel, next, fd := f.rel, f.next, f.fd
 		if !f.diffed {
-			l := u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "the two texts are too far apart to compare here: the new text is the whole file")
-			return u.area(x.id+":diff", l.Layout)(gtx)
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "the two texts are too far apart to compare here: the new text is the whole file")
+			return u.Area(x.Id+":diff", l.Layout)(gtx)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: 4}.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, rel+" · "+textDiffStat(fd)).Layout)
+				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, rel+" · "+shipview.TextDiffStat(fd)).Layout)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				u.noteDrawn(x.card.ID, x.it.ID, "content", next)
-				return u.cardDiffOf(x.id+":diff").layout(u, gtx, x.id+":diff", rel, fd, next)
+				u.NoteDrawn(x.Card.ID, x.It.ID, "content", next)
+				return u.cardDiffOf(x.Id+":diff").layout(u, gtx, x.Id+":diff", rel, fd, next)
 			}),
 		)
 	}},
-	{name: "commands", lines: func(u *UI, x *rowView) []mergeLine {
-		f := u.spaceFileOfRow(x.it)
+	{name: "commands", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		f := u.spaceFileOfRow(x.It)
 		was, now, err := f.was, f.now, f.err
 		if err != nil {
-			return []mergeLine{warnLine("parse", "Commands", "the new text doesn't read: "+err.Error())}
+			return []uiview.MergeLine{uiview.WarnLine("parse", "Commands", "the new text doesn't read: "+err.Error())}
 		}
-		var lines []mergeLine
+		var lines []uiview.MergeLine
 		say := func(id, name, before, after, what string) {
 			switch {
 			case before == after && after == "":
 			case before == after:
-				lines = append(lines, factLine(id, name, after+" · "+what+", as before"))
+				lines = append(lines, uiview.FactLine(id, name, after+" · "+what+", as before"))
 			case after == "":
-				lines = append(lines, factLine(id, name, "none from now on (was "+before+")"))
+				lines = append(lines, uiview.FactLine(id, name, "none from now on (was "+before+")"))
 			default:
-				line := warnLine(id, name, after+" · "+what)
+				line := uiview.WarnLine(id, name, after+" · "+what)
 				if before != "" {
-					line.text += " (was " + before + ")"
+					line.Text += " (was " + before + ")"
 				}
 				lines = append(lines, line)
 			}
@@ -102,27 +109,27 @@ var spaceFileSections = []rowSection{
 		say("create", "On create", was.Worktree.OnCreate, now.Worktree.OnCreate, "runs on your Mac in each new worktree")
 		say("remove", "On remove", was.Worktree.OnRemove, now.Worktree.OnRemove, "runs on your Mac before a worktree is removed")
 		if len(lines) == 0 {
-			return []mergeLine{okLine("none", "Commands", "it names no command: nothing of it runs on your Mac")}
+			return []uiview.MergeLine{uiview.OkLine("none", "Commands", "it names no command: nothing of it runs on your Mac")}
 		}
 		return lines
 	}},
-	{name: "sandbox", lines: func(u *UI, x *rowView) []mergeLine {
-		f := u.spaceFileOfRow(x.it)
+	{name: "sandbox", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		f := u.spaceFileOfRow(x.It)
 		was, now, err := f.was, f.now, f.err
 		if err != nil {
 			return nil
 		}
-		var lines []mergeLine
+		var lines []uiview.MergeLine
 		if keys := spacefile.ChangedKeys(was.Sandbox, now.Sandbox); len(keys) > 0 {
-			before, _ := runsInWords(was.Sandbox, false)
-			after, amber := runsInWords(now.Sandbox, false)
-			line := factLine("sandbox", "Sandbox", "changes "+strings.Join(keys, ", ")+": "+before+" → "+after)
+			before, _ := shipview.RunsInWords(was.Sandbox, false)
+			after, amber := shipview.RunsInWords(now.Sandbox, false)
+			line := uiview.FactLine("sandbox", "Sandbox", "changes "+strings.Join(keys, ", ")+": "+before+" → "+after)
 			if amber || len(sandbox.Loosenings(now.Sandbox, "")) > len(sandbox.Loosenings(was.Sandbox, "")) {
-				line = warnLine("sandbox", "Sandbox", line.text)
+				line = uiview.WarnLine("sandbox", "Sandbox", line.Text)
 			}
 			lines = append(lines, line)
 		} else {
-			lines = append(lines, okLine("sandbox", "Sandbox", "as it was"))
+			lines = append(lines, uiview.OkLine("sandbox", "Sandbox", "as it was"))
 		}
 		gone, came := secretNames(was.Sandbox), secretNames(now.Sandbox)
 		var added, removed []string
@@ -140,16 +147,16 @@ var spaceFileSections = []rowSection{
 		case len(added) > 0 || len(removed) > 0:
 			var parts []string
 			if len(added) > 0 {
-				parts = append(parts, "gives the sandbox "+andWords(added))
+				parts = append(parts, "gives the sandbox "+uiview.AndWords(added))
 			}
 			if len(removed) > 0 {
-				parts = append(parts, "takes away "+andWords(removed))
+				parts = append(parts, "takes away "+uiview.AndWords(removed))
 			}
-			lines = append(lines, warnLine("secrets", "Secrets", strings.Join(parts, "; ")))
+			lines = append(lines, uiview.WarnLine("secrets", "Secrets", strings.Join(parts, "; ")))
 		case len(came) > 0:
-			lines = append(lines, factLine("secrets", "Secrets", andWords(came)+", as before"))
+			lines = append(lines, uiview.FactLine("secrets", "Secrets", uiview.AndWords(came)+", as before"))
 		default:
-			lines = append(lines, okLine("secrets", "Secrets", "none"))
+			lines = append(lines, uiview.OkLine("secrets", "Secrets", "none"))
 		}
 		return lines
 	}},
@@ -164,22 +171,22 @@ func secretNames(sb core.Sandbox) []string {
 }
 
 var reviewRuleSections = []rowSection{
-	{name: "files", lines: func(u *UI, x *rowView) []mergeLine {
-		p := x.it.Param
+	{name: "files", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		p := x.It.Param
 		if glob := p("pattern"); glob != "" {
-			return []mergeLine{u.patternFilesLine(x.it, glob)}
+			return []uiview.MergeLine{u.patternFilesLine(x.It, glob)}
 		}
 		rule := review.Rule(p("rule"))
 		var found []string
-		for _, path := range u.changeFiles() {
+		for _, path := range u.ChangeFiles() {
 			if s, ok := u.openScores()[path]; ok && (s.Fold == rule || slices.Contains(s.Lowered, rule)) {
 				found = append(found, path)
 			}
 		}
 		if len(found) == 0 {
-			return []mergeLine{factLine("files", "Files", "in every space; none of the files in the change that is open is one the "+string(rule)+" rule finds")}
+			return []uiview.MergeLine{uiview.FactLine("files", "Files", "in every space; none of the files in the change that is open is one the "+string(rule)+" rule finds")}
 		}
-		return []mergeLine{factLine("files", "Files", "in every space; in the change that is open, "+plural(len(found), "file", "files")+" rank differently: "+someOf(found, "file", "files"))}
+		return []uiview.MergeLine{uiview.FactLine("files", "Files", "in every space; in the change that is open, "+kit.Plural(len(found), "file", "files")+" rank differently: "+someOf(found, "file", "files"))}
 	}},
 }
 
@@ -192,23 +199,23 @@ func (u *UI) openScores() map[string]review.Score {
 	return ins.Scores
 }
 
-func (u *UI) patternFilesLine(it core.ApprovalItem, glob string) mergeLine {
+func (u *UI) patternFilesLine(it core.ApprovalItem, glob string) uiview.MergeLine {
 	sp, ok := u.state.Space(core.ID(it.Param("space")))
-	if !ok || u.reviewSrc == nil {
-		return factLine("files", "Files", glob+": its files are counted in "+cmpOr(sp.Name, "its space"))
+	if !ok || u.ReviewSrc == nil {
+		return uiview.FactLine("files", "Files", glob+": its files are counted in "+kit.CmpOr(sp.Name, "its space"))
 	}
-	m, read := u.reviewSrc.PatternMatches(sp.Path, glob)
+	m, read := u.ReviewSrc.PatternMatches(sp.Path, glob)
 	switch {
 	case !read:
-		return factLine("files", "Files", "counting the files "+glob+" names…")
+		return uiview.FactLine("files", "Files", "counting the files "+glob+" names…")
 	case m.Count == 0:
-		return factLine("files", "Files", glob+" names no tracked file of "+sp.Name+" now")
+		return uiview.FactLine("files", "Files", glob+" names no tracked file of "+sp.Name+" now")
 	}
 	what := "rank as " + it.Param("is")
 	if it.Param("remove") == "true" {
 		what = "rank as they would without it"
 	}
-	return factLine("files", "Files", plural(m.Count, "tracked file", "tracked files")+" of "+sp.Name+" "+what+": "+someOf(m.First, "file", "files"))
+	return uiview.FactLine("files", "Files", kit.Plural(m.Count, "tracked file", "tracked files")+" of "+sp.Name+" "+what+": "+someOf(m.First, "file", "files"))
 }
 
 func movedPaths(it core.ApprovalItem) []string {
@@ -217,9 +224,9 @@ func movedPaths(it core.ApprovalItem) []string {
 	return paths
 }
 
-func (u *UI) movedFileLines(x *rowView) []mergeLine {
-	paths := movedPaths(x.it)
-	wt := core.ID(x.it.Param("worktree"))
+func (u *UI) movedFileLines(x *uiview.RowView) []uiview.MergeLine {
+	paths := movedPaths(x.It)
+	wt := core.ID(x.It.Param("worktree"))
 	var ch gitdiff.Changes
 	if u.changes != nil {
 		ch, _ = u.changes.Changes(wt)
@@ -232,13 +239,13 @@ func (u *UI) movedFileLines(x *rowView) []mergeLine {
 		}
 	}
 	const listed = 6
-	lines := make([]mergeLine, 0, min(len(paths), listed)+1)
+	lines := make([]uiview.MergeLine, 0, min(len(paths), listed)+1)
 	for i, p := range paths {
 		if i == listed {
-			lines = append(lines, factLine("more", "", "and "+plural(len(paths)-listed, "more file", "more files")))
+			lines = append(lines, uiview.FactLine("more", "", "and "+kit.Plural(len(paths)-listed, "more file", "more files")))
 			break
 		}
-		lines = append(lines, mergeLine{id: "file:" + itoa(i), name: "", text: p + " · " + cmpOr(stat[p], "its change is read…"), state: github.StepInfo})
+		lines = append(lines, uiview.MergeLine{Id: "file:" + uiview.Itoa(i), Name: "", Text: p + " · " + kit.CmpOr(stat[p], "its change is read…"), State: github.StepInfo})
 	}
 	return lines
 }
@@ -259,9 +266,9 @@ func changeKindWord(k gitdiff.Kind) string {
 	return "changed"
 }
 
-func (u *UI) movedFiles(gtx layout.Context, x *rowView) layout.Dimensions {
-	paths := movedPaths(x.it)
-	wt := core.ID(x.it.Param("worktree"))
+func (u *UI) movedFiles(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
+	paths := movedPaths(x.It)
+	wt := core.ID(x.It.Param("worktree"))
 	rows := make([]layout.FlexChild, 0, len(paths))
 	for i, p := range paths {
 		i, p := i, p
@@ -275,15 +282,15 @@ func (u *UI) movedFiles(gtx layout.Context, x *rowView) layout.Dimensions {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						head := p
 						if ok {
-							head += " · " + textDiffStat(fd)
+							head += " · " + shipview.TextDiffStat(fd)
 						}
-						return layout.Inset{Bottom: 2}.Layout(gtx, u.label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout)
+						return layout.Inset{Bottom: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, head).Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !ok {
-							return u.label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reading its change…").Layout(gtx)
+							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reading its change…").Layout(gtx)
 						}
-						return u.cardDiffOf(x.id+":file:"+itoa(i)).layout(u, gtx, x.id+":file:"+itoa(i), p, fd, "")
+						return u.cardDiffOf(x.Id+":file:"+uiview.Itoa(i)).layout(u, gtx, x.Id+":file:"+uiview.Itoa(i), p, fd, "")
 					}),
 				)
 			})
