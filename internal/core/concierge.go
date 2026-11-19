@@ -205,6 +205,7 @@ type ApprovalItem struct {
 	Facts      []RowFact         `json:"facts,omitempty"`
 	Danger     bool              `json:"danger,omitempty"`
 	TickWhy    string            `json:"tickWhy,omitempty"`
+	Alone      bool              `json:"alone,omitempty"`
 	Replaces   string            `json:"-"`
 	After      []string          `json:"-"`
 }
@@ -222,7 +223,7 @@ func (i ApprovalItem) Touched() bool {
 		return true
 	}
 	if i.TickWhy != "" {
-		return !i.Off
+		return !i.Off && !i.Alone
 	}
 	return i.Off && i.OffWhy == ""
 }

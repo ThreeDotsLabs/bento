@@ -47,10 +47,14 @@ func isUndo(label string) bool {
 }
 
 func drainLeft(n core.Notice, total time.Duration, now time.Time) float32 {
-	if n.Held || total <= 0 {
+	if total <= 0 {
 		return 1
 	}
-	return float32(min(max(float64(n.Until.Sub(now))/float64(total), 0), 1))
+	left := n.Until.Sub(now)
+	if n.Held {
+		left = n.Left
+	}
+	return float32(min(max(float64(left)/float64(total), 0), 1))
 }
 
 func (u *UI) undoTime(n core.Notice, b *shipview.NoticeButtons, now time.Time) time.Duration {
@@ -94,11 +98,9 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 			r.Next = append(r.Next, asksheet.Action{ID: "restart-agents", Label: label})
 		}
 	}
-	if back, ok := wayBack(n); ok && !isUndo(back) && timed(n) {
-		r.Line = uiview.JoinNonEmpty(" · ", r.Line, back+" for "+uiview.ForWords(b.TimeFor(n, gtx.Now)))
-	}
 	if _, back := wayBack(n); (back || undo >= 0 || openUndo) && timed(n) {
-		r.Drains, r.Left = true, drainLeft(n, b.TimeFor(n, gtx.Now), gtx.Now)
+		total := b.TimeFor(n, gtx.Now)
+		r.Drains, r.Left, r.DrainFor = true, drainLeft(n, total, gtx.Now), total
 	}
 	if undo >= 0 || openUndo {
 		d := u.undoTime(n, b, gtx.Now)
@@ -110,7 +112,7 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 			}
 		default:
 			r.Next = append(r.Next, asksheet.Action{ID: "undo", Label: "Undo"})
-			if d > 0 {
+			if d > 0 && !r.Drains {
 				r.Line = uiview.JoinNonEmpty(" · ", r.Line, "Undo for "+uiview.ForWords(d))
 			}
 		}
@@ -223,7 +225,7 @@ func (u *UI) noticeOpen(n core.Notice) {
 
 func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, yes, no int) {
 	id := string(n.ID)
-	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy == "git"}
+	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy == "git", Fold: true}
 	body, foot := noticeFoot(n)
 	if a.Reason == "" {
 		a.Fact = strings.TrimSpace(body + "\n" + foot)
@@ -336,6 +338,8 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 		} else {
 			u.noticeNotNow(n)
 		}
+	case asksheet.PressFold:
+		u.noticeNotNow(n)
 	case asksheet.PressMore, asksheet.PressDots:
 		u.noticeDots(n, b, press.ID)
 	}

@@ -172,19 +172,48 @@ func Profile(p Policy) string {
 	return b.String()
 }
 
+var MainCheckoutNames = []string{
+	"index", "HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR",
+	"AUTO_MERGE", "SQUASH_MSG", "COMMIT_EDITMSG", "packed-refs", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+}
+
+var MainCheckoutPatterns = []string{`index\.stash\.[0-9]+`, `next-index-[0-9]+`, `BISECT_[A-Z_]+`}
+
+var MainCheckoutFolders = []string{"objects", "refs", "logs", "rebase-merge", "rebase-apply", "sequencer"}
+
+func mainCheckoutWrites(common string) string {
+	var names, folders []string
+	for _, n := range MainCheckoutNames {
+		names = append(names, common+"/"+n, common+"/"+n+".lock")
+	}
+	for _, f := range MainCheckoutFolders {
+		folders = append(folders, common+"/"+f)
+	}
+	var b strings.Builder
+	b.WriteString("(allow file-read* file-write*")
+	b.WriteString(paths("literal", names))
+	b.WriteString(paths("subpath", folders))
+	for _, re := range MainCheckoutPatterns {
+		b.WriteString("\n  (regex #\"^" + regexp.QuoteMeta(common) + "/" + re + `(\.lock)?$")`)
+	}
+	b.WriteString(")\n")
+	return b.String()
+}
+
 func gitRules(p Policy) string {
 	var b strings.Builder
 	g := p.Git
 	level := p.Level
-	if level == core.GitCommit && !g.Linked {
-		level = core.GitReadOnly
-	}
 	protected := []string{g.DotGit}
 	switch {
 	case g.None():
 		protected = nil
 	case level == core.GitHidden:
 		fmt.Fprintf(&b, "(deny file-read* file-write*%s)\n", paths("subpath", uniq(g.DotGit, g.Common)))
+	case level == core.GitCommit && !g.Linked:
+		fmt.Fprintf(&b, "(allow file-read*%s)\n", paths("subpath", []string{g.Common}))
+		fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("subpath", uniq(g.DotGit, g.Common)))
+		b.WriteString(mainCheckoutWrites(g.Common))
 	case level == core.GitCommit:
 		fmt.Fprintf(&b, "(allow file-read*%s)\n", paths("subpath", []string{g.Common}))
 		fmt.Fprintf(&b, "(allow file-read* file-write*%s)\n", paths("subpath", []string{g.Common + "/objects", g.Common + "/refs", g.Common + "/logs", g.Admin}))

@@ -3,6 +3,7 @@ package settingsview
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"gioui.org/layout"
 
@@ -85,12 +86,17 @@ func grantPhrase(g core.GrantItem) string {
 		return "read the other worktrees"
 	case core.GrantSkills:
 		return "change the skills in your home folder"
+	case core.GrantMainCheckout:
+		return "commit with git in the main checkout without asking"
 	case core.GrantCacheMac:
 		return "write your Mac's " + g.Value + " cache"
 	case core.GrantToolsAll:
 		return "know your other spaces"
 	case core.GrantExtra:
 		kind, _ := grantRowWords(g)
+		if strings.IndexFunc(kind, unicode.IsLower) < 0 {
+			return "use the " + kind
+		}
 		return "use " + kit.LowerFirst(kind)
 	}
 	return ""
@@ -98,9 +104,6 @@ func grantPhrase(g core.GrantItem) string {
 
 func grantRowWords(g core.GrantItem) (kind, value string) {
 	if k, v, ok := strings.Cut(g.Line, ": "); ok {
-		return k, v
-	}
-	if k, v, ok := strings.Cut(g.Line, " "); ok {
 		return k, v
 	}
 	return g.Line, ""

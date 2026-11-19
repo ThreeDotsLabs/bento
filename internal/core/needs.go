@@ -33,6 +33,8 @@ func (s *State) ownWaitKind(ag *Agent) WaitKind {
 		return WaitRead
 	case s.holdAsks(ag):
 		return WaitHold
+	case s.waitsOnGit(ag.PaneID):
+		return WaitPermission
 	case s.waitsOnCard(ag):
 		return WaitCard
 	case s.waitsOnScript(ag.PaneID):
@@ -106,6 +108,10 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 	case WaitPR:
 		n, _ := s.PRNeedOf(ag.WorktreeID)
 		return Waiting{Kind: WaitPR, Detail: n.Words()}
+	case WaitPermission:
+		if s.waitsOnGit(ag.PaneID) && ag.Status != Blocked {
+			return Waiting{Kind: WaitPermission, Detail: "git to write in the main checkout"}
+		}
 	case WaitStart:
 		if ask, ok := s.ScriptHolding(ag.PaneID); ok && !ag.StartHeld {
 			return Waiting{Kind: WaitStart, Detail: "whether " + ask.Script.Name + "'s key script runs"}
@@ -176,6 +182,9 @@ func (s *State) waitingSince(ag *Agent) time.Time {
 	}
 	if s.holdAsks(ag) {
 		return ag.Hold.Since
+	}
+	if asks := s.GitAsksOf(ag.PaneID); len(asks) > 0 {
+		return asks[0].At
 	}
 	if c, ok := s.waitingCardOf(ag); ok && !c.Created.IsZero() {
 		return c.Created

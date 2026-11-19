@@ -213,7 +213,7 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 	if s.kind != sandbox.KindAgent {
 		a.abandonStart(s.paneID, "")
 	}
-	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, shared: s.shared}
+	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, shared: s.shared, gitCommon: s.mainGitCommon}
 	sess.pasteMac, sess.pasteInside = a.pasteTargets(s)
 	a.sandboxedAgent(sess, s)
 	a.sessions[s.paneID] = sess
@@ -574,6 +574,10 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 		}
 		if l.HookURL != "" {
 			m.env = append(m.env, "BENTO_HOOK_URL="+l.HookURL)
+			if typed := a.typedEnv(s.integ, a.TypedHelper); len(typed) > 0 {
+				m.env = append(m.env, typed...)
+				m.reads = append(m.reads, filepath.Dir(a.TypedHelper))
+			}
 		}
 	}
 	done := s.step("Profile")
@@ -626,14 +630,10 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 	for _, name := range m.missing {
 		amber = append(amber, "Secret "+name+" didn't resolve")
 	}
-	facts := []string{"git read-only"}
-	switch {
-	case s.sb.Git == core.GitHidden, m.g.None():
-		facts[0] = "no git"
-	case s.sb.Git == core.GitCommit && m.g.Linked:
-		facts[0] = "git: can commit"
+	facts := []string{macGitFact(s.sb, m.g), sandbox.NetworkName(s.sb.Network) + " network", "your Mac's toolchains"}
+	if s.kind == sandbox.KindAgent && s.sb.Git == core.GitCommit && !m.g.Linked && !m.g.None() {
+		s.mainGitCommon = m.g.Common
 	}
-	facts = append(facts, sandbox.NetworkName(s.sb.Network)+" network", "your Mac's toolchains")
 	ps := core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseRunning, Facts: facts, Amber: amber, Missing: m.missing, Started: a.now(), Key: sandbox.Key(s.sb)}
 	return term.Options{Command: argv[0], Args: argv[1:], Dir: s.startDir, Env: m.env, OnlyEnv: true}, ps, nil
 }
@@ -876,4 +876,14 @@ func macFolders(mounts []core.SandboxMount, home string) (reads, writes []string
 		}
 	}
 	return reads, writes
+}
+
+func macGitFact(sb core.Sandbox, g sandbox.GitFacts) string {
+	switch {
+	case sb.Git == core.GitHidden, g.None():
+		return "no git"
+	case sb.Git == core.GitCommit:
+		return "git: can commit"
+	}
+	return "git read-only"
 }

@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
@@ -164,7 +165,7 @@ func (u *ShipView) lookTextOnly(gtx layout.Context, card core.ApprovalCard, it c
 			l.MaxLines = 0
 			return l.Layout(gtx)
 		}
-		return u.Markdown(gtx, id+":preview", text, nil)
+		return u.Markdown(gtx, id+":preview", text, u.cardLinks(card))
 	})
 }
 
@@ -195,16 +196,15 @@ func (u *ShipView) ClickToEdit(gtx layout.Context, card core.ApprovalCard, it co
 		c = &widget.Clickable{}
 		r.Texts[param] = c
 	}
-	if editable && c.Clicked(gtx) {
-		r.EditKey, r.EditFocused = param, false
-		gtx.Execute(key.FocusCmd{Tag: ed})
-	}
 	if r.EditKey == param {
 		focused := gtx.Focused(ed)
-		if r.EditFocused && !focused {
+		switch {
+		case r.EditFocused && !focused:
 			r.EditKey, r.EditFocused = "", false
-		} else if focused {
+		case focused:
 			r.EditFocused = true
+		default:
+			gtx.Execute(key.FocusCmd{Tag: ed})
 		}
 	}
 	if r.EditKey == param && editable {
@@ -213,10 +213,16 @@ func (u *ShipView) ClickToEdit(gtx layout.Context, card core.ApprovalCard, it co
 	if !editable {
 		return u.Area(id, words)(gtx)
 	}
-	return c.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+	clicked := c.Clicked(gtx)
+	dims := c.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		pointer.CursorText.Add(gtx.Ops)
 		return words(gtx)
 	}))
+	if clicked && u.MdSelection(id+":preview") == "" && !u.MdFollowedLink() {
+		r.EditKey, r.EditFocused = param, false
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	return dims
 }
 
 func (u *ShipView) LookReview(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, large bool) layout.Dimensions {
@@ -296,10 +302,10 @@ func reviewOwnWords(it core.ApprovalItem) string {
 	if atoiOf(it.Param("number")) == 0 {
 		opened = "You open this pull request"
 	}
-	if it.Param(core.ReviewParamEvent) == "APPROVE" {
-		return opened + ": GitHub refuses your approval of it"
+	if it.Param(core.ReviewParamEvent) != "COMMENT" {
+		return opened + ": GitHub refuses your approval or request for changes on it"
 	}
-	return opened + ": GitHub doesn't let you approve it"
+	return opened + ": GitHub doesn't let you approve it or request changes, only comment"
 }
 
 func atoiOf(s string) int {
@@ -323,12 +329,18 @@ func (u *ShipView) reviewVerdictValue(gtx layout.Context, card core.ApprovalCard
 	return u.Area(id+":value", func(gtx layout.Context) layout.Dimensions {
 		return r.Verdict.LayoutLazy(u.MenusOf(), gtx, trigger, func() []menus.MenuItem {
 			items := make([]menus.MenuItem, 0, len(core.ReviewEvents))
+			own := u.ReviewOfOwnPR(it)
 			for _, e := range core.ReviewEvents {
-				items = append(items, menus.MenuItem{Id: id + ":event:" + e.Event, Label: e.Words, Radio: true, Ticked: e.Event == now, Action: func() {
+				item := menus.MenuItem{Id: id + ":event:" + e.Event, Label: e.Words, Radio: true, Ticked: e.Event == now, Action: func() {
 					if e.Event != now {
 						u.Sink().Push(core.EditApprovalItem{CardID: card.ID, ItemID: it.ID, Key: core.ReviewParamEvent, Value: e.Event})
 					}
-				}})
+				}}
+				if own && e.Event != "COMMENT" {
+					item.Disabled, item.Action = true, nil
+					item.Line = "GitHub doesn't let you approve or request changes on your own pull request"
+				}
+				items = append(items, item)
 			}
 			return items
 		})

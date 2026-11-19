@@ -260,6 +260,9 @@ func subjectWords(sub AskSubject, scope GrantScope, much ReadMuch, at time.Time)
 		}
 		g := readGrantOf(*sub.Read, much, at)
 		ps.Read = &g
+		if scope == ScopeOnce && sub.Read.Across() {
+			ps.Object = sub.Read.Does()
+		}
 	}
 	if sub.Caller == CallerConcierge && scope == ScopeSession {
 		w := PermissionWords(ps)
@@ -286,6 +289,12 @@ func (s *State) Ladder(ask AskRef, much ReadMuch) []Rung {
 	var out []Rung
 	for _, scope := range []GrantScope{ScopeOnce, ScopeSession, ScopeSpace, ScopeEverywhere} {
 		r := Rung{Scope: scope, Label: labels[scope], Words: subjectWords(sub, scope, much, time.Time{})}
+		if scope == ScopeEverywhere && readsTerminal(sub.Server, sub.Tool) {
+			r.Words.Who, r.Words.Where = "every agent in every space", "in every space it sees"
+			r.Words.What = "reads the terminals of the agents and shells it sees without asking"
+			r.Words.Until = "until you change " + TerminalsPlace + " back"
+			r.Words.Not = "it can't type there"
+		}
 		r.Why = ladderWhy(sub, scope, much)
 		r.Page, r.Open = permissionsOpen(sub, scope, much)
 		if r.Page != "" && !strings.Contains(r.Words.Until+" "+r.Why, r.Page) {
@@ -315,6 +324,8 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 	}
 	next := "the next " + sub.Tool
 	switch {
+	case sub.Read != nil && sub.Read.Across():
+		next = "the next search"
 	case sub.Read != nil:
 		next = "the next read of " + sub.Read.Repo
 	case readsTerminal(sub.Server, sub.Tool):
@@ -336,6 +347,9 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 		ps.Read = &g
 	}
 	off.Words = PermissionWords(ps)
+	if sub.Read != nil && sub.Read.Across() {
+		off.Label = "Turn Searches Off in " + space
+	}
 	if sub.SpaceID == "" {
 		off.Why = "the Concierge has no space of its own to turn it off in"
 	} else {
@@ -346,7 +360,6 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 }
 
 func ladderWhy(sub AskSubject, scope GrantScope, much ReadMuch) string {
-	space := cmpOr(sub.Space, "its space")
 	switch scope {
 	case ScopeOnce, ScopeSession:
 		return ""
@@ -365,29 +378,11 @@ func ladderWhy(sub AskSubject, scope GrantScope, much ReadMuch) string {
 		if sub.SpaceID == "" {
 			return "the Concierge has no space of its own: allow it until you quit bento, or everywhere"
 		}
-		if sub.Read != nil {
-			if much == MuchObject {
-				return "a space allows an area or a whole repository, not one issue or pull request"
-			}
-			return ""
-		}
-		if sub.Mark == MarkDestructive {
-			return sub.Tool + " is destructive: wider than This Session only in " + PermissionsPage(space)
+		if sub.Read != nil && much == MuchObject {
+			return "a space allows an area or a whole repository, not one issue or pull request"
 		}
 		return ""
 	case ScopeEverywhere:
-		if readsTerminal(sub.Server, sub.Tool) {
-			return "every agent's reach is " + TerminalsPlace + ": Every space they see there"
-		}
-		if sub.Read != nil {
-			if much == MuchObject && sub.Read.Number > 0 {
-				return EverywhereNotForOne
-			}
-			return ""
-		}
-		if sub.Mark != MarkReadOnly {
-			return "Everywhere from a prompt is only for a tool its server marks read-only: " + MCPServerWords(sub.Server) + " doesn't mark " + sub.Tool + " so; set it in Settings › Permissions"
-		}
 		return ""
 	}
 	return "unknown scope " + string(scope)
@@ -575,6 +570,20 @@ func (a *applier) answerAsk(c AnswerAsk) error {
 		a.setSpaceRules(sp, []MCPToolRule{rule}, KeptMine, where, c.At)
 		a.emit(SpaceRulesSaveRequested{SpaceID: sp.ID, Path: sp.Path, Rules: []MCPToolRule{rule}})
 		ref = GrantRef{Scope: ScopeSpace, SpaceID: sp.ID, Server: sub.Server, Tool: sub.Tool}
+	case scope == ScopeEverywhere && readsTerminal(sub.Server, sub.Tool):
+		was := a.s.Settings.Concierge
+		st := was
+		st.Terminals = TerminalsSeen
+		if err := a.apply(SetConciergeSettings{Settings: st}); err != nil {
+			return err
+		}
+		if err := a.apply(AddNotice{Notice: Notice{Title: "Every agent reads the terminals of every space it sees without asking",
+			Body: TerminalsPlace + " is Every space they see now", Info: true, Until: c.At.Add(AnswerUndoFor),
+			Actions: []NoticeAction{{Label: "Undo", Cmd: SetConciergeSettings{Settings: was}, Plain: true}}}}); err != nil {
+			return err
+		}
+		a.emit(MCPChanged{})
+		return a.answerTheAsk(c.Ask, true, c.At)
 	case scope == ScopeEverywhere:
 		a.setEverywhere([]MCPToolRule{{Server: sub.Server, Tool: sub.Tool, Rule: MCPRuleRuns}}, where, c.At)
 		a.emit(SettingsChanged{})
@@ -720,6 +729,7 @@ func (a *applier) turnOff(sub AskSubject, c AnswerAsk) error {
 }
 
 func denyInSpace(sp *Space, repo string, area GitHubArea) {
+	repo = rowFor(repo)
 	allowInSpace(sp, repo, area)
 	for i, r := range sp.GitHub {
 		if strings.EqualFold(r.Repo, repo) {
@@ -740,6 +750,9 @@ func (a *applier) answeredBalloon(sub AskSubject, scope GrantScope, much ReadMuc
 	if sub.Read != nil {
 		g := readGrantOf(*sub.Read, much, at)
 		object = g.Words() + " can be read"
+		if g.Across() {
+			object = capitalise(g.Words()) + " run"
+		}
 	}
 	title, body := object+" without asking", w.Until
 	switch scope {
@@ -949,7 +962,7 @@ func (a *applier) revokeRead(g GrantRef, on string) error {
 		}
 		was := cloneGitHubRows(sp.GitHub)
 		for i, r := range sp.GitHub {
-			if strings.EqualFold(r.Repo, g.Read.Repo) {
+			if strings.EqualFold(r.Repo, rowFor(g.Read.Repo)) {
 				delete(sp.GitHub[i].Areas, g.Read.Area)
 			}
 		}

@@ -778,14 +778,16 @@ func (v *AgentsView) sortButton(u *WindowView, gtx layout.Context) layout.Dimens
 	if recent {
 		name = "Recent"
 	}
-	items := []menus.MenuItem{
-		{Id: "agents-sort-recent", Label: "Sort by Recent Activity", Radio: true, Ticked: recent, Action: func() { u.Sink().Push(core.SetAgentsSort{Sort: core.SortByRecent}) }},
-		{Id: "agents-sort-space", Label: "Sort by Space Order", Radio: true, Ticked: !recent, Action: func() { u.Sink().Push(core.SetAgentsSort{Sort: core.SortBySpace}) }},
-		menus.Separator(),
-		{Id: "agents-group", Label: "Group by Space", Ticked: sb.AgentsGrouped, Action: func() { u.Sink().Push(core.SetAgentsGrouped{Grouped: !sb.AgentsGrouped}) }},
-		{Id: "agents-said", Label: "Show What New Results Say", Ticked: !sb.AgentsHideSaid, Action: func() { u.Sink().Push(core.SetAgentsSaid{Hide: !sb.AgentsHideSaid}) }},
+	items := func() []menus.MenuItem {
+		return []menus.MenuItem{
+			{Id: "agents-sort-recent", Label: "Sort by Recent Activity", Radio: true, Ticked: recent, Action: func() { u.Sink().Push(core.SetAgentsSort{Sort: core.SortByRecent}) }},
+			{Id: "agents-sort-space", Label: "Sort by Space Order", Radio: true, Ticked: !recent, Action: func() { u.Sink().Push(core.SetAgentsSort{Sort: core.SortBySpace}) }},
+			menus.Separator(),
+			{Id: "agents-group", Label: "Group by Space", Ticked: sb.AgentsGrouped, Action: func() { u.Sink().Push(core.SetAgentsGrouped{Grouped: !sb.AgentsGrouped}) }},
+			{Id: "agents-said", Label: "Show What New Results Say", Ticked: !sb.AgentsHideSaid, Action: func() { u.Sink().Push(core.SetAgentsSaid{Hide: !sb.AgentsHideSaid}) }},
+		}
 	}
-	return v.sortMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+	return v.sortMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		dims := u.HoverArea(gtx, &v.sortTip, func(gtx layout.Context) layout.Dimensions {
 			return u.DropButton(gtx, &v.sort, "agents:sort", u.Icons().Sort, name, v.sortMenu.Area.Active())
 		})

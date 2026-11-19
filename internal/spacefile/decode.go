@@ -113,6 +113,7 @@ sandbox:
   docker:   none | socket
   allow-sudo: true                                # sudo works in a Docker container (root inside it only)
   git:      read-only | hidden | commit
+  main-checkout: asks | allowed                   # at git: commit in Docker and a VM: git in the main checkout asks you first, or writes
   worktrees: hidden | read | write                # the other worktrees
   home:     live | none | shared                  # what of ~/.claude (Codex: ~/.codex) the agent gets
   skills:   read | off | write                    # the skills in your home folder: ~/.claude/skills and where its links lead (Codex: ~/.agents/skills, ~/.codex/skills)
@@ -626,13 +627,14 @@ var (
 	othersWords  = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
 	homeWords    = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
 	skillsWords  = map[string]core.SkillsMode{"off": core.SkillsOff, "read": core.SkillsRead, "write": core.SkillsWrite}
+	mainWords    = map[string]core.MainCheckoutMode{"asks": core.MainCheckoutAsks, "allowed": core.MainCheckoutAllowed}
 	dockerWords  = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
 	toolsWords   = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
 	cacheWords   = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
 	deliverWords = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
-var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
+var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "main-checkout", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
 
 func (d decoder) otherSpaces(n *yaml.Node) (core.OtherSpaces, error) {
 	var o core.OtherSpaces
@@ -682,6 +684,8 @@ func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 			sb.Home, err = one(d, v, "home", homeWords, "live", "none", "shared")
 		case "skills":
 			sb.Skills, err = one(d, v, "skills", skillsWords, "off", "read", "write")
+		case "main-checkout":
+			sb.MainCheckout, err = one(d, v, "main-checkout", mainWords, "asks", "allowed")
 		case "tools":
 			sb.Tools, err = one(d, v, "tools", toolsWords, "space", "all", "off")
 		case "other-spaces":

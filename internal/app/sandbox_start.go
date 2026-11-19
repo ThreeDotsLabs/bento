@@ -77,20 +77,22 @@ type sandboxStart struct {
 		paths, env []string
 		store      string
 	}
-	image      string
-	trace      *perf.Tracer
-	engineName string
-	det        detect.Detection
-	detected   bool
-	key        agent.AccountKey
-	account    core.Account
-	fallback   bool
-	diskOK     bool
-	ctx        context.Context
-	steps      []core.StartStep
-	began      time.Time
-	say        func(string)
-	vmBusy     bool
+	image         string
+	mainGit       core.MainGitAnswer
+	mainGitCommon string
+	trace         *perf.Tracer
+	engineName    string
+	det           detect.Detection
+	detected      bool
+	key           agent.AccountKey
+	account       core.Account
+	fallback      bool
+	diskOK        bool
+	ctx           context.Context
+	steps         []core.StartStep
+	began         time.Time
+	say           func(string)
+	vmBusy        bool
 }
 
 func (s *sandboxStart) forkOf(p core.Pane) {
@@ -101,11 +103,13 @@ func (s *sandboxStart) forkOf(p core.Pane) {
 }
 
 type sandboxContainer struct {
-	id       string
-	engine   sandbox.Engine
-	worktree string
-	locked   bool
-	pane     core.ID
+	id        string
+	engine    sandbox.Engine
+	worktree  string
+	locked    bool
+	pane      core.ID
+	gitCommon string
+	began     time.Time
 }
 
 func (a *App) scopeFor(sp core.Space, sb core.Sandbox) toolScope {
@@ -198,7 +202,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		worktree: expandHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
 		mustResume: resume && a.State.ConversationSaved(paneID),
 		settings:   a.startSettings(paneID), det: a.sbx.detection, detected: a.sbx.detected, fallback: a.sbx.fallback[paneID],
-		diskOK: a.sbx.diskOK[paneID],
+		diskOK: a.sbx.diskOK[paneID], mainGit: p.MainGit,
 	}
 	s.forkOf(p)
 	if kind == sandbox.KindAgent && sb.Contains() {
@@ -547,6 +551,11 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err.Error())
 		return
 	}
+	held, ok := heldMainGit(s, g, plan, s.mainGit == core.MainGitRefused)
+	a.mainGit.set(s.paneID, held, ok)
+	if facts.MainCheckoutWrites && !g.Linked && s.sb.Git == core.GitCommit && g.MainCheckoutWhyNot() == "" {
+		s.mainGitCommon = g.Common
+	}
 	if s.sb.Type == core.SandboxVM {
 		done = s.step("The VM's folders")
 		plan, err = a.vmCover(ctx, s, plan)
@@ -623,7 +632,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	}
 	amber = append(amber, svcProblems...)
 	a.noteGood(s.sp.ID, imgRef)
-	facts2 := chipFacts(s.sb, g, plan)
+	facts2 := chipFacts(s.sb, g, plan, s.mainGit == core.MainGitAllowed)
 	mu.Lock()
 	steps := finishSteps(ps.Steps, a.now())
 	mu.Unlock()
@@ -642,11 +651,16 @@ func (a *App) dropBoot(tok string) {
 	}
 }
 
-func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan) []string {
+func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan, session bool) []string {
 	var out []string
+	mainReadOnly := slices.Contains(p.Notes, sandbox.MainCheckoutReadOnly)
 	switch {
 	case g.None(), sb.Git == core.GitHidden:
 		out = append(out, "no git")
+	case mainReadOnly:
+		out = append(out, "git read-only in the main checkout")
+	case sb.Git == core.GitCommit && session && !g.Linked && sb.MainCheckout != core.MainCheckoutAllowed:
+		out = append(out, "git writes in the main checkout (allowed until you close this tab)")
 	case sb.Git == core.GitCommit:
 		out = append(out, "git: can commit")
 	default:
@@ -660,7 +674,9 @@ func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan) []string {
 	}
 	out = append(out, sandbox.NetworkName(sb.Network)+" network")
 	for _, n := range p.Notes {
-		out = append(out, n)
+		if n != sandbox.MainCheckoutReadOnly {
+			out = append(out, n)
+		}
 	}
 	return out
 }
@@ -699,7 +715,7 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 	if a.sbx.containers == nil {
 		a.sbx.containers = map[core.ID]sandboxContainer{}
 	}
-	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID}
+	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID, gitCommon: s.mainGitCommon, began: now}
 	a.noteEngine(eng, s.engineName)
 	if s.kind == sandbox.KindAgent {
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Dir: s.relDir, At: now})
@@ -1024,7 +1040,8 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		DefaultImage: firstNonEmpty(s.image, image.Tag()), ImageUser: who.User, ImageHome: who.Home,
 		HelperDir: helperDir, ClaudeBinDir: claudeDir,
 		EngineMemory: info.Memory, EngineCPUs: info.CPUs, MacEnv: macEnv,
-		ShellIntegration: s.integ,
+		ShellIntegration:   s.integ,
+		MainCheckoutWrites: s.sb.MainCheckout == core.MainCheckoutAllowed || s.mainGit == core.MainGitAllowed,
 	}
 	if s.kind != sandbox.KindAgent {
 		f.Agent = core.AgentClaude
@@ -1285,7 +1302,11 @@ func sandboxInvocation(argv, flags []string, sessionID string, resume bool, comm
 	if resume {
 		session = []string{"--resume", sessionID}
 	}
-	return agent.Invocation{Kind: core.AgentClaude, Program: argv[0], Own: argv[1:], Args: append(session, flags...), Secrets: secrets, Transport: transport,
+	own := argv[1:]
+	if i := slices.Index(own, "--settings"); i >= 0 && i+1 < len(own) {
+		own = slices.Delete(slices.Clone(own), i, i+2)
+	}
+	return agent.Invocation{Kind: core.AgentClaude, Program: argv[0], Own: own, Args: append(session, flags...), Secrets: secrets, Transport: transport,
 		From: agent.Provenance{Command: from, Words: cmp.Or(strings.TrimSpace(command), "claude"), Sandbox: "its sandbox", Asked: asked}}
 }
 
@@ -1386,6 +1407,7 @@ func (a *App) closeSandboxed(paneID core.ID) (removed func()) {
 }
 
 func (a *App) removeContainer(c sandboxContainer) (removed func()) {
+	a.mainGit.set(c.pane, mainGitHold{}, false)
 	stillLocked := false
 	for _, o := range a.sbx.containers {
 		if o.worktree == c.worktree && o.locked {
@@ -1401,6 +1423,9 @@ func (a *App) removeContainer(c sandboxContainer) (removed func()) {
 		_ = c.engine.Stop(ctx, c.id, 2*time.Second)
 		_ = c.engine.Remove(ctx, c.id)
 		removeSidecars(ctx, c)
+		if c.gitCommon != "" {
+			a.clearGitLock(c)
+		}
 		if c.locked && !stillLocked {
 			a.unlockWorktree(c.worktree)
 		}

@@ -196,6 +196,8 @@ type ShipCtx struct {
 	Behind, headOut bool
 	unexplained     []string
 	read            *shipReadState
+	steps           []shipStepRef
+	stepsOK         bool
 	Home            *uiview.CardHome
 	newer           core.ApprovalCard
 }
@@ -207,7 +209,8 @@ func (u *ShipView) LayoutShipTab(gtx layout.Context, wt core.Worktree, tab core.
 	}
 	h := u.CardWidgets(card.ID).Home(uiview.HomeShip)
 	card, newer := u.See(gtx, h, uiview.HomeShip, card, false)
-	c := u.NewShipCtx(gtx, wt, card, tab.ID)
+	c := &u.tabCtx
+	u.FillShipCtx(c, gtx, wt, card, tab.ID)
 	c.headOut, c.Home, c.newer, c.Behind = true, h, newer, newer.ID != ""
 	st := c.St
 	pane := tab.Active()
@@ -436,7 +439,7 @@ func (u *ShipView) ShipViewName(c *ShipCtx, v string) (string, string, string) {
 	case shipViewWaits(c.Card, v):
 		return word + " · needs you", v, "A step here waits for you before Approve can run"
 	case v == core.ShipViewChanges && c.read != nil:
-		if reviewed, total, _ := shipStepsRead(c.Card, c.read); reviewed < total {
+		if reviewed, total, _ := shipStepsRead(c.listSteps(), c.read); reviewed < total {
 			return word + " · " + uiview.Itoa(total-reviewed) + " to review", v, uiview.Itoa(reviewed) + " of " + kit.Plural(total, "step", "steps") + " reviewed"
 		}
 	case c.Card.Proposal > 1 && c.St.seen[v] < c.Card.Proposal && c.St.viewChanged(c.Card, v):
@@ -601,7 +604,14 @@ func (u *ShipView) ShipTabView() (string, core.Worktree, core.ApprovalCard, bool
 }
 
 func (u *ShipView) NewShipCtx(gtx layout.Context, wt core.Worktree, card core.ApprovalCard, tab core.ID) *ShipCtx {
-	c := &ShipCtx{Wt: wt, Card: card, St: u.ShipOf(card.ID), Tab: tab, Callee: u.CardCallee(card), Now: gtx.Now}
+	c := &ShipCtx{}
+	u.FillShipCtx(c, gtx, wt, card, tab)
+	return c
+}
+
+func (u *ShipView) FillShipCtx(c *ShipCtx, gtx layout.Context, wt core.Worktree, card core.ApprovalCard, tab core.ID) {
+	steps := c.steps[:0]
+	*c = ShipCtx{Wt: wt, Card: card, St: u.ShipOf(card.ID), Tab: tab, Callee: u.CardCallee(card), Now: gtx.Now, steps: steps}
 	c.stepDraft()
 	c.ag, c.hasAg = u.State().AgentForPane(card.Caller)
 	if u.Changes() != nil {
@@ -613,7 +623,6 @@ func (u *ShipView) NewShipCtx(gtx layout.Context, wt core.Worktree, card core.Ap
 	}
 	c.unexplained = u.shipUnexplained(c)
 	c.read = u.shipRead(c)
-	return c
 }
 
 func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
@@ -683,6 +692,10 @@ func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
 
 func (u *ShipView) shipApprove(c *ShipCtx) {
 	if c.Card.Open() && u.State().ShipBlocked(c.Card) == "" && !c.Behind && !u.CardDeaf(c.Card, c.Now) {
+		if p := u.ShipEditWaits(c.Card); p != "" {
+			u.SayEditWaits(p)
+			return
+		}
 		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now})
 	}
 }
@@ -1102,6 +1115,13 @@ func (c *ShipCtx) stepDraft() {
 	}
 }
 
+func (c *ShipCtx) listSteps() []shipStepRef {
+	if !c.stepsOK {
+		c.steps, c.stepsOK = appendListSteps(c.steps[:0], c.Card), true
+	}
+	return c.steps
+}
+
 func shipCommitStep(card core.ApprovalCard) (core.ApprovalItem, bool) {
 	for _, it := range card.CommitSteps() {
 		if it.Result != core.ResultDone {
@@ -1119,7 +1139,7 @@ func stepChanges(real core.Changes, card core.ApprovalCard, it core.ApprovalItem
 }
 
 func (u *ShipView) shipStepsLine(c *ShipCtx) string {
-	total := len(shipListSteps(c.Card))
+	total := len(c.listSteps())
 	into := ""
 	switch n := c.Card.ShipPR(); {
 	case n > 0:

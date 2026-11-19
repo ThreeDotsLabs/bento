@@ -12,7 +12,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 )
 
-const cpuRows = 8
+const (
+	cpuRows     = 8
+	cpuListFrom = 0.1
+)
 
 type cpuTerminalOut struct {
 	Terminal  string `json:"terminal"`
@@ -51,11 +54,19 @@ func (a *App) getCPUUse(caller concierge.Caller) (any, error) {
 	hides := a.terminalHides()
 	home, _ := a.Files.UserHomeDir()
 	var rows []cpuTerminalOut
-	var inBento float64
 	var hidden []string
+	var moreN int
+	var moreCPU float64
 	for _, r := range a.Perf.Store().HeatRanked(nil) {
-		inBento += r.CPU
-		if len(rows) == cpuRows || r.SpaceID != "" && !sc.sees(core.ID(r.SpaceID)) {
+		if load.Share(r.CPU) < cpuListFrom {
+			break
+		}
+		if r.SpaceID != "" && !sc.sees(core.ID(r.SpaceID)) {
+			continue
+		}
+		if len(rows) == cpuRows {
+			moreN++
+			moreCPU += r.CPU
 			continue
 		}
 		row := a.cpuTerminal(r, load)
@@ -78,13 +89,19 @@ func (a *App) getCPUUse(caller concierge.Caller) (any, error) {
 		"bento_itself": percent(load.Share(load.Bento)) + " of the Mac: drawing, terminals, git",
 	}
 	if len(rows) == 0 {
-		out["in_bento"] = "no terminal you may see uses more than 1% of a core"
+		out["in_bento"] = "no terminal you may see uses 0.1% of the Mac or more"
+	}
+	switch {
+	case moreN == 1:
+		out["more"] = "1 more agent or tab uses " + percent(load.Share(moreCPU)) + " of the Mac"
+	case moreN > 1:
+		out["more"] = fmt.Sprintf("%d more agents and tabs use %s of the Mac", moreN, percent(load.Share(moreCPU)))
 	}
 	if load.EngineName != "" {
 		out["engine"] = map[string]string{"name": load.EngineName + " (the sandboxes' VM)", "of_mac": percent(load.Share(load.Engine)),
 			"bentos_containers": percent(load.Share(load.EngineBento)) + " of the Mac"}
 	}
-	rest := max(load.CPU-inBento-load.Engine-load.Bento, 0)
+	rest := max(load.CPU-load.Terminals-load.Engine-load.Bento, 0)
 	out["everything_else"] = percent(load.Share(rest)) + " of the Mac: not bento's (Activity Monitor names it)"
 	if len(hidden) > 0 {
 		out["hidden"] = hiddenWords(hidden)

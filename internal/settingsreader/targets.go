@@ -269,6 +269,8 @@ func spaceTargets() []target {
 		target{key: "sandbox.allow-sudo", kind: vSwitch, need: n(l("sudo")), also: l("agent", "sandbox", "can"), bare: true},
 		target{key: "sandbox.git", kind: vChoice, need: n(l("git", "commit"), l("can", "commit"), l("git", "read only"), l("git", "hide")),
 			also: l("agent", "git", "can", "sandbox"), choices: []choice{c("commit", "commit"), c("read-only", "read only"), c("hidden", "hide")}},
+		target{key: "sandbox.main-checkout", kind: vChoice, need: n(l("main checkout")), also: l("git", "commit", "agent", "can", "always"),
+			choices: []choice{c("allowed", "can"), c("allowed", "always"), c("asks", "ask")}},
 		target{key: "sandbox.worktrees", kind: vChoice, need: n(l("other worktrees")), also: l("agent", "show", "read", "can"),
 			choices: []choice{c("read", "read only", "read"), c("write", "write"), c("hidden", "hide")}, offValue: "hidden"},
 		target{key: "sandbox.home", kind: vChoice, need: n(l("home config")), also: l("agent", "share"),

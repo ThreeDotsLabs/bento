@@ -29,6 +29,7 @@ var Hardened = []Setting{
 	{"core.checkStat", "minimal"},
 	{"core.trustctime", "false"},
 	{"log.showSignature", "false"},
+	{"diff.ignoreSubmodules", "dirty"},
 }
 
 var user = []Setting{

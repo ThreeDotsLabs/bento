@@ -404,6 +404,10 @@ func (u *WindowView) cardDecide(card core.ApprovalCard, send bool, now time.Time
 		return
 	}
 	if card.Blocked() == "" {
+		if p := u.ShipEditWaits(card); p != "" {
+			u.SayEditWaits(p)
+			return
+		}
 		u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
 	}
 }

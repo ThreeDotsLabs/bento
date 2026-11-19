@@ -38,6 +38,8 @@ type World struct {
 	NewEmulator     NewEmulator
 	ExtraEnv        []string
 	UserSettings    string
+	OldHookFiles    []string
+	TypedHelper     string
 	Shell           string
 	AdoptEnv        func(env []string)
 	ContinueGrace   time.Duration

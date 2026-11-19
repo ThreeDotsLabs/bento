@@ -97,7 +97,9 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			esc.Focus = field
 		}
 	}
-	filters := []event.Filter{key.FocusFilter{Target: &u.rootTag}, esc, key.Filter{Name: key.NameShift, Optional: key.ModShift}}
+	kf := &u.keyFilters
+	filters := append(kf.frame[:0], key.FocusFilter{Target: &u.rootTag}, esc, key.Filter{Name: key.NameShift, Optional: key.ModShift})
+	defer func() { kf.frame = filters[:0] }()
 	u.checkPrefix(field != nil)
 	u.prefix.eatEdit = false
 	prefixRoot := field == nil && !u.shellHasKeys()
@@ -111,12 +113,12 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			filters, hasAnyKey = append(filters, anyKey), true
 		}
 	}
-	kf := &u.keyFilters
 	kf.root = kf.root[:0]
 	typing := u.typing(gtx, field)
 	closeUndo := u.trackCloseUndo(gtx, field)
 	u.followMenuUndoClose(gtx.Now)
-	for _, f := range u.chordFilters(km) {
+	selecting := u.selectionHasKeys(gtx)
+	for _, f := range u.chordFilters(km, selecting) {
 		if (field != nil || u.DiffEditFocused()) && isArrow(f.Name) {
 			continue
 		}
@@ -192,13 +194,21 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			if u.openRecentNumber(e) || u.openSwitcherNumber(e) || u.popupDigit(gtx, e) {
 				continue
 			}
+			if a, ok := matchActions(km, e, selectionActions); ok && selecting {
+				u.RunAction(gtx, a)
+				continue
+			}
 			if u.Modal() != "" {
 				continue
 			}
 			if u.OverviewVimLine(e) {
 				continue
 			}
-			if a, ok := km.Match(e, u.Scopes()...); ok {
+			if v, a, ok := u.diffCaretKey(km, e); ok {
+				v.CaretAction(&u.CodeView, a)
+			} else if a, ok := matchActions(km, e, u.pageActions(selecting)); ok {
+				u.RunAction(gtx, a)
+			} else if a, ok := km.Match(e, u.Scopes()...); ok {
 				u.RunAction(gtx, a)
 			} else if !u.navigate(e) {
 				u.typeIntoTree(e)
@@ -207,7 +217,36 @@ func (u *UI) handleKeys(gtx layout.Context) {
 	}
 }
 
-func (u *UI) chordFilters(km keymap.Keymap) []key.Filter {
+var overviewFilesActions = []keymap.Action{keymap.FindInPage, keymap.EditCopy, keymap.EditSelectAll}
+
+var selectionActions = []keymap.Action{keymap.EditCopy, keymap.EditSelectAll}
+
+func (u *UI) pageActions(selecting bool) []keymap.Action {
+	if u.focusArea == uiview.AreaOverview {
+		if _, ok := u.Overview.FilesWorktree(&u.WindowView); ok {
+			return overviewFilesActions
+		}
+	}
+	if selecting {
+		return selectionActions
+	}
+	return nil
+}
+
+func (u *UI) selectionHasKeys(gtx layout.Context) bool {
+	return u.md.HasKeyboard(gtx) || u.noticeSelectedText(gtx) != ""
+}
+
+func matchActions(km keymap.Keymap, e key.Event, actions []keymap.Action) (keymap.Action, bool) {
+	for _, a := range actions {
+		if km.Chord(a).Matches(e) {
+			return a, true
+		}
+	}
+	return "", false
+}
+
+func (u *UI) chordFilters(km keymap.Keymap, selecting bool) []key.Filter {
 	kf := &u.keyFilters
 	if kf.shadow == nil {
 		kf.shadow, kf.allowed = map[keymap.Chord]bool{}, map[keymap.Scope]bool{}
@@ -253,6 +292,18 @@ func (u *UI) chordFilters(km keymap.Keymap) []key.Filter {
 		allowed[s] = true
 	}
 	filters := kf.chords[:0]
+	for _, a := range u.pageActions(selecting) {
+		if c := km.Chord(a); !shadow[c] || selecting {
+			filters = c.AppendFilters(filters)
+		}
+	}
+	if _, ok := u.diffCaretHere(); ok {
+		for _, a := range codeview.DiffCaretActions() {
+			if c := km.Chord(a); !shadow[c] {
+				filters = c.AppendFilters(filters)
+			}
+		}
+	}
 	for _, info := range keymap.Actions {
 		if !allowed[info.Scope] || info.ID == keymap.Prefix {
 			continue
@@ -275,6 +326,7 @@ type keyFilters struct {
 	allowed                 map[keymap.Scope]bool
 	chords, root, boxedFrom []key.Filter
 	boxed                   []event.Filter
+	frame                   []event.Filter
 }
 
 func (kf *keyFilters) boxedRoot() []event.Filter {
@@ -640,7 +692,8 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 		if u.Overview.FilesAction(&u.WindowView, a) || u.RunOverviewAction(a) {
 			return
 		}
-		stays = windowview.OverviewKeeps(a) || u.Overview.KeepsInFiles(&u.WindowView, a) || u.DockKeeps(a)
+		selection := slices.Contains(selectionActions, a) && u.selectionHasKeys(gtx)
+		stays = selection || windowview.OverviewKeeps(a) || u.Overview.KeepsInFiles(&u.WindowView, a) || u.DockKeeps(a)
 		if !stays {
 			u.CloseOverview()
 		}
@@ -1125,6 +1178,10 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 			u.PasteFiles(wt, dir)
 		}
 	case keymap.FindInPage:
+		if v, ok := u.overviewDiff(); ok {
+			u.openDiffFind(gtx, v)
+			break
+		}
 		if st, _, ok := u.ActiveEditor(); ok {
 			u.Code.OpenFind(&u.CodeView, gtx, st, false)
 			break
@@ -1139,6 +1196,8 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 			u.pendingCopy = t
 		} else if t := u.md.SelectedText(gtx); t != "" {
 			u.pendingCopy = t
+		} else if _, ok := u.overviewDiff(); ok {
+			u.CopyDiffSelection()
 		} else if st, _, ok := u.ActiveEditor(); ok {
 			u.Code.Copy(&u.CodeView, st)
 		} else if _, ok := u.diffHere(); ok {
@@ -1146,6 +1205,8 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 		}
 	case keymap.EditSelectAll:
 		if u.md.SelectAll(gtx) {
+		} else if v, ok := u.overviewDiff(); ok {
+			v.SelectAll()
 		} else if st, _, ok := u.ActiveEditor(); ok && st.Buf != nil {
 			st.SelectAll()
 		} else if u.md.SelectAllHovered() {
@@ -1399,10 +1460,8 @@ func (u *UI) pageFind(tab core.Tab) *findview.FindBar {
 }
 
 func (u *UI) diffHere() (*codeview.DiffPane, bool) {
-	if _, ok := u.Overview.FilesWorktree(&u.WindowView); ok {
-		if sc := u.ShipSteps[uiview.HomeOverviewShip]; sc != nil {
-			return u.shipPanes[uiview.HomeOverviewShip], true
-		}
+	if v, ok := u.overviewDiff(); ok {
+		return v, true
 	}
 	if v, _, card, ok := u.ShipTabView(); ok && !u.OverviewOpen() && v == core.ShipViewChanges && uiview.ShipTabOpen(card) {
 		if sc := u.ShipSteps[uiview.HomeShip]; sc != nil {
@@ -1411,6 +1470,41 @@ func (u *UI) diffHere() (*codeview.DiffPane, bool) {
 	}
 	tab, ok := u.state.ActiveTab()
 	return &u.diff, ok && tab.Kind() == core.PaneDiff
+}
+
+func (u *UI) diffCaretHere() (*codeview.DiffPane, bool) {
+	if u.EditorFocused() || u.DiffEditFocused() {
+		return nil, false
+	}
+	if u.OverviewOpen() {
+		return u.overviewDiff()
+	}
+	if u.focusArea != uiview.AreaPane {
+		return nil, false
+	}
+	return u.diffHere()
+}
+
+func (u *UI) diffCaretKey(km keymap.Keymap, e key.Event) (*codeview.DiffPane, keymap.Action, bool) {
+	v, ok := u.diffCaretHere()
+	if !ok {
+		return nil, "", false
+	}
+	for _, a := range codeview.DiffCaretActions() {
+		if km.Chord(a).Matches(e) {
+			return v, a, true
+		}
+	}
+	return nil, "", false
+}
+
+func (u *UI) overviewDiff() (*codeview.DiffPane, bool) {
+	if _, ok := u.Overview.FilesWorktree(&u.WindowView); ok {
+		if sc := u.ShipSteps[uiview.HomeOverviewShip]; sc != nil {
+			return u.shipPanes[uiview.HomeOverviewShip], true
+		}
+	}
+	return nil, false
 }
 
 func (u *UI) DiffPaneHere() *codeview.DiffPane {

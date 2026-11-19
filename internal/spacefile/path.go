@@ -294,7 +294,7 @@ func keyText(key string) string {
 var KeyPaths = []string{
 	"agent.command", "agent.dir", "agent.effort", "run", "account", "accounts.*",
 	"sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports",
-	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.worktrees",
+	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.main-checkout", "sandbox.worktrees",
 	"sandbox.home", "sandbox.skills", "sandbox.tools", "sandbox.other-spaces.*",
 	"sandbox.image.dockerfile", "sandbox.image.context", "sandbox.image.tag",
 	"sandbox.image.user", "sandbox.image.own-claude", "sandbox.image.args.*",

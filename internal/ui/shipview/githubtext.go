@@ -22,11 +22,32 @@ type PreviewSelection struct {
 	text  string
 }
 
-func (u *ShipView) GithubPreview(gtx layout.Context, place uiview.NotePlace, id, text string) layout.Dimensions {
+func (u *ShipView) GithubPreview(gtx layout.Context, place uiview.NotePlace, id, text string, open func(link string)) layout.Dimensions {
 	if sel := u.MdSelection(id); sel != "" && place.TakesNotes() {
 		u.GhSelection = PreviewSelection{place: place, id: id, text: sel}
 	}
-	return u.Markdown(gtx, id, text, nil)
+	return u.Markdown(gtx, id, text, open)
+}
+
+func (u *ShipView) LinksIn(wt core.Worktree) func(link string) {
+	return func(link string) { u.OpenLink(wt, link) }
+}
+
+func (u *ShipView) linksOf(id core.ID) func(link string) {
+	wt, _ := u.State().Worktree(id)
+	return u.LinksIn(wt)
+}
+
+func (u *ShipView) cardLinks(card core.ApprovalCard) func(link string) {
+	_, wt, _, _ := u.State().Pane(card.Caller)
+	return u.LinksIn(wt)
+}
+
+func (u *ShipView) formLinks(f *PrForm) func(link string) {
+	if f.Ship == nil {
+		return u.LinksIn(core.Worktree{})
+	}
+	return u.linksOf(f.Ship.wt)
 }
 
 func (u *ShipView) NoteOnSelectionLink(gtx layout.Context, place uiview.NotePlace, id string) layout.Dimensions {
@@ -52,10 +73,10 @@ func (u *ShipView) NoteOnPreviewSelection(gtx layout.Context) bool {
 	return true
 }
 
-func (u *ShipView) githubTextField(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, ed *widget.Editor, editable bool, maxH unit.Dp) layout.Dimensions {
+func (u *ShipView) githubTextField(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, ed *widget.Editor, editable bool, maxH unit.Dp, open func(link string)) layout.Dimensions {
 	return u.WriteOrPreviewAt(gtx, id, place, wp, ed.Text(), func(gtx layout.Context) layout.Dimensions {
 		return u.proseField(gtx, id, ed, editable, maxH)
-	})
+	}, open)
 }
 
 func (u *ShipView) GithubRowField(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string, f uiview.ParamField, ed *widget.Editor, editable bool) layout.Dimensions {
@@ -70,12 +91,12 @@ func (u *ShipView) GithubRowField(gtx layout.Context, card core.ApprovalCard, it
 			ed.ReadOnly = !editable
 			rf, has := postRowFilesOf(card, it, f.Key, editable && !it.Off)
 			if !has {
-				return u.githubTextField(gtx, id, place, wp, ed, editable, 200)
+				return u.githubTextField(gtx, id, place, wp, ed, editable, 200, u.cardLinks(card))
 			}
 			defer u.withRowFiles(id, rf, has)()
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.githubTextField(gtx, id, place, wp, ed, editable, 200)
+					return u.githubTextField(gtx, id, place, wp, ed, editable, 200, u.cardLinks(card))
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.filesLine(gtx, id, rf, u.filesRepo(it))

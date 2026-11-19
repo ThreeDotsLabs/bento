@@ -109,6 +109,7 @@ type TermTag struct {
 	autoLast             time.Time
 	cursorCol, cursorRow int
 	scrollback, scrolled int
+	altScreen            bool
 	blinkFrom            time.Time
 }
 
@@ -288,6 +289,7 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 			st.sub = 0
 		}
 		st.scrollback, st.scrolled = snap.ScrollbackLines, snap.ScrollOffset
+		st.altScreen = t.Modes().AltScreen
 		if snap.CursorCol != st.cursorCol || snap.CursorRow != st.cursorRow || st.blinkFrom.IsZero() {
 			st.cursorCol, st.cursorRow, st.blinkFrom = snap.CursorCol, snap.CursorRow, gtx.Now
 		}

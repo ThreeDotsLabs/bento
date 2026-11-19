@@ -123,10 +123,10 @@ func ParseGitHubReads(text string) ([]core.GitHubGrantRow, error) {
 		if repo == "" {
 			return nil, fmt.Errorf("mac.github-reads row %d has no repo", i+1)
 		}
-		if repo != core.EveryOtherRepo {
+		if repo != core.EveryOtherRepo && repo != core.SearchesRow {
 			owner, name, ok := strings.Cut(repo, "/")
 			if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
-				return nil, fmt.Errorf("mac.github-reads row %d: %q is no repository: owner/name, owner/* or *", i+1, repo)
+				return nil, fmt.Errorf("mac.github-reads row %d: %q is no repository: owner/name, owner/*, * or searches", i+1, repo)
 			}
 		}
 		if slices.ContainsFunc(out, func(r core.GitHubGrantRow) bool { return strings.EqualFold(r.Repo, repo) }) {
@@ -173,8 +173,11 @@ func githubReadsWords(text string) string {
 	parts := make([]string, 0, len(rows))
 	for _, r := range rows {
 		name := r.Repo
-		if name == core.EveryOtherRepo {
+		switch name {
+		case core.EveryOtherRepo:
 			name = "every other repo"
+		case core.SearchesRow:
+			name = "searches across GitHub"
 		}
 		var yes, no []string
 		for _, a := range core.GitHubAreas {
@@ -210,6 +213,8 @@ func githubReads(_ Row, old, new string) Direction {
 	for _, r := range slices.Concat(was, now) {
 		switch {
 		case r.Repo == core.EveryOtherRepo:
+		case r.Repo == core.SearchesRow:
+			repos = append(repos, core.EveryOtherRepo)
 		case strings.HasSuffix(r.Repo, "/*"):
 			repos = append(repos, strings.TrimSuffix(r.Repo, "*")+"\x00other")
 		default:

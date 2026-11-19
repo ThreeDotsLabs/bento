@@ -11,6 +11,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 )
@@ -232,6 +233,9 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		}
 		on := a.postOnNumber(ctx, token, repo, n, detail, loaded)
 		on.Last = nil
+		if loaded && it.Review.Event != "COMMENT" && detail.Viewer != "" && strings.EqualFold(detail.PR.Author, detail.Viewer) {
+			return row, fmt.Errorf("you opened #%d: GitHub refuses APPROVE and REQUEST_CHANGES on your own pull request: review.event COMMENT", n)
+		}
 		on.Put(row.Params)
 		if token != "" {
 			a.reviewCode(ctx, token, repo, detail, loaded, row.Params, it)
@@ -327,7 +331,9 @@ func (a *App) openedRow(ctx context.Context, it commentArg, s commentSeen, row c
 			return row, err
 		}
 		on.Put(row.Params)
-		a.reviewCodeHere(ctx, s.dir, s.opens.Param("base"), row.Params, it)
+		if err := a.reviewHere(ctx, s.dir, s.opens.Param("base"), row.Params, it); err != nil {
+			return row, err
+		}
 		return row, nil
 	}
 	if p["body"] == "" {
@@ -339,22 +345,42 @@ func (a *App) openedRow(ctx context.Context, it commentArg, s commentSeen, row c
 	return row, nil
 }
 
-func (a *App) reviewCodeHere(ctx context.Context, dir, base string, p map[string]string, it commentArg) {
+func (a *App) reviewHere(ctx context.Context, dir, base string, p map[string]string, it commentArg) error {
 	g := a.gitAt(dir)
-	old, oldRead := "", false
+	old := ""
+	if bp, err := gitdiff.BranchBase(ctx, g, base); err == nil {
+		old = bp.MergeBase
+	}
+	diffs := map[string]*git.FileDiff{}
 	texts := map[string]string{}
 	for i, c := range it.Review.Comments {
-		if i >= 20 {
-			break
-		}
-		rev := ""
+		side := "RIGHT"
 		if strings.EqualFold(c.Side, "LEFT") {
-			if !oldRead {
-				oldRead = true
-				if bp, err := gitdiff.BranchBase(ctx, g, base); err == nil {
-					old = bp.MergeBase
+			side = "LEFT"
+		}
+		start := c.Line
+		if c.StartLine > 0 && c.StartLine < c.Line {
+			start = c.StartLine
+		}
+		if old != "" {
+			d, ok := diffs[c.Path]
+			if !ok {
+				if fd, err := g.FileDiff(ctx, git.Commit(git.Oid(old)), git.Worktree, c.Path, git.DiffOptions{}); err == nil {
+					d = &fd
+				}
+				diffs[c.Path] = d
+			}
+			if d != nil {
+				if why := outsideDiff(*d, c.Path, side, start, c.Line); why != "" {
+					return fmt.Errorf("review comment %d: %s", i+1, why)
 				}
 			}
+		}
+		if i >= 20 {
+			continue
+		}
+		rev := ""
+		if side == "LEFT" {
 			if old == "" {
 				continue
 			}
@@ -371,12 +397,48 @@ func (a *App) reviewCodeHere(ctx context.Context, dir, base string, p map[string
 		if text == "" {
 			continue
 		}
-		start := c.Line
-		if c.StartLine > 0 && c.StartLine < c.Line {
-			start = c.StartLine
-		}
 		core.PutReviewCommentCode(p, i, codeAround(text, start, c.Line))
 	}
+	return nil
+}
+
+func outsideDiff(d git.FileDiff, path, side string, start, line int) string {
+	if len(d.Hunks) == 0 {
+		return path + " has no changes in the pull request: GitHub takes inline comments only on its diff; say it in the review's body instead"
+	}
+	if start <= 0 {
+		start = line
+	}
+	var ranges []string
+	for _, h := range d.Hunks {
+		from, n := h.NewStart, h.NewLines
+		if side == "LEFT" {
+			from, n = h.OldStart, h.OldLines
+		}
+		if n == 0 {
+			continue
+		}
+		if start >= from && line <= from+n-1 {
+			return ""
+		}
+		ranges = append(ranges, linesWords(from, from+n-1))
+	}
+	of := "of the new file"
+	if side == "LEFT" {
+		of = "of the old file"
+	}
+	if len(ranges) == 0 {
+		return fmt.Sprintf("%s has no lines %s in the pull request's diff: GitHub takes inline comments only on its diff", path, of)
+	}
+	return fmt.Sprintf("%s:%s is outside the pull request's diff: its changed lines %s (with 3 around them) are %s; GitHub takes inline comments only there, a range within one of them",
+		path, linesWords(start, line), of, strings.Join(ranges, ", "))
+}
+
+func linesWords(from, to int) string {
+	if from == to {
+		return strconv.Itoa(from)
+	}
+	return strconv.Itoa(from) + "–" + strconv.Itoa(to)
 }
 
 func reviewRow(row core.ApprovalItem, it commentArg, on string) (core.ApprovalItem, error) {

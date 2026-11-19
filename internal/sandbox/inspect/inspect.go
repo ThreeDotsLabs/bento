@@ -37,10 +37,17 @@ func GitOf(ctx context.Context, fsys files.FS, dir string, r git.Repo) (sandbox.
 	if err != nil {
 		return sandbox.GitFacts{}, fmt.Errorf("%s has no .git: %w", dir, err)
 	}
-	if st.Mode().IsRegular() {
+	switch {
+	case st.Mode().IsRegular() && gitDir != common:
 		g.Linked, g.Admin = true, gitDir
-	} else {
+	case st.Mode().IsRegular():
+	default:
 		g.DotGit = common
+	}
+	for _, name := range sandbox.MainCheckoutPins {
+		if _, err := fsys.Lstat(filepath.Join(common, name)); err == nil {
+			g.Present = append(g.Present, name)
+		}
 	}
 	_, real := r.(git.Real)
 	if real {

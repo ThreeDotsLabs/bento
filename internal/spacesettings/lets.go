@@ -109,7 +109,9 @@ func LetsOf(c LetsChange) Lets {
 		}
 		return Lets{agents, "run as root (sudo) inside their container", "never on your Mac"}
 	case "sandbox.git":
-		return gitLets(agents, word(r, c.New), looser)
+		return gitLets(agents, word(r, c.New), looser, c.Runs)
+	case "sandbox.main-checkout":
+		return mainCheckoutLets(agents, word(r, c.New), looser)
 	case "sandbox.worktrees":
 		return worktreesLets(agents, word(r, c.New), looser)
 	case "sandbox.home":
@@ -440,19 +442,33 @@ func portsLets(agents, old, now string, looser bool) Lets {
 	return Lets{agents, "serve " + what + " on your Mac's localhost", "not on your network"}
 }
 
-func gitLets(agents, now string, looser bool) Lets {
+func gitLets(agents, now string, looser bool, runs core.SandboxType) Lets {
 	switch {
+	case looser && now == "commit" && runs.Containers():
+		return Lets{agents, "commit with git in their worktrees, and in the main checkout once you allow it there", "pushing still asks"}
 	case looser && now == "commit":
-		return Lets{agents, "commit in their worktree", "pushing still asks"}
+		return Lets{agents, "commit with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only, pushing still asks"}
 	case looser && now == "read-only":
-		return Lets{agents, "read history and diffs", "they can't commit: bento's Commit asks you"}
+		return Lets{agents, "read history and diffs", "they can't commit: each commit waits on a card for you"}
 	case !looser && now == "hidden":
 		return Lets{agents, "no longer use git: they see the files only", ""}
 	case !looser && now == "read-only":
-		return Lets{agents, "no longer commit: bento's Commit asks you", ""}
+		return Lets{agents, "no longer commit with git: each commit waits on a card for you", ""}
 	}
 	return Lets{}
 }
+
+func mainCheckoutLets(agents, now string, looser bool) Lets {
+	switch {
+	case looser && now == "allowed":
+		return Lets{agents, "commit with git in the main checkout without asking", MainCheckoutStays}
+	case !looser:
+		return Lets{agents, "ask you again before git writes in the main checkout", ""}
+	}
+	return Lets{}
+}
+
+const MainCheckoutStays = "config, hooks, info and other worktrees stay read-only, but by redirecting config an agent could still add a hook that runs when you use git here"
 
 func worktreesLets(agents, now string, looser bool) Lets {
 	switch {

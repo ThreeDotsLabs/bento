@@ -448,32 +448,22 @@ func (u *ShipView) pushBehindBox(gtx layout.Context, st pushState, upstream stri
 	})
 }
 
-func overwriteLabel(behind int) string {
-	switch behind {
-	case 0:
-		return "Overwrite origin…"
-	case 1:
-		return "Overwrite 1 Commit…"
-	}
-	return fmt.Sprintf("Overwrite %d Commits…", behind)
-}
+const forcePushLabel = "Force Push…"
 
 func (u *ShipView) AskForcePush(c core.AskForcePush, also ...core.Command) {
 	n := len(c.Commits)
 	remote := remoteOf(c.Upstream)
 	spec := uiview.ConfirmSpec{
-		Title:   fmt.Sprintf("Overwrite %s on %s?", kit.Plural(n, "commit", "commits"), c.Upstream),
-		Message: "Whoever has them keeps them locally.",
-		Action:  "Overwrite " + kit.Plural(n, "Commit", "Commits"),
+		Title:   fmt.Sprintf("Force push to %s?", c.Upstream),
+		Message: fmt.Sprintf("It overwrites %s there. Whoever has them keeps them locally.", kit.Plural(n, "commit", "commits")),
+		Action:  "Force Push",
 		Cmd:     core.ConfirmPush{WorktreeID: c.WorktreeID, Force: true},
 		Also:    also,
 		Do:      func() { u.PushAsking = false },
 		Wide:    true,
 	}
 	if n == 0 {
-		spec.Title = fmt.Sprintf("Overwrite %s?", c.Upstream)
-		spec.Message = remote + " has commits you don't have, and they could not be listed. Whoever has them keeps them locally."
-		spec.Action = "Overwrite " + c.Upstream
+		spec.Message = remote + " has commits you don't have, and they could not be listed: a force push overwrites them. Whoever has them keeps them locally."
 		u.OpenConfirm(spec)
 		return
 	}
@@ -533,7 +523,7 @@ func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &p.force, "btn:force", overwriteLabel(st.out.Behind), false)
+				return u.Button(gtx, &p.force, "btn:force", forcePushLabel, false)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

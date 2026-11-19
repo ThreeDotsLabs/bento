@@ -113,6 +113,9 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 			out = append(out, askItem{key: "script:" + string(a.ID), Kind: uiview.SlotScript, at: a.At, group: 1})
 		}
 	}
+	for _, a := range u.State().GitAsksOf(pane.ID) {
+		out = append(out, askItem{key: "git:" + string(a.ID), Kind: uiview.SlotGit, at: a.At, group: 1})
+	}
 	if pane.Kind == core.PaneSignIn && urg[uiview.SlotSignInTab] > 0 {
 		out = append(out, askItem{key: "sign-in-tab", Kind: uiview.SlotSignInTab, group: 1})
 	}
@@ -225,6 +228,8 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 				u.Sink().Push(core.AnswerScript{AskID: ask.ID, Answer: core.RunOnce})
 			}}}
 		}
+	case uiview.SlotGit:
+		v = u.gitAskView(ag, it)
 	case uiview.SlotPR:
 		p, _ := u.PrAfterOf(ag.WorktreeID)
 		v = u.PrAfterBar(pane, ag, p)
@@ -355,7 +360,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 	}
 	for _, b := range others {
 		it := asksheet.Item{ID: b.Id, Label: b.Label, Line: b.Tip, Off: b.Off != ""}
-		if grants {
+		if grants || b.Wider {
 			it.Caution = v.Caution
 			a.More = append(a.More, it)
 			continue
@@ -378,7 +383,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 			a.Yes.ChordOff = true
 		}
 		if len(a.More) > 0 {
-			a.More = append([]asksheet.Item{{ID: main.Id, Label: main.Label, Line: main.Tip}}, a.More...)
+			a.More = append([]asksheet.Item{{ID: main.Id, Label: main.Label, Line: main.Tip, Caution: !grants && v.Caution}}, a.More...)
 		}
 	}
 	if no.Id != "" {

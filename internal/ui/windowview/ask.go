@@ -378,7 +378,7 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 	front := w.frontItem()
 	st := u.Term.State(pane.ID)
 	gap := gtx.Dp(askGap)
-	r := askRoom{top: top + gap, bottom: size.Y - gap, young: st.scrollback == 0}
+	r := askRoom{top: top + gap, bottom: size.Y - gap, young: st.scrollback == 0 && !st.altScreen}
 	if st.Find.Open && !st.Scroll.find.Empty() {
 		r.top = max(r.top, top+st.Scroll.find.Max.Y+gap)
 	}
@@ -649,7 +649,7 @@ func (u *WindowView) askTitle(pane core.ID, it askItem) string {
 					if g := u.ReadGroupOf(u.PromptStateOf(pane, uiview.PromptPane), a); len(g) > 0 {
 						return "read on GitHub: " + uiview.AndWords(uiview.GroupObjects(g))
 					}
-					return "read " + r.Object()
+					return r.Act()
 				}
 			}
 		}

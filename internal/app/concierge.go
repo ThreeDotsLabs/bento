@@ -177,7 +177,7 @@ const toolInstructions = toolsLead +
 	"It waits until the user decides and the rows applied; follow its response instructions when the call returns while approval still waits. " +
 	"It holds your turn: say what the user should read (your answer to their notes), then call request_approval. " +
 	"Stage what the user asked for; a concern goes beside it, in one sentence, never instead of it. " +
-	"Your work goes as a list of steps on your card, a tool each, in the order they run: commit (as many as the work has changes), push, open_pr, comment, merge_pull_request with when, any other tool's row; then request_approval with rows. " +
+	"Your work goes as a list of steps on your card, a tool each, in the order they run: commit (how many is yours to decide), push, open_pr, comment, merge_pull_request with when, any other tool's row; then request_approval with rows. " +
 	"A commit waits for the user's approval and its result comes to you by itself (\"committed as <sha>\"): commit in the middle of your work this way, or with git yourself where your sandbox allows it. " +
 	"Proposing a commit is not committing: nothing is committed before the user approves it. " +
 	"The user may not know you can: when your work leaves changes, say that you can propose them, in your own words. " +

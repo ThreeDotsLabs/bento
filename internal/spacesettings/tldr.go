@@ -179,15 +179,21 @@ func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
 		cant("Use git", in.Space+" isn't a git repository", "")
 		return
 	}
-	switch in.Sandbox.Git {
-	case core.GitHidden:
+	sb := in.Sandbox
+	switch {
+	case sb.Git == core.GitHidden:
 		cant("Use git", "git is hidden: it sees the files only", "sandbox.git")
-		asks("Commit", "bento's Commit, on a card for you", "sandbox.git")
-	case core.GitCommit:
-		can("Commit in its worktree", "pushing still asks", "sandbox.git")
+		asks("Commit", "each commit waits on a card for you", "sandbox.git")
+	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout != core.MainCheckoutAllowed:
+		can("Commit with git in its worktree", "pushing still asks", "sandbox.git")
+		asks("Commit with git in the main checkout", "git there is read-only until you allow it", "sandbox.main-checkout")
+	case sb.Git == core.GitCommit && sb.Type.Containers():
+		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.main-checkout")
+	case sb.Git == core.GitCommit:
+		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.git")
 	default:
 		can("Read history and diffs", "git is read-only", "sandbox.git")
-		asks("Commit", "bento's Commit, on a card for you", "sandbox.git")
+		asks("Commit", "each commit waits on a card for you", "sandbox.git")
 	}
 }
 

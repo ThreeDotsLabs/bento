@@ -182,7 +182,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
 							return u.Area("field:submit-review", es.Layout)(gtx)
 						})
-					})
+					}, u.linksOf(r.wt))
 				}),
 				kit.Vspace(theme.Pad),
 			}

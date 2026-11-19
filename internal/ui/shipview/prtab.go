@@ -940,7 +940,7 @@ func (u *ShipView) LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d gi
 											return field(&w.Note, "field:gh-note:", "What should the agent do about this?")(gtx)
 										}
 										u.GithubPaste(gtx, &w.Reply, &w.preview)
-										return u.WriteOrPreview(gtx, "gh-reply:"+id, &w.preview, w.Reply.Text(), field(&w.Reply, "field:gh-reply:", replyHint(t, d.Viewer)))
+										return u.WriteOrPreview(gtx, "gh-reply:"+id, &w.preview, w.Reply.Text(), field(&w.Reply, "field:gh-reply:", replyHint(t, d.Viewer)), u.LinksIn(wt))
 									}),
 									kit.Vspace(theme.PadSmall),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1317,7 +1317,7 @@ func (v *PrTabView) commentBox(u *ShipView, gtx layout.Context, wt core.Worktree
 						es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
 						return u.Area("field:pr-comment", es.Layout)(gtx)
 					})
-				})
+				}, u.LinksIn(wt))
 			}),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -20,6 +20,7 @@ var choices = map[string][]Choice{
 	"sandbox.network":           {{"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
 	"sandbox.docker":            {{"none", "None"}, {"socket", "Your Docker's socket"}},
 	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Commit"}},
+	"sandbox.main-checkout":     {{"asks", "Asks"}, {"allowed", "Allowed"}},
 	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
 	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
 	"sandbox.skills":            {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},

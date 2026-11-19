@@ -96,7 +96,7 @@ type Host interface {
 	FocusArea() uiview.FocusArea
 	FocusToolWindowOf(gtx layout.Context, a uiview.FocusArea)
 	ForgetNote(wt core.ID)
-	GithubPreview(gtx layout.Context, place uiview.NotePlace, id string, text string) layout.Dimensions
+	GithubPreview(gtx layout.Context, place uiview.NotePlace, id string, text string, open func(link string)) layout.Dimensions
 	NoteOnSelectionLink(gtx layout.Context, place uiview.NotePlace, id string) layout.Dimensions
 	GithubRowField(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string, f uiview.ParamField, ed *widget.Editor, editable bool) layout.Dimensions
 	HasScopeCombo(wt core.Worktree, src uiview.FileSource) bool
@@ -168,6 +168,7 @@ type Host interface {
 	RunAction(gtx layout.Context, a keymap.Action)
 	RunHost() uiview.RunHost
 	SegmentedSmall(gtx layout.Context, id string, btns []*widget.Clickable, labels []string, ids []string, on int) layout.Dimensions
+	SegmentedOff(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels []string, ids []string, offs []string, on int) layout.Dimensions
 	SelectTab(id core.ID)
 	SendBackNow(wt core.Worktree) bool
 	SendCardNote(c *ComposerState, now bool)

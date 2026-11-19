@@ -29,7 +29,10 @@ type GitHubCall struct {
 	Number int
 }
 
-var searchRepo = regexp.MustCompile(`(?:^|\s)repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
+var (
+	searchRepo  = regexp.MustCompile(`(?:^|\s)repo:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)`)
+	searchOwner = regexp.MustCompile(`(?:^|\s)(?:user|org):([A-Za-z0-9-]+)`)
+)
 
 func ReadOf(tool string, args json.RawMessage) GitHubCall {
 	var a struct {
@@ -48,6 +51,8 @@ func ReadOf(tool string, args json.RawMessage) GitHubCall {
 		c.Repo = a.Owner + "/" + a.Repo
 	case searchRepo.MatchString(a.Query):
 		c.Repo = searchRepo.FindStringSubmatch(a.Query)[1]
+	case searchOwner.MatchString(a.Query):
+		c.Repo = searchOwner.FindStringSubmatch(a.Query)[1] + "/*"
 	default:
 		c.Repo = core.EveryOtherRepo
 	}
@@ -80,6 +85,8 @@ func firstOf(ns ...*int) *int {
 func AreaOf(tool string) core.GitHubArea {
 	t := strings.ToLower(tool)
 	switch {
+	case t == "get_me", strings.HasPrefix(t, "get_team"), t == "search_users":
+		return core.AreaAccount
 	case strings.Contains(t, "pull_request"):
 		return core.AreaPullRequests
 	case strings.Contains(t, "issue"), strings.Contains(t, "sub_issue"), strings.Contains(t, "label"):

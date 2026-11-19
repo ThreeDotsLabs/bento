@@ -67,6 +67,8 @@ func main() {
 		case "hook":
 			agent.RunHook(os.Stdin, os.Getenv)
 			return
+		case "typed-agent":
+			os.Exit(typedAgent(os.Args[2:]))
 		case "channel":
 			if err := agent.RunChannel(os.Stdin, os.Stdout, macFiles.Getenv("BENTO_CHANNEL_URL")); err != nil {
 				log.Fatal(err)
@@ -74,11 +76,6 @@ func main() {
 			return
 		case "config":
 			os.Exit(configCommand(os.Args[2:], os.Stdout, os.Stderr))
-		case "install-hooks", "uninstall-hooks":
-			if err := manageHooks(os.Args[1] == "install-hooks", os.Args[2:]); err != nil {
-				log.Fatal(err)
-			}
-			return
 		case "demo-play":
 			p, err := parseDemoPlay(os.Args[2:], os.Stderr)
 			if err != nil {
@@ -862,76 +859,15 @@ func versionLabel(release, commit string, settings []debug.BuildSetting) string 
 	return build
 }
 
-func manageHooks(install bool, args []string) error {
-	if len(args) > 0 && args[0] == "codex" {
-		return manageCodexHooks(install)
+func typedAgent(args []string) int {
+	if len(args) == 0 || args[0] != "claude" && args[0] != "codex" {
+		fmt.Fprintln(os.Stderr, "usage: bento typed-agent claude|codex [arguments]")
+		return 2
 	}
-	if len(args) > 0 && args[0] != "claude" {
-		return fmt.Errorf("install-hooks: unknown agent %q (claude or codex)", args[0])
-	}
-	path, err := agent.UserSettingsPath(macFiles)
-	if err != nil {
-		return err
-	}
-	if !install {
-		changed, err := agent.UninstallHooks(macFiles, path)
-		if err != nil {
-			return err
-		}
-		if changed {
-			fmt.Println("removed bento hooks from", path)
-		} else {
-			fmt.Println("no bento hooks in", path)
-		}
-		return nil
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	changed, err := agent.InstallHooks(macFiles, path, binary)
-	if err != nil {
-		return err
-	}
-	if changed {
-		fmt.Println("installed bento hooks in", path)
-	} else {
-		fmt.Println("bento hooks already installed in", path)
-	}
-	return nil
-}
-
-func manageCodexHooks(install bool) error {
-	home := agent.CodexHome(macFiles)
-	if home == "" {
-		return fmt.Errorf("no home directory for ~/.codex")
-	}
-	if !install {
-		changed, err := agent.UninstallCodexHooks(macFiles, home)
-		if err != nil {
-			return err
-		}
-		if changed {
-			fmt.Println("removed bento hooks from", agent.CodexHooksPath(home))
-		} else {
-			fmt.Println("no bento hooks in", agent.CodexHooksPath(home))
-		}
-		return nil
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	changed, err := agent.InstallCodexHooks(macFiles, home, binary)
-	if err != nil {
-		return err
-	}
-	if changed {
-		fmt.Println("installed bento hooks in", agent.CodexHooksPath(home), "and trusted them in", agent.CodexConfigPath(home))
-	} else {
-		fmt.Println("bento hooks already installed in", agent.CodexHooksPath(home))
-	}
-	return nil
+	dir, _ := os.Getwd()
+	err := agent.RunTyped(args[0], args[1:], agent.TypedRun{Files: macFiles, Environ: os.Environ(), Dir: dir})
+	fmt.Fprintf(os.Stderr, "bento: %s: %v\n", args[0], err)
+	return 127
 }
 
 func openURL(url string) error {

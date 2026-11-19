@@ -102,6 +102,7 @@ type Menu struct {
 	moveTag     int
 	Width       unit.Dp
 	Leftward    bool
+	Lift        int
 	open        int
 	subSel      int
 	subActivate bool
@@ -254,10 +255,13 @@ func (m *Menu) Hang(trigger, size image.Point, row bool) (off, origin image.Poin
 		origin.Y = size.Y
 	}
 	if !m.Area.AbsolutePosition && !row {
+		if up {
+			return image.Pt(0, -m.Lift), origin
+		}
 		return image.Point{}, origin
 	}
 	if up {
-		return image.Pt(0, -trigger.Y), origin
+		return image.Pt(0, -trigger.Y-m.Lift), origin
 	}
 	return image.Pt(0, trigger.Y), origin
 }
@@ -279,7 +283,7 @@ func (m *Menu) room(u *Menus, gtx layout.Context, trigger image.Point, items []M
 		return
 	}
 	h := menuRowsHeight(gtx, items)
-	above := m.origin.Y - m.margin
+	above := m.origin.Y - m.margin - m.Lift
 	below := m.win.Y - m.margin - (m.origin.Y + trigger.Y)
 	up := h > below && above > below
 	left := m.Area.PositionHint == layout.NE || m.Area.PositionHint == layout.SE || m.Area.PositionHint == layout.E
@@ -542,6 +546,20 @@ func (u *Menus) menuPlacement(gtx layout.Context, items []MenuItem, width unit.D
 		return layout.NE
 	}
 	return layout.NW
+}
+
+func (m *Menu) LitID() string {
+	if !m.Area.Active() {
+		return ""
+	}
+	i := m.sel
+	if i < 0 {
+		i = m.lastHover
+	}
+	if i < 0 || i >= len(m.items) {
+		return ""
+	}
+	return m.items[i].Id
 }
 
 func (m *Menu) Move(delta int) {
@@ -887,7 +905,7 @@ func (u *Menus) menuRowWithLine(it MenuItem, ink kit.Colour, highlighted bool) l
 					label.MaxLines = 2
 					line := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, it.Line)
 					line.MaxLines = 3
-					if it.Disabled {
+					if it.Disabled || it.Caution {
 						line.MaxLines = 0
 					}
 					words := func(gtx layout.Context) layout.Dimensions {

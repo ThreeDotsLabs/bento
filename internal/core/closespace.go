@@ -39,7 +39,7 @@ func (SpaceCloseExpired) isEvent() {}
 func (s *State) ClosedSpacesDue(now time.Time) []ID {
 	var due []ID
 	for _, c := range s.ClosedSpaces {
-		if !now.Before(c.Until) {
+		if !now.Before(c.Until) && !s.noticeHeld(c.Notice) {
 			due = append(due, c.Space.ID)
 		}
 	}
@@ -49,6 +49,9 @@ func (s *State) ClosedSpacesDue(now time.Time) []ID {
 func (s *State) NextClosedSpace() (time.Time, bool) {
 	var t time.Time
 	for _, c := range s.ClosedSpaces {
+		if s.noticeHeld(c.Notice) {
+			continue
+		}
 		if t.IsZero() || c.Until.Before(t) {
 			t = c.Until
 		}

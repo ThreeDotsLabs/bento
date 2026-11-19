@@ -15,7 +15,7 @@ type effortCheck struct {
 }
 
 func (a *App) claudeEffort(paneID core.ID, resume bool, command, effort string) (keep string, ok bool) {
-	if effort == "" || !agent.IsBareClaude(command) {
+	if effort == "" || !agent.IsClaudeCommand(command) {
 		return effort, true
 	}
 	c := &a.effort

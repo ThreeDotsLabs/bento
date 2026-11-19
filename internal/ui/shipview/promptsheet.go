@@ -50,8 +50,8 @@ func (u *ShipView) promptTitle(p *uiview.PromptDraw) string {
 	case p.A.Ref.Kind == core.AskClaude:
 		what = "call " + p.A.Ask.Tool + " on " + core.MCPServerWords(p.A.Ask.Server)
 	default:
-		what = "read " + p.A.Read.Object()
-		if core.ReadWidens(p.A.Read) {
+		what = p.A.Read.Act()
+		if core.ReadWidens(p.A.Read) && !p.A.Read.Across() {
 			if sub, ok := u.State().AskSubjectOf(p.A.Ref); ok && sub.Space != "" {
 				what += ", outside " + sub.Space
 			}
@@ -226,11 +226,20 @@ func (u *ShipView) promptDescription(p *uiview.PromptDraw) string {
 
 func (u *ShipView) promptSheetRows(gtx layout.Context, p *uiview.PromptDraw) []asksheet.Row {
 	var rows []asksheet.Row
-	if p.W.Showing {
-		if desc := u.promptDescription(p); desc != "" {
+	desc := u.promptDescription(p)
+	if desc != "" {
+		if p.W.Showing {
 			rows = append(rows, asksheet.Row{ID: "about", Kind: "Does", Value: desc, Sub: uiview.UpperFirst(u.promptWhyWords(p))})
+		} else if len(p.Group) == 0 && p.A.Ref.Kind != core.AskRead {
+			rows = append(rows, asksheet.Row{ID: "about", Kind: "Does", Value: firstSentence(desc), Sub: uiview.UpperFirst(u.promptWhyWords(p))})
 		}
 	}
+	scope, pointed := u.promptPointed(p)
+	var frees core.Frees
+	if pointed {
+		frees, _ = u.State().FreesOf(p.A.Ref, scope, p.Much)
+	}
+
 	switch {
 	case len(p.Group) > 0:
 		for i, m := range p.Group {
@@ -243,7 +252,11 @@ func (u *ShipView) promptSheetRows(gtx layout.Context, p *uiview.PromptDraw) []a
 			if m.Read.Leaks() {
 				why = uiview.LeakWords(m.Read)
 			}
-			rows = append(rows, asksheet.Row{ID: id, Tick: &w.Tick, Kind: "Reads", Caution: core.ReadWidens(m.Read),
+			kind := "Reads"
+			if m.Read.Across() && m.Read.Query() != "" {
+				kind = "Searches"
+			}
+			rows = append(rows, asksheet.Row{ID: id, Tick: &w.Tick, Kind: kind, Caution: core.ReadWidens(m.Read),
 				Field: func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(u.Area(p.Id+":"+id+":what", u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, uiview.UpperFirst(m.Read.Object())).Layout)),
@@ -271,11 +284,16 @@ func (u *ShipView) promptSheetRows(gtx layout.Context, p *uiview.PromptDraw) []a
 	case p.A.Ref.Kind == core.AskRead:
 		r := p.A.Read
 		_, where, amber := ReadFactsLines(r)
-		shows := r.Area.What()
-		if r.Number > 0 {
-			shows = "its " + shows
+		shows := r.Shows()
+		kind, value := "Reads", uiview.UpperFirst(r.Object())
+		if r.Across() && r.Query() != "" {
+			kind, value = "Searches", "“"+r.Query()+"”"
 		}
-		rows = append(rows, asksheet.Row{ID: "reads", Kind: "Reads", Value: uiview.UpperFirst(r.Object()), Caution: core.ReadWidens(r)})
+		row := asksheet.Row{ID: "reads", Kind: kind, Value: value, Caution: core.ReadWidens(r)}
+		if frees.Any() {
+			row.Value, row.Any = uiview.UpperFirst(u.State().AnyWords(p.A.Ref, p.Much)), true
+		}
+		rows = append(rows, row)
 		rows = append(rows, asksheet.Row{ID: "much", Kind: "How much", Field: func(gtx layout.Context) layout.Dimensions {
 			return u.promptMuchTrack(gtx, p)
 		}})
@@ -299,10 +317,58 @@ func (u *ShipView) promptSheetRows(gtx layout.Context, p *uiview.PromptDraw) []a
 			if held {
 				u.NoteDrawn(p.A.Card.ID, p.A.Card.Items[0].ID, "arg."+arg[0], arg[1])
 			}
+			if frees.Args {
+				row.Value, row.Any, row.Mono = core.AnyArg(arg[0]), true, false
+			}
 			rows = append(rows, row)
 		}
 	}
-	return rows
+	return append(rows, u.promptAskedBy(p, scope, pointed))
+}
+
+func (u *ShipView) promptPointed(p *uiview.PromptDraw) (core.GrantScope, bool) {
+	scope := core.GrantScope("")
+	if _, s, ok := strings.Cut(p.W.Sheet.MoreLit(), ":rung:"); ok {
+		scope = core.GrantScope(s)
+	} else if p.St != nil && p.St.Tag && p.St.Sel >= 0 && p.St.Sel < len(p.Rungs) {
+		scope = p.Rungs[p.St.Sel].Scope
+	}
+	if scope == "" {
+		return "", false
+	}
+	if r, ok := p.Rung(scope); !ok || r.Why != "" {
+		return "", false
+	}
+	return scope, true
+}
+
+func (u *ShipView) promptAskedBy(p *uiview.PromptDraw, scope core.GrantScope, pointed bool) asksheet.Row {
+	ref := p.A.Ref
+	if len(p.Group) > 0 {
+		ref = p.Group[0].Ref
+	}
+	f, _ := u.State().FreesOf(ref, core.ScopeOnce, p.Much)
+	row := asksheet.Row{ID: "asked-by", Kind: "Asked by", Value: f.Who + " · " + f.When}
+	if why := u.promptWhyWords(p); why != "" && u.promptDescription(p) == "" && len(p.Group) == 0 && p.A.Ref.Kind != core.AskRead {
+		row.Sub = uiview.UpperFirst(why)
+	}
+	if pointed && scope != core.ScopeOnce {
+		if wide, ok := u.State().FreesOf(ref, scope, p.Much); ok {
+			row.Value, row.Any = wide.Who+" · "+wide.When, true
+		}
+	}
+	return row
+}
+
+func firstSentence(desc string) string {
+	desc = strings.TrimSpace(desc)
+	if i := strings.IndexAny(desc, "\n"); i >= 0 {
+		desc = desc[:i]
+	}
+	if i := strings.Index(desc, ". "); i >= 0 {
+		return desc[:i+1]
+	}
+	return desc
 }
 
 func promptArgMono(v string) bool {

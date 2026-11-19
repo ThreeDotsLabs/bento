@@ -53,6 +53,7 @@ type EditorPane struct {
 }
 
 type EditorState struct {
+	wrote  func()
 	Tag    int
 	paneID core.ID
 	Wt     core.ID
@@ -622,6 +623,9 @@ func (v *EditorPane) save(u *CodeView, st *EditorState) bool {
 	st.savedVersion = st.Buf.Version()
 	v.reportThreadMoves(u, st)
 	u.EditorSrc().SaveFile(st.Wt, st.Path, st.Buf.Text())
+	if st.wrote != nil {
+		st.wrote()
+	}
 	if u.LangSrc != nil && st.docOpen {
 		if st.docVersion != st.Buf.Version() {
 			st.docVersion = st.Buf.Version()

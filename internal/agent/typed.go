@@ -1,0 +1,249 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/ThreeDotsLabs/bento/internal/files"
+)
+
+const TypedPath = "/typed"
+
+const TypedWait = 40 * time.Second
+
+type TypedRequest struct {
+	Agent string   `json:"agent"`
+	Args  []string `json:"args"`
+	Dir   string   `json:"dir"`
+}
+
+type TypedLaunch struct {
+	Plain       bool     `json:"plain,omitempty"`
+	Argv        []string `json:"argv,omitempty"`
+	Unset       []string `json:"unset,omitempty"`
+	Env         []string `json:"env,omitempty"`
+	KeyVariable string   `json:"keyVariable,omitempty"`
+	Note        string   `json:"note,omitempty"`
+}
+
+var (
+	claudeNotSessions = []string{"mcp", "config", "update", "upgrade", "doctor", "install", "setup-token", "plugin", "plugins", "migrate-installer", "auth", "agents", "attach", "auto-mode", "gateway", "import", "logs", "project", "respawn", "rm", "stop", "kill", "ultrareview"}
+	codexSubcommands  = []string{"exec", "e", "review", "login", "logout", "mcp", "mcp-server", "app-server", "apply", "a", "completion", "sandbox", "debug", "help", "cloud", "features", "proto", "generate-ts", "responses-api-proxy", "stdio-to-uds", "resume", "fork"}
+	codexSessions     = []string{"resume", "fork"}
+	claudeValueFlags  = []string{"--model", "--settings", "--mcp-config", "--session-id", "--permission-mode", "--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--append-system-prompt", "--system-prompt", "--fallback-model", "--agents", "--agent", "--setting-sources", "--effort", "--output-format", "--input-format", "--plugin-dir", "--betas", "--tools"}
+	codexValueFlags   = []string{"-c", "--config", "-m", "--model", "-p", "--profile", "-s", "--sandbox", "-a", "--ask-for-approval", "-C", "--cd", "-i", "--image", "--local-provider", "--enable", "--disable", "--add-dir", "--remote"}
+)
+
+func TypedSession(agent string, args []string) bool {
+	switch agent {
+	case "claude":
+		for _, a := range args {
+			switch a {
+			case "-p", "--print", "-v", "--version", "-h", "--help":
+				return false
+			}
+		}
+		return !slices.Contains(claudeNotSessions, firstWord(args, claudeValueFlags))
+	case "codex":
+		for _, a := range args {
+			switch a {
+			case "-V", "--version", "-h", "--help":
+				return false
+			}
+		}
+		sub := firstWord(args, codexValueFlags)
+		return !slices.Contains(codexSubcommands, sub) || slices.Contains(codexSessions, sub)
+	}
+	return false
+}
+
+func firstWord(args, valueFlags []string) string {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return ""
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			return a
+		}
+		if !strings.Contains(a, "=") && slices.Contains(valueFlags, a) {
+			i++
+		}
+	}
+	return ""
+}
+
+func ClaudeResumes(args []string) bool {
+	for _, a := range args {
+		name, _, _ := strings.Cut(a, "=")
+		switch name {
+		case "-r", "--resume", "-c", "--continue", "--session-id", "--fork-session", "--from-pr":
+			return true
+		}
+	}
+	return false
+}
+
+type TypedRun struct {
+	Files   files.FS
+	Environ []string
+	Dir     string
+	Exec    func(path string, argv, env []string) error
+	Client  *http.Client
+	Stderr  io.Writer
+	ByHand  func(env []string) bool
+}
+
+func TypedByHand(env []string) bool {
+	if envValue(env, "TMUX") != "" || envValue(env, "STY") != "" {
+		return false
+	}
+	sid, err := unix.Getsid(0)
+	return err == nil && os.Getppid() == sid
+}
+
+func RunTyped(agent string, args []string, run TypedRun) error {
+	if run.Exec == nil {
+		run.Exec = syscall.Exec
+	}
+	if run.Stderr == nil {
+		run.Stderr = os.Stderr
+	}
+	if run.ByHand == nil {
+		run.ByHand = TypedByHand
+	}
+	plain := func() error { return execIn(run, append([]string{agent}, args...), run.Environ) }
+	base := envValue(run.Environ, "BENTO_HOOK_URL")
+	if !TypedSession(agent, args) || base == "" || !run.ByHand(run.Environ) {
+		return plain()
+	}
+	l, err := askTyped(run, base, TypedRequest{Agent: agent, Args: args, Dir: run.Dir})
+	if err != nil {
+		fmt.Fprintf(run.Stderr, "bento: %s starts as typed: %v\n", agent, err)
+		return plain()
+	}
+	if l.Note != "" {
+		fmt.Fprintln(run.Stderr, "bento: "+l.Note)
+	}
+	if l.Plain || len(l.Argv) == 0 {
+		return plain()
+	}
+	env := slices.DeleteFunc(slices.Clone(run.Environ), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(l.Unset, name) || slices.ContainsFunc(l.Env, func(set string) bool { return strings.HasPrefix(set, name+"=") })
+	})
+	env = append(env, l.Env...)
+	if l.KeyVariable != "" {
+		key, err := fetchTypedKey(run, base)
+		if err != nil {
+			return fmt.Errorf("no key for this account: %w", err)
+		}
+		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, l.KeyVariable+"=") }), l.KeyVariable+"="+key)
+	}
+	argv := l.Argv
+	if name := filepath.Base(argv[0]); name == "claude" && run.Files != nil {
+		var problem string
+		if argv, problem = MergeSettingsArgs(run.Files, run.Dir, argv); problem != "" {
+			fmt.Fprintln(run.Stderr, "bento: "+problem+": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status")
+		}
+	}
+	return execIn(run, argv, env)
+}
+
+func askTyped(run TypedRun, base string, req TypedRequest) (TypedLaunch, error) {
+	var l TypedLaunch
+	body, _ := json.Marshal(req)
+	client := run.Client
+	if client == nil {
+		client = &http.Client{Timeout: TypedWait}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), TypedWait)
+	defer cancel()
+	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, base+TypedPath, bytes.NewReader(body))
+	if err != nil {
+		return l, err
+	}
+	hr.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(hr)
+	if err != nil {
+		return l, errors.New("bento didn't answer")
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		if msg := strings.TrimSpace(string(b)); msg != "" && resp.StatusCode != http.StatusNotFound {
+			return l, errors.New(msg)
+		}
+		return l, fmt.Errorf("bento doesn't know this tab (%s)", resp.Status)
+	}
+	if err := json.Unmarshal(b, &l); err != nil {
+		return l, fmt.Errorf("bento's answer doesn't read: %w", err)
+	}
+	return l, nil
+}
+
+func fetchTypedKey(run TypedRun, base string) (string, error) {
+	client := run.Client
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second}
+	}
+	resp, err := client.Get(base + "/key")
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return "", errors.New(strings.TrimSpace(string(b)))
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+func execIn(run TypedRun, argv, env []string) error {
+	path, err := lookPathIn(argv[0], env, envValue(env, "BENTO_TYPED_DIR"))
+	if err != nil {
+		return err
+	}
+	return run.Exec(path, argv, env)
+}
+
+func lookPathIn(name string, env []string, skip string) (string, error) {
+	if strings.Contains(name, "/") {
+		return name, nil
+	}
+	for _, dir := range filepath.SplitList(envValue(env, "PATH")) {
+		if dir == "" {
+			dir = "."
+		}
+		if skip != "" && filepath.Clean(dir) == filepath.Clean(skip) {
+			continue
+		}
+		p := filepath.Join(dir, name)
+		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+}
+
+func (l Launch) Typed(userArgs []string) TypedLaunch {
+	r := l.Resolve(Provenance{})
+	inv := r.Invocation
+	argv := append(append([]string{inv.Program}, inv.Own...), inv.Args...)
+	argv = append(argv, userArgs...)
+	return TypedLaunch{Argv: argv, Env: append(slices.Clone(r.env), r.key.Env...), Unset: slices.Clone(r.key.Clear), KeyVariable: r.key.Variable}
+}

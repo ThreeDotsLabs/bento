@@ -1293,10 +1293,10 @@ func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit boo
 	switch {
 	case lease != "" && (lease == r.remoteHead || strings.HasPrefix(r.remoteHead, lease)):
 		row.Step.Force, row.Danger = true, true
-		row.Verb = overwriteVerb(n)
+		row.Verb = forcePushVerb
 		row.TickWhy = fmt.Sprintf("overwrites %s on %s", plural(n, "commit", "commits"), t)
-		row.Title = fmt.Sprintf("Overwrite %s on %s", plural(n, "commit", "commits"), t)
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Text: fmt.Sprintf("Overwrite %s on %s", plural(n, "commit", "commits"), t), Warn: true})
+		row.Title = "Force push to " + t.String()
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Text: fmt.Sprintf("Overwrites %s on %s", plural(n, "commit", "commits"), t), Warn: true})
 		if r.rewritten {
 			row.Step.Moved = core.MovedRewritten
 		} else {
@@ -1347,12 +1347,7 @@ func movedRemoteForAgent(it core.ApprovalItem) (string, bool) {
 	return head + "bento couldn't check the pull before Approve (" + c.Why + "): a Pull step rebases onto them when the user approves, and if it stops on conflicts the list stops there and you hear the files. Or " + own + ".", true
 }
 
-func overwriteVerb(n int) string {
-	if n == 1 {
-		return "Overwrite 1 Commit"
-	}
-	return fmt.Sprintf("Overwrite %d Commits", n)
-}
+const forcePushVerb = "Force Push"
 
 func short7(oid string) string {
 	if len(oid) > 7 {

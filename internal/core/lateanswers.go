@@ -114,9 +114,9 @@ func (s *State) GitHubReadLate(r GitHubRead, allow GitHubAllow) string {
 	}
 	switch allow {
 	case DontAllow:
-		return "bento: the user didn't allow you to read " + r.Object() + ". " + call + " had ended before they answered."
+		return "bento: the user didn't allow you to " + r.Act() + ". " + call + " had ended before they answered."
 	case AllowOnce:
-		return "bento: the user allowed you to read " + r.Object() + " once. " + call + " had ended before they answered: " +
+		return "bento: the user allowed you to " + r.Act() + " once. " + call + " had ended before they answered: " +
 			again + " within " + strconv.Itoa(int(GitHubPassFor/time.Minute)) + " minutes and it goes through, once."
 	}
 	return "bento: the user allowed you to read " + s.grantWords(r, allow) + ". " + call + " had ended before they answered: " + again + ", it goes through now."
@@ -149,7 +149,7 @@ func (s *State) GitHubReadLateAt(r GitHubRead, scope GrantScope, g GitHubGrant) 
 }
 
 func (s *State) grantWords(r GitHubRead, allow GitHubAllow) string {
-	what := r.Area.Reading() + " of " + r.Repo
+	what := readGrantOf(r, MuchArea, time.Time{}).Words()
 	switch allow {
 	case AllowObjectForTask:
 		what = r.Object()

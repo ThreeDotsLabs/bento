@@ -52,6 +52,7 @@ type HeatRank struct {
 
 type MacLoad struct {
 	CPU, Bento          float64
+	Terminals           float64
 	Engine, EngineBento float64
 	EngineName          string
 	Cores               int
@@ -179,6 +180,9 @@ func (s *Store) updateHeat() bool {
 			r := &h.rows[at]
 			r.SpaceID, r.WorktreeID, r.Sandboxed = t.SpaceID, t.WorktreeID, t.Sandboxed
 			r.CPU += t.CPU / n
+			if !t.Sandboxed {
+				mac.Terminals += t.CPU / n
+			}
 		}
 	}
 	clear(h.sums)

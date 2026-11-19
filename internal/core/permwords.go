@@ -136,6 +136,18 @@ func PermissionWords(s PermSubject) PermWords {
 }
 
 func permObject(s PermSubject) (what func(standing bool) string, object, others string) {
+	if r := s.Read; r != nil && r.Across() {
+		what = func(standing bool) string {
+			if standing {
+				return r.Doing() + " without asking"
+			}
+			if s.Object != "" {
+				return s.Object
+			}
+			return r.Doing()
+		}
+		return what, "search", "it can't comment, approve, push or merge: writes always ask"
+	}
 	if r := s.Read; r != nil {
 		obj := r.Words()
 		what = func(standing bool) string {
@@ -168,9 +180,9 @@ func permObject(s PermSubject) (what func(standing bool) string, object, others 
 	}
 	what = func(standing bool) string {
 		if standing {
-			return "calls " + server + " · " + s.Tool + " without asking"
+			return "calls " + s.Tool + " on " + server + " without asking"
 		}
-		return "calls " + server + " · " + s.Tool
+		return "calls " + s.Tool + " on " + server
 	}
 	return what, s.Tool, "only " + s.Tool + ": " + server + "'s other tools ask as before"
 }

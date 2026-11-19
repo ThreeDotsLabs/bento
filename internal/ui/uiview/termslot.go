@@ -36,6 +36,7 @@ const (
 	SlotHold
 	SlotHoldAsk
 	SlotScript
+	SlotGit
 	SlotKinds
 )
 
@@ -90,6 +91,8 @@ func (k SlotKind) Key() string {
 		return "hold-ask"
 	case SlotScript:
 		return "script"
+	case SlotGit:
+		return "git"
 	}
 	return "sandbox"
 }

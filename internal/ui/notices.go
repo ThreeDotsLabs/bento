@@ -182,7 +182,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 			return u.noticeLookDraw(gtx, n)
 		})
 		call := m.Stop()
-		if over := b.Over.Hovered(); over != b.Hovered && timed(n) && n.Kind != core.CloseNoticeKind {
+		if over := b.Over.Hovered(); over != b.Hovered && timed(n) {
 			b.Hovered = over
 			u.sink.Push(core.HoverNotice{ID: n.ID, Hover: over, At: gtx.Now})
 		}

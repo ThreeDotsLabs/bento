@@ -45,6 +45,8 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		NewEmulator:         newEmulator,
 		StartCodex:          agent.StartCodexBackend,
 		StartController:     agent.StartProviderController,
+		OldHookFiles:        oldHookFiles(),
+		TypedHelper:         typedHelper(),
 		Player:              notify.NewSystemPlayer(macFiles),
 		Toaster:             notify.NewSystemToaster(),
 		NotifyLog:           notify.NewLog(macFiles, notify.DefaultLogPath(macFiles)),
@@ -111,4 +113,23 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	wd.MCPServers.LearnTools = true
 	wd.MCPServers.Browser = browser.Default
 	return wd
+}
+
+func oldHookFiles() []string {
+	var out []string
+	if p, err := agent.UserSettingsPath(macFiles); err == nil {
+		out = append(out, p)
+	}
+	if home := agent.CodexHome(macFiles); home != "" {
+		out = append(out, agent.CodexHooksPath(home))
+	}
+	return out
+}
+
+func typedHelper() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return p
 }

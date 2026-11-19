@@ -24,12 +24,37 @@ import (
 )
 
 func (u *ShipView) shipStep(gtx layout.Context, c *ShipCtx, n int, it core.ApprovalItem) layout.Dimensions {
+	head, rest := u.shipStepParts(gtx, c, it)
+	children := append([]layout.FlexChild{layout.Rigid(head)}, rest...)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if n == 1 {
+				return layout.Dimensions{}
+			}
+			return kit.Hline(theme.BorderLight)(gtx)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 14, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.StepNumber(gtx, n, theme.TextDim)
+					}),
+					kit.Hspace(10),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+					}),
+				)
+			})
+		}),
+	)
+}
+
+func (u *ShipView) shipStepParts(gtx layout.Context, c *ShipCtx, it core.ApprovalItem) (layout.Widget, []layout.FlexChild) {
 	r := u.RowOf(c.Card, it, true)
 	id := "ship:step:" + it.RefOf()
 	u.RowInput(gtx, c.Card, it, r)
-	children := []layout.FlexChild{
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipStepHead(gtx, c, it, r, id) }),
-	}
+	head := func(gtx layout.Context) layout.Dimensions { return u.shipStepHead(gtx, c, it, r, id) }
+	var children []layout.FlexChild
 	if line, ink := shipStepLine(c.Card, it); line != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -65,27 +90,7 @@ func (u *ShipView) shipStep(gtx layout.Context, c *ShipCtx, n int, it core.Appro
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.StepNotes(gtx, c, it, r, id)
 	}))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if n == 1 {
-				return layout.Dimensions{}
-			}
-			return kit.Hline(theme.BorderLight)(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 14, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.StepNumber(gtx, n, theme.TextDim)
-					}),
-					kit.Hspace(10),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-					}),
-				)
-			})
-		}),
-	)
+	return head, children
 }
 
 func postStep(k core.ApprovalKind) bool {

@@ -286,6 +286,12 @@ func terminalRows() []Row {
 		switchRow("terminal.shell_integration", pageTerminal, "Say how a long shell command ended", "zsh, bash and fish start with bento's startup file, which reports each command's end and exit code: a long one that ends says how.", NewShells, onLooser,
 			func(st core.Settings) bool { return !st.ShellIntegrationOff },
 			func(_ *core.State, b bool) core.Command { return core.SetShellIntegration{Off: !b} }),
+		choiceRow("terminal.typed_agents", pageTerminal, "claude and codex you type in a shell tab", "Start as bento's agents: with an agent tab's hooks, bento's tools, session, effort and the space's account, and the tab becomes an agent tab until it ends. Start as typed: exactly what you typed.", AtOnce, ranked(core.TypedAgentsPlain, core.TypedAgentsStart),
+			choices(core.TypedAgentsStart, "Start as bento's agents", core.TypedAgentsPlain, "Start as typed"),
+			func(s *core.State) string { return core.TypedAgentsValue(s.Settings) },
+			func(_ *core.State, v string) core.Command {
+				return core.SetTypedAgents{Plain: v == core.TypedAgentsPlain}
+			}),
 		switchRow("terminal.offer_rerun", pageTerminal, "Offer to run again what a shell tab was running", "A reopened shell tab offers its command again; nothing runs by itself.", NextStart, switchNeutral,
 			func(st core.Settings) bool { return !st.NoShellRerun },
 			func(_ *core.State, b bool) core.Command { return core.SetShellRerun{Off: !b} }),

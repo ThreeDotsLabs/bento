@@ -132,6 +132,14 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		a.Other.Kind, a.Other.Chord, a.Other.ChordOff = kit.ButtonPlain, "", false
 		a.Yes = asksheet.Button{ID: cid + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Kind: a.Yes.Kind, Chord: a.Yes.Chord, ChordOff: a.Yes.ChordOff}
 	}
+	if card.Danger() && batch == 0 {
+		switch {
+		case a.Other.Label != "":
+			a.Other.Kind = kit.ButtonDanger
+		case a.Yes.Label != "":
+			a.Yes.Kind = kit.ButtonDanger
+		}
+	}
 	a.Dots = u.sideItems(card, cid, a.Dots)
 	if _, ok := firstSetting(card); ok || hasRule(card) {
 		a.Dots = append(a.Dots, asksheet.Item{ID: cid + ":" + cardDotShowIn, Label: "Show in Settings"})

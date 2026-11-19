@@ -708,8 +708,10 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 		for _, n := range p.Rollup.Contexts.Nodes {
 			d.Checks = append(d.Checks, n.toCheck())
 		}
-		d.PR.ChecksSummary = SummariseChecks(d.Checks)
-		d.ChecksTotal = max(p.Rollup.Contexts.TotalCount, len(d.Checks))
+		read := len(d.Checks)
+		d.Checks = Latest(d.Checks)
+		d.ChecksTotal = max(p.Rollup.Contexts.TotalCount, read) - (read - len(d.Checks))
+		GradeChecks(&d.PR, d.Checks)
 	}
 	if p.BaseRef != nil && p.BaseRef.Rule != nil {
 		if p.BaseRef.Rule.Requires {
@@ -1096,6 +1098,32 @@ func (c *Client) AddToStack(ctx context.Context, repo Repo, stack int, prs []int
 func (c *Client) Unstack(ctx context.Context, repo Repo, stack int) error {
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/unstack", repo.Owner, repo.Name, stack), nil, nil)
 	return err
+}
+
+func (c *Client) PrivateRepos(ctx context.Context) (map[string]int, error) {
+	out := map[string]int{}
+	for page := 1; page <= 10; page++ {
+		var got []struct {
+			Owner struct {
+				Login string `json:"login"`
+			} `json:"owner"`
+		}
+		path := fmt.Sprintf("/user/repos?visibility=private&affiliation=owner,collaborator,organization_member&per_page=100&page=%d", page)
+		status, err := c.REST(ctx, http.MethodGet, path, nil, &got)
+		if err != nil {
+			return nil, err
+		}
+		if status != http.StatusOK {
+			return nil, fmt.Errorf("GitHub answered %d for your private repositories", status)
+		}
+		for _, r := range got {
+			out[r.Owner.Login]++
+		}
+		if len(got) < 100 {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (c *Client) Private(ctx context.Context, fullName string) (bool, error) {

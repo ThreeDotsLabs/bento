@@ -46,6 +46,24 @@ func readObject(r GitHubRead, scope GrantScope, much ReadMuch) string {
 	return readGrantOf(r, much, time.Time{}).Words()
 }
 
+func readsDoing(reads []GitHubRead, scope GrantScope, much []ReadMuch) string {
+	var objs, parts []string
+	for i, r := range reads {
+		switch {
+		case r.Across() && scope == ScopeOnce:
+			parts = append(parts, r.Does())
+		case r.Across():
+			parts = append(parts, readGrantOf(r, much[i], time.Time{}).Doing())
+		default:
+			objs = append(objs, readObject(r, scope, much[i]))
+		}
+	}
+	if len(objs) > 0 {
+		parts = append([]string{"reads " + andList(objs) + " on GitHub"}, parts...)
+	}
+	return andList(parts)
+}
+
 func andList(words []string) string {
 	switch len(words) {
 	case 0:
@@ -73,19 +91,19 @@ func (s *State) ReadsLadder(asks []AskRef, much []ReadMuch) []Rung {
 	for j := range out {
 		r := &out[j]
 		r.Repeats, r.Why = 0, ""
-		objs := make([]string, len(asks))
+		reads := make([]GitHubRead, len(asks))
 		for i := range asks {
-			objs[i] = readObject(*subs[i].Read, r.Scope, much[i])
+			reads[i] = *subs[i].Read
 			if r.Why == "" && j < len(ladders[i]) && ladders[i][j].Why != "" {
 				r.Why = ladders[i][j].Why + " (" + subs[i].Read.Object() + ")"
 			}
 		}
 		if r.Scope == ScopeOnce {
-			r.Words.What = "reads " + andList(objs) + " on GitHub this once"
+			r.Words.What = readsDoing(reads, r.Scope, much) + " this once"
 			r.Words.Until = "until the calls end: the next read of each asks again"
 			r.Words.Not = "only these calls: it can't comment, approve, push or merge: writes always ask"
 		} else {
-			r.Words.What = "reads " + andList(objs) + " on GitHub without asking"
+			r.Words.What = readsDoing(reads, r.Scope, much) + " without asking"
 		}
 	}
 	return out

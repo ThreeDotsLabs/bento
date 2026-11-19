@@ -155,6 +155,7 @@ type App struct {
 	sessions        map[core.ID]*session
 	blocksAt        time.Time
 	turnNotes       turnNotes
+	mainGit         mainGits
 	PathReads       func(read func())
 	pathFacts       pathFacts
 	linkIndexes     map[core.ID]linkIndexAt
@@ -199,6 +200,7 @@ type session struct {
 	ending                         bool
 	resume                         bool
 	started                        time.Time
+	gitCommon                      string
 	codex                          agent.CodexController
 	codexRun                       *codexStart
 	codexSending                   bool
@@ -306,6 +308,7 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 	a.Notify.Log = w.NotifyLog
 	if hooks != nil {
 		hooks.SetKey(a.keyFor)
+		hooks.SetTyped(a.answerTyped)
 		hooks.SetAnthropic(a.gatewayProxy)
 		hooks.SetResponses(a.responsesProxy)
 		hooks.SetConnect(a.agentConnect)
@@ -459,6 +462,7 @@ func (a *App) afterWorktrees(now time.Time) {
 	a.fileSpaces(now)
 	a.migrateAccounts(now)
 	a.apply(now, core.SayAgentsAskDefault{At: now})
+	a.sayOldHooks()
 	a.loadUsageRecord()
 	a.apply(now, core.ResumeNav{})
 	a.checkAllPlacedFiles()
@@ -716,6 +720,7 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		url := a.hooks.Register(paneID)
 		l := agent.Launch{Files: a.Files, HookURL: url, UserSettings: a.UserSettings}
 		env = append(env, "BENTO_HOOK_URL="+url, "BENTO_CLAUDE_SETTINGS="+l.Settings(), "BENTO_CODEX_ARGS="+l.CodexArgs())
+		env = append(env, a.typedEnv(a.ShellIntegrationDir, a.TypedHelper)...)
 	}
 	opts := term.Options{Dir: shellStartDir(a.Files, wt.Path, p), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput, Preload: a.loadHistory(paneID)}
 	if st, ok := a.shellIntegration(); ok {
@@ -906,7 +911,7 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	fork := ""
 	if p.Fork != nil && !p.Saved {
 		fork, resume = p.Fork.Session, false
-		if !controlled && (agent.IsBareClaude(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
+		if !controlled && (agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
 			seen, known := a.forkTranscripts(paneID, kind, p.SessionID, fork)
 			if !known {
 				return
@@ -920,7 +925,7 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 			}
 		}
 	}
-	if resume && !controlled && (agent.IsBareClaude(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
+	if resume && !controlled && (agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
 		if !exists(kind, p.SessionID) {
 			if a.State.ConversationSaved(paneID) {
 				a.apply(now, conversationGone(paneID, kind, "has no transcript on this Mac, so it can't be resumed"))
@@ -1181,13 +1186,7 @@ func (a *App) logClose(now time.Time, tabID core.ID, panes []core.ID, parked boo
 }
 
 func (a *App) tickParked(now time.Time) {
-	var due []core.ID
-	for _, r := range a.State.Parked() {
-		if !now.Before(r.ParkedUntil) {
-			due = append(due, r.TabID)
-		}
-	}
-	if len(due) > 0 {
+	if due := a.State.ParkedDue(now); len(due) > 0 {
 		a.apply(now, core.ExpireParked{TabIDs: due})
 	}
 	if len(a.parked) > 0 {
@@ -1198,6 +1197,9 @@ func (a *App) tickParked(now time.Time) {
 func (a *App) nextParkedWake() (time.Time, bool) {
 	var t time.Time
 	for _, r := range a.State.Parked() {
+		if a.State.CloseHeld(r.TabID) {
+			continue
+		}
 		if t.IsZero() || r.ParkedUntil.Before(t) {
 			t = r.ParkedUntil
 		}
@@ -1379,6 +1381,10 @@ func (a *App) Tick(now time.Time) error {
 		if c, ok := a.sbx.containers[id]; ok {
 			delete(a.sbx.containers, id)
 			a.removeContainer(c)
+		}
+		if s.gitCommon != "" {
+			c := sandboxContainer{pane: id, gitCommon: s.gitCommon, began: s.started}
+			a.backgroundDone(func() { a.clearGitLock(c) })
 		}
 		if then, ok := a.tasks[id]; ok {
 			delete(a.tasks, id)
@@ -1633,7 +1639,7 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		t, ok = a.usage.next, true
 	}
 	for _, n := range a.State.Notices {
-		if !n.Until.IsZero() && (!ok || n.Until.Before(t)) {
+		if !n.Until.IsZero() && !n.Held && (!ok || n.Until.Before(t)) {
 			t, ok = n.Until, true
 		}
 	}
@@ -1958,6 +1964,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.startRun(now, ev.PaneID)
 		case core.ScriptAnswered:
 			a.scriptAnswered(now, ev)
+		case core.GitAnswered:
+			a.gitAnswered(now, ev)
 		case core.GitHubLinkOpenRequested:
 			a.openGitHubLink(now, ev)
 		case core.PaneScriptsAnswered:
@@ -2032,6 +2040,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			for _, id := range ev.AgentIDs {
 				a.Notify.Forget(now, id)
 			}
+			a.typedEnded(ev.PaneID)
 		case core.PaneKeyMoved:
 			a.moveKey(now, ev.PaneID)
 		case core.StartNowRequested:
@@ -2193,6 +2202,7 @@ func (a *App) heard(now time.Time, ev agent.Event) {
 	}
 	a.apply(now, a.commandsFor(ev)...)
 	a.checkImagesTaken(now, ev)
+	a.noteGitWrite(now, ev)
 	if agent.Committing(ev) {
 		a.noteCommitting(now, ev)
 	}

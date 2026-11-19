@@ -334,3 +334,9 @@ func (m *MdViews) SelectAllHovered() bool {
 	s.wantFocus = true
 	return true
 }
+
+func (m *MdViews) HasKeyboard(gtx layout.Context) bool {
+	return m.focusedSel(gtx) != nil
+}
+
+func (m *MdViews) FollowedLink() bool { return m.followed == m.frame && m.frame != 0 }

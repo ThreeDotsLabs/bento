@@ -80,6 +80,25 @@ func (m *WorktreesMode) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+type MainCheckoutMode string
+
+const (
+	MainCheckoutAsks    MainCheckoutMode = ""
+	MainCheckoutAllowed MainCheckoutMode = "allowed"
+)
+
+func (m *MainCheckoutMode) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return err
+	}
+	if s == "asks" {
+		s = ""
+	}
+	*m = MainCheckoutMode(s)
+	return nil
+}
+
 type SkillsMode string
 
 const (
@@ -363,6 +382,7 @@ type Sandbox struct {
 	Type           SandboxType           `json:"type,omitempty"`
 	Preset         string                `json:"preset,omitempty"`
 	Git            GitLevel              `json:"git,omitempty"`
+	MainCheckout   MainCheckoutMode      `json:"mainCheckout,omitempty"`
 	Worktrees      WorktreesMode         `json:"worktrees,omitempty"`
 	Home           HomeMode              `json:"home,omitempty"`
 	Skills         SkillsMode            `json:"skills,omitempty"`
@@ -499,16 +519,17 @@ type Recipe struct {
 type GrantKind string
 
 const (
-	GrantSocket      GrantKind = "socket"
-	GrantHostNetwork GrantKind = "host-network"
-	GrantMount       GrantKind = "mount"
-	GrantCommand     GrantKind = "command"
-	GrantImage       GrantKind = "image"
-	GrantCacheMac    GrantKind = "cache-mac"
-	GrantToolsAll    GrantKind = "tools-all"
-	GrantWorktrees   GrantKind = "worktrees"
-	GrantSkills      GrantKind = "skills"
-	GrantExtra       GrantKind = "extra"
+	GrantSocket       GrantKind = "socket"
+	GrantHostNetwork  GrantKind = "host-network"
+	GrantMount        GrantKind = "mount"
+	GrantCommand      GrantKind = "command"
+	GrantImage        GrantKind = "image"
+	GrantCacheMac     GrantKind = "cache-mac"
+	GrantToolsAll     GrantKind = "tools-all"
+	GrantWorktrees    GrantKind = "worktrees"
+	GrantSkills       GrantKind = "skills"
+	GrantMainCheckout GrantKind = "main-checkout"
+	GrantExtra        GrantKind = "extra"
 )
 
 type Grant struct {
@@ -1082,6 +1103,11 @@ func checkSandbox(sb Sandbox) error {
 	case HomeLive, HomeShared, HomeNone:
 	default:
 		return ValidationError{"unknown home config " + string(sb.Home)}
+	}
+	switch sb.MainCheckout {
+	case MainCheckoutAsks, MainCheckoutAllowed:
+	default:
+		return ValidationError{"unknown setting for git in the main checkout " + string(sb.MainCheckout)}
 	}
 	switch sb.Skills {
 	case SkillsRead, SkillsOff, SkillsWrite:

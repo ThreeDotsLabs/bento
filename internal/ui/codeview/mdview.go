@@ -24,6 +24,7 @@ type MdViews struct {
 	texts             map[string]*ProseState
 	open              map[string]*uiview.MdFold
 	frame             int
+	followed          int
 	seen              map[string]int
 	Highlight         *findview.Finder
 	currentIn         func(from, to int) int
@@ -464,11 +465,11 @@ func markdownHint(wp *uiview.WritePreview) string {
 	return "Markdown"
 }
 
-func (u *CodeView) WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget) layout.Dimensions {
-	return u.WriteOrPreviewAt(gtx, id, uiview.NotePlace{}, wp, text, field)
+func (u *CodeView) WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions {
+	return u.WriteOrPreviewAt(gtx, id, uiview.NotePlace{}, wp, text, field, open)
 }
 
-func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget) layout.Dimensions {
+func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions {
 	if wp.Tabs[0].Clicked(gtx) {
 		wp.Preview = false
 	}
@@ -525,7 +526,7 @@ func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.
 					if strings.TrimSpace(text) == "" {
 						return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Nothing to preview").Layout(gtx)
 					}
-					return u.GithubPreview(gtx, place, id+":preview", text)
+					return u.GithubPreview(gtx, place, id+":preview", text, open)
 				})
 			})
 		}),

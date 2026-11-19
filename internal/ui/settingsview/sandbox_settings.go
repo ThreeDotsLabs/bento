@@ -215,12 +215,37 @@ func skillsConfirm() *sandboxConfirm {
 	}
 }
 
-func (u *SettingsView) planNotes(d SettingsDialog) []string {
-	f := d.Sandbox()
-	if f.Sb.Git == core.GitCommit && f.Sb.Type.Containers() {
-		return []string{"Commit works in worktrees only: in the main checkout, git stays read-only."}
+func GitRowHelp(level core.GitLevel) string {
+	switch level {
+	case core.GitHidden:
+		return "No git inside: the agent sees the files only."
+	case core.GitCommit:
+		return "The agent commits with git, in the main checkout and in worktrees; config, hooks and other worktrees stay read-only. Pushing still asks."
 	}
-	return nil
+	return "The agent reads history and diffs; each commit waits on a card for you."
+}
+
+func MainCheckoutHelp(m core.MainCheckoutMode, space string) string {
+	if m == core.MainCheckoutAllowed {
+		return "Every agent in " + space + ", now and later: git writes in the main checkout without asking. " + core.MainCheckoutRisk("an agent")
+	}
+	return "When an agent's git would write in the main checkout, bento asks you first; until you allow it, git there is read-only."
+}
+
+func mainCheckoutConfirm() *sandboxConfirm {
+	return &sandboxConfirm{
+		id:    "sandbox-main-checkout-ask",
+		title: "Let agents in %s commit with git in the main checkout without asking?",
+		rows: []confirmRow{
+			{kind: "Reaches", value: "the main checkout's .git: commits, merges, stashes, branches, rebases, resets and tags, as in a worktree"},
+			{kind: "Keeps", value: "config, hooks, info and the other worktrees' folders read-only; pushing still asks"},
+			{kind: "Could", value: "by redirecting config, an agent could still add a hook that runs when you use git there"},
+			{kind: "Until", value: consentUntil},
+		},
+		button: "Let Them Commit There",
+		grant:  core.GrantMainCheckout, value: string(core.MainCheckoutAllowed),
+		apply: func(f *SandboxForm) { f.Sb.MainCheckout = core.MainCheckoutAllowed },
+	}
 }
 
 func (u *SettingsView) pickedTabsLine(spaceID core.ID) string {
@@ -299,9 +324,9 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		case core.GitHidden:
 			return "Hidden: no git inside", "The agent sees the files only; bento commits for you.", false
 		case core.GitCommit:
-			return "Commit: the agent commits in worktrees", "config, hooks and other worktrees stay read-only; in the main checkout git is read-only", true
+			return "Commit: the agent commits with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only; pushing still asks", true
 		}
-		return "Read-only: history and diffs, no commits", "You commit from bento; no level lets an agent change .git/config or hooks.", false
+		return "Read-only: history and diffs, no commits", "Each commit waits on a card for you; no level lets an agent change .git/config or hooks.", false
 	case sandbox.OptWorktrees:
 		n := ""
 		if sp, ok := u.State().Space(f.spaceID); ok && len(sp.Worktrees) > 1 {

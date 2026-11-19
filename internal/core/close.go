@@ -117,9 +117,45 @@ func (s *State) parkedIn(m func(RecentTab) bool) []ID {
 	return ids
 }
 
+func (s *State) ParkedDue(now time.Time) []ID {
+	var due []ID
+	for _, r := range s.Parked() {
+		if !now.Before(r.ParkedUntil) && !s.CloseHeld(r.TabID) {
+			due = append(due, r.TabID)
+		}
+	}
+	return due
+}
+
+func (s *State) CloseHeld(tabID ID) bool {
+	return slices.ContainsFunc(s.Notices, func(n Notice) bool {
+		return n.Kind == CloseNoticeKind && n.Held && slices.Contains(n.TabIDs, tabID)
+	})
+}
+
+func (s *State) noticeHeld(id ID) bool {
+	return id != "" && slices.ContainsFunc(s.Notices, func(n Notice) bool { return n.ID == id && n.Held })
+}
+
+func (a *applier) moveCloseDeadline(n Notice) {
+	if n.Kind != CloseNoticeKind {
+		return
+	}
+	for _, id := range n.TabIDs {
+		if i := a.s.recentIndex(id); i >= 0 && !a.s.Recent[i].ParkedUntil.IsZero() {
+			a.s.Recent[i].ParkedUntil = n.Until
+		}
+	}
+	for i := range a.s.ClosedSpaces {
+		if a.s.ClosedSpaces[i].Notice == n.ID && !a.s.ClosedSpaces[i].Final {
+			a.s.ClosedSpaces[i].Until = n.Until
+		}
+	}
+}
+
 func (s *State) parked(tabID ID, now time.Time) bool {
 	i := s.recentIndex(tabID)
-	return i >= 0 && s.Recent[i].Closed && !s.Recent[i].ParkedUntil.IsZero() && now.Before(s.Recent[i].ParkedUntil)
+	return i >= 0 && s.Recent[i].Closed && !s.Recent[i].ParkedUntil.IsZero() && (now.Before(s.Recent[i].ParkedUntil) || s.CloseHeld(tabID))
 }
 
 type closedTab struct {

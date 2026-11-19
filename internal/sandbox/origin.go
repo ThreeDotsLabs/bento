@@ -27,7 +27,7 @@ var Parts = []Option{OptType, OptVM, OptGit, OptWorktrees, OptHome, OptSkills, O
 var partFields = map[Option][]string{
 	OptType:      {"Type"},
 	OptVM:        {"VM"},
-	OptGit:       {"Git"},
+	OptGit:       {"Git", "MainCheckout"},
 	OptWorktrees: {"Worktrees"},
 	OptHome:      {"Home"},
 	OptSkills:    {"Skills"},
@@ -147,10 +147,14 @@ func PartValue(sb core.Sandbox, o Option) string {
 		v := sb.VM.WithDefaults()
 		return fmt.Sprintf("%d CPUs · %d GB · disk %d GB · stops after %d min", v.CPUs, v.MemoryGB, v.DiskGB, v.StopAfterMin)
 	case OptGit:
-		switch sb.Git {
-		case core.GitHidden:
+		switch {
+		case sb.Git == core.GitHidden:
 			return "hidden"
-		case core.GitCommit:
+		case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout == core.MainCheckoutAllowed:
+			return "can commit, in the main checkout without asking"
+		case sb.Git == core.GitCommit && sb.Type.Containers():
+			return "can commit; in the main checkout it asks first"
+		case sb.Git == core.GitCommit:
 			return "can commit"
 		}
 		return "read-only"

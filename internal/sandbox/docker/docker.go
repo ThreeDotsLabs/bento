@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/moby/buildkit/session"
 	"github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -157,15 +159,46 @@ func (d *Client) Build(ctx context.Context, b sandbox.BuildRequest, progress fun
 	for k, v := range b.Args {
 		args[k] = &v
 	}
+	sess, sessErr, err := d.buildSession(ctx, b.Tag)
+	if err != nil {
+		return err
+	}
+	defer sess.Close()
 	res, err := d.c.ImageBuild(ctx, b.Context, client.ImageBuildOptions{
 		Tags: []string{b.Tag}, Dockerfile: b.Dockerfile, BuildArgs: args, Labels: b.Labels,
 		Remove: true, ForceRemove: true, NoCache: b.NoCache, Version: build.BuilderBuildKit,
+		SessionID: sess.ID(),
 	})
 	if err != nil {
 		return fmt.Errorf("building %s: %w", b.Tag, err)
 	}
 	defer res.Body.Close()
-	return readStream(res.Body, progress)
+	if err := readStream(res.Body, progress); err != nil {
+		select {
+		case serr := <-sessErr:
+			return fmt.Errorf("%w (the BuildKit session ended: %v)", err, serr)
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *Client) buildSession(ctx context.Context, tag string) (*session.Session, <-chan error, error) {
+	sess, err := session.NewSession(ctx, tag)
+	if err != nil {
+		return nil, nil, fmt.Errorf("building %s: opening a BuildKit session: %w", tag, err)
+	}
+	dial := func(ctx context.Context, proto string, meta map[string][]string) (net.Conn, error) {
+		return d.c.DialHijack(ctx, "/session", proto, meta)
+	}
+	ended := make(chan error, 1)
+	crash.Go("running a BuildKit session", func() {
+		if err := sess.Run(ctx, dial); err != nil {
+			ended <- err
+		}
+	})
+	return sess, ended, nil
 }
 
 func (d *Client) Pull(ctx context.Context, ref, platform string, progress func(string)) error {

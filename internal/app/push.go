@@ -498,7 +498,7 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		}
 		done.Actions = append(done.Actions,
 			core.NoticeAction{Label: "Pull and Retry", Cmd: core.ConfirmPush{WorktreeID: wtID, PullFirst: true}},
-			core.NoticeAction{Label: overwriteLabel(behind), Cmd: askForcePush(wtID, opts.target.String(), incoming), InDots: true},
+			core.NoticeAction{Label: forcePushLabel, Cmd: askForcePush(wtID, opts.target.String(), incoming), InDots: true},
 		)
 	case res.Stopped == gitdiff.PushHook:
 		done.Title, done.Body = "Push stopped by pre-push", "Nothing was sent."
@@ -520,15 +520,7 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 	a.apply(now, core.UpdateNotice{Notice: done})
 }
 
-func overwriteLabel(behind int) string {
-	switch behind {
-	case 0:
-		return "Overwrite origin…"
-	case 1:
-		return "Overwrite 1 Commit on origin…"
-	}
-	return fmt.Sprintf("Overwrite %d Commits on origin…", behind)
-}
+const forcePushLabel = "Force Push…"
 
 func rejectedTitle(target gitdiff.Target, branch string, behind int) string {
 	why := target.Remote + " has commits that " + branch + " doesn't"

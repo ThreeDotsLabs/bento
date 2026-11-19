@@ -40,12 +40,17 @@ func (v *DiffPane) navPress(u *CodeView, gtx layout.Context, wt core.ID, sel str
 	if u.LangSrc == nil || u.EditorSrc() == nil || v.doc != nil {
 		return
 	}
+	v.navAt(u, wt, sel, l, col, lang.Definition, false)
+	gtx.Execute(op.InvalidateCmd{})
+}
+
+func (v *DiffPane) navAt(u *CodeView, wt core.ID, sel string, l *gitdiff.Line, col int, kind lang.Kind, inFile bool) {
 	if l.Kind == gitdiff.Removed || l.NewNo == 0 {
 		u.editorNotice("Removed line", "The file no longer has it, so the language server cannot look it up.")
 		return
 	}
-	v.nav.want = &diffNavWant{wt: wt, path: sel, kind: lang.Definition, line: l.NewNo - 1, col: col, text: l.Text, fromDiff: true}
-	gtx.Execute(op.InvalidateCmd{})
+	v.nav.want = &diffNavWant{wt: wt, path: sel, kind: kind, inFile: inFile, line: l.NewNo - 1, col: col, text: l.Text, fromDiff: true}
+	u.WakeAt(time.Now())
 }
 
 func (v *DiffPane) navKey(st *EditorState, a keymap.Action) {
@@ -61,10 +66,10 @@ func (v *DiffPane) navSession(u *CodeView, gtx layout.Context, wt core.Worktree,
 	if w := n.want; w != nil && (w.wt != wt.ID || w.path != sel) {
 		n.want = nil
 	}
-	if n.st != nil && (v.Edit.St != nil || n.st.Wt != wt.ID || n.st.Path != sel) {
+	if n.st != nil && (v.ed().St != nil || n.st.Wt != wt.ID || n.st.Path != sel) {
 		n.close(u)
 	}
-	code, st := &v.Edit.code, v.Edit.St
+	code, st := &v.ed().code, v.ed().St
 	if st == nil {
 		if n.st == nil && n.want == nil {
 			return

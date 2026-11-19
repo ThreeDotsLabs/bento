@@ -240,9 +240,7 @@ func (a *App) startNeeds(r startRead, items []core.ApprovalItem) {
 			return
 		}
 	}
-	wait := core.PRWait{Number: pr.Number, Title: pr.Title}
-	wait.Failed, wait.ChecksUnread = pr.WaitFailed()
-	wait.Weak = pr.WaitWeak()
+	wait := prWaitOf(pr)
 	if _, needs := a.State.PRNeedOfKey(core.PRKey{SpaceID: sp.ID, Number: pr.Number}, wait); !needs {
 		return
 	}
@@ -268,9 +266,7 @@ func (a *App) startToolRows(r startRead) []core.ApprovalItem {
 		return items
 	}
 	k := core.PRKey{SpaceID: sp.ID, Number: pr.Number}
-	w := core.PRWait{Number: pr.Number, Title: pr.Title}
-	w.Failed, w.ChecksUnread = pr.WaitFailed()
-	w.Weak = pr.WaitWeak()
+	w := prWaitOf(pr)
 	need, _ := a.State.PRNeedOfKey(k, w)
 	since := time.Time{}
 	if news, ok := a.State.NewsOf(k); ok {

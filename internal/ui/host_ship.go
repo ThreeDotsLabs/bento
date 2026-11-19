@@ -212,6 +212,8 @@ func (u *UI) ShipMdFold(id string) *uiview.MdFold { return u.md.Fold(id) }
 
 func (u *UI) MdSelection(id string) string { return u.md.Selection(id) }
 
+func (u *UI) MdFollowedLink() bool { return u.md.FollowedLink() }
+
 func (u *UI) WithPostFiles(id string, f codeview.PostFiles) func() {
 	return u.md.WithPostFiles(id, f)
 }
@@ -261,6 +263,7 @@ var requestReviewSections = []rowSection{
 func (u *UI) ShipNewChangesPane(k uiview.HomeKind) {
 	p := &codeview.DiffPane{}
 	p.Hover, p.MenuRow = -1, -1
+	p.ShareEdit(u.diff.EditOf())
 	p.List.Axis = layout.Vertical
 	u.shipPanes[k] = p
 }

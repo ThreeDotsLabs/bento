@@ -184,6 +184,12 @@ func Latest(cs []Check) []Check {
 	return out
 }
 
+func GradeChecks(pr *PR, cs []Check) {
+	cs = Latest(cs)
+	pr.ChecksSummary = SummariseChecks(cs)
+	pr.Failed, pr.FailedWeak = FailedChecks(cs)
+}
+
 func FailedChecks(cs []Check) (blocking, weak []string) {
 	protected := false
 	for _, c := range cs {

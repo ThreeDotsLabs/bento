@@ -384,14 +384,34 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		ids := []string{"hidden", "read-only", "commit"}
 		on := gitRank[f.Sb.Git]
 		levels := []core.GitLevel{core.GitHidden, core.GitReadOnly, core.GitCommit}
-		lines := []string{"No git inside: the agent sees the files only.", "The agent reads history and diffs; bento's Commit and you commit.", "The agent commits in its worktree; config, hooks and other worktrees stay read-only."}
-		help := lines[on]
-		if f.Sb.Git == core.GitCommit && f.Sb.Type.Containers() {
-			help = "Agents commit in their worktree; config, hooks and other worktrees stay read-only, and so does the main checkout."
+		main := f.Sb.Git == core.GitCommit && f.Sb.Type.Containers()
+		var keys []string
+		if !main {
+			keys = []string{"sandbox.main-checkout"}
 		}
-		p.Row(uiview.SetRow{Key: "sandbox.git", Label: "Git", Help: help, Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
+		p.Row(uiview.SetRow{Key: "sandbox.git", Keys: keys, Label: "Git", Help: GitRowHelp(f.Sb.Git), Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
 			return u.sbTrack(gtx, "sandbox-git", []string{"Hidden", "Read-only", "Commit"}, ids, on, grey != "", func(i int) { f.Sb.Git = levels[i] })
 		}})
+		if main {
+			allowed := f.Sb.MainCheckout == core.MainCheckoutAllowed
+			on := 0
+			if allowed {
+				on = 1
+			}
+			p.Row(uiview.SetRow{Key: "sandbox.main-checkout", Label: "Main checkout", Indent: true, Help: MainCheckoutHelp(f.Sb.MainCheckout, u.spaceWords(f)), Grey: grey, Caution: allowed, Control: func(gtx layout.Context) layout.Dimensions {
+				return u.sbTrack(gtx, "sandbox-main-checkout", []string{"Asks", "Allowed"}, []string{"asks", "allowed"}, on, grey != "", func(i int) {
+					if i == 0 {
+						f.Sb.MainCheckout = core.MainCheckoutAsks
+						return
+					}
+					if u.granted(f, core.GrantMainCheckout, string(core.MainCheckoutAllowed)) {
+						f.Sb.MainCheckout = core.MainCheckoutAllowed
+						return
+					}
+					f.Confirm = mainCheckoutConfirm()
+				})
+			}})
+		}
 	case sandbox.OptNetwork:
 		u.networkRow(gtx, p, grey)
 	case sandbox.OptLimits:

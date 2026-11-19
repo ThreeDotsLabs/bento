@@ -13,6 +13,10 @@ type CPU struct {
 	*kit.Kit
 	Host
 	heatRankedBuf []perf.HeatRank
+	cpuRowsTag    int
+	cpuScrollRest float32
+	cpuOver       bool
+	cpuOrder      []string
 }
 
 type Host interface {

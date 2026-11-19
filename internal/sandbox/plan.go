@@ -141,7 +141,23 @@ type GitFacts struct {
 	HooksPath      string
 	Nested         []string
 	Others         []OtherWorktree
+	Present        []string
 }
+
+var MainCheckoutPins = []string{"config", "hooks", "info", "worktrees", "modules", "remotes", "branches", "config.worktree", "commondir"}
+
+func (g GitFacts) MainCheckoutWhyNot() string {
+	has := func(name string) bool { return slices.Contains(g.Present, name) }
+	switch {
+	case !has("config"):
+		return "its .git has no config file to keep read-only"
+	case (g.HooksPath == "" || g.HooksPath == g.Common+"/hooks") && !has("hooks"):
+		return "its .git has no hooks folder to keep read-only (mkdir .git/hooks makes one)"
+	}
+	return ""
+}
+
+func (g GitFacts) separate() bool { return !g.Linked && g.DotGit != g.Common }
 
 func (g GitFacts) None() bool { return g.DotGit == "" }
 
@@ -222,6 +238,7 @@ type Facts struct {
 	ToolsAt             map[string]string
 	OtherSpaces         []OtherSpaceFiles
 	OtherSpacesMissing  []string
+	MainCheckoutWrites  bool
 }
 
 type CacheMount struct {
@@ -429,19 +446,25 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 	}
 	level := sb.Git
 	if level == core.GitCommit && !g.Linked {
-		level = core.GitReadOnly
-		p.Notes = append(p.Notes, "Commit works in worktrees only: this is the main checkout, so git is read-only here.")
+		switch why := g.MainCheckoutWhyNot(); {
+		case why != "":
+			level = core.GitReadOnly
+			p.Notes = append(p.Notes, "git is read-only in the main checkout: "+why+".")
+		case !f.MainCheckoutWrites:
+			level = core.GitReadOnly
+			p.Notes = append(p.Notes, MainCheckoutReadOnly)
+		}
 	}
 	switch level {
 	case core.GitHidden:
-		if g.Linked {
+		if g.Linked || g.separate() {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.EmptyFile, Target: g.DotGit, ReadOnly: true, Why: "git hidden"})
 		} else {
 			p.Mounts = append(p.Mounts, Mount{Kind: Tmpfs, Target: g.DotGit, ReadOnly: true, Why: "git hidden"})
 		}
 		return
 	case core.GitReadOnly:
-		if g.Linked {
+		if g.Linked || g.separate() {
 			p.Mounts = append(p.Mounts,
 				Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "the worktree's pointer to its git folder"},
 				Mount{Kind: Bind, Source: g.Common, Target: g.Common, ReadOnly: true, Why: "git, read-only"})
@@ -449,6 +472,10 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "git, read-only"})
 		}
 	case core.GitCommit:
+		if !g.Linked {
+			p.mainCheckoutGit(g)
+			break
+		}
 		p.Mounts = append(p.Mounts,
 			Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "the worktree's pointer to its git folder"},
 			Mount{Kind: Bind, Source: g.Common, Target: g.Common, ReadOnly: true, Why: "git, read-only but for what a commit writes"},
@@ -471,6 +498,21 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: dir, Target: dir, Why: "pinned: a parent of the hooks"})
 		}
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: hp, Target: hp, ReadOnly: true, Why: "the repository's hooks, read-only"})
+	}
+}
+
+const MainCheckoutReadOnly = "git is read-only in the main checkout until you allow it: bento asks when the agent's git would write there."
+
+func (p *Plan) mainCheckoutGit(g GitFacts) {
+	if g.separate() {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "the main checkout's pointer to its git folder"})
+	}
+	p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: g.Common, Target: g.Common, Why: "git, writable but for what git runs from"})
+	for _, name := range MainCheckoutPins {
+		if slices.Contains(g.Present, name) {
+			at := g.Common + "/" + name
+			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: at, Target: at, ReadOnly: true, Why: "pinned: git reads it to decide what to run"})
+		}
 	}
 }
 

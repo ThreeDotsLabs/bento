@@ -99,6 +99,8 @@ type Host interface {
 	CallerOf(card core.ApprovalCard) core.ID
 	CardAskReview(card core.ID) *widget.Clickable
 	CardBatch(card core.ApprovalCard) (threads []core.ID, n int)
+	ShipEditWaits(card core.ApprovalCard) string
+	SayEditWaits(p string)
 	CardCallee(card core.ApprovalCard) string
 	CardDeaf(card core.ApprovalCard, now time.Time) bool
 	CardFootKeys(card core.ID) (n int, main int)

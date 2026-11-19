@@ -504,11 +504,13 @@ func (u *SettingsView) sandboxInline(gtx layout.Context, f *SandboxForm) layout.
 
 func (u *SettingsView) presetSummary(sb core.Sandbox) string {
 	var parts []string
-	switch sb.Git {
-	case core.GitHidden:
+	switch {
+	case sb.Git == core.GitHidden:
 		parts = append(parts, "no git inside")
-	case core.GitCommit:
-		parts = append(parts, "git: commits in worktrees")
+	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout != core.MainCheckoutAllowed:
+		parts = append(parts, "git: commits; in the main checkout it asks first")
+	case sb.Git == core.GitCommit:
+		parts = append(parts, "git: commits, in the main checkout too")
 	default:
 		parts = append(parts, "git read-only")
 	}

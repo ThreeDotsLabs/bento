@@ -29,9 +29,11 @@ type Target struct {
 func (t Target) Key() string { return t.Caller + "\x00" + t.Server.Name }
 
 type Call struct {
-	Target Target
-	Tool   Tool
-	Args   json.RawMessage
+	Target    Target
+	Tool      Tool
+	Args      json.RawMessage
+	Reach     string
+	Qualified bool
 }
 
 type Outcome struct {
@@ -62,6 +64,8 @@ type Proxy struct {
 	Every       time.Duration
 	Within      time.Duration
 	Unreachable func(url string, err error)
+	Visible     Visibility
+	Found       func(t Target, tool string, args json.RawMessage, f Found)
 
 	mu       sync.Mutex
 	sessions map[string]*session
@@ -370,6 +374,9 @@ func (p *Proxy) listTools(w http.ResponseWriter, req *http.Request, t Target, bo
 		if p.Tools != nil {
 			p.Tools.Learn(t.Server.URL, ToolsOf(result))
 		}
+		if t.GitHub {
+			return WithReach(p.withoutOff(t, result))
+		}
 		return p.withoutOff(t, result)
 	}, func(err error) string { return p.cutWords(t, err) })
 }
@@ -660,6 +667,11 @@ func (p *Proxy) callOn(r *reply, req *http.Request, t Target, s *session, m mess
 		tool, _ = p.tool(ctx, t, c.Name)
 	}
 	call := Call{Target: t, Tool: tool, Args: c.Arguments}
+	search := t.GitHub && SearchTool(c.Name)
+	if search {
+		s := TakeReach(c.Arguments)
+		call.Args, call.Reach, call.Qualified = s.Args, s.Reach, s.Qualified
+	}
 	d := p.Holder.Decide(t, tool)
 	entry := Entry{Write: !t.GitHub && (tool.Tier != ReadOnly || !d.Runs)}
 	if d.Off {
@@ -677,6 +689,10 @@ func (p *Proxy) callOn(r *reply, req *http.Request, t Target, s *session, m mess
 			r.result(textResult(err.Error(), true))
 			return
 		}
+	}
+	if search {
+		p.runSearch(ctx, r, t, m, c.Name, call, entry)
+		return
 	}
 	if !t.GitHub && !d.Runs {
 		out := p.Holder.Hold(ctx, call, r.wait)
@@ -735,6 +751,43 @@ func (p *Proxy) callOn(r *reply, req *http.Request, t Target, s *session, m mess
 		}
 		p.relay(r.w, resp, keep, seen, m.ID, func(err error) string { return p.cutWords(t, err) })
 	}
+}
+
+func (p *Proxy) runSearch(ctx context.Context, r *reply, t Target, m message, name string, call Call, entry Entry) {
+	result, err := p.Call(ctx, t, name, call.Args)
+	if errors.Is(err, ErrSignIn) {
+		if err := p.Holder.SignIn(ctx, t, name, r.wait); err != nil {
+			p.logCall(t, name, call.Args, Entry{Error: "not signed in"})
+			r.result(textResult(err.Error(), true))
+			return
+		}
+		r.answered()
+		result, err = p.Call(ctx, t, name, call.Args)
+	}
+	if err != nil {
+		entry.Error = err.Error()
+		p.logCall(t, name, call.Args, entry)
+		r.result(textResult(p.failed(t, err), true))
+		return
+	}
+	switch {
+	case call.Reach == ReachPublic && !call.Qualified:
+		kept, _, err := KeepPublic(ctx, result, p.Visible)
+		if err != nil {
+			entry.Error = err.Error()
+			p.logCall(t, name, call.Args, entry)
+			r.result(textResult("bento: "+err.Error()+", so none of them was handed on under reach public. Search with reach all to see them: the user is asked first.", true))
+			return
+		}
+		result = kept
+	case p.Found != nil && !call.Qualified:
+		if f, ok := FoundIn(ctx, result, p.Visible); ok {
+			p.Found(t, name, call.Args, f)
+		}
+	}
+	entry.OK, entry.Error = resultOK(result)
+	p.logCall(t, name, call.Args, entry)
+	r.send(message{ID: m.ID, Result: result})
 }
 
 func (p *Proxy) passOn(req *http.Request, t Target, body []byte, s *session) (*http.Response, context.CancelFunc, error) {

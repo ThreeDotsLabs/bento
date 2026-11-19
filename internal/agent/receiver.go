@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ type Event struct {
 	ToolPath        string
 	ToolCommand     string
 	ToolDescription string
+	ToolOutput      string
 	Questions       []string
 	Plan            string
 	Message         string
@@ -64,9 +66,11 @@ type Receiver struct {
 	key        func(ctx context.Context, paneID core.ID) (string, error)
 	anthropic  func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
 	responses  func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
+	typed      func(ctx context.Context, paneID core.ID, req TypedRequest) (TypedLaunch, error)
 	connect    func(paneID core.ID, w http.ResponseWriter, req *http.Request)
 	ships      func(paneID core.ID) bool
 	turnNotes  func(paneID core.ID) string
+	gitHold    func(ev Event) string
 	promptNote func(paneID core.ID) string
 	ask        func(ctx context.Context, paneID core.ID, payload []byte) []byte
 	proxy      func(paneID core.ID, server string, w http.ResponseWriter, req *http.Request)
@@ -159,6 +163,29 @@ func (r *Receiver) IssuedTokens() []string {
 		}
 	}
 	return out
+}
+
+func (r *Receiver) Grant(paneID core.ID, tools bool) Tokens {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.panes[paneID]
+	if !ok {
+		return Tokens{}
+	}
+	delete(r.tools, t.Tools)
+	t.Tools = ""
+	if tools {
+		t.Tools = newToken()
+		r.tools[t.Tools] = paneID
+	}
+	r.panes[paneID] = t
+	return t
+}
+
+func (r *Receiver) SetTyped(h func(ctx context.Context, paneID core.ID, req TypedRequest) (TypedLaunch, error)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.typed = h
 }
 
 func (r *Receiver) Register(paneID core.ID) string {
@@ -459,6 +486,25 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		_, _ = io.WriteString(w, key)
 		return
 	}
+	if req.Method == http.MethodPost && len(parts) == 3 && parts[0] == "hook" && "/"+parts[2] == TypedPath {
+		r.mu.Lock()
+		paneID, ok := r.hooks[parts[1]]
+		handler := r.typed
+		r.mu.Unlock()
+		var tr TypedRequest
+		if !ok || handler == nil || json.NewDecoder(io.LimitReader(req.Body, 1<<20)).Decode(&tr) != nil {
+			http.NotFound(w, req)
+			return
+		}
+		l, err := handler(req.Context(), paneID, tr)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(l)
+		return
+	}
 	if req.Method == http.MethodGet && len(parts) == 3 && parts[0] == "hook" && parts[2] == "channel" {
 		r.mu.Lock()
 		paneID, ok := r.hooks[parts[1]]
@@ -516,6 +562,17 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 	if r.onEvent != nil {
 		r.onEvent()
 	}
+	if ev.Hook == HookPreToolUse && ev.Agent != core.AgentCodex && ev.ToolName == "Bash" {
+		if reason := r.gitHeld(ev); reason != "" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+				"hookEventName":            HookPreToolUse,
+				"permissionDecision":       "deny",
+				"permissionDecisionReason": reason,
+			}})
+			return
+		}
+	}
 	preToolDecision := ev.Agent == core.AgentCodex && ev.Hook == HookPreToolUse
 	if _, _, mcpTool := SplitMCPTool(ev.ToolName); (ev.Hook == HookPermissionRequest || preToolDecision) && mcpTool && ask != nil {
 		if answer := ask(req.Context(), paneID, body); answer != nil {
@@ -531,15 +588,22 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		notes := r.turnNotes
 		r.mu.Unlock()
+		var said []string
+		if text := r.gitHeld(ev); text != "" {
+			said = append(said, text)
+		}
 		if notes != nil {
 			if text := notes(paneID); text != "" {
-				w.Header().Set("Content-Type", "application/json")
-				_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-					"hookEventName":     HookPostToolUse,
-					"additionalContext": text,
-				}})
-				return
+				said = append(said, text)
 			}
+		}
+		if len(said) > 0 {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+				"hookEventName":     HookPostToolUse,
+				"additionalContext": strings.Join(said, "\n\n"),
+			}})
+			return
 		}
 	}
 	if ev.Hook == HookUserPromptSubmit {
@@ -566,6 +630,22 @@ func (r *Receiver) SetTurnNotes(f func(paneID core.ID) string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.turnNotes = f
+}
+
+func (r *Receiver) SetGitHold(f func(ev Event) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.gitHold = f
+}
+
+func (r *Receiver) gitHeld(ev Event) string {
+	r.mu.Lock()
+	f := r.gitHold
+	r.mu.Unlock()
+	if f == nil {
+		return ""
+	}
+	return f(ev)
 }
 
 func (r *Receiver) SetPromptNote(f func(paneID core.ID) string) {
@@ -658,9 +738,10 @@ func parse(event string, body []byte) (Event, error) {
 			Description string `json:"description"`
 			Command     string `json:"command"`
 		} `json:"background_tasks"`
-		ToolName  string          `json:"tool_name"`
-		Model     json.RawMessage `json:"model"`
-		ToolInput struct {
+		ToolName     string          `json:"tool_name"`
+		ToolResponse json.RawMessage `json:"tool_response"`
+		Model        json.RawMessage `json:"model"`
+		ToolInput    struct {
 			FilePath     string `json:"file_path"`
 			Command      string `json:"command"`
 			Cmd          string `json:"cmd"`
@@ -692,6 +773,7 @@ func parse(event string, body []byte) (Event, error) {
 		ev.ToolCommand = p.ToolInput.Input
 	}
 	ev.Message, ev.Reply, ev.Plan = p.Message, p.Reply, p.ToolInput.Plan
+	ev.ToolOutput = toolOutput(p.ToolResponse)
 	for _, bt := range p.BackgroundTasks {
 		if bt.Status != "running" {
 			continue
@@ -725,6 +807,26 @@ func parse(event string, body []byte) (Event, error) {
 		ev.Model, ev.Agent = model, core.AgentCodex
 	}
 	return NormalizeCodexEvent(ev), nil
+}
+
+const ToolOutputMax = 16 << 10
+
+func toolOutput(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(raw, &text) != nil {
+		var o struct{ Stdout, Stderr, Output string }
+		if json.Unmarshal(raw, &o) != nil {
+			return ""
+		}
+		text = strings.Join(slices.DeleteFunc([]string{o.Stdout, o.Stderr, o.Output}, func(s string) bool { return s == "" }), "\n")
+	}
+	if len(text) > ToolOutputMax {
+		text = text[len(text)-ToolOutputMax:]
+	}
+	return text
 }
 
 type rateLimit struct {

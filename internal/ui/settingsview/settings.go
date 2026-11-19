@@ -77,6 +77,7 @@ type SettingsState struct {
 	blockAgentEscape                                                                                        widget.Bool
 	shellRerun                                                                                              widget.Bool
 	shellIntegration                                                                                        widget.Bool
+	typedAgents                                                                                             widget.Enum
 	copyOnSelect                                                                                            widget.Bool
 	localCommands, commandLog                                                                               widget.Bool
 	termFont                                                                                                widget.Enum
@@ -148,6 +149,7 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.blockAgentEscape.Value = st.BlockAgentEscape
 	u.Settings.shellRerun.Value = !st.NoShellRerun
 	u.Settings.shellIntegration.Value = !st.ShellIntegrationOff
+	u.Settings.typedAgents.Value = core.TypedAgentsValue(st)
 	u.Settings.copyOnSelect.Value = !st.NoCopyOnSelect
 	u.Settings.localCommands.Value, u.Settings.commandLog.Value = !st.NoLocalCommands, !st.NoCommandLog
 	u.Settings.termFont.Value = string(theme.MonoFamily(st.TerminalFont))
@@ -274,6 +276,9 @@ func (s *SettingsState) terminalCommands(st core.Settings) []core.Command {
 	}
 	if s.shellIntegration.Value == st.ShellIntegrationOff {
 		out = append(out, core.SetShellIntegration{Off: !s.shellIntegration.Value})
+	}
+	if plain := s.typedAgents.Value == core.TypedAgentsPlain; s.typedAgents.Value != "" && plain != st.TypedAgentsPlain {
+		out = append(out, core.SetTypedAgents{Plain: plain})
 	}
 	if s.copyOnSelect.Value == st.NoCopyOnSelect {
 		out = append(out, core.SetCopyOnSelect{Off: !s.copyOnSelect.Value})

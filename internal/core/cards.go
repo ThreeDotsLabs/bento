@@ -1400,10 +1400,30 @@ func (a *applier) newItem(card *ApprovalCard, it ApprovalItem) ApprovalItem {
 	it.ID = ID(fmt.Sprintf("%s-%d", card.ID, card.LastItem))
 	it.Result, it.Error, it.Note, it.Out, it.Off, it.OffWhy, it.Posted = ResultPending, "", "", nil, false, "", nil
 	it.Proposed, it.Newer, it.Suggestion = nil, nil, ""
+	it.Alone = false
 	if it.TickWhy != "" {
 		it.Off, it.OffWhy = true, it.TickWhy
 	}
 	return it
+}
+
+func (a *applier) settleLoneTicks() {
+	for i := range a.s.Approvals {
+		c := &a.s.Approvals[i]
+		if !c.Open() {
+			continue
+		}
+		lone := len(c.Items) == 1
+		for j := range c.Items {
+			it := &c.Items[j]
+			switch {
+			case lone && it.TickWhy != "" && !ByHand(*it) && it.Off && it.OffWhy == it.TickWhy:
+				it.Off, it.OffWhy, it.Alone = false, "", true
+			case !lone && it.Alone:
+				it.Off, it.OffWhy, it.Alone = true, it.TickWhy, false
+			}
+		}
+	}
 }
 
 func (a *applier) forgetFinished(caller ID, ship bool) {

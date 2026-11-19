@@ -51,6 +51,8 @@ type mcpRuntime struct {
 	book        core.PermBook
 	offs        map[string]string
 	private     map[string]bool
+	owners      map[string]int
+	ownersRead  bool
 	learned     map[string]bool
 	saving      sync.Mutex
 
@@ -127,6 +129,12 @@ func (a *App) mcpRT() *mcpRuntime {
 			_ = r.log.Append(t.Worktree, e)
 		}}
 		r.creds.OnRefused = func(url string, k mcp.KeyRefused) { a.post(func() { a.keyRefused(url, k) }) }
+		r.proxy.Visible = func(ctx context.Context, repo string) (bool, bool) { return a.repoPrivate(ctx, repo) }
+		r.proxy.Found = func(t mcp.Target, tool string, _ json.RawMessage, f mcp.Found) {
+			if len(f.Private) > 0 {
+				a.post(func() { a.searchFound(core.ID(t.Caller), tool, f, a.now()) })
+			}
+		}
 		r.proxy.Unreachable = func(url string, _ error) {
 			now := a.now()
 			reach := mcp.CheckReach(context.Background(), url, now)
@@ -171,6 +179,7 @@ func (a *App) setupMCP() {
 	a.hooks.SetProxy(a.serveMCPProxy)
 	a.hooks.SetAsk(a.askHook)
 	a.hooks.SetTurnNotes(a.takeTurnNotes)
+	a.hooks.SetGitHold(a.gitHold)
 	a.hooks.SetMCPConfig(a.serveCodexMCPSetup)
 }
 
@@ -741,7 +750,7 @@ func (h mcpHolder) SignIn(ctx context.Context, t mcp.Target, tool string, wait m
 }
 
 func (h mcpHolder) Read(ctx context.Context, c mcp.Call, wait mcp.Waiting) error {
-	return h.a.checkGitHubRead(ctx, core.ID(c.Target.Caller), c.Tool.Name, c.Args, wait)
+	return h.a.checkGitHubRead(ctx, core.ID(c.Target.Caller), c.Tool.Name, c.Args, searchReach(c), wait)
 }
 
 func (a *App) callerWord(caller core.ID) string {
@@ -1303,9 +1312,9 @@ func (a *App) mcpSignedIn(url string) {
 	a.mcpRT().proxy.SignedIn(url)
 }
 
-func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, args json.RawMessage, wait mcp.Waiting) error {
+func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, args json.RawMessage, reach string, wait mcp.Waiting) error {
 	read := mcp.ReadOf(tool, args)
-	words := "read " + read.Area.Reading() + " of " + read.What
+	words := core.GitHubRead{Repo: read.Repo, Area: read.Area, What: read.What, Number: read.Number, Tool: tool}.Act()
 	var ch chan askAnswer
 	var id core.ID
 	var refused error
@@ -1320,11 +1329,18 @@ func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, 
 		return nil
 	case answer == core.GrantNo:
 		return errors.New("The user doesn't let agents " + words + " here.")
+	case reach == mcp.ReachPublic && read.Repo == core.EveryOtherRepo:
+		return nil
 	}
 	facts := a.readFacts(ctx, read.Repo, main)
 	full, _ := argsInFull(args)
+	var owners map[string]int
+	ownersKnown := false
+	if read.Repo == core.EveryOtherRepo {
+		owners, ownersKnown = a.privateOwners(ctx)
+	}
 	r := core.GitHubRead{Caller: caller, Repo: read.Repo, Area: read.Area, What: read.What, Number: read.Number, Tool: tool, At: a.now(),
-		Target: facts.Target, Seen: facts.Seen, Private: facts.Private, TargetSeen: facts.TargetSeen, TargetPublic: facts.TargetPublic, Args: full}
+		Target: facts.Target, Seen: facts.Seen, Private: facts.Private, TargetSeen: facts.TargetSeen, TargetPublic: facts.TargetPublic, Args: full, Reach: reach, PrivateOwners: owners, PrivateKnown: ownersKnown}
 	if t, ok := a.mcpRT().tools.Tool(a.githubMCPURL(), tool); ok {
 		r.Description = t.Description
 	}
@@ -1362,7 +1378,7 @@ func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, 
 				}
 				id, ch = x.ID, make(chan askAnswer, 1)
 				rt.reads[id] = append(rt.reads[id], ch)
-				waiting = "Waiting for you in bento: allow " + a.callerWord(caller) + " to read " + x.Object()
+				waiting = "Waiting for you in bento: allow " + a.callerWord(caller) + " to " + x.Act()
 			}
 		}
 	}); err != nil {
@@ -1391,6 +1407,48 @@ func (a *App) checkGitHubRead(ctx context.Context, caller core.ID, tool string, 
 	case <-a.closing.Done():
 		return errClosing
 	}
+}
+
+func (a *App) privateOwners(ctx context.Context) (map[string]int, bool) {
+	r := a.mcpRT()
+	r.mu.Lock()
+	if r.ownersRead {
+		owners := r.owners
+		r.mu.Unlock()
+		return owners, true
+	}
+	r.mu.Unlock()
+	token := a.currentToken()
+	if token == "" {
+		return nil, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	owners, err := a.client(token).PrivateRepos(ctx)
+	if err != nil {
+		return nil, false
+	}
+	r.mu.Lock()
+	r.owners, r.ownersRead = owners, true
+	r.mu.Unlock()
+	return owners, true
+}
+
+func (a *App) searchFound(caller core.ID, tool string, f mcp.Found, now time.Time) {
+	noun := core.GitHubRead{Repo: core.EveryOtherRepo, Area: mcp.AreaOf(tool), Tool: tool}.Noun()
+	a.apply(now, core.AddNotice{Notice: core.Notice{
+		Title:     a.callerWord(caller) + " searched " + noun + " on GitHub and found private ones",
+		Body:      core.SearchFoundWords(f.Private, f.Public),
+		Open:      core.FocusPane{PaneID: caller},
+		OpenLabel: "Show Tab",
+	}})
+}
+
+func searchReach(c mcp.Call) string {
+	if !mcp.SearchTool(c.Tool.Name) || c.Qualified {
+		return ""
+	}
+	return c.Reach
 }
 
 var errReadRefused = errors.New("the user didn't allow it")
@@ -1450,7 +1508,7 @@ func (a *App) readFacts(ctx context.Context, repo, main string) core.GitHubRead 
 			out.Target = r.String()
 		}
 	}
-	if repo == "" || repo == core.EveryOtherRepo {
+	if repo == "" || repo == core.EveryOtherRepo || strings.HasSuffix(repo, "/*") {
 		return out
 	}
 	out.Private, out.Seen = a.repoPrivate(ctx, repo)

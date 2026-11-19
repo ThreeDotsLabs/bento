@@ -412,7 +412,7 @@ func carry(o, raw ApprovalItem, keepSuggestion bool) ApprovalItem {
 		o.Proposed = map[string]string{ChangeParamValue: o.Param(ChangeParamOld)}
 	}
 	it := raw
-	it.ID, it.Off, it.OffWhy, it.Replaces = o.ID, o.Off, o.OffWhy, ""
+	it.ID, it.Off, it.OffWhy, it.Alone, it.Replaces = o.ID, o.Off, o.OffWhy, o.Alone, ""
 	if raw.TickWhy != "" && o.TickWhy == "" {
 		it.Off, it.OffWhy = true, raw.TickWhy
 	}

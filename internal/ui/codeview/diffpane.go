@@ -109,6 +109,9 @@ type DiffPane struct {
 	live         liveState
 	Find         diffFind
 	TextSel      textSelection
+	caret        readCaret
+	caretKeys    int
+	caretSaid    string
 	fresh        []bool
 	freshCount   int
 	onlyNew      bool
@@ -164,6 +167,7 @@ type DiffPane struct {
 	rowMenu  menus.Menu
 	MenuRow  int
 	menuSide core.ThreadSide
+	menuCol  int
 
 	ScrollX int
 	maxCols int
@@ -174,8 +178,9 @@ type DiffPane struct {
 	ScrollTo core.ID
 	BackTo   DiffBack
 
-	Edit diffEdit
-	nav  diffNav
+	Edit   diffEdit
+	shared *diffEdit
+	nav    diffNav
 
 	src     uiview.DiffSrc
 	Seg     string
@@ -275,9 +280,11 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	v.editInput(u, gtx, wt)
 	if v.Md.Shown && v.doc == nil {
 		v.readOnlyKeys(u, gtx, sel)
+	} else if !v.editable(u) {
+		v.caretInput(u, gtx, sel)
 	}
 	v.navSession(u, gtx, wt, sel)
-	d, loaded = v.Edit.current(u, d, loaded)
+	d, loaded = v.ed().current(u, d, loaded)
 	if v.prev.Clicked(gtx) {
 		v.StepHunk(-1)
 	}
@@ -315,10 +322,10 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		if u.Texts != nil {
 			v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, scope, sel, hunkKey(d))
 		}
-		if v.Edit.rowsOK {
-			v.Text, v.TextOK = v.Edit.lines, true
+		if v.ed().rowsOK {
+			v.Text, v.TextOK = v.ed().lines, true
 		}
-		own := v.Edit.rowsOK && (v.Edit.edited || strings.HasPrefix(v.key, v.viewKey(wt.ID, sel)+"\x00") && v.Edit.builtOK && v.Edit.rowsVer == v.Edit.builtVer)
+		own := v.ed().rowsOK && (v.ed().edited || strings.HasPrefix(v.key, v.viewKey(wt.ID, sel)+"\x00") && v.ed().builtOK && v.ed().rowsVer == v.ed().builtVer)
 		if v.onlyNewBtn.Clicked(gtx) {
 			v.onlyNew = !v.onlyNew
 		}
@@ -331,7 +338,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		busy := (c.Open && c.Path == sel) || v.sel.active || v.TextSel.On || v.TextSel.dragging || v.Md.TextSel.On || v.Md.TextSel.dragging
 		if !own && strings.HasPrefix(v.key, v.viewKey(wt.ID, sel)+"\x00") && v.liveHoldBack(u, gtx, sel, hunkKey(d), busy) {
 			d = v.Diff
-			v.Edit.rowsOK = false
+			v.ed().rowsOK = false
 			if u.Texts != nil {
 				v.Text, v.TextOK = u.Texts.DiffText(wt.ID, pr, branch, scope, sel, hunkKey(d))
 			}
@@ -347,7 +354,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		oldFirst := v.List.List.Position.First
 		if own && v.buildKey(wt.ID, sel, d) != v.key {
 			v.editReveal(d, v.Rows)
-		} else if v.Edit.reveal {
+		} else if v.ed().reveal {
 			v.editReveal(d, nil)
 		}
 		rebuild := v.buildKey(wt.ID, sel, d) != v.key
@@ -364,7 +371,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 			}
 			v.readSetup(wt, sel, content, quiet, v.fileMark(u, wt, sel) == core.Reviewed)
 		}
-		v.Edit.builtOK, v.Edit.builtVer, v.Edit.edited = v.Edit.rowsOK, v.Edit.rowsVer, false
+		v.ed().builtOK, v.ed().builtVer, v.ed().edited = v.ed().rowsOK, v.ed().rowsVer, false
 		switch {
 		case own && hunkKey(d) != v.live.hunks:
 			v.live.hunks, v.live.pending, v.live.waiting = hunkKey(d), "", false
@@ -421,7 +428,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 						v.readWhole(u, gtx, wt)
 					}
 					return u.EmptyHint(gtx, v.kind.words+": Jump to Source opens it.")
-				case len(d.Hunks) == 0 && !(v.Edit.touched && v.Edit.builtOK):
+				case len(d.Hunks) == 0 && !(v.ed().touched && v.ed().builtOK):
 					v.readWhole(u, gtx, wt)
 					return u.EmptyHint(gtx, "No changes in "+path.Base(sel)+".")
 				case v.Md.On && v.canRender(u, sel):
@@ -976,6 +983,7 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 				menus.MenuItem{Id: "diff-copy-line", Label: "Copy Line", Action: func() { u.SetPendingCopy(text) }},
 				menus.Separator(),
 			)
+			items = append(items, v.lookupMenuItems(u, wt.ID, sel, side, *l)...)
 		}
 	}
 	items = append(items, v.revertMenuItems(u, wt, sel)...)
@@ -1109,7 +1117,7 @@ func (v *DiffPane) Build(wt core.ID, sel string, d gitdiff.FileDiff) {
 	v.builtUnified, v.builtScope = v.Unified, v.scope.Range()
 	v.Rows = v.Rows[:0]
 	v.Hover, v.sel, v.MenuRow = -1, lineSelection{}, -1
-	if !sameView || !v.Edit.rowsOK {
+	if !sameView || !v.ed().rowsOK {
 		v.ScrollX = 0
 	}
 	v.maxCols = 0
@@ -1464,8 +1472,8 @@ func (v *DiffPane) handlePointer(u *CodeView, gtx layout.Context, wt core.Worktr
 func (v *DiffPane) readDragRow(u *CodeView, gtx layout.Context, wt core.Worktree, sel string, width int) {
 	i := -1
 	switch {
-	case v.Edit.dragging:
-		i = v.Edit.pressRow
+	case v.ed().dragging:
+		i = v.ed().pressRow
 	case v.TextSel.dragging:
 		i = v.TextSel.lastRow
 	case v.sel.active:
@@ -1524,7 +1532,10 @@ func (v *DiffPane) readRowPointer(u *CodeView, gtx layout.Context, wt core.Workt
 		case pointer.Press:
 			side, inNumbers := sideAt(e.Position.X)
 			if e.Buttons == pointer.ButtonSecondary {
-				v.MenuRow, v.menuSide = i, side
+				v.MenuRow, v.menuSide, v.menuCol = i, side, -1
+				if l, _ := v.Rows[i].LineOn(side, v.Unified); l != nil && !inNumbers {
+					v.menuCol = v.colAt(l.Text, v.wrappedX(l, textX(e.Position.X, side), e.Position.Y))
+				}
 				gtx.Execute(op.InvalidateCmd{})
 				continue
 			}
@@ -1535,14 +1546,17 @@ func (v *DiffPane) readRowPointer(u *CodeView, gtx layout.Context, wt core.Workt
 			if !inNumbers {
 				if l != nil && e.Modifiers.Contain(key.ModCommand) {
 					col := v.colAt(l.Text, v.wrappedX(l, textX(e.Position.X, side), e.Position.Y))
-					if v.Edit.takes(side, l) {
+					if v.ed().takes(side, l) {
 						v.editPress(u, gtx, i, l, col, 0)
 					}
 					v.navPress(u, gtx, wt.ID, sel, l, col)
-				} else if v.Edit.takes(side, l) {
+				} else if v.ed().takes(side, l) {
 					v.editPress(u, gtx, i, l, v.colAt(l.Text, v.wrappedX(l, textX(e.Position.X, side), e.Position.Y)), e.Modifiers)
 				} else if l != nil {
-					v.pressText(i, side, l, v.wrappedX(l, textX(e.Position.X, side), e.Position.Y), gtx.Now)
+					x := v.wrappedX(l, textX(e.Position.X, side), e.Position.Y)
+					v.pressText(i, side, l, x, gtx.Now)
+					v.placeCaret(sel, side, l, v.colAt(l.Text, x))
+					gtx.Execute(key.FocusCmd{Tag: &v.caretKeys})
 				} else {
 					v.TextSel = textSelection{}
 				}
@@ -1554,7 +1568,7 @@ func (v *DiffPane) readRowPointer(u *CodeView, gtx layout.Context, wt core.Workt
 			}
 			v.sel = lineSelection{active: true, side: side, from: i, to: i}
 		case pointer.Drag:
-			if v.Edit.dragging && v.Edit.pressRow == i {
+			if v.ed().dragging && v.ed().pressRow == i {
 				x := textX(e.Position.X, core.SideNew)
 				if to := rowAt(e.Position.Y); to == i {
 					l, _ := v.Rows[i].LineOn(core.SideNew, v.Unified)
@@ -1584,8 +1598,8 @@ func (v *DiffPane) readRowPointer(u *CodeView, gtx layout.Context, wt core.Workt
 				v.sel.to = to
 			}
 		case pointer.Release:
-			if v.Edit.dragging && v.Edit.pressRow == i {
-				v.Edit.dragging = false
+			if v.ed().dragging && v.ed().pressRow == i {
+				v.ed().dragging = false
 				continue
 			}
 			if v.TextSel.dragging && v.TextSel.lastRow == i {
@@ -1776,7 +1790,7 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 	}
 	x := v.textInset(gtx)
 	v.textW = max(rect.Dx()-x, 0)
-	if v.Edit.takes(side, l) {
+	if v.ed().takes(side, l) {
 		textCursor(gtx, image.Rectangle{Min: image.Pt(x, 0), Max: rect.Size()})
 	}
 	if v.Wrap {
@@ -1796,6 +1810,7 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 	v.drawText(u, tgtx, l.Text, v.ScrollX)
 	v.drawCurrentHit(u, gtx, i, side, l, rect.Dy())
 	v.drawCarets(gtx, side, l, rect.Dy(), 0)
+	v.drawReadCaret(gtx, side, l, rect.Dy(), 0)
 	st.Pop()
 }
 
@@ -1848,6 +1863,7 @@ func (v *DiffPane) drawWrapped(u *CodeView, gtx layout.Context, i int, side core
 			end = x0 + w
 		}
 		v.drawCarets(gtx, side, l, h, end)
+		v.drawReadCaret(gtx, side, l, h, end)
 		st.Pop()
 		clipSt.Pop()
 	}
@@ -2049,7 +2065,7 @@ func (u *CodeView) StrokeRoundRect(gtx layout.Context, size image.Point, c color
 }
 
 func (v *DiffPane) sourcePlace() (line, col int) {
-	if e := &v.Edit; e.ready() && e.St.Focused {
+	if e := v.ed(); e.ready() && e.St.Focused {
 		c := e.St.Caret()
 		return c.Line + 1, c.Col
 	}

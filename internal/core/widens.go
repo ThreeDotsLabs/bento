@@ -35,6 +35,9 @@ func (s *State) itemLoosens(it ApprovalItem) bool {
 }
 
 func ReadWidens(r GitHubRead) bool {
+	if r.Across() {
+		return r.ReachesPrivate()
+	}
 	return r.Target != "" && !strings.EqualFold(r.Repo, r.Target)
 }
 

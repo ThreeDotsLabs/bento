@@ -145,6 +145,7 @@ func (u *ShipView) ShipPRBody(gtx layout.Context, c *ShipCtx, it core.ApprovalIt
 	u.NoteDrawn(c.Card.ID, it.ID, "body", f.Body.Text())
 	f.Title.ReadOnly, f.Body.ReadOnly, f.Base.Ed.ReadOnly, f.Reviewers.Ed.ReadOnly = !editable, !editable, !editable, !editable
 	u.prShipClicks(gtx, f, c, it)
+	u.prPageClicks(gtx, f, c, editable)
 	if editable {
 		if f.Base.Update(gtx) {
 			gtx.Execute(key.FocusCmd{Tag: &f.Title})
@@ -158,7 +159,7 @@ func (u *ShipView) ShipPRBody(gtx layout.Context, c *ShipCtx, it core.ApprovalIt
 				break
 			}
 			if _, ok := ev.(widget.SubmitEvent); ok {
-				f.TitleReturn(gtx)
+				f.Ship.page.title = false
 			}
 		}
 	}
@@ -169,16 +170,7 @@ func (u *ShipView) ShipPRBody(gtx layout.Context, c *ShipCtx, it core.ApprovalIt
 	if !editable {
 		gtx = gtx.Disabled()
 	}
-	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Area(uiview.StepSecID(it.RefOf(), "route"), func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, prWindowWidth(gtx))
-			return u.prRoute(gtx, f, c.Wt, note)
-		})),
-		kit.Vspace(theme.Pad),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.shipPRColumns(gtx, f, c)
-		}),
-	)
+	dims := u.shipPRPage(gtx, f, c, it, editable, note)
 	if editable {
 		u.prShipWrite(f, c.Card, it)
 	}
@@ -254,72 +246,6 @@ func (u *ShipView) prBaseOptions(wt core.Worktree) []string {
 		add(pr.HeadRef)
 	}
 	return opts
-}
-
-func (u *ShipView) shipPRColumns(gtx layout.Context, f *PrForm, c *ShipCtx) layout.Dimensions {
-	width := min(gtx.Constraints.Max.X, prWindowWidth(gtx))
-	gtx.Constraints.Max.X = width
-	descH := u.prShipDescHeight(gtx, f, width)
-	text := u.Area(uiview.StepSecID(core.RefOpenPR, "text"), func(gtx layout.Context) layout.Dimensions {
-		return u.prText(gtx, f, c.Wt, descH)
-	})
-	if width < gtx.Dp(prOneColumn) {
-		sections := u.prShipSections(f, c.Wt)
-		children := make([]layout.FlexChild, 0, 2*len(sections))
-		for _, s := range sections {
-			s := s
-			children = append(children, kit.Vspace(18), layout.Rigid(s))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(text),
-			layout.Rigid(u.Area(uiview.StepSecID(core.RefOpenPR, "holds"), func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			})),
-		)
-	}
-	side := gtx.Dp(prFactsWidth)
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Right: prTextInset}.Layout(gtx, text)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
-			sections := u.prShipSections(f, c.Wt)
-			children := make([]layout.FlexChild, 0, 2*len(sections))
-			for i, s := range sections {
-				if i > 0 {
-					children = append(children, kit.Vspace(18))
-				}
-				children = append(children, layout.Rigid(s))
-			}
-			return layout.Inset{Left: 20}.Layout(gtx, u.Area(uiview.StepSecID(core.RefOpenPR, "holds"), func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			}))
-		}),
-	)
-}
-
-func (u *ShipView) prShipDescHeight(gtx layout.Context, f *PrForm, width int) int {
-	lo, hi := gtx.Dp(160), gtx.Dp(520)
-	text := strings.TrimSpace(f.Body.Text())
-	if text == "" {
-		return lo
-	}
-	inner := width - gtx.Dp(prFactsWidth) - 2*gtx.Dp(prTextInset) - 2*gtx.Dp(prCardPad)
-	if width < gtx.Dp(prOneColumn) {
-		inner = width - 2*gtx.Dp(prCardPad)
-	}
-	if f.Ship.measured.width == inner && f.Ship.measured.text == text {
-		return f.Ship.measured.h
-	}
-	m := op.Record(gtx.Ops)
-	mgtx := gtx
-	mgtx.Constraints = layout.Constraints{Max: image.Pt(max(inner, 1), gtx.Dp(4000))}
-	d := u.Markdown(mgtx, "create-pr-body:preview", text, nil)
-	m.Stop()
-	h := min(max(d.Size.Y+2*gtx.Dp(prCardPad)+gtx.Dp(56), lo), hi)
-	f.Ship.measured.width, f.Ship.measured.text, f.Ship.measured.h = inner, text, h
-	return h
 }
 
 func (u *ShipView) prShipSections(f *PrForm, wt core.Worktree) []layout.Widget {
@@ -475,6 +401,14 @@ func (u *ShipView) prShipSourceLine(gtx layout.Context, f *PrForm, wt core.Workt
 }
 
 func (u *ShipView) prShipCompare(gtx layout.Context, f *PrForm) layout.Dimensions {
+	return u.prShipCompareIn(gtx, f, false)
+}
+
+func (u *ShipView) prShipCompareStacked(gtx layout.Context, f *PrForm) layout.Dimensions {
+	return u.prShipCompareIn(gtx, f, true)
+}
+
+func (u *ShipView) prShipCompareIn(gtx layout.Context, f *PrForm, stacked bool) layout.Dimensions {
 	card, it, ok := u.shipPRRow(f)
 	if !ok {
 		return layout.Dimensions{}
@@ -499,7 +433,11 @@ func (u *ShipView) prShipCompare(gtx layout.Context, f *PrForm) layout.Dimension
 	side := func(id, head, title string, titleMarked bool, chunks []string, marks []bool, list *widget.List) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			list.Axis = layout.Vertical
-			return u.FieldFrame(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
+			frame := u.FieldFrame
+			if stacked {
+				frame = u.fitFrame
+			}
+			return frame(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
 				return u.Area(id, func(gtx layout.Context) layout.Dimensions {
 					items := 2 + len(chunks)
 					return u.MaterialList(gtx, list, items, func(gtx layout.Context, i int) layout.Dimensions {
@@ -525,7 +463,7 @@ func (u *ShipView) prShipCompare(gtx layout.Context, f *PrForm) layout.Dimension
 							}
 							n := i - 2
 							return u.compareMarked(gtx, fmt.Sprintf("%s:%d", id, n), marks[n], func(gtx layout.Context) layout.Dimensions {
-								return u.Markdown(gtx, fmt.Sprintf("%s:md:%d", id, n), chunks[n], nil)
+								return u.Markdown(gtx, fmt.Sprintf("%s:md:%d", id, n), chunks[n], u.formLinks(f))
 							})
 						})
 					})
@@ -534,35 +472,55 @@ func (u *ShipView) prShipCompare(gtx layout.Context, f *PrForm) layout.Dimension
 		}
 	}
 	titleDiffers := strings.TrimSpace(it.Param("title")) != strings.TrimSpace(theirs("title"))
+	mineSide := side("pr-compare:mine", "Yours", it.Param("title"), titleDiffers, mineChunks, mineMarks, &s.mineList)
+	theirSide := side("pr-compare:theirs", whose, theirs("title"), titleDiffers, theirChunks, theirMarks, &s.theirList)
+	sides := layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Flexed(1, mineSide),
+			kit.Hspace(theme.Pad),
+			layout.Flexed(1, theirSide),
+		)
+	})
+	if stacked {
+		sides = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(mineSide),
+				kit.Vspace(theme.Pad),
+				layout.Rigid(theirSide),
+			)
+		})
+	}
+	answers := func(gtx layout.Context) layout.Dimensions {
+		if !card.Open() {
+			return layout.Dimensions{}
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Marked: what differs. Yours ships unless you take the other.")
+				l.MaxLines = 2
+				return u.Area("pr-compare:note", l.Layout)(gtx)
+			}),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &s.keepMine, "btn:pr-compare-keep-mine", "Keep Mine", false)
+			}),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &s.useThis, "btn:pr-compare-use-this", "Use This", false)
+			}),
+		)
+	}
+	if stacked {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(answers),
+			kit.Vspace(theme.Pad),
+			sides,
+		)
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-				layout.Flexed(1, side("pr-compare:mine", "Yours", it.Param("title"), titleDiffers, mineChunks, mineMarks, &s.mineList)),
-				kit.Hspace(theme.Pad),
-				layout.Flexed(1, side("pr-compare:theirs", whose, theirs("title"), titleDiffers, theirChunks, theirMarks, &s.theirList)),
-			)
-		}),
+		sides,
 		kit.Vspace(theme.Pad),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !card.Open() {
-				return layout.Dimensions{}
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Marked: what differs. Yours ships unless you take the other.")
-					l.MaxLines = 2
-					return u.Area("pr-compare:note", l.Layout)(gtx)
-				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &s.keepMine, "btn:pr-compare-keep-mine", "Keep Mine", false)
-				}),
-				kit.Hspace(theme.Pad),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &s.useThis, "btn:pr-compare-use-this", "Use This", false)
-				}),
-			)
-		}),
+		layout.Rigid(answers),
 	)
 }
 

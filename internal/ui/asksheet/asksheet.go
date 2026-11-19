@@ -77,6 +77,7 @@ type Row struct {
 	Tick          *widget.Bool
 	Mark          Mark
 	Caution       bool
+	Any           bool
 	Click         *widget.Clickable
 	Field         layout.Widget
 	Check         Check
@@ -131,7 +132,10 @@ type Sheet struct {
 	firstRow                          int
 	Shrink                            int
 	col                               Column
+	footY                             int
 }
+
+func (s *Sheet) MoreLit() string { return s.moreMenu.LitID() }
 
 const (
 	PadX      unit.Dp = 18
@@ -224,6 +228,7 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 	}
 	if foot {
 		y += gap
+		s.footY = y
 		place(footC, footD)
 	}
 	if len(a.Then) > 0 {
@@ -592,6 +597,9 @@ func value(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool) layo
 			f, fp, size = fontMonoMedium, theme.FontMono, theme.TextSizeMono
 		}
 		pre := dim
+		if r.Any {
+			return m.Area(id+":any", anyPart(m, fp, size, r.Value))(gtx)
+		}
 		val := func(gtx layout.Context) layout.Dimensions {
 			if r.Prefix == "" {
 				return para(m, f, size, ink, r.Value)(gtx)
@@ -949,6 +957,7 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 		s.moreMenu.Area.Activation = pointer.ButtonPrimary
 		s.moreMenu.Leftward = true
 		s.moreMenu.Width = 420
+		s.moreMenu.Lift = s.footY + gtx.Dp(PadTop)
 		s.moreMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
 			return m.Ringed(gtx, &s.arrow, r, func(gtx layout.Context) layout.Dimensions {
 				return s.arrow.Layout(gtx, kit.Labelled(sheet+":more", func(gtx layout.Context) layout.Dimensions {
@@ -975,6 +984,18 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 		m.Strokes.Rrect(gtx, image.Rect(0, 0, ld.Size.X+aw, h), r, 1, theme.BorderLight)
 	}
 	return layout.Dimensions{Size: image.Pt(ld.Size.X+aw, h), Baseline: ld.Baseline}
+}
+
+func anyPart(m *menus.Menus, f font.Font, size unit.Sp, words string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = 0
+		macro := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: 6, Right: 6, Top: 1, Bottom: 2}.Layout(gtx, m.Label(f, size, theme.Caution, words).Layout)
+		call := macro.Stop()
+		call.Add(gtx.Ops)
+		m.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(4), 1, theme.Caution)
+		return dims
+	}
 }
 
 func paintRRect(gtx layout.Context, rr clip.RRect, c color.NRGBA) {

@@ -34,6 +34,8 @@ func (a GitHubArea) Label() string {
 		return "Security alerts"
 	case AreaDiscussions:
 		return "Discussions"
+	case AreaAccount:
+		return "Your account and people"
 	}
 	return string(a)
 }
@@ -52,6 +54,8 @@ func (a GitHubArea) Reading() string {
 		return "the security alerts"
 	case AreaDiscussions:
 		return "the discussions"
+	case AreaAccount:
+		return "your account and people"
 	}
 	return string(a)
 }
@@ -82,6 +86,8 @@ func (a GitHubArea) What() string {
 		return "code scanning, Dependabot and secret scanning alerts"
 	case AreaDiscussions:
 		return "discussions and their comments"
+	case AreaAccount:
+		return "your account, its teams, and people on GitHub"
 	}
 	return string(a)
 }
@@ -96,6 +102,15 @@ const (
 
 const EveryOtherRepo = "*"
 
+const SearchesRow = "searches"
+
+func rowFor(repo string) string {
+	if repo == EveryOtherRepo || repo == "" {
+		return SearchesRow
+	}
+	return repo
+}
+
 type GitHubGrantRow struct {
 	Repo  string                     `json:"repo"`
 	Areas map[GitHubArea]GrantAnswer `json:"areas,omitempty"`
@@ -103,6 +118,8 @@ type GitHubGrantRow struct {
 
 func (r GitHubGrantRow) Matches(repo string) bool {
 	switch {
+	case r.Repo == SearchesRow:
+		return repo == EveryOtherRepo || repo == ""
 	case r.Repo == EveryOtherRepo:
 		return true
 	case strings.HasSuffix(r.Repo, "/*"):
@@ -126,34 +143,39 @@ func (g GitHubGrant) covers(repo string, area GitHubArea, number int) bool {
 
 func (g GitHubGrant) Words() string {
 	switch {
+	case g.Across():
+		return g.acrossWords()
 	case g.Area == "":
-		return "everything readable in " + g.Repo
+		return "everything readable in " + RepoWords(g.Repo)
 	case g.Number > 0:
-		return g.Area.One() + " #" + strconv.Itoa(g.Number) + " of " + g.Repo
+		return g.Area.One() + " #" + strconv.Itoa(g.Number) + " of " + RepoWords(g.Repo)
 	}
-	return g.Area.Reading() + " of " + g.Repo
+	return g.Area.Reading() + " of " + RepoWords(g.Repo)
 }
 
 type GitHubRead struct {
-	ID           ID         `json:"id"`
-	Caller       ID         `json:"caller"`
-	SpaceID      ID         `json:"spaceId,omitempty"`
-	WorktreeID   ID         `json:"worktreeId,omitempty"`
-	Repo         string     `json:"repo"`
-	Area         GitHubArea `json:"area"`
-	What         string     `json:"what"`
-	Number       int        `json:"number,omitempty"`
-	Tool         string     `json:"tool,omitempty"`
-	At           time.Time  `json:"at"`
-	Target       string     `json:"target,omitempty"`
-	Seen         bool       `json:"seen,omitempty"`
-	Private      bool       `json:"private,omitempty"`
-	TargetSeen   bool       `json:"targetSeen,omitempty"`
-	TargetPublic bool       `json:"targetPublic,omitempty"`
-	CallGone     bool       `json:"callGone,omitempty"`
-	Args         string     `json:"args,omitempty"`
-	Description  string     `json:"description,omitempty"`
-	Asks         string     `json:"asks,omitempty"`
+	ID            ID             `json:"id"`
+	Caller        ID             `json:"caller"`
+	SpaceID       ID             `json:"spaceId,omitempty"`
+	WorktreeID    ID             `json:"worktreeId,omitempty"`
+	Repo          string         `json:"repo"`
+	Area          GitHubArea     `json:"area"`
+	What          string         `json:"what"`
+	Number        int            `json:"number,omitempty"`
+	Tool          string         `json:"tool,omitempty"`
+	At            time.Time      `json:"at"`
+	Target        string         `json:"target,omitempty"`
+	Seen          bool           `json:"seen,omitempty"`
+	Private       bool           `json:"private,omitempty"`
+	TargetSeen    bool           `json:"targetSeen,omitempty"`
+	TargetPublic  bool           `json:"targetPublic,omitempty"`
+	CallGone      bool           `json:"callGone,omitempty"`
+	Args          string         `json:"args,omitempty"`
+	Description   string         `json:"description,omitempty"`
+	Asks          string         `json:"asks,omitempty"`
+	Reach         string         `json:"reach,omitempty"`
+	PrivateOwners map[string]int `json:"privateOwners,omitempty"`
+	PrivateKnown  bool           `json:"privateKnown,omitempty"`
 }
 
 func (s *State) GitHubAskWhy(r GitHubRead) string {
@@ -162,7 +184,7 @@ func (s *State) GitHubAskWhy(r GitHubRead) string {
 		if sp, ok := s.Space(r.SpaceID); ok {
 			space = sp.Name
 		}
-		return space + "'s reads say " + r.Area.Reading() + " of " + r.Repo + " ask"
+		return space + "'s reads say " + readGrantOf(r, MuchArea, time.Time{}).Words() + " ask"
 	}
 	switch {
 	case r.Leaks():
@@ -171,6 +193,8 @@ func (s *State) GitHubAskWhy(r GitHubRead) string {
 		return "it searches across GitHub"
 	case r.Repo == EveryOtherRepo || r.Repo == "":
 		return "it searches across GitHub, past this space's repositories"
+	case strings.HasSuffix(r.Repo, "/*"):
+		return "it searches " + RepoWords(r.Repo) + ", private ones included"
 	case !r.Seen:
 		return "bento hasn't read whether " + r.Repo + " is public"
 	case !r.Private:
@@ -186,6 +210,9 @@ func (r GitHubRead) Leaks() bool {
 }
 
 func (r GitHubRead) Object() string {
+	if r.Across() || r.Query() != "" {
+		return r.acrossObject()
+	}
 	if r.Number > 0 {
 		return r.Area.One() + " #" + strconv.Itoa(r.Number) + " of " + r.Repo
 	}
@@ -412,7 +439,7 @@ func (a *applier) applyGitHubGrants(cmd Command) error {
 			return NotFoundError{"space", c.SpaceID}
 		}
 		for _, r := range c.Rows {
-			if r.Repo != EveryOtherRepo && !strings.Contains(r.Repo, "/") {
+			if r.Repo != EveryOtherRepo && r.Repo != SearchesRow && !strings.Contains(r.Repo, "/") {
 				return ValidationError{"a row is owner/name, owner/*, or every other repository, not " + r.Repo}
 			}
 		}
@@ -472,6 +499,7 @@ func gitHubGrantRef(worktree, caller ID, g GitHubGrant) GrantRef {
 }
 
 func allowInSpace(sp *Space, repo string, area GitHubArea) {
+	repo = rowFor(repo)
 	for i, r := range sp.GitHub {
 		if strings.EqualFold(r.Repo, repo) {
 			if sp.GitHub[i].Areas == nil {

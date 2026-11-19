@@ -52,6 +52,9 @@ type Launch struct {
 	CodexMCP           []string
 	CodexConfig        []string
 	CodexMCPOriginals  []string
+	UserSession        bool
+	OwnSettings        string
+	NoSettings         bool
 	Restricted         bool
 	ProjectFiles       core.FilesAccess
 }
@@ -176,6 +179,7 @@ func (l Launch) claudeArgs() []string {
 	mcp, channel := l.mcpAndChannel()
 	var args []string
 	switch {
+	case l.UserSession:
 	case l.ForkFrom != "":
 		args = append(args, "--resume", l.ForkFrom, "--fork-session", "--session-id", l.SessionID)
 	case l.Resume:
@@ -183,7 +187,9 @@ func (l Launch) claudeArgs() []string {
 	default:
 		args = append(args, "--session-id", l.SessionID)
 	}
-	args = append(args, "--settings", l.Settings())
+	if !l.NoSettings {
+		args = append(args, "--settings", l.Settings())
+	}
 	if l.PermissionMode != "" && !l.Resume {
 		args = append(args, "--permission-mode", l.PermissionMode)
 	}
@@ -205,7 +211,7 @@ func (l Launch) MCPLeftOut() bool {
 	if !l.ManagedMCP || l.Kind() == core.AgentCodex {
 		return false
 	}
-	return l.MCPConfig != "" || l.Channel != "" && IsBareClaude(l.Command)
+	return l.MCPConfig != "" || l.Channel != "" && IsClaudeCommand(l.Command)
 }
 
 func (l Launch) CodexOverrides() []string {
@@ -290,7 +296,7 @@ func CanFork(kind core.AgentKind, command string, helper bool) bool {
 	case kind == core.AgentCodex:
 		return CanControlSession(Launch{AgentKind: core.AgentCodex, Command: command})
 	}
-	return IsBareClaude(command)
+	return IsClaudeCommand(command)
 }
 
 func IsBareClaude(command string) bool {
@@ -307,7 +313,11 @@ func (l Launch) Settings() string {
 	}
 	report := postCommand(HookStatusLine)
 	cmd := report
-	if user := l.userStatusLine(); user != "" {
+	user := l.userStatusLine()
+	if own := statusLineOf(l.OwnSettings); own != "" {
+		user = own
+	}
+	if user != "" {
 		cmd = "__bento_in=$(cat); printf '%s' \"$__bento_in\" | " + report + "; printf '%s' \"$__bento_in\" | " + user
 	}
 	settings := map[string]any{
@@ -320,6 +330,11 @@ func (l Launch) Settings() string {
 	}
 	if plainTheme(l.userTheme()) {
 		settings["theme"] = "auto"
+	}
+	if l.OwnSettings != "" {
+		if merged, err := mergeSettings(l.OwnSettings, settings); err == nil {
+			settings = merged
+		}
 	}
 	b, _ := json.Marshal(settings)
 	return string(b)

@@ -41,7 +41,7 @@ func (v *DiffPane) syncPlaces(u *CodeView, wt core.ID, sel string, d gitdiff.Fil
 		}
 		return
 	}
-	editing := v.Edit.ready() && !rendered
+	editing := v.ed().ready() && !rendered
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\x00%s\x00%s\x00%d\x00%t\x00%d\x00%t\x00%d\x00%s", wt, sel, ctx.Kind, ctx.PR, v.TextOK, len(v.Text), rendered, len(v.Md.oldText), hunkKey(d))
 	for _, t := range p.threads {
@@ -70,8 +70,8 @@ func (p *threadPlaces) place(v *DiffPane, d gitdiff.FileDiff, ctx core.ThreadCon
 		span := t.End - t.Start
 		pl := threadPlace{}
 		if editing && t.Side != core.SideOld {
-			if et, ok := v.Edit.St.threads[t.ID]; ok && !et.outdated {
-				if first, last, ok := v.Edit.St.threadLines(t.ID); ok {
+			if et, ok := v.ed().St.threads[t.ID]; ok && !et.outdated {
+				if first, last, ok := v.ed().St.threadLines(t.ID); ok {
 					pl = threadPlace{side: core.SideNew, start: first + 1, end: last + 1}
 				}
 			}

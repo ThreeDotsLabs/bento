@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -56,6 +57,7 @@ func CanBackgroundToolResults(kind core.AgentKind) bool {
 
 type NativeLaunch struct {
 	Program string
+	Own     []string
 	Args    []string
 	Env     []string
 	Bare    bool
@@ -87,6 +89,13 @@ func (claudeProvider) Configure(l Launch) NativeLaunch {
 	n := NativeLaunch{Program: l.Command, Bare: IsBareClaude(l.Command)}
 	if n.Bare {
 		if strings.TrimSpace(l.Command) == "claude" {
+			n.Program = ResolveClaude(l.Files)
+		}
+		n.Args = l.claudeArgs()
+	} else if program, own, ok := ClaudeWithArgs(l.Command); ok {
+		l, own = l.WithOwnArgs(own)
+		n.Bare, n.Program, n.Own = true, program, own
+		if program == "claude" {
 			n.Program = ResolveClaude(l.Files)
 		}
 		n.Args = l.claudeArgs()
@@ -178,9 +187,9 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
 	line := n.Program
 	if n.Bare {
-		inv.Program, inv.Args = n.Program, n.Args
+		inv.Program, inv.Own, inv.Args = n.Program, n.Own, n.Args
 		line = shellQuote(n.Program)
-		for _, arg := range n.Args {
+		for _, arg := range append(slices.Clone(n.Own), n.Args...) {
 			line += " " + shellQuote(arg)
 		}
 	} else if fields := strings.Fields(l.Command); len(fields) > 0 {

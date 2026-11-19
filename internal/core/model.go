@@ -23,6 +23,7 @@ type State struct {
 
 	Sidebar         Sidebar             `json:"sidebar"`
 	RightSidebar    RightSidebar        `json:"rightSidebar,omitzero"`
+	ShipStepsWidth  int                 `json:"shipStepsWidth,omitempty"`
 	ToolWindows     []ToolWindowPlace   `json:"toolWindows,omitempty"`
 	OpenToolWindows []string            `json:"openToolWindows"`
 	Settings        Settings            `json:"settings"`
@@ -32,6 +33,7 @@ type State struct {
 	UsageTabRev     uint64              `json:"-"`
 	Sandboxing      SandboxSettings     `json:"sandboxing,omitzero"`
 	ScriptAsks      []ScriptAsk         `json:"-"`
+	GitAsks         []GitAsk            `json:"-"`
 
 	Recent []RecentTab `json:"recent,omitempty"`
 
@@ -205,6 +207,7 @@ type Settings struct {
 	ResumePrompt         string                `json:"resumePrompt,omitempty"`
 	NoShellRerun         bool                  `json:"noShellRerun,omitempty"`
 	ShellIntegrationOff  bool                  `json:"shellIntegrationOff,omitempty"`
+	TypedAgentsPlain     bool                  `json:"typedAgentsPlain,omitempty"`
 	NoLocalCommands      bool                  `json:"noLocalCommands,omitempty"`
 	NoCommandLog         bool                  `json:"noCommandLog,omitempty"`
 	RemoveForeground     bool                  `json:"removeForeground,omitempty"`
@@ -252,6 +255,7 @@ type Settings struct {
 	AgentsNotOffered     []string              `json:"agentsNotOffered,omitempty"`
 	AccountsMigrated     bool                  `json:"accountsMigrated,omitempty"`
 	AgentsAskSaid        bool                  `json:"agentsAskSaid,omitempty"`
+	OldHooksSaid         bool                  `json:"oldHooksSaid,omitempty"`
 }
 
 const (
@@ -362,6 +366,7 @@ type Notice struct {
 	TabIDs           []ID
 	Hidden           bool
 	Held             bool
+	Left             time.Duration
 	AtOnce           *AtOnceRun
 	Reason, ReasonBy string
 	Rows             []NoticeRow
@@ -495,6 +500,7 @@ type Pane struct {
 	Starting               AgentStart        `json:"-"`
 	LastStart              AgentStart        `json:"-"`
 	SandboxPick            *SandboxType      `json:"sandboxPick,omitempty"`
+	MainGit                MainGitAnswer     `json:"mainGit,omitempty"`
 	LeftInSandbox          *LeftConversation `json:"leftInSandbox,omitempty"`
 	AgentPick              string            `json:"agentPick,omitempty"`
 	AgentRan               AgentKind         `json:"agentRan,omitempty"`

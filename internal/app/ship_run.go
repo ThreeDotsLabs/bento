@@ -644,7 +644,7 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 		t := it.Param("remote") + "/" + it.Param("branch")
 		d.Title = "Push to " + t
 		if it.Step.Force {
-			d.Title = fmt.Sprintf("Overwrite %s on %s", plural(len(it.Step.Overwrites), "commit", "commits"), t)
+			d.Title = "Force push to " + t
 		}
 		switch {
 		case it.Param("remote") == "" || it.Param("branch") == "":

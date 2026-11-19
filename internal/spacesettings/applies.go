@@ -1,6 +1,7 @@
 package spacesettings
 
 import (
+	"maps"
 	"path/filepath"
 	"strings"
 
@@ -41,10 +42,20 @@ var gitRows = []string{"sandbox.git", "sandbox.worktrees", "worktree.path", "wor
 
 var runsTypes = []core.SandboxType{core.SandboxNone, core.SandboxMac, core.SandboxDocker, core.SandboxVM}
 
+var askRows = map[string]map[core.SandboxType]string{
+	"sandbox.main-checkout": {
+		core.SandboxNone: "Not available · with no sandbox, git writes in the main checkout as you do",
+		core.SandboxMac:  "Not available · the Mac sandbox lets git write in the main checkout without asking; config and hooks stay read-only",
+	},
+}
+
 func NotIn(key string) map[core.SandboxType]string {
 	r, ok := Find(key)
 	if !ok {
 		return nil
+	}
+	if why, ok := askRows[r.Key]; ok {
+		return maps.Clone(why)
 	}
 	out := map[core.SandboxType]string{}
 	if why, ok := containRows[r.Key]; ok {

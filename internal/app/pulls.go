@@ -470,8 +470,7 @@ func gradeChecks(ctx context.Context, c github.API, repo github.Repo, prs []gith
 	}
 	for i := range prs {
 		if cs, ok := graded[prs[i].Number]; ok {
-			prs[i].ChecksSummary = github.SummariseChecks(cs)
-			prs[i].Failed, prs[i].FailedWeak = github.FailedChecks(cs)
+			github.GradeChecks(&prs[i], cs)
 		}
 	}
 }
@@ -628,14 +627,40 @@ func (a *App) setPRWaits(spaceID core.ID, prs []github.PR) {
 			if pr.HeadRef != w.Branch || !pr.Open() {
 				continue
 			}
-			wait := core.PRWait{Number: pr.Number, Title: pr.Title, Head: pr.HeadOID}
-			wait.Failed, wait.ChecksUnread = pr.WaitFailed()
-			wait.Weak = pr.WaitWeak()
-			waits[w.ID] = wait
+			waits[w.ID] = prWaitOf(pr)
 			break
 		}
 	}
 	a.apply(a.now(), core.SetPRWaits{SpaceID: spaceID, Waits: waits})
+}
+
+func prWaitOf(pr github.PR) core.PRWait {
+	w := core.PRWait{Number: pr.Number, Title: pr.Title, Head: pr.HeadOID}
+	w.Failed, w.ChecksUnread = pr.WaitFailed()
+	w.Weak = pr.WaitWeak()
+	return w
+}
+
+func (a *App) prWaitFromDetail(spaceID core.ID, d github.Detail) {
+	sp, ok := a.State.Space(spaceID)
+	if !ok || !d.PR.Open() {
+		return
+	}
+	waits := map[core.ID]core.PRWait{}
+	changed := false
+	for _, w := range sp.Worktrees {
+		was, had := a.State.PRWaits[w.ID]
+		if !had {
+			continue
+		}
+		if w.Branch == d.PR.HeadRef && was.Number == d.PR.Number {
+			was, changed = prWaitOf(d.PR), true
+		}
+		waits[w.ID] = was
+	}
+	if changed {
+		a.apply(a.now(), core.SetPRWaits{SpaceID: spaceID, Waits: waits})
+	}
 }
 
 func (a *App) openPRWorktrees(spaceID core.ID) []core.Worktree {
@@ -765,6 +790,9 @@ func (a *App) refreshPRDetail(wt core.ID, number int) {
 			}
 			stale := err == nil && e.changesFor != d.PR.HeadOID
 			a.pulls.mu.Unlock()
+			if err == nil {
+				a.prWaitFromDetail(sp.ID, d)
+			}
 			a.prDetailRead(sp.ID, number, err)
 			if err == nil {
 				a.checkShipMergeHead(sp.ID, number, d)

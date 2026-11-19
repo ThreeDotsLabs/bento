@@ -728,10 +728,14 @@ func (u *UI) NestedWorktrees(sp *core.Space, kept []*core.Worktree, wts []*core.
 
 func (u *UI) overviewShipCtx(gtx layout.Context, f *windowview.OvShipFrame, wt core.Worktree, card core.ApprovalCard) *shipview.ShipCtx {
 	c, _ := f.Ctx.(*shipview.ShipCtx)
-	if c == nil || f.Frame != u.frameN || c.Card.ID != card.ID || c.Card.Proposal != card.Proposal || c.Wt.ID != wt.ID {
-		c, f.Frame = u.NewShipCtx(gtx, wt, card, ""), u.frameN
+	if c == nil {
+		c = &shipview.ShipCtx{}
 		f.Ctx = c
+	} else if f.Frame == u.frameN && c.Card.ID == card.ID && c.Card.Proposal == card.Proposal && c.Wt.ID == wt.ID {
+		return c
 	}
+	u.FillShipCtx(c, gtx, wt, card, "")
+	f.Frame = u.frameN
 	return c
 }
 

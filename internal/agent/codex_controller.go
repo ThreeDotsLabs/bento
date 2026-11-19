@@ -131,3 +131,20 @@ func CodexConfigHome(l Launch) string {
 	}
 	return filepath.Clean(source)
 }
+
+func CodexControllable(args []string) bool {
+	native, _, err := codexProfileArguments(args)
+	if err != nil {
+		return false
+	}
+	_, err = CodexNativeOverrides(native)
+	return err == nil
+}
+
+func CodexCommandLine(args []string) string {
+	line := "codex"
+	for _, a := range args {
+		line += " " + shellQuote(a)
+	}
+	return line
+}

@@ -98,10 +98,7 @@ type prShip struct {
 	row, synced         map[string]string
 	comparing           bool
 	compare             widget.Clickable
+	page                prPageEdit
 	keepMine, useThis   widget.Clickable
 	mineList, theirList widget.List
-	measured            struct {
-		width, h int
-		text     string
-	}
 }

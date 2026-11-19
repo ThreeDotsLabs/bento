@@ -93,8 +93,8 @@ func (u *ShipView) GitHubRefusesWhy(card core.ApprovalCard) string {
 				return fmt.Sprintf("GitHub refuses the merge of #%d now: %s", m.n, strings.TrimSuffix(kit.LowerFirst(st.Line), "."))
 			}
 		case core.KindReview:
-			if it.Param(core.ReviewParamEvent) == "APPROVE" && u.ReviewOfOwnPR(it) {
-				return "GitHub refuses an approval of your own pull request " + uiview.PostNumber(atoiOf(it.Param("number"))) + ": pick Comment or Request changes on its row"
+			if it.Param(core.ReviewParamEvent) != "COMMENT" && u.ReviewOfOwnPR(it) {
+				return "GitHub refuses an approval or a request for changes on your own pull request " + uiview.PostNumber(atoiOf(it.Param("number"))) + ": pick Comment on its row"
 			}
 		}
 	}

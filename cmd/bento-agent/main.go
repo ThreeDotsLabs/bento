@@ -24,13 +24,20 @@ func main() {
 		os.Exit(clipboard(name, args))
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|hook <event>|statusline|key|whoami|prepare|firewall|version")
+		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|statusline|key|whoami|prepare|firewall|version")
 		os.Exit(2)
 	}
 	var err error
 	switch args[0] {
 	case "codex-controlled":
 		err = agent.RunControlledCodexFromEnv(files.OS{}, args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr)
+	case "typed-agent":
+		if len(args) < 2 || args[1] != "claude" && args[1] != "codex" {
+			err = fmt.Errorf("usage: bento-agent typed-agent claude|codex [arguments]")
+			break
+		}
+		dir, _ := os.Getwd()
+		err = agent.RunTyped(args[1], args[2:], agent.TypedRun{Files: files.OS{}, Environ: os.Environ(), Dir: dir})
 	case "agent", "shell", "verify":
 		err = start(args[0], realEnv{}, syscallExec)
 	case "hook":

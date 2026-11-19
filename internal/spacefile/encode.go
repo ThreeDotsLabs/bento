@@ -100,6 +100,9 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 	if sb.Home != core.HomeLive {
 		out["home"] = str(word(homeWords, sb.Home))
 	}
+	if sb.MainCheckout != core.MainCheckoutAsks {
+		out["main-checkout"] = str(word(mainWords, sb.MainCheckout))
+	}
 	if sb.Skills != core.SkillsRead {
 		out["skills"] = str(word(skillsWords, sb.Skills))
 	}

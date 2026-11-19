@@ -27,6 +27,7 @@ type SetRow struct {
 	GreyW   layout.Widget
 	NoTag   bool
 	Tag     layout.Widget
+	Indent  bool
 }
 
 const LabelWidth = unit.Dp(176)

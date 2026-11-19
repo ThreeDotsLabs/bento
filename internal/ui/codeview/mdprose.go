@@ -258,8 +258,10 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 			case link == "" || open == nil:
 			case strings.HasPrefix(link, mdPathLink):
 				u.OpenDocPath(strings.TrimPrefix(link, mdPathLink))
+				u.MdRef().followed = u.MdRef().frame
 			default:
 				open(link)
+				u.MdRef().followed = u.MdRef().frame
 			}
 		}
 	}

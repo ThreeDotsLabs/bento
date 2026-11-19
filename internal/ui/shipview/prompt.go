@@ -337,11 +337,17 @@ func (u *ShipView) promptMuchIn(gtx layout.Context, p *uiview.PromptDraw, label 
 			labels[i] = "Only #" + strconv.Itoa(r.Number)
 		case core.MuchArea:
 			labels[i] = r.Area.Label() + " of " + r.Repo
+			if r.Across() {
+				labels[i] = uiview.UpperFirst(r.Noun()) + " searches"
+			}
 			if gtx.Constraints.Max.X < gtx.Dp(promptNarrow) {
 				labels[i] = r.Area.Label()
 			}
 		case core.MuchRepo:
 			labels[i] = "Everything in it"
+			if r.Across() {
+				labels[i] = "Every search"
+			}
 		}
 		if m == p.Much {
 			on = i

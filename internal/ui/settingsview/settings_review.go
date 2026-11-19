@@ -174,6 +174,25 @@ func (u *SettingsView) SegmentedTips(gtx layout.Context, size kit.ButtonSize, id
 	})
 }
 
+func (u *SettingsView) SegmentedOff(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels, ids, offs []string, on int) layout.Dimensions {
+	look := uiview.SegLookOf(size)
+	segH := u.SegHeight(gtx, look)
+	children := make([]layout.FlexChild, len(btns))
+	for i := range btns {
+		children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if i < len(offs) && offs[i] != "" {
+				return u.Tipped(gtx, "tooltip:"+id+":"+ids[i], offs[i], u.Area(id+":"+ids[i]+":disabled", func(gtx layout.Context) layout.Dimensions {
+					return u.segmentFace(gtx, look, segH, labels[i], i == on, theme.TextFaint, false, false)
+				}))
+			}
+			return u.Segment(gtx, look, segH, id, btns, labels, ids, i, on)
+		})
+	}
+	return u.SegTrackOf(gtx, look, id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	})
+}
+
 func (u *SettingsView) SegTrackOf(gtx layout.Context, look uiview.SegLook, id string, row layout.Widget) layout.Dimensions {
 	cell := gtx.Constraints.Min
 	gtx.Constraints.Min = image.Point{}
@@ -254,25 +273,33 @@ func SegmentOn() color.NRGBA {
 func (u *SettingsView) Segment(gtx layout.Context, look uiview.SegLook, height int, id string, btns []*widget.Clickable, labels, ids []string, i, on int) layout.Dimensions {
 	return btns[i].Layout(gtx, kit.LabelledBox(id+":"+ids[i], func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(i == on).Add(gtx.Ops)
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				return u.SegFace(gtx, look, i == on, u.Held(btns[i], id+":"+ids[i]), btns[i].Hovered())
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				c, font := theme.TextDim, theme.FontUIMedium
-				if look.Text == theme.TextSizeSmall {
-					font = theme.FontUI
-				}
-				if i == on {
-					c, font = theme.Text, theme.FontUIBold
-				}
-				return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(0, height)
-					return layout.Center.Layout(gtx, u.Label(font, look.Text, c, labels[i]).Layout)
-				})
-			},
-		)
+		ink := theme.TextDim
+		if i == on {
+			ink = theme.Text
+		}
+		return u.segmentFace(gtx, look, height, labels[i], i == on, ink, u.Held(btns[i], id+":"+ids[i]), btns[i].Hovered())
 	}))
+}
+
+func (u *SettingsView) segmentFace(gtx layout.Context, look uiview.SegLook, height int, label string, on bool, ink color.NRGBA, held, over bool) layout.Dimensions {
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return u.SegFace(gtx, look, on, held, over)
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			font := theme.FontUIMedium
+			if look.Text == theme.TextSizeSmall {
+				font = theme.FontUI
+			}
+			if on {
+				font = theme.FontUIBold
+			}
+			return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Pt(0, height)
+				return layout.Center.Layout(gtx, u.Label(font, look.Text, ink, label).Layout)
+			})
+		},
+	)
 }
 
 func (u *SettingsView) reviewPage(gtx layout.Context) layout.Dimensions {

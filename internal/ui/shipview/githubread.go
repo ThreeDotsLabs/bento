@@ -12,6 +12,8 @@ func ReadFactsLines(r core.GitHubRead) (shows, where string, amber bool) {
 		shows = "Reading " + article(r.Area.One()) + " " + r.Area.One() + " shows its " + r.Area.What() + "."
 	}
 	switch {
+	case r.Across():
+		return shows, r.WhereWords(""), r.ReachesPrivate()
 	case r.Leaks():
 		return shows, r.Repo + " is private; this work goes to " + r.Target + ", which is public: text read here could end up in its pull request. Nothing is picked: choose what you mean.", true
 	case !r.Seen:

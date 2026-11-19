@@ -20,16 +20,16 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-const shipTreeWidth = 360
-
 type ShipChanges struct {
 	tree                CommitView
 	Ship                ShipTree
 	home                uiview.HomeKind
 	src                 uiview.DiffShip
 	at, atGen           int
+	own                 map[string]*ownEdit
 	pending             string
 	thread              core.ID
+	edge                shipStepsEdge
 	Card                core.ID
 	message             stepMessage
 	reword              string
@@ -174,7 +174,9 @@ func (u *ShipView) shipChangesBody(gtx layout.Context, c *ShipCtx) layout.Dimens
 	size := gtx.Constraints.Max
 	gtx.Constraints = layout.Exact(size)
 	kit.FillRect(gtx, size, theme.Bg)
-	treeW := min(gtx.Dp(shipTreeWidth), size.X*2/5)
+	sc.edge.update(u, gtx, size.X)
+	treeW := u.shipStepsWidth(gtx, size.X)
+	defer sc.edge.layout(gtx, treeW, size.Y)
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(treeW, size.Y))
@@ -194,7 +196,7 @@ func (u *ShipView) shipChangesBody(gtx layout.Context, c *ShipCtx) layout.Dimens
 				sc.replyFocus, sc.replyHad = false, c.ag.PaneID
 				return u.ReplyTerminal(gtx, c.ag, focus)
 			}
-			st, picked := shipPicked(c.Card, sc.StepSel)
+			st, picked := shipPickedIn(c.listSteps(), sc.StepSel)
 			if picked && st.it.Kind != core.KindCommit {
 				return u.shipStepPane(gtx, c, st)
 			}
@@ -304,6 +306,7 @@ func (sc *ShipChanges) file(u *ShipView) *uiview.ShipFile {
 func (u *ShipView) shipSrcOf(c *ShipCtx, sc *ShipChanges, f *uiview.ShipFile) uiview.DiffSrc {
 	sc.src.F = *f
 	sc.src.File = u.shipFileOf(c.Wt, c.read, f)
+	u.shipEditOf(c, sc, f)
 	return uiview.DiffSrc{Path: f.File.Path, Branch: f.Src == SrcScope, Scope: f.Scope, Ship: &sc.src}
 }
 
@@ -893,7 +896,14 @@ func shipPicked(card core.ApprovalCard, key string) (shipStepRef, bool) {
 	if key == "" {
 		return shipStepRef{}, false
 	}
-	for _, st := range shipListSteps(card) {
+	return shipPickedIn(shipListSteps(card), key)
+}
+
+func shipPickedIn(steps []shipStepRef, key string) (shipStepRef, bool) {
+	if key == "" {
+		return shipStepRef{}, false
+	}
+	for _, st := range steps {
 		if st.key == key && st.row {
 			return st, true
 		}
@@ -909,12 +919,39 @@ func (u *ShipView) shipStepPane(gtx layout.Context, c *ShipCtx, st shipStepRef) 
 	l := &c.St.stepsList[k]
 	l.Axis = layout.Vertical
 	kit.Fill(gtx, theme.Bg)
+	head, rest := u.shipStepParts(gtx, c, *st.it)
+	indent := 0
 	return u.Area("ship:step-view:"+st.it.RefOf(), func(gtx layout.Context) layout.Dimensions {
-		return u.MaterialList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
-			return layout.Inset{Left: 28, Right: 28, Top: 6, Bottom: 28}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.shipStep(gtx, c, st.n, *st.it)
-			})
-		})
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 28, Right: 28, Top: 20, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							d := u.StepNumber(gtx, st.n, theme.TextDim)
+							indent = d.Size.X + gtx.Dp(10)
+							return d
+						}),
+						kit.Hspace(10),
+						layout.Flexed(1, head),
+					)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if l.Position.First == 0 && l.Position.Offset <= 0 {
+					return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 1)}
+				}
+				return kit.Hline(theme.Border)(gtx)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return u.MaterialList(gtx, l, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+					in := layout.Inset{Left: 28, Right: 28, Bottom: 28}
+					in.Left += gtx.Metric.PxToDp(indent)
+					return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rest...)
+					})
+				})
+			}),
+		)
 	})(gtx)
 }
 

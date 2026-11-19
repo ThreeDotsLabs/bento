@@ -45,6 +45,9 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	}
 	if sb.Git == core.GitCommit {
 		out = append(out, Loosening{Line: "Git: can commit", Short: "Git can commit", Opt: OptGit})
+		if sb.Type.Containers() && sb.MainCheckout == core.MainCheckoutAllowed {
+			out = append(out, Loosening{Line: "Git: writes in the main checkout without asking", Short: "Main checkout git writable", Opt: OptGit, Grant: core.GrantMainCheckout, Value: string(core.MainCheckoutAllowed)})
+		}
 	}
 	switch sb.Worktrees {
 	case core.WorktreesRead:
@@ -63,11 +66,11 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 		if m.ReadOnly {
 			mode = "read-only"
 		}
-		out = append(out, Loosening{Line: fmt.Sprintf("Folder %s, %s", m.Source, mode), Short: "Folder " + path.Base(m.Source), Opt: OptSetup, Grant: core.GrantMount, Value: MountValue(m)})
+		out = append(out, Loosening{Line: fmt.Sprintf("Folder: %s, %s", m.Source, mode), Short: "Folder " + path.Base(m.Source), Opt: OptSetup, Grant: core.GrantMount, Value: MountValue(m)})
 	}
 	for _, c := range sb.Caches {
 		if c.Strategy == core.CacheMac && !c.Off {
-			out = append(out, Loosening{Line: "Your Mac's own " + c.Name + " cache, writable", Short: "Mac's " + c.Name + " cache", Opt: OptCaches, Grant: core.GrantCacheMac, Value: c.Name})
+			out = append(out, Loosening{Line: "Cache: your Mac's own " + c.Name + " cache, writable", Short: "Mac's " + c.Name + " cache", Opt: OptCaches, Grant: core.GrantCacheMac, Value: c.Name})
 		}
 	}
 	if sb.Type == core.SandboxMac {
@@ -83,7 +86,7 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 		out = append(out, Loosening{Line: "GPU: the engine host's GPU devices", Short: "GPU", Opt: OptGPU})
 	}
 	if sb.Image.Dockerfile != "" && sb.Type.Containers() {
-		out = append(out, Loosening{Line: "Image built from " + sb.Image.Dockerfile, Short: "Own image", Opt: OptImage, Grant: core.GrantImage, Value: image})
+		out = append(out, Loosening{Line: "Image: built from " + sb.Image.Dockerfile, Short: "Own image", Opt: OptImage, Grant: core.GrantImage, Value: image})
 	}
 	for _, cmd := range Commands(sb) {
 		out = append(out, Loosening{Line: "Runs on your Mac: " + firstLine(cmd), Short: "Commands on your Mac", Opt: commandOpt(sb, cmd), Grant: core.GrantCommand, Value: cmd})
@@ -94,7 +97,7 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 func extraLine(x string) string {
 	switch x {
 	case core.ExtraGPU:
-		return "The GPU (Metal)"
+		return "GPU: the Mac's GPU (Metal)"
 	case core.ExtraWebKit:
 		return "WebKit: its pages load outside the network setting"
 	case core.ExtraTerminals:

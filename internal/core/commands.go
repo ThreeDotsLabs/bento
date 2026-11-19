@@ -207,6 +207,8 @@ type SetSidebarWidth struct{ Width int }
 
 type SetSpacesHeight struct{ Height int }
 
+type SetShipStepsWidth struct{ Width int }
+
 type SetRightSidebarWidth struct{ Width int }
 
 type SetRightTopHeight struct{ Height int }
@@ -449,6 +451,7 @@ func (SetOpenToolWindows) isCommand()      {}
 func (SetSidebarWidth) isCommand()         {}
 func (SetSpacesHeight) isCommand()         {}
 func (SetRightSidebarWidth) isCommand()    {}
+func (SetShipStepsWidth) isCommand()       {}
 func (SetRightTopHeight) isCommand()       {}
 func (SetToolWindowLayout) isCommand()     {}
 func (SetKeymapPreset) isCommand()         {}

@@ -718,7 +718,7 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 								return note(gtx)
 							}
 							u.GithubPaste(gtx, &c.Editor, &c.preview)
-							return u.WriteOrPreview(gtx, "composer", &c.preview, c.Editor.Text(), note)
+							return u.WriteOrPreview(gtx, "composer", &c.preview, c.Editor.Text(), note, func(link string) { u.OpenLink(wt, link) })
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

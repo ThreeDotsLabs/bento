@@ -3,11 +3,11 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
+	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,8 +15,6 @@ import (
 )
 
 const HookCommandSuffix = " hook"
-
-var InstalledHookEvents = append([]string{"SessionStart"}, HookEvents...)
 
 func UserSettingsPath(fsys files.FS) (string, error) {
 	dir := fsys.Getenv("CLAUDE_CONFIG_DIR")
@@ -30,119 +28,37 @@ func UserSettingsPath(fsys files.FS) (string, error) {
 	return filepath.Join(dir, "settings.json"), nil
 }
 
-func InstallHooks(fsys files.FS, path, binary string) (bool, error) {
-	settings, err := readSettings(fsys, path)
-	if err != nil {
-		return false, err
+func OldHooks(fsys files.FS, path string) string {
+	b, err := fsys.ReadFile(path)
+	if err != nil || len(bytes.TrimSpace(b)) == 0 {
+		return ""
+	}
+	var settings map[string]any
+	if json.Unmarshal(b, &settings) != nil {
+		return ""
 	}
 	hooks, _ := settings["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
-	}
-	command := binary + HookCommandSuffix
-	changed := false
-	for _, ev := range InstalledHookEvents {
+	for _, ev := range slices.Sorted(maps.Keys(hooks)) {
 		entries, _ := hooks[ev].([]any)
-		if hasOurHook(entries) {
-			continue
-		}
-		entries = append(entries, map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": command}},
-		})
-		hooks[ev] = entries
-		changed = true
-	}
-	if !changed {
-		return false, nil
-	}
-	settings["hooks"] = hooks
-	return true, writeSettings(fsys, path, settings)
-}
-
-func UninstallHooks(fsys files.FS, path string) (bool, error) {
-	settings, err := readSettings(fsys, path)
-	if err != nil {
-		return false, err
-	}
-	hooks, _ := settings["hooks"].(map[string]any)
-	changed := false
-	for ev, raw := range hooks {
-		entries, _ := raw.([]any)
-		kept := make([]any, 0, len(entries))
 		for _, e := range entries {
-			if isOurHook(e) {
-				changed = true
-				continue
+			if cmd := ourHookCommand(e); cmd != "" {
+				return strings.TrimSuffix(cmd, HookCommandSuffix)
 			}
-			kept = append(kept, e)
-		}
-		if len(kept) == 0 {
-			delete(hooks, ev)
-		} else {
-			hooks[ev] = kept
 		}
 	}
-	if !changed {
-		return false, nil
-	}
-	if len(hooks) == 0 {
-		delete(settings, "hooks")
-	}
-	return true, writeSettings(fsys, path, settings)
+	return ""
 }
 
-func hasOurHook(entries []any) bool {
-	for _, e := range entries {
-		if isOurHook(e) {
-			return true
-		}
-	}
-	return false
-}
-
-func isOurHook(entry any) bool {
+func ourHookCommand(entry any) string {
 	m, _ := entry.(map[string]any)
 	inner, _ := m["hooks"].([]any)
 	for _, h := range inner {
 		hm, _ := h.(map[string]any)
 		if cmd, _ := hm["command"].(string); strings.HasSuffix(cmd, HookCommandSuffix) && strings.Contains(cmd, "bento") {
-			return true
+			return cmd
 		}
 	}
-	return false
-}
-
-func readSettings(fsys files.FS, path string) (map[string]any, error) {
-	settings := map[string]any{}
-	b, err := fsys.ReadFile(path)
-	if os.IsNotExist(err) {
-		return settings, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(bytes.TrimSpace(b)) == 0 {
-		return settings, nil
-	}
-	if err := json.Unmarshal(b, &settings); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return settings, nil
-}
-
-func writeSettings(fsys files.FS, path string, settings map[string]any) error {
-	b, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := fsys.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp := path + ".bento-tmp"
-	if err := fsys.WriteFile(tmp, append(b, '\n'), 0o644); err != nil {
-		return err
-	}
-	return fsys.Rename(tmp, path)
+	return ""
 }
 
 func RunHook(stdin io.Reader, getenv func(string) string) {

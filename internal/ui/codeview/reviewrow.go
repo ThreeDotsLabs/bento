@@ -95,10 +95,10 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 			if n <= 0 {
 				opened = "You open this pull request"
 			}
-			text := opened + ": GitHub doesn't let you approve your own pull request. It refuses the review."
+			text := opened + ": GitHub doesn't let you approve or request changes on your own pull request. It refuses this review."
 			ink := theme.Danger
-			if it.Param(core.ReviewParamEvent) != "APPROVE" {
-				text = opened + ": GitHub doesn't let you approve your own pull request, so Approve would be refused."
+			if it.Param(core.ReviewParamEvent) == "COMMENT" {
+				text = opened + ": GitHub doesn't let you approve or request changes on your own pull request, so only Comment goes."
 				ink = theme.TextDim
 			}
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, text)
@@ -173,13 +173,25 @@ func (u *CodeView) reviewVerdict(gtx layout.Context, card core.ApprovalCard, it 
 	for i, e := range core.ReviewEvents {
 		clicks[i], words[i], values[i] = &r.Event[i], e.Words, e.Event
 	}
+	var offs []string
+	if u.ReviewOfOwn(it) {
+		offs = make([]string, len(core.ReviewEvents))
+		for i, e := range core.ReviewEvents {
+			switch e.Event {
+			case "APPROVE":
+				offs[i] = "GitHub doesn't let you approve your own pull request"
+			case "REQUEST_CHANGES":
+				offs[i] = "GitHub doesn't let you request changes on your own pull request"
+			}
+		}
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Dp(58)
 			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Review").Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.SegmentedSmall(gtx, id+":event", clicks, words, values, on)
+			return u.SegmentedOff(gtx, kit.ButtonSmall, id+":event", clicks, words, values, offs, on)
 		}),
 		kit.Hspace(8),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

@@ -195,7 +195,7 @@ func (u *ShipView) CardTitle(card core.ApprovalCard) string {
 		return u.AskRequestTitle(card, name)
 	}
 	if card.MCP && n == 1 {
-		return name + " wants to call " + card.Items[0].Param(core.MCPParamServer) + " · " + card.Items[0].Param(core.MCPParamTool)
+		return name + " wants to call " + card.Items[0].Param(core.MCPParamTool) + " on " + core.MCPServerWords(card.Items[0].Param(core.MCPParamServer))
 	}
 	title, _ := u.State().CardSentence(card, u.cardWho(card), u.cardLogin())
 	return title
@@ -230,6 +230,10 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 			return
 		}
 		if card.Open() && card.Blocked() == "" && !behind && !u.Guarded(h, now) {
+			if p := u.ShipEditWaits(card); p != "" {
+				u.SayEditWaits(p)
+				return
+			}
 			u.Sink().Push(core.ApproveCard{CardID: card.ID, At: now})
 			if ask {
 				u.ApprovedOnAsk(card.ID)

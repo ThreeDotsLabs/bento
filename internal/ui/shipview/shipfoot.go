@@ -545,6 +545,6 @@ func shipCallerGone(c *ShipCtx) bool {
 }
 
 func shipNotRead(c *ShipCtx) string {
-	_, _, notRead := shipStepsRead(c.Card, c.read)
+	_, _, notRead := shipStepsRead(c.listSteps(), c.read)
 	return shipNotReadWords(notRead)
 }

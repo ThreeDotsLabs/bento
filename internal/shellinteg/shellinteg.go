@@ -28,14 +28,38 @@ func Install(fsys files.FS, dir string) error {
 		if err != nil {
 			return err
 		}
-		if have, err := fsys.ReadFile(dst); err == nil && bytes.Equal(have, want) {
+		if have, err := fsys.ReadFile(dst); err == nil && bytes.Equal(have, want) && modeOK(fsys, dst, rel) {
 			return nil
 		}
-		if err := fsys.WriteFile(dst, want, 0o644); err != nil {
+		if err := fsys.WriteFile(dst, want, modeOf(rel)); err != nil {
 			return fmt.Errorf("writing the shell integration: %w", err)
 		}
-		return nil
+		return fsys.Chmod(dst, modeOf(rel))
 	})
+}
+
+const typedFolder = "typed"
+
+func Typed(dir string) string { return filepath.Join(dir, typedFolder) }
+
+func TypedEnv(dir, helper, path string) []string {
+	typed := Typed(dir)
+	if path != "" {
+		typed += ":" + path
+	}
+	return []string{"BENTO_TYPED_AGENT=" + helper, "BENTO_TYPED_DIR=" + Typed(dir), "PATH=" + typed}
+}
+
+func modeOf(rel string) fs.FileMode {
+	if filepath.Dir(rel) == typedFolder {
+		return 0o755
+	}
+	return 0o644
+}
+
+func modeOK(fsys files.FS, dst, rel string) bool {
+	st, err := fsys.Stat(dst)
+	return err == nil && st.Mode().Perm() == modeOf(rel)
 }
 
 type Start struct {

@@ -16,6 +16,12 @@ const (
 	DefaultSidebarWidth = 260
 )
 
+const (
+	MinShipStepsWidth     = 240
+	MaxShipStepsWidth     = 900
+	DefaultShipStepsWidth = 360
+)
+
 type NotFoundError struct {
 	Kind string
 	ID   ID
@@ -54,6 +60,7 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	if err := a.apply(cmd); err != nil {
 		return nil, err
 	}
+	a.settleLoneTicks()
 	a.settleOverview()
 	a.followSeen()
 	a.prunePings()
@@ -498,12 +505,15 @@ func (a *applier) apply(cmd Command) error {
 			return nil
 		}
 		n := &a.s.Notices[i]
-		if n.Kind == CloseNoticeKind || n.Until.IsZero() {
+		if n.Until.IsZero() || n.Held == c.Hover {
 			return nil
 		}
 		n.Held = c.Hover
-		if !c.Hover && n.Until.Before(c.At.Add(NoticeLinger)) {
-			n.Until = c.At.Add(NoticeLinger)
+		if c.Hover {
+			n.Left = max(n.Until.Sub(c.At), 0)
+		} else {
+			n.Until, n.Left = c.At.Add(max(n.Left, NoticeLinger)), 0
+			a.moveCloseDeadline(*n)
 		}
 		a.emit(NoticesChanged{})
 		return nil
@@ -572,6 +582,13 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case SetSpacesHeight:
 		a.s.Sidebar.SpacesHeight = max(c.Height, 0)
+		a.emit(SettingsChanged{})
+		return nil
+	case SetShipStepsWidth:
+		if c.Width != 0 {
+			c.Width = min(max(c.Width, MinShipStepsWidth), MaxShipStepsWidth)
+		}
+		a.s.ShipStepsWidth = c.Width
 		a.emit(SettingsChanged{})
 		return nil
 	case SetRightSidebarWidth:
@@ -969,6 +986,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyConcierge(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyTypedAgents(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyDemo(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1072,6 +1092,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyBlocks(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyGitAsks(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyAgentStart(cmd); !errors.Is(err, ErrUnknownCommand) {

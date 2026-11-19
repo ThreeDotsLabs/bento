@@ -76,6 +76,12 @@ type diffEdit struct {
 	touched   bool
 	reveal    bool
 
+	ticks tickAnchors
+
+	owner   *DiffPane
+	wroteSt *EditorState
+	wroteBy *DiffPane
+
 	dragging  bool
 	pressRow  int
 	clicks    int
@@ -89,14 +95,20 @@ func (v *DiffPane) editable(u *CodeView) bool {
 }
 
 func (v *DiffPane) sourceEditable(u *CodeView) bool {
-	return v == u.DiffRef() && u.EditorSrc() != nil && v.Pr == 0 && !v.Branch && v.scope.All() &&
+	own := v == u.DiffRef() || v.src.Ship != nil && v.src.Ship.Editable
+	return own && u.EditorSrc() != nil && v.Pr == 0 && !v.Branch && v.scope.All() &&
 		!u.State().Settings.ChangesStaged
 }
 
 func (v *DiffPane) editSession(u *CodeView, gtx layout.Context, wt core.ID, sel string, on bool) {
-	e := &v.Edit
+	e := v.ed()
 	e.sessionAt = gtx.Now
 	e.tickClosing(u)
+	if e.owner != v {
+		e.owner = v
+		e.forget()
+		e.dragging = false
+	}
 	if e.St != nil && (!on || e.St.Wt != wt || e.St.Path != sel) {
 		e.close(u)
 	}
@@ -115,6 +127,13 @@ func (v *DiffPane) editSession(u *CodeView, gtx layout.Context, wt core.ID, sel 
 		}
 	}
 	st := e.St
+	if e.wroteSt != st || e.wroteBy != v {
+		e.wroteSt, e.wroteBy, st.wrote = st, v, nil
+		if s := v.src.Ship; s != nil && s.Saved != nil {
+			saved := s.Saved
+			st.wrote = func() { saved(sel) }
+		}
+	}
 	e.code.sync(u, st, gtx)
 	e.code.followSave(u, st)
 	if st.Buf != nil {
@@ -249,6 +268,17 @@ func (e *diffEdit) tickClosing(u *CodeView) {
 	})
 }
 
+func (u *CodeView) DiffEditUnsaved(wt core.ID) string {
+	for _, st := range u.DiffRef().Edit.buffers() {
+		if st.Wt == wt && (st.Dirty() || st.SavePending) {
+			return st.Path
+		}
+	}
+	return ""
+}
+
+func (u *CodeView) SaveDiffEdit() { u.saveDiffEdit() }
+
 func (u *CodeView) saveDiffEdit() {
 	if st := u.DiffRef().Edit.St; st != nil && st.Dirty() {
 		u.DiffRef().Edit.code.save(u, st)
@@ -292,6 +322,7 @@ func (e *diffEdit) current(u *CodeView, git gitdiff.FileDiff, gitLoaded bool) (g
 			e.gitKey, e.gitVer, e.gitOK = key, ver, ok && slices.Equal(side, e.lines)
 		}
 		if e.gitOK {
+			e.followTicks(u, git)
 			return git, true
 		}
 	}
@@ -315,7 +346,7 @@ func (e *diffEdit) takes(side core.ThreadSide, l *gitdiff.Line) bool {
 }
 
 func (v *DiffPane) editPress(u *CodeView, gtx layout.Context, i int, l *gitdiff.Line, col int, mods key.Modifiers) {
-	e := &v.Edit
+	e := v.ed()
 	st := e.St
 	line := l.NewNo - 1
 	pos := buffer.Pos{Line: line, Col: min(col, st.Buf.LineLen(line))}
@@ -351,7 +382,7 @@ func (v *DiffPane) editPress(u *CodeView, gtx layout.Context, i int, l *gitdiff.
 }
 
 func (v *DiffPane) editDrag(row int, x float32) {
-	e := &v.Edit
+	e := v.ed()
 	if !e.dragging || !e.ready() {
 		return
 	}
@@ -372,7 +403,7 @@ func (v *DiffPane) editDrag(row int, x float32) {
 }
 
 func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) {
-	e := &v.Edit
+	e := v.ed()
 	st := e.St
 	if st == nil {
 		return
@@ -444,7 +475,7 @@ func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) 
 }
 
 func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev key.Event) {
-	e := &v.Edit
+	e := v.ed()
 	st := e.St
 	if !e.ready() {
 		return
@@ -484,7 +515,7 @@ func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev
 }
 
 func (v *DiffPane) editReveal(d gitdiff.FileDiff, old []DiffRow) {
-	e := &v.Edit
+	e := v.ed()
 	if !e.ready() {
 		return
 	}
@@ -546,7 +577,7 @@ func (v *DiffPane) rowOfNewLine(n int) int {
 }
 
 func (v *DiffPane) followCaret() {
-	e := &v.Edit
+	e := v.ed()
 	if !e.reveal || !e.ready() {
 		return
 	}
@@ -579,7 +610,7 @@ func (v *DiffPane) followCaret() {
 }
 
 func (v *DiffPane) drawEdit(gtx layout.Context, side core.ThreadSide, l *gitdiff.Line, height int) {
-	e := &v.Edit
+	e := v.ed()
 	if !e.takes(side, l) {
 		return
 	}
@@ -613,7 +644,7 @@ func (v *DiffPane) drawEdit(gtx layout.Context, side core.ThreadSide, l *gitdiff
 }
 
 func (v *DiffPane) drawCarets(gtx layout.Context, side core.ThreadSide, l *gitdiff.Line, height, end int) {
-	e := &v.Edit
+	e := v.ed()
 	if !e.takes(side, l) || !e.St.Focused {
 		return
 	}
@@ -632,7 +663,7 @@ func (v *DiffPane) drawCarets(gtx layout.Context, side core.ThreadSide, l *gitdi
 }
 
 func (v *DiffPane) editRevert(u *CodeView, bs []int) bool {
-	e := &v.Edit
+	e := v.ed()
 	if !e.ready() || !e.St.Dirty() {
 		return false
 	}
@@ -682,7 +713,7 @@ func blockChange(h *gitdiff.Hunk, b gitdiff.Block) buffer.LineChange {
 }
 
 func (v *DiffPane) editBlocks() []int {
-	e := &v.Edit
+	e := v.ed()
 	if !e.ready() || !e.St.Focused {
 		return nil
 	}
@@ -700,15 +731,26 @@ func (v *DiffPane) editBlocks() []int {
 }
 
 func (v *DiffPane) layoutEditStrips(u *CodeView, gtx layout.Context) layout.Dimensions {
-	st := v.Edit.St
+	st := v.ed().St
 	if st == nil || st.Buf == nil || st.missing {
 		return layout.Dimensions{}
 	}
 	conflict := st.Conflict
-	dims := v.Edit.code.layoutStrips(u, gtx, st)
+	dims := v.ed().code.layoutStrips(u, gtx, st)
 	if conflict && !st.Conflict {
-		v.Edit.edited, v.Edit.reveal = true, true
+		v.ed().edited, v.ed().reveal = true, true
 		u.WakeAt(gtx.Now)
 	}
 	return dims
 }
+
+func (v *DiffPane) ed() *diffEdit {
+	if v.shared != nil {
+		return v.shared
+	}
+	return &v.Edit
+}
+
+func (v *DiffPane) ShareEdit(e *diffEdit) { v.shared = e }
+
+func (v *DiffPane) EditOf() *diffEdit { return &v.Edit }

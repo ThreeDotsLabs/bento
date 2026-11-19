@@ -61,6 +61,11 @@ func LetsOf(key, old, new string, d Direction) Lets {
 			return say("bento", "starts new shells without its startup file", "")
 		}
 		return say("bento", "starts new zsh, bash and fish shells with its startup file, which reports each command's end and exit code", "")
+	case r.Key == "terminal.typed_agents":
+		if !looser {
+			return say("bento", "runs a claude or codex you type in a shell tab exactly as typed", "")
+		}
+		return say("a claude or codex you type in a shell tab", "starts as bento's agents do: with bento's hooks and tools, behind Agent tabs can, and the space's account", "claude -p, codex exec and the like still run as typed")
 	case r.Key == "markdown.remote_images":
 		if !looser {
 			return say("bento", "no longer fetches a document's images from the web", "")

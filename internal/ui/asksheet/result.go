@@ -20,6 +20,8 @@ import (
 
 const UndoFor = "for 10 s"
 
+const DrainFrame = time.Second / 60
+
 const UndoChord = "⌘Z"
 
 type Result struct {
@@ -32,6 +34,7 @@ type Result struct {
 	UndoFor    string
 	Drains     bool
 	Left       float32
+	DrainFor   time.Duration
 	Dots       []Item
 	Small      bool
 }
@@ -90,7 +93,7 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 		}
 		if r.Drains {
 			rows = append(rows, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return drainLine(m, gtx, r.ID, r.Left)
+				return drainLine(m, gtx, r.ID, r.Left, r.DrainFor)
 			}))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -129,9 +132,13 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 						return m.ButtonWith(gtx, &s.undo, kit.CmpOr(r.UndoID, r.ID+":undo"), kit.ButtonPlain, size, chordLabel(m, Button{Label: "Undo", Chord: UndoChord}))
 					})
 				}),
-				kit.Hspace(6),
-				layout.Rigid(m.Area(r.ID+":undo-for", m.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, kit.CmpOr(r.UndoFor, UndoFor)).Layout)),
 			)
+			if !r.Drains {
+				children = append(children,
+					kit.Hspace(6),
+					layout.Rigid(m.Area(r.ID+":undo-for", m.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, kit.CmpOr(r.UndoFor, UndoFor)).Layout)),
+				)
+			}
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
@@ -171,12 +178,16 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	return dims, press
 }
 
-func drainLine(m *menus.Menus, gtx layout.Context, id string, left float32) layout.Dimensions {
+func drainLine(m *menus.Menus, gtx layout.Context, id string, left float32, over time.Duration) layout.Dimensions {
 	left = min(max(left, 0), 1)
-	if left > 0 && left < 1 {
-		kit.Tick(gtx, 250*time.Millisecond, 1)
-	}
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(2))
+	if left > 0 && left < 1 {
+		next := 250 * time.Millisecond
+		if over > 0 && size.X > 0 {
+			next = max(over/time.Duration(size.X), DrainFrame)
+		}
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(next)})
+	}
 	return m.Area(id+":drain", func(gtx layout.Context) layout.Dimensions {
 		fill := int(math.Round(float64(size.X) * float64(left)))
 		if fill > 0 {

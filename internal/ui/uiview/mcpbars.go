@@ -19,7 +19,7 @@ func JoinNonEmpty(sep string, parts ...string) string {
 }
 
 func ReadWords(r core.GitHubRead) string {
-	return "Read " + r.Area.Reading() + " of " + r.What
+	return UpperFirst(r.Act())
 }
 
 func ReadFacts(r core.GitHubRead) string {

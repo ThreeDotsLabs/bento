@@ -349,6 +349,9 @@ func (s *State) rowClause(it ApprovalItem) clause {
 		cl = clause{verb: "pull"}
 	case KindPush:
 		cl = clause{verb: "push", asWhom: true}
+		if it.Step != nil && it.Step.Force {
+			cl.verb = "force push"
+		}
 	case KindOpenPR:
 		cl = clause{verb: "open", one: "a pull request", many: "%d pull requests", asWhom: true}
 	case KindShipReply:
@@ -558,6 +561,9 @@ func (k ApprovalKind) Word() string {
 func ItemWord(it ApprovalItem) string {
 	if ch, ok := SettingChangeOf(it); ok {
 		return SettingKindWord(ch)
+	}
+	if it.Kind == KindPush && it.Step != nil && it.Step.Force {
+		return "Force push"
 	}
 	return it.Kind.Word()
 }

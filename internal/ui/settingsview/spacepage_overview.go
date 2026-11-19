@@ -223,7 +223,7 @@ func (u *SettingsView) TldrIn(p *SpacePage) spacesettings.TldrIn {
 		}
 	}
 	for _, r := range sp.GitHub {
-		if r.Repo != core.EveryOtherRepo && !strings.HasSuffix(r.Repo, "/*") {
+		if r.Repo != core.EveryOtherRepo && r.Repo != core.SearchesRow && !strings.HasSuffix(r.Repo, "/*") {
 			in.GitHubRepo = r.Repo
 			break
 		}

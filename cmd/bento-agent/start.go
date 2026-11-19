@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
@@ -59,6 +61,8 @@ func lookPath(name string, env []string) (string, error) {
 	return exec.LookPath(name)
 }
 
+var shellDir = sandbox.ShellDir
+
 func start(kind string, e env, execute execFn) error {
 	boot, err := fetchBoot(e.Getenv("BENTO_BOOT_URL"))
 	if err != nil {
@@ -100,6 +104,13 @@ func start(kind string, e env, execute execFn) error {
 			fmt.Fprintln(os.Stderr, "bento: the sudo note: "+err.Error())
 		}
 	}
+	if kind == "shell" && boot.ShellIntegration {
+		typed := shellinteg.Typed(shellDir)
+		if st, err := os.Stat(typed); err == nil && st.IsDir() {
+			path = typed + ":" + path
+			vars["BENTO_TYPED_AGENT"], vars["BENTO_TYPED_DIR"] = sandbox.Helper, typed
+		}
+	}
 	if kind == "shell" {
 		if first, _, ok := strings.Cut(path, ":"+base); ok {
 			vars["BENTO_PATH_FIRST"] = first
@@ -128,6 +139,13 @@ func start(kind string, e env, execute execFn) error {
 			return err
 		}
 		argv := agentArgv(home, configDir, boot.Agent)
+		if boot.Agent.Kind != "codex" {
+			dir, _ := os.Getwd()
+			var problem string
+			if argv, problem = agent.MergeSettingsArgs(files.OS{}, dir, argv); problem != "" {
+				fmt.Fprintln(os.Stderr, "bento: "+problem+": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status")
+			}
+		}
 		return execute(argv[0], argv, list)
 	case "shell":
 		_ = runSetup(boot.Setup, list)

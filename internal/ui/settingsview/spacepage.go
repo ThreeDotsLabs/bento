@@ -173,7 +173,7 @@ func (u *SettingsView) SetRowView(gtx layout.Context, p *SpacePage, r uiview.Set
 		items = u.ProposalChangesAt(card, p.Sp.ID, append([]string{r.Key}, r.Keys...))
 		changed = len(items) > 0
 	}
-	row := LookRow{ID: id, Label: r.Label, Control: r.Control, Line: r.Help, LineW: r.LineW, Caution: r.Caution, Grey: r.Grey, More: r.More}
+	row := LookRow{ID: id, Label: r.Label, Control: r.Control, Line: r.Help, LineW: r.LineW, Caution: r.Caution, Grey: r.Grey, More: r.More, Indent: r.Indent}
 	if r.GreyW != nil {
 		row.Grey, row.LineW = kit.CmpOr(r.Grey, " "), r.GreyW
 	}

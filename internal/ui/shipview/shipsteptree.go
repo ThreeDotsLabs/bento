@@ -21,8 +21,11 @@ type shipStepRef struct {
 }
 
 func shipListSteps(card core.ApprovalCard) []shipStepRef {
+	return appendListSteps(nil, card)
+}
+
+func appendListSteps(out []shipStepRef, card core.ApprovalCard) []shipStepRef {
 	commits := card.ShipCommits()
-	out := make([]shipStepRef, 0, len(commits)+len(card.Items))
 	for i := len(commits) - 1; i >= 0; i-- {
 		c := &commits[i]
 		if c.Pushed || !c.Approved.IsZero() {
@@ -237,8 +240,8 @@ func shipStepReviewed(st shipStepRef, read *shipReadState) bool {
 	return true
 }
 
-func shipStepsRead(card core.ApprovalCard, read *shipReadState) (reviewed, total int, notRead []string) {
-	for _, st := range shipListSteps(card) {
+func shipStepsRead(steps []shipStepRef, read *shipReadState) (reviewed, total int, notRead []string) {
+	for _, st := range steps {
 		total++
 		if shipStepReviewed(st, read) {
 			reviewed++

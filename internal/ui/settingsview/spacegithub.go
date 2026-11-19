@@ -245,6 +245,8 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 		switch {
 		case row.Repo == core.EveryOtherRepo:
 			name, why = "Every other repo", "public or private, any owner"
+		case row.Repo == core.SearchesRow:
+			name, why = "Searches across GitHub", "calls that name no repository, any words"
 		case strings.HasSuffix(row.Repo, "/*"):
 			name, why = strings.TrimSuffix(row.Repo, "*")+"…", "any other repo of this owner"
 		case own != "" && strings.EqualFold(row.Repo, own):
@@ -346,7 +348,7 @@ func (u *SettingsView) githubGrantRow(c *widget.Clickable, id, who string, g cor
 	if !g.At.IsZero() {
 		line += " · allowed " + allowedWhen(g.At, u.Now())
 	}
-	says := "Reads " + g.Words() + " on GitHub without asking"
+	says := uiview.UpperFirst(g.Doing()) + " without asking"
 	return func(gtx layout.Context) layout.Dimensions {
 		return u.GrantRowView(gtx, kit.GrantRow{Id: strings.Replace(id, "btn:", "row:", 1), RevokeID: id, Says: says, Line: line, Wider: wider, Revoke: c})
 	}

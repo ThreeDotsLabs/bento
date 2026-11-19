@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"image"
 	"slices"
 	"strings"
@@ -27,6 +28,9 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 		hint = u.NoteColour(uiview.NotInSandboxYet(u.State().AgentTypeName(kind))+" (planned): this space's agent tabs won't start while it runs in "+sp.Sandbox.Type.Name()+". Set Sandbox to On your Mac, or open "+u.State().AgentTypeName(kind)+" with ⌘T › Agent with…", theme.TextDim)
 	} else if inSandboxSays(f, v.Command) {
 		hint = u.inSandboxNote(f, v.Command)
+	}
+	if hint == nil && agent.HasOwnSettings(command) {
+		help = agent.OwnSettingsWords
 	}
 	p.NewGroup()
 	if hint != nil {

@@ -288,6 +288,8 @@ func lookDetail(card core.ApprovalCard, it core.ApprovalItem) string {
 		return it.OffWhy
 	case it.Off && it.OffWhy != "":
 		return it.OffWhy + " · ticking this ticks it again"
+	case it.Alone:
+		return uiview.UpperFirst(it.TickWhy)
 	}
 	return it.Detail
 }

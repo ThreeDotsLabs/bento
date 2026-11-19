@@ -53,6 +53,7 @@ type API interface {
 	FilesViewed(ctx context.Context, repo Repo, number int) (string, map[string]ViewedState, error)
 	MarkFileViewed(ctx context.Context, prID, path string, on bool) error
 	Private(ctx context.Context, fullName string) (bool, error)
+	PrivateRepos(ctx context.Context) (map[string]int, error)
 }
 
 var _ API = (*Client)(nil)

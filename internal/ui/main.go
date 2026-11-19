@@ -655,11 +655,27 @@ type paneView struct {
 	marked      core.ID
 	markedFaint bool
 	asked       core.ID
+	press       int
+}
+
+func (v *paneView) pressTakesKeys(u *UI, gtx layout.Context) {
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &v.press, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press && !u.OverviewInside() {
+			u.focusArea = uiview.AreaPane
+		}
+	}
+	event.Op(gtx.Ops, &v.press)
 }
 
 func (v *paneView) layout(u *UI) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		kit.Fill(gtx, theme.Bg)
+		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+		v.pressTakesKeys(u, gtx)
 		v.marked, v.markedFaint = "", false
 		tab, ok := u.state.ActiveTab()
 		if !ok || len(tab.Panes) == 0 {

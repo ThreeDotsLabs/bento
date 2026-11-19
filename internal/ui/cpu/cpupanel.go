@@ -1,12 +1,16 @@
 package cpu
 
 import (
+	"cmp"
 	"fmt"
 	"image"
+	"slices"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -20,6 +24,9 @@ import (
 const (
 	cpuPanelWidth unit.Dp = 440
 	cpuPanelRows          = 8
+	cpuListFrom           = 0.1
+	cpuRowHeight  unit.Dp = 38
+	cpuMoreHeight unit.Dp = 26
 )
 
 func (u *CPU) MacBusyStatus(gtx layout.Context, click *widget.Clickable) layout.Dimensions {
@@ -56,11 +63,11 @@ type cpuRow struct {
 	sandboxed         bool
 }
 
-func (u *CPU) cpuPanelRows() []cpuRow {
+func (u *CPU) cpuPanelRows(load perf.MacLoad) []cpuRow {
 	ranked := u.heatRanked()
-	rows := make([]cpuRow, 0, min(len(ranked), cpuPanelRows))
+	rows := make([]cpuRow, 0, len(ranked))
 	for _, r := range ranked {
-		if len(rows) == cpuPanelRows {
+		if load.Share(r.CPU) < cpuListFrom {
 			break
 		}
 		title, kind := u.terminalTitle(r.ID)
@@ -100,6 +107,7 @@ func (u *CPU) OpenCPUPanel() {
 	if u.Perf() == nil {
 		return
 	}
+	u.cpuScrollRest, u.cpuOver, u.cpuOrder = 0, false, u.cpuOrder[:0]
 	u.SetPopupList(uiview.PopupList{Kind: uiview.PopupCPU})
 }
 
@@ -109,12 +117,13 @@ func (u *CPU) LayoutCPUPanel(gtx layout.Context) {
 		u.ClosePopup()
 		return
 	}
-	rows := u.cpuPanelRows()
+	load, _ := u.Perf().Store().MacLoad()
+	rows := u.holdCPUOrder(u.cpuPanelRows(load), p.Scroll > 0 || u.cpuOver)
 	p.Entries = p.Entries[:0]
 	for _, r := range rows {
 		p.Entries = append(p.Entries, uiview.SwitcherEntry{Id: r.id, Label: r.title})
 	}
-	for len(p.Clicks) < len(rows)+1 {
+	for len(p.Clicks) < len(rows)+2 {
 		p.Clicks = append(p.Clicks, widget.Clickable{})
 	}
 	n := len(rows)
@@ -159,25 +168,87 @@ func (u *CPU) LayoutCPUPanel(gtx layout.Context) {
 			return
 		}
 	}
+	p.Scroll = kit.ScrollToShow(p.Scroll, p.Selected, cpuPanelRows, n)
+	u.cpuWheel(gtx, p, n)
 	for i := range rows {
 		if p.Clicks[i].Clicked(gtx) {
 			u.goToCPURow(rows[i])
 			return
 		}
 	}
-	openPerf := &p.Clicks[n]
+	openPerf, more := &p.Clicks[n], &p.Clicks[n+1]
 	if openPerf.Clicked(gtx) {
 		u.ClosePopup()
 		u.PushCmd(core.OpenPerformance{})
 		return
 	}
-	load, _ := u.Perf().Store().MacLoad()
+	if more.Clicked(gtx) {
+		p.Scroll = min(p.Scroll+cpuPanelRows-1, max(n-cpuPanelRows, 0))
+		p.Selected = min(max(p.Selected, p.Scroll), p.Scroll+cpuPanelRows-1)
+	}
 	inset := layout.Inset{Bottom: theme.StatusBarHeight + 6, Right: 160}
 	u.OverlayAt(gtx, layout.SE, inset, int(cpuPanelWidth), "popup:cpu", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 		event.Op(gtx.Ops, &p.Tag)
-		return u.cpuPanelBody(gtx, load, rows, openPerf)
+		return u.cpuPanelBody(gtx, load, rows, openPerf, more)
 	})
+}
+
+func (u *CPU) cpuWheel(gtx layout.Context, p *uiview.PopupList, n int) {
+	rowH := float32(gtx.Dp(cpuRowHeight))
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: &u.cpuRowsTag, Kinds: pointer.Scroll | pointer.Enter | pointer.Leave,
+			ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}})
+		if !ok {
+			break
+		}
+		e, ok := ev.(pointer.Event)
+		if !ok {
+			continue
+		}
+		switch e.Kind {
+		case pointer.Enter:
+			u.cpuOver = true
+		case pointer.Leave:
+			u.cpuOver = false
+		case pointer.Scroll:
+			if n == 0 {
+				continue
+			}
+			u.cpuScrollRest += e.Scroll.Y / rowH
+			k := int(u.cpuScrollRest)
+			u.cpuScrollRest -= float32(k)
+			p.Scroll = min(max(p.Scroll+k, 0), max(n-cpuPanelRows, 0))
+			p.Selected = min(max(p.Selected, p.Scroll), p.Scroll+cpuPanelRows-1)
+		}
+	}
+}
+
+func (u *CPU) holdCPUOrder(rows []cpuRow, hold bool) []cpuRow {
+	if hold && len(u.cpuOrder) > 0 {
+		at := make(map[string]int, len(u.cpuOrder))
+		for i, id := range u.cpuOrder {
+			at[id] = i
+		}
+		slices.SortStableFunc(rows, func(a, b cpuRow) int {
+			ia, oka := at[a.id]
+			ib, okb := at[b.id]
+			switch {
+			case oka && okb:
+				return cmp.Compare(ia, ib)
+			case oka:
+				return -1
+			case okb:
+				return 1
+			}
+			return 0
+		})
+	}
+	u.cpuOrder = u.cpuOrder[:0]
+	for _, r := range rows {
+		u.cpuOrder = append(u.cpuOrder, r.id)
+	}
+	return rows
 }
 
 func (u *CPU) goToCPURow(r cpuRow) {
@@ -196,8 +267,7 @@ func (u *CPU) goToCPURow(r cpuRow) {
 	}
 }
 
-func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow, openPerf *widget.Clickable) layout.Dimensions {
-	p := u.PopupList()
+func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow, openPerf, more *widget.Clickable) layout.Dimensions {
 	used := macPercent(load.OfMacNow()) + " · " + coresOf(load.CPU, load.Cores)
 	head, sub := "The Mac: "+used, "none of it is short of cores now"
 	if load.Busy {
@@ -216,21 +286,15 @@ func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow,
 		}),
 		u.cpuSection("In bento"),
 	}
-	inBento := 0.0
-	for i, r := range rows {
-		if !r.sandboxed {
-			inBento += r.cpu
-		}
+	if len(rows) > 0 {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ClickRow(gtx, &p.Clicks[i], "cpu-panel:"+r.id, i == p.Selected, unit.Dp(38), func(gtx layout.Context) layout.Dimensions {
-				return u.cpuPanelRow(gtx, r, load.Share(r.cpu))
-			})
+			return u.cpuPanelList(gtx, load, rows, more)
 		}))
 	}
 	if len(rows) == 0 {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 14, Right: 14, Top: 2, Bottom: 4}.Layout(gtx, kit.LabelledBox("cpu-panel:none",
-				u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No terminal uses more than 1% of a core.").Layout))
+				u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No terminal uses 0.1% of the Mac or more.").Layout))
 		}))
 	}
 	children = append(children,
@@ -245,7 +309,7 @@ func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow,
 				"bento's containers "+macPercent(load.Share(load.EngineBento))+" of the Mac", load.Share(load.Engine))
 		}))
 	}
-	rest := max(load.CPU-inBento-load.Engine-load.Bento, 0)
+	rest := max(load.CPU-load.Terminals-load.Engine-load.Bento, 0)
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.cpuPlainRow(gtx, "cpu-panel:rest", "Everything else on the Mac", "not bento's: Activity Monitor names it", load.Share(rest))
@@ -272,6 +336,70 @@ func (u *CPU) cpuSection(title string) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 2}.Layout(gtx,
 			u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, title).Layout)
+	})
+}
+
+func (u *CPU) cpuPanelList(gtx layout.Context, load perf.MacLoad, rows []cpuRow, more *widget.Clickable) layout.Dimensions {
+	p := u.PopupList()
+	first := min(p.Scroll, len(rows))
+	last := min(first+cpuPanelRows, len(rows))
+	m := op.Record(gtx.Ops)
+	kids := make([]layout.FlexChild, 0, last-first)
+	for i := first; i < last; i++ {
+		r := rows[i]
+		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.ClickRow(gtx, &p.Clicks[i], "cpu-panel:"+r.id, i == p.Selected, cpuRowHeight, func(gtx layout.Context) layout.Dimensions {
+				return u.cpuPanelRow(gtx, r, load.Share(r.cpu))
+			})
+		}))
+	}
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
+	call := m.Stop()
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &u.cpuRowsTag)
+	call.Add(gtx.Ops)
+	area.Pop()
+	below := rows[last:]
+	if len(below) == 0 {
+		return dims
+	}
+	func() {
+		defer op.Offset(image.Pt(0, dims.Size.Y)).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(dims.Size.X, gtx.Dp(cpuMoreHeight)))
+		u.cpuPanelMore(gtx, load, below, more)
+	}()
+	return layout.Dimensions{Size: image.Pt(dims.Size.X, dims.Size.Y+gtx.Dp(cpuMoreHeight))}
+}
+
+func (u *CPU) cpuPanelMore(gtx layout.Context, load perf.MacLoad, below []cpuRow, more *widget.Clickable) layout.Dimensions {
+	var sum float64
+	for _, r := range below {
+		sum += r.cpu
+	}
+	what, verb := fmt.Sprintf("%d more agents and tabs", len(below)), " use "
+	if len(below) == 1 {
+		what, verb = "1 more agent or tab", " uses "
+	}
+	use := verb + macPercent(load.Share(sum)) + " of the Mac"
+	return layout.Inset{Left: 14, Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.SW.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.QuietControl(gtx, more, "cpu-panel:more", func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min.X = gtx.Dp(14)
+								return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↓").Layout(gtx)
+							}),
+							kit.Hspace(theme.Pad),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, what).Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, use).Layout),
+						)
+					})
+				})
+			})
+		})
 	})
 }
 

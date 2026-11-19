@@ -191,7 +191,7 @@ func (u *ShipView) postRow(gtx layout.Context, p Post) layout.Dimensions {
 		body = append(body, in(u.Area(p.id+":sec:text", func(gtx layout.Context) layout.Dimensions {
 			p.ed.ReadOnly = !p.editable
 			defer u.withRowFiles(p.id+":body", p.files, p.hasFiles)()
-			return u.githubTextField(gtx, p.id+":body", p.place, &st.text, p.ed, p.editable, 120)
+			return u.githubTextField(gtx, p.id+":body", p.place, &st.text, p.ed, p.editable, 120, u.linksOf(p.wt))
 		})))
 		if p.hasFiles {
 			body = append(body, in(func(gtx layout.Context) layout.Dimensions {

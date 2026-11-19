@@ -30,6 +30,7 @@ type ShipView struct {
 	*kit.Kit
 	Host
 	ShipUnreadOut                map[core.ID]int
+	tabCtx                       ShipCtx
 	Ships                        map[core.ID]*ShipState
 	ShipSteps                    [uiview.HomeKinds]*ShipChanges
 	ShipAsks                     map[core.ID]*ShipAsk
@@ -263,6 +264,8 @@ type Host interface {
 	RuleIcon(r review.Rule) *widget.Icon
 	RuleMenu(gtx layout.Context, rule review.Rule, rest ...menus.MenuItem) []menus.MenuItem
 	SaveAllEditors()
+	DiffEditUnsaved(wt core.ID) string
+	SaveDiffEdit()
 	ScopedChanges(wt core.Worktree, src uiview.FileSource, all gitdiff.Changes, allOK bool) (gitdiff.Changes, bool)
 	SectionFields(card core.ApprovalCard, it core.ApprovalItem) []string
 	See(gtx layout.Context, h *uiview.CardHome, k uiview.HomeKind, card core.ApprovalCard, auto bool) (shown core.ApprovalCard, newer core.ApprovalCard)
@@ -315,6 +318,7 @@ type Host interface {
 	ShipMdExpectCurrent(n int)
 	ShipMdFold(id string) *uiview.MdFold
 	MdSelection(id string) string
+	MdFollowedLink() bool
 	WithPostFiles(id string, f codeview.PostFiles) func()
 	PostFile(gtx layout.Context, f codeview.PostFileView) (layout.Dimensions, bool)
 	PostFileTook(gtx layout.Context, id string) bool
@@ -406,7 +410,7 @@ type Host interface {
 	WithdrawnWords(card core.ApprovalCard) string
 	WorktreeAgent(wt core.ID) (core.Agent, bool)
 	WorktreeByID(id core.ID) (core.Worktree, bool)
-	WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget) layout.Dimensions
-	WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget) layout.Dimensions
+	WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions
+	WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions
 	WroteWords(card core.ApprovalCard, what string) string
 }

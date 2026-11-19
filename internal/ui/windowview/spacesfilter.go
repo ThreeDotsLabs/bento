@@ -94,40 +94,52 @@ func (v *spacesFilterView) hideButton(u *WindowView, gtx layout.Context, size un
 	v.hideMenu.Area.Activation = pointer.ButtonPrimary
 	v.hideMenu.Area.AbsolutePosition = true
 	v.hide.Clicked(gtx)
-	counts := u.spacesChipCounts()
-	var items []menus.MenuItem
-	lit, tip := false, ""
-	for i, k := range spacesChipKinds {
-		on := u.spacesHides(k.kind)
-		if on {
-			lit = true
-			if tip != "" {
-				tip += ", "
-			}
-			tip += fmt.Sprintf("%d %s", counts[i], k.short)
+	lit := false
+	for _, k := range spacesChipKinds {
+		lit = lit || u.spacesHides(k.kind)
+	}
+	items := func() []menus.MenuItem {
+		counts := u.spacesChipCounts()
+		var items []menus.MenuItem
+		for i, k := range spacesChipKinds {
+			on := u.spacesHides(k.kind)
+			items = append(items, menus.MenuItem{Id: "spaces-hide-" + k.id, Label: "Hide " + k.menu, Hint: kit.Plural(counts[i], "worktree", "worktrees"), Ticked: on, Action: func() {
+				if k.kind == core.WorktreeMerged {
+					u.Sink().Push(core.SetHideMergedWorktrees{On: !on})
+				} else {
+					u.Sink().Push(core.SetHideIdleWorktrees{On: !on})
+				}
+			}})
 		}
-		items = append(items, menus.MenuItem{Id: "spaces-hide-" + k.id, Label: "Hide " + k.menu, Hint: kit.Plural(counts[i], "worktree", "worktrees"), Ticked: on, Action: func() {
-			if k.kind == core.WorktreeMerged {
-				u.Sink().Push(core.SetHideMergedWorktrees{On: !on})
-			} else {
-				u.Sink().Push(core.SetHideIdleWorktrees{On: !on})
-			}
-		}})
+		return items
 	}
-	if tip == "" {
-		tip = "Hide worktrees"
-	} else {
-		tip = "Hidden: " + tip
-	}
-	return v.hideMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+	return v.hideMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		dims := u.HoverArea(gtx, &v.hideTip, func(gtx layout.Context) layout.Dimensions {
 			return u.IconButton(gtx, &v.hide, "spaces:hide", u.Icons().Filter, lit || v.hideMenu.Area.Active(), size)
 		})
 		if v.hideTip.Showing(gtx.Now) && !v.hideMenu.Area.Active() && u.Modal() == "" {
-			u.TooltipBox(gtx, "tooltip:spaces:hide", dims.Size, kit.TipBelow, 260, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip).Layout)
+			u.TooltipBox(gtx, "tooltip:spaces:hide", dims.Size, kit.TipBelow, 260, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, u.spacesHideTip()).Layout)
 		}
 		return dims
 	}, items)
+}
+
+func (u *WindowView) spacesHideTip() string {
+	counts := u.spacesChipCounts()
+	tip := ""
+	for i, k := range spacesChipKinds {
+		if !u.spacesHides(k.kind) {
+			continue
+		}
+		if tip != "" {
+			tip += ", "
+		}
+		tip += fmt.Sprintf("%d %s", counts[i], k.short)
+	}
+	if tip == "" {
+		return "Hide worktrees"
+	}
+	return "Hidden: " + tip
 }
 
 func (u *WindowView) spacesKindIcon(k core.WorktreeKind) *widget.Icon {

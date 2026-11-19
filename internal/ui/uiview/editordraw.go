@@ -10,4 +10,5 @@ type StripAction struct {
 	Busy    bool
 	Keeps   bool
 	Off     string
+	Wider   bool
 }

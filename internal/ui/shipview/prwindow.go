@@ -312,7 +312,7 @@ func (u *ShipView) prText(gtx layout.Context, f *PrForm, wt core.Worktree, descH
 	caption := func(text string) layout.FlexChild {
 		return layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, text).Layout)
 	}
-	desc := func(gtx layout.Context) layout.Dimensions { return u.prDescription(gtx, f) }
+	desc := func(gtx layout.Context) layout.Dimensions { return u.prDescription(gtx, f, wt) }
 	descChild := layout.Flexed(1, desc)
 	if descH > 0 {
 		descChild = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -357,7 +357,7 @@ func (u *ShipView) prTitleField(gtx layout.Context, f *PrForm) layout.Dimensions
 	})
 }
 
-func (u *ShipView) prDescription(gtx layout.Context, f *PrForm) layout.Dimensions {
+func (u *ShipView) prDescription(gtx layout.Context, f *PrForm, wt core.Worktree) layout.Dimensions {
 	const id = "create-pr-body"
 	wp := &f.Preview
 	if wp.Tabs[0].Clicked(gtx) {
@@ -409,7 +409,7 @@ func (u *ShipView) prDescription(gtx layout.Context, f *PrForm) layout.Dimension
 			in.Right -= material.Scrollbar(u.Th.Theme, &list.Scrollbar).Width()
 			return u.MaterialList(gtx, list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 				return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.GithubPreview(gtx, f.notePlace(), id+":preview", text)
+					return u.GithubPreview(gtx, f.notePlace(), id+":preview", text, u.LinksIn(wt))
 				})
 			})
 		})
@@ -445,13 +445,13 @@ func (u *ShipView) prDescription(gtx layout.Context, f *PrForm) layout.Dimension
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Flexed(1, mine),
 				kit.Hspace(theme.Pad),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.prOfferText(gtx, f, *offer) }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.prOfferText(gtx, f, *offer, wt) }),
 			)
 		}),
 	)
 }
 
-func (u *ShipView) prOfferText(gtx layout.Context, f *PrForm, offer core.PRDraft) layout.Dimensions {
+func (u *ShipView) prOfferText(gtx layout.Context, f *PrForm, offer core.PRDraft, wt core.Worktree) layout.Dimensions {
 	whose := "Yours, set aside"
 	if offer.By != "" {
 		whose = offer.By
@@ -479,7 +479,7 @@ func (u *ShipView) prOfferText(gtx layout.Context, f *PrForm, offer core.PRDraft
 							if strings.TrimSpace(offer.Body) == "" {
 								return layout.Dimensions{}
 							}
-							return u.Markdown(gtx, "create-pr-offer:preview", offer.Body, nil)
+							return u.Markdown(gtx, "create-pr-offer:preview", offer.Body, u.LinksIn(wt))
 						}),
 					)
 				})
