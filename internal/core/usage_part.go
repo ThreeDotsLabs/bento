@@ -99,7 +99,7 @@ func (s *State) agentUsed(account ID, lim UsageLimit, agentID ID, percent float6
 	if agentID == "" || percent <= 0 || !had || !lim.Weekly() {
 		return
 	}
-	s.whileCounts(account, lim, percent, now)
+	s.whileCounts(account, lim, agentID, percent, now)
 	series := s.latelyOf(agentID, account, lim.Key())
 	if series == nil {
 		s.UsageLately = append(s.UsageLately, UsageLately{AgentID: agentID, AccountID: account, Limit: lim.Key()})
@@ -284,6 +284,28 @@ func (s *State) CanBudget(agentID ID) (ok bool, why string) {
 	}
 	acc, has := s.PaneAccount(ag.PaneID)
 	return s.canBudgetOn(ag, acc, has)
+}
+
+func (s *State) CanBudgetNew(spaceID ID, kind AgentKind) (ok bool, why string) {
+	sp, found := s.Space(spaceID)
+	if !found {
+		return false, ""
+	}
+	acc, _, has := s.SpaceAccount(spaceID, kind)
+	if !has {
+		acc, has = s.DefaultAccount(kind)
+	}
+	if !has {
+		return false, BudgetWhyOwnSignIn
+	}
+	own := acc.Way == WayTerminal && acc.OwnSignIn && kind.Name() == AgentClaude.Name()
+	if own && !sp.Sandbox.On() {
+		return false, BudgetWhyOwnSignIn
+	}
+	if acc.Kind != AccountPlan {
+		return false, BudgetWhyPerToken
+	}
+	return true, ""
 }
 
 func (s *State) canBudgetOn(ag *Agent, acc Account, has bool) (ok bool, why string) {

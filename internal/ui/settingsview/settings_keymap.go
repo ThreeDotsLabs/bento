@@ -373,7 +373,7 @@ func (u *SettingsView) captureAtRow(gtx layout.Context, row image.Point, over bo
 	}
 	op.Offset(image.Pt(row.X-dims.Size.X-gtx.Dp(12), y)).Add(gtx.Ops)
 	box.Add(gtx.Ops)
-	op.Defer(gtx.Ops, at.Stop())
+	kit.Defer(gtx, at.Stop())
 }
 
 func (u *SettingsView) LayoutCapture(gtx layout.Context) {

@@ -108,6 +108,27 @@ func (c ApprovalCard) Suggestions() int {
 }
 
 func (c ApprovalCard) Blocked() string {
+	if why := c.BlockedAsItWas(); why != "" {
+		return why
+	}
+	if len(c.ChangedAfter) > 0 && !IsShipCaller(c.Caller) {
+		return ChangedAfterWords(c)
+	}
+	return ""
+}
+
+func ChangedAfterWords(c ApprovalCard) string {
+	return "waits for the next proposal: " + ChangedAfterWhat(c) + " changed after this one"
+}
+
+func ChangedAfterWhat(c ApprovalCard) string {
+	if n := len(c.ChangedAfter); n != 1 {
+		return strconv.Itoa(n) + " files"
+	}
+	return c.ChangedAfter[0]
+}
+
+func (c ApprovalCard) BlockedAsItWas() string {
 	if c.Revising() {
 		return RevisingBlocked
 	}
@@ -332,7 +353,7 @@ func (c ApprovalCard) shipActionWords() []string {
 			}
 			say(w)
 		case KindOpenPR:
-			say("Open PR")
+			say("Open " + it.PRWords().Short())
 		case KindShipReply, KindReply:
 			say("Reply")
 		case KindComment:
@@ -511,6 +532,7 @@ type ApproveCard struct {
 	CardID       ID
 	AllowSession bool
 	At           time.Time
+	AsItWas      bool
 }
 
 type RejectCard struct {
@@ -857,7 +879,7 @@ func (a *applier) applyCards(cmd Command) error {
 		if !card.Open() {
 			return ValidationError{"the card was already decided"}
 		}
-		if why := a.s.ShipBlocked(*card); why != "" {
+		if why := a.s.shipBlocked(*card, c.AsItWas); why != "" {
 			return ValidationError{why}
 		}
 		if card.MCP && len(card.Items) == 1 {
@@ -1199,8 +1221,10 @@ func fillOpenedNumber(card *ApprovalCard, opened ApprovalItem) {
 			continue
 		}
 		it.Params["number"] = n
-		it.Title = strings.Replace(it.Title, "Review on "+OpenedPRWords, "Review #"+n, 1)
-		it.Title = strings.Replace(it.Title, OpenedPRWords, "#"+n, 1)
+		w := it.PRWords()
+		num, _ := strconv.Atoi(n)
+		it.Title = strings.Replace(it.Title, "Review on "+OpenedPR(w), "Review "+w.Ref(num), 1)
+		it.Title = strings.Replace(it.Title, OpenedPR(w), w.Ref(num), 1)
 	}
 }
 

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"image"
 	"path"
 	"path/filepath"
@@ -25,6 +27,9 @@ type filesView struct {
 	search, locate widget.Clickable
 	add            widget.Clickable
 	spare          menus.Menu
+	refreshed      map[core.ID]time.Time
+	retry, copyErr widget.Clickable
+	selSeen        [2]selSeen
 }
 
 func (u *UI) activeWorktreeRow() (*core.Space, int, *core.Worktree, bool) {
@@ -102,44 +107,50 @@ func (v *filesView) layout(u *UI) layout.Widget {
 			if !ok {
 				return u.EmptyHint(gtx, "No worktree open.")
 			}
-			v.track(u, wt.ID)
-			u.TreeFilterInput(gtx, flt, uiview.TreeFilterNav{
-				Step: func(n int) {
-					if stepFileMatch(v.rows(u), wt.ID, &u.FilesSelFile, n) {
-						v.scrollTo = true
-					}
-				},
-				Open: func() { u.openFileMatch(v.rows(u), wt.ID, &u.FilesSelFile) },
+			return u.layoutFilesStatus(gtx, *wt, func(gtx layout.Context) layout.Dimensions {
+				return v.layoutBody(u, gtx, wt, flt)
 			})
-			rows := v.rows(u)
-			if flt.Open {
-				count, none := "", false
-				if flt.Active() && flt.Project != nil {
-					count, none = projectFilterCount(flt.Project), flt.Project.Total == 0
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return u.LayoutTreeFilter(gtx, flt, "files", uiview.AreaFiles, count, none)
-						})
-					}),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						if flt.Active() && len(rows) == 0 {
-							return u.TreeFilterEmpty(gtx, flt, "files")
-						}
-						return v.layoutRows(u, gtx, rows, wt.ID)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.projectFilterFoot(gtx, flt, "files", *wt, theme.Pad)
-					}),
-				)
-			}
-			if len(rows) == 0 {
-				return u.EmptyHint(gtx, "No files.")
-			}
-			return v.layoutRows(u, gtx, rows, wt.ID)
 		})
 	}
+}
+
+func (v *filesView) layoutBody(u *UI, gtx layout.Context, wt *core.Worktree, flt *uiview.TreeFilter) layout.Dimensions {
+	v.track(u, wt.ID)
+	u.TreeFilterInput(gtx, flt, uiview.TreeFilterNav{
+		Step: func(n int) {
+			if stepFileMatch(v.rows(u), wt.ID, &u.FilesSelFile, n) {
+				v.scrollTo = true
+			}
+		},
+		Open: func() { u.openFileMatch(v.rows(u), wt.ID, &u.FilesSelFile) },
+	})
+	rows := v.rows(u)
+	if flt.Open {
+		count, none := "", false
+		if flt.Active() && flt.Project != nil {
+			count, none = projectFilterCount(flt.Project), flt.Project.Total == 0
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.LayoutTreeFilter(gtx, flt, "files", uiview.AreaFiles, count, none)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				if flt.Active() && len(rows) == 0 {
+					return u.TreeFilterEmpty(gtx, flt, "files")
+				}
+				return v.layoutRows(u, gtx, rows, wt.ID)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.projectFilterFoot(gtx, flt, "files", *wt, theme.Pad)
+			}),
+		)
+	}
+	if len(rows) == 0 {
+		return u.EmptyHint(gtx, "No files.")
+	}
+	return v.layoutRows(u, gtx, rows, wt.ID)
 }
 
 func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow, wt core.ID) layout.Dimensions {
@@ -163,7 +174,10 @@ func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow,
 		}), func() []menus.MenuItem {
 			return []menus.MenuItem{
 				u.NewMenuItem(uiview.AreaFiles, wt, ""),
+				u.NewFolderMenuItem(uiview.AreaFiles, wt, ""),
 				{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt, "") }},
+				menus.Separator(),
+				u.RefreshFilesItem(wt),
 			}
 		})
 	})

@@ -3,12 +3,12 @@ package shipview
 import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (v *PullsView) layoutScopeRow(u *ShipView, gtx layout.Context, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions {
+func (v *PullsView) layoutScopeRow(u *ShipView, gtx layout.Context, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions {
 	if !u.HasScopeCombo(wt, src) {
 		return layout.Dimensions{}
 	}

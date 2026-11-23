@@ -132,6 +132,10 @@ func (c Chord) String() string {
 			return typed
 		}
 	}
+	return active.chordString(c)
+}
+
+func (c Chord) macString() string {
 	var b strings.Builder
 	if c.Mods.Contain(key.ModCtrl) {
 		b.WriteString("⌃")
@@ -147,6 +151,39 @@ func (c Chord) String() string {
 	}
 	b.WriteString(keyGlyph(c.Name))
 	return b.String()
+}
+
+func (c Chord) pcString() string {
+	var parts []string
+	if c.Mods.Contain(key.ModCtrl) {
+		parts = append(parts, "Ctrl")
+	}
+	if c.Mods.Contain(key.ModAlt) {
+		parts = append(parts, "Alt")
+	}
+	if c.Mods.Contain(key.ModShift) {
+		parts = append(parts, "Shift")
+	}
+	if c.Mods.Contain(key.ModCommand) {
+		parts = append(parts, "Super")
+	}
+	return strings.Join(append(parts, pcKeyName(c.Name)), "+")
+}
+
+func pcKeyName(n key.Name) string {
+	switch n {
+	case key.NameReturn, key.NameEnter:
+		return "Enter"
+	case key.NameDeleteBackward:
+		return "Backspace"
+	case key.NameDeleteForward:
+		return "Delete"
+	case key.NamePageUp:
+		return "PageUp"
+	case key.NamePageDown:
+		return "PageDown"
+	}
+	return keyGlyph(n)
 }
 
 func (c Chord) Encode() string {

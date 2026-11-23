@@ -8,9 +8,9 @@ import (
 	"unsafe"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 const ViewedPoll = 30 * time.Second
@@ -50,6 +50,12 @@ func (a *App) tickViewed(now time.Time) {
 		if sp.NoGit {
 			continue
 		}
+		a.pulls.mu.Lock()
+		host := a.pulls.space(sp.ID).host
+		a.pulls.mu.Unlock()
+		if a.otherHost(host) {
+			continue
+		}
 		for i := range sp.Worktrees {
 			wt := &sp.Worktrees[i]
 			r := a.viewedOf(wt.ID)
@@ -83,7 +89,7 @@ func (a *App) nextViewedWake() (time.Time, bool) {
 	return r.at.Add(a.viewedEvery()), true
 }
 
-func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr github.PR) {
+func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr forge.PR) {
 	if a.noGitIn(sp.ID) {
 		return
 	}
@@ -109,9 +115,9 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr gith
 			repo, err = a.repoOf(dir)
 		}
 		var id string
-		var remote map[string]github.ViewedState
+		var remote map[string]forge.ViewedState
 		if err == nil {
-			id, remote, err = a.client(token).FilesViewed(ctx, repo, pr.Number)
+			id, remote, err = a.hostClient(repo, token).FilesViewed(ctx, repo, pr.Number)
 		}
 		contents := prContents(context.Background(), a.gitAt(dir), pr)
 		local := func(p string) bool {
@@ -121,7 +127,7 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr gith
 		if err == nil {
 			plan = planViewed(remote, last, known, local)
 			for p, on := range plan.push {
-				if e := a.client(token).MarkFileViewed(ctx, id, p, on); e != nil {
+				if e := a.hostClient(repo, token).MarkFileViewed(ctx, id, p, on); e != nil {
 					plan.next[p] = string(remote[p])
 				}
 			}
@@ -144,7 +150,7 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr gith
 	})
 }
 
-func (a *App) applyViewedHere(now time.Time, wt core.ID, pr int, here map[string]github.ViewedState, contents map[string]string) {
+func (a *App) applyViewedHere(now time.Time, wt core.ID, pr int, here map[string]forge.ViewedState, contents map[string]string) {
 	paths := make([]string, 0, len(here))
 	for p := range here {
 		paths = append(paths, p)
@@ -152,11 +158,11 @@ func (a *App) applyViewedHere(now time.Time, wt core.ID, pr int, here map[string
 	slices.Sort(paths)
 	for _, p := range paths {
 		switch here[p] {
-		case github.Viewed:
+		case forge.Viewed:
 			a.apply(now, core.MarkReviewed{WorktreeID: wt, Path: "branch:" + p, Content: contents[p], On: true})
-		case github.Unviewed:
+		case forge.Unviewed:
 			a.apply(now, core.SetMarks{WorktreeID: wt, Paths: prMarkKeys(pr, p)})
-		case github.Dismissed:
+		case forge.Dismissed:
 			a.apply(now, core.SetMarks{WorktreeID: wt, Paths: prMarkKeys(pr, p)},
 				core.MarkSeen{WorktreeID: wt, Files: []core.SeenTarget{{Path: p}}})
 		}
@@ -167,7 +173,7 @@ func prMarkKeys(pr int, p string) []string {
 	return []string{"pr:" + strconv.Itoa(pr) + ":" + p, "branch:" + p, p}
 }
 
-func prContents(ctx context.Context, r git.Repo, pr github.PR) map[string]string {
+func prContents(ctx context.Context, r git.Repo, pr forge.PR) map[string]string {
 	head := pr.HeadOID
 	if head == "" || gitdiff.RefHead(ctx, r, head) == "" {
 		head = "HEAD"
@@ -192,42 +198,42 @@ func prContents(ctx context.Context, r git.Repo, pr github.PR) map[string]string
 
 type viewedPlan struct {
 	push map[string]bool
-	here map[string]github.ViewedState
+	here map[string]forge.ViewedState
 	next map[string]string
 }
 
-func planViewed(remote map[string]github.ViewedState, last map[string]string, known bool, local func(string) bool) viewedPlan {
-	p := viewedPlan{push: map[string]bool{}, here: map[string]github.ViewedState{}, next: map[string]string{}}
+func planViewed(remote map[string]forge.ViewedState, last map[string]string, known bool, local func(string) bool) viewedPlan {
+	p := viewedPlan{push: map[string]bool{}, here: map[string]forge.ViewedState{}, next: map[string]string{}}
 	for path, st := range remote {
 		mine := local(path)
 		was, had := last[path]
 		switch {
 		case !known || !had:
-			if st == github.Viewed && !mine {
-				p.here[path] = github.Viewed
+			if st == forge.Viewed && !mine {
+				p.here[path] = forge.Viewed
 			}
-			if mine && st != github.Viewed {
+			if mine && st != forge.Viewed {
 				p.push[path] = true
 			}
 			p.next[path] = string(st)
-			if st == github.Viewed || mine {
-				p.next[path] = string(github.Viewed)
+			if st == forge.Viewed || mine {
+				p.next[path] = string(forge.Viewed)
 			}
 		case string(st) != was:
 			switch {
-			case st == github.Viewed && !mine:
-				p.here[path] = github.Viewed
-			case st == github.Dismissed:
-				p.here[path] = github.Dismissed
-			case st == github.Unviewed && mine:
-				p.here[path] = github.Unviewed
+			case st == forge.Viewed && !mine:
+				p.here[path] = forge.Viewed
+			case st == forge.Dismissed:
+				p.here[path] = forge.Dismissed
+			case st == forge.Unviewed && mine:
+				p.here[path] = forge.Unviewed
 			}
 			p.next[path] = string(st)
-		case mine != (st == github.Viewed):
+		case mine != (st == forge.Viewed):
 			p.push[path] = mine
-			p.next[path] = string(github.Unviewed)
+			p.next[path] = string(forge.Unviewed)
 			if mine {
-				p.next[path] = string(github.Viewed)
+				p.next[path] = string(forge.Viewed)
 			}
 		default:
 			p.next[path] = string(st)

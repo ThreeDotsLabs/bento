@@ -245,7 +245,7 @@ func RowNoun(it ApprovalItem) string {
 	case KindPull:
 		return "the pull"
 	case KindOpenPR:
-		return "the pull request"
+		return "the " + it.PRWords().PR()
 	}
 	return it.Title
 }

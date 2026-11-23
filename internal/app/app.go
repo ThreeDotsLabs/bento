@@ -16,6 +16,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -39,15 +40,22 @@ import (
 
 const SaveDebounce = 500 * time.Millisecond
 
+const SaveShare = 50
+
+const SaveMaxWait = 5 * time.Second
+
 const ResumeGrace = 10 * time.Second
 
 type TerminalStarter func(opts term.Options) (*term.Session, error)
 
 type App struct {
-	loopSeq   uint64
-	State     *core.State
-	closing   context.Context
-	closeDone context.CancelFunc
+	foreground  func(pane core.ID) (argv []string, pid int, ok bool)
+	secretsOnce sync.Once
+	secretStore secretStore
+	loopSeq     uint64
+	State       *core.State
+	closing     context.Context
+	closeDone   context.CancelFunc
 
 	cardSecrets    cardSecrets
 	Clock          func() time.Time
@@ -66,6 +74,7 @@ type App struct {
 	carrying          map[core.ID]int
 	carries           int
 	boot              bootQueue
+	sleep             sleepState
 	starts            map[core.ID]*startTrack
 	Perf              *perf.Sampler
 	PerfVisible       bool
@@ -93,6 +102,7 @@ type App struct {
 	compose           composeCache
 	shellEnv          shellEnv
 	agents            agentsFound
+	models            map[core.AgentKind]*modelDefault
 	macCfg            macConfigRead
 	reverts           reverts
 	commitRuns        map[core.ID]*commitRun
@@ -100,6 +110,7 @@ type App struct {
 	heads             editorHeads
 	blames            editorBlames
 	pulls             pullsCache
+	gitlabForges      atomic.Pointer[forge.Providers]
 	viewed            map[core.ID]*viewedRun
 	ViewedEvery       time.Duration
 	regenRuns         map[string]context.CancelFunc
@@ -180,15 +191,23 @@ type App struct {
 	committing      map[core.ID]time.Time
 	spaceFiles      map[core.ID]string
 	localChecked    map[core.ID]bool
+	defaults        defaultBranches
+	deciding        atomic.Int32
+	lastCommits     lastCommits
 	scriptWaits     map[core.ID][]func(now time.Time, run bool)
 	ranOnce         map[string]bool
 	heldOnce        map[core.ID]string
 	tasks           map[core.ID]func(now time.Time, code int)
-	signIns         signInTabs
+	signIn          *sheetRun
+	signInGen       uint64
+	pluginReady     atomic.Bool
+	signInLooks     map[core.ID]*signInLook
 	addDrafts       map[core.ID]addDraft
 
 	dirtySince time.Time
 	dirty      bool
+	savedAt    time.Time
+	saveCost   time.Duration
 	suggest    suggestState
 	Log        []core.Event
 }
@@ -238,6 +257,9 @@ type session struct {
 	cmdOpen, waiting, waitRead     bool
 	stopping                       bool
 	lost                           *lostEnd
+	typed                          *typedWatch
+	typedAt                        time.Time
+	fg                             *typedWatch
 }
 
 const LogLimit = 1000
@@ -312,7 +334,9 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 		hooks.SetAnthropic(a.gatewayProxy)
 		hooks.SetResponses(a.responsesProxy)
 		hooks.SetConnect(a.agentConnect)
+		hooks.SetLoginTyped(a.loginTyped)
 	}
+	a.writePlugin()
 	a.setupMCP()
 	a.syncMCPSettings()
 	return a
@@ -329,10 +353,12 @@ func (a *App) SetWindowFocused(now time.Time, focused bool) {
 	a.Notify.Log.Record(notify.Entry{At: now, Event: "focus", Focused: focused, Active: a.activePlace()})
 	a.apply(now, core.SetWindowFocused{Focused: focused})
 	if focused {
+		a.lookAgainForConcierge(now)
 		a.refreshLoadedChanges()
 		a.readAllDirty(now)
 		a.refreshLookedCompose()
 		a.recheckAllFiles()
+		a.lookAgainForSignIns()
 		a.refreshDuePulls()
 		a.forgetShown(now)
 	}
@@ -431,6 +457,7 @@ const (
 )
 
 func (a *App) Start(ctx context.Context, now time.Time) {
+	a.publishForges()
 	a.applyConnectionReuse()
 	if home, err := a.Files.UserHomeDir(); err == nil {
 		a.State.MacHome = home
@@ -447,7 +474,11 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 	actx, span := tracer.Start(ctx, SpanAgents)
 	n := a.resumeAgents(now, func(paneID core.ID, detail string) {
 		_, s := tracer.Start(actx, "Resuming agent", trace.WithAttributes(telemetry.Detail(detail)))
-		a.startAgent(now, paneID, true)
+		if ag, ok := a.State.AgentForPane(paneID); ok && ag.Asleep {
+			a.apply(now, core.WakeAgents{PaneIDs: []core.ID{paneID}})
+		} else {
+			a.startAgent(now, paneID, true)
+		}
 		s.End()
 	})
 	span.SetAttributes(attribute.Int("agents", n))
@@ -686,6 +717,7 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 	if paneID == core.CallerConcierge {
 		return a.conciergeTerminal()
 	}
+	a.sawPane(paneID)
 	if s, ok := a.sessions[paneID]; ok {
 		return s.terminal()
 	}
@@ -934,9 +966,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 			resume = false
 		}
 	}
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir()}
 	l.MustResume = resume && a.State.ConversationSaved(paneID)
 	l.Effort, l.EffortFrom = paneEffort(p, cfg)
+	l.Model = p.Model
 	asked := l.Effort
 	effort, known := a.claudeEffort(paneID, resume, cfg.Command, l.Effort)
 	if !known {
@@ -1150,6 +1183,7 @@ func (a *App) endSession(id core.ID, s *session) {
 	if a.HistoryDir != "" {
 		_ = a.Files.Remove(a.historyFile(id))
 	}
+	a.forgetScreen(id)
 	if a.hooks != nil {
 		a.hooks.Unregister(id)
 	}
@@ -1210,6 +1244,7 @@ func (a *App) nextParkedWake() (time.Time, bool) {
 func (a *App) Close() {
 	a.closeDone()
 	a.stopSignIns()
+	a.closeSignIn()
 	a.editor.writes.Wait()
 	a.closeUsageRecord()
 	a.closeCodexStarts()
@@ -1327,6 +1362,7 @@ func (a *App) Tick(now time.Time) error {
 		a.heard(now, ev)
 	}
 	a.hideDoneNotices(now)
+	a.tickSleep(now)
 	a.tickBoot(now)
 	a.tickStarts(now)
 	a.tickKept(now)
@@ -1355,6 +1391,7 @@ func (a *App) Tick(now time.Time) error {
 	a.takeShellKeys(now)
 	a.tickShellTitles(now)
 	a.tickShellEnds(now)
+	a.tickPastBento(now)
 	a.tickCodexTitles(now)
 	a.tickShellDirs(now)
 	a.tickPerf(now)
@@ -1443,10 +1480,23 @@ func (a *App) Tick(now time.Time) error {
 		a.ringDue(now, ev)
 	}
 	a.tickDock()
-	if a.dirty && !now.Before(a.dirtySince.Add(SaveDebounce)) {
-		return a.Flush()
+	if a.dirty && !now.Before(a.saveAt()) {
+		err := a.Flush()
+		a.savedAt = now
+		return err
 	}
 	return nil
+}
+
+func (a *App) saveAt() time.Time {
+	at := a.dirtySince.Add(SaveDebounce)
+	if a.savedAt.IsZero() {
+		return at
+	}
+	if next := a.savedAt.Add(min(SaveShare*a.saveCost, SaveMaxWait)); next.After(at) {
+		return next
+	}
+	return at
 }
 
 func endsMCPAsks(ev agent.Event) bool {
@@ -1520,6 +1570,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	if text, prompting, ok := agent.Activity(ev); ok {
 		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: text, Prompting: prompting})
 	}
+	if ev.Hook == agent.HookPreToolUse && agent.Schedules(ev.ToolName) && !ag.Scheduled {
+		cmds = append(cmds, core.AgentScheduled{AgentID: ag.ID})
+	}
 	if ev.Hook == agent.HookPostToolUse {
 		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: ag.Activity, Prompting: false})
 	}
@@ -1563,6 +1616,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 	}
 	switch ev.Hook {
 	case agent.HookUserPromptSubmit:
+		if agent.TaskNotice(ev) {
+			break
+		}
 		newTurn := ag.Status != core.Working && ag.Status != core.Blocked
 		cmds = append(cmds, core.AgentPrompted{AgentID: ag.ID, Prompt: ev.Prompt, NewTurn: newTurn},
 			core.UserWroteToCaller{Caller: ev.PaneID, At: ev.At, Prompt: true, NewTurn: newTurn})
@@ -1630,7 +1686,7 @@ func (a *App) hideDoneNotices(now time.Time) {
 func (a *App) NextWake() (t time.Time, ok bool) {
 	t, ok = a.Notify.NextDue()
 	if a.dirty {
-		save := a.dirtySince.Add(SaveDebounce)
+		save := a.saveAt()
 		if !ok || save.Before(t) {
 			t, ok = save, true
 		}
@@ -1646,6 +1702,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	if end, due := a.usageClockWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if at, due := a.conciergeSignInWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
 	if end, due := a.signInWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
@@ -1658,6 +1717,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	if end, due := a.nextBootWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if end, due := a.sleepWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
 	if end, due := a.startsWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
@@ -1668,6 +1730,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		t, ok = end, true
 	}
 	if end, due := a.shellWakeAt(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
+	if end, due := a.pastBentoWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.State.NextPingExpiry(); due && (!ok || end.Before(t)) {
@@ -1731,7 +1796,10 @@ func (a *App) FlushAndWait() error {
 }
 
 func (a *App) Flush() error {
-	if err := a.store.Save(a.State); err != nil {
+	start := time.Now()
+	err := a.store.Save(a.State)
+	a.saveCost = time.Since(start)
+	if err != nil {
 		return fmt.Errorf("saving state: %w", err)
 	}
 	a.dirty = false
@@ -1834,6 +1902,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.openLink(ev)
 		case core.ChangesRefreshRequested:
 			a.refreshChanges(ev.WorktreeID)
+		case core.FilesRefreshRequested:
+			a.refreshFiles(ev.WorktreeID)
 		case core.CommitRequested:
 			a.commit(now, ev)
 		case core.CommitCancelRequested:
@@ -1913,13 +1983,18 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.SpaceCreated:
 			a.spaceCreated(now, ev)
 			a.decideGit(now, ev.ID)
-			a.importWorktrees(now, ev.ID, "")
 		case core.SpaceSandboxChanged:
 			a.saveSpaceSandbox(now, ev)
 		case core.SpaceAccountChanged:
 			a.saveSpaceAccount(now, ev)
 		case core.WorktreesRefreshRequested:
 			a.refreshWorktrees(ev.SpaceID)
+		case core.SignInOpened:
+			a.openSignIn(now, ev.AccountID, ev.Typed)
+		case core.SignInClosed:
+			if r := a.signIn; r != nil && r.id == ev.AccountID {
+				a.dropSignIn(now, r)
+			}
 		case core.TabOpened:
 			if s, ok := a.parked[ev.PaneID]; ok && ev.Parked {
 				delete(a.parked, ev.PaneID)
@@ -1938,8 +2013,6 @@ func (a *App) effects(now time.Time, events []core.Event) {
 				a.startTask(now, ev.PaneID)
 			case core.PaneRun:
 				a.startRun(now, ev.PaneID)
-			case core.PaneSignIn:
-				a.startSignInTab(now, ev.PaneID)
 			}
 		case core.PaneOpened:
 			if s, ok := a.parked[ev.PaneID]; ok && ev.Parked {
@@ -1978,6 +2051,10 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.teamAnswerUndone(now, ev)
 		case core.ShellRunAgainRequested:
 			a.runAgain(now, ev)
+		case core.PastBentoAddRequested:
+			a.addPastBentoLine(ev.PaneID)
+		case core.PastBentoRestartRequested:
+			a.restartPastBento(ev)
 		case core.RunStopRequested:
 			a.stopRun(ev.PaneID)
 		case core.SpaceRunChanged:
@@ -2004,6 +2081,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.freshnessSettingsChanged()
 		case core.SettingsChanged:
 			a.applyConnectionReuse()
+			a.publishForges()
 		case core.AccountsChanged:
 			a.rebindAccounts()
 			if a.agents.known || a.agents.looking {
@@ -2058,6 +2136,10 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.continueCancelled(ev)
 		case core.ContinueDidntRun:
 			a.continueCutOff(ev)
+		case core.AgentsSlept:
+			a.agentsSlept(now, ev.PaneIDs)
+		case core.AgentsWoke:
+			a.agentsWoke(now, ev.PaneIDs)
 		case core.PaneRestartRequested:
 			_, _, p, ok := a.State.Pane(ev.PaneID)
 			if !ok {
@@ -2071,8 +2153,6 @@ func (a *App) effects(now time.Time, events []core.Event) {
 				a.startAgent(now, ev.PaneID, !ev.Fresh)
 			} else if p.Kind == core.PaneRun {
 				a.startRun(now, ev.PaneID)
-			} else if p.Kind == core.PaneSignIn {
-				a.startSignInTab(now, ev.PaneID)
 			} else if s, ok := a.sessions[ev.PaneID]; ok {
 				_ = s.close()
 				delete(a.sessions, ev.PaneID)

@@ -101,6 +101,13 @@ func windowRows() []Row {
 
 func restartRows() []Row {
 	return []Row{
+		choiceRow("agents.sleep_after", pageGeneral, "Idle agents sleep after", "How long an agent idles off screen before its process ends to free the Mac's memory, only while more agents run than the Mac keeps awake (a third of its memory in GB, at least 4) or macOS says memory is short, the longest idle first: its tab keeps its last screen, and a key typed into it or a prompt sent to it wakes it, its conversation resumed. A launch leaves such agents asleep. Never: every agent runs, and every one starts at a launch.", AtOnce, choiceNeutral,
+			choices("never", "Never", "30m", "30 minutes", "1h", "1 hour", "4h", "4 hours", "24h", "1 day"),
+			func(s *core.State) string { return core.SleepAfterKey(s.Settings.SleepAfterFor()) },
+			func(_ *core.State, v string) core.Command {
+				d, _ := core.SleepAfterOf(v)
+				return core.SetSleepAfter{After: d}
+			}),
 		choiceRow("restart.working_agent", pageGeneral, "A working agent", "What an agent that was working when bento quit, its turn cut off, does at the next start: marked, resumed at once with the resume prompt typed unasked, or idle.", NextStart, towards("resume"),
 			choices("mark", "Waits, marked Interrupted", core.AfterRestartResume, "Is resumed at once", core.AfterRestartIdle, "Comes back idle"),
 			func(s *core.State) string { return cmp.Or(s.Settings.AfterRestart, "mark") },

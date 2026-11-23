@@ -11,9 +11,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 type commentArg struct {
@@ -61,8 +61,8 @@ type reviewArg struct {
 
 type commentSeen struct {
 	space  core.Space
-	repo   github.Repo
-	detail github.Detail
+	repo   forge.Repo
+	detail forge.Detail
 	loaded bool
 	use    core.ApprovalItem
 	opens  core.ApprovalItem
@@ -135,7 +135,7 @@ func (a *App) commentSeen(sc toolScope, items []commentArg) ([]commentSeen, erro
 			continue
 		}
 		if use, ok := a.stagedUse(sc, it.Space); ok {
-			repo, _ := linkRepo(use.Param(core.UseParamRepo))
+			repo, _ := a.linkRepo(use.Param(core.UseParamRepo))
 			seen[i] = commentSeen{repo: repo, use: use}
 			continue
 		}
@@ -172,7 +172,7 @@ func (a *App) onOpenPR(sc toolScope, it commentArg) (commentSeen, error) {
 			return commentSeen{}, err
 		}
 		if named.ID != sp.ID {
-			return commentSeen{}, fmt.Errorf("your open_pr step opens a pull request in %s, not %s", sp.Name, named.Name)
+			return commentSeen{}, fmt.Errorf("your open_pr step opens a %s in %s, not %s", a.spaceWords(sp.ID).PR, sp.Name, named.Name)
 		}
 	}
 	s := commentSeen{space: sp, opens: opens, dir: expandHome(a.Files, wt.Path)}
@@ -205,36 +205,39 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 	if repo.Name == "" {
 		r, err := a.remoteRepo(expandHome(a.Files, s.space.Path), "origin")
 		if err != nil {
-			return core.ApprovalItem{}, fmt.Errorf("%s has no GitHub repository bento can tell: %w", s.space.Name, err)
+			return core.ApprovalItem{}, fmt.Errorf("%s has no %s repository bento can tell: %w", s.space.Name, a.spaceWords(s.space.ID).Site, err)
 		}
 		repo = r
 	}
+	token = a.tokenOr(repo.Host, token)
 	n := it.Number
+	w := a.repoWords(repo)
 	p := map[string]string{"space": string(s.space.ID), "number": strconv.Itoa(n), core.CommentParamRepo: repo.String(), "body": strings.TrimSpace(it.Body)}
+	putWords(p, w)
 	row := core.ApprovalItem{Params: p, Detail: s.space.Name + " · " + repo.String()}
 	if s.use.Ref != "" {
 		p["space"], row.Detail = "", "the repository above · "+repo.String()
 		row.Needs = []core.RowNeed{{Ref: s.use.Ref}}
 	}
 	if it.On != "" {
-		return a.openedRow(ctx, it, s, row)
+		return a.openedRow(ctx, it, s, row, w)
 	}
 	detail, loaded := s.detail, s.loaded
 	if !loaded && token != "" && (it.Thread != "" || it.ReplyTo != "" || it.Review != nil) {
-		if d, err := a.client(token).PRDetail(ctx, repo, n); err == nil {
+		if d, err := a.hostClient(repo, token).PRDetail(ctx, repo, n); err == nil {
 			detail, loaded = d, true
 		}
 	}
 	switch {
 	case it.Review != nil:
-		row, err := reviewRow(row, it, "#"+strconv.Itoa(n))
+		row, err := reviewRow(row, it, w.Ref(n))
 		if err != nil {
 			return row, err
 		}
 		on := a.postOnNumber(ctx, token, repo, n, detail, loaded)
 		on.Last = nil
 		if loaded && it.Review.Event != "COMMENT" && detail.Viewer != "" && strings.EqualFold(detail.PR.Author, detail.Viewer) {
-			return row, fmt.Errorf("you opened #%d: GitHub refuses APPROVE and REQUEST_CHANGES on your own pull request: review.event COMMENT", n)
+			return row, fmt.Errorf("you opened %s: %s refuses APPROVE and REQUEST_CHANGES on your own %s: review.event COMMENT", w.Ref(n), w.Site, w.PR)
 		}
 		on.Put(row.Params)
 		if token != "" {
@@ -245,7 +248,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		if p["body"] == "" {
 			return row, errors.New("body is required")
 		}
-		row.Kind, row.Title = core.KindReply, fmt.Sprintf("Reply on #%d", n)
+		row.Kind, row.Title = core.KindReply, "Reply on "+w.Ref(n)
 		p["thread"] = it.Thread
 		if it.Resolve {
 			p["resolve"] = "true"
@@ -253,7 +256,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		if loaded {
 			th, ok := threadIn(detail, it.Thread)
 			if !ok {
-				return row, fmt.Errorf("#%d has no review thread %s: take its id from get_pull_request", n, it.Thread)
+				return row, fmt.Errorf("%s has no review thread %s: take its id from get_pull_request", w.Ref(n), it.Thread)
 			}
 			row.Title += " " + th.Path
 			if th.Line > 0 {
@@ -269,7 +272,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 				last := th.Comments[len(th.Comments)-1]
 				on.Answers, on.AnswersAuthor, on.AnswersAt = last.Body, last.Author, last.Created
 			}
-			for _, l := range github.HunkTail(th.DiffHunk, 4) {
+			for _, l := range forge.HunkTail(th.DiffHunk, 4) {
 				on.Code = append(on.Code, core.CodeLine{No: l.No, Text: l.Text})
 			}
 			on.Put(p)
@@ -283,9 +286,9 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		author, quote, ok := commentIn(detail, it.ReplyTo)
 		if !ok {
 			if token == "" {
-				return row, errors.New("not signed in to GitHub: bento can't read the comment the reply quotes")
+				return row, errors.New(a.notSignedIn(repo.Host) + ": bento can't read the comment the reply quotes")
 			}
-			if d, err := a.client(token).Issue(ctx, repo, n); err == nil {
+			if d, err := a.hostClient(repo, token).Issue(ctx, repo, n); err == nil {
 				for _, c := range d.Comments {
 					if c.ID == it.ReplyTo {
 						author, quote, ok = c.Author, c.Body, true
@@ -294,9 +297,9 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 			}
 		}
 		if !ok {
-			return row, fmt.Errorf("#%d has no comment %s: take its id from get_pull_request's conversation or get_issue's comments", n, it.ReplyTo)
+			return row, fmt.Errorf("%s has no comment %s: take its id from get_pull_request's conversation or get_issue's comments", w.Ref(n), it.ReplyTo)
 		}
-		row.Kind, row.Title = core.KindComment, fmt.Sprintf("Reply to @%s on #%d", author, n)
+		row.Kind, row.Title = core.KindComment, "Reply to @"+author+" on "+w.Ref(n)
 		p[core.CommentParamReplyTo], p[core.CommentParamQuote], p[core.CommentParamQuoteAuthor] = it.ReplyTo, quote, author
 		on := a.postOnNumber(ctx, token, repo, n, detail, loaded)
 		on.Answers, on.AnswersAuthor = quote, author
@@ -308,30 +311,30 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 	if p["body"] == "" {
 		return row, errors.New("body is required")
 	}
-	row.Kind, row.Title = core.KindComment, fmt.Sprintf("Comment on #%d", n)
+	row.Kind, row.Title = core.KindComment, "Comment on "+w.Ref(n)
 	if loaded && detail.PR.Title != "" {
-		row.Detail = "pull request: " + detail.PR.Title
+		row.Detail = w.PR + ": " + detail.PR.Title
 	}
 	a.postOnNumber(ctx, token, repo, n, detail, loaded).Put(p)
 	row.Editable = []string{"body"}
 	return row, nil
 }
 
-func (a *App) openedRow(ctx context.Context, it commentArg, s commentSeen, row core.ApprovalItem) (core.ApprovalItem, error) {
+func (a *App) openedRow(ctx context.Context, it commentArg, s commentSeen, row core.ApprovalItem, w forge.Words) (core.ApprovalItem, error) {
 	p := row.Params
 	p["number"], p[core.CommentParamOn] = "", core.RefOpenPR
-	row.Needs = append(row.Needs, core.RowNeed{Ref: core.RefOpenPR, Why: "it posts on the pull request that step opens"})
+	row.Needs = append(row.Needs, core.RowNeed{Ref: core.RefOpenPR, Why: "it posts on the " + w.PR + " that step opens"})
 	on := core.PostContext{OnTitle: s.opens.Param("title"), OnAuthor: s.viewer}
 	if s.opens.Step.Target.Branch != "" && s.opens.Param("base") != "" {
 		on.OnRefs = s.opens.Step.Target.Branch + " → " + s.opens.Param("base")
 	}
 	if it.Review != nil {
-		row, err := reviewRow(row, it, "on "+core.OpenedPRWords)
+		row, err := reviewRow(row, it, "on "+core.OpenedPR(coreWords(w)))
 		if err != nil {
 			return row, err
 		}
 		on.Put(row.Params)
-		if err := a.reviewHere(ctx, s.dir, s.opens.Param("base"), row.Params, it); err != nil {
+		if err := a.reviewHere(ctx, s.dir, s.opens.Param("base"), row.Params, it, w); err != nil {
 			return row, err
 		}
 		return row, nil
@@ -339,13 +342,13 @@ func (a *App) openedRow(ctx context.Context, it commentArg, s commentSeen, row c
 	if p["body"] == "" {
 		return row, errors.New("body is required")
 	}
-	row.Kind, row.Title = core.KindComment, "Comment on "+core.OpenedPRWords
+	row.Kind, row.Title = core.KindComment, "Comment on "+core.OpenedPR(coreWords(w))
 	on.Put(p)
 	row.Editable = []string{"body"}
 	return row, nil
 }
 
-func (a *App) reviewHere(ctx context.Context, dir, base string, p map[string]string, it commentArg) error {
+func (a *App) reviewHere(ctx context.Context, dir, base string, p map[string]string, it commentArg, w forge.Words) error {
 	g := a.gitAt(dir)
 	old := ""
 	if bp, err := gitdiff.BranchBase(ctx, g, base); err == nil {
@@ -371,7 +374,7 @@ func (a *App) reviewHere(ctx context.Context, dir, base string, p map[string]str
 				diffs[c.Path] = d
 			}
 			if d != nil {
-				if why := outsideDiff(*d, c.Path, side, start, c.Line); why != "" {
+				if why := outsideDiff(w, *d, c.Path, side, start, c.Line); why != "" {
 					return fmt.Errorf("review comment %d: %s", i+1, why)
 				}
 			}
@@ -402,9 +405,9 @@ func (a *App) reviewHere(ctx context.Context, dir, base string, p map[string]str
 	return nil
 }
 
-func outsideDiff(d git.FileDiff, path, side string, start, line int) string {
+func outsideDiff(w forge.Words, d git.FileDiff, path, side string, start, line int) string {
 	if len(d.Hunks) == 0 {
-		return path + " has no changes in the pull request: GitHub takes inline comments only on its diff; say it in the review's body instead"
+		return path + " has no changes in the " + w.PR + ": " + w.Site + " takes inline comments only on its diff; say it in the review's body instead"
 	}
 	if start <= 0 {
 		start = line
@@ -428,10 +431,10 @@ func outsideDiff(d git.FileDiff, path, side string, start, line int) string {
 		of = "of the old file"
 	}
 	if len(ranges) == 0 {
-		return fmt.Sprintf("%s has no lines %s in the pull request's diff: GitHub takes inline comments only on its diff", path, of)
+		return fmt.Sprintf("%s has no lines %s in the %s's diff: %s takes inline comments only on its diff", path, of, w.PR, w.Site)
 	}
-	return fmt.Sprintf("%s:%s is outside the pull request's diff: its changed lines %s (with 3 around them) are %s; GitHub takes inline comments only there, a range within one of them",
-		path, linesWords(start, line), of, strings.Join(ranges, ", "))
+	return fmt.Sprintf("%s:%s is outside the %s's diff: its changed lines %s (with 3 around them) are %s; %s takes inline comments only there, a range within one of them",
+		path, linesWords(start, line), w.PR, of, strings.Join(ranges, ", "), w.Site)
 }
 
 func linesWords(from, to int) string {
@@ -479,16 +482,16 @@ func reviewRow(row core.ApprovalItem, it commentArg, on string) (core.ApprovalIt
 	return row, nil
 }
 
-func threadIn(d github.Detail, id string) (github.Thread, bool) {
+func threadIn(d forge.Detail, id string) (forge.Thread, bool) {
 	for _, t := range d.Threads {
 		if t.ID == id {
 			return t, true
 		}
 	}
-	return github.Thread{}, false
+	return forge.Thread{}, false
 }
 
-func commentIn(d github.Detail, id string) (author, body string, ok bool) {
+func commentIn(d forge.Detail, id string) (author, body string, ok bool) {
 	for _, e := range d.Events {
 		if e.Kind == "IssueComment" && e.ID == id {
 			return e.Actor, e.Body, true
@@ -497,16 +500,21 @@ func commentIn(d github.Detail, id string) (author, body string, ok bool) {
 	return "", "", false
 }
 
-func (a *App) repoParam(p map[string]string) (github.Repo, bool) {
-	if r, ok := linkRepo(p[core.CommentParamRepo]); ok && r.Name != "" {
+func (a *App) repoParam(p map[string]string) (forge.Repo, bool) {
+	a.pulls.mu.Lock()
+	s, ok := a.pulls.bySpace[core.ID(p["space"])]
+	var own forge.Repo
+	if ok {
+		own = s.list.Repo
+	}
+	a.pulls.mu.Unlock()
+	if own.Name != "" && (p[core.CommentParamRepo] == "" || strings.EqualFold(own.String(), p[core.CommentParamRepo])) {
+		return own, true
+	}
+	if r, ok := a.linkRepo(p[core.CommentParamRepo]); ok && r.Name != "" {
 		return r, true
 	}
-	a.pulls.mu.Lock()
-	defer a.pulls.mu.Unlock()
-	if s, ok := a.pulls.bySpace[core.ID(p["space"])]; ok && s.list.Repo.Name != "" {
-		return s.list.Repo, true
-	}
-	return github.Repo{}, false
+	return forge.Repo{}, false
 }
 
 func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
@@ -516,9 +524,9 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 		done.onErr(errors.New("bento can't tell which repository to post on"))
 		return
 	}
-	token := a.currentToken()
+	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New("not signed in to GitHub"))
+		done.onErr(errors.New(a.notSignedIn(repo.Host)))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -529,7 +537,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	body := core.FillSha(p["body"], sha)
 	quote := p[core.CommentParamQuote]
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
 	a.background(func() {
 		texts := map[string]string{"body": body}
@@ -542,7 +550,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 			if quote != "" {
 				body = core.QuotedReply(quote, body)
 			}
-			u, err = c.IssueComment(ctx, repo, n, body)
+			u, err = c.IssueComment(ctx, repo, n, !core.PostContextOf(func(k string) string { return p[k] }).OnIssue, body)
 		}
 		a.post(func() {
 			a.postedOn(space, n)
@@ -557,9 +565,10 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 
 func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 	p := it.Params
-	token := a.currentToken()
+	repo, _ := a.repoParam(p)
+	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New("not signed in to GitHub"))
+		done.onErr(errors.New(a.notSignedIn(repo.Host)))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -570,8 +579,7 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 		done.onErr(err)
 		return
 	}
-	repo, _ := a.repoParam(p)
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
 	a.background(func() {
 		var err error
@@ -617,9 +625,9 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 		done.onErr(errors.New("bento can't tell which repository to post on"))
 		return
 	}
-	token := a.currentToken()
+	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New("not signed in to GitHub"))
+		done.onErr(errors.New(a.notSignedIn(repo.Host)))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -629,15 +637,15 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 		return
 	}
 	count, _ := strconv.Atoi(p[core.ReviewParamComments])
-	drafts := make([]github.ReviewDraft, 0, count)
+	drafts := make([]forge.ReviewDraft, 0, count)
 	for i := range count {
 		line, _ := strconv.Atoi(p[core.ReviewCommentKey(i, "line")])
 		start, _ := strconv.Atoi(p[core.ReviewCommentKey(i, "start_line")])
-		drafts = append(drafts, github.ReviewDraft{Path: p[core.ReviewCommentKey(i, "path")], Line: line, StartLine: start,
+		drafts = append(drafts, forge.ReviewDraft{Path: p[core.ReviewCommentKey(i, "path")], Line: line, StartLine: start,
 			Side: p[core.ReviewCommentKey(i, "side")], Body: p[core.ReviewCommentKey(i, "body")]})
 	}
 	event, body := p[core.ReviewParamEvent], p["body"]
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
 	a.background(func() {
 		texts := map[string]string{"body": body}
@@ -703,18 +711,18 @@ func describeCommentEdited(it core.ApprovalItem) string {
 }
 
 func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
-	token := a.currentToken()
-	if token == "" {
-		done.onErr(errors.New("not signed in to GitHub"))
-		return
-	}
 	repo, ok := a.repoParam(it.Params)
 	if !ok {
 		done.onErr(errors.New("bento can't tell which repository to post on"))
 		return
 	}
+	token := a.tokenOfRepo(repo)
+	if token == "" {
+		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		return
+	}
 	lines := it.ShipReplies()
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	space := core.ID(it.Param("space"))
 	mark := func(key string) { a.post(func() { a.markPosted(it.ID, key) }) }
 	a.background(func() {
@@ -748,7 +756,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 				if r.Quote != "" {
 					body = core.QuotedReply(r.Quote, body)
 				}
-				if _, err = c.IssueComment(ctx, repo, r.Number, body); err == nil {
+				if _, err = c.IssueComment(ctx, repo, r.Number, true, body); err == nil {
 					mark(r.PostedKey())
 					replies++
 				}
@@ -784,7 +792,7 @@ func (a *App) markPosted(item core.ID, key string) {
 	}
 }
 
-func postOn(d github.Detail) core.PostContext {
+func postOn(d forge.Detail) core.PostContext {
 	c := core.PostContext{OnTitle: d.PR.Title, OnURL: d.PR.URL, OnState: strings.ToLower(d.PR.State), OnAuthor: d.PR.Author}
 	if d.PR.HeadRef != "" && d.PR.BaseRef != "" {
 		c.OnRefs = d.PR.HeadRef + " → " + d.PR.BaseRef
@@ -799,7 +807,7 @@ func postOn(d github.Detail) core.PostContext {
 
 const reviewCodeLines = 6
 
-func (a *App) reviewCode(ctx context.Context, token string, repo github.Repo, d github.Detail, loaded bool, p map[string]string, it commentArg) {
+func (a *App) reviewCode(ctx context.Context, token string, repo forge.Repo, d forge.Detail, loaded bool, p map[string]string, it commentArg) {
 	head, base := "", ""
 	if loaded {
 		head, base = d.PR.HeadOID, d.PR.BaseRef
@@ -816,7 +824,7 @@ func (a *App) reviewCode(ctx context.Context, token string, repo github.Repo, d 
 		key := ref + "\x00" + c.Path
 		text, ok := texts[key]
 		if !ok {
-			if t, found, err := a.client(token).File(ctx, repo, c.Path, ref); err == nil && found {
+			if t, found, err := a.hostClient(repo, token).File(ctx, repo, c.Path, ref); err == nil && found {
 				text = t
 			}
 			texts[key] = text
@@ -845,17 +853,17 @@ func codeAround(text string, from, to int) []core.CodeLine {
 	return out
 }
 
-func (a *App) postOnNumber(ctx context.Context, token string, repo github.Repo, n int, d github.Detail, loaded bool) core.PostContext {
+func (a *App) postOnNumber(ctx context.Context, token string, repo forge.Repo, n int, d forge.Detail, loaded bool) core.PostContext {
 	if loaded && d.PR.Number == n {
 		return postOn(d)
 	}
 	if token == "" {
 		return core.PostContext{}
 	}
-	if d, err := a.client(token).PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
+	if d, err := a.hostClient(repo, token).PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
 		return postOn(d)
 	}
-	if is, err := a.client(token).Issue(ctx, repo, n); err == nil {
+	if is, err := a.hostClient(repo, token).Issue(ctx, repo, n); err == nil {
 		c := core.PostContext{OnTitle: is.Title, OnURL: is.URL, OnIssue: true, OnState: strings.ToLower(is.State), OnAuthor: is.Author}
 		for _, cm := range is.Comments {
 			if strings.TrimSpace(cm.Body) != "" {

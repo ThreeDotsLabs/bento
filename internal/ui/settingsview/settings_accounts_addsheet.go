@@ -366,13 +366,6 @@ func (u *SettingsView) addSignIn(now time.Time) {
 		return
 	}
 	p.err, p.sheet, p.adding = "", "", false
-	u.stepAsideForSignIn()
-}
-
-func (u *SettingsView) stepAsideForSignIn() {
-	if len(u.stagedChanges()) == 0 && u.ShownDialog().Kind() == uiview.DialogSettings {
-		u.CloseDialog()
-	}
 }
 
 func (u *SettingsView) addAgents() []core.AgentKind {

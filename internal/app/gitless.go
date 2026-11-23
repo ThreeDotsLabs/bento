@@ -27,9 +27,35 @@ func (a *App) decideGit(now time.Time, spaceID core.ID) {
 	if !ok || sp.Path == "" || sp.NoGit {
 		return
 	}
-	if !worktree.HasGit(a.Files, a.gitAt(expandHome(a.Files, sp.Path)), expandHome(a.Files, sp.Path)) {
+	dir := expandHome(a.Files, sp.Path)
+	if !worktree.GitAt(a.Files, dir) {
 		a.apply(now, core.SetSpaceGit{SpaceID: spaceID, Git: false})
+		return
 	}
+	g, tool := a.gitAt(dir), a.Worktrees
+	a.deciding.Add(1)
+	a.background(func() {
+		root := worktree.IsRoot(a.Files, g, dir)
+		var list []worktree.Info
+		var err error
+		if root {
+			list, err = tool.List(dir)
+			a.defaults.keep(spaceID, tool.DefaultBranch(dir))
+		}
+		a.post(func() {
+			defer a.deciding.Add(-1)
+			now := a.now()
+			if _, ok := a.State.Space(spaceID); !ok {
+				return
+			}
+			switch {
+			case !root:
+				a.apply(now, core.SetSpaceGit{SpaceID: spaceID, Git: false})
+			case err == nil:
+				a.reconcileWorktrees(now, spaceID, list, "")
+			}
+		})
+	})
 }
 
 func (a *App) gitlessTool(caller concierge.Caller, t concierge.Tool, raw json.RawMessage) error {

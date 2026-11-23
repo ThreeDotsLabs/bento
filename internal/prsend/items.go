@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type ItemKind int
@@ -39,7 +39,7 @@ type Item struct {
 	Note   string
 	Lines  string
 	Lead   string
-	Checks []github.Check
+	Checks []forge.Check
 	Post   Post
 	On     bool
 	State  ItemState
@@ -88,15 +88,15 @@ func Items(f Facts) []Item {
 }
 
 func checkItems(f Facts, pr string) []Item {
-	failed := map[string]github.Check{}
+	failed := map[string]forge.Check{}
 	for _, c := range f.Checks {
 		failed[c.Name] = c
 	}
 	done := map[string]bool{}
 	var out []Item
-	rows := func(tree []github.CheckNode) {
+	rows := func(tree []forge.CheckNode) {
 		for _, n := range tree {
-			var jobs []github.Check
+			var jobs []forge.Check
 			for _, c := range n.Leaves() {
 				if fc, ok := failed[c.Name]; ok && !done[c.Name] {
 					jobs = append(jobs, fc)
@@ -110,8 +110,8 @@ func checkItems(f Facts, pr string) []Item {
 				it.Key = "check:" + n.Path
 				out = append(out, it)
 			default:
-				note := github.GroupSummary(n.Leaves())
-				if slices.ContainsFunc(jobs, func(c github.Check) bool { return c.Required }) {
+				note := forge.GroupSummary(n.Leaves())
+				if slices.ContainsFunc(jobs, func(c forge.Check) bool { return c.Required }) {
 					note += " · blocks the merge"
 				}
 				var lines []string
@@ -122,28 +122,28 @@ func checkItems(f Facts, pr string) []Item {
 			}
 		}
 	}
-	rows(github.CheckTree(f.Latest))
-	var rest []github.Check
+	rows(forge.CheckTree(f.Latest))
+	var rest []forge.Check
 	for _, c := range f.Checks {
 		if !done[c.Name] {
 			rest = append(rest, c)
 		}
 	}
-	rows(github.CheckTree(rest))
+	rows(forge.CheckTree(rest))
 	return out
 }
 
-func checkItem(pr string, c github.Check) Item {
-	it := Item{Key: "check:" + c.Name, Kind: ItemCheck, Label: c.Name, Checks: []github.Check{c}, Lines: checkLines(pr, c), Lead: checkLead(pr, c)}
+func checkItem(pr string, c forge.Check) Item {
+	it := Item{Key: "check:" + c.Name, Kind: ItemCheck, Label: c.Name, Checks: []forge.Check{c}, Lines: checkLines(pr, c), Lead: checkLead(pr, c)}
 	if c.Required {
 		it.Note = "blocks the merge"
 	}
 	return it
 }
 
-func checkLead(pr string, c github.Check) string { return pr + "check " + c.Name + " failed" }
+func checkLead(pr string, c forge.Check) string { return pr + "check " + c.Name + " failed" }
 
-func checkLines(pr string, c github.Check) string {
+func checkLines(pr string, c forge.Check) string {
 	line := checkLead(pr, c)
 	if c.Required {
 		line += " (required, blocks the merge)"
@@ -411,7 +411,7 @@ func Merge(text string, old []Item, oldRunning string, next []Item, running stri
 	return text, out
 }
 
-func allPassed(cs []github.Check, passed func(name string) bool) bool {
+func allPassed(cs []forge.Check, passed func(name string) bool) bool {
 	if len(cs) == 0 || passed == nil {
 		return false
 	}

@@ -9,7 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -18,13 +18,21 @@ import (
 
 type shipPRNow struct {
 	n                    int
-	detail               github.Detail
+	detail               forge.Detail
 	read, merged, closed bool
 	auto                 bool
+	w                    forge.Words
+}
+
+func (p shipPRNow) words() forge.Words {
+	if p.w.Site == "" {
+		return forge.GitHubWords
+	}
+	return p.w
 }
 
 func (u *ShipView) shipPROf(c *ShipCtx) shipPRNow {
-	p := shipPRNow{n: c.Card.ShipPR()}
+	p := shipPRNow{n: c.Card.ShipPR(), w: u.WordsOf(c.Wt.ID)}
 	if p.n == 0 {
 		return p
 	}
@@ -309,7 +317,7 @@ func shipOutcomeWords(c *ShipCtx, p shipPRNow, it core.ApprovalItem) (text, targ
 		return "Pushed →", t, ""
 	case core.KindOpenPR:
 		if p.n > 0 {
-			return fmt.Sprintf("Opened #%d", p.n), "", "“" + it.Param("title") + "”"
+			return "Opened " + p.words().Ref(p.n), "", "“" + it.Param("title") + "”"
 		}
 	case core.KindShipReply:
 		return uiview.UpperFirst(uiview.ShipDone(it)), "", ""
@@ -324,11 +332,11 @@ func shipOutcomeWords(c *ShipCtx, p shipPRNow, it core.ApprovalItem) (text, targ
 		case p.merged:
 			return "Merged into", base, checks
 		case p.closed:
-			return fmt.Sprintf("#%d was closed without merging", p.n), "", ""
+			return p.words().Ref(p.n) + " was closed without merging", "", ""
 		case core.MergeWhen(it.Param("when")) == core.MergeNow || it.Out["merge"] == "merged":
 			return "Merged into", base, ""
 		case core.MergeWhen(it.Param("when")) == core.MergeLeave:
-			return fmt.Sprintf("#%d left open", p.n), "", checks
+			return p.words().Ref(p.n) + " left open", "", checks
 		case p.auto:
 			how := strings.ToLower(methodLabel(it.Param("method"))) + " into " + base
 			if checks != "" {
@@ -336,7 +344,7 @@ func shipOutcomeWords(c *ShipCtx, p shipPRNow, it core.ApprovalItem) (text, targ
 			}
 			return "Auto-merge", "", how
 		case p.read:
-			return "Auto-merge disabled", "", fmt.Sprintf("#%d stays open", p.n)
+			return "Auto-merge disabled", "", p.words().Ref(p.n) + " stays open"
 		}
 		return "Auto-merge enabled", "", ""
 	}
@@ -347,7 +355,7 @@ func shipChecksWords(p shipPRNow) string {
 	if !p.read || len(p.detail.Checks) == 0 {
 		return ""
 	}
-	t := github.TallyOf(github.Latest(p.detail.Checks))
+	t := forge.TallyOf(forge.Latest(p.detail.Checks))
 	var parts []string
 	for _, c := range []struct {
 		n    int
@@ -366,7 +374,7 @@ func shipChecksWords(p shipPRNow) string {
 
 var templateExpr = regexp.MustCompile(`\$\{\{.*?\}\}`)
 
-func checkName(c github.Check) string {
+func checkName(c forge.Check) string {
 	if !strings.Contains(c.Name, "${{") {
 		return c.Name
 	}
@@ -396,10 +404,10 @@ func (u *ShipView) shipOutcomeFoot(c *ShipCtx) (sentence string, ink color.NRGBA
 	case p.merged:
 		return "", theme.TextDim, []shipFootButton{dismiss, {&st.removeWT, "ship:remove-worktree", "Remove Worktree…", kit.ButtonPrimary}}
 	case p.closed:
-		return fmt.Sprintf("#%d was closed without merging: reopen it on GitHub, or remove the worktree.", p.n), theme.TextDim,
-			[]shipFootButton{dismiss, {&st.showPR, "ship:show-pr", "Show Pull Request", kit.ButtonPlain}, {&st.removeWT, "ship:remove-worktree", "Remove Worktree…", kit.ButtonPlain}}
+		return fmt.Sprintf("%s was closed without merging: reopen it on %s, or remove the worktree.", p.words().Ref(p.n), p.words().Site), theme.TextDim,
+			[]shipFootButton{dismiss, {&st.showPR, "ship:show-pr", "Show " + p.words().PRTitle, kit.ButtonPlain}, {&st.removeWT, "ship:remove-worktree", "Remove Worktree…", kit.ButtonPlain}}
 	case p.n > 0:
-		return fmt.Sprintf("Stays here until #%d merges or closes.", p.n), theme.TextDim, []shipFootButton{dismiss, {&st.showPR, "ship:show-pr", "Show Pull Request", kit.ButtonPlain}}
+		return fmt.Sprintf("Stays here until %s merges or closes.", p.words().Ref(p.n)), theme.TextDim, []shipFootButton{dismiss, {&st.showPR, "ship:show-pr", "Show " + p.words().PRTitle, kit.ButtonPlain}}
 	}
 	return u.ShipEnded(c.Card), theme.TextDim, []shipFootButton{dismiss}
 }

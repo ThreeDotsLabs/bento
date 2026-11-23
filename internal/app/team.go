@@ -54,11 +54,8 @@ func (a *App) readTeam(now time.Time, sp core.Space) (told bool) {
 			spacefile.ForgetOwn(root, k)
 		}
 	}
-	var from core.TeamCommit
-	if team.Applied != nil && len(spacesettings.Diff(team.Applied, values)) > 0 {
-		from = a.teamCommit(root, rel)
-	}
-	next, waiting, applied := spacesettings.Pull(team, values, teamAround(a.Files, root, b), from, now)
+	news := team.Applied != nil && teamNews(team, values)
+	next, waiting, applied := spacesettings.Pull(team, values, teamAround(a.Files, root, b), core.TeamCommit{}, now)
 	newWaits := slices.ContainsFunc(waiting, func(c core.TeamChange) bool {
 		return !slices.ContainsFunc(sp.Team.Waiting, func(w core.TeamChange) bool { return w.Key == c.Key && spacefile.SameValue(w.Now, c.Now) })
 	})
@@ -66,9 +63,34 @@ func (a *App) readTeam(now time.Time, sp core.Space) (told bool) {
 	if sp, ok := a.State.Space(sp.ID); ok {
 		a.holdTeam(sp)
 	}
-	if len(applied) > 0 || newWaits {
-		a.teamNotice(now, sp, from, len(applied)+len(waiting), len(core.TeamSettings{Waiting: waiting}.Asking()))
-		return true
+	told = len(applied) > 0 || newWaits
+	n, asking := len(applied)+len(waiting), len(core.TeamSettings{Waiting: waiting}.Asking())
+	if !news {
+		if told {
+			a.teamNotice(now, sp, core.TeamCommit{}, n, asking)
+		}
+		return told
+	}
+	a.background(func() {
+		from := a.teamCommit(root, rel)
+		a.post(func() {
+			if _, ok := a.State.Space(sp.ID); !ok {
+				return
+			}
+			a.apply(a.now(), core.SetTeamChangesFrom{SpaceID: sp.ID, At: now, From: from})
+			if told {
+				a.teamNotice(a.now(), sp, from, n, asking)
+			}
+		})
+	})
+	return told
+}
+
+func teamNews(t core.TeamSettings, values map[string]string) bool {
+	for _, c := range spacesettings.Diff(t.Applied, values) {
+		if !slices.ContainsFunc(t.Waiting, func(w core.TeamChange) bool { return w.Key == c.Key && spacefile.SameValue(w.Now, c.Now) }) {
+			return true
+		}
 	}
 	return false
 }
@@ -156,7 +178,7 @@ func (a *App) teamCommit(root, rel string) core.TeamCommit {
 		return core.TeamCommit{}
 	}
 	r := a.gitAt(root)
-	ctx := git.Urgent(context.Background())
+	ctx := context.Background()
 	if st, err := r.Status(ctx, git.StatusOptions{}); err == nil {
 		for _, f := range st.Files {
 			if f.Path == rel {

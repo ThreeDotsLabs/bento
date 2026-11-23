@@ -6,7 +6,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -26,9 +26,9 @@ func (u *UI) prGlyph(wt core.ID, number int) uiview.TabGlyph {
 	return uiview.TabGlyph{Icon: u.icons.Pr, Colour: shipview.PrColour(pr), Name: "pr-" + shipview.PrStateWord(pr)}
 }
 
-func (u *UI) KnownPR(wt core.ID, number int) (github.PR, bool) {
+func (u *UI) KnownPR(wt core.ID, number int) (forge.PR, bool) {
 	if u.pulls == nil || number == 0 {
-		return github.PR{}, false
+		return forge.PR{}, false
 	}
 	if list, ok := u.pulls.PullRequests(wt); ok {
 		for _, pr := range list.PRs {
@@ -40,7 +40,7 @@ func (u *UI) KnownPR(wt core.ID, number int) (github.PR, bool) {
 	if d, ok := u.pulls.PRDetail(wt, number); ok {
 		return d.PR, true
 	}
-	return github.PR{}, false
+	return forge.PR{}, false
 }
 
 func (u *UI) diffGlyph(wt core.Worktree) uiview.TabGlyph {
@@ -84,8 +84,6 @@ func (u *UI) tabGlyphFor(wt core.Worktree, tab core.Tab) (uiview.TabGlyph, bool)
 		return uiview.TabGlyph{Name: "logs", Icon: u.icons.Logs, Colour: theme.TextDim}, true
 	case core.PaneRun:
 		return uiview.TabGlyph{Name: "run", Icon: u.icons.Play, Colour: theme.TextDim}, true
-	case core.PaneSignIn:
-		return uiview.TabGlyph{Name: "sign-in", Icon: u.icons.Lock, Colour: theme.TextDim}, true
 	}
 	return uiview.TabGlyph{}, false
 }

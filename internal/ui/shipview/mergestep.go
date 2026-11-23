@@ -13,7 +13,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -34,7 +34,7 @@ type mergeStep struct {
 
 type mergeFields struct {
 	title, message widget.Editor
-	github         github.CommitText
+	github         forge.CommitText
 }
 
 func (v *mergeBox) stepOf(key core.PRKey) *mergeStep {
@@ -49,12 +49,12 @@ func (v *mergeBox) stepOf(key core.PRKey) *mergeStep {
 	return st
 }
 
-func (st *mergeStep) start(auto bool, d github.Detail) {
+func (st *mergeStep) start(auto bool, d forge.Detail) {
 	st.open, st.auto, st.anyway, st.head, st.focus = true, auto, false, d.PR.HeadOID, true
 	st.run.Refused, st.run.Reason = false, ""
 }
 
-func (st *mergeStep) fields(method string, d github.Detail) (*mergeFields, bool) {
+func (st *mergeStep) fields(method string, d forge.Detail) (*mergeFields, bool) {
 	text, ok := d.CommitTextFor(method)
 	if !ok {
 		return nil, false
@@ -73,16 +73,18 @@ func (st *mergeStep) fields(method string, d github.Detail) (*mergeFields, bool)
 	return f, true
 }
 
-func (st *mergeStep) moved(d github.Detail) bool {
+func (st *mergeStep) moved(d forge.Detail) bool {
 	return st.head != "" && d.PR.HeadOID != "" && d.PR.HeadOID != st.head
 }
 
 type stepKind struct {
 	auto, stacked bool
 	method        string
+	site, pr      string
+	project       bool
 }
 
-func (st *mergeStep) action(wt core.Worktree, d github.Detail, k stepKind) core.PRAction {
+func (st *mergeStep) action(wt core.Worktree, d forge.Detail, k stepKind) core.PRAction {
 	act := core.PRAction{WorktreeID: wt.ID, Number: d.PR.Number, Kind: core.PRMerge, Method: k.method, Head: st.head}
 	if k.auto {
 		act.Kind = core.PRAutoMerge
@@ -93,7 +95,7 @@ func (st *mergeStep) action(wt core.Worktree, d github.Detail, k stepKind) core.
 	return act
 }
 
-func (st *mergeStep) shown(d github.Detail, s github.Standing) bool {
+func (st *mergeStep) shown(d forge.Detail, s forge.Standing) bool {
 	if st.run.Running() {
 		return true
 	}
@@ -110,8 +112,10 @@ func (st *mergeStep) shown(d github.Detail, s github.Standing) bool {
 	return ok
 }
 
-func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Worktree, d github.Detail, info github.RepoInfo, st *mergeStep) layout.Dimensions {
-	k := stepKind{auto: st.auto, method: v.mergeMethod(info)}
+func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, info forge.RepoInfo, st *mergeStep) layout.Dimensions {
+	h := u.HostOf(wt.ID)
+	picks, _ := h.Can(forge.CanPickMethod)
+	k := stepKind{auto: st.auto, method: v.mergeMethod(info), site: h.Words.Site, pr: h.Words.PR, project: !picks}
 	k.stacked = !k.auto && StackBelow(d) > 0
 	f, hasFields := st.fields(k.method, d)
 	hasFields = hasFields && !k.stacked
@@ -151,7 +155,7 @@ func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Work
 		tags = append(tags, &f.title, &f.message)
 	}
 	for _, tag := range tags {
-		filters := []event.Filter{key.Filter{Focus: tag, Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Focus: tag, Name: key.NameEscape}}
+		filters := []event.Filter{key.Filter{Focus: tag, Name: key.NameReturn, Required: keymap.Shortcut()}, key.Filter{Focus: tag, Name: key.NameEscape}}
 		if tag == event.Tag(&st.keys) {
 			filters = append(filters, key.FocusFilter{Target: tag})
 		}
@@ -200,24 +204,34 @@ func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Work
 		}
 		rows = append(rows, layout.Rigid(w))
 	}
-	row(func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.methodLink(u, gtx, info, k.method) }),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "into "+d.PR.BaseRef).Layout),
-		)
-	})
+	if k.project {
+		row(func(gtx layout.Context) layout.Dimensions {
+			return u.Area("pr-merge-step:method", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "into "+d.PR.BaseRef+" · "+projectMergeOfInfo(info).words()).Layout)(gtx)
+		})
+		row(func(gtx layout.Context) layout.Dimensions {
+			lines := u.projectMergeLines(gtx, "pr-merge", h, projectMergeOfInfo(info), info.DeleteBranchOnMerge, k.method, !running, &v.squash, func(m string) { v.chosen = m })
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+		})
+	} else {
+		row(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.methodLink(u, gtx, info, k.method) }),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "into "+d.PR.BaseRef).Layout),
+			)
+		})
+	}
 	if hasFields {
 		row(func(gtx layout.Context) layout.Dimensions {
-			return v.mergeFieldsLayout(u, gtx, info, k.method, f, running)
+			return v.mergeFieldsLayout(u, gtx, info, k.method, k.site, f, running)
 		})
 	}
 	if k.stacked {
 		row(func(gtx layout.Context) layout.Dimensions { return stackRows(u, gtx, d) })
 	}
-	if st.anyway && !github.StandingOf(d).CanMerge {
+	if standing := forge.StandingWith(d, h.Words); st.anyway && !standing.CanMerge {
 		row(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSize, uiview.SbAmber(), "Merges past "+d.PR.BaseRef+"'s rules, as you may: "+kit.LowerFirst(github.StandingOf(d).Line)+".")
+			l := u.Label(theme.FontUI, theme.TextSize, uiview.SbAmber(), "Merges past "+d.PR.BaseRef+"'s rules, as you may: "+kit.LowerFirst(standing.Line)+".")
 			l.MaxLines = 0
 			return u.Area("pr-merge-step:anyway", l.Layout)(gtx)
 		})
@@ -290,7 +304,7 @@ func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Work
 	})(gtx)
 }
 
-func (v *mergeBox) mergeFieldsLayout(u *ShipView, gtx layout.Context, info github.RepoInfo, method string, f *mergeFields, running bool) layout.Dimensions {
+func (v *mergeBox) mergeFieldsLayout(u *ShipView, gtx layout.Context, info forge.RepoInfo, method, site string, f *mergeFields, running bool) layout.Dimensions {
 	colour := theme.Text
 	if running {
 		colour = theme.TextDim
@@ -316,7 +330,7 @@ func (v *mergeBox) mergeFieldsLayout(u *ShipView, gtx layout.Context, info githu
 	if body != "" {
 		lines = strings.Count(body, "\n") + 1
 	}
-	source := mergeTextSource(info, method)
+	source := mergeTextSourceOn(site, info, method)
 	if f.title.Text() != f.github.Headline || body != f.github.Body {
 		source = "Edited"
 	}
@@ -335,7 +349,7 @@ func (v *mergeBox) mergeFieldsLayout(u *ShipView, gtx layout.Context, info githu
 	)
 }
 
-func (v *mergeBox) methodLink(u *ShipView, gtx layout.Context, info github.RepoInfo, method string) layout.Dimensions {
+func (v *mergeBox) methodLink(u *ShipView, gtx layout.Context, info forge.RepoInfo, method string) layout.Dimensions {
 	var items []menus.MenuItem
 	for _, m := range allowedMethods(info) {
 		items = append(items, menus.MenuItem{Id: "merge-method-" + strings.ToLower(m), Label: methodLabel(m), Action: func() { v.chosen = m }})
@@ -353,7 +367,7 @@ func (v *mergeBox) mergeButtons(u *ShipView, gtx layout.Context, st *mergeStep, 
 	if st.run.Refused {
 		verb = "Try Again"
 	}
-	keys := keymap.Chord{Mods: key.ModShortcut, Name: key.NameReturn}.String() + " " + verb + " · Esc Cancel"
+	keys := keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String() + " " + verb + " · Esc Cancel"
 	if moved {
 		keys = "Esc Cancel"
 	}
@@ -363,7 +377,7 @@ func (v *mergeBox) mergeButtons(u *ShipView, gtx layout.Context, st *mergeStep, 
 			case running:
 				return u.BusyButton(gtx, &st.confirm, "btn:pr-merge-confirm", busy, true, true)
 			case moved:
-				return u.DisabledButton(gtx, "btn:pr-merge-confirm", label, "New commits arrived on the pull request since you opened this: Read Again to merge what is there now")
+				return u.DisabledButton(gtx, "btn:pr-merge-confirm", label, "New commits arrived on the "+kit.CmpOr(k.pr, "pull request")+" since you opened this: Read Again to merge what is there now")
 			}
 			return u.BusyButton(gtx, &st.confirm, "btn:pr-merge-confirm", label, true, false)
 		}),
@@ -390,6 +404,8 @@ func confirmLabel(k stepKind) string {
 		return "Confirm Auto-Merge"
 	case k.stacked:
 		return "Confirm Stack Merge"
+	case k.project:
+		return "Confirm Merge"
 	}
 	switch k.method {
 	case "SQUASH":
@@ -400,7 +416,7 @@ func confirmLabel(k stepKind) string {
 	return "Confirm Merge"
 }
 
-func stackRows(u *ShipView, gtx layout.Context, d github.Detail) layout.Dimensions {
+func stackRows(u *ShipView, gtx layout.Context, d forge.Detail) layout.Dimensions {
 	var rows []layout.FlexChild
 	for _, e := range stackMerging(d) {
 		e := e
@@ -421,7 +437,7 @@ func stackRows(u *ShipView, gtx layout.Context, d github.Detail) layout.Dimensio
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func stackMerging(d github.Detail) []github.StackEntry {
+func stackMerging(d forge.Detail) []forge.StackEntry {
 	if d.Stack == nil {
 		return nil
 	}
@@ -431,7 +447,7 @@ func stackMerging(d github.Detail) []github.StackEntry {
 			pos = e.Position
 		}
 	}
-	var out []github.StackEntry
+	var out []forge.StackEntry
 	for _, e := range d.Stack.Entries {
 		if e.Position <= pos && (e.State == "OPEN" || e.Number == d.PR.Number) {
 			out = append(out, e)
@@ -440,7 +456,7 @@ func stackMerging(d github.Detail) []github.StackEntry {
 	return out
 }
 
-func shortOf(d github.Detail, oid string) string {
+func shortOf(d forge.Detail, oid string) string {
 	for _, c := range d.Commits {
 		if c.OID == oid && c.Short != "" {
 			return c.Short
@@ -456,7 +472,7 @@ type whatParts struct{ lead, strong, mid, sha, tail string }
 
 func (p whatParts) String() string { return p.lead + p.strong + p.mid + p.sha + p.tail }
 
-func mergeWhat(d github.Detail, k stepKind, head, email string) whatParts {
+func mergeWhat(d forge.Detail, k stepKind, head, email string) whatParts {
 	base, at, n := d.PR.BaseRef, shortOf(d, head), len(d.Commits)
 	for i, c := range d.Commits {
 		if c.OID == head {
@@ -475,7 +491,7 @@ func mergeWhat(d github.Detail, k stepKind, head, email string) whatParts {
 		if k.method == "REBASE" {
 			text = ""
 		}
-		return whatParts{tail: fmt.Sprintf("GitHub %s by itself%s once the required reviews and checks are in. Nobody is asked again.", verb, text)}
+		return whatParts{tail: fmt.Sprintf("%s %s by itself%s once the required reviews and checks are in. Nobody is asked again.", kit.CmpOr(k.site, "GitHub"), verb, text)}
 	}
 	if k.stacked {
 		each := "with a merge commit"
@@ -510,7 +526,14 @@ func mergeWhat(d github.Detail, k stepKind, head, email string) whatParts {
 	return whatParts{lead: "A merge commit on " + base + " joins the ", strong: commits, mid: " up to ", sha: at, tail: by}
 }
 
-func mergeTextSource(info github.RepoInfo, method string) string {
+func mergeTextSource(info forge.RepoInfo, method string) string {
+	return mergeTextSourceOn("", info, method)
+}
+
+func mergeTextSourceOn(site string, info forge.RepoInfo, method string) string {
+	if site != "" && site != forge.GitHubWords.Site {
+		return site + "'s text for this project"
+	}
 	title, message := info.SquashTitle, info.SquashMessage
 	if method == "MERGE" {
 		title, message = info.MergeTitle, info.MergeMessage
@@ -540,7 +563,7 @@ func mergeTextSource(info github.RepoInfo, method string) string {
 	return "GitHub's text for this repository: " + t + " and " + m
 }
 
-func movedText(d github.Detail, from string, refused bool) string {
+func movedText(d forge.Detail, from string, refused bool) string {
 	branch, idx := d.PR.HeadRef, -1
 	for i, c := range d.Commits {
 		if c.OID == from {

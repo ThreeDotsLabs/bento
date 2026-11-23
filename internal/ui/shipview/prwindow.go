@@ -638,7 +638,7 @@ func (f *PrForm) TitleReturn(gtx layout.Context) {
 func (u *ShipView) PrCreateChord(gtx layout.Context) bool {
 	var filters []event.Filter
 	for _, t := range append(u.ShipDialogFocusTargets(), u.ShipDialogTag()) {
-		filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: key.ModShortcut})
+		filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: keymap.Shortcut()})
 	}
 	pressed := false
 	for {
@@ -741,7 +741,7 @@ func (u *ShipView) prFooterNote(gtx layout.Context, wt core.Worktree) layout.Dim
 	if why := u.prBlocked(); why != "" {
 		return say("create-pr:why", theme.TextDim, why)
 	}
-	chord := keymap.Chord{Mods: key.ModShortcut, Name: key.NameReturn}.String()
+	chord := keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String()
 	return u.Area("create-pr:keys", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, chord+" "+pr.CreateLabel()).Layout)(gtx)
 }
 

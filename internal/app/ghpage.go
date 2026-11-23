@@ -3,22 +3,21 @@ package app
 import (
 	"context"
 	"errors"
-	"strconv"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 const ghReadFor = 30 * time.Second
 
 type ghPage struct {
-	page   github.Page
+	page   forge.Page
 	loaded bool
 }
 
 func (a *App) openGitHubLink(now time.Time, ev core.GitHubLinkOpenRequested) {
-	l, err := github.ParseLink(ev.Link)
+	l, err := a.parseLink(ev.Link)
 	if err != nil || !l.Pull {
 		a.openGitHubTab(now, ev)
 		return
@@ -69,7 +68,7 @@ func (a *App) openGitHubTab(now time.Time, ev core.GitHubLinkOpenRequested) {
 	a.apply(now, core.OpenGitHubTab{WorktreeID: ev.WorktreeID, Link: ev.Link, Title: title})
 }
 
-func pageTitle(p github.Page) string {
+func pageTitle(p forge.Page) string {
 	switch {
 	case p.PR != nil:
 		return p.PR.PR.Title
@@ -79,7 +78,7 @@ func pageTitle(p github.Page) string {
 	return ""
 }
 
-func (a *App) GitHubPage(ref string, pull bool) (github.Page, bool) {
+func (a *App) GitHubPage(ref string, pull bool) (forge.Page, bool) {
 	p, ok := a.ghPages[ref]
 	if !ok {
 		a.ReadGitHubPage(ref, pull)
@@ -101,15 +100,17 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 		return
 	}
 	p.page.Read.Reading = true
-	l, err := github.ParseLink(ref)
-	token := a.currentToken()
+	l, err := a.parseLink(core.RefLink(ref))
+	token := a.tokenOfRepo(l.Repo)
 	a.background(func() {
-		var got github.Page
+		var got forge.Page
 		switch {
 		case err != nil:
 			got.Read.Err = err.Error()
-		case !l.Supported():
-			got.Off = l.Repo.Host + " isn't supported yet: bento reads github.com only. Open on GitHub shows it."
+		case !a.readsPulls(l.Repo.Host):
+			got.Off = l.Repo.Host + " isn't supported yet: bento reads GitHub and GitLab only."
+		case token == "" && a.otherHost(l.Repo.Host):
+			got.Off = "Not signed in to " + a.providerFor(l.Repo.Host).View().Words.Site + ": bento can't read it. " + core.GitLabSignInLabel + " in Settings › GitLab."
 		case token == "":
 			got.Off = "Not signed in to GitHub: bento can't read it. " + core.GitHubSignInLabel + " in Settings › GitHub, or Open on GitHub."
 		default:
@@ -118,7 +119,7 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 		a.post(func() {
 			p := a.ghPages[ref]
 			if got.Read.Err != "" && (p.page.PR != nil || p.page.Issue != nil) {
-				p.page.Read = github.DetailRead{At: p.page.Read.At, Err: got.Read.Err}
+				p.page.Read = forge.DetailRead{At: p.page.Read.At, Err: got.Read.Err}
 			} else {
 				p.page = got
 				if got.Read.Err == "" && got.Off == "" {
@@ -133,11 +134,11 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 	})
 }
 
-func (a *App) readGitHubPage(token string, l github.Link, pull bool) github.Page {
+func (a *App) readGitHubPage(token string, l forge.Link, pull bool) forge.Page {
 	ctx, cancel := context.WithTimeout(context.Background(), ghReadFor)
 	defer cancel()
-	c := a.client(token)
-	var p github.Page
+	c := a.hostClient(l.Repo, token)
+	var p forge.Page
 	if !pull {
 		d, err := c.Issue(ctx, l.Repo, l.Number)
 		if err != nil {
@@ -152,9 +153,10 @@ func (a *App) readGitHubPage(token string, l github.Link, pull bool) github.Page
 	d, err := c.PRDetail(ctx, l.Repo, l.Number)
 	if err != nil {
 		p.Read.Err = err.Error()
-		var ge *github.Error
+		var ge *forge.Error
 		if errors.As(err, &ge) && ge.Status == 404 {
-			p.Read.Err = "GitHub has no pull request #" + strconv.Itoa(l.Number) + " in " + l.Repo.String() + " that you can read"
+			w := a.repoWords(l.Repo)
+			p.Read.Err = w.Site + " has no " + w.PR + " " + w.Ref(l.Number) + " in " + l.Repo.String() + " that you can read"
 		}
 		return p
 	}

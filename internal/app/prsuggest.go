@@ -7,6 +7,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
@@ -159,14 +160,15 @@ func (a *App) suggestPR(now time.Time, wtID core.ID, p *pendingPush) {
 	if wt.PR.Suggested == key {
 		return
 	}
-	title := wt.Branch + " is on origin, no pull request yet"
+	w := a.Host(wtID).Words
+	title := wt.Branch + " is on origin, no " + w.PR + " yet"
 	if p.agentID != "" {
-		title = fmt.Sprintf("%s pushed %s, no pull request yet", p.by, wt.Branch)
+		title = fmt.Sprintf("%s pushed %s, no %s yet", p.by, wt.Branch, w.PR)
 	}
-	actions := []core.NoticeAction{{Label: "Create Pull Request…", Cmd: core.OpenCreatePR{WorktreeID: wtID}}}
+	actions := []core.NoticeAction{{Label: "Create " + w.PRTitle + "…", Cmd: core.OpenCreatePR{WorktreeID: wtID}}}
 	actions = append(actions, turnOffForThisBranch(wtID))
 	a.apply(now,
-		core.AddNotice{Notice: core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Asks: true, Title: title, Body: wantBody(want), Actions: actions}},
+		core.AddNotice{Notice: core.Notice{Kind: PRSuggestKind, WorktreeID: wtID, Info: true, Asks: true, Title: title, Body: wantBody(w, want), Actions: actions}},
 		core.MarkPRSuggested{WorktreeID: wtID, Key: key})
 }
 
@@ -198,16 +200,22 @@ func (a *App) offerPRAfterPush(now time.Time, wtID core.ID, what gitdiff.AheadIn
 	if wt.PR.Suggested == key {
 		return
 	}
-	a.pulls.mu.Lock()
-	loggedIn := a.pulls.token != ""
-	a.pulls.mu.Unlock()
-	label := "Create Pull Request…"
+	loggedIn, _ := a.spaceSignedIn(sp.ID)
+	w := a.spaceWords(sp.ID)
+	label := "Create " + w.PRTitle + "…"
+	var open core.Command = core.OpenCreatePR{WorktreeID: wtID}
 	if !loggedIn {
 		label = core.GitHubSignInLabel
+		a.pulls.mu.Lock()
+		host := a.pulls.space(sp.ID).host
+		a.pulls.mu.Unlock()
+		if a.otherHost(host) {
+			label, open = core.GitLabSignInLabel, core.OpenGitLabSettings{}
+		}
 	}
-	n.Body += fmt.Sprintf("\nNo pull request yet · %s ahead of %s", plural(ahead, "commit", "commits"), f.Base)
+	n.Body += fmt.Sprintf("\nNo %s yet · %s ahead of %s", w.PR, plural(ahead, "commit", "commits"), f.Base)
 	n.Until = time.Time{}
-	n.Actions = append(n.Actions, core.NoticeAction{Label: label, Cmd: core.OpenCreatePR{WorktreeID: wtID}})
+	n.Actions = append(n.Actions, core.NoticeAction{Label: label, Cmd: open})
 	a.apply(now, core.MarkPRSuggested{WorktreeID: wtID, Key: key})
 }
 
@@ -215,10 +223,10 @@ func turnOffForThisBranch(wtID core.ID) core.NoticeAction {
 	return core.NoticeAction{Label: "Turn Off for This Branch", InDots: true, Cmd: core.SetPRSuggestOff{WorktreeID: wtID, Off: true}}
 }
 
-func wantBody(w core.PRWant) string {
+func wantBody(words forge.Words, w core.PRWant) string {
 	ahead := fmt.Sprintf("%s ahead of %s", plural(w.Ahead, "commit", "commits"), w.Base)
 	if w.LastPR != nil {
-		return fmt.Sprintf("#%d was merged · %s", w.LastPR.Number, ahead)
+		return words.Ref(w.LastPR.Number) + " was merged · " + ahead
 	}
 	return ahead
 }

@@ -18,8 +18,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 )
 
@@ -33,7 +33,7 @@ func (a *App) chooseSpace(ctx context.Context, caller concierge.Caller, raw json
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	l, err := linkArg(args.Repo, "", 0)
+	l, err := a.linkArg(args.Repo, "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (a *App) stagedUse(sc toolScope, repo string) (core.ApprovalItem, bool) {
 
 type remoteSeen struct {
 	dir, where string
-	clone      github.Repo
+	clone      forge.Repo
 }
 
 func (a *App) addRemote(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
@@ -197,7 +197,7 @@ func (a *App) addRemote(ctx context.Context, caller concierge.Caller, t concierg
 		return nil, err
 	}
 	for i, m := range items {
-		l, perr := github.ParseLink(arg(m, "remote"))
+		l, perr := a.parseLink(arg(m, "remote"))
 		if perr != nil {
 			continue
 		}
@@ -223,7 +223,7 @@ func (a *App) remoteSnapshot(sc toolScope, space string) remoteSeen {
 		case pick.Folder != "":
 			return remoteSeen{dir: expandPath(a.Files, pick.Folder), where: pick.Folder}
 		case pick.Clone:
-			repo, _ := linkRepo(use.Param(core.UseParamRepo))
+			repo, _ := a.linkRepo(use.Param(core.UseParamRepo))
 			return remoteSeen{clone: repo}
 		}
 		return remoteSeen{}
@@ -234,7 +234,7 @@ func (a *App) remoteSnapshot(sc toolScope, space string) remoteSeen {
 	return remoteSeen{}
 }
 
-func (a *App) remoteTaken(s remoteSeen, name string, repo github.Repo) string {
+func (a *App) remoteTaken(s remoteSeen, name string, repo forge.Repo) string {
 	if s.clone.Name != "" {
 		if sameRepo(s.clone, repo) {
 			return "origin will point at " + repo.String() + " (the clone above): no remote needed"
@@ -270,7 +270,7 @@ func (a *App) addRemoteRow(sc toolScope, p map[string]string) (core.ApprovalItem
 	if name == "" || strings.ContainsAny(name, " /:") {
 		return row, errors.New("name is a remote's name, as upstream")
 	}
-	l, err := github.ParseLink(remote)
+	l, err := a.parseLink(remote)
 	if err != nil {
 		return row, fmt.Errorf("remote: %w", err)
 	}
@@ -728,7 +728,7 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 		return
 	}
 	name := it.Param("name")
-	l, err := github.ParseLink(it.Param("remote"))
+	l, err := a.parseLink(it.Param("remote"))
 	if err != nil {
 		done.onErr(err)
 		return
@@ -742,7 +742,7 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 	})
 }
 
-func (a *App) addRemoteTo(sp core.Space, name string, repo github.Repo, staged string, done func(err error, facts string)) {
+func (a *App) addRemoteTo(sp core.Space, name string, repo forge.Repo, staged string, done func(err error, facts string)) {
 	dir := expandPath(a.Files, sp.Path)
 	a.background(func() {
 		ssh := false

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,10 +74,7 @@ func (a *App) RemoteMedia(url string) (m diffimage.AttachmentPicture, file strin
 	if fetch == nil {
 		fetch = fetchImage
 	}
-	token := ""
-	if gitHubUpload(url) {
-		token = a.currentToken()
-	}
+	token := a.uploadToken(url)
 	dir := filepath.Join(a.sandboxCache(), "github-pictures")
 	a.background(func() {
 		var m diffimage.AttachmentPicture
@@ -126,6 +124,20 @@ func (a *App) keepRemote(dir, link string, b []byte) (diffimage.AttachmentPictur
 		m.Pic.Err = err.Error()
 	}
 	return m, file
+}
+
+func (a *App) uploadToken(link string) string {
+	if gitHubUpload(link) {
+		return a.currentToken()
+	}
+	u, err := url.Parse(link)
+	if err != nil || u.Scheme != "https" || u.User != nil || !a.otherHost(u.Hostname()) {
+		return ""
+	}
+	if !slices.Contains(strings.Split(strings.Trim(u.Path, "/"), "/"), "uploads") {
+		return ""
+	}
+	return a.tokenFor(u.Hostname())
 }
 
 func gitHubUpload(link string) bool {

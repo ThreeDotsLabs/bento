@@ -22,6 +22,21 @@ if [ -n "${BENTO_BASH_LOGIN-}" ]; then
 else
   [ -r "$HOME/.bashrc" ] && builtin source "$HOME/.bashrc"
 fi
+# claude and codex typed here go to bento through the scripts' folder
+# (shellinteg.Typed), first on PATH when bash started. The user's own
+# files ran since, and one that puts another claude's folder first
+# (claude's installer writes ~/.local/bin into them) would win: the
+# folder goes first again, after all of them.
+if [ -n "${BENTO_TYPED_DIR-}" ]; then
+  _bento_rest=":$PATH:"
+  while [[ "$_bento_rest" == *":$BENTO_TYPED_DIR:"* ]]; do
+    _bento_rest="${_bento_rest/":$BENTO_TYPED_DIR:"/:}"
+  done
+  _bento_rest="${_bento_rest#:}"
+  _bento_rest="${_bento_rest%:}"
+  PATH="$BENTO_TYPED_DIR${_bento_rest:+:$_bento_rest}"
+  builtin unset _bento_rest
+fi
 builtin unset BENTO_SHELL_INTEGRATION_DIR BENTO_PATH_FIRST
 # A sandbox's command-not-found hook, when bento turned it on
 # (internal/sandbox/cnf): an interactive bash reads no BASH_ENV.

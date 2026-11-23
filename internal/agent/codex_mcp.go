@@ -118,11 +118,14 @@ func tomlValue(v any) string {
 	}
 }
 
-func SandboxCodexFlags(key AccountKey, hookURL, toolsURL string, servers map[string]any, effort string) []string {
+func SandboxCodexFlags(key AccountKey, hookURL, toolsURL string, servers map[string]any, effort, model string) []string {
 	post := func(event string) string { return sandbox.Helper + " hook " + event }
 	overrides := CodexOverrides(toolsURL, post)
 	envelope, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	overrides = append(overrides, CodexMCPOverrides(string(envelope))...)
+	if model != "" {
+		overrides = append(overrides, CodexModelOverride(model))
+	}
 	if key.Codex != nil {
 		p := *key.Codex
 		p.Helper = sandbox.Helper + " key"

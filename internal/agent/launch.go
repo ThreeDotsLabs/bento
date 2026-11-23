@@ -21,6 +21,7 @@ var ErrConversationGone = errors.New("its conversation isn't where it keeps it a
 
 type Launch struct {
 	Files              files.FS
+	PluginDir          string
 	AgentKind          core.AgentKind
 	RemoteURL          string
 	CodexPost          func(event string) string
@@ -46,6 +47,7 @@ type Launch struct {
 	ManagedMCP         bool
 	PermissionMode     string
 	Effort, EffortFrom string
+	Model              string
 	Key                AccountKey
 	AskMCP             []string
 	DenyMCP            []string
@@ -161,6 +163,9 @@ func (l Launch) commonEnv() []string {
 	if l.Effort != "" {
 		env = append(env, "BENTO_EFFORT="+l.Effort)
 	}
+	if l.Model != "" {
+		env = append(env, "BENTO_MODEL="+l.Model)
+	}
 	return env
 }
 
@@ -194,13 +199,14 @@ func (l Launch) claudeArgs() []string {
 		args = append(args, "--permission-mode", l.PermissionMode)
 	}
 	args = append(args, ClaudeEffortArgs(l.Effort)...)
+	args = append(args, ClaudeModelArgs(l.Model)...)
 	if mcp != "" {
 		args = append(args, "--mcp-config", mcp, "--allowedTools", "mcp__bento__*")
 	}
 	if channel != "" && l.HookURL != "" {
 		args = append(args, ChannelArgs(channel, l.HookURL)...)
 	}
-	return args
+	return append(args, PluginArgs(l.PluginDir)...)
 }
 
 func (l Launch) Invocation(from Provenance) Invocation {
@@ -223,6 +229,9 @@ func (l Launch) CodexOverrides() []string {
 	out = append(out, l.CodexConfig...)
 	if l.Effort != "" {
 		out = append(out, CodexEffortOverride(l.Effort))
+	}
+	if l.Model != "" {
+		out = append(out, CodexModelOverride(l.Model))
 	}
 	out = append(out, CodexMCPPermissions(l.AskMCP, l.DenyMCP)...)
 	out = append(out, CodexMCPOverrides(l.MCPConfig)...)
@@ -386,6 +395,9 @@ func mcpPermissions(settings map[string]any, ask, deny []string) {
 func postCommand(event string) string {
 	if event == HookPermissionRequest {
 		return `curl -sf -m ` + strconv.Itoa(int(AskWait/time.Second)) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null`
+	}
+	if event == HookUserPromptSubmit {
+		return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in *'"decision"'*) printf '%s' "$__bento_out";; esac`
 	}
 	return `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" >/dev/null 2>&1`
 }

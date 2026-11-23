@@ -3,19 +3,14 @@ package github
 import (
 	"context"
 	"fmt"
-)
 
-type PRFile struct {
-	Path, Previous       string
-	Status               string
-	Additions, Deletions int
-	Patch                string
-}
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+)
 
 const prFilesPages = 30
 
-func (c *Client) PRFiles(ctx context.Context, repo Repo, number int) ([]PRFile, error) {
-	var out []PRFile
+func (c *Client) PRFiles(ctx context.Context, repo forge.Repo, number int) ([]forge.PRFile, error) {
+	var out []forge.PRFile
 	for page := 1; page <= prFilesPages; page++ {
 		var got []struct {
 			Filename  string `json:"filename"`
@@ -29,7 +24,7 @@ func (c *Client) PRFiles(ctx context.Context, repo Repo, number int) ([]PRFile, 
 			return out, err
 		}
 		for _, f := range got {
-			out = append(out, PRFile{Path: f.Filename, Previous: f.Previous, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions, Patch: f.Patch})
+			out = append(out, forge.PRFile{Path: f.Filename, Previous: f.Previous, Status: f.Status, Additions: f.Additions, Deletions: f.Deletions, Patch: f.Patch})
 		}
 		if len(got) < 100 {
 			break

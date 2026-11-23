@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"sync"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
 
 const stallAfter = 90 * time.Second
@@ -353,7 +353,7 @@ func DefaultAPILogPath(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "api.jsonl")
+	return osdirs.Log(home, "api.jsonl")
 }
 
 func modelAnswerPath(path string) bool {

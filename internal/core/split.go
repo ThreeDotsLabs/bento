@@ -443,7 +443,7 @@ func (a *applier) splitPane(c SplitPane) error {
 		pane.Cwd = src.Cwd
 	}
 	if kind == PaneAgent && src.Kind == PaneAgent {
-		pane.AgentPick, pane.SandboxPick, pane.Effort = src.AgentPick, src.SandboxPick, src.Effort
+		pane.AgentPick, pane.SandboxPick, pane.Effort, pane.Model = src.AgentPick, src.SandboxPick, src.Effort, src.Model
 	}
 	layout := t.LayoutOrDefault().clone()
 	layout.replaceLeaf(src.ID, pane.ID, c.Dir)
@@ -605,6 +605,7 @@ func closedPaneEntry(spaceID, worktreeID ID, p Pane) RecentTab {
 		Closed:     true,
 		AgentPick:  p.AgentPick,
 		Effort:     p.Effort,
+		Model:      p.Model,
 		Saved:      p.Saved,
 	}
 	entry.LeftInSandbox, entry.Fork = p.LeftInSandbox.clone(), p.Fork.clone()
@@ -633,7 +634,7 @@ func (a *applier) reopenPane(entry RecentTab, parked bool) {
 		paneID, kept = entry.PaneID, entry.keptAgent(entry.PaneID)
 	}
 	pane, resume := a.newPane(sp, wt, t.ID, entry.Kind, "", entry.SessionID, paneID, kept)
-	pane.Cwd, pane.AgentPick, pane.SandboxPick, pane.Effort = entry.Cwd, entry.AgentPick, entry.SandboxPick, entry.Effort
+	pane.Cwd, pane.AgentPick, pane.SandboxPick, pane.Effort, pane.Model = entry.Cwd, entry.AgentPick, entry.SandboxPick, entry.Effort, entry.Model
 	pane.Saved, pane.LeftInSandbox, pane.Fork = entry.Saved, entry.LeftInSandbox.clone(), entry.Fork.clone()
 	if entry.Title != pane.Name {
 		pane.Title = entry.Title
@@ -671,7 +672,7 @@ func (a *applier) reopenSplit(wt *Worktree, entry RecentTab, parked bool) {
 		}
 		pane, resume := a.newPane(sp, wt, tab.ID, kind, "", old.SessionID, paneID, kept)
 		pane.Title, pane.Cwd, pane.AgentDir = old.Title, old.Cwd, old.AgentDir
-		pane.InSandbox, pane.SandboxPick, pane.AgentPick, pane.Effort = old.InSandbox, old.SandboxPick, old.AgentPick, old.Effort
+		pane.InSandbox, pane.SandboxPick, pane.AgentPick, pane.Effort, pane.Model = old.InSandbox, old.SandboxPick, old.AgentPick, old.Effort, old.Model
 		pane.Saved, pane.LeftInSandbox = old.Saved, old.LeftInSandbox.clone()
 		ids[old.ID] = pane.ID
 		tab.Panes = append(tab.Panes, pane)

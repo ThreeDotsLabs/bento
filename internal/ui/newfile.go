@@ -59,7 +59,7 @@ func (r newRow) label() string {
 	case newByName:
 		return "File by Name…"
 	case newDir:
-		return "Directory"
+		return "Folder"
 	}
 	return "Scratch File"
 }
@@ -211,6 +211,9 @@ func (u *UI) NewMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.Me
 	st := u.newState(area, wt, dir)
 	var sub []menus.MenuItem
 	for _, r := range st.allRows() {
+		if r.what == newDir {
+			continue
+		}
 		if r.rule {
 			sub = append(sub, menus.Separator())
 			continue
@@ -225,6 +228,12 @@ func (u *UI) NewMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.Me
 		sub = append(sub, it)
 	}
 	return menus.MenuItem{Id: "tree-new", Label: "New", Sub: sub}
+}
+
+func (u *UI) NewFolderMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.MenuItem {
+	return menus.MenuItem{Id: "tree-new-folder", Label: "New Folder…", Icon: menus.IconDir, Action: func() {
+		u.openNewName(u.newState(area, wt, dir), newRow{what: newDir}, "")
+	}}
 }
 
 func (u *UI) layoutNewList(gtx layout.Context) {
@@ -572,7 +581,7 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 	case newKind:
 		title, hint = "New "+st.row.kind.Label, "Name"
 	case newDir:
-		title, hint = "New Directory", "Name"
+		title, hint = "New Folder", "Name"
 	}
 	icon := st.row.icon()
 	if byName && c.path != "" {

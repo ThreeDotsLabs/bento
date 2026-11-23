@@ -194,6 +194,7 @@ git-receive-pack
 git-shell
 git-upload-archive
 git-upload-pack
+glab
 gmake
 gp-archive
 gpasswd

@@ -358,6 +358,7 @@ type MergeFacts struct {
 	Queue        bool      `json:"queue,omitempty"`
 	Draft        bool      `json:"draft,omitempty"`
 	Asked        MergeWhen `json:"asked,omitempty"`
+	PRWords      PRWords   `json:"prWords,omitzero"`
 }
 
 type MergeOption struct {
@@ -379,7 +380,7 @@ func (m MergeFacts) Options() []MergeOption {
 	ready := MergeOption{When: MergeReady, Label: "Auto-merge when it's ready"}
 	switch {
 	case m.Draft:
-		ready.Off = "a draft pull request does not auto-merge"
+		ready.Off = "a draft " + m.PRWords.PR() + " does not auto-merge"
 	case !m.AutoMerge:
 		ready.Off = "the repository does not allow auto-merge"
 	}
@@ -394,7 +395,7 @@ func (m MergeFacts) Options() []MergeOption {
 		now.Off = "you cannot bypass " + base + "'s rules"
 	}
 	if m.Draft && now.Off == "" {
-		now.Off = "a draft pull request cannot be merged"
+		now.Off = "a draft " + m.PRWords.PR() + " cannot be merged"
 	}
 	return []MergeOption{leave, ready, now}
 }
@@ -848,6 +849,9 @@ func (a *applier) applyShip(cmd Command) error {
 				}
 			}
 			it.Step = &step
+			if c.Newer {
+				tookNewer(card, c.Files)
+			}
 			if len(wt.Review.Marks) == 0 {
 				wt.Review.Marks = nil
 			}

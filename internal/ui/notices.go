@@ -150,7 +150,7 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 	}
 	bottom := base
 	over := op.Record(gtx.Ops)
-	defer func() { op.Defer(gtx.Ops, over.Stop()) }()
+	defer func() { kit.Defer(gtx, over.Stop()) }()
 	for i := len(u.state.Notices) - 1; i >= 0; i-- {
 		n := u.state.Notices[i]
 		if n.Hidden || u.scriptAskAtTabFoot(n) || u.atOnceInColumn(n) {

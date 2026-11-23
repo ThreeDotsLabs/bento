@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -298,9 +299,9 @@ func (u *FindView) LayoutFindBar(gtx layout.Context, f *FindBar, id, placeholder
 						return kit.LabelledBox(id+":bad-pattern", field)(gtx)
 					})
 				}),
-				toggle(&f.optCase, "case", "Cc", "Match case ⌥C", opts.MatchCase),
-				toggle(&f.optWords, "words", "W", "Words ⌥W", opts.Words),
-				toggle(&f.optRegex, "regex", ".*", "Regex ⌥X", opts.Regex),
+				toggle(&f.optCase, "case", "Cc", keymap.Spell("Match case ⌥C"), opts.MatchCase),
+				toggle(&f.optWords, "words", "W", keymap.Spell("Words ⌥W"), opts.Words),
+				toggle(&f.optRegex, "regex", ".*", keymap.Spell("Regex ⌥X"), opts.Regex),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Dp(64)

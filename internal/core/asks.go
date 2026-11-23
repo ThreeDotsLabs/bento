@@ -240,6 +240,7 @@ type AskedHow struct {
 	WorktreeID ID
 	PR         int
 	URL        string
+	PRWords    PRWords
 }
 
 func (a *applier) askedHow(c AskedHow) {
@@ -251,12 +252,12 @@ func (a *applier) askedHow(c AskedHow) {
 	case c.PR > 0:
 		link := c.URL
 		if link == "" {
-			link = "#" + strconv.Itoa(c.PR)
+			link = c.PRWords.Ref(c.PR)
 		}
-		a.tellAgent(wt.AskedBy, sp.Name+"'s agent finished: pull request "+link+".")
+		a.tellAgent(wt.AskedBy, sp.Name+"'s agent finished: "+c.PRWords.PR()+" "+link+".")
 		wt.AskedBy, wt.AskedStopped = "", false
 	case !wt.AskedStopped:
-		a.tellAgent(wt.AskedBy, sp.Name+"'s agent stopped without a pull request.")
+		a.tellAgent(wt.AskedBy, sp.Name+"'s agent stopped without a "+c.PRWords.PR()+".")
 		wt.AskedStopped = true
 	}
 }

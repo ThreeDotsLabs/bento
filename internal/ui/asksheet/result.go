@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -22,7 +23,7 @@ const UndoFor = "for 10 s"
 
 const DrainFrame = time.Second / 60
 
-const UndoChord = "⌘Z"
+func UndoChord() string { return keymap.Spell("⌘Z") }
 
 type Result struct {
 	ID         string
@@ -129,7 +130,7 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return m.ButtonWith(gtx, &s.undo, kit.CmpOr(r.UndoID, r.ID+":undo"), kit.ButtonPlain, size, chordLabel(m, Button{Label: "Undo", Chord: UndoChord}))
+						return m.ButtonWith(gtx, &s.undo, kit.CmpOr(r.UndoID, r.ID+":undo"), kit.ButtonPlain, size, chordLabel(m, Button{Label: "Undo", Chord: UndoChord()}))
 					})
 				}),
 			)

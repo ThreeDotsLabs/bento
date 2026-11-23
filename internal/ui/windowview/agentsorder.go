@@ -219,7 +219,7 @@ func AgeTip(ag core.Agent, now time.Time) string {
 	}
 	switch {
 	case ag.Status == core.Interrupted:
-		return "Interrupted by the restart " + at + " · its turn did not finish"
+		return "Interrupted by the restart " + at + " · " + ag.InterruptedWhy()
 	case ag.Status == core.Working && ag.TurnPrompted:
 		return "Prompt sent " + ClockTime(ag.TurnAt, now) + " · working"
 	case ag.Status == core.Working && !ag.TurnAt.IsZero():

@@ -133,6 +133,7 @@ type IconSet struct {
 	Stack, Play, Stop, Pause, Restart, Logs                                        *widget.Icon
 	Bolt, OnMac                                                                    *widget.Icon
 	Held                                                                           *widget.Icon
+	SoundOn, SoundOff, Headphones                                                  *widget.Icon
 }
 
 func NewIconSet() IconSet {
@@ -226,6 +227,10 @@ func NewIconSet() IconSet {
 		Bolt:  MustIcon(icons.ImageFlashOn),
 		OnMac: MustIcon(icons.HardwareMemory),
 		Held:  MustIcon(icons.AVPauseCircleOutline),
+
+		SoundOn:    MustIcon(icons.AVVolumeUp),
+		SoundOff:   MustIcon(icons.AVVolumeOff),
+		Headphones: MustIcon(icons.HardwareHeadset),
 	}
 }
 

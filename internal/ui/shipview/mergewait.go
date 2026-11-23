@@ -6,7 +6,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -39,7 +39,7 @@ func MergeWaitTip(w core.MergeRemoval) string {
 
 func (u *ShipView) RemoveWhenMergedItem(sp core.Space, wt core.Worktree) menus.MenuItem {
 	item := menus.MenuItem{Id: "remove-when-merged", Label: "Remove When Merged", Hint: u.Hint(keymap.RemoveWhenMerged)}
-	var pr github.PR
+	var pr forge.PR
 	ok := false
 	if u.Pulls() != nil {
 		pr, ok = u.Pulls().PRForBranch(wt.ID)

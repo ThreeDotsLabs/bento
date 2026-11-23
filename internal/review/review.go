@@ -143,17 +143,18 @@ type Reason struct {
 }
 
 type Score struct {
-	Points  int
-	Tier    Tier
-	Kind    Kind
-	Reasons []Reason
-	Fold    Rule
-	Lowered []Rule
-	Why     string
-	CopyOf  string
-	Copies  int
-	Always  string
-	Mark    Mark
+	Points   int
+	Tier     Tier
+	Kind     Kind
+	Reasons  []Reason
+	Fold     Rule
+	Lowered  []Rule
+	Why      string
+	CopyOf   string
+	Copies   int
+	Always   string
+	Mark     Mark
+	RankedBy string
 }
 
 type Input struct {
@@ -342,7 +343,8 @@ func Rank(inputs []Input, now time.Time, cfg Config) map[string]Score {
 			case KindSource:
 				add(1, "source")
 			case KindConfig:
-				if strings.Contains(p, ".github/workflows/") || strings.Contains(p, "terraform") || path.Base(p) == "Taskfile.yml" || path.Base(p) == "Makefile" {
+				ci := strings.Contains(p, ".github/workflows/") || path.Base(p) == ".gitlab-ci.yml" || hasDir(p, ".gitlab")
+				if ci || strings.Contains(p, "terraform") || path.Base(p) == "Taskfile.yml" || path.Base(p) == "Makefile" {
 					add(1, "build or deploy configuration")
 				}
 			}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -86,7 +87,7 @@ func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
 	ti := &f.images
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &f.text, Name: "V", Required: key.ModShortcut},
+			key.Filter{Focus: &f.text, Name: "V", Required: keymap.Shortcut()},
 			key.Filter{Focus: &f.text, Name: "V", Required: key.ModCtrl},
 			key.Filter{Focus: &f.text, Name: key.NameDeleteBackward},
 			key.Filter{Focus: &f.text, Name: key.NameDeleteForward},
@@ -217,7 +218,7 @@ func (u *UI) taskImagePeek(gtx layout.Context, ti *taskImages, im core.PromptIma
 	})(gtx)
 	call := macro.Stop()
 	defer op.Offset(image.Pt(under.Min.X, under.Max.Y+gtx.Dp(4))).Push(gtx.Ops).Pop()
-	op.Defer(gtx.Ops, call)
+	kit.Defer(gtx, call)
 }
 
 func (u *UI) taskImagePicture(ti *taskImages, im core.PromptImage, pic diffimage.Picture, caption string) layout.Widget {

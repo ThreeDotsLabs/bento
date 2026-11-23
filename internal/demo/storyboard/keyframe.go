@@ -6,6 +6,7 @@ import (
 	"gioui.org/f32"
 
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+	"github.com/ThreeDotsLabs/bento/internal/demo/sound"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
@@ -29,12 +30,20 @@ type Keyframe struct {
 	Least   time.Duration
 	Rest    bool
 
-	Opening    bool
-	Grey       *Grey
-	Problem    int
-	Spread     float32
+	Opening bool
+	Grey    *Grey
+	Problem int
+	Out     bool
+	Seen    time.Duration
+
+	Rings []scene.Target
+
 	Outlines   []Outline
 	Underlines []Outline
+
+	End bool
+
+	Sound []sound.Cue
 
 	Spec Spec
 }
@@ -48,12 +57,18 @@ type Outline struct {
 
 func (k Keyframe) Film() bool { return k.Opening && k.Pull == 0 || k.Grey != nil }
 
+type TermRead struct {
+	Call string
+	Read []scene.Target
+}
+
 type Seed func(*Stage)
 
 type Term struct {
 	Of    string
 	Lines []string
 	New   int
+	Reads []TermRead
 	Box   bool
 	Input string
 	Quiet bool
@@ -83,6 +98,7 @@ type Hand struct {
 type Bar struct {
 	Keycap      string
 	KeycapUnder scene.Target
+	Above       bool
 }
 
 type Spec struct {

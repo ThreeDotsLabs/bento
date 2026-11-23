@@ -27,6 +27,8 @@ import (
 	"unsafe"
 )
 
+type System = Mac
+
 type Mac struct{}
 
 func (Mac) Trash(path string) (string, error) {

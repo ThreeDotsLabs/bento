@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -24,6 +25,7 @@ type removals struct {
 
 type removeRun struct {
 	space     core.ID
+	words     forge.Words
 	name      string
 	main      string
 	notice    core.ID
@@ -114,7 +116,7 @@ func (a *App) removalWith(now time.Time, ev core.WorktreeRemoveRequested, runScr
 		a.removalChanged(run)
 		return
 	}
-	run = &removeRun{space: sp.ID, name: sp.Name, main: expandHome(a.Files, sp.Worktrees[0].Path), started: now, items: []*removeItem{item}}
+	run = &removeRun{space: sp.ID, words: a.spaceWords(sp.ID), name: sp.Name, main: expandHome(a.Files, sp.Worktrees[0].Path), started: now, items: []*removeItem{item}}
 	a.removals.bySpace[sp.ID] = run
 	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.RemoveKind, SpaceID: sp.ID, Info: true, Progress: &core.NoticeProgress{Running: true, Started: now}}})
 	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
@@ -563,5 +565,5 @@ func DefaultRemoveLogPath(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "removals.jsonl")
+	return osdirs.Log(home, "removals.jsonl")
 }

@@ -704,21 +704,22 @@ func (a *App) noteTeamMoved(sp core.Space, moved []tools.Moved) {
 	if len(moved) == 0 {
 		return
 	}
-	by, when := a.lastCommit(expandPath(a.Files, sp.Path), spacefile.Project.Rel())
-	if by != "" {
-		by += ", " + when
-	}
-	t := &a.sbx.tools
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.moved == nil {
-		t.moved = map[core.ID][]tools.Moved{}
-	}
-	for _, m := range moved {
-		m.By = by
-		list := slices.DeleteFunc(slices.Clone(t.moved[sp.ID]), func(x tools.Moved) bool { return x.Tool == m.Tool })
-		t.moved[sp.ID] = append(list, m)
-	}
+	a.lastCommitThen(expandPath(a.Files, sp.Path), spacefile.Project.Rel(), func(by, when string) {
+		if by != "" {
+			by += ", " + when
+		}
+		t := &a.sbx.tools
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.moved == nil {
+			t.moved = map[core.ID][]tools.Moved{}
+		}
+		for _, m := range moved {
+			m.By = by
+			list := slices.DeleteFunc(slices.Clone(t.moved[sp.ID]), func(x tools.Moved) bool { return x.Tool == m.Tool })
+			t.moved[sp.ID] = append(list, m)
+		}
+	})
 }
 
 func (a *App) TeamMovedOK(spaceID core.ID, tool string) {

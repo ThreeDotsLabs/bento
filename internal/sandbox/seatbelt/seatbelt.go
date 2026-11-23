@@ -40,7 +40,7 @@ var systemReads = []string{
 }
 
 var Secrets = []string{
-	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud", ".config/gh", ".netrc", ".npmrc",
+	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud", ".config/gh", ".config/glab-cli", ".netrc", ".npmrc",
 	".pypirc", ".password-store", ".cargo/credentials", ".cargo/credentials.toml", "Library/Keychains",
 	".zsh_history", ".bash_history", ".claude/.credentials.json", ".codex/auth.json", ".config/bento",
 	".orbstack", ".colima", ".lima", ".rd", ".docker",

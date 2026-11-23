@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/provenance"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -630,7 +631,7 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 	}
 	taken := take.Clicked(gtx)
 	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Focus: &u.Settings.Find.Ed, Name: key.NameReturn, Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()}, key.Filter{Focus: &u.Settings.Find.Ed, Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !ok {
 			break
 		}

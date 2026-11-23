@@ -13,6 +13,7 @@ const (
 type AgentStart struct {
 	Began   time.Time
 	Resume  bool
+	Wake    bool
 	Steps   []StartStep
 	Running []RunningLine
 }
@@ -25,7 +26,7 @@ type RunningLine struct {
 func (s AgentStart) Active() bool { return !s.Began.IsZero() }
 
 func (s AgentStart) endedAt(now time.Time) AgentStart {
-	out := AgentStart{Began: s.Began, Resume: s.Resume, Steps: make([]StartStep, 0, len(s.Steps))}
+	out := AgentStart{Began: s.Began, Resume: s.Resume, Wake: s.Wake, Steps: make([]StartStep, 0, len(s.Steps))}
 	for _, st := range s.Steps {
 		switch st.State {
 		case StepTodo:

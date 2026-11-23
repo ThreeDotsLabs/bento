@@ -3,21 +3,15 @@ package github
 import (
 	"context"
 	"fmt"
-)
 
-type ViewedState string
-
-const (
-	Viewed    ViewedState = "VIEWED"
-	Unviewed  ViewedState = "UNVIEWED"
-	Dismissed ViewedState = "DISMISSED"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 const viewedPages = 30
 
-func (c *Client) FilesViewed(ctx context.Context, repo Repo, number int) (string, map[string]ViewedState, error) {
+func (c *Client) FilesViewed(ctx context.Context, repo forge.Repo, number int) (string, map[string]forge.ViewedState, error) {
 	const query = `query($owner:String!,$name:String!,$number:Int!,$after:String){repository(owner:$owner,name:$name){pullRequest(number:$number){id files(first:100,after:$after){nodes{path viewerViewedState} pageInfo{hasNextPage endCursor}}}}}`
-	states := map[string]ViewedState{}
+	states := map[string]forge.ViewedState{}
 	id := ""
 	var after any
 	for range viewedPages {
@@ -27,8 +21,8 @@ func (c *Client) FilesViewed(ctx context.Context, repo Repo, number int) (string
 					ID    string `json:"id"`
 					Files struct {
 						Nodes []struct {
-							Path  string      `json:"path"`
-							State ViewedState `json:"viewerViewedState"`
+							Path  string            `json:"path"`
+							State forge.ViewedState `json:"viewerViewedState"`
 						} `json:"nodes"`
 						PageInfo struct {
 							HasNextPage bool   `json:"hasNextPage"`

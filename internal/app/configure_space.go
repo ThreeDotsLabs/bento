@@ -14,7 +14,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -23,7 +23,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
-func githubRemote(link string) (github.Repo, error) { return github.ParseRemote(link) }
+func (a *App) githubRemote(link string) (forge.Repo, error) { return a.parseRemote(link) }
 
 type findingOut struct {
 	Finding string  `json:"finding"`

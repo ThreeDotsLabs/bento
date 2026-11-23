@@ -32,11 +32,11 @@ const (
 	SlotRestart
 	SlotContinue
 	SlotAccountMove
-	SlotSignInTab
 	SlotHold
 	SlotHoldAsk
 	SlotScript
 	SlotGit
+	SlotAsleep
 	SlotKinds
 )
 
@@ -59,6 +59,8 @@ func (k SlotKind) Key() string {
 		return "command"
 	case SlotInterrupted:
 		return "interrupted"
+	case SlotAsleep:
+		return "asleep"
 	case SlotOutbox:
 		return "outbox"
 	case SlotBatch:
@@ -83,8 +85,6 @@ func (k SlotKind) Key() string {
 		return "continue"
 	case SlotAccountMove:
 		return "account-move"
-	case SlotSignInTab:
-		return "sign-in-tab"
 	case SlotHold:
 		return "hold"
 	case SlotHoldAsk:

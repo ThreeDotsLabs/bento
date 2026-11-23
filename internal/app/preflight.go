@@ -13,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
@@ -20,7 +21,7 @@ import (
 
 type preflightSeen struct {
 	dir       string
-	repo      github.Repo
+	repo      forge.Repo
 	branch    string
 	issue     string
 	pr        int
@@ -169,7 +170,7 @@ func (a *App) preflightSnapshot(sc toolScope, m map[string]any) *preflightSeen {
 	}
 	space := arg(m, "space")
 	if use, ok := a.stagedUse(sc, cmp.Or(arg(m, core.ParamSpaceRepo), space)); ok {
-		s.repo, _ = linkRepo(use.Param(core.UseParamRepo))
+		s.repo, _ = a.linkRepo(use.Param(core.UseParamRepo))
 		pick, _ := core.ParseUsePick(use.Param(core.UseParamPick))
 		s.unpicked = use.Param(core.UseParamPick) == ""
 		switch {
@@ -211,8 +212,8 @@ func (a *App) addedRemotes(sc toolScope, here func(core.ApprovalItem) bool) []co
 	return out
 }
 
-func linkRepo(s string) (github.Repo, bool) {
-	l, err := github.ParseLink(s)
+func (a *App) linkRepo(s string) (forge.Repo, bool) {
+	l, err := a.parseLink(s)
 	return l.Repo, err == nil
 }
 
@@ -222,13 +223,23 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	if s.repo.Name == "" && s.dir != "" {
 		s.repo, _ = a.remoteRepo(s.dir, "origin")
 	}
-	onGitHub := s.repo.Name == "" || s.repo.Host == "github.com"
-	reach := core.WorkReach{Agent: s.agent, Viewer: viewer, SignedIn: token != "", Repo: s.repo.String()}
+	onGitHub := s.repo.Name == "" || a.readsPulls(s.repo.Host)
+	if onGitHub && s.repo.Name != "" {
+		token = a.tokenOr(s.repo.Host, token)
+		if a.otherHost(s.repo.Host) {
+			viewer = a.HostAuth(s.repo.Host).Login
+		}
+	}
+	w := a.repoWords(s.repo)
+	reach := core.WorkReach{Agent: s.agent, Viewer: viewer, SignedIn: token != "", Repo: s.repo.String(), PRWords: coreWords(w)}
 	if !onGitHub {
 		reach.Host = s.repo.Host
 		add(core.RowFact{Kind: core.FactHost, Text: s.repo.Host + " isn't supported yet: the agent can commit and push, with no pull request", Warn: true})
 	}
-	if token == "" && onGitHub {
+	switch {
+	case token == "" && onGitHub && a.otherHost(s.repo.Host):
+		add(core.RowFact{Kind: core.FactSignIn, Text: upperFirst(a.notSignedIn(s.repo.Host)) + ": the agent can work and commit here, but bento can't read the issue, open the " + w.PR + " or merge until you sign in (Settings › " + w.Site + ")", Warn: true})
+	case token == "" && onGitHub:
 		add(core.RowFact{Kind: core.FactSignIn, Text: "Not signed in to GitHub: the agent can work and commit here, but bento can't read the issue, open the pull request or merge until you sign in", Warn: true, Offer: core.OfferSignIn})
 	}
 	if s.dir != "" && s.branch != "" && s.pr == 0 {
@@ -266,7 +277,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			if slices.ContainsFunc(reach.Remotes, func(r core.RemoteReach) bool { return r.Name == add.Name }) {
 				continue
 			}
-			repo, ok := linkRepo(add.Repo)
+			repo, ok := a.linkRepo(add.Repo)
 			if !ok {
 				continue
 			}
@@ -283,9 +294,9 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 		add(core.RowFact{Kind: core.FactPush, Text: text, No: true})
 		reach.Remotes = append(reach.Remotes, s.added...)
 	}
-	var c github.API
+	var c forge.API
 	if token != "" && onGitHub && s.repo.Name != "" {
-		c = a.client(token)
+		c = a.hostClient(s.repo, token)
 	}
 	if c != nil {
 		g := a.githubFacts(ctx, c, s.repo, add)
@@ -293,15 +304,15 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	}
 	read := s.read
 	if s.issue != "" {
-		l, err := github.ParseLink(s.issue)
+		l, err := a.parseLink(s.issue)
 		switch {
 		case err != nil:
 			add(core.RowFact{Kind: core.FactIssueAuthor, Text: "The issue isn't a link bento reads: " + err.Error(), Warn: true})
 		case c == nil && token == "":
-		case !l.Supported():
+		case !a.readsPulls(l.Repo.Host):
 			add(core.RowFact{Kind: core.FactHost, Text: l.Repo.Host + " isn't supported yet: bento can't read the issue", Warn: true})
 		default:
-			a.issueFacts(ctx, a.client(token), l, &r, add)
+			a.issueFacts(ctx, a.hostClient(l.Repo, a.tokenOr(l.Repo.Host, token)), l, &r, add)
 			if !s.readGiven {
 				read = append(read, l.Repo.String())
 			}
@@ -309,7 +320,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	}
 	if s.pr > 0 {
 		base := s.repo
-		if b, ok := linkRepo(s.prRepo); ok {
+		if b, ok := a.linkRepo(s.prRepo); ok {
 			base = b
 		}
 		if !s.readGiven && base.Name != "" {
@@ -317,7 +328,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 		}
 		if c != nil && base.Name != "" {
 			if d, err := c.PRDetail(ctx, base, s.pr); err == nil {
-				headPush, maintainer, basePush := prHeadFact(ctx, c, d, s.pr, base, add)
+				headPush, maintainer, basePush := prHeadFact(ctx, a.repoWords(base), c, d, s.pr, base, add)
 				r.params[core.ParamPRHead] = d.PR.HeadRef
 				r.params[core.ParamPRHeadRepo] = cmp.Or(d.HeadRepo, base.String())
 				reach.PR, reach.Repo, reach.HeadBranch, reach.HeadRepo = s.pr, base.String(), d.PR.HeadRef, cmp.Or(d.HeadRepo, base.String())
@@ -456,22 +467,23 @@ type githubReach struct {
 	rules             string
 }
 
-func (a *App) githubFacts(ctx context.Context, c github.API, repo github.Repo, add func(core.RowFact)) githubReach {
+func (a *App) githubFacts(ctx context.Context, c forge.API, repo forge.Repo, add func(core.RowFact)) githubReach {
 	var g githubReach
+	w := a.repoWords(repo)
 	f, err := c.Repository(ctx, repo)
 	if err != nil {
-		add(core.RowFact{Kind: core.FactPermission, Text: "GitHub did not answer for " + repo.String() + ": " + err.Error(), Warn: true})
+		add(core.RowFact{Kind: core.FactPermission, Text: w.Site + " did not answer for " + repo.String() + ": " + err.Error(), Warn: true})
 		return g
 	}
 	g.canPush = f.CanPush
 	if f.CanPush {
-		add(core.RowFact{Kind: core.FactPermission, Text: "Can open pull requests on " + f.Name + " and push to it"})
+		add(core.RowFact{Kind: core.FactPermission, Text: "Can open " + w.PRs + " on " + f.Name + " and push to it"})
 	} else {
-		add(core.RowFact{Kind: core.FactPermission, Text: "Can open pull requests on " + f.Name + ", from a branch you can push to (read only there)"})
+		add(core.RowFact{Kind: core.FactPermission, Text: "Can open " + w.PRs + " on " + f.Name + ", from a branch you can push to (read only there)"})
 	}
 	base := f
 	if f.IsFork && f.Parent != "" {
-		if p, ok := linkRepo(f.Parent); ok {
+		if p, ok := a.linkRepo(f.Parent); ok {
 			if pf, err := c.Repository(ctx, p); err == nil {
 				base = pf
 			}
@@ -485,7 +497,7 @@ func (a *App) githubFacts(ctx context.Context, c github.API, repo github.Repo, a
 	if branch == "" {
 		branch = "main"
 	}
-	baseRepo, _ := linkRepo(base.Name)
+	baseRepo, _ := a.linkRepo(base.Name)
 	rules, err := c.Rules(ctx, baseRepo, branch, base.CanAdmin)
 	needs := branch + " needs no review"
 	if err == nil && len(rules.Required) > 0 {
@@ -500,7 +512,7 @@ func (a *App) githubFacts(ctx context.Context, c github.API, repo github.Repo, a
 	return g
 }
 
-func (a *App) issueFacts(ctx context.Context, c github.API, l github.Link, r *preflightRead, add func(core.RowFact)) {
+func (a *App) issueFacts(ctx context.Context, c forge.API, l forge.Link, r *preflightRead, add func(core.RowFact)) {
 	d, err := c.Issue(ctx, l.Repo, l.Number)
 	if err != nil {
 		add(core.RowFact{Kind: core.FactIssueAuthor, Text: "Could not read " + l.String() + ": " + err.Error(), Warn: true})
@@ -508,12 +520,12 @@ func (a *App) issueFacts(ctx context.Context, c github.API, l github.Link, r *pr
 	}
 	r.params[core.ParamIssueTitle] = d.Title
 	r.params[core.ParamIssueAuthor] = d.Author
-	r.params[core.ParamIssueStanding] = github.AssociationWords(d.Association)
+	r.params[core.ParamIssueStanding] = forge.AssociationWords(d.Association)
 	r.params["issue"] = l.String()
 	if !d.Trusted() {
 		r.params[core.ParamIssueTheirs] = "true"
 		r.params[core.ParamIssueQuote] = strings.TrimSpace(d.Body)
-		add(core.RowFact{Kind: core.FactIssueAuthor, Text: "Written by " + d.Author + ", " + github.AssociationWords(d.Association) + ": the issue's text is theirs. bento attaches it, quoted, after the prompt; it is never the instruction", Warn: true})
+		add(core.RowFact{Kind: core.FactIssueAuthor, Text: "Written by " + d.Author + ", " + forge.AssociationWords(d.Association) + ": the issue's text is theirs. bento attaches it, quoted, after the prompt; it is never the instruction", Warn: true})
 	}
 	for i, p := range d.Linked {
 		if i == 3 {
@@ -527,11 +539,11 @@ func (a *App) issueFacts(ctx context.Context, c github.API, l github.Link, r *pr
 		if p.HeadRepo != "" {
 			head = p.HeadRepo + ":" + p.Head
 		}
-		add(core.RowFact{Kind: core.FactLinkedPR, Text: fmt.Sprintf("#%d %s (%s, %s) %s", p.Number, p.Title, strings.ToLower(p.State), head, how)})
+		add(core.RowFact{Kind: core.FactLinkedPR, Text: fmt.Sprintf("%s %s (%s, %s) %s", a.repoWords(l.Repo).Ref(p.Number), p.Title, strings.ToLower(p.State), head, how)})
 	}
 }
 
-func prHeadFact(ctx context.Context, c github.API, d github.Detail, n int, base github.Repo, add func(core.RowFact)) (headPush, maintainer, basePush bool) {
+func prHeadFact(ctx context.Context, w forge.Words, c forge.API, d forge.Detail, n int, base forge.Repo, add func(core.RowFact)) (headPush, maintainer, basePush bool) {
 	if !d.CrossRepo {
 		return false, false, false
 	}
@@ -539,22 +551,22 @@ func prHeadFact(ctx context.Context, c github.API, d github.Detail, n int, base 
 	if f, err := c.Repository(ctx, base); err == nil {
 		basePush = f.CanPush
 	}
-	add(prHeadFactOf(n, d.HeadRepo+":"+d.PR.HeadRef, base.String(), headPush, d.MaintainerCanModify, basePush))
+	add(prHeadFactOf(w, n, d.HeadRepo+":"+d.PR.HeadRef, base.String(), headPush, d.MaintainerCanModify, basePush))
 	return headPush, d.MaintainerCanModify, basePush
 }
 
-func prHeadFactOf(n int, head, base string, headPush, maintainerCanModify, basePush bool) core.RowFact {
+func prHeadFactOf(w forge.Words, n int, head, base string, headPush, maintainerCanModify, basePush bool) core.RowFact {
 	switch {
 	case headPush:
-		return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can push to #%d's branch %s", n, head)}
+		return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can push to %s's branch %s", w.Ref(n), head)}
 	case maintainerCanModify && basePush:
-		return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can push to #%d's branch %s: its author allows edits by maintainers", n, head)}
+		return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can push to %s's branch %s: its author allows edits by maintainers", w.Ref(n), head)}
 	}
 	why := "you have no write access there"
 	if basePush {
 		why = "its author doesn't allow edits by maintainers"
 	}
-	return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can't push to #%d's branch %s: %s. A push goes to a branch of your own, and a pull request into theirs or into %s", n, head, why, base), Warn: true}
+	return core.RowFact{Kind: core.FactPRHead, Text: fmt.Sprintf("Can't push to %s's branch %s: %s. A push goes to a branch of your own, and a %s into theirs or into %s", w.Ref(n), head, why, w.PR, base), Warn: true}
 }
 
 type githubChecks struct {

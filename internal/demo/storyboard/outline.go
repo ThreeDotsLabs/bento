@@ -213,6 +213,7 @@ func underBar(r image.Rectangle, bars []image.Rectangle) (image.Rectangle, image
 
 type marksDrawn struct {
 	holes, rings, marks []image.Rectangle
+	played              []image.Rectangle
 	of, in              []image.Rectangle
 	subject             image.Rectangle
 }
@@ -252,6 +253,25 @@ func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32)
 		}
 	}
 	return d
+}
+
+func (s *show) drawRings(gtx layout.Context, p placing, ts []scene.Target) []image.Rectangle {
+	if len(ts) == 0 {
+		return nil
+	}
+	m := op.Record(gtx.Ops)
+	defer func() { op.Defer(gtx.Ops, m.Stop()) }()
+	var out []image.Rectangle
+	for _, t := range ts {
+		a, ok := s.anchor(t)
+		if !ok {
+			continue
+		}
+		r := p.toWindow(a).Inset(-gtx.Dp(3))
+		strokeRRect(gtx, r, gtx.Dp(6), float32(gtx.Dp(2)), outlineInk)
+		out = append(out, r)
+	}
+	return out
 }
 
 func (s *show) holesOf(gtx layout.Context, parts []subjectPart, p placing) (holes, of, in []image.Rectangle) {

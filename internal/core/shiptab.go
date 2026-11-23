@@ -112,7 +112,19 @@ func (s *State) ShipDraftErr(wt ID) string { return s.ShipDraftErrs[wt] }
 const ShipNeedsMessage = "The commit needs a message"
 
 func (s *State) ShipBlocked(card ApprovalCard) string {
-	if why := card.Blocked(); why != "" {
+	return s.shipBlocked(card, false)
+}
+
+func (s *State) ShipBlockedAsItWas(card ApprovalCard) string {
+	return s.shipBlocked(card, true)
+}
+
+func (s *State) shipBlocked(card ApprovalCard, asItWas bool) string {
+	why := card.Blocked()
+	if asItWas {
+		why = card.BlockedAsItWas()
+	}
+	if why != "" {
 		return why
 	}
 	for _, it := range card.Items {

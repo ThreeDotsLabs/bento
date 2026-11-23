@@ -25,9 +25,10 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 		return
 	}
 	name := wt.DisplayName()
+	words := a.Host(id).Words
 	if !f.PR.HeadMatches {
-		a.mergeStays(now, wt, name+" stays: committed after #"+fmt.Sprint(f.PR.Number)+" merged",
-			"Its branch has commits its pull request did not merge. Nothing was removed.",
+		a.mergeStays(now, wt, name+" stays: committed after "+words.Ref(f.PR.Number)+" merged",
+			"Its branch has commits its "+words.PR+" did not merge. Nothing was removed.",
 			removeAnyway(id, nil, "", w.DeleteBranch))
 		return
 	}
@@ -37,7 +38,7 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 		}
 		if _, told := a.merges.leaving[id]; !told {
 			a.apply(now, core.AddNotice{Notice: core.Notice{Info: true, WorktreeID: id,
-				Title:   fmt.Sprintf("#%d merged: %s goes when you leave it", f.PR.Number, name),
+				Title:   words.Ref(f.PR.Number) + " merged: " + name + " goes when you leave it",
 				Body:    "Removed as " + byWords(w.By) + " asked, with Undo, once you are in another worktree.",
 				Actions: []core.NoticeAction{{Label: "Keep It", Cmd: core.KeepWorktree{ID: id, User: true}}}}})
 			a.merges.leaving[id] = a.State.Notices[len(a.State.Notices)-1].ID
@@ -70,13 +71,13 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 					removeAnyway(id, nil, lastGitLine(err.Error()), w.DeleteBranch))
 			case len(files) > 0:
 				a.mergeStays(now, wt, name+" stays: "+filesWords(files),
-					fmt.Sprintf("#%d merged, but these are in no commit. Nothing was removed.", pr),
+					words.Ref(pr)+" merged, but these are in no commit. Nothing was removed.",
 					removeAnyway(id, dirty, "", w.DeleteBranch))
 			case a.State.ActiveWorktreeID == id:
 				a.mergedRemoval(now, id, core.Freshness{PR: &core.MergedPR{Number: pr, MergedAt: mergedAt, HeadMatches: true}})
 			default:
 				a.dropLeaving(id)
-				_ = a.Dispatch(now, core.RemoveWorktree{ID: id, DeleteBranch: w.DeleteBranch, KeepDefaults: true, Undoable: true, Merged: true, By: fmt.Sprintf("with #%d", pr)})
+				_ = a.Dispatch(now, core.RemoveWorktree{ID: id, DeleteBranch: w.DeleteBranch, KeepDefaults: true, Undoable: true, Merged: true, By: "with " + words.Ref(pr)})
 			}
 		})
 	})
@@ -133,7 +134,7 @@ func (a *App) watchMergedPRs(spaceID core.ID, open map[string]int) {
 		n, isOpen := open[wt.Branch]
 		switch {
 		case w.PR == 0 && isOpen:
-			_ = a.Dispatch(a.now(), core.RemoveWhenMerged{ID: wt.ID, By: w.By, Caller: w.Caller, PR: n, DeleteBranch: w.DeleteBranch, At: w.At})
+			_ = a.Dispatch(a.now(), core.RemoveWhenMerged{ID: wt.ID, By: w.By, Caller: w.Caller, PR: n, DeleteBranch: w.DeleteBranch, At: w.At, PRWords: coreWords(a.spaceWords(spaceID))})
 		case w.PR != 0 && !isOpen && a.merges.closedTold[wt.ID] != w.PR:
 			a.closedPRCheck(sp, wt.ID, w.PR)
 		}
@@ -155,9 +156,10 @@ func (a *App) closedPRCheck(sp core.Space, id core.ID, n int) {
 			a.merges.closedTold = map[core.ID]int{}
 		}
 		a.merges.closedTold[id] = n
+		words := a.spaceWords(sp.ID)
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{WorktreeID: id,
-			Title: fmt.Sprintf("#%d was closed without merging: %s stays", n, wt.DisplayName()),
-			Body:  byWords(wt.RemoveOnMerge.By) + " asked to remove it once #" + fmt.Sprint(n) + " merged. Keep it, or remove it now (with Undo).",
+			Title: words.Ref(n) + " was closed without merging: " + wt.DisplayName() + " stays",
+			Body:  byWords(wt.RemoveOnMerge.By) + " asked to remove it once " + words.Ref(n) + " merged. Keep it, or remove it now (with Undo).",
 			Actions: []core.NoticeAction{{Label: "Keep It", Cmd: core.KeepWorktree{ID: id, User: true}, Plain: true},
 				{Label: "Remove…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: id, DeleteBranch: wt.RemoveOnMerge.DeleteBranch, BranchSet: true}}}}}})
 	})
@@ -191,6 +193,6 @@ func (a *App) tellKept(now time.Time, ev core.MergeRemovalKept) {
 	if !ok {
 		return
 	}
-	text := fmt.Sprintf("bento: the user kept %s: it is no longer removed when %s.", ev.Name, core.MergeRemoval{PR: ev.PR}.WaitWords())
+	text := fmt.Sprintf("bento: the user kept %s: it is no longer removed when %s.", ev.Name, core.MergeRemoval{PR: ev.PR, PRWords: coreWords(a.Host(ev.ID).Words)}.WaitWords())
 	_ = a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: text, At: now})
 }

@@ -10,6 +10,7 @@ import (
 
 	"github.com/junegunn/go-shellwords"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -55,6 +56,9 @@ func (l Launch) WithOwnArgs(own []string) (Launch, []string) {
 	}
 	if hasFlag(own, "--permission-mode") {
 		l.PermissionMode = ""
+	}
+	if l.Model != "" {
+		own = WithoutOwnModel(core.AgentClaude, own)
 	}
 	value, rest, found := takeFlag(own, "--settings")
 	if !found {

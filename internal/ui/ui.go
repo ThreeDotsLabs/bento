@@ -21,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/cpu"
@@ -141,11 +142,14 @@ type UI struct {
 	pxPerPoint  float32
 	dragRegions []image.Rectangle
 
-	rows map[core.ID]*windowview.RowState
+	rows              map[core.ID]*windowview.RowState
+	rowsSwept, sweeps int
+	liveIDs           map[core.ID]bool
 
-	rootTag int
-	icons   kit.IconSet
-	sbIcons uiview.SandboxIcons
+	rootTag  int
+	icons    kit.IconSet
+	soundOut func() soundout.Output
+	sbIcons  uiview.SandboxIcons
 
 	restarts restartViews
 
@@ -213,9 +217,11 @@ type UI struct {
 	sandbox       settingsview.SandboxSource
 
 	agentSrc     windowview.AgentSource
+	modelSrc     windowview.ModelSource
 	agentsLooked time.Time
 	accountsSrc  uiview.AccountsSource
-	signInTabs   SignInTabs
+	signIns      SignIns
+	signInSheet  signInSheetState
 	changes      uiview.ChangesSource
 	pulls        uiview.PullSource
 
@@ -386,6 +392,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.GhSelectionPrev, u.GhSelection = u.GhSelection, shipview.PreviewSelection{}
 	u.FindShown = findview.FindShown{}
 	u.dropStaleRows()
+	u.keepTreeSelections()
 	u.takeProfileResult()
 	u.freshHint.drawn = false
 	u.dirtyHint.drawn = false
@@ -479,6 +486,11 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.containOver(gtx, "the budget for a while", u.layoutBudgetWhileSheet, func() { u.usageTab.CloseSheet() })
 	u.containOver(gtx, "the popup", u.layoutPopup, func() { u.popup = popupState{} })
 	u.containOver(gtx, "the dialog", u.DraftLayout, func() { u.dialog, u.stacked = &dialogState{}, nil })
+	u.containOver(gtx, "the sign-in", u.layoutSignInSheet, func() {
+		if u.signIns != nil {
+			u.signIns.CancelSignInSheet()
+		}
+	})
 	u.containOver(gtx, "the notices", u.layoutNotices, nil)
 	u.drag.layout(u, gtx)
 	u.closeMenusUnderOverlay(u.openMenus[:windowMenus])
@@ -532,10 +544,15 @@ func (u *UI) layoutMain(gtx layout.Context) layout.Dimensions {
 }
 
 func (u *UI) dropStaleRows() {
-	if len(u.rows) < 256 {
+	if len(u.rows) < max(256, 2*u.rowsSwept) {
 		return
 	}
-	live := map[core.ID]bool{}
+	u.sweeps++
+	if u.liveIDs == nil {
+		u.liveIDs = map[core.ID]bool{}
+	}
+	live := u.liveIDs
+	clear(live)
 	for _, sp := range u.state.Spaces {
 		live[sp.ID] = true
 		for _, wt := range sp.Worktrees {
@@ -553,6 +570,7 @@ func (u *UI) dropStaleRows() {
 			delete(u.rows, id)
 		}
 	}
+	u.rowsSwept = len(u.rows)
 }
 
 func (u *UI) PushCmd(cmd core.Command) { u.sink.Push(cmd) }

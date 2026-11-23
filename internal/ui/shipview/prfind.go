@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -49,7 +49,7 @@ func itemText(it prItem) (text string, prose []bool) {
 	return strings.Join(lines, "\n"), prose
 }
 
-func (v *PrTabView) findInput(u *ShipView, gtx layout.Context, d github.Detail, texts []string, prose [][]bool) {
+func (v *PrTabView) findInput(u *ShipView, gtx layout.Context, d forge.Detail, texts []string, prose [][]bool) {
 	fd := &v.Find
 	step, changed, closed := u.FindBarInput(gtx, &fd.Bar)
 	if closed || !fd.Bar.Open {

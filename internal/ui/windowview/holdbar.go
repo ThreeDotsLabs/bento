@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -386,7 +387,7 @@ func (u *WindowView) HoldKeepMenu(ag core.Agent, a core.HoldAsk, fold func()) []
 		item := menus.MenuItem{Id: "hold-keep:" + HoldSlug(m.Label), Label: m.Label, Line: m.Line, Action: func() { u.holdAnswer(ag, m) }}
 		switch m.Cmd.(type) {
 		case core.CloseTab:
-			item.Hint = "⌘W"
+			item.Hint = u.Hint(keymap.CloseTab)
 		case core.KeepHolding:
 			item.Action = func() {
 				u.holdAnswer(ag, m)

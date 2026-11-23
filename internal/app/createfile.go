@@ -96,8 +96,18 @@ func goPackageIn(fsys files.FS, dir string) string {
 
 func (a *App) EmptyDirs(wt core.ID) []string {
 	a.editor.mu.Lock()
-	defer a.editor.mu.Unlock()
-	return a.editor.emptyDirs[wt]
+	made := a.editor.emptyDirs[wt]
+	l, ok := a.editor.lists[wt]
+	a.editor.mu.Unlock()
+	if !ok || len(l.EmptyDirs()) == 0 {
+		return made
+	}
+	if len(made) == 0 {
+		return l.EmptyDirs()
+	}
+	dirs := slices.Concat(l.EmptyDirs(), made)
+	slices.Sort(dirs)
+	return slices.Compact(dirs)
 }
 
 func (a *App) addEmptyDir(wt core.ID, dir string) {

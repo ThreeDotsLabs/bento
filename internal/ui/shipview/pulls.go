@@ -18,8 +18,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -93,6 +93,7 @@ type PullsView struct {
 	reveal                                    string
 	hide                                      hideChips
 	authorise, loginBtn                       widget.Clickable
+	tokenBtn                                  widget.Clickable
 	submit, conversation, filesTab, titleLink widget.Clickable
 	Hist                                      historyView
 	scope                                     uiview.ScopeCombo
@@ -142,7 +143,7 @@ func (v *PullsView) state(id string) *prRowState {
 	return s
 }
 
-func PrColour(pr github.PR) color.NRGBA {
+func PrColour(pr forge.PR) color.NRGBA {
 	switch {
 	case pr.State == "MERGED":
 		return theme.PRMerged
@@ -154,7 +155,7 @@ func PrColour(pr github.PR) color.NRGBA {
 	return theme.PROpen
 }
 
-func PrStateWord(pr github.PR) string {
+func PrStateWord(pr forge.PR) string {
 	switch {
 	case pr.State == "MERGED":
 		return "merged"
@@ -180,7 +181,7 @@ func (u *ShipView) checksGlyph(state string) (*widget.Icon, color.NRGBA) {
 	return nil, color.NRGBA{}
 }
 
-func ChecksLevel(pr github.PR) string {
+func ChecksLevel(pr forge.PR) string {
 	s := pr.ChecksSummary
 	if pr.Checks == "" || !s.Known {
 		return pr.Checks
@@ -196,7 +197,7 @@ func ChecksLevel(pr github.PR) string {
 	return "SUCCESS"
 }
 
-func ChecksSummary(s github.ChecksSummary) string {
+func ChecksSummary(s forge.ChecksSummary) string {
 	rest := s.Other + s.Cancelled
 	switch {
 	case s.Required > 0 && rest > 0:
@@ -215,7 +216,7 @@ func ChecksSummary(s github.ChecksSummary) string {
 	return "All checks have passed"
 }
 
-func ChecksText(pr github.PR) string {
+func ChecksText(pr forge.PR) string {
 	s := pr.ChecksSummary
 	if !s.Known && s.Unread != "" {
 		return strings.ToLower(pr.Checks) + "; which block the merge is unknown (" + s.Unread + ")"
@@ -239,15 +240,24 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			u.Sink().Push(core.RefreshPRs{WorktreeID: wt.ID})
 		}
 		if v.loginBtn.Clicked(gtx) {
-			u.StartLogin()
+			if hasWT {
+				u.StartSignIn(wt.ID)
+			} else {
+				u.StartLogin()
+			}
 		}
-		var auth github.AuthState
+		w := forge.GitHubWords
+		var auth forge.AuthState
 		if u.Pulls() != nil {
 			auth = u.Pulls().GitHubAuth()
 		}
-		var list github.PRList
+		if hasWT {
+			w = u.WordsOf(wt.ID)
+			auth = u.HostAuthOf(wt.ID)
+		}
+		var list forge.PRList
 		listOK := false
-		var branchPR github.PR
+		var branchPR forge.PR
 		hasBranchPR := false
 		if u.Pulls() != nil && hasWT && auth.LoggedIn {
 			list, listOK = u.Pulls().PullRequests(wt.ID)
@@ -262,7 +272,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 		if hasWT {
 			v.handleTabs(u, gtx, wt, tab, branchPR, hasBranchPR)
 		}
-		var current github.PR
+		var current forge.PR
 		if hasWT && wt.PR.Number > 0 && u.Pulls() != nil {
 			for _, pr := range list.PRs {
 				if pr.Number == wt.PR.Number {
@@ -307,13 +317,15 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "pulls:open-on-github", "", keymap.OpenOnGitHub, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+					return u.ActionTip(gtx, "pulls:open-on-github", openOnTitle(w), keymap.OpenOnGitHub, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
 						return u.IconButton(gtx, &v.web, "pulls:open-on-github", u.Icons().OpenExternal, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					items := []menus.MenuItem{{Id: "github-login", Label: core.GitHubSignInLabel, Action: u.StartLogin}}
-					if auth.LoggedIn {
+					if !uiview.OnGitHub(w) {
+						items = u.hostAccountItems(wt.ID, auth)
+					} else if auth.LoggedIn {
 						label := "Signed in"
 						if auth.Login != "" {
 							label = "Signed in as " + auth.Login
@@ -334,11 +346,11 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			)
 		}
 		if sp, ok := u.ActiveNoGit(); ok && hasWT {
-			return u.ToolWindow(gtx, "Pull Requests", uiview.AreaPulls, toolbar, func(gtx layout.Context) layout.Dimensions {
+			return u.ToolWindow(gtx, w.PRsTitle, uiview.AreaPulls, toolbar, func(gtx layout.Context) layout.Dimensions {
 				return u.NoGitWindow(gtx, "pulls:no-git", sp)
 			})
 		}
-		return u.ToolWindow(gtx, "Pull Requests", uiview.AreaPulls, toolbar, func(gtx layout.Context) layout.Dimensions {
+		return u.ToolWindow(gtx, w.PRsTitle, uiview.AreaPulls, toolbar, func(gtx layout.Context) layout.Dimensions {
 			switch {
 			case u.Pulls() == nil && u.Branches() == nil:
 				return u.EmptyHint(gtx, "GitHub is not connected.")
@@ -351,13 +363,13 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 					return v.layoutListTab(u, gtx, wt, auth, list, listOK, branchPR, hasBranchPR, info, infoOK)
 				case core.TabPR:
 					if wt.PR.Number == 0 || wt.PR.Number != wt.PR.Other {
-						return u.LoadingHint(gtx, "Opening the pull request…")
+						return u.LoadingHint(gtx, "Opening the "+w.PR+"…")
 					}
 					return v.layoutDetail(u, gtx, wt, current, uiview.FileSource{Number: wt.PR.Number})
 				}
 				if hasBranchPR {
 					if wt.PR.Number != branchPR.Number {
-						return u.LoadingHint(gtx, "Opening the pull request…")
+						return u.LoadingHint(gtx, "Opening the "+w.PR+"…")
 					}
 					return v.layoutDetail(u, gtx, wt, branchPR, uiview.FileSource{Number: branchPR.Number, Carry: true})
 				}
@@ -365,7 +377,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return v.tabRow(u, gtx, wt, tab, list, listOK, branchPR, hasBranchPR)
+					return v.tabRow(u, gtx, wt, w, tab, list, listOK, branchPR, hasBranchPR)
 				}),
 				layout.Flexed(1, content),
 			)
@@ -391,7 +403,7 @@ func (v *PullsView) activeTab(wt core.Worktree, hasBranchPR bool, info gitdiff.B
 	return core.TabBranch
 }
 
-func (v *PullsView) handleTabs(u *ShipView, gtx layout.Context, wt core.Worktree, tab core.PRWindowTab, branchPR github.PR, hasBranchPR bool) {
+func (v *PullsView) handleTabs(u *ShipView, gtx layout.Context, wt core.Worktree, tab core.PRWindowTab, branchPR forge.PR, hasBranchPR bool) {
 	if v.tabList.Clicked(gtx) {
 		u.Sink().Push(core.SetPRTab{WorktreeID: wt.ID, Tab: core.TabList})
 		u.SetFocusArea(uiview.AreaPulls)
@@ -422,7 +434,7 @@ func (v *PullsView) handleTabs(u *ShipView, gtx layout.Context, wt core.Worktree
 	}
 }
 
-func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, tab core.PRWindowTab, list github.PRList, listOK bool, branchPR github.PR, hasBranchPR bool) layout.Dimensions {
+func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, w forge.Words, tab core.PRWindowTab, list forge.PRList, listOK bool, branchPR forge.PR, hasBranchPR bool) layout.Dimensions {
 	item := func(c *widget.Clickable, id string, on bool, content layout.Widget) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
@@ -450,13 +462,13 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, ta
 	children := []layout.FlexChild{
 		item(&v.tabList, "pulls:tab-list", tab == core.TabList, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(text("All pull requests", tab == core.TabList)),
+				layout.Rigid(text("All "+w.PRs, tab == core.TabList)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if !listOK {
 						return layout.Dimensions{}
 					}
 					n := len(list.PRs)
-					sentence := kit.Plural(n, "pull request", "pull requests") + " open in " + list.Repo.Owner + "/" + list.Repo.Name
+					sentence := kit.Plural(n, w.PR, w.PRs) + " open in " + list.Repo.Owner + "/" + list.Repo.Name
 					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return u.TextTip(gtx, "pulls:tab-list:count", sentence, u.Area("pulls:tab-list:count", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Itoa(n)).Layout))
 					})
@@ -471,7 +483,7 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, ta
 						return kit.SmallIconColour(gtx, u.Icons().Pr, 13, PrColour(branchPR))
 					}),
 					kit.Hspace(3),
-					layout.Rigid(text(fmt.Sprintf("#%d", branchPR.Number), on)),
+					layout.Rigid(text(w.Ref(branchPR.Number), on)),
 				)
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -491,7 +503,7 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, ta
 	}
 	if other := wt.PR.Other; other > 0 && (!hasBranchPR || other != branchPR.Number) {
 		children = append(children, item(&v.tabOther, "pulls:tab-other", tab == core.TabPR, func(gtx layout.Context) layout.Dimensions {
-			var pr github.PR
+			var pr forge.PR
 			for _, p := range list.PRs {
 				if p.Number == other {
 					pr = p
@@ -502,7 +514,7 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, ta
 					return kit.SmallIconColour(gtx, u.Icons().Pr, 13, PrColour(pr))
 				}),
 				kit.Hspace(3),
-				layout.Rigid(text(fmt.Sprintf("#%d", other), tab == core.TabPR)),
+				layout.Rigid(text(w.Ref(other), tab == core.TabPR)),
 				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return v.tabOtherClose.Layout(gtx, kit.Labelled("pulls:tab-other-close", func(gtx layout.Context) layout.Dimensions {
@@ -522,17 +534,20 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, ta
 	)
 }
 
-func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Worktree, auth github.AuthState, list github.PRList, listOK bool, branchPR github.PR, hasBranchPR bool, info gitdiff.BranchInfo, infoOK bool) layout.Dimensions {
+func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Worktree, auth forge.AuthState, list forge.PRList, listOK bool, branchPR forge.PR, hasBranchPR bool, info gitdiff.BranchInfo, infoOK bool) layout.Dimensions {
 	v.ListFrame = v.Frame
+	w := u.WordsOf(wt.ID)
 	switch {
 	case u.Pulls() == nil:
 		return u.EmptyHint(gtx, "GitHub is not connected.")
 	case !auth.Checked:
-		return u.LoadingHint(gtx, "Checking the GitHub sign-in…")
+		return u.LoadingHint(gtx, "Checking the "+w.Site+" sign-in…")
+	case !auth.LoggedIn && !uiview.OnGitHub(w):
+		return v.layoutHostLogin(u, gtx, wt, auth)
 	case !auth.LoggedIn:
 		return v.layoutLogin(u, gtx, auth)
 	case !listOK:
-		return u.LoadingHint(gtx, "Reading pull requests…")
+		return u.LoadingHint(gtx, "Reading "+w.PRs+"…")
 	}
 	banner := func(gtx layout.Context) layout.Dimensions {
 		if list.Err == "" {
@@ -561,7 +576,7 @@ func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Workt
 	showBranch := !(infoOK && info.IsBase) || hasBranchPR
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(banner),
-		layout.Rigid(v.filters(u, list)),
+		layout.Rigid(v.filters(u, w, list)),
 		layout.Rigid(kit.Hline(theme.Border)),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return v.layoutList(u, gtx, wt, list, showBranch, branchPR, hasBranchPR)
@@ -574,7 +589,7 @@ func (u *ShipView) StartLogin() {
 	u.OpenLoginDialog()
 }
 
-func (v *PullsView) layoutLogin(u *ShipView, gtx layout.Context, auth github.AuthState) layout.Dimensions {
+func (v *PullsView) layoutLogin(u *ShipView, gtx layout.Context, auth forge.AuthState) layout.Dimensions {
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
@@ -599,7 +614,7 @@ func (v *PullsView) layoutLogin(u *ShipView, gtx layout.Context, auth github.Aut
 	})
 }
 
-func (v *PullsView) filters(u *ShipView, list github.PRList) layout.Widget {
+func (v *PullsView) filters(u *ShipView, w forge.Words, list forge.PRList) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if v.all.Clicked(gtx) {
 			v.filter = prFilterAll
@@ -620,7 +635,7 @@ func (v *PullsView) filters(u *ShipView, list github.PRList) layout.Widget {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							n := len(list.PRs)
-							return u.TextTip(gtx, "pulls:filter-open", kit.Plural(n, "pull request is", "pull requests are")+" open in "+list.Repo.Owner+"/"+list.Repo.Name, func(gtx layout.Context) layout.Dimensions {
+							return u.TextTip(gtx, "pulls:filter-open", kit.Plural(n, w.PR+" is", w.PRs+" are")+" open in "+list.Repo.Owner+"/"+list.Repo.Name, func(gtx layout.Context) layout.Dimensions {
 								return u.Chip(gtx, &v.all, "pulls:filter-open", fmt.Sprintf("Open %d", n), v.filter == prFilterAll)
 							})
 						}),
@@ -645,7 +660,7 @@ func (v *PullsView) filters(u *ShipView, list github.PRList) layout.Widget {
 								return u.Chip(gtx, &v.reviewReq, "pulls:filter-review", label, v.filter == prFilterReview)
 							}
 							label = fmt.Sprintf("Review requested %d", n)
-							return u.TextTip(gtx, "pulls:filter-review", kit.Plural(n, "pull request asks", "pull requests ask")+" for your review", func(gtx layout.Context) layout.Dimensions {
+							return u.TextTip(gtx, "pulls:filter-review", kit.Plural(n, w.PR+" asks", w.PRs+" ask")+" for your review", func(gtx layout.Context) layout.Dimensions {
 								return u.Chip(gtx, &v.reviewReq, "pulls:filter-review", label, v.filter == prFilterReview)
 							})
 						}),
@@ -660,7 +675,7 @@ func (v *PullsView) filters(u *ShipView, list github.PRList) layout.Widget {
 					return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						u.TextField(&v.Search, uiview.AreaPulls)
-						es := u.Editor(&v.Search, "Search title, branch, author, #number")
+						es := u.Editor(&v.Search, "Search title, branch, author, "+w.RefMark+"number")
 						es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSizeSmall, theme.Text, theme.TextFaint, theme.TextSelection
 						return u.Area("field:pulls-search", es.Layout)(gtx)
 					})
@@ -670,7 +685,7 @@ func (v *PullsView) filters(u *ShipView, list github.PRList) layout.Widget {
 	}
 }
 
-func (v *PullsView) visiblePRs(u *ShipView, list github.PRList) (backed, others []github.PR) {
+func (v *PullsView) visiblePRs(u *ShipView, list forge.PRList) (backed, others []forge.PR) {
 	q := strings.ToLower(strings.TrimSpace(v.Search.Text()))
 	branches := map[string]bool{}
 	if sp, ok := u.DockSpace(); ok {
@@ -691,7 +706,7 @@ func (v *PullsView) visiblePRs(u *ShipView, list github.PRList) (backed, others 
 		}
 		if q != "" {
 			hay := strings.ToLower(fmt.Sprintf("#%d %s %s %s", pr.Number, pr.Title, pr.HeadRef, pr.Author))
-			if !strings.Contains(hay, strings.TrimPrefix(q, "#")) && !strings.Contains(hay, q) {
+			if !strings.Contains(hay, strings.TrimLeft(q, "#!")) && !strings.Contains(hay, q) {
 				continue
 			}
 		}
@@ -706,11 +721,12 @@ func (v *PullsView) visiblePRs(u *ShipView, list github.PRList) (backed, others 
 
 type prListRow struct {
 	header string
-	pr     github.PR
+	pr     forge.PR
 	branch bool
 }
 
-func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree, list github.PRList, showBranch bool, branchPR github.PR, hasBranchPR bool) layout.Dimensions {
+func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree, list forge.PRList, showBranch bool, branchPR forge.PR, hasBranchPR bool) layout.Dimensions {
+	w := u.WordsOf(wt.ID)
 	if v.filter == prFilterMerged {
 		return v.layoutMergedList(u, gtx, wt, list.Viewer, showBranch)
 	}
@@ -724,7 +740,7 @@ func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree
 			rows = append(rows, prListRow{branch: true})
 		}
 	}
-	var inWorktrees []github.PR
+	var inWorktrees []forge.PR
 	for _, pr := range backed {
 		if !hasBranchPR || pr.Number != branchPR.Number {
 			inWorktrees = append(inWorktrees, pr)
@@ -738,7 +754,7 @@ func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree
 	}
 	if len(others) > 0 {
 		if len(rows) > 0 {
-			rows = append(rows, prListRow{header: "Other open pull requests"})
+			rows = append(rows, prListRow{header: "Other open " + w.PRs})
 		}
 		for _, pr := range others {
 			rows = append(rows, prListRow{pr: pr})
@@ -746,9 +762,9 @@ func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree
 	}
 	if len(backed)+len(others) == 0 && !showBranch {
 		if len(list.PRs) == 0 {
-			return u.EmptyHint(gtx, "No open pull requests.")
+			return u.EmptyHint(gtx, "No open "+w.PRs+".")
 		}
-		return u.EmptyHint(gtx, "No pull requests match.")
+		return u.EmptyHint(gtx, "No "+w.PRs+" match.")
 	}
 	return kit.LayoutList(gtx, &v.List.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
@@ -765,6 +781,7 @@ func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree
 }
 
 func (v *PullsView) layoutBranchRow(u *ShipView, gtx layout.Context, wt core.Worktree) layout.Dimensions {
+	w := u.WordsOf(wt.ID)
 	merged, isMerged := u.MergedPR(wt.ID)
 	if isMerged {
 		return v.layoutMergedRow(u, gtx, wt, mergedRowOf(merged, wt.Branch), "")
@@ -793,9 +810,9 @@ func (v *PullsView) layoutBranchRow(u *ShipView, gtx layout.Context, wt core.Wor
 				kit.Hspace(theme.Pad),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					if isMerged {
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRMerged, fmt.Sprintf("merged via #%d", merged.Number)).Layout(gtx)
+						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRMerged, "merged via "+w.Ref(merged.Number)).Layout(gtx)
 					}
-					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "no pull request").Layout(gtx)
+					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "no "+w.PR).Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if isMerged {
@@ -821,7 +838,7 @@ func (u *ShipView) worktreeFor(head string) (core.Worktree, bool) {
 	return core.Worktree{}, false
 }
 
-func (u *ShipView) OpenPR(active core.Worktree, pr github.PR) {
+func (u *ShipView) OpenPR(active core.Worktree, pr forge.PR) {
 	if w, ok := u.worktreeFor(pr.HeadRef); ok {
 		if w.ID != active.ID {
 			u.Sink().Push(core.OpenWorktree{ID: w.ID})
@@ -832,7 +849,8 @@ func (u *ShipView) OpenPR(active core.Worktree, pr github.PR) {
 	u.Sink().Push(core.OpenPR{WorktreeID: active.ID, Number: pr.Number, Title: pr.Title, As: core.TabPR})
 }
 
-func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktree, pr github.PR, list github.PRList) layout.Dimensions {
+func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktree, pr forge.PR, list forge.PRList) layout.Dimensions {
+	w := u.WordsOf(wt.ID)
 	id := fmt.Sprintf("pr:%d", pr.Number)
 	st := v.state(id)
 	if st.click.Clicked(gtx) {
@@ -860,7 +878,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 	again := len(items)
 	items = append(items,
 		menus.Separator(),
-		menus.MenuItem{Id: "pr-open-on-github", Label: "Open on GitHub", Hint: u.Hint(keymap.OpenOnGitHub), Action: func() { u.Pulls().OpenURL(pr.URL) }},
+		menus.MenuItem{Id: "pr-open-on-github", Label: uiview.OpenOn(w), Hint: u.Hint(keymap.OpenOnGitHub), Action: func() { u.Pulls().OpenURL(pr.URL) }},
 		menus.MenuItem{Id: "pr-copy-url", Label: "Copy URL", Action: func() { u.SetPendingCopy(pr.URL) }},
 		menus.Separator(),
 	)
@@ -925,7 +943,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 										})
 									}),
 									kit.Hspace(theme.PadSmall),
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("#%d", pr.Number)).Layout),
+									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, w.Ref(pr.Number)).Layout),
 								)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -968,7 +986,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 	}, build)
 }
 
-func (u *ShipView) prSignals(gtx layout.Context, pr github.PR, id string) layout.Dimensions {
+func (u *ShipView) prSignals(gtx layout.Context, pr forge.PR, id string) layout.Dimensions {
 	var children []layout.FlexChild
 	level := ChecksLevel(pr)
 	if ic, c := u.checksGlyph(level); ic != nil {
@@ -994,7 +1012,7 @@ func (u *ShipView) prSignals(gtx layout.Context, pr github.PR, id string) layout
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (v *PullsView) buildFiles(u *ShipView, wt core.Worktree, src uiview.FileSource, threads []github.Thread, ch gitdiff.Changes, ins review.Insights) {
+func (v *PullsView) buildFiles(u *ShipView, wt core.Worktree, src uiview.FileSource, threads []forge.Thread, ch gitdiff.Changes, ins review.Insights) {
 	v.Files = v.Files[:0]
 	v.Src, v.insights = src, ins
 	v.reviewed, v.folded, v.total = 0, 0, len(ch.Files)
@@ -1081,8 +1099,8 @@ func (v *PullsView) buildFiles(u *ShipView, wt core.Worktree, src uiview.FileSou
 			if (a.Score.Fold != "") != (b.Score.Fold != "") {
 				return b.Score.Fold != ""
 			}
-			if a.Score.Points != b.Score.Points {
-				return a.Score.Points > b.Score.Points
+			if a.Score.Order() != b.Score.Order() {
+				return a.Score.Order() > b.Score.Order()
 			}
 			return a.Path < b.Path
 		})
@@ -1149,12 +1167,12 @@ func (v *PullsView) BuildTree(byImportance, nested bool) {
 			}
 			sb := byName[name]
 			if sb == nil {
-				sb = &sub{name: name, best: f.Score.Points}
+				sb = &sub{name: name, best: f.Score.Order()}
 				byName[name] = sb
 				subs = append(subs, sb)
 			}
 			sb.files = append(sb.files, f)
-			sb.best = max(sb.best, f.Score.Points)
+			sb.best = max(sb.best, f.Score.Order())
 		}
 		sort.SliceStable(subs, func(i, j int) bool {
 			if byImportance && subs[i].best != subs[j].best {
@@ -1204,7 +1222,7 @@ func (v *PullsView) BuildTree(byImportance, nested bool) {
 		paths := make([]string, len(files))
 		points := make([]int, len(files))
 		for i, f := range files {
-			paths[i], points[i] = f.Path, f.Score.Points
+			paths[i], points[i] = f.Path, f.Score.Order()
 		}
 		for _, g := range uiview.GroupByDir(paths, points, byImportance) {
 			fileDepth := depth
@@ -1588,7 +1606,7 @@ func (v *PullsView) fileList(u *ShipView, gtx layout.Context, wt core.Worktree) 
 	})
 }
 
-func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktree, pr github.PR, src uiview.FileSource) layout.Dimensions {
+func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktree, pr forge.PR, src uiview.FileSource) layout.Dimensions {
 	n := wt.PR.Number
 	d, detailOK := u.Pulls().PRDetail(wt.ID, n)
 	ch, filesOK := u.Pulls().PRChanges(wt.ID, n)
@@ -1605,6 +1623,7 @@ func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktr
 	}
 	v.filesTab.Clicked(gtx)
 	errText := u.Pulls().PRDetailError(wt.ID, n)
+	w := u.WordsOf(wt.ID)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Top: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1612,9 +1631,9 @@ func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktr
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						title := pr.Title
 						if title == "" {
-							title = "Pull request"
+							title = uiview.UpperFirst(w.PR)
 						}
-						return v.titleLink.Layout(gtx, u.Area(fmt.Sprintf("pulls:open:%d", n), u.Label(theme.FontUIBold, theme.TextSize, theme.Accent, fmt.Sprintf("%s #%d", title, n)).Layout))
+						return v.titleLink.Layout(gtx, u.Area(fmt.Sprintf("pulls:open:%d", n), u.Label(theme.FontUIBold, theme.TextSize, theme.Accent, title+" "+w.Ref(n)).Layout))
 					}),
 					kit.Vspace(2),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1677,7 +1696,7 @@ func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktr
 			case !filesOK && errText != "":
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			case !filesOK:
-				return u.LoadingHint(gtx, "Fetching the pull request…")
+				return u.LoadingHint(gtx, "Fetching the "+w.PR+"…")
 			case len(ch.Files) == 0:
 				return u.EmptyHint(gtx, "No changed files.")
 			case v.fileFilter.Active() && len(v.Rows) == 0:
@@ -1706,7 +1725,7 @@ func (v *PullsView) layoutHeaderRow(u *ShipView, gtx layout.Context, wt core.Wor
 		u.SetFocusArea(uiview.AreaPulls)
 	case eyed:
 		v.markFiles(u, wt, r.files, headerMarks(r.files) != uiview.MarksAll)
-	case clicked && cl.Modifiers.Contain(key.ModShortcut):
+	case clicked && cl.Modifiers.Contain(keymap.Shortcut()):
 		v.Sel.Toggle(owner, v.leadID(wt), r.id)
 		u.SetFocusArea(uiview.AreaPulls)
 	case clicked && cl.Modifiers.Contain(key.ModShift):
@@ -2057,7 +2076,7 @@ func (u *ShipView) NavigatePulls(e key.Event) bool {
 		return false
 	}
 	owner := v.treeOwner(wt)
-	if e.Name == "A" && e.Modifiers.Contain(key.ModShortcut) {
+	if e.Name == "A" && e.Modifiers.Contain(keymap.Shortcut()) {
 		v.Sel.All(owner, v.rowIDs())
 		return true
 	}
@@ -2139,7 +2158,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 	case eyed && scoped:
 	case eyed:
 		toggleMark()
-	case clicked && cl.Modifiers.Contain(key.ModShortcut):
+	case clicked && cl.Modifiers.Contain(keymap.Shortcut()):
 		v.Sel.Toggle(owner, v.leadID(wt), id)
 		if v.Sel.Rows[id] {
 			u.Sink().Push(src.SelectCmd(wt.ID, r.Path, true))
@@ -2412,7 +2431,7 @@ func (u *ShipView) PrBadge(gtx layout.Context, spaceName string, wt core.Worktre
 	return u.prBadgeBody(gtx, open, id, spaceName, wt, pr)
 }
 
-func (u *ShipView) prBadgeBody(gtx layout.Context, open *widget.Clickable, id, spaceName string, wt core.Worktree, pr github.PR) layout.Dimensions {
+func (u *ShipView) prBadgeBody(gtx layout.Context, open *widget.Clickable, id, spaceName string, wt core.Worktree, pr forge.PR) layout.Dimensions {
 	if u.State().Settings.Freshness.PRSlim {
 		return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return open.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
@@ -2431,12 +2450,12 @@ func (u *ShipView) prBadgeBody(gtx layout.Context, open *widget.Clickable, id, s
 	})
 }
 
-func (u *ShipView) fullPRBadge(gtx layout.Context, spaceName string, wt core.Worktree, pr github.PR, number color.NRGBA) layout.Dimensions {
+func (u *ShipView) fullPRBadge(gtx layout.Context, spaceName string, wt core.Worktree, pr forge.PR, number color.NRGBA) layout.Dimensions {
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return kit.SmallIconColour(gtx, u.Icons().Pr, 12, PrColour(pr))
 		}),
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, number, fmt.Sprintf("#%d", pr.Number)).Layout),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, number, u.WordsOf(wt.ID).Ref(pr.Number)).Layout),
 	}
 	if level := ChecksLevel(pr); level == "BLOCKING" || level == "WEAK" {
 		_, colour := u.checksGlyph(level)
@@ -2461,9 +2480,9 @@ func (u *ShipView) changesRequestedMark(spaceName string, wt core.Worktree) layo
 	})
 }
 
-func (u *ShipView) PrTooltip(gtx layout.Context, pr github.PR) layout.Dimensions {
+func (u *ShipView) PrTooltip(gtx layout.Context, wt core.ID, pr forge.PR) layout.Dimensions {
 	lines := []string{
-		fmt.Sprintf("#%d %s", pr.Number, pr.Title),
+		u.WordsOf(wt).Ref(pr.Number) + " " + pr.Title,
 		fmt.Sprintf("%s · %s → %s", pr.Author, pr.HeadRef, pr.BaseRef),
 	}
 	if text := ChecksText(pr); text != "" {
@@ -2507,15 +2526,16 @@ func (u *ShipView) PrMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem
 	if u.Pulls() == nil {
 		return items
 	}
+	w := u.WordsOf(wt.ID)
 	if pr, ok := u.Pulls().PRForBranch(wt.ID); ok {
 		items = append(items,
-			menus.MenuItem{Id: "worktree-open-pr", Label: fmt.Sprintf("Open Pull Request #%d", pr.Number), Action: func() { u.openWorktreePR(wt, pr) }},
-			menus.MenuItem{Id: "worktree-pr-on-github", Label: "Open on GitHub", Hint: u.Hint(keymap.OpenOnGitHub), Action: func() { u.Pulls().OpenURL(pr.URL) }},
+			menus.MenuItem{Id: "worktree-open-pr", Label: "Open " + w.PRTitle + " " + w.Ref(pr.Number), Action: func() { u.openWorktreePR(wt, pr) }},
+			menus.MenuItem{Id: "worktree-pr-on-github", Label: uiview.OpenOn(w), Hint: u.Hint(keymap.OpenOnGitHub), Action: func() { u.Pulls().OpenURL(pr.URL) }},
 			u.sendPRMenuItem(wt),
 		)
 		return items
 	}
-	items = append(items, menus.MenuItem{Id: "worktree-create-pr", Label: "Create Pull Request…", Hint: u.Hint(keymap.CreatePullRequest), Action: func() { u.OpenCreatePR(wt) }},
+	items = append(items, menus.MenuItem{Id: "worktree-create-pr", Label: "Create " + w.PRTitle + "…", Hint: u.Hint(keymap.CreatePullRequest), Action: func() { u.OpenCreatePR(wt) }},
 		u.sendPRMenuItem(wt))
 	if item, ok := u.prSuggestMenuItem(wt); ok {
 		items = append(items, item)
@@ -2523,7 +2543,7 @@ func (u *ShipView) PrMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem
 	return items
 }
 
-func (u *ShipView) openWorktreePR(wt core.Worktree, pr github.PR) {
+func (u *ShipView) openWorktreePR(wt core.Worktree, pr forge.PR) {
 	u.Sink().Push(core.OpenWorktree{ID: wt.ID})
 	u.Sink().Push(core.OpenPR{WorktreeID: wt.ID, Number: pr.Number, Title: pr.Title})
 	u.ShowToolWindow(uiview.TwPulls)
@@ -2549,7 +2569,7 @@ func (u *ShipView) OpenOnGitHub() {
 	}
 }
 
-func (u *ShipView) slimPRBadge(gtx layout.Context, spaceName string, wt core.Worktree, pr github.PR) layout.Dimensions {
+func (u *ShipView) slimPRBadge(gtx layout.Context, spaceName string, wt core.Worktree, pr forge.PR) layout.Dimensions {
 	icon := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return kit.SmallIconColour(gtx, u.Icons().Pr, 12, PrColour(pr))
 	})
@@ -2596,7 +2616,8 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	v.handleSort(u, gtx)
 	v.filterInput(u, gtx, wt, src)
 	v.buildFiles(u, wt, src, nil, ch, ins)
-	loggedIn := u.Pulls() != nil && u.Pulls().GitHubAuth().LoggedIn
+	loggedIn := u.HostAuthOf(wt.ID).LoggedIn
+	w := u.WordsOf(wt.ID)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchHeader(u, gtx, wt, info, true) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -2605,8 +2626,8 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.progress(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.filterRow(u, gtx) }),
 		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.layoutScopeRow(u, gtx, wt, src, github.Detail{}) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.layoutCommits(u, gtx, wt, src, github.Detail{}) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.layoutScopeRow(u, gtx, wt, src, forge.Detail{}) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.layoutCommits(u, gtx, wt, src, forge.Detail{}) }),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch {
 			case !filesOK:
@@ -2632,23 +2653,23 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if isMerged {
-									return u.Button(gtx, &v.openMerged, "btn:branch-open-merged", fmt.Sprintf("Open Pull Request #%d", merged.Number), false)
+									return u.Button(gtx, &v.openMerged, "btn:branch-open-merged", "Open "+w.PRTitle+" "+w.Ref(merged.Number), false)
 								}
 								if !loggedIn {
 									if v.loginLink.Clicked(gtx) {
-										u.StartLogin()
+										u.StartSignIn(wt.ID)
 									}
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return u.DisabledButton(gtx, "btn:branch-create-pr", "Create Pull Request…", signInToCreatePR)
+											return u.DisabledButton(gtx, "btn:branch-create-pr", "Create "+w.PRTitle+"…", signInToCreate(w))
 										}),
 										kit.Hspace(theme.Pad),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return u.Link(gtx, &v.loginLink, "branch:login", core.GitHubSignInLabel)
+											return u.Link(gtx, &v.loginLink, "branch:login", u.signInLabel(wt.ID))
 										}),
 									)
 								}
-								return u.Button(gtx, &v.createPR, "btn:branch-create-pr", "Create Pull Request…", true)
+								return u.Button(gtx, &v.createPR, "btn:branch-create-pr", "Create "+w.PRTitle+"…", true)
 							}),
 						)
 					}),
@@ -2658,11 +2679,12 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	)
 }
 
-func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktree, auth github.AuthState) layout.Dimensions {
+func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktree, auth forge.AuthState) layout.Dimensions {
 	if u.Branches() == nil {
 		return u.EmptyHint(gtx, "Branch review is not available.")
 	}
 	info, ok := u.Branches().BranchInfo(wt.ID)
+	w := u.WordsOf(wt.ID)
 	switch {
 	case !ok:
 		return u.LoadingHint(gtx, "Comparing "+wt.Branch+" with its base…")
@@ -2675,7 +2697,7 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 				layout.Rigid(u.Area("branch:is-base", u.Dim(wt.Branch+" is the base, nothing to compare.").Layout)),
 				kit.Vspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &v.allPRs, "branch:all-prs", "All pull requests")
+					return u.Link(gtx, &v.allPRs, "branch:all-prs", "All "+w.PRs)
 				}),
 			)
 		})
@@ -2686,7 +2708,7 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 		u.OpenCreatePR(wt)
 	}
 	if v.loginLink.Clicked(gtx) {
-		u.StartLogin()
+		u.StartSignIn(wt.ID)
 	}
 	if v.reviewBranch.Clicked(gtx) {
 		u.Sink().Push(core.OpenBranchReview{WorktreeID: wt.ID})
@@ -2722,14 +2744,14 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 		if isMerged {
 			actions = append(actions,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.WideButton(gtx, &v.openMerged, "btn:branch-open-merged", fmt.Sprintf("Open Pull Request #%d", merged.Number), true, "")
+					return u.WideButton(gtx, &v.openMerged, "btn:branch-open-merged", "Open "+w.PRTitle+" "+w.Ref(merged.Number), true, "")
 				}),
 				note(mergedNote(merged)),
 			)
 		} else {
 			actions = append(actions,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.WideButton(gtx, &v.createPR, "btn:branch-create-pr", "Create Pull Request…", true, signInWhy(auth.LoggedIn))
+					return u.WideButton(gtx, &v.createPR, "btn:branch-create-pr", "Create "+w.PRTitle+"…", true, signInWhyOn(w, auth.LoggedIn))
 				}),
 			)
 		}
@@ -2742,7 +2764,7 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 		default:
 			actions = append(actions, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.Link(gtx, &v.loginLink, "branch:login", core.GitHubSignInLabel)
+					return u.Link(gtx, &v.loginLink, "branch:login", u.signInLabel(wt.ID))
 				})
 			}))
 		}
@@ -2751,7 +2773,7 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.WideButton(gtx, &v.reviewBranch, "btn:branch-review", "Review Branch", false, "")
 			}),
-			note("The same review without GitHub: files, marks, comments."),
+			note("The same review without "+w.Site+": files, marks, comments."),
 		)
 	}
 	actions = append(actions, kit.Vspace(theme.Pad+2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {

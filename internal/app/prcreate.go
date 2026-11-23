@@ -19,6 +19,7 @@ type prCreateRun struct {
 	steps     []core.ProgressStep
 	cancel    context.CancelFunc
 	cancelled bool
+	site      string
 }
 
 func (a *App) CreatePRSteps(wt core.ID) []core.ProgressStep {
@@ -38,14 +39,15 @@ func (a *App) createBegin(now time.Time, wt core.Worktree, req core.CreatePR) {
 	if n := len(req.Attachments); n > 0 {
 		steps = append(steps, core.ProgressStep{Kind: CreateStepUpload, Name: "Upload " + plural(n, "file", "files")})
 	}
-	steps = append(steps, core.ProgressStep{Kind: CreateStepCreate, Name: "Create on GitHub"})
+	site := a.Host(wt.ID).Words.Site
+	steps = append(steps, core.ProgressStep{Kind: CreateStepCreate, Name: "Create on " + site})
 	a.pulls.mu.Lock()
 	if a.pulls.creating == nil {
 		a.pulls.creating = map[core.ID]*prCreateRun{}
 	}
-	a.pulls.creating[wt.ID] = &prCreateRun{steps: steps}
+	a.pulls.creating[wt.ID] = &prCreateRun{steps: steps, site: site}
 	a.pulls.mu.Unlock()
-	first, name := CreateStepCreate, "Creating on GitHub"
+	first, name := CreateStepCreate, "Creating on "+site
 	switch steps[0].Kind {
 	case CreateStepPush:
 		first, name = CreateStepPush, "Pushing "+wt.Branch
@@ -110,14 +112,15 @@ func (a *App) createSending(now time.Time, wt core.ID) bool {
 	a.pulls.mu.Lock()
 	r := a.pulls.creating[wt]
 	stopped := r == nil || r.cancelled
+	site := ""
 	if !stopped {
-		r.cancel = nil
+		r.cancel, site = nil, r.site
 	}
 	a.pulls.mu.Unlock()
 	if stopped {
 		return false
 	}
-	a.createStep(now, wt, CreateStepCreate, core.StepNow, "Creating on GitHub")
+	a.createStep(now, wt, CreateStepCreate, core.StepNow, "Creating on "+site)
 	return true
 }
 

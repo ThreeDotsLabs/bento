@@ -8,7 +8,8 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -193,7 +194,7 @@ func (u *UI) section(gtx layout.Context, x *uiview.RowView, s rowSection) layout
 			l := l
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if x.KindW > 0 {
-					f := asksheet.Fact{Kind: l.Name, Value: l.Text, Caution: l.State == github.StepTodo}
+					f := asksheet.Fact{Kind: l.Name, Value: l.Text, Caution: l.State == forge.StepTodo}
 					return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return asksheet.DrawFact(u.MenusOf(), gtx, &f, x.SecID(s.name, l.Id), x.It.Off, x.KindW)
 					})
@@ -457,7 +458,7 @@ var closeTabSections = []rowSection{
 		if !ok {
 			return nil
 		}
-		back := "Undo on its balloon for 10 s, then ⇧⌘T reopens it"
+		back := keymap.Spell("Undo on its balloon for 10 s, then ⇧⌘T reopens it")
 		if ag, has := u.state.AgentForPane(tab.Active().ID); has {
 			back += ", its conversation resumed"
 			return []uiview.MergeLine{uiview.FactLine("back", "Back", back), u.agentGoes(ag, "its process lives on for the grace period")}
@@ -510,7 +511,7 @@ var removeSections = []rowSection{
 		case len(left) == 0:
 			return []uiview.MergeLine{uiview.OkLine("files", "Files", "nothing uncommitted")}
 		}
-		return []uiview.MergeLine{{Id: "files", Name: "Files", State: github.StepFailed, Ink: theme.Danger, Max: 3,
+		return []uiview.MergeLine{{Id: "files", Name: "Files", State: forge.StepFailed, Ink: theme.Danger, Max: 3,
 			Text: core.UncommittedWords(left, after) + " · bento asks again before it discards them"}}
 	}},
 	{name: "commits", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
@@ -535,7 +536,7 @@ var removeSections = []rowSection{
 		}
 		line := uiview.WarnLine("commits", "Commits", kit.Plural(unpushed, "commit", "commits")+" not pushed: "+keeps)
 		if x.It.Param("delete_branch") == "true" {
-			line.State, line.Ink = github.StepFailed, theme.Danger
+			line.State, line.Ink = forge.StepFailed, theme.Danger
 		}
 		return []uiview.MergeLine{line}
 	}},

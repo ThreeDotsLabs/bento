@@ -31,7 +31,8 @@ func NewFolder(fsys files.FS, root string) *List {
 
 var errFull = errors.New("full")
 
-func (l *List) walk(ctx context.Context) (paths []string, full bool, err error) {
+func (l *List) walk(ctx context.Context) (paths, empty []string, full bool, err error) {
+	var dirs []string
 	err = l.fsys.WalkDir(l.root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if path == l.root {
@@ -52,6 +53,8 @@ func (l *List) walk(ctx context.Context) (paths []string, full bool, err error) 
 			return nil
 		}
 		if d.IsDir() {
+			rel, _ := filepath.Rel(l.root, path)
+			dirs = append(dirs, filepath.ToSlash(rel))
 			return nil
 		}
 		if len(paths) == maxFolderFiles {
@@ -66,7 +69,7 @@ func (l *List) walk(ctx context.Context) (paths []string, full bool, err error) 
 		err = nil
 	}
 	slices.Sort(paths)
-	return paths, full, err
+	return paths, notHolding(dirs, paths), full, err
 }
 
 func skipped(p string) bool {

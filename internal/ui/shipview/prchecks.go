@@ -11,7 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -54,25 +54,34 @@ func (v *mergeBox) toggleFold(gtx layout.Context, key string, byDefault bool) bo
 func needsYou(outcome string) bool { return outcome == "FAILURE" || outcome == "PENDING" }
 
 type checkTreeMemo struct {
-	first    *github.Check
+	first    *forge.Check
 	n        int
-	tree     []github.CheckNode
+	tree     []forge.CheckNode
+	stages   bool
 	required []bool
 	counts   map[string]int
-	leaves   map[string][]github.Check
+	leaves   map[string][]forge.Check
 }
 
-func (v *mergeBox) checkTreeOf(key string, cs []github.Check) *checkTreeMemo {
-	var first *github.Check
+func (v *mergeBox) checkTreeOf(key string, cs []forge.Check) *checkTreeMemo {
+	return v.checkTreeWith(key, cs, false)
+}
+
+func (v *mergeBox) checkTreeWith(key string, cs []forge.Check, stages bool) *checkTreeMemo {
+	var first *forge.Check
 	if len(cs) > 0 {
 		first = &cs[0]
 	}
 	if m := v.checkTrees[key]; m != nil && m.first == first && m.n == len(cs) {
 		return m
 	}
-	m := &checkTreeMemo{first: first, n: len(cs), tree: github.CheckTree(cs), counts: map[string]int{}, leaves: map[string][]github.Check{}}
-	var walk func(n github.CheckNode)
-	walk = func(n github.CheckNode) {
+	tree := forge.CheckTree(cs)
+	if stages {
+		tree = stageTree(cs)
+	}
+	m := &checkTreeMemo{first: first, n: len(cs), tree: tree, stages: stages, counts: map[string]int{}, leaves: map[string][]forge.Check{}}
+	var walk func(n forge.CheckNode)
+	walk = func(n forge.CheckNode) {
 		if n.Check != nil {
 			return
 		}
@@ -86,7 +95,7 @@ func (v *mergeBox) checkTreeOf(key string, cs []github.Check) *checkTreeMemo {
 		required, outcome := false, n.Outcome()
 		for _, c := range n.Leaves() {
 			required = required || c.Required
-			if github.CheckOutcome(c) == outcome {
+			if forge.CheckOutcome(c) == outcome {
 				m.counts[outcome]++
 			}
 		}
@@ -99,7 +108,7 @@ func (v *mergeBox) checkTreeOf(key string, cs []github.Check) *checkTreeMemo {
 	return m
 }
 
-func (v *mergeBox) checkRows(u *ShipView, gtx layout.Context, l checkList, cs []github.Check) []layout.FlexChild {
+func (v *mergeBox) checkRows(u *ShipView, gtx layout.Context, l checkList, cs []forge.Check) []layout.FlexChild {
 	m := v.checkTreeOf(l.key, cs)
 	rows := make([]layout.FlexChild, 0, len(m.tree)+len(checkSections))
 	quiet := true
@@ -142,7 +151,11 @@ func (v *mergeBox) checkRows(u *ShipView, gtx layout.Context, l checkList, cs []
 	return rows
 }
 
-func (v *mergeBox) appendNodeRows(rows []layout.FlexChild, u *ShipView, gtx layout.Context, l checkList, m *checkTreeMemo, n github.CheckNode, depth int) []layout.FlexChild {
+func (v *mergeBox) appendNodeRows(rows []layout.FlexChild, u *ShipView, gtx layout.Context, l checkList, m *checkTreeMemo, n forge.CheckNode, depth int) []layout.FlexChild {
+	return v.appendNodeRowsOpen(rows, u, gtx, l, m, n, depth, needsYou(n.Outcome()))
+}
+
+func (v *mergeBox) appendNodeRowsOpen(rows []layout.FlexChild, u *ShipView, gtx layout.Context, l checkList, m *checkTreeMemo, n forge.CheckNode, depth int, byDefault bool) []layout.FlexChild {
 	if n.Check != nil {
 		c, name := n.Check, n.Name
 		return append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -150,10 +163,11 @@ func (v *mergeBox) appendNodeRows(rows []layout.FlexChild, u *ShipView, gtx layo
 		}))
 	}
 	key := l.key + ":node:" + n.Path
-	open := v.toggleFold(gtx, key, needsYou(n.Outcome()))
+	open := v.toggleFold(gtx, key, byDefault)
 	click := v.link(key)
+	stage := m.stages && depth == 0
 	rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return v.checkGroupRow(u, gtx, l, n, m.leaves[n.Path], depth, open, click)
+		return v.checkGroupRow(u, gtx, l, n, m.leaves[n.Path], depth, open, stage, click)
 	}))
 	if open {
 		for _, ch := range n.Children {
@@ -197,16 +211,19 @@ func checkTimeColour(outcome string) color.NRGBA {
 	return theme.TextDim
 }
 
-func (v *mergeBox) checkRow(u *ShipView, gtx layout.Context, l checkList, c *github.Check, name string, depth int) layout.Dimensions {
-	outcome := github.CheckOutcome(*c)
+func (v *mergeBox) checkRow(u *ShipView, gtx layout.Context, l checkList, c *forge.Check, name string, depth int) layout.Dimensions {
+	outcome := forge.CheckOutcome(*c)
 	link := v.link(l.key + ":check:" + c.Name)
 	if link.Clicked(gtx) {
 		u.Pulls().OpenURL(c.URL)
 	}
-	if outcome == "PENDING" {
+	if outcome == "PENDING" && !c.Manual {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 	}
 	took := CheckTime(gtx.Now, *c)
+	if c.Manual {
+		took = ""
+	}
 	workflow := ""
 	if depth == 0 {
 		workflow = c.Workflow
@@ -249,7 +266,7 @@ type prCheckSend struct {
 	title  string
 }
 
-func (u *ShipView) prCheckSendOf(wt core.Worktree, d github.Detail) prCheckSend {
+func (u *ShipView) prCheckSendOf(wt core.Worktree, d forge.Detail) prCheckSend {
 	if !d.PR.Open() {
 		return prCheckSend{}
 	}
@@ -267,7 +284,7 @@ func (u *ShipView) prCheckSendOf(wt core.Worktree, d github.Detail) prCheckSend 
 	return s
 }
 
-func (v *mergeBox) sendField(u *ShipView, l checkList, c *github.Check, outcome string) layout.Widget {
+func (v *mergeBox) sendField(u *ShipView, l checkList, c *forge.Check, outcome string) layout.Widget {
 	if l.key != prCheckList.key || outcome != "FAILURE" || !v.sendTo.ok {
 		return nil
 	}
@@ -279,7 +296,10 @@ func (v *mergeBox) sendField(u *ShipView, l checkList, c *github.Check, outcome 
 	return func(gtx layout.Context) layout.Dimensions { return u.PrSendBody(gtx, wt, ps, true) }
 }
 
-func (v *mergeBox) checkRowLine(u *ShipView, gtx layout.Context, l checkList, c *github.Check, outcome, name, workflow, took string, link *widget.Clickable) layout.Dimensions {
+func (v *mergeBox) checkRowLine(u *ShipView, gtx layout.Context, l checkList, c *forge.Check, outcome, name, workflow, took string, link *widget.Clickable) layout.Dimensions {
+	if c.Manual {
+		return v.manualRowLine(u, gtx, l, c, name, link)
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.checkMark(gtx, outcome) }),
 		kit.Hspace(theme.Pad),
@@ -339,14 +359,14 @@ func shownCheckName(name, workflow string) string {
 
 func NoWidget(layout.Context) layout.Dimensions { return layout.Dimensions{} }
 
-func (v *mergeBox) sendLinkOf(u *ShipView, l checkList, c *github.Check, outcome string) layout.Widget {
+func (v *mergeBox) sendLinkOf(u *ShipView, l checkList, c *forge.Check, outcome string) layout.Widget {
 	if l.key != prCheckList.key || outcome != "FAILURE" || !v.sendTo.ok {
 		return NoWidget
 	}
 	return func(gtx layout.Context) layout.Dimensions { return v.sendLink(u, gtx, l, c) }
 }
 
-func (v *mergeBox) sendLink(u *ShipView, gtx layout.Context, l checkList, c *github.Check) layout.Dimensions {
+func (v *mergeBox) sendLink(u *ShipView, gtx layout.Context, l checkList, c *forge.Check) layout.Dimensions {
 	to := v.sendTo
 	click := v.link(l.key + ":send:" + c.Name)
 	if click.Clicked(gtx) {
@@ -366,7 +386,7 @@ func (v *mergeBox) sendLink(u *ShipView, gtx layout.Context, l checkList, c *git
 	})
 }
 
-func groupTime(now time.Time, leaves []github.Check) string {
+func groupTime(now time.Time, leaves []forge.Check) string {
 	var from, to time.Time
 	running := false
 	for _, c := range leaves {
@@ -376,7 +396,7 @@ func groupTime(now time.Time, leaves []github.Check) string {
 		if from.IsZero() || c.Started.Before(from) {
 			from = c.Started
 		}
-		if github.CheckOutcome(c) == "PENDING" {
+		if forge.CheckOutcome(c) == "PENDING" {
 			running = true
 		}
 		if c.Completed.After(to) {
@@ -392,7 +412,7 @@ func groupTime(now time.Time, leaves []github.Check) string {
 	return uiview.ShortDuration(to.Sub(from))
 }
 
-func sharedWorkflow(leaves []github.Check) string {
+func sharedWorkflow(leaves []forge.Check) string {
 	w := ""
 	for i, c := range leaves {
 		if i == 0 {
@@ -404,13 +424,16 @@ func sharedWorkflow(leaves []github.Check) string {
 	return w
 }
 
-func (v *mergeBox) checkGroupRow(u *ShipView, gtx layout.Context, l checkList, n github.CheckNode, leaves []github.Check, depth int, open bool, click *widget.Clickable) layout.Dimensions {
+func (v *mergeBox) checkGroupRow(u *ShipView, gtx layout.Context, l checkList, n forge.CheckNode, leaves []forge.Check, depth int, open, stage bool, click *widget.Clickable) layout.Dimensions {
 	outcome := n.Outcome()
 	if outcome == "PENDING" {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 	}
-	summary := github.GroupSummary(leaves)
-	if depth == 0 {
+	summary := forge.GroupSummary(leaves)
+	if stage {
+		summary = stageSummary(leaves)
+	}
+	if depth == 0 && !stage {
 		if w := sharedWorkflow(leaves); w != "" {
 			summary += " · " + w
 		}

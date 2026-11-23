@@ -59,6 +59,7 @@ func (a *App) answerTyped(ctx context.Context, pane core.ID, req agent.TypedRequ
 var asTyped = agent.TypedLaunch{Plain: true}
 
 func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.TypedLaunch, error)) {
+	a.typedCalledIn(pane)
 	if a.State.Settings.TypedAgentsPlain || a.hooks == nil {
 		done(asTyped, nil)
 		return
@@ -77,7 +78,7 @@ func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.T
 		sb = a.paneSandbox(sp, p)
 	}
 	cfg, _ := a.agentConfig(sp)
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: req.Dir, UserSettings: a.UserSettings, Shell: a.Shell}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: req.Dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir()}
 	if !typedFlag(req.Args, "--effort") && p.AgentPick == "" && cfg.Effort != "" && a.State.AgentTypeOf(cfg.Command) == kind {
 		l.Effort, l.EffortFrom = cfg.Effort, core.EffortFromSpace
 	}
@@ -95,6 +96,12 @@ func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.T
 	if sb.Type.Containers() {
 		a.typedInContainer(pane, sp, wt, sb, kind, l, userArgs, done)
 		return
+	}
+	if sb.On() {
+		l.PluginDir = ""
+		if plugin := a.macSandboxPlugin(sp.ID); a.dirExists(plugin) {
+			l.PluginDir = plugin
+		}
 	}
 	l.Key, _ = a.handOverKey(pane, kind, sp, !sb.On(), false)
 	tools := a.typedTools(sb)
@@ -219,10 +226,7 @@ func (a *App) typedScope(sp core.Space, sb core.Sandbox) toolScope {
 }
 
 func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb core.Sandbox, kind core.AgentKind, l agent.Launch, userArgs []string, done func(agent.TypedLaunch, error)) {
-	host := "host.docker.internal"
-	if sb.Network == core.NetHost {
-		host = "127.0.0.1"
-	}
+	host, _ := a.bentoInContainer(sb)
 	base := "http://" + host + ":" + strconv.Itoa(a.hooks.Port())
 	tok := a.hooks.Grant(pane, a.typedTools(sb))
 	toolsURL := tok.ToolsURL(base)
@@ -230,7 +234,7 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 	a.setToolScope(pane, a.scopeFor(sp, sb))
 	t := agent.TypedLaunch{Env: []string{"BENTO_PANE_ID=" + string(pane), "BENTO_AGENT=" + kind.Name(), "BENTO_HOOKS=http"}}
 	if kind == core.AgentCodex {
-		t.Argv = append(append([]string{"codex"}, userArgs...), agent.SandboxCodexFlags(key, tok.HookURL(base), toolsURL, nil, l.Effort)...)
+		t.Argv = append(append([]string{"codex"}, userArgs...), agent.SandboxCodexFlags(key, tok.HookURL(base), toolsURL, nil, l.Effort, l.Model)...)
 		done(t, nil)
 		return
 	}
@@ -239,7 +243,8 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 		t.Argv = append(t.Argv, "--session-id", l.SessionID)
 		t.Env = append(t.Env, "BENTO_SESSION_ID="+l.SessionID)
 	}
-	flags := sandboxAgentFlags(key.Ask, nil, nil, "", false, toolsURL, nil, l.Effort)
+	flags := sandboxAgentFlags(key.Ask, nil, nil, "", false, toolsURL, nil, l.Effort, l.Model)
+	flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
 	if key.Proxy && !key.Ask {
 		t.Note = strings.TrimPrefix(t.Note+"; ", "; ") + "the space's account reaches agent tabs in this sandbox, not a claude typed in its shell: this one uses the sandbox's own sign-in"
 	}

@@ -42,6 +42,7 @@ type editorFiles struct {
 	lists         map[core.ID]*filelist.List
 	listing       map[core.ID]bool
 	listed        map[core.ID]bool
+	listErr       map[core.ID]string
 	emptyDirs     map[core.ID][]string
 	watchers      map[core.ID]fswatch.Source
 	roots         map[core.ID][]string
@@ -430,12 +431,56 @@ func (a *App) refreshFileList(wt core.ID) {
 		a.post(func() {
 			a.editor.mu.Lock()
 			a.editor.listing[wt] = false
-			if err == nil {
-				a.editor.listed[wt] = true
-			}
 			a.editor.mu.Unlock()
+			a.listRead(wt, err)
 		})
 	})
+}
+
+func (a *App) listRead(wt core.ID, err error) {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	if err == nil {
+		a.editor.listed[wt] = true
+		delete(a.editor.listErr, wt)
+		return
+	}
+	if a.editor.listErr == nil {
+		a.editor.listErr = map[core.ID]string{}
+	}
+	a.editor.listErr[wt] = err.Error()
+}
+
+func (a *App) FileListError(wt core.ID) string {
+	a.editor.mu.Lock()
+	defer a.editor.mu.Unlock()
+	return a.editor.listErr[wt]
+}
+
+func (a *App) refreshFiles(id core.ID) {
+	a.editor.mu.Lock()
+	l, ok := a.editor.lists[id]
+	a.editor.mu.Unlock()
+	if !ok {
+		a.FileList(id)
+		return
+	}
+	finish := a.startBusy(core.RefreshFiles{WorktreeID: id})
+	a.background(func() {
+		err := l.Refresh(context.Background())
+		a.pruneEmptyDirs(id, l.Root())
+		a.post(func() {
+			finish(err != nil)
+			a.listRead(id, err)
+		})
+	})
+	a.recheckFiles(id, nil)
+	a.checkPlacedFiles(id, nil)
+	if !a.noGitAt(id) {
+		a.refreshIfLoaded(id)
+		a.readDirty(id)
+		a.readFreshness(id)
+	}
 }
 
 func (a *App) applyFileList(wt core.ID, changes []filelist.Change) {

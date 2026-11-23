@@ -13,8 +13,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 )
 
@@ -22,7 +22,7 @@ type remoteFact struct {
 	Name string `json:"name"`
 	Repo string `json:"repo"`
 	Host string `json:"host,omitempty"`
-	repo github.Repo
+	repo forge.Repo
 }
 
 func (a *App) remotesOf(dir string) []remoteFact {
@@ -38,7 +38,7 @@ func (a *App) remotesOf(dir string) []remoteFact {
 			continue
 		}
 		f := remoteFact{Name: name, Repo: r.String(), repo: r}
-		if r.Host != "github.com" {
+		if !a.readsPulls(r.Host) {
 			f.Host = r.Host
 		}
 		list = append(list, f)
@@ -69,7 +69,7 @@ func (a *App) defaultBranchOf(dir string) string {
 	return ""
 }
 
-func sameRepo(a, b github.Repo) bool {
+func sameRepo(a, b forge.Repo) bool {
 	return strings.EqualFold(a.Host, b.Host) && strings.EqualFold(a.Owner, b.Owner) && strings.EqualFold(a.Name, b.Name)
 }
 
@@ -192,20 +192,23 @@ type githubOff struct {
 	Fact      string `json:"fact"`
 }
 
-func notSignedIn(what string) githubOff {
+func (a *App) signedOutOff(host, what string) githubOff {
+	if a.otherHost(host) {
+		return githubOff{Supported: true, Fact: upperFirst(a.notSignedIn(host)) + ": bento can't read " + what + ". The user signs in in Settings › " + a.providerFor(host).View().Words.Site + "; meanwhile work from what they wrote."}
+	}
 	return githubOff{Supported: true, Fact: "Not signed in to GitHub: bento can't read " + what + ". The user signs in with " + core.GitHubSignInLabel + " on the card or in Settings › GitHub; meanwhile work from what they wrote."}
 }
 
 func notSupported(host string) githubOff {
-	return githubOff{SignedIn: true, Fact: host + " isn't supported yet: bento reads issues and opens pull requests on github.com only. Agents can still commit and push there."}
+	return githubOff{SignedIn: true, Fact: host + " isn't supported yet: bento reads issues and opens pull requests on GitHub and GitLab only. Agents can still commit and push there."}
 }
 
-func linkArg(link, repo string, number int) (github.Link, error) {
+func (a *App) linkArg(link, repo string, number int) (forge.Link, error) {
 	raw := cmp.Or(strings.TrimSpace(link), strings.TrimSpace(repo))
 	if raw == "" {
-		return github.Link{}, errors.New("pass the link, or repo (owner/name) and number")
+		return forge.Link{}, errors.New("pass the link, or repo (owner/name) and number")
 	}
-	l, err := github.ParseLink(raw)
+	l, err := a.parseLink(raw)
 	if err != nil {
 		return l, err
 	}
@@ -224,29 +227,30 @@ func (a *App) getIssue(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	l, err := linkArg(args.Issue, args.Repo, args.Number)
+	l, err := a.linkArg(args.Issue, args.Repo, args.Number)
 	if err != nil {
 		return nil, err
 	}
 	if l.Number == 0 {
 		return nil, errors.New("which issue? pass its link or number")
 	}
-	if !l.Supported() {
+	if !a.readsPulls(l.Repo.Host) {
 		return notSupported(l.Repo.Host), nil
 	}
-	tok := a.currentToken()
+	tok := a.tokenFor(l.Repo.Host)
 	if tok == "" {
-		return notSignedIn("the issue"), nil
+		return a.signedOutOff(l.Repo.Host, "the issue"), nil
 	}
-	d, err := a.client(tok).Issue(ctx, l.Repo, l.Number)
+	d, err := a.hostClient(l.Repo, tok).Issue(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
 	}
 	if d.IsPull {
-		return nil, fmt.Errorf("#%d of %s is a pull request: read it with get_pull_request", l.Number, l.Repo)
+		w := a.repoWords(l.Repo)
+		return nil, fmt.Errorf("%s of %s is a %s: read it with get_pull_request", w.Ref(l.Number), l.Repo, w.PR)
 	}
 	out := issueOut{Repo: l.Repo.String(), Number: d.Number, Title: d.Title, State: d.State, URL: d.URL, Author: d.Author,
-		Association: d.Association, Standing: github.AssociationWords(d.Association), Trusted: d.Trusted(), Labels: d.Labels, Body: d.Body, Linked: []linkedPROut{}}
+		Association: d.Association, Standing: forge.AssociationWords(d.Association), Trusted: d.Trusted(), Labels: d.Labels, Body: d.Body, Linked: []linkedPROut{}}
 	for _, p := range d.Linked {
 		out.Linked = append(out.Linked, linkedPROut{Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Repo: p.Repo, Head: p.Head, HeadRepo: p.HeadRepo, Closes: p.Closes})
 	}
@@ -258,17 +262,25 @@ func (a *App) getIssue(ctx context.Context, raw json.RawMessage) (any, error) {
 }
 
 func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, repo string, number int) (any, error) {
-	l, err := linkArg(repo, "", number)
+	l, err := a.linkArg(repo, "", number)
 	if err != nil {
 		return nil, err
 	}
 	if l.Number == 0 {
 		return nil, errors.New("number is required")
 	}
-	if !l.Supported() {
+	if !a.readsPulls(l.Repo.Host) {
 		return notSupported(l.Repo.Host), nil
 	}
-	if caller.Agent() {
+	if caller.Agent() && a.otherHost(l.Repo.Host) {
+		own, err := a.callerOwnRepo(ctx, caller.ID, l.Repo)
+		if err != nil {
+			return nil, err
+		}
+		if !own {
+			return nil, fmt.Errorf("your task may read the merge requests of its own space's GitLab projects only; %s isn't one of them", l.Repo)
+		}
+	} else if caller.Agent() {
 		ok, err := a.githubReadAllowed(ctx, caller.ID, mcp.GitHubCall{Repo: l.Repo.String(), Area: core.AreaPullRequests, Number: l.Number})
 		if err != nil {
 			return nil, err
@@ -277,11 +289,11 @@ func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, rep
 			return nil, fmt.Errorf("your task may not read the pull requests of %s: read them with the github tools, which ask the user", l.Repo)
 		}
 	}
-	tok := a.currentToken()
+	tok := a.tokenFor(l.Repo.Host)
 	if tok == "" {
-		return notSignedIn("the pull request"), nil
+		return a.signedOutOff(l.Repo.Host, "the "+a.repoWords(l.Repo).PR), nil
 	}
-	c := a.client(tok)
+	c := a.hostClient(l.Repo, tok)
 	d, err := c.PRDetail(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
@@ -334,14 +346,15 @@ func (a *App) intakeSnapshot() intakeSeen {
 }
 
 type repoFacts struct {
-	c    github.API
-	seen map[string]github.RepoFacts
-	errs map[string]error
+	c     forge.API
+	seen  map[string]forge.RepoFacts
+	errs  map[string]error
+	reads func(host string) bool
 }
 
-func (f *repoFacts) of(ctx context.Context, r github.Repo) (github.RepoFacts, error) {
-	if f.c == nil || r.Host != "github.com" {
-		return github.RepoFacts{}, errors.New("not read")
+func (f *repoFacts) of(ctx context.Context, r forge.Repo) (forge.RepoFacts, error) {
+	if f.c == nil || !f.reads(r.Host) {
+		return forge.RepoFacts{}, errors.New("not read")
 	}
 	key := strings.ToLower(r.String())
 	if v, ok := f.seen[key]; ok {
@@ -349,13 +362,13 @@ func (f *repoFacts) of(ctx context.Context, r github.Repo) (github.RepoFacts, er
 	}
 	v, err := f.c.Repository(ctx, r)
 	if f.seen == nil {
-		f.seen, f.errs = map[string]github.RepoFacts{}, map[string]error{}
+		f.seen, f.errs = map[string]forge.RepoFacts{}, map[string]error{}
 	}
 	f.seen[key], f.errs[key] = v, err
 	return v, err
 }
 
-func (f *repoFacts) relation(ctx context.Context, target github.Repo, targetParent string, remote remoteFact, viewer string) (string, string) {
+func (f *repoFacts) relation(ctx context.Context, target forge.Repo, targetParent string, remote remoteFact, viewer string) (string, string) {
 	if sameRepo(remote.repo, target) {
 		return "same", ""
 	}
@@ -386,7 +399,7 @@ func (a *App) findRepository(ctx context.Context, raw json.RawMessage) (any, err
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	l, err := linkArg(args.Repo, "", 0)
+	l, err := a.linkArg(args.Repo, "", 0)
 	if err != nil {
 		return nil, err
 	}
@@ -397,22 +410,27 @@ func (a *App) findRepository(ctx context.Context, raw json.RawMessage) (any, err
 	return a.matchRepository(ctx, seen, l.Repo), nil
 }
 
-func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target github.Repo) findOut {
-	out := findOut{Repo: target.String(), Supported: target.Host == "github.com", SignedIn: seen.token != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
-	facts := &repoFacts{}
-	if out.Supported && seen.token != "" {
-		facts.c = a.client(seen.token)
+func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge.Repo) findOut {
+	tok := seen.token
+	if a.otherHost(target.Host) {
+		tok = a.tokenFor(target.Host)
+	}
+	out := findOut{Repo: target.String(), Supported: a.readsPulls(target.Host), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
+	facts := &repoFacts{reads: a.readsPulls}
+	if out.Supported && tok != "" {
+		facts.c = a.hostClient(target, tok)
 	}
 	if !out.Supported {
 		out.Host = target.Host
 		out.Facts = append(out.Facts, notSupported(target.Host).Fact)
-	} else if seen.token == "" {
-		out.Facts = append(out.Facts, "Not signed in to GitHub: forks of the repository can't be told apart from other repositories, and the issue can't be read.")
+	} else if tok == "" {
+		site := a.providerFor(target.Host).View().Words.Site
+		out.Facts = append(out.Facts, "Not signed in to "+site+": forks of the repository can't be told apart from other repositories, and the issue can't be read.")
 	}
 	if f, err := facts.of(ctx, target); err == nil {
 		out.IsFork, out.Parent, out.DefaultBranch, out.YouCanPush = f.IsFork, f.Parent, f.DefaultBranch, f.CanPush
 	} else if facts.c != nil {
-		out.Facts = append(out.Facts, "GitHub did not answer for "+target.String()+": "+err.Error())
+		out.Facts = append(out.Facts, a.repoWords(target).Site+" did not answer for "+target.String()+": "+err.Error())
 	}
 	var same, forks, alike []candidateOut
 	match := func(dir string, c candidateOut, prefix, suffix string) bool {
@@ -538,7 +556,7 @@ func tildePath(fsys files.FS, p string) string {
 	return p
 }
 
-func cloneCandidate(fsys files.FS, st core.CloneSettings, target github.Repo) candidateOut {
+func cloneCandidate(fsys files.FS, st core.CloneSettings, target forge.Repo) candidateOut {
 	p := st.PathFor(st.Name, target.Owner, target.Name)
 	c := candidateOut{Pick: "clone", Kind: "clone", Match: "new", Path: p, Reason: "a new clone in " + st.FolderOrDefault()}
 	if _, err := fsys.Stat(expandPath(fsys, p)); err == nil {
@@ -552,7 +570,7 @@ func cloneCandidate(fsys files.FS, st core.CloneSettings, target github.Repo) ca
 	return c
 }
 
-func (a *App) cloneURL(r github.Repo, ssh bool) string {
+func (a *App) cloneURL(r forge.Repo, ssh bool) string {
 	if a.GitHub.CloneURL != nil {
 		return a.GitHub.CloneURL(r)
 	}

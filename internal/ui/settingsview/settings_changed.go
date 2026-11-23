@@ -70,6 +70,9 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if c := s.restartCommand(); c != (core.SetRestartSettings{After: st.AfterRestart, Prompt: st.ResumePromptText()}) {
 		add(uiview.PageGeneral, c)
 	}
+	if d, ok := core.SleepAfterOf(s.sleepAfter.Value); ok && d != st.SleepAfterFor() {
+		add(uiview.PageGeneral, core.SetSleepAfter{After: d})
+	}
 	if s.fixedShell.Value != st.FixedShellTitles || s.fixedAgent.Value != st.FixedAgentTitles {
 		add(uiview.PageGeneral, core.SetTabTitles{FixedShell: s.fixedShell.Value, FixedAgent: s.fixedAgent.Value})
 	}

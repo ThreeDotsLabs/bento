@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -173,7 +174,7 @@ func (u *ShipView) shipStepHead(gtx layout.Context, c *ShipCtx, it core.Approval
 	} else {
 		children = append(children, layout.Flexed(1, layout.Spacer{}.Layout))
 	}
-	if tag, warn := shipTag(it); tag != "" {
+	if tag, warn := shipTagOn(it, u.WordsOf(c.Wt.ID).Site); tag != "" {
 		tagInk := theme.TextDim
 		if warn {
 			tagInk = theme.Batch
@@ -280,7 +281,7 @@ func (u *ShipView) shipStepWords(c *ShipCtx, it core.ApprovalItem) stepWords {
 		}
 		return stepWords{title: title, pre: "→", target: target, detail: it.Detail}
 	case core.KindOpenPR:
-		w := stepWords{title: "Open a pull request", pre: "into", target: cmp.Or(it.Param("base"), s.Base)}
+		w := stepWords{title: "Open a " + u.WordsOf(c.Wt.ID).PR, pre: "into", target: cmp.Or(it.Param("base"), s.Base)}
 		if s.HeadRepo != "" {
 			w.detail = "from " + s.HeadRepo + ":" + s.Target.Branch
 		}
@@ -288,16 +289,16 @@ func (u *ShipView) shipStepWords(c *ShipCtx, it core.ApprovalItem) stepWords {
 	case core.KindMergeOn:
 		return stepWords{title: "Merge"}
 	case core.KindShipReply:
-		return stepWords{title: "Reply", detail: shipReplyDetail(it)}
+		return stepWords{title: "Reply", detail: shipReplyDetailIn(it, u.WordsOf(c.Wt.ID))}
 	}
 	return stepWords{title: it.Title, detail: it.Detail}
 }
 
-func shipReplyDetail(it core.ApprovalItem) string {
+func shipReplyDetailIn(it core.ApprovalItem, words forge.Words) string {
 	lines := it.ShipReplies()
 	w := kit.Plural(len(lines), "reply", "replies")
 	if n := it.ShipReplyNumber(); n > 0 {
-		w = fmt.Sprintf("%s on #%d", kit.Plural(len(lines), "reply", "replies"), n)
+		w = fmt.Sprintf("%s on %s", kit.Plural(len(lines), "reply", "replies"), words.Ref(n))
 	}
 	w += ", posted as you after the push"
 	if slices.ContainsFunc(lines, func(r core.ShipReply) bool { return r.HasShaHolder() }) {
@@ -375,7 +376,7 @@ func shipUnpushedCount(card core.ApprovalCard) int {
 	return n
 }
 
-func shipTag(it core.ApprovalItem) (string, bool) {
+func shipTagOn(it core.ApprovalItem, site string) (string, bool) {
 	switch it.Kind {
 	case core.KindPush:
 		if it.Step != nil && it.Step.Force {
@@ -383,7 +384,7 @@ func shipTag(it core.ApprovalItem) (string, bool) {
 		}
 		return "leaves the app", false
 	case core.KindOpenPR, core.KindShipReply, core.KindRequestReview:
-		return "posts to GitHub", false
+		return "posts to " + kit.CmpOr(site, "GitHub"), false
 	case core.KindMergeOn:
 		return "", false
 	}
@@ -821,7 +822,7 @@ func (u *ShipView) methodDrop(gtx layout.Context, id, method string, allowed []s
 	})
 }
 
-func shipMergeNote(f core.MergeFacts, o core.MergeOption) string {
+func shipMergeNote(f core.MergeFacts, o core.MergeOption, site string) string {
 	if o.Off != "" {
 		return "Off: " + o.Off
 	}
@@ -829,12 +830,12 @@ func shipMergeNote(f core.MergeFacts, o core.MergeOption) string {
 	switch o.When {
 	case core.MergeReady:
 		if wants != "" {
-			return "GitHub merges it once " + wants + " pass. A later push turns it off."
+			return site + " merges it once " + wants + " pass. A later push turns it off."
 		}
-		return "GitHub merges it once it is ready. A later push turns it off."
+		return site + " merges it once it is ready. A later push turns it off."
 	case core.MergeNow:
 		if o.Warn {
-			return "Skips " + wants + ". GitHub records it as a bypass."
+			return "Skips " + wants + ". " + site + " records it as a bypass."
 		}
 		return "Nothing in the base's rules waits for it."
 	}

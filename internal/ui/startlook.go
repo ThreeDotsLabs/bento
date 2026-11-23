@@ -1041,7 +1041,11 @@ func (u *UI) startAgentRow(card core.ApprovalCard, row, use core.ApprovalItem, w
 	if e := row.Param("effort"); e != "" {
 		mode += " · effort " + e
 	}
+	if b := core.StartBudgetWords(row.Param("budget")); b != "" {
+		mode += " · " + b
+	}
 	words, amber, note := u.startRunsIn(use, command)
+	amber = amber || row.Param("budget") == core.BudgetParamUnlimited
 	if _, ok := use.PickedOption(); ok && note != "the space's sandbox" {
 		words = joinDot(words, "Settings' default for a new space")
 	}

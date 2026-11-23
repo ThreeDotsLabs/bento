@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -14,16 +15,17 @@ import (
 )
 
 const (
-	ToolsDir   = "/opt/bento/tools"
-	HelperDir  = "/opt/bento/bin"
-	Helper     = HelperDir + "/bento-agent"
-	ClaudeDir  = "/opt/bento/claude"
-	CodexDir   = "/opt/bento/codex"
-	PasteDir   = "/opt/bento/paste"
-	CacheRoot  = "/opt/bento/cache"
-	GoMacDir   = "/opt/bento/gomac"
-	ShellDir   = "/opt/bento/shell"
-	SocketPath = "/var/run/docker.sock"
+	ToolsDir    = "/opt/bento/tools"
+	HelperDir   = "/opt/bento/bin"
+	Helper      = HelperDir + "/bento-agent"
+	ClaudeDir   = "/opt/bento/claude"
+	CodexDir    = "/opt/bento/codex"
+	PasteDir    = "/opt/bento/paste"
+	CacheRoot   = "/opt/bento/cache"
+	GoMacDir    = "/opt/bento/gomac"
+	ShellDir    = "/opt/bento/shell"
+	ReceiverDir = "/opt/bento/receiver"
+	SocketPath  = "/var/run/docker.sock"
 )
 
 const (
@@ -217,7 +219,8 @@ type Facts struct {
 	DefaultImage        string
 	ImageUser           string
 	ImageHome           string
-	HelperDir           string
+	HelperVolume        string
+	CnfDir              string
 	ClaudeBinDir        string
 	CodexBinDir         string
 	PasteDir            string
@@ -230,6 +233,7 @@ type Facts struct {
 	EngineMemory        int64
 	EngineCPUs          int
 	ReceiverPort        int
+	ReceiverSocket      string
 	BentoEnv            []string
 	MacEnv              func(string) string
 	ToolsVolume         string
@@ -324,10 +328,11 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 		p.volume(VolumeSpec{Name: name, Owned: true})
 		p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: name, Target: path.Join(f.Worktree, dir), Why: "built in the sandbox, not on the Mac"})
 	}
-	p.Mounts = append(p.Mounts,
-		Mount{Kind: Bind, Source: f.HelperDir, Target: HelperDir, ReadOnly: true, Why: "bento's helper"},
-		Mount{Kind: Bind, Source: f.PasteDir, Target: PasteDir, ReadOnly: true, Why: "the image you pasted last"},
-	)
+	p.Mounts = append(p.Mounts, HelperMount(f.HelperVolume))
+	if f.CnfDir != "" {
+		p.Mounts = append(p.Mounts, CnfMount(f.CnfDir))
+	}
+	p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.PasteDir, Target: PasteDir, ReadOnly: true, Why: "the image you pasted last"})
 	if f.Agent == core.AgentCodex {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac"})
 	} else if f.Agent != core.AgentCodex && !sb.Image.OwnClaude {
@@ -365,6 +370,12 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 
 	if sb.Network != core.NetHost {
 		p.ExtraHosts = []string{"host.docker.internal:host-gateway"}
+		if f.ReceiverSocket != "" {
+			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: filepath.Dir(f.ReceiverSocket), Target: ReceiverDir, ReadOnly: true, Why: "how the sandbox reaches bento"})
+			p.Env = append(p.Env,
+				"BENTO_RECEIVER_SOCKET="+path.Join(ReceiverDir, filepath.Base(f.ReceiverSocket)),
+				"BENTO_RECEIVER_PORT="+strconv.Itoa(f.ReceiverPort))
+		}
 		for _, port := range sb.Ports {
 			pm := PortMap{Port: port.Port, Name: port.Name}
 			if port.Keep {

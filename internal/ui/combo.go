@@ -140,7 +140,7 @@ func (u *UI) ComboList(gtx layout.Context, id string, c *kit.Combo, field image.
 	st := clip.Rect{Min: image.Pt(-far, -far), Max: image.Pt(far, far)}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.Dismiss)
 	st.Pop()
-	op.Defer(gtx.Ops, m.Stop())
+	kit.Defer(gtx, m.Stop())
 
 	m = op.Record(gtx.Ops)
 	op.Offset(image.Pt(0, field.Y+gtx.Dp(2))).Add(gtx.Ops)
@@ -160,5 +160,5 @@ func (u *UI) ComboList(gtx layout.Context, id string, c *kit.Combo, field image.
 			})
 		})
 	}))
-	op.Defer(gtx.Ops, m.Stop())
+	kit.Defer(gtx, m.Stop())
 }

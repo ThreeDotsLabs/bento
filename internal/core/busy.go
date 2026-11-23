@@ -24,6 +24,8 @@ func BusyKeys(c Command) []string {
 		return []string{PushBusyKey(c.WorktreeID)}
 	case RefreshWorktrees:
 		return []string{fmt.Sprintf("worktrees:%s", c.SpaceID)}
+	case RefreshFiles:
+		return []string{fmt.Sprintf("files:%s", c.WorktreeID)}
 	}
 	return nil
 }

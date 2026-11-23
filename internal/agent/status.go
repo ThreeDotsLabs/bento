@@ -27,6 +27,10 @@ const (
 
 var HookEvents = []string{HookUserPromptSubmit, HookPreToolUse, HookPostToolUse, HookPermissionRequest, HookNotification, HookStop, HookSessionEnd, HookSubagentStart, HookSubagentStop}
 
+func TaskNotice(e Event) bool {
+	return e.Hook == HookUserPromptSubmit && strings.HasPrefix(strings.TrimSpace(e.Prompt), "<task-notification>")
+}
+
 func StatusOf(e Event) (core.Status, bool) {
 	switch e.Hook {
 	case HookPreToolUse:
@@ -52,6 +56,10 @@ func StatusOf(e Event) (core.Status, bool) {
 		return core.Idle, true
 	}
 	return core.Idle, false
+}
+
+func Schedules(tool string) bool {
+	return tool == "CronCreate" || tool == "ScheduleWakeup"
 }
 
 var promptingTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}

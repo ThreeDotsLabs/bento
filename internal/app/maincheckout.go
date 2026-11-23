@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -172,8 +171,7 @@ func (a *App) removeStaleGitLock(common string, began time.Time) bool {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), lsofWait)
 	defer cancel()
-	var exit interface{ ExitCode() int }
-	if err := a.programs().Command(ctx, "lsof", "-t", lock).Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 || ctx.Err() != nil {
+	if held, known := a.hostFacts().heldOpen(ctx, lock); held || !known {
 		return false
 	}
 	return a.Files.Remove(lock) == nil

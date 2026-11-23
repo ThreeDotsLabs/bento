@@ -11,7 +11,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -24,7 +24,7 @@ const (
 	prSideFrom  = unit.Dp(1000)
 )
 
-func ReadAgeText(now time.Time, r github.DetailRead) (string, bool) {
+func ReadAgeText(now time.Time, r forge.DetailRead) (string, bool) {
 	age := ""
 	if !r.At.IsZero() {
 		age = uiview.Ago(now, r.At)
@@ -44,7 +44,7 @@ func ReadAgeText(now time.Time, r github.DetailRead) (string, bool) {
 	return age, old
 }
 
-func CheckTime(now time.Time, c github.Check) string {
+func CheckTime(now time.Time, c forge.Check) string {
 	if c.Started.IsZero() {
 		return ""
 	}
@@ -59,41 +59,41 @@ func CheckTime(now time.Time, c github.Check) string {
 		return ""
 	}
 	took := uiview.ShortDuration(end.Sub(c.Started))
-	if github.CheckOutcome(c) == "FAILURE" {
+	if forge.CheckOutcome(c) == "FAILURE" {
 		return "failed · " + took
 	}
 	return took
 }
 
-func toneColour(t github.Tone) color.NRGBA {
+func toneColour(t forge.Tone) color.NRGBA {
 	switch t {
-	case github.ToneReady:
+	case forge.ToneReady:
 		return theme.PROpen
-	case github.ToneWaiting:
+	case forge.ToneWaiting:
 		return theme.CheckPending
-	case github.ToneBlocked:
+	case forge.ToneBlocked:
 		return theme.PRClosed
-	case github.ToneAuto:
+	case forge.ToneAuto:
 		return theme.Accent
 	}
 	return theme.TextDim
 }
 
-func (u *ShipView) stepGlyph(s github.StepState) (*widget.Icon, color.NRGBA) {
+func (u *ShipView) stepGlyph(s forge.StepState) (*widget.Icon, color.NRGBA) {
 	switch s {
-	case github.StepOK:
+	case forge.StepOK:
 		return u.Icons().CheckOK, theme.PROpen
-	case github.StepFailed:
+	case forge.StepFailed:
 		return u.Icons().CheckFail, theme.PRClosed
-	case github.StepRunning:
+	case forge.StepRunning:
 		return u.Icons().CheckPending, theme.CheckPending
-	case github.StepTodo:
+	case forge.StepTodo:
 		return u.Icons().Todo, theme.TextFaint
 	}
 	return u.Icons().Info, theme.TextFaint
 }
 
-func (v *mergeBox) step(u *ShipView, gtx layout.Context, id string, s github.Step, detail, right layout.Widget) layout.Dimensions {
+func (v *mergeBox) step(u *ShipView, gtx layout.Context, id string, s forge.Step, detail, right layout.Widget) layout.Dimensions {
 	ic, colour := u.stepGlyph(s.State)
 	if detail == nil {
 		detail = func(gtx layout.Context) layout.Dimensions {
@@ -127,14 +127,19 @@ func (v *mergeBox) step(u *ShipView, gtx layout.Context, id string, s github.Ste
 	}))
 }
 
-func (u *ShipView) tally(gtx layout.Context, id string, t github.ChecksTally, more int) layout.Dimensions {
+func (u *ShipView) tally(gtx layout.Context, id string, t forge.ChecksTally, more int) layout.Dimensions {
+	return u.tallyOn(gtx, id, t, more, 0, "GitHub")
+}
+
+func (u *ShipView) tallyOn(gtx layout.Context, id string, t forge.ChecksTally, more, manual int, site string) layout.Dimensions {
+	t.Running -= min(manual, t.Running)
 	type part struct {
 		n      int
 		word   string
 		colour color.NRGBA
 	}
 	var children []layout.FlexChild
-	for _, p := range []part{{t.Failed, "failed", theme.PRClosed}, {t.Running, "running", theme.CheckPending}, {t.Passed, "passed", theme.Text}, {t.Skipped, "skipped", theme.Text}, {t.Cancelled, "cancelled", theme.Text}} {
+	for _, p := range []part{{t.Failed, "failed", theme.PRClosed}, {t.Running, "running", theme.CheckPending}, {manual, "manual", theme.Text}, {t.Passed, "passed", theme.Text}, {t.Skipped, "skipped", theme.Text}, {t.Cancelled, "cancelled", theme.Text}} {
 		if p.n == 0 {
 			continue
 		}
@@ -147,15 +152,15 @@ func (u *ShipView) tally(gtx layout.Context, id string, t github.ChecksTally, mo
 		)
 	}
 	if more > 0 {
-		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, fmt.Sprintf(" · %d more on GitHub", more)).Layout))
+		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, fmt.Sprintf(" · %d more on %s", more, site)).Layout))
 	}
 	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, children...)
 	})(gtx)
 }
 
-func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree, d github.Detail, info github.RepoInfo) layout.Dimensions {
-	st := github.StandingOf(d)
+func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, info forge.RepoInfo) layout.Dimensions {
+	st := forge.StandingWith(d, u.WordsOf(wt.ID))
 	children := v.standingLines(u, gtx, wt, d)
 	if d.PR.Open() {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -170,8 +175,9 @@ func (v *mergeBox) standingBox(u *ShipView, gtx layout.Context, wt core.Worktree
 	})
 }
 
-func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktree, d github.Detail) []layout.FlexChild {
-	st := github.StandingOf(d)
+func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail) []layout.FlexChild {
+	h := u.HostOf(wt.ID)
+	st := forge.StandingWith(d, h.Words)
 	open := d.PR.Open()
 	act := func(kind core.PRActionKind) core.PRAction {
 		return core.PRAction{WorktreeID: wt.ID, Number: d.PR.Number, Kind: kind}
@@ -197,7 +203,7 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 		var detail, right layout.Widget
 		if st.Tally.Total() > 0 {
 			detail = func(gtx layout.Context) layout.Dimensions {
-				return u.tally(gtx, "pr-checks:summary", st.Tally, d.ChecksTotal-len(d.Checks))
+				return u.tallyOn(gtx, "pr-checks:summary", st.Tally, d.ChecksTotal-len(d.Checks), waitingManual(d.Checks), h.Words.Site)
 			}
 			if quiet {
 				text := "Show ▸"
@@ -214,7 +220,7 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 		}))
 		if !quiet || v.checksOpen {
 			v.sendTo = u.prCheckSendOf(wt, d)
-			children = append(children, v.checkRows(u, gtx, prCheckList, d.Checks)...)
+			children = append(children, v.checkRowsOn(u, gtx, prCheckList, d.Checks, h)...)
 		}
 		if ps, ok := u.prSendInTab(wt.ID, d.PR.Number); ok {
 			w := wt
@@ -229,16 +235,13 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 		var right layout.Widget
 		conflicts := d.PR.Mergeable == "CONFLICTING" || d.PR.MergeState == "DIRTY"
 		switch {
-		case d.CanUpdateBranch && d.Behind > 0 && st.Branch.State != github.StepFailed:
+		case d.CanUpdateBranch && d.Behind > 0 && st.Branch.State != forge.StepFailed:
 			update := act(core.PRUpdateBranch)
 			if v.update.Clicked(gtx) && !u.CommandBusy(update) {
 				u.Sink().Push(update)
 			}
 			right = func(gtx layout.Context) layout.Dimensions {
-				if u.CommandBusy(update) {
-					return kit.LabelledBox("pr-update-branch:busy", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Updating…").Layout)(gtx)
-				}
-				return u.Link(gtx, &v.update, "pr-update-branch", "Update branch")
+				return v.updateLink(u, gtx, h, u.CommandBusy(update))
 			}
 		case conflicts:
 			to := u.prCheckSendOf(wt, d)
@@ -271,8 +274,44 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 	return children
 }
 
-func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d github.Detail, info github.RepoInfo, st github.Standing) layout.Dimensions {
+func (v *mergeBox) updateLink(u *ShipView, gtx layout.Context, h forge.HostView, busy bool) layout.Dimensions {
+	label, doing := "Update branch", "Updating…"
+	if !uiview.OnGitHub(h.Words) {
+		label, doing = h.Words.Update, h.Words.Update+"…"
+		if h.Words.Update == "Rebase" {
+			doing = "Rebasing…"
+		}
+	}
+	if busy {
+		return kit.LabelledBox("pr-update-branch:busy", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, doing).Layout)(gtx)
+	}
+	link := func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &v.update, "pr-update-branch", label) }
+	if ok, why := h.Can(forge.CanUpdateByMerge); !ok {
+		return u.Tipped(gtx, "tip:pr-update-branch", uiview.WhySaid(why)+": the branch is replayed onto the base, and pushed.", link)
+	}
+	return link(gtx)
+}
+
+func mergeLabel(w forge.Words) string {
+	if uiview.OnGitHub(w) {
+		return "Merge Pull Request"
+	}
+	return "Merge"
+}
+
+func autoMergeLabels(w forge.Words) (on, off string) {
+	if uiview.OnGitHub(w) {
+		return "Enable Auto-Merge", "Disable Auto-Merge"
+	}
+	return "Set to Auto-Merge", "Cancel Auto-Merge"
+}
+
+func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, info forge.RepoInfo, st forge.Standing) layout.Dimensions {
 	method := v.mergeMethod(info)
+	h := u.HostOf(wt.ID)
+	picks, _ := h.Can(forge.CanPickMethod)
+	stackWrites, stackWhy := h.Can(forge.CanStackWrites)
+	autoOnLabel, autoOffLabel := autoMergeLabels(h.Words)
 	n := d.PR.Number
 	act := func(kind core.PRActionKind) core.PRAction {
 		return core.PRAction{WorktreeID: wt.ID, Number: n, Kind: kind}
@@ -298,9 +337,15 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 			return u.BusyButton(gtx, &v.ready, "btn:pr-ready", "Ready for Review", true, u.CommandBusy(act(core.PRReady)))
 		}
 	case st.CanMerge:
-		label := "Merge Pull Request"
+		label := mergeLabel(h.Words)
 		if StackBelow(d) > 0 {
 			label = "Merge Stack up to Here"
+			if !stackWrites {
+				button = func(gtx layout.Context) layout.Dimensions {
+					return u.DisabledButton(gtx, "btn:pr-merge", label, stackWhy)
+				}
+				break
+			}
 		}
 		button = func(gtx layout.Context) layout.Dimensions {
 			return u.BusyButton(gtx, &v.merge, "btn:pr-merge", label, true, u.CommandBusy(act(core.PRMerge)))
@@ -308,20 +353,23 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 	case d.AutoMerge != nil:
 		showMethod = false
 		note = methodLabel(d.AutoMerge.Method)
+		if !picks {
+			note = projectMergeOfInfo(info).words()
+		}
 		if d.AutoMerge.By != "" {
 			note += " · set by " + d.AutoMerge.By
 		}
 		button = func(gtx layout.Context) layout.Dimensions {
-			return u.BusyButton(gtx, &v.autoOff, "btn:pr-auto-merge-off", "Disable Auto-Merge", false, u.CommandBusy(autoOff))
+			return u.BusyButton(gtx, &v.autoOff, "btn:pr-auto-merge-off", autoOffLabel, false, u.CommandBusy(autoOff))
 		}
 	case d.CanAutoMerge:
 		note = "Merges by itself once it can."
 		button = func(gtx layout.Context) layout.Dimensions {
-			return u.BusyButton(gtx, &v.auto, "btn:pr-auto-merge", "Enable Auto-Merge", false, u.CommandBusy(autoOn))
+			return u.BusyButton(gtx, &v.auto, "btn:pr-auto-merge", autoOnLabel, false, u.CommandBusy(autoOn))
 		}
 	default:
 		button = u.Area("btn:pr-merge:disabled", func(gtx layout.Context) layout.Dimensions {
-			return u.Pill(gtx, theme.SurfaceRaised, theme.TextFaint, "Merge Pull Request")
+			return u.Pill(gtx, theme.SurfaceRaised, theme.TextFaint, mergeLabel(h.Words))
 		})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -331,6 +379,9 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if !picks {
+					return u.Area("pr-merge:method", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, projectMergeOfInfo(info).words()).Layout)(gtx)
+				}
 				return v.methodLink(u, gtx, info, method)
 			})
 		}),
@@ -351,13 +402,13 @@ type PrSideSection struct {
 type PrSideLine struct {
 	Text  string
 	Word  string
-	State github.StepState
+	State forge.StepState
 	Glyph bool
 	Faint bool
 	Again string
 }
 
-func PrSideOf(d github.Detail) []PrSideSection {
+func PrSideOf(d forge.Detail) []PrSideSection {
 	var reviewers []PrSideLine
 	approvals := 0
 	asked := func(login string) bool { return slices.Contains(d.Reviewers, login) }
@@ -374,20 +425,20 @@ func PrSideOf(d github.Detail) []PrSideSection {
 		switch o.State {
 		case "APPROVED":
 			approvals++
-			reviewers = append(reviewers, PrSideLine{Text: o.Login, Word: "approved", State: github.StepOK, Glyph: true, Again: again(o.Login)})
+			reviewers = append(reviewers, PrSideLine{Text: o.Login, Word: "approved", State: forge.StepOK, Glyph: true, Again: again(o.Login)})
 		case "CHANGES_REQUESTED":
-			reviewers = append(reviewers, PrSideLine{Text: o.Login, Word: "changes requested", State: github.StepFailed, Glyph: true, Again: again(o.Login)})
+			reviewers = append(reviewers, PrSideLine{Text: o.Login, Word: "changes requested", State: forge.StepFailed, Glyph: true, Again: again(o.Login)})
 		}
 	}
-	for _, login := range github.PastReviewers(d) {
-		if asked(login) || slices.ContainsFunc(d.Opinions, func(o github.Opinion) bool { return o.Login == login && o.State != "DISMISSED" }) ||
-			!slices.ContainsFunc(d.Reviews, func(r github.Review) bool { return r.Author == login }) {
+	for _, login := range forge.PastReviewers(d) {
+		if asked(login) || slices.ContainsFunc(d.Opinions, func(o forge.Opinion) bool { return o.Login == login && o.State != "DISMISSED" }) ||
+			!slices.ContainsFunc(d.Reviews, func(r forge.Review) bool { return r.Author == login }) {
 			continue
 		}
-		reviewers = append(reviewers, PrSideLine{Text: login, Word: "commented", State: github.StepInfo, Glyph: true, Again: again(login)})
+		reviewers = append(reviewers, PrSideLine{Text: login, Word: "commented", State: forge.StepInfo, Glyph: true, Again: again(login)})
 	}
 	for _, r := range d.Reviewers {
-		reviewers = append(reviewers, PrSideLine{Text: r, Word: "asked", State: github.StepTodo, Glyph: true})
+		reviewers = append(reviewers, PrSideLine{Text: r, Word: "asked", State: forge.StepTodo, Glyph: true})
 	}
 	if len(reviewers) == 0 {
 		reviewers = append(reviewers, PrSideLine{Text: "Nobody asked", Faint: true})
@@ -484,7 +535,7 @@ func (v *PrTabView) prAgain(u *ShipView, wt core.ID, number int, login string) l
 	}
 }
 
-func (v *PrTabView) prSide(u *ShipView, gtx layout.Context, wt core.ID, d github.Detail) layout.Dimensions {
+func (v *PrTabView) prSide(u *ShipView, gtx layout.Context, wt core.ID, d forge.Detail) layout.Dimensions {
 	return sideColumn(u, gtx, PrSideOf(d), func(l PrSideLine) layout.Widget {
 		if l.Again != "" && d.PR.State == "OPEN" {
 			return v.prAgain(u, wt, d.PR.Number, l.Again)
@@ -516,7 +567,7 @@ func sideColumn(u *ShipView, gtx layout.Context, sections []PrSideSection, again
 	})(gtx)
 }
 
-func prSideText(d github.Detail) string {
+func prSideText(d forge.Detail) string {
 	var parts []string
 	for _, s := range PrSideOf(d) {
 		var words []string

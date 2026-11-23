@@ -20,6 +20,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -531,11 +532,6 @@ func (u *WindowView) askCard(gtx layout.Context, pane core.Pane, w *PaneAsks, fr
 			}
 			if front.Kind == uiview.SlotScript {
 				return u.askScriptCard(gtx, pane, w, front, id)
-			}
-			if front.Kind == uiview.SlotSignInTab {
-				if a, ok := u.SignInTabAsk(pane); ok {
-					return u.askHostSheet(gtx, pane, w, a, func(p asksheet.Press) { u.SignInTabAnswer(pane, p) })
-				}
 			}
 			if front.Kind == uiview.SlotRestart && strings.HasPrefix(front.key, mcpRestartKey) {
 				if a, ok := u.McpRestartAsk(pane, ag); ok {
@@ -1104,12 +1100,12 @@ func (u *WindowView) askKeysHint(gtx layout.Context, pane core.ID, id string, ke
 	if u.OverviewInside() && u.State().InFront() == pane {
 		return layout.Dimensions{}
 	}
-	text := "⇧⌘↩ to choose with the keyboard"
+	text := keymap.Spell("⇧⌘↩ to choose with the keyboard")
 	switch {
 	case keys:
 		text = "← → and Return · Esc gives the keyboard back"
 	case u.Term.State(pane).LineTyped:
-		text = "⇧⌘↩ to answer"
+		text = keymap.Spell("⇧⌘↩ to answer")
 	}
 	return layout.Inset{Top: theme.PadSmall, Left: uiview.PromptIndent}.Layout(gtx, u.Area(id+":keys", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, text).Layout))
 }

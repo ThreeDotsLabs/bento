@@ -47,7 +47,7 @@ func (v *OverviewView) FromSpaces(u *WindowView, sp *core.Space, wt *core.Worktr
 	v.tree = ovTree{space: sp.ID}
 	if wt != nil {
 		v.tree.worktree, v.tree.sel = wt.ID, u.State().Overview.Selected
-		v.Board.wantWorktree, v.Board.wantIn = wt.ID, u.State().Overview.Space
+		v.Board.wantWorktree, v.Board.wantIn = wt.ID, ovScope(&u.State().Overview)
 	}
 }
 
@@ -61,7 +61,7 @@ func (u *WindowView) SpacesGo(sp *core.Space, wt *core.Worktree) {
 
 func (b *OvBoard) pickWorktree(u *WindowView, v *OverviewView) {
 	id := b.wantWorktree
-	if id == "" || u.State().Overview.Space != b.wantIn {
+	if id == "" || ovScope(&u.State().Overview) != b.wantIn {
 		return
 	}
 	b.wantWorktree = ""

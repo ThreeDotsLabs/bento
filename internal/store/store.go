@@ -127,6 +127,7 @@ func decode(b []byte) (*core.State, error) {
 	}
 	s.MoveTrustToRepos()
 	s.MigrateAgentAccess()
+	s.MigrateOverviewSpace()
 	s.PruneSettingsHistory(core.Now())
 	s.Removed = slices.DeleteFunc(s.Removed, func(r core.RemovedWorktree) bool {
 		return !r.Gone || r.Worktree.Branch == "" || r.Worktree.Branch == "HEAD"

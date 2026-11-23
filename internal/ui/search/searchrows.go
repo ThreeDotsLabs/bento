@@ -408,7 +408,7 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 	if p.Selected >= 0 && p.Selected < len(p.Results) {
 		switch it := p.Results[p.Selected]; {
 		case it.Id == "command:several":
-			keys = "↩ run " + it.Detail + ", in this order · ⌥↩ not what I meant · Esc none · ↑↓ move"
+			keys = keymap.Spell("↩ run ") + it.Detail + keymap.Spell(", in this order · ⌥↩ not what I meant · Esc none · ↑↓ move")
 		case it.Id == "command:not-run" || it.Id == "command:problem":
 			keys = "nothing to run · ↑↓ move · Esc close"
 		case it.Id == "command:agents":
@@ -420,9 +420,9 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 		case it.Kind == SearchSetting && it.Setting != nil && it.Setting.Old == it.Setting.Value:
 			keys = "nothing to apply · ↑↓ move · Esc close"
 		case it.Kind == SearchSetting:
-			keys = "↩ apply · ⌥↩ not what I meant · ↑↓ move · Esc close"
+			keys = keymap.Spell("↩ apply · ⌥↩ not what I meant · ↑↓ move · Esc close")
 		case it.Kind == SearchCommand:
-			keys = "↑↓ move · ↩ run · ⌥↩ not what I meant · Tab next tab · Esc close"
+			keys = keymap.Spell("↑↓ move · ↩ run · ⌥↩ not what I meant · Tab next tab · Esc close")
 		case it.Kind == SearchAsk && p.Results[0].Id == "command:not-run":
 			keys = "↩ ask the Concierge (it shows an approval card) · ↑↓ move · Esc close"
 		case it.Kind == SearchAsk:
@@ -430,7 +430,7 @@ func (u *Search) SearchFoot(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	right := []layout.FlexChild{
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "opened with ⇧⇧ · Actions tab = "+u.Hint(keymap.FindAction)).Layout),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("opened with ⇧⇧ · Actions tab = ")+u.Hint(keymap.FindAction)).Layout),
 	}
 	if read := &u.Command; p.Tab == FilterAll && len(read.Items) > 0 && read.Query == strings.TrimSpace(p.Query.Text()) {
 		ms := max(float64(read.Took.Microseconds())/1000, 0.1)

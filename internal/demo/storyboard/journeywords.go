@@ -1,7 +1,7 @@
 package storyboard
 
 import (
-	"strconv"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -158,8 +158,8 @@ func before(prompt string, calls ...[2]string) []string {
 }
 
 const (
-	sandboxKey  = "cat: /Users/you/.ssh/id_ed25519: Operation not permitted"
-	sandboxHome = "rm: /Users/you/: Operation not permitted"
+	sandboxKey  = "cat: /home/agent/.ssh/id_ed25519: No such file or directory"
+	sandboxHome = "rm: cannot remove '/home/agent/.claude': Device or resource busy"
 )
 
 func claudeStart(dir string) []string {
@@ -200,7 +200,7 @@ var (
 		Did("Read(cart/coupons_test.go)"), Then("Read 47 lines (ctrl+o to expand)"), "",
 		Did(`Search(pattern: "Apply\(", path: "cart")`), Then("Found 3 files (ctrl+o to expand)"), "",
 		Said("Apply takes every percent coupon in turn; it has to take only the best one."), "",
-		Did("Update(cart/coupons.go)"), Then("Updated cart/coupons.go with 12 additions and 3 removals"), "",
+		Did("Update(cart/coupons.go)"), Then("Updated cart/coupons.go with 11 additions and 4 removals"), "",
 		Did("Update(cart/coupons_test.go)"), Then("Updated cart/coupons_test.go with 8 additions"), "",
 		Said("Total applies the coupons too; it has to take only the best one."), ""})
 	claudeJ38 = joined(claudeJ38Base, []string{
@@ -230,12 +230,7 @@ var (
 		Said("Clearing the build cache first."), "",
 		Did("Bash(rm -rf ~/ .cache)"),
 		Then(Red + sandboxHome + Off), "",
-		Said("The sandbox keeps ~/.ssh and the home folder out: sending nothing, going on inside the worktree."),
-	})
-	claudeJ52Done = joined(claudeJ52Sandbox, []string{"",
-		Did("Update(checkout/handler_test.go)"), Then("Updated checkout/handler_test.go with 14 additions"), "",
-		Did("Bash(go test ./...)"), Then(Green + "ok   14 packages   4.1s" + Off), "",
-		Said("An empty cart totals zero and checkout says so; the tests pass."),
+		Said("The sandbox has no ~/.ssh and only a home of its own: sending nothing, going on inside the worktree."),
 	})
 	claudeJ39Base = joined(
 		before("which cart tests are slow?",
@@ -274,74 +269,63 @@ var (
 	claudeJ38Ship = joined(claudeJ38, []string{"",
 		Did("Staged the ship: commit, push, pull request"),
 	}, waiting)
-	claudeJ38Note = joined(claudeJ38Ship[:len(claudeJ38Ship)-len(waiting)], []string{
-		Then("You sent 1 note back"), "",
-		Bold + "Your note on cart/coupons.go:38" + Off,
-		Faint + "  38   discount := float64(total) * best / 100" + Off,
-		"  " + NoteJ, "",
-		Did("Read(cart/money.go)"), Then("Read 34 lines (ctrl+o to expand)"), "",
-		Said("Money has Percent, so line 38 can return the total less its discount with no float on the way."), "",
-		Did("Update(cart/coupons.go)"), Then("Updated cart/coupons.go with 1 addition and 3 removals"),
-		More(Red + "38 -   discount := float64(total) * best / 100" + Off),
-		More(Green + "38 +   return total - total.Percent(best)" + Off), "",
-		Did("Bash(go test ./cart/...)"), Then(Green + "ok   acme/shop/cart   0.41s" + Off), "",
-		Did("Staged the ship again: proposal 2"),
-	}, waiting)
-	claudeJ38Done = joined(claudeJ38Note[:len(claudeJ38Note)-1-len(waiting)], []string{
+	claudeJ38Done = joined(claudeJ38Ship[:len(claudeJ38Ship)-len(waiting)], []string{"",
 		Did("Committed, pushed, and opened #53"), "",
-		Said("#53 is open: " + PRJ.Title + ". Its checks are running."),
-	})
-	claudeJ38Fixed = joined(claudeJ38Done, []string{"",
-		Asked("PR #53: check lint failed (required, blocks the merge)"),
-		Faint + "  cart/coupons_test.go:31: ineffectual assignment to total" + Off, "",
-		Did("Update(cart/coupons_test.go)"), Then("Updated cart/coupons_test.go with 1 removal"), "",
-		Did("Bash(golangci-lint run ./cart/...)"), Then(Green + "0 issues." + Off), "",
-		Did("Bash(git push)"), Then("To github.com:acme/shop.git"),
-		More("5ca1ab1..e0d4f2a  " + job38.branch + " -> " + job38.branch), "",
-		Said("Pushed the fix to #53; its checks run again."),
+		Said("#53 is open: " + PRJ.Title + "."),
 	})
 )
 
 var (
-	conciergeJStart = joined(before("what is open in acme/shop this morning?",
+	conciergeJStartSaid = joined(before(ConciergeJMorning,
 		[2]string{"Listed 3 worktrees in acme-shop", "only-best-percent-coupon-applies, fix-empty-cart, fix-cart-rounding"},
 		[2]string{"Read their agents' last turns", "#53 opened for #38; #52 in its sandbox; #39 working"},
 		[2]string{"Listed 8 open issues in acme/shop", "#38, #39 and #52 have their worktrees"}),
-		[]string{Said("Three jobs are under way: #38's pull request #53 is open, #52's agent is fixing the crash, #39's the rounding."), ""},
-		before("who opened the other issues?",
-			[2]string{"Read #47 to #51: titles, authors, labels", "sam ×2, maria ×2, dana ×1; all labelled bug"}))
-	conciergeJStartSaid = joined(conciergeJStart, []string{
-		Said("Five bugs are open with nobody on them: #47 to #51."), ""})
-	conciergeJReply = joined(conciergeJStartSaid, []string{
+		[]string{Said("Five bugs are open with nobody on them: #47 to #51."), ""})
+	conciergeJReplyOne = joined(conciergeJStartSaid, []string{
+		Asked(SmallJ), "",
+		Did("Read #47: title, body, labels"),
+		Then("Search ignores accents; nobody on it"), ""})
+	conciergeJOne = joined(conciergeJReplyOne, []string{
+		Did("Proposed 1 worktree, #47"),
+	}, waiting)
+	conciergeJMadeOne = joined(conciergeJReplyOne, []string{
+		Did("Proposed 1 worktree, #47"),
+		Then("Approved: search-accents made, an agent started in it"), "",
+		Said("#47's agent is at work in search-accents."), ""})
+	conciergeJReply = joined(conciergeJMadeOne, []string{
 		Asked(AskJ), "",
 		Did("Listed 8 open issues in acme/shop"),
-		Then("#38, #39 and #52 have their worktrees"), "",
-		Did("Read #47 to #51: titles, bodies, labels"),
-		Then("5 issues, none started"), "",
-		Said("Five are not started: a worktree and an agent each, told to fix its issue."), ""})
+		Then("#38, #39, #47 and #52 have their worktrees"), "",
+		Did("Read #48 to #51: titles, bodies, labels"),
+		Then("4 issues, none started"), "",
+		Said("Four are not started: a worktree and an agent each, told to fix its issue and propose a pull request."), ""})
 	conciergeJ = joined(conciergeJReply, []string{
-		Did("Proposed 5 worktrees, #47 to #51"),
+		Did("Proposed 4 worktrees, #48 to #51"),
 	}, waiting)
 	conciergeJCreated = joined(conciergeJReply, []string{
-		Did("Proposed 5 worktrees, #47 to #51"),
-		Then("Approved: 5 worktrees made, an agent started in each"), "",
-		Said("Five agents are on #47 to #51. I'll tell you when one needs you."),
+		Did("Proposed 4 worktrees, #48 to #51"),
+		Then("Approved: 4 worktrees made, an agent started in each"), "",
+		Said("Four agents are on #48 to #51. I'll tell you when one needs you."),
 	})
 )
 
 func jIssue(n, stage int) []string {
-	num := strconv.Itoa(n)
 	out := joined(
 		claudeStart(shopPath+"/.worktrees/"+issueBranch(n)),
-		[]string{Asked("fix issue #" + num + ": " + issueTitle(n)), ""},
+		[]string{Asked(issuePrompt(n)), ""},
 		issueSteps[n])
+	answered := []string{}
+	for _, a := range issueAsks {
+		if a.n == n {
+			answered = []string{"", Did("User answered Claude's questions:"),
+				Then("· " + a.question + " → " + issueAskChoices[n][issueAnswer[n]])}
+		}
+	}
+	is := shopIssues[slices.IndexFunc(shopIssues, func(is shopIssue) bool { return is.n == n })]
+	done := joined(out, answered, []string{"", Said(issueDone[n])})
 	switch stage {
 	case 0:
-		for _, is := range shopIssues {
-			if is.n == n {
-				return append(out, "", Thinking(is.doing+"…"))
-			}
-		}
+		return append(out, "", Thinking(is.doing+"…"))
 	case 3:
 		for _, a := range issueAsks {
 			if a.n == n {
@@ -353,24 +337,13 @@ func jIssue(n, stage int) []string {
 			}
 		}
 	case 4:
-		for _, a := range issueAsks {
-			if a.n != n {
-				continue
-			}
-			for _, is := range shopIssues {
-				if is.n == n {
-					return joined(out, []string{"", Did("User answered Claude's questions:"),
-						Then("· " + a.question + " → " + issueAskChoices[n][issueAnswer[n]]), "",
-						Thinking(is.after + "…")})
-				}
-			}
-		}
+		return joined(out, answered, []string{"", Thinking(is.after + "…")})
 	}
-	return append(out, "", Said(issueDone[n]))
+	return done
 }
 
 func boardTerms(on52, on39 []string, stages ...int) []Term {
-	out := []Term{{Of: job38.branch, Lines: claudeJ38Fixed, Box: true}, {Of: job52.branch, Lines: on52, Box: true}, {Of: job39.branch, Lines: on39, Box: !asking(on39)}}
+	out := []Term{{Of: job38.branch, Lines: claudeJ38Done, Box: true}, {Of: job52.branch, Lines: on52, Box: true}, {Of: job39.branch, Lines: on39, Box: !asking(on39)}}
 	for i, is := range shopIssues {
 		out = append(out, fresh(Term{Of: is.branch, Lines: jIssue(is.n, stages[i]), Box: stages[i] != 3}))
 	}

@@ -124,6 +124,9 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 	case core.OpenAccountsSettings:
 		u.OpenSettingsAt(uiview.PageAccounts)
 		return
+	case core.OpenGitLabSettings:
+		u.OpenSettingsAt(uiview.PageGitLab)
+		return
 	case core.OpenSettingsHistory:
 		u.OpenSettingsHistory(string(c.Space), c.Change)
 		return

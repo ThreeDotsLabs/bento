@@ -156,7 +156,7 @@ func (u *UI) LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, 
 	at := op.Offset(anchor(c.link, dims.Size)).Push(gtx.Ops)
 	panel.Add(gtx.Ops)
 	at.Pop()
-	op.Defer(gtx.Ops, deferred.Stop())
+	kit.Defer(gtx, deferred.Stop())
 }
 
 func (u *UI) linkPickPanel(gtx layout.Context, c *linkPick, more bool) layout.Dimensions {
@@ -351,7 +351,7 @@ func (u *UI) layoutOverviewNew(gtx layout.Context) {
 	}
 	n := len(p.Entries)
 	for {
-		ev, ok := p.numberedEvent(gtx, &p.Query, []key.Modifiers{0, uiview.RecentNumberMods},
+		ev, ok := p.numberedEvent(gtx, &p.Query, []key.Modifiers{0, uiview.RecentNumberMods()},
 			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameTab, Optional: key.ModShift},
@@ -366,7 +366,7 @@ func (u *UI) layoutOverviewNew(gtx layout.Context) {
 			continue
 		}
 		switch {
-		case p.selectNumber(e, uiview.RecentNumberMods), p.Query.Text() == "" && p.selectNumber(e, 0):
+		case p.selectNumber(e, uiview.RecentNumberMods()), p.Query.Text() == "" && p.selectNumber(e, 0):
 			u.activateOverviewNew()
 			return
 		case e.Name == key.NameEscape:
@@ -634,6 +634,8 @@ func (u *UI) NoteComposer() (open bool, card core.ID) {
 	c := &u.review.Composer
 	return c.Open, c.Card
 }
+
+func (u *UI) SetModelSource(s windowview.ModelSource) { u.modelSrc = s }
 
 func (u *UI) SetAgentSource(s windowview.AgentSource) { u.agentSrc = s }
 

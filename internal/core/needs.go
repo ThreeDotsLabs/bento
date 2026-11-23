@@ -107,7 +107,7 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 		return s.holdWaiting(ag)
 	case WaitPR:
 		n, _ := s.PRNeedOf(ag.WorktreeID)
-		return Waiting{Kind: WaitPR, Detail: n.Words()}
+		return Waiting{Kind: WaitPR, Detail: n.Words(), PRWords: n.PRWords}
 	case WaitPermission:
 		if s.waitsOnGit(ag.PaneID) && ag.Status != Blocked {
 			return Waiting{Kind: WaitPermission, Detail: "git to write in the main checkout"}

@@ -11,10 +11,11 @@ const (
 	CommentParamQuote       = "quote"
 	CommentParamQuoteAuthor = "quote_author"
 	CommentParamOn          = "on"
-	OpenedPRWords           = "the pull request above"
 	ReviewParamEvent        = "event"
 	ReviewParamComments     = "comments"
 )
+
+func OpenedPR(w PRWords) string { return "the " + w.PR() + " above" }
 
 var ReviewEvents = []struct{ Event, Words string }{
 	{"COMMENT", "Comment"}, {"REQUEST_CHANGES", "Request changes"}, {"APPROVE", "Approve"},

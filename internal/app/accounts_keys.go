@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -79,7 +80,7 @@ func (a *App) keySources() KeySources {
 	if a.Accounts.Sources != nil {
 		return a.Accounts.Sources
 	}
-	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files}}
+	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}}
 }
 
 func (a *App) clock() time.Time {
@@ -275,7 +276,7 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 	case core.WayBrowser, core.WayPaste:
 		raw, err = a.accountTokens().Get(acc.ID)
 		if err == nil && raw == "" {
-			err = errors.New("no token stored for this account: sign it in again (Settings › Accounts)")
+			err = signInMissing("bento holds no sign-in for it")
 		}
 		if err == nil {
 			return a.heldKey(ctx, acc, readHeld(raw))
@@ -327,7 +328,7 @@ func (a *App) terminalSignIn(ctx context.Context, kind core.AgentKind) (Terminal
 	src := a.keySources()
 	si, err := src.Terminal(kind)
 	if err != nil {
-		return TerminalSignIn{}, err
+		return TerminalSignIn{}, signInMissing(firstLine(err.Error()))
 	}
 	now := a.clock()
 	if !si.ExpiresAt.IsZero() && si.ExpiresAt.Sub(now) < renewBefore && !si.RefreshToken.Empty() {
@@ -350,10 +351,10 @@ func (a *App) terminalSignIn(ctx context.Context, kind core.AgentKind) (Terminal
 		}
 	}
 	if si.AccessToken.Empty() {
-		return TerminalSignIn{}, fmt.Errorf("%s isn't signed in on this Mac: run it once in a terminal and sign in", kind.Display())
+		return TerminalSignIn{}, signInMissing(kind.Display() + " isn't signed in on this Mac")
 	}
 	if !si.ExpiresAt.IsZero() && !now.Before(si.ExpiresAt) {
-		return TerminalSignIn{}, fmt.Errorf("the sign-in of %s on this Mac ran out: run it once in a terminal", kind.Display())
+		return TerminalSignIn{}, signInMissing("the sign-in of " + kind.Display() + " on this Mac ran out")
 	}
 	return si, nil
 }
@@ -385,12 +386,19 @@ func (a *App) handOverKey(paneID core.ID, kind core.AgentKind, sp core.Space, on
 }
 
 func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool) (k agent.AccountKey, bind, proxied bool) {
-	if acc.Way == core.WayTerminal && onMac && acc.OwnSignIn {
-		return agent.AccountKey{Env: kvEnv(acc.Gets)}, false, false
-	}
 	claude := kind.Name() == string(core.AgentClaude)
+	if acc.Way == core.WayTerminal && onMac && acc.OwnSignIn {
+		k := agent.AccountKey{Env: kvEnv(acc.Gets)}
+		if claude {
+			k.Env = append(slices.Clone(noOwnLogin), k.Env...)
+		}
+		return k, false, false
+	}
 	proxied = claude
 	k = agent.AccountKey{KeepMinutes: acc.KeepMinutes(), Env: accountEnv(acc)}
+	if claude {
+		k.Env = append(slices.Clone(noOwnLogin), k.Env...)
+	}
 	switch {
 	case proxied:
 		k.Proxy = true
@@ -472,11 +480,11 @@ func readClaudeCredentials(fsys files.FS, progs Programs) ([]byte, error) {
 		return b, nil
 	}
 	if runtime.GOOS != "darwin" {
-		return nil, errors.New("Claude Code isn't signed in on this machine")
+		return nil, signInMissing("Claude Code isn't signed in on this machine")
 	}
 	out, _, err := progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", "Claude Code-credentials", "-w"}})
 	if err != nil {
-		return nil, errors.New("Claude Code isn't signed in on this Mac: run claude once in a terminal")
+		return nil, signInMissing("Claude Code isn't signed in on this Mac")
 	}
 	return out, nil
 }
@@ -484,7 +492,7 @@ func readClaudeCredentials(fsys files.FS, progs Programs) ([]byte, error) {
 func parseClaudeCredentials(b []byte) (TerminalSignIn, error) {
 	var c claudeCredentials
 	if err := json.Unmarshal(b, &c); err != nil || c.OAuth == nil {
-		return TerminalSignIn{}, errors.New("Claude Code's sign-in on this Mac doesn't read: run claude once in a terminal")
+		return TerminalSignIn{}, signInMissing("Claude Code's sign-in on this Mac doesn't read")
 	}
 	si := TerminalSignIn{
 		AccessToken:      secrets.NewValue(strings.TrimSpace(c.OAuth.AccessToken)),

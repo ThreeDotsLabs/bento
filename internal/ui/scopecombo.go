@@ -8,8 +8,8 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -83,7 +83,7 @@ func (u *UI) HasScopeCombo(wt core.Worktree, src uiview.FileSource) bool {
 	return ok && len(commits) > 1
 }
 
-func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions {
+func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions {
 	commits, _ := u.scopeCommits(wt, src)
 	scope := shipview.ScopeOf(wt, src)
 	on := !scope.All()
@@ -135,7 +135,7 @@ func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string
 	}, items)
 }
 
-func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.FileSource, d github.Detail) []menus.MenuItem {
+func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.FileSource, d forge.Detail) []menus.MenuItem {
 	commits, _ := u.scopeCommits(wt, src)
 	scope := shipview.ScopeOf(wt, src)
 	set := func(s core.CommitScope) {

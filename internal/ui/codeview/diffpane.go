@@ -22,8 +22,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -742,7 +742,7 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 						if v.src.Ship != nil || !u.HasScopeCombo(wt, src) {
 							return layout.Dimensions{}
 						}
-						det := github.Detail{}
+						det := forge.Detail{}
 						if v.Pr > 0 && u.Pulls() != nil {
 							det, _ = u.Pulls().PRDetail(wt.ID, v.Pr)
 						}
@@ -1371,15 +1371,15 @@ func (v *DiffPane) ToggleExpandAll(u *CodeView) {
 	v.expandAll()
 }
 
-func (v *DiffPane) githubThreadsUnder(u *CodeView, wt core.Worktree, sel string, r DiffRow) ([]github.Thread, github.Detail) {
+func (v *DiffPane) githubThreadsUnder(u *CodeView, wt core.Worktree, sel string, r DiffRow) ([]forge.Thread, forge.Detail) {
 	if v.Pr == 0 || r.Kind != DiffLine {
-		return nil, github.Detail{}
+		return nil, forge.Detail{}
 	}
 	d, ok := u.Pulls().PRDetail(wt.ID, v.Pr)
 	if !ok {
 		return nil, d
 	}
-	var out []github.Thread
+	var out []forge.Thread
 	for _, t := range d.Threads {
 		if t.Path != sel || t.Line == 0 {
 			continue
@@ -1544,7 +1544,7 @@ func (v *DiffPane) readRowPointer(u *CodeView, gtx layout.Context, wt core.Workt
 			}
 			l, _ := v.Rows[i].LineOn(side, v.Unified)
 			if !inNumbers {
-				if l != nil && e.Modifiers.Contain(key.ModCommand) {
+				if l != nil && e.Modifiers.Contain(keymap.Shortcut()) {
 					col := v.colAt(l.Text, v.wrappedX(l, textX(e.Position.X, side), e.Position.Y))
 					if v.ed().takes(side, l) {
 						v.editPress(u, gtx, i, l, col, 0)

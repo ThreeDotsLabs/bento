@@ -6,6 +6,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
 func (u *UI) Editor(ed *widget.Editor, hint string) material.EditorStyle {
@@ -36,7 +37,7 @@ func (u *UI) editingKeys(gtx layout.Context) {
 	}
 	filters := make([]event.Filter, 0, len(editingChords))
 	for _, n := range editingChords {
-		filters = append(filters, key.Filter{Focus: ed, Name: n, Required: key.ModCommand, Optional: key.ModShift})
+		filters = append(filters, key.Filter{Focus: ed, Name: n, Required: keymap.Shortcut(), Optional: key.ModShift})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)

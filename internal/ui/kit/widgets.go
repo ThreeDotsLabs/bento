@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -24,7 +25,7 @@ func (u *Kit) Label(f font.Font, size unit.Sp, c color.NRGBA, s string) material
 }
 
 func StyledLabel(th *theme.Theme, f font.Font, size unit.Sp, c color.NRGBA, s string) material.LabelStyle {
-	l := material.Label(th.Theme, size, s)
+	l := material.Label(th.Theme, size, oswords.Say(s))
 	l.Font = f
 	l.Color = c
 	l.MaxLines = 1

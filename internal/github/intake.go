@@ -10,39 +10,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
-type Link struct {
-	Repo   Repo
-	Pull   bool
-	Number int
-}
-
-func (l Link) Supported() bool { return l.Repo.Host == "github.com" }
-
-func (l Link) String() string {
-	if l.Number == 0 {
-		return l.Repo.String()
-	}
-	return fmt.Sprintf("%s#%d", l.Repo, l.Number)
-}
-
-func ParseLink(raw string) (Link, error) {
+func ParseLink(raw string) (forge.Link, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return Link{}, errors.New("empty link")
+		return forge.Link{}, errors.New("empty link")
 	}
 	if !strings.Contains(raw, "://") {
 		repo, num, _ := strings.Cut(raw, "#")
 		owner, name, ok := strings.Cut(repo, "/")
 		if !ok || owner == "" || name == "" || strings.ContainsAny(name, "/ ") {
-			return Link{}, fmt.Errorf("not a GitHub link: %q", raw)
+			return forge.Link{}, fmt.Errorf("not a GitHub link: %q", raw)
 		}
-		l := Link{Repo: Repo{Host: "github.com", Owner: owner, Name: strings.TrimSuffix(name, ".git")}}
+		l := forge.Link{Repo: forge.Repo{Host: "github.com", Owner: owner, Name: strings.TrimSuffix(name, ".git")}}
 		if num != "" {
 			n, err := strconv.Atoi(num)
 			if err != nil || n <= 0 {
-				return Link{}, fmt.Errorf("not a number after #: %q", raw)
+				return forge.Link{}, fmt.Errorf("not a number after #: %q", raw)
 			}
 			l.Number = n
 		}
@@ -50,13 +37,13 @@ func ParseLink(raw string) (Link, error) {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return Link{}, err
+		return forge.Link{}, err
 	}
 	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return Link{}, fmt.Errorf("no owner/name in %q", raw)
+		return forge.Link{}, fmt.Errorf("no owner/name in %q", raw)
 	}
-	l := Link{Repo: Repo{Host: strings.ToLower(strings.TrimPrefix(u.Hostname(), "www.")), Owner: parts[0], Name: strings.TrimSuffix(parts[1], ".git")}}
+	l := forge.Link{Repo: forge.Repo{Host: strings.ToLower(strings.TrimPrefix(u.Hostname(), "www.")), Owner: parts[0], Name: strings.TrimSuffix(parts[1], ".git")}}
 	if len(parts) >= 4 {
 		switch parts[2] {
 		case "pull", "pulls":
@@ -67,79 +54,16 @@ func ParseLink(raw string) (Link, error) {
 		}
 		n, err := strconv.Atoi(parts[3])
 		if err != nil || n <= 0 {
-			return Link{}, fmt.Errorf("no number in %q", raw)
+			return forge.Link{}, fmt.Errorf("no number in %q", raw)
 		}
 		l.Number = n
 	}
 	return l, nil
 }
 
-type LinkedPR struct {
-	Number   int
-	Title    string
-	State    string
-	URL      string
-	Repo     string
-	Head     string
-	HeadRepo string
-	Closes   bool
-}
-
-type IssueComment struct {
-	ID      string
-	Author  string
-	Body    string
-	Created time.Time
-}
-
-type IssueDetail struct {
-	Number      int
-	Title       string
-	Body        string
-	State       string
-	URL         string
-	Author      string
-	Association string
-	Labels      []string
-	Created     time.Time
-	Linked      []LinkedPR
-	Comments    []IssueComment
-	IsPull      bool
-}
-
-func (d IssueDetail) Trusted() bool {
-	switch d.Association {
-	case "OWNER", "MEMBER", "COLLABORATOR":
-		return true
-	}
-	return false
-}
-
-func AssociationWords(a string) string {
-	switch a {
-	case "OWNER":
-		return "owner"
-	case "MEMBER":
-		return "member of the organization"
-	case "COLLABORATOR":
-		return "collaborator"
-	case "CONTRIBUTOR":
-		return "contributor"
-	case "FIRST_TIME_CONTRIBUTOR":
-		return "first-time contributor"
-	case "FIRST_TIMER":
-		return "first-timer on GitHub"
-	case "MANNEQUIN":
-		return "imported account"
-	case "NONE", "":
-		return "no connection to the repository"
-	}
-	return strings.ToLower(strings.ReplaceAll(a, "_", " "))
-}
-
 const prOfIssue = `number title state url repository{nameWithOwner} headRefName headRepository{nameWithOwner}`
 
-func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail, error) {
+func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.IssueDetail, error) {
 	type pr struct {
 		Number int    `json:"number"`
 		Title  string `json:"title"`
@@ -205,13 +129,13 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
         ... on ConnectedEvent{subject{... on PullRequest{`+prOfIssue+`}}}}}}}}
 }`, map[string]any{"owner": repo.Owner, "name": repo.Name, "number": number}, &out)
 	if err != nil {
-		return IssueDetail{}, err
+		return forge.IssueDetail{}, err
 	}
 	it := out.Repository.Item
 	if it == nil {
-		return IssueDetail{}, &Error{Status: 404, Message: fmt.Sprintf("no issue #%d in %s", number, repo)}
+		return forge.IssueDetail{}, &forge.Error{Status: 404, Message: fmt.Sprintf("no issue #%d in %s", number, repo)}
 	}
-	d := IssueDetail{Number: it.Number, Title: it.Title, Body: it.Body, State: it.State, URL: it.URL, Association: it.Association, Created: it.Created, IsPull: it.Typename == "PullRequest"}
+	d := forge.IssueDetail{Number: it.Number, Title: it.Title, Body: it.Body, State: it.State, URL: it.URL, Association: it.Association, Created: it.Created, IsPull: it.Typename == "PullRequest"}
 	if it.Author != nil {
 		d.Author = it.Author.Login
 	}
@@ -222,7 +146,7 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	}
 	if it.Comments != nil {
 		for _, n := range it.Comments.Nodes {
-			c := IssueComment{ID: n.ID, Body: n.Body, Created: n.Created}
+			c := forge.IssueComment{ID: n.ID, Body: n.Body, Created: n.Created}
 			if n.Author != nil {
 				c.Author = n.Author.Login
 			}
@@ -233,7 +157,7 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 		if p == nil || p.Number == 0 {
 			return
 		}
-		l := LinkedPR{Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Head: p.Head, Closes: closes}
+		l := forge.LinkedPR{Number: p.Number, Title: p.Title, State: p.State, URL: p.URL, Head: p.Head, Closes: closes}
 		if p.Repo != nil {
 			l.Repo = p.Repo.Name
 		}
@@ -262,7 +186,7 @@ func (c *Client) Issue(ctx context.Context, repo Repo, number int) (IssueDetail,
 	return d, nil
 }
 
-func (c *Client) File(ctx context.Context, repo Repo, path, ref string) (text string, ok bool, err error) {
+func (c *Client) File(ctx context.Context, repo forge.Repo, path, ref string) (text string, ok bool, err error) {
 	var out struct {
 		Content  string `json:"content"`
 		Encoding string `json:"encoding"`

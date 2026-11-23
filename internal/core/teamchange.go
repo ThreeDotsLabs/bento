@@ -60,6 +60,12 @@ type SetTeamSettings struct {
 	Applied []TeamChange
 }
 
+type SetTeamChangesFrom struct {
+	SpaceID ID
+	At      time.Time
+	From    TeamCommit
+}
+
 type AllowTeamChanges struct {
 	SpaceID ID
 	Keys    []string
@@ -95,6 +101,7 @@ const (
 type TeamSettingsChanged struct{ SpaceID ID }
 
 func (SetTeamSettings) isCommand()     {}
+func (SetTeamChangesFrom) isCommand()  {}
 func (AllowTeamChanges) isCommand()    {}
 func (KeepMineTeamChanges) isCommand() {}
 func (TeamChangesAllowed) isEvent()    {}
@@ -122,6 +129,29 @@ func (a *applier) applyTeam(cmd Command) error {
 		}
 		if len(c.Applied) > 0 || !maps.Equal(was, t.Held()) {
 			a.emit(TeamSettingsChanged{SpaceID: sp.ID})
+		}
+		return nil
+	case SetTeamChangesFrom:
+		sp := a.s.space(c.SpaceID)
+		if sp == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		keys := map[string]bool{}
+		fill := func(changes []TeamChange) {
+			for i := range changes {
+				if changes[i].At.Equal(c.At) && changes[i].From == (TeamCommit{}) {
+					changes[i].From = c.From
+					keys[changes[i].Key] = true
+				}
+			}
+		}
+		fill(sp.Team.Waiting)
+		fill(sp.Team.Recent)
+		for i := range a.s.SettingsHistory {
+			h := &a.s.SettingsHistory[i]
+			if h.SpaceID == sp.ID && h.By == SetByTeam && keys[h.Key] && h.From == (TeamCommit{}) {
+				h.From = c.From
+			}
 		}
 		return nil
 	case AllowTeamChanges, KeepMineTeamChanges:

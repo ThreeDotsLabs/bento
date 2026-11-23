@@ -88,7 +88,7 @@ func (u *WindowView) spacesSelClick(wt core.Worktree, mods key.Modifiers) bool {
 	lead := string(u.State().ActiveWorktreeID)
 	id := string(wt.ID)
 	switch {
-	case mods.Contain(key.ModShortcut):
+	case mods.Contain(keymap.Shortcut()):
 		u.settleSpacesSelection()
 		s.Toggle(uiview.SpacesSelOwner, lead, id)
 	case mods.Contain(key.ModShift):
@@ -111,7 +111,7 @@ func (u *WindowView) SpacesSelKey(e key.Event) bool {
 	s := &u.SpacesSel
 	lead := string(u.State().ActiveWorktreeID)
 	switch {
-	case e.Name == "A" && e.Modifiers == key.ModShortcut:
+	case e.Name == "A" && e.Modifiers == keymap.Shortcut():
 		ids := u.selectableWorktrees(u.State().ActiveSpaceID)
 		if len(ids) == 0 {
 			return true

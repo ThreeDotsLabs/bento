@@ -16,6 +16,8 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -30,6 +32,7 @@ import (
 type dialogState struct {
 	kind    uiview.DialogKind
 	target  core.ID
+	words   forge.Words
 	confirm uiview.ConfirmSpec
 
 	name      widget.Editor
@@ -244,7 +247,7 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 		if d.destructive() {
 			filters = filters[:1]
 			for _, t := range append(d.focusTargets(), event.Tag(&d.tag)) {
-				filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: key.ModShortcut})
+				filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: keymap.Shortcut()})
 			}
 		}
 		ev, ok := gtx.Event(filters...)
@@ -391,7 +394,7 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 	if d.sheetConfirm() {
 		u.layoutConfirmSheet(gtx, d)
 		stack.Pop()
-		op.Defer(gtx.Ops, macro.Stop())
+		kit.Defer(gtx, macro.Stop())
 		if d.pickOther {
 			d.pickOther = false
 			u.answerOther(d)
@@ -459,7 +462,7 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 	})
 	stack.Pop()
 	call := macro.Stop()
-	op.Defer(gtx.Ops, call)
+	kit.Defer(gtx, call)
 }
 
 func (u *UI) answerOther(d *dialogState) {
@@ -586,6 +589,9 @@ func (d *dialogState) title() string {
 	case uiview.DialogConfirm:
 		return d.confirm.Title
 	case uiview.DialogCreatePR:
+		if d.words.Site != "" {
+			return "Create " + d.words.PRTitle
+		}
 		return "Create Pull Request"
 	case uiview.DialogGitHubLogin:
 		return "Sign In to GitHub"
@@ -1008,7 +1014,7 @@ func (u *UI) layoutSettingsModalIn(gtx layout.Context) {
 	if !u.SettingsOpen() && u.dialog.kind == uiview.DialogNone {
 		return
 	}
-	op.Defer(gtx.Ops, call)
+	kit.Defer(gtx, call)
 	if u.dialog.kind == uiview.DialogSettings {
 		u.LayoutCapture(gtx)
 	}

@@ -51,7 +51,8 @@ const OverviewTermRow = float32(ovTermRow)
 type OvBoard struct {
 	Shown                      []OvShown
 	Cells                      int
-	wantWorktree, wantIn       core.ID
+	wantWorktree               core.ID
+	wantIn                     string
 	hidden                     []core.ID
 	barAt                      time.Time
 	barScroll                  int
@@ -718,7 +719,7 @@ func (b *OvBoard) build(u *WindowView, gtx layout.Context, v *OverviewView, size
 			b.Shown = append(b.Shown, s)
 			return
 		}
-		if o.Space != "" && s.Space.ID != o.Space || shell(&s) {
+		if !o.ShowsSpace(s.Space.ID) || shell(&s) {
 			return
 		}
 		if slices.Contains(o.Hidden, id) {
@@ -738,7 +739,7 @@ func (b *OvBoard) build(u *WindowView, gtx layout.Context, v *OverviewView, size
 	}
 	for i := range u.State().Spaces {
 		sp := &u.State().Spaces[i]
-		if col := o.ColumnOf(sp.ID); col != nil && (o.Space == "" || sp.ID == o.Space) {
+		if col := o.ColumnOf(sp.ID); col != nil && o.ShowsSpace(sp.ID) {
 			for _, id := range col.Tiles {
 				if !slices.Contains(o.Joined, id) {
 					cell(id)
@@ -753,7 +754,7 @@ func (b *OvBoard) build(u *WindowView, gtx layout.Context, v *OverviewView, size
 	b.resting = 0
 	for i := range u.State().Spaces {
 		sp := &u.State().Spaces[i]
-		if col := o.ColumnOf(sp.ID); col != nil && (o.Space == "" || sp.ID == o.Space) {
+		if col := o.ColumnOf(sp.ID); col != nil && o.ShowsSpace(sp.ID) {
 			for _, id := range col.Panes {
 				if p, ok := b.placeOf(u, id); ok && p.agent != nil && !slices.Contains(col.Tiles, id) {
 					b.resting++
@@ -1729,7 +1730,7 @@ func OvHeadAsks(u *WindowView, s *OvShown) bool {
 
 func (b *OvBoard) agentLinesOn(u *WindowView, s *OvShown, st *RowState) agentLinesOf {
 	space := ""
-	if u.State().Overview.Space == "" && s.Space != nil {
+	if u.ovSeveralSpaces() && s.Space != nil {
 		space = s.Space.Name
 	}
 	branch := ""
@@ -1926,7 +1927,7 @@ func (b *OvBoard) headRow(u *WindowView, gtx layout.Context, h ovHeadRow) layout
 	}
 	word = b.fitWord(u, gtx, name, h.face, h.look.name, h.look.word, word, room)
 	space := ""
-	if u.State().Overview.Space == "" && s.Space != nil {
+	if u.ovSeveralSpaces() && s.Space != nil {
 		space = b.tileW(s.It.PaneID).spaceOf(s.Space.Name)
 		sw := b.Width(u, gtx, false, h.look.name, space) + gtx.Dp(6)
 		if word != "" {
@@ -2244,7 +2245,7 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 		{Id: "overview-pin-digit", Label: "Pin to Digit", Sub: b.digitMenu(u, v, id)},
 		{Id: "overview-hide", Label: "Hide", Hint: u.Hint(keymap.OverviewHide), Action: func() { b.hide(u, id) }},
 	}
-	if u.State().Overview.Space == "" && len(u.State().Spaces) > 1 {
+	if u.ovSeveralSpaces() {
 		sp := s.Space
 		items = append(items, menus.MenuItem{Id: "overview-only-space", Label: "Show Only " + sp.Name, Action: func() {
 			v.showSpace(u, sp.ID, "Show Only "+sp.Name)
@@ -2282,7 +2283,7 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 		case "kill-agent":
 			group[j].Hint, group[j].Action = u.Hint(keymap.OverviewClose), func() { v.closeAgent(u, id) }
 		case "agent-interrupt":
-			group[j].Hint, group[j].Action = "⌃C", func() { v.Deck.interrupt(u, id) }
+			group[j].Hint, group[j].Action = keymap.Spell("⌃C"), func() { v.Deck.interrupt(u, id) }
 		}
 	}
 	return append(items, group...)

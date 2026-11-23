@@ -19,8 +19,11 @@ import "C"
 
 type mainQueue struct{}
 
-func NewMainThread() MainThread { return mainQueue{} }
+func NewMainThread() LoopProbe { return mainQueue{} }
 
 func (mainQueue) Ping(seq uint64) { C.bentoMainPing(C.uint64_t(seq)) }
 
 func (mainQueue) Answered() uint64 { return uint64(C.bentoMainLastAnswer()) }
+
+func (mainQueue) Waiting() {}
+func (mainQueue) Busy()    {}

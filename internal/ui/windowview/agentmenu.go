@@ -23,7 +23,7 @@ type AgentAt struct {
 var AgentGroupRows = map[string]bool{
 	"mark-agent-unread": true, "resume-agent": true, "mark-agent-idle": true,
 	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-move-account": true, "agent-restart-unsandboxed": true,
-	"agent-restart-sandboxed": true, "agent-interrupt": true, "agent-rename": true,
+	"agent-restart-sandboxed": true, "agent-interrupt": true, "agent-sleep": true, "agent-wake": true, "agent-rename": true,
 	"agent-info": true, "agent-budget": true, "agent-space-settings": true, "copy-agent-path": true, "kill-agent": true,
 }
 
@@ -77,6 +77,7 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	if ag.Status == core.Working {
 		items = append(items, menus.MenuItem{Id: "agent-interrupt", Label: "Interrupt", Hint: "Esc", Action: func() { u.interruptAgent(ag) }})
 	}
+	items = append(items, u.sleepItem(ag))
 	return append(items,
 		menus.Separator(),
 		menus.MenuItem{Id: "agent-rename", Label: "Rename", Hint: u.Hint(keymap.RenamePane), Action: at.Rename},
@@ -285,4 +286,16 @@ func (u *WindowView) RestartBar(pane core.Pane) uiview.SlotView {
 			{Id: "restart-bar-cancel", Label: "Cancel", Do: func() { u.Sink().Push(core.CancelRestart{PaneID: pane.ID}) }},
 		},
 	}
+}
+
+func (u *WindowView) sleepItem(ag core.Agent) menus.MenuItem {
+	one := []core.ID{ag.PaneID}
+	if ag.Asleep {
+		return menus.MenuItem{Id: "agent-wake", Label: "Wake Up", Hint: u.Hint(keymap.AgentWake), Action: func() { u.Sink().Push(core.WakeAgents{PaneIDs: one}) }}
+	}
+	it := menus.MenuItem{Id: "agent-sleep", Label: "Put to Sleep", Hint: u.Hint(keymap.AgentSleep), Action: func() { u.Sink().Push(core.SleepAgents{PaneIDs: one}) }}
+	if why := u.State().SleepBlocker(ag.PaneID); why != "" {
+		it.Disabled, it.Line = true, "Can't now: "+why+"."
+	}
+	return it
 }

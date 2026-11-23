@@ -187,7 +187,7 @@ func (a *App) agentConnect(paneID core.ID, w http.ResponseWriter, req *http.Requ
 	}
 	if openAISignInHost(host) {
 		a.agentSignedInItself(paneID, b)
-		http.Error(w, "bento: "+b.account.Name+" signs in through bento, not inside an agent: sign it in again from bento's balloon or Settings › Accounts", http.StatusForbidden)
+		http.Error(w, "bento: "+b.account.Name+" signs in through bento, not inside an agent: sign in on bento's balloon, or Settings › Accounts", http.StatusForbidden)
 		return
 	}
 	ca := a.agentCA()
@@ -378,7 +378,7 @@ func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if !b.test {
 			a.keyFailed(b.account, t.paneID, err)
 		}
-		return nil, keyError{"bento couldn't get " + b.account.Name + "'s key: " + err.Error() + ". Settings › Accounts › " + b.account.Name + "."}
+		return nil, keyError{keyRefusal(b.account, err)}
 	}
 	if !b.test {
 		a.keyCame(b.account)

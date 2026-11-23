@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -181,7 +180,7 @@ func (a *App) macCommands() secrets.Sources {
 	if a.Sandbox.Sources != nil {
 		return a.Sandbox.Sources
 	}
-	return macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files}
+	return macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}
 }
 
 func (a *App) SecretStatus(spaceID core.ID, name string) sandbox.SecretStatus {
@@ -214,40 +213,30 @@ func (a *App) signInStore() SignInStore {
 	if a.Sandbox.SignIn != nil {
 		return a.Sandbox.SignIn
 	}
-	return keychainSignIn{progs: a.programs()}
+	return storedSignIn{store: a.secrets()}
 }
 
-type keychainSignIn struct{ progs Programs }
+type storedSignIn struct{ store secretStore }
 
 const signInService = "bento sandbox sign-in"
 
-func (k keychainSignIn) Get() (string, error) {
-	out, _, err := k.progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", signInService, "-a", "claude", "-w"}})
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimSpace(string(out)), nil
+func (k storedSignIn) Get() (string, error) {
+	v, err := k.store.find(signInService, "claude")
+	return strings.TrimSpace(v), err
 }
 
-func (k keychainSignIn) Set(token string) error {
+func (k storedSignIn) Set(token string) error {
 	if token == "" {
-		err := k.progs.Command(context.Background(), "security", "delete-generic-password", "-s", signInService, "-a", "claude").Run()
-		if exited(err) {
-			return nil
-		}
-		return err
+		return k.store.remove(signInService, "claude")
 	}
-	cmd := k.progs.Command(context.Background(), "security", "add-generic-password", "-U", "-s", signInService, "-a", "claude", "-w", token)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.New("the Keychain refused it: " + strings.TrimSpace(string(out)))
-	}
-	return nil
+	return k.store.add(signInService, "claude", token)
 }
 
 type macSources struct {
 	shell string
 	progs Programs
 	fsys  files.FS
+	store secretStore
 }
 
 const secretsService = "bento secrets"
@@ -292,11 +281,11 @@ func (m macSources) Env(ctx context.Context, name string) (string, error) {
 }
 
 func (m macSources) Keychain(item string) (string, error) {
-	out, _, err := m.progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", secretsService, "-a", item, "-w"}})
-	if err != nil {
-		return "", errors.New("no Keychain item " + item + " of " + secretsService)
+	v, err := m.store.find(secretsService, item)
+	if errors.Is(err, errNoSecret) {
+		return "", errors.New("no " + m.store.where() + " item " + item + " of " + secretsService)
 	}
-	return strings.TrimRight(string(out), "\n"), nil
+	return v, err
 }
 
 func (m macSources) File(path string) (string, error) {

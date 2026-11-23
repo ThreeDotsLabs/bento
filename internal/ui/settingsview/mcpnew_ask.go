@@ -23,12 +23,16 @@ func (u *SettingsView) McpNewAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, b
 		Title: "The repository wants agents in " + sp.Name + " to use " + x.Name,
 		No:    asksheet.Button{Label: "Don't Allow"},
 		Yes:   asksheet.Button{Label: "Allow in " + sp.Name, Chord: "⌘↩", Kind: kit.ButtonPrimary},
-		More: []asksheet.Item{{ID: "task", Label: "Allow in " + wt.DisplayName() + " Only",
-			Line: "Agents in " + wt.DisplayName() + ", from their next start, until the worktree is removed. Other worktrees of " + sp.Name + " don't get it."}},
+		More: []asksheet.Item{
+			{ID: "task", Label: "Allow in " + wt.DisplayName() + " Only",
+				Line: "Agents in " + wt.DisplayName() + ", from their next start, until the worktree is removed. Other worktrees of " + sp.Name + " don't get it."},
+			{ID: mcpNewAll, Label: "Always Allow All of " + x.Name + "'s Tools in " + sp.Name, Caution: true,
+				Line: "Every agent in " + sp.Name + ", now and later, calls any " + x.Name + " tool without a prompt: " + allToolsWords(facts, known) + ", and tools " + x.Name + " adds later. Until you take it back in " + core.PermissionsPage(sp.Name) + "."},
+		},
 		Dots: []asksheet.Item{
 			{ID: "off", Label: "Turn " + x.Name + " Off in " + sp.Name, Line: "It stays off, and nothing asks about this definition again, until you change it in Settings › " + sp.Name + " › Tools and permissions."},
-			{ID: "review", Label: "Review in Settings…"},
 		},
+		Link: asksheet.Button{Label: "Review in Settings…"},
 	}
 	switch {
 	case written:
@@ -77,6 +81,35 @@ func (u *SettingsView) McpNewAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, b
 		a.Then = append(a.Then, asksheet.Then{ID: "more", Title: "Then: " + joinAnd(names) + ", from the same .mcp.json"})
 	}
 	return a, true
+}
+
+const mcpNewAll = "all"
+
+func allToolsWords(f mcp.ServerFacts, known bool) string {
+	if !known || !f.Listed || f.ToolsErr != "" || len(f.Tools) == 0 {
+		return "the ones that read, change and delete"
+	}
+	var reads, changes, deletes int
+	for _, t := range f.Tools {
+		switch t.Tier {
+		case mcp.ReadOnly:
+			reads++
+		case mcp.Destructive:
+			deletes++
+		default:
+			changes++
+		}
+	}
+	var parts []string
+	for _, p := range []struct {
+		n        int
+		one, two string
+	}{{reads, "read", "reads"}, {changes, "change", "changes"}, {deletes, "delete", "deletes"}} {
+		if p.n > 0 {
+			parts = append(parts, kit.Plural(p.n, p.one, p.two))
+		}
+	}
+	return "its " + joinAnd(parts)
 }
 
 func toolsWords(f mcp.ServerFacts) string {
@@ -135,15 +168,22 @@ func (u *SettingsView) McpNewAnswer(pane core.Pane, press asksheet.Press) {
 			decide(core.MCPForSpace)
 		}
 	case asksheet.PressMore:
-		if press.ID == "task" {
+		switch {
+		case press.ID == "task":
 			decide(core.MCPForTask)
+		case press.ID == mcpNewAll && !written:
+			who := "the agent"
+			if ag, ok := u.State().AgentForPane(pane.ID); ok && ag.Name != "" {
+				who = ag.Name
+			}
+			u.Sink().Push(core.DecideMCPServer{SpaceID: sp.ID, Name: x.Name, Hash: x.Hash, Scope: core.MCPForSpace, AllTools: true,
+				Where: "on " + who + "'s bar in " + wt.DisplayName(), At: time.Now()})
 		}
 	case asksheet.PressDots:
-		switch press.ID {
-		case "off":
+		if press.ID == "off" {
 			decide(core.MCPNever)
-		case "review":
-			u.ReviewServer(pane.ID, x.Name)
 		}
+	case asksheet.PressLink:
+		u.ReviewServer(pane.ID, x.Name)
 	}
 }

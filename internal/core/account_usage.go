@@ -714,10 +714,6 @@ func (EditAccount) isCommand() {}
 
 const AccountKeyNotice = "account-key"
 
-type SignInAgain struct{ AccountID ID }
-
-func (SignInAgain) isCommand() {}
-
 type AccountKeyFailed struct {
 	AccountID ID
 	Why       string
@@ -771,8 +767,12 @@ func (a *applier) accountKeyFailed(c AccountKeyFailed) error {
 func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (title, body string) {
 	browser := acc.BrowserSignIn()
 	switch {
+	case c.Own:
+		title = acc.Name + " signs in through bento"
+	case browser && c.Refused != "":
+		title = acc.Name + " can't work: " + c.Refused + " refused its sign-in"
 	case browser:
-		title = acc.Name + " needs a new sign-in"
+		title = acc.Name + " can't work: " + strings.TrimSuffix(cmp.Or(c.Why, "its sign-in didn't come"), ".")
 	case c.Refused != "":
 		title = acc.Name + "'s key was refused"
 	default:
@@ -801,18 +801,26 @@ func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (ti
 			}
 		}
 	}
+	if browser {
+		refused := "Its agents' requests were refused."
+		switch len(who) {
+		case 0:
+		case 1:
+			w := who[0]
+			if strings.HasPrefix(w, "the ") {
+				w = upperFirst(w)
+			}
+			refused = w + "'s request was refused."
+		default:
+			refused = "Requests of " + andList(who) + " were refused."
+		}
+		return title, refused + " Sign in through bento: your sign-in stays out of sandboxes, and accounts switch in one click."
+	}
 	first := c.Why
 	if c.Refused != "" {
-		if browser {
-			first = c.Refused + " refused its sign-in, fetched again too"
-		} else {
-			first = c.Refused + " refused its key, fetched again too"
-		}
+		first = c.Refused + " refused its key, fetched again too"
 	}
 	until := "until its key comes"
-	if browser {
-		until = "until you sign in again"
-	}
 	switch len(who) {
 	case 0:
 		return title, first + ". Its agents get an error " + until + "; their next message goes through then."
@@ -823,6 +831,9 @@ func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (ti
 }
 
 func (s *State) agentWhere(paneID ID, withSpace bool) string {
+	if paneID == CallerConcierge {
+		return "the Concierge"
+	}
 	sp, wt, p, ok := s.Pane(paneID)
 	if !ok {
 		return ""

@@ -181,6 +181,9 @@ func (a *applier) applyMCP(cmd Command) error {
 		default:
 			return ValidationError{"unknown scope " + string(c.Scope)}
 		}
+		if c.AllTools && c.Scope != MCPForSpace {
+			return ValidationError{"every tool of a server is allowed with the space's answer only"}
+		}
 		if sp := a.s.space(c.SpaceID); sp != nil {
 			a.made(reviewChange(*sp, a.s.MCP.Consents, consent))
 		}
@@ -198,6 +201,9 @@ func (a *applier) applyMCP(cmd Command) error {
 		})
 		a.emit(MCPChanged{})
 		a.emit(MCPServerDecided{SpaceID: c.SpaceID, Name: c.Name, Use: consent.Use})
+		if c.AllTools {
+			a.allowAllTools(a.s.space(c.SpaceID), c.Name, c.Where, c.At)
+		}
 		return nil
 	case PutMCPServersAside:
 		if a.s.space(c.SpaceID) == nil {
@@ -433,6 +439,8 @@ type DecideMCPServer struct {
 	Name       string
 	Hash       string
 	Scope      MCPScope
+	AllTools   bool
+	Where      string
 	At         time.Time
 }
 
@@ -486,4 +494,48 @@ type MCPSignInDismissed struct {
 	Caller ID
 	URL    string
 	SignIn MCPSignIn
+}
+
+func (a *applier) allowAllTools(sp *Space, server, where string, at time.Time) {
+	var rules, was []MCPToolRule
+	lay := func(place MCPToolRule) {
+		before := place
+		for _, r := range sp.MCP.Rules {
+			if r.same(place) && r.Kept == KeptMine && !r.Hold {
+				before.Rule = r.Rule
+			}
+		}
+		was = append(was, before)
+		place.Rule = MCPRuleRuns
+		rules = append(rules, place)
+	}
+	for _, g := range MCPGroups {
+		lay(MCPToolRule{Server: server, Group: g})
+	}
+	var tools []string
+	for _, r := range sp.MCP.Rules {
+		if r.Server == server && r.Tool != "" && !slices.Contains(tools, r.Tool) {
+			tools = append(tools, r.Tool)
+		}
+	}
+	for _, tool := range tools {
+		place := MCPToolRule{Server: server, Tool: tool}
+		if by, _, found := pickRule(sp.MCP.Rules, place); found && (by.Rule == MCPRuleAsks || by.Problem != "") {
+			lay(place)
+		}
+	}
+	if where == "" {
+		where = "on " + server + "'s ask"
+	}
+	a.setSpaceRules(sp, rules, KeptMine, where, at)
+	a.emit(SpaceRulesSaveRequested{SpaceID: sp.ID, Path: sp.Path, Rules: slices.Clone(rules)})
+	a.emit(MCPChanged{})
+	page := PermissionsPage(sp.Name)
+	_ = a.apply(AddNotice{Notice: Notice{
+		Title: MCPServerWords(server) + "'s tools run without asking in " + sp.Name,
+		Body:  "every agent there, now and later, until you take it back in " + page,
+		Info:  true, Until: at.Add(AnswerUndoFor),
+		Open: OpenPermissions{SpaceID: sp.ID, Server: server}, OpenLabel: page, OpenInBody: true,
+		Actions: []NoticeAction{{Label: "Undo", Cmd: SaveSpaceRules{SpaceID: sp.ID, Rules: was, Where: where, At: at}, Plain: true}},
+	}})
 }

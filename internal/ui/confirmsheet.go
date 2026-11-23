@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -224,7 +225,7 @@ func (u *UI) confirmFoot(gtx layout.Context, d *dialogState, c uiview.ConfirmSpe
 	destructive := d.destructive()
 	okChord, cancelChord := "↩", ""
 	if destructive {
-		okChord, cancelChord = "⌘↩", "↩"
+		okChord, cancelChord = keymap.Spell("⌘↩"), "↩"
 	}
 	kind := kit.ButtonPrimary
 	if d.confirmRed(c) {

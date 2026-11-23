@@ -95,7 +95,7 @@ type tapResult struct {
 	details string
 }
 
-func (a *App) tapSignIn(r *signInRunTab, acc core.Account) ([]string, error) {
+func (a *App) tapSignIn(r *sheetRun, acc core.Account) ([]string, error) {
 	ca := a.agentCA()
 	if a.hooks == nil || ca.CertPath() == "" {
 		return nil, errString("bento's HTTPS proxy is off in this build: the sign-in can't go through bento")
@@ -104,8 +104,9 @@ func (a *App) tapSignIn(r *signInRunTab, acc core.Account) ([]string, error) {
 	if held, ok := a.heldSignInOf(acc.ID); ok {
 		t.want = held.AccountUUID
 	}
-	t.done = func(res tapResult) { a.post(func() { a.signInTook(r, res) }) }
-	r.binding = core.ID("sign-in-" + string(r.pane))
+	gen := r.gen
+	t.done = func(res tapResult) { a.post(func() { a.signInTook(r, gen, res) }) }
+	r.binding = core.ID(fmt.Sprintf("sign-in-%d", r.gen))
 	return a.bindTap(r.binding, t)
 }
 
@@ -129,7 +130,7 @@ func (a *App) bindTap(binding core.ID, t *signInTap) ([]string, error) {
 	return env, nil
 }
 
-func (a *App) untapSignIn(r *signInRunTab) {
+func (a *App) untapSignIn(r *sheetRun) {
 	if r.binding != "" {
 		a.unbindTap(r.binding)
 		r.binding = ""
@@ -152,8 +153,8 @@ func (a *App) tapOf(binding core.ID) (*signInTap, bool) {
 	return t, ok
 }
 
-func (a *App) signInTook(r *signInRunTab, res tapResult) {
-	if a.signIns[r.pane] != r || r.view.State != core.SignInWaiting {
+func (a *App) signInTook(r *sheetRun, gen uint64, res tapResult) {
+	if a.signIn != r || r.gen != gen || r.view.State != core.SignInWaiting {
 		return
 	}
 	now := a.clock()
@@ -175,13 +176,13 @@ func (a *App) signInTook(r *signInRunTab, res tapResult) {
 			a.stopSignIn(now, r, firstLine(err.Error())+" · nothing kept")
 			return
 		}
-		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID))
+		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID), "")
 	default:
 		if err := a.keepHeld(r.view.Account.ID, res.held); err != nil {
 			a.stopSignIn(now, r, "bento couldn't keep the sign-in in the Keychain: "+firstLine(err.Error()))
 			return
 		}
-		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID))
+		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID), "")
 	}
 }
 
@@ -408,6 +409,10 @@ func claudeKeychainItem(dir string) string {
 
 func (a *App) removeSignInDir(dir string, claude bool) {
 	_ = a.Files.RemoveAll(dir)
+	a.forgetSignInKeychain(dir, claude)
+}
+
+func (a *App) forgetSignInKeychain(dir string, claude bool) {
 	if claude && a.Accounts.ForgetKeychain != nil {
 		_ = a.Accounts.ForgetKeychain(claudeKeychainItem(dir))
 	}
@@ -442,7 +447,7 @@ func ForgetKeychainItem(progs Programs, service string) error {
 
 func (a *App) heldKey(ctx context.Context, acc core.Account, h heldSignIn) (secrets.Value, error) {
 	if h.AccessToken == "" {
-		return secrets.Value{}, errors.New("no token stored for this account: sign it in again (Settings › Accounts)")
+		return secrets.Value{}, signInMissing("bento holds no sign-in for it")
 	}
 	now := a.clock()
 	if exp := h.expires(); !exp.IsZero() && exp.Sub(now) < renewBefore && h.RefreshToken != "" && a.renewDue(acc.ID, now) {
@@ -453,11 +458,11 @@ func (a *App) heldKey(ctx context.Context, acc core.Account, h heldSignIn) (secr
 			}
 			h = renewed
 		} else if !now.Before(exp) {
-			return secrets.Value{}, fmt.Errorf("%s's sign-in ran out and couldn't be renewed (%s): sign it in again", acc.Name, firstLine(err.Error()))
+			return secrets.Value{}, signInMissing("its sign-in ran out and couldn't be renewed (" + firstLine(err.Error()) + ")")
 		}
 	}
 	if exp := h.expires(); !exp.IsZero() && !now.Before(exp) {
-		return secrets.Value{}, fmt.Errorf("%s's sign-in ran out: sign it in again", acc.Name)
+		return secrets.Value{}, signInMissing("its sign-in ran out")
 	}
 	return secrets.NewValue(h.AccessToken), nil
 }

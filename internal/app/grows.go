@@ -158,6 +158,6 @@ func (a *App) keepWorktreeRow(row core.ApprovalItem, sp core.Space, wt core.Work
 		return row, fmt.Errorf("%s isn't waiting to be removed when it merges", wt.DisplayName())
 	}
 	row.Title, row.Verb = "Keep "+sp.Name+" / "+wt.DisplayName(), "Keep It"
-	row.Detail = "its removal when its pull request merges is called off"
+	row.Detail = "its removal when its " + a.spaceWords(sp.ID).PR + " merges is called off"
 	return row, nil
 }

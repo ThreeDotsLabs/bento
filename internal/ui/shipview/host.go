@@ -12,8 +12,8 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/review"
@@ -103,6 +103,7 @@ type Host interface {
 	Cards() map[core.ID]*CardWidgets
 	Changes() uiview.ChangesSource
 	Checkbox(id string, b *widget.Bool, label string) layout.Widget
+	CheckboxGreyed(id string, on bool, label string) layout.Widget
 	ChecksIcon(gtx layout.Context, ic *widget.Icon, size unit.Dp, c color.NRGBA) layout.Dimensions
 	ChooseTarget(wt core.Worktree) func(id core.ID, newAgent bool)
 	CloseComposer()
@@ -135,7 +136,7 @@ type Host interface {
 	EmptyHint(gtx layout.Context, s string) layout.Dimensions
 	FileComments(gtx layout.Context, wt core.ID, ctx core.ThreadContext, p string) layout.Dimensions
 	FileIcon(label string, p string, size unit.Dp) layout.Widget
-	FillCreatePR(f *PrForm, wt core.Worktree, info github.CreatePRInfo)
+	FillCreatePR(f *PrForm, wt core.Worktree, info forge.CreatePRInfo)
 	FindBarInput(gtx layout.Context, f *findview.FindBar) (step int, changed bool, closed bool)
 	FinderItem(wt core.Worktree, dir string) menus.MenuItem
 	FirstMessage(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string, editorID string, hint string) layout.Dimensions
@@ -169,14 +170,14 @@ type Host interface {
 	KeptWords(card core.ApprovalCard) string
 	KeyRing(gtx layout.Context, dims layout.Dimensions)
 	Keycap(gtx layout.Context, s string) layout.Dimensions
-	KnownPR(wt core.ID, number int) (github.PR, bool)
+	KnownPR(wt core.ID, number int) (forge.PR, bool)
 	LandsWords(ag core.Agent) string
 	LastPress() image.Point
 	LayoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensions
 	LayoutCommentAs(gtx layout.Context, c core.Comment, divided bool, pendingID string, sentID string, avatar unit.Dp) layout.Dimensions
 	LayoutComposer(gtx layout.Context, wt core.Worktree) layout.Dimensions
 	LayoutFindBar(gtx layout.Context, f *findview.FindBar, id string, placeholder string) layout.Dimensions
-	LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions
+	LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions
 	LayoutStartSheet(gtx layout.Context) bool
 	LayoutTreeFilter(gtx layout.Context, f *uiview.TreeFilter, id string, area uiview.FocusArea, count string, none bool) layout.Dimensions
 	LinkedText(gtx layout.Context, id string, s string, page string, click *widget.Clickable, linkID string, size unit.Sp, ink kit.Colour) layout.Dimensions
@@ -224,6 +225,7 @@ type Host interface {
 	OpenSendBack(card core.ApprovalCard)
 	ReviewShip(card core.ApprovalCard, inCard bool)
 	OpenSettingsAt(p uiview.SettingsPage)
+	OpenGitLabSignIn()
 	OpenAccountEdit(id core.ID)
 	OpenSettingsHistory(filter string, change core.ID)
 	OpenSource(wt core.ID, path string, line int, col int)
@@ -364,7 +366,7 @@ type Host interface {
 	Spinner(c kit.Colour) layout.Widget
 	SplitButton(gtx layout.Context, main *widget.Clickable, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label string, items []menus.MenuItem) layout.Dimensions
 	SplitChordButton(gtx layout.Context, main *widget.Clickable, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label string, hint string, items []menus.MenuItem) layout.Dimensions
-	StackParent(wt core.ID, base string) (parent github.PR, top github.PR, why string, ok bool)
+	StackParent(wt core.ID, base string) (parent forge.PR, top forge.PR, why string, ok bool)
 	StackRow(gtx layout.Context, f *PrForm, wt core.ID) layout.Dimensions
 	StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, h *uiview.CardHome, newer core.ApprovalCard) layout.Dimensions
 	StartCompare(src uiview.FileSource)

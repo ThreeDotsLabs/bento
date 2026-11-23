@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,9 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+	"github.com/ThreeDotsLabs/bento/internal/demo/sound"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -30,13 +33,16 @@ const (
 	TitleHold   = 200 * time.Millisecond
 	TitleBlack  = 500 * time.Millisecond
 	HintAfter   = 4 * time.Second
+	EndOutBy    = 8 * time.Second
 	DimFor      = 200 * time.Millisecond
 	camOmega    = 11.0
 	handOmega   = 13.0
 	pullOmega   = 8.2
 	crashOmega  = 22.0
+	landIn      = 350 * time.Millisecond
+	landStay    = 100 * time.Millisecond
+	landOut     = 1000 * time.Millisecond
 	landOmega   = 7.0
-	landHold    = 250 * time.Millisecond
 )
 
 type phase int
@@ -71,6 +77,8 @@ type Player struct {
 	onStep                                     func(what string)
 	cam                                        struct{ cx, cy, z spring }
 	camSet                                     bool
+	glide                                      glide
+	glideFor                                   time.Duration
 	target                                     camera
 	hand                                       struct{ x, y spring }
 	handOn                                     bool
@@ -81,6 +89,7 @@ type Player struct {
 	keycapOn                                   scene.Target
 	keycapShown                                scene.Target
 	keycapDrawn                                string
+	answered                                   core.ID
 	enteredAt, sceneAt                         time.Duration
 	spans                                      []span
 	waitAt                                     time.Duration
@@ -101,6 +110,7 @@ type Player struct {
 	aimed, reframe                             bool
 	pullRest, pullSeen                         bool
 	last                                       time.Time
+	pace                                       refreshPace
 	routed                                     op.Ops
 	onPress                                    func(t scene.Target, at, left, right image.Rectangle, tip f32.Point)
 	err                                        error
@@ -115,9 +125,26 @@ type Player struct {
 	fz, fx, fy                                 spring
 	colourAt                                   time.Duration
 	colourRest, colourSeen                     bool
-	still                                      bool
-	drawn                                      marksDrawn
-	filmFit                                    float32
+	fheld                                      struct{ z, x, y, hx, hy float64 }
+	fheldAt                                    int
+	flight                                     struct {
+		x, y float64
+		set  bool
+	}
+	fdrift           time.Duration
+	firis            bool
+	still            bool
+	drawn            marksDrawn
+	filmFit          float32
+	snd              *sound.Scheduler
+	st               time.Duration
+	entry            sound.Entry
+	restHeard        bool
+	held             bool
+	muted            bool
+	opened           bool
+	takeOver, relaid bool
+	outAt            time.Duration
 }
 
 type span struct {
@@ -164,13 +191,19 @@ func (s *spring) rest() { s.x, s.v = s.target, 0 }
 
 func NewPlayer(o Options, user *ui.UI, ks []Keyframe) (*Player, error) {
 	o.Size = image.Pt(max(o.Size.X, MinSize.X), max(o.Size.Y, MinSize.Y))
-	p := &Player{o: o, ks: ks, s: newShow(o, user), i: 1, shots: shotsOf(ks), spans: spansOf(ks), decided: -1}
+	drawPictures()
+	var dev sound.Device = sound.Silent{}
+	if !o.Muted {
+		dev = o.device()
+	}
+	p := &Player{o: o, ks: ks, s: newShow(o, user), i: 1, shots: shotsOf(ks), spans: spansOf(ks), decided: -1, snd: sound.NewScheduler(dev), muted: o.Muted}
 	p.pull = spring{omega: pullOmega, target: 1}
 	p.cam.cx.omega, p.cam.cy.omega, p.cam.z.omega = camOmega, camOmega, camOmega
 	p.hand.x.omega, p.hand.y.omega = handOmega, handOmega
 	p.fhx.omega, p.fhy.omega = handOmega, handOmega
 	if err := p.enter(); err != nil {
 		p.s.close()
+		p.snd.Close()
 		return nil, err
 	}
 	return p, nil
@@ -179,6 +212,73 @@ func NewPlayer(o Options, user *ui.UI, ks []Keyframe) (*Player, error) {
 func (p *Player) Close() {
 	p.leaveFilm()
 	p.s.close()
+	p.snd.Close()
+}
+
+func (p *Player) SetMuted(on bool) {
+	p.muted = on
+	if !on && p.o.Muted && !p.opened {
+		p.opened = true
+		p.snd.Resume(p.o.device())
+		if p.paused {
+			p.snd.Hold(true)
+		}
+		return
+	}
+	p.snd.Mute(on)
+}
+
+func (p *Player) ringed(k Keyframe) []scene.Target {
+	out := append([]scene.Target(nil), k.Rings...)
+	for _, t := range k.Terms {
+		if len(t.Reads) == 0 {
+			continue
+		}
+		pane, ok := p.s.stage.paneOf(t.Of)
+		if !ok {
+			continue
+		}
+		sc := p.s.screens[pane]
+		if sc == nil {
+			continue
+		}
+		for _, r := range t.Reads {
+			at := slices.IndexFunc(t.Lines, func(l string) bool { return strings.Contains(unstyled(l), r.Call) })
+			if at >= 0 && sc.lines > at && sc.lines <= at+3 {
+				out = append(out, r.Read...)
+			}
+		}
+	}
+	return out
+}
+
+func (p *Player) soundHint() bool {
+	return p.o.Muted && p.muted && !p.opened && p.st < SoundHintFor
+}
+
+const SoundHintFor = 12 * time.Second
+
+func (o Options) device() sound.Device {
+	switch {
+	case o.Sound != nil:
+		return o.Sound
+	case o.OpenSound != nil:
+		if d := o.OpenSound(); d != nil {
+			return d
+		}
+	}
+	return sound.Silent{}
+}
+
+func (p *Player) Muted() bool { return p.muted }
+
+func (p *Player) SoundCalls() []string { return p.snd.TakeCalls() }
+
+func (p *Player) hold(on bool) {
+	if p.held != on {
+		p.held = on
+		p.snd.Hold(on)
+	}
 }
 
 func (p *Player) span() (span, int) {
@@ -196,9 +296,14 @@ func (p *Player) Scene() (Scene, int) {
 }
 
 func (p *Player) Waiting() bool {
+	if p.ks[p.i].End {
+		return false
+	}
 	sp, _ := p.span()
 	return sp.n > 0 && p.i == sp.to && p.ph == phaseHold && p.restAt > 0 && p.t >= p.restAt && !p.leaving && !p.goOn
 }
+
+func (p *Player) RingsDrawn() []image.Rectangle { return p.drawn.played }
 
 func (p *Player) MarksDrawn() ([]image.Rectangle, image.Rectangle) {
 	return p.drawn.marks, p.drawn.subject
@@ -218,8 +323,11 @@ func (p *Player) AtRest() bool {
 	if p.i == 1 {
 		return p.pullRest
 	}
-	if k := p.ks[p.i]; k.Spread > 0 {
+	if k := p.ks[p.i]; k.Out {
 		return p.colourRest
+	}
+	if p.ks[p.i].End {
+		return p.ph == phaseHold && !p.leaving
 	}
 	if p.ph == phaseTitle {
 		return p.restAt > 0 && p.t >= p.restAt
@@ -233,6 +341,7 @@ func (p *Player) AtRest() bool {
 func (p *Player) Leave() {
 	if !p.leaving {
 		p.leaving, p.out = true, 0
+		p.snd.Leave()
 	}
 }
 
@@ -252,7 +361,10 @@ func (p *Player) Gone() bool { return p.leaving && p.out >= p.leaveFor() }
 
 func (p *Player) DemoScale() float32 { return p.demoScale }
 
-func (p *Player) Pause() { p.paused = true }
+func (p *Player) Pause() {
+	p.paused = true
+	p.hold(true)
+}
 
 func (p *Player) GoOn() {
 	if p.driving {
@@ -260,9 +372,12 @@ func (p *Player) GoOn() {
 		_ = p.s.enter(p.ks[p.i])
 	}
 	p.paused = false
+	p.hold(false)
 }
 
-func (p *Player) TakeOver() {
+func (p *Player) TakeOver() { p.takeOver = true }
+
+func (p *Player) takeOverNow() {
 	if p.ph == phaseTitle {
 		p.next()
 	}
@@ -272,11 +387,13 @@ func (p *Player) TakeOver() {
 			j++
 		}
 		p.i = j
+		p.entry = sound.Cut
 		if err := p.enter(); err != nil {
 			p.err = err
 		}
 	}
 	p.driving, p.paused = true, true
+	p.hold(false)
 }
 
 func (p *Player) Next() {
@@ -285,6 +402,11 @@ func (p *Player) Next() {
 	}
 	if p.paused {
 		p.GoOn()
+		return
+	}
+	if p.ks[p.i].End {
+		p.nexted = true
+		p.Leave()
 		return
 	}
 	sp, _ := p.span()
@@ -313,12 +435,19 @@ func (p *Player) Back() {
 		return
 	}
 	p.paused = false
+	p.hold(false)
+	if p.ks[p.i].End {
+		p.entry = sound.Back
+		p.toRest(p.i - 1)
+		return
+	}
 	sp, n := p.span()
 	if sp.n == 0 {
 		j := p.i - 1
 		if !p.ks[j].Film() {
 			j = p.i
 		}
+		p.entry = sound.Cut
 		p.jump(j)
 		return
 	}
@@ -326,11 +455,13 @@ func (p *Player) Back() {
 		return
 	}
 	prev := p.spans[n-1]
+	p.entry = sound.Back
 	if prev.n == 0 {
 		if prev.to <= 1 {
 			p.toRest(sp.to)
 			return
 		}
+		p.entry = sound.Cut
 		p.jump(prev.to)
 		return
 	}
@@ -427,8 +558,11 @@ func (p *Player) enter() error {
 	}
 	p.step, p.typed, p.pressed, p.going, p.handSet, p.reframe = 0, 0, false, false, false, false
 	p.landUntil, p.waitAt, p.goOn = 0, 0, false
-	p.stopEnd = 0
+	p.glide.on = false
+	p.stopEnd, p.outAt = 0, 0
 	p.after, p.began = beatNone, -1
+	p.snd.Enter(k.Sound, p.entry)
+	p.entry, p.restHeard = sound.Played, false
 	if k.Title != "" {
 		p.ph = phaseTitle
 	}
@@ -477,6 +611,12 @@ func (p *Player) next() {
 			p.keycap, p.keycapAt, p.keycapOn = k.Bar.Keycap, p.t, k.Bar.KeycapUnder
 			p.leaveAt = p.t
 			p.keyed()
+			p.answered = ""
+			if _, _, rest := SceneOf(p.ks[p.i+1].Name); rest {
+				if card, ok := p.s.state.CardOf(p.s.state.InFront()); ok && card.IsShip() {
+					p.answered = p.s.state.InFront()
+				}
+			}
 			return
 		}
 	}
@@ -506,17 +646,22 @@ func (p *Player) advance(dt time.Duration) {
 		p.advanceFilm(k)
 		return
 	}
+	if p.relaid {
+		return
+	}
 	p.noteRest()
 	if p.landUntil > 0 && p.t >= p.landUntil {
 		p.landUntil = 0
 		p.cam.cx.omega, p.cam.cy.omega, p.cam.z.omega = landOmega, landOmega, landOmega
+		p.glideFor = landOut
 		p.aim(k)
+		p.glideFor = 0
 	}
 	switch p.ph {
 	case phaseEnter:
 		if p.t-p.phaseAt >= 32*time.Millisecond {
 			if len(k.Camera.Land) > 0 {
-				p.landUntil = p.t + landHold
+				p.landUntil = p.t + landIn + landStay
 			}
 			p.aim(k)
 			p.ph, p.phaseAt = phaseReveal, p.t
@@ -537,7 +682,7 @@ func (p *Player) advance(dt time.Duration) {
 			p.ph, p.phaseAt = phaseHold, p.t
 			p.restAt = p.t + RestAfter
 			if sp, _ := p.span(); sp.n > 0 && p.i == sp.to {
-				p.restAt = max(p.restAt, p.sceneAt+SceneSeen)
+				p.restAt = max(p.restAt, p.sceneAt+max(SceneSeen, k.Seen))
 			}
 			if k.Bar.Keycap != "" {
 				p.keycap, p.keycapAt, p.keycapOn = k.Bar.Keycap, p.restAt-200*time.Millisecond, k.Bar.KeycapUnder
@@ -559,6 +704,10 @@ func (p *Player) advance(dt time.Duration) {
 		if p.reframe && p.t-p.enteredAt >= shotLaid {
 			p.reframe, p.camSet, p.decided = false, false, -1
 			p.aim(k)
+		}
+		if k.End {
+			p.endOut()
+			return
 		}
 		if sp, _ := p.span(); sp.n > 0 && p.i == sp.to {
 			if p.waitAt == 0 && p.t >= p.restAt {
@@ -591,11 +740,29 @@ func (p *Player) advance(dt time.Duration) {
 	}
 }
 
+func (p *Player) EndOut() bool { return p.ks[p.i].End && p.outAt > 0 }
+
+func (p *Player) endOut() {
+	if p.outAt > 0 || p.leaving {
+		return
+	}
+	at, ok := p.snd.EndingHeard()
+	if ok && p.st >= at || p.t-p.enteredAt >= EndOutBy {
+		p.outAt = p.t
+		p.leaving, p.out = true, 0
+		p.snd.LeaveWithEnding()
+	}
+}
+
 func (p *Player) aim(k Keyframe) {
 	size := p.s.area.Size()
 	if len(k.Camera.Land) > 0 && p.t < p.landUntil {
 		if cam, err := landCamera(p.present(k.Camera.Land), p.s.anchor, size, p.o.Scale); err == nil {
-			p.setTarget(cam)
+			if !p.glide.on || !p.glide.to(cam) {
+				p.glideFor = landIn
+				p.setTarget(cam)
+				p.glideFor = 0
+			}
 		}
 		return
 	}
@@ -679,6 +846,10 @@ func (p *Player) contextOf(k Keyframe) image.Rectangle {
 func (p *Player) setTarget(cam camera) {
 	p.target = cam
 	p.cam.cx.target, p.cam.cy.target, p.cam.z.target = float64(cam.c.X), float64(cam.c.Y), float64(cam.z)
+	p.glide.on = false
+	if p.glideFor > 0 && p.camSet {
+		p.glide = glideFrom(&p.cam.cx, &p.cam.cy, &p.cam.z, p.t, p.glideFor)
+	}
 	if !p.camSet {
 		p.camSet = true
 		p.cam.cx.rest()
@@ -890,7 +1061,7 @@ func (p *Player) settled(k Keyframe) bool {
 	if p.landUntil > 0 {
 		return false
 	}
-	for _, t := range []scene.Target{k.Hand.On} {
+	for _, t := range []scene.Target{k.Hand.On, k.Bar.KeycapUnder} {
 		if _, ok := p.s.anchor(t); t != (scene.Target{}) && !ok {
 			if p.t-p.phaseAt > 5*time.Second {
 				p.err = fmt.Errorf("keyframe %s: %s never came on screen; on screen: %v", k.Name, t, p.s.pad.Labels())
@@ -969,12 +1140,19 @@ func (p *Player) Layout(gtx layout.Context, user *ui.UI) ui.DemoAction {
 }
 
 func (p *Player) resize(size image.Point, scale float32) {
-	r := float64(scale / p.o.Scale)
+	was := p.s.area.Size()
 	p.o.Size, p.o.Scale = size, scale
 	p.s.sized(p.o)
-	for _, h := range []*spring{&p.hand.x, &p.hand.y} {
-		h.x, h.target, h.v = h.x*r, h.target*r, h.v*r
+	now := p.s.area.Size()
+	rx, ry := 1.0, 1.0
+	if was.X > 0 && was.Y > 0 {
+		rx, ry = float64(now.X)/float64(was.X), float64(now.Y)/float64(was.Y)
 	}
+	p.hand.x.x, p.hand.x.target, p.hand.x.v = p.hand.x.x*rx, p.hand.x.target*rx, p.hand.x.v*rx
+	p.hand.y.x, p.hand.y.target, p.hand.y.v = p.hand.y.x*ry, p.hand.y.target*ry, p.hand.y.v*ry
+	in := p.inView(f32.Pt(float32(p.hand.x.x), float32(p.hand.y.x)))
+	p.hand.x.x, p.hand.y.x = float64(in.X), float64(in.Y)
+	p.going, p.relaid = false, true
 	half := f32.Pt(float32(p.s.area.Dx())/2, float32(p.s.area.Dy())/2)
 	p.decided, p.shotZ = -1, 1
 	p.target = camera{c: half, z: 1, half: half}
@@ -987,17 +1165,26 @@ func (p *Player) resize(size image.Point, scale float32) {
 func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	dt := time.Duration(0)
 	if !p.last.IsZero() {
-		dt = gtx.Now.Sub(p.last)
+		dt = p.pace.step(gtx.Now.Sub(p.last))
 	}
 	p.last = gtx.Now
 	p.dt = dt
 	p.still = user.ReduceMotion()
+	if p.takeOver {
+		p.takeOver = false
+		p.takeOverNow()
+	}
+	p.soundOn(dt)
 	p.s.view.SetWindowFocused(true)
 	p.advance(dt)
+	p.heard()
 	s := p.s
 	s.now = s.now.Add(dt)
 	d := dt.Seconds()
 	p.pull.step(d)
+	if p.pull.target == 1 && p.pull.near(0.005) {
+		p.pull.rest()
+	}
 	if p.fl != nil && !p.leaving {
 		p.fz.step(d)
 		p.fx.step(d)
@@ -1008,12 +1195,17 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 			_ = sc.write()
 		}
 		p.fl.at, p.fl.clock = p.t-p.phaseAt, p.t
+		p.fl.soundOff, p.fl.soundHint = p.muted, p.soundHint()
 		return p.layoutFilm(gtx, user, p.ks[p.i])
 	}
 	if p.ph != phaseEnter {
-		p.cam.cx.step(d)
-		p.cam.cy.step(d)
-		p.cam.z.step(d)
+		if p.glide.on {
+			p.glide.at(p.t, &p.cam.cx, &p.cam.cy, &p.cam.z)
+		} else {
+			p.cam.cx.step(d)
+			p.cam.cy.step(d)
+			p.cam.z.step(d)
+		}
 		p.hand.x.step(d)
 		p.hand.y.step(d)
 	}
@@ -1047,6 +1239,7 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	if f.Title == "" {
 		s.drawViewFrom(gtx, vgtx.Source, pl, pull, &p.routed)
 	}
+	p.relaid = false
 	s.pad.Frame(&p.routed)
 	if p.keycapShown != (scene.Target{}) {
 		if a, ok := s.anchor(p.keycapShown); ok {
@@ -1063,6 +1256,9 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	if f.Title == "" && p.ph == phaseHold && pull > 0.98 {
 		p.drawn = s.drawMarks(gtx, k, pl, p.dim())
 	}
+	if f.Title == "" && pull > 0.98 {
+		p.drawn.played = s.drawRings(gtx, pl, p.ringed(k))
+	}
 	if pull > 0.98 {
 		if c, ok := p.caption(); ok && f.Title == "" {
 			if a := user.LayoutDemoBand(gtx, s.band, c, f.Mode, p.still); a != ui.DemoNone {
@@ -1075,10 +1271,10 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 		op.Defer(gtx.Ops, bar)
 		if f.Title != "" && k.GreyBar {
 			m := op.Record(gtx.Ops)
-			exit := greyDemoBar(gtx, p.o.Theme, gtx.Constraints.Max)
+			exit, snd := greyDemoBar(gtx, p.o.Theme, gtx.Constraints.Max, p.muted, p.soundHint())
 			op.Defer(gtx.Ops, m.Stop())
 			m = op.Record(gtx.Ops)
-			if a := user.LayoutDemoGreyBar(gtx, exit); a != ui.DemoNone {
+			if a := user.LayoutDemoGreyBar(gtx, exit, snd); a != ui.DemoNone {
 				act = a
 			}
 			op.Defer(gtx.Ops, m.Stop())
@@ -1097,6 +1293,20 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	return act
 }
 
+func (p *Player) soundOn(dt time.Duration) {
+	if !p.paused || p.driving {
+		p.st += dt
+	}
+	p.snd.Advance(p.st)
+}
+
+func (p *Player) heard() {
+	if !p.restHeard && p.ph == phaseHold && p.restAt > 0 && p.t >= p.restAt {
+		p.restHeard = true
+		p.snd.Rest()
+	}
+}
+
 func (p *Player) frame(k Keyframe, pl placing) ui.DemoFrame {
 	s := p.s
 	f, err := s.layer(k, pl)
@@ -1108,13 +1318,14 @@ func (p *Player) frame(k Keyframe, pl placing) ui.DemoFrame {
 		p.err = err
 	}
 	f.Mode = p.Mode()
+	f.SoundOff, f.SoundHint = p.muted, p.soundHint()
 	f.Keycap, f.KeycapAge, f.KeycapUnder = "", 0, image.Rectangle{}
 	p.keycapShown = scene.Target{}
 	if p.keycap != "" && p.t >= p.keycapAt && p.t-p.keycapAt < 600*time.Millisecond {
 		f.Keycap, f.KeycapAge = p.keycap, p.t-p.keycapAt
 		if p.keycapOn != (scene.Target{}) {
 			if a, ok := s.anchor(p.keycapOn); ok {
-				f.KeycapUnder, p.keycapShown = pl.toWindow(a), p.keycapOn
+				f.KeycapUnder, f.KeycapAbove, p.keycapShown = pl.toWindow(a), k.Bar.Above, p.keycapOn
 			} else {
 				f.Keycap = ""
 			}
@@ -1140,6 +1351,9 @@ func (p *Player) frame(k Keyframe, pl placing) ui.DemoFrame {
 }
 
 func (p *Player) caption() (ui.DemoCaption, bool) {
+	if p.ks[p.i].End {
+		return captionOf(Scenes[len(Scenes)-1], len(Scenes), true), true
+	}
 	sp, _ := p.span()
 	if sp.n == 0 {
 		return ui.DemoCaption{}, false
@@ -1213,7 +1427,7 @@ func (p *Player) Band() image.Rectangle { return p.s.band }
 func (p *Player) layoutLeaving(gtx layout.Context, user *ui.UI, need image.Point) {
 	dt := time.Duration(0)
 	if !p.last.IsZero() {
-		dt = gtx.Now.Sub(p.last)
+		dt = p.pace.step(gtx.Now.Sub(p.last))
 	}
 	p.last = gtx.Now
 	p.dt = dt
@@ -1273,7 +1487,7 @@ func (p *Player) drawStanding(gtx layout.Context, user *ui.UI) {
 		if k.Opening {
 			f.opening(fgtx)
 		} else {
-			f.draw(fgtx, 0, nil)
+			f.draw(fgtx, nil)
 		}
 		return
 	}
@@ -1288,7 +1502,7 @@ func (p *Player) drawStanding(gtx layout.Context, user *ui.UI) {
 	}
 	s.drawViewFrom(gtx, input.Source{}, s.placingOf(cam, pull), pull, nil)
 	f, _ := s.layer(k, s.placingOf(cam, pull))
-	f.Hand, f.Keycap = nil, ""
+	f.Hand, f.Keycap, f.SoundOff, f.SoundHint = nil, "", p.muted, p.soundHint()
 	user.LayoutDemoBar(gtx, f)
 }
 

@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
@@ -434,7 +435,7 @@ func (u *UI) perfGearPanel(gtx layout.Context, v *settingsview.PerfView) layout.
 	rows = append(rows, heat,
 		settingsview.LookRow{ID: "perf:busy-row", Label: "Say in the status bar when the Mac is busy", Line: "Above 85% of its cores. Click it, or Find Action › Show CPU Use, to see who uses them.",
 			Control: func(gtx layout.Context) layout.Dimensions { return u.Switch(gtx, "perf:busy", &v.Busy) }},
-		settingsview.LookRow{ID: "perf:scroll-row", Label: "Draw a scroll the moment it arrives", Line: "Off: on the display's next tick · every scroll is a line in ~/Library/Logs/bento/scroll.jsonl.",
+		settingsview.LookRow{ID: "perf:scroll-row", Label: "Draw a scroll the moment it arrives", Line: "Off: on the display's next tick · every scroll is a line in " + osdirs.LogShown("scroll.jsonl") + ".",
 			Control: func(gtx layout.Context) layout.Dimensions {
 				return u.Switch(gtx, "perf:scroll-at-once", &v.ScrollAtOnce)
 			}},

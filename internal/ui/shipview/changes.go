@@ -639,7 +639,7 @@ func (v *CommitView) tierRows(rows []changeRow, u *ShipView, wt core.Worktree, g
 			continue
 		}
 		slices.SortStableFunc(fs, func(a, b gitdiff.File) int {
-			if pa, pb := v.Insights.Scores[a.Path].Points, v.Insights.Scores[b.Path].Points; pa != pb {
+			if pa, pb := v.Insights.Scores[a.Path].Order(), v.Insights.Scores[b.Path].Order(); pa != pb {
 				return cmp.Compare(pb, pa)
 			}
 			return strings.Compare(a.Path, b.Path)
@@ -653,7 +653,7 @@ func (v *CommitView) tierRows(rows []changeRow, u *ShipView, wt core.Worktree, g
 		}
 		paths, points := v.buf.tierPaths[:0], v.buf.tierPoints[:0]
 		for _, f := range fs {
-			paths, points = append(paths, f.Path), append(points, v.Insights.Scores[f.Path].Points)
+			paths, points = append(paths, f.Path), append(points, v.Insights.Scores[f.Path].Order())
 		}
 		v.buf.tierPaths, v.buf.tierPoints = paths, points
 		for _, dg := range uiview.GroupByDir(paths, points, true) {
@@ -965,7 +965,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 	owner := string(wt.ID)
 	if chosen {
 		switch {
-		case mods.Contain(key.ModShortcut):
+		case mods.Contain(keymap.Shortcut()):
 			v.Sel.Toggle(owner, v.leadID(wt), r.Id)
 			if !v.Sel.Rows[r.Id] {
 				chosen = false
@@ -1623,7 +1623,7 @@ func (u *ShipView) scoreHover(gtx layout.Context, tip *kit.Tooltip, links *hover
 }
 
 func (u *ShipView) importanceBar(gtx layout.Context, sc review.Score) layout.Dimensions {
-	lit := min(5, (sc.Points+1)/2)
+	lit := max(min(5, (sc.Points+1)/2), sc.Mark.Level.Cells())
 	colour := theme.TextDim
 	if sc.Tier == review.TierFirst {
 		colour = theme.Accent
@@ -1693,6 +1693,9 @@ func (u *ShipView) scoreTooltip(gtx layout.Context, p string, sc review.Score, m
 		}
 		if len(sc.Lowered) > 0 && sc.Why != "" {
 			children = append(children, kit.Vspace(theme.PadSmall), small(theme.TextDim, sc.Why))
+		}
+		if sc.RankedBy != "" && sc.Mark.Level == "" && sc.Tier == review.TierNormal {
+			children = append(children, kit.Vspace(theme.PadSmall), small(theme.TextDim, review.NormalWords(sc.RankedBy)))
 		}
 	}
 	switch mark {
@@ -2310,7 +2313,7 @@ func (u *ShipView) NavigateCommit(e key.Event) bool {
 	cur, has := v.selectedRow(wt)
 	preview := !u.State().Settings.ChangesPreviewOff
 	owner := string(wt.ID)
-	if e.Name == "A" && e.Modifiers.Contain(key.ModShortcut) {
+	if e.Name == "A" && e.Modifiers.Contain(keymap.Shortcut()) {
 		v.Sel.All(owner, v.rowIDs())
 		return true
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"regexp"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 const whyQuery = `query($ids:[ID!]!){nodes(ids:$ids){... on CheckRun{id title
@@ -84,11 +86,11 @@ func (c *Client) failureReasons(ctx context.Context, ids []string) (map[string]s
 	return why, nil
 }
 
-func (c *Client) explainFailures(ctx context.Context, d *Detail) {
+func (c *Client) explainFailures(ctx context.Context, d *forge.Detail) {
 	var ids []string
-	for _, cs := range [][]Check{d.Checks, d.MergeChecks} {
+	for _, cs := range [][]forge.Check{d.Checks, d.MergeChecks} {
 		for _, ch := range cs {
-			if ch.ID != "" && CheckOutcome(ch) == "FAILURE" {
+			if ch.ID != "" && forge.CheckOutcome(ch) == "FAILURE" {
 				ids = append(ids, ch.ID)
 			}
 		}
@@ -100,7 +102,7 @@ func (c *Client) explainFailures(ctx context.Context, d *Detail) {
 	if err != nil {
 		return
 	}
-	for _, cs := range [][]Check{d.Checks, d.MergeChecks} {
+	for _, cs := range [][]forge.Check{d.Checks, d.MergeChecks} {
 		for i := range cs {
 			cs[i].Why = why[cs[i].ID]
 		}

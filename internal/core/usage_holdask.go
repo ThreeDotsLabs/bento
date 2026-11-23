@@ -117,7 +117,7 @@ func (s *State) planOut(account ID, now time.Time) (UsageLimit, bool) {
 }
 
 func (s *State) unheldBar(ag *Agent, now time.Time) (HoldBar, bool) {
-	if ok, _ := s.CanBudget(ag.ID); !ok {
+	if ok, _ := s.CanBudget(ag.ID); !ok || s.Unlimited(ag.ID) {
 		return HoldBar{}, false
 	}
 	acc, _ := s.PaneAccount(ag.PaneID)

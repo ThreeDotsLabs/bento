@@ -11,6 +11,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 type contextArea struct {
@@ -21,6 +23,7 @@ type contextArea struct {
 	startedActive    bool
 	justActivated    bool
 	justDismissed    bool
+	holdRelease      bool
 	Activation       pointer.Buttons
 	AbsolutePosition bool
 	PositionHint     layout.Direction
@@ -107,10 +110,11 @@ func (r *contextArea) Update(gtx layout.Context) {
 		if !ok {
 			continue
 		}
-		if e.Kind == pointer.Release {
+		if e.Kind == pointer.Release && !r.holdRelease {
 			r.Dismiss()
 		}
 	}
+	r.holdRelease = false
 }
 
 func (r *contextArea) Layout(gtx layout.Context, w layout.Widget) layout.Dimensions {
@@ -161,7 +165,7 @@ func (r *contextArea) Layout(gtx layout.Context, w layout.Widget) layout.Dimensi
 			stack.Pop()
 			return macro2.Stop()
 		}()
-		op.Defer(gtx.Ops, suppressionScrim)
+		kit.Defer(gtx, suppressionScrim)
 
 		pos := image.Point{
 			X: int(math.Round(float64(r.position.X))),
@@ -181,7 +185,7 @@ func (r *contextArea) Layout(gtx layout.Context, w layout.Widget) layout.Dimensi
 		stack.Pop()
 		pt.Pop()
 		contextual = macro.Stop()
-		op.Defer(gtx.Ops, contextual)
+		kit.Defer(gtx, contextual)
 	}
 
 	defer pointer.PassOp{}.Push(gtx.Ops).Pop()

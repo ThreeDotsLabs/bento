@@ -16,6 +16,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -262,7 +263,7 @@ func (u *FindView) LayoutFindInFiles(gtx layout.Context) {
 		ev, ok := gtx.Event(
 			key.Filter{Focus: &f.Query, Name: key.NameUpArrow},
 			key.Filter{Focus: &f.Query, Name: key.NameDownArrow},
-			key.Filter{Focus: &f.Query, Name: key.NameReturn, Optional: key.ModCommand},
+			key.Filter{Focus: &f.Query, Name: key.NameReturn, Optional: keymap.Shortcut()},
 			key.Filter{Focus: &f.Query, Name: key.NameEscape},
 			key.Filter{Focus: &f.Mask.Ed, Name: key.NameEscape},
 			key.Filter{Focus: &f.Query, Name: "C", Required: key.ModAlt},
@@ -295,7 +296,7 @@ func (u *FindView) LayoutFindInFiles(gtx layout.Context) {
 				f.selected = (f.selected - 1 + n) % n
 			}
 		case key.NameReturn:
-			if e.Modifiers.Contain(key.ModCommand) {
+			if e.Modifiers.Contain(keymap.Shortcut()) {
 				u.moveResultsToPanel()
 				return
 			}
@@ -436,13 +437,13 @@ func (u *FindView) LayoutFindInFiles(gtx layout.Context) {
 						})),
 						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.findToggle(gtx, &f.matchCase, "find-in-files:case", "Cc", "Match case (⌥C)", f.caseOn)
+							return u.findToggle(gtx, &f.matchCase, "find-in-files:case", "Cc", keymap.Spell("Match case (⌥C)"), f.caseOn)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.findToggle(gtx, &f.words, "find-in-files:words", "W", "Words (⌥W)", f.wordsOn)
+							return u.findToggle(gtx, &f.words, "find-in-files:words", "W", keymap.Spell("Words (⌥W)"), f.wordsOn)
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.findToggle(gtx, &f.regex, "find-in-files:regex", ".*", "Regex (⌥X)", f.regexOn)
+							return u.findToggle(gtx, &f.regex, "find-in-files:regex", ".*", keymap.Spell("Regex (⌥X)"), f.regexOn)
 						}),
 					)
 				})
@@ -503,7 +504,7 @@ func (u *FindView) LayoutFindInFiles(gtx layout.Context) {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 14, Right: 14, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↑↓ move · ↩ opens · ⌘↩ opens the results in a panel · Esc closes").Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ move · ↩ opens · ⌘↩ opens the results in a panel · Esc closes")).Layout),
 						layout.Flexed(1, layout.Spacer{}.Layout),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.Button(gtx, &f.toPanel, "find-in-files:to-panel", "Open in Find Panel", false)
@@ -894,13 +895,13 @@ func (u *FindView) LayoutFindWindow(gtx layout.Context) layout.Dimensions {
 								return u.Area("field:find-window", es.Layout)(gtx)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.findToggle(gtx, &f.matchCase, "find-window:case", "Cc", "Match case (⌥C)", f.caseOn)
+								return u.findToggle(gtx, &f.matchCase, "find-window:case", "Cc", keymap.Spell("Match case (⌥C)"), f.caseOn)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.findToggle(gtx, &f.words, "find-window:words", "W", "Words (⌥W)", f.wordsOn)
+								return u.findToggle(gtx, &f.words, "find-window:words", "W", keymap.Spell("Words (⌥W)"), f.wordsOn)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.findToggle(gtx, &f.regex, "find-window:regex", ".*", "Regex (⌥X)", f.regexOn)
+								return u.findToggle(gtx, &f.regex, "find-window:regex", ".*", keymap.Spell("Regex (⌥X)"), f.regexOn)
 							}),
 						)
 					})

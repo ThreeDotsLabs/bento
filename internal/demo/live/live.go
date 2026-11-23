@@ -23,7 +23,7 @@ type UserApp struct {
 	Dispatch func(now time.Time, cmd core.Command) error
 }
 
-type PlayOpener func(size image.Point, scale float32, user *ui.UI) (*storyboard.Player, error)
+type PlayOpener func(size image.Point, scale float32, user *ui.UI, muted bool) (*storyboard.Player, error)
 
 type Window struct {
 	User         *ui.UI
@@ -35,6 +35,7 @@ type Window struct {
 	Play         PlayOpener
 	player       *storyboard.Player
 	wantPlay     bool
+	muted        bool
 }
 
 func New(user *ui.UI, userApp UserApp, play PlayOpener) *Window {
@@ -46,20 +47,23 @@ func (w *Window) Playing() bool {
 }
 
 func (w *Window) Watch(now time.Time) {
-	if w.Playing() || w.Play == nil {
+	if w.Playing() || w.Play == nil || w.First {
 		return
 	}
-	if w.First {
-		w.GoOn(now)
-		return
-	}
-	w.First, w.alone, w.leaving = true, true, now.Add(ui.IconAlone)
+	w.First, w.alone, w.leaving = true, false, time.Time{}
 }
 
 func (w *Window) Next() {
 	if w.player != nil {
 		w.player.Next()
 	}
+}
+
+func (w *Window) ToggleSound(now time.Time) {
+	if w.player == nil {
+		return
+	}
+	w.player.SetMuted(!w.player.Muted())
 }
 
 func (w *Window) Back() {
@@ -111,8 +115,9 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		w.out = out
-		switch w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion(), w.alone) {
-		case ui.DemoGoOn:
+		switch act := w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion(), w.alone); act {
+		case ui.DemoGoOn, ui.DemoGoOnMuted:
+			w.muted = act == ui.DemoGoOnMuted
 			w.GoOn(now)
 			gtx.Execute(op.InvalidateCmd{})
 		case ui.DemoSkip:
@@ -164,6 +169,9 @@ type Trace struct {
 	Area              image.Rectangle
 	Unfocused         bool
 	Press, Key, Began string
+	Sound             []string
+	SoundOff          bool
+	EndOut            bool
 }
 
 func (w *Window) Trace() Trace {
@@ -190,6 +198,8 @@ func (w *Window) Trace() Trace {
 		t.Press, t.Key = p.Pressed()
 		t.Unfocused = w.User.WindowOut()
 		t.Began = p.Began()
+		t.Sound, t.SoundOff = p.SoundCalls(), p.Muted()
+		t.EndOut = p.EndOut()
 	}
 	return t
 }
@@ -203,13 +213,14 @@ func (w *Window) GoOn(now time.Time) {
 func (w *Window) startPlay(gtx layout.Context) {
 	scale := gtx.Metric.PxPerDp
 	size := image.Pt(int(float32(gtx.Constraints.Max.X)/scale), int(float32(gtx.Constraints.Max.Y)/scale))
-	p, err := w.Play(size, scale, w.User)
+	p, err := w.Play(size, scale, w.User, w.muted)
 	if err != nil {
 		_ = w.UserApp.Dispatch(gtx.Now, core.AddNotice{Notice: core.Notice{Title: "The demo couldn't start", Body: err.Error()}})
 		return
 	}
 	w.player = p
 	_ = w.UserApp.Dispatch(gtx.Now, core.SetDemoUnfinished{On: true})
+	_ = w.UserApp.Dispatch(gtx.Now, core.SetDemoPlaying{On: true, At: gtx.Now})
 }
 
 func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
@@ -227,6 +238,8 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 		p.Next()
 	case ui.DemoBack:
 		p.Back()
+	case ui.DemoSound:
+		w.ToggleSound(now)
 	}
 	if !p.Gone() {
 		return
@@ -234,5 +247,6 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 	p.Close()
 	w.player = nil
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
+	_ = w.UserApp.Dispatch(now, core.SetDemoPlaying{On: false, At: now})
 	w.User.StartScreenArrives(now)
 }

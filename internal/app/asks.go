@@ -13,7 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -109,17 +109,17 @@ func askKey(name string) string {
 	return name
 }
 
-func ownerName(s string) (github.Repo, bool) {
+func ownerName(s string) (forge.Repo, bool) {
 	s = strings.TrimSpace(s)
 	owner, name, ok := strings.Cut(s, "/")
 	if !ok || !githubOwner.MatchString(owner) || !githubName.MatchString(strings.TrimSuffix(name, ".git")) {
-		return github.Repo{}, false
+		return forge.Repo{}, false
 	}
 	name = strings.TrimSuffix(name, ".git")
 	if name == "." || name == ".." {
-		return github.Repo{}, false
+		return forge.Repo{}, false
 	}
-	return github.Repo{Host: "github.com", Owner: owner, Name: name}, true
+	return forge.Repo{Host: "github.com", Owner: owner, Name: name}, true
 }
 
 var (
@@ -206,7 +206,7 @@ func (a *App) lookForAsked(caller core.ID, items []askItem) {
 			x     askItem
 			space core.ID
 			repo  *findOut
-			link  github.Repo
+			link  forge.Repo
 		}
 		var out []found
 		for _, x := range items {
@@ -218,7 +218,7 @@ func (a *App) lookForAsked(caller core.ID, items []askItem) {
 			if !ok {
 				continue
 			}
-			l := github.Link{Repo: repo}
+			l := forge.Link{Repo: repo}
 			f := a.matchRepository(context.Background(), seen, l.Repo)
 			var same []candidateOut
 			for _, c := range f.Candidates {
@@ -274,7 +274,7 @@ func (a *App) lookForAsked(caller core.ID, items []askItem) {
 	})
 }
 
-func (a *App) cloneRows(f findOut, repo github.Repo, x askItem) []core.ApprovalItem {
+func (a *App) cloneRows(f findOut, repo forge.Repo, x askItem) []core.ApprovalItem {
 	var options []core.UseOption
 	same := 0
 	for _, c := range f.Candidates {
@@ -347,7 +347,7 @@ func (a *App) stageRepoClones(ctx context.Context, caller concierge.Caller, repo
 	var uses []core.ApprovalItem
 	for _, x := range repos {
 		repo, _ := ownerName(x.name)
-		l := github.Link{Repo: repo}
+		l := forge.Link{Repo: repo}
 		f := a.matchRepository(ctx, seen, l.Repo)
 		rows := a.cloneRowsOffLoop(ctx, f, l.Repo, x)
 		if rows == nil {
@@ -372,7 +372,7 @@ func (a *App) stageRepoClones(ctx context.Context, caller concierge.Caller, repo
 	return items, refused
 }
 
-func (a *App) cloneRowsOffLoop(ctx context.Context, f findOut, repo github.Repo, x askItem) []core.ApprovalItem {
+func (a *App) cloneRowsOffLoop(ctx context.Context, f findOut, repo forge.Repo, x askItem) []core.ApprovalItem {
 	var rows []core.ApprovalItem
 	_ = a.onLoop(ctx, func() {
 		all := a.cloneRows(f, repo, x)
@@ -396,7 +396,7 @@ func (a *App) askedTurnEnded(now time.Time, ev core.AgentStatusChanged) {
 	if !ok || wt.AskedBy == "" {
 		return
 	}
-	how := core.AskedHow{WorktreeID: wt.ID}
+	how := core.AskedHow{WorktreeID: wt.ID, PRWords: coreWords(a.Host(wt.ID).Words)}
 	if pr, ok := a.PRForBranch(wt.ID); ok && pr.Number > 0 {
 		how.PR, how.URL = pr.Number, pr.URL
 	}

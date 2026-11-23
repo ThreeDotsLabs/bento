@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
@@ -159,7 +160,7 @@ func (u *UI) closeTabLook(x *uiview.RowView) lookParts {
 		p.sub = "the tab is gone already"
 		return p
 	}
-	p.sub = "Undo for 10 s, then ⇧⌘T reopens it"
+	p.sub = keymap.Spell("Undo for 10 s, then ⇧⌘T reopens it")
 	if ag, has := u.state.AgentForPane(tab.Active().ID); has {
 		p.sub += ", its conversation resumed"
 		if l := u.agentLoses(ag, x.Card.ID); l != "" {

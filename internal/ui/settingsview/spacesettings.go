@@ -73,18 +73,19 @@ type AgentForm struct {
 	openFile widget.Clickable
 	openErr  widget.Clickable
 
-	root        string
-	Cfg         spaceconfig.Config
-	cfgErr      error
-	dirErr      string
-	reload      bool
-	accountPick string
-	accountWas  string
-	SpaceID     core.ID
-	accountMenu menus.Menu
-	accountTest widget.Clickable
-	Effort      string
-	effortMenu  menus.Menu
+	root          string
+	Cfg           spaceconfig.Config
+	cfgErr        error
+	dirErr        string
+	reload        bool
+	accountPick   string
+	accountWas    string
+	SpaceID       core.ID
+	accountMenu   menus.Menu
+	accountTest   widget.Clickable
+	accountSignIn widget.Clickable
+	Effort        string
+	effortMenu    menus.Menu
 
 	defaultCmd, defaultDir, defaultAccount widget.Clickable
 	sandbox                                *core.Sandbox
@@ -652,8 +653,30 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 			if name != "" {
 				children = append(children, kit.Vspace(4), layout.Rigid(u.detailNote(a.Name+" is an account of this Mac, so the choice can only be yours: "+filepath.Join(spacefile.Dir, spacefile.LocalName)+", which git ignores.")))
 			}
+			if u.SignInProblem(chosen.ID) != "" {
+				children = append(children, kit.Vspace(4), layout.Rigid(u.accountSignInLine(f, chosen)))
+			}
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+}
+
+func (u *SettingsView) accountSignInLine(f *AgentForm, acc core.Account) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		if f.accountSignIn.Clicked(gtx) {
+			u.Sink().Push(core.SignInAgain{AccountID: acc.ID})
+		}
+		why := u.SignInProblem(acc.ID)
+		if why == "" {
+			return layout.Dimensions{}
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, u.Area("space-account-sign-in-why", u.dotLine(uiview.UpperFirst(why), SbRed(), true))),
+			kit.Hspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &f.accountSignIn, "btn:space-account-sign-in", "Sign In…", true)
+			}),
+		)
 	}
 }
 

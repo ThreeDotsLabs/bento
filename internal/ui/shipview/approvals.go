@@ -299,7 +299,7 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	u.MomentClicks(gtx, card, &w.Moments)
 	cmdReturn := func(tag *widget.Editor, do func()) {
 		for {
-			ev, ok := gtx.Event(key.Filter{Focus: tag, Name: key.NameReturn, Required: key.ModShortcut})
+			ev, ok := gtx.Event(key.Filter{Focus: tag, Name: key.NameReturn, Required: keymap.Shortcut()})
 			if !ok {
 				break
 			}
@@ -1098,6 +1098,12 @@ func (u *ShipView) WorktreeHead(card core.ApprovalCard, it core.ApprovalItem) (t
 	if e := it.Param("effort"); e != "" {
 		mode += " · effort " + e
 	}
+	if b := core.StartBudgetWords(it.Param("budget")); b != "" {
+		mode += " · " + b
+	}
+	if m := it.Param("model"); m != "" {
+		mode = m + " · " + mode
+	}
 	detail = from + " · " + uiview.FirstMessageAgent(card, it) + " · " + mode
 	if core.NoAgent(it) {
 		detail = from + " · no agent: a shell tab"
@@ -1384,7 +1390,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		v.Note = DiscardedWords(card, u.CardCallee(card))
 		if card.RejectUndoable(u.Now()) {
 			u.UndoWake(card, u.Now())
-			v.Actions = []uiview.StripAction{{Id: id + ":undo", Label: "Undo", Chord: asksheet.UndoChord, Do: func() {
+			v.Actions = []uiview.StripAction{{Id: id + ":undo", Label: "Undo", Chord: asksheet.UndoChord(), Do: func() {
 				u.Sink().Push(core.UndoReject{CardID: card.ID, At: u.Now()})
 			}}}
 			v.After, v.AfterID = asksheet.UndoFor, id+":undo-for"
@@ -1450,7 +1456,7 @@ func (u *ShipView) LayoutApprovalSheet(gtx layout.Context) {
 		u.Area("sheet:approval", sheet)(g)
 	}()
 	stack.Pop()
-	op.Defer(gtx.Ops, macro.Stop())
+	kit.Defer(gtx, macro.Stop())
 }
 
 func (u *ShipView) inSheetLine(gtx layout.Context, card core.ApprovalCard, id string) layout.Dimensions {

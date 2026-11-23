@@ -86,11 +86,36 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 			NoRetry: r.NoRetry, RetryWhy: r.RetryWhy, StageAgain: r.StageAgain, At: at})
 	}
 	if ev.Reconcile {
+		if read := a.reconcileShipRead(it); read != nil {
+			a.background(func() {
+				r, known := read()
+				a.post(func() {
+					card, ok := a.State.Card(ev.CardID)
+					if !ok {
+						return
+					}
+					it, ok := card.Item(ev.ItemID)
+					if !ok {
+						return
+					}
+					if known {
+						finish(r)
+						return
+					}
+					a.runRowNow(a.now(), card, it, ev, finish)
+				})
+			})
+			return
+		}
 		if r, known := a.reconcile(it); known {
 			finish(r)
 			return
 		}
 	}
+	a.runRowNow(now, card, it, ev, finish)
+}
+
+func (a *App) runRowNow(now time.Time, card core.ApprovalCard, it core.ApprovalItem, ev core.RowStartRequested, finish func(rowResult)) {
 	if it.Kind == core.KindMCPCall {
 		a.executeMCP(now, card.ID, it, finish)
 		return
@@ -145,7 +170,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 			}
 		}
 	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR:
-		return rowResult{Err: errQuitMidPost}, true
+		return rowResult{Err: quitMidPost(it)}, true
 	case core.KindMCPCall:
 		return rowResult{Err: errQuitMidCall}, true
 	}
@@ -156,8 +181,12 @@ var (
 	errQuitMidContinue = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back; to go on there, stage it again with create_worktrees")
 	errQuitMidMove     = errors.New("bento quit while the move ran: look at both worktrees, then Retry From Here or leave it")
 	errQuitMidCall     = errors.New("bento quit while this call went to its server: look at what it changed there, then Retry From Here or leave it")
-	errQuitMidPost     = errors.New("bento quit while this went to GitHub: look at the pull request, then Retry From Here or leave it")
 )
+
+func quitMidPost(it core.ApprovalItem) error {
+	w := it.PRWords()
+	return errors.New("bento quit while this went to " + w.SiteName() + ": look at the " + w.PR() + ", then Retry From Here or leave it")
+}
 
 func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw json.RawMessage) (any, error) {
 	var args struct {
@@ -208,6 +237,7 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 						return
 					}
 					card, _ = a.State.Card(card.ID)
+					a.seeShipDisk(card)
 					switch {
 					case back:
 						a.apply(now, core.CallerTold{CardID: card.ID, TakenBack: true})

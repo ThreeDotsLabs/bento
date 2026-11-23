@@ -6,19 +6,20 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func (u *ShipView) RequestReviewWhereLines(x *uiview.RowView) []uiview.MergeLine {
-	on := "#" + x.It.Param("number")
+	space := core.ID(x.It.Param("space"))
+	on := u.hostOfSpace(space).Words.RefMark + x.It.Param("number")
 	if t := x.It.Param("title"); t != "" {
 		on += " " + t
 	}
 	if sp, ok := u.State().Space(core.ID(x.It.Param("space"))); ok {
 		on += " (" + sp.Name + ")"
 	}
-	return []uiview.MergeLine{uiview.FactLine("where", "On", on+", as "+u.asWhomOnGitHub())}
+	return []uiview.MergeLine{uiview.FactLine("where", "On", on+", as "+u.asWhomOn(space))}
 }
 
 func (u *ShipView) RequestReviewWhoLines(x *uiview.RowView) []uiview.MergeLine {
@@ -43,16 +44,17 @@ func (u *ShipView) RequestReviewDoesLines(x *uiview.RowView) []uiview.MergeLine 
 	if len(logins) > 1 {
 		whose = "their"
 	}
-	n := "#" + x.It.Param("number")
+	w := u.hostOfSpace(core.ID(x.It.Param("space"))).Words
+	n := w.RefMark + x.It.Param("number")
 	return []uiview.MergeLine{
-		uiview.FactLine("does", "Does", n+" goes back to "+whose+" review requests on GitHub, as ↻ beside a reviewer's name there"),
+		uiview.FactLine("does", "Does", n+" goes back to "+whose+" review requests on "+w.Site+", as ↻ beside a reviewer's name there"),
 		uiview.FactLine("not", "Doesn't", "post text or change code; asks "+core.AndList(logins)+" only"),
 	}
 }
 
 func (u *ShipView) RequestReviewLook(it core.ApprovalItem) (value, sub string) {
 	logins := core.ReviewersOf(it)
-	on := "#" + it.Param("number")
+	on := u.hostOfSpace(core.ID(it.Param("space"))).Words.RefMark + it.Param("number")
 	if t := it.Param("title"); t != "" {
 		on += ", " + t
 	}
@@ -82,17 +84,17 @@ func (u *ShipView) asWhomOnGitHub() string {
 	return "you on GitHub"
 }
 
-func (u *ShipView) requestReviewDetail(it core.ApprovalItem) (github.Detail, bool) {
+func (u *ShipView) requestReviewDetail(it core.ApprovalItem) (forge.Detail, bool) {
 	sp, ok := u.State().Space(core.ID(it.Param("space")))
 	if !ok || len(sp.Worktrees) == 0 || u.Pulls() == nil {
-		return github.Detail{}, false
+		return forge.Detail{}, false
 	}
 	n, _ := strconv.Atoi(it.Param("number"))
 	return u.Pulls().PRDetail(sp.Worktrees[0].ID, n)
 }
 
-func lastReviewWords(d github.Detail, login string, now time.Time) string {
-	var last github.Review
+func lastReviewWords(d forge.Detail, login string, now time.Time) string {
+	var last forge.Review
 	for _, r := range d.Reviews {
 		if strings.EqualFold(r.Author, login) && r.State != "PENDING" && r.Submitted.After(last.Submitted) {
 			last = r

@@ -8,7 +8,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -26,7 +26,7 @@ func mergedRowOf(pr core.MergedPR, head string) mergedRow {
 }
 
 func (v *PullsView) layoutMergedList(u *ShipView, gtx layout.Context, wt core.Worktree, viewer string, showBranch bool) layout.Dimensions {
-	var prs []github.PR
+	var prs []forge.PR
 	errText, loaded := "", false
 	if u.Pulls() != nil {
 		prs, errText, loaded = u.Pulls().MergedPRs(wt.ID)
@@ -34,13 +34,13 @@ func (v *PullsView) layoutMergedList(u *ShipView, gtx layout.Context, wt core.Wo
 	q := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(v.Search.Text()), "#"))
 	type row struct {
 		header string
-		pr     github.PR
+		pr     forge.PR
 	}
 	var rows []row
 	if branch, ok := u.MergedPR(wt.ID); ok && showBranch {
-		rows = append(rows, row{header: "This branch · " + wt.Branch}, row{pr: github.PR{Number: branch.Number, Title: branch.Title, HeadRef: wt.Branch, MergedAt: branch.MergedAt, MergedBy: branch.By, URL: branch.URL}})
+		rows = append(rows, row{header: "This branch · " + wt.Branch}, row{pr: forge.PR{Number: branch.Number, Title: branch.Title, HeadRef: wt.Branch, MergedAt: branch.MergedAt, MergedBy: branch.By, URL: branch.URL}})
 	}
-	var listed []github.PR
+	var listed []forge.PR
 	for _, pr := range prs {
 		if len(rows) > 0 && pr.Number == rows[1].pr.Number {
 			continue

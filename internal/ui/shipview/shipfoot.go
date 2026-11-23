@@ -192,6 +192,8 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 			why, calm = "A newer proposal arrived: show it first", true
 		case card.Revising():
 			why, calm = uiview.UpperFirst(core.RevisingBlocked), true
+		case len(card.ChangedAfter) > 0 && u.State().ShipBlockedAsItWas(card) == "":
+			why, calm = "Waits for "+c.Callee+"'s next proposal: "+core.ChangedAfterWhat(card)+" changed after this one", true
 		case card.PullResolving() || pullChecking(card) || pullInTab(card):
 			if p, ok := card.ItemByRef(core.RefPull); ok {
 				why, calm = uiview.UpperFirst(p.Problem), true

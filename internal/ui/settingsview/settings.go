@@ -29,6 +29,7 @@ type SettingsState struct {
 	setUp, setUpNewSpace widget.Clickable
 	mcp                  mcpSettings
 	github               githubSettings
+	gitlab               gitlabSettings
 	perms                permsSettings
 	preset               string
 	pending              map[keymap.Action]*string
@@ -72,6 +73,7 @@ type SettingsState struct {
 	removeBackground                                                                                        widget.Bool
 	afterRestart                                                                                            widget.Enum
 	resumePrompt                                                                                            widget.Editor
+	sleepAfter                                                                                              widget.Enum
 	fixedShell, fixedAgent                                                                                  widget.Bool
 	doneSound, inputSound, messageSound                                                                     widget.Editor
 	blockAgentEscape                                                                                        widget.Bool
@@ -139,6 +141,7 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.pushCheck.Value, u.Settings.pushReuse.Value, u.Settings.pushOutput.Value = !st.PushNoCheck, !st.PushNoReuse, st.PushShowOutput
 	u.Settings.removeBackground.Value = !st.RemoveForeground
 	u.Settings.afterRestart.Value = afterRestartKey(st.AfterRestart)
+	u.Settings.sleepAfter.Value = core.SleepAfterKey(st.SleepAfterFor())
 	u.Settings.resumePrompt.SingleLine = true
 	u.Settings.resumePrompt.SetText(st.ResumePromptText())
 	u.Settings.fixedShell.Value, u.Settings.fixedAgent.Value = st.FixedShellTitles, st.FixedAgentTitles
@@ -521,6 +524,8 @@ func (u *SettingsView) appPage(gtx layout.Context) layout.Dimensions {
 		return u.mcpPage(gtx)
 	case uiview.PageGitHub:
 		return u.githubPage(gtx)
+	case uiview.PageGitLab:
+		return u.gitlabPage(gtx)
 	case uiview.PagePermissions:
 		return u.permissionsPage(gtx)
 	case uiview.PageSearch:
@@ -612,8 +617,8 @@ func (u *SettingsView) proposalKeys(gtx layout.Context, a *asksheet.Ask) {
 	w := &u.Settings.Win
 	find := &u.Settings.Find.Ed
 	filters := []event.Filter{
-		key.Filter{Name: key.NameReturn, Required: key.ModShortcut | key.ModShift},
-		key.Filter{Focus: find, Name: key.NameReturn, Required: key.ModShortcut | key.ModShift},
+		key.Filter{Name: key.NameReturn, Required: keymap.Shortcut() | key.ModShift},
+		key.Filter{Focus: find, Name: key.NameReturn, Required: keymap.Shortcut() | key.ModShift},
 	}
 	if w.propKeys != "" {
 		for _, n := range []key.Name{key.NameLeftArrow, key.NameRightArrow, key.NameReturn} {
@@ -630,7 +635,7 @@ func (u *SettingsView) proposalKeys(gtx layout.Context, a *asksheet.Ask) {
 			continue
 		}
 		switch {
-		case e.Name == key.NameReturn && e.Modifiers.Contain(key.ModShortcut|key.ModShift):
+		case e.Name == key.NameReturn && e.Modifiers.Contain(keymap.Shortcut()|key.ModShift):
 			w.propKeys = "yes"
 		case e.Name == key.NameLeftArrow:
 			w.propKeys = "no"

@@ -21,6 +21,18 @@ const AgentStartsAtOnce = 4
 
 const AgentStartSettles = 3 * time.Second
 
+const AgentStartGivesUp = 30 * time.Second
+
+func startsAtOnce(pressure string) int {
+	switch pressure {
+	case "critical":
+		return 1
+	case "warn":
+		return 2
+	}
+	return AgentStartsAtOnce
+}
+
 type bootQueue struct {
 	drawn      bool
 	queue      []core.ID
@@ -31,11 +43,15 @@ type bootQueue struct {
 	envPending bool
 	done       time.Time
 	queued     int
+	deferred   bool
+	pressure   string
+	pressureAt time.Time
 }
 
 type NewEmulator func(cols, rows int) (term.Emulator, error)
 
 func (a *App) StartDeferred(ctx context.Context, now time.Time) {
+	a.publishForges()
 	a.applyConnectionReuse()
 	a.listWorktreesLater()
 	a.afterWorktrees(now)
@@ -43,10 +59,13 @@ func (a *App) StartDeferred(ctx context.Context, now time.Time) {
 	_, span := tracer.Start(ctx, SpanAgents)
 	n := a.resumeAgents(now, func(paneID core.ID, _ string) {
 		a.queueAgent(paneID)
-		a.queueStart(now, paneID)
+		a.queueStart(now, paneID, false)
 	})
 	a.boot.queued = n
+	a.boot.deferred = true
 	a.sortQueue()
+	a.sleepAtLaunch(now)
+	a.boot.queued = len(a.boot.queue)
 	a.noteQueue(now)
 	a.lookOnDisk()
 	a.lookManagedMCP()
@@ -74,6 +93,9 @@ func (a *App) listWorktreesLater() {
 		a.boot.listing++
 		a.background(func() {
 			list, err := tool.List(dir)
+			if err == nil && !sp.NoGit {
+				a.defaults.keep(id, tool.DefaultBranch(dir))
+			}
 			a.post(func() {
 				a.boot.listing--
 				now := a.now()
@@ -193,7 +215,7 @@ func (a *App) tickBoot(now time.Time) {
 			delete(a.boot.starting, id)
 		}
 	}
-	for len(a.boot.starting) < AgentStartsAtOnce {
+	for len(a.boot.starting) < startsAtOnce(a.memoryPressure(now)) {
 		id, ok := a.nextToStart()
 		if !ok {
 			break
@@ -263,14 +285,37 @@ func (a *App) nextToStart() (core.ID, bool) {
 }
 
 func (a *App) startSettled(id core.ID, at, now time.Time) bool {
-	if _, _, p, ok := a.State.Pane(id); !ok || p.HeldCommand != "" {
+	_, _, p, ok := a.State.Pane(id)
+	if !ok {
 		return true
 	}
-	if now.Sub(at) >= AgentStartSettles {
+	ag, _ := a.State.AgentForPane(id)
+	s, live := a.sessions[id]
+	return startSettles(p, ag, live && !s.still(), now.Sub(at))
+}
+
+func startSettles(p core.Pane, ag core.Agent, drew bool, took time.Duration) bool {
+	switch {
+	case p.HeldCommand != "", p.StartError != "":
+		return true
+	case p.Sandbox.Phase == core.PhaseBlocked, p.Sandbox.Phase == core.PhaseNeedsGrant:
+		return true
+	case ag.Ready:
+		return true
+	case drew && took >= AgentStartSettles:
 		return true
 	}
-	s, ok := a.sessions[id]
-	return ok && !s.still()
+	return took >= AgentStartGivesUp
+}
+
+func (a *App) memoryPressure(now time.Time) string {
+	if a.MemoryPressure == nil {
+		return ""
+	}
+	if now.Sub(a.boot.pressureAt) >= time.Second || a.boot.pressureAt.IsZero() {
+		a.boot.pressure, a.boot.pressureAt = a.MemoryPressure(), now
+	}
+	return a.boot.pressure
 }
 
 func (a *App) nextBootWake() (time.Time, bool) {
@@ -279,7 +324,11 @@ func (a *App) nextBootWake() (time.Time, bool) {
 	}
 	var t time.Time
 	for _, at := range a.boot.starting {
-		if end := at.Add(AgentStartSettles); t.IsZero() || end.Before(t) {
+		end := at.Add(AgentStartSettles)
+		if !end.After(a.now()) {
+			end = at.Add(AgentStartGivesUp)
+		}
+		if t.IsZero() || end.Before(t) {
 			t = end
 		}
 	}
@@ -337,6 +386,13 @@ func (a *App) saveScreen(paneID core.ID, sc term.Screen) {
 	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), 0o644)
 }
 
+func (a *App) forgetScreen(paneID core.ID) {
+	if a.HistoryDir == "" {
+		return
+	}
+	_ = a.Files.Remove(a.screenFile(paneID))
+}
+
 func (a *App) loadScreen(paneID core.ID) *term.Screen {
 	if a.HistoryDir == "" {
 		return nil
@@ -345,7 +401,6 @@ func (a *App) loadScreen(paneID core.ID) *term.Screen {
 	if err != nil {
 		return nil
 	}
-	_ = a.Files.Remove(a.screenFile(paneID))
 	head, body, ok := strings.Cut(string(b), "\n")
 	fields := strings.Fields(head)
 	if !ok || len(fields) != 3 || fields[0] != screenHeader {

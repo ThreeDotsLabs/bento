@@ -27,3 +27,10 @@ func (a *applier) createFile(c CreateFile) error {
 	a.emit(FileCreateRequested(c))
 	return nil
 }
+
+type RefreshFiles struct{ WorktreeID ID }
+
+type FilesRefreshRequested struct{ WorktreeID ID }
+
+func (RefreshFiles) isCommand()        {}
+func (FilesRefreshRequested) isEvent() {}

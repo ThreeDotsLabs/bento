@@ -17,7 +17,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/ui/cpu"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -534,7 +534,7 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 			})(gtx)
 			return dims
 		}
-		var pr github.PR
+		var pr forge.PR
 		hasPR := false
 		if u.Pulls() != nil {
 			pr, hasPR = u.Pulls().PRForBranch(wt.ID)
@@ -567,7 +567,7 @@ func (v *SpacesView) layoutWorktreeRow(u *WindowView, gtx layout.Context, r uivi
 			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.WorktreeTooltip(gtx, *r.Space, *wt) })
 		}
 		if hasPR {
-			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.PrTooltip(gtx, pr) })
+			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.PrTooltip(gtx, wt.ID, pr) })
 		}
 		if hasWant {
 			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.PrWantTooltip(gtx, want, wt.PR.Draft) })
@@ -738,7 +738,7 @@ const (
 )
 
 func (v *AgentsView) takeShares(u *WindowView, rows []agentRow) {
-	v.shares.reset()
+	v.shares.reset(u.State(), u.Now())
 	for _, r := range rows {
 		if r.Agent != nil {
 			v.shares.add(u, r.Agent)
@@ -747,21 +747,39 @@ func (v *AgentsView) takeShares(u *WindowView, rows []agentRow) {
 }
 
 type agentShares struct {
-	by  map[core.ID]float64
-	col bool
+	by      map[core.ID]float64
+	col     bool
+	kept    map[core.ID]float64
+	keptRev uint64
+	keptAt  time.Time
 }
 
-func (s *agentShares) reset() {
+const agentSharesKept = time.Second
+
+func (s *agentShares) reset(st *core.State, now time.Time) {
 	if s.by == nil {
-		s.by = make(map[core.ID]float64)
+		s.by, s.kept = make(map[core.ID]float64), make(map[core.ID]float64)
 	}
 	clear(s.by)
 	s.col = false
+	if s.keptRev != st.UsageTabRev || s.keptAt.IsZero() || now.Sub(s.keptAt) >= agentSharesKept || now.Before(s.keptAt) {
+		clear(s.kept)
+		s.keptRev, s.keptAt = st.UsageTabRev, now
+	}
+}
+
+func (s *agentShares) share(st *core.State, id core.ID, now time.Time) float64 {
+	p, ok := s.kept[id]
+	if !ok {
+		p = st.WeeklyShare(core.UsageByAgent, id, now).Percent
+		s.kept[id] = p
+	}
+	return p
 }
 
 func (s *agentShares) add(u *WindowView, ag *core.Agent) {
 	if u.State().Settings.UsagePrefs().Shares {
-		p := u.State().WeeklyShare(core.UsageByAgent, ag.ID, u.Now()).Percent
+		p := s.share(u.State(), ag.ID, u.Now())
 		s.by[ag.ID] = p
 		s.col = s.col || p >= core.UsageShareNotable
 	}
@@ -986,6 +1004,13 @@ func (d *agentLinesDraw) title(u *WindowView, gtx layout.Context) layout.Dimensi
 					}
 					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("agent-picked:"+string(ag.ID),
 						u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, word).Layout))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !ag.Asleep {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("agent-asleep:"+string(ag.ID),
+						u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "asleep").Layout))
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return u.agentPlace(gtx, a.r, a.space, st.agentIDsOf(ag.ID).place)

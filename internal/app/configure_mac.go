@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -114,6 +115,7 @@ type macOut struct {
 	NewSpacesRun string          `json:"new_spaces_run"`
 	Agents       []macAgentOut   `json:"agents"`
 	GitHub       macGitHubOut    `json:"github"`
+	GitLab       []macGitLabOut  `json:"gitlab"`
 	Concierge    string          `json:"concierge"`
 	Where        string          `json:"where"`
 }
@@ -139,13 +141,22 @@ type macGitHubOut struct {
 	Note     string `json:"note"`
 }
 
+type macGitLabOut struct {
+	Host     string `json:"host"`
+	SignedIn bool   `json:"signed_in"`
+	Login    string `json:"login,omitempty"`
+	Note     string `json:"note"`
+}
+
 func (a *App) checkMac(ctx context.Context) (any, error) {
 	var seen newSpaceSeen
 	var candidates []core.FoundAgent
 	var concierge string
 	var auth AuthState
+	var gitlabs []forge.HostSignIn
 	if err := a.onLoop(ctx, func() {
 		auth = a.GitHubAuth()
+		gitlabs = a.GitLabSignIns()
 		seen = a.newSpaceSeen()
 		candidates = a.State.AgentCandidates()
 		concierge = a.State.Settings.Concierge.AgentKind().Display()
@@ -157,7 +168,7 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 		det = a.sandboxDetect()(ctx)
 	}
 	out := macOut{NewSpacesRun: runsWord(seen.settings.DefaultType), Concierge: concierge + " (the program this conversation runs on)",
-		Where: "Settings › Sandboxing (sandboxes, and what new spaces run in), Settings › Accounts (agent programs and their sign-ins), Settings › GitHub (the sign-in)"}
+		Where: "Settings › Sandboxing (sandboxes, and what new spaces run in), Settings › Accounts (agent programs and their sign-ins), Settings › GitHub (the sign-in), Settings › GitLab (a sign-in per GitLab)"}
 	for _, t := range []core.SandboxType{core.SandboxNone, core.SandboxMac, core.SandboxDocker, core.SandboxVM} {
 		s := macSandboxOut{Runs: runsWord(t), Name: sandbox.PresetOf(t).Name, Available: det.Runs(t, seen.settings.Engine)}
 		s.Detail = sandboxDetail(det, t, seen.settings.Engine)
@@ -182,6 +193,15 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 		Note: "only the user signs in, by hand: Settings › GitHub › " + core.GitHubSignInLabel}
 	if !out.GitHub.SignedIn {
 		out.GitHub.Note = "not signed in: " + out.GitHub.Note
+	}
+	out.GitLab = []macGitLabOut{}
+	for _, h := range gitlabs {
+		g := macGitLabOut{Host: h.Host, SignedIn: h.Auth.LoggedIn, Login: h.Auth.Login,
+			Note: "only the user signs in, by hand: Settings › GitLab › " + core.GitLabSignInLabel}
+		if !g.SignedIn {
+			g.Note = "not signed in: " + g.Note
+		}
+		out.GitLab = append(out.GitLab, g)
 	}
 	return out, nil
 }

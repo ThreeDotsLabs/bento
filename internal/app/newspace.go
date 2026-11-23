@@ -15,7 +15,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
@@ -107,12 +106,12 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 }
 
 func (a *App) cloneLenders(link string, mains []string) []string {
-	target, gh := github.ParseRemote(link)
+	target, gh := a.parseRemote(link)
 	same := func(u string) bool {
 		if strings.TrimSuffix(strings.TrimSuffix(u, "/"), ".git") == strings.TrimSuffix(strings.TrimSuffix(link, "/"), ".git") {
 			return true
 		}
-		r, err := github.ParseRemote(u)
+		r, err := a.parseRemote(u)
 		return gh == nil && err == nil && sameRepo(r, target)
 	}
 	var out []string

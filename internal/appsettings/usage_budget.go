@@ -21,7 +21,16 @@ var ruleGroups = map[core.UsageRuleID]string{
 
 var ruleActions = choices(string(core.UsageRuleHold), "Hold It", string(core.UsageRuleTell), "Tell Me", string(core.UsageRuleOff), "Off")
 
+const UnlimitedValue = "unlimited"
+
+func IsUnlimited(v string) bool {
+	return strings.EqualFold(strings.TrimSpace(v), UnlimitedValue)
+}
+
 func BudgetValue(b core.Budget) string {
+	if b.Unlimited {
+		return UnlimitedValue
+	}
 	if b.Period == core.BudgetInTotal {
 		return strconv.Itoa(b.Percent) + "% in total"
 	}
@@ -56,6 +65,14 @@ func ParseBudget(v string) (percent int, period core.BudgetPeriod, none bool, er
 }
 
 func budgetTighter(_ Row, old, new string) Direction {
+	switch {
+	case IsUnlimited(old) && IsUnlimited(new):
+		return neutralDir
+	case IsUnlimited(new):
+		return looser
+	case IsUnlimited(old):
+		return tighter
+	}
 	op, oper, oNone, oErr := ParseBudget(old)
 	np, nper, nNone, nErr := ParseBudget(new)
 	switch {
@@ -128,6 +145,9 @@ func heldAtPace(s *core.State) int {
 }
 
 func budgetCommand(owner core.BudgetOwner, v string) (core.Command, error) {
+	if IsUnlimited(v) {
+		return core.SetBudget{Owner: owner, Unlimited: true, Quiet: true}, nil
+	}
 	percent, period, none, err := ParseBudget(v)
 	if err != nil {
 		return nil, err
@@ -228,7 +248,7 @@ func budgetRows() []Row {
 				return budgetCommand(core.BudgetOwner{Kind: core.BudgetOfEverything}, v)
 			}}),
 		{Key: budgetEachKey, Page: pageUsage, Label: "Budget set in a menu",
-			Help: "One agent's budget (usage.budget.agent.‹id›), or each agent's of a worktree (usage.budget.worktree.‹id›) or a space (usage.budget.space.‹id›), as their menus' Budget sets it: \"25% each week\", \"15% in total\", empty for none.",
+			Help: "One agent's budget (usage.budget.agent.‹id›), or each agent's of a worktree (usage.budget.worktree.‹id›) or a space (usage.budget.space.‹id›), as their menus' Budget sets it: \"25% each week\", \"15% in total\", empty for none; an agent's may be \"unlimited\": none of bento's limits hold it.",
 			Type: Text, Effect: AtOnce, change: budgetTighter,
 			get: func(s *core.State, key string) string {
 				owner, err := budgetOwner(key)
@@ -373,6 +393,9 @@ func usageLets(r Row, key, old, new string, looser bool) Lets {
 		case core.BudgetOfSpace:
 			who = "each agent of the space"
 		}
+	}
+	if IsUnlimited(new) {
+		return say(who, "is held by none of bento's limits: no budget above it, no rule on pace, not the budget for a while", "the plan's own limit still applies")
 	}
 	np, nper, nNone, _ := ParseBudget(new)
 	if nNone {

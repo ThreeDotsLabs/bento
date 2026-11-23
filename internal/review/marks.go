@@ -31,13 +31,49 @@ type Mark struct {
 	Why   string
 }
 
+func (l MarkLevel) Rank() int {
+	switch l {
+	case MarkCritical:
+		return 3
+	case MarkCore:
+		return 2
+	case MarkNotable:
+		return 1
+	}
+	return 0
+}
+
+func (l MarkLevel) Cells() int {
+	if r := l.Rank(); r > 0 {
+		return r + 2
+	}
+	return 0
+}
+
+func (s Score) Order() int { return s.Mark.Level.Rank()*1000 + s.Points }
+
+func NormalWords(by string) string {
+	return by + " marked the files to read first, not this one: Normal, in bento's order"
+}
+
 func WithMarks(scores map[string]Score, marks map[string]Mark, by string) map[string]Score {
-	if len(marks) == 0 {
+	known := false
+	for _, m := range marks {
+		known = known || m.Level.Known()
+	}
+	if !known {
 		return scores
 	}
 	out := maps.Clone(scores)
 	if out == nil {
 		out = map[string]Score{}
+	}
+	for p, sc := range out {
+		sc.RankedBy = by
+		if sc.Fold == "" && sc.Tier != TierNoReview {
+			sc.Tier = TierNormal
+		}
+		out[p] = sc
 	}
 	for p, m := range marks {
 		pts := m.Level.Points()
@@ -46,27 +82,16 @@ func WithMarks(scores map[string]Score, marks map[string]Mark, by string) map[st
 		}
 		sc, ok := out[p]
 		if !ok {
-			sc = Score{Kind: KindOf(p), Tier: TierLow}
+			sc = Score{Kind: KindOf(p), RankedBy: by}
 		}
-		was := sc.Tier
 		if sc.Fold != "" {
-			sc.Fold, sc.Why, was = "", "", TierLow
+			sc.Fold, sc.Why = "", ""
 		}
 		sc.Mark = m
 		sc.Points += pts
 		sc.Reasons = append([]Reason{{Points: pts, Text: by + ", " + string(m.Level) + ": " + m.Why}}, sc.Reasons...)
-		sc.Tier = min(was, tierOfPoints(sc.Points))
+		sc.Tier = TierFirst
 		out[p] = sc
 	}
 	return out
-}
-
-func tierOfPoints(points int) Tier {
-	switch {
-	case points >= 6:
-		return TierFirst
-	case points >= 2:
-		return TierNormal
-	}
-	return TierLow
 }

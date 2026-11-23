@@ -218,6 +218,7 @@ func (a *App) readChanges(wt core.ID) {
 				a.dirtyFromChanges(wt, ch)
 				a.readInsights(wt, ch)
 				a.readDiskBlobs(wt)
+				a.checkShipDisk(wt, ch)
 				a.forgetUserEdits(wt, ch)
 			}
 			for _, fn := range done {

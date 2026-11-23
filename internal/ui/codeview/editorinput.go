@@ -112,7 +112,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 		st.revealCaret(v, gtx, false)
 		return
 	}
-	if a, ok := u.MatchInText(e, EditorScopes(st)...); ok {
+	if a, ok := u.MatchInText(e, EditorScopes(st)...); ok && !(v.vimOn(u) && vimOwns(e)) {
 		if v.vimOn(u) && st.Buf != nil && st.rev == "" {
 			switch a {
 			case keymap.EditCopy:
@@ -142,6 +142,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 	} else {
 		v.noteTypedLikeVim(u, gtx, st, "", &e)
 	}
+	e = keymap.AsMacEditing(e)
 	shift := e.Modifiers.Contain(key.ModShift)
 	alt := e.Modifiers.Contain(key.ModAlt)
 	cmd := e.Modifiers.Contain(key.ModCommand)
@@ -1447,7 +1448,7 @@ func (v *EditorPane) handlePointer(u *CodeView, gtx layout.Context, st *EditorSt
 		}
 		st.vcs.open = false
 		p := v.posAt(st, pt)
-		if e.Modifiers.Contain(key.ModCommand) {
+		if e.Modifiers.Contain(keymap.Shortcut()) {
 			st.SetCaret(p)
 			v.navigate(u, st, lang.Definition, p, false)
 			return
@@ -1643,3 +1644,8 @@ func (u *CodeView) commentOnEditorLines(st *EditorState, wt core.Worktree) {
 }
 
 func (u *CodeView) extendWithServer(st *EditorState) bool { return u.extendSelectionLSP(st) }
+
+func vimOwns(e key.Event) bool {
+	c, ok := keymap.FromEvent(e)
+	return ok && keymap.TerminalOwns(c)
+}

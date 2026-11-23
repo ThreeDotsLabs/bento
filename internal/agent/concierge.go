@@ -30,6 +30,7 @@ type ConciergeLaunch struct {
 	Allowed      []string
 	AddDirs      []string
 	ExtraArgs    string
+	PluginDir    string
 }
 
 var FileTools = []string{"Read", "Grep", "Glob"}
@@ -58,7 +59,7 @@ func (l ConciergeLaunch) args(settings string) []string {
 	for _, d := range l.AddDirs {
 		args = append(args, "--add-dir", d)
 	}
-	return args
+	return append(args, PluginArgs(l.PluginDir)...)
 }
 
 func (l ConciergeLaunch) CommandLine() string {

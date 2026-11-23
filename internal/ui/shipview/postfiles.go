@@ -10,7 +10,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -83,7 +83,7 @@ func (u *ShipView) leaveFileOut(rf postRowFiles, p string) {
 	files := slices.DeleteFunc(core.SplitAttachments(rf.it.Param(rf.filesKey)), func(f string) bool { return f == p })
 	u.Sink().Push(core.EditApprovalItem{CardID: rf.card.ID, ItemID: rf.it.ID, Key: rf.filesKey, Value: core.JoinAttachments(files)})
 	if text := rf.it.Param(rf.textKey); text != "" {
-		if left := github.UnplaceAttachment(text, p); left != text && slices.Contains(rf.it.Editable, rf.textKey) {
+		if left := forge.UnplaceAttachment(text, p); left != text && slices.Contains(rf.it.Editable, rf.textKey) {
 			u.Sink().Push(core.EditApprovalItem{CardID: rf.card.ID, ItemID: rf.it.ID, Key: rf.textKey, Value: left})
 		}
 	}

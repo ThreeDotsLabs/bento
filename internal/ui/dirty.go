@@ -307,7 +307,7 @@ func sortByImportance(files []gitdiff.File, scores map[string]review.Score) {
 		if a.Tier != b.Tier {
 			return a.Tier < b.Tier
 		}
-		return a.Points > b.Points
+		return a.Order() > b.Order()
 	})
 }
 

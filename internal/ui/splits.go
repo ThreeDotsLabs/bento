@@ -250,6 +250,11 @@ func (v *paneView) layoutLeaf(u *UI, gtx layout.Context, tab core.Tab, pane core
 			footH = dims.Size.Y
 			return dims
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.Term.PastBentoBar(&u.WindowView, gtx, pane)
+			footH += dims.Size.Y
+			return dims
+		}),
 	)
 	if t := u.shells(pane.ID); t != nil {
 		footH += windowview.ExitBarHeight(gtx, t)

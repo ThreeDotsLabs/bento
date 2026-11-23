@@ -14,6 +14,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -152,7 +153,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 		ev, ok := gtx.Event(codeview.DigitFilters(&p.Query,
 			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
-			key.Filter{Focus: &p.Query, Name: key.NameReturn, Optional: key.ModCommand},
+			key.Filter{Focus: &p.Query, Name: key.NameReturn, Optional: keymap.Shortcut()},
 			key.Filter{Focus: &p.Query, Name: key.NameEscape},
 			key.Filter{Focus: &p.Query, Name: key.NameTab, Optional: key.ModShift},
 		)...)
@@ -183,7 +184,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 				step(1)
 			}
 		case key.NameReturn:
-			open(e.Modifiers.Contain(key.ModCommand))
+			open(e.Modifiers.Contain(keymap.Shortcut()))
 			return
 		}
 	}
@@ -260,7 +261,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				foot := "↑↓ move · ↩ opens · ⌘↩ opens pinned · Esc closes"
+				foot := keymap.Spell("↑↓ move · ↩ opens · ⌘↩ opens pinned · Esc closes")
 				if n > codeview.GotoFileRows {
 					foot = fmt.Sprintf("file %d of %d · ", p.Selected+1, n) + foot
 				}

@@ -44,6 +44,7 @@ type Provenance struct {
 	Sandbox string
 	Asked   map[string]string
 	Effort  string
+	Model   string
 }
 
 const Masked = "••••"
@@ -83,6 +84,9 @@ func Explain(inv Invocation) []core.CommandLine {
 			w, setting = effortWhy(inv.From.Effort)
 			w, _, _ = strings.Cut(w, ":")
 			w += ", for a wrapper command"
+		}
+		if name == "BENTO_MODEL" {
+			w, setting = modelWhy+", for a wrapper command", core.CommandFromTask
 		}
 		add(core.CommandLine{Text: name + "=" + maskValue(name, value), Why: w, Setting: setting, Env: true})
 	}
@@ -128,6 +132,9 @@ func explainClaude(args []string, from Provenance) []core.CommandLine {
 		case "--effort":
 			why, setting := effortWhy(from.Effort)
 			add(core.CommandLine{Text: a + " " + next, Why: why, Setting: setting})
+			i++
+		case "--model":
+			add(core.CommandLine{Text: a + " " + next, Why: modelWhy, Setting: core.CommandFromTask})
 			i++
 		case "--settings":
 			add(core.CommandLine{Text: "--settings {…}", Why: "what bento adds to claude's settings, key by key:"})
@@ -251,6 +258,8 @@ func explainServers(raw string) []core.CommandLine {
 	return out
 }
 
+const modelWhy = "the model this agent was started with"
+
 func effortWhy(from string) (string, string) {
 	if from == core.EffortFromSpace {
 		return "the space's effort: Space Settings › Agent", core.CommandFromEffort
@@ -284,6 +293,8 @@ func explainCodex(args []string, from Provenance) []core.CommandLine {
 				l.Why = "bento's tools"
 			case key == codexEffortKey:
 				l.Why, l.Setting = effortWhy(from.Effort)
+			case key == codexModelKey && from.Model != "" && o == CodexModelOverride(from.Model):
+				l.Why, l.Setting = modelWhy, core.CommandFromTask
 			case strings.HasPrefix(key, "model_provider"), key == "model":
 				l.Why, l.Setting = "the account, through bento", core.CommandFromAccounts
 			}

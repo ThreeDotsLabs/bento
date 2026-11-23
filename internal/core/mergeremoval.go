@@ -1,7 +1,6 @@
 package core
 
 import (
-	"strconv"
 	"strings"
 	"time"
 )
@@ -12,6 +11,7 @@ type MergeRemoval struct {
 	PR           int       `json:"pr,omitempty"`
 	DeleteBranch bool      `json:"deleteBranch,omitempty"`
 	At           time.Time `json:"at"`
+	PRWords      PRWords   `json:"prWords,omitzero"`
 }
 
 type RemoveWhenMerged struct {
@@ -21,6 +21,7 @@ type RemoveWhenMerged struct {
 	PR           int
 	DeleteBranch bool
 	At           time.Time
+	PRWords      PRWords
 }
 
 type KeepWorktree struct {
@@ -56,7 +57,7 @@ func (a *applier) applyMergeRemoval(cmd Command) error {
 		if wt.Removing {
 			return ValidationError{"the worktree is being removed already"}
 		}
-		wt.RemoveOnMerge = &MergeRemoval{By: strings.TrimSpace(c.By), Caller: c.Caller, PR: c.PR, DeleteBranch: c.DeleteBranch, At: c.At}
+		wt.RemoveOnMerge = &MergeRemoval{By: strings.TrimSpace(c.By), Caller: c.Caller, PR: c.PR, DeleteBranch: c.DeleteBranch, At: c.At, PRWords: c.PRWords}
 		a.emit(MergeRemovalChanged{c.ID})
 		return nil
 	case KeepWorktree:
@@ -96,7 +97,7 @@ func (m MergeRemoval) WaitsFor(pr MergedPR) bool {
 
 func (m MergeRemoval) WaitWords() string {
 	if m.PR > 0 {
-		return "#" + strconv.Itoa(m.PR) + " merges"
+		return m.PRWords.Ref(m.PR) + " merges"
 	}
-	return "its pull request merges"
+	return "its " + m.PRWords.PR() + " merges"
 }

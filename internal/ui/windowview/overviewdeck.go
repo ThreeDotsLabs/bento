@@ -552,7 +552,7 @@ func (d *ovDeckView) next(u *WindowView, v *OverviewView) {
 	d.moved(u, v, d.pile[0].PaneID, ovMoved)
 	v.Motion.fly(u.State().InFront(), d.CardR, d.pileR, OvStepFor, false, u.Now())
 	v.Motion.ComeFrom(d.pileR, OvStepFor, 0)
-	u.notePlaceDid(u.State().InFront(), "you skipped it with ⌘↑")
+	u.notePlaceDid(u.State().InFront(), keymap.Spell("you skipped it with ⌘↑"))
 	u.Sink().Push(core.DeckNext{})
 }
 
@@ -624,7 +624,7 @@ func (d *ovDeckView) interrupt(u *WindowView, id core.ID) {
 func (d *ovDeckView) hints(u *WindowView, v *OverviewView, out []ovHint) []ovHint {
 	back, next := keyWord(u.Hint(keymap.OverviewPrevious)), keyWord(u.Hint(keymap.OverviewNext))
 	if u.VimOn() {
-		back, next = "⌥J", "⌥K"
+		back, next = keymap.Spell("⌥J"), keymap.Spell("⌥K")
 	}
 	if d.prev != "" {
 		if s, ok := v.ShownOf(d.prev); ok {
@@ -822,7 +822,7 @@ func (d *ovDeckView) headRow(u *WindowView, gtx layout.Context, s *OvShown, ink 
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Overview.Board.dot(u, gtx, s) }),
 			kit.Hspace(9),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if u.State().Overview.Space != "" || s.Space == nil {
+				if !u.ovSeveralSpaces() || s.Space == nil {
 					return layout.Dimensions{}
 				}
 				space := u.Overview.Board.tileW(s.It.PaneID).spaceOf(s.Space.Name)

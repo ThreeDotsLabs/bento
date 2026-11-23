@@ -9,8 +9,8 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -245,7 +245,7 @@ func (u *UI) movedFileLines(x *uiview.RowView) []uiview.MergeLine {
 			lines = append(lines, uiview.FactLine("more", "", "and "+kit.Plural(len(paths)-listed, "more file", "more files")))
 			break
 		}
-		lines = append(lines, uiview.MergeLine{Id: "file:" + uiview.Itoa(i), Name: "", Text: p + " · " + kit.CmpOr(stat[p], "its change is read…"), State: github.StepInfo})
+		lines = append(lines, uiview.MergeLine{Id: "file:" + uiview.Itoa(i), Name: "", Text: p + " · " + kit.CmpOr(stat[p], "its change is read…"), State: forge.StepInfo})
 	}
 	return lines
 }

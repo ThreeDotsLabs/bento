@@ -19,7 +19,7 @@ func fieldNumberLabel(n int, query string) string {
 	if query == "" {
 		return strconv.Itoa(n)
 	}
-	return keymap.Chord{Mods: uiview.RecentNumberMods, Name: key.Name(strconv.Itoa(n))}.String()
+	return keymap.Chord{Mods: uiview.RecentNumberMods(), Name: key.Name(strconv.Itoa(n))}.String()
 }
 
 func (u *UI) RowNumber(id, label string) layout.FlexChild {
@@ -35,7 +35,7 @@ func (u *UI) RowNumber(id, label string) layout.FlexChild {
 func (u *UI) popupDigit(gtx layout.Context, e key.Event) bool {
 	p := &u.popup
 	q, ok := p.listQuery()
-	if !ok || e.Modifiers != uiview.RecentNumberMods {
+	if !ok || e.Modifiers != uiview.RecentNumberMods() {
 		return false
 	}
 	i := p.digitRow(uiview.FieldDigit(e, q))

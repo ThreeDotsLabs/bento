@@ -404,7 +404,7 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 	switch lookOf(n) {
 	case lookLine:
 		return asksheet.ResultFrame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.noticeLine(gtx, n, b) }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime/pprof"
+	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
 
 const (
@@ -74,6 +76,31 @@ type Watchdog struct {
 	pingSeq  uint64
 	pingAt   time.Time
 	recent   []reading
+	ration   dumpRation
+}
+
+const (
+	dumpGapMin = 10 * time.Second
+	dumpGapMax = 2 * time.Minute
+	dumpQuiet  = 2 * time.Minute
+)
+
+type dumpRation struct {
+	seen, last time.Time
+	gap        time.Duration
+}
+
+func (r *dumpRation) take(now time.Time) bool {
+	if r.seen.IsZero() || now.Sub(r.seen) >= dumpQuiet {
+		r.gap = 0
+	}
+	r.seen = now
+	if !r.last.IsZero() && now.Sub(r.last) < r.gap {
+		return false
+	}
+	r.last = now
+	r.gap = min(max(2*r.gap, dumpGapMin), dumpGapMax)
+	return true
 }
 
 type reading struct {
@@ -174,12 +201,18 @@ func (w *Watchdog) Check(now time.Time, late time.Duration) {
 	if now.Sub(f.cpuAt) >= duringEvery {
 		w.sampleDuring(now)
 	}
-	if f.stacks == "" && age >= firstStacks {
-		f.stacks = w.stacks()
+	if !f.looked && age >= firstStacks {
+		f.looked = true
+		if w.ration.take(now) {
+			f.stacks = w.stacks()
+		}
 		f.pressure = w.pressure()
 	}
-	if f.stacks2 == "" && age >= secondStacks {
-		f.stacks2 = w.stacks()
+	if !f.saved && age >= secondStacks {
+		f.saved = true
+		if f.stacks != "" {
+			f.stacks2 = w.stacks()
+		}
 		w.write(f.freeze(now, false))
 	}
 }
@@ -280,6 +313,7 @@ type freezing struct {
 	stacks                        string
 	stacks2                       string
 	pressure                      string
+	looked, saved                 bool
 	late                          time.Duration
 	base                          reading
 	measured                      bool
@@ -406,7 +440,7 @@ func (w *Watchdog) write(fz Freeze) {
 		name = strings.TrimSuffix(name, ".json") + unseenSuffix
 	}
 	path := filepath.Join(w.dir, name)
-	b, err := json.MarshalIndent(fz, "", "  ")
+	b, err := json.Marshal(fz)
 	if err != nil {
 		return
 	}
@@ -486,12 +520,50 @@ func ReadFreezes(fsys files.FS, dir string, names []string) []Freeze {
 	return out
 }
 
-func goroutineStacks() string {
-	var b strings.Builder
-	if p := pprof.Lookup("goroutine"); p != nil {
-		_ = p.WriteTo(&b, 2)
+func ReadFreezeHeads(fsys files.FS, dir string, names []string) []Freeze {
+	out := make([]Freeze, 0, len(names))
+	for _, n := range names {
+		for _, fz := range ReadFreezes(fsys, dir, []string{n}) {
+			out = append(out, fz.light())
+		}
 	}
-	return b.String()
+	return out
+}
+
+var dumpSize atomic.Int64
+
+const maxDump = 64 << 20
+
+func goroutineStacks() string {
+	size := max(int(dumpSize.Load())*5/4, 1<<20)
+	for {
+		buf := make([]byte, size)
+		n := runtime.Stack(buf, true)
+		if n < len(buf) || size >= maxDump {
+			dumpSize.Store(int64(n))
+			return string(buf[:n])
+		}
+		size *= 2
+	}
+}
+
+const stackHeadLines = 8
+
+func StackHead(stacks string) string {
+	end := 0
+	for range stackHeadLines {
+		i := strings.IndexByte(stacks[end:], '\n')
+		if i < 0 {
+			return strings.Clone(stacks)
+		}
+		end += i + 1
+	}
+	return strings.Clone(stacks[:end-1])
+}
+
+func (f Freeze) light() Freeze {
+	f.Stacks, f.Stacks2 = StackHead(f.Stacks), ""
+	return f
 }
 
 func DefaultFreezeDir(fsys files.FS) string {
@@ -499,5 +571,5 @@ func DefaultFreezeDir(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "freezes")
+	return osdirs.Log(home, "freezes")
 }

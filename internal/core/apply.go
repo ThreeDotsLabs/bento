@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,6 +117,28 @@ func (a *applier) apply(cmd Command) error {
 			return NotFoundError{"space", c.SpaceID}
 		}
 		sp.TaskDraft, sp.TaskDraftImages = c.Text, ImagesIn(c.Text, c.Images)
+		return nil
+	case SetTaskModel:
+		sp := a.s.space(c.SpaceID)
+		if sp == nil {
+			return NotFoundError{"space", c.SpaceID}
+		}
+		if err := CheckModel(c.Model); err != nil {
+			return ValidationError{err.Error()}
+		}
+		models := maps.Clone(sp.TaskModels)
+		if c.Model == "" {
+			delete(models, c.Kind)
+		} else {
+			if models == nil {
+				models = map[AgentKind]string{}
+			}
+			models[c.Kind] = c.Model
+		}
+		if len(models) == 0 {
+			models = nil
+		}
+		sp.TaskModels = models
 		return nil
 	case OpenFirstTab:
 		sp, wt := a.s.worktree(c.WorktreeID)
@@ -276,6 +299,15 @@ func (a *applier) apply(cmd Command) error {
 		if c.Effort != "" && kind != PaneAgent {
 			return ValidationError{"only an agent tab takes an effort"}
 		}
+		if err := CheckModel(c.Model); err != nil {
+			return ValidationError{err.Error()}
+		}
+		if c.Model != "" && kind != PaneAgent {
+			return ValidationError{"only an agent tab takes a model"}
+		}
+		if err := checkStartBudget(NewWorktree{Budget: c.Budget, Unlimited: c.Unlimited, Tab: kind}); err != nil {
+			return err
+		}
 		if c.FromOutbox != "" {
 			if kind != PaneAgent {
 				return ValidationError{"only an agent tab takes another agent's outbox"}
@@ -310,6 +342,12 @@ func (a *applier) apply(cmd Command) error {
 		}
 		if c.Effort != "" {
 			wt.Tabs[len(wt.Tabs)-1].only().Effort = c.Effort
+		}
+		if c.Model != "" {
+			wt.Tabs[len(wt.Tabs)-1].only().Model = c.Model
+		}
+		if (c.Budget > 0 || c.Unlimited) && len(a.s.Agents) > before {
+			a.startBudget(&a.s.Agents[len(a.s.Agents)-1], c.Budget, c.Unlimited)
 		}
 		return nil
 	case CloseTab:
@@ -496,6 +534,9 @@ func (a *applier) apply(cmd Command) error {
 			return nil
 		}
 		n.ID = a.s.newID("notice")
+		if a.s.DemoPlaying && !n.Until.IsZero() {
+			n.Held, n.Left = true, max(n.Until.Sub(a.now), 0)
+		}
 		a.s.Notices = append(a.s.Notices, n)
 		a.emit(NoticesChanged{})
 		return nil
@@ -935,7 +976,7 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyRun(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
-	if err := a.applySignInTab(cmd); !errors.Is(err, ErrUnknownCommand) {
+	if err := a.applySignIn(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyDeleteFiles(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -974,6 +1015,9 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applySeen(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyGitLabHosts(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyViewed(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
@@ -1002,6 +1046,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyShip(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyShipChanged(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyCards(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1106,10 +1153,16 @@ func (a *applier) apply(cmd Command) error {
 	if err := a.applyAgentRestart(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
+	if err := a.applyAgentSleep(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
 	if err := a.applyContinue(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyRerun(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyPastBento(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyShellEnd(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1328,6 +1381,12 @@ func (a *applier) newWorktree(c NewWorktree) error {
 	if c.Effort != "" && c.Tab == PaneShell {
 		return ValidationError{"only an agent tab takes an effort"}
 	}
+	if err := checkStartBudget(c); err != nil {
+		return err
+	}
+	if err := a.checkStartPicks(sp, c); err != nil {
+		return err
+	}
 	if c.Parent != "" {
 		if psp, _ := a.s.worktree(c.Parent); psp == nil || psp.ID != sp.ID {
 			return ValidationError{"the worktree it is made from is not in this space"}
@@ -1361,7 +1420,42 @@ func (a *applier) newWorktree(c NewWorktree) error {
 	}
 	a.s.FirstTabs[firstTabKey(sp.ID, branch)] = first
 	a.emit(WorktreeRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
-		Effort: c.Effort, Parent: c.Parent, FromDefault: c.FromDefault, Background: c.Background, NoTab: c.NoTab})
+		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, Background: c.Background, NoTab: c.NoTab})
+	return nil
+}
+
+func checkStartBudget(c NewWorktree) error {
+	if c.Budget == 0 && !c.Unlimited {
+		return nil
+	}
+	switch {
+	case c.Budget < 0 || c.Budget > 100:
+		return ValidationError{"A budget is between 1 and 100% of a week."}
+	case c.Budget > 0 && c.Unlimited:
+		return ValidationError{"a budget is a percent of each week or unlimited, not both"}
+	case c.Tab == PaneShell || c.NoTab:
+		return ValidationError{"only an agent tab takes a budget"}
+	}
+	return nil
+}
+
+func (a *applier) checkStartPicks(sp *Space, c NewWorktree) error {
+	if err := CheckModel(c.Model); err != nil {
+		return ValidationError{err.Error()}
+	}
+	agent := strings.TrimSpace(c.Agent)
+	if (agent != "" || c.Model != "") && (c.Tab == PaneShell || c.NoTab) {
+		return ValidationError{"only an agent tab takes an agent or a model"}
+	}
+	if agent == "" {
+		return nil
+	}
+	if strings.ContainsAny(agent, " \t/") {
+		return ValidationError{fmt.Sprintf("%q is not the word of an agent's program", agent)}
+	}
+	if sp.Sandbox.On() && !AgentRunsInSandbox(agent) {
+		return ValidationError{AgentRefusedInSandbox(a.s.AgentNameOf(agent), sp.Sandbox.Type.Name())}
+	}
 	return nil
 }
 
@@ -1492,14 +1586,35 @@ func (a *applier) openFirstTab(spaceID ID, wt *Worktree, background bool) {
 	}
 	before := len(a.s.Agents)
 	a.openTab(wt, "", PaneAgent, "", background)
-	if first.Effort != "" && len(wt.Tabs) > 0 {
-		wt.Tabs[len(wt.Tabs)-1].only().Effort = first.Effort
+	if len(wt.Tabs) > 0 && len(a.s.Agents) > before {
+		p := wt.Tabs[len(wt.Tabs)-1].only()
+		p.Effort, p.Model = first.Effort, first.Model
+		if agent := strings.TrimSpace(first.Agent); agent != "" {
+			p.AgentPick = agent
+		}
+	}
+	if (first.Budget > 0 || first.Unlimited) && len(a.s.Agents) > before {
+		a.startBudget(&a.s.Agents[len(a.s.Agents)-1], first.Budget, first.Unlimited)
 	}
 	if prompt := strings.TrimSpace(first.Prompt); prompt != "" && len(a.s.Agents) > before {
 		ag := &a.s.Agents[len(a.s.Agents)-1]
 		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Images: ImagesIn(prompt, first.Images), Created: a.now})
 		a.emit(OutboxChanged{ag.ID})
 	}
+}
+
+func (a *applier) startBudget(ag *Agent, percent int, unlimited bool) {
+	why := ""
+	if ok, w := a.s.CanBudget(ag.ID); !ok {
+		why = w
+	} else if err := a.setBudget(SetBudget{Owner: BudgetOwner{Kind: BudgetOfAgent, ID: ag.ID}, Percent: percent, Unlimited: unlimited, Quiet: true}); err != nil {
+		why = err.Error()
+	}
+	if why == "" {
+		return
+	}
+	_ = a.apply(AddNotice{Notice: Notice{Kind: UsageBudgetNotice, Info: true, PaneIDs: []ID{ag.PaneID},
+		Title: a.s.agentTitle(ag) + " starts without its budget: " + why}})
 }
 
 func firstTabKey(spaceID ID, branch string) string { return string(spaceID) + "\x00" + branch }
@@ -1980,7 +2095,7 @@ func (a *applier) setStatus(ag *Agent, to Status) {
 	a.restartTurnEnded(ag, from, to)
 	a.holdTurnEnded(ag, from, to)
 	if from == Interrupted {
-		ag.Resuming = false
+		ag.Resuming, ag.CutWaiting = false, nil
 		if a.s.Interrupted() == 0 {
 			a.dropInterruptedNotice()
 		}

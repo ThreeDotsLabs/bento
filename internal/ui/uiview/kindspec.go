@@ -2,7 +2,7 @@ package uiview
 
 import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -39,13 +39,13 @@ func (x *RowView) SecID(name, line string) string {
 }
 
 func FactLine(id, name, text string) MergeLine {
-	return MergeLine{Id: id, Name: name, Text: text, State: github.StepInfo, Max: 3}
+	return MergeLine{Id: id, Name: name, Text: text, State: forge.StepInfo, Max: 3}
 }
 
 func WarnLine(id, name, text string) MergeLine {
-	return MergeLine{Id: id, Name: name, Text: text, State: github.StepTodo, Ink: theme.Batch, Max: 3}
+	return MergeLine{Id: id, Name: name, Text: text, State: forge.StepTodo, Ink: theme.Batch, Max: 3}
 }
 
 func OkLine(id, name, text string) MergeLine {
-	return MergeLine{Id: id, Name: name, Text: text, State: github.StepOK, Max: 3}
+	return MergeLine{Id: id, Name: name, Text: text, State: forge.StepOK, Max: 3}
 }

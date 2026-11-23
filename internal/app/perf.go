@@ -14,6 +14,7 @@ const PerfTerminalPoll = time.Second
 
 type perfState struct {
 	terminals atomic.Pointer[[]perf.Terminal]
+	reading   atomic.Bool
 	next      time.Time
 	waits     startWaits
 	monitor   monitorState
@@ -37,8 +38,17 @@ func (a *App) tickPerf(now time.Time) {
 	a.followHeatSettings()
 	a.watchContainers()
 	a.Perf.SetEngineLatency(a.engineLatency())
-	list := a.liveTerminals()
-	a.perf.terminals.Store(&list)
+	if !a.perf.reading.CompareAndSwap(false, true) {
+		return
+	}
+	list, costs := a.liveTerminals()
+	a.background(func() {
+		defer a.perf.reading.Store(false)
+		for i, fill := range costs {
+			fill(&list[i])
+		}
+		a.perf.terminals.Store(&list)
+	})
 }
 
 func (a *App) nextPerfSample() (time.Time, bool) {
@@ -48,8 +58,8 @@ func (a *App) nextPerfSample() (time.Time, bool) {
 	return a.perf.next, true
 }
 
-func (a *App) liveTerminals() []perf.Terminal {
-	out := make([]perf.Terminal, 0, len(a.sessions)+1)
+func (a *App) liveTerminals() (out []perf.Terminal, costs []func(*perf.Terminal)) {
+	out = make([]perf.Terminal, 0, len(a.sessions)+1)
 	for id, s := range a.sessions {
 		if s.exited || !s.live() {
 			continue
@@ -60,17 +70,17 @@ func (a *App) liveTerminals() []perf.Terminal {
 			t.SpaceID, t.WorktreeID = string(sp.ID), string(wt.ID)
 			t.Program = paneProgram(pane, s)
 		}
-		fillTerminalCost(&t, s)
 		t.Container = a.containerOf(id)
-		out = append(out, t)
+		out, costs = append(out, t), append(costs, terminalCost(s))
 	}
-	out = append(out, a.serviceTerminals()...)
+	for _, t := range a.serviceTerminals() {
+		out, costs = append(out, t), append(costs, func(*perf.Terminal) {})
+	}
 	if s := a.conc.session; s != nil && !s.exited && s.live() {
 		t := perf.Terminal{ID: string(core.CallerConcierge), Space: "Concierge", Program: "claude"}
-		fillTerminalCost(&t, s)
-		out = append(out, t)
+		out, costs = append(out, t), append(costs, terminalCost(s))
 	}
-	return out
+	return out, costs
 }
 
 func paneProgram(pane core.Pane, s *session) string {
@@ -83,15 +93,19 @@ func paneProgram(pane core.Pane, s *session) string {
 	return string(pane.Kind)
 }
 
-func fillTerminalCost(t *perf.Terminal, s *session) {
-	if s.run != nil {
-		c := s.run.Cost()
-		t.Pid, t.EmuCPU, t.OutBytes, t.ScrollbackLines, t.Cols = c.Pid, c.Emulation, c.Output, c.ScrollbackLines, c.Cols
-		return
+func terminalCost(s *session) func(*perf.Terminal) {
+	if run := s.run; run != nil {
+		return func(t *perf.Terminal) {
+			c := run.Cost()
+			t.Pid, t.EmuCPU, t.OutBytes, t.ScrollbackLines, t.Cols = c.Pid, c.Emulation, c.Output, c.ScrollbackLines, c.Cols
+		}
 	}
-	t.Pid = s.term.Pid()
-	t.EmuCPU, t.OutBytes = s.term.Cost()
-	t.ScrollbackLines, t.Cols = s.term.Scrollback()
+	term := s.term
+	return func(t *perf.Terminal) {
+		t.Pid = term.Pid()
+		t.EmuCPU, t.OutBytes = term.Cost()
+		t.ScrollbackLines, t.Cols = term.Scrollback()
+	}
 }
 
 func (a *App) PerfEvent(now time.Time, name, detail string) {

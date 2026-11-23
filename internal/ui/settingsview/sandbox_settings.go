@@ -14,6 +14,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -755,7 +756,7 @@ func (u *SettingsView) confirmPanel(gtx layout.Context, f *SandboxForm) layout.D
 		return layout.Dimensions{}
 	}
 	for {
-		ev, has := gtx.Event(key.Filter{Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Focus: &u.Settings.Find.Ed, Name: key.NameReturn, Required: key.ModShortcut})
+		ev, has := gtx.Event(key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()}, key.Filter{Focus: &u.Settings.Find.Ed, Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !has {
 			break
 		}

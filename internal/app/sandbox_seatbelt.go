@@ -112,6 +112,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 	}
 	if kind == sandbox.KindAgent {
 		l.Effort, l.EffortFrom = paneEffort(p, cfg)
+		l.Model = p.Model
 	}
 	if s.command != "" {
 		l.Command = s.command
@@ -256,7 +257,7 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 		}
 	}
 	done = s.step("Login shell's PATH")
-	path, err := macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files}.Env(ctx, "PATH")
+	path, err := macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}.Env(ctx, "PATH")
 	done(err)
 	if err != nil || path == "" {
 		path = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -556,6 +557,11 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			}
 		}
 		m.env = append(m.env, "CLAUDE_CONFIG_DIR="+m.d.claude)
+		plugin := a.macSandboxPlugin(s.sp.ID)
+		if err := writePluginFiles(a.Files, plugin); err == nil {
+			m.reads = append(m.reads, plugin)
+			l.PluginDir = plugin
+		}
 		program := agent.ResolveClaude(a.Files)
 		if f := strings.Fields(l.Command); len(f) > 0 && strings.HasPrefix(f[0], "/") {
 			program = f[0]
@@ -566,6 +572,9 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			}
 		}
 	case sandbox.KindShell:
+		if plugin := a.macSandboxPlugin(s.sp.ID); writePluginFiles(a.Files, plugin) == nil {
+			m.reads = append(m.reads, plugin)
+		}
 		for _, rc := range []string{".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bashrc", ".bash_profile", ".profile"} {
 			m.readFiles = append(m.readFiles, filepath.Join(m.home, rc))
 		}

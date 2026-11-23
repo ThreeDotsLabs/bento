@@ -20,6 +20,7 @@ type WorkReach struct {
 	MaintainerEdits, BasePush bool
 	CanMerge                  bool
 	Rules                     string
+	PRWords                   PRWords
 }
 
 type RemoteReach struct {
@@ -81,13 +82,16 @@ func WhereWorkGoes(w WorkReach) []RowFact {
 
 func (w WorkReach) task(agent string) (RowFact, bool) {
 	f := RowFact{Kind: FactTask}
-	pr := "#" + itoa(w.PR)
+	pr, short, aShort := w.PRWords.Ref(w.PR), w.PRWords.Short(), w.PRWords.AShort()
 	switch {
 	case w.Host != "":
 		f.Text, f.Warn = w.Host+" isn't supported yet: "+agent+" can commit and push there, with no pull request.", true
 		return f, false
 	case !w.SignedIn:
-		f.Text, f.Warn, f.Offer = "Not signed in to GitHub: bento can't tell where "+agent+" could push.", true, OfferSignIn
+		f.Text, f.Warn = "Not signed in to "+w.PRWords.SiteName()+": bento can't tell where "+agent+" could push.", true
+		if w.PRWords.SiteName() == GitHubPRWords.Site {
+			f.Offer = OfferSignIn
+		}
 		return f, false
 	case w.PR > 0 && w.headReachable():
 		switch {
@@ -106,9 +110,9 @@ func (w WorkReach) task(agent string) (RowFact, bool) {
 		if w.BasePush && !w.MaintainerEdits {
 			why = w.HeadRepo + " doesn't allow edits by maintainers"
 		}
-		instead := agent + " can push to a fork of yours and open a PR into theirs."
+		instead := agent + " can push to a fork of yours and open " + aShort + " into theirs."
 		if fork := w.fork(); fork != "" {
-			instead = agent + " can push to your fork, " + fork + ", and open a PR into theirs."
+			instead = agent + " can push to your fork, " + fork + ", and open " + aShort + " into theirs."
 		}
 		f.Text, f.Warn = "No push can update "+pr+": "+why+"; "+instead, true
 		return f, false
@@ -120,15 +124,15 @@ func (w WorkReach) task(agent string) (RowFact, bool) {
 	base, baseOK := w.remoteFor(w.Repo)
 	switch {
 	case baseOK && base.Pushes && w.CanMerge:
-		f.Text = agent + " can push a new branch to " + w.Repo + ", open the PR and merge it" + rules + "."
+		f.Text = agent + " can push a new branch to " + w.Repo + ", open the " + short + " and merge it" + rules + "."
 	case baseOK && base.Pushes:
-		f.Text = agent + " can push a new branch to " + w.Repo + " and open the PR; its maintainers merge it."
+		f.Text = agent + " can push a new branch to " + w.Repo + " and open the " + short + "; its maintainers merge it."
 	case w.fork() != "":
-		f.Text = agent + " can push a new branch to your fork, " + w.fork() + ", and open a PR into " + w.Repo + "."
+		f.Text = agent + " can push a new branch to your fork, " + w.fork() + ", and open " + aShort + " into " + w.Repo + "."
 	case w.Untried != "" && w.BasePush && w.CanMerge:
-		f.Text = agent + " could push a new branch to " + w.Repo + ", open the PR and merge it" + rules + ": a push is tried " + w.Untried + "."
+		f.Text = agent + " could push a new branch to " + w.Repo + ", open the " + short + " and merge it" + rules + ": a push is tried " + w.Untried + "."
 	case w.Untried != "" && w.BasePush:
-		f.Text = agent + " could push a new branch to " + w.Repo + " and open the PR: a push is tried " + w.Untried + "."
+		f.Text = agent + " could push a new branch to " + w.Repo + " and open the " + short + ": a push is tried " + w.Untried + "."
 	case w.Untried != "":
 		f.Text = "bento tries where " + agent + " could push " + w.Untried + "."
 		return f, true
@@ -140,7 +144,7 @@ func (w WorkReach) task(agent string) (RowFact, bool) {
 				break
 			}
 		}
-		f.Text, f.Warn = "No push from here can reach GitHub: "+why+". "+agent+" can still commit here.", true
+		f.Text, f.Warn = "No push from here can reach "+w.PRWords.SiteName()+": "+why+". "+agent+" can still commit here.", true
 		return f, false
 	}
 	return f, true
@@ -150,7 +154,7 @@ func (w WorkReach) places(ok bool) []RowFact {
 	var out []RowFact
 	headDone := false
 	if w.PR > 0 && w.CrossRepo && w.HeadRepo != "" {
-		f := RowFact{Kind: FactPlace, Place: w.HeadRepo + ":" + w.HeadBranch, Text: "updates #" + itoa(w.PR)}
+		f := RowFact{Kind: FactPlace, Place: w.HeadRepo + ":" + w.HeadBranch, Text: "updates " + w.PRWords.Ref(w.PR)}
 		r, named := w.remoteFor(w.HeadRepo)
 		if named {
 			f.Place = r.Name + "/" + w.HeadBranch
@@ -162,7 +166,7 @@ func (w WorkReach) places(ok bool) []RowFact {
 			f.Text += ", after Add Remote above"
 		}
 		if !w.headReachable() {
-			f.Text = "would update #" + itoa(w.PR) + ", but " + w.headWhy()
+			f.Text = "would update " + w.PRWords.Ref(w.PR) + ", but " + w.headWhy()
 			f.Warn = !ok
 			f.No = ok
 		}
@@ -182,12 +186,12 @@ func (w WorkReach) places(ok bool) []RowFact {
 		case r.Pushes && strings.EqualFold(r.Repo, w.Repo):
 			f.Text = "a new branch there"
 			if w.PR == 0 && w.CanMerge {
-				f.Text += " · the PR and the merge there"
+				f.Text += " · the " + w.PRWords.Short() + " and the merge there"
 			} else if w.PR == 0 {
-				f.Text += " · a PR there"
+				f.Text += " · " + w.PRWords.AShort() + " there"
 			}
 		case r.Pushes && w.yours(r.Repo):
-			f.Text = "a new branch on your fork · a PR into " + w.Repo
+			f.Text = "a new branch on your fork · " + w.PRWords.AShort() + " into " + w.Repo
 		case r.Pushes:
 			f.Text = "a new branch there"
 		case strings.Contains(r.Why, "no write access"):

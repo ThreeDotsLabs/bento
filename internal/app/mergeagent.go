@@ -30,14 +30,29 @@ func (a *App) mergeWithAgent(now time.Time, wtID core.ID) {
 	if _, running := a.State.RunningUpdate(wtID); running {
 		return
 	}
-	dir := expandHome(a.Files, wt.Path)
 	a.fresh.mu.Lock()
 	fr := a.fresh.wt(wtID).f
 	a.fresh.mu.Unlock()
-	base := fr.Base
-	if base == "" {
-		base = a.Worktrees.DefaultBranch(dir)
+	if fr.Base != "" {
+		a.mergeWithAgentOn(now, wtID, fr)
+		return
 	}
+	a.withDefaultBranch(sp.ID, expandHome(a.Files, wt.Path), func(base string) {
+		fr.Base = base
+		a.mergeWithAgentOn(a.now(), wtID, fr)
+	})
+}
+
+func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness) {
+	sp, wt, ok := a.worktreeOf(wtID)
+	if !ok {
+		return
+	}
+	if _, running := a.State.RunningUpdate(wtID); running {
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	base := fr.Base
 	ref := fr.Ref
 	if ref == "" {
 		ref = "origin/" + base

@@ -1,6 +1,7 @@
 package settingsview
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -76,6 +77,17 @@ func (u *SettingsView) generalRows(b *PageRows) {
 		"claude, codex: not the session.")
 
 	u.agentsPanelRows(b)
+
+	b.Group("sleep", "Idle agents", nil)
+	sleep := []popItem{
+		{id: "never", words: "Never"},
+		{id: "30m", words: "30 minutes"},
+		{id: "1h", words: "1 hour"},
+		{id: "4h", words: "4 hours"},
+		{id: "24h", words: "1 day"},
+	}
+	b.Row(u.macRow("agents.sleep_after", LookRow{ID: "settings:sleep-after", Label: "Idle agents sleep after", Control: u.enumPopUp("settings:sleep-after", &s.sleepAfter, sleep)}),
+		fmt.Sprintf("While more than %d agents run (a third of this Mac's memory in GB) or macOS says memory is short, an agent idle off screen this long has its process ended, its sandbox's container with it, the longest idle first. Its tab keeps its last screen; a key typed into it or a prompt sent to it wakes it, its conversation resumed. One that works, asks, or left something running never sleeps. A launch leaves such agents asleep. Never: every agent runs, and all of them start at a launch.", keepAwake()))
 
 	b.Group("restart", "After bento restarts", nil)
 	after := []popItem{

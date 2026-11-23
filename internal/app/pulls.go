@@ -15,7 +15,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/gitlab"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -32,28 +34,28 @@ const (
 
 type GitHubConfig struct {
 	API, Web, Uploads string
-	FindToken         func(host string) (string, github.TokenSource)
+	FindToken         func(host string) (string, forge.TokenSource)
 	Keychain          github.Keychain
-	RepoOf            func(dir string) (github.Repo, error)
-	RemoteRepo        func(dir, remote string) (github.Repo, error)
-	CloneURL          func(repo github.Repo) string
+	RepoOf            func(dir string) (forge.Repo, error)
+	RemoteRepo        func(dir, remote string) (forge.Repo, error)
+	CloneURL          func(repo forge.Repo) string
 	OpenURL           func(url string) error
 	HTTP              *http.Client
-	Client            func(token string) github.API
+	Client            func(token string) forge.API
 	MergePoll         time.Duration
 	LoginPoll         time.Duration
 }
 
 type (
-	AuthState    = github.AuthState
-	PRList       = github.PRList
-	CreatePRInfo = github.CreatePRInfo
+	AuthState    = forge.AuthState
+	PRList       = forge.PRList
+	CreatePRInfo = forge.CreatePRInfo
 )
 
 type prEntry struct {
-	detail      github.Detail
-	read        github.Detail
-	sent        []github.Sent
+	detail      forge.Detail
+	read        forge.Detail
+	sent        []forge.Sent
 	loaded      bool
 	loading     bool
 	again       bool
@@ -78,11 +80,12 @@ type spacePulls struct {
 	loading                                   bool
 	again                                     bool
 	byNumber                                  map[int]*prEntry
+	host                                      string
 	hot                                       bool
 	reviewers                                 []string
 	reviewersK                                bool
 	defaults                                  map[core.ID]*prDefaults
-	merged                                    []github.PR
+	merged                                    []forge.PR
 	mergedErr                                 string
 	mergedWanted, mergedLoaded, mergedLoading bool
 }
@@ -103,6 +106,7 @@ type pullsCache struct {
 	token    string
 	checking bool
 	loginGen int
+	hosts    map[string]*hostSignIn
 	creating map[core.ID]*prCreateRun
 }
 
@@ -127,25 +131,25 @@ func (s *spacePulls) entry(n int) *prEntry {
 	return e
 }
 
-func (a *App) client(token string) github.API {
+func (a *App) client(token string) forge.API {
 	if a.GitHub.Client != nil {
 		return a.GitHub.Client(token)
 	}
 	return &github.Client{Token: token, API: a.GitHub.API, Web: a.GitHub.Web, Uploads: a.GitHub.Uploads, HTTP: a.GitHub.HTTP}
 }
 
-func (a *App) repoOf(dir string) (github.Repo, error) {
+func (a *App) repoOf(dir string) (forge.Repo, error) {
 	if a.GitHub.RepoOf != nil {
 		return a.GitHub.RepoOf(dir)
 	}
 	if !worktree.GitAt(a.Files, dir) {
-		return github.Repo{}, errors.New(dir + " has no git")
+		return forge.Repo{}, errors.New(dir + " has no git")
 	}
 	u, err := a.remoteURLOf(dir, "origin")
 	if err != nil {
-		return github.Repo{}, fmt.Errorf("no origin remote in %s", dir)
+		return forge.Repo{}, fmt.Errorf("no origin remote in %s", dir)
 	}
-	return github.ParseRemote(u)
+	return a.parseRemote(u)
 }
 
 func (a *App) GitHubAuth() AuthState {
@@ -165,7 +169,7 @@ func (a *App) GitHubAuth() AuthState {
 func (a *App) checkToken() {
 	find := a.GitHub.FindToken
 	if find == nil {
-		find = func(host string) (string, github.TokenSource) { return github.FindToken(a.Files, host) }
+		find = func(host string) (string, forge.TokenSource) { return github.FindToken(a.Files, host) }
 	}
 	a.background(func() {
 		tok, src := find("github.com")
@@ -182,7 +186,7 @@ func (a *App) checkToken() {
 			st := AuthState{Checked: true, Source: src, Login: login}
 			switch {
 			case tok == "":
-			case err != nil && errors.Is(err, github.ErrUnauthorized):
+			case err != nil && errors.Is(err, forge.ErrUnauthorized):
 				st.Err = "The " + string(src) + " token was rejected. Sign in again."
 				tok = ""
 			case err != nil:
@@ -236,11 +240,11 @@ func (a *App) login(now time.Time) {
 	})
 }
 
-func (a *App) pollLogin(gen int, c github.API, dc github.DeviceCode) {
+func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 	deadline := a.now().Add(time.Duration(dc.ExpiresIn) * time.Second)
 	interval := dc.Interval
 	for a.now().Before(deadline) {
-		every := github.Interval(interval)
+		every := forge.Interval(interval)
 		if a.GitHub.LoginPoll > 0 {
 			every = a.GitHub.LoginPoll
 		}
@@ -255,7 +259,7 @@ func (a *App) pollLogin(gen int, c github.API, dc github.DeviceCode) {
 		tok, iv, err := c.PollDeviceFlow(ctx, dc)
 		cancel()
 		interval = iv
-		if errors.Is(err, github.ErrPending) {
+		if errors.Is(err, forge.ErrPending) {
 			continue
 		}
 		var login string
@@ -279,7 +283,7 @@ func (a *App) pollLogin(gen int, c github.API, dc github.DeviceCode) {
 				a.pulls.mu.Unlock()
 				return
 			}
-			a.pulls.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: github.SourceKeychain}
+			a.pulls.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
 			if err != nil {
 				a.pulls.auth.Err = err.Error()
 			}
@@ -296,7 +300,7 @@ func (a *App) pollLogin(gen int, c github.API, dc github.DeviceCode) {
 		a.pulls.mu.Lock()
 		if gen == a.pulls.loginGen {
 			a.pulls.auth.Device = nil
-			a.pulls.auth.Err = loginError(github.ErrExpired)
+			a.pulls.auth.Err = loginError(forge.ErrExpired)
 		}
 		a.pulls.mu.Unlock()
 	})
@@ -304,9 +308,9 @@ func (a *App) pollLogin(gen int, c github.API, dc github.DeviceCode) {
 
 func loginError(err error) string {
 	switch {
-	case errors.Is(err, github.ErrDenied):
+	case errors.Is(err, forge.ErrDenied):
 		return "The login was cancelled on GitHub."
-	case errors.Is(err, github.ErrExpired):
+	case errors.Is(err, forge.ErrExpired):
 		return "The code expired. Start the login again."
 	}
 	return "Login failed: " + err.Error()
@@ -330,9 +334,9 @@ func (a *App) logout(now time.Time) {
 	a.apply(now, core.SetPRWaits{})
 	_ = a.GitHub.Keychain.Delete("github.com")
 	switch src {
-	case github.SourceGH:
+	case forge.SourceGH:
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Signed out here", Body: "The token came from gh; run `gh auth logout` to forget it there. The app will use it again after a restart."}})
-	case github.SourceEnv:
+	case forge.SourceEnv:
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Signed out here", Body: "The token came from GH_TOKEN or GITHUB_TOKEN; unset it to stay signed out after a restart."}})
 	}
 }
@@ -349,7 +353,7 @@ func (a *App) PullRequests(wt core.ID) (PRList, bool) {
 	a.pulls.mu.Lock()
 	s := a.pulls.space(sp.ID)
 	list, loaded := s.list, s.loaded
-	start := !s.loaded && !s.loading && a.pulls.token != ""
+	start := !s.loaded && !s.loading && a.mayReadLocked(s.host)
 	a.pulls.mu.Unlock()
 	if start {
 		a.refreshPulls(sp.ID)
@@ -357,23 +361,23 @@ func (a *App) PullRequests(wt core.ID) (PRList, bool) {
 	return list, loaded
 }
 
-func (a *App) PRForBranch(wt core.ID) (github.PR, bool) {
+func (a *App) PRForBranch(wt core.ID) (forge.PR, bool) {
 	sp, w, ok := a.spaceOfWorktree(wt)
 	if !ok {
-		return github.PR{}, false
+		return forge.PR{}, false
 	}
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
 	s, ok := a.pulls.bySpace[sp.ID]
 	if !ok {
-		return github.PR{}, false
+		return forge.PR{}, false
 	}
 	for _, pr := range s.list.PRs {
 		if pr.HeadRef == w.Branch {
 			return pr, true
 		}
 	}
-	return github.PR{}, false
+	return forge.PR{}, false
 }
 
 func (a *App) refreshAllPulls() {
@@ -398,7 +402,7 @@ func (a *App) refreshPulls(spaceID core.ID) {
 		return
 	}
 	token := a.pulls.token
-	if token == "" {
+	if !a.mayReadLocked(s.host) {
 		a.pulls.mu.Unlock()
 		return
 	}
@@ -413,18 +417,22 @@ func (a *App) refreshPulls(spaceID core.ID) {
 		var news *prRead
 		repo, err := a.repoOf(dir)
 		if err == nil {
+			if token = a.tokenOr(repo.Host, token); token == "" {
+				a.post(func() { a.pullsUnread(spaceID, repo) })
+				return
+			}
 			list.Repo = repo
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			list.Info, list.PRs, list.Viewer, err = a.client(token).ListPRs(ctx, repo)
+			list.Info, list.PRs, list.Viewer, err = a.hostClient(repo, token).ListPRs(ctx, repo)
 			if err == nil {
-				gradeChecks(ctx, a.client(token), repo, list.PRs)
-				news = readPRNews(ctx, a.client(token), repo, mem, list)
+				gradeChecks(ctx, a.hostClient(repo, token), repo, list.PRs)
+				news = readPRNews(ctx, a.hostClient(repo, token), repo, mem, list)
 			}
 			cancel()
 		}
 		if err != nil {
 			list.Err = err.Error()
-			var ge *github.Error
+			var ge *forge.Error
 			if errors.As(err, &ge) && ge.SAML {
 				list.SAML = true
 				list.SSOURL = ge.SSOURL
@@ -437,7 +445,7 @@ func (a *App) refreshPulls(spaceID core.ID) {
 	})
 }
 
-func readPRNews(ctx context.Context, c github.API, repo github.Repo, mem core.PRSpaceMemory, list PRList) *prRead {
+func readPRNews(ctx context.Context, c forge.API, repo forge.Repo, mem core.PRSpaceMemory, list PRList) *prRead {
 	r := &prRead{now: list.ReadAt, viewer: list.Viewer, open: list.PRs, head: list.Info.DefaultHead, branch: list.Info.DefaultBranch, repoURL: repo.URL()}
 	activity, outcomes := prPlan(mem, list.PRs, list.Viewer)
 	if len(activity) > 0 {
@@ -449,7 +457,7 @@ func readPRNews(ctx context.Context, c github.API, repo github.Repo, mem core.PR
 	return r
 }
 
-func gradeChecks(ctx context.Context, c github.API, repo github.Repo, prs []github.PR) {
+func gradeChecks(ctx context.Context, c forge.API, repo forge.Repo, prs []forge.PR) {
 	var failing []int
 	for _, pr := range prs {
 		if pr.Checks == "FAILURE" || pr.Checks == "ERROR" {
@@ -470,7 +478,7 @@ func gradeChecks(ctx context.Context, c github.API, repo github.Repo, prs []gith
 	}
 	for i := range prs {
 		if cs, ok := graded[prs[i].Number]; ok {
-			github.GradeChecks(&prs[i], cs)
+			forge.GradeChecks(&prs[i], cs)
 		}
 	}
 }
@@ -491,8 +499,23 @@ func (a *App) pullsRead(spaceID core.ID, list PRList, err error, news *prRead) {
 	} else {
 		s.list, s.loaded = list, true
 	}
-	unauthorized := errors.Is(err, github.ErrUnauthorized)
-	if unauthorized {
+	if list.Repo.Host != "" {
+		s.host = list.Repo.Host
+	}
+	unauthorized := errors.Is(err, forge.ErrUnauthorized)
+	relook := ""
+	switch {
+	case unauthorized && a.otherHost(list.Repo.Host):
+		h := a.pulls.host(list.Repo.Host)
+		if h.auth.Source == gitlab.SourceGlab && !h.relooked {
+			h.token, h.auth, h.relooked = "", AuthState{}, true
+			relook = list.Repo.Host
+			break
+		}
+		h.token, h.auth = "", AuthState{Checked: true, Err: list.Repo.Host + " rejected the token."}
+	case err == nil && a.otherHost(list.Repo.Host):
+		a.pulls.host(list.Repo.Host).relooked = false
+	case unauthorized:
 		a.pulls.token = ""
 		a.pulls.auth = AuthState{Checked: true, Err: "GitHub rejected the token. Sign in again."}
 	}
@@ -503,6 +526,9 @@ func (a *App) pullsRead(spaceID core.ID, list PRList, err error, news *prRead) {
 		}
 	}
 	a.pulls.mu.Unlock()
+	if relook != "" {
+		_ = a.tokenFor(relook)
+	}
 	if err == nil {
 		a.setPRWaits(spaceID, list.PRs)
 		open := map[string]int{}
@@ -543,7 +569,7 @@ func (a *App) pullsRead(spaceID core.ID, list PRList, err error, news *prRead) {
 	}
 }
 
-func (a *App) MergedPRs(wt core.ID) (prs []github.PR, errText string, loaded bool) {
+func (a *App) MergedPRs(wt core.ID) (prs []forge.PR, errText string, loaded bool) {
 	sp, _, ok := a.spaceOfWorktree(wt)
 	if !ok {
 		return nil, "", false
@@ -552,7 +578,7 @@ func (a *App) MergedPRs(wt core.ID) (prs []github.PR, errText string, loaded boo
 	s := a.pulls.space(sp.ID)
 	s.mergedWanted = true
 	prs, errText, loaded = s.merged, s.mergedErr, s.mergedLoaded
-	start := !s.mergedLoaded && !s.mergedLoading && a.pulls.token != ""
+	start := !s.mergedLoaded && !s.mergedLoading && a.tokenLocked(s.host) != ""
 	a.pulls.mu.Unlock()
 	if start {
 		a.readMerged(sp.ID)
@@ -570,7 +596,7 @@ func (a *App) readMerged(spaceID core.ID) {
 	}
 	a.pulls.mu.Lock()
 	s := a.pulls.space(spaceID)
-	token := a.pulls.token
+	token := a.tokenLocked(s.host)
 	if s.mergedLoading || token == "" {
 		a.pulls.mu.Unlock()
 		return
@@ -578,13 +604,13 @@ func (a *App) readMerged(spaceID core.ID) {
 	s.mergedLoading = true
 	a.pulls.mu.Unlock()
 	dir := expandHome(a.Files, sp.Path)
-	since := a.now().Add(-github.MergedFor)
+	since := a.now().Add(-forge.MergedFor)
 	a.background(func() {
-		var prs []github.PR
+		var prs []forge.PR
 		repo, err := a.repoOf(dir)
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			prs, err = a.client(token).RecentlyMerged(ctx, repo, since)
+			prs, err = a.hostClient(repo, token).RecentlyMerged(ctx, repo, since)
 			cancel()
 		}
 		a.post(func() {
@@ -616,7 +642,7 @@ func (a *App) prSettled(spaceID core.ID, heads map[string]bool, now time.Time) {
 	}
 }
 
-func (a *App) setPRWaits(spaceID core.ID, prs []github.PR) {
+func (a *App) setPRWaits(spaceID core.ID, prs []forge.PR) {
 	sp, ok := a.State.Space(spaceID)
 	if !ok {
 		return
@@ -627,21 +653,21 @@ func (a *App) setPRWaits(spaceID core.ID, prs []github.PR) {
 			if pr.HeadRef != w.Branch || !pr.Open() {
 				continue
 			}
-			waits[w.ID] = prWaitOf(pr)
+			waits[w.ID] = prWaitOf(pr, a.spaceWords(spaceID))
 			break
 		}
 	}
 	a.apply(a.now(), core.SetPRWaits{SpaceID: spaceID, Waits: waits})
 }
 
-func prWaitOf(pr github.PR) core.PRWait {
-	w := core.PRWait{Number: pr.Number, Title: pr.Title, Head: pr.HeadOID}
+func prWaitOf(pr forge.PR, words forge.Words) core.PRWait {
+	w := core.PRWait{Number: pr.Number, Title: pr.Title, Head: pr.HeadOID, PRWords: coreWords(words)}
 	w.Failed, w.ChecksUnread = pr.WaitFailed()
 	w.Weak = pr.WaitWeak()
 	return w
 }
 
-func (a *App) prWaitFromDetail(spaceID core.ID, d github.Detail) {
+func (a *App) prWaitFromDetail(spaceID core.ID, d forge.Detail) {
 	sp, ok := a.State.Space(spaceID)
 	if !ok || !d.PR.Open() {
 		return
@@ -654,7 +680,7 @@ func (a *App) prWaitFromDetail(spaceID core.ID, d github.Detail) {
 			continue
 		}
 		if w.Branch == d.PR.HeadRef && was.Number == d.PR.Number {
-			was, changed = prWaitOf(d.PR), true
+			was, changed = prWaitOf(d.PR, a.spaceWords(spaceID)), true
 		}
 		waits[w.ID] = was
 	}
@@ -677,15 +703,15 @@ func (a *App) openPRWorktrees(spaceID core.ID) []core.Worktree {
 	return out
 }
 
-func (a *App) PRDetail(wt core.ID, number int) (github.Detail, bool) {
+func (a *App) PRDetail(wt core.ID, number int) (forge.Detail, bool) {
 	sp, _, ok := a.spaceOfWorktree(wt)
 	if !ok || number <= 0 {
-		return github.Detail{}, false
+		return forge.Detail{}, false
 	}
 	a.pulls.mu.Lock()
 	e := a.pulls.space(sp.ID).entry(number)
 	d, loaded := e.detail, e.loaded
-	start := !e.loaded && !e.loading && e.err == "" && a.pulls.token != ""
+	start := !e.loaded && !e.loading && e.err == "" && a.tokenLocked(a.pulls.space(sp.ID).host) != ""
 	a.pulls.mu.Unlock()
 	if start {
 		a.refreshPRDetail(wt, number)
@@ -693,19 +719,19 @@ func (a *App) PRDetail(wt core.ID, number int) (github.Detail, bool) {
 	return d, loaded
 }
 
-func (a *App) PRDetailRead(wt core.ID, number int) github.DetailRead {
+func (a *App) PRDetailRead(wt core.ID, number int) forge.DetailRead {
 	sp, _, ok := a.spaceOfWorktree(wt)
 	if !ok {
-		return github.DetailRead{}
+		return forge.DetailRead{}
 	}
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
 	e := a.pulls.space(sp.ID).entry(number)
-	return github.DetailRead{At: e.readAt, Reading: e.loading, Err: e.err}
+	return forge.DetailRead{At: e.readAt, Reading: e.loading, Err: e.err}
 }
 
-func detailPollOf(d github.Detail) time.Duration {
-	if github.StandingOf(d).Unsettled {
+func detailPollOf(d forge.Detail) time.Duration {
+	if forge.StandingOf(d).Unsettled {
 		return PRDetailHotPoll
 	}
 	return PRDetailPoll
@@ -750,7 +776,7 @@ func (a *App) refreshPRDetail(wt core.ID, number int) {
 	a.pulls.mu.Lock()
 	s := a.pulls.space(sp.ID)
 	e := s.entry(number)
-	token := a.pulls.token
+	token := a.tokenLocked(s.host)
 	if token == "" {
 		a.pulls.mu.Unlock()
 		return
@@ -769,10 +795,13 @@ func (a *App) refreshPRDetail(wt core.ID, number int) {
 		if repo.Name == "" {
 			repo, err = a.repoOf(dir)
 		}
-		var d github.Detail
+		var d forge.Detail
 		if err == nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			d, err = a.client(token).PRDetail(ctx, repo, number)
+			d, err = a.hostClient(repo, token).PRDetail(ctx, repo, number)
+			if err == nil && a.otherHost(repo.Host) {
+				failedLogs(ctx, a.hostClient(repo, token), repo, d.Checks)
+			}
 			cancel()
 		}
 		a.post(func() {
@@ -786,7 +815,7 @@ func (a *App) refreshPRDetail(wt core.ID, number int) {
 			} else {
 				e.err = ""
 				e.read, e.loaded, e.readAt = d, true, a.now()
-				e.detail, e.sent = github.Overlay(d, e.sent)
+				e.detail, e.sent = forge.Overlay(d, e.sent)
 			}
 			stale := err == nil && e.changesFor != d.PR.HeadOID
 			a.pulls.mu.Unlock()
@@ -807,14 +836,14 @@ func (a *App) refreshPRDetail(wt core.ID, number int) {
 	})
 }
 
-func (a *App) prSent(spaceID core.ID, number int, s github.Sent) {
+func (a *App) prSent(spaceID core.ID, number int, s forge.Sent) {
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
 	e := a.pulls.space(spaceID).entry(number)
 	if !e.loaded {
 		return
 	}
-	e.detail, e.sent = github.Overlay(e.read, append(e.sent, s))
+	e.detail, e.sent = forge.Overlay(e.read, append(e.sent, s))
 }
 
 func (a *App) prSubmitted(spaceID core.ID, number int) {
@@ -824,7 +853,7 @@ func (a *App) prSubmitted(spaceID core.ID, number int) {
 	if !e.loaded || len(e.sent) == 0 {
 		return
 	}
-	e.detail, e.sent = github.Overlay(e.read, github.Submitted(e.sent))
+	e.detail, e.sent = forge.Overlay(e.read, forge.Submitted(e.sent))
 }
 
 func (a *App) PRChanges(wt core.ID, number int) (gitdiff.Changes, bool) {
@@ -859,6 +888,7 @@ func (a *App) readPRChanges(wt core.ID, number int, base, headOID string) {
 	}
 	a.pulls.mu.Lock()
 	e := a.pulls.space(sp.ID).entry(number)
+	repo := a.pulls.space(sp.ID).list.Repo
 	if e.changesBusy {
 		a.pulls.mu.Unlock()
 		return
@@ -870,7 +900,7 @@ func (a *App) readPRChanges(wt core.ID, number int, base, headOID string) {
 	a.background(func() {
 		setup := rules.withSpace(a.Files, sp.Path)
 		ctx, r := context.Background(), a.gitAt(dir)
-		baseRef, headRef, err := gitdiff.FetchPR(ctx, r, number, base, headOID)
+		baseRef, headRef, err := gitdiff.FetchPR(ctx, r, number, a.headRef(repo, number), base, headOID)
 		var ch gitdiff.Changes
 		var ins review.Insights
 		var in *rankInput
@@ -882,11 +912,12 @@ func (a *App) readPRChanges(wt core.ID, number int, base, headOID string) {
 			ins = in.rank(setup)
 		}
 		a.post(func() {
+			pr := a.spaceWords(sp.ID).PR
 			a.pulls.mu.Lock()
 			e := a.pulls.space(sp.ID).entry(number)
 			e.changesBusy = false
 			if err != nil {
-				e.err = "Could not read the pull request's diff: " + err.Error()
+				e.err = "Could not read the " + pr + "'s diff: " + err.Error()
 			} else {
 				e.base, e.head = baseRef, headRef
 				e.changes, e.changesOK, e.changesFor = ch, true, headOID
@@ -1052,10 +1083,10 @@ func (a *App) shippedPRInFront() int {
 }
 
 func (a *App) listDue(sp core.Space, now time.Time) bool {
-	if a.pulls.token == "" || len(sp.Worktrees) == 0 {
+	s := a.pulls.space(sp.ID)
+	if !a.mayReadLocked(s.host) || len(sp.Worktrees) == 0 {
 		return false
 	}
-	s := a.pulls.space(sp.ID)
 	return !s.loading && (!s.loaded || now.Sub(s.list.ReadAt) >= a.pollOf(s))
 }
 
@@ -1072,7 +1103,7 @@ func (a *App) nextPullsPoll() (time.Time, bool) {
 	}
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
-	if a.pulls.token == "" {
+	if !a.anyTokenLocked() {
 		return time.Time{}, false
 	}
 	var t time.Time
@@ -1139,26 +1170,27 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 		return
 	}
 	a.pulls.mu.Lock()
-	token := a.pulls.token
 	s := a.pulls.space(sp.ID)
+	token := a.tokenLocked(s.host)
 	repo := s.list.Repo
 	e := s.entry(act.Number)
 	d := e.detail
 	info := s.list.Info
 	a.pulls.mu.Unlock()
+	w := a.repoWords(repo)
 	if token == "" {
-		a.refuse(act, "not signed in to GitHub")
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not signed in to GitHub", Open: core.GitHubLogin{}, OpenLabel: core.GitHubSignInLabel}})
-		finish(errors.New("not signed in to GitHub"))
+		a.refuse(act, a.notSignedIn(repo.Host))
+		a.apply(now, core.AddNotice{Notice: a.signInNotice(repo.Host)})
+		finish(errors.New(a.notSignedIn(repo.Host)))
 		return
 	}
 	if d.PR.ID == "" && act.Kind != core.PRStackWith {
-		a.refuse(act, "the pull request is still loading")
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The pull request is still loading", Body: "Try again in a moment."}})
-		finish(fmt.Errorf("pull request #%d is still loading; read it first", act.Number))
+		a.refuse(act, "the "+w.PR+" is still loading")
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The " + w.PR + " is still loading", Body: "Try again in a moment."}})
+		finish(fmt.Errorf("%s %s is still loading; read it first", w.PR, w.Ref(act.Number)))
 		return
 	}
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	busy := a.startBusy(act)
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -1180,11 +1212,11 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 				reviewID, err = c.StartReview(ctx, d.PR.ID)
 			}
 		}
-		var sent *github.Sent
+		var sent *forge.Sent
 		if err == nil {
 			switch act.Kind {
 			case core.PRComment:
-				sent = &github.Sent{Body: body}
+				sent = &forge.Sent{Body: body}
 				if act.Path == "" {
 					sent.ID, err = c.Comment(ctx, d.PR.ID, body)
 				} else {
@@ -1192,7 +1224,7 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 					sent.ID, err = c.ReviewComment(ctx, d.PR.ID, reviewID, act.Path, act.Line, act.StartLine, side, body)
 				}
 			case core.PRReply:
-				sent = &github.Sent{Body: body, ThreadID: act.ThreadID}
+				sent = &forge.Sent{Body: body, ThreadID: act.ThreadID}
 				sent.ID, err = c.Reply(ctx, act.ThreadID, reviewID, body)
 			case core.PRResolve:
 				err = c.Resolve(ctx, act.ThreadID, act.Resolved)
@@ -1200,42 +1232,42 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 				_, err = c.StartReview(ctx, d.PR.ID)
 			case core.PRApprove:
 				err = c.SubmitReview(ctx, d.PR.ID, d.PendingReview, "APPROVE", body)
-				done = fmt.Sprintf("Approved #%d", act.Number)
+				done = "Approved " + w.Ref(act.Number)
 			case core.PRRequestChanges:
 				err = c.SubmitReview(ctx, d.PR.ID, d.PendingReview, "REQUEST_CHANGES", body)
-				done = fmt.Sprintf("Requested changes on #%d", act.Number)
+				done = "Requested changes on " + w.Ref(act.Number)
 			case core.PRSubmitComment:
 				err = c.SubmitReview(ctx, d.PR.ID, d.PendingReview, "COMMENT", body)
-				done = fmt.Sprintf("Review submitted on #%d", act.Number)
+				done = "Review submitted on " + w.Ref(act.Number)
 			case core.PRReady:
 				err = c.ReadyForReview(ctx, d.PR.ID)
-				done = fmt.Sprintf("#%d is ready for review", act.Number)
+				done = w.Ref(act.Number) + " is ready for review"
 			case core.PRToDraft:
 				err = c.ConvertToDraft(ctx, d.PR.ID)
-				done = fmt.Sprintf("#%d is a draft again", act.Number)
+				done = w.Ref(act.Number) + " is a draft again"
 			case core.PRMerge:
 				done, err = a.mergePR(ctx, c, repo, d, act, info)
 			case core.PRAutoMerge:
 				err = c.EnableAutoMerge(ctx, d.PR.ID, act.Method, mergeText(act), act.Head)
-				done = fmt.Sprintf("#%d merges by itself once it can", act.Number)
+				done = w.Ref(act.Number) + " merges by itself once it can"
 			case core.PRAutoMergeOff:
 				err = c.DisableAutoMerge(ctx, d.PR.ID)
-				done = fmt.Sprintf("Auto-merge is disabled for #%d", act.Number)
+				done = "Auto-merge is disabled for " + w.Ref(act.Number)
 			case core.PRUpdateBranch:
 				err = c.UpdateBranch(ctx, d.PR.ID, d.PR.HeadOID)
-				done = fmt.Sprintf("Updated the branch of #%d", act.Number)
+				done = "Updated the branch of " + w.Ref(act.Number)
 			case core.PRStackWith:
 				a.pulls.mu.Lock()
 				list := a.pulls.space(sp.ID).list
 				a.pulls.mu.Unlock()
 				err = stackOn(ctx, c, list, act.Parent, act.Number)
-				done = fmt.Sprintf("#%d is stacked on #%d", act.Number, act.Parent)
+				done = w.Ref(act.Number) + " is stacked on " + w.Ref(act.Parent)
 			case core.PRRequestReview:
 				err = c.RequestReviewers(ctx, repo, act.Number, act.Reviewers)
-				done = fmt.Sprintf("Asked %s to review #%d again", core.AndList(act.Reviewers), act.Number)
+				done = "Asked " + core.AndList(act.Reviewers) + " to review " + w.Ref(act.Number) + " again"
 			case core.PRUnstack:
 				if d.Stack == nil {
-					err = fmt.Errorf("#%d is not in a stack", act.Number)
+					err = fmt.Errorf("%s is not in a stack", w.Ref(act.Number))
 				} else {
 					err = c.Unstack(ctx, repo, d.Stack.Number)
 					done = "Unstacked"
@@ -1258,8 +1290,8 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 			}
 			if err != nil {
 				a.refuse(act, err.Error())
-				title := "GitHub refused the action"
-				var ge *github.Error
+				title := w.Site + " refused the action"
+				var ge *forge.Error
 				if errors.As(err, &ge) && ge.SAML {
 					title = "Single sign-on required"
 				}
@@ -1276,13 +1308,14 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 	})
 }
 
-func (a *App) mergePR(ctx context.Context, c github.API, repo github.Repo, d github.Detail, act core.PRAction, info github.RepoInfo) (string, error) {
+func (a *App) mergePR(ctx context.Context, c forge.API, repo forge.Repo, d forge.Detail, act core.PRAction, info forge.RepoInfo) (string, error) {
 	method := act.Method
+	w := a.repoWords(repo)
 	if d.Stack == nil || len(d.Stack.Entries) < 2 {
 		if err := c.Merge(ctx, d.PR.ID, method, mergeText(act), act.Head); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("Merged #%d", d.PR.Number), nil
+		return "Merged " + w.Ref(d.PR.Number), nil
 	}
 	uuid, done, err := c.MergeStackUpTo(ctx, repo, d.PR.Number, method)
 	if err != nil {
@@ -1294,9 +1327,9 @@ func (a *App) mergePR(ctx context.Context, c github.API, repo github.Repo, d git
 			below++
 		}
 	}
-	msg := fmt.Sprintf("Merged #%d", d.PR.Number)
+	msg := "Merged " + w.Ref(d.PR.Number)
 	if below > 0 {
-		msg = fmt.Sprintf("Merged the stack up to #%d (%d pull requests)", d.PR.Number, below+1)
+		msg = fmt.Sprintf("Merged the stack up to %s (%d %s)", w.Ref(d.PR.Number), below+1, w.PRs)
 	}
 	if done {
 		return msg, nil
@@ -1308,7 +1341,7 @@ func (a *App) mergePR(ctx context.Context, c github.API, repo github.Repo, d git
 	for {
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("the merge is still running on GitHub; check the pull request")
+			return "", fmt.Errorf("the merge is still running on %s; check the %s", w.Site, w.PR)
 		case <-time.After(poll):
 		}
 		status, message, err := c.MergeStatus(ctx, repo, d.PR.Number, uuid)
@@ -1320,18 +1353,18 @@ func (a *App) mergePR(ctx context.Context, c github.API, repo github.Repo, d git
 			return msg, nil
 		case "failed", "error":
 			if message == "" {
-				message = "GitHub could not merge the stack"
+				message = w.Site + " could not merge the stack"
 			}
 			return "", errors.New(message)
 		}
 	}
 }
 
-func mergeText(act core.PRAction) github.CommitText {
-	return github.CommitText{Headline: act.Title, Body: act.Body}
+func mergeText(act core.PRAction) forge.CommitText {
+	return forge.CommitText{Headline: act.Title, Body: act.Body}
 }
 
-func positionOf(st *github.Stack, number int) int {
+func positionOf(st *forge.Stack, number int) int {
 	for _, e := range st.Entries {
 		if e.Number == number {
 			return e.Position
@@ -1349,7 +1382,7 @@ func (a *App) CreatePRDefaults(wt core.ID) (CreatePRInfo, bool) {
 	s := a.pulls.space(sp.ID)
 	list := s.list
 	reviewers, haveReviewers := s.reviewers, s.reviewersK
-	token := a.pulls.token
+	token := a.tokenLocked(s.host)
 	readReviewers := !haveReviewers && token != "" && list.Repo.Name != ""
 	if readReviewers {
 		s.reviewersK = true
@@ -1372,7 +1405,7 @@ func (a *App) CreatePRDefaults(wt core.ID) (CreatePRInfo, bool) {
 		repo := list.Repo
 		a.background(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			logins, _ := a.client(token).Collaborators(ctx, repo)
+			logins, _ := a.hostClient(repo, token).Collaborators(ctx, repo)
 			cancel()
 			a.post(func() {
 				a.pulls.mu.Lock()
@@ -1435,14 +1468,14 @@ func readPRDefaults(ctx context.Context, r git.Repo, branch string, target gitdi
 	return info
 }
 
-func (a *App) prHead(ctx context.Context, c github.API, dir string, repo github.Repo, target gitdiff.Target) (string, string, error) {
+func (a *App) prHead(ctx context.Context, c forge.API, dir string, repo forge.Repo, target gitdiff.Target) (string, string, error) {
 	there, err := a.remoteRepo(dir, target.Remote)
 	if err != nil || sameRepo(there, repo) {
 		return target.Branch, "", nil
 	}
 	facts, err := c.Repository(ctx, there)
 	if err != nil {
-		return "", "", fmt.Errorf("GitHub did not answer about %s, where the branch is pushed: %w", there, err)
+		return "", "", fmt.Errorf("%s did not answer about %s, where the branch is pushed: %w", a.repoWords(repo).Site, there, err)
 	}
 	return target.Branch, facts.ID, nil
 }
@@ -1481,15 +1514,17 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		token := a.pulls.token
 		list := a.pulls.space(sp.ID).list
 		a.pulls.mu.Unlock()
+		token = a.tokenOr(list.Repo.Host, token)
 		if token == "" {
-			fail("not signed in to GitHub")
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not signed in to GitHub", Open: core.GitHubLogin{}, OpenLabel: core.GitHubSignInLabel}})
+			fail(a.notSignedIn(list.Repo.Host))
+			a.apply(now, core.AddNotice{Notice: a.signInNotice(list.Repo.Host)})
 			return
 		}
 		dir := expandHome(a.Files, sp.Path)
 		wtDir := expandHome(a.Files, wt.Path)
 		target := pushTarget(wt, wt.Branch)
-		c := a.client(token)
+		c := a.hostClient(list.Repo, token)
+		w := a.spaceWords(sp.ID)
 		a.background(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
@@ -1550,7 +1585,7 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				if err != nil {
 					fail(err.Error())
 					if then == nil {
-						a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create the pull request", Body: err.Error(), Retry: core.CreatePR{WorktreeID: req.WorktreeID, Base: req.Base, Title: req.Title, Body: req.Body, Draft: req.Draft, Reviewers: req.Reviewers, Attachments: req.Attachments}}})
+						a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create the " + w.PR, Body: err.Error(), Retry: core.CreatePR{WorktreeID: req.WorktreeID, Base: req.Base, Title: req.Title, Body: req.Body, Draft: req.Draft, Reviewers: req.Reviewers, Attachments: req.Attachments}}})
 					}
 					return
 				}
@@ -1559,10 +1594,10 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				a.apply(now, core.DropPRDraft{WorktreeID: wt.ID})
 				if then != nil {
 					if len(missing) > 0 {
-						a.apply(now, missingAttachmentsNotice(wt.ID, number, req.Title, missing, missErr))
+						a.apply(now, missingAttachmentsNotice(w, wt.ID, number, req.Title, missing, missErr))
 					}
 					a.refreshPulls(sp.ID)
-					then(number, url, prLeft(req, revErr, stackErr, missing), nil)
+					then(number, url, prLeft(w, req, revErr, stackErr, missing), nil)
 					return
 				}
 				body := url
@@ -1571,14 +1606,14 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				}
 				if stackErr != nil {
 					a.apply(now, core.AddNotice{Notice: core.Notice{
-						Title: fmt.Sprintf("Created #%d, but GitHub refused the stack", number), Body: stackErr.Error(),
+						Title: "Created " + w.Ref(number) + ", but " + w.Site + " refused the stack", Body: stackErr.Error(),
 						Retry: core.PRAction{WorktreeID: wt.ID, Number: number, Kind: core.PRStackWith, Parent: req.StackOn},
 					}})
 				} else if len(missing) > 0 {
-					a.apply(now, missingAttachmentsNotice(wt.ID, number, req.Title, missing, missErr))
+					a.apply(now, missingAttachmentsNotice(w, wt.ID, number, req.Title, missing, missErr))
 				} else {
 					a.apply(now, core.AddNotice{Notice: core.Notice{
-						Title: fmt.Sprintf("Created pull request #%d", number), Body: body, Info: true,
+						Title: "Created " + w.PR + " " + w.Ref(number), Body: body, Info: true,
 						Open: core.OpenPR{WorktreeID: wt.ID, Number: number, Title: req.Title}, OpenLabel: "Open",
 					}})
 				}
@@ -1634,9 +1669,10 @@ func (a *App) rebaseStackThen(now time.Time, sp core.Space, wt core.Worktree, nu
 	a.pulls.mu.Lock()
 	d := a.pulls.space(sp.ID).entry(number).detail
 	a.pulls.mu.Unlock()
+	w := a.spaceWords(sp.ID)
 	if d.Stack == nil || len(d.Stack.Entries) < 2 {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not a stack", Body: fmt.Sprintf("#%d is not part of a stack.", number)}})
-		then(fmt.Errorf("#%d is not part of a stack", number))
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not a stack", Body: w.Ref(number) + " is not part of a stack."}})
+		then(fmt.Errorf("%s is not part of a stack", w.Ref(number)))
 		return
 	}
 	var branches []string
@@ -1646,7 +1682,7 @@ func (a *App) rebaseStackThen(now time.Time, sp core.Space, wt core.Worktree, nu
 		}
 	}
 	if len(branches) == 0 {
-		then(fmt.Errorf("no pull request of #%d's stack is open", number))
+		then(fmt.Errorf("no %s of %s's stack is open", w.PR, w.Ref(number)))
 		return
 	}
 	checkedOut := map[string]string{}
@@ -1673,31 +1709,31 @@ func shellQuoteApp(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-func prLeft(req core.CreatePR, revErr, stackErr error, missing []string) string {
+func prLeft(w forge.Words, req core.CreatePR, revErr, stackErr error, missing []string) string {
 	var left []string
 	if len(missing) > 0 {
-		left = append(left, "GitHub did not take "+strings.Join(missing, ", ")+": they wait on a notice with Try Again")
+		left = append(left, w.Site+" did not take "+strings.Join(missing, ", ")+": they wait on a notice with Try Again")
 	}
 	if revErr != nil {
 		left = append(left, "couldn't request review from "+strings.Join(req.Reviewers, ", ")+": "+revErr.Error())
 	}
 	if stackErr != nil {
-		left = append(left, fmt.Sprintf("couldn't stack it on #%d: %s", req.StackOn, stackErr))
+		left = append(left, fmt.Sprintf("couldn't stack it on %s: %s", w.Ref(req.StackOn), stackErr))
 	}
 	return strings.Join(left, "; ")
 }
 
-func missingAttachmentsNotice(wtID core.ID, number int, title string, missing []string, why error) core.AddNotice {
+func missingAttachmentsNotice(w forge.Words, wtID core.ID, number int, title string, missing []string, why error) core.AddNotice {
 	return core.AddNotice{Notice: core.Notice{
-		Title: fmt.Sprintf("Pull request #%d created, %s missing", number, plural(len(missing), "attachment", "attachments")),
+		Title: fmt.Sprintf("%s %s created, %s missing", upperFirst(w.PR), w.Ref(number), plural(len(missing), "attachment", "attachments")),
 		Body:  why.Error(),
 		Retry: core.AttachToPR{WorktreeID: wtID, Number: number, Paths: missing},
 		Open:  core.OpenPR{WorktreeID: wtID, Number: number, Title: title}, OpenLabel: "Open",
 	}}
 }
 
-func stackOn(ctx context.Context, c github.API, list PRList, parent, child int) error {
-	var p *github.PR
+func stackOn(ctx context.Context, c forge.API, list PRList, parent, child int) error {
+	var p *forge.PR
 	for i := range list.PRs {
 		if list.PRs[i].Number == parent {
 			p = &list.PRs[i]
@@ -1715,7 +1751,7 @@ func stackOn(ctx context.Context, c github.API, list PRList, parent, child int) 
 	return c.AddToStack(ctx, list.Repo, p.Stack.Number, []int{child})
 }
 
-func uploadAttachments(fsys files.FS, parent context.Context, c github.API, repo github.Repo, dir, body string, paths []string, progress func(i int, name string)) (string, []string, error) {
+func uploadAttachments(fsys files.FS, parent context.Context, c forge.API, repo forge.Repo, dir, body string, paths []string, progress func(i int, name string)) (string, []string, error) {
 	up := c
 	ctx, cancel := context.WithTimeout(parent, 15*time.Minute)
 	defer cancel()
@@ -1743,7 +1779,7 @@ func uploadAttachments(fsys files.FS, parent context.Context, c github.API, repo
 		}
 		urls[p] = u
 	}
-	return github.PlaceAttachments(body, paths, urls), missing, first
+	return forge.PlaceAttachments(body, paths, urls), missing, first
 }
 
 func (a *App) attachToPR(now time.Time, req core.AttachToPR) {
@@ -1752,15 +1788,16 @@ func (a *App) attachToPR(now time.Time, req core.AttachToPR) {
 		return
 	}
 	a.pulls.mu.Lock()
-	token := a.pulls.token
 	repo := a.pulls.space(sp.ID).list.Repo
+	token := a.tokenLocked(repo.Host)
 	a.pulls.mu.Unlock()
 	if token == "" {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not signed in to GitHub", Open: core.GitHubLogin{}, OpenLabel: core.GitHubSignInLabel}})
+		a.apply(now, core.AddNotice{Notice: a.signInNotice(repo.Host)})
 		return
 	}
 	dir, wtDir := expandHome(a.Files, sp.Path), expandHome(a.Files, wt.Path)
-	c := a.client(token)
+	c := a.hostClient(repo, token)
+	w := a.spaceWords(sp.ID)
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
@@ -1790,13 +1827,13 @@ func (a *App) attachToPR(now time.Time, req core.AttachToPR) {
 					missing = req.Paths
 				}
 				a.apply(now, core.AddNotice{Notice: core.Notice{
-					Title: fmt.Sprintf("#%d: %s still missing", req.Number, plural(len(missing), "attachment", "attachments")), Body: err.Error(),
+					Title: fmt.Sprintf("%s: %s still missing", w.Ref(req.Number), plural(len(missing), "attachment", "attachments")), Body: err.Error(),
 					Retry: core.AttachToPR{WorktreeID: req.WorktreeID, Number: req.Number, Paths: missing},
 				}})
 				return
 			}
 			a.apply(now, core.AddNotice{Notice: core.Notice{
-				Title: fmt.Sprintf("#%d has its %s now", req.Number, plural(len(req.Paths), "attachment", "attachments")), Info: true,
+				Title: fmt.Sprintf("%s has its %s now", w.Ref(req.Number), plural(len(req.Paths), "attachment", "attachments")), Info: true,
 				Until: now.Add(DoneNoticeFor), Open: core.OpenPR{WorktreeID: wt.ID, Number: req.Number}, OpenLabel: "Open",
 			}})
 			a.refreshPRDetail(wt.ID, req.Number)
@@ -1812,14 +1849,14 @@ func (a *App) executeRequestReview(it core.ApprovalItem, done rowDone) {
 		done.onErr(errors.New("the space is gone"))
 		return
 	}
-	token := a.currentToken()
+	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New("not signed in to GitHub"))
+		done.onErr(errors.New(a.notSignedIn(repo.Host)))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
 	logins := core.ReviewersOf(it)
-	c := a.client(token)
+	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -1827,7 +1864,7 @@ func (a *App) executeRequestReview(it core.ApprovalItem, done rowDone) {
 		var err error
 		if !known {
 			if repo, err = a.remoteRepo(expandHome(a.Files, sp.Path), "origin"); err != nil {
-				err = fmt.Errorf("%s has no GitHub repository bento can tell: %w", sp.Name, err)
+				err = fmt.Errorf("%s has no %s repository bento can tell: %w", sp.Name, a.spaceWords(sp.ID).Site, err)
 			}
 		}
 		if err == nil {

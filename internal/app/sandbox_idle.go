@@ -1,10 +1,8 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -147,7 +145,7 @@ func (a *App) macLoad() float64 {
 	if a.Sandbox.Load != nil {
 		return a.Sandbox.Load()
 	}
-	return loadAverage(a.programs())
+	return a.hostFacts().loadAverage()
 }
 
 func (a *App) macCPUs() int {
@@ -161,9 +159,5 @@ func (a *App) macOnPower() bool {
 	if a.Sandbox.OnPower != nil {
 		return a.Sandbox.OnPower()
 	}
-	out, err := a.programs().Command(context.Background(), "pmset", "-g", "batt").Output()
-	if err != nil {
-		return true
-	}
-	return !strings.Contains(string(out), "'Battery Power'")
+	return a.hostFacts().onPower()
 }

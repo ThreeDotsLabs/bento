@@ -3,7 +3,7 @@ package uiview
 import "github.com/ThreeDotsLabs/bento/internal/core"
 
 func SandboxAgentSupported(word string) bool {
-	return word == string(core.AgentClaude) || word == string(core.AgentCodex)
+	return core.AgentRunsInSandbox(word)
 }
 
 func NotInSandboxYet(name string) string {

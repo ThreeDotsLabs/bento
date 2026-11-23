@@ -209,7 +209,7 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	if err != nil {
 		return []core.CommandLine{{Text: in.sbCommand, Why: err.Error(), Setting: in.sbFrom}}
 	}
-	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, "", false, in.toolsURL, out.servers, l.Effort)
+	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, "", false, in.toolsURL, out.servers, l.Effort, l.Model)
 	inv := sandboxInvocation(argv, flags, newSession, false, in.sbCommand, in.sbFrom, out.asked, in.secrets, nil)
 	inv.From.Effort = l.EffortFrom
 	return agent.Explain(inv)

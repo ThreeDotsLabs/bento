@@ -13,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -213,7 +214,14 @@ func (u *UI) brokenAgentPlace(ag core.Agent) string {
 
 func (u *UI) LayoutBrokenPlain(gtx layout.Context, logPath string) layout.Dimensions {
 	paint.Fill(gtx.Ops, theme.Surface)
-	l := material.Body1(u.Th.Theme, "bento couldn't draw its window, and kept running: your agents are still there. The details are in "+logPath+". Restarting bento (⌘Q, then open it again) usually brings the window back.")
+	l := material.Body1(u.Th.Theme, "bento couldn't draw its window, and kept running: your agents are still there. The details are in "+logPath+". Restarting bento ("+quitThenOpen()+") usually brings the window back.")
 	l.Color = theme.Text
 	return layout.UniformInset(unit.Dp(24)).Layout(gtx, l.Layout)
+}
+
+func quitThenOpen() string {
+	if keymap.Current() == keymap.PC {
+		return "close its window, then open it again"
+	}
+	return "⌘Q, then open it again"
 }

@@ -84,9 +84,11 @@ func (u *UI) rowRankOf(pane core.Pane, ag core.Agent, k uiview.SlotKind) int {
 		return 5
 	case uiview.SlotManagedMCP:
 		return 7
+	case uiview.SlotAsleep:
+		return 2
 	case uiview.SlotSandbox:
 		return 8
-	case uiview.SlotSignInTab, uiview.SlotHoldAsk:
+	case uiview.SlotHoldAsk:
 		return 1
 	case uiview.SlotHold:
 		return u.HoldRank(ag)
@@ -185,11 +187,7 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 		front, named = order[0], order[1:]
 		v = u.SlotViewOf(gtx, pane, ag, s, front)
 	default:
-		if sv, ok := u.signInRow(pane); ok {
-			v = sv
-		} else {
-			v = u.RestingView(gtx, pane)
-		}
+		v = u.RestingView(gtx, pane)
 	}
 	for i := range v.Actions {
 		if u.StripButton(v.Strip, v.Actions[i].Id).Clicked(gtx) && v.Actions[i].Off == "" {
@@ -229,12 +227,6 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(row),
 		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if pane.Kind == core.PaneSignIn {
-				return u.signInGuide(gtx, pane)
-			}
-			return layout.Dimensions{}
-		}),
 	)
 	s.PanelFrame = u.frameN
 	u.rowPanels(gtx, pane, ag, s, dims.Size.X)
@@ -542,6 +534,8 @@ func (u *UI) slotName(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uivie
 		return "Network", true
 	case uiview.SlotManagedMCP:
 		return "MCP managed by your organisation", false
+	case uiview.SlotAsleep:
+		return "Asleep", false
 	case uiview.SlotApplying, uiview.SlotApproval:
 		var card core.ApprovalCard
 		if k == uiview.SlotApplying {
@@ -679,7 +673,7 @@ func (u *UI) rowPanel(gtx layout.Context, id string, at image.Point, width int, 
 	st := op.Offset(at).Push(gtx.Ops)
 	panel.Add(gtx.Ops)
 	st.Pop()
-	op.Defer(gtx.Ops, deferred.Stop())
+	kit.Defer(gtx, deferred.Stop())
 }
 
 func (u *UI) rowPanelBody(gtx layout.Context, v uiview.SlotView) layout.Dimensions {

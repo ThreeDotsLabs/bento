@@ -266,6 +266,7 @@ func (s *Store) LastFreeze() (Freeze, bool) {
 }
 
 func (s *Store) addFreeze(f Freeze) {
+	f = f.light()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.freezes = append(s.freezes, f)
@@ -275,9 +276,13 @@ func (s *Store) addFreeze(f Freeze) {
 }
 
 func (s *Store) SetFreezes(f []Freeze) {
+	found := reversed(f)
+	for i := range found {
+		found[i] = found[i].light()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.freezes = append(reversed(f), s.freezes...)
+	s.freezes = append(found, s.freezes...)
 	if len(s.freezes) > maxRecords {
 		s.freezes = s.freezes[len(s.freezes)-maxRecords:]
 	}

@@ -14,9 +14,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/secrets"
 )
@@ -140,14 +140,14 @@ type shipRead struct {
 	pull       *core.PullCheck
 
 	host        string
-	baseRepo    github.RepoFacts
-	headRepo    github.RepoFacts
+	baseRepo    forge.RepoFacts
+	headRepo    forge.RepoFacts
 	ghErr       error
 	prFacts     []core.RowFact
-	existing    github.PR
+	existing    forge.PR
 	exists      bool
-	rules       github.BranchRules
-	detail      github.Detail
+	rules       forge.BranchRules
+	detail      forge.Detail
 	replies     []core.ApprovalItem
 	attachments []string
 }
@@ -506,7 +506,7 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 	}
 	r.size = readShipSize(a.Files, ctx, r.git, s.dir, s.review.withSpace(a.Files, s.root).patterns(loadGitattributes(a.Files, ctx, r.git, s.dir)), &r)
 	if len(args.Comment) > 0 {
-		repo, _ := linkRepo(r.baseRepo.Name)
+		repo, _ := a.linkRepo(r.baseRepo.Name)
 		for i, c := range args.Comment {
 			c.Space = string(s.sp.ID)
 			row, err := a.commentRow(ctx, s.token, c, commentSeen{space: s.sp, repo: repo})
@@ -529,7 +529,7 @@ func (a *App) shipBase(ctx context.Context, s shipSeen, r *shipRead) {
 	}
 }
 
-func (a *App) baseRemote(dir string, repo github.RepoFacts) string {
+func (a *App) baseRemote(dir string, repo forge.RepoFacts) string {
 	if repo.Name == "" {
 		return "origin"
 	}
@@ -843,29 +843,31 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 		return nil
 	}
 	r.host = targetRepo.Host
-	if r.host != "" && r.host != "github.com" {
+	if r.host != "" && !a.readsPulls(r.host) {
 		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactHost, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
 		if args.OpenPR != nil || args.Merge != nil {
 			return fmt.Errorf("%s isn't supported yet: ship can commit and push there, but not open or merge a pull request", r.host)
 		}
 		return nil
 	}
+	s.token = a.tokenOr(targetRepo.Host, s.token)
 	if s.token == "" {
 		if args.OpenPR != nil || args.Merge != nil {
-			return errors.New("not signed in to GitHub; ask the user to sign in (Sign In to GitHub… in Settings › GitHub or the Pull Requests window)")
+			return errors.New(a.signInWhy(targetRepo.Host))
 		}
 		return nil
 	}
+	w := a.repoWords(targetRepo)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c := a.client(s.token)
+	c := a.hostClient(targetRepo, s.token)
 	baseRepo, err := a.repoOf(s.root)
 	if err != nil {
-		return fmt.Errorf("the space's origin is not a GitHub repository: %w", err)
+		return fmt.Errorf("the space's origin is not a %s repository: %w", w.Site, err)
 	}
 	if r.baseRepo, err = c.Repository(ctx, baseRepo); err != nil {
 		r.ghErr = err
-		return fmt.Errorf("GitHub did not answer about %s: %w", baseRepo, err)
+		return fmt.Errorf("%s did not answer about %s: %w", w.Site, baseRepo, err)
 	}
 	if d := r.baseRepo.DefaultBranch; !r.baseKnown && d != "" && d != r.base {
 		r.base = d
@@ -873,7 +875,7 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	r.headRepo = r.baseRepo
 	if targetRepo.Owner != baseRepo.Owner || targetRepo.Name != baseRepo.Name {
 		if r.headRepo, err = c.Repository(ctx, targetRepo); err != nil {
-			return fmt.Errorf("GitHub did not answer about %s: %w", targetRepo, err)
+			return fmt.Errorf("%s did not answer about %s: %w", w.Site, targetRepo, err)
 		}
 	}
 	if args.OpenPR != nil && args.OpenPR.HeadRepo != "" && !strings.EqualFold(args.OpenPR.HeadRepo, r.headRepo.Name) {
@@ -897,14 +899,14 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	}
 	if args.Push != nil && !r.headRepo.CanPush {
 		if !(r.exists && r.detail.MaintainerCanModify && r.baseRepo.CanPush) {
-			return fmt.Errorf("you cannot push to %s (%s/%s): GitHub gives you no write access there. Push to a fork of yours and open the pull request from it", r.headRepo.Name, s.target.Remote, s.target.Branch)
+			return fmt.Errorf("you cannot push to %s (%s/%s): %s gives you no write access there. Push to a fork of yours and open the %s from it", r.headRepo.Name, s.target.Remote, s.target.Branch, w.Site, w.PR)
 		}
 	}
 	if r.exists && !r.existing.OwnedBy(r.baseRepo.Viewer) {
-		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Changes %s's pull request #%d", r.existing.Author, r.existing.Number), Warn: true})
+		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Changes %s's %s %s", r.existing.Author, w.PR, w.Ref(r.existing.Number)), Warn: true})
 	}
 	if args.OpenPR != nil && r.exists {
-		return fmt.Errorf("pull request #%d is open for %s already (pr_for_head): leave open_pr out, the push updates it", r.existing.Number, s.target)
+		return fmt.Errorf("%s %s is open for %s already (pr_for_head): leave open_pr out, the push updates it", w.PR, w.Ref(r.existing.Number), s.target)
 	}
 	if args.OpenPR == nil && s.prBase != "" {
 		r.base = s.prBase
@@ -935,54 +937,52 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 }
 
 func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.PushChoice {
-	facts := map[string]github.RepoFacts{}
-	for _, f := range []github.RepoFacts{r.baseRepo, r.headRepo} {
+	facts := map[string]forge.RepoFacts{}
+	for _, f := range []forge.RepoFacts{r.baseRepo, r.headRepo} {
 		if f.Name != "" {
 			facts[strings.ToLower(f.Name)] = f
 		}
 	}
-	var c github.API
-	if s.token != "" {
-		c = a.client(s.token)
-	}
-	factsOf := func(repo github.Repo) (github.RepoFacts, bool) {
+	factsOf := func(repo forge.Repo) (forge.RepoFacts, bool) {
 		key := strings.ToLower(repo.String())
 		if f, ok := facts[key]; ok {
 			return f, true
 		}
-		if c == nil {
-			return github.RepoFacts{}, false
+		token := a.tokenOr(repo.Host, s.token)
+		if token == "" {
+			return forge.RepoFacts{}, false
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		f, err := c.Repository(ctx, repo)
+		f, err := a.hostClient(repo, token).Repository(ctx, repo)
 		if err != nil {
-			return github.RepoFacts{}, false
+			return forge.RepoFacts{}, false
 		}
 		facts[key] = f
 		return f, true
 	}
 	branch := r.branch
+	w := a.spaceWords(s.sp.ID)
 	var out []core.PushChoice
 	for _, rf := range a.remotesOf(s.dir) {
 		ch := core.PushChoice{Remote: rf.Name, Branch: branch}
 		exists := gitdiff.Target{Remote: rf.Name, Branch: branch}.Head(ctx, r.git) != ""
 		switch f, ok := factsOf(rf.repo); {
 		case rf.Host != "":
-			ch.Tag, ch.Words = rf.Host, "Not GitHub: bento commits and pushes there, without a pull request or a merge."
+			ch.Tag, ch.Words = rf.Host, "Not GitHub or GitLab: bento commits and pushes there, without a pull request or a merge."
 		case !ok:
-			ch.Words = rf.Repo + ": GitHub's facts about it could not be read."
+			ch.Words = rf.Repo + ": " + a.providerFor(rf.repo.Host).View().Words.Site + "'s facts about it could not be read."
 		case !f.CanPush:
 			ch.Off = "you can't push to " + f.Name
 		case f.IsFork && strings.EqualFold(f.Owner, f.Viewer):
-			ch.Tag, ch.Words = "your fork", "A new branch on your fork. The pull request comes from the fork."
+			ch.Tag, ch.Words = "your fork", "A new branch on your fork. The "+w.PR+" comes from the fork."
 			if exists {
 				ch.Tag, ch.Words = "your fork", "Updates "+branch+" on your fork."
 			}
 		case exists:
 			ch.Words = "Updates " + branch + " on " + f.Name + "."
 			if r.exists && strings.EqualFold(f.Name, r.headRepo.Name) && r.existing.HeadRef == branch {
-				ch.Words = fmt.Sprintf("Updates %s on %s, and pull request #%d with it.", branch, f.Name, r.existing.Number)
+				ch.Words = fmt.Sprintf("Updates %s on %s, and %s %s with it.", branch, f.Name, w.PR, w.Ref(r.existing.Number))
 			}
 		default:
 			ch.Tag, ch.Words = "new branch", f.Name+". Nobody else's work changes."
@@ -998,10 +998,10 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 			if !strings.EqualFold(rf.Repo, headRepo) {
 				continue
 			}
-			ch := core.PushChoice{Remote: rf.Name, Branch: from.Head, Tag: fmt.Sprintf("changes #%d", from.Number), Warn: true,
-				Words: fmt.Sprintf("Pull request #%d's own branch: your commits land on it.", from.Number)}
+			ch := core.PushChoice{Remote: rf.Name, Branch: from.Head, Tag: "changes " + w.Ref(from.Number), Warn: true,
+				Words: upperFirst(w.PR) + " " + w.Ref(from.Number) + "'s own branch: your commits land on it."}
 			if f, ok := factsOf(rf.repo); ok && !f.CanPush {
-				ch.Off = "you can't push to " + f.Name + " unless its author lets maintainers edit the pull request"
+				ch.Off = "you can't push to " + f.Name + " unless its author lets maintainers edit the " + w.PR
 			}
 			if i := slices.IndexFunc(out, func(x core.PushChoice) bool { return x.Target() == ch.Target() }); i >= 0 {
 				out[i] = ch
@@ -1018,7 +1018,7 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 	return out
 }
 
-func (a *App) remoteRepo(dir, remote string) (github.Repo, error) {
+func (a *App) remoteRepo(dir, remote string) (forge.Repo, error) {
 	if a.GitHub.RemoteRepo != nil {
 		return a.GitHub.RemoteRepo(dir, remote)
 	}
@@ -1027,9 +1027,9 @@ func (a *App) remoteRepo(dir, remote string) (github.Repo, error) {
 	}
 	u, err := gitdiff.RemoteURL(context.Background(), a.gitAt(dir), remote)
 	if err != nil {
-		return github.Repo{}, err
+		return forge.Repo{}, err
 	}
-	return github.ParseRemote(u)
+	return a.parseRemote(u)
 }
 
 func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args shipArgs, r shipRead) (any, error) {
@@ -1083,14 +1083,16 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 	var prDraft *core.PRDraft
 	if args.OpenPR != nil {
 		base := cmp.Or(strings.TrimSpace(args.OpenPR.Base), r.base)
-		row := core.ApprovalItem{Ref: core.RefOpenPR, Kind: core.KindOpenPR, Verb: "Open PR",
-			Title:  "Open PR into " + base + ": " + strings.TrimSpace(args.OpenPR.Title),
+		w := a.spaceWords(s.sp.ID)
+		row := core.ApprovalItem{Ref: core.RefOpenPR, Kind: core.KindOpenPR, Verb: "Open " + w.Short,
+			Title:  "Open " + w.Short + " into " + base + ": " + strings.TrimSpace(args.OpenPR.Title),
 			Detail: r.headRepo.Name + " · " + target.Branch,
 			Params: map[string]string{"title": strings.TrimSpace(args.OpenPR.Title), "body": args.OpenPR.Body, "base": base, "draft": strconv.FormatBool(args.OpenPR.Draft),
 				"reviewers": strings.Join(core.Logins(strings.Join(args.OpenPR.Reviewers, ",")), ", ")},
 			Editable: []string{"title", "body", "base", "draft", "reviewers", "stack", core.ParamAttachments},
 			Needs:    []core.RowNeed{{Ref: core.RefPush, Met: r.remoteHead != "", Why: target.Branch + " isn't on " + target.Remote + " yet"}},
 			Step:     &core.ShipStep{Worktree: wt.ID, Target: tgt, Base: base, Sha: r.head}}
+		putWords(row.Params, w)
 		if r.headRepo.ID != "" && r.headRepo.ID != r.baseRepo.ID {
 			row.Step.HeadRepo, row.Step.HeadRepoID = r.headRepo.Name, r.headRepo.ID
 		}
@@ -1116,7 +1118,7 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 		rows[0].Step.LeftOut = left
 	}
 	if len(rows) > 0 {
-		s.place.pin(rows, stepNoun(rows[0].Kind))
+		s.place.pin(rows, stepNoun(rows[0]))
 	}
 	a.stepRowsOf(caller.ID, args, rows)
 	if err := a.Dispatch(now, core.StageApproval{Caller: caller.ID, CallerName: s.by, WorktreeID: wt.ID, Items: rows, At: now}); err != nil {
@@ -1232,21 +1234,24 @@ func replyRow(wt core.Worktree, lines []core.ApprovalItem) core.ApprovalItem {
 	row := core.ApprovalItem{Ref: core.RefReply, Kind: core.KindShipReply, Verb: "Reply", Params: p, Editable: editable,
 		Needs: []core.RowNeed{{Ref: core.RefPush, Why: "they answer what the push sends"}},
 		Step:  &core.ShipStep{Worktree: wt.ID}}
+	w := lines[0].PRWords()
+	w.Put(p)
 	row.Title = plural(len(lines), "reply", "replies")
 	if n := row.ShipReplyNumber(); n > 0 {
-		row.Title += fmt.Sprintf(" on #%d", n)
+		row.Title += " on " + w.Ref(n)
 	}
 	row.Detail = "posted as you after the push"
 	return row
 }
 
-func prSourceFact(from core.PRSource, t core.PushTarget, to string) core.RowFact {
+func prSourceFact(w forge.Words, from core.PRSource, t core.PushTarget, to string) core.RowFact {
 	of := ""
 	if from.Repo != "" {
 		of = " of " + from.Repo
 	}
+	pr := w.Ref(from.Number)
 	if from.Head == "" {
-		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("This worktree came from #%d%s: pushing to %s updates #%d only if that is its branch", from.Number, of, t, from.Number)}
+		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("This worktree came from %s%s: pushing to %s updates %s only if that is its branch", pr, of, t, pr)}
 	}
 	head := from.Head
 	if !from.SameRepo() {
@@ -1254,9 +1259,9 @@ func prSourceFact(from core.PRSource, t core.PushTarget, to string) core.RowFact
 	}
 	onRepo := from.HeadRepo == "" || to == "" || strings.EqualFold(to, from.HeadRepo)
 	if t.Branch == from.Head && onRepo {
-		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s updates #%d%s, whose branch it is", t, from.Number, of)}
+		return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s updates %s%s, whose branch it is", t, pr, of)}
 	}
-	return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s doesn't update #%d%s: its branch is %s", t, from.Number, of, head), Warn: true}
+	return core.RowFact{Kind: core.FactOthersPR, Text: fmt.Sprintf("Pushing to %s doesn't update %s%s: its branch is %s", t, pr, of, head), Warn: true}
 }
 
 func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit bool, unpushed int) core.ApprovalItem {
@@ -1277,7 +1282,7 @@ func (a *App) pushRow(wt core.Worktree, r shipRead, args shipArgs, hasCommit boo
 		row.Detail = "new branch on " + t.Remote
 	}
 	if from := wt.From; from != nil && from.Number > 0 {
-		row.Facts = append(row.Facts, prSourceFact(*from, core.PushTarget{Remote: t.Remote, Branch: t.Branch}, r.headRepo.Name))
+		row.Facts = append(row.Facts, prSourceFact(a.Host(wt.ID).Words, *from, core.PushTarget{Remote: t.Remote, Branch: t.Branch}, r.headRepo.Name))
 	}
 	if len(r.incoming) == 0 {
 		if args.Push.ForceWithLease != "" {
@@ -1357,8 +1362,9 @@ func short7(oid string) string {
 }
 
 func (a *App) mergeRow(wt core.Worktree, r shipRead, args shipArgs) core.ApprovalItem {
+	w := a.Host(wt.ID).Words
 	facts := core.MergeFacts{Base: r.base, Methods: r.baseRepo.Methods, AutoMerge: r.baseRepo.AutoMerge, Required: r.rules.Required,
-		YouCanBypass: r.rules.Bypass, Queue: r.rules.Queue, Asked: core.MergeWhen(args.Merge.When)}
+		YouCanBypass: r.rules.Bypass, Queue: r.rules.Queue, Asked: core.MergeWhen(args.Merge.When), PRWords: coreWords(w)}
 	if args.OpenPR != nil {
 		facts.Draft = args.OpenPR.Draft
 	} else if r.exists {
@@ -1386,13 +1392,14 @@ func (a *App) mergeRow(wt core.Worktree, r shipRead, args shipArgs) core.Approva
 		Params:   map[string]string{"when": string(when), "method": method},
 		Editable: []string{"when", "method", "title", "body"},
 		Step:     &core.ShipStep{Worktree: wt.ID, Merge: &facts, Existing: r.existing.Number, PRHead: cmp.Or(r.detail.PR.HeadOID, r.existing.HeadOID), Base: r.base}}
+	putWords(row.Params, w)
 	if r.exists {
 		if text, ok := r.detail.CommitTextFor(method); ok {
 			row.Params["title"], row.Params["body"] = text.Headline, text.Body
 		}
 		row.Needs = []core.RowNeed{{Ref: core.RefOpenPR, Met: true}, {Ref: core.RefPush, Met: true}}
 	} else {
-		row.Needs = []core.RowNeed{{Ref: core.RefOpenPR, Why: "no pull request is open for the branch"}}
+		row.Needs = []core.RowNeed{{Ref: core.RefOpenPR, Why: "no " + w.PR + " is open for the branch"}}
 	}
 	if facts.Asked == core.MergeNow && when != core.MergeNow {
 		text := "The agent asked to merge now, bypassing " + r.base + "'s rules: pick it below if you mean to"
@@ -1466,6 +1473,7 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 		Merges      []string      `json:"merges,omitempty"`
 		PR          int           `json:"pr_for_head,omitempty"`
 		NotFinished string        `json:"agents_not_finished,omitempty"`
+		Unmarked    string        `json:"not_marked,omitempty"`
 		Next        string        `json:"next"`
 	}{Proposal: card.Proposal, Next: "Call request_approval: the user reviews the proposal in bento, may edit it, and approves it or sends notes back."}
 	var asking core.ID
@@ -1495,6 +1503,7 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 			out.Merges = append(out.Merges, shipMergeWords(c))
 		}
 	}
+	out.Unmarked = unmarkedPushWords(card)
 	var unsaid []string
 	for _, l := range card.ShipLeftOut() {
 		out.LeftOut = append(out.LeftOut, leftOut{Path: l.Path, ChangedBy: changedByWords(l.By, card.CallerName), Why: l.Why})
@@ -1638,7 +1647,7 @@ func (a *App) userShipArgs(s shipSeen, draft core.Changes, prOpen bool) (shipArg
 		ForceWithLease string `json:"force_with_lease"`
 	}{}
 	repo, err := a.remoteRepo(s.dir, s.target.Remote)
-	if err != nil || repo.Host != "github.com" || s.token == "" {
+	if err != nil || !a.readsPulls(repo.Host) || a.tokenOr(repo.Host, s.token) == "" {
 		return args, nil
 	}
 	if !prOpen {

@@ -7,21 +7,9 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-)
 
-type RepoFacts struct {
-	ID            string
-	Name          string
-	Owner         string
-	IsFork        bool
-	Parent        string
-	Viewer        string
-	CanPush       bool
-	CanAdmin      bool
-	AutoMerge     bool
-	Methods       []string
-	DefaultBranch string
-}
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+)
 
 func Permission(p string) (push, admin bool) {
 	switch p {
@@ -33,7 +21,7 @@ func Permission(p string) (push, admin bool) {
 	return false, false
 }
 
-func (c *Client) Repository(ctx context.Context, repo Repo) (RepoFacts, error) {
+func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFacts, error) {
 	var out struct {
 		Repository struct {
 			ID         string `json:"id"`
@@ -63,10 +51,10 @@ func (c *Client) Repository(ctx context.Context, repo Repo) (RepoFacts, error) {
   viewer{login}
 }`, map[string]any{"owner": repo.Owner, "name": repo.Name}, &out)
 	if err != nil {
-		return RepoFacts{}, err
+		return forge.RepoFacts{}, err
 	}
 	r := out.Repository
-	f := RepoFacts{ID: r.ID, Name: r.Name, Owner: r.Owner.Login, IsFork: r.IsFork, Viewer: out.Viewer.Login, AutoMerge: r.AutoMerge}
+	f := forge.RepoFacts{ID: r.ID, Name: r.Name, Owner: r.Owner.Login, IsFork: r.IsFork, Viewer: out.Viewer.Login, AutoMerge: r.AutoMerge}
 	f.CanPush, f.CanAdmin = Permission(r.Permission)
 	if r.Parent != nil {
 		f.Parent = r.Parent.Name
@@ -85,13 +73,7 @@ func (c *Client) Repository(ctx context.Context, repo Repo) (RepoFacts, error) {
 	return f, nil
 }
 
-type BranchRules struct {
-	Required []string
-	Queue    bool
-	Bypass   bool
-}
-
-func (c *Client) Rules(ctx context.Context, repo Repo, branch string, admin bool) (BranchRules, error) {
+func (c *Client) Rules(ctx context.Context, repo forge.Repo, branch string, admin bool) (forge.BranchRules, error) {
 	var out struct {
 		Repository struct {
 			Ref *struct {
@@ -109,9 +91,9 @@ func (c *Client) Rules(ctx context.Context, repo Repo, branch string, admin bool
   repository(owner:$owner,name:$name){ref(qualifiedName:$ref){branchProtectionRule{requiresApprovingReviews requiredApprovingReviewCount requiresStatusChecks requiredStatusCheckContexts isAdminEnforced}}}
 }`, map[string]any{"owner": repo.Owner, "name": repo.Name, "ref": "refs/heads/" + branch}, &out)
 	if err != nil {
-		return BranchRules{}, err
+		return forge.BranchRules{}, err
 	}
-	var r BranchRules
+	var r forge.BranchRules
 	bypass := true
 	if ref := out.Repository.Ref; ref != nil && ref.Rule != nil {
 		rule := ref.Rule
@@ -137,7 +119,7 @@ func (c *Client) Rules(ctx context.Context, repo Repo, branch string, admin bool
 	}
 	path := fmt.Sprintf("/repos/%s/%s/rules/branches/%s", repo.Owner, repo.Name, url.PathEscape(branch))
 	if _, err := c.REST(ctx, http.MethodGet, path, nil, &active); err != nil {
-		return BranchRules{}, err
+		return forge.BranchRules{}, err
 	}
 	var rulesets []int
 	for _, a := range active {
@@ -164,7 +146,7 @@ func (c *Client) Rules(ctx context.Context, repo Repo, branch string, admin bool
 			Bypass string `json:"current_user_can_bypass"`
 		}
 		if _, err := c.REST(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/rulesets/%d", repo.Owner, repo.Name, id), nil, &set); err != nil {
-			return BranchRules{}, err
+			return forge.BranchRules{}, err
 		}
 		switch set.Bypass {
 		case "always", "pull_requests_only", "exempt":

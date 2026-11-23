@@ -12,7 +12,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -21,6 +21,7 @@ import (
 
 type MergeRowState struct {
 	box                   mergeBox
+	squash                widget.Bool
 	text                  mergeText
 	methodBtn, reviewFile widget.Clickable
 	signIn, retry         widget.Clickable
@@ -33,7 +34,7 @@ type MergeRowState struct {
 
 func (u *ShipView) MergeLook(it core.ApprovalItem) (value, sub string) {
 	m := u.mergeRowFactsOf(it)
-	n := "#" + strconv.Itoa(m.n)
+	n := m.w.Ref(m.n)
 	title := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(it.Title, "Merge "), n))
 	if m.read && m.d.PR.Title != "" {
 		title = m.d.PR.Title
@@ -45,13 +46,17 @@ func (u *ShipView) MergeLook(it core.ApprovalItem) (value, sub string) {
 	case m.wt.ID == "":
 		return value, "its space is gone"
 	case m.signedOut:
-		return value, "not signed in to GitHub: nothing about " + n + " is read"
+		return value, "not signed in to " + m.w.Site + ": nothing about " + n + " is read"
 	}
 	base := kit.CmpOr(m.d.PR.BaseRef, "its base")
-	parts := []string{map[string]string{"SQUASH": "squashed into ", "REBASE": "rebased onto ", "MERGE": "with a merge commit into "}[m.method] + base}
+	how := map[string]string{"SQUASH": "squashed into ", "REBASE": "rebased onto ", "MERGE": "with a merge commit into "}[m.method]
+	if !m.picks && m.method == forge.MethodRebase {
+		how = "fast-forwarded onto "
+	}
+	parts := []string{how + base}
 	switch {
 	case !m.read && m.status.Err != "":
-		parts = append(parts, "GitHub didn't answer: "+m.status.Err)
+		parts = append(parts, m.w.Site+" didn't answer: "+m.status.Err)
 	case !m.read:
 		parts = append(parts, "reading "+n+"…")
 	}
@@ -59,7 +64,7 @@ func (u *ShipView) MergeLook(it core.ApprovalItem) (value, sub string) {
 		var nums []string
 		for _, e := range stackMerging(m.d) {
 			if e.Number != m.n {
-				nums = append(nums, "#"+strconv.Itoa(e.Number))
+				nums = append(nums, m.w.Ref(e.Number))
 			}
 		}
 		parts = append(parts, "with "+uiview.AndWords(nums)+" below it")
@@ -86,11 +91,11 @@ func (u *ShipView) GitHubRefusesWhy(card core.ApprovalCard) string {
 				continue
 			}
 			if m.moved {
-				return fmt.Sprintf("#%d moved since it was proposed: the merge is pinned to the head it showed, and GitHub refuses it", m.n)
+				return fmt.Sprintf("%s moved since it was proposed: the merge is pinned to the head it showed, and %s refuses it", m.w.Ref(m.n), m.w.Site)
 			}
-			st := github.StandingOf(m.d)
-			if !st.CanMerge && st.Line != "" && !strings.HasPrefix(st.Line, "GitHub is still checking") {
-				return fmt.Sprintf("GitHub refuses the merge of #%d now: %s", m.n, strings.TrimSuffix(kit.LowerFirst(st.Line), "."))
+			st := forge.StandingWith(m.d, m.w)
+			if !st.CanMerge && st.Line != "" && !strings.HasPrefix(st.Line, m.w.Site+" is still checking") {
+				return fmt.Sprintf("%s refuses the merge of %s now: %s", m.w.Site, m.w.Ref(m.n), strings.TrimSuffix(kit.LowerFirst(st.Line), "."))
 			}
 		case core.KindReview:
 			if it.Param(core.ReviewParamEvent) != "COMMENT" && u.ReviewOfOwnPR(it) {
@@ -101,7 +106,7 @@ func (u *ShipView) GitHubRefusesWhy(card core.ApprovalCard) string {
 	return ""
 }
 
-func (u *ShipView) mergeLookCommit(gtx layout.Context, x *uiview.RowView, m mergeRowFacts, st *MergeRowState, text github.CommitText, source string, ok bool) layout.Dimensions {
+func (u *ShipView) mergeLookCommit(gtx layout.Context, x *uiview.RowView, m mergeRowFacts, st *MergeRowState, text forge.CommitText, source string, ok bool) layout.Dimensions {
 	editable := x.Card.Open() && !x.It.Off && slices.Contains(x.It.Editable, "title")
 	if editable && st.edit.Clicked(gtx) {
 		st.editing = true
@@ -121,6 +126,7 @@ func (u *ShipView) mergeLookCommit(gtx layout.Context, x *uiview.RowView, m merg
 		if x.Wide {
 			maxLines = 10
 		}
+		st.text.site = m.w.Site
 		return u.commitFields(gtx, &st.text, commitFieldIDs{title: x.Id + ":merge-title", message: x.Id + ":merge-message", source: x.Id + ":merge-source"},
 			x.Card, x.It, editable, text, source, method, kit.CmpOr(m.d.PR.BaseRef, "the base"), maxLines)
 	}
@@ -135,7 +141,7 @@ func (u *ShipView) mergeLookCommit(gtx layout.Context, x *uiview.RowView, m merg
 	words := func(gtx layout.Context) layout.Dimensions {
 		switch {
 		case !ok:
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Rebase and merge writes no commit of its own: each commit goes onto "+kit.CmpOr(m.d.PR.BaseRef, "the base")+" with its own message.")
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, noCommitWords(m.host, kit.CmpOr(m.d.PR.BaseRef, "the base")))
 			l.MaxLines = 2
 			return u.Area(x.Id+":rebase", l.Layout)(gtx)
 		case text.Headline == "":
@@ -185,29 +191,35 @@ func (u *ShipView) mergeRowOf(id core.ID) *MergeRowState {
 type mergeRowFacts struct {
 	wt        core.Worktree
 	n         int
-	d         github.Detail
+	d         forge.Detail
 	read      bool
-	status    github.DetailRead
-	info      github.RepoInfo
+	status    forge.DetailRead
+	info      forge.RepoInfo
 	signedOut bool
+	host      forge.HostView
+	w         forge.Words
+	picks     bool
 	method    string
 	off       bool
 	moved     bool
 }
 
 func (u *ShipView) mergeRowFactsOf(it core.ApprovalItem) mergeRowFacts {
-	m := mergeRowFacts{off: it.Param("auto_merge") == "off", method: cmp.Or(it.Param("method"), "SQUASH")}
+	m := mergeRowFacts{off: it.Param("auto_merge") == "off", method: cmp.Or(it.Param("method"), "SQUASH"), host: forge.GitHubView, w: forge.GitHubWords, picks: true}
 	m.n, _ = strconv.Atoi(it.Param("number"))
 	sp, ok := u.State().Space(core.ID(it.Param("space")))
 	if !ok || len(sp.Worktrees) == 0 {
 		return m
 	}
 	m.wt = sp.Worktrees[0]
+	m.host = u.HostOf(m.wt.ID)
+	m.w = m.host.Words
+	m.picks, _ = m.host.Can(forge.CanPickMethod)
 	if u.Pulls() == nil {
 		m.signedOut = true
 		return m
 	}
-	m.signedOut = !u.Pulls().GitHubAuth().LoggedIn
+	m.signedOut = !u.HostAuthOf(m.wt.ID).LoggedIn
 	if list, ok := u.Pulls().PullRequests(m.wt.ID); ok {
 		m.info = list.Info
 	}
@@ -285,23 +297,42 @@ func (u *ShipView) MergeSecCommit(gtx layout.Context, x *uiview.RowView) layout.
 		return u.mergeLookCommit(gtx, x, m, st, text, source, ok)
 	}
 	method := func(gtx layout.Context) layout.Dimensions { return u.mergeRowMethod(gtx, x, m, st) }
+	var project []layout.FlexChild
+	if !m.picks {
+		project = u.mergeRowProject(gtx, x, m, st)
+	}
 	if !ok {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		rows := []layout.FlexChild{
 			layout.Rigid(method),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Rebase and merge writes no commit of its own: each commit goes onto "+kit.CmpOr(m.d.PR.BaseRef, "the base")+" with its own message.")
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, noCommitWords(m.host, kit.CmpOr(m.d.PR.BaseRef, "the base")))
 				l.MaxLines = 2
 				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area(x.Id+":rebase", l.Layout))
 			}),
-		)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append(rows, project...)...)
 	}
 	editable := x.Card.Open() && !x.It.Off && slices.Contains(x.It.Editable, "title")
 	maxLines := 6
 	if x.Wide {
 		maxLines = 10
 	}
-	return u.commitFields(gtx, &st.text, commitFieldIDs{title: x.Id + ":merge-title", message: x.Id + ":merge-message", source: x.Id + ":merge-source"},
-		x.Card, x.It, editable, text, source, method, kit.CmpOr(m.d.PR.BaseRef, "the base"), maxLines)
+	fields := func(gtx layout.Context) layout.Dimensions {
+		st.text.site = m.w.Site
+		return u.commitFields(gtx, &st.text, commitFieldIDs{title: x.Id + ":merge-title", message: x.Id + ":merge-message", source: x.Id + ":merge-source"},
+			x.Card, x.It, editable, text, source, method, kit.CmpOr(m.d.PR.BaseRef, "the base"), maxLines)
+	}
+	if len(project) == 0 {
+		return fields(gtx)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{layout.Rigid(fields), kit.Vspace(theme.PadSmall)}, project...)...)
+}
+
+func (u *ShipView) mergeRowProject(gtx layout.Context, x *uiview.RowView, m mergeRowFacts, st *MergeRowState) []layout.FlexChild {
+	open := x.Card.Open() && !x.It.Off
+	return u.projectMergeLines(gtx, x.Id+":merge", m.host, projectMergeOf(m.allowedMethods(), m.info.DefaultMergeMethod), m.info.DeleteBranchOnMerge, m.method, open, &st.squash, func(method string) {
+		u.Sink().Push(core.EditApprovalItem{CardID: x.Card.ID, ItemID: x.It.ID, Key: "method", Value: method})
+	})
 }
 
 func (u *ShipView) MergeSecWhenLines(x *uiview.RowView) []uiview.MergeLine {
@@ -319,7 +350,7 @@ func (u *ShipView) MergeSecStackLines(x *uiview.RowView) []uiview.MergeLine {
 	var nums []string
 	for _, e := range stackMerging(m.d) {
 		if e.Number != m.n {
-			nums = append(nums, "#"+strconv.Itoa(e.Number))
+			nums = append(nums, m.w.Ref(e.Number))
 		}
 	}
 	return []uiview.MergeLine{uiview.WarnLine("stack", "Stack", "it merges "+uiview.AndWords(nums)+" below it too, each as its method says")}
@@ -328,7 +359,7 @@ func (u *ShipView) MergeSecStackLines(x *uiview.RowView) []uiview.MergeLine {
 func (u *ShipView) MergeSecStack(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
 	m := u.mergeRowFactsOf(x.It)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, fmt.Sprintf("It merges with the %s below it in its stack:", kit.Plural(StackBelow(m.d), "pull request", "pull requests"))).Layout),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, fmt.Sprintf("It merges with the %s below it in its stack:", kit.Plural(StackBelow(m.d), m.w.PR, m.w.PRs))).Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return stackRows(u, gtx, m.d) }),
 	)
 }
@@ -345,8 +376,12 @@ func (u *ShipView) mergeRowClicks(gtx layout.Context, m mergeRowFacts, st *Merge
 	}
 }
 
-func prStandingLines(d github.Detail) []uiview.MergeLine {
-	st := github.StandingOf(d)
+func prStandingLines(d forge.Detail) []uiview.MergeLine {
+	return prStandingLinesIn(d, forge.GitHubWords)
+}
+
+func prStandingLinesIn(d forge.Detail, w forge.Words) []uiview.MergeLine {
+	st := forge.StandingWith(d, w)
 	checks := shipChecksWords(shipPRNow{read: true, detail: d})
 	return []uiview.MergeLine{
 		{Id: "checks", Name: "Checks", Text: kit.CmpOr(checks, st.Checks.Detail), State: st.Checks.State},
@@ -360,21 +395,21 @@ func (u *ShipView) mergeRowStandingLines(m mergeRowFacts, it core.ApprovalItem) 
 	case m.wt.ID == "":
 		return []uiview.MergeLine{uiview.WarnLine("gone", "PR", "its space is gone")}
 	case m.signedOut:
-		return []uiview.MergeLine{uiview.WarnLine("signed-out", "PR", fmt.Sprintf("#%d: not signed in to GitHub, so nothing about it is read", m.n))}
+		return []uiview.MergeLine{uiview.WarnLine("signed-out", m.w.Short, fmt.Sprintf("%s: not signed in to %s, so nothing about it is read", m.w.Ref(m.n), m.w.Site))}
 	case !m.read && m.status.Err != "":
-		return []uiview.MergeLine{uiview.WarnLine("not-read", "PR", fmt.Sprintf("#%d: GitHub didn't answer: %s", m.n, m.status.Err))}
+		return []uiview.MergeLine{uiview.WarnLine("not-read", m.w.Short, fmt.Sprintf("%s: %s didn't answer: %s", m.w.Ref(m.n), m.w.Site, m.status.Err))}
 	case !m.read:
-		return []uiview.MergeLine{uiview.FactLine("reading", "PR", fmt.Sprintf("reading #%d…", m.n))}
+		return []uiview.MergeLine{uiview.FactLine("reading", m.w.Short, fmt.Sprintf("reading %s…", m.w.Ref(m.n)))}
 	}
-	lines := []uiview.MergeLine{uiview.FactLine("pr", "PR", fmt.Sprintf("#%d %s · %s → %s · %s", m.n, m.d.PR.Title, m.d.PR.HeadRef, m.d.PR.BaseRef, strings.ToLower(m.d.PR.State)))}
+	lines := []uiview.MergeLine{uiview.FactLine("pr", m.w.Short, fmt.Sprintf("%s %s · %s → %s · %s", m.w.Ref(m.n), m.d.PR.Title, m.d.PR.HeadRef, m.d.PR.BaseRef, strings.ToLower(m.d.PR.State)))}
 	if m.off {
-		auto := "auto-merge is on: it goes off, and #" + strconv.Itoa(m.n) + " stays open"
+		auto := "auto-merge is on: it goes off, and " + m.w.Ref(m.n) + " stays open"
 		if m.d.AutoMerge == nil {
 			auto = "auto-merge is off already: nothing changes"
 		}
 		return append(lines, uiview.FactLine("auto", "Auto-merge", auto))
 	}
-	lines = append(lines, prStandingLines(m.d)...)
+	lines = append(lines, prStandingLinesIn(m.d, m.w)...)
 	if m.moved {
 		lines = append(lines, uiview.WarnLine("moved", "Moved", mergeRowMoved(m, it)))
 	}
@@ -382,7 +417,7 @@ func (u *ShipView) mergeRowStandingLines(m mergeRowFacts, it core.ApprovalItem) 
 }
 
 func mergeRowMoved(m mergeRowFacts, it core.ApprovalItem) string {
-	return movedText(m.d, it.Param("head"), false) + " The merge is pinned to the head it was proposed at: GitHub refuses it now."
+	return movedText(m.d, it.Param("head"), false) + " The merge is pinned to the head it was proposed at: " + m.w.Site + " refuses it now."
 }
 
 func (u *ShipView) mergeRowRead(gtx layout.Context, x *uiview.RowView, m mergeRowFacts, st *MergeRowState) layout.Dimensions {
@@ -391,7 +426,7 @@ func (u *ShipView) mergeRowRead(gtx layout.Context, x *uiview.RowView, m mergeRo
 	label := ""
 	switch {
 	case m.status.Err != "" && !m.status.Reading:
-		text, ink, btn, label = "GitHub didn't answer: "+m.status.Err+" · Approve works on what the card shows", theme.Batch, &st.retry, "Retry"
+		text, ink, btn, label = m.w.Site+" didn't answer: "+m.status.Err+" · Approve works on what the card shows", theme.Batch, &st.retry, "Retry"
 	case !m.status.At.IsZero():
 		age, old := ReadAgeText(gtx.Now, m.status)
 		text = "read " + age + " · live while this card is open"
@@ -449,10 +484,13 @@ func (u *ShipView) mergeRowLandingLines(m mergeRowFacts, st *MergeRowState) []ui
 		ctext += " · squashed into one"
 	case "REBASE":
 		ctext += " · rebased onto " + m.d.PR.BaseRef
+		if !m.picks {
+			ctext = strings.Replace(ctext, "rebased onto", "fast-forwarded onto", 1)
+		}
 	}
 	lines := []uiview.MergeLine{uiview.FactLine("commits", "Commits", ctext)}
 	if sum, ok := u.prFilesSum(m.wt, m.n, false, &st.prSum); ok {
-		lines = append(lines, uiview.MergeLine{Id: "files", Name: "Files", Text: sum.Line(), State: github.StepInfo, Max: 2})
+		lines = append(lines, uiview.MergeLine{Id: "files", Name: "Files", Text: sum.Line(), State: forge.StepInfo, Max: 2})
 	} else {
 		lines = append(lines, uiview.FactLine("files", "Files", kit.Plural(m.d.PR.ChangedFiles, "file", "files")+" · +"+strconv.Itoa(m.d.PR.Additions)+" −"+strconv.Itoa(m.d.PR.Deletions)))
 	}
@@ -504,7 +542,7 @@ func (u *ShipView) mergeRowLanding(gtx layout.Context, x *uiview.RowView, m merg
 	if rest := len(commits) - shown; rest > 0 {
 		rows = append(rows, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "and "+kit.Plural(rest, "more commit", "more commits")).Layout))
 	}
-	what := mergeWhat(m.d, stepKind{method: m.method, stacked: StackBelow(m.d) > 0}, m.d.PR.HeadOID, m.info.CommitEmail).String()
+	what := mergeWhat(m.d, stepKind{method: m.method, stacked: StackBelow(m.d) > 0, site: m.w.Site, project: !m.picks}, m.d.PR.HeadOID, m.info.CommitEmail).String()
 	if what != "" {
 		rows = append(rows, kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, what)
@@ -537,29 +575,32 @@ func (u *ShipView) mergeRowLanding(gtx layout.Context, x *uiview.RowView, m merg
 	if len(m.d.Closes) > 0 {
 		words := make([]string, len(m.d.Closes))
 		for i, c := range m.d.Closes {
-			words[i] = "#" + strconv.Itoa(c.Number)
+			words[i] = m.w.Ref(c.Number)
 		}
 		rows = append(rows, kit.Vspace(theme.PadSmall), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, "Closes "+uiview.AndWords(words)+" when it merges").Layout))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func mergeRowText(m mergeRowFacts, it core.ApprovalItem) (text github.CommitText, source string, ok bool) {
+func mergeRowText(m mergeRowFacts, it core.ApprovalItem) (text forge.CommitText, source string, ok bool) {
 	if m.method == "REBASE" {
-		return github.CommitText{}, "", false
+		return forge.CommitText{}, "", false
 	}
 	if it.MergeTextEdited() {
-		return github.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, "Edited by you", true
+		return forge.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, "Edited by you", true
 	}
 	if m.read {
 		if t, ok := m.d.CommitTextFor(m.method); ok && t.Headline != "" {
-			return t, mergeTextSource(m.info, m.method), true
+			return t, mergeTextSourceOn(m.w.Site, m.info, m.method), true
 		}
 	}
-	return github.CommitText{}, mergeTextSource(m.info, m.method) + ", once #" + strconv.Itoa(m.n) + " is read", true
+	return forge.CommitText{}, mergeTextSourceOn(m.w.Site, m.info, m.method) + ", once " + m.w.Ref(m.n) + " is read", true
 }
 
 func (u *ShipView) mergeRowMethod(gtx layout.Context, x *uiview.RowView, m mergeRowFacts, st *MergeRowState) layout.Dimensions {
+	if !m.picks {
+		return u.Area(x.Id+":method:fact", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, projectMergeOf(m.allowedMethods(), m.info.DefaultMergeMethod).words()).Layout)(gtx)
+	}
 	return u.methodDrop(gtx, x.Id+":method", m.method, m.allowedMethods(), x.Card.Open() && !x.It.Off, &st.methodBtn, &st.methodMenu, func(method string) {
 		u.Sink().Push(core.EditApprovalItem{CardID: x.Card.ID, ItemID: x.It.ID, Key: "method", Value: method})
 	})
@@ -569,13 +610,14 @@ func mergeRowWhen(m mergeRowFacts) uiview.MergeLine {
 	if m.off {
 		return uiview.FactLine("when", "When", "on Approve: auto-merge goes off, nothing merges")
 	}
-	words := strings.ToLower(methodLabel(m.method))
+	words := methodWordsOn(m.host, m.method)
+	site := m.w.Site
 	if !m.read {
-		return uiview.FactLine("when", "When", "on Approve, at once: "+words+"; GitHub refuses it while the base's rules wait")
+		return uiview.FactLine("when", "When", "on Approve, at once: "+words+"; "+site+" refuses it while the base's rules wait")
 	}
-	st := github.StandingOf(m.d)
+	st := forge.StandingWith(m.d, m.w)
 	if !st.CanMerge {
-		return uiview.WarnLine("when", "When", "on Approve, at once: "+words+", but GitHub refuses it now: "+kit.LowerFirst(st.Line))
+		return uiview.WarnLine("when", "When", "on Approve, at once: "+words+", but "+site+" refuses it now: "+kit.LowerFirst(st.Line))
 	}
-	return uiview.OkLine("when", "When", "on Approve, at once: "+words+" · GitHub allows it now")
+	return uiview.OkLine("when", "When", "on Approve, at once: "+words+" · "+site+" allows it now")
 }

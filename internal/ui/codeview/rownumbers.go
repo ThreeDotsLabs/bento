@@ -7,7 +7,7 @@ import (
 )
 
 func DigitFilters(focus event.Tag, filters ...event.Filter) []event.Filter {
-	for _, m := range []key.Modifiers{0, uiview.RecentNumberMods} {
+	for _, m := range []key.Modifiers{0, uiview.RecentNumberMods()} {
 		for _, name := range "123456789" {
 			filters = append(filters, key.Filter{Focus: focus, Name: key.Name(string(name)), Required: m})
 		}

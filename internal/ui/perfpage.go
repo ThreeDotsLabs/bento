@@ -594,7 +594,7 @@ func (u *UI) perfFreezeRow(gtx layout.Context, v *settingsview.PerfView, f perf.
 					}),
 					kit.Vspace(4),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perfStackHead(f.Stacks))
+						l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, perf.StackHead(f.Stacks))
 						l.MaxLines = 8
 						return l.Layout(gtx)
 					}),
@@ -602,14 +602,6 @@ func (u *UI) perfFreezeRow(gtx layout.Context, v *settingsview.PerfView, f perf.
 			})
 		}),
 	)
-}
-
-func perfStackHead(stacks string) string {
-	lines := strings.Split(stacks, "\n")
-	if len(lines) > 8 {
-		lines = lines[:8]
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (u *UI) perfPeggedRow(gtx layout.Context, p perf.Pegged) layout.Dimensions {

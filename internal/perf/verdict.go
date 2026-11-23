@@ -61,8 +61,6 @@ type Verdicted struct {
 	Moved   bool
 }
 
-var goroutineHead = regexp.MustCompile(`^goroutine (\d+) \[([^\]]+)\]:$`)
-
 var frameMarkers = []string{
 	moduleMarker + "internal/ui.(*UI).Layout",
 	moduleMarker + "internal/app.(*App).Tick",
@@ -97,13 +95,14 @@ func Verdict(e Evidence) Verdicted {
 	if e.MainThread {
 		find = mainGoroutine
 	}
-	frame, ok := find(e.Stacks)
+	first := parseGoroutines(e.Stacks)
+	frame, ok := find(first)
 	out := Verdicted{Verdict: VerdictUnclear}
 	if ok {
 		out.Where = frame.where
 		out.Detail = frame.state
 	}
-	if second, ok2 := find(e.Stacks2); ok2 && ok {
+	if second, ok2 := find(parseGoroutines(e.Stacks2)); ok2 && ok {
 		out.Moved = second.where != frame.where
 	}
 
@@ -133,14 +132,14 @@ func Verdict(e Evidence) Verdicted {
 		out.Detail = fmt.Sprintf("%s: a call to the container engine on the window's goroutine", frame.state)
 		return out
 	}
-	if main, ok := mainThread(e.Stacks); ok && frame.where == "" {
+	if main, ok := mainThread(first); ok && frame.where == "" {
 		if where, ok := withDrawable(main); ok {
 			out.Verdict, out.Where = VerdictDrawable, where
 			out.Detail = "bento's frame was finished; the main thread waited for macOS to hand out a drawable or to take the drawn one"
 			return out
 		}
 	}
-	if where, detail, ok := rendering(e.Stacks); ok && frame.where == "" {
+	if where, detail, ok := rendering(first); ok && frame.where == "" {
 		out.Verdict, out.Where, out.Detail = VerdictGPU, where, detail
 		return out
 	}
@@ -161,7 +160,7 @@ func Verdict(e Evidence) Verdicted {
 	switch {
 	case isLock(frame.state):
 		out.Verdict = VerdictLock
-		if holder, ok := lockHolder(e.Stacks, frame); ok {
+		if holder, ok := lockHolder(first, frame); ok {
 			out.Detail = fmt.Sprintf("%s; probably held by %s", frame.state, holder)
 		}
 	case strings.Contains(frame.state, "syscall"):
@@ -202,8 +201,8 @@ type goroutine struct {
 	docker  bool
 }
 
-func frameGoroutine(dump string) (goroutine, bool) {
-	for _, g := range parseGoroutines(dump) {
+func frameGoroutine(dump []rawGoroutine) (goroutine, bool) {
+	for _, g := range dump {
 		if frameLoop.MatchString(g.body) {
 			return summarise(g), true
 		}
@@ -216,8 +215,8 @@ func frameGoroutine(dump string) (goroutine, bool) {
 	return goroutine{}, false
 }
 
-func mainThread(dump string) (rawGoroutine, bool) {
-	for _, g := range parseGoroutines(dump) {
+func mainThread(dump []rawGoroutine) (rawGoroutine, bool) {
+	for _, g := range dump {
 		if g.id == "1" {
 			return g, true
 		}
@@ -225,7 +224,7 @@ func mainThread(dump string) (rawGoroutine, bool) {
 	return rawGoroutine{}, false
 }
 
-func mainGoroutine(dump string) (goroutine, bool) {
+func mainGoroutine(dump []rawGoroutine) (goroutine, bool) {
 	g, ok := mainThread(dump)
 	if !ok {
 		return goroutine{}, false
@@ -233,8 +232,8 @@ func mainGoroutine(dump string) (goroutine, bool) {
 	return summarise(g), true
 }
 
-func rendering(dump string) (where, detail string, ok bool) {
-	for _, g := range parseGoroutines(dump) {
+func rendering(dump []rawGoroutine) (where, detail string, ok bool) {
+	for _, g := range dump {
 		if !strings.Contains(g.body, renderMarker) {
 			continue
 		}
@@ -265,11 +264,11 @@ func rendering(dump string) (where, detail string, ok bool) {
 	return "", "", false
 }
 
-func lockHolder(dump string, frame goroutine) (string, bool) {
+func lockHolder(dump []rawGoroutine, frame goroutine) (string, bool) {
 	if frame.pkg == "" {
 		return "", false
 	}
-	for _, raw := range parseGoroutines(dump) {
+	for _, raw := range dump {
 		g := summarise(raw)
 		if g.id == frame.id || g.pkg != frame.pkg || !g.running {
 			continue
@@ -293,22 +292,42 @@ type rawGoroutine struct {
 }
 
 func parseGoroutines(dump string) []rawGoroutine {
-	if dump == "" {
-		return nil
-	}
 	var out []rawGoroutine
-	var cur *rawGoroutine
-	for line := range strings.SplitSeq(dump, "\n") {
-		if m := goroutineHead.FindStringSubmatch(strings.TrimRight(line, "\r")); m != nil {
-			out = append(out, rawGoroutine{id: m[1], state: m[2]})
-			cur = &out[len(out)-1]
-			continue
+	body := 0
+	for pos := 0; pos < len(dump); {
+		end, next := len(dump), len(dump)
+		if i := strings.IndexByte(dump[pos:], '\n'); i >= 0 {
+			end, next = pos+i, pos+i+1
 		}
-		if cur != nil {
-			cur.body += line + "\n"
+		if id, state, ok := goroutineHead(dump[pos:end]); ok {
+			if n := len(out); n > 0 {
+				out[n-1].body = dump[body:pos]
+			}
+			out = append(out, rawGoroutine{id: id, state: state})
+			body = next
 		}
+		pos = next
+	}
+	if n := len(out); n > 0 {
+		out[n-1].body = dump[body:]
 	}
 	return out
+}
+
+func goroutineHead(line string) (id, state string, ok bool) {
+	rest, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "goroutine ")
+	if !ok {
+		return "", "", false
+	}
+	id, rest, ok = strings.Cut(rest, " [")
+	if !ok || id == "" || strings.Trim(id, "0123456789") != "" {
+		return "", "", false
+	}
+	state, ok = strings.CutSuffix(rest, "]:")
+	if !ok || state == "" || strings.Contains(state, "]") {
+		return "", "", false
+	}
+	return id, state, true
 }
 
 func summarise(raw rawGoroutine) goroutine {

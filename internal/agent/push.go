@@ -14,6 +14,8 @@ func WroteToGitHub(e Event) bool {
 	return e.Hook == HookPostToolUse && e.ToolName == "Bash" && IsGHWrite(e.ToolCommand)
 }
 
+var hostCLIs = map[string]string{"gh": "pr", "glab": "mr"}
+
 func IsGHWrite(line string) bool {
 	split := func(r rune) bool { return r == ';' || r == '&' || r == '|' || r == '\n' || r == '(' || r == ')' }
 	for _, cmd := range strings.FieldsFunc(line, split) {
@@ -21,7 +23,10 @@ func IsGHWrite(line string) bool {
 		for len(w) > 0 && strings.Contains(w[0], "=") && !strings.HasPrefix(w[0], "-") {
 			w = w[1:]
 		}
-		if len(w) >= 3 && path.Base(w[0]) == "gh" && w[1] == "pr" && (w[2] == "create" || w[2] == "merge") {
+		if len(w) < 3 {
+			continue
+		}
+		if noun, ok := hostCLIs[path.Base(w[0])]; ok && w[1] == noun && (w[2] == "create" || w[2] == "merge") {
 			return true
 		}
 	}

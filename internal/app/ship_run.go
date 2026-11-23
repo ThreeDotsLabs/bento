@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]string, done rowDone) {
@@ -33,7 +33,7 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 	}
 	switch it.Kind {
 	case core.KindShipReply:
-		a.shipReplies(it, in["pushed"], postDone(done))
+		a.shipReplies(it, in["pushed"], postDone(it, done))
 	case core.KindCommit:
 		a.shipCommit(now, wt, it, done)
 	case core.KindPush:
@@ -103,7 +103,7 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 			}
 			res := rowResult{Out: map[string]string{"pr": strconv.Itoa(number), "url": url}}
 			if left != "" {
-				res.Note = fmt.Sprintf("opened #%d; %s", number, left)
+				res.Note = "opened " + it.PRWords().Ref(number) + "; " + left
 			}
 			done(res)
 		})
@@ -112,8 +112,9 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 		if n, err := strconv.Atoi(in["pr"]); err == nil && n > 0 {
 			number = n
 		}
+		w := it.PRWords()
 		if number <= 0 {
-			done.onErr(errors.New("no pull request to merge: the step that opens it did not run"))
+			done.onErr(errors.New("no " + w.PR() + " to merge: the step that opens it did not run"))
 			return
 		}
 		head := cmp.Or(in["pushed"], it.Step.PRHead)
@@ -135,10 +136,10 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 			if d, ok := a.PRDetail(sp.Worktrees[0].ID, number); ok && d.PR.Number == number {
 				switch d.PR.State {
 				case "MERGED":
-					done(rowResult{Note: "merged on GitHub" + byWhom(d, "MergedEvent") + " before this ran: nothing to merge"})
+					done(rowResult{Note: "merged on " + w.SiteName() + byWhom(d, "MergedEvent") + " before this ran: nothing to merge"})
 					return
 				case "CLOSED":
-					done.onErr(fmt.Errorf("#%d was closed on GitHub%s: reopen it there, then Retry From Here", number, byWhom(d, "ClosedEvent")))
+					done.onErr(fmt.Errorf("%s was closed on %s%s: reopen it there, then Retry From Here", w.Ref(number), w.SiteName(), byWhom(d, "ClosedEvent")))
 					return
 				}
 			}
@@ -160,7 +161,7 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 					d, _ := a.PRDetail(sp.Worktrees[0].ID, number)
 					dir := expandHome(a.Files, wt.Path)
 					a.background(func() {
-						e := mergeFailure(err, d, head, a.realAt(dir), it.Step.Target.Remote)
+						e := mergeFailure(a.spaceWords(sp.ID), err, d, head, a.realAt(dir), it.Step.Target.Remote)
 						a.post(func() { done.onErr(e) })
 					})
 					return
@@ -178,7 +179,7 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 	}
 }
 
-func byWhom(d github.Detail, kind string) string {
+func byWhom(d forge.Detail, kind string) string {
 	for i := len(d.Events) - 1; i >= 0; i-- {
 		if e := d.Events[i]; e.Kind == kind && e.Actor != "" {
 			return " by " + e.Actor
@@ -206,7 +207,8 @@ func (a *App) shipRecheck(card core.ApprovalCard) (core.ID, string) {
 			continue
 		}
 		if pr, ok := a.PRForBranch(it.Step.Worktree); ok && pr.Open() {
-			return it.ID, fmt.Sprintf("pull request #%d is open for %s now: untick Open PR, the push updates it", pr.Number, cmp.Or(it.Step.Target.Branch, pr.HeadRef))
+			w := it.PRWords()
+			return it.ID, fmt.Sprintf("%s %s is open for %s now: untick Open %s, the push updates it", w.PR(), w.Ref(pr.Number), cmp.Or(it.Step.Target.Branch, pr.HeadRef), w.Short())
 		}
 	}
 	return "", ""
@@ -576,42 +578,57 @@ func pullStopped(g git.Repo, t gitdiff.Target) stepError {
 	return e
 }
 
+func (a *App) reconcileShipRead(it core.ApprovalItem) func() (rowResult, bool) {
+	if it.Step == nil || (it.Kind != core.KindCommit && it.Kind != core.KindPush) {
+		return nil
+	}
+	_, wt, ok := a.worktreeOf(it.Step.Worktree)
+	if !ok {
+		return nil
+	}
+	g := a.gitAt(expandHome(a.Files, wt.Path))
+	before := rowResult{Note: "done before the quit"}
+	if it.Kind == core.KindCommit {
+		card, _ := a.cardOfItem(it.ID)
+		var made []string
+		for _, o := range card.Items {
+			if o.ID != it.ID && o.Out["commit"] != "" {
+				made = append(made, o.Out["commit"])
+			}
+		}
+		subject := strings.TrimSpace(strings.SplitN(strings.TrimSpace(it.CommitMessage()), "\n", 2)[0])
+		return func() (rowResult, bool) {
+			head, err := gitdiff.Head(context.Background(), g)
+			if err == nil && head != it.Step.Head && !slices.Contains(made, head) && gitdiff.CommitSubject(context.Background(), g, head) == subject {
+				before.Out = map[string]string{"commit": head}
+				return before, true
+			}
+			return rowResult{}, false
+		}
+	}
+	t := gitdiff.Target{Remote: cmp.Or(it.Param("remote"), it.Step.Target.Remote), Branch: cmp.Or(it.Param("branch"), it.Step.Target.Branch)}
+	return func() (rowResult, bool) {
+		head, _ := gitdiff.Head(context.Background(), g)
+		remote := t.Head(context.Background(), g)
+		if remote != "" && head != "" && remote == head {
+			before.Out = map[string]string{"pushed": head, "remote": t.Remote, "branch": t.Branch}
+			return before, true
+		}
+		at := "at nothing yet"
+		if remote != "" {
+			at = "still at " + short(remote)
+		}
+		return stepError{err: fmt.Errorf("bento quit during the push · it did not land: %s is %s", t, at),
+			facts: "on restart bento looked: " + t.String() + " is " + at + ", the branch at " + short(head)}.result(), true
+	}
+}
+
 func (a *App) reconcileShip(it core.ApprovalItem) (rowResult, bool) {
 	before := rowResult{Note: "done before the quit"}
 	if it.Step == nil {
 		return rowResult{}, false
 	}
 	switch it.Kind {
-	case core.KindCommit:
-		if _, wt, ok := a.worktreeOf(it.Step.Worktree); ok {
-			dir := expandHome(a.Files, wt.Path)
-			g := a.gitAt(dir)
-			head, err := gitdiff.Head(context.Background(), g)
-			card, _ := a.cardOfItem(it.ID)
-			made := slices.ContainsFunc(card.Items, func(o core.ApprovalItem) bool { return o.ID != it.ID && o.Out["commit"] == head })
-			if err == nil && head != it.Step.Head && !made && gitdiff.CommitSubject(context.Background(), g, head) == strings.TrimSpace(strings.SplitN(strings.TrimSpace(it.CommitMessage()), "\n", 2)[0]) {
-				before.Out = map[string]string{"commit": head}
-				return before, true
-			}
-		}
-	case core.KindPush:
-		if _, wt, ok := a.worktreeOf(it.Step.Worktree); ok {
-			dir := expandHome(a.Files, wt.Path)
-			t := gitdiff.Target{Remote: cmp.Or(it.Param("remote"), it.Step.Target.Remote), Branch: cmp.Or(it.Param("branch"), it.Step.Target.Branch)}
-			g := a.gitAt(dir)
-			head, _ := gitdiff.Head(context.Background(), g)
-			remote := t.Head(context.Background(), g)
-			if remote != "" && head != "" && remote == head {
-				before.Out = map[string]string{"pushed": head, "remote": t.Remote, "branch": t.Branch}
-				return before, true
-			}
-			at := "at nothing yet"
-			if remote != "" {
-				at = "still at " + short(remote)
-			}
-			return stepError{err: fmt.Errorf("bento quit during the push · it did not land: %s is %s", t, at),
-				facts: "on restart bento looked: " + t.String() + " is " + at + ", the branch at " + short(head)}.result(), true
-		}
 	case core.KindOpenPR:
 		if pr, ok := a.PRForBranch(it.Step.Worktree); ok {
 			before.Out = map[string]string{"pr": strconv.Itoa(pr.Number), "url": pr.URL}
@@ -619,7 +636,7 @@ func (a *App) reconcileShip(it core.ApprovalItem) (rowResult, bool) {
 		}
 		return rowResult{}, false
 	case core.KindMergeOn, core.KindShipReply:
-		return rowResult{Err: errQuitMidPost}, true
+		return rowResult{Err: quitMidPost(it)}, true
 	}
 	return rowResult{}, false
 }
@@ -660,12 +677,13 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 			d.Detail = "pulls " + t + " first (a rebase in a terminal tab), then pushes"
 		}
 	case core.KindOpenPR:
-		d.Title = "Open PR into " + it.Param("base") + ": " + it.Param("title")
+		w := it.PRWords()
+		d.Title = "Open " + w.Short() + " into " + it.Param("base") + ": " + it.Param("title")
 		switch {
 		case strings.TrimSpace(it.Param("title")) == "":
-			d.Problem = "a pull request needs a title"
+			d.Problem = "a " + w.PR() + " needs a title"
 		case strings.TrimSpace(it.Param("base")) == "":
-			d.Problem = "a pull request needs a base branch"
+			d.Problem = "a " + w.PR() + " needs a base branch"
 		}
 		if _, err := strconv.ParseBool(cmp.Or(it.Param("draft"), "false")); err != nil {
 			d.Problem = "draft is true or false"
@@ -1057,7 +1075,7 @@ func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
 	})
 }
 
-func (a *App) checkShipMergeHead(spaceID core.ID, number int, d github.Detail) {
+func (a *App) checkShipMergeHead(spaceID core.ID, number int, d forge.Detail) {
 	a.checkShipPRState(spaceID, number, d)
 	for _, card := range a.State.Approvals {
 		if !card.Open() || card.Stale != "" {
@@ -1075,16 +1093,17 @@ func (a *App) checkShipMergeHead(spaceID core.ID, number int, d github.Detail) {
 	}
 }
 
-func (a *App) checkShipPRState(spaceID core.ID, number int, d github.Detail) {
+func (a *App) checkShipPRState(spaceID core.ID, number int, d forge.Detail) {
 	if d.PR.Number != number {
 		return
 	}
 	happened := ""
+	w := a.spaceWords(spaceID)
 	switch d.PR.State {
 	case "MERGED":
-		happened = fmt.Sprintf("#%d was merged on GitHub%s", number, byWhom(d, "MergedEvent"))
+		happened = w.Ref(number) + " was merged on " + w.Site + byWhom(d, "MergedEvent")
 	case "CLOSED":
-		happened = fmt.Sprintf("#%d was closed on GitHub%s", number, byWhom(d, "ClosedEvent"))
+		happened = w.Ref(number) + " was closed on " + w.Site + byWhom(d, "ClosedEvent")
 	}
 	for _, card := range a.State.Approvals {
 		if !card.Open() {
@@ -1125,7 +1144,7 @@ func (a *App) inSpace(wtID, spaceID core.ID) bool {
 	return ok && sp.ID == spaceID
 }
 
-func mergeFailure(err error, d github.Detail, pinned string, g git.Real, remote string) stepError {
+func mergeFailure(w forge.Words, err error, d forge.Detail, pinned string, g git.Real, remote string) stepError {
 	e := stepError{err: err}
 	var facts []string
 	pr := d.PR
@@ -1133,12 +1152,12 @@ func mergeFailure(err error, d github.Detail, pinned string, g git.Real, remote 
 		return e
 	}
 	if pr.HeadOID != "" && pinned != "" && pr.HeadOID != pinned {
-		facts = append(facts, fmt.Sprintf("#%d's head is %s now, not %s, the head the merge was approved on", pr.Number, short(pr.HeadOID), short(pinned)))
+		facts = append(facts, fmt.Sprintf("%s's head is %s now, not %s, the head the merge was approved on", w.Ref(pr.Number), short(pr.HeadOID), short(pinned)))
 		e.noRetry, e.retryWhy = true, "the merge is pinned to the head the card showed"
-		e.stageAgain = "read the pull request again (get_pull_request), then the merge on its new head"
+		e.stageAgain = "read the " + w.PR + " again (get_pull_request), then the merge on its new head"
 	}
 	if pr.Mergeable != "" || pr.MergeState != "" {
-		facts = append(facts, fmt.Sprintf("GitHub says mergeable %s, merge state %s", cmpOr(pr.Mergeable, "unknown"), cmpOr(pr.MergeState, "unknown")))
+		facts = append(facts, fmt.Sprintf("%s says mergeable %s, merge state %s", w.Site, cmpOr(pr.Mergeable, "unknown"), cmpOr(pr.MergeState, "unknown")))
 	}
 	if pr.Mergeable == "CONFLICTING" || pr.MergeState == "DIRTY" {
 		base := pr.BaseRef
@@ -1147,7 +1166,7 @@ func mergeFailure(err error, d github.Detail, pinned string, g git.Real, remote 
 				facts = append(facts, "merging "+remote+"/"+base+" into the branch conflicts in "+strings.Join(files, ", "))
 			}
 		}
-		e.noRetry, e.retryWhy = true, "the pull request has conflicts with "+cmpOr(base, "its base")
+		e.noRetry, e.retryWhy = true, "the "+w.PR+" has conflicts with "+cmpOr(base, "its base")
 		e.stageAgain = "merge " + cmpOr(base, "the base") + " into the branch in your worktree, resolve, commit and push, then the merge"
 	}
 	var failing, waiting []string
@@ -1182,11 +1201,12 @@ func short(oid string) string {
 	return oid
 }
 
-func postDone(done rowDone) rowDone {
+func postDone(it core.ApprovalItem, done rowDone) rowDone {
+	w := it.PRWords()
 	return func(r rowResult) {
 		if r.Err != nil && strings.Contains(r.Err.Error(), "Could not resolve to a node") {
-			r.NoRetry, r.RetryWhy = true, "what it answers is gone on GitHub"
-			r.StageAgain = cmpOr(r.StageAgain, "drop this post, or post it on the pull request itself")
+			r.NoRetry, r.RetryWhy = true, "what it answers is gone on "+w.SiteName()
+			r.StageAgain = cmpOr(r.StageAgain, "drop this post, or post it on the "+w.PR()+" itself")
 		}
 		done(r)
 	}

@@ -98,7 +98,7 @@ func (u *WindowView) agentsSelClick(ag core.Agent, mods key.Modifiers) bool {
 	s := &u.AgentsSel
 	id := string(ag.ID)
 	switch {
-	case mods.Contain(key.ModShortcut):
+	case mods.Contain(keymap.Shortcut()):
 		u.settleAgentsSelection()
 		s.Toggle(AgentsSelOwner, u.leadAgent(), id)
 	case mods.Contain(key.ModShift):
@@ -155,7 +155,7 @@ func (u *WindowView) AgentsSelKey(e key.Event) bool {
 	}
 	lead := u.leadAgent()
 	switch {
-	case e.Name == "A" && e.Modifiers == key.ModShortcut:
+	case e.Name == "A" && e.Modifiers == keymap.Shortcut():
 		s.All(AgentsSelOwner, ids)
 		s.Anchor, s.end = ids[0], ids[len(ids)-1]
 	case (e.Name == key.NameUpArrow || e.Name == key.NameDownArrow) && e.Modifiers == key.ModShift:

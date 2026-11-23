@@ -7,7 +7,7 @@ func FieldDigit(e key.Event, query string) int {
 		return 0
 	}
 	switch e.Modifiers {
-	case RecentNumberMods:
+	case RecentNumberMods():
 	case 0:
 		if query != "" {
 			return 0

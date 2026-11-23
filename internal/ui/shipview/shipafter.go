@@ -6,7 +6,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -67,7 +67,7 @@ func (u *ShipView) PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) u
 			v.Text += " · auto-merge waits on it"
 		}
 	}
-	v.Actions = []uiview.StripAction{{Id: id + ":show", Label: "Show Pull Request", Do: func() {
+	v.Actions = []uiview.StripAction{{Id: id + ":show", Label: "Show " + u.WordsOf(wt).PRTitle, Do: func() {
 		u.Sink().Push(core.OpenPR{WorktreeID: wt, Number: number, Title: title, As: core.TabBranch})
 	}}}
 	switch {
@@ -120,24 +120,25 @@ func (u *ShipView) approvedCard(v *uiview.SlotView, wt core.ID, need core.PRNeed
 	if d, ok := u.approvedDetail(wt, need.Number); ok {
 		v.Body = approvedBody(d)
 	} else {
-		v.Body = fmt.Sprintf("Reading #%d's checks from GitHub…", need.Number)
+		w := u.WordsOf(wt)
+		v.Body = fmt.Sprintf("Reading %s's checks from %s…", w.Ref(need.Number), w.Site)
 	}
 	return fixItLabel, failed
 }
 
-func (u *ShipView) approvedDetail(wt core.ID, number int) (github.Detail, bool) {
+func (u *ShipView) approvedDetail(wt core.ID, number int) (forge.Detail, bool) {
 	if u.Pulls() == nil {
-		return github.Detail{}, false
+		return forge.Detail{}, false
 	}
 	d, ok := u.Pulls().PRDetail(wt, number)
 	return d, ok && d.PR.Number == number
 }
 
-func approvedBody(d github.Detail) string {
+func approvedBody(d forge.Detail) string {
 	var failed, running []string
-	t := github.TallyOf(d.Checks)
+	t := forge.TallyOf(d.Checks)
 	for _, c := range d.Checks {
-		switch github.CheckOutcome(c) {
+		switch forge.CheckOutcome(c) {
 		case "FAILURE":
 			failed = append(failed, c.Name)
 		case "PENDING":
@@ -166,7 +167,7 @@ func approvedBody(d github.Detail) string {
 	if len(parts) > 0 {
 		checks = strings.Join(parts, ", ")
 	}
-	return checks + ". " + strings.TrimSuffix(github.StandingOf(d).Line, ".") + "."
+	return checks + ". " + strings.TrimSuffix(forge.StandingOf(d).Line, ".") + "."
 }
 
 func nameList(names []string) string {
@@ -184,28 +185,33 @@ func fixOff(need core.PRNeed) string {
 }
 
 func (u *ShipView) approvedMerge(id string, wt core.ID, need core.PRNeed) uiview.StripAction {
-	a := uiview.StripAction{Id: id + ":merge", Label: "Merge Pull Request"}
+	h := u.HostOf(wt)
+	a := uiview.StripAction{Id: id + ":merge", Label: mergeLabel(h.Words)}
 	d, ok := u.approvedDetail(wt, need.Number)
 	if !ok {
-		a.Off = fmt.Sprintf("Reading #%d from GitHub", need.Number)
+		a.Off = fmt.Sprintf("Reading %s from %s", h.Words.Ref(need.Number), h.Words.Site)
 		return a
 	}
-	var info github.RepoInfo
+	var info forge.RepoInfo
 	if list, ok := u.Pulls().PullRequests(wt); ok {
 		info = list.Info
 	}
 	act := core.PRAction{WorktreeID: wt, Number: need.Number, Kind: core.PRMerge, Method: mergeMethodOf(info, ""), Head: d.PR.HeadOID}
-	st := github.StandingOf(d)
+	st := forge.StandingWith(d, h.Words)
 	switch {
 	case st.CanMerge:
 		if n := StackBelow(d); n > 0 {
 			a.Label = "Merge Stack up to Here"
+			if ok, why := h.Can(forge.CanStackWrites); !ok {
+				a.Off = why
+				return a
+			}
 		}
 	case d.AutoMerge != nil:
 		a.Label, a.Off = "Auto-Merge Is On", "It merges by itself once it can"
 		return a
 	case d.CanAutoMerge && st.Unsettled && len(st.Blocked) == 0 && len(need.Failed) == 0:
-		a.Label, a.Tip = "Merge When Ready", "Turns on GitHub's auto-merge: it merges by itself once the checks pass"
+		a.Label, a.Tip = "Merge When Ready", "Turns on "+h.Words.Site+"'s auto-merge: it merges by itself once the checks pass"
 		act.Kind = core.PRAutoMerge
 	default:
 		a.Off = strings.TrimSuffix(st.Line, ".")

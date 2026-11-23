@@ -6,7 +6,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -101,7 +101,7 @@ func (u *ShipView) prKeyWorktree(k core.PRKey) (core.Worktree, bool) {
 	return core.Worktree{}, false
 }
 
-func (v *PrTabView) sendHead(u *ShipView, gtx layout.Context, wt core.Worktree, d github.Detail) layout.Dimensions {
+func (v *PrTabView) sendHead(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail) layout.Dimensions {
 	if v.sendWords != "" {
 		if v.sendBtn.Clicked(gtx) && v.sendDo != nil {
 			v.sendDo()
@@ -151,17 +151,17 @@ func (v *PrTabView) sendHead(u *ShipView, gtx layout.Context, wt core.Worktree, 
 
 const prStartWorkLabel = "Start Work on This…"
 
-func prLeftWords(pr github.PR) string {
+func prLeftWords(pr forge.PR) string {
 	if pr.State == "MERGED" {
 		return fmt.Sprintf("#%d is merged", pr.Number)
 	}
 	return fmt.Sprintf("#%d is closed", pr.Number)
 }
 
-func (u *ShipView) prKeyListed(k core.PRKey) (github.PR, bool) {
+func (u *ShipView) prKeyListed(k core.PRKey) (forge.PR, bool) {
 	sp, ok := u.State().Space(k.SpaceID)
 	if !ok || u.Pulls() == nil || len(sp.Worktrees) == 0 {
-		return github.PR{}, false
+		return forge.PR{}, false
 	}
 	list, _ := u.Pulls().PullRequests(sp.Worktrees[0].ID)
 	for _, pr := range list.PRs {
@@ -169,7 +169,7 @@ func (u *ShipView) prKeyListed(k core.PRKey) (github.PR, bool) {
 			return pr, true
 		}
 	}
-	return github.PR{}, false
+	return forge.PR{}, false
 }
 
 func (u *ShipView) PrNoticeSend(p core.Ping) (string, bool) {

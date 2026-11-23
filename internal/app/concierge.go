@@ -40,20 +40,23 @@ type conciergeRuntime struct {
 	setups        map[core.ID]paneSetup
 	projectReader bool
 
-	session         *session
-	state           concierge.State
-	detail          string
-	code            int
-	check           *agent.CheckResult
-	checkedCmd      string
-	checking        bool
-	startAfterCheck bool
-	freshNext       bool
-	ready           bool
-	metrics         agent.Event
-	filePermits     map[string]int
-	typed           []core.ConciergeTypeRequested
-	inTurn          bool
+	session                              *session
+	state                                concierge.State
+	detail                               string
+	code                                 int
+	check                                *agent.CheckResult
+	checkedCmd                           string
+	checking                             bool
+	startAfterCheck                      bool
+	freshNext                            bool
+	signInLooking, signInFresh, signedIn bool
+	signInLookAt                         time.Time
+	signInAccount                        core.ID
+	ready                                bool
+	metrics                              agent.Event
+	filePermits                          map[string]int
+	typed                                []core.ConciergeTypeRequested
+	inTurn                               bool
 
 	dirs map[string]*dirCheck
 
@@ -180,10 +183,12 @@ const toolInstructions = toolsLead +
 	"Your work goes as a list of steps on your card, a tool each, in the order they run: commit (how many is yours to decide), push, open_pr, comment, merge_pull_request with when, any other tool's row; then request_approval with rows. " +
 	"A commit waits for the user's approval and its result comes to you by itself (\"committed as <sha>\"): commit in the middle of your work this way, or with git yourself where your sandbox allows it. " +
 	"Proposing a commit is not committing: nothing is committed before the user approves it. " +
+	"Your card shows what your proposal holds: when your work changes after it, the user can't approve the card until a new proposal of yours holds it, so make that proposal first and run long checks after. " +
 	"The user may not know you can: when your work leaves changes, say that you can propose them, in your own words. " +
 	"The list stops at its first failure; you hear what failed, what bento knows of it and what to stage again. A git push you would have to ask about is sent to the push step. " +
 	"bento reports facts (who may push where, the base's rules, an issue's author); you decide from them. " +
 	"For GitHub reads, including CI runs and job logs, use the GitHub server tools offered in your current catalog; gh inside a sandbox has no sign-in. " +
+	"On GitLab, read merge requests with get_pull_request and list_pull_requests; a failed job's log comes with send_pull_request; glab inside a sandbox has no sign-in. " +
 	"A change in another of the user's spaces is made by an agent there: create_worktrees with that space. " +
 	askInstructions
 
@@ -329,6 +334,7 @@ func (a *App) Concierge() concierge.Status {
 	if a.conc.check != nil && a.conc.checkedCmd == a.State.Settings.Concierge.AgentKind().Name()+" "+a.State.Settings.Concierge.Command {
 		v.Version, v.Checked, v.Missing = a.conc.check.Version, true, !a.conc.check.Found
 	}
+	a.conciergeNoSignIn(&v)
 	return v
 }
 
@@ -356,6 +362,11 @@ func (a *App) ensureConcierge(now time.Time) {
 	}
 	switch a.conc.state {
 	case concierge.NotFound, concierge.TooOld, concierge.Failed:
+		return
+	case concierge.NoSignIn:
+		return
+	}
+	if a.conc.signInLooking {
 		return
 	}
 	cmd := a.State.Settings.Concierge.Command
@@ -444,12 +455,15 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 	if res := a.conc.check; res != nil {
 		switch {
 		case !res.Found:
-			a.conc.state, a.conc.detail = concierge.NotFound, res.Err
+			a.conc.state, a.conc.detail, a.conc.signedIn = concierge.NotFound, res.Err, false
 			return
 		case !res.Restrictable:
-			a.conc.state, a.conc.detail = concierge.TooOld, res.Version
+			a.conc.state, a.conc.detail, a.conc.signedIn = concierge.TooOld, res.Version, false
 			return
 		}
+	}
+	if !a.conciergeSignedIn(now, fresh) {
+		return
 	}
 	a.stopConcierge(now)
 	fresh = fresh || a.conc.freshNext
@@ -475,6 +489,7 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 		l.Command = a.AgentProgram(cmp.Or(strings.TrimSpace(l.Command), "claude"))
 	}
 	l.ManagedMCP = a.managedMCPOn()
+	l.PluginDir = a.pluginDir()
 	if l.AgentKind != core.AgentClaude {
 		l.ManagedMCP = false
 	}
@@ -545,6 +560,9 @@ func (a *App) stopConcierge(now time.Time) {
 }
 
 func (a *App) tickConcierge(now time.Time) {
+	if a.conc.state == concierge.NoSignIn && a.conc.session == nil && !a.conc.signInLooking && !now.Before(a.conc.signInLookAt) {
+		a.lookAtConciergeSignIn(now, a.conc.signInFresh)
+	}
 	s := a.conc.session
 	if s == nil || s.exited {
 		return
@@ -691,6 +709,7 @@ func (a *App) deliverConciergeOutbox(now time.Time) {
 
 func (a *App) restartConcierge(now time.Time, fresh bool) {
 	a.conc.check, a.conc.checkedCmd = nil, ""
+	a.conc.signInLookAt = time.Time{}
 	a.conc.state, a.conc.startAfterCheck = "", false
 	a.stopConcierge(now)
 	a.conc.typed = nil
@@ -971,7 +990,7 @@ nothing here.
 
 Not signed in to GitHub is a normal state: stage the card anyway from
 what the user wrote, and tell them the card's Sign In to GitHub… lets you
-read the issue. A host other than github.com isn't supported yet: the
+read the issue. A host other than GitHub or GitLab isn't supported yet: the
 agent can commit and push there, with no pull request.
 
 ## Splitting work into worktrees
@@ -1370,8 +1389,8 @@ func (a *App) whenPRLoaded(sp core.Space, number int, f func(error)) {
 		return
 	}
 	wt := sp.Worktrees[0].ID
-	if a.currentToken() == "" {
-		f(errors.New("not signed in to GitHub; ask the user to sign in (Sign In to GitHub… in Settings › GitHub or the Pull Requests window)"))
+	if ok, why := a.spaceSignedIn(sp.ID); !ok {
+		f(errors.New(why))
 		return
 	}
 	if _, loaded := a.PRDetail(wt, number); loaded {

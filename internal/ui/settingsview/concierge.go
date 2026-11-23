@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
+	"gioui.org/text"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -28,18 +29,19 @@ type ConciergeSource interface {
 func (u *SettingsView) SetConciergeSource(s ConciergeSource) { u.ConciergeSrc = s }
 
 type ConciergeView struct {
-	hints          widget.Clickable
-	newChat        widget.Clickable
-	more           widget.Clickable
-	moreMenu       menus.Menu
-	strip          widget.Clickable
-	hintsOpen      bool
-	examples       []widget.Clickable
-	permissions    widget.Clickable
-	retry          widget.Clickable
-	openSettings   widget.Clickable
-	asking         bool
-	keep, withdraw widget.Clickable
+	hints                widget.Clickable
+	newChat              widget.Clickable
+	more                 widget.Clickable
+	moreMenu             menus.Menu
+	strip                widget.Clickable
+	hintsOpen            bool
+	examples             []widget.Clickable
+	permissions          widget.Clickable
+	retry                widget.Clickable
+	openSettings         widget.Clickable
+	signIn, otherAccount widget.Clickable
+	asking               bool
+	keep, withdraw       widget.Clickable
 }
 
 const newChatWithdraws = "the user started a new chat"
@@ -212,6 +214,15 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	if v.openSettings.Clicked(gtx) || v.permissions.Clicked(gtx) {
 		u.OpenSettingsAt(uiview.PageConcierge)
 	}
+	if v.signIn.Clicked(gtx) {
+		if st := u.ConciergeSrc.Concierge(); st.SignInAccountID != "" {
+			u.Sink().Push(core.SignInAgain{AccountID: core.ID(st.SignInAccountID)})
+		}
+	}
+	if v.otherAccount.Clicked(gtx) {
+		u.OpenSettingsAt(uiview.PageAccounts)
+		u.openAddAccount()
+	}
 	for len(v.examples) < len(ConciergeHints)*2 {
 		v.examples = append(v.examples, widget.Clickable{})
 	}
@@ -238,6 +249,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	children := []layout.FlexChild{layout.Rigid(kit.Hline(theme.Border))}
 	switch {
 	case u.Look().Hints:
+	case st.State == concierge.NoSignIn:
 	case !prompted || v.hintsOpen:
 		children = append(children, layout.Rigid(u.conciergeHints), layout.Rigid(kit.Hline(theme.Border)))
 	default:
@@ -293,7 +305,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 			return u.conciergeOutboxText(gtx, out)
 		}))
 	}
-	if st.Provider != "" && !u.Look().Account {
+	if st.Provider != "" && !u.Look().Account && st.State != concierge.NoSignIn {
 		text := st.Provider
 		if st.Account != "" {
 			text += " · " + st.Account
@@ -587,6 +599,8 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 		return u.Button(gtx, &v.retry, "btn:concierge-retry", "Retry", true)
 	})
 	switch st.State {
+	case concierge.NoSignIn:
+		return u.conciergeNoSignIn(gtx, st)
 	case concierge.NotFound:
 		return state("The Concierge needs Claude Code", "claude was not found: "+st.Detail, settingsBtn, kit.Hspace(8), retryBtn)
 	case concierge.TooOld:
@@ -599,6 +613,67 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 		return layout.Center.Layout(gtx, u.Area("concierge:state", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Starting the Concierge…").Layout))
 	}
 	return u.DrawConciergeTerm(gtx, t)
+}
+
+func ConciergeNoSignInWords(st concierge.Status) (title, why, through string) {
+	acc := orText(st.SignInAccount, "its account")
+	who := "The Concierge uses "
+	if st.NewAgentsToo {
+		who = "The Concierge and new agents use "
+	}
+	why = who + acc + "."
+	if st.Detail != "" {
+		why = who + acc + ", and " + strings.TrimSuffix(st.Detail, ".") + "."
+	}
+	return "Sign in to " + providerBrand(st.Provider) + " to use the Concierge", why,
+		"Sign in through bento: your sign-in never goes into a sandbox, and you switch accounts in one click."
+}
+
+func providerBrand(provider string) string {
+	if provider == "Codex" {
+		return "Codex"
+	}
+	return "Claude"
+}
+
+func (u *SettingsView) conciergeNoSignIn(gtx layout.Context, st concierge.Status) layout.Dimensions {
+	v := &u.Concierge
+	title, why, through := ConciergeNoSignInWords(st)
+	line := func(id, s string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, s)
+			l.MaxLines, l.Alignment, l.LineHeightScale = 0, text.Middle, 1.35
+			return u.Area(id, l.Layout)(gtx)
+		})
+	}
+	kit.Fill(gtx, theme.Bg)
+	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X-gtx.Dp(32), gtx.Dp(440))
+		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title)
+				l.Alignment = text.Middle
+				return u.Area("concierge:state", l.Layout)(gtx)
+			}),
+			kit.Vspace(8),
+			line("concierge:no-sign-in-why", why),
+			kit.Vspace(4),
+			line("concierge:no-sign-in-through", through),
+			kit.Vspace(14),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.Button(gtx, &v.otherAccount, "btn:concierge-other-account", "Use Another Account…", false)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.Button(gtx, &v.signIn, "btn:concierge-sign-in", "Sign In…", true)
+					}),
+				)
+			}),
+		)
+	})
 }
 
 func orText(s, fallback string) string {

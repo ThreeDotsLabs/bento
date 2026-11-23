@@ -47,10 +47,12 @@ func (a *App) removeRow(sc toolScope, row core.ApprovalItem, sp core.Space, wt c
 		return row, fmt.Errorf(`when is "merged", or left out to remove it now, not %q`, p["when"])
 	}
 	delete(p, "pr")
+	w := a.spaceWords(sp.ID)
+	putWords(p, w)
 	var parts []string
 	pr, hasPR := a.PRForBranch(wt.ID)
 	if hasPR {
-		parts = append(parts, fmt.Sprintf("PR #%d %s", pr.Number, strings.ToLower(pr.State)))
+		parts = append(parts, w.Short+" "+w.Ref(pr.Number)+" "+strings.ToLower(pr.State))
 	}
 	where := sp.Name + " / " + wt.DisplayName()
 	row.Title = "Remove worktree " + where
@@ -58,11 +60,11 @@ func (a *App) removeRow(sc toolScope, row core.ApprovalItem, sp core.Space, wt c
 		switch {
 		case hasPR && pr.Open():
 			p["pr"] = strconv.Itoa(pr.Number)
-			row.Title = fmt.Sprintf("Remove %s once #%d merges", where, pr.Number)
+			row.Title = "Remove " + where + " once " + w.Ref(pr.Number) + " merges"
 		case a.opensPR(sc, wt.ID):
-			row.Title = "Remove " + where + " once its pull request merges"
+			row.Title = "Remove " + where + " once its " + w.PR + " merges"
 		default:
-			return row, fmt.Errorf("no pull request is open for %s: stage open_pr above this step, or remove it without when", wt.DisplayName())
+			return row, fmt.Errorf("no %s is open for %s: stage open_pr above this step, or remove it without when", w.PR, wt.DisplayName())
 		}
 		row.Verb = "Remove Once Merged"
 		parts = append(parts, "then bento checks it again: kept if anything is uncommitted or committed after the merge, or while you are in it")
@@ -117,13 +119,14 @@ func (a *App) executeRemove(now time.Time, it core.ApprovalItem, in map[string]s
 		if card, ok := a.cardOfItem(it.ID); ok {
 			by, caller = card.CallerName, card.Caller
 		}
-		if err := a.Dispatch(now, core.RemoveWhenMerged{ID: id, By: by, Caller: caller, PR: n, DeleteBranch: p["delete_branch"] == "true", At: now}); err != nil {
+		w := core.PRWordsIn(p)
+		if err := a.Dispatch(now, core.RemoveWhenMerged{ID: id, By: by, Caller: caller, PR: n, DeleteBranch: p["delete_branch"] == "true", At: now, PRWords: w}); err != nil {
 			done.onErr(err)
 			return
 		}
-		what := "its pull request"
+		what := "its " + w.PR()
 		if n > 0 {
-			what = "#" + strconv.Itoa(n)
+			what = w.Ref(n)
 		}
 		done(rowResult{Note: "waits for " + what + " to merge; bento then checks it again and removes it, with Undo"})
 		a.readFreshness(id)

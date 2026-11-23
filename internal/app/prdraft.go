@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/videoframe"
 )
@@ -68,7 +69,7 @@ func insideWorktree(fsys files.FS, dir, rel string) error {
 	return nil
 }
 
-type AttachmentFile = github.AttachmentFile
+type AttachmentFile = forge.AttachmentFile
 
 const AttachmentsFor = 5 * time.Second
 
@@ -108,7 +109,7 @@ func statAttachments(fsys files.FS, dir string, found bool, paths []string) []At
 	out := make([]AttachmentFile, 0, len(paths))
 	for _, p := range paths {
 		f := AttachmentFile{Path: p}
-		_, f.Video, _ = github.AttachmentType(p)
+		_, f.Video, _ = forge.AttachmentType(p)
 		if !found {
 			f.Err = "the worktree is gone"
 		} else if info, err := fsys.Stat(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
@@ -157,7 +158,7 @@ func (a *App) AttachmentPicture(wtID core.ID, path string) (diffimage.Attachment
 
 func readAttachmentPicture(fsys files.FS, dir string, found bool, path string, old diffimage.AttachmentPicture) diffimage.AttachmentPicture {
 	var out diffimage.AttachmentPicture
-	_, out.Video, _ = github.AttachmentType(path)
+	_, out.Video, _ = forge.AttachmentType(path)
 	if !found && !filepath.IsAbs(path) {
 		out.Err = "the worktree is gone"
 		return out

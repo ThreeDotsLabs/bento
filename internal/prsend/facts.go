@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type Post struct {
@@ -18,7 +18,7 @@ type Post struct {
 
 type Facts struct {
 	Number            int
-	Checks            []github.Check
+	Checks            []forge.Check
 	Unnamed           bool
 	Unread            string
 	News              string
@@ -28,7 +28,7 @@ type Facts struct {
 	Base              string
 	Auto, Bypass      bool
 	Read              bool
-	Latest            []github.Check
+	Latest            []forge.Check
 	Running           []string
 	Conflict          string
 	WhyUnread         string
@@ -36,7 +36,7 @@ type Facts struct {
 }
 
 func (f Facts) Blocks() bool {
-	return f.Unnamed || slices.ContainsFunc(f.Checks, func(c github.Check) bool { return c.Required })
+	return f.Unnamed || slices.ContainsFunc(f.Checks, func(c forge.Check) bool { return c.Required })
 }
 
 func Text(f Facts) string {
@@ -47,8 +47,10 @@ func Text(f Facts) string {
 	return Compose(items, Running(f))
 }
 
-func CheckLogs(c github.Check) string {
+func CheckLogs(c forge.Check) string {
 	switch {
+	case c.Log != "":
+		return "The end of its log:\n```\n" + c.Log + "\n```"
 	case c.App == "github-actions" && c.RunID > 0:
 		job := ""
 		if c.JobID > 0 {
@@ -72,17 +74,17 @@ type Need struct {
 	One    bool
 }
 
-func FactsOf(d github.Detail, read bool, n Need, since time.Time) Facts {
+func FactsOf(d forge.Detail, read bool, n Need, since time.Time) Facts {
 	f := Facts{Number: n.Number, Unread: n.Unread, News: n.News}
 	read = read && d.PR.Number == n.Number
 	all := !n.One
-	var latest []github.Check
+	var latest []forge.Check
 	if read {
-		latest = github.Latest(d.Checks)
+		latest = forge.Latest(d.Checks)
 		f.Read, f.Latest = true, latest
 		f.Base, f.Auto, f.Bypass, f.Total = d.PR.BaseRef, d.AutoMerge != nil, d.CanMergeAsAdmin, len(latest)
 		for _, c := range latest {
-			switch github.CheckOutcome(c) {
+			switch forge.CheckOutcome(c) {
 			case "SUCCESS":
 				f.PassedNames = append(f.PassedNames, c.Name)
 			case "FAILURE":
@@ -104,16 +106,16 @@ func FactsOf(d github.Detail, read bool, n Need, since time.Time) Facts {
 			f.Unnamed = f.Unnamed || !all || len(f.Checks) == 0
 			continue
 		}
-		if slices.ContainsFunc(f.Checks, func(c github.Check) bool { return c.Name == name }) {
+		if slices.ContainsFunc(f.Checks, func(c forge.Check) bool { return c.Name == name }) {
 			continue
 		}
-		c := github.Check{Name: name, Conclusion: "FAILURE", Required: all}
+		c := forge.Check{Name: name, Conclusion: "FAILURE", Required: all}
 		stale := false
 		for _, l := range latest {
 			if l.Name != name {
 				continue
 			}
-			o := github.CheckOutcome(l)
+			o := forge.CheckOutcome(l)
 			if o == "FAILURE" || o == "CANCELLED" {
 				c = l
 			} else {
@@ -126,8 +128,8 @@ func FactsOf(d github.Detail, read bool, n Need, since time.Time) Facts {
 		}
 	}
 	for _, name := range n.Weak {
-		if !read && all && !slices.ContainsFunc(f.Checks, func(c github.Check) bool { return c.Name == name }) {
-			f.Checks = append(f.Checks, github.Check{Name: name, Conclusion: "FAILURE"})
+		if !read && all && !slices.ContainsFunc(f.Checks, func(c forge.Check) bool { return c.Name == name }) {
+			f.Checks = append(f.Checks, forge.Check{Name: name, Conclusion: "FAILURE"})
 		}
 	}
 	if !read || n.News == "" || since.IsZero() {

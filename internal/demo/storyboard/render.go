@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/demo/sound"
+
 	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -20,11 +22,14 @@ import (
 )
 
 type Options struct {
-	Size    image.Point
-	Scale   float32
-	Theme   *theme.Theme
-	Icon    paint.ImageOp
-	AppIcon paint.ImageOp
+	Size      image.Point
+	Scale     float32
+	Theme     *theme.Theme
+	Icon      paint.ImageOp
+	AppIcon   paint.ImageOp
+	Sound     sound.Device
+	Muted     bool
+	OpenSound func() sound.Device
 }
 
 type Picture struct {
@@ -113,6 +118,9 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 	}
 	pic := &Picture{Area: s.area, Screens: map[string]string{}, Layer: map[string]image.Rectangle{}}
 	sc, n, rest := SceneOf(k.Name)
+	if k.End {
+		sc, n, rest = Scenes[len(Scenes)-1], len(Scenes), false
+	}
 	if rest {
 		look := k.Look
 		look.Focus = true
@@ -163,7 +171,7 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 		}
 		if k.Title != "" && k.GreyBar {
 			m := op.Record(gtx.Ops)
-			pic.Layer["exit"] = greyDemoBar(gtx, o.Theme, s.px)
+			pic.Layer["exit"], pic.Layer["sound"] = greyDemoBar(gtx, o.Theme, s.px, false, false)
 			op.Defer(gtx.Ops, m.Stop())
 		}
 		return nil
@@ -230,6 +238,10 @@ func (s *show) rest(k Keyframe) error {
 			}
 			continue
 		}
+		for waited := time.Duration(0); !s.pad.has(step) && waited < 2*time.Second; waited += 100 * time.Millisecond {
+			s.now = s.now.Add(100 * time.Millisecond)
+			s.settle(1)
+		}
 		if err := act(s.pad, step, s.laid); err != nil {
 			return fmt.Errorf("keyframe %s: %w; on screen: %v", k.Name, err, s.pad.Labels())
 		}
@@ -260,6 +272,18 @@ func (p *Pad) reveal(r scene.Reveal) bool {
 		return false
 	}
 	p.ScrollAt(Centre(in), 40*max(p.Scale, 1))
+	return true
+}
+
+func (p *Pad) has(s scene.Step) bool {
+	switch s := s.(type) {
+	case scene.Click:
+		_, ok := p.PressPoint(s.Target, s.X, p.inset(), nil)
+		return ok
+	case scene.Hover:
+		_, ok := p.PressPoint(s.Target, 0, p.inset(), nil)
+		return ok
+	}
 	return true
 }
 

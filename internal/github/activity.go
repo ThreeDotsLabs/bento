@@ -6,26 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
-
-type Activity struct {
-	Items             []ActivityItem
-	Approvals, Needed int
-}
-
-type ActivityItem struct {
-	ID       string
-	Review   bool
-	State    string
-	Author   string
-	Bot      bool
-	At       time.Time
-	Body     string
-	Path     string
-	Line     int
-	Comments int
-	ThreadID string
-}
 
 const activityBatch = 10
 
@@ -34,8 +17,8 @@ type actor struct {
 	Login    string `json:"login"`
 }
 
-func (c *Client) ActivityOf(ctx context.Context, repo Repo, numbers []int) (map[int]Activity, error) {
-	out := map[int]Activity{}
+func (c *Client) ActivityOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.Activity, error) {
+	out := map[int]forge.Activity{}
 	for _, batch := range batches(numbers, activityBatch) {
 		if err := c.activityPage(ctx, repo, batch, out); err != nil {
 			return nil, err
@@ -44,7 +27,7 @@ func (c *Client) ActivityOf(ctx context.Context, repo Repo, numbers []int) (map[
 	return out, nil
 }
 
-func (c *Client) activityPage(ctx context.Context, repo Repo, numbers []int, into map[int]Activity) error {
+func (c *Client) activityPage(ctx context.Context, repo forge.Repo, numbers []int, into map[int]forge.Activity) error {
 	var body strings.Builder
 	for _, n := range numbers {
 		fmt.Fprintf(&body, `p%d:pullRequest(number:%d){
@@ -115,7 +98,7 @@ func (c *Client) activityPage(ctx context.Context, repo Repo, numbers []int, int
 		if pr == nil {
 			continue
 		}
-		a := Activity{Needed: -1}
+		a := forge.Activity{Needed: -1}
 		if pr.BaseRef != nil && pr.BaseRef.Rule != nil && pr.BaseRef.Rule.Count != nil {
 			a.Needed = *pr.BaseRef.Rule.Count
 		}
@@ -125,7 +108,7 @@ func (c *Client) activityPage(ctx context.Context, repo Repo, numbers []int, int
 			}
 		}
 		for _, cm := range pr.Comments.Nodes {
-			it := ActivityItem{ID: cm.ID, At: cm.CreatedAt, Body: cm.Body}
+			it := forge.ActivityItem{ID: cm.ID, At: cm.CreatedAt, Body: cm.Body}
 			it.Author, it.Bot = who(cm.Author)
 			a.Items = append(a.Items, it)
 		}
@@ -154,7 +137,7 @@ func (c *Client) activityPage(ctx context.Context, repo Repo, numbers []int, int
 			if rv.SubmittedAt == nil || rv.State == "PENDING" {
 				continue
 			}
-			it := ActivityItem{ID: rv.ID, Review: true, State: rv.State, At: *rv.SubmittedAt, Body: rv.Body, Comments: rv.Comments.TotalCount}
+			it := forge.ActivityItem{ID: rv.ID, Review: true, State: rv.State, At: *rv.SubmittedAt, Body: rv.Body, Comments: rv.Comments.TotalCount}
 			it.Author, it.Bot = who(rv.Author)
 			if f, ok := firsts[rv.ID]; ok {
 				it.ThreadID = f.id
@@ -177,36 +160,8 @@ func who(a *actor) (login string, bot bool) {
 	return a.Login, a.Typename == "Bot"
 }
 
-type Outcome struct {
-	Number   int
-	Title    string
-	State    string
-	BaseRef  string
-	MergedBy string
-	MergedAt time.Time
-	ClosedBy string
-	MergeOID string
-	Checks   []Check
-}
-
-func (o Outcome) Failed() (names []string, pending bool) {
-	return failedOf(o.Checks)
-}
-
-func failedOf(checks []Check) (names []string, pending bool) {
-	for _, c := range checks {
-		switch CheckOutcome(c) {
-		case "FAILURE":
-			names = append(names, c.Name)
-		case "PENDING":
-			pending = true
-		}
-	}
-	return names, pending
-}
-
-func (c *Client) OutcomesOf(ctx context.Context, repo Repo, numbers []int) (map[int]Outcome, error) {
-	res := map[int]Outcome{}
+func (c *Client) OutcomesOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.Outcome, error) {
+	res := map[int]forge.Outcome{}
 	for _, batch := range batches(numbers, checksBatch) {
 		var body strings.Builder
 		for _, n := range batch {
@@ -249,7 +204,7 @@ func (c *Client) OutcomesOf(ctx context.Context, repo Repo, numbers []int) (map[
 			if pr == nil {
 				continue
 			}
-			o := Outcome{Number: n, Title: pr.Title, State: pr.State, BaseRef: pr.BaseRef}
+			o := forge.Outcome{Number: n, Title: pr.Title, State: pr.State, BaseRef: pr.BaseRef}
 			if pr.MergedAt != nil {
 				o.MergedAt = *pr.MergedAt
 			}

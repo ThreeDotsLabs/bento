@@ -12,6 +12,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
@@ -114,7 +115,7 @@ func crashLog() string {
 	if err != nil {
 		return filepath.Join(macFiles.TempDir(), "bento-crash.log")
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "crash.log")
+	return osdirs.Log(home, "crash.log")
 }
 
 func fatalLog(sourceDir string) string {

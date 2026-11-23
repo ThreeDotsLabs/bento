@@ -29,6 +29,15 @@ func main() {
 	}
 	var err error
 	switch args[0] {
+	case "agent", "shell", "verify", "typed-agent", "codex-controlled":
+		if err := ensureForward(os.Getenv); err != nil {
+			fmt.Fprintln(os.Stderr, "bento: "+err.Error())
+			os.Exit(1)
+		}
+	}
+	switch args[0] {
+	case "forward":
+		err = forwardCmd(os.Getenv)
 	case "codex-controlled":
 		err = agent.RunControlledCodexFromEnv(files.OS{}, args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr)
 	case "typed-agent":

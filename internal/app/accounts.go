@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
@@ -135,32 +133,24 @@ func (a *App) accountTokens() TokenStore {
 	if a.Accounts.Tokens != nil {
 		return a.Accounts.Tokens
 	}
-	return keychainTokens{progs: a.programs()}
+	return storedTokens{store: a.secrets()}
 }
 
-type keychainTokens struct{ progs Programs }
+type storedTokens struct{ store secretStore }
 
 const accountsService = "bento accounts"
 
-func (k keychainTokens) Get(id core.ID) (string, error) {
-	out, _, err := k.progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", accountsService, "-a", string(id), "-w"}})
-	if err != nil {
+func (k storedTokens) Get(id core.ID) (string, error) {
+	v, err := k.store.find(accountsService, string(id))
+	if errors.Is(err, errNoSecret) {
 		return "", errors.New("no token stored for this account")
 	}
-	return strings.TrimRight(string(out), "\n"), nil
+	return v, err
 }
 
-func (k keychainTokens) Set(id core.ID, token string) error {
+func (k storedTokens) Set(id core.ID, token string) error {
 	if token == "" {
-		err := k.progs.Command(context.Background(), "security", "delete-generic-password", "-s", accountsService, "-a", string(id)).Run()
-		if exited(err) {
-			return nil
-		}
-		return err
+		return k.store.remove(accountsService, string(id))
 	}
-	cmd := k.progs.Command(context.Background(), "security", "add-generic-password", "-U", "-s", accountsService, "-a", string(id), "-w", token)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.New("the Keychain refused it: " + strings.TrimSpace(string(out)))
-	}
-	return nil
+	return k.store.add(accountsService, string(id), token)
 }

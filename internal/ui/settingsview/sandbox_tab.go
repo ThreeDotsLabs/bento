@@ -570,7 +570,10 @@ func failedHeadline(steps []core.StartStep, agentName string) (string, bool) {
 		var head string
 		switch st.Name {
 		case "Image":
-			head = "The image didn't build"
+			head = "The image isn't ready"
+			if st.Total > 0 {
+				head = "The image didn't build"
+			}
 		case "Services":
 			head = "The services on your Mac didn't start"
 		case "Tools":
@@ -588,6 +591,15 @@ func failedHeadline(steps []core.StartStep, agentName string) (string, bool) {
 		return head, true
 	}
 	return "", false
+}
+
+func (u *SettingsView) WakingStep(pane core.Pane) string {
+	for _, st := range StartSteps(pane) {
+		if st.State == core.StepNow {
+			return startStepName(st.Name, u.StartAgentName(pane))
+		}
+	}
+	return ""
 }
 
 func startStepName(name, agentName string) string {
@@ -725,12 +737,14 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 	switch {
 	case uiview.StartActive(pane):
 		st := pane.Starting
-		if !uiview.PaneSandboxed(pane) && gtx.Now.Before(st.Began.Add(uiview.StartQuietFor)) {
+		if !st.Wake && !uiview.PaneSandboxed(pane) && gtx.Now.Before(st.Began.Add(uiview.StartQuietFor)) {
 			u.WakeAt(st.Began.Add(uiview.StartQuietFor))
 			return layout.Dimensions{}
 		}
 		text = "Starting"
 		switch {
+		case st.Wake:
+			text = "Waking up"
 		case st.Waiting():
 			text = "Waiting"
 		case st.Resume:

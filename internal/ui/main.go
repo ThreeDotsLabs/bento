@@ -161,7 +161,7 @@ func (v *tabsView) moreButton(u *UI, gtx layout.Context, wt core.Worktree) layou
 			if !slices.Contains(v.hidden, tab.ID) {
 				continue
 			}
-			item := menus.MenuItem{Id: "hidden-tab:" + string(tab.ID), Label: tab.Title, Action: func() {
+			item := menus.MenuItem{Id: "hidden-tab:" + string(tab.ID), Label: u.shownTabTitle(wt, tab), Action: func() {
 				v.shown = ""
 				u.SelectTab(tab.ID)
 			}}
@@ -421,7 +421,7 @@ func (v *tabsView) tabBody(u *UI, st *windowview.RowState, wt core.Worktree, tab
 		split := len(tab.Panes) > 1
 		if (cut || split) && st.Tip.Showing(gtx.Now) && u.Modal() == "" && !st.Menu.Area.Active() && !v.drag.moving {
 			u.TooltipBox(gtx, "tooltip:tab:"+string(tab.ID), dims.Size, kit.TipBelow, 420, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tab.Title)
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, u.shownTabTitle(wt, tab))
 				l.MaxLines = 0
 				chord := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if idx >= len(keymap.SelectTabActions) {
@@ -541,7 +541,7 @@ func (v *tabsView) tabBox(u *UI, gtx layout.Context, st *windowview.RowState, wt
 						if u.rename.active(uiview.RenameTab, tab.ID) {
 							return u.rename.editor(u, gtx, "rename:"+string(tab.ID))
 						}
-						dims, short := labelCut(gtx, u.Label(labelFont, theme.TextSize, labelColour, tab.Title))
+						dims, short := labelCut(gtx, u.Label(labelFont, theme.TextSize, labelColour, u.shownTabTitle(wt, tab)))
 						*cut = short
 						return dims
 					}),

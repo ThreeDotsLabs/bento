@@ -7,15 +7,20 @@ import (
 )
 
 func (s *Session) ForegroundCommand() (argv []string, ok bool) {
+	argv, _, ok = s.ForegroundProgram()
+	return argv, ok
+}
+
+func (s *Session) ForegroundProgram() (argv []string, pid int, ok bool) {
 	pgrp, ok := s.foregroundGroup()
 	if !ok {
-		return nil, false
+		return nil, 0, false
 	}
 	argv, err := s.fg.args(pgrp, processArgs)
 	if err != nil || len(argv) == 0 {
-		return nil, false
+		return nil, 0, false
 	}
-	return argv, true
+	return argv, pgrp, true
 }
 
 type foregroundMemo struct {

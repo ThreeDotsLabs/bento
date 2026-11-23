@@ -122,5 +122,11 @@ func perfStartContext(st perf.StartTrace) string {
 	if st.VMCPU > 0 {
 		out += fmt.Sprintf(" · VM %s", perfPercent(st.VMCPU))
 	}
+	if st.Alongside > 0 {
+		out += " · " + kit.Plural(st.Alongside, "other start under way", "other starts under way")
+	}
+	if st.Pressure == "warn" || st.Pressure == "critical" {
+		out += " · memory short"
+	}
 	return out
 }

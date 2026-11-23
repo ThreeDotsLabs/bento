@@ -78,6 +78,10 @@ type NewWorktree struct {
 	FromDefault    bool
 	Parent         ID
 	Effort         string
+	Agent          string
+	Model          string
+	Budget         int
+	Unlimited      bool
 	Background     bool
 	Unnamed        bool
 	NoTab          bool
@@ -88,6 +92,12 @@ type SetTaskDraft struct {
 	SpaceID ID
 	Text    string
 	Images  []PromptImage
+}
+
+type SetTaskModel struct {
+	SpaceID ID
+	Kind    AgentKind
+	Model   string
 }
 
 type ImportWorktrees struct {
@@ -144,6 +154,9 @@ type NewTab struct {
 	Prompt     string
 	Images     []PromptImage
 	Effort     string
+	Model      string
+	Budget     int
+	Unlimited  bool
 	FromOutbox ID
 }
 
@@ -425,6 +438,7 @@ func (ToggleSpaceCollapsed) isCommand()    {}
 func (SelectSpace) isCommand()             {}
 func (NewWorktree) isCommand()             {}
 func (SetTaskDraft) isCommand()            {}
+func (SetTaskModel) isCommand()            {}
 func (ImportWorktrees) isCommand()         {}
 func (OpenFirstTab) isCommand()            {}
 func (RefreshWorktrees) isCommand()        {}

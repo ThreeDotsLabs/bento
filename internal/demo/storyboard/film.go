@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -18,10 +17,12 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -65,9 +66,6 @@ type GreyHand struct {
 }
 
 var (
-	g1 = gray(0x16)
-	g2 = gray(0x22)
-	g4 = gray(0x55)
 	g5 = gray(0x8a)
 	g6 = gray(0xbd)
 	g7 = gray(0xec)
@@ -76,22 +74,15 @@ var (
 func gray(v uint8) color.NRGBA { return color.NRGBA{R: v, G: v, B: v, A: 255} }
 
 type filmLook struct {
-	desk, deskEdge             color.NRGBA
-	win, chrome, edge          color.NRGBA
-	tab, tabFront, front       color.NRGBA
-	ink, dim, hi               color.NRGBA
-	mark, chip, chipInk, yes   color.NRGBA
-	dock, dockEdge             color.NRGBA
-	sq, sqEnd, sqAlt, sqAltEnd color.NRGBA
-	corners                    float64
-	dark                       bool
+	room, roomEdge                    color.NRGBA
+	win, chrome, edge                 color.NRGBA
+	tab, tabFront, front              color.NRGBA
+	ink, dim, hi                      color.NRGBA
+	mark, plate, plateInk, plateLine  color.NRGBA
+	dock, dockEdge                    color.NRGBA
+	sq, sqEnd, sqAlt, sqAltEnd, sqTop color.NRGBA
+	words                             color.NRGBA
 }
-
-var paper = filmLook{desk: gray(0xd2), deskEdge: gray(0xbc), win: gray(0xde), chrome: gray(0xcf), edge: gray(0xb2),
-	tab: gray(0x7a), tabFront: gray(0x12), front: gray(0xde), ink: gray(0x3a), dim: gray(0x7a), hi: gray(0x12),
-	mark: gray(0x12), chip: gray(0x16), chipInk: gray(0xf2), yes: gray(0x12),
-	dock: gray(0xc4), dockEdge: gray(0xa8), sq: gray(0xb4), sqEnd: gray(0x98), sqAlt: gray(0xaa), sqAltEnd: gray(0x8e),
-	corners: 0.35}
 
 func (l filmLook) scheme() theme.TerminalScheme {
 	var ansi [16]color.NRGBA
@@ -99,7 +90,7 @@ func (l filmLook) scheme() theme.TerminalScheme {
 		ansi[i] = l.ink
 	}
 	ansi[0], ansi[8], ansi[15] = l.chrome, l.dim, l.hi
-	return theme.TerminalScheme{FG: l.ink, BG: l.win, Selection: l.edge, Cursor: l.ink, Match: l.edge, Current: l.dim, CurrentText: l.win, ANSI: ansi, Dark: l.dark}
+	return theme.TerminalScheme{FG: l.ink, BG: l.win, Selection: l.edge, Cursor: l.ink, Match: l.edge, Current: l.dim, CurrentText: l.win, ANSI: ansi}
 }
 
 const (
@@ -125,21 +116,25 @@ const (
 )
 
 type film struct {
-	o         Options
-	px        image.Point
-	metric    unit.Metric
-	view      *ui.UI
-	look      filmLook
-	screens   []*screen
-	k         Keyframe
-	z         float32
-	off       f32.Point
-	panes     []image.Rectangle
-	tabs      []image.Rectangle
-	icon      image.Rectangle
-	layer     map[string]image.Rectangle
-	still     bool
-	at, clock time.Duration
+	o              Options
+	soundOff       bool
+	soundHint      bool
+	px             image.Point
+	metric         unit.Metric
+	view           *ui.UI
+	look           filmLook
+	screens        []*screen
+	k              Keyframe
+	z              float32
+	off            f32.Point
+	panes          []image.Rectangle
+	tabs           []image.Rectangle
+	icon           image.Rectangle
+	layer          map[string]image.Rectangle
+	still          bool
+	at, clock      time.Duration
+	subject, light f32.Point
+	run            projector
 }
 
 var FilmSize = image.Pt(1512, 982)
@@ -148,7 +143,9 @@ func newFilm(o Options, k Keyframe) (*film, error) {
 	st := core.NewState()
 	st.Settings.TerminalFontSize = greyTextSize
 	f := &film{o: o, k: k, px: image.Pt(int(float32(o.Size.X)*o.Scale), int(float32(o.Size.Y)*o.Scale)),
-		metric: unit.Metric{PxPerDp: o.Scale, PxPerSp: o.Scale}, view: ui.New(o.Theme, st, &ui.Sink{}, nil), look: paper, z: 1, layer: map[string]image.Rectangle{}}
+		metric: unit.Metric{PxPerDp: o.Scale, PxPerSp: o.Scale}, view: ui.New(o.Theme, st, &ui.Sink{}, nil), look: night, z: 1, layer: map[string]image.Rectangle{}, run: running}
+	f.subject = f32.Pt(float32(f.px.X)/2, float32(f.px.Y)/2)
+	f.light = f.subject
 	if k.Grey == nil {
 		return f, nil
 	}
@@ -260,12 +257,10 @@ func (f *film) screenOf(i int) image.Rectangle {
 func (f *film) drawWorld(gtx layout.Context) {
 	g := f.k.Grey
 	win, dock := f.layout()
-	r := f.dp(10)
-	for i := 1; i <= 6; i++ {
-		fillRRect(gtx, win.Add(image.Pt(0, f.dp(4)*i)).Inset(-f.dp(3)*i), r+f.dp(3)*i, color.NRGBA{A: 22})
-	}
+	r := f.dp(winRound)
+	f.glowRound(gtx, win)
 	l := f.look
-	fillRRect(gtx, win.Inset(-1), r+1, l.edge)
+	fillRRect(gtx, win.Inset(-1), r+1, alpha(color.NRGBA{}, shade(0.55)))
 	fillRRect(gtx, win, r, l.win)
 	func() {
 		defer clip.UniformRRect(win, r).Push(gtx.Ops).Pop()
@@ -332,10 +327,11 @@ func (f *film) drawWorld(gtx layout.Context) {
 			defer clip.UniformRRect(sq, f.dp(13)).Push(gtx.Ops).Pop()
 			paint.LinearGradientOp{Stop1: f32.Pt(0, float32(sq.Min.Y)), Color1: top, Stop2: f32.Pt(0, float32(sq.Max.Y)), Color2: bottom}.Add(gtx.Ops)
 			paint.PaintOp{}.Add(gtx.Ops)
+			paint.FillShape(gtx.Ops, l.sqTop, clip.Rect{Min: sq.Min, Max: image.Pt(sq.Max.X, sq.Min.Y+max(f.dp(1), 1))}.Op())
 		}()
 		x += f.dp(dockSide) + f.dp(dockGap)
 	}
-	if g.Icon && f.o.AppIcon.Size().X > 0 {
+	if g.Icon && !f.run.lit && f.o.AppIcon.Size().X > 0 {
 		s := float32(f.icon.Dx()) / float32(f.o.AppIcon.Size().X)
 		t := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(s, s)).Offset(f32.Pt(float32(f.icon.Min.X), float32(f.icon.Min.Y)))).Push(gtx.Ops)
 		f.o.AppIcon.Add(gtx.Ops)
@@ -444,6 +440,9 @@ func (f *film) findLast(i int, text string) (image.Rectangle, bool) {
 
 func (f *film) aim() {
 	f.z, f.off = 1, f32.Point{}
+	win, _ := f.layout()
+	f.subject = centreOf(win)
+	f.light = f.subject
 	c := f.k.Grey.Close
 	if c == nil {
 		return
@@ -452,6 +451,14 @@ func (f *film) aim() {
 	if !ok {
 		return
 	}
+	defer func() {
+		f.subject = centreOf(f.toWindow(a))
+		if b, _, ok := f.find(c.Pane, c.To, row); ok {
+			f.subject = centreOf(f.toWindow(a.Union(b)))
+		}
+		f.subject.X = float32(f.px.X) / 2
+		f.light = f.subject
+	}()
 	b, _, ok := f.find(c.Pane, c.To, row)
 	if !ok {
 		b = a
@@ -471,7 +478,6 @@ func (f *film) aim() {
 		}
 	}
 	block := subject
-	win, _ := f.layout()
 	strip := win.Min.Y + f.dp(termTitle)
 	if c.Tab || c.Strip {
 		block.Min.Y = min(block.Min.Y, strip)
@@ -606,91 +612,266 @@ func (f *film) toWindow(r image.Rectangle) image.Rectangle {
 	return image.Rectangle{Min: p(r.Min), Max: p(r.Max)}
 }
 
-func (f *film) draw(gtx layout.Context, spread float32, bento func(gtx layout.Context)) {
+func (f *film) draw(gtx layout.Context, bento func(gtx layout.Context)) {
 	g := f.k.Grey
 	paint.FillShape(gtx.Ops, color.NRGBA{A: 255}, clip.Rect{Max: f.px}.Op())
-	f.backdrop(gtx)
-	cam := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(f.z, f.z)).Offset(f.off)).Push(gtx.Ops)
-	f.drawWorld(gtx)
-	for i, m := range g.Marks {
-		if r, ok := f.findLast(m.Pane, m.Text); ok {
-			r.Min.X, r.Max.X = r.Min.X-f.dp(3), r.Max.X+f.dp(3)
-			strokeRect(gtx, r, f.dp(1.5), f.look.mark)
-			f.layer[fmt.Sprintf("mark:%d", i)] = f.toWindow(r)
+	picture := op.Record(gtx.Ops)
+	func() {
+		defer clip.UniformRRect(f.gate(), f.dp(gateRound)).Push(gtx.Ops).Pop()
+		defer op.Affine(f32.Affine2D{}.Offset(f.sway().Mul(f.o.Scale))).Push(gtx.Ops).Pop()
+		f.backdrop(gtx)
+		cam := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(f.z, f.z)).Offset(f.off)).Push(gtx.Ops)
+		f.drawWorld(gtx)
+		for i, m := range g.Marks {
+			if r, ok := f.markLoop(gtx, m); ok {
+				f.layer[fmt.Sprintf("mark:%d", i)] = f.toWindow(r)
+			}
 		}
-	}
-	if g.Wait != "" {
-		if box, ok := f.promptBox(); ok {
-			end := f.lineEnd(0, box, box)
-			f.chip(gtx, image.Pt(end-f.dp(16), box.Min.Y+box.Dy()/2), g.Wait)
+		if g.Wait != "" {
+			if box, ok := f.promptBox(); ok {
+				end := f.lineEnd(0, box, box)
+				f.chip(gtx, image.Pt(end-f.dp(16), box.Min.Y+box.Dy()/2), g.Wait)
+			}
 		}
-	}
-	if g.Yes > 0 {
-		if box, ok := f.promptBox(); ok {
-			end := f.lineEnd(0, box, box)
-			words := fmt.Sprintf("Yes ×%d", g.Yes)
-			w := f.measure(gtx, theme.FontUIBold, 44, words)
-			h := f.dp(60)
-			r := image.Rect(end-f.dp(24)-w-f.dp(16), box.Min.Y+box.Dy()/2-h/2, end-f.dp(24), box.Min.Y+box.Dy()/2+h/2)
-			fillRRect(gtx, r, f.dp(6), f.look.win)
-			f.textAt(gtx, image.Pt(r.Min.X+f.dp(8), r.Min.Y), h, theme.FontUIBold, 44, f.look.yes, words)
-			f.layer["yes"] = f.toWindow(r)
+		if g.Yes > 0 {
+			if box, ok := f.promptBox(); ok {
+				end := f.lineEnd(0, box, box)
+				words := fmt.Sprintf("Yes ×%d", g.Yes)
+				w := f.measure(gtx, theme.FontUIBold, 44, words)
+				h := f.dp(60)
+				r := image.Rect(end-f.dp(24)-w-f.dp(16), box.Min.Y+box.Dy()/2-h/2, end-f.dp(24), box.Min.Y+box.Dy()/2+h/2)
+				fillRRect(gtx, r, f.dp(6), f.look.win)
+				f.textAt(gtx, image.Pt(r.Min.X+f.dp(8), r.Min.Y), h, theme.FontUIBold, 44, f.look.hi, words)
+				f.layer["yes"] = f.toWindow(r)
+			}
 		}
-	}
-	cam.Pop()
-	if f.icon != (image.Rectangle{}) {
-		f.layer["icon"] = f.toWindow(f.icon)
-	}
-	f.grain(gtx)
-	f.corners(gtx)
-	if spread > 0 {
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 255}, clip.Rect{Max: image.Pt(f.px.X, f.dp(float32(ui.DemoBarDp)))}.Op())
-		f.demoBar(gtx)
-	}
-	if bento != nil && spread > 0 {
-		c := centreOf(f.layer["icon"])
-		far := float32(math.Hypot(float64(max(c.X, float32(f.px.X)-c.X)), float64(max(c.Y, float32(f.px.Y)-c.Y))))
-		rad := far * spread
-		f.layer["colour"] = image.Rect(int(c.X-rad), int(c.Y-rad), int(c.X+rad), int(c.Y+rad))
-		circle := clip.Ellipse{Min: c.Sub(f32.Pt(rad, rad)).Round(), Max: c.Add(f32.Pt(rad, rad)).Round()}
-		cl := circle.Push(gtx.Ops)
-		bento(gtx)
-		cl.Pop()
-	}
-	bar := int(float32(f.dp(filmBar)) * (1 - spread))
-	if spread == 0 {
-		paint.FillShape(gtx.Ops, color.NRGBA{A: 255}, clip.Rect{Max: image.Pt(f.px.X, bar)}.Op())
-	}
-	paint.FillShape(gtx.Ops, color.NRGBA{A: 255}, clip.Rect{Min: image.Pt(0, f.px.Y-bar), Max: f.px}.Op())
-	if spread == 0 {
+		cam.Pop()
+		if f.icon != (image.Rectangle{}) {
+			f.layer["icon"] = f.toWindow(f.icon)
+		}
+		f.motes(gtx)
+		f.pool(gtx)
+		if f.k.Problem > 0 {
+			f.card(gtx, f.k.Problem)
+		}
+		f.mottle(gtx)
+		f.grain(gtx)
+		f.dust(gtx)
+		f.irisOver(gtx)
+		f.lampOver(gtx)
+	}()
+	f.lampOn(gtx, picture.Stop())
+	f.gateEdge(gtx)
+	if words := f.run.lamp; words > 0 {
 		at := image.Pt(f.dp(56), f.px.Y-f.dp(filmBar))
-		d := f.tracked(gtx, at, f.dp(filmBar), theme.FontUIMedium, 12, g5, "A short film · staged · not your Mac")
+		d := f.tracked(gtx, at, f.dp(filmBar), theme.FontUIMedium, 12, alpha(g5, words), "A short film · staged · not your Mac")
 		f.layer["staged"] = image.Rectangle{Min: at, Max: at.Add(d)}
-		f.keysLine(gtx, f.px.Y-f.dp(filmBar), f.dp(filmBar))
+		f.keysLine(gtx, f.px.Y-f.dp(filmBar), f.dp(filmBar), words)
 	}
-	if spread == 0 {
-		f.demoBar(gtx)
+	f.demoBar(gtx)
+	f.iconLit(gtx)
+	if bento != nil && f.run.bento > 0 {
+		o := paint.PushOpacity(gtx.Ops, float32(f.run.bento))
+		bento(gtx)
+		o.Pop()
 	}
-	if f.k.Problem > 0 {
-		f.card(gtx, f.k.Problem)
+}
+
+func (f *film) markLoop(gtx layout.Context, m GreyMark) (image.Rectangle, bool) {
+	b, ok := f.callOf(m.Pane, m.Text)
+	if !ok {
+		return image.Rectangle{}, false
 	}
+	s := float32(max(f.dp(1), 1))
+	seed := uint32(0)
+	if !f.still {
+		seed = uint32(f.frame() / 3)
+	}
+	paint.FillShape(gtx.Ops, f.look.mark, clip.Stroke{Path: loop(gtx.Ops, b, s, seed), Width: 2 * s}.Op())
+	by := 4 * s
+	return image.Rectangle{
+		Min: b.min.Sub(f32.Pt(by, by)).Round(),
+		Max: b.max.Add(f32.Pt(by, by)).Round(),
+	}, true
+}
+
+func (f *film) callOf(pane int, text string) (b loopBox, ok bool) {
+	if pane >= len(f.screens) {
+		return b, false
+	}
+	rows := f.rows(pane)
+	row, at := -1, 0
+	for i, l := range rows {
+		if j := strings.Index(l, text); j >= 0 {
+			row, at = i, j
+		}
+	}
+	if row < 0 {
+		return b, false
+	}
+	l := rows[row]
+	from, to := at, at+len(text)
+	for from > 0 && l[from-1] != ' ' {
+		from--
+	}
+	for to < len(l) && l[to] != ' ' {
+		to++
+	}
+	cell, inset := f.view.TerminalCell(layout.Context{Metric: f.metric})
+	sr := f.screenOf(pane)
+	x := float32(sr.Min.X + inset + utf8.RuneCountInString(l[:from])*cell.X)
+	w := float32(utf8.RuneCountInString(l[from:to]) * cell.X)
+	mid := float32(sr.Min.Y+inset+row*cell.Y) + float32(cell.Y)/2
+	blank := func(i int) bool { return i < 0 || i >= len(rows) || strings.TrimSpace(rows[i]) == "" }
+	low := float32(cell.Y) / 60
+	reach := func(i int, way float32) float32 {
+		if blank(i) {
+			return 0.72 * float32(cell.Y)
+		}
+		return float32(cell.Y)/2 + way*low
+	}
+	b.min = f32.Pt(x-float32(cell.X)/2, mid-reach(row-1, -1))
+	b.max = f32.Pt(x+w+float32(cell.X)/2, mid+reach(row+1, 1))
+	b.free = [4]bool{
+		from < 2 || l[from-2] == ' ',
+		blank(row - 1),
+		to+1 >= len(l) || l[to+1] == ' ',
+		blank(row + 1),
+	}
+	return b, true
+}
+
+var irisPicture = picture(func() *image.NRGBA {
+	return radial(256, 256, func(x, y float64) color.NRGBA {
+		d := math.Hypot(x-0.5, y-0.5) * 2
+		return color.NRGBA{A: uint8(math.Round(255 * eased((d-0.93)/0.07)))}
+	})
+})
+
+func (f *film) irisOver(gtx layout.Context) {
+	if f.run.iris >= 1 {
+		return
+	}
+	gate := f.gate()
+	c := gate.Min.Add(gate.Max).Div(2)
+	r := int(math.Hypot(float64(gate.Dx()), float64(gate.Dy())) / 2 * 1.08 * eased(f.run.iris))
+	in := image.Rect(c.X-r, c.Y-r, c.X+r, c.Y+r)
+	stretchAt(gtx, irisPicture(), in)
+	all := f.over()
+	for _, out := range []image.Rectangle{
+		{Min: all.Min, Max: image.Pt(all.Max.X, in.Min.Y)},
+		{Min: image.Pt(all.Min.X, in.Max.Y), Max: all.Max},
+		{Min: image.Pt(all.Min.X, in.Min.Y), Max: image.Pt(in.Min.X, in.Max.Y)},
+		{Min: image.Pt(in.Max.X, in.Min.Y), Max: image.Pt(all.Max.X, in.Max.Y)},
+	} {
+		if out = out.Intersect(all); !out.Empty() {
+			paint.FillShape(gtx.Ops, color.NRGBA{A: 255}, clip.Rect(out).Op())
+		}
+	}
+}
+
+func (f *film) lampOn(gtx layout.Context, picture op.CallOp) {
+	if f.run.lamp > 0 {
+		picture.Add(gtx.Ops)
+	}
+}
+
+func (f *film) lampOver(gtx layout.Context) {
+	level := f.run.lamp
+	if f.run.flutter > 0 && !f.still {
+		level *= 1 - f.run.flutter*roll(uint32(f.frame())*5+11).next()
+	}
+	if level >= 1 {
+		return
+	}
+	paint.FillShape(gtx.Ops, alpha(color.NRGBA{}, shade(1-level)), clip.Rect(f.over()).Op())
+}
+
+const (
+	iconSide      = 54
+	iconRound     = 13
+	iconGlowOut   = 6
+	iconGlowSoft  = 17
+	iconGlowPeak  = 0.2
+	iconGlowReach = 56
+)
+
+func iconGlowAt(d float64) float64 {
+	return 0.5 * math.Erfc((d-iconGlowOut)/(iconGlowSoft*math.Sqrt2))
+}
+
+var iconGlowPicture = picture(func() *image.NRGBA {
+	const whole = iconSide + 2*iconGlowReach
+	return radial(96, 96, func(x, y float64) color.NRGBA {
+		qx := math.Abs(x-0.5)*whole - (iconSide/2 - iconRound)
+		qy := math.Abs(y-0.5)*whole - (iconSide/2 - iconRound)
+		d := math.Hypot(max(qx, 0), max(qy, 0)) + min(max(qx, qy), 0) - iconRound
+		return alpha(glow, min(iconGlowAt(max(d, 0))/iconGlowAt(0), 1))
+	})
+})
+
+func (f *film) iconLit(gtx layout.Context) {
+	r, ok := f.layer["icon"]
+	if !f.run.lit || !ok || f.run.bento >= 1 || f.o.AppIcon.Size().X == 0 {
+		return
+	}
+	defer paint.PushOpacity(gtx.Ops, float32(1-f.run.bento)).Pop()
+	if dark := 1 - f.run.lamp; dark > 0 {
+		by := int(math.Round(float64(r.Dx()) * iconGlowReach / iconSide))
+		o := paint.PushOpacity(gtx.Ops, float32(lit(0, iconGlowPeak*iconGlowAt(0)*dark)))
+		stretchAt(gtx, iconGlowPicture(), r.Inset(-by))
+		o.Pop()
+	}
+	s := float32(r.Dx()) / float32(f.o.AppIcon.Size().X)
+	t := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(s, s)).Offset(f32.Pt(float32(r.Min.X), float32(r.Min.Y)))).Push(gtx.Ops)
+	f.o.AppIcon.Add(gtx.Ops)
+	paint.PaintOp{}.Add(gtx.Ops)
+	t.Pop()
 }
 
 func (f *film) demoBar(gtx layout.Context) {
-	f.layer["exit"] = greyDemoBar(gtx, f.o.Theme, f.px)
+	f.layer["exit"], f.layer["sound"] = greyDemoBar(gtx, f.o.Theme, f.px, f.soundOff, f.soundHint)
 }
 
-func greyDemoBar(gtx layout.Context, th *theme.Theme, px image.Point) (exit image.Rectangle) {
+func greyDemoBar(gtx layout.Context, th *theme.Theme, px image.Point, soundOff, hint bool) (exit, sound image.Rectangle) {
 	h := gtx.Dp(unit.Dp(ui.DemoBarDp))
-	writeAt(gtx, th, image.Pt(gtx.Dp(20), 0), h, theme.FontUIBold, 12, g6, "Demo")
-	words := "Exit Demo  Esc"
+	words := "Demo"
+	if hint {
+		words += ui.DemoSoundHint
+	}
+	writeAt(gtx, th, image.Pt(gtx.Dp(20), 0), h, theme.FontUIBold, 12, g6, words)
+	exit = greyButton(gtx, th, h, px.X-gtx.Dp(12), "Exit Demo  Esc", nil)
+	mark := soundMarks.on
+	if soundOff {
+		mark = soundMarks.off
+	}
+	sound = greyButton(gtx, th, h, exit.Min.X-gtx.Dp(8), ui.DemoSoundLabel(soundOff), mark)
+	return exit, sound
+}
+
+var soundMarks = struct{ on, off *widget.Icon }{kit.MustIcon(icons.AVVolumeUp), kit.MustIcon(icons.AVVolumeOff)}
+
+func greyButton(gtx layout.Context, th *theme.Theme, h, right int, words string, mark *widget.Icon) image.Rectangle {
 	w := measureText(gtx, th, theme.FontUI, 13, words) + gtx.Dp(24)
+	side := gtx.Dp(14)
+	if mark != nil {
+		w += side + gtx.Dp(6)
+	}
 	eh := gtx.Dp(28)
-	exit = image.Rect(px.X-gtx.Dp(12)-w, (h-eh)/2, px.X-gtx.Dp(12), (h+eh)/2)
-	fillRRect(gtx, exit, gtx.Dp(5), g5)
-	fillRRect(gtx, exit.Inset(gtx.Dp(1)), gtx.Dp(5)-gtx.Dp(1), color.NRGBA{A: 255})
-	writeAt(gtx, th, image.Pt(exit.Min.X+gtx.Dp(12), exit.Min.Y), eh, theme.FontUI, 13, g7, words)
-	return exit
+	r := image.Rect(right-w, (h-eh)/2, right, (h+eh)/2)
+	fillRRect(gtx, r, gtx.Dp(5), g5)
+	fillRRect(gtx, r.Inset(gtx.Dp(1)), gtx.Dp(5)-gtx.Dp(1), color.NRGBA{A: 255})
+	x := r.Min.X + gtx.Dp(12)
+	if mark != nil {
+		at := op.Offset(image.Pt(x, r.Min.Y+(eh-side)/2)).Push(gtx.Ops)
+		igtx := gtx
+		igtx.Constraints = layout.Exact(image.Pt(side, side))
+		kit.DrawIcon(igtx, mark, g7)
+		at.Pop()
+		x += side + gtx.Dp(6)
+	}
+	writeAt(gtx, th, image.Pt(x, r.Min.Y), eh, theme.FontUI, 13, g7, words)
+	return r
 }
 
 func (f *film) tabOf(h GreyHand) image.Rectangle {
@@ -729,74 +910,6 @@ func (f *film) handOf(h GreyHand) (f32.Point, bool) {
 	return at.Mul(f.z).Add(f.off), true
 }
 
-func (f *film) backdrop(gtx layout.Context) {
-	a, b := float64(f.look.desk.R), float64(f.look.deskEdge.R)
-	img := radial(160, 104, func(x, y float64) color.NRGBA {
-		d := math.Hypot((x-0.5)/0.6, (y-0.3)/0.45)
-		t := min(d/0.7, 1)
-		v := uint8(a + (b-a)*t)
-		return color.NRGBA{R: v, G: v, B: v, A: 255}
-	})
-	stretch(gtx, img, f.px)
-}
-
-func (f *film) corners(gtx layout.Context) {
-	img := radial(160, 104, func(x, y float64) color.NRGBA {
-		d := math.Hypot((x-0.5)/0.75, (y-0.5)/0.75) * 2
-		t := clamp01((d - 0.55) / 0.45)
-		return color.NRGBA{A: uint8(255 * f.look.corners * t)}
-	})
-	stretch(gtx, img, f.px)
-}
-
-func (f *film) grain(gtx layout.Context) {
-	if f.still {
-		return
-	}
-	img := grainImage()
-	io := paint.NewImageOp(img)
-	io.Filter = paint.FilterNearest
-	off, k := grainPlace(f.clock, f.o.Scale, img.Bounds().Dx())
-	side := int(float32(img.Bounds().Dx()) * k)
-	for y := -side; y < f.px.Y; y += side {
-		for x := -side; x < f.px.X; x += side {
-			t := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(k, k)).Offset(f32.Pt(float32(x+off.X), float32(y+off.Y)))).Push(gtx.Ops)
-			io.Add(gtx.Ops)
-			paint.PaintOp{}.Add(gtx.Ops)
-			t.Pop()
-		}
-	}
-}
-
-const grainEvery = time.Second / 12
-
-func grainPlace(at time.Duration, scale float32, side int) (image.Point, float32) {
-	n := uint32(at/grainEvery) + 1
-	n ^= n << 13
-	n ^= n >> 17
-	n ^= n << 5
-	x, y := int(n%uint32(side)), int((n/uint32(side))%uint32(side))
-	return image.Pt(int(float32(x)*scale), int(float32(y)*scale)), scale
-}
-
-var grainImage = sync.OnceValue(func() *image.NRGBA {
-	const side = 256
-	img := image.NewNRGBA(image.Rect(0, 0, side, side))
-	seed := uint32(2463534242)
-	for i := 0; i < len(img.Pix); i += 4 {
-		seed ^= seed << 13
-		seed ^= seed >> 17
-		seed ^= seed << 5
-		switch v := seed >> 24; {
-		case v < 13:
-			img.Pix[i+3] = 40
-		case v > 242:
-			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = 255, 255, 255, 18
-		}
-	}
-	return img
-})
-
 func radial(w, h int, at func(x, y float64) color.NRGBA) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	for y := range h {
@@ -807,22 +920,12 @@ func radial(w, h int, at func(x, y float64) color.NRGBA) *image.NRGBA {
 	return img
 }
 
-func stretch(gtx layout.Context, img *image.NRGBA, size image.Point) {
-	io := paint.NewImageOp(img)
-	sx := float32(size.X) / float32(img.Bounds().Dx())
-	sy := float32(size.Y) / float32(img.Bounds().Dy())
-	t := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(sx, sy))).Push(gtx.Ops)
-	io.Add(gtx.Ops)
-	paint.PaintOp{}.Add(gtx.Ops)
-	t.Pop()
-}
-
 func (f *film) chip(gtx layout.Context, right image.Point, words string) {
 	w := f.measure(gtx, theme.FontUIBold, 15, words)
 	h := f.dp(26)
 	r := image.Rect(right.X-w-f.dp(20), right.Y-h/2, right.X, right.Y+h/2)
-	fillRRect(gtx, r, f.dp(4), f.look.chip)
-	f.textAt(gtx, image.Pt(r.Min.X+f.dp(10), r.Min.Y), h, theme.FontUIBold, 15, f.look.chipInk, words)
+	fillRRect(gtx, r, f.dp(3), f.look.plate)
+	f.textAt(gtx, image.Pt(r.Min.X+f.dp(10), r.Min.Y), h, theme.FontUIBold, 15, f.look.plateInk, words)
 	f.layer["wait"] = f.toWindow(r)
 }
 
@@ -831,17 +934,18 @@ func (f *film) card(gtx layout.Context, n int) {
 	if !ok {
 		return
 	}
+	l := f.look
 	ring := f.dp(36)
 	tw := f.measure(gtx, theme.FontUIBold, 30, p.Line)
 	pad := f.dp(18)
-	w := pad + ring + f.dp(16) + tw + f.dp(24)
+	w := pad + ring + f.dp(16) + tw + f.dp(26)
 	h := f.dp(70)
 	bottom := f.px.Y - f.dp(filmBar+28)
 	r := image.Rect(f.dp(56), bottom-h, f.dp(56)+w, bottom)
-	fillRRect(gtx, r.Inset(-1), f.dp(12)+1, g4)
-	fillRRect(gtx, r, f.dp(12), color.NRGBA{A: 235})
-	f.ring(gtx, image.Pt(r.Min.X+pad, r.Min.Y+(h-ring)/2), ring, g6, g7, 17, n)
-	f.textAt(gtx, image.Pt(r.Min.X+pad+ring+f.dp(16), r.Min.Y), h, theme.FontUIBold, 30, g7, p.Line)
+	fillRRect(gtx, r, f.dp(3), l.plate)
+	paint.FillShape(gtx.Ops, l.plateLine, clip.Stroke{Path: clip.UniformRRect(r.Inset(f.dp(5)), f.dp(1)).Path(gtx.Ops), Width: float32(max(f.dp(1)/2, 1))}.Op())
+	f.ring(gtx, image.Pt(r.Min.X+pad, r.Min.Y+(h-ring)/2), ring, l.plateInk, l.plateInk, 17, n)
+	f.textAt(gtx, image.Pt(r.Min.X+pad+ring+f.dp(16), r.Min.Y), h, theme.FontUIBold, 30, l.plateInk, p.Line)
 	f.layer[fmt.Sprintf("card:%d", n)] = r
 }
 
@@ -906,13 +1010,6 @@ func fillRRect(gtx layout.Context, r image.Rectangle, rad int, c color.NRGBA) {
 	paint.FillShape(gtx.Ops, c, clip.UniformRRect(r, rad).Op(gtx.Ops))
 }
 
-func strokeRect(gtx layout.Context, r image.Rectangle, w int, c color.NRGBA) {
-	paint.FillShape(gtx.Ops, c, clip.Rect{Min: r.Min, Max: image.Pt(r.Max.X, r.Min.Y+w)}.Op())
-	paint.FillShape(gtx.Ops, c, clip.Rect{Min: image.Pt(r.Min.X, r.Max.Y-w), Max: r.Max}.Op())
-	paint.FillShape(gtx.Ops, c, clip.Rect{Min: r.Min, Max: image.Pt(r.Min.X+w, r.Max.Y)}.Op())
-	paint.FillShape(gtx.Ops, c, clip.Rect{Min: image.Pt(r.Max.X-w, r.Min.Y), Max: r.Max}.Op())
-}
-
 func centreOf(r image.Rectangle) f32.Point {
 	return f32.Pt(float32(r.Min.X+r.Max.X)/2, float32(r.Min.Y+r.Max.Y)/2)
 }
@@ -941,12 +1038,12 @@ func (f *film) dotTab() int {
 
 const filmKeys = "← → scenes · Space pause · Esc exit"
 
-func (f *film) keysLine(gtx layout.Context, y, h int) {
+func (f *film) keysLine(gtx layout.Context, y, h int, light float64) {
 	var probe op.Ops
 	pg := gtx
 	pg.Ops = &probe
 	w := writeTracked(pg, f.o.Theme, image.Point{}, h, theme.FontUIMedium, 12, g5, filmKeys).X
 	at := image.Pt(f.px.X-f.dp(56)-w, y)
-	d := f.tracked(gtx, at, h, theme.FontUIMedium, 12, g5, filmKeys)
+	d := f.tracked(gtx, at, h, theme.FontUIMedium, 12, alpha(g5, light), filmKeys)
 	f.layer["keys"] = image.Rectangle{Min: at, Max: at.Add(d)}
 }

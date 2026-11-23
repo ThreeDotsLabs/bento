@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"strings"
@@ -128,6 +129,7 @@ func Start(emu Emulator, opts Options) (*Session, error) {
 	}
 	s := &Session{emu: emu, pty: f, cmd: cmd, started: make(chan struct{}), done: make(chan struct{}), waited: make(chan struct{}), onOutput: opts.OnOutput, cols: opts.Cols, rows: opts.Rows}
 	s.in.wake = make(chan struct{}, 1)
+	s.in.now = newPtyNow(f)
 	if opts.Placeholder != nil {
 		drawPlaceholder(emu, *opts.Placeholder, opts.Cols, opts.Rows)
 		s.placeholder.Store(true)
@@ -221,6 +223,7 @@ func StartFunc(emu Emulator, opts Options, prog Program) (*Session, error) {
 	}
 	s := &Session{emu: emu, pty: ptmx, tty: tty, progDone: make(chan struct{}), done: make(chan struct{}), waited: make(chan struct{}), onOutput: opts.OnOutput, cols: opts.Cols, rows: opts.Rows}
 	s.in.wake = make(chan struct{}, 1)
+	s.in.now = newPtyNow(ptmx)
 	crash.Go("reading a terminal", s.readLoop)
 	crash.Go("writing to a terminal", s.writeLoop)
 	crash.Go("running a terminal's program", func() {
@@ -275,6 +278,12 @@ func (s *Session) Placeholder() bool { return s.placeholder.Load() }
 func (s *Session) Drew() bool { return s.drew.Load() }
 
 func (s *Session) Still() bool { return s.still }
+
+func (s *Session) HasTyped() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.typed) > 0
+}
 
 func (s *Session) TakeTyped() []byte {
 	s.mu.Lock()
@@ -407,11 +416,15 @@ func (s *Session) announce() {
 		}
 	}
 	if s.announcing.CompareAndSwap(false, true) {
-		time.AfterFunc(every, func() {
+		time.AfterFunc(untilBeat(time.Now(), every), func() {
 			s.announcing.Store(false)
 			s.onOutput()
 		})
 	}
+}
+
+func untilBeat(now time.Time, every time.Duration) time.Duration {
+	return every - time.Duration(now.UnixNano()%int64(every))
 }
 
 func (s *Session) StartedPid() int {
@@ -702,6 +715,22 @@ func (s *Session) Exited() (bool, error) {
 	default:
 		return false, nil
 	}
+}
+
+func (s *Session) ProgramMissing() bool {
+	if s.started == nil {
+		return false
+	}
+	select {
+	case <-s.started:
+		return IsMissingProgram(s.startErr)
+	default:
+		return false
+	}
+}
+
+func IsMissingProgram(err error) bool {
+	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
 }
 
 func (s *Session) ExitCode() (code int, ok bool) {

@@ -354,7 +354,7 @@ func (u *UI) TeamWaitBar(gtx layout.Context, p *settingsview.SpacePage, asking [
 func TeamAsk(sp core.Space, asking []core.TeamChange, now time.Time) asksheet.Ask {
 	a := asksheet.Ask{ID: "team-wait", Title: shipview.TeamAskTitle(sp.Name, asking), Caution: true,
 		No:  asksheet.Button{Label: "Don't Allow"},
-		Yes: asksheet.Button{Label: "Allow", Chord: "⌘↩", Kind: kit.ButtonPrimary}}
+		Yes: asksheet.Button{Label: "Allow", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary}}
 	if len(asking) > 0 {
 		from := asking[0].From
 		switch {
@@ -384,7 +384,7 @@ func TeamAsk(sp core.Space, asking []core.TeamChange, now time.Time) asksheet.As
 
 func (u *UI) teamAskKeys(gtx layout.Context, sp core.Space) {
 	for {
-		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn, Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !ok {
 			return
 		}

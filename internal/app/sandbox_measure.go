@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +15,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/helperbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 )
 
@@ -498,17 +496,15 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 	if err != nil {
 		return nil, plan, "", "", nil, err
 	}
-	helperDir := a.Sandbox.HelperDir
-	if helperDir == "" {
-		if helperDir, err = helperbin.Install(a.Files, filepath.Join(a.sandboxCache(), "helper"), info.Arch); err != nil {
-			return nil, plan, "", "", nil, err
-		}
-	}
-	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helperDir, s.settings.InstallID)
+	helper, err := a.ensureHelper(ctx, eng, info.Arch, imgRef, s.settings.InstallID)
 	if err != nil {
 		return nil, plan, "", "", nil, err
 	}
-	facts, err := a.sandboxFacts(s, g, main, who, helperDir, "", info)
+	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helper, s.settings.InstallID)
+	if err != nil {
+		return nil, plan, "", "", nil, err
+	}
+	facts, err := a.sandboxFacts(s, g, main, who, helper, "", info)
 	if err != nil {
 		return nil, plan, "", "", nil, err
 	}
@@ -528,7 +524,7 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 		}
 	}
 	if sb.Docker == core.DockerSocket {
-		if gid, err := a.socketGID(ctx, eng, imgRef, helperDir, s.settings.InstallID); err == nil && gid != "" {
+		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
 	}
@@ -549,7 +545,7 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 		}
 		_ = made.RemoveVolume(rm, volume)
 	}
-	if err := a.prepareVolumes(ctx, eng, s, plan, who, helperDir, func(func(*core.PaneSandbox)) {}); err != nil {
+	if err := a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, func(func(*core.PaneSandbox)) {}); err != nil {
 		return nil, plan, "", volume, cleanup, err
 	}
 	id, err = eng.Create(ctx, "bento-"+name+"-"+newProbeToken(), plan, sandbox.TermSize{Cols: 80, Rows: 24})
@@ -602,19 +598,6 @@ func prepareVendored(fsys files.FS, ctx context.Context, progs Programs, dir, wo
 		return "", fmt.Errorf("go mod vendor: %v: %s", err, lastLine(string(out)))
 	}
 	return vendored, fsys.WriteFile(ready, nil, 0o644)
-}
-
-func loadAverage(progs Programs) float64 {
-	out, err := progs.Command(context.Background(), "sysctl", "-n", "vm.loadavg").Output()
-	if err != nil {
-		return 0
-	}
-	f := strings.Fields(strings.Trim(strings.TrimSpace(string(out)), "{}"))
-	if len(f) == 0 {
-		return 0
-	}
-	v, _ := strconv.ParseFloat(f[0], 64)
-	return v
 }
 
 func copyTree(fsys files.FS, from, to string) error {

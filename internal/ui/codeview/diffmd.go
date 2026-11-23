@@ -22,8 +22,8 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -109,8 +109,8 @@ func (v *DiffPane) readOnlyKeys(u *CodeView, gtx layout.Context, sel string) {
 	for {
 		ev, ok := gtx.Event(
 			key.FocusFilter{Target: tag},
-			key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModAlt | key.ModCommand},
-			key.Filter{Focus: tag, Name: key.NameDeleteForward, Optional: key.ModAlt | key.ModCommand},
+			key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
+			key.Filter{Focus: tag, Name: key.NameDeleteForward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
 			key.Filter{Focus: tag, Name: key.NameReturn},
 			key.Filter{Focus: tag, Name: key.NameEscape},
 		)
@@ -320,7 +320,7 @@ func (v *DiffPane) linePair(l MdLine, side core.ThreadSide) MdPair {
 
 type mdThreads struct {
 	ours [2][]core.Thread
-	gh   [2][]github.Thread
+	gh   [2][]forge.Thread
 }
 
 func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Worktree, sel string) layout.Dimensions {
@@ -358,7 +358,7 @@ func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Workt
 			th.ours[sideIndex(t.Side)] = append(th.ours[sideIndex(t.Side)], t)
 		}
 	}
-	var detail github.Detail
+	var detail forge.Detail
 	if v.Pr > 0 && u.Pulls() != nil {
 		detail, _ = u.Pulls().PRDetail(wt.ID, v.Pr)
 		for _, t := range detail.Threads {
@@ -441,7 +441,7 @@ func mergeMDThreads(a, b *mdThreads) *mdThreads {
 	return m
 }
 
-func (v *DiffPane) layoutMDThreads(u *CodeView, gtx layout.Context, wt core.Worktree, detail github.Detail, th *mdThreads, composer bool) layout.Dimensions {
+func (v *DiffPane) layoutMDThreads(u *CodeView, gtx layout.Context, wt core.Worktree, detail forge.Detail, th *mdThreads, composer bool) layout.Dimensions {
 	c := &u.ReviewRef().Composer
 	column := func(side core.ThreadSide) []layout.FlexChild {
 		var out []layout.FlexChild

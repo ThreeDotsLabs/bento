@@ -18,7 +18,7 @@ func (a *App) AddAccountSignIn(now time.Time, acc core.Account, email string) er
 	acc.Name = strings.TrimSpace(acc.Name)
 	acc.ID = ""
 	for id, d := range a.addDrafts {
-		if _, _, open := a.State.SignInTabOf(id); open && d.account.Agent.Name() == acc.Agent.Name() && strings.EqualFold(d.account.Name, acc.Name) {
+		if open := a.signIn != nil && a.signIn.draft == id; open && d.account.Agent.Name() == acc.Agent.Name() && strings.EqualFold(d.account.Name, acc.Name) {
 			acc.ID = id
 		}
 	}
@@ -50,7 +50,7 @@ func (a *App) addAccountOf(id core.ID) (acc core.Account, adding, ok bool) {
 	return d.account, ok, ok
 }
 
-func (a *App) addSignedIn(now time.Time, r *signInRunTab, keep func(core.Account) error) (core.Account, error) {
+func (a *App) addSignedIn(now time.Time, r *sheetRun, keep func(core.Account) error) (core.Account, error) {
 	draft := r.view.Account
 	add := draft
 	add.ID = ""

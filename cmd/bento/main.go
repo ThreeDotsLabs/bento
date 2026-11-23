@@ -8,13 +8,11 @@ import (
 	"image"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -43,13 +41,16 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/demo/live"
 	"github.com/ThreeDotsLabs/bento/internal/display"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/pinch"
 	"github.com/ThreeDotsLabs/bento/internal/scrollpace"
+	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/store"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/titlebar"
+	"github.com/ThreeDotsLabs/bento/internal/typepace"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/winframe"
@@ -101,7 +102,7 @@ func main() {
 	}
 	statePath := flag.String("state", "", "path of the JSON state file (default: ~/.config/bento/state.json)")
 	flag.BoolVar(&printStartup, "print-startup", false, "print the startup timeline to stdout once the window is ready")
-	flag.BoolVar(&profiling, "profile", profileByDefault(sourceDir), "record a CPU profile every 10 minutes, each followed by a heap snapshot, into ~/Library/Logs/bento/profiles (default on for a build from source)")
+	flag.BoolVar(&profiling, "profile", profileByDefault(sourceDir), "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (default on for a build from source)")
 	flag.Parse()
 	if play != nil && play.cpuProfile != "" {
 		f, err := macFiles.Create(play.cpuProfile)
@@ -229,19 +230,24 @@ func run(statePath string) error {
 	freezeDir := perf.DefaultFreezeDir(macFiles)
 	reports := perf.FreezeNames(macFiles, freezeDir)
 	crash.Go("reading the freeze reports", func() {
-		sampler.Store().SetFreezes(perf.ReadFreezes(macFiles, freezeDir, reports))
+		sampler.Store().SetFreezes(perf.ReadFreezeHeads(macFiles, freezeDir, reports))
 	})
 	sampler.Store().SetStartLog(macFiles, perf.DefaultStartLog(macFiles))
+	mainProbe := perf.NewMainThread()
 	watchdog := perf.NewWatchdog(perf.WatchdogConfig{
 		Files:  macFiles,
-		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: perf.NewMainThread(), GC: perf.ReadGC,
+		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: mainProbe, GC: perf.ReadGC,
 	})
 	recording.End()
 	perfCtx, stopPerf := context.WithCancel(context.Background())
 	defer stopPerf()
 	if perf.Supported {
 		crash.Go("sampling performance", func() { sampler.Run(perfCtx) })
-		crash.Go("watching for freezes", func() { watchdog.Run(perfCtx) })
+	}
+	crash.Go("watching for freezes", func() { watchdog.Run(perfCtx) })
+	if macFiles.Getenv("BENTO_THREADS_DEFAULT") == "" {
+		var raiser perf.Raiser
+		crash.Go("running bento's threads ahead of other programs'", func() { raiser.Keep(perfCtx, 0) })
 	}
 	profiler := perf.Profiler{Files: macFiles, Dir: perf.DefaultProfileDir(macFiles), Every: 10 * time.Minute, Keep: 36}
 	if profiling {
@@ -269,6 +275,14 @@ func run(statePath string) error {
 	hooks, err := timed(ctx, rec, "Hook listener", func() (*agent.Receiver, error) { return agent.Listen(w.Invalidate) })
 	if err != nil {
 		return err
+	}
+	answerContainers(hooks)
+	if appVersion != "" {
+		crash.Go("registering with the desktop", func() {
+			if exe, err := os.Executable(); err == nil {
+				_ = desktop.register(exe)
+			}
+		})
 	}
 	_, claim := rec.Start(ctx, "Single instance", "")
 	running, release, err := app.ClaimInstance(macFiles, statePath, hooks.Addr())
@@ -427,8 +441,12 @@ func run(statePath string) error {
 	}
 	var playUntil, firstUntil time.Time
 	var dropsSeen uint64
+	var soundOut *soundout.Watcher
+	defer func() { soundOut.Stop() }()
 	for {
+		mainProbe.Waiting()
 		ev := w.Event()
+		mainProbe.Busy()
 		if v, ok := titlebar.ViewOf(ev); ok {
 			nativeView = v
 			ctrltab.Install(v)
@@ -438,7 +456,15 @@ func run(statePath string) error {
 			}
 			cursorkeep.Keep(macFiles, w, v)
 			scrollpace.Watch(macFiles, v)
+			typepace.Watch(macFiles, v)
+			typepace.SetAtOnce(macFiles.Getenv("BENTO_TYPE_ON_TICK") == "")
 			display.Watch(v, w.Invalidate)
+			if soundOut == nil {
+				soundOut = soundout.Watch(w.Invalidate)
+				if view != nil {
+					view.SetSoundOutput(soundOut.Now)
+				}
+			}
 			appicon.Set()
 			appmenu.AddRestart(restart)
 			if updates.source != nil {
@@ -534,6 +560,9 @@ func run(statePath string) error {
 					win = live.New(view, live.UserApp{State: a.State, Dispatch: a.Dispatch}, demoPlayer())
 					win.Icon = appIconOp()
 					view.SetIcon(win.Icon)
+					if soundOut != nil {
+						view.SetSoundOutput(soundOut.Now)
+					}
 					win.First = live.FirstLaunch(stateExisted, a.State)
 					view.SetWatchDemo(func() { watchAsked.Store(true) })
 					if updates.source != nil {
@@ -558,13 +587,11 @@ func run(statePath string) error {
 					}
 					_, firstFrame = rec.Start(ctx, phaseFirstFrame, "")
 					if play != nil {
+						win.First = true
+						firstUntil = time.Now()
 						if play.first {
-							win.First = true
-							firstUntil = time.Now().Add(firstFor)
+							firstUntil = firstUntil.Add(firstFor)
 							time.AfterFunc(firstFor, w.Invalidate)
-						} else {
-							win.First = false
-							watchAsked.Store(true)
 						}
 					}
 				default:
@@ -581,6 +608,7 @@ func run(statePath string) error {
 			now := time.Now()
 			meters.FrameStart(now)
 			scrollpace.FrameStart(now)
+			typepace.FrameStart(now)
 			if restartAsked.Swap(false) {
 				crash.Guard("restarting to update", view.RestartToUpdate)
 			}
@@ -720,6 +748,7 @@ func run(statePath string) error {
 			end := time.Now()
 			meters.FrameEnd(end)
 			scrollpace.FrameEnd(end)
+			typepace.FrameEnd(end)
 			if atOnce := !a.State.Settings.Perf.ScrollOnTick; atOnce != scrollAtOnce {
 				scrollAtOnce = atOnce
 				scrollpace.SetAtOnce(atOnce)
@@ -772,7 +801,10 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	if err != nil {
 		return nil, nil, err
 	}
-	a.OnOutput = w.Invalidate
+	a.OnOutput = func() {
+		w.Invalidate()
+		typepace.Output()
+	}
 	a.SetupConcierge()
 	a.StartDeferred(ctx, time.Now())
 	a.GitHubAuth()
@@ -785,30 +817,6 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 		return nil, nil, err
 	}
 	return a, view, nil
-}
-
-func openTarget(target string) error {
-	cmd := exec.Command("xdg-open", target)
-	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("open", target)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	crash.Go("opening a file", func() { _ = cmd.Wait() })
-	return nil
-}
-
-func openInEditor(path string) error {
-	cmd := exec.Command("xdg-open", path)
-	if runtime.GOOS == "darwin" {
-		cmd = exec.Command("open", "-t", path)
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	crash.Go("opening a file", func() { _ = cmd.Wait() })
-	return nil
 }
 
 func timed[T any](ctx context.Context, rec *telemetry.Recorder, name string, f func() (T, error)) (T, error) {
@@ -868,20 +876,6 @@ func typedAgent(args []string) int {
 	err := agent.RunTyped(args[0], args[1:], agent.TypedRun{Files: macFiles, Environ: os.Environ(), Dir: dir})
 	fmt.Fprintf(os.Stderr, "bento: %s: %v\n", args[0], err)
 	return 127
-}
-
-func openURL(url string) error {
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
-		return fmt.Errorf("not a web address: %q", url)
-	}
-	return exec.Command("open", url).Start()
-}
-
-func openNotificationSettings() error {
-	if runtime.GOOS != "darwin" {
-		return fmt.Errorf("only macOS has a notifications pane to open")
-	}
-	return exec.Command("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension").Start()
 }
 
 func notifyState(t notify.Toaster) ui.NotifyState {

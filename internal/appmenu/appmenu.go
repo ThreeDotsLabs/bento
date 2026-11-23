@@ -194,7 +194,7 @@ var watchDemo struct {
 	fn func()
 }
 
-const WatchDemoTitle = "Watch the Demo"
+const WatchDemoTitle = "Watch the Demo…"
 
 func AddHelp(fn func()) {
 	watchDemo.Lock()

@@ -179,13 +179,6 @@ func (u *SettingsView) BarPrimary(paneID core.ID) bool {
 		}
 	case uiview.SlotHold:
 		return u.HoldBarPrimary(pane, ag)
-	case uiview.SlotSignInTab:
-		for _, a := range u.SignInTabBar(pane).Actions {
-			if a.Chord != "" {
-				a.Do()
-				return true
-			}
-		}
 	}
 	return false
 }

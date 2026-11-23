@@ -24,6 +24,7 @@ const (
 	PageGitHub
 	PagePermissions
 	PageHistory
+	PageGitLab
 )
 
 var SettingsPages = []struct {
@@ -46,6 +47,7 @@ var SettingsPages = []struct {
 	{PageHistory, "history", "History"},
 	{PageMCP, "mcp", "MCP Sign-ins"},
 	{PageGitHub, "github", "GitHub"},
+	{PageGitLab, "gitlab", "GitLab"},
 	{PageSearch, "search", "Search"},
 	{PageConcierge, "concierge", "Concierge"},
 	{PageUsage, "usage", "Usage"},

@@ -359,7 +359,7 @@ func (s *State) agentHere() ID {
 	}
 	ag := s.agentByPane(p.ID)
 	o := &s.Overview
-	if ag == nil || slices.Contains(o.Hidden, p.ID) || o.Space != "" && ag.SpaceID != o.Space {
+	if ag == nil || slices.Contains(o.Hidden, p.ID) || !o.ShowsSpace(ag.SpaceID) {
 		return ""
 	}
 	return p.ID

@@ -19,6 +19,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
@@ -42,31 +43,39 @@ const (
 	DemoTakeOver
 	DemoNext
 	DemoBack
+	DemoGoOnMuted
 	DemoSkip
+	DemoSound
 )
 
 type DemoFrame struct {
-	Mode          DemoMode
-	Scene, Scenes int
-	YoursAsks     bool
-	Yours         op.CallOp
-	YoursSize     image.Point
-	Hand          *DemoHand
-	Keycap        string
-	KeycapAge     time.Duration
-	KeycapUnder   image.Rectangle
-	Title         string
+	Mode                DemoMode
+	Scene, Scenes       int
+	YoursAsks           bool
+	Yours               op.CallOp
+	YoursSize           image.Point
+	Hand                *DemoHand
+	Keycap              string
+	KeycapAge           time.Duration
+	KeycapUnder         image.Rectangle
+	KeycapAbove         bool
+	Title               string
+	SoundOff, SoundHint bool
 }
 
 type DemoHand struct {
 	At    f32.Point
 	Press time.Duration
+	Plain bool
+	Dim   float32
 }
 
 type demoLayer struct {
 	exit, exitCard, goOn, takeOver widget.Clickable
+	sound                          widget.Clickable
 	back, next                     widget.Clickable
 	see, skip, watch               widget.Clickable
+	muted                          widget.Clickable
 	catch                          int
 	paused                         string
 	band                           DemoBandDrawn
@@ -86,6 +95,9 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 	if u.demo.exit.Clicked(gtx) {
 		act = DemoExit
 	}
+	if u.demo.sound.Clicked(gtx) {
+		act = DemoSound
+	}
 	words := ""
 	switch f.Mode {
 	case DemoPaused:
@@ -95,6 +107,9 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 	}
 	if f.Scenes > 0 && f.Mode != DemoDriving {
 		words += fmt.Sprintf(" · scene %d of %d", f.Scene, f.Scenes)
+	}
+	if f.SoundHint && f.SoundOff {
+		words += DemoSoundHint
 	}
 	asks := f.YoursAsks || u.state.WaitingCount() > 0
 	left := theme.Pad + theme.PadSmall + unit.Dp(float32(u.titleInset)*100/float32(u.InterfaceZoom()))
@@ -121,6 +136,14 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 					return u.demoYours(gtx, f, asks)
 				}),
 				kit.Hspace(theme.Pad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					mark := u.icons.SoundOn
+					if f.SoundOff {
+						mark = u.icons.SoundOff
+					}
+					return u.ButtonWith(gtx, &u.demo.sound, "btn:demo-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(mark, DemoSoundLabel(f.SoundOff)))
+				}),
+				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.Button(gtx, &u.demo.exit, "btn:exit-demo", "Exit Demo  Esc", true)
 				}),
@@ -251,7 +274,7 @@ func (u *UI) layoutDemoOverIn(gtx layout.Context, f DemoFrame, reduce bool, box 
 	}
 
 	if f.Keycap != "" {
-		u.demoKeycap(boxed, size, f.Keycap, f.KeycapAge, reduce, f.KeycapUnder.Sub(box.Min))
+		u.demoKeycap(boxed, size, f.Keycap, f.KeycapAge, reduce, f.KeycapUnder.Sub(box.Min), f.KeycapAbove)
 	}
 	inBox.Pop()
 	if f.Hand != nil && f.Mode != DemoDriving {
@@ -275,9 +298,21 @@ func (u *UI) layoutDemoOverIn(gtx layout.Context, f DemoFrame, reduce bool, box 
 	return act
 }
 
+const DemoSoundHint = " · Narrated: M turns the sound on"
+
+func DemoSoundLabel(off bool) string {
+	if off {
+		return "Sound Off  M"
+	}
+	return "Sound On  M"
+}
+
 func demoKey(name key.Name, mode DemoMode) DemoAction {
 	if name == key.NameEscape {
 		return DemoExit
+	}
+	if name == "M" && mode != DemoDriving {
+		return DemoSound
 	}
 	switch mode {
 	case DemoDriving:
@@ -343,7 +378,9 @@ func (u *UI) demoCard(gtx layout.Context, size image.Point, scrim color.NRGBA, t
 				}
 				kids = append(kids, kit.Vspace(theme.PadSmall))
 			}
-			kids = append(kids, kit.Vspace(theme.PadSmall), layout.Rigid(u.Dim(note).Layout))
+			if note != "" {
+				kids = append(kids, kit.Vspace(theme.PadSmall), layout.Rigid(u.Dim(note).Layout))
+			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 		})
 	})
@@ -354,7 +391,7 @@ func (u *UI) demoCard(gtx layout.Context, size image.Point, scrim color.NRGBA, t
 	t.Pop()
 }
 
-func (u *UI) demoKeycap(gtx layout.Context, size image.Point, text string, age time.Duration, reduce bool, under image.Rectangle) {
+func (u *UI) demoKeycap(gtx layout.Context, size image.Point, text string, age time.Duration, reduce bool, under image.Rectangle, above bool) {
 	alpha := 1 - clamp01(float32((age-450*time.Millisecond).Seconds()/0.15))
 	if alpha <= 0 {
 		return
@@ -370,9 +407,13 @@ func (u *UI) demoKeycap(gtx layout.Context, size image.Point, text string, age t
 	}
 	at := image.Pt((size.X-dims.Size.X)/2, size.Y-dims.Size.Y-gtx.Dp(48)+lift)
 	if !under.Empty() {
-		at = image.Pt((under.Min.X+under.Max.X-dims.Size.X)/2, under.Max.Y+gtx.Dp(12)+lift)
+		y := under.Max.Y + gtx.Dp(12)
+		if above {
+			y = under.Min.Y - gtx.Dp(22) - dims.Size.Y
+		}
+		at = image.Pt((under.Min.X+under.Max.X-dims.Size.X)/2, y+lift)
 		at.X = max(0, min(at.X, size.X-dims.Size.X))
-		at.Y = min(at.Y, size.Y-dims.Size.Y)
+		at.Y = max(0, min(at.Y, size.Y-dims.Size.Y))
 	}
 	t := op.Offset(at).Push(gtx.Ops)
 	defer paint.PushOpacity(gtx.Ops, alpha).Pop()
@@ -385,14 +426,22 @@ func (u *UI) demoKeycap(gtx layout.Context, size image.Point, text string, age t
 }
 
 func demoHand(gtx layout.Context, h DemoHand, reduce bool) {
+	if h.Dim > 0 {
+		defer paint.PushOpacity(gtx.Ops, clamp01(1-h.Dim)).Pop()
+	}
 	if h.Press > 0 && h.Press < 400*time.Millisecond {
 		u := float32(h.Press.Seconds() / 0.4)
 		r := float32(gtx.Dp(6)) + float32(gtx.Dp(14))*u
 		if reduce {
 			r, u = float32(gtx.Dp(12)), 0
 		}
-		ring := clip.Stroke{Path: ringPath(gtx.Ops, h.At, r), Width: float32(gtx.Dp(2))}.Op()
-		paint.FillShape(gtx.Ops, withAlpha(theme.Accent, uint8(200*(1-u))), ring)
+		ring := ringPath(gtx.Ops, h.At, r)
+		if h.Plain {
+			paint.FillShape(gtx.Ops, color.NRGBA{R: 255, G: 255, B: 255, A: uint8(150 * (1 - u))}, clip.Stroke{Path: ring, Width: float32(gtx.Dp(4))}.Op())
+			paint.FillShape(gtx.Ops, color.NRGBA{A: uint8(220 * (1 - u))}, clip.Stroke{Path: ring, Width: float32(gtx.Dp(2))}.Op())
+		} else {
+			paint.FillShape(gtx.Ops, withAlpha(theme.Accent, uint8(200*(1-u))), clip.Stroke{Path: ring, Width: float32(gtx.Dp(2))}.Op())
+		}
 	}
 	s := float32(gtx.Dp(1))
 	pts := []f32.Point{f32.Pt(0, 0), f32.Pt(0, 17), f32.Pt(4.2, 13.2), f32.Pt(7, 19.5), f32.Pt(9.6, 18.4), f32.Pt(6.9, 12.2), f32.Pt(12.4, 12.2)}
@@ -459,8 +508,12 @@ func (u *UI) FirstWindowDrawn() FirstWindowDrawn { return u.demo.first }
 
 func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time.Duration, reduce, alone bool) DemoAction {
 	act := DemoNone
-	if u.demo.see.Clicked(gtx) {
+	o := u.SoundOutput()
+	if u.demo.see.Clicked(gtx) && !o.None {
 		act = DemoGoOn
+	}
+	if u.demo.muted.Clicked(gtx) {
+		act = DemoGoOnMuted
 	}
 	if u.demo.skip.Clicked(gtx) {
 		act = DemoSkip
@@ -475,6 +528,9 @@ func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time
 			continue
 		}
 		act = DemoGoOn
+		if o.None {
+			act = DemoGoOnMuted
+		}
 		if e.Name == key.NameEscape {
 			act = DemoSkip
 			if alone {
@@ -529,10 +585,12 @@ func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time
 			layout.Rigid(icon),
 			kit.Vspace(theme.Pad*2),
 			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, "bento runs many coding agents for you.").Layout),
+			kit.Vspace(theme.Pad),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "A short film, narrated, with music.").Layout),
 			kit.Vspace(theme.Pad*2),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &u.demo.see, "btn:see-how-it-works", "See How It Works", true)
-			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstSoundChoice(gtx, o) }),
+			kit.Vspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.firstOutputLine(gtx, o) }),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.QuietLink(gtx, &u.demo.skip, "btn:skip-demo", "Skip the Demo")
@@ -540,6 +598,70 @@ func (u *UI) LayoutFirstWindow(gtx layout.Context, plain paint.ImageOp, out time
 		)
 	})
 	return act
+}
+
+func (u *UI) firstSoundChoice(gtx layout.Context, o soundout.Output) layout.Dimensions {
+	withSound := func(gtx layout.Context) layout.Dimensions {
+		if o.None {
+			return u.DisabledButton(gtx, "btn:watch-with-sound", "Watch with Sound", noOutputWhy)
+		}
+		return u.ButtonWith(gtx, &u.demo.see, "btn:watch-with-sound", kit.ButtonPrimary, kit.ButtonRegular, u.iconLabel(u.icons.SoundOn, "Watch with Sound"))
+	}
+	muted := func(gtx layout.Context) layout.Dimensions {
+		kind := kit.ButtonPlain
+		if o.None {
+			kind = kit.ButtonPrimary
+		}
+		return u.ButtonWith(gtx, &u.demo.muted, "btn:watch-muted", kind, kit.ButtonRegular, u.iconLabel(u.icons.SoundOff, "Watch Muted"))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(withSound), kit.Hspace(theme.Pad), layout.Rigid(muted))
+}
+
+const noOutputWhy = "This Mac has no sound output."
+
+func (u *UI) firstOutputLine(gtx layout.Context, o soundout.Output) layout.Dimensions {
+	ic, ink, words := u.icons.Headphones, theme.TextDim, "Best with headphones"
+	switch {
+	case o.None:
+		ic, words = u.icons.SoundOff, noOutputWhy
+	case o.Muted:
+		ic, ink, words = u.icons.SoundOff, theme.Caution, "This Mac's sound is off. Turn it up with the volume keys, or watch muted."
+	case o.Name != "":
+		words = "Plays on " + o.Name + " · best with headphones"
+	}
+	return u.Area("first:output", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, ic, theme.IconInline, ink)
+			}),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, ink, words).Layout),
+		)
+	})(gtx)
+}
+
+func (u *UI) iconLabel(ic *widget.Icon, label string) func(color.NRGBA) layout.Widget {
+	return func(ink color.NRGBA) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, ic, theme.IconInline, ink)
+				}),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, label).Layout),
+			)
+		}
+	}
+}
+
+func (u *UI) SetSoundOutput(now func() soundout.Output) { u.soundOut = now }
+
+func (u *UI) SoundOutput() soundout.Output {
+	if u.soundOut == nil {
+		return soundout.Output{}
+	}
+	return u.soundOut()
 }
 
 func iconUnit(side float32) float32 { return side / 124.27 }
@@ -638,18 +760,28 @@ func (u *UI) LayoutDemoOverIn(gtx layout.Context, f DemoFrame, reduce bool, area
 	return u.layoutDemoOverIn(gtx, f, reduce, area)
 }
 
-func (u *UI) LayoutDemoGreyBar(gtx layout.Context, exit image.Rectangle) DemoAction {
+func (u *UI) LayoutDemoGreyBar(gtx layout.Context, exit, sound image.Rectangle) DemoAction {
 	act := DemoNone
 	if u.demo.exit.Clicked(gtx) {
 		act = DemoExit
 	}
-	defer op.Offset(exit.Min).Push(gtx.Ops).Pop()
-	gtx.Constraints = layout.Exact(exit.Size())
-	u.demo.exit.Layout(gtx, kit.LabelledBox("btn:exit-demo", func(gtx layout.Context) layout.Dimensions {
+	if u.demo.sound.Clicked(gtx) {
+		act = DemoSound
+	}
+	greyButton(gtx, &u.demo.exit, "btn:exit-demo", exit)
+	if !sound.Empty() {
+		greyButton(gtx, &u.demo.sound, "btn:demo-sound", sound)
+	}
+	return act
+}
+
+func greyButton(gtx layout.Context, c *widget.Clickable, label string, r image.Rectangle) {
+	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Exact(r.Size())
+	c.Layout(gtx, kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 		pointer.CursorPointer.Add(gtx.Ops)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	}))
-	return act
 }
 
 func (u *UI) LayoutDemoCatch(gtx layout.Context, area image.Rectangle) DemoAction {

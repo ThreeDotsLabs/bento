@@ -11,6 +11,7 @@ type mergeBox struct {
 	auto, autoOff                widget.Clickable
 	methodMenu                   menus.Menu
 	chosen                       string
+	squash                       widget.Bool
 	update, showChecks, showMain widget.Clickable
 	checksOpen, mainOpen         bool
 	checkFolds                   map[string]bool
@@ -19,4 +20,5 @@ type mergeBox struct {
 	sendTo                       prCheckSend
 	links                        map[string]*widget.Clickable
 	scrollChecks                 bool
+	site                         string
 }

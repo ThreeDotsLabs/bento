@@ -529,6 +529,12 @@ func (a *applier) applyChanges(cmd Command) error {
 		return a.renameFile(c)
 	case CreateFile:
 		return a.createFile(c)
+	case RefreshFiles:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		a.emit(FilesRefreshRequested(c))
+		return nil
 	case FileRenamed:
 		return a.fileRenamed(c)
 	case PasteFiles:

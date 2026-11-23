@@ -1,15 +1,16 @@
 package storyboard
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 const shopPath = "/Users/you/src/acme/shop"
+
+const conciergeWidth = 600
 
 func acmeShop(s *Stage) {
 	s.State.Settings.AccountsMigrated = true
@@ -23,15 +24,16 @@ func acmeShop(s *Stage) {
 		}
 	}
 	s.Do(core.DismissFreshnessHint{})
+	s.Do(core.SetRightSidebarWidth{Width: conciergeWidth})
 	for _, pr := range shopPRs {
 		s.PRs = append(s.PRs, prOf(s, pr))
 	}
 	s.Concierge = concierge.Status{State: concierge.Running, Provider: "Claude Code", Account: core.TerminalAccountName, Model: "Opus 5.5", ContextUsed: 9}
 }
 
-var shopSandbox = core.Sandbox{Type: core.SandboxMac, Preset: "balanced", Network: core.NetOpen}
+var shopSandbox = core.Sandbox{Type: core.SandboxDocker, Preset: "balanced", Network: core.NetOpen}
 
-func inMacSandbox(s *Stage) {
+func inSandbox(s *Stage) {
 	sp, ok := s.State.SpaceByName("acme-shop")
 	if !ok {
 		return
@@ -42,15 +44,15 @@ func inMacSandbox(s *Stage) {
 				if p.Kind != core.PaneAgent || p.Sandbox.Phase == core.PhaseRunning {
 					continue
 				}
-				s.Do(core.SetPaneSandbox{PaneID: p.ID, Sandbox: core.PaneSandbox{Type: core.SandboxMac, Phase: core.PhaseRunning,
-					Facts: []string{"git read-only", "open network", "your Mac's toolchains"}, Started: s.Now.Add(-10 * time.Minute)}})
+				s.Do(core.SetPaneSandbox{PaneID: p.ID, Sandbox: core.PaneSandbox{Type: core.SandboxDocker, Phase: core.PhaseRunning,
+					Facts: []string{"git read-only", "open network"}, Started: s.Now.Add(-10 * time.Minute)}})
 			}
 		}
 	}
 }
 
-func prOf(s *Stage, pr pullRequest) github.PR {
-	return github.PR{ID: "PR_" + itoa(pr.Number), Number: pr.Number, Title: pr.Title, State: "OPEN", HeadRef: pr.Branch, BaseRef: "main",
+func prOf(s *Stage, pr pullRequest) forge.PR {
+	return forge.PR{ID: "PR_" + itoa(pr.Number), Number: pr.Number, Title: pr.Title, State: "OPEN", HeadRef: pr.Branch, BaseRef: "main",
 		Author: pr.Author, Updated: s.Now.Add(-time.Duration(pr.HoursAgo) * time.Hour), Mergeable: "MERGEABLE", MergeState: "CLEAN",
 		Checks: "SUCCESS", Additions: 12, Deletions: 3, ChangedFiles: 1, URL: "https://github.com/acme/shop/pull/" + itoa(pr.Number)}
 }
@@ -63,20 +65,6 @@ func prList(branch string) Seed {
 	return func(s *Stage) {
 		wt, _ := s.Worktree(branch)
 		s.Do(core.SetPRTab{WorktreeID: wt.ID, Tab: core.TabList})
-	}
-}
-
-func titled(branch, title string, status core.Status) Seed {
-	return func(s *Stage) {
-		ag, ok := s.AgentIn(branch)
-		if !ok {
-			s.err = fmt.Errorf("no agent in %s", branch)
-			return
-		}
-		s.Do(core.AgentSetTitle{AgentID: ag.ID, Title: title})
-		if status != core.Idle {
-			s.Do(core.AgentSetStatus{AgentID: ag.ID, Status: status})
-		}
 	}
 }
 

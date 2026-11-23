@@ -27,6 +27,7 @@ type demoPlay struct {
 	cpuProfile string
 	every      time.Duration
 	picturesOf map[string]bool
+	sound      bool
 }
 
 const firstFor = 2 * time.Second
@@ -48,7 +49,8 @@ func parseDemoPlay(args []string, errOut io.Writer) (*demoPlay, error) {
 	back := fs.String("back", "", "press Back once on the first rest of these scenes, as 3,1")
 	fs.StringVar(&p.cpuProfile, "cpuprofile", "", "write the run's CPU profile to this file")
 	fs.DurationVar(&p.every, "pictures-every", pictureEvery, "how often a frame is drawn into a picture; 0 is every frame")
-	of := fs.String("pictures-of", "", "draw pictures of these keyframes only, as j-start,j-note")
+	fs.BoolVar(&p.sound, "sound", false, "play the demo's sound out loud (without it, --trace writes what would play)")
+	of := fs.String("pictures-of", "", "draw pictures of these keyframes only, as j-start,j-ship")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}

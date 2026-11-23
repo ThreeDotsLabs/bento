@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"gioui.org/layout"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -21,5 +22,5 @@ func (u *SettingsView) searchRows(b *PageRows) {
 	b.Group("record", "The record", nil)
 	b.Row(u.macRow("search.keep_log", LookRow{ID: "settings:command-log", Label: "Keep the sentences in commands.jsonl", Control: u.boolSwitch("settings:command-log", &s.commandLog),
 		Line: "What you undid or marked is what the next training is made from."}),
-		"What was typed, how it was read, and what you undid or marked as \"Not what I meant\" (⌥↩ in the box). The file is ~/Library/Logs/bento/commands.jsonl and stays on this Mac.")
+		"What was typed, how it was read, and what you undid or marked as \"Not what I meant\" (⌥↩ in the box). The file is "+osdirs.LogShown("commands.jsonl")+" and stays on this Mac.")
 }

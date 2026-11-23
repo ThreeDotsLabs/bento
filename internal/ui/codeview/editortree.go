@@ -466,21 +466,26 @@ func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) 
 	del := menus.MenuItem{Id: "tree-delete", Label: "Delete", Hint: u.Hint(keymap.DeleteTreeFiles), Danger: true, Action: func() { u.DeleteTreeRow(host, wt.ID, f.Path) }}
 	paste := menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, f.Path)) }}
 	create := u.NewMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
+	folder := u.NewFolderMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
+	refresh := u.RefreshFilesItem(wt.ID)
 	if f.Dir {
 		return []menus.MenuItem{
 			create,
+			folder,
 			menus.Separator(),
 			u.ShellHereItem(wt, f.Path),
 			u.FinderItem(wt, f.Path),
 			{Id: "dir-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
 			rename,
 			paste,
+			refresh,
 			menus.Separator(),
 			del,
 		}
 	}
 	return []menus.MenuItem{
 		create,
+		folder,
 		menus.Separator(),
 		{Id: "file-open", Label: "Open", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }},
 		{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }},
@@ -488,6 +493,7 @@ func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) 
 		rename,
 		{Id: "file-system-editor", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, f.Path)}) }},
 		paste,
+		refresh,
 		menus.Separator(),
 		del,
 	}

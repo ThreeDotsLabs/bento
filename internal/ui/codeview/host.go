@@ -14,8 +14,8 @@ import (
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/display"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
@@ -109,9 +109,9 @@ type Host interface {
 	LayoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensions
 	LayoutFindBar(gtx layout.Context, f *findview.FindBar, id string, placeholder string) layout.Dimensions
 	LayoutFindPanel(gtx layout.Context, wt core.Worktree) layout.Dimensions
-	LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d github.Detail, t github.Thread, inDiff bool) layout.Dimensions
+	LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d forge.Detail, t forge.Thread, inDiff bool) layout.Dimensions
 	LayoutRenameEditor(gtx layout.Context, id string) layout.Dimensions
-	LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions
+	LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions
 	LayoutSpacesFilterRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions
 	LetChildrenGo(ids ...core.ID)
 	LiveMode() string
@@ -130,6 +130,8 @@ type Host interface {
 	NavPopupRef() NavPopupRef
 	NeedsGitAt(wt core.ID, it menus.MenuItem) menus.MenuItem
 	NewMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.MenuItem
+	NewFolderMenuItem(area uiview.FocusArea, wt core.ID, dir string) menus.MenuItem
+	RefreshFilesItem(wt core.ID) menus.MenuItem
 	NoteFor(wt core.Worktree, c *ComposerState) (uiview.ReviewTarget, bool)
 	NoteHere(card core.ApprovalCard, ref string) bool
 	NoteTitle(wt core.Worktree, c *ComposerState, toCard bool) string
@@ -138,7 +140,7 @@ type Host interface {
 	OpenConfirm(spec uiview.ConfirmSpec)
 	OpenGotoLine()
 	OpenNavPopup(n NavPopup, l uiview.PopupList)
-	OpenPR(active core.Worktree, pr github.PR)
+	OpenPR(active core.Worktree, pr forge.PR)
 	OpenSettingsOn(p uiview.SettingsPage, section string)
 	OverviewOpen() bool
 	PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)

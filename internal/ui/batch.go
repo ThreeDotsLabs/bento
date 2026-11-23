@@ -216,7 +216,7 @@ func (u *UI) layoutBatchHelp(gtx layout.Context) {
 				}),
 				kit.Vspace(theme.PadSmall),
 				step(1, "Hover a line number and click +, or select lines and press "+u.Hint(keymap.CommentOnLines)+"."),
-				step(2, "Add to Batch (⌘↩). Repeat in any file of this worktree: uncommitted changes, the branch, a pull request."),
+				step(2, keymap.Spell("Add to Batch (⌘↩). Repeat in any file of this worktree: uncommitted changes, the branch, a pull request.")),
 				step(3, "Send Batch to Agent… sends them as one message, with your instruction on top, to an agent you pick then, or a new one."),
 				kit.Vspace(theme.Pad),
 				layout.Rigid(kit.Hline(theme.BorderLight)),
@@ -350,7 +350,7 @@ func (u *UI) batchBalloon(gtx layout.Context, y int) {
 		)
 	})(g)
 	off.Pop()
-	op.Defer(gtx.Ops, macro.Stop())
+	kit.Defer(gtx, macro.Stop())
 }
 
 func (u *UI) discardBatch(wt core.Worktree) {
@@ -515,7 +515,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 		gtx.Execute(key.FocusCmd{Tag: &p.Query})
 	}
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &p.Query, Name: key.NameEscape}, key.Filter{Focus: &p.Query, Name: key.NameReturn, Required: key.ModCommand})
+		ev, ok := gtx.Event(key.Filter{Focus: &p.Query, Name: key.NameEscape}, key.Filter{Focus: &p.Query, Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !ok {
 			break
 		}
@@ -723,7 +723,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 								return u.Button(gtx, &sh.send, "btn:batch-send-sheet", label, len(selected) > 0)
 							}),
 							kit.Hspace(theme.PadSmall),
-							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "⌘↩").Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("⌘↩")).Layout),
 						)
 					})
 				})
@@ -847,7 +847,7 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 								}),
 								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.TipWith(gtx, "tip:sheet-edit-save:"+id, "Save", uiview.SubmitHint, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+									return u.TipWith(gtx, "tip:sheet-edit-save:"+id, "Save", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
 										return u.Button(gtx, &r.save, "btn:sheet-edit-save:"+id, "Save", true)
 									})
 								}),

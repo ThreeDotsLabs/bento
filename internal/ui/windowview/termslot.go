@@ -33,6 +33,9 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 		if ag.Status == core.Interrupted {
 			urg[uiview.SlotInterrupted] = uiview.SlotWaits
 		}
+		if ag.Asleep {
+			urg[uiview.SlotAsleep] = uiview.SlotNote
+		}
 		if len(ag.Outbox) > 0 {
 			urg[uiview.SlotOutbox] = uiview.SlotWaits
 		}
@@ -76,11 +79,6 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 			if len(u.McpWaiting(pane)) > 0 {
 				urg[uiview.SlotMCPNew] = uiview.SlotWaits
 			}
-		}
-	}
-	if pane.Kind == core.PaneSignIn {
-		if _, ok := u.SignInTabOf(pane.ID); ok {
-			urg[uiview.SlotSignInTab] = uiview.SlotBlocks
 		}
 	}
 	s := &u.Term.State(pane.ID).Slot
@@ -127,6 +125,8 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 		return u.SendHereBar(gtx, ag)
 	case uiview.SlotManagedMCP:
 		return u.managedMCPBar(pane)
+	case uiview.SlotAsleep:
+		return u.asleepBar(ag, gtx.Now)
 	case uiview.SlotApplying:
 		card, _ := u.State().RunningCardOf(pane.ID)
 		return u.ApprovalBar(card)
@@ -146,14 +146,21 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 		return u.ContinueBar(pane)
 	case uiview.SlotAccountMove:
 		return u.AccountMoveBar(pane)
-	case uiview.SlotSignInTab:
-		return u.SignInTabBar(pane)
 	case uiview.SlotHold:
 		return u.holdBar(pane, ag)
 	case uiview.SlotHoldAsk:
 		return u.holdAskView(pane, ag)
 	}
 	return u.SandboxBar(gtx, pane, &s.Run)
+}
+
+func (u *WindowView) asleepBar(ag core.Agent, now time.Time) uiview.SlotView {
+	id := "asleep:" + string(ag.ID)
+	text := "Asleep since " + ClockTime(ag.AsleepAt, now) + " to free memory · a key you type or a prompt sent to it wakes it, its conversation resumed"
+	return uiview.SlotView{Strip: id, Accent: theme.BorderLight, TextID: id, Text: text, Ink: theme.Text,
+		Actions: []uiview.StripAction{{Id: "btn:wake:" + string(ag.ID), Label: "Wake Up", Primary: true, Do: func() {
+			u.Sink().Push(core.WakeAgents{PaneIDs: []core.ID{ag.PaneID}})
+		}}}}
 }
 
 func (u *WindowView) managedMCPBar(pane core.Pane) uiview.SlotView {
@@ -185,6 +192,8 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 		return "Not found: " + b.Detail
 	case uiview.SlotInterrupted:
 		return "Interrupted by the restart"
+	case uiview.SlotAsleep:
+		return "Asleep since " + ClockTime(ag.AsleepAt, u.Now())
 	case uiview.SlotOutbox:
 		one, many := core.OutboxNoun(ag.Outbox)
 		return kit.Plural(len(ag.Outbox), one+" waits", many+" wait")
@@ -226,10 +235,6 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 		if next, ok := u.State().Account(pane.AccountNext); ok {
 			return "Moves to " + next.Name + " when its turn ends"
 		}
-	case uiview.SlotSignInTab:
-		v, _ := u.SignInTabOf(pane.ID)
-		title, _ := SignInTabWords(v, u.Now())
-		return title
 	case uiview.SlotHold:
 		a, _ := u.holdOf(ag)
 		return a.Bar.Title

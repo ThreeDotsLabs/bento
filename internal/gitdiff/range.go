@@ -16,7 +16,7 @@ import (
 
 func PRRef(number int) string { return fmt.Sprintf("refs/bento/pr/%d", number) }
 
-func FetchPR(ctx context.Context, r git.Repo, number int, base, headOID string) (baseRef, headRef string, err error) {
+func FetchPR(ctx context.Context, r git.Repo, number int, src, base, headOID string) (baseRef, headRef string, err error) {
 	headRef = PRRef(number)
 	baseRef = "refs/remotes/origin/" + base
 	if headOID != "" {
@@ -26,7 +26,7 @@ func FetchPR(ctx context.Context, r git.Repo, number int, base, headOID string) 
 		}
 	}
 	op := r.Fetch(ctx, "origin",
-		git.Refspec{Src: fmt.Sprintf("refs/pull/%d/head", number), Dst: git.Ref(headRef), Force: true},
+		git.Refspec{Src: src, Dst: git.Ref(headRef), Force: true},
 		git.Refspec{Src: "refs/heads/" + base, Dst: git.Ref(baseRef), Force: true})
 	if _, err := op.Wait(); err != nil {
 		return "", "", fmt.Errorf("git fetch origin pull %d: %w", number, err)

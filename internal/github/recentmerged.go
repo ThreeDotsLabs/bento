@@ -4,9 +4,9 @@ import (
 	"context"
 	"slices"
 	"time"
-)
 
-const MergedFor = 30 * 24 * time.Hour
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+)
 
 const recentMergedQuery = `query($owner:String!,$name:String!,$after:String){
   repository(owner:$owner,name:$name){
@@ -17,8 +17,8 @@ const recentMergedQuery = `query($owner:String!,$name:String!,$after:String){
   }
 }`
 
-func (c *Client) RecentlyMerged(ctx context.Context, repo Repo, since time.Time) ([]PR, error) {
-	var out []PR
+func (c *Client) RecentlyMerged(ctx context.Context, repo forge.Repo, since time.Time) ([]forge.PR, error) {
+	var out []forge.PR
 	var after any
 	for page := 0; page < 4; page++ {
 		var res struct {
@@ -57,7 +57,7 @@ func (c *Client) RecentlyMerged(ctx context.Context, repo Repo, since time.Time)
 			if n.MergedAt.Before(since) {
 				continue
 			}
-			pr := PR{ID: n.ID, Number: n.Number, Title: n.Title, State: n.State, HeadRef: n.HeadRefName, BaseRef: n.BaseRefName,
+			pr := forge.PR{ID: n.ID, Number: n.Number, Title: n.Title, State: n.State, HeadRef: n.HeadRefName, BaseRef: n.BaseRefName,
 				Author: n.Author.Login, Updated: n.UpdatedAt, URL: n.URL, MergedAt: n.MergedAt}
 			if n.MergedBy != nil {
 				pr.MergedBy = n.MergedBy.Login
@@ -69,6 +69,6 @@ func (c *Client) RecentlyMerged(ctx context.Context, repo Repo, since time.Time)
 		}
 		after = page.PageInfo.EndCursor
 	}
-	slices.SortStableFunc(out, func(a, b PR) int { return b.MergedAt.Compare(a.MergedAt) })
+	slices.SortStableFunc(out, func(a, b forge.PR) int { return b.MergedAt.Compare(a.MergedAt) })
 	return out, nil
 }

@@ -660,6 +660,9 @@ func (v *CommitView) shipLeftOut(u *ShipView, rows []changeRow, wt core.Worktree
 		}
 		v.shipSet(r).seg = gid + "\x00" + r.Path
 		v.shipSet(r).note, v.shipSet(r).who, v.shipSet(r).warn = leftOutWords(in, r.Path)
+		if slices.Contains(in.card.ChangedAfter, r.Path) {
+			v.shipSet(r).warn = true
+		}
 		r.tag, r.dim = "", false
 	}
 	return append(rows, body...)
@@ -703,6 +706,8 @@ func leftOutWords(in shipTreeIn, p string) (why, who string, warn bool) {
 			}
 		}
 		return "left out by you", "yours", false
+	case slices.Contains(in.card.ChangedAfter, p):
+		return fmt.Sprintf("changed after proposal %d · %s", max(in.card.Proposal, 1), notInShip(in.card)), who, false
 	case hasCommit && slices.Contains(step.Files, p):
 		return "you left it out", who, false
 	case found && l.Why != "" && l.Bento:
@@ -865,7 +870,7 @@ func shipOrder(files []gitdiff.File, scores map[string]review.Score) []gitdiff.F
 			}
 		}
 		slices.SortStableFunc(fs, func(a, b gitdiff.File) int {
-			if pa, pb := scores[a.Path].Points, scores[b.Path].Points; pa != pb {
+			if pa, pb := scores[a.Path].Order(), scores[b.Path].Order(); pa != pb {
 				return cmp.Compare(pb, pa)
 			}
 			return strings.Compare(a.Path, b.Path)
@@ -873,7 +878,7 @@ func shipOrder(files []gitdiff.File, scores map[string]review.Score) []gitdiff.F
 		paths := make([]string, len(fs))
 		points := make([]int, len(fs))
 		for i, f := range fs {
-			paths[i], points[i] = f.Path, scores[f.Path].Points
+			paths[i], points[i] = f.Path, scores[f.Path].Order()
 		}
 		for _, dg := range uiview.GroupByDir(paths, points, true) {
 			for _, i := range dg.Files {

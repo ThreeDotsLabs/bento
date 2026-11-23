@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -200,7 +201,7 @@ func (t *Tab) LayoutWhileSheet(gtx layout.Context) {
 	filters := make([]event.Filter, 0, len(targets)+1)
 	filters = append(filters, key.FocusFilter{Target: &s.tag})
 	for _, tag := range targets {
-		filters = append(filters, key.Filter{Focus: tag, Name: key.NameReturn, Required: key.ModShortcut})
+		filters = append(filters, key.Filter{Focus: tag, Name: key.NameReturn, Required: keymap.Shortcut()})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -317,7 +318,7 @@ func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, u
 		return t.whileAccounts(gtx, s.preview, "budget-while:account:")
 	}))
 	body = append(body, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Counts what bento's agents use from now. Reached: every agent on that account is held before its next request, and one ask for all of them waits for you. "+ends)
+		l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Counts what bento's agents use from now. Reached: every agent on that account is held before its next request, and one ask for all of them waits for you. "+t.whileUnlimited()+ends)
 		l.MaxLines = 0
 		return t.Area("budget-while:explain", l.Layout)(gtx)
 	}))
@@ -339,11 +340,18 @@ func (t *Tab) whileToStart(gtx layout.Context, s *whileSheet, until time.Time, u
 					if !canStart {
 						return t.ButtonWith(gtx, &s.startOff, "budget-while:start:disabled", kit.ButtonPlain, kit.ButtonRegular, t.ButtonLabel(kit.ButtonRegular, "Start"))
 					}
-					return t.ChordButton(gtx, &s.start, "budget-while:start", "Start", "⌘Return", true)
+					return t.ChordButton(gtx, &s.start, "budget-while:start", "Start", keymap.Spell("⌘Return"), true)
 				},
 			)
 		}),
 	)
+}
+
+func (t *Tab) whileUnlimited() string {
+	if words := core.UnlimitedWords(t.State().UnlimitedAgents()); words != "" {
+		return words + ": not held, not counted. "
+	}
+	return ""
 }
 
 func morningWords(now time.Time) string {
@@ -361,7 +369,7 @@ func (t *Tab) whileRunning(gtx layout.Context, s *whileSheet, st core.WhileStatu
 			return layout.Inset{Left: 20, Right: 20, Top: 14, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						text := fmt.Sprintf("Until %s, all agents together may use at most %d%% of a week, on each account. Since %s:", core.UsageClock(st.Until, now), st.Percent, core.UsageClock(st.Started, now))
+						text := fmt.Sprintf("Until %s, all agents together may use at most %d%% of a week, on each account. %sSince %s:", core.UsageClock(st.Until, now), st.Percent, t.whileUnlimited(), core.UsageClock(st.Started, now))
 						l := t.Label(theme.FontUI, theme.TextSize, theme.Text, text)
 						l.MaxLines = 0
 						return t.Area("budget-while:running", l.Layout)(gtx)
@@ -386,7 +394,7 @@ func (t *Tab) whileRunning(gtx layout.Context, s *whileSheet, st core.WhileStatu
 					return t.Button(gtx, &s.end, "budget-while:end", "End Now", false)
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return t.ChordButton(gtx, &s.done, "budget-while:done", "Done", "⌘Return", true)
+					return t.ChordButton(gtx, &s.done, "budget-while:done", "Done", keymap.Spell("⌘Return"), true)
 				},
 			)
 		}),

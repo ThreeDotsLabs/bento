@@ -59,7 +59,7 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 	key, signin, err := a.proxyKey(req.Context(), b, false)
 	if err != nil {
 		a.keyFailed(b.account, pane, err)
-		refuse(http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error())
+		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err))
 		return
 	}
 	a.keyCame(b.account)
@@ -166,7 +166,7 @@ func refusedSignInWords(acc core.Account, said []byte) string {
 		}
 		return acc.Name + "'s key was refused by " + who + " (\"" + theirs + "\"). Check the key in Settings › Accounts."
 	}
-	return acc.Name + " needs a new sign-in: OpenAI refused it (\"" + theirs + "\"). Sign in again from bento's balloon or Settings › Accounts."
+	return acc.Name + " needs a new sign-in: OpenAI refused it (\"" + theirs + "\"). Sign in on bento's balloon, or Settings › Accounts."
 }
 
 func responsesCall(method, path string) bool {

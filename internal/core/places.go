@@ -33,7 +33,7 @@ var placeKinds = map[PaneKind]placeKind{
 var notPlaces = map[PaneKind]string{
 	PaneTask:      "a command's output: it closes by itself when the command succeeds, and a failed one is reached from its balloon",
 	PaneRun:       "the space's run command: one per worktree, reached from the strip's Run button, as task output is never a step of Back",
-	PaneSignIn:    "an account's sign-in: it closes by itself when done and is reached from the account's balloon or Settings › Accounts",
+	PaneSignIn:    "an older bento's sign-in tab: closed at the start, the sign-in is a sheet now",
 	PaneConcierge: "never in a tab: the Concierge's chat is a tool window, and tool windows are no places (what they open is)",
 }
 
@@ -60,6 +60,7 @@ func describePlace(spaceID ID, wt *Worktree, t Tab) (NavPlace, bool) {
 		PaneID:     p.ID,
 		AgentPick:  p.AgentPick,
 		Effort:     p.Effort,
+		Model:      p.Model,
 		Saved:      p.Saved,
 	}, PRTab: wt.PR.Tab}
 	e.LeftInSandbox, e.Fork = p.LeftInSandbox.clone(), p.Fork.clone()

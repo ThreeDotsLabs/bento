@@ -17,6 +17,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -429,9 +430,9 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 	}
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &c.Editor, Name: key.NameReturn, Required: key.ModCommand, Optional: key.ModShift | key.ModAlt},
+			key.Filter{Focus: &c.Editor, Name: key.NameReturn, Required: keymap.Shortcut(), Optional: key.ModShift | key.ModAlt},
 			key.Filter{Focus: &c.Editor, Name: key.NameEscape},
-			key.Filter{Focus: &c.Suggestion, Name: key.NameReturn, Required: key.ModCommand, Optional: key.ModShift | key.ModAlt},
+			key.Filter{Focus: &c.Suggestion, Name: key.NameReturn, Required: keymap.Shortcut(), Optional: key.ModShift | key.ModAlt},
 			key.Filter{Focus: &c.Suggestion, Name: key.NameEscape},
 		)
 		if !ok {
@@ -1269,7 +1270,7 @@ func (u *CodeView) threadEditor(gtx layout.Context, w *threadWidgets, id string)
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.TipWith(gtx, "tip:thread-edit-save:"+id, "Save", uiview.SubmitHint, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+						return u.TipWith(gtx, "tip:thread-edit-save:"+id, "Save", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
 							return u.Button(gtx, &w.save, "btn:thread-edit-save:"+id, "Save", true)
 						})
 					}),

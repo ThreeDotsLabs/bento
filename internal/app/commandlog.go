@@ -1,10 +1,10 @@
 package app
 
 import (
-	"path/filepath"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
 
 type CommandLogEntry struct {
@@ -19,7 +19,7 @@ func DefaultCommandLogPath(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "commands.jsonl")
+	return osdirs.Log(home, "commands.jsonl")
 }
 
 func (a *App) recordTyped(now time.Time, sentence, what string, read []string) {

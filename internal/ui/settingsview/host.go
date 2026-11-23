@@ -243,8 +243,8 @@ type Host interface {
 	SignInMain(gtx layout.Context, b *widget.Clickable, c *uiview.SignInControls, id string, v uiview.SignInView, look uiview.SignInLook) layout.Dimensions
 	SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time)
 	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
-	SignInTabBar(pane core.Pane) uiview.SlotView
-	SignInTabsSet() bool
+	SignInsSet() bool
+	SignInProblem(id core.ID) string
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
 	SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int)

@@ -34,7 +34,7 @@ func (u *UI) interruptedSays(ag core.Agent, now time.Time) (text string, actions
 	if ag.Resuming {
 		return "Resuming · " + prompt + " is typed as soon as " + core.AgentKindOfName(ag.Name).Display() + " is up", nil
 	}
-	text = "Interrupted by the restart " + windowview.ClockTime(ag.LastEventAt, now) + " · its turn did not finish · Resume types " + prompt
+	text = "Interrupted by the restart " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume types " + prompt
 	return text, []uiview.StripAction{
 		{Id: "btn:resume:" + id, Label: "Resume", Primary: true, Do: func() { u.sink.Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
 		{Id: "btn:mark-idle:" + id, Label: "Mark as Idle", Do: func() { u.sink.Push(core.DismissInterrupted{AgentID: ag.ID}) }},

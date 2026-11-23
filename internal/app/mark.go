@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type markArgs struct {
@@ -130,13 +131,18 @@ func (a *App) markPRsRow(sc toolScope, row *core.ApprovalItem, args markArgs) er
 	p := row.Params
 	var marked []core.MarkedPR
 	var names []string
+	var w forge.Words
 	add := func(k core.PRKey) {
 		if slices.ContainsFunc(marked, func(m core.MarkedPR) bool { return m.PR == k }) {
 			return
 		}
 		news, _ := a.State.NewsOf(k)
 		marked = append(marked, core.MarkedPR{PR: k, Items: slices.Clone(news.Items)})
-		name := "#" + strconv.Itoa(k.Number)
+		kw := a.spaceWords(k.SpaceID)
+		if len(marked) == 1 {
+			w = kw
+		}
+		name := kw.Ref(k.Number)
 		if sp, ok := a.State.Space(k.SpaceID); ok && len(a.spacesIn(sc)) > 1 {
 			name += " of " + sp.Name
 		}
@@ -164,18 +170,19 @@ func (a *App) markPRsRow(sc toolScope, row *core.ApprovalItem, args markArgs) er
 			return errors.New("each pull request needs its number")
 		}
 		k := core.PRKey{SpaceID: sp.ID, Number: ref.Number}
+		pr := a.spaceWords(sp.ID).Ref(ref.Number)
 		switch args.Action {
 		case core.MarkWordRead:
 			if _, ok := a.State.NewsOf(k); !ok {
-				return fmt.Errorf("#%d of %s has nothing unread", ref.Number, sp.Name)
+				return fmt.Errorf("%s of %s has nothing unread", pr, sp.Name)
 			}
 		case core.MarkWordMute:
 			if a.State.PRMuted(k) {
-				return fmt.Errorf("#%d of %s is muted already", ref.Number, sp.Name)
+				return fmt.Errorf("%s of %s is muted already", pr, sp.Name)
 			}
 		case core.MarkWordUnmute:
 			if !a.State.PRMuted(k) {
-				return fmt.Errorf("#%d of %s isn't muted", ref.Number, sp.Name)
+				return fmt.Errorf("%s of %s isn't muted", pr, sp.Name)
 			}
 		}
 		add(k)
@@ -184,7 +191,7 @@ func (a *App) markPRsRow(sc toolScope, row *core.ApprovalItem, args markArgs) er
 		return errors.New("pull_requests is required: each with space and number")
 	}
 	p[core.MarkParamPRs] = jsonOf(marked)
-	what := plural(len(marked), "pull request", "pull requests")
+	what := plural(len(marked), w.PR, w.PRs)
 	list := strings.Join(names, ", ")
 	switch args.Action {
 	case core.MarkWordRead:
@@ -212,22 +219,27 @@ func (a *App) markWorktreesRow(sc toolScope, row *core.ApprovalItem, args markAr
 	}
 	var ids []core.ID
 	var names []string
-	for _, ref := range args.Worktrees {
+	var w forge.Words
+	for i, ref := range args.Worktrees {
 		_, wt, err := a.findWorktree(sc, ref)
 		if err != nil {
 			return err
+		}
+		ww := a.Host(wt.ID).Words
+		if i == 0 {
+			w = ww
 		}
 		switch args.Action {
 		case core.MarkWordDismiss:
 			need, ok := a.State.PRNeedOf(wt.ID)
 			if !ok {
-				return fmt.Errorf("%s has no pull request bar waiting for you: nothing to dismiss", wt.DisplayName())
+				return fmt.Errorf("%s has no %s bar waiting for you: nothing to dismiss", wt.DisplayName(), ww.PR)
 			}
-			names = append(names, wt.DisplayName()+" (#"+strconv.Itoa(need.Number)+")")
+			names = append(names, wt.DisplayName()+" ("+ww.Ref(need.Number)+")")
 		case core.MarkWordSuggest, core.MarkWordDontSuggest:
 			off := args.Action == core.MarkWordDontSuggest
 			if wt.PR.NoSuggest == off {
-				return fmt.Errorf("%s's branch is %s already", wt.DisplayName(), map[bool]string{true: "not suggested a pull request", false: "suggested a pull request"}[off])
+				return fmt.Errorf("%s's branch is %s already", wt.DisplayName(), map[bool]string{true: "not suggested a " + ww.PR, false: "suggested a " + ww.PR}[off])
 			}
 			names = append(names, wt.DisplayName())
 		}
@@ -237,14 +249,14 @@ func (a *App) markWorktreesRow(sc toolScope, row *core.ApprovalItem, args markAr
 	list := strings.Join(names, ", ")
 	switch args.Action {
 	case core.MarkWordDismiss:
-		row.Title, row.Verb = "Dismiss the pull request bar of "+list, "Dismiss"
-		p[core.MarkParamHides] = "hides the bar above the agent and its place in Needs you, until something new happens on the pull request: " + list
+		row.Title, row.Verb = "Dismiss the "+w.PR+" bar of "+list, "Dismiss"
+		p[core.MarkParamHides] = "hides the bar above the agent and its place in Needs you, until something new happens on the " + w.PR + ": " + list
 	case core.MarkWordSuggest:
-		row.Title, row.Verb = "Suggest a pull request for "+list, "Suggest"
-		p[core.MarkParamHides] = "bento offers Create Pull Request… for the branch again once it is pushed: " + list
+		row.Title, row.Verb = "Suggest a "+w.PR+" for "+list, "Suggest"
+		p[core.MarkParamHides] = "bento offers Create " + w.PRTitle + "… for the branch again once it is pushed: " + list
 	case core.MarkWordDontSuggest:
-		row.Title, row.Verb = "Don't suggest a pull request for "+list, "Don't Suggest"
-		p[core.MarkParamHides] = "hides bento's Create Pull Request… offer for the branch: " + list
+		row.Title, row.Verb = "Don't suggest a "+w.PR+" for "+list, "Don't Suggest"
+		p[core.MarkParamHides] = "hides bento's Create " + w.PRTitle + "… offer for the branch: " + list
 	}
 	row.Detail = list
 	return nil

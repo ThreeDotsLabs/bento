@@ -21,6 +21,10 @@ type AgentSource interface {
 	RefreshInstalledAgents()
 }
 
+type ModelSource interface {
+	DefaultModel(kind core.AgentKind) (model, from string)
+}
+
 const AgentsLookEvery = 10 * time.Second
 
 func (u *WindowView) SpaceAgent(sp core.Space) (word, name string) {

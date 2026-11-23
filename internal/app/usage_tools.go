@@ -187,6 +187,9 @@ func (a *App) usageAgentOut(ag core.Agent, now time.Time) usageAgentOut {
 		if b.Period == core.BudgetInTotal {
 			period = "in_total"
 		}
+		if b.Unlimited {
+			period = "unlimited"
+		}
 		o.Budget = &usageBudgetOut{Words: core.BudgetWords(b, name), Percent: b.Percent, Period: period, SetOn: budgetSetOn(b.Owner, name),
 			Used: round1(used), MayUse: mayUse, Left: round1(max(mayUse-used, 0))}
 	}
@@ -224,20 +227,21 @@ func budgetSetOn(owner core.BudgetOwner, name string) string {
 func round1(f float64) float64 { return float64(int(f*10+0.5)) / 10 }
 
 type budgetItem struct {
-	On       string `json:"on"`
-	Agent    string `json:"agent"`
-	Worktree string `json:"worktree"`
-	Space    string `json:"space"`
-	Percent  *int   `json:"percent"`
-	Period   string `json:"period"`
-	Remove   bool   `json:"remove"`
-	Rule     string `json:"rule"`
-	Hours    *int   `json:"hours"`
-	Action   string `json:"action"`
-	While    string `json:"while"`
-	Until    string `json:"until"`
-	Why      string `json:"why"`
-	Ref      string `json:"ref"`
+	On        string `json:"on"`
+	Agent     string `json:"agent"`
+	Worktree  string `json:"worktree"`
+	Space     string `json:"space"`
+	Percent   *int   `json:"percent"`
+	Period    string `json:"period"`
+	Remove    bool   `json:"remove"`
+	Unlimited bool   `json:"unlimited"`
+	Rule      string `json:"rule"`
+	Hours     *int   `json:"hours"`
+	Action    string `json:"action"`
+	While     string `json:"while"`
+	Until     string `json:"until"`
+	Why       string `json:"why"`
+	Ref       string `json:"ref"`
 }
 
 type budgetChange struct {
@@ -518,7 +522,16 @@ func (a *App) ownerChangeOf(sc toolScope, caller concierge.Caller, it budgetItem
 		return ch, fmt.Errorf("on is agent, worktree, space or everything, not %q", on)
 	}
 	value := ""
-	if !it.Remove {
+	switch {
+	case it.Unlimited:
+		if ch.owner.Kind != core.BudgetOfAgent {
+			return ch, errors.New("unlimited is an agent's own budget: on is agent")
+		}
+		if it.Percent != nil || it.Period != "" || it.Remove {
+			return ch, errors.New("unlimited takes no percent, period or remove")
+		}
+		value = appsettings.UnlimitedValue
+	case !it.Remove:
 		if it.Percent == nil {
 			return ch, errors.New("percent is required (1 to 100% of a week), or remove: true")
 		}
@@ -547,6 +560,9 @@ func (a *App) ownerChangeOf(sc toolScope, caller concierge.Caller, it budgetItem
 	}
 	ch.keys, ch.old, ch.value = []string{key}, []string{old}, []string{value}
 	ch.dir = appsettings.DirectionOn(s, key, old, value)
+	if it.Unlimited {
+		ch.dir = spacesettings.Looser
+	}
 	ch.title = "Budget " + name + ": " + cmp.Or(old, "none") + " → " + cmp.Or(value, "none")
 	ch.detail = where
 	who := strings.TrimPrefix(strings.TrimPrefix(name, "of "), "for ")
@@ -554,8 +570,11 @@ func (a *App) ownerChangeOf(sc toolScope, caller concierge.Caller, it budgetItem
 	ch.self = ch.self && ch.dir == spacesettings.Looser
 	if ch.self {
 		ch.title = s.AgentTitle(ch.owner.ID) + " asks for a higher budget"
-		if value == "" {
+		switch value {
+		case "":
 			ch.title = s.AgentTitle(ch.owner.ID) + " asks to have no budget of its own"
+		case appsettings.UnlimitedValue:
+			ch.title = s.AgentTitle(ch.owner.ID) + " asks to be unlimited"
 		}
 		ch.asks = cmp.Or(value, "no budget of its own")
 		if stands != "" {
@@ -584,6 +603,9 @@ func (a *App) budgetLets(ch budgetChange, who, old, value string, now time.Time)
 			return lets + ": nothing holds it but the rules on pace"
 		}
 		return lets + ": a budget set nearer, or further up, still holds them"
+	}
+	if appsettings.IsUnlimited(value) {
+		return who + " is held by none of bento's limits: no budget above it, no rule on pace, not the budget for a while; only its account's own week. No other agent changes."
 	}
 	lets := who + " use " + value
 	if old != "" {
@@ -664,9 +686,12 @@ func (a *App) budgetAtOnce(now time.Time, caller concierge.Caller, sc toolScope,
 			who = a.callerName(caller.ID)
 		}
 		percent, period, none, _ := appsettings.ParseBudget(ch.value[0])
-		if none {
+		switch {
+		case appsettings.IsUnlimited(ch.value[0]):
+			cmds = append(cmds, core.SetBudget{Owner: ch.owner, Unlimited: true, Quiet: quiet, By: who})
+		case none:
 			cmds = append(cmds, core.RemoveBudget{Owner: ch.owner, Quiet: quiet, By: who})
-		} else {
+		default:
 			cmds = append(cmds, core.SetBudget{Owner: ch.owner, Percent: percent, Period: period, Quiet: quiet, By: who})
 		}
 	case core.BudgetChangeRule:
@@ -721,6 +746,9 @@ func budgetRowCommands(it core.ApprovalItem) ([]core.Command, error) {
 	switch p(core.BudgetParamChange) {
 	case core.BudgetChangeBudget:
 		owner := core.BudgetOwner{Kind: core.BudgetOwnerKind(p(core.BudgetParamOwnerKind)), ID: core.ID(p(core.BudgetParamOwnerID))}
+		if appsettings.IsUnlimited(p(core.BudgetParamValue)) {
+			return []core.Command{core.SetBudget{Owner: owner, Unlimited: true}}, nil
+		}
 		percent, period, none, err := appsettings.ParseBudget(p(core.BudgetParamValue))
 		if err != nil {
 			return nil, err

@@ -2,6 +2,7 @@ package windowview
 
 import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
@@ -13,7 +14,7 @@ func ScriptAskSheet(space string, ask core.ScriptAsk) asksheet.Ask {
 			{ID: "from", Kind: "From", Value: ".bento/space.yml › " + ask.Script.Key, Mono: true},
 		},
 		No:   asksheet.Button{Label: "Don't Allow"},
-		Yes:  asksheet.Button{Label: "Run Once", Chord: "⌘↩", Kind: kit.ButtonPrimary},
+		Yes:  asksheet.Button{Label: "Run Once", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary},
 		More: []asksheet.Item{{ID: "always", Label: "Always Allow in " + space, Caution: true, Line: core.ScriptAlwaysLine(space)}},
 	}
 	if ask.Where != "" {

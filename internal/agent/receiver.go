@@ -57,6 +57,8 @@ type Event struct {
 
 type Receiver struct {
 	ln         net.Listener
+	also       map[string]net.Listener
+	socket     string
 	inAddr     string
 	srv        *http.Server
 	onEvent    func()
@@ -72,6 +74,7 @@ type Receiver struct {
 	turnNotes  func(paneID core.ID) string
 	gitHold    func(ev Event) string
 	promptNote func(paneID core.ID) string
+	loginTyped func(paneID core.ID)
 	ask        func(ctx context.Context, paneID core.ID, payload []byte) []byte
 	proxy      func(paneID core.ID, server string, w http.ResponseWriter, req *http.Request)
 	mcpConfig  func(core.ID, http.ResponseWriter, *http.Request)
@@ -101,6 +104,46 @@ func Listen(onEvent func()) (*Receiver, error) {
 	r.srv = &http.Server{Handler: http.HandlerFunc(r.serve), ReadHeaderTimeout: 5 * time.Second}
 	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
 	return r, nil
+}
+
+func (r *Receiver) AlsoOn(ip string) error {
+	if r.ln == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.also == nil {
+		r.also = map[string]net.Listener{}
+	}
+	if _, ok := r.also[ip]; ok {
+		return nil
+	}
+	noio.Check("net")
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, strconv.Itoa(r.Port())))
+	if err != nil {
+		return fmt.Errorf("listening for agent hooks on %s: %w", ip, err)
+	}
+	r.also[ip] = ln
+	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
+	return nil
+}
+
+func (r *Receiver) AlsoServe(ln net.Listener) {
+	if r.srv == nil {
+		return
+	}
+	r.mu.Lock()
+	if ln.Addr().Network() == "unix" {
+		r.socket = ln.Addr().String()
+	}
+	r.mu.Unlock()
+	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
+}
+
+func (r *Receiver) Socket() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.socket
 }
 
 func (r *Receiver) Addr() string {
@@ -550,6 +593,17 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ev.PaneID, ev.At = paneID, r.now()
+	if ev.Hook == HookUserPromptSubmit && ev.Agent != core.AgentCodex && IsLoginCommand(ev.Prompt) {
+		r.mu.Lock()
+		typed := r.loginTyped
+		r.mu.Unlock()
+		if typed != nil {
+			typed(paneID)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"decision": "block", "reason": LoginBlocked})
+		return
+	}
 	if deny := r.pushDenial(ev); deny != nil {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(deny)
@@ -646,6 +700,12 @@ func (r *Receiver) gitHeld(ev Event) string {
 		return ""
 	}
 	return f(ev)
+}
+
+func (r *Receiver) SetLoginTyped(f func(paneID core.ID)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loginTyped = f
 }
 
 func (r *Receiver) SetPromptNote(f func(paneID core.ID) string) {

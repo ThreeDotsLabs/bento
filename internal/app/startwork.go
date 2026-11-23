@@ -13,20 +13,20 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/prsend"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
 type startRead struct {
-	link                    github.Link
+	link                    forge.Link
 	url                     string
 	found                   findOut
 	remotes                 map[string]string
 	commands                map[string]string
 	bases                   map[string]string
-	issue                   github.IssueDetail
+	issue                   forge.IssueDetail
 	issueErr                error
 	guard, guardRef, unread string
 }
@@ -55,12 +55,12 @@ func (a *App) recheckStart(card core.ApprovalCard) {
 }
 
 func (a *App) readStartWork(link string, again bool, note string) {
-	l, err := github.ParseLink(link)
+	l, err := a.parseLink(link)
 	if err == nil && l.Number == 0 {
 		err = errors.New("the link names a repository, not an issue or a pull request")
 	}
-	if err == nil && !l.Supported() {
-		err = errors.New(l.Repo.Host + " isn't supported yet: bento starts work from github.com links")
+	if err == nil && !a.readsPulls(l.Repo.Host) {
+		err = errors.New(l.Repo.Host + " isn't supported yet: bento starts work from GitHub and GitLab links")
 	}
 	if err != nil {
 		a.apply(a.now(), core.StartWorkStaged{Link: link, Err: err.Error(), Again: again, At: a.now()})
@@ -86,7 +86,7 @@ func (a *App) readStartWork(link string, again bool, note string) {
 	})
 }
 
-func (a *App) startRead(ctx context.Context, seen intakeSeen, l github.Link, link string) startRead {
+func (a *App) startRead(ctx context.Context, seen intakeSeen, l forge.Link, link string) startRead {
 	r := startRead{link: l, url: strings.TrimSpace(link), remotes: map[string]string{}, commands: map[string]string{}, bases: map[string]string{}}
 	r.found = a.matchRepository(ctx, seen, l.Repo)
 	dirs := map[string]string{}
@@ -110,11 +110,12 @@ func (a *App) startRead(ctx context.Context, seen intakeSeen, l github.Link, lin
 			}
 		}
 	}
-	if seen.token == "" {
-		r.unread = "not signed in to GitHub"
+	token := a.tokenOr(l.Repo.Host, seen.token)
+	if token == "" {
+		r.unread = a.notSignedIn(l.Repo.Host)
 		return r
 	}
-	c := a.client(seen.token)
+	c := a.hostClient(l.Repo, token)
 	r.issue, r.issueErr = c.Issue(ctx, l.Repo, l.Number)
 	r.guardRef = r.found.DefaultBranch
 	text, ok, err := c.File(ctx, l.Repo, spacefile.Project.Rel(), r.guardRef)
@@ -187,7 +188,8 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 		wp["pull_request"], wp["repo"] = strconv.Itoa(n), repo
 		wp["remote"] = cmp.Or(r.remotes[pick], "origin")
 		wp["branch"] = strings.Replace(core.StartBranch(n, title), "fix-", "pr-", 1)
-		wp["title"] = "PR #" + strconv.Itoa(n)
+		w := a.repoWords(r.link.Repo)
+		wp["title"] = w.Short + " " + w.Ref(n)
 		if _, wt, ok := a.State.CameFrom(r.link.String(), true); ok {
 			wp[core.ParamCameFrom] = string(wt.ID)
 		}
@@ -205,7 +207,7 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 	}
 	if r.issueErr == nil && r.issue.Author != "" {
 		wp[core.ParamIssueAuthor] = r.issue.Author
-		wp[core.ParamIssueStanding] = github.AssociationWords(r.issue.Association)
+		wp[core.ParamIssueStanding] = forge.AssociationWords(r.issue.Association)
 		wp[core.ParamIssueState] = r.issue.State
 		if !r.issue.Trusted() {
 			wp[core.ParamIssueTheirs] = "true"
@@ -240,7 +242,7 @@ func (a *App) startNeeds(r startRead, items []core.ApprovalItem) {
 			return
 		}
 	}
-	wait := prWaitOf(pr)
+	wait := prWaitOf(pr, a.spaceWords(sp.ID))
 	if _, needs := a.State.PRNeedOfKey(core.PRKey{SpaceID: sp.ID, Number: pr.Number}, wait); !needs {
 		return
 	}
@@ -266,7 +268,7 @@ func (a *App) startToolRows(r startRead) []core.ApprovalItem {
 		return items
 	}
 	k := core.PRKey{SpaceID: sp.ID, Number: pr.Number}
-	w := prWaitOf(pr)
+	w := prWaitOf(pr, a.spaceWords(sp.ID))
 	need, _ := a.State.PRNeedOfKey(k, w)
 	since := time.Time{}
 	if news, ok := a.State.NewsOf(k); ok {
@@ -278,7 +280,7 @@ func (a *App) startToolRows(r startRead) []core.ApprovalItem {
 	return items
 }
 
-func (a *App) listedPR(repo github.Repo, number int) (core.Space, github.PR, bool) {
+func (a *App) listedPR(repo forge.Repo, number int) (core.Space, forge.PR, bool) {
 	a.pulls.mu.Lock()
 	defer a.pulls.mu.Unlock()
 	for _, sp := range a.State.Spaces {
@@ -292,7 +294,7 @@ func (a *App) listedPR(repo github.Repo, number int) (core.Space, github.PR, boo
 			}
 		}
 	}
-	return core.Space{}, github.PR{}, false
+	return core.Space{}, forge.PR{}, false
 }
 
 func pickedOf(options []core.UseOption, pick string) (core.UseOption, bool) {
@@ -341,7 +343,7 @@ func (a *App) freshFacts(sp core.Space, p map[string]string, then func(map[strin
 			s.read = append(s.read, r)
 		}
 	}
-	if repo, ok := linkRepo(p[core.ParamSpaceRepo]); ok {
+	if repo, ok := a.linkRepo(p[core.ParamSpaceRepo]); ok {
 		s.repo = repo
 	}
 	a.background(func() {
@@ -393,7 +395,7 @@ func (a *App) recheckRow(card core.ApprovalCard, it core.ApprovalItem) {
 
 var errNotYourRepository = errors.New("start_work starts work in your own space's repository only. For work in another repository, call create_worktrees with its owner/name as space and the link in the prompt: the user gets the request on your card")
 
-func (a *App) hasRemoteOf(sp core.Space, repo github.Repo) bool {
+func (a *App) hasRemoteOf(sp core.Space, repo forge.Repo) bool {
 	if sp.NoGit || sp.Path == "" {
 		return false
 	}
@@ -416,12 +418,12 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 	if err := decode(raw, &args); err != nil {
 		return nil, err
 	}
-	l, err := github.ParseLink(args.Link)
+	l, err := a.parseLink(args.Link)
 	if err != nil || l.Number == 0 {
-		return nil, errors.New("link is a GitHub issue or pull request link: https://github.com/owner/name/issues/N or …/pull/N")
+		return nil, errors.New("link is an issue, pull request or merge request link: https://github.com/owner/name/issues/N or …/pull/N on GitHub, https://gitlab.com/group/project/-/issues/N or …/-/merge_requests/N on a GitLab")
 	}
-	if !l.Supported() {
-		return nil, fmt.Errorf("%s isn't supported yet: bento starts work from github.com links", l.Repo.Host)
+	if !a.readsPulls(l.Repo.Host) {
+		return nil, fmt.Errorf("%s isn't supported yet: bento starts work from GitHub and GitLab links", l.Repo.Host)
 	}
 	if args.Mode != "" && args.Mode != "default" && args.Mode != "plan" {
 		return nil, fmt.Errorf("unknown mode %q", args.Mode)

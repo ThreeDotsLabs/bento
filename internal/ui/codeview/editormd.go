@@ -332,7 +332,7 @@ func (v *EditorPane) handleRenderedKey(u *CodeView, gtx layout.Context, st *Edit
 	case key.NameDeleteBackward, key.NameDeleteForward, key.NameReturn, key.NameEnter, key.NameTab:
 		v.readOnlyNudge(u, st)
 	default:
-		if e.Modifiers.Contain(key.ModCommand) && (e.Name == "V" || e.Name == "X" || e.Name == "Z") {
+		if e.Modifiers.Contain(keymap.Shortcut()) && (e.Name == "V" || e.Name == "X" || e.Name == "Z") {
 			v.readOnlyNudge(u, st)
 		}
 	}

@@ -100,6 +100,7 @@ type TermTag struct {
 	fix                  widget.Clickable
 	heldBar              heldState
 	Rerun                rerunState
+	PastBento            pastBentoState
 	Find                 findview.FindBar
 	menu                 menus.Menu
 	resizedAt            time.Time
@@ -173,12 +174,13 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 	st := v.State(pane.ID)
 	tag := &st.Tag
 	size := gtx.Constraints.Max
-	starting := startShown(t, pane, gtx.Now)
+	waking := wakeShown(t, pane)
+	starting := !waking && startShown(t, pane, gtx.Now)
 	if quiet := pane.Starting.Began.Add(uiview.StartQuietFor); !starting && uiview.StartActive(pane) && gtx.Now.Before(quiet) {
 		u.WakeAt(quiet)
 	}
 	var typing uiview.Terminal
-	if t != nil && (starting || stillGivesWay(t, pane)) {
+	if t != nil && !waking && (starting || stillGivesWay(t, pane)) {
 		if starting {
 			typing = t
 		}
@@ -253,7 +255,15 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		gtx.Execute(key.FocusCmd{Tag: tag})
 	}
 	u.TermWatch.Drew(t)
-	v.handleInput(u, gtx, st, t, inset, false)
+	if waking {
+		for {
+			if _, ok := gtx.Event(key.FocusFilter{Target: tag}); !ok {
+				break
+			}
+		}
+	} else {
+		v.handleInput(u, gtx, st, t, inset, false)
+	}
 	v.scrollInput(gtx, st, t, size, inset)
 	v.takeCopy(gtx, st, t)
 	v.autoscroll(gtx, st, t, inset)
@@ -323,7 +333,10 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 				return v.linkAnchor(gtx, link, panel, size, inset, st.SubPx())
 			})
 		}
-		if resuming(t) && !st.Find.Open {
+		switch {
+		case waking:
+			u.wakingCover(gtx, size, pane, v.sc.BG)
+		case resuming(t) && !st.Find.Open:
 			u.resumingChip(gtx, size)
 		}
 		var found image.Rectangle
@@ -376,15 +389,11 @@ func ExitSays(pane core.Pane, code int) (what string, failed bool) {
 		prog = "The Concierge"
 	case core.PaneRun:
 		prog = pane.Command
-	case core.PaneSignIn:
-		prog = "The sign-in's login"
 	}
 	switch {
 	case pane.Kind == core.PaneLogs:
 		return "The logs ended: nothing of it is running", false
 	case code == -1 && pane.Kind == core.PaneRun:
-		return prog + " stopped", false
-	case code == -1 && pane.Kind == core.PaneSignIn:
 		return prog + " stopped", false
 	case code == -1:
 		return prog + " killed", false
@@ -585,7 +594,7 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 	case core.LinkHost:
 		copyLabel = "Copy Address"
 	}
-	items := []menus.MenuItem{{Id: "term-link-open", Label: open, Hint: "⌘Click", Action: run}}
+	items := []menus.MenuItem{{Id: "term-link-open", Label: open, Hint: keymap.Spell("⌘Click"), Action: run}}
 	if ref, ok := core.IssueRefOf(link); ok && kind != core.LinkPath {
 		items = append([]menus.MenuItem{
 			{Id: "term-link-start", Label: "Start Work on This…", Hint: ref, Action: func() { u.StartWorkFrom(link) }},
@@ -636,6 +645,9 @@ func (v *TermPane) runAction(u *WindowView, gtx layout.Context, st *TermTag, t u
 		v.openFind(gtx, st)
 	case keymap.TerminalRerun:
 		if v.rerun(u, gtx, st, t) {
+			break
+		}
+		if v.pastBentoPress(u, v.paneOf(st)) {
 			break
 		}
 		if st.LineTyped && u.PromptInFront(v.paneOf(st)) {
@@ -838,7 +850,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				}
 			}
 			held := u.ContinueHolds(v.paneOf(st))
-			if a, ok := u.PaneMatch(e, v.keyScopes(u, st)...); ok {
+			if a, ok := u.PaneMatch(e, v.keyScopes(u, st)...); ok && !u.Km().LeftToTerminal(a) {
 				if !v.runAction(u, gtx, st, t, a) && !held {
 					_, _ = t.SendKey(e, "")
 				}
@@ -891,7 +903,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				st.shiftHeld = e.Modifiers.Contain(key.ModShift)
 				st.onBar = onBar && e.Kind != pointer.Leave
 				st.lastPos, st.lastPosOK = e.Position, e.Kind != pointer.Leave && !onBar
-				v.refreshHover(u, st, t, e.Modifiers.Contain(key.ModCommand), inset)
+				v.refreshHover(u, st, t, e.Modifiers.Contain(keymap.Shortcut()), inset)
 			}
 			if onBar && e.Kind == pointer.Press {
 				continue
@@ -917,7 +929,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					}
 					break
 				}
-				if e.Modifiers.Contain(key.ModCommand) {
+				if e.Modifiers.Contain(keymap.Shortcut()) {
 					m := v.mouseEvent(term.MousePress, e, inset)
 					if target, kind, cells, ok := v.linkAt(u, st, t, m.Col, m.Row); ok {
 						st.link, st.linkKind, st.linkAlt = target, kind, e.Modifiers.Contain(key.ModAlt)
@@ -1226,7 +1238,7 @@ func (v *TermPane) underlineLink(gtx layout.Context, snap term.Snapshot, l term.
 	}
 }
 
-const linkHoverHint = "⌘-click to open"
+func linkHoverHint() string { return keymap.Spell("⌘-click to open") }
 
 func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTag, size image.Point) {
 	pad := gtx.Dp(theme.PadSmall)
@@ -1243,7 +1255,7 @@ func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTa
 			return layout.Inset{Left: 7, Right: 7, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				text := st.hoverTarget
 				if wt, ok := u.PullNewWorktree(v.paneOf(st), st.hoverTarget); ok {
-					text = "Create Pull Request for " + wt.Branch + " in bento · ⌥⌘-click opens GitHub"
+					text = "Create Pull Request for " + wt.Branch + " in bento · " + keymap.Spell("⌥⌘-click opens GitHub")
 				}
 				lbl := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
 				lbl.MaxLines = 1
@@ -1251,7 +1263,7 @@ func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTa
 				if st.hoverCmd {
 					return lbl.Layout(gtx)
 				}
-				hint := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, linkHoverHint)
+				hint := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, linkHoverHint())
 				hint.MaxLines = 1
 				m := op.Record(gtx.Ops)
 				hd := kit.LabelledBox("term:link-hint", hint.Layout)(gtx)
@@ -1653,7 +1665,7 @@ func (v *TermPane) grantKeys(u *WindowView, gtx layout.Context, st *TermTag, pan
 		st.grantSince = gtx.Now
 	}
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: &st.Tag, Name: key.NameReturn, Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.Filter{Focus: &st.Tag, Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !ok {
 			return
 		}

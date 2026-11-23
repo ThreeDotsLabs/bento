@@ -44,9 +44,9 @@ func (a *App) startOf(paneID core.ID) (core.AgentStart, bool) {
 	return p.Starting, true
 }
 
-func (a *App) queueStart(now time.Time, paneID core.ID) {
+func (a *App) queueStart(now time.Time, paneID core.ID, wake bool) {
 	steps := []core.StartStep{{Name: core.StepWaiting, State: core.StepNow, Began: now}}
-	a.setStart(now, paneID, core.AgentStart{Began: now, Resume: true, Steps: append(steps, a.tailPlan(paneID, true)...)})
+	a.setStart(now, paneID, core.AgentStart{Began: now, Resume: true, Wake: wake, Steps: append(steps, a.tailPlan(paneID, true)...)})
 }
 
 func (a *App) tailPlan(paneID core.ID, resume bool) []core.StartStep {
@@ -79,7 +79,7 @@ func (a *App) noteQueue(now time.Time) {
 		if !ok || !st.Waiting() {
 			continue
 		}
-		detail := fmt.Sprintf("%s restarted, %d start at once", agentsWord(a.boot.queued), AgentStartsAtOnce)
+		detail := a.queueWords(now)
 		if i == 0 {
 			detail += " · next"
 		} else {
@@ -92,6 +92,18 @@ func (a *App) noteQueue(now time.Time) {
 		st.Steps[0].Detail = detail
 		a.setStart(now, id, st)
 	}
+}
+
+func (a *App) queueWords(now time.Time) string {
+	n := startsAtOnce(a.memoryPressure(now))
+	at := fmt.Sprintf("%d start at once", n)
+	if n < AgentStartsAtOnce {
+		at += " while the Mac is short of memory"
+	}
+	if a.boot.done.IsZero() && a.boot.queued > 0 {
+		return agentsWord(a.boot.queued) + " restarted, " + at
+	}
+	return at
 }
 
 func agentsWord(n int) string {
@@ -218,6 +230,7 @@ func (a *App) tickStarts(now time.Time) {
 		if s != nil && s.shown() {
 			a.endStart(now, id)
 			a.startDrawn(id)
+			a.forgetScreen(id)
 			continue
 		}
 		if s != nil && s.exited {

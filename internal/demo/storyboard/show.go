@@ -18,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -56,6 +57,7 @@ func (s *show) recordYours(gtx layout.Context, always bool) {
 	ugtx.Ops = &s.yoursOps
 	ugtx.Source = input.Source{}
 	ugtx.Constraints = layout.Exact(gtx.Constraints.Max)
+	ugtx = kit.InPicture(ugtx)
 	m := op.Record(ugtx.Ops)
 	s.user.Layout(ugtx)
 	s.yours = m.Stop()
@@ -150,7 +152,7 @@ func (s *show) enter(k Keyframe) error {
 	for _, seed := range k.Seeds {
 		seed(fresh)
 	}
-	inMacSandbox(fresh)
+	inSandbox(fresh)
 	if fresh.err != nil {
 		return fmt.Errorf("keyframe %s: its state: %w", k.Name, fresh.err)
 	}
@@ -253,6 +255,9 @@ func (s *show) layer(k Keyframe, p placing) (ui.DemoFrame, error) {
 	if _, n, _ := SceneOf(k.Name); n > 0 {
 		f.Scene, f.Scenes = n, len(Scenes)
 	}
+	if k.End {
+		f.Scene, f.Scenes = len(Scenes), len(Scenes)
+	}
 	if k.Bar.Keycap != "" {
 		f.Keycap, f.KeycapAge = k.Bar.Keycap, 200*time.Millisecond
 		if k.Bar.KeycapUnder != (scene.Target{}) {
@@ -260,7 +265,7 @@ func (s *show) layer(k Keyframe, p placing) (ui.DemoFrame, error) {
 			if !ok {
 				return f, fmt.Errorf("keyframe %s: the keycap's %s is not on screen", k.Name, k.Bar.KeycapUnder)
 			}
-			f.KeycapUnder = p.toWindow(a)
+			f.KeycapUnder, f.KeycapAbove = p.toWindow(a), k.Bar.Above
 		}
 	}
 	if k.Hand.Shown {

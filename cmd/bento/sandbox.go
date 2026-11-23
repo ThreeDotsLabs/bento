@@ -60,7 +60,7 @@ func sandboxAttach(args []string) int {
 }
 
 func rawTerminal(fd int) (func(), error) {
-	old, err := unix.IoctlGetTermios(fd, unix.TIOCGETA)
+	old, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
 		return nil, err
 	}
@@ -71,10 +71,10 @@ func rawTerminal(fd int) (func(), error) {
 	raw.Cflag &^= unix.CSIZE | unix.PARENB
 	raw.Cflag |= unix.CS8
 	raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
-	if err := unix.IoctlSetTermios(fd, unix.TIOCSETA, &raw); err != nil {
+	if err := unix.IoctlSetTermios(fd, setTermios, &raw); err != nil {
 		return nil, err
 	}
-	return func() { _ = unix.IoctlSetTermios(fd, unix.TIOCSETA, old) }, nil
+	return func() { _ = unix.IoctlSetTermios(fd, setTermios, old) }, nil
 }
 
 func termSize(fd int) (sandbox.TermSize, bool) {

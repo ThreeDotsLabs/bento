@@ -9,7 +9,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -49,11 +49,11 @@ func (u *UI) OpenCreatePR(wt core.Worktree) {
 	if u.pulls == nil {
 		return
 	}
-	if !u.pulls.GitHubAuth().LoggedIn {
-		u.StartLogin()
+	if !u.HostAuthOf(wt.ID).LoggedIn {
+		u.StartSignIn(wt.ID)
 		return
 	}
-	u.dialog = &dialogState{kind: uiview.DialogCreatePR, target: wt.ID}
+	u.dialog = &dialogState{kind: uiview.DialogCreatePR, target: wt.ID, words: u.WordsOf(wt.ID)}
 	d := u.dialog
 	d.pr.Init()
 	if kept, ok := u.review.Kept.Prs[uiview.PrTextKey{Wt: wt.ID, Branch: wt.Branch}]; ok {
@@ -131,11 +131,11 @@ func (u *UI) prStashBar(gtx layout.Context) layout.Dimensions {
 					return kit.SmallIconColour(gtx, u.icons.Pr, 15, theme.Accent)
 				}),
 				kit.Hspace(8),
-				layout.Rigid(u.Area("create-pr:stash", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Creating a pull request for "+wt.Branch).Layout)),
+				layout.Rigid(u.Area("create-pr:stash", u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Creating a "+u.WordsOf(wt.ID).PR+" for "+wt.Branch).Layout)),
 				kit.Hspace(10),
 				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &st.back, "btn:create-pr-back", "Back to Create Pull Request", true)
+					return u.Button(gtx, &st.back, "btn:create-pr-back", "Back to Create "+u.WordsOf(wt.ID).PRTitle, true)
 				}),
 			)
 		})
@@ -169,7 +169,7 @@ func (u *UI) BranchReviewed(wt core.Worktree) (reviewed, total int, ok bool) {
 	return reviewed, len(ch.Files), true
 }
 
-func (u *UI) FillCreatePR(f *shipview.PrForm, wt core.Worktree, info github.CreatePRInfo) {
+func (u *UI) FillCreatePR(f *shipview.PrForm, wt core.Worktree, info forge.CreatePRInfo) {
 	f.Info, f.Loaded = info, true
 	if f.Title.Text() == "" {
 		f.Title.SetText(info.Title)
@@ -199,22 +199,23 @@ func (u *UI) createPRBody(gtx layout.Context) layout.Dimensions {
 		u.CloseDialog()
 		return layout.Dimensions{}
 	}
+	w := u.WordsOf(wt.ID)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, fmt.Sprintf("%s already has pull request #%d.", wt.Branch, info.Existing)).Layout),
+		layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, fmt.Sprintf("%s already has %s %s.", wt.Branch, w.PR, w.Ref(info.Existing))).Layout),
 		kit.Vspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Link(gtx, &d.pr.OpenPR, "create-pr:open-existing", fmt.Sprintf("Open #%d", info.Existing))
+			return u.Link(gtx, &d.pr.OpenPR, "create-pr:open-existing", "Open "+w.Ref(info.Existing))
 		}),
 	)
 }
 
-func (u *UI) StackParent(wt core.ID, base string) (parent, top github.PR, why string, ok bool) {
+func (u *UI) StackParent(wt core.ID, base string) (parent, top forge.PR, why string, ok bool) {
 	if u.pulls == nil {
-		return github.PR{}, github.PR{}, "", false
+		return forge.PR{}, forge.PR{}, "", false
 	}
 	list, ok := u.pulls.PullRequests(wt)
 	if !ok || base == "" {
-		return github.PR{}, github.PR{}, "", false
+		return forge.PR{}, forge.PR{}, "", false
 	}
 	for _, pr := range list.PRs {
 		if pr.HeadRef != base {
@@ -226,15 +227,16 @@ func (u *UI) StackParent(wt core.ID, base string) (parent, top github.PR, why st
 					top = o
 				}
 			}
-			why := fmt.Sprintf("#%d is not the top of its stack.", pr.Number)
+			w := u.WordsOf(wt)
+			why := w.Ref(pr.Number) + " is not the top of its stack."
 			if top.Number > 0 {
-				why = fmt.Sprintf("#%d is not the top of its stack, #%d is.", pr.Number, top.Number)
+				why = w.Ref(pr.Number) + " is not the top of its stack, " + w.Ref(top.Number) + " is."
 			}
 			return pr, top, why, true
 		}
-		return pr, github.PR{}, "", true
+		return pr, forge.PR{}, "", true
 	}
-	return github.PR{}, github.PR{}, "", false
+	return forge.PR{}, forge.PR{}, "", false
 }
 
 func (u *UI) StackRow(gtx layout.Context, f *shipview.PrForm, wt core.ID) layout.Dimensions {
@@ -246,10 +248,15 @@ func (u *UI) StackRow(gtx layout.Context, f *shipview.PrForm, wt core.ID) layout
 		f.Base.SetText(top.HeadRef)
 		return layout.Dimensions{}
 	}
+	h := u.HostOf(wt)
+	if ok, lacks := h.Can(forge.CanStackWrites); !ok {
+		why, top = lacks, forge.PR{}
+		f.Stack.Value = false
+	}
 	if f.StackFor != parent.Number {
 		f.StackFor, f.Stack.Value = parent.Number, why == ""
 	}
-	label := fmt.Sprintf("Stack on #%d (%s)", parent.Number, parent.Title)
+	label := fmt.Sprintf("Stack on %s (%s)", h.Words.Ref(parent.Number), parent.Title)
 	return layout.Inset{Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -273,7 +280,7 @@ func (u *UI) StackRow(gtx layout.Context, f *shipview.PrForm, wt core.ID) layout
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.Link(gtx, &f.BaseOnTop, "create-pr:stack-base-on", fmt.Sprintf("Base on #%d", top.Number))
+								return u.Link(gtx, &f.BaseOnTop, "create-pr:stack-base-on", "Base on "+h.Words.Ref(top.Number))
 							})
 						}),
 					)

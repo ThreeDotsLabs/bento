@@ -5,7 +5,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -78,8 +78,8 @@ func (u *ShipView) shipCheckFailed(c *ShipCtx) bool {
 	if !p.read || p.merged || p.closed {
 		return false
 	}
-	for _, ch := range github.Latest(p.detail.Checks) {
-		if ch.Required && github.CheckOutcome(ch) == "FAILURE" {
+	for _, ch := range forge.Latest(p.detail.Checks) {
+		if ch.Required && forge.CheckOutcome(ch) == "FAILURE" {
 			return true
 		}
 	}

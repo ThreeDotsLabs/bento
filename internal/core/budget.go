@@ -31,13 +31,19 @@ const (
 )
 
 type Budget struct {
-	ID      ID           `json:"id"`
-	Owner   BudgetOwner  `json:"owner"`
-	Percent int          `json:"percent"`
-	Period  BudgetPeriod `json:"period"`
+	ID        ID           `json:"id"`
+	Owner     BudgetOwner  `json:"owner"`
+	Percent   int          `json:"percent"`
+	Period    BudgetPeriod `json:"period"`
+	Unlimited bool         `json:"unlimited,omitempty"`
 }
 
+const unlimitedWords = "unlimited"
+
 func (b Budget) Words() string {
+	if b.Unlimited {
+		return unlimitedWords
+	}
 	if b.Period == BudgetInTotal {
 		return strconv.Itoa(b.Percent) + "% in total"
 	}
@@ -45,6 +51,9 @@ func (b Budget) Words() string {
 }
 
 func (b Budget) LongWords() string {
+	if b.Unlimited {
+		return unlimitedWords
+	}
 	if b.Period == BudgetInTotal {
 		return strconv.Itoa(b.Percent) + "% in total"
 	}
@@ -59,6 +68,24 @@ func BudgetWords(b Budget, ownerName string) string {
 		return b.Words() + " · every agent's"
 	}
 	return b.Words() + " · " + ownerName + "'s"
+}
+
+const BudgetParamUnlimited = "unlimited"
+
+func StartBudgetOf(v string) (percent int, unlimited bool) {
+	if v == BudgetParamUnlimited {
+		return 0, true
+	}
+	n, _ := strconv.Atoi(v)
+	return n, false
+}
+
+func StartBudgetWords(v string) string {
+	percent, unlimited := StartBudgetOf(v)
+	if !unlimited && percent == 0 {
+		return ""
+	}
+	return Budget{Percent: percent, Unlimited: unlimited}.Words()
 }
 
 var BudgetRows = []int{5, 10, 25, 40}
@@ -90,11 +117,12 @@ const (
 )
 
 type SetBudget struct {
-	Owner   BudgetOwner
-	Percent int
-	Period  BudgetPeriod
-	Quiet   bool
-	By      string
+	Owner     BudgetOwner
+	Percent   int
+	Period    BudgetPeriod
+	Unlimited bool
+	Quiet     bool
+	By        string
 }
 
 type RemoveBudget struct {
@@ -244,7 +272,7 @@ func (s *State) BudgetUse(agentID ID, now time.Time) (b Budget, used, mayUse flo
 		return Budget{}, 0, 0, false
 	}
 	b, ok = s.budgetInForce(ag)
-	if !ok {
+	if !ok || b.Unlimited {
 		return Budget{}, 0, 0, false
 	}
 	used, _, _, _ = s.budgetUsed(ag, b, now)
@@ -295,6 +323,9 @@ func (a *applier) applyBudgets(cmd Command) error {
 }
 
 func (a *applier) setBudget(c SetBudget) error {
+	if c.Unlimited {
+		return a.setUnlimited(c)
+	}
 	period := c.Period
 	if period == "" {
 		period = BudgetEachWeek
@@ -309,7 +340,7 @@ func (a *applier) setBudget(c SetBudget) error {
 		return err
 	}
 	was, had := a.s.BudgetFor(c.Owner)
-	if had && was.Percent == c.Percent && was.Period == period {
+	if had && !was.Unlimited && was.Percent == c.Percent && was.Period == period {
 		return nil
 	}
 	undo := a.s.undoOf(c.Owner)
@@ -324,6 +355,64 @@ func (a *applier) setBudget(c SetBudget) error {
 		a.budgetBalloon(b, undo, c.By)
 	}
 	return nil
+}
+
+func (a *applier) setUnlimited(c SetBudget) error {
+	if c.Owner.Kind != BudgetOfAgent {
+		return ValidationError{"Unlimited is an agent's own budget, not a worktree's, a space's or everything's"}
+	}
+	if c.Percent != 0 || c.Period != "" {
+		return ValidationError{"an unlimited budget has no percent or period"}
+	}
+	if err := a.s.checkBudgetOwner(c.Owner); err != nil {
+		return err
+	}
+	if was, had := a.s.BudgetFor(c.Owner); had && was.Unlimited {
+		return nil
+	}
+	undo := a.s.undoOf(c.Owner)
+	b := Budget{ID: a.s.newID("budget"), Owner: c.Owner, Unlimited: true}
+	a.putBudget(c.Owner, &b)
+	a.emit(BudgetsChanged{})
+	for _, kind := range []HoldKind{HoldBudget, HoldPace, HoldWhile} {
+		a.answerLine(kind, c.Owner.owns, func(r HoldReason) string {
+			return "Go on. bento held you " + r.how() + "; you are unlimited now."
+		})
+	}
+	a.judgeUsage(a.now)
+	if c.Quiet {
+		return nil
+	}
+	n := Notice{Kind: UsageBudgetNotice, Info: true, Until: a.now.Add(BudgetUndoFor),
+		Title:   a.s.agentTitle(a.s.agent(c.Owner.ID)) + ": " + unlimitedWords,
+		Body:    doneBy("no budget or rule on pace holds it", "set by", c.By),
+		Actions: []NoticeAction{{Label: "Undo", Cmd: undo}}}
+	return a.apply(AddNotice{Notice: n})
+}
+
+func (s *State) Unlimited(agentID ID) bool {
+	b, ok := s.BudgetFor(BudgetOwner{Kind: BudgetOfAgent, ID: agentID})
+	return ok && b.Unlimited
+}
+
+func (s *State) UnlimitedAgents() []string {
+	var out []string
+	for i := range s.Agents {
+		if ag := &s.Agents[i]; s.Unlimited(ag.ID) {
+			out = append(out, s.agentTitle(ag))
+		}
+	}
+	return out
+}
+
+func UnlimitedWords(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0] + " is unlimited"
+	}
+	return fmt.Sprintf("%d agents are unlimited", len(names))
 }
 
 func (a *applier) removeBudget(c RemoveBudget) error {
@@ -407,7 +496,7 @@ func (a *applier) allowBudgetMore(c AllowBudgetMore) error {
 		return NotFoundError{"agent", c.AgentID}
 	}
 	b, ok := a.s.budgetInForce(ag)
-	if !ok {
+	if !ok || b.Unlimited {
 		return ValidationError{a.s.agentTitle(ag) + " has no budget to allow more of"}
 	}
 	used, lim, _, _ := a.s.budgetUsed(ag, b, a.now)
@@ -452,7 +541,7 @@ func (a *applier) allowMore(al Allowance) {
 
 func (a *applier) judgeBudget(j *agentJudge) {
 	b, has := a.s.budgetInForce(j.ag)
-	if !has || !j.can {
+	if !has || !j.can || b.Unlimited {
 		j.drop(HoldBudget)
 		return
 	}
@@ -551,7 +640,7 @@ func (a *applier) budgetBalloon(b Budget, undo UndoBudget, by string) {
 		in, _ := a.s.budgetInForce(ag)
 		switch {
 		case in.ID != b.ID:
-			keep = append(keep, fmt.Sprintf("%s, %d%%", a.s.agentTitle(ag), in.Percent))
+			keep = append(keep, a.s.agentTitle(ag)+", "+in.percentWords())
 		case ag.Hold.has(HoldBudget):
 			held = append(held, a.s.agentTitle(ag))
 			heldUsed, _, _, _ = a.s.budgetUsed(ag, b, a.now)
@@ -573,6 +662,13 @@ func (a *applier) budgetBalloon(b Budget, undo UndoBudget, by string) {
 		body = append(body, fmt.Sprintf("%d agents are held at their next request", len(held)))
 	}
 	n.Body = strings.Join(body, " · ")
+}
+
+func (b Budget) percentWords() string {
+	if b.Unlimited {
+		return unlimitedWords
+	}
+	return strconv.Itoa(b.Percent) + "%"
 }
 
 func doneBy(body, verb, by string) string {

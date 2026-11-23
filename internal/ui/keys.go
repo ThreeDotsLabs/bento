@@ -102,7 +102,7 @@ func (u *UI) handleKeys(gtx layout.Context) {
 	defer func() { kf.frame = filters[:0] }()
 	u.checkPrefix(field != nil)
 	u.prefix.eatEdit = false
-	prefixRoot := field == nil && !u.shellHasKeys()
+	prefixRoot := field == nil && !u.shellHasKeys() && !keymap.TextOwns(km.PrefixChord())
 	anyKey := key.Filter{Optional: key.ModCtrl | key.ModAlt | key.ModShift | key.ModCommand}
 	hasAnyKey := false
 	if prefixRoot {
@@ -256,7 +256,7 @@ func (u *UI) chordFilters(km keymap.Keymap, selecting bool) []key.Filter {
 	shadow, allowed := kf.shadow, kf.allowed
 	if u.focusArea == uiview.AreaPane && u.terminalFocused() || u.focusArea == uiview.AreaConcierge || u.Overview.FrontTerminal(&u.WindowView) {
 		for _, info := range keymap.Actions {
-			if info.Scope != keymap.Terminal {
+			if info.Scope != keymap.Terminal && !km.LeftToTerminal(info.ID) {
 				continue
 			}
 			if c := km.Chord(info.ID); !c.IsZero() {
@@ -355,9 +355,9 @@ func (u *UI) MatchInText(e key.Event, scopes ...keymap.Scope) (keymap.Action, bo
 func isTextChord(f key.Filter) bool {
 	switch f.Name {
 	case "Z":
-		return f.Required.Contain(key.ModShortcut) && f.Required&^(key.ModShortcut|key.ModShift) == 0
+		return f.Required.Contain(keymap.Shortcut()) && f.Required&^(keymap.Shortcut()|key.ModShift) == 0
 	case "X", "C", "V", "A":
-		return f.Required == key.ModShortcut
+		return f.Required == keymap.Shortcut()
 	}
 	return false
 }
@@ -431,6 +431,8 @@ func (u *UI) typedMark(field event.Tag) uint64 {
 
 func (u *UI) Modal() string {
 	switch {
+	case u.signInSheetOpen():
+		return "sign-in"
 	case u.dialog.kind != uiview.DialogNone:
 		return "dialog"
 	case u.rename.kind != uiview.RenameNone:
@@ -446,8 +448,10 @@ func (u *UI) Modal() string {
 
 func (u *UI) Escape() {
 	switch {
+	case u.signInEscape():
 	case u.drag.cancel(u):
 	case u.tabs.drag.cancel():
+	case u.clearMenuFilter():
 	case u.dismissMenus():
 	case u.popup.review != nil && u.popup.review.Run.Running():
 	case u.popup.clearRecentQuery():
@@ -951,6 +955,25 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 			uiview.CopyText(gtx, u.AgentPaths(sel))
 		} else if hasWorktree {
 			uiview.CopyText(gtx, wt.Path)
+		}
+	case keymap.AgentSleep, keymap.AgentWake:
+		sel := u.SelectedAgents()
+		if len(sel) == 0 {
+			if ag, _, ok := u.ActiveAgent(); ok {
+				sel = []core.Agent{ag}
+			}
+		}
+		var panes []core.ID
+		for _, ag := range sel {
+			panes = append(panes, ag.PaneID)
+		}
+		if len(panes) == 0 {
+			break
+		}
+		if a == keymap.AgentWake {
+			u.sink.Push(core.WakeAgents{PaneIDs: panes})
+		} else {
+			u.sink.Push(core.SleepAgents{PaneIDs: panes})
 		}
 	case keymap.MarkAgentUnread:
 		if sel := u.SelectedAgents(); len(sel) > 0 {

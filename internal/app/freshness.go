@@ -8,9 +8,9 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -36,7 +36,7 @@ type freshSpace struct {
 	again, againFetch bool
 	told              core.ID
 	thens             []func(fetchOutcome)
-	merged            map[string]github.MergedPR
+	merged            map[string]forge.MergedPR
 }
 
 type freshCache struct {
@@ -112,6 +112,7 @@ func (a *App) readFreshness(wtID core.ID) {
 		base := chosen
 		if base == "" {
 			base = worktree.DefaultBranch(a.gitAt(dir))
+			a.defaults.keep(sp.ID, base)
 		}
 		ctx, r := context.Background(), a.gitAt(dir)
 		branch := wt.Branch
@@ -232,6 +233,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 		if fetch {
 			ctx, r := context.Background(), a.gitAt(root)
 			branch := worktree.DefaultBranch(r)
+			a.defaults.keep(spaceID, branch)
 			target := gitdiff.Origin(branch)
 			got.ref = target.String()
 			before, _ := r.Resolve(ctx, git.Ref(target.Ref()))
@@ -247,12 +249,12 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 				}
 			}
 		}
-		var merged map[string]github.MergedPR
+		var merged map[string]forge.MergedPR
 		mergedOK := false
 		if token != "" {
 			if repo, err := a.repoOf(root); err == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				merged, err = a.client(token).MergedPRs(ctx, repo, branches)
+				merged, err = a.hostClient(repo, token).MergedPRs(ctx, repo, branches)
 				cancel()
 				mergedOK = err == nil
 			}
@@ -313,7 +315,18 @@ func (a *App) fetchByHandThen(now time.Time, spaceID core.ID, then func(fetchOut
 		}
 		return
 	}
-	ref := "origin/" + a.Worktrees.DefaultBranch(expandHome(a.Files, sp.Path))
+	a.withDefaultBranch(spaceID, expandHome(a.Files, sp.Path), func(branch string) {
+		a.fetchByHandOf(a.now(), spaceID, "origin/"+branch, then)
+	})
+}
+
+func (a *App) fetchByHandOf(now time.Time, spaceID core.ID, ref string, then func(fetchOutcome)) {
+	if _, ok := a.State.Space(spaceID); !ok {
+		if then != nil {
+			then(fetchOutcome{err: errors.New("the space is gone")})
+		}
+		return
+	}
 	a.fresh.mu.Lock()
 	running := a.fresh.space(spaceID).told
 	if then != nil {

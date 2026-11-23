@@ -83,7 +83,7 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 	case f.booting:
 		b.WriteString(" screen=booting")
 	case tr.Playing:
-		fmt.Fprintf(&b, " screen=demo step=%d/%d kind=%s scene=%.2f n=%d waiting=%t hint=%t shot=%d cam=%.3f,%.0f,%.0f pull=%.3f exit=%t mode=%d area=%s", tr.Step, tr.Steps, tr.Kind, tr.Scene.Seconds(), tr.SceneN, tr.Waiting, tr.Hint, tr.Shot, tr.CamZ, tr.CamX, tr.CamY, tr.Pull, tr.Exiting, tr.Mode, rectText(tr.Area))
+		fmt.Fprintf(&b, " screen=demo step=%d/%d kind=%s scene=%.4f n=%d waiting=%t hint=%t shot=%d cam=%.4f,%.2f,%.2f pull=%.3f exit=%t mode=%d area=%s", tr.Step, tr.Steps, tr.Kind, tr.Scene.Seconds(), tr.SceneN, tr.Waiting, tr.Hint, tr.Shot, tr.CamZ, tr.CamX, tr.CamY, tr.Pull, tr.Exiting, tr.Mode, rectText(tr.Area))
 		if tr.HandShown {
 			fmt.Fprintf(&b, " hand=%d,%d", tr.Hand.X, tr.Hand.Y)
 		}
@@ -98,6 +98,15 @@ func (t *frameTracer) frame(f frameInfo, ops *op.Ops) {
 		}
 		if tr.Began != "" {
 			fmt.Fprintf(&b, " began=%q", tr.Began)
+		}
+		for _, c := range tr.Sound {
+			fmt.Fprintf(&b, " sound=%q", c)
+		}
+		if tr.SoundOff {
+			b.WriteString(" sound-off")
+		}
+		if tr.EndOut {
+			b.WriteString(" end-out")
 		}
 	case tr.First:
 		b.WriteString(" screen=first")

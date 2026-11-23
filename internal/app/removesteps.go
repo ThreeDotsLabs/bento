@@ -291,7 +291,7 @@ func (r *removeRun) runningNotice(n core.Notice) core.Notice {
 
 func (r *removeRun) ended() []*removeRun {
 	part := func(items ...*removeItem) *removeRun {
-		return &removeRun{space: r.space, name: r.name, main: r.main, started: r.started, items: items}
+		return &removeRun{space: r.space, words: r.words, name: r.name, main: r.main, started: r.started, items: items}
 	}
 	var kept []*removeRun
 	rest := part()
@@ -351,9 +351,9 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 				done.Body = "Nothing uncommitted. Its commits stay on the branch " + it.branch + "."
 			}
 			if it.merged {
-				done.Body = "Its pull request merged, nothing uncommitted. The branch is kept."
-				if pr, ok := strings.CutPrefix(it.by, "with #"); ok {
-					done.Title = fmt.Sprintf("Removed %s: #%s merged", it.name, pr)
+				done.Body = "Its " + r.words.PR + " merged, nothing uncommitted. The branch is kept."
+				if pr, ok := strings.CutPrefix(it.by, "with "); ok {
+					done.Title = fmt.Sprintf("Removed %s: %s merged", it.name, pr)
 				}
 			}
 			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: core.UndoRemove{ID: it.wt}}}

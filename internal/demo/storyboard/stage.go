@@ -6,15 +6,15 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 type Stage struct {
 	State     *core.State
 	Now       time.Time
-	PRs       []github.PR
-	Details   map[int]github.Detail
+	PRs       []forge.PR
+	Details   map[int]forge.Detail
 	Changes   map[string][]gitdiff.File
 	Diffs     map[string]gitdiff.FileDiff
 	Concierge concierge.Status
@@ -22,7 +22,7 @@ type Stage struct {
 }
 
 func newStage(now time.Time) *Stage {
-	return &Stage{State: core.NewState(), Now: now, Details: map[int]github.Detail{}, Changes: map[string][]gitdiff.File{}, Diffs: map[string]gitdiff.FileDiff{}}
+	return &Stage{State: core.NewState(), Now: now, Details: map[int]forge.Detail{}, Changes: map[string][]gitdiff.File{}, Diffs: map[string]gitdiff.FileDiff{}}
 }
 
 func (s *Stage) Do(cmds ...core.Command) {

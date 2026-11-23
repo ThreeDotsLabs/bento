@@ -474,11 +474,6 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 				name, left = "task", "· "+pane.Command
 			case core.PaneRun:
 				name, left = "run", "· "+pane.Command
-			case core.PaneSignIn:
-				name, left = "sign-in", ""
-				if v, ok := u.SignInTabOf(pane.ID); ok {
-					left = "· " + v.Account.Name + "'s sign-in, on this Mac"
-				}
 			case core.PaneLogs:
 				name, left = "logs", "· docker compose logs · "+pane.Compose
 				if pane.Service != "" {
@@ -530,6 +525,9 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 					}
 					shown := u.state.AgentStatus(&ag)
 					parts = append(parts, uiview.AgentState(shown))
+					if ag.Asleep {
+						parts = append(parts, "asleep")
+					}
 					if windowview.TerminalBackendIsFake {
 						parts = append(parts, "fake terminal (no libghostty-vt for this platform)")
 					}

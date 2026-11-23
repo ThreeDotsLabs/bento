@@ -111,7 +111,7 @@ func StepWord(it ApprovalItem) string {
 	case KindPull:
 		return "Pull"
 	case KindOpenPR:
-		return "Open PR"
+		return "Open " + it.PRWords().Short()
 	case KindMergeOn, KindMergePR:
 		return "Merge"
 	case KindShipReply, KindReply:

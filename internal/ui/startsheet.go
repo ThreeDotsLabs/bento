@@ -18,6 +18,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -254,7 +255,7 @@ func (u *UI) LayoutStartSheet(gtx layout.Context) bool {
 		})(g)
 	}()
 	stack.Pop()
-	op.Defer(gtx.Ops, macro.Stop())
+	kit.Defer(gtx, macro.Stop())
 	return true
 }
 
@@ -501,7 +502,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 	case p.folded:
 		a.Yes = asksheet.Button{ID: id + ":start-another", Label: "Start Another", Click: &s.StartAnother}
 	default:
-		a.Yes = asksheet.Button{ID: id + ":start", Label: card.ActionLabel(), Chord: "⌘↩", Kind: kit.ButtonPrimary, Click: &s.Start,
+		a.Yes = asksheet.Button{ID: id + ":start", Label: card.ActionLabel(), Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary, Click: &s.Start,
 			Off: uiview.UpperFirst(cmp.Or(shipview.BlockerWords(card), card.Blocked()))}
 	}
 	s.Dots = s.Dots[:0]
@@ -563,9 +564,9 @@ func (u *UI) startKeys(gtx layout.Context, s *shipview.StartSheetState, eds []*w
 		s.Focused = true
 		gtx.Execute(key.FocusCmd{Tag: &s.Tag})
 	}
-	filters := []event.Filter{key.FocusFilter{Target: &s.Tag}, key.Filter{Focus: &s.Tag, Name: key.NameReturn, Required: key.ModShortcut}}
+	filters := []event.Filter{key.FocusFilter{Target: &s.Tag}, key.Filter{Focus: &s.Tag, Name: key.NameReturn, Required: keymap.Shortcut()}}
 	for _, ed := range eds {
-		filters = append(filters, key.Filter{Focus: ed, Name: key.NameReturn, Required: key.ModShortcut})
+		filters = append(filters, key.Filter{Focus: ed, Name: key.NameReturn, Required: keymap.Shortcut()})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -580,7 +581,7 @@ func (u *UI) startKeys(gtx layout.Context, s *shipview.StartSheetState, eds []*w
 
 func (u *UI) cmdReturnOn(gtx layout.Context, ed *widget.Editor, do func()) {
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: ed, Name: key.NameReturn, Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.Filter{Focus: ed, Name: key.NameReturn, Required: keymap.Shortcut()})
 		if !ok {
 			break
 		}
@@ -1523,7 +1524,7 @@ func (u *UI) startFooter(gtx layout.Context, card core.ApprovalCard, s *shipview
 			}
 			return u.Button(gtx, &s.Start, id+":start", label, true)
 		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "⌘↩").Layout)
+			return layout.Inset{Left: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("⌘↩")).Layout)
 		}))
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	})

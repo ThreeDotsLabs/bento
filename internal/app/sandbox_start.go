@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -30,7 +31,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/cnf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/helperbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -64,6 +64,7 @@ type sandboxStart struct {
 	forkFrom, forkDir                    string
 	mode                                 string
 	effort, effortFrom                   string
+	model                                string
 	pending                              pendingWorktree
 	concierge                            bool
 	hookURL, toolsURL, macHook, bootBase string
@@ -218,6 +219,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	s.command, s.commandFrom = core.SandboxAgentCommand(commandSandbox, cfg.Command)
 	if kind == sandbox.KindAgent {
 		s.effort, s.effortFrom = paneEffort(p, cfg)
+		s.model = p.Model
 	}
 	if kind == sandbox.KindShell && !a.State.Settings.ShellIntegrationOff && a.shellInteg.Load() {
 		s.integ = a.ShellIntegrationDir
@@ -242,10 +244,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		a.holdTask(s)
 	}
 	if a.hooks != nil {
-		host := "host.docker.internal"
-		if s.sb.Network == core.NetHost {
-			host = "127.0.0.1"
-		}
+		host, _ := a.bentoInContainer(s.sb)
 		s.bootBase = "http://" + host + ":" + strconv.Itoa(a.hooks.Port())
 		tools := kind == sandbox.KindAgent && s.sb.Tools != core.ToolsOff &&
 			a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
@@ -413,6 +412,21 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		imgRef = tag
 	}
 	s.image = imgRef
+	done = s.step("Helper")
+	helper, err := a.ensureHelper(ctx, eng, info.Arch, imgRef, s.settings.InstallID)
+	done(err)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.hookReady = a.installHook(s, helper.dir)
+	done = s.step("Image user")
+	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helper, s.settings.InstallID)
+	done(err)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
 	var toolsVolume string
 	var toolsPaths, toolsEnv []string
 	if len(s.sb.Toolchains) > 0 {
@@ -431,26 +445,6 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		done = s.step("Services")
 		svcProblems = a.ensureServices(ctx, s.sp, main, s.settings, update)
 		done(nil)
-	}
-	helperDir := a.Sandbox.HelperDir
-	if helperDir == "" {
-		done = s.step("Helper")
-		helperDir, err = once(&a.sbx.flight, "helper:"+info.Arch, func() (string, error) {
-			return helperbin.Install(a.Files, filepath.Join(a.sandboxCache(), "helper"), info.Arch)
-		})
-		done(err)
-		if err != nil {
-			fail(err.Error())
-			return
-		}
-	}
-	s.hookReady = a.installHook(s, helperDir)
-	done = s.step("Image user")
-	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helperDir, s.settings.InstallID)
-	done(err)
-	if err != nil {
-		fail(err.Error())
-		return
 	}
 	var claudeDir, claudeVersion string
 	if s.kind == sandbox.KindAgent && s.agentKind() == core.AgentCodex {
@@ -474,7 +468,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 			return
 		}
 	}
-	facts, err := a.sandboxFacts(s, g, main, who, helperDir, claudeDir, info)
+	facts, err := a.sandboxFacts(s, g, main, who, helper, claudeDir, info)
 	if err != nil {
 		fail(err.Error())
 		return
@@ -486,7 +480,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	removePlantedLinks(a.Files, s.shared)
 	var noGPU string
 	if s.sb.GPU() {
-		if facts.GPU, noGPU = a.startGPU(ctx, s, eng, info, imgRef, helperDir); noGPU != "" {
+		if facts.GPU, noGPU = a.startGPU(ctx, s, eng, info, imgRef, helper.volume); noGPU != "" {
 			noGPU = "GPU on, none found: " + noGPU
 		}
 	}
@@ -586,7 +580,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		}
 	}
 	done = s.step("Volumes")
-	err = a.prepareVolumes(ctx, eng, s, plan, who, helperDir, update)
+	err = a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, update)
 	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
@@ -595,7 +589,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	}
 	if s.sb.Docker == core.DockerSocket {
 		done = s.step("Docker socket group")
-		if gid, err := a.socketGID(ctx, eng, imgRef, helperDir, s.settings.InstallID); err == nil && gid != "" {
+		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
 		done(nil)
@@ -782,6 +776,16 @@ func (a *App) sandboxTerminal(s *sandboxStart, plan sandbox.Plan, id string, eng
 	}
 }
 
+func (a *App) bentoInContainer(sb core.Sandbox) (host, socket string) {
+	switch {
+	case sb.Network == core.NetHost:
+		return "127.0.0.1", ""
+	case sb.Type == core.SandboxDocker && a.hooks.Socket() != "":
+		return "127.0.0.1", a.hooks.Socket()
+	}
+	return "host.docker.internal", ""
+}
+
 type engineDown struct{ name, problem string }
 
 func (e engineDown) Error() string { return e.problem }
@@ -945,7 +949,7 @@ func (a *App) buildImage(ctx context.Context, eng sandbox.Engine, ref string, bu
 	return nil
 }
 
-func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override, helperDir, owner string) (sandbox.Whoami, error) {
+func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override string, helper helperPlace, owner string) (sandbox.Whoami, error) {
 	cfg, err := eng.ImageConfig(ctx, ref)
 	if err != nil {
 		return sandbox.Whoami{}, err
@@ -964,13 +968,25 @@ func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override, 
 	if ok {
 		return w, nil
 	}
-	code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
-		Image: ref, User: user, Entrypoint: []string{sandbox.Helper}, Cmd: []string{"whoami"},
-		Mounts: []sandbox.Mount{{Kind: sandbox.Bind, Source: helperDir, Target: sandbox.HelperDir, ReadOnly: true}},
-		Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner}, Network: "none",
-	})
-	if err != nil || code != 0 {
-		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %v %s", ref, err, strings.TrimSpace(out))
+	ask := func() (int, string, error) {
+		return eng.RunOnce(ctx, sandbox.OneShot{
+			Image: ref, User: user, Entrypoint: []string{sandbox.Helper}, Cmd: []string{"whoami"},
+			Mounts: []sandbox.Mount{sandbox.HelperMount(helper.volume)},
+			Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner}, Network: "none",
+		})
+	}
+	code, out, err := ask()
+	if err == nil && helperDied(code, out) {
+		if err := a.refillHelper(ctx, eng, helper, ref, owner); err != nil {
+			log.Printf("sandbox: %v", err)
+		}
+		code, out, err = ask()
+	}
+	if err != nil {
+		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %w", ref, err)
+	}
+	if code != 0 {
+		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %s", ref, helperExit(code, out))
 	}
 	if err := json.Unmarshal([]byte(lastLine(out)), &w); err != nil {
 		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %w", ref, err)
@@ -986,6 +1002,27 @@ func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override, 
 	a.sbx.who[key] = w
 	a.sbx.mu.Unlock()
 	return w, nil
+}
+
+func cnfDir(s *sandboxStart, helper helperPlace) string {
+	if !s.hookReady {
+		return ""
+	}
+	return filepath.Join(helper.dir, cnf.Dir)
+}
+
+func helperDied(code int, out string) bool {
+	return code > 128 && strings.TrimSpace(out) == ""
+}
+
+func helperExit(code int, out string) string {
+	if strings.TrimSpace(out) != "" {
+		return fmt.Sprintf("exit %d: %s", code, lastLine(out))
+	}
+	if helperDied(code, out) {
+		return fmt.Sprintf("bento's helper crashed (exit %d) before it printed anything", code)
+	}
+	return fmt.Sprintf("bento's helper ended with exit %d and printed nothing", code)
 }
 
 func lastLine(s string) string {
@@ -1021,7 +1058,7 @@ func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update f
 	return dir, version, err
 }
 
-func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who sandbox.Whoami, helperDir, claudeDir string, info detect.Engine) (sandbox.Facts, error) {
+func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who sandbox.Whoami, helper helperPlace, claudeDir string, info detect.Engine) (sandbox.Facts, error) {
 	macHome, _ := a.Files.UserHomeDir()
 	macEnv := a.Files.Getenv
 	claudeHome := a.Sandbox.ClaudeHome
@@ -1038,7 +1075,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		Main: main, Worktree: s.worktree, StartDir: s.startDir, Git: g,
 		MacHome: macHome, ClaudeHome: claudeHome,
 		DefaultImage: firstNonEmpty(s.image, image.Tag()), ImageUser: who.User, ImageHome: who.Home,
-		HelperDir: helperDir, ClaudeBinDir: claudeDir,
+		HelperVolume: helper.volume, CnfDir: cnfDir(s, helper), ClaudeBinDir: claudeDir,
 		EngineMemory: info.Memory, EngineCPUs: info.CPUs, MacEnv: macEnv,
 		ShellIntegration:   s.integ,
 		MainCheckoutWrites: s.sb.MainCheckout == core.MainCheckoutAllowed || s.mainGit == core.MainGitAllowed,
@@ -1052,6 +1089,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	}
 	if a.hooks != nil {
 		f.ReceiverPort = a.hooks.Port()
+		_, f.ReceiverSocket = a.bentoInContainer(s.sb)
 	}
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
 		if err := a.Files.MkdirAll(hp, 0o755); err != nil {
@@ -1225,14 +1263,23 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 			b.Home.Mode = "none"
 		}
 	}
+	if s.kind == sandbox.KindShell {
+		b.Files = append(b.Files, pluginBootFiles()...)
+	}
 	if s.kind == sandbox.KindAgent {
 		argv, err := sandboxArgv(s.command)
 		if err != nil {
 			return b, nil, err
 		}
-		flags := sandboxAgentFlags(s.key.Ask, s.mcp.out.ask, s.mcp.out.deny, s.mode, s.resume, s.toolsURL, s.mcp.out.servers, s.effort)
+		if s.model != "" {
+			argv = append(argv[:1:1], agent.WithoutOwnModel(s.agentKind(), argv[1:])...)
+		}
+		flags := sandboxAgentFlags(s.key.Ask, s.mcp.out.ask, s.mcp.out.deny, s.mode, s.resume, s.toolsURL, s.mcp.out.servers, s.effort, s.model)
 		if s.agentKind() == core.AgentCodex {
-			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort)
+			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort, s.model)
+		} else {
+			b.Files = append(b.Files, pluginBootFiles()...)
+			flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
 		}
 		b.Agent = sandbox.BootAgent{Kind: s.agentKind().Name(), Argv: argv, Flags: flags, SessionID: s.sessionID, Resume: s.resume, MustResume: s.mustResume, ForkFrom: s.forkFrom}
 		if s.agentKind() == core.AgentCodex {
@@ -1256,7 +1303,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		}
 		secrets = slices.DeleteFunc(secrets, func(n string) bool { _, ok := b.Env[n]; return !ok })
 		inv := sandboxInvocation(argv, flags, s.sessionID, s.resume, s.command, s.commandFrom, s.mcp.out.asked, secrets, transport)
-		inv.From.Effort = s.effortFrom
+		inv.From.Effort, inv.From.Model = s.effortFrom, s.model
 		lines := agent.Explain(inv)
 		a.post(func() { a.setPaneCommand(s.paneID, lines) })
 	}
@@ -1270,12 +1317,13 @@ func sandboxArgv(command string) ([]string, error) {
 	return splitArgs(command)
 }
 
-func sandboxAgentFlags(askKey bool, ask, deny []string, mode string, resume bool, toolsURL string, servers map[string]any, effort string) []string {
+func sandboxAgentFlags(askKey bool, ask, deny []string, mode string, resume bool, toolsURL string, servers map[string]any, effort, model string) []string {
 	flags := []string{"--settings", agent.SandboxSettings(sandbox.Helper, askKey, ask, deny)}
 	if mode != "" && !resume {
 		flags = append(flags, "--permission-mode", mode)
 	}
 	flags = append(flags, agent.ClaudeEffortArgs(effort)...)
+	flags = append(flags, agent.ClaudeModelArgs(model)...)
 	cfg := ""
 	if toolsURL != "" {
 		cfg = concierge.Config(toolsURL)
@@ -1310,7 +1358,7 @@ func sandboxInvocation(argv, flags []string, sessionID string, resume bool, comm
 		From: agent.Provenance{Command: from, Words: cmp.Or(strings.TrimSpace(command), "claude"), Sandbox: "its sandbox", Asked: asked}}
 }
 
-func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandboxStart, p sandbox.Plan, who sandbox.Whoami, helperDir string, update func(func(*core.PaneSandbox))) error {
+func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandboxStart, p sandbox.Plan, who sandbox.Whoami, helperVolume string, update func(func(*core.PaneSandbox))) error {
 	args := []string{"prepare", "--uid", strconv.Itoa(who.UID), "--gid", strconv.Itoa(who.GID)}
 	var mounts []sandbox.Mount
 	need := false
@@ -1356,38 +1404,56 @@ func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandbox
 		}
 	}
 	key := string(s.sp.ID) + "\x00" + strings.Join(args, " ")
-	a.sbx.mu.Lock()
-	done := a.sbx.prepared[key]
-	a.sbx.mu.Unlock()
-	if done && !need {
+	if a.volumesPrepared(key) && !need {
 		return nil
 	}
 	if len(mounts) == 0 {
 		return nil
 	}
 	update(func(ps *core.PaneSandbox) { ps.Progress = "Preparing this space's volumes" })
-	mounts = append(mounts, sandbox.Mount{Kind: sandbox.Bind, Source: helperDir, Target: sandbox.HelperDir, ReadOnly: true})
-	code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
-		Image: p.Image, User: "0:0", Entrypoint: []string{sandbox.Helper}, Cmd: args, Mounts: mounts,
-		Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: s.settings.InstallID}, Network: "none",
-	})
-	if err != nil || code != 0 {
-		return fmt.Errorf("preparing the volumes: %v %s", err, strings.TrimSpace(out))
+	mounts = append(mounts, sandbox.HelperMount(helperVolume))
+	run := func() (any, error) {
+		if a.volumesPrepared(key) && !need {
+			return nil, nil
+		}
+		code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
+			Image: p.Image, User: "0:0", Entrypoint: []string{sandbox.Helper}, Cmd: args, Mounts: mounts,
+			Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: s.settings.InstallID}, Network: "none",
+		})
+		if err != nil {
+			return nil, fmt.Errorf("preparing the volumes: %w", err)
+		}
+		if code != 0 {
+			return nil, fmt.Errorf("preparing the volumes: %s", helperExit(code, out))
+		}
+		a.sbx.mu.Lock()
+		if a.sbx.prepared == nil {
+			a.sbx.prepared = map[string]bool{}
+		}
+		a.sbx.prepared[key] = true
+		a.sbx.mu.Unlock()
+		return nil, nil
 	}
-	a.sbx.mu.Lock()
-	if a.sbx.prepared == nil {
-		a.sbx.prepared = map[string]bool{}
+	for {
+		_, err := a.sbx.flight.do("prepare\x00"+key, run)
+		if err != nil && errors.Is(err, context.Canceled) && ctx.Err() == nil {
+			continue
+		}
+		return err
 	}
-	a.sbx.prepared[key] = true
-	a.sbx.mu.Unlock()
-	return nil
 }
 
-func (a *App) socketGID(ctx context.Context, eng sandbox.Engine, img, helperDir, owner string) (string, error) {
+func (a *App) volumesPrepared(key string) bool {
+	a.sbx.mu.Lock()
+	defer a.sbx.mu.Unlock()
+	return a.sbx.prepared[key]
+}
+
+func (a *App) socketGID(ctx context.Context, eng sandbox.Engine, img, helperVolume, owner string) (string, error) {
 	code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
 		Image: img, User: "0:0", Entrypoint: []string{sandbox.Helper}, Cmd: []string{"gid", sandbox.SocketPath},
 		Mounts: []sandbox.Mount{
-			{Kind: sandbox.Bind, Source: helperDir, Target: sandbox.HelperDir, ReadOnly: true},
+			sandbox.HelperMount(helperVolume),
 			{Kind: sandbox.Bind, Source: sandbox.SocketPath, Target: sandbox.SocketPath},
 		},
 		Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner}, Network: "none",
@@ -1546,7 +1612,7 @@ func (a *App) bootKey(ctx context.Context, s *sandboxStart, b *sandbox.Boot) err
 	if s.key.Variable != "" {
 		key, err := a.keyFor(ctx, s.paneID)
 		if err != nil {
-			return fmt.Errorf("%s has no key: %w", s.account.Name, err)
+			return fmt.Errorf("%s has no key: %w: Settings › Accounts › %s, Sign In…", s.account.Name, err, s.account.Name)
 		}
 		b.Env[s.key.Variable] = key
 	}

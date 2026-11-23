@@ -9,7 +9,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -46,16 +46,16 @@ const (
 	pushedToBase
 )
 
-func (u *ShipView) pushedNextOf(wt core.Worktree) (pushedNext, github.PR) {
+func (u *ShipView) pushedNextOf(wt core.Worktree) (pushedNext, forge.PR) {
 	if f, ok := u.FreshnessOf(wt.ID); ok && f.IsBase {
-		return pushedToBase, github.PR{}
+		return pushedToBase, forge.PR{}
 	}
 	if u.Pulls() != nil {
 		if pr, ok := u.Pulls().PRForBranch(wt.ID); ok && pr.Number > 0 {
 			return pushedToPR, pr
 		}
 	}
-	return pushedNoPR, github.PR{}
+	return pushedNoPR, forge.PR{}
 }
 
 func (u *ShipView) LayoutPushed(gtx layout.Context, wt core.Worktree, tab core.Tab, pushed *core.Pushed) layout.Dimensions {
@@ -94,7 +94,7 @@ func (u *ShipView) LayoutPushed(gtx layout.Context, wt core.Worktree, tab core.T
 	})
 }
 
-func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Worktree, tab core.Tab, pushed core.Pushed, next pushedNext, pr github.PR) {
+func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Worktree, tab core.Tab, pushed core.Pushed, next pushedNext, pr forge.PR) {
 	if p.main.Clicked(gtx) {
 		switch next {
 		case pushedToPR:
@@ -219,7 +219,7 @@ func (u *ShipView) pushedCommitRow(gtx layout.Context, p *PushedPage, c core.Pus
 	})
 }
 
-func (u *ShipView) pushedPRLine(wt core.Worktree, pr github.PR, next pushedNext) layout.Widget {
+func (u *ShipView) pushedPRLine(wt core.Worktree, pr forge.PR, next pushedNext) layout.Widget {
 	return u.Area("pushed:pr", func(gtx layout.Context) layout.Dimensions {
 		icon := func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(14), gtx.Dp(14)))
@@ -242,7 +242,7 @@ func (u *ShipView) pushedPRLine(wt core.Worktree, pr github.PR, next pushedNext)
 	})
 }
 
-func pushedPRState(pr github.PR) string {
+func pushedPRState(pr forge.PR) string {
 	s := "open"
 	switch {
 	case pr.State == "MERGED":

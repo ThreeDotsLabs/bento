@@ -1,8 +1,10 @@
 package shipview
 
 import (
+	"cmp"
 	"fmt"
 	"image"
+	"path"
 	"strings"
 
 	"gioui.org/layout"
@@ -67,10 +69,16 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 	exited := u.callerExited(c.Card)
 	working := c.hasAg && worksOnSomethingElse(c.ag) && !exited
 	rolled := c.Card.ShipRolledBackOf()
-	if newer == 0 && !working && !exited && len(rolled) == 0 {
+	changed := len(c.Card.ChangedAfter) > 0
+	if newer == 0 && !working && !exited && len(rolled) == 0 && !changed {
 		return layout.Dimensions{}
 	}
-	rows := make([]layout.FlexChild, 0, 3+len(rolled))
+	rows := make([]layout.FlexChild, 0, 4+len(rolled))
+	if changed {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.shipChangedAfter(gtx, c) })
+		}))
+	}
 	if exited {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -102,6 +110,52 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+func (u *ShipView) shipChangedAfter(gtx layout.Context, c *ShipCtx) layout.Dimensions {
+	text := ChangedAfterLine(c.Card, c.Callee)
+	if u.State().ShipBlockedAsItWas(c.Card) != "" || c.Behind {
+		return u.shipAmber(gtx, "ship:changed-after", text, nil, "", "")
+	}
+	return u.shipAmber(gtx, "ship:changed-after", text, &c.St.asItWas, "ship:as-it-was", AsItWasLabel(c.Card))
+}
+
+func ChangedAfterLine(card core.ApprovalCard, callee string) string {
+	names := card.ChangedAfter
+	what := uiview.Itoa(len(names)) + " files"
+	switch len(names) {
+	case 1:
+		what = path.Base(names[0])
+	case 2:
+		what = path.Base(names[0]) + " and " + path.Base(names[1])
+	}
+	return fmt.Sprintf("%s changed after proposal %d: %s · Approve waits for %s's next proposal", what, max(card.Proposal, 1), notInShip(card), cmp.Or(callee, "the agent"))
+}
+
+func AsItWasLabel(card core.ApprovalCard) string {
+	return fmt.Sprintf("Approve Proposal %d As It Was", max(card.Proposal, 1))
+}
+
+func notInShip(card core.ApprovalCard) string {
+	for _, it := range card.Items {
+		if it.Off || it.Step == nil {
+			continue
+		}
+		if it.Kind == core.KindCommit {
+			return "not in the commit it proposes"
+		}
+	}
+	for _, it := range card.Items {
+		if it.Off || it.Step == nil || it.Kind != core.KindPush {
+			continue
+		}
+		for _, cm := range it.Step.Commits {
+			if !cm.Pushed {
+				return "not in " + cm.Short
+			}
+		}
+	}
+	return "not in this ship"
 }
 
 func (u *ShipView) shipNews(gtx layout.Context, c *ShipCtx) layout.Dimensions {

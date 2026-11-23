@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -140,7 +141,7 @@ func (v *EditorPane) layoutFindBar(u *CodeView, gtx layout.Context, st *EditorSt
 		ev, ok := gtx.Event(
 			key.Filter{Focus: &f.Query, Name: key.NameReturn, Optional: key.ModShift},
 			key.Filter{Focus: &f.Query, Name: key.NameEscape},
-			key.Filter{Focus: &st.replaceWith, Name: key.NameReturn, Optional: key.ModShift | key.ModCommand},
+			key.Filter{Focus: &st.replaceWith, Name: key.NameReturn, Optional: key.ModShift | keymap.Shortcut()},
 			key.Filter{Focus: &st.replaceWith, Name: key.NameEscape},
 		)
 		if !ok {
@@ -158,7 +159,7 @@ func (v *EditorPane) layoutFindBar(u *CodeView, gtx layout.Context, st *EditorSt
 			return layout.Dimensions{}
 		case key.NameReturn:
 			if gtx.Focused(&st.replaceWith) {
-				if e.Modifiers.Contain(key.ModCommand) {
+				if e.Modifiers.Contain(keymap.Shortcut()) {
 					v.replaceAll(u, gtx, st)
 				} else {
 					v.replaceCurrent(u, gtx, st)

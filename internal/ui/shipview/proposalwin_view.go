@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -24,10 +25,10 @@ func (u *ShipView) ProposalKeys(gtx layout.Context, card core.ApprovalCard) {
 	ed := u.ShipSettingsFindEditor()
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Name: key.NameDownArrow, Required: key.ModCtrl | key.ModShortcut},
-			key.Filter{Focus: ed, Name: key.NameDownArrow, Required: key.ModCtrl | key.ModShortcut},
-			key.Filter{Name: key.NameReturn, Required: key.ModShortcut},
-			key.Filter{Focus: ed, Name: key.NameReturn, Required: key.ModShortcut},
+			key.Filter{Name: key.NameDownArrow, Required: key.ModCtrl | keymap.Shortcut()},
+			key.Filter{Focus: ed, Name: key.NameDownArrow, Required: key.ModCtrl | keymap.Shortcut()},
+			key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()},
+			key.Filter{Focus: ed, Name: key.NameReturn, Required: keymap.Shortcut()},
 		)
 		if !ok {
 			return

@@ -55,6 +55,8 @@ const (
 	RenamePane              Action = "agent.rename"
 	CopyAgentPath           Action = "agent.copyPath"
 	MarkAgentUnread         Action = "agent.markUnread"
+	AgentSleep              Action = "agent.sleep"
+	AgentWake               Action = "agent.wake"
 	AgentInfo               Action = "agent.info"
 	AgentInfoInEditor       Action = "agent.info.editor"
 	AgentRestart            Action = "agent.restart"
@@ -354,6 +356,8 @@ var Actions = []Info{
 	{RenamePane, "Rename Agent", "Agents", Agents},
 	{CopyAgentPath, "Copy Path", "Agents", Agents},
 	{MarkAgentUnread, "Mark as Unread", "Agents", Agents},
+	{AgentSleep, "Put Agent to Sleep", "Agents", Agents},
+	{AgentWake, "Wake Up Agent", "Agents", Agents},
 	{MoveToAccount, "Move to Account…", "Agents", Global},
 	{AgentInfo, "Get Info on This Agent", "Agents", Pane},
 	{AgentInfoInEditor, "Get Info on This Worktree's Agent", "Agents", Editor},
@@ -693,7 +697,7 @@ var jetbrains = map[Action]Chord{
 	TerminalCopy:           cmd("C"),
 	TerminalPaste:          cmd("V"),
 	TerminalSelAll:         cmd("A"),
-	TerminalClear:          altCmd("K"),
+	TerminalClear:          cmd("K"),
 	TerminalFind:           cmd("F"),
 	TerminalRerun:          cmd(key.NameReturn),
 	PromptKeys:             shiftCmd(key.NameReturn),
@@ -720,7 +724,7 @@ var jetbrains = map[Action]Chord{
 	ZoomInterfaceOut:       ctrlAlt("-"),
 	ZoomInterfaceReset:     ctrlAlt("0"),
 	ToggleCommit:           cmd("3"),
-	Commit:                 cmd("K"),
+	Commit:                 altCmd("K"),
 	CommitNow:              cmd(key.NameReturn),
 	CommitAndPush:          altCmd(key.NameReturn),
 	ShipApprove:            cmd(key.NameReturn),
@@ -800,25 +804,27 @@ var jetbrains = map[Action]Chord{
 	MarkdownTask:           shiftCmd("X"),
 }
 
-func prefix() map[Action]Chord {
+func prefixOf(p Platform, base map[Action]Chord) map[Action]Chord {
 	m := map[Action]Chord{}
-	for a, c := range jetbrains {
+	for a, c := range base {
 		m[a] = c
 	}
 	delete(m, ClosePane)
-	for i, a := range SelectSpaceActions {
-		m[a] = cmd(key.Name(rune('1' + i)))
-	}
 	for i, a := range SelectTabActions {
 		m[a] = pre(plain(key.Name(rune('1' + i))))
 	}
-	m[ToggleSpaces] = altCmd("1")
-	m[ToggleAgents] = altCmd("2")
-	m[ToggleCommit] = altCmd("3")
-	m[TogglePullRequests] = altCmd("4")
-	m[ToggleFiles] = altCmd("5")
-	m[ToggleCompose] = altCmd("8")
-	m[ToggleOverview] = altCmd("6")
+	if p == Mac {
+		for i, a := range SelectSpaceActions {
+			m[a] = cmd(key.Name(rune('1' + i)))
+		}
+		m[ToggleSpaces] = altCmd("1")
+		m[ToggleAgents] = altCmd("2")
+		m[ToggleCommit] = altCmd("3")
+		m[TogglePullRequests] = altCmd("4")
+		m[ToggleFiles] = altCmd("5")
+		m[ToggleCompose] = altCmd("8")
+		m[ToggleOverview] = altCmd("6")
+	}
 	for a, n := range map[Action]key.Name{
 		NewTab:       "C",
 		NewShellTab:  "T",
@@ -834,7 +840,4 @@ func prefix() map[Action]Chord {
 	return m
 }
 
-var Presets = map[string]map[Action]Chord{
-	PresetJetBrains: jetbrains,
-	PresetPrefix:    prefix(),
-}
+var Presets = active.presets()

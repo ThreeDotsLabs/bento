@@ -5,23 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
-)
 
-type MergedPR struct {
-	Number   int
-	Title    string
-	HeadOID  string
-	BaseRef  string
-	MergedAt time.Time
-	MergedBy string
-	URL      string
-	Commits  []string
-}
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+)
 
 const mergedBatch = 50
 
-func (c *Client) MergedPRs(ctx context.Context, repo Repo, branches []string) (map[string]MergedPR, error) {
-	out := map[string]MergedPR{}
+func (c *Client) MergedPRs(ctx context.Context, repo forge.Repo, branches []string) (map[string]forge.MergedPR, error) {
+	out := map[string]forge.MergedPR{}
 	for i := 0; i < len(branches); i += mergedBatch {
 		batch := branches[i:min(i+mergedBatch, len(branches))]
 		if err := c.mergedPage(ctx, repo, batch, out); err != nil {
@@ -31,7 +22,7 @@ func (c *Client) MergedPRs(ctx context.Context, repo Repo, branches []string) (m
 	return out, nil
 }
 
-func (c *Client) mergedPage(ctx context.Context, repo Repo, branches []string, into map[string]MergedPR) error {
+func (c *Client) mergedPage(ctx context.Context, repo forge.Repo, branches []string, into map[string]forge.MergedPR) error {
 	decl := []string{"$owner:String!", "$name:String!"}
 	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
 	var body strings.Builder
@@ -73,7 +64,7 @@ func (c *Client) mergedPage(ctx context.Context, repo Repo, branches []string, i
 			continue
 		}
 		n := conn.Nodes[0]
-		m := MergedPR{Number: n.Number, Title: n.Title, HeadOID: n.HeadRefOid, BaseRef: n.BaseRef, MergedAt: n.MergedAt, URL: n.URL}
+		m := forge.MergedPR{Number: n.Number, Title: n.Title, HeadOID: n.HeadRefOid, BaseRef: n.BaseRef, MergedAt: n.MergedAt, URL: n.URL}
 		if n.MergedBy != nil {
 			m.MergedBy = n.MergedBy.Login
 		}

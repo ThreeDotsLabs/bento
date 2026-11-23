@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -67,7 +68,8 @@ func (a *App) ownSpace(sc toolScope, ref, what string) (core.Space, error) {
 	}
 	if !sc.allows(sp.ID) {
 		if what == "Pull requests" {
-			return core.Space{}, fmt.Errorf("%s: list_worktrees gives their numbers; read one on GitHub, as GitHub lets you", notTheirs(sp, "pull requests").Error())
+			w := a.spaceWords(sp.ID)
+			return core.Space{}, fmt.Errorf("%s: list_worktrees gives their numbers; read one on %s, as %s lets you", notTheirs(sp, w.PRs).Error(), w.Site, w.Site)
 		}
 		return core.Space{}, notTheirs(sp, strings.ToLower(what))
 	}
@@ -329,6 +331,8 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		return a.getSandboxes(caller)
 	case "arrange":
 		return a.arrange(raw)
+	case "sleep_agents":
+		return a.sleepAgentsTool(raw)
 	}
 	sc := a.scopeOf(caller.ID)
 	var args struct {
@@ -455,8 +459,8 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		if len(sp.Worktrees) == 0 {
 			return nil, errors.New("the space has no worktree")
 		}
-		if a.currentToken() == "" {
-			return nil, errors.New("not signed in to GitHub; ask the user to sign in (Sign In to GitHub… in Settings › GitHub or the Pull Requests window)")
+		if ok, why := a.spaceSignedIn(sp.ID); !ok {
+			return nil, errors.New(why)
 		}
 		switch args.State {
 		case "", "open":
@@ -464,7 +468,7 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 			prs, errText, loaded := a.MergedPRs(sp.Worktrees[0].ID)
 			switch {
 			case !loaded:
-				return "Still loading the merged pull requests; call list_pull_requests again in a few seconds.", nil
+				return "Still loading the merged " + a.spaceWords(sp.ID).PRs + "; call list_pull_requests again in a few seconds.", nil
 			case errText != "" && len(prs) == 0:
 				return nil, errors.New(errText)
 			}
@@ -478,7 +482,7 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		}
 		list, loaded := a.PullRequests(sp.Worktrees[0].ID)
 		if !loaded {
-			return "Still loading the pull requests; call list_pull_requests again in a few seconds.", nil
+			return "Still loading the " + a.spaceWords(sp.ID).PRs + "; call list_pull_requests again in a few seconds.", nil
 		}
 		if list.Err != "" {
 			return nil, errors.New(list.Err)
@@ -496,15 +500,15 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		if len(sp.Worktrees) == 0 {
 			return nil, errors.New("the space has no worktree")
 		}
-		if a.currentToken() == "" {
-			return nil, errors.New("not signed in to GitHub; ask the user to sign in (Sign In to GitHub… in Settings › GitHub or the Pull Requests window)")
+		if ok, why := a.spaceSignedIn(sp.ID); !ok {
+			return nil, errors.New(why)
 		}
 		d, loaded := a.PRDetail(sp.Worktrees[0].ID, args.Number)
 		if !loaded {
 			if e := a.PRDetailError(sp.Worktrees[0].ID, args.Number); e != "" {
 				return nil, errors.New(e)
 			}
-			return "Still loading the pull request; call get_pull_request again in a few seconds.", nil
+			return "Still loading the " + a.spaceWords(sp.ID).PR + "; call get_pull_request again in a few seconds.", nil
 		}
 		list, _ := a.PullRequests(sp.Worktrees[0].ID)
 		return prDetailOf(d, list.Info.ViewerPermission), nil
@@ -550,7 +554,7 @@ type prOut struct {
 	MergedBy        string `json:"merged_by,omitempty"`
 }
 
-func prOutOf(pr github.PR) prOut {
+func prOutOf(pr forge.PR) prOut {
 	out := prOut{Number: pr.Number, Title: pr.Title, State: pr.State, Draft: pr.Draft, Branch: pr.HeadRef, Base: pr.BaseRef, Author: pr.Author,
 		Checks: pr.Checks, FailingChecks: pr.ChecksSummary.Failed(), BlockedByChecks: pr.ChecksSummary.Blocking(),
 		Review: pr.ReviewDecision, Mergeable: pr.MergeState, Unresolved: pr.Threads, Comments: pr.Comments, URL: pr.URL,
@@ -561,7 +565,7 @@ func prOutOf(pr github.PR) prOut {
 	return out
 }
 
-func prDetailOf(d github.Detail, basePermission string) any {
+func prDetailOf(d forge.Detail, basePermission string) any {
 	type commentOut struct {
 		Author string `json:"author"`
 		Body   string `json:"body"`
@@ -660,7 +664,8 @@ func (a *App) focus(sc toolScope, space, worktree, agentRef string, pr int) (any
 		a.apply(now, core.OpenWorktree{ID: wt.ID})
 		if pr > 0 {
 			a.apply(now, core.OpenPR{WorktreeID: wt.ID, Number: pr})
-			return fmt.Sprintf("Showing pull request #%d.", pr), nil
+			w := a.spaceWords(sp.ID)
+			return "Showing " + w.PR + " " + w.Ref(pr) + ".", nil
 		}
 		return "Showing " + sp.Name + "/" + wt.Branch + ".", nil
 	case space != "":
@@ -906,6 +911,14 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if err != nil {
 			return row, err
 		}
+		if continues {
+			if err := picksWithConversation(p); err != nil {
+				return row, err
+			}
+		}
+		if err := budgetParam(p); err != nil {
+			return row, err
+		}
 		if use, ok := a.stagedUse(sc, cmp.Or(p[core.ParamSpaceRepo], p["space"])); ok {
 			if continues {
 				return row, errContinueWorkIn
@@ -946,6 +959,12 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			return row, fmt.Errorf("unknown mode %q", p["mode"])
 		}
 		if err := core.CheckEffort(p["effort"]); err != nil {
+			return row, err
+		}
+		if err := a.startPicks(sp, p); err != nil {
+			return row, err
+		}
+		if err := a.startBudget(sp, p); err != nil {
 			return row, err
 		}
 		images, err := a.rowImages(sc, p[core.ParamImages])
@@ -1230,12 +1249,14 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			return row, errors.New("number is required")
 		}
 		p["space"] = string(sp.ID)
-		row.Title = fmt.Sprintf("Merge #%d", n)
+		w := a.spaceWords(sp.ID)
+		putWords(p, w)
+		row.Title = "Merge " + w.Ref(n)
 		row.Detail = sp.Name + " · squash"
 		switch p["auto_merge"] {
 		case "":
 		case "off":
-			row.Title, row.Verb, row.Detail = fmt.Sprintf("Disable Auto-Merge on #%d", n), "Disable Auto-Merge", sp.Name+" · it stays open"
+			row.Title, row.Verb, row.Detail = "Disable Auto-Merge on "+w.Ref(n), "Disable Auto-Merge", sp.Name+" · it stays open"
 			return row, nil
 		default:
 			return row, errors.New(`auto_merge is "off", or left out to merge`)
@@ -1282,18 +1303,20 @@ func (a *App) requestReviewRow(sc toolScope, row core.ApprovalItem, p map[string
 		return row, err
 	}
 	n, _ := strconv.Atoi(p["number"])
+	w := a.spaceWords(sp.ID)
 	if n <= 0 {
-		return row, errors.New("number is required: the pull request to ask about")
+		return row, errors.New("number is required: the " + w.PR + " to ask about")
 	}
 	if len(sp.Worktrees) == 0 {
 		return row, errors.New("the space has no worktree")
 	}
 	p["space"] = string(sp.ID)
+	putWords(p, w)
 	var logins []string
 	if raw := p[core.ParamReviewers]; strings.HasPrefix(raw, "[") {
 		var list []string
 		if err := json.Unmarshal([]byte(raw), &list); err != nil {
-			return row, errors.New("reviewers is a list of GitHub logins")
+			return row, errors.New("reviewers is a list of " + w.Site + " logins")
 		}
 		logins = core.SplitLogins(strings.Join(list, ","))
 	} else {
@@ -1302,14 +1325,14 @@ func (a *App) requestReviewRow(sc toolScope, row core.ApprovalItem, p map[string
 	d, loaded := a.PRDetail(sp.Worktrees[0].ID, n)
 	if len(logins) == 0 {
 		if !loaded {
-			return row, fmt.Errorf("reviewers is required: bento hasn't read #%d yet; get_pull_request lists who reviewed it", n)
+			return row, fmt.Errorf("reviewers is required: bento hasn't read %s yet; get_pull_request lists who reviewed it", w.Ref(n))
 		}
-		logins = github.ThreadAuthors(d, a.answeredThreads(sc, sp.ID, n))
+		logins = forge.ThreadAuthors(d, a.answeredThreads(sc, sp.ID, n))
 		if len(logins) == 0 {
-			logins = github.PastReviewers(d)
+			logins = forge.PastReviewers(d)
 		}
 		if len(logins) == 0 {
-			return row, fmt.Errorf("nobody reviewed #%d yet: name the reviewers to ask", n)
+			return row, fmt.Errorf("nobody reviewed %s yet: name the reviewers to ask", w.Ref(n))
 		}
 	}
 	p[core.ParamReviewers] = strings.Join(logins, ", ")
@@ -1317,10 +1340,10 @@ func (a *App) requestReviewRow(sc toolScope, row core.ApprovalItem, p map[string
 		p[core.CommentParamRepo] = repo.String()
 	}
 	row.Title = core.RequestReviewTitle(logins)
-	row.Detail = fmt.Sprintf("#%d · %s", n, sp.Name)
+	row.Detail = w.Ref(n) + " · " + sp.Name
 	if loaded {
 		p["title"] = d.PR.Title
-		row.Detail = fmt.Sprintf("#%d %s · %s", n, d.PR.Title, sp.Name)
+		row.Detail = w.Ref(n) + " " + d.PR.Title + " · " + sp.Name
 	}
 	row.Editable = []string{core.ParamReviewers}
 	place, err := a.prPlace(sc, sp, n)
@@ -1354,7 +1377,7 @@ func (a *App) answeredThreads(sc toolScope, space core.ID, n int) []string {
 	return out
 }
 
-func mergeMethodOf(info github.RepoInfo) string {
+func mergeMethodOf(info forge.RepoInfo) string {
 	allowed := map[string]bool{"MERGE": info.MergeAllowed, "SQUASH": info.SquashAllowed, "REBASE": info.RebaseAllowed}
 	switch {
 	case allowed[info.DefaultMergeMethod]:
@@ -1478,7 +1501,7 @@ func worktreeStart(p map[string]string, continues bool) (string, error) {
 	}
 	if start == core.StartNone {
 		var given []string
-		for _, k := range []string{"prompt", core.ParamImages, "mode", "effort", "title"} {
+		for _, k := range []string{"prompt", core.ParamImages, "mode", "effort", "agent", "model", "budget", "title"} {
 			if strings.TrimSpace(p[k]) != "" {
 				given = append(given, k)
 			}
@@ -1825,13 +1848,13 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		}
 		run(cmds...)
 	case core.KindComment:
-		a.executeComment(it, in["pushed"], postDone(done))
+		a.executeComment(it, in["pushed"], postDone(it, done))
 	case core.KindRequestReview:
 		a.executeRequestReview(it, done)
 	case core.KindReview:
 		a.executeReview(it, done)
 	case core.KindReply:
-		a.executeReply(it, in["pushed"], postDone(done))
+		a.executeReply(it, in["pushed"], postDone(it, done))
 	case core.KindMergePR:
 		sp, ok := a.State.Space(core.ID(p["space"]))
 		if !ok || len(sp.Worktrees) == 0 {
@@ -1889,7 +1912,7 @@ func (a *App) createRowWorktree(now time.Time, sp core.Space, p map[string]strin
 	}
 	pr, _ := strconv.Atoi(p["pull_request"])
 	issue := ""
-	if l, err := github.ParseLink(p["issue"]); err == nil && l.Number > 0 {
+	if l, err := a.parseLink(p["issue"]); err == nil && l.Number > 0 {
 		issue = l.String()
 	}
 	a.pendWorktree(now, sp, p, done)
@@ -1897,9 +1920,10 @@ func (a *App) createRowWorktree(now time.Time, sp core.Space, p map[string]strin
 	if p[core.ParamStart] == core.StartNone {
 		tab = core.PaneShell
 	}
+	budget, unlimited := core.StartBudgetOf(p["budget"])
 	if err := a.Dispatch(now, core.NewWorktree{SpaceID: sp.ID, Branch: p["branch"], Base: p["base"], PullRequest: pr, Remote: p["remote"], Repo: p["repo"],
 		Head: p[core.ParamPRHead], HeadRepo: p[core.ParamPRHeadRepo], Issue: issue, Existing: p[core.ParamExisting] != "",
-		Parent: a.liveParent(sp, p), Effort: p["effort"], Tab: tab}); err != nil {
+		Parent: a.liveParent(sp, p), Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited, Tab: tab}); err != nil {
 		delete(a.conc.worktrees, key)
 		a.worktreeFailFacts(sp, strings.TrimSpace(p["branch"]), err, done)
 	}
@@ -2024,7 +2048,8 @@ func (a *App) startInWorktree(now time.Time, sp core.Space, p map[string]string,
 		}
 	}
 	a.pendWorktree(now, sp, p, done)
-	if err := a.Dispatch(now, core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Background: true, Effort: p["effort"]}); err != nil {
+	budget, unlimited := core.StartBudgetOf(p["budget"])
+	if err := a.Dispatch(now, core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Background: true, Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited}); err != nil {
 		a.createFailedFor(sp.ID, branch, err)
 	}
 }

@@ -77,8 +77,8 @@ func (p gitPlace) pin(rows []core.ApprovalItem, noun string) {
 	}
 }
 
-func stepNoun(k core.ApprovalKind) string {
-	switch k {
+func stepNoun(it core.ApprovalItem) string {
+	switch it.Kind {
 	case core.KindCommit:
 		return "this commit"
 	case core.KindPush:
@@ -86,7 +86,7 @@ func stepNoun(k core.ApprovalKind) string {
 	case core.KindPull:
 		return "this pull"
 	case core.KindOpenPR:
-		return "this pull request opens"
+		return "this " + it.PRWords().PR() + " opens"
 	}
 	return "this step"
 }

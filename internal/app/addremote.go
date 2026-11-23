@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 type remoteReads struct {
@@ -84,7 +83,7 @@ func (a *App) addRemoteByHand(ev core.AddRemoteRequested) {
 		}
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Remote " + ev.Name + " not added", Body: body, SpaceID: sp.ID}})
 	}
-	l, err := github.ParseLink(ev.Remote)
+	l, err := a.parseLink(ev.Remote)
 	if err != nil {
 		failed(fmt.Errorf("repository: %w", err), "")
 		return

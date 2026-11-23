@@ -151,7 +151,7 @@ func (u *Kit) TooltipBox(gtx layout.Context, id string, anchor image.Point, plac
 	}
 	op.Offset(off).Add(gtx.Ops)
 	box.Add(gtx.Ops)
-	op.Defer(gtx.Ops, at.Stop())
+	Defer(gtx, at.Stop())
 }
 
 type TipProbe struct {

@@ -17,6 +17,7 @@ import (
 	"gioui.org/widget/material"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -547,7 +548,7 @@ func (u *UI) ShellNoteField(gtx layout.Context, pane core.ID, news *core.ShellNe
 	children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ChordButtonSized(gtx, &n.send, "shell-note-send:"+id, label, "⌘↩", true, kit.ButtonSmall)
+				return u.ChordButtonSized(gtx, &n.send, "shell-note-send:"+id, label, keymap.Spell("⌘↩"), true, kit.ButtonSmall)
 			}),
 			kit.Hspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -579,7 +580,7 @@ func (u *UI) shellNoteEditor(gtx layout.Context, n *shellNote, id string) layout
 func (u *UI) shellNoteKeys(gtx layout.Context, pane core.ID, news *core.ShellNews) {
 	n := u.shellNoteOf(pane)
 	filters := []event.Filter{
-		key.Filter{Focus: &n.ed, Name: key.NameReturn, Required: key.ModShortcut},
+		key.Filter{Focus: &n.ed, Name: key.NameReturn, Required: keymap.Shortcut()},
 		key.Filter{Focus: &n.ed, Name: key.NameEscape},
 	}
 	for {

@@ -102,6 +102,8 @@ func (r *Recorder) endIfOver(now time.Time) {
 	}
 }
 
+func SpreadOf(d []time.Duration) Spread { return spread(d) }
+
 func spread(d []time.Duration) Spread {
 	if len(d) == 0 {
 		return Spread{}

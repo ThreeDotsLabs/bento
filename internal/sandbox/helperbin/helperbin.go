@@ -1,10 +1,12 @@
 package helperbin
 
 import (
+	"archive/tar"
 	"bytes"
 	"embed"
 	"errors"
 	"fmt"
+	"path"
 	"path/filepath"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -48,7 +50,7 @@ func InstallBinary(fsys files.FS, dir, arch string, b []byte) (string, error) {
 	if err := fsys.MkdirAll(folder, 0o755); err != nil {
 		return "", err
 	}
-	path := filepath.Join(folder, "bento-agent")
+	path := filepath.Join(folder, Name)
 	if cur, err := fsys.ReadFile(path); err != nil || !bytes.Equal(cur, b) {
 		tmp := path + ".tmp"
 		if err := fsys.WriteFile(tmp, b, 0o755); err != nil {
@@ -69,4 +71,42 @@ func InstallBinary(fsys files.FS, dir, arch string, b []byte) (string, error) {
 		}
 	}
 	return folder, nil
+}
+
+const Name = "bento-agent"
+
+func Archive(root string, bin []byte, dirs ...string) ([]byte, error) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	write := func(h *tar.Header, body []byte) error {
+		h.Name = path.Join(root, h.Name)
+		if h.Typeflag == tar.TypeDir {
+			h.Name += "/"
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		_, err := tw.Write(body)
+		return err
+	}
+	if err := write(&tar.Header{Typeflag: tar.TypeDir, Mode: 0o755}, nil); err != nil {
+		return nil, err
+	}
+	if err := write(&tar.Header{Name: Name, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(bin))}, bin); err != nil {
+		return nil, err
+	}
+	for _, s := range Shims {
+		if err := write(&tar.Header{Name: s, Typeflag: tar.TypeSymlink, Linkname: Name, Mode: 0o777}, nil); err != nil {
+			return nil, err
+		}
+	}
+	for _, d := range dirs {
+		if err := write(&tar.Header{Name: d, Typeflag: tar.TypeDir, Mode: 0o755}, nil); err != nil {
+			return nil, err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }

@@ -304,6 +304,7 @@ func renames(old, new string) string { return "to rename the account " + old + "
 
 func (s *State) rowClause(it ApprovalItem) clause {
 	n := func(verb, one, many string) clause { return clause{verb: verb, one: one, many: many, n: 1} }
+	w := it.PRWords()
 	var cl clause
 	switch {
 	case it.Kind == KindChangeSetting:
@@ -339,10 +340,10 @@ func (s *State) rowClause(it ApprovalItem) clause {
 		}
 	case KindReply, KindComment:
 		cl = n("post", "a comment", "%d comments")
-		cl.where, cl.asWhom = "on GitHub", true
+		cl.where, cl.asWhom = "on "+w.SiteName(), true
 	case KindReview:
 		cl = n("post", "a review", "%d reviews")
-		cl.where, cl.asWhom = "on GitHub", true
+		cl.where, cl.asWhom = "on "+w.SiteName(), true
 	case KindCommit:
 		cl = clause{verb: "commit"}
 	case KindPull:
@@ -353,12 +354,12 @@ func (s *State) rowClause(it ApprovalItem) clause {
 			cl.verb = "force push"
 		}
 	case KindOpenPR:
-		cl = clause{verb: "open", one: "a pull request", many: "%d pull requests", asWhom: true}
+		cl = clause{verb: "open", one: "a " + w.PR(), many: "%d " + w.PRs(), asWhom: true}
 	case KindShipReply:
 		cl = clause{verb: "reply", asWhom: true}
 	case KindMergeOn:
 		if MergeWhen(it.Param("when")) == MergeLeave {
-			cl = clause{verb: "leave", one: "the pull request open", many: "the pull requests open"}
+			cl = clause{verb: "leave", one: "the " + w.PR() + " open", many: "the " + w.PRs() + " open"}
 		} else {
 			cl = clause{verb: "merge", asWhom: true}
 		}
@@ -377,7 +378,7 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindSetBudget:
 		cl = n("change", "a budget", "%d budgets")
 	case KindMergePR:
-		cl = n("merge", "a pull request", "%d pull requests")
+		cl = n("merge", "a "+w.PR(), "%d "+w.PRs())
 		cl.asWhom = true
 	case KindRequestReview:
 		cl = n("re-request", "a review", "%d reviews")
@@ -411,7 +412,7 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindRewriteCommits:
 		cl = n("rewrite", "commits", "commits in %d places")
 	case KindUpdatePR:
-		cl = n("update", "a pull request", "%d pull requests")
+		cl = n("update", "a "+w.PR(), "%d "+w.PRs())
 		cl.asWhom = true
 	case KindOpenTab:
 		cl = n("open", "a tab", "%d tabs")
@@ -564,6 +565,12 @@ func ItemWord(it ApprovalItem) string {
 	}
 	if it.Kind == KindPush && it.Step != nil && it.Step.Force {
 		return "Force push"
+	}
+	switch it.Kind {
+	case KindOpenPR:
+		return "Open " + it.PRWords().Short()
+	case KindUpdatePR:
+		return "Update " + it.PRWords().Short()
 	}
 	return it.Kind.Word()
 }

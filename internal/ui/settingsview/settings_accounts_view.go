@@ -278,11 +278,9 @@ func (u *SettingsView) accountDetail(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	if p.signInAgain.Clicked(gtx) && u.AccountsSrc() != nil && !u.HeldInProposal() {
-		if a.BrowserSignIn() && u.SignInTabsSet() {
+		if a.BrowserSignIn() && u.SignInsSet() {
 			if err := u.dispatchNow(core.SignInAgain{AccountID: a.ID}); err != nil {
 				p.err = err.Error()
-			} else {
-				u.stepAsideForSignIn()
 			}
 		} else {
 			p.replacing = true

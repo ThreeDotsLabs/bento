@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/github"
@@ -30,12 +31,15 @@ type World struct {
 
 	Git    git.Opener
 	GitHub GitHubConfig
+	Forges ForgeConfig
 
 	StartTerminal   TerminalStarter
 	Agents          agents.Runner
 	StartCodex      func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
 	StartController func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
 	NewEmulator     NewEmulator
+	MemoryPressure  func() string
+	KeepAwake       int
 	ExtraEnv        []string
 	UserSettings    string
 	OldHookFiles    []string
@@ -44,6 +48,7 @@ type World struct {
 	AdoptEnv        func(env []string)
 	ContinueGrace   time.Duration
 	SessionExists   func(kind core.AgentKind, sessionID string) bool
+	StopProgram     func(pid int) error
 	PickedProgram   func(word string) string
 	FindProgram     func(word string) string
 	AgentProgram    func(command string) string
@@ -83,6 +88,7 @@ type World struct {
 	GoodFilesDir        string
 	OutputDir           string
 	ConciergeDir        string
+	PluginDir           string
 	ReuseDir            string
 	PushLog             *PushLog
 	RemoveLog           *LineLog
@@ -109,6 +115,7 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 		ScratchDir:          in("scratches"),
 		LSPDir:              in("lsp"),
 		ConciergeDir:        in("concierge"),
+		PluginDir:           in("claude-plugin"),
 		UserSettings:        in("claude", "settings.json"),
 		Trash:               rootTrash{dir: in("trash"), fsys: fsys},
 		SessionExists:       func(core.AgentKind, string) bool { return true },
@@ -137,7 +144,7 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 	w.Sandbox.Load = func() float64 { return 0 }
 	w.Sandbox.OnPower = func() bool { return true }
 	w.GitHub.Keychain = github.Keychain{Files: fsys, Dir: in("github")}
-	w.GitHub.FindToken = func(string) (string, github.TokenSource) { return "", "" }
+	w.GitHub.FindToken = func(string) (string, forge.TokenSource) { return "", "" }
 	return w
 }
 

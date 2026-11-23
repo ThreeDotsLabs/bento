@@ -29,14 +29,14 @@ var issueSteps = map[int][]string{
 		Said("The template formats the order's time as stored, in UTC."),
 	},
 	49: {
-		Did("Bash(gh issue view 49)"), Then("Carts left for 30 days are never cleaned up (#49) · sam"),
+		Did("Bash(gh issue view 49)"), Then("Old carts are never cleaned up (#49) · sam"),
 		More("The carts table has 2.1 million rows; most are months old."), "",
 		Did("Read(cart/store.go)"), Then("Read 140 lines (ctrl+o to expand)"), "",
 		Did(`Search(pattern: "UpdatedAt", path: "cart")`), Then("Found 4 files (ctrl+o to expand)"), "",
 		Said("Nothing removes a cart; its updated time is kept."),
 	},
 	50: {
-		Did("Bash(gh issue view 50)"), Then("The invoice PDF cuts long product names (#50) · dana"),
+		Did("Bash(gh issue view 50)"), Then("The invoice PDF cuts long names (#50) · dana"),
 		More("\"Organic dark chocolate with sea salt and…\" ends at the column."), "",
 		Did("Read(invoice/pdf.go)"), Then("Read 210 lines (ctrl+o to expand)"), "",
 		Did("Update(invoice/pdf.go)"), Then("Updated invoice/pdf.go with 7 additions and 1 removal"), "",
@@ -62,7 +62,7 @@ var (
 
 var issueDone = map[int]string{
 	47: "Search folds accents now: \"creme\" finds \"Crème brûlée\".",
-	48: "Order emails say the time in the customer's timezone.",
+	48: "Order emails say the time in the shop's timezone, Europe/Warsaw.",
 	49: "Carts untouched for 30 days are deleted each night.",
 	50: "Long names wrap onto a second line in the invoice.",
 	51: "A guest's wishlist joins the account's on login.",

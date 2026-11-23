@@ -269,6 +269,8 @@ func convertKeysym(s C.xkb_keysym_t) (key.Name, bool) {
 		n = key.NameDeleteBackward
 	case C.XKB_KEY_Delete:
 		n = key.NameDeleteForward
+	case C.XKB_KEY_Insert:
+		n = "Insert" // bento: JetBrains' Alt+Insert (New…)
 	case C.XKB_KEY_Page_Up:
 		n = key.NamePageUp
 	case C.XKB_KEY_Page_Down:
@@ -345,8 +347,7 @@ func convertKeysym(s C.xkb_keysym_t) (key.Name, bool) {
 	case C.XKB_KEY_KP_Begin:
 		n = key.NameHome
 	case C.XKB_KEY_KP_Insert:
-		// not supported
-		return "", false
+		n = "Insert"
 	case C.XKB_KEY_KP_Delete:
 		n = key.NameDeleteForward
 	case C.XKB_KEY_KP_Multiply:

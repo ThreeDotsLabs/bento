@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -111,7 +110,7 @@ type paneMCP struct {
 func (a *App) mcpRT() *mcpRuntime {
 	r := &a.mcpx
 	r.once.Do(func() {
-		var store mcp.Store = mcp.NewCachedStore(keychainMCP{progs: a.programs()})
+		var store mcp.Store = mcp.NewCachedStore(storedMCP{store: a.secrets()})
 		if a.MCPServers.Store != nil {
 			store = a.MCPServers.Store
 		}
@@ -1630,34 +1629,29 @@ func (a *App) ReadMCPCalls(worktree core.ID, done func([]mcp.Entry, error)) {
 
 func (a *App) MCPTools(url string) []mcp.Tool { return a.mcpRT().tools.Of(url) }
 
-type keychainMCP struct{ progs Programs }
+type storedMCP struct{ store secretStore }
 
-func (k keychainMCP) Get(url string) (mcp.Credential, bool, error) {
-	out, _, err := k.progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", mcp.KeychainService, "-a", url, "-w"}})
-	if err != nil {
+func (k storedMCP) Get(url string) (mcp.Credential, bool, error) {
+	v, err := k.store.find(mcp.KeychainService, url)
+	if errors.Is(err, errNoSecret) {
 		return mcp.Credential{}, false, nil
 	}
+	if err != nil {
+		return mcp.Credential{}, false, err
+	}
 	var c mcp.Credential
-	if err := json.Unmarshal([]byte(strings.TrimSpace(string(out))), &c); err != nil {
-		return mcp.Credential{}, false, fmt.Errorf("the Keychain's %s item for %s doesn't read", mcp.KeychainService, url)
+	if err := json.Unmarshal([]byte(strings.TrimSpace(v)), &c); err != nil {
+		return mcp.Credential{}, false, fmt.Errorf("the %s item %s for %s doesn't read", k.store.where(), mcp.KeychainService, url)
 	}
 	return c, true, nil
 }
 
-func (k keychainMCP) Set(url string, c mcp.Credential) error {
+func (k storedMCP) Set(url string, c mcp.Credential) error {
 	if c.Zero() {
-		err := k.progs.Command(context.Background(), "security", "delete-generic-password", "-s", mcp.KeychainService, "-a", url).Run()
-		if exited(err) {
-			return nil
-		}
-		return err
+		return k.store.remove(mcp.KeychainService, url)
 	}
 	b, _ := json.Marshal(c)
-	cmd := k.progs.Command(context.Background(), "security", "add-generic-password", "-U", "-s", mcp.KeychainService, "-a", url, "-w", string(b))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.New("the Keychain refused it: " + strings.TrimSpace(string(out)))
-	}
-	return nil
+	return k.store.add(mcp.KeychainService, url, string(b))
 }
 
 type githubStore struct {

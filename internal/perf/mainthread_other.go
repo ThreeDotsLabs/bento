@@ -2,4 +2,4 @@
 
 package perf
 
-func NewMainThread() MainThread { return nil }
+func NewMainThread() LoopProbe { return &WindowLoop{} }

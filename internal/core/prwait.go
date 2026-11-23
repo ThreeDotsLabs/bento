@@ -15,6 +15,7 @@ type PRWait struct {
 	ChecksUnread string
 	Weak         []string
 	Head         string
+	PRWords      PRWords
 }
 
 type PRHandled struct {
@@ -36,6 +37,7 @@ type PRNeed struct {
 	News              string
 	ChecksUnread      string
 	Head              string
+	PRWords           PRWords
 	Approved, Written bool
 }
 
@@ -51,7 +53,7 @@ func (n PRNeed) Words() string {
 	if n.News != "" {
 		parts = append(parts, n.News)
 	}
-	return fmt.Sprintf("#%d: %s", n.Number, strings.Join(parts, " · "))
+	return n.PRWords.Ref(n.Number) + ": " + strings.Join(parts, " · ")
 }
 
 func (n PRNeed) checksWords() string {
@@ -224,7 +226,7 @@ func (s *State) prNeedRaw(wt *Worktree) (PRNeed, bool) {
 }
 
 func (s *State) PRNeedOfKey(k PRKey, w PRWait) (PRNeed, bool) {
-	n := PRNeed{Number: w.Number, Title: w.Title, Failed: w.Failed, Weak: w.Weak, ChecksUnread: w.ChecksUnread, Head: w.Head}
+	n := PRNeed{Number: w.Number, Title: w.Title, Failed: w.Failed, Weak: w.Weak, ChecksUnread: w.ChecksUnread, Head: w.Head, PRWords: w.PRWords}
 	if news, ok := s.NewsOf(k); ok {
 		n.News = news.NeedText()
 		n.Approved, n.Written = news.Verdict()

@@ -130,7 +130,7 @@ func (s *State) AppendDeck(out []DeckCard) []DeckCard {
 	o := &s.Overview
 	for i := range s.Agents {
 		ag := &s.Agents[i]
-		if o.Space != "" && ag.SpaceID != o.Space || slices.Contains(o.Hidden, ag.PaneID) {
+		if !o.ShowsSpace(ag.SpaceID) || slices.Contains(o.Hidden, ag.PaneID) {
 			continue
 		}
 		if t := s.TurnOf(ag); t.Kind != TurnNone {
@@ -154,7 +154,7 @@ func (s *State) appendShellCards(out []DeckCard) []DeckCard {
 	o := &s.Overview
 	for i := range s.Spaces {
 		sp := &s.Spaces[i]
-		if o.Space != "" && sp.ID != o.Space {
+		if !o.ShowsSpace(sp.ID) {
 			continue
 		}
 		for j := range sp.Worktrees {

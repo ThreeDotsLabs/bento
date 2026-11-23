@@ -7,12 +7,12 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func conversationCount(d github.Detail) int {
+func conversationCount(d forge.Detail) int {
 	n := len(d.Threads)
 	for _, e := range d.Events {
 		if e.Kind == "IssueComment" {
@@ -32,7 +32,7 @@ const (
 	navFiles
 )
 
-func (u *ShipView) prNavPair(gtx layout.Context, id string, conversation, files *widget.Clickable, d github.Detail, filesN int, on int) layout.Dimensions {
+func (u *ShipView) prNavPair(gtx layout.Context, id string, conversation, files *widget.Clickable, d forge.Detail, filesN int, on int) layout.Dimensions {
 	conv := fmt.Sprintf("Conversation %d", conversationCount(d))
 	fl := "Files"
 	if filesN > 0 {
@@ -42,7 +42,7 @@ func (u *ShipView) prNavPair(gtx layout.Context, id string, conversation, files 
 	return u.SegmentedTips(gtx, kit.ButtonSmall, id, []*widget.Clickable{conversation, files}, []string{conv, fl}, []string{"conversation", "files"}, []string{tips[0], tips[3]}, on)
 }
 
-func prNavTips(d github.Detail, files int) []string {
+func prNavTips(d forge.Detail, files int) []string {
 	tips := []string{
 		kit.Plural(conversationCount(d), "review thread, comment or review with words", "review threads, comments and reviews with words"),
 		kit.Plural(len(d.Commits), "commit", "commits") + " on the pull request",
@@ -74,7 +74,7 @@ func (u *ShipView) showPRFiles(gtx layout.Context, wt core.Worktree) {
 	}
 }
 
-func prTitleOf(d github.Detail, pr github.PR) string {
+func prTitleOf(d forge.Detail, pr forge.PR) string {
 	if d.PR.Title != "" {
 		return d.PR.Title
 	}

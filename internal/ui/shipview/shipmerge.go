@@ -11,8 +11,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -27,6 +27,7 @@ type shipMergeState struct {
 	signIn, retry widget.Clickable
 	moreCommits   widget.Clickable
 	allCommits    bool
+	squash        widget.Bool
 	prSum         prSumCache
 	prDots        prDotsCache
 }
@@ -34,6 +35,7 @@ type shipMergeState struct {
 type mergeText struct {
 	Title, message widget.Editor
 	src, sent      struct{ title, message string }
+	site           string
 }
 
 type prSumCache struct {
@@ -72,10 +74,11 @@ type shipMergeFacts struct {
 	it        core.ApprovalItem
 	facts     core.MergeFacts
 	n         int
-	d         github.Detail
+	d         forge.Detail
 	read      bool
-	status    github.DetailRead
+	status    forge.DetailRead
 	signedOut bool
+	host      forge.HostView
 	method    string
 	when      core.MergeWhen
 	base      string
@@ -89,10 +92,11 @@ func (u *ShipView) shipMergeFactsOf(c *ShipCtx, it core.ApprovalItem) shipMergeF
 	}
 	m.base = kit.CmpOr(m.facts.Base, shipBase(c.Card))
 	m.n = c.Card.ShipPR()
+	m.host = u.HostOf(c.Wt.ID)
 	if u.Pulls() == nil {
 		return m
 	}
-	m.signedOut = !u.Pulls().GitHubAuth().LoggedIn
+	m.signedOut = !u.HostAuthOf(c.Wt.ID).LoggedIn
 	if m.n > 0 && !m.signedOut {
 		m.d, m.read = u.Pulls().PRDetail(c.Wt.ID, m.n)
 		m.read = m.read && m.d.PR.Number == m.n
@@ -104,15 +108,15 @@ func (u *ShipView) shipMergeFactsOf(c *ShipCtx, it core.ApprovalItem) shipMergeF
 	return m
 }
 
-func (u *ShipView) shipCommitText(c *ShipCtx, m shipMergeFacts) (text github.CommitText, source string, ok bool) {
+func (u *ShipView) shipCommitText(c *ShipCtx, m shipMergeFacts) (text forge.CommitText, source string, ok bool) {
 	it := m.it
 	if m.method == "REBASE" {
-		return github.CommitText{}, "", false
+		return forge.CommitText{}, "", false
 	}
 	if it.MergeTextEdited() {
-		return github.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, "Edited by you", true
+		return forge.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, "Edited by you", true
 	}
-	var info github.RepoInfo
+	var info forge.RepoInfo
 	if u.Pulls() != nil {
 		if list, ok := u.Pulls().PullRequests(c.Wt.ID); ok {
 			info = list.Info
@@ -120,20 +124,20 @@ func (u *ShipView) shipCommitText(c *ShipCtx, m shipMergeFacts) (text github.Com
 	}
 	if m.read {
 		if t, ok := m.d.CommitTextFor(m.method); ok && t.Headline != "" {
-			return t, mergeTextSource(info, m.method), true
+			return t, mergeTextSourceOn(m.host.Words.Site, info, m.method), true
 		}
 	}
 	if it.Param("title") != "" {
-		return github.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, mergeTextSource(info, m.method), true
+		return forge.CommitText{Headline: it.Param("title"), Body: it.Param("body")}, mergeTextSourceOn(m.host.Words.Site, info, m.method), true
 	}
 	if m.n > 0 {
 		title := u.prTitleOf(c.Wt.ID, m.n)
 		if title == "" && shipPRTitle(c.Card) == "" {
-			return github.CommitText{}, mergeTextSource(info, m.method) + ", not read now", true
+			return forge.CommitText{}, mergeTextSourceOn(m.host.Words.Site, info, m.method) + ", not read now", true
 		}
-		return shipPredictedText(c, info, m, title), mergeTextSource(info, m.method) + ", not read now", true
+		return shipPredictedText(c, info, m, title), mergeTextSourceOn(m.host.Words.Site, info, m.method) + ", not read now", true
 	}
-	return shipPredictedText(c, info, m, ""), mergeTextSource(info, m.method) + ", once the pull request is open", true
+	return shipPredictedText(c, info, m, ""), mergeTextSourceOn(m.host.Words.Site, info, m.method) + ", once the " + m.host.Words.PR + " is open", true
 }
 
 func (u *ShipView) prTitleOf(wt core.ID, n int) string {
@@ -149,7 +153,7 @@ func (u *ShipView) prTitleOf(wt core.ID, n int) string {
 	return ""
 }
 
-func shipPredictedText(c *ShipCtx, info github.RepoInfo, m shipMergeFacts, title string) github.CommitText {
+func shipPredictedText(c *ShipCtx, info forge.RepoInfo, m shipMergeFacts, title string) forge.CommitText {
 	title = uiview.FirstLineOf(kit.CmpOr(shipPRTitle(c.Card), title))
 	number := "#N"
 	if m.n > 0 {
@@ -169,13 +173,13 @@ func shipPredictedText(c *ShipCtx, info github.RepoInfo, m shipMergeFacts, title
 	}
 	if m.method == "MERGE" {
 		head := shipTarget(c.Card)
-		t := github.CommitText{Headline: "Merge pull request " + number + " from " + head, Body: title}
+		t := forge.CommitText{Headline: "Merge pull request " + number + " from " + head, Body: title}
 		if info.MergeMessage == "PR_BODY" {
 			t.Body = body
 		}
 		return t
 	}
-	t := github.CommitText{Headline: strings.TrimSpace(title + " (" + number + ")")}
+	t := forge.CommitText{Headline: strings.TrimSpace(title + " (" + number + ")")}
 	switch {
 	case info.SquashMessage == "PR_BODY":
 		t.Body = body
@@ -232,7 +236,11 @@ func (u *ShipView) shipMergeClicks(gtx layout.Context, c *ShipCtx, m shipMergeFa
 		}
 	}
 	if ms.signIn.Clicked(gtx) {
-		u.Sink().Push(core.GitHubLogin{})
+		if uiview.OnGitHub(m.host.Words) {
+			u.Sink().Push(core.GitHubLogin{})
+		} else {
+			u.OpenGitLabSignIn()
+		}
 	}
 	if ms.retry.Clicked(gtx) {
 		u.Sink().Push(core.RefreshPRs{WorktreeID: c.Wt.ID})
@@ -292,10 +300,13 @@ func (u *ShipView) shipMergeBox(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 	} else {
 		section("On " + m.base)
 		add(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Rebase and merge writes no commit of its own: each commit goes onto "+m.base+" with its own message.")
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, noCommitWords(m.host, m.base))
 			l.MaxLines = 2
 			return u.Area("ship:merge:rebase", l.Layout)(gtx)
 		})
+		if picks, _ := m.host.Can(forge.CanPickMethod); !picks {
+			part = append(part, u.shipProjectLines(gtx, c, m, ms)...)
+		}
 	}
 	end("commit")
 
@@ -307,7 +318,7 @@ func (u *ShipView) shipMergeBox(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 		gap()
 		add(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Area("ship:merge:stack", u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, fmt.Sprintf("It merges with the %s below it in its stack:", kit.Plural(StackBelow(m.d), "pull request", "pull requests"))).Layout)),
+				layout.Rigid(u.Area("ship:merge:stack", u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, fmt.Sprintf("It merges with the %s below it in its stack:", kit.Plural(StackBelow(m.d), m.host.Words.PR, m.host.Words.PRs))).Layout)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return stackRows(u, gtx, m.d) }),
 			)
 		})
@@ -330,10 +341,11 @@ func (u *ShipView) shipMergeBox(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 }
 
 func (u *ShipView) shipProposedStanding(gtx layout.Context, c *ShipCtx, m shipMergeFacts, ms *shipMergeState) []layout.FlexChild {
-	head, later := "Once the pull request is open", " · they run after the push"
-	branch := github.Step{State: github.StepInfo, Name: "Branch", Detail: "compared with " + m.base + " once the pull request is open"}
+	w := m.host.Words
+	head, later := "Once the "+w.PR+" is open", " · they run after the push"
+	branch := forge.Step{State: forge.StepInfo, Name: "Branch", Detail: "compared with " + m.base + " once the " + w.PR + " is open"}
 	if m.n > 0 {
-		head, later = fmt.Sprintf("#%d, as read when the card was staged", m.n), " · not read now"
+		head, later = w.Ref(m.n)+", as read when the card was staged", " · not read now"
 		branch.Detail = "not read now"
 	}
 	var reviews, checks []string
@@ -348,13 +360,13 @@ func (u *ShipView) shipProposedStanding(gtx layout.Context, c *ShipCtx, m shipMe
 	if len(m.facts.Required) > 0 {
 		line = head + ": it waits for " + strings.Join(m.facts.Required, " and ")
 	}
-	review := github.Step{State: github.StepInfo, Name: "Review", Detail: "not required on " + m.base}
+	review := forge.Step{State: forge.StepInfo, Name: "Review", Detail: "not required on " + m.base}
 	if len(reviews) > 0 {
-		review = github.Step{State: github.StepTodo, Name: "Review", Detail: strings.Join(reviews, ", ") + " required on " + m.base}
+		review = forge.Step{State: forge.StepTodo, Name: "Review", Detail: strings.Join(reviews, ", ") + " required on " + m.base}
 	}
-	chk := github.Step{State: github.StepInfo, Name: "Checks", Detail: "none required on " + m.base + later}
+	chk := forge.Step{State: forge.StepInfo, Name: "Checks", Detail: "none required on " + m.base + later}
 	if len(checks) > 0 {
-		chk = github.Step{State: github.StepTodo, Name: "Checks", Detail: strings.Join(checks, ", ") + later}
+		chk = forge.Step{State: forge.StepTodo, Name: "Checks", Detail: strings.Join(checks, ", ") + later}
 	}
 	rows := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -384,20 +396,21 @@ func (u *ShipView) shipReadLine(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 	ink := theme.TextDim
 	var btn *widget.Clickable
 	label := ""
+	site := m.host.Words.Site
 	switch {
 	case m.signedOut:
-		text, id, ink, btn, label = "Not signed in to GitHub: what the card read when it was staged is all there is; Approve still runs it", "ship:merge:signed-out", theme.Batch, &ms.signIn, core.GitHubSignInLabel
+		text, id, ink, btn, label = "Not signed in to "+site+": what the card read when it was staged is all there is; Approve still runs it", "ship:merge:signed-out", theme.Batch, &ms.signIn, u.signInLabel(c.Wt.ID)
 	case m.status.Err != "" && !m.status.Reading:
 		when := "never read"
 		if !m.status.At.IsZero() {
 			when = "read " + uiview.Ago(gtx.Now, m.status.At)
 		}
-		text, id, ink, btn, label = "GitHub didn't answer: "+m.status.Err+" · "+when+" · Approve works on what the card shows", "ship:merge:not-read", theme.Batch, &ms.retry, "Retry"
+		text, id, ink, btn, label = site+" didn't answer: "+m.status.Err+" · "+when+" · Approve works on what the card shows", "ship:merge:not-read", theme.Batch, &ms.retry, "Retry"
 	case m.status.Reading && !m.read:
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
 			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Area("ship:merge:reading", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("Reading #%d…", m.n)).Layout)),
+			layout.Rigid(u.Area("ship:merge:reading", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading "+m.host.Words.Ref(m.n)+"…").Layout)),
 		)
 	case !m.status.At.IsZero():
 		age, old := ReadAgeText(gtx.Now, m.status)
@@ -427,7 +440,7 @@ func (u *ShipView) shipReadLine(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 	})
 }
 
-func movedSinceProposal(d github.Detail, from, callee string) string {
+func movedSinceProposal(d forge.Detail, from, callee string) string {
 	s := movedText(d, from, false)
 	s = strings.Replace(s, "since this step opened", "since "+kit.CmpOr(callee, "the agent")+" proposed this", 1)
 	return s + " Approve waits until it is read again."
@@ -437,16 +450,16 @@ func (u *ShipView) shipMergeEnded(gtx layout.Context, m shipMergeFacts) layout.D
 	text, ink, id := "", theme.Text, ""
 	switch m.d.PR.State {
 	case "MERGED":
-		text, ink, id = fmt.Sprintf("Merged on GitHub%s: nothing to merge; this step does not run", byEvent(m.d, "MergedEvent")), theme.PRMerged, "ship:merge:merged-elsewhere"
+		text, ink, id = fmt.Sprintf("Merged on %s%s: nothing to merge; this step does not run", m.host.Words.Site, byEvent(m.d, "MergedEvent")), theme.PRMerged, "ship:merge:merged-elsewhere"
 	case "CLOSED":
-		text, ink, id = fmt.Sprintf("Closed on GitHub%s: it can't merge. Reopen it there, or Discard.", byEvent(m.d, "ClosedEvent")), theme.PRClosed, "ship:merge:closed-elsewhere"
+		text, ink, id = fmt.Sprintf("Closed on %s%s: it can't merge. Reopen it there, or Discard.", m.host.Words.Site, byEvent(m.d, "ClosedEvent")), theme.PRClosed, "ship:merge:closed-elsewhere"
 	}
 	l := u.Label(theme.FontUIMedium, theme.TextSize, ink, text)
 	l.MaxLines = 2
 	return u.Area(id, l.Layout)(gtx)
 }
 
-func byEvent(d github.Detail, kind string) string {
+func byEvent(d forge.Detail, kind string) string {
 	for i := len(d.Events) - 1; i >= 0; i-- {
 		if e := d.Events[i]; e.Kind == kind && e.Actor != "" {
 			return " by " + e.Actor
@@ -671,7 +684,7 @@ func (u *ShipView) shipCloses(c *ShipCtx, m shipMergeFacts) []int {
 
 func (u *ShipView) shipMergeWhat(c *ShipCtx, m shipMergeFacts) string {
 	if m.read {
-		var info github.RepoInfo
+		var info forge.RepoInfo
 		if u.Pulls() != nil {
 			if list, ok := u.Pulls().PullRequests(c.Wt.ID); ok {
 				info = list.Info
@@ -695,16 +708,58 @@ func (u *ShipView) shipMergeWhat(c *ShipCtx, m shipMergeFacts) string {
 	return fmt.Sprintf("The %s become one commit on %s.", kit.Plural(n, "commit", "commits"), m.base)
 }
 
-func (u *ShipView) shipCommitFields(gtx layout.Context, c *ShipCtx, m shipMergeFacts, ms *shipMergeState, text github.CommitText, source string) layout.Dimensions {
+func (u *ShipView) shipCommitFields(gtx layout.Context, c *ShipCtx, m shipMergeFacts, ms *shipMergeState, text forge.CommitText, source string) layout.Dimensions {
 	editable := c.Card.Open() && !c.Behind && slices.Contains(m.it.Editable, "title")
 	method := func(gtx layout.Context) layout.Dimensions { return u.shipMethod(gtx, c, m.it) }
+	if picks, _ := m.host.Can(forge.CanPickMethod); !picks {
+		p := u.shipProject(c, m)
+		method = u.Area("ship:merge-method:fact", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, p.words()).Layout)
+		rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			ms.Text.site = m.host.Words.Site
+			return u.commitFields(gtx, &ms.Text, commitFieldIDs{title: "field:ship-merge-title", message: "field:ship-merge-message", source: "ship:merge:source"},
+				c.Card, m.it, editable, text, source, method, m.base, 10)
+		}), kit.Vspace(theme.PadSmall)}
+		rows = append(rows, u.shipProjectLines(gtx, c, m, ms)...)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	}
 	return u.commitFields(gtx, &ms.Text, commitFieldIDs{title: "field:ship-merge-title", message: "field:ship-merge-message", source: "ship:merge:source"},
 		c.Card, m.it, editable, text, source, method, m.base, 10)
 }
 
+func (u *ShipView) shipProject(c *ShipCtx, m shipMergeFacts) projectMerge {
+	info := u.listInfo(c.Wt.ID)
+	allowed := m.facts.Methods
+	if len(allowed) == 0 {
+		allowed = allowedMethods(info)
+	}
+	return projectMergeOf(allowed, info.DefaultMergeMethod)
+}
+
+func (u *ShipView) shipProjectLines(gtx layout.Context, c *ShipCtx, m shipMergeFacts, ms *shipMergeState) []layout.FlexChild {
+	open := c.Card.Open() && !m.it.Off && !c.Behind
+	return u.projectMergeLines(gtx, "ship:merge", m.host, u.shipProject(c, m), u.listInfo(c.Wt.ID).DeleteBranchOnMerge, m.method, open, &ms.squash, func(method string) {
+		u.Sink().Push(core.EditApprovalItem{CardID: c.Card.ID, ItemID: m.it.ID, Key: "method", Value: method})
+	})
+}
+
+func (u *ShipView) listInfo(wt core.ID) forge.RepoInfo {
+	if u.Pulls() == nil {
+		return forge.RepoInfo{}
+	}
+	list, _ := u.Pulls().PullRequests(wt)
+	return list.Info
+}
+
+func noCommitWords(h forge.HostView, base string) string {
+	if picks, _ := h.Can(forge.CanPickMethod); !picks {
+		return "A fast-forward writes no commit of its own: each commit goes onto " + base + " as it is."
+	}
+	return "Rebase and merge writes no commit of its own: each commit goes onto " + base + " with its own message."
+}
+
 type commitFieldIDs struct{ title, message, source string }
 
-func (u *ShipView) commitFields(gtx layout.Context, mt *mergeText, ids commitFieldIDs, card core.ApprovalCard, it core.ApprovalItem, editable bool, text github.CommitText, source string, method layout.Widget, base string, maxLines int) layout.Dimensions {
+func (u *ShipView) commitFields(gtx layout.Context, mt *mergeText, ids commitFieldIDs, card core.ApprovalCard, it core.ApprovalItem, editable bool, text forge.CommitText, source string, method layout.Widget, base string, maxLines int) layout.Dimensions {
 	mt.Title.SingleLine = true
 	if text.Headline != mt.src.title {
 		if mt.Title.Text() == mt.src.title {
@@ -766,9 +821,10 @@ func (u *ShipView) commitFields(gtx layout.Context, mt *mergeText, ids commitFie
 		layout.Rigid(field(&mt.message, ids.message, min(4, maxLines), maxLines)),
 		kit.Vspace(theme.PadSmall),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			text := source + " · plain text on GitHub, no Markdown"
+			on := kit.CmpOr(mt.site, "GitHub")
+			text := source + " · plain text on " + on + ", no Markdown"
 			if lines > 0 {
-				text = source + " · " + kit.Plural(lines, "line", "lines") + " · plain text on GitHub, no Markdown"
+				text = source + " · " + kit.Plural(lines, "line", "lines") + " · plain text on " + on + ", no Markdown"
 			}
 			l := caption(text)
 			return u.Area(ids.source, l)(gtx)
@@ -797,7 +853,7 @@ func (u *ShipView) shipMergeWays(gtx layout.Context, c *ShipCtx, m shipMergeFact
 			break
 		}
 		i, o := i, o
-		note := shipMergeNote(m.facts, o)
+		note := shipMergeNote(m.facts, o, m.host.Words.Site)
 		if o.When == core.MergeNow && o.Warn && o.Off == "" {
 			note = u.shipBypassWords(m) + ". Only ⌥⌘↩ approves it."
 		}
@@ -810,11 +866,11 @@ func (u *ShipView) shipMergeWays(gtx layout.Context, c *ShipCtx, m shipMergeFact
 
 func (u *ShipView) shipBypassWords(m shipMergeFacts) string {
 	if m.read {
-		st := github.StandingOf(m.d)
+		st := forge.StandingWith(m.d, m.host.Words)
 		var parts []string
 		notPassed := 0
 		for _, c := range m.d.Checks {
-			if c.Required && github.CheckOutcome(c) != "SUCCESS" {
+			if c.Required && forge.CheckOutcome(c) != "SUCCESS" {
 				notPassed++
 			}
 		}
@@ -900,9 +956,9 @@ func (u *ShipView) MergeLineRow(gtx layout.Context, id string, l uiview.MergeLin
 func (u *ShipView) shipMergeLines(c *ShipCtx, m shipMergeFacts) []uiview.MergeLine {
 	var lines []uiview.MergeLine
 	if m.read {
-		lines = append(lines, prStandingLines(m.d)...)
+		lines = append(lines, prStandingLinesIn(m.d, m.host.Words)...)
 		if m.moved {
-			lines = append(lines, uiview.MergeLine{Id: "moved", Name: "Moved", Text: movedSinceProposal(m.d, m.it.Step.PRHead, c.Callee), Ink: theme.Batch, State: github.StepTodo})
+			lines = append(lines, uiview.MergeLine{Id: "moved", Name: "Moved", Text: movedSinceProposal(m.d, m.it.Step.PRHead, c.Callee), Ink: theme.Batch, State: forge.StepTodo})
 		}
 	} else {
 		later := " · after the push"
@@ -913,7 +969,7 @@ func (u *ShipView) shipMergeLines(c *ShipCtx, m shipMergeFacts) []uiview.MergeLi
 		if len(m.facts.Required) > 0 {
 			text = strings.Join(m.facts.Required, ", ") + later
 		}
-		lines = append(lines, uiview.MergeLine{Id: "checks", Name: "Rules", Text: text, State: github.StepTodo})
+		lines = append(lines, uiview.MergeLine{Id: "checks", Name: "Rules", Text: text, State: forge.StepTodo})
 	}
 	commits := u.shipLandCommits(c, m)
 	unread := 0
@@ -932,29 +988,29 @@ func (u *ShipView) shipMergeLines(c *ShipCtx, m shipMergeFacts) []uiview.MergeLi
 	case "REBASE":
 		ctext += " · rebased onto " + m.base
 	}
-	lines = append(lines, uiview.MergeLine{Id: "commits", Name: "Commits", Text: ctext, State: github.StepInfo})
+	lines = append(lines, uiview.MergeLine{Id: "commits", Name: "Commits", Text: ctext, State: forge.StepInfo})
 	sum, _ := u.shipLandFiles(c, m, c.St.mergeOf())
-	lines = append(lines, uiview.MergeLine{Id: "files", Name: "Files", Text: sum.Line(), State: github.StepInfo})
+	lines = append(lines, uiview.MergeLine{Id: "files", Name: "Files", Text: sum.Line(), State: forge.StepInfo})
 	if closes := u.shipCloses(c, m); len(closes) > 0 {
 		words := make([]string, len(closes))
 		for i, n := range closes {
 			words[i] = "#" + strconv.Itoa(n)
 		}
-		lines = append(lines, uiview.MergeLine{Id: "closes", Name: "Closes", Text: uiview.AndWords(words), State: github.StepInfo})
+		lines = append(lines, uiview.MergeLine{Id: "closes", Name: "Closes", Text: uiview.AndWords(words), State: forge.StepInfo})
 	}
 	if text, _, ok := u.shipCommitText(c, m); ok {
 		n := 0
 		if text.Body != "" {
 			n = strings.Count(text.Body, "\n") + 1
 		}
-		words := "GitHub's text, not read now"
+		words := m.host.Words.Site + "'s text, not read now"
 		if text.Headline != "" {
 			words = strconv.Quote(text.Headline)
 		}
 		if n > 0 {
 			words += " · " + kit.Plural(n, "line", "lines")
 		}
-		lines = append(lines, uiview.MergeLine{Id: "commit", Name: "On " + m.base, Text: words, State: github.StepInfo})
+		lines = append(lines, uiview.MergeLine{Id: "commit", Name: "On " + m.base, Text: words, State: forge.StepInfo})
 	}
 	for _, o := range shipMergeOptions(c.Card) {
 		if o.When != m.when {
@@ -964,7 +1020,7 @@ func (u *ShipView) shipMergeLines(c *ShipCtx, m shipMergeFacts) []uiview.MergeLi
 		if o.Warn {
 			ink = theme.Danger
 		}
-		lines = append(lines, uiview.MergeLine{Id: "when", Name: "When", Text: o.Label + " · " + strings.ToLower(methodLabel(m.method)), Ink: ink, State: github.StepInfo})
+		lines = append(lines, uiview.MergeLine{Id: "when", Name: "When", Text: o.Label + " · " + methodWordsOn(m.host, m.method), Ink: ink, State: forge.StepInfo})
 	}
 	return lines
 }

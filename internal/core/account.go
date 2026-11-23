@@ -630,6 +630,11 @@ func (a *applier) applyAccounts(cmd Command) error {
 			}
 		}
 		a.emit(AccountsChanged{})
+		if a.s.SignIn == c.ID {
+			if err := a.apply(CloseSignIn{}); err != nil {
+				return err
+			}
+		}
 		return a.apply(AddNotice{Notice: Notice{
 			Title: "Removed " + gone.Name, Info: true, Kind: AccountNotice,
 			Until:   a.now.Add(AccountUndoFor),

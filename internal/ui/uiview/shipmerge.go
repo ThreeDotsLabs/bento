@@ -3,12 +3,12 @@ package uiview
 import (
 	"image/color"
 
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type MergeLine struct {
 	Id, Name, Text string
 	Ink            color.NRGBA
-	State          github.StepState
+	State          forge.StepState
 	Max            int
 }

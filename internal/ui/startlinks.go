@@ -39,7 +39,7 @@ func (u *UI) linkRows(query string) []search.SearchItem {
 func (u *UI) newTabPaste(gtx layout.Context, p *popupState) {
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &p.Tag, Name: "V", Required: key.ModShortcut},
+			key.Filter{Focus: &p.Tag, Name: "V", Required: keymap.Shortcut()},
 			transfer.TargetFilter{Target: &p.Tag, Type: "application/text"},
 		)
 		if !ok {

@@ -1476,7 +1476,7 @@ func (a *App) onDisk(dir string) bool {
 }
 
 func (a *App) cloneDest(link string) (dest, repo string, err error) {
-	r, err := githubRemote(link)
+	r, err := a.githubRemote(link)
 	if err != nil {
 		return "", "", fmt.Errorf("%s: not a git link bento can clone: %w", link, err)
 	}

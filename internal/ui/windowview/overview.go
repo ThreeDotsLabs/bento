@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/font"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -62,6 +63,7 @@ type OverviewView struct {
 	expect                                                ovExpect
 	spaceBtn, allSpacesBtn, clockBtn, closeBtn, shellsBtn widget.Clickable
 	spaceMenu                                             menus.Menu
+	spaceTip                                              kit.Tooltip
 	match                                                 agentMatcher
 	sizeFit, sizeLess, sizeMore                           widget.Clickable
 	barEnd                                                int
@@ -521,11 +523,12 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 		u.CloseOverview()
 	}
 	v.spaceBtn.Clicked(gtx)
+	v.spaceMenu.Area.Activation = pointer.ButtonPrimary
 	if v.allSpacesBtn.Clicked(gtx) {
 		v.showSpace(u, "", "Show All Spaces")
 	}
-	space := v.spaceName(u)
-	spaceWords := "Space: " + space + " ▾"
+	lead, space := u.spaceWords()
+	spaceWords := lead + space + " ▾"
 	if fit.Compact {
 		spaceWords = space + " ▾"
 	}
@@ -541,13 +544,19 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 				fit.space(14),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
 					dims := v.spaceMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.QuietControl(gtx, &v.spaceBtn, "overview:space", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, spaceWords).Layout)
+						dims := u.HoverArea(gtx, &v.spaceTip, func(gtx layout.Context) layout.Dimensions {
+							return u.QuietControl(gtx, &v.spaceBtn, "overview:space", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, spaceWords).Layout)
+						})
+						if tip := u.spaceTip(); tip != "" && v.spaceTip.Showing(gtx.Now) && !v.spaceMenu.Area.Active() && u.Modal() == "" {
+							u.TooltipBox(gtx, "tooltip:overview:space", dims.Size, kit.TipBelow, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip).Layout)
+						}
+						return dims
 					}, func() []menus.MenuItem { return v.SpacesMenu(u) })
 					v.barLead += dims.Size.X
 					return dims
 				}),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
-					if u.State().Overview.Space == "" {
+					if len(u.State().Overview.HiddenSpaces) == 0 {
 						return layout.Dimensions{}
 					}
 					dims := layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -621,17 +630,10 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 	)
 }
 
-func (v *OverviewView) spaceName(u *WindowView) string {
-	if sp, ok := u.State().Space(u.State().Overview.Space); ok {
-		return sp.Name
-	}
-	return "all spaces"
-}
-
 func (v *OverviewView) fitBar(u *WindowView, gtx layout.Context, width int) {
-	space := v.spaceName(u)
+	lead, space := u.spaceWords()
 	note := func(f font.Font, size unit.Sp, text string) int { return v.Board.widthIn(u, gtx, f, size, text) }
-	drop := note(theme.FontUI, theme.TextSize, "Space: "+space+" ▾") - note(theme.FontUI, theme.TextSize, space+" ▾") +
+	drop := note(theme.FontUI, theme.TextSize, lead+space+" ▾") - note(theme.FontUI, theme.TextSize, space+" ▾") +
 		gtx.Dp(6+4) + note(theme.FontUIMedium, theme.TextSizeNote, "Size") +
 		gtx.Dp(7+12) + note(theme.FontUI, theme.TextSizeSmall, "esc")
 	v.barWords = v.countsWidth(u, gtx)
@@ -881,27 +883,6 @@ func (v *OverviewView) OpenFirstWaiting(u *WindowView) {
 	v.Open(u, v.deckNow[0].PaneID)
 }
 
-func (v *OverviewView) SpacesMenu(u *WindowView) []menus.MenuItem {
-	items := []menus.MenuItem{{Id: "overview-space-all", Label: "All Spaces", Radio: true, Ticked: u.State().Overview.Space == "", Action: func() {
-		v.showSpace(u, "", "Show All Spaces")
-	}}, menus.Separator()}
-	for i := range u.State().Spaces {
-		sp := &u.State().Spaces[i]
-		items = append(items, menus.MenuItem{Id: "overview-space:" + sp.Name, Label: sp.Name, Radio: true, Ticked: u.State().Overview.Space == sp.ID, Action: func() {
-			v.showSpace(u, sp.ID, "Show Only "+sp.Name)
-		}})
-	}
-	return items
-}
-
-func (v *OverviewView) showSpace(u *WindowView, id core.ID, name string) {
-	v.Board.wantWorktree = ""
-	if was := u.State().Overview.Space; was != id {
-		v.Undo.push(u, name, core.SetOverviewSpace{SpaceID: was})
-	}
-	u.Sink().Push(core.SetOverviewSpace{SpaceID: id})
-}
-
 func (u *WindowView) ovHintPx(gtx layout.Context) int {
 	if u.Look().Hints {
 		return 0
@@ -1117,7 +1098,7 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 func OverviewKeeps(a keymap.Action) bool {
 	switch a {
 	case keymap.ToggleOverview, keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.TogglePullRequests,
-		keymap.ToggleFiles, keymap.ToggleCompose, keymap.ToggleConcierge, keymap.HideActiveTool, keymap.FindAction, keymap.SearchEverywhere, keymap.NewTab, keymap.Settings,
+		keymap.ToggleFiles, keymap.ToggleCompose, keymap.ToggleConcierge, keymap.HideActiveTool, keymap.FindAction, keymap.SearchEverywhere, keymap.NewTab, keymap.NewWorktree, keymap.Settings,
 		keymap.NotificationHistory, keymap.MuteNotifications, keymap.DismissAllNotifications, keymap.ZoomInterfaceIn, keymap.ZoomInterfaceOut, keymap.ZoomInterfaceReset,
 		keymap.OverviewUndo, keymap.NavigateBack, keymap.NavigateForward,
 		keymap.RecentTabs:

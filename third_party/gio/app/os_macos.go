@@ -933,6 +933,24 @@ func gio_firstRectForCharacterRange(h C.uintptr_t, crng C.NSRange, actual C.NSRa
 	)
 }
 
+// tickDraws reports whether a tick of the display link, arrived on the
+// main thread, draws a frame: only while the window animates. bento: a
+// tick is handed to the main thread, which gets to it after the frame
+// in flight; by then that frame may have been the last anyone asked
+// for, and upstream drew one more (BENTO.md, Ticks nobody asked for).
+// A tick that does not draw gives its place in redraw back, or the
+// next one would be dropped.
+func (w *window) tickDraws() bool {
+	if w.anim {
+		return true
+	}
+	select {
+	case <-w.redraw:
+	default:
+	}
+	return false
+}
+
 func (w *window) draw() {
 	cnf := w.config
 	w.updateWindowMode()
@@ -1083,7 +1101,9 @@ func (w *window) init(customRenderer bool) error {
 			return
 		}
 		w.runOnMain(func() {
-			C.setNeedsDisplay(w.view)
+			if w.tickDraws() {
+				C.setNeedsDisplay(w.view)
+			}
 		})
 	})
 	w.displayLink = dl

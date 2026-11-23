@@ -19,7 +19,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/helperbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
@@ -80,10 +79,7 @@ func (a *App) VerifySandbox(spaceID core.ID) {
 		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected,
 	}
 	if a.hooks != nil {
-		host := "host.docker.internal"
-		if sb.Network == core.NetHost {
-			host = "127.0.0.1"
-		}
+		host, _ := a.bentoInContainer(sb)
 		s.bootBase = fmt.Sprintf("http://%s:%d", host, a.hooks.Port())
 	}
 	tools := a.verifyTools(sp, s.paneID, s.bootBase)
@@ -165,17 +161,15 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 	if err != nil {
 		return probe.Result{}, err
 	}
-	helperDir := a.Sandbox.HelperDir
-	if helperDir == "" {
-		if helperDir, err = helperbin.Install(a.Files, filepath.Join(a.sandboxCache(), "helper"), info.Arch); err != nil {
-			return probe.Result{}, err
-		}
-	}
-	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helperDir, s.settings.InstallID)
+	helper, err := a.ensureHelper(ctx, eng, info.Arch, imgRef, s.settings.InstallID)
 	if err != nil {
 		return probe.Result{}, err
 	}
-	facts, err := a.sandboxFacts(s, g, main, who, helperDir, "", info)
+	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helper, s.settings.InstallID)
+	if err != nil {
+		return probe.Result{}, err
+	}
+	facts, err := a.sandboxFacts(s, g, main, who, helper, "", info)
 	if err != nil {
 		return probe.Result{}, err
 	}
@@ -257,11 +251,11 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 	if plan.Firewall != nil && !a.firewallReady() {
 		return probe.Result{}, errors.New("No local network isn't available in this version of bento")
 	}
-	if err := a.prepareVolumes(ctx, eng, s, plan, who, helperDir, func(func(*core.PaneSandbox)) {}); err != nil {
+	if err := a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, func(func(*core.PaneSandbox)) {}); err != nil {
 		return probe.Result{}, err
 	}
 	if s.sb.Docker == core.DockerSocket {
-		if gid, err := a.socketGID(ctx, eng, imgRef, helperDir, s.settings.InstallID); err == nil && gid != "" {
+		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
 	}

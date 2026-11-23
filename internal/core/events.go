@@ -31,6 +31,8 @@ type WorktreeRequested struct {
 	Prompt      string
 	Images      []PromptImage
 	Effort      string
+	Agent       string
+	Model       string
 	Parent      ID
 	FromDefault bool
 	Background  bool

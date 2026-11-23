@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 func (a *App) readRowContext(cardID core.ID) {
@@ -20,7 +19,7 @@ func (a *App) readRowContext(cardID core.ID) {
 			a.rowReads = map[core.ID]bool{}
 		}
 		a.rowReads[it.ID] = true
-		l, err := github.ParseLink(it.Param("remote"))
+		l, err := a.parseLink(it.Param("remote"))
 		if err != nil {
 			continue
 		}

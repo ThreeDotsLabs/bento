@@ -12,37 +12,29 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
-
-type Repo struct {
-	Host  string
-	Owner string
-	Name  string
-}
-
-func (r Repo) String() string { return r.Owner + "/" + r.Name }
-
-func (r Repo) URL() string { return "https://" + r.Host + "/" + r.Owner + "/" + r.Name }
 
 var scpLike = regexp.MustCompile(`^(?:[^@/]+@)?([^:/]+):(.+)$`)
 
-func ParseRemote(raw string) (Repo, error) {
+func ParseRemote(raw string) (forge.Repo, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return Repo{}, errors.New("empty remote")
+		return forge.Repo{}, errors.New("empty remote")
 	}
 	var host, p string
 	switch {
 	case strings.Contains(raw, "://"):
 		u, err := url.Parse(raw)
 		if err != nil {
-			return Repo{}, err
+			return forge.Repo{}, err
 		}
 		host, p = u.Hostname(), u.Path
 	default:
 		m := scpLike.FindStringSubmatch(raw)
 		if m == nil {
-			return Repo{}, fmt.Errorf("not a git remote: %q", raw)
+			return forge.Repo{}, fmt.Errorf("not a git remote: %q", raw)
 		}
 		host, p = m[1], m[2]
 	}
@@ -50,9 +42,9 @@ func ParseRemote(raw string) (Repo, error) {
 	p = strings.TrimSuffix(strings.Trim(p, "/"), ".git")
 	parts := strings.Split(p, "/")
 	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return Repo{}, fmt.Errorf("remote %q has no owner/repo", raw)
+		return forge.Repo{}, fmt.Errorf("remote %q has no owner/repo", raw)
 	}
-	return Repo{Host: host, Owner: parts[len(parts)-2], Name: parts[len(parts)-1]}, nil
+	return forge.Repo{Host: host, Owner: parts[len(parts)-2], Name: parts[len(parts)-1]}, nil
 }
 
 type Client struct {
@@ -84,28 +76,9 @@ func (c *Client) http() *http.Client {
 	return &http.Client{Timeout: 30 * time.Second}
 }
 
-type Error struct {
-	Status  int
-	Message string
-	SAML    bool
-	SSOURL  string
-}
-
-func (e *Error) Error() string {
-	if e.SAML {
-		return "the organization's single sign-on blocks this token: authorise it on GitHub"
-	}
-	if e.Status != 0 {
-		return fmt.Sprintf("GitHub: %s (HTTP %d)", e.Message, e.Status)
-	}
-	return "GitHub: " + e.Message
-}
-
-var ErrUnauthorized = &Error{Status: 401, Message: "not signed in"}
-
 func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
 	if c.Token == "" {
-		return ErrUnauthorized
+		return forge.ErrUnauthorized
 	}
 	body, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.api()+"/graphql", bytes.NewReader(body))
@@ -122,10 +95,10 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return ErrUnauthorized
+		return forge.ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &Error{Status: resp.StatusCode, Message: strings.TrimSpace(string(raw))}
+		return &forge.Error{Status: resp.StatusCode, Message: strings.TrimSpace(string(raw))}
 	}
 	var envelope struct {
 		Data   json.RawMessage `json:"data"`
@@ -141,7 +114,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 		return fmt.Errorf("GitHub: %w", err)
 	}
 	if len(envelope.Errors) > 0 {
-		e := &Error{Message: envelope.Errors[0].Message}
+		e := &forge.Error{Message: envelope.Errors[0].Message}
 		for _, ge := range envelope.Errors {
 			if ge.Extensions.SAML {
 				e.SAML = true
@@ -163,7 +136,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 
 func (c *Client) REST(ctx context.Context, method, path string, body any, out any) (int, error) {
 	if c.Token == "" {
-		return 0, ErrUnauthorized
+		return 0, forge.ErrUnauthorized
 	}
 	var reader io.Reader
 	if body != nil {
@@ -187,10 +160,10 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if resp.StatusCode == http.StatusUnauthorized {
-		return resp.StatusCode, ErrUnauthorized
+		return resp.StatusCode, forge.ErrUnauthorized
 	}
 	if sso := resp.Header.Get("X-GitHub-SSO"); strings.HasPrefix(sso, "required") {
-		e := &Error{Status: resp.StatusCode, SAML: true}
+		e := &forge.Error{Status: resp.StatusCode, SAML: true}
 		if _, u, ok := strings.Cut(sso, "url="); ok {
 			e.SSOURL = strings.TrimSpace(u)
 		}
@@ -204,7 +177,7 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 		if ge.Message == "" {
 			ge.Message = strings.TrimSpace(string(raw))
 		}
-		return resp.StatusCode, &Error{Status: resp.StatusCode, Message: ge.Message}
+		return resp.StatusCode, &forge.Error{Status: resp.StatusCode, Message: ge.Message}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

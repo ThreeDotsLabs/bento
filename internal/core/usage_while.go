@@ -105,9 +105,13 @@ func (a *applier) startWhile(c StartBudgetWhile) error {
 	a.s.While = w
 	a.emit(BudgetsChanged{})
 	a.judgeUsage(a.now)
+	body := fmt.Sprintf("all agents together, %d%% of a week on each account", w.Percent)
+	if but := UnlimitedWords(a.s.UnlimitedAgents()); but != "" {
+		body += " · " + but
+	}
 	return a.apply(AddNotice{Notice: Notice{Kind: UsageBudgetNotice, Info: true, Until: a.now.Add(BudgetUndoFor),
 		Title:   "Budget until " + usageClock(w.Until, a.now) + " started",
-		Body:    fmt.Sprintf("all agents together, %d%% of a week on each account", w.Percent),
+		Body:    body,
 		Actions: []NoticeAction{{Label: "End Now", Cmd: EndBudgetWhile{}}}}})
 }
 
@@ -127,7 +131,7 @@ func (s *State) usageAccounts() []Account {
 func (s *State) agentsWaiting(account ID, limitKey string) float64 {
 	var weight float64
 	for _, sp := range s.Usage.Pending {
-		if sp.AccountID == account && sp.Limit == limitKey && sp.AgentID != "" {
+		if sp.AccountID == account && sp.Limit == limitKey && sp.AgentID != "" && !s.Unlimited(sp.AgentID) {
 			weight += sp.Weight
 		}
 	}
@@ -143,9 +147,9 @@ func (w *BudgetWhile) count(account ID, limitKey string) *WhileCount {
 	return nil
 }
 
-func (s *State) whileCounts(account ID, lim UsageLimit, percent float64, now time.Time) {
+func (s *State) whileCounts(account ID, lim UsageLimit, agentID ID, percent float64, now time.Time) {
 	w := s.While
-	if w == nil || now.Before(w.Started) || !now.Before(w.Until) {
+	if w == nil || now.Before(w.Started) || !now.Before(w.Until) || s.Unlimited(agentID) {
 		return
 	}
 	c := w.count(account, lim.Key())
@@ -193,7 +197,7 @@ func (s *State) whileUsedOn(account ID) (used float64, limitKey string, ok bool)
 
 func (a *applier) judgeWhile(j *agentJudge, run *judgeRun) (ended bool) {
 	w := a.s.While
-	if w == nil || !j.can {
+	if w == nil || !j.can || a.s.Unlimited(j.ag.ID) {
 		_, held := j.reason(HoldWhile)
 		j.drop(HoldWhile)
 		return held && run.ended != nil

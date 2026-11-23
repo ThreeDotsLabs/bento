@@ -237,6 +237,7 @@ func (a *applier) applyShellEnd(cmd Command) error {
 		}
 		p.Cmd = &RunningCmd{Line: c.Line, At: a.now}
 		p.Waiting = nil
+		p.PastBento = nil
 		if p.Ended != nil {
 			p.Ended.Unread, p.Ended.Stale = false, true
 		}
@@ -248,6 +249,7 @@ func (a *applier) applyShellEnd(cmd Command) error {
 			return nil
 		}
 		p.Cmd, p.Waiting = nil, nil
+		p.PastBento = nil
 		end := c.End
 		if prev := p.Ended; prev != nil {
 			end.Seq = prev.Seq + 1

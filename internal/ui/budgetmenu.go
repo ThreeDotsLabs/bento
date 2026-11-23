@@ -77,13 +77,16 @@ func (u *UI) BudgetRows(owner core.BudgetOwner) []menus.MenuItem {
 			first.Label = "As " + name + ": " + budgetRowLabel(above.Percent, above.Period)
 			first.Hint, first.HintActs = holds(above.Percent, above.Period), true
 		}
+		if first.Hint == "" {
+			first.HintRuns = u.budgetRuns(u.budgetLimitsBeyond())
+		}
 	}
 	rows := []menus.MenuItem{first}
 	percents := core.BudgetRows
 	if !agent {
 		percents = percents[:len(percents)-1]
 	}
-	custom := has
+	custom := has && !own.Unlimited
 	for _, p := range percents {
 		if has && own.Percent == p && own.Period == core.BudgetEachWeek {
 			custom = false
@@ -95,6 +98,11 @@ func (u *UI) BudgetRows(owner core.BudgetOwner) []menus.MenuItem {
 	if custom {
 		rows = append(rows, menus.MenuItem{Id: id + ":own", Label: budgetRowLabel(own.Percent, own.Period), Radio: true, Ticked: true,
 			Hint: holds(own.Percent, own.Period), HintActs: true, Action: func() {}})
+	}
+	if agent {
+		rows = append(rows, menus.MenuItem{Id: "budget-agent:unlimited", Label: "Unlimited", Caution: true, Radio: true,
+			Ticked: has && own.Unlimited, Line: u.unlimitedLine(u.agentAccountName(owner.ID)),
+			Action: func() { u.sink.Push(core.SetBudget{Owner: owner, Unlimited: true}) }})
 	}
 	rows = append(rows, menus.Separator(),
 		menus.MenuItem{Id: id + ":custom", Label: "Custom…", Action: func() { u.OpenBudgetSheet(owner) }},
@@ -123,7 +131,11 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 		default:
 			parts = append(parts, "Nothing above it has a budget; one here is this agent's own.")
 		}
-		parts = append(parts, "At its budget it is held and asks you.")
+		if s.Unlimited(owner.ID) {
+			parts = append(parts, "Unlimited: none of bento's limits hold it.")
+		} else {
+			parts = append(parts, "At its budget it is held and asks you.")
+		}
 		return label, strings.Join(parts, " ")
 	}
 	label = "For each agent, now and later"
@@ -152,7 +164,11 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 			most = max(most, p)
 		}
 		if b, _, ok := s.BudgetOf(ag.ID); ok && nearer[b.Owner.Kind] {
-			keep = append(keep, fmt.Sprintf("%s keeps its own, %d%%.", u.AgentTitle(ag), b.Percent))
+			own := fmt.Sprintf("%d%%", b.Percent)
+			if b.Unlimited {
+				own = "unlimited"
+			}
+			keep = append(keep, fmt.Sprintf("%s keeps its own, %s.", u.AgentTitle(ag), own))
 		}
 	}
 	switch n {
@@ -168,6 +184,17 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 	}
 	parts = append(parts, keep...)
 	return label, strings.Join(parts, " ")
+}
+
+func (u *UI) agentAccountName(agentID core.ID) string {
+	ag, ok := u.state.Agent(agentID)
+	if !ok {
+		return ""
+	}
+	if acc, ok := u.state.PaneAccount(ag.PaneID); ok {
+		return acc.Name
+	}
+	return ""
 }
 
 func budgetOwns(owner core.BudgetOwner, ag *core.Agent) bool {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -45,6 +47,7 @@ type Engine struct {
 	Name          string
 	Endpoint      string
 	Running       bool
+	Denied        bool
 	Err           string
 	Version       string
 	APIVersion    string
@@ -133,7 +136,7 @@ func (d Detection) Engine(chosen string) (Engine, bool) {
 
 func (d Detection) Down() (Engine, bool) {
 	for _, e := range d.Engines {
-		if !e.Running {
+		if !e.Running && !e.Denied {
 			return e, true
 		}
 	}
@@ -156,6 +159,11 @@ func (d Detection) Problem() string {
 	for _, e := range d.Engines {
 		if e.TooOld {
 			return e.Name + " is too old for sandboxes: it needs " + MinDesktop + " or newer"
+		}
+	}
+	for _, e := range d.Engines {
+		if e.Denied {
+			return e.Name + " is running, but " + e.Err
 		}
 	}
 	for _, e := range d.Engines {
@@ -329,6 +337,11 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 		return json.Unmarshal(b, v)
 	}
 	if err := get("/_ping", nil); err != nil {
+		if errors.Is(err, syscall.EACCES) {
+			e.Denied = true
+			e.Err = deniedFix
+			return e
+		}
 		e.Err = notRunning(err)
 		return e
 	}
@@ -369,6 +382,8 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 	}
 	return e
 }
+
+const deniedFix = "you aren't in the docker group: sudo usermod -aG docker $USER, then log out and back in"
 
 func notRunning(err error) string {
 	s := err.Error()

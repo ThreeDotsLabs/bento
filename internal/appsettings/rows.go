@@ -223,5 +223,6 @@ var Unreached = []Unreachable{
 	{Key: "permissions.everywhere.*", Page: "Permissions", Why: "Settings › Permissions › Every agent in every space is set by you there; a space's own permissions are proposed with propose_permission."},
 	{Key: "accounts.*", Page: "Accounts", HandOnly: true, Why: "Settings › Accounts holds your sign-ins and keys: you sign an account in, paste, replace or test its key there, and no agent holds a credential. What an account is and where its key comes from (a script, a variable, a file) is a row, mac_account.<name>, and which account new agents start with is default_account.<agent> (get_settings)."},
 	{Key: "github.sign_in", Page: "GitHub", HandOnly: true, Why: "Settings › GitHub › Sign In to GitHub… is your own sign-in, made in your browser."},
+	{Key: "gitlab.*", Page: "GitLab", HandOnly: true, Why: "Settings › GitLab holds your GitLab sign-ins: you sign in there with a code or a token, which no agent ever sees."},
 	{Key: "mcp.*", Page: "MCP Sign-ins", HandOnly: true, Why: "Settings › MCP Sign-ins holds the servers' sign-ins and keys and the commands that get them: you sign in there."},
 }

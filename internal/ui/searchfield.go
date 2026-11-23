@@ -45,7 +45,7 @@ func (v *titleBarView) searchField(u *UI, gtx layout.Context) layout.Dimensions 
 			return layout.Inset{Left: 8, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-					cap := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, "⇧") })
+					cap := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, keymap.Spell("⇧")) })
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextFaint)

@@ -7,6 +7,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
@@ -18,6 +19,7 @@ type Menus struct {
 
 type Host interface {
 	DotWidget(s core.Status, none bool) layout.Widget
+	MenuFilterField(gtx layout.Context, ed *widget.Editor, hint string) layout.Dimensions
 	FileIcon(label string, p string, size unit.Dp) layout.Widget
 	Icons() kit.IconSet
 	LastPress() image.Point

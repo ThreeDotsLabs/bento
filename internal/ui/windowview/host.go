@@ -14,7 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/restart"
@@ -272,7 +272,7 @@ type Host interface {
 	PrSendUnder(gtx layout.Context, ag core.Agent) layout.Dimensions
 	PrSendWords(wt core.ID, from uiview.PrSendFrom, numbered bool) string
 	PrSends() map[core.ID]*uiview.PrSend
-	PrTooltip(gtx layout.Context, pr github.PR) layout.Dimensions
+	PrTooltip(gtx layout.Context, wt core.ID, pr forge.PR) layout.Dimensions
 	PrWant(wt core.Worktree) (core.PRWant, bool)
 	PrWantTooltip(gtx layout.Context, w core.PRWant, written *core.PRDraft) layout.Dimensions
 	PrefixKey(gtx layout.Context, e key.Event, scopes []keymap.Scope, run func(keymap.Action)) bool
@@ -318,6 +318,7 @@ type Host interface {
 	SandboxPasteImage(pane core.ID)
 	SandboxPasteWithoutText(pane core.ID)
 	SandboxState(gtx layout.Context, pane core.Pane) layout.Dimensions
+	WakingStep(pane core.Pane) string
 	SandboxTabOf(pane core.ID) *uiview.SandboxTab
 	SaveBuffers(tabs []core.Tab, wts []core.ID)
 	SbIcons() uiview.SandboxIcons
@@ -366,8 +367,6 @@ type Host interface {
 	SignInBarOf(pane core.Pane, ag core.Agent, where string, w core.MCPSignIn) uiview.SlotView
 	SignInFromBar(w core.MCPSignIn)
 	SignInOf(pane core.ID) (core.MCPSignIn, bool)
-	SignInTabBar(pane core.Pane) uiview.SlotView
-	SignInTabOf(paneID core.ID) (core.SignInTabView, bool)
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
 	SmallButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool) layout.Dimensions

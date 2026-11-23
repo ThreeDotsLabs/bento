@@ -12,6 +12,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/restart"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -181,7 +182,7 @@ func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
 			u.sink.Push(core.CancelRestart{PaneID: a.pane.ID})
 		}
 	}
-	a := u.restartSheet(restartSheetOf{id: restartSheetID, yesID: "btn:restart-offer-all", noID: "btn:restart-offer-no", agents: agents, rows: true, chord: "⌘↩"})
+	a := u.restartSheet(restartSheetOf{id: restartSheetID, yesID: "btn:restart-offer-all", noID: "btn:restart-offer-no", agents: agents, rows: true, chord: keymap.Spell("⌘↩")})
 	yes := u.restartSheetKeys(gtx) && a.Yes.Label != "" && a.Yes.Off == ""
 	dims, press := u.AskSheet(gtx, &a)
 	if yes {
@@ -208,8 +209,8 @@ func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
 func (u *UI) restartSheetKeys(gtx layout.Context) bool {
 	find := &u.Settings.Find.Ed
 	filters := []event.Filter{
-		key.Filter{Name: key.NameReturn, Required: key.ModShortcut},
-		key.Filter{Focus: find, Name: key.NameReturn, Required: key.ModShortcut},
+		key.Filter{Name: key.NameReturn, Required: keymap.Shortcut()},
+		key.Filter{Focus: find, Name: key.NameReturn, Required: keymap.Shortcut()},
 	}
 	pressed := false
 	for {

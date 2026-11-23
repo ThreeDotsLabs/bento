@@ -582,6 +582,7 @@ func (a *applier) awaitApproval(c AwaitApproval) error {
 		}
 	}
 	card.Waiting, card.Away, card.InterruptedByUser = true, false, false
+	card.SeenOnDisk, card.ChangedAfter = nil, nil
 	if card.WaitingSince.IsZero() {
 		card.WaitingSince = c.At
 	}

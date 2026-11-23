@@ -10,8 +10,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -118,7 +118,7 @@ func dayOf(now, t time.Time) string {
 	return t.Format("Jan 2")
 }
 
-func SinceReview(commits []gitdiff.Commit, d github.Detail, pr int) (core.CommitScope, string) {
+func SinceReview(commits []gitdiff.Commit, d forge.Detail, pr int) (core.CommitScope, string) {
 	if pr == 0 {
 		return core.CommitScope{}, "no-pr"
 	}
@@ -137,7 +137,7 @@ func SinceReview(commits []gitdiff.Commit, d github.Detail, pr int) (core.Commit
 	return core.CommitScope{}, uiview.ShortOID(last) + ", your last reviewed commit, was force-pushed away"
 }
 
-func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Worktree, src uiview.FileSource, d github.Detail) layout.Dimensions {
+func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions {
 	if u.History() == nil {
 		return layout.Dimensions{}
 	}

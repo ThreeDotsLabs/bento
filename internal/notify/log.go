@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
 
 type Entry struct {
@@ -64,7 +65,7 @@ func DefaultLogPath(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "notifications.jsonl")
+	return osdirs.Log(home, "notifications.jsonl")
 }
 
 func (l *Log) Path() string {

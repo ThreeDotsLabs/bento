@@ -62,9 +62,6 @@ func (r UsageRule) Words() string {
 }
 
 func partOfWeek(percent int) string {
-	if percent == 50 {
-		return "half"
-	}
 	return strconv.Itoa(percent) + "%"
 }
 
@@ -327,7 +324,7 @@ func (a *applier) holdAgents(c HoldAgents) error {
 }
 
 func (a *applier) judgePace(j *agentJudge, run *judgeRun) {
-	_, budgeted := a.s.BudgetFor(BudgetOwner{Kind: BudgetOfAgent, ID: j.ag.ID})
+	own, budgeted := a.s.BudgetFor(BudgetOwner{Kind: BudgetOfAgent, ID: j.ag.ID})
 	for _, id := range UsageRuleIDs {
 		rule := a.s.Settings.UsageRule(id)
 		at := slices.IndexFunc(j.reasons, func(r HoldReason) bool { return r.Kind == HoldPace && r.Rule == id })
@@ -337,7 +334,7 @@ func (a *applier) judgePace(j *agentJudge, run *judgeRun) {
 			j.reasons = slices.Delete(j.reasons, at, at+1)
 			has = false
 		}
-		if !j.can || rule.Action == UsageRuleOff {
+		if !j.can || rule.Action == UsageRuleOff || own.Unlimited {
 			continue
 		}
 		used, lim, since, ok := a.s.usedWithinOn(j.account, j.ag.ID, time.Duration(rule.Hours)*time.Hour, j.now)

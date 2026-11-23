@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
-func (c *Client) IssueComment(ctx context.Context, repo Repo, number int, body string) (string, error) {
+func (c *Client) IssueComment(ctx context.Context, repo forge.Repo, number int, _ bool, body string) (string, error) {
 	var out struct {
 		URL string `json:"html_url"`
 	}
@@ -14,15 +16,7 @@ func (c *Client) IssueComment(ctx context.Context, repo Repo, number int, body s
 	return out.URL, err
 }
 
-type ReviewDraft struct {
-	Path      string
-	Line      int
-	StartLine int
-	Side      string
-	Body      string
-}
-
-func (c *Client) PostReview(ctx context.Context, repo Repo, number int, event, body string, comments []ReviewDraft) (string, error) {
+func (c *Client) PostReview(ctx context.Context, repo forge.Repo, number int, event, body string, comments []forge.ReviewDraft) (string, error) {
 	in := map[string]any{"event": event}
 	if body != "" {
 		in["body"] = body
@@ -47,4 +41,8 @@ func (c *Client) PostReview(ctx context.Context, repo Repo, number int, event, b
 	}
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/pulls/%d/reviews", repo.Owner, repo.Name, number), in, &out)
 	return out.URL, err
+}
+
+func (c *Client) JobLog(ctx context.Context, repo forge.Repo, jobID int64) (string, error) {
+	return "", fmt.Errorf("agents read GitHub Actions' logs with GitHub's get_job_logs: %w", forge.ErrUnsupported)
 }

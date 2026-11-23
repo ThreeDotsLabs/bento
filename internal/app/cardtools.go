@@ -138,6 +138,9 @@ func (a *App) cardStateWords(card core.ApprovalCard) string {
 			return "preparing: you haven't called request_approval yet, and the user can already approve what is on it"
 		case card.TakenBack:
 			return "waiting for the user's decision: they took back discarding it"
+		case len(card.ChangedAfter) > 0:
+			return fmt.Sprintf("out of date: %s changed after proposal %d; the user can't approve it until you stage what changes and call request_approval, or they approve proposal %d as it was",
+				strings.Join(card.ChangedAfter, ", "), card.Proposal, card.Proposal)
 		}
 		return "waiting for the user's decision"
 	case core.CardRevising:

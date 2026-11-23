@@ -5,6 +5,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
-var (
-	sendNowHint = keymap.Chord{Mods: key.ModShortcut | key.ModAlt, Name: key.NameReturn}.String()
-)
+func sendNowHint() string {
+	return keymap.Chord{Mods: keymap.Shortcut() | key.ModAlt, Name: key.NameReturn}.String()
+}

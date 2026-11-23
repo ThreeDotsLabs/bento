@@ -172,7 +172,7 @@ func (u *UI) layoutInfo(gtx layout.Context, c *infoPanel, size image.Point, top 
 	at := op.Offset(image.Pt(pad, top+gtx.Dp(theme.PadSmall))).Push(gtx.Ops)
 	panel.Add(gtx.Ops)
 	at.Pop()
-	op.Defer(gtx.Ops, deferred.Stop())
+	kit.Defer(gtx, deferred.Stop())
 }
 
 func (u *UI) infoKeys(gtx layout.Context) bool {

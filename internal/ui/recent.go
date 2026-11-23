@@ -45,14 +45,14 @@ func (p *popupState) recentNumberHint() string {
 	if p.Query.Text() == "" {
 		return "1–9"
 	}
-	return keymap.Chord{Mods: uiview.RecentNumberMods, Name: "1"}.String() + "–9"
+	return keymap.Chord{Mods: uiview.RecentNumberMods(), Name: "1"}.String() + "–9"
 }
 
 func (u *UI) openRecentNumber(e key.Event) bool {
 	switch {
-	case u.popup.Kind == uiview.PopupRecent && u.popup.selectNumber(e, uiview.RecentNumberMods):
+	case u.popup.Kind == uiview.PopupRecent && u.popup.selectNumber(e, uiview.RecentNumberMods()):
 		u.activateRecentTab()
-	case u.popup.Kind == uiview.PopupOverviewNew && u.popup.selectNumber(e, uiview.RecentNumberMods):
+	case u.popup.Kind == uiview.PopupOverviewNew && u.popup.selectNumber(e, uiview.RecentNumberMods()):
 		u.activateOverviewNew()
 	default:
 		return false
@@ -369,7 +369,7 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 	}
 	n := len(p.Entries)
 	for {
-		ev, ok := p.numberedEvent(gtx, &p.Query, []key.Modifiers{0, uiview.RecentNumberMods},
+		ev, ok := p.numberedEvent(gtx, &p.Query, []key.Modifiers{0, uiview.RecentNumberMods()},
 			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
 			key.Filter{Focus: &p.Query, Name: key.NamePageUp},
@@ -386,7 +386,7 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 			continue
 		}
 		switch {
-		case p.selectNumber(e, uiview.RecentNumberMods), p.Query.Text() == "" && p.selectNumber(e, 0):
+		case p.selectNumber(e, uiview.RecentNumberMods()), p.Query.Text() == "" && p.selectNumber(e, 0):
 			u.activateRecentTab()
 			return
 		case e.Name == key.NameEscape:

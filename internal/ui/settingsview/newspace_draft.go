@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -188,10 +189,10 @@ func (u *SettingsView) customizeDraft(d SettingsDialog, tab uiview.SpaceTab) {
 	w.Ap.Undoing = false
 }
 
-func (u *SettingsView) cloneDest(link string) (string, github.Repo, bool) {
+func (u *SettingsView) cloneDest(link string) (string, forge.Repo, bool) {
 	r, err := github.ParseRemote(link)
 	if err != nil {
-		return "", github.Repo{}, false
+		return "", forge.Repo{}, false
 	}
 	st := u.State().Settings.Clone
 	return st.PathFor(st.Name, r.Owner, r.Name), r, true

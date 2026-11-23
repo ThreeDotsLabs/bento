@@ -26,6 +26,7 @@ type RecentTab struct {
 	AgentPick     string            `json:"agentPick,omitempty"`
 	SandboxPick   *SandboxType      `json:"sandboxPick,omitempty"`
 	Effort        string            `json:"effort,omitempty"`
+	Model         string            `json:"model,omitempty"`
 	Closed        bool              `json:"closed,omitempty"`
 	WentOnIn      string            `json:"wentOnIn,omitempty"`
 	At            time.Time         `json:"at"`
@@ -229,7 +230,7 @@ func (a *applier) reopenClosed(id ID) error {
 		a.addTab(wt, tab, entry.Kind, "", entry.SessionID)
 	}
 	if _, _, t := a.s.tab(tab.ID); t != nil {
-		t.only().AgentPick, t.only().SandboxPick, t.only().Effort = entry.AgentPick, entry.SandboxPick, entry.Effort
+		t.only().AgentPick, t.only().SandboxPick, t.only().Effort, t.only().Model = entry.AgentPick, entry.SandboxPick, entry.Effort, entry.Model
 		t.only().Saved, t.only().LeftInSandbox, t.only().Fork = entry.Saved, entry.LeftInSandbox.clone(), entry.Fork.clone()
 	}
 	if entry.Kind == PaneShell {

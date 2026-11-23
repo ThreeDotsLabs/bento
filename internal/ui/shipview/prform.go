@@ -5,7 +5,7 @@ import (
 
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -17,7 +17,7 @@ type PrForm struct {
 	picked       []string
 	dropReviewer map[string]*widget.Clickable
 	Draft        widget.Bool
-	Info         github.CreatePRInfo
+	Info         forge.CreatePRInfo
 	suggest      map[string]*widget.Clickable
 	Loaded       bool
 	Preview      uiview.WritePreview

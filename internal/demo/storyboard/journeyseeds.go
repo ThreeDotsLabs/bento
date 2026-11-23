@@ -5,8 +5,8 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 type job struct {
@@ -18,7 +18,7 @@ type job struct {
 
 var (
 	job38 = job{branch: "only-best-percent-coupon-applies", issue: "acme/shop#38", title: "Only the best percent coupon applies",
-		files: []gitdiff.File{{Path: "cart/cart.go", Kind: gitdiff.Modified, Added: 2, Deleted: 1}, {Path: "cart/coupons.go", Kind: gitdiff.Modified, Added: 12, Deleted: 3}}}
+		files: []gitdiff.File{{Path: "cart/cart.go", Kind: gitdiff.Modified, Added: 2, Deleted: 1}, {Path: "cart/coupons.go", Kind: gitdiff.Modified, Added: 11, Deleted: 4}}}
 	job52 = job{branch: "fix-empty-cart", issue: "acme/shop#52", title: "Fix the crash on an empty cart",
 		files: []gitdiff.File{{Path: "cart/cart.go", Kind: gitdiff.Modified, Added: 4}}}
 	job39 = job{branch: "fix-cart-rounding", issue: "acme/shop#39", title: "Round the cart total once",
@@ -71,23 +71,23 @@ var threeJobs = []Seed{made(job52), made(job39), made(job38),
 	working(job38.branch, "Running go test ./cart/..."), working(job52.branch, "Running go test ./cart/..."), working(job39.branch, "Reading cart/money.go"),
 	front("main")}
 
-func asks(branch, question string) Seed {
+func asks(branch, question string) Seed { return asksFor(branch, question, 5*time.Minute) }
+
+func asksFor(branch, question string, ago time.Duration) Seed {
 	return func(s *Stage) {
 		ag, ok := s.AgentIn(branch)
 		if !ok {
 			s.err = fmt.Errorf("no agent in %s", branch)
 			return
 		}
-		s.DoAt(s.Now.Add(-5*time.Minute), core.AgentSetStatus{AgentID: ag.ID, Status: core.Blocked},
+		s.DoAt(s.Now.Add(-ago), core.AgentSetStatus{AgentID: ag.ID, Status: core.Blocked},
 			core.AgentSetWaiting{AgentID: ag.ID, Waiting: core.Waiting{Kind: core.WaitQuestion, Detail: question}})
 	}
 }
 
-const NoteJ = "use Money here, no floats"
-
 var shipJ38Files = []gitdiff.File{
 	{Path: "cart/cart.go", Kind: gitdiff.Modified, Added: 2, Deleted: 1},
-	{Path: "cart/coupons.go", Kind: gitdiff.Modified, Added: 12, Deleted: 3},
+	{Path: "cart/coupons.go", Kind: gitdiff.Modified, Added: 11, Deleted: 4},
 	{Path: "cart/coupons_test.go", Kind: gitdiff.Modified, Added: 8},
 }
 
@@ -110,19 +110,6 @@ func bestPercentJ(from int) []gitdiff.Line {
 	return out
 }
 
-var couponsJ38 = gitdiff.FileDiff{Path: "cart/coupons.go", Hunks: []gitdiff.Hunk{{ID: "j3", OldStart: 36, OldLines: 6, NewStart: 36, NewLines: 15,
-	Header: "func Apply(cart Cart, coupons []Coupon) Money {", Lines: append([]gitdiff.Line{
-		{Kind: gitdiff.Context, Text: "\ttotal := cart.Subtotal()", OldNo: 36, NewNo: 36},
-		{Kind: gitdiff.Removed, Text: "\tfor _, c := range coupons {", OldNo: 37},
-		{Kind: gitdiff.Removed, Text: "\t\ttotal -= total * c.Percent / 100", OldNo: 38},
-		{Kind: gitdiff.Removed, Text: "\t}", OldNo: 39},
-		{Kind: gitdiff.AddedLine, Text: "\tbest := bestPercent(coupons)", NewNo: 37},
-		{Kind: gitdiff.AddedLine, Text: "\tdiscount := float64(total) * best / 100", NewNo: 38},
-		{Kind: gitdiff.AddedLine, Text: "\ttotal -= Money(discount)", NewNo: 39},
-		{Kind: gitdiff.Context, Text: "\treturn total", OldNo: 40, NewNo: 40},
-		{Kind: gitdiff.Context, Text: "}", OldNo: 41, NewNo: 41},
-	}, bestPercentJ(42)...)}}}
-
 var couponsJMoney = gitdiff.FileDiff{Path: "cart/coupons.go", Hunks: []gitdiff.Hunk{{ID: "j2", OldStart: 36, OldLines: 6, NewStart: 36, NewLines: 13,
 	Header: "func Apply(cart Cart, coupons []Coupon) Money {", Lines: append([]gitdiff.Line{
 		{Kind: gitdiff.Context, Text: "\ttotal := cart.Subtotal()", OldNo: 36, NewNo: 36},
@@ -140,14 +127,14 @@ var PRJ = struct {
 	Title, Body string
 }{53, "Only the best percent coupon applies", "Fixes #38: two percent coupons took more off than either. `Apply` now takes the best percent coupon, in `Money`."}
 
-func shipJ38(money bool) []Seed {
-	return []Seed{front(job38.branch), statusOf(job38.branch, core.Idle), shipWith38(money),
+func shipJ38() []Seed {
+	return []Seed{front(job38.branch), statusOf(job38.branch, core.Idle), shipWith38,
 		func(s *Stage) { s.Diffs["cart/cart.go"] = cartJ38 }}
 }
 
 func shipCard38(s *Stage) {
 	s.Changes[job38.branch] = shipJ38Files
-	s.Diffs["cart/coupons.go"] = couponsJ38
+	s.Diffs["cart/coupons.go"] = couponsJMoney
 	s.Diffs["cart/coupons_test.go"] = couponsTest38
 	s.Diffs["cart/cart.go"] = cartJ38
 	statusOf(job38.branch, core.Idle)(s)
@@ -158,20 +145,32 @@ func threeAt(more ...Seed) []Seed {
 	return append(append([]Seed{acmeShop, unified}, threeJobs...), more...)
 }
 
-const AskJ = "start on the five open issues, an agent each"
+const (
+	SmallJ            = "new worktree for #47 and open a PR when it's done"
+	ConciergeJMorning = "what is open in acme/shop this morning?"
+	AskJ              = "now do the same for every open issue"
+)
 
 var jShipped = []Seed{shipped38, pr53("PENDING"), statusOf(job38.branch, core.Done)}
 
 func jAfter38(more ...Seed) []Seed {
-	return threeAt(append(append(shipJ38(true), jShipped...), append([]Seed{front("main")}, more...)...)...)
+	return threeAt(append(append(shipJ38(), jShipped...), append([]Seed{front("main")}, more...)...)...)
 }
 
-var jIssues = []Seed{conciergeAsked, plan, planDone, issueWorktrees(core.Working)}
+var (
+	jIssueOne = []Seed{conciergeAsked, planOf(47), planDone, issueWorktrees(core.Working, 47)}
+	jIssues   = append(append([]Seed{}, jIssueOne...), planOf(48, 49, 50, 51), planDone, issueWorktrees(core.Working, 48, 49, 50, 51))
+)
 
 func pr53(checks string) Seed {
 	return func(s *Stage) {
 		pr := prOf(s, pullRequest{Number: PRJ.N, Title: PRJ.Title, Author: "you", Branch: job38.branch})
 		pr.Checks = checks
+		pr.Additions, pr.Deletions, pr.ChangedFiles = 0, 0, len(shipJ38Files)
+		for _, f := range shipJ38Files {
+			pr.Additions += f.Added
+			pr.Deletions += f.Deleted
+		}
 		if checks != "SUCCESS" {
 			pr.MergeState = "BLOCKED"
 		}
@@ -185,75 +184,22 @@ func pr53(checks string) Seed {
 	}
 }
 
-func failed53(s *Stage) {
-	sp, _ := s.State.SpaceByName("acme-shop")
-	wt, _ := s.Worktree(job38.branch)
-	s.DoAt(s.Now.Add(-3*time.Minute), core.SetPRWaits{SpaceID: sp.ID, Waits: map[core.ID]core.PRWait{
-		wt.ID: {Number: PRJ.N, Title: PRJ.Title, Failed: []string{"lint"}}}})
-}
-
-func sent53(s *Stage) {
-	sp, _ := s.State.SpaceByName("acme-shop")
-	wt, _ := s.Worktree(job38.branch)
-	s.DoAt(s.Now.Add(-2*time.Minute), core.HandlePR{WorktreeID: wt.ID, Sent: true})
-	s.Do(core.SetPRWaits{SpaceID: sp.ID, Waits: map[core.ID]core.PRWait{}})
-}
-
-func fixed53(s *Stage) {
-	for i := range s.PRs {
-		if s.PRs[i].Number == PRJ.N {
-			s.PRs[i].Checks, s.PRs[i].MergeState = "SUCCESS", ""
-		}
-	}
-	sent53(s)
-}
-
-func checks53Running(s *Stage) { checks53Of(s, checksRunning) }
-func checks53(s *Stage)        { checks53Of(s, checksFailed) }
-func checks53Fixed(s *Stage)   { checks53Of(s, checksFixed) }
-
-type checksAt int
-
-const (
-	checksRunning checksAt = iota
-	checksFailed
-	checksFixed
-)
-
-func checks53Of(s *Stage, at checksAt) {
-	var pr github.PR
+func checks53Running(s *Stage) {
+	var pr forge.PR
 	for _, p := range s.PRs {
 		if p.Number == PRJ.N {
 			pr = p
 		}
 	}
-	opened := s.Now.Add(-4 * time.Minute)
-	ci := func(name string, took time.Duration) github.Check {
-		return github.Check{Name: name, Status: "COMPLETED", Conclusion: "SUCCESS", Required: name != "build", Workflow: "ci", Event: "pull_request", Started: opened, Completed: opened.Add(took)}
+	opened := s.Now.Add(-20 * time.Second)
+	running := func(name string) forge.Check {
+		return forge.Check{Name: name, Status: "IN_PROGRESS", Required: name != "build", Workflow: "ci", Event: "pull_request", Started: opened}
 	}
-	lint := ci("lint", 40*time.Second)
-	lint.Conclusion, lint.Why = "FAILURE", `cart/coupons_test.go:31: ineffectual assignment to total`
-	test, build := ci("test", 70*time.Second), ci("build", 55*time.Second)
-	commits := []github.Commit{{OID: "a1b2c3d", Short: "a1b2c3d", Headline: Commit38, Author: "you", Date: opened, Checks: "FAILURE"}}
-	switch at {
-	case checksRunning:
-		opened = s.Now.Add(-20 * time.Second)
-		commits[0].Date, commits[0].Checks = opened, "PENDING"
-		running := func(name string) github.Check {
-			return github.Check{Name: name, Status: "IN_PROGRESS", Required: name != "build", Workflow: "ci", Event: "pull_request", Started: opened}
-		}
-		lint, test, build = running("lint"), running("test"), running("build")
-	case checksFixed:
-		fixedAt := s.Now.Add(-1 * time.Minute)
-		lint = github.Check{Name: "lint", Status: "COMPLETED", Conclusion: "SUCCESS", Required: true, Workflow: "ci", Event: "pull_request", Started: fixedAt, Completed: fixedAt.Add(38 * time.Second)}
-		commits = append(commits, github.Commit{OID: "5ca1ab1", Short: "5ca1ab1", Headline: "cart: drop the ineffectual assignment", Author: "you", Date: fixedAt, Checks: "SUCCESS"})
-	}
-	s.Details[PRJ.N] = github.Detail{PR: pr, Viewer: "you", ApprovalsRequired: 1, BehindKnown: true,
-		Body: PRJ.Body, Commits: commits, Checks: []github.Check{lint, test, build}}
+	commits := []forge.Commit{{OID: "a1b2c3d", Short: "a1b2c3d", Headline: Commit38, Author: "you", Date: opened, Checks: "PENDING"}}
+	s.Details[PRJ.N] = forge.Detail{PR: pr, Viewer: "you", ApprovalsRequired: 1, BehindKnown: true,
+		Body: PRJ.Body, Commits: commits, Checks: []forge.Check{running("lint"), running("test"), running("build")}}
 	s.Changes[prKey(PRJ.N)] = shipJ38Files
 }
-
-func doneFinished(s *Stage) { s.Do(core.DoneWithAllFinished{}) }
 
 var issueAsks = []struct {
 	n        int
@@ -265,8 +211,8 @@ var issueAsks = []struct {
 }
 
 func issuesAsk(s *Stage) {
-	for _, a := range issueAsks {
-		asks(issueBranch(a.n), a.question)(s)
+	for i, a := range issueAsks {
+		asksFor(issueBranch(a.n), a.question, time.Duration(len(issueAsks)-i)*time.Second)(s)
 	}
 }
 
@@ -291,21 +237,3 @@ func answeredIssue(n int) Seed {
 func inFront(id core.ID) Seed { return func(s *Stage) { s.Do(core.DeckOpen{PaneID: id}) } }
 
 func pickUp(s *Stage) { s.Do(core.DeckPickUp{}) }
-
-func issuesAnswered(s *Stage) {
-	for _, is := range shopIssues {
-		st := core.Working
-		if is.done {
-			st = core.Done
-		}
-		ag, ok := s.AgentIn(issueBranch(is.n))
-		if !ok {
-			s.err = fmt.Errorf("no agent in %s", issueBranch(is.n))
-			return
-		}
-		s.Do(core.AgentSetWaiting{AgentID: ag.ID}, core.AgentSetStatus{AgentID: ag.ID, Status: st})
-		if st == core.Working {
-			s.Do(core.AgentSetActivity{AgentID: ag.ID, Activity: is.after})
-		}
-	}
-}

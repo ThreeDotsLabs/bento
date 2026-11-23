@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -111,7 +112,7 @@ func (u *ShipView) promptKeys(gtx layout.Context, p *uiview.PromptDraw) {
 		for _, n := range []key.Name{"1", "2", "3", "4", key.NameUpArrow, key.NameDownArrow, key.NameLeftArrow, key.NameRightArrow, key.NameEscape, key.NameEnter} {
 			st.Filters = append(st.Filters, key.Filter{Focus: &st.Tag, Name: n})
 		}
-		st.Filters = append(st.Filters, key.Filter{Focus: &st.Tag, Name: key.NameReturn, Optional: key.ModShortcut})
+		st.Filters = append(st.Filters, key.Filter{Focus: &st.Tag, Name: key.NameReturn, Optional: keymap.Shortcut()})
 	}
 	for {
 		ev, ok := gtx.Event(st.Filters...)
@@ -161,7 +162,7 @@ func (u *ShipView) promptKeys(gtx layout.Context, p *uiview.PromptDraw) {
 		case key.NameReturn, key.NameEnter:
 			u.SetKeyAnswered(e.Name)
 			switch {
-			case e.Modifiers.Contain(key.ModShortcut):
+			case e.Modifiers.Contain(keymap.Shortcut()):
 				if !p.Leaks {
 					u.PromptAllow(p, core.ScopeOnce)
 				}

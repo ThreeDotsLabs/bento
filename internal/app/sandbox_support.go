@@ -92,7 +92,7 @@ func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img s
 	defer cancel()
 	run := sandbox.OneShot{
 		Image: img, User: "0:0", Entrypoint: []string{sandbox.Helper}, Cmd: args,
-		Mounts:  []sandbox.Mount{{Kind: sandbox.Bind, Source: f.HelperDir, Target: sandbox.HelperDir, ReadOnly: true}},
+		Mounts:  []sandbox.Mount{sandbox.HelperMount(f.HelperVolume)},
 		Network: "container:" + id, CapAdd: []string{"NET_ADMIN"},
 		Labels: map[string]string{sandbox.LabelOwner: f.InstallID, sandbox.LabelSpace: string(f.SpaceID), sandbox.LabelPane: string(f.PaneID), sandbox.LabelKind: sandbox.KindFirewall},
 	}

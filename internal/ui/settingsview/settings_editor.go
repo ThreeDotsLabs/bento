@@ -214,11 +214,11 @@ func (u *SettingsView) editorRows(b *PageRows) {
 		named := l.Name + " navigation through " + l.Server.Name() + pinned
 		b.Row(u.macRow("editor.language_servers."+l.ID, LookRow{ID: "settings:editor-server-" + l.ID, Label: l.Name, Named: named, Sub: l.Server.Name() + pinned,
 			Control: u.serverControl(f, l), Line: u.serverWhere(f, l)}),
-			"⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here. Off hides the strip and the chooser for that language.")
+			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here. Off hides the strip and the chooser for that language."))
 	}
 
 	b.Group("vim", "Vim", nil)
-	sw("editor.vim", "settings:editor-vim", &f.Vim, "Vim motions", "Normal, insert and visual modes, operators, text objects, dot repeat. ⌘ shortcuts keep working. The chip in the editor's status bar turns it on and off too.")
+	sw("editor.vim", "settings:editor-vim", &f.Vim, "Vim motions", vimHelp())
 	sw("editor.vim_yanks_only", "settings:editor-vim-yanks", &f.YanksOnly, "Only yanks go to the clipboard", "Deletes stay in the unnamed register, not the macOS clipboard.")
 	sw("editor.vim_hints_off", "settings:editor-vim-hints-off", &f.HintsOff, "Hide the key hints after g, z and operators", "")
 }
@@ -259,4 +259,12 @@ func mdViewNote(chord string) string {
 		how = chord + " or " + how
 	}
 	return "A tab keeps the layout you pick in it with " + how + "."
+}
+
+func vimHelp() string {
+	keys := "⌘ shortcuts keep working."
+	if keymap.Current() == keymap.PC {
+		keys = "Ctrl+R, Ctrl+D and the other plain Ctrl keys are vim's; bento's shortcuts with Shift or Alt keep working."
+	}
+	return "Normal, insert and visual modes, operators, text objects, dot repeat. " + keys + " The chip in the editor's status bar turns it on and off too."
 }

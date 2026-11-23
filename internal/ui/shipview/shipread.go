@@ -293,6 +293,7 @@ func (c *ShipScores) Of(own, branch map[string]review.Score, card core.ApprovalC
 	m := make(map[string]review.Score, len(own)+len(branch))
 	maps.Copy(m, branch)
 	maps.Copy(m, own)
+	var checked []string
 	for i, l := range labels {
 		differ := map[string]string{}
 		if i < len(regen) && regen[i].Proposal == card.Proposal && !regen[i].Running && regen[i].Err == "" {
@@ -308,17 +309,25 @@ func (c *ShipScores) Of(own, branch map[string]review.Score, card core.ApprovalC
 			switch why, ok := differ[f.Path]; {
 			case ok:
 				sc.Fold, sc.Tier, sc.Why = "", review.TierFirst, why
+				checked = append(checked, f.Path)
 			case f.Confirmed():
 				sc.Fold, sc.Tier, sc.Kind, sc.Lowered = review.RuleGenerated, review.TierNoReview, review.KindGenerated, nil
 				sc.Why = generatedWhy(card, l, f)
 			default:
 				sc.Fold, sc.Tier = "", review.TierFirst
 				sc.Why = unconfirmedWords(card)
+				checked = append(checked, f.Path)
 			}
 			m[f.Path] = sc
 		}
 	}
 	c.scores = review.WithMarks(m, marks, calleeOf(card))
+	for _, p := range checked {
+		if sc, ok := c.scores[p]; ok && sc.Tier == review.TierNormal {
+			sc.Tier = review.TierFirst
+			c.scores[p] = sc
+		}
+	}
 	return c.scores
 }
 

@@ -41,6 +41,7 @@ type snapshot struct {
 	paths     []string
 	untracked map[string]bool
 	ignored   []string
+	empty     []string
 	version   uint64
 	truncated bool
 }
@@ -62,6 +63,8 @@ func (l *List) Paths() []string { return l.snap.Load().paths }
 
 func (l *List) Untracked(path string) bool { return l.snap.Load().untracked[path] }
 
+func (l *List) EmptyDirs() []string { return l.snap.Load().empty }
+
 func (l *List) Version() uint64 { return l.snap.Load().version }
 
 func (l *List) Refresh(ctx context.Context) error {
@@ -79,20 +82,20 @@ func (l *List) Refresh(ctx context.Context) error {
 	l.running = r
 	l.mu.Unlock()
 
-	var paths, ignored []string
+	var paths, ignored, empty []string
 	var untracked map[string]bool
 	var full bool
 	var err error
 	if l.folder {
-		paths, full, err = l.walk(ctx)
+		paths, empty, full, err = l.walk(ctx)
 		untracked = map[string]bool{}
 	} else {
-		paths, untracked, ignored, err = l.read(ctx)
+		paths, untracked, ignored, empty, err = l.read(ctx)
 	}
 
 	l.mu.Lock()
 	if err == nil {
-		l.publish(paths, untracked, l.withLoaded(ignored), full)
+		l.publish(paths, untracked, l.withLoaded(ignored), empty, full)
 	}
 	replay := l.replay
 	l.replay = nil
@@ -106,11 +109,11 @@ func (l *List) Refresh(ctx context.Context) error {
 	return err
 }
 
-func (l *List) read(ctx context.Context) ([]string, map[string]bool, []string, error) {
-	var tracked, others, ignored []byte
-	var errTracked, errIgnored error
+func (l *List) read(ctx context.Context) ([]string, map[string]bool, []string, []string, error) {
+	var tracked, others, ignored, dirs []byte
+	var errTracked, errIgnored, errDirs error
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(3)
 	crash.Go("listing tracked files", func() {
 		defer wg.Done()
 		tracked, errTracked = l.git(ctx, nil, "ls-files", "-z", "--cached")
@@ -119,10 +122,14 @@ func (l *List) read(ctx context.Context) ([]string, map[string]bool, []string, e
 		defer wg.Done()
 		ignored, errIgnored = l.git(ctx, nil, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
 	})
+	crash.Go("listing untracked directories", func() {
+		defer wg.Done()
+		dirs, errDirs = l.git(ctx, nil, "ls-files", "-z", "--others", "--exclude-standard", "--directory")
+	})
 	others, errOthers := l.git(ctx, nil, "ls-files", "-z", "--others", "--exclude-standard")
 	wg.Wait()
-	if err := errors.Join(errTracked, errOthers, errIgnored); err != nil {
-		return nil, nil, nil, err
+	if err := errors.Join(errTracked, errOthers, errIgnored, errDirs); err != nil {
+		return nil, nil, nil, nil, err
 	}
 
 	paths := split(tracked)
@@ -133,7 +140,8 @@ func (l *List) read(ctx context.Context) ([]string, map[string]bool, []string, e
 	}
 	slices.Sort(paths)
 	paths = slices.Compact(paths)
-	return paths, untracked, foldIgnored(split(ignored)), nil
+	ign := foldIgnored(split(ignored))
+	return paths, untracked, ign, l.emptyDirs(split(dirs), untracked, ign), nil
 }
 
 func split(out []byte) []string {
@@ -160,12 +168,12 @@ func (l *List) git(ctx context.Context, stdin []byte, args ...string) ([]byte, e
 	return out, nil
 }
 
-func (l *List) publish(paths []string, untracked map[string]bool, ignored []string, truncated bool) {
+func (l *List) publish(paths []string, untracked map[string]bool, ignored, empty []string, truncated bool) {
 	old := l.snap.Load()
-	if slices.Equal(old.paths, paths) && sameKeys(old.untracked, untracked) && slices.Equal(old.ignored, ignored) && old.truncated == truncated {
+	if slices.Equal(old.paths, paths) && sameKeys(old.untracked, untracked) && slices.Equal(old.ignored, ignored) && slices.Equal(old.empty, empty) && old.truncated == truncated {
 		return
 	}
-	l.snap.Store(&snapshot{paths: paths, untracked: untracked, ignored: ignored, version: old.version + 1, truncated: truncated})
+	l.snap.Store(&snapshot{paths: paths, untracked: untracked, ignored: ignored, empty: empty, version: old.version + 1, truncated: truncated})
 }
 
 func sameKeys(a, b map[string]bool) bool {
@@ -263,8 +271,9 @@ func (l *List) applyLocked(gone, added []string) {
 		}
 	}
 	ignored := l.dropIgnored(old.ignored, gone)
-	if changed || len(ignored) != len(old.ignored) {
-		l.snap.Store(&snapshot{paths: paths, untracked: untracked, ignored: ignored, version: old.version + 1, truncated: old.truncated})
+	empty := keepEmpty(old.empty, gone, added)
+	if changed || len(ignored) != len(old.ignored) || len(empty) != len(old.empty) {
+		l.snap.Store(&snapshot{paths: paths, untracked: untracked, ignored: ignored, empty: empty, version: old.version + 1, truncated: old.truncated})
 	}
 }
 

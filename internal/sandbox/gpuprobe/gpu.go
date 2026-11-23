@@ -24,10 +24,10 @@ type Runner interface {
 }
 
 type Probe struct {
-	Image     string
-	HelperDir string
-	Labels    map[string]string
-	Toolkit   bool
+	Image        string
+	HelperVolume string
+	Labels       map[string]string
+	Toolkit      bool
 }
 
 func Detect(ctx context.Context, eng Runner, p Probe) (gpu sandbox.GPU, why string, err error) {
@@ -35,7 +35,7 @@ func Detect(ctx context.Context, eng Runner, p Probe) (gpu sandbox.GPU, why stri
 		Image: p.Image, User: "0", Network: "none", Labels: p.Labels,
 		Entrypoint: []string{sandbox.Helper}, Cmd: []string{"gpu"},
 		Mounts: []sandbox.Mount{
-			{Kind: sandbox.Bind, Source: p.HelperDir, Target: sandbox.HelperDir, ReadOnly: true},
+			sandbox.HelperMount(p.HelperVolume),
 			{Kind: sandbox.Bind, Source: "/dev", Target: DeviceRoot, ReadOnly: true},
 		},
 	})

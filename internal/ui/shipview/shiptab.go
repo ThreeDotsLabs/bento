@@ -2,7 +2,6 @@ package shipview
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -13,8 +12,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -29,6 +28,7 @@ type ShipState struct {
 	partKeys                     []core.ID
 	firstStep                    core.ID
 	readAgain, takeNewer         widget.Clickable
+	asItWas                      widget.Clickable
 	pushReread                   widget.Clickable
 	pullAsk, pullMine            widget.Clickable
 	pullUndo                     widget.Clickable
@@ -408,12 +408,13 @@ func (u *ShipView) ShipViewName(c *ShipCtx, v string) (string, string, string) {
 		case core.ShipViewTerminal:
 			return "Terminal", v, ""
 		case core.ShipViewPR:
-			return "Pull request", v, "The pull request's conversation, as the PR tab shows it"
+			w := u.WordsOf(c.Wt.ID)
+			return uiview.UpperFirst(w.PR), v, "The " + w.PR + "'s conversation, as the " + w.Short + " tab shows it"
 		case core.ShipViewMerge:
 			if u.shipCheckFailed(c) {
 				return "Merge · needs you", v, "A required check failed: send it to the agent, or look at its log"
 			}
-			return "Merge", v, "Where the pull request stands, live, with its merge"
+			return "Merge", v, "Where the " + u.WordsOf(c.Wt.ID).PR + " stands, live, with its merge"
 		}
 		return "Steps", v, ""
 	}
@@ -422,7 +423,7 @@ func (u *ShipView) ShipViewName(c *ShipCtx, v string) (string, string, string) {
 	case core.ShipViewChanges:
 		word = "Steps"
 	case core.ShipViewPR:
-		word = "Pull request"
+		word = uiview.UpperFirst(u.WordsOf(c.Wt.ID).PR)
 		if !slices.ContainsFunc(c.Card.Items, func(it core.ApprovalItem) bool {
 			return it.Kind == core.KindOpenPR || it.Kind == core.KindShipReply
 		}) {
@@ -631,6 +632,9 @@ func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
 	if (head || push) && card.Open() {
 		u.Sink().Push(core.ReadCardAgain{CardID: card.ID})
 	}
+	if st.asItWas.Clicked(gtx) {
+		u.shipApproveAsItWas(c)
+	}
 	if st.takeNewer.Clicked(gtx) && card.Open() && c.hasStep {
 		u.Sink().Push(core.TakeNewerOnDisk{WorktreeID: c.Wt.ID, CardID: card.ID, ItemID: c.step.ID})
 	}
@@ -697,6 +701,16 @@ func (u *ShipView) shipApprove(c *ShipCtx) {
 			return
 		}
 		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now})
+	}
+}
+
+func (u *ShipView) shipApproveAsItWas(c *ShipCtx) {
+	if c.Card.Open() && len(c.Card.ChangedAfter) > 0 && u.State().ShipBlockedAsItWas(c.Card) == "" && !c.Behind && !u.CardDeaf(c.Card, c.Now) {
+		if p := u.ShipEditWaits(c.Card); p != "" {
+			u.SayEditWaits(p)
+			return
+		}
+		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now, AsItWas: true})
 	}
 }
 
@@ -804,7 +818,7 @@ func (u *ShipView) shipTitle(c *ShipCtx) string {
 }
 
 func shipDoneTitle(branch, base string, pushed bool, p shipPRNow) string {
-	n := "#" + strconv.Itoa(p.n)
+	n := p.words().Ref(p.n)
 	switch {
 	case p.merged:
 		return "Merged into " + base
@@ -815,11 +829,11 @@ func shipDoneTitle(branch, base string, pushed bool, p shipPRNow) string {
 	case p.n == 0:
 		return "Committed on " + branch
 	case !p.read && p.auto:
-		return "Auto-merge on: " + n + " merges when GitHub allows it"
+		return "Auto-merge on: " + n + " merges when " + p.words().Site + " allows it"
 	case !p.read:
 		return n + " is open"
 	}
-	st := github.StandingOf(p.detail)
+	st := forge.StandingWith(p.detail, p.words())
 	var once []string
 	switch {
 	case st.Approvals == 1:
@@ -843,7 +857,7 @@ func shipDoneTitle(branch, base string, pushed bool, p shipPRNow) string {
 	case p.auto && len(once) > 0:
 		return auto + n + " merges once " + uiview.AndWords(once)
 	case p.auto:
-		return auto + n + " merges when GitHub allows it"
+		return auto + n + " merges when " + p.words().Site + " allows it"
 	case st.Approvals > 0:
 		return "Waiting for review on " + n
 	case st.Tally.Running > 0:
@@ -1035,6 +1049,9 @@ func (u *ShipView) shipHead(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 			}),
 		)
 	}
+	if c.Card.Open() && len(c.Card.ChangedAfter) > 0 {
+		children = append(children, kit.Vspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.shipChangedAfter(gtx, c) }))
+	}
 	if c.Card.Open() {
 		if n := len(c.Wt.Changes.NewerOnDisk()); n > 0 && c.Wt.Changes.From == c.Card.ID {
 			children = append(children, kit.Vspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1143,7 +1160,8 @@ func (u *ShipView) shipStepsLine(c *ShipCtx) string {
 	into := ""
 	switch n := c.Card.ShipPR(); {
 	case n > 0:
-		into = " into PR #" + uiview.Itoa(n)
+		w := u.WordsOf(c.Wt.ID)
+		into = " into " + w.Short + " " + w.Ref(n)
 	default:
 		if it, ok := shipRow(c.Card, core.RefPush); ok && it.Step != nil && it.Step.Target.Remote != "" {
 			into = " to " + it.Step.Target.String()

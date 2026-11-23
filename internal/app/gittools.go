@@ -13,9 +13,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
 type gitToolArgs struct {
@@ -44,7 +44,7 @@ type gitToolSeen struct {
 	userEdited []string
 	fresh      core.Freshness
 	freshKnown bool
-	pr         github.Detail
+	pr         forge.Detail
 	prLoaded   bool
 	staged     []string
 }
@@ -583,19 +583,21 @@ var prWords = map[string]core.PRActionKind{
 
 func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem, error) {
 	sp, n := seen.place.sp, args.Number
+	w := a.spaceWords(sp.ID)
 	row := core.ApprovalItem{Params: map[string]string{"space": string(sp.ID), "number": strconv.Itoa(n)}}
+	putWords(row.Params, w)
 	if _, ok := prWords[args.Action]; !ok {
 		return row, fmt.Errorf("action is ready, draft, update_branch, resolve, unresolve, stack, unstack or rebase_stack, not %q", args.Action)
 	}
 	if !seen.prLoaded {
-		return row, fmt.Errorf("bento hasn't read #%d yet: get_pull_request reads it; then call update_pull_request again", n)
+		return row, fmt.Errorf("bento hasn't read %s yet: get_pull_request reads it; then call update_pull_request again", w.Ref(n))
 	}
 	d := seen.pr
 	if d.PR.State != "" && d.PR.State != "OPEN" {
-		return row, fmt.Errorf("#%d is %s: only an open pull request changes", n, strings.ToLower(d.PR.State))
+		return row, fmt.Errorf("%s is %s: only an open %s changes", w.Ref(n), strings.ToLower(d.PR.State), w.PR)
 	}
 	row.Params[core.GitParamAction] = args.Action
-	pr := fmt.Sprintf("#%d", n)
+	pr := w.Ref(n)
 	row.Detail = pr + " " + d.PR.Title + " · " + sp.Name
 	switch args.Action {
 	case core.PRWordReady:
@@ -610,12 +612,16 @@ func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem
 		row.Title, row.Verb = "Convert "+pr+" to a draft", "Convert to Draft"
 	case core.PRWordUpdate:
 		if !d.CanUpdateBranch || d.Behind == 0 {
-			return row, fmt.Errorf("%s's branch has every commit of %s, or GitHub doesn't let you update it: nothing to update", pr, d.PR.BaseRef)
+			return row, fmt.Errorf("%s's branch has every commit of %s, or %s doesn't let you update it: nothing to update", pr, d.PR.BaseRef, w.Site)
 		}
-		row.Title, row.Verb = "Update "+pr+"'s branch with "+d.PR.BaseRef, "Update Branch"
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "GitHub merges " + plural(d.Behind, "commit", "commits") + " of " + d.PR.BaseRef + " into " + d.PR.HeadRef + ": pull it here after"})
+		row.Title, row.Verb = "Update "+pr+"'s branch with "+d.PR.BaseRef, w.Update
+		how := w.Site + " merges " + plural(d.Behind, "commit", "commits") + " of " + d.PR.BaseRef + " into " + d.PR.HeadRef
+		if merges, _ := a.spaceView(sp.ID).Can(forge.CanUpdateByMerge); !merges {
+			how = w.Site + " rebases " + d.PR.HeadRef + " onto " + d.PR.BaseRef + ", " + plural(d.Behind, "commit", "commits") + " ahead"
+		}
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: how + ": pull it here after"})
 	case core.PRWordResolve, core.PRWordUnresolv:
-		i := slices.IndexFunc(d.Threads, func(t github.Thread) bool { return t.ID == strings.TrimSpace(args.Thread) })
+		i := slices.IndexFunc(d.Threads, func(t forge.Thread) bool { return t.ID == strings.TrimSpace(args.Thread) })
 		if i < 0 {
 			return row, fmt.Errorf("thread is required: a review thread of %s, by its id from get_pull_request", pr)
 		}
@@ -635,22 +641,22 @@ func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem
 		}
 	case core.PRWordStack:
 		if args.On <= 0 {
-			return row, fmt.Errorf("on is required: the pull request %s goes on top of, whose branch is its base (%s)", pr, d.PR.BaseRef)
+			return row, fmt.Errorf("on is required: the %s %s goes on top of, whose branch is its base (%s)", w.PR, pr, d.PR.BaseRef)
 		}
 		row.Params[core.GitParamOn] = strconv.Itoa(args.On)
-		row.Title, row.Verb = fmt.Sprintf("Stack %s on #%d", pr, args.On), "Stack"
+		row.Title, row.Verb = "Stack "+pr+" on "+w.Ref(args.On), "Stack"
 	case core.PRWordUnstack:
 		if d.Stack == nil {
 			return row, fmt.Errorf("%s is not in a stack", pr)
 		}
 		row.Title, row.Verb = "Unstack "+pr+"'s stack", "Unstack"
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Each open pull request keeps its base branch; merged ones stay"})
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Each open " + w.PR + " keeps its base branch; merged ones stay"})
 	case core.PRWordRebase:
 		if d.Stack == nil || len(d.Stack.Entries) < 2 {
 			return row, fmt.Errorf("%s is not in a stack", pr)
 		}
 		row.Title, row.Verb = "Rebase "+pr+"'s stack onto "+d.Stack.Base+" and push it", "Rebase Stack"
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Warn: true, Text: fmt.Sprintf("Replays the stack's %d pull requests onto %s and force-pushes them with a lease; worktrees on their branches must be clean", len(d.Stack.Entries), d.Stack.Base)})
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Warn: true, Text: fmt.Sprintf("Replays the stack's %d %s onto %s and force-pushes them with a lease; worktrees on their branches must be clean", len(d.Stack.Entries), w.PRs, d.Stack.Base)})
 	}
 	return row, nil
 }

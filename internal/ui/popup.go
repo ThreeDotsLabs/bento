@@ -496,7 +496,7 @@ func (u *UI) layoutNewTabChooser(gtx layout.Context) {
 		for i := range idx {
 			idx[i] = i
 		}
-		title, foot := "New tab", "1–9 opens · ↑↓ move · ↩ opens · Esc closes · ⌘V a link starts work on it"
+		title, foot := "New tab", keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · Esc closes · ⌘V a link starts work on it")
 		if p.top != nil {
 			title, foot = "‹ New tab › Agent with", "1–9 opens · ↑↓ move · ↩ opens · ← or Esc back"
 		}
@@ -583,7 +583,7 @@ func (p *popupState) numberLabel(index int) string {
 	if n == "" || p.Kind != uiview.PopupRecent && p.Kind != uiview.PopupOverviewNew || p.Query.Text() == "" {
 		return n
 	}
-	return keymap.Chord{Mods: uiview.RecentNumberMods, Name: key.Name(n)}.String()
+	return keymap.Chord{Mods: uiview.RecentNumberMods(), Name: key.Name(n)}.String()
 }
 
 func (p *popupState) numberedEvent(gtx layout.Context, focus event.Tag, mods []key.Modifiers, filters ...event.Filter) (event.Event, bool) {
@@ -805,7 +805,7 @@ func (u *UI) layoutSwitcher(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "hold ⌃ · Tab / ⇧Tab · ↑↓ move · ←→ switch column · release ⌃ or ↩ opens · Esc closes").Layout)
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("hold ⌃ · Tab / ⇧Tab · ↑↓ move · ←→ switch column · release ⌃ or ↩ opens · Esc closes")).Layout)
 			}),
 		)
 	})

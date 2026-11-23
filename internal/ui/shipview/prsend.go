@@ -17,7 +17,7 @@ import (
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/prsend"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -26,7 +26,7 @@ import (
 )
 
 func (u *ShipView) prFactsOf(wt core.ID, from uiview.PrSendFrom) prsend.Facts {
-	var d github.Detail
+	var d forge.Detail
 	read := false
 	if u.Pulls() != nil {
 		d, read = u.Pulls().PRDetail(wt, from.Number)
@@ -43,16 +43,17 @@ func (u *ShipView) prSendWhyUnread(wt core.ID, number int) (why string, signedOu
 	if u.Pulls() == nil {
 		return "", false
 	}
-	if !u.Pulls().GitHubAuth().LoggedIn {
-		return "not signed in to GitHub", true
+	w := u.WordsOf(wt)
+	if !u.HostAuthOf(wt).LoggedIn {
+		return "not signed in to " + w.Site, true
 	}
 	read := u.Pulls().PRDetailRead(wt, number)
 	err := kit.CmpOr(read.Err, u.Pulls().PRDetailError(wt, number))
 	switch {
 	case read.Reading:
-		return "reading #" + strconv.Itoa(number) + " from GitHub", false
+		return "reading " + w.Ref(number) + " from " + w.Site, false
 	case err != "":
-		return "GitHub didn't answer: " + err, false
+		return w.Site + " didn't answer: " + err, false
 	}
 	return "", false
 }
@@ -129,7 +130,7 @@ func (u *ShipView) PrSendFill(wt core.ID, ps *uiview.PrSend) {
 		return
 	}
 	passed := func(name string) bool {
-		return slices.ContainsFunc(facts.Latest, func(c github.Check) bool { return c.Name == name && github.CheckOutcome(c) == "SUCCESS" })
+		return slices.ContainsFunc(facts.Latest, func(c forge.Check) bool { return c.Name == name && forge.CheckOutcome(c) == "SUCCESS" })
 	}
 	text, merged := prsend.Merge(ps.Ed.Text(), ps.Items, ps.Running, items, running, ps.Facts.Read, passed)
 	if text != ps.Ed.Text() {
@@ -144,7 +145,7 @@ func (u *ShipView) prSendKeyOf(wt core.ID, ps *uiview.PrSend) uiview.PrSendKey {
 	if u.Pulls() != nil {
 		read := u.Pulls().PRDetailRead(wt, ps.From.Number)
 		k.Read, k.Reading, k.Err = read.At, read.Reading, read.Err
-		k.SignedIn = u.Pulls().GitHubAuth().LoggedIn
+		k.SignedIn = u.HostAuthOf(wt).LoggedIn
 	}
 	return k
 }
@@ -164,7 +165,7 @@ func (u *ShipView) prNowOf(wt core.ID, number int) prNow {
 	d, read := u.Pulls().PRDetail(wt, number)
 	read = read && d.PR.Number == number
 	readAt := u.Pulls().PRDetailRead(wt, number).At
-	var listed github.PR
+	var listed forge.PR
 	var listAt time.Time
 	if l, ok := u.Pulls().PullRequests(wt); ok {
 		listAt = l.ReadAt
@@ -199,7 +200,7 @@ func (u *ShipView) prNowOf(wt core.ID, number int) prNow {
 	return n
 }
 
-func eventAt(d github.Detail, kind string) time.Time {
+func eventAt(d forge.Detail, kind string) time.Time {
 	for i := len(d.Events) - 1; i >= 0; i-- {
 		if d.Events[i].Kind == kind {
 			return d.Events[i].At
@@ -288,7 +289,7 @@ func (u *ShipView) UnsendPR(wt core.ID, send uiview.PrSent) (undone, copied bool
 
 func (u *ShipView) MergeAnyway(wt core.ID, number int) {
 	u.Sink().Push(core.OpenPR{WorktreeID: wt, Number: number, As: core.TabBranch})
-	var d github.Detail
+	var d forge.Detail
 	if u.Pulls() != nil {
 		d, _ = u.Pulls().PRDetail(wt, number)
 	}
@@ -344,7 +345,7 @@ func (u *ShipView) PrSendButton(gtx layout.Context, wt core.Worktree, ps *uiview
 }
 
 func (u *ShipView) prSendKeys(gtx layout.Context, wt core.ID, ps *uiview.PrSend, folds bool) {
-	filters := []event.Filter{key.Filter{Focus: &ps.Ed, Name: key.NameReturn, Required: key.ModShortcut}}
+	filters := []event.Filter{key.Filter{Focus: &ps.Ed, Name: key.NameReturn, Required: keymap.Shortcut()}}
 	if folds {
 		filters = append(filters, key.Filter{Focus: &ps.Ed, Name: key.NameEscape})
 	}
@@ -686,7 +687,7 @@ func (u *ShipView) prSendUnread(gtx layout.Context, ps *uiview.PrSend, f prsend.
 	)
 }
 
-func (u *ShipView) prSendCheck(gtx layout.Context, ps *uiview.PrSend, c github.Check, head layout.Widget) layout.Dimensions {
+func (u *ShipView) prSendCheck(gtx layout.Context, ps *uiview.PrSend, c forge.Check, head layout.Widget) layout.Dimensions {
 	id := "pr-send:check:" + c.Name
 	details := ps.Link("details:" + c.Name)
 	if details.Clicked(gtx) && c.URL != "" && u.Pulls() != nil {

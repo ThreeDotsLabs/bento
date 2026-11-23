@@ -39,6 +39,27 @@ func (s *State) Interrupted() int {
 	return n
 }
 
+func (ag *Agent) waitedInTheBackground() []string {
+	if len(ag.Running) == 0 || ag.Shells == 0 {
+		return nil
+	}
+	return slices.Clone(ag.Running)
+}
+
+func (ag Agent) InterruptedWhy() string {
+	what := make([]string, len(ag.CutWaiting))
+	for i, r := range ag.CutWaiting {
+		what[i] = strings.TrimRight(r, ". ")
+	}
+	switch len(what) {
+	case 0:
+		return "its turn did not finish"
+	case 1:
+		return "the command it waited for did not finish: " + what[0]
+	}
+	return fmt.Sprintf("the %d commands it waited for did not finish: %s", len(what), strings.Join(what, "; "))
+}
+
 type AgentsRestarted struct{}
 
 type ResumeInterrupted struct{ AgentID ID }
@@ -66,14 +87,19 @@ func (a *applier) applyRestart(cmd Command) error {
 		mode := a.s.Settings.AfterRestart
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]
-			if ag.Status != Working && ag.Status != Blocked {
-				continue
+			waited := ag.waitedInTheBackground()
+			ag.Running, ag.Shells, ag.ShellCommands = nil, 0, nil
+			switch {
+			case ag.Status == Working || ag.Status == Blocked:
+				if mode == AfterRestartIdle {
+					a.setStatus(ag, Idle)
+					continue
+				}
+				a.setStatus(ag, Interrupted)
+			case waited != nil && (ag.Status == Done || ag.Status == Idle) && mode != AfterRestartIdle:
+				a.setStatus(ag, Interrupted)
+				ag.CutWaiting = waited
 			}
-			if mode == AfterRestartIdle {
-				a.setStatus(ag, Idle)
-				continue
-			}
-			a.setStatus(ag, Interrupted)
 		}
 		if a.s.Interrupted() == 0 {
 			return nil

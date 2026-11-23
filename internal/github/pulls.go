@@ -5,110 +5,12 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
-
-type RepoInfo struct {
-	ID                                                   string
-	DefaultBranch                                        string
-	MergeAllowed                                         bool
-	SquashAllowed                                        bool
-	RebaseAllowed                                        bool
-	DeleteBranchOnMerge                                  bool
-	DefaultMergeMethod                                   string
-	ViewerPermission                                     string
-	SquashTitle, SquashMessage, MergeTitle, MergeMessage string
-	CommitEmail                                          string
-	DefaultHead                                          BranchHead
-}
-
-type BranchHead struct {
-	OID       string
-	Headline  string
-	Committed time.Time
-	By        string
-	FromPR    bool
-	Checks    []Check
-}
-
-func (h BranchHead) Failed() (names []string, pending bool) {
-	return failedOf(h.Checks)
-}
-
-type PR struct {
-	ID                 string
-	Number             int
-	Title              string
-	State              string
-	Draft              bool
-	HeadRef            string
-	BaseRef            string
-	HeadOID            string
-	HeadOwner          string
-	Author             string
-	ReviewDecision     string
-	Updated            time.Time
-	Mergeable          string
-	MergeState         string
-	Checks             string
-	ChecksSummary      ChecksSummary
-	Failed, FailedWeak []string
-	Threads            int
-	Comments           int
-	Additions          int
-	Deletions          int
-	ChangedFiles       int
-	URL                string
-	Stack              *StackRef
-	ViewerReviewReq    bool
-	AuthorBot          bool
-	ClosesIssuesBy     []string
-	MergedAt           time.Time
-	MergedBy           string
-}
-
-func (p PR) Open() bool { return p.State != "MERGED" && p.State != "CLOSED" }
-
-func (p PR) HasToSend() bool {
-	return p.Open() && (len(p.Failed) > 0 || len(p.FailedWeak) > 0 || p.Mergeable == "CONFLICTING" || p.MergeState == "DIRTY")
-}
-
-func (p PR) WaitFailed() (failed []string, unread string) {
-	s := p.ChecksSummary
-	switch {
-	case s.Known && !s.Blocking():
-		return nil, ""
-	case s.Known && len(p.Failed) > 0:
-		return p.Failed, ""
-	case s.Known, p.Checks == "FAILURE", p.Checks == "ERROR":
-		return []string{""}, s.Unread
-	}
-	return nil, ""
-}
-
-func (p PR) WaitWeak() []string {
-	if !p.ChecksSummary.Known {
-		return nil
-	}
-	return p.FailedWeak
-}
-
-func (p PR) OwnedBy(viewer string) bool {
-	if viewer == "" {
-		return false
-	}
-	return p.Author == viewer || (p.AuthorBot && slices.Contains(p.ClosesIssuesBy, viewer))
-}
-
-type StackRef struct {
-	Number   int
-	Size     int
-	Base     string
-	Position int
-}
 
 const listQuery = `query($owner:String!,$name:String!,$n:Int!,$after:String){
   repository(owner:$owner,name:$name){
@@ -135,7 +37,7 @@ const listQuery = `query($owner:String!,$name:String!,$n:Int!,$after:String){
   viewer{login}
 }`
 
-func (c *Client) ListPRs(ctx context.Context, repo Repo) (info RepoInfo, prs []PR, viewer string, err error) {
+func (c *Client) ListPRs(ctx context.Context, repo forge.Repo) (info forge.RepoInfo, prs []forge.PR, viewer string, err error) {
 	var after any
 	for page := 0; page < 5; page++ {
 		var out struct {
@@ -169,11 +71,11 @@ func (c *Client) ListPRs(ctx context.Context, repo Repo) (info RepoInfo, prs []P
 			} `json:"viewer"`
 		}
 		if err := c.GraphQL(ctx, listQuery, map[string]any{"owner": repo.Owner, "name": repo.Name, "n": 100, "after": after}, &out); err != nil {
-			return RepoInfo{}, nil, "", err
+			return forge.RepoInfo{}, nil, "", err
 		}
 		r := out.Repository
 		viewer = out.Viewer.Login
-		info = RepoInfo{ID: r.ID, DefaultBranch: r.DefaultBranchRef.Name, MergeAllowed: r.MergeCommitAllowed, SquashAllowed: r.SquashMergeAllowed, RebaseAllowed: r.RebaseMergeAllowed, DeleteBranchOnMerge: r.DeleteBranchOnMerge, DefaultMergeMethod: r.ViewerDefaultMergeMethod, ViewerPermission: r.ViewerPermission,
+		info = forge.RepoInfo{ID: r.ID, DefaultBranch: r.DefaultBranchRef.Name, MergeAllowed: r.MergeCommitAllowed, SquashAllowed: r.SquashMergeAllowed, RebaseAllowed: r.RebaseMergeAllowed, DeleteBranchOnMerge: r.DeleteBranchOnMerge, DefaultMergeMethod: r.ViewerDefaultMergeMethod, ViewerPermission: r.ViewerPermission,
 			SquashTitle: r.SquashTitle, SquashMessage: r.SquashMessage, MergeTitle: r.MergeTitle, MergeMessage: r.MergeMessage, CommitEmail: r.CommitEmail,
 			DefaultHead: r.DefaultBranchRef.Target.toHead()}
 		for _, n := range r.PullRequests.Nodes {
@@ -218,11 +120,11 @@ func (a *gitActor) login() string {
 	return a.User.Login
 }
 
-func (c *headCommit) toHead() BranchHead {
+func (c *headCommit) toHead() forge.BranchHead {
 	if c == nil {
-		return BranchHead{}
+		return forge.BranchHead{}
 	}
-	h := BranchHead{OID: c.OID, Headline: c.Headline, Committed: c.Committed, By: cmp.Or(c.Committer.login(), c.Author.login())}
+	h := forge.BranchHead{OID: c.OID, Headline: c.Headline, Committed: c.Committed, By: cmp.Or(c.Committer.login(), c.Author.login())}
 	for _, pr := range c.PRs.Nodes {
 		h.FromPR = h.FromPR || pr.State == "MERGED"
 	}
@@ -287,8 +189,8 @@ type prNode struct {
 	} `json:"closingIssuesReferences"`
 }
 
-func (n prNode) toPR(viewer string) PR {
-	pr := PR{ID: n.ID, Number: n.Number, Title: n.Title, State: n.State, Draft: n.IsDraft, HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, HeadOID: n.HeadRefOid, Author: n.Author.Login, AuthorBot: n.Author.Typename == "Bot", ReviewDecision: n.ReviewDecision, Updated: n.UpdatedAt, Mergeable: n.Mergeable, MergeState: n.MergeState, Threads: n.ReviewThreads.TotalCount, Comments: n.TotalComments, Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles, URL: n.URL}
+func (n prNode) toPR(viewer string) forge.PR {
+	pr := forge.PR{ID: n.ID, Number: n.Number, Title: n.Title, State: n.State, Draft: n.IsDraft, HeadRef: n.HeadRefName, BaseRef: n.BaseRefName, HeadOID: n.HeadRefOid, Author: n.Author.Login, AuthorBot: n.Author.Typename == "Bot", ReviewDecision: n.ReviewDecision, Updated: n.UpdatedAt, Mergeable: n.Mergeable, MergeState: n.MergeState, Threads: n.ReviewThreads.TotalCount, Comments: n.TotalComments, Additions: n.Additions, Deletions: n.Deletions, ChangedFiles: n.ChangedFiles, URL: n.URL}
 	if n.Rollup != nil {
 		pr.Checks = n.Rollup.State
 	}
@@ -296,7 +198,7 @@ func (n prNode) toPR(viewer string) PR {
 		pr.HeadOwner = n.HeadOwner.Login
 	}
 	if n.Stack != nil {
-		pr.Stack = &StackRef{Number: n.Stack.Number, Size: n.Stack.Size, Base: n.Stack.Base}
+		pr.Stack = &forge.StackRef{Number: n.Stack.Number, Size: n.Stack.Size, Base: n.Stack.Base}
 		if n.StackEntry != nil {
 			pr.Stack.Position = n.StackEntry.Position
 		}
@@ -312,152 +214,6 @@ func (n prNode) toPR(viewer string) PR {
 		}
 	}
 	return pr
-}
-
-type Detail struct {
-	PR            PR
-	Body          string
-	Commits       []Commit
-	Reviews       []Review
-	Threads       []Thread
-	Events        []Event
-	Checks        []Check
-	Reviewers     []string
-	MergeOID      string
-	MergeChecks   []Check
-	PendingReview string
-	CanUpdate     bool
-	Stack         *Stack
-	Viewer        string
-
-	ApprovalsRequired                               int
-	StrictChecks                                    bool
-	Behind                                          int
-	BehindKnown                                     bool
-	Opinions                                        []Opinion
-	Assignees                                       []string
-	Labels                                          []string
-	Closes                                          []Issue
-	Milestone                                       string
-	AutoMerge                                       *AutoMerge
-	CanAutoMerge                                    bool
-	CanUpdateBranch                                 bool
-	CanMergeAsAdmin                                 bool
-	HeadRepo, HeadRepoID, HeadOwner, HeadPermission string
-	CrossRepo, MaintainerCanModify                  bool
-	ChecksTotal                                     int
-	SquashText, MergeText                           CommitText
-}
-
-type CommitText struct {
-	Headline string
-	Body     string
-}
-
-func (d Detail) CommitTextFor(method string) (CommitText, bool) {
-	switch method {
-	case "SQUASH":
-		return d.SquashText, true
-	case "MERGE":
-		return d.MergeText, true
-	}
-	return CommitText{}, false
-}
-
-type Opinion struct {
-	Login string
-	State string
-}
-
-type Issue struct {
-	Number int
-	Title  string
-	URL    string
-}
-
-type AutoMerge struct {
-	Method string
-	By     string
-	At     time.Time
-}
-
-func (d Detail) LastReviewCommit() string {
-	commit := ""
-	var at time.Time
-	for _, r := range d.Reviews {
-		if r.Author == d.Viewer && r.Commit != "" && r.State != "PENDING" && !r.Submitted.Before(at) {
-			commit, at = r.Commit, r.Submitted
-		}
-	}
-	return commit
-}
-
-type Commit struct {
-	OID      string
-	Short    string
-	Headline string
-	Author   string
-	Date     time.Time
-	Checks   string
-}
-
-type Review struct {
-	ID        string
-	Author    string
-	State     string
-	Body      string
-	Submitted time.Time
-	Commit    string
-}
-
-type Thread struct {
-	ID        string
-	Path      string
-	Line      int
-	StartLine int
-	Side      string
-	Resolved  bool
-	Outdated  bool
-	Comments  []ThreadComment
-	URL       string
-	DiffHunk  string
-}
-
-type ThreadComment struct {
-	ID      string
-	Author  string
-	Body    string
-	Created time.Time
-	Pending bool
-	URL     string
-	Sent    bool
-}
-
-type Event struct {
-	Kind   string
-	ID     string
-	Actor  string
-	At     time.Time
-	Detail string
-	Body   string
-	Sent   bool
-}
-
-type Check struct {
-	ID           string
-	Name         string
-	Status       string
-	Conclusion   string
-	URL          string
-	Required     bool
-	Workflow     string
-	Event        string
-	Started      time.Time
-	Completed    time.Time
-	Why          string
-	App          string
-	RunID, JobID int64
-	Seq          int64
 }
 
 const detailQuery = `query($owner:String!,$name:String!,$number:Int!){
@@ -503,24 +259,7 @@ const detailQuery = `query($owner:String!,$name:String!,$number:Int!){
   viewer{login}
 }`
 
-type Stack struct {
-	Number  int
-	Base    string
-	Entries []StackEntry
-}
-
-type StackEntry struct {
-	Position   int
-	Number     int
-	Title      string
-	State      string
-	Draft      bool
-	HeadRef    string
-	BaseRef    string
-	MergeState string
-}
-
-func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, error) {
+func (c *Client) PRDetail(ctx context.Context, repo forge.Repo, number int) (forge.Detail, error) {
 	var out struct {
 		Repository struct {
 			PullRequest struct {
@@ -581,7 +320,7 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 					Title string `json:"title"`
 				} `json:"milestone"`
 				Closes struct {
-					Nodes []Issue `json:"nodes"`
+					Nodes []forge.Issue `json:"nodes"`
 				} `json:"closingIssuesReferences"`
 				MergeCommit *struct {
 					OID    string `json:"oid"`
@@ -697,21 +436,21 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 		} `json:"viewer"`
 	}
 	if err := c.GraphQL(ctx, detailQuery, map[string]any{"owner": repo.Owner, "name": repo.Name, "number": number}, &out); err != nil {
-		return Detail{}, err
+		return forge.Detail{}, err
 	}
 	p := out.Repository.PullRequest
-	d := Detail{PR: p.prNode.toPR(out.Viewer.Login), Body: p.Body, CanUpdate: p.ViewerCanUpdate,
-		SquashText: CommitText{Headline: p.SquashHeadline, Body: p.SquashBody},
-		MergeText:  CommitText{Headline: p.MergeHeadline, Body: p.MergeBody}}
+	d := forge.Detail{PR: p.prNode.toPR(out.Viewer.Login), Body: p.Body, CanUpdate: p.ViewerCanUpdate,
+		SquashText: forge.CommitText{Headline: p.SquashHeadline, Body: p.SquashBody},
+		MergeText:  forge.CommitText{Headline: p.MergeHeadline, Body: p.MergeBody}}
 	if p.Rollup != nil {
 		d.PR.Checks = p.Rollup.State
 		for _, n := range p.Rollup.Contexts.Nodes {
 			d.Checks = append(d.Checks, n.toCheck())
 		}
 		read := len(d.Checks)
-		d.Checks = Latest(d.Checks)
+		d.Checks = forge.Latest(d.Checks)
 		d.ChecksTotal = max(p.Rollup.Contexts.TotalCount, read) - (read - len(d.Checks))
-		GradeChecks(&d.PR, d.Checks)
+		forge.GradeChecks(&d.PR, d.Checks)
 	}
 	if p.BaseRef != nil && p.BaseRef.Rule != nil {
 		if p.BaseRef.Rule.Requires {
@@ -725,10 +464,10 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 		d.HeadRepo, d.HeadRepoID, d.HeadOwner, d.HeadPermission = h.Name, h.ID, h.Owner.Login, h.Permission
 	}
 	if am := p.AutoMerge; am != nil {
-		d.AutoMerge = &AutoMerge{Method: am.Method, By: am.EnabledBy.Login, At: am.EnabledAt}
+		d.AutoMerge = &forge.AutoMerge{Method: am.Method, By: am.EnabledBy.Login, At: am.EnabledAt}
 	}
 	for _, o := range p.Opinions.Nodes {
-		d.Opinions = append(d.Opinions, Opinion{Login: o.Author.Login, State: o.State})
+		d.Opinions = append(d.Opinions, forge.Opinion{Login: o.Author.Login, State: o.State})
 	}
 	for _, a := range p.Assignees.Nodes {
 		d.Assignees = append(d.Assignees, a.Login)
@@ -753,14 +492,14 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 	}
 	c.explainFailures(ctx, &d)
 	for _, t := range p.ReviewThreads.Nodes {
-		th := Thread{ID: t.ID, Path: t.Path, Resolved: t.IsResolved, Outdated: t.IsOutdated, Side: t.DiffSide}
+		th := forge.Thread{ID: t.ID, Path: t.Path, Resolved: t.IsResolved, Outdated: t.IsOutdated, Side: t.DiffSide}
 		th.Line = intOr(t.Line, t.OriginalLine)
 		th.StartLine = intOr(t.StartLine, t.OriginalStartLine)
 		if len(t.Hunk.Nodes) > 0 {
 			th.DiffHunk = t.Hunk.Nodes[0].DiffHunk
 		}
 		for _, cm := range t.Comments.Nodes {
-			th.Comments = append(th.Comments, ThreadComment{ID: cm.ID, Author: cm.Author.Login, Body: cm.Body, Created: cm.CreatedAt, URL: cm.URL, Pending: cm.State == "PENDING"})
+			th.Comments = append(th.Comments, forge.ThreadComment{ID: cm.ID, Author: cm.Author.Login, Body: cm.Body, Created: cm.CreatedAt, URL: cm.URL, Pending: cm.State == "PENDING"})
 			if th.URL == "" {
 				th.URL = cm.URL
 			}
@@ -768,7 +507,7 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 		d.Threads = append(d.Threads, th)
 	}
 	for _, n := range p.Commits.Nodes {
-		cm := Commit{OID: n.Commit.OID, Short: n.Commit.Short, Headline: n.Commit.Headline, Date: n.Commit.CommittedDate, Author: n.Commit.Author.Name}
+		cm := forge.Commit{OID: n.Commit.OID, Short: n.Commit.Short, Headline: n.Commit.Headline, Date: n.Commit.CommittedDate, Author: n.Commit.Author.Name}
 		if n.Commit.Author.User != nil {
 			cm.Author = n.Commit.Author.User.Login
 		}
@@ -779,7 +518,7 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 	}
 	d.Viewer = out.Viewer.Login
 	for _, r := range p.Reviews.Nodes {
-		rv := Review{ID: r.ID, Author: r.Author.Login, State: r.State, Body: r.Body, Submitted: r.SubmittedAt}
+		rv := forge.Review{ID: r.ID, Author: r.Author.Login, State: r.State, Body: r.Body, Submitted: r.SubmittedAt}
 		if r.Commit != nil {
 			rv.Commit = r.Commit.OID
 		}
@@ -800,9 +539,9 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 		d.Events = append(d.Events, eventOf(n))
 	}
 	if p.StackFull != nil {
-		st := &Stack{Number: p.StackFull.Number, Base: p.StackFull.Base}
+		st := &forge.Stack{Number: p.StackFull.Number, Base: p.StackFull.Base}
 		for _, e := range p.StackFull.Entries.Nodes {
-			st.Entries = append(st.Entries, StackEntry{Position: e.Position, Number: e.PullRequest.Number, Title: e.PullRequest.Title, State: e.PullRequest.State, Draft: e.PullRequest.IsDraft, HeadRef: e.PullRequest.HeadRef, BaseRef: e.PullRequest.BaseRef, MergeState: e.PullRequest.MergeState})
+			st.Entries = append(st.Entries, forge.StackEntry{Position: e.Position, Number: e.PullRequest.Number, Title: e.PullRequest.Title, State: e.PullRequest.State, Draft: e.PullRequest.IsDraft, HeadRef: e.PullRequest.HeadRef, BaseRef: e.PullRequest.BaseRef, MergeState: e.PullRequest.MergeState})
 		}
 		sort.Slice(st.Entries, func(i, j int) bool { return st.Entries[i].Position < st.Entries[j].Position })
 		d.Stack = st
@@ -810,7 +549,7 @@ func (c *Client) PRDetail(ctx context.Context, repo Repo, number int) (Detail, e
 	return d, nil
 }
 
-func (c *Client) behind(ctx context.Context, repo Repo, base, head string) (int, bool) {
+func (c *Client) behind(ctx context.Context, repo forge.Repo, base, head string) (int, bool) {
 	var out struct {
 		Repository struct {
 			Ref *struct {
@@ -838,9 +577,9 @@ func intOr(p *int, fallback *int) int {
 	return 0
 }
 
-func eventOf(n map[string]any) Event {
+func eventOf(n map[string]any) forge.Event {
 	kind, _ := n["__typename"].(string)
-	e := Event{Kind: kind}
+	e := forge.Event{Kind: kind}
 	actor := func(key string) string {
 		if m, ok := n[key].(map[string]any); ok {
 			if s, ok := m["login"].(string); ok {
@@ -969,15 +708,15 @@ func (c *Client) Comment(ctx context.Context, prID, body string) (commentID stri
 	return out.Add.Edge.Node.ID, err
 }
 
-func (c *Client) Merge(ctx context.Context, prID, method string, text CommitText, head string) error {
+func (c *Client) Merge(ctx context.Context, prID, method string, text forge.CommitText, head string) error {
 	return c.GraphQL(ctx, `mutation($input:MergePullRequestInput!){ mergePullRequest(input:$input){pullRequest{merged}} }`, map[string]any{"input": mergeInput(prID, method, text, head)}, nil)
 }
 
-func (c *Client) EnableAutoMerge(ctx context.Context, prID, method string, text CommitText, head string) error {
+func (c *Client) EnableAutoMerge(ctx context.Context, prID, method string, text forge.CommitText, head string) error {
 	return c.GraphQL(ctx, `mutation($input:EnablePullRequestAutoMergeInput!){ enablePullRequestAutoMerge(input:$input){pullRequest{id}} }`, map[string]any{"input": mergeInput(prID, method, text, head)}, nil)
 }
 
-func mergeInput(prID, method string, text CommitText, head string) map[string]any {
+func mergeInput(prID, method string, text forge.CommitText, head string) map[string]any {
 	in := map[string]any{"pullRequestId": prID, "mergeMethod": method}
 	if text.Headline != "" {
 		in["commitHeadline"], in["commitBody"] = text.Headline, text.Body
@@ -1028,7 +767,7 @@ func (c *Client) CreatePR(ctx context.Context, repoID, base, head, headRepoID, t
 	return out.Create.PR.Number, out.Create.PR.URL, err
 }
 
-func (c *Client) RequestReviewers(ctx context.Context, repo Repo, number int, logins []string) error {
+func (c *Client) RequestReviewers(ctx context.Context, repo forge.Repo, number int, logins []string) error {
 	if len(logins) == 0 {
 		return nil
 	}
@@ -1036,7 +775,7 @@ func (c *Client) RequestReviewers(ctx context.Context, repo Repo, number int, lo
 	return err
 }
 
-func (c *Client) Collaborators(ctx context.Context, repo Repo) ([]string, error) {
+func (c *Client) Collaborators(ctx context.Context, repo forge.Repo) ([]string, error) {
 	var out []struct {
 		Login string `json:"login"`
 	}
@@ -1051,7 +790,7 @@ func (c *Client) Collaborators(ctx context.Context, repo Repo) ([]string, error)
 	return logins, nil
 }
 
-func (c *Client) MergeStackUpTo(ctx context.Context, repo Repo, number int, method string) (uuid string, done bool, err error) {
+func (c *Client) MergeStackUpTo(ctx context.Context, repo forge.Repo, number int, method string) (uuid string, done bool, err error) {
 	var out struct {
 		Status  string `json:"status"`
 		Details struct {
@@ -1069,7 +808,7 @@ func (c *Client) MergeStackUpTo(ctx context.Context, repo Repo, number int, meth
 	return out.Details.UUID, false, nil
 }
 
-func (c *Client) MergeStatus(ctx context.Context, repo Repo, number int, uuid string) (status, message string, err error) {
+func (c *Client) MergeStatus(ctx context.Context, repo forge.Repo, number int, uuid string) (status, message string, err error) {
 	var out struct {
 		Status  string `json:"status"`
 		Details struct {
@@ -1082,7 +821,7 @@ func (c *Client) MergeStatus(ctx context.Context, repo Repo, number int, uuid st
 	return out.Status, out.Details.Message, nil
 }
 
-func (c *Client) CreateStack(ctx context.Context, repo Repo, prs []int) (int, error) {
+func (c *Client) CreateStack(ctx context.Context, repo forge.Repo, prs []int) (int, error) {
 	var out struct {
 		Number int `json:"number"`
 	}
@@ -1090,12 +829,12 @@ func (c *Client) CreateStack(ctx context.Context, repo Repo, prs []int) (int, er
 	return out.Number, err
 }
 
-func (c *Client) AddToStack(ctx context.Context, repo Repo, stack int, prs []int) error {
+func (c *Client) AddToStack(ctx context.Context, repo forge.Repo, stack int, prs []int) error {
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/add", repo.Owner, repo.Name, stack), map[string]any{"pull_requests": prs}, nil)
 	return err
 }
 
-func (c *Client) Unstack(ctx context.Context, repo Repo, stack int) error {
+func (c *Client) Unstack(ctx context.Context, repo forge.Repo, stack int) error {
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/stacks/%d/unstack", repo.Owner, repo.Name, stack), nil, nil)
 	return err
 }

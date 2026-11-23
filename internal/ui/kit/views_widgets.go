@@ -93,6 +93,14 @@ func (u *Kit) InputBox(gtx layout.Context, border, fill Colour, content layout.W
 }
 
 func (u *Kit) OverlayAt(gtx layout.Context, anchor layout.Direction, inset layout.Inset, width int, id string, content layout.Widget) {
+	u.overlayAt(gtx, anchor, inset, width, 6, id, content)
+}
+
+func (u *Kit) OverlayRounded(gtx layout.Context, anchor layout.Direction, top int, width int, radius unit.Dp, id string, content layout.Widget) {
+	u.overlayAt(gtx, anchor, layout.Inset{Top: unit.Dp(top)}, width, gtx.Dp(radius), id, content)
+}
+
+func (u *Kit) overlayAt(gtx layout.Context, anchor layout.Direction, inset layout.Inset, width, radius int, id string, content layout.Widget) {
 	macro := op.Record(gtx.Ops)
 	size := gtx.Constraints.Max
 	stack := clip.Rect{Max: size}.Push(gtx.Ops)
@@ -102,11 +110,11 @@ func (u *Kit) OverlayAt(gtx layout.Context, anchor layout.Direction, inset layou
 			w := min(gtx.Dp(unit.Dp(width)), gtx.Constraints.Max.X-2*gtx.Dp(theme.Pad))
 			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 			gtx.Constraints.Min.Y = 0
-			return u.Surface(gtx, 6, u.Area(id, content))
+			return u.Surface(gtx, radius, u.Area(id, content))
 		})
 	})
 	stack.Pop()
-	op.Defer(gtx.Ops, macro.Stop())
+	Defer(gtx, macro.Stop())
 }
 
 func (u *Kit) Overlay(gtx layout.Context, anchor layout.Direction, top int, width int, id string, content layout.Widget) {

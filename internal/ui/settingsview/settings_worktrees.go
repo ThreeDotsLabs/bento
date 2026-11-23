@@ -8,6 +8,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -139,10 +140,10 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	b.Group("remove", "Removing a worktree", nil)
 	sw("worktrees.remove_in_background", "settings:remove-background", &st.removeBackground, "Delete its files in the background",
 		"The checkout is moved aside first: removing takes the same time whatever its size.",
-		"A removed worktree's files. Removing a worktree shows its steps with their times in a balloon. Every removal's times are kept in ~/Library/Logs/bento/removals.jsonl.")
+		"A removed worktree's files. Removing a worktree shows its steps with their times in a balloon. Every removal's times are kept in "+osdirs.LogShown("removals.jsonl")+".")
 
 	b.Group("push", "Push", nil)
-	const pushes = "A push shows its steps with their times in a balloon. Every push's times are kept in ~/Library/Logs/bento/pushes.jsonl. What follows a push (the suggestion to open a pull request) is on the Pull Requests page."
+	pushes := "A push shows its steps with their times in a balloon. Every push's times are kept in " + osdirs.LogShown("pushes.jsonl") + ". What follows a push (the suggestion to open a pull request) is on the Pull Requests page."
 	sw("push.check_origin", "settings:push-check", &st.pushCheck, "Check origin when Push opens", "So \"origin moved\" is known before the push; the commits show without waiting.", pushes)
 	sw("push.reuse_connection", "settings:push-reuse", &st.pushReuse, "Keep the connection to origin open", "For a minute: the check and the push share one ssh connection.", pushes)
 	sw("push.show_output", "settings:push-output", &st.pushOutput, "Always show git's output while pushing", "", pushes)

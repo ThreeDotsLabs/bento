@@ -14,8 +14,10 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -32,11 +34,13 @@ type createRun struct {
 	branch, base          string
 	pr                    int
 	remote, repo          string
+	words                 forge.Words
 	asIs                  bool
 	tab                   core.PaneKind
 	prompt                string
 	images                []core.PromptImage
 	effort                string
+	pick, model           string
 	agentName             string
 	parent                core.ID
 	background            bool
@@ -105,15 +109,16 @@ func (r *createRun) stepName(kind string, state core.StepState) string {
 			}
 			return "Fetch origin's default branch"
 		}
+		pr := r.words.PR + " " + r.words.Ref(r.pr)
 		switch state {
 		case core.StepNow:
-			return fmt.Sprintf("Fetching pull request #%d from %s", r.pr, r.remote)
+			return "Fetching " + pr + " from " + r.remote
 		case core.StepDone:
-			return fmt.Sprintf("Fetched pull request #%d", r.pr)
+			return "Fetched " + pr
 		case core.StepFailed:
-			return fmt.Sprintf("Could not fetch pull request #%d", r.pr)
+			return "Could not fetch " + pr
 		}
-		return fmt.Sprintf("Fetch pull request #%d", r.pr)
+		return "Fetch " + pr
 	case core.CreateStepAgent:
 		if r.tab == core.PaneShell {
 			switch state {
@@ -194,7 +199,7 @@ func (r *createRun) end(at time.Time, failed bool, name string) {
 
 func (r *createRun) again() core.NewWorktree {
 	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
-		Effort: r.effort, Parent: r.parent, FromDefault: r.fromDefault, Background: r.background, NoTab: r.noTab}
+		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, Background: r.background, NoTab: r.noTab}
 }
 
 func (a *App) defaultBase(ctx context.Context, dir string) (base, branch, local string) {
@@ -259,12 +264,12 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	}
 	run := &createRun{
 		space: sp.ID, spaceName: sp.Name, main: ev.MainID, dir: expandHome(a.Files, sp.Path), branch: ev.Branch, base: ev.Base,
-		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, asIs: ev.Existing,
-		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, parent: ev.Parent, fromDefault: ev.FromDefault,
+		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, words: a.spaceWords(sp.ID), asIs: ev.Existing,
+		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, pick: ev.Agent, model: ev.Model, parent: ev.Parent, fromDefault: ev.FromDefault,
 		background: ev.Background, noTab: ev.NoTab,
 	}
 	cfg, _ := a.agentConfig(sp)
-	run.agentName = a.State.AgentTypeOf(cfg.Command).Name()
+	run.agentName = cmp.Or(ev.Agent, a.State.AgentTypeOf(cfg.Command).Name())
 	run.fromWorktree, run.fromTab = a.inFront()
 	kinds := []string{core.CreateStepAdd, core.CreateStepAgent}
 	if run.noTab {
@@ -316,7 +321,7 @@ func (a *App) createAdd(run *createRun) {
 	a.createChanged(run)
 	tool, dir := a.Worktrees, run.dir
 	opts := worktree.CreateOptions{Branch: run.branch, Base: run.base, Settings: run.settings}
-	pr, remote, fromDefault, noTab := run.pr, run.remote, run.fromDefault, run.noTab
+	pr, remote, fromDefault, noTab, words := run.pr, run.remote, run.fromDefault, run.noTab, run.words
 	a.background(func() {
 		if fromDefault {
 			base, branch, local := a.defaultBase(ctx, dir)
@@ -342,7 +347,7 @@ func (a *App) createAdd(run *createRun) {
 		}
 		if pr > 0 {
 			ref := pullRef(remote, pr)
-			op := a.gitAt(dir).Fetch(ctx, remote, git.Refspec{Src: fmt.Sprintf("refs/pull/%d/head", pr), Dst: git.Ref(ref), Force: true})
+			op := a.gitAt(dir).Fetch(ctx, remote, git.Refspec{Src: a.headRefAt(dir, remote, pr), Dst: git.Ref(ref), Force: true})
 			var out strings.Builder
 			for e := range op.Events() {
 				if o, ok := e.(git.Output); ok {
@@ -351,7 +356,7 @@ func (a *App) createAdd(run *createRun) {
 			}
 			if _, err := op.Wait(); err != nil {
 				text := strings.TrimSpace(out.String())
-				res := worktree.CreateResult{Err: fmt.Errorf("fetching pull request #%d from %s: %s", pr, remote, cmp.Or(lastGitLine(err.Error()), text)), Stop: worktree.StopOther, Output: cmp.Or(text, err.Error())}
+				res := worktree.CreateResult{Err: fmt.Errorf("fetching %s %s from %s: %s", words.PR, words.Ref(pr), remote, cmp.Or(lastGitLine(err.Error()), text)), Stop: worktree.StopOther, Output: cmp.Or(text, err.Error())}
 				a.post(func() {
 					cancel()
 					run.cancel = nil
@@ -630,7 +635,7 @@ func (r *createRun) failed(res worktree.CreateResult, wt core.ID) core.Notice {
 		return n
 	}
 	n.Actions = []core.NoticeAction{
-		{Label: "Start " + r.agentName + " Anyway", Cmd: core.NewTab{WorktreeID: wt, Kind: core.PaneAgent, Prompt: r.prompt, Images: r.images, Effort: r.effort}},
+		{Label: "Start " + r.agentName + " Anyway", Cmd: core.NewTab{WorktreeID: wt, Kind: core.PaneAgent, Agent: r.pick, Prompt: r.prompt, Images: r.images, Effort: r.effort, Model: r.model}},
 		remove,
 		show,
 	}
@@ -774,10 +779,25 @@ func (a *App) createInTaskWith(now time.Time, ev core.CreateInTerminalRequested,
 	}
 	settings.RunScript = runScript && settings.OnCreate == asked
 	dir, branch := expandHome(a.Files, sp.Path), ev.Branch
-	var cmd string
-	if err == nil {
-		cmd, err = a.Worktrees.CreateCommand(dir, worktree.CreateOptions{Branch: branch, Base: ev.Base, Existing: worktree.BranchExists(a.gitAt(dir), branch), Settings: settings})
+	if err != nil {
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + branch, Body: err.Error(), SpacePath: sp.Path}})
+		a.createFailedFor(ev.SpaceID, branch, err)
+		return
 	}
+	g := a.gitAt(dir)
+	a.background(func() {
+		existing := worktree.BranchExists(g, branch)
+		a.post(func() { a.createInTaskOpen(a.now(), ev, settings, existing) })
+	})
+}
+
+func (a *App) createInTaskOpen(now time.Time, ev core.CreateInTerminalRequested, settings worktree.Settings, existing bool) {
+	sp, ok := a.State.Space(ev.SpaceID)
+	if !ok {
+		return
+	}
+	dir, branch := expandHome(a.Files, sp.Path), ev.Branch
+	cmd, err := a.Worktrees.CreateCommand(dir, worktree.CreateOptions{Branch: branch, Base: ev.Base, Existing: existing, Settings: settings})
 	if err != nil {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + branch, Body: err.Error(), SpacePath: sp.Path}})
 		a.createFailedFor(ev.SpaceID, branch, err)
@@ -805,7 +825,7 @@ func DefaultOutputDir(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "output")
+	return osdirs.Log(home, "output")
 }
 
 func (a *App) openOutputTab(ev core.OutputTabRequested) {

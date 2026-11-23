@@ -6,76 +6,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
-
-type ChecksSummary struct {
-	Known       bool
-	Unread      string
-	Required    int
-	Other       int
-	Cancelled   int
-	Pending     int
-	Unprotected bool
-}
-
-func (s ChecksSummary) Blocking() bool {
-	if s.Unprotected {
-		return s.Other > 0
-	}
-	return s.Required > 0
-}
-
-func (s ChecksSummary) Weak() bool {
-	return !s.Blocking() && s.Required+s.Other+s.Cancelled > 0
-}
-
-func (s ChecksSummary) Failed() int { return s.Required + s.Other + s.Cancelled }
-
-func CheckOutcome(c Check) string {
-	if c.Status != "" && c.Status != "COMPLETED" {
-		return "PENDING"
-	}
-	switch c.Conclusion {
-	case "SUCCESS":
-		return "SUCCESS"
-	case "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-		return "FAILURE"
-	case "CANCELLED":
-		return "CANCELLED"
-	case "PENDING", "EXPECTED":
-		return "PENDING"
-	}
-	return ""
-}
-
-func SummariseChecks(cs []Check) ChecksSummary {
-	s := ChecksSummary{Known: true, Unprotected: true}
-	for _, c := range cs {
-		if c.Required {
-			s.Unprotected = false
-			break
-		}
-	}
-	for _, c := range cs {
-		switch CheckOutcome(c) {
-		case "FAILURE":
-			if c.Required {
-				s.Required++
-			} else {
-				s.Other++
-			}
-		case "CANCELLED":
-			if c.Required {
-				s.Required++
-			} else {
-				s.Cancelled++
-			}
-		case "PENDING":
-			s.Pending++
-		}
-	}
-	return s
-}
 
 type contextNode struct {
 	Typename    string    `json:"__typename"`
@@ -105,11 +38,11 @@ type contextNode struct {
 	} `json:"checkSuite"`
 }
 
-func (n contextNode) toCheck() Check {
+func (n contextNode) toCheck() forge.Check {
 	if n.Typename == "StatusContext" {
-		return Check{Name: n.Context, Status: "COMPLETED", Conclusion: n.State, URL: n.TargetURL, Required: n.IsRequired}
+		return forge.Check{Name: n.Context, Status: "COMPLETED", Conclusion: n.State, URL: n.TargetURL, Required: n.IsRequired}
 	}
-	c := Check{ID: n.ID, Name: n.Name, Status: n.Status, Conclusion: n.Conclusion, URL: n.DetailsURL, Required: n.IsRequired, Started: n.StartedAt, Completed: n.CompletedAt, Seq: n.DatabaseID}
+	c := forge.Check{ID: n.ID, Name: n.Name, Status: n.Status, Conclusion: n.Conclusion, URL: n.DetailsURL, Required: n.IsRequired, Started: n.StartedAt, Completed: n.CompletedAt, Seq: n.DatabaseID}
 	if n.CheckSuite != nil && n.CheckSuite.App != nil {
 		c.App = n.CheckSuite.App.Slug
 	}
@@ -126,20 +59,20 @@ const (
 	contextPage = 100
 )
 
-func (c *Client) ChecksOf(ctx context.Context, repo Repo, numbers []int) (map[int]ChecksSummary, error) {
+func (c *Client) ChecksOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int]forge.ChecksSummary, error) {
 	read, err := c.ChecksListOf(ctx, repo, numbers)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int]ChecksSummary, len(read))
+	out := make(map[int]forge.ChecksSummary, len(read))
 	for n, cs := range read {
-		out[n] = SummariseChecks(cs)
+		out[n] = forge.SummariseChecks(cs)
 	}
 	return out, nil
 }
 
-func (c *Client) ChecksListOf(ctx context.Context, repo Repo, numbers []int) (map[int][]Check, error) {
-	read := map[int][]Check{}
+func (c *Client) ChecksListOf(ctx context.Context, repo forge.Repo, numbers []int) (map[int][]forge.Check, error) {
+	read := map[int][]forge.Check{}
 	todo := map[int]string{}
 	for _, n := range numbers {
 		todo[n] = ""
@@ -162,58 +95,17 @@ func (c *Client) ChecksListOf(ctx context.Context, repo Repo, numbers []int) (ma
 		todo = next
 	}
 	for n, cs := range read {
-		read[n] = Latest(cs)
+		read[n] = forge.Latest(cs)
 	}
 	return read, nil
 }
 
-func Latest(cs []Check) []Check {
-	type key struct{ name, workflow, event, app string }
-	newest := map[key]int64{}
-	for _, c := range cs {
-		k := key{c.Name, c.Workflow, c.Event, c.App}
-		newest[k] = max(newest[k], c.Seq)
-	}
-	out := make([]Check, 0, len(cs))
-	for _, c := range cs {
-		if c.Seq < newest[key{c.Name, c.Workflow, c.Event, c.App}] {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
-}
-
-func GradeChecks(pr *PR, cs []Check) {
-	cs = Latest(cs)
-	pr.ChecksSummary = SummariseChecks(cs)
-	pr.Failed, pr.FailedWeak = FailedChecks(cs)
-}
-
-func FailedChecks(cs []Check) (blocking, weak []string) {
-	protected := false
-	for _, c := range cs {
-		protected = protected || c.Required
-	}
-	for _, c := range cs {
-		if CheckOutcome(c) != "FAILURE" {
-			continue
-		}
-		if c.Required || !protected {
-			blocking = append(blocking, c.Name)
-		} else {
-			weak = append(weak, c.Name)
-		}
-	}
-	return blocking, weak
-}
-
 type checksPage struct {
-	checks []Check
+	checks []forge.Check
 	more   string
 }
 
-func (c *Client) checksPage(ctx context.Context, repo Repo, numbers []int, cursors map[int]string) (map[int]checksPage, error) {
+func (c *Client) checksPage(ctx context.Context, repo forge.Repo, numbers []int, cursors map[int]string) (map[int]checksPage, error) {
 	decl := []string{"$owner:String!", "$name:String!"}
 	vars := map[string]any{"owner": repo.Owner, "name": repo.Name}
 	var body strings.Builder

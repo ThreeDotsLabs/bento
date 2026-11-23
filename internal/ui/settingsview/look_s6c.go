@@ -108,6 +108,8 @@ func (u *SettingsView) agentAccountControl(f *AgentForm, team bool) (control, li
 		line = u.Area("setting-line:account", u.NoteColour("No "+u.State().AgentTypeName(kind)+" account is named "+name+": pick one, or add it in Settings › Accounts.", theme.Danger))
 	case name != "" && team:
 		line = u.Area("setting-line:account", u.NoteColour(a.Name+" is an account of this Mac, so the choice can only be yours: "+filepath.Join(spacefile.Dir, spacefile.LocalName)+", which git ignores.", theme.TextDim))
+	case u.SignInProblem(chosen.ID) != "":
+		line = u.accountSignInLine(f, chosen)
 	default:
 		line = func(gtx layout.Context) layout.Dimensions {
 			if u.AccountsSrc() == nil {

@@ -15,7 +15,8 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -44,7 +45,7 @@ func placeFiles(src string, f PostFiles) string {
 	for _, p := range f.Paths {
 		links[p] = postFileLink + p
 	}
-	return github.PlaceAttachments(src, f.Paths, links)
+	return forge.PlaceAttachments(src, f.Paths, links)
 }
 
 func splitFiles(in []markdown.Inline) (text []markdown.Inline, files []string) {
@@ -89,7 +90,7 @@ func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview
 	area.Pop()
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: ed, Name: "V", Required: key.ModShortcut},
+			key.Filter{Focus: ed, Name: "V", Required: keymap.Shortcut()},
 		)
 		if !ok {
 			break
@@ -131,7 +132,7 @@ func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview
 }
 
 func pastedText(name string) string {
-	if _, video, _ := github.AttachmentType(name); video {
+	if _, video, _ := forge.AttachmentType(name); video {
 		return "\n" + name + "\n"
 	}
 	return "![" + strings.TrimSuffix(name, path.Ext(name)) + "](" + name + ")"

@@ -16,6 +16,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -110,7 +111,7 @@ func (u *SettingsView) settingsWindowInput(gtx layout.Context) {
 	s := &u.Settings
 	w := &s.Win
 	for {
-		ev, ok := gtx.Event(key.Filter{Name: "Z", Required: key.ModShortcut}, key.Filter{Focus: &s.Find.Ed, Name: "Z", Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.Filter{Name: "Z", Required: keymap.Shortcut()}, key.Filter{Focus: &s.Find.Ed, Name: "Z", Required: keymap.Shortcut()})
 		if !ok {
 			break
 		}

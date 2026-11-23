@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/prsend"
 )
 
@@ -37,6 +38,7 @@ func (a *App) prSendRow(sc toolScope, row core.ApprovalItem, p map[string]string
 	if number == 0 {
 		number = a.worktreePRNumber(wt.ID)
 	}
+	w := a.Host(wt.ID).Words
 	need, ok := a.State.PRNeedAsIs(wt.ID)
 	if !ok {
 		if pr, listed := a.PRForBranch(wt.ID); listed && pr.HasToSend() {
@@ -45,9 +47,9 @@ func (a *App) prSendRow(sc toolScope, row core.ApprovalItem, p map[string]string
 	}
 	if !ok || number > 0 && need.Number != number {
 		if number == 0 {
-			return row, fmt.Errorf("no pull request for %s", wt.DisplayName())
+			return row, fmt.Errorf("no %s for %s", w.PR, wt.DisplayName())
 		}
-		return row, fmt.Errorf("#%d's checks pass and nobody wrote since the user looked: nothing to send", number)
+		return row, fmt.Errorf("%s's checks pass and nobody wrote since the user looked: nothing to send", w.Ref(number))
 	}
 	number = need.Number
 	ag, err := a.prSendAgent(sc, wt, number, p["agent"])
@@ -68,7 +70,7 @@ func (a *App) prSendRow(sc toolScope, row core.ApprovalItem, p map[string]string
 	var off []string
 	if raw, edited := p[core.ParamPRSendOff]; edited {
 		off = core.PRSendOff(raw)
-	} else if off, err = prSendLeaveOut(items, p["leave_out"], number); err != nil {
+	} else if off, err = prSendLeaveOut(items, p["leave_out"], w.Ref(number)); err != nil {
 		return row, err
 	}
 	listed := make([]core.PRSendItem, 0, len(items))
@@ -79,7 +81,7 @@ func (a *App) prSendRow(sc toolScope, row core.ApprovalItem, p map[string]string
 	text := prsend.Compose(items, running)
 	ticked := slices.ContainsFunc(items, func(it prsend.Item) bool { return it.On })
 	if _, edited := p[core.ParamPRSendOff]; !ticked && !edited {
-		return row, fmt.Errorf("leave_out leaves nothing of #%d to send", number)
+		return row, fmt.Errorf("leave_out leaves nothing of %s to send", w.Ref(number))
 	}
 	raw, _ := json.Marshal(listed)
 	row.Params = map[string]string{
@@ -91,7 +93,8 @@ func (a *App) prSendRow(sc toolScope, row core.ApprovalItem, p map[string]string
 		core.ParamPRSendOff:      core.PRSendOffParam(off),
 		core.ParamPRSendWhen:     cmp.Or(p[core.ParamPRSendWhen], "turn_end"),
 	}
-	row.Title = fmt.Sprintf("Send #%d to %s in %s", number, ag.Name, wt.DisplayName())
+	putWords(row.Params, w)
+	row.Title = "Send " + w.Ref(number) + " to " + ag.Name + " in " + wt.DisplayName()
 	row.Detail = prSendDetail(items)
 	row.Editable = []string{core.ParamPRSendOff}
 	if !ticked {
@@ -109,12 +112,14 @@ func (a *App) prSendWorktree(sc toolScope, ref, space string, number int) (core.
 		return core.Worktree{}, errors.New("pass worktree, or space and number")
 	}
 	var spaces []core.Space
+	w := forge.GitHubWords
 	if space != "" {
 		sp, err := a.findSpace(sc, space)
 		if err != nil {
 			return core.Worktree{}, err
 		}
 		spaces = []core.Space{sp}
+		w = a.spaceWords(sp.ID)
 	} else {
 		for _, sp := range a.State.Spaces {
 			if sc.allows(sp.ID) {
@@ -132,11 +137,12 @@ func (a *App) prSendWorktree(sc toolScope, ref, space string, number int) (core.
 	for _, sp := range spaces {
 		if len(sp.Worktrees) > 0 {
 			if _, loaded := a.PullRequests(sp.Worktrees[0].ID); !loaded {
-				return core.Worktree{}, fmt.Errorf("still reading %s's pull requests from GitHub; call %s again in a few seconds", sp.Name, sendPRTool)
+				sw := a.spaceWords(sp.ID)
+				return core.Worktree{}, fmt.Errorf("still reading %s's %s from %s; call %s again in a few seconds", sp.Name, sw.PRs, sw.Site, sendPRTool)
 			}
 		}
 	}
-	return core.Worktree{}, fmt.Errorf("#%d has no worktree here: start_work with its link makes one on its branch, with what it needs after the link (the user's Start Work on This… in its PR tab does the same); then send it", number)
+	return core.Worktree{}, fmt.Errorf("%s has no worktree here: start_work with its link makes one on its branch, with what it needs after the link (the user's Start Work on This… in its %s tab does the same); then send it", w.Ref(number), w.Short)
 }
 
 func (a *App) worktreePRNumber(wt core.ID) int {
@@ -147,6 +153,7 @@ func (a *App) worktreePRNumber(wt core.ID) int {
 }
 
 func (a *App) prSendAgent(sc toolScope, wt core.Worktree, number int, ref string) (core.Agent, error) {
+	w := a.Host(wt.ID).Words
 	if ref != "" {
 		ag, err := a.findAgent(sc, ref)
 		if named, ok := a.agentNamedIn(wt.ID, ref); err != nil && ok {
@@ -156,7 +163,7 @@ func (a *App) prSendAgent(sc toolScope, wt core.Worktree, number int, ref string
 			return core.Agent{}, err
 		}
 		if ag.WorktreeID != wt.ID {
-			return core.Agent{}, fmt.Errorf("%s works in another worktree, not %s: #%d goes to an agent of its own worktree (list_agents)", a.tabTitle(ag.TabID), wt.DisplayName(), number)
+			return core.Agent{}, fmt.Errorf("%s works in another worktree, not %s: %s goes to an agent of its own worktree (list_agents)", a.tabTitle(ag.TabID), wt.DisplayName(), w.Ref(number))
 		}
 		if a.agentExited(ag) {
 			return core.Agent{}, fmt.Errorf("%s exited: nothing would type it; restart_agents restarts it", a.tabTitle(ag.TabID))
@@ -168,9 +175,9 @@ func (a *App) prSendAgent(sc toolScope, wt core.Worktree, number int, ref string
 		return ag, nil
 	}
 	if ag, ok := a.exitedIn(wt.ID); ok {
-		return core.Agent{}, fmt.Errorf("%s in %s exited: nothing would type #%d into it. restart_agents starts it again in its tab (what waits in its outbox is typed once it is back); then call %s again. The user's Start claude on It… in #%d's tab starts a new one with it", a.tabTitle(ag.TabID), wt.DisplayName(), number, sendPRTool, number)
+		return core.Agent{}, fmt.Errorf("%s in %s exited: nothing would type %s into it. restart_agents starts it again in its tab (what waits in its outbox is typed once it is back); then call %s again. The user's Start claude on It… in %s's tab starts a new one with it", a.tabTitle(ag.TabID), wt.DisplayName(), w.Ref(number), sendPRTool, w.Ref(number))
 	}
-	return core.Agent{}, fmt.Errorf("%s has no agent that runs to send #%d to: the user's Start claude on It… in its PR tab starts one with it, or create_worktrees with its branch %s starts one there", wt.DisplayName(), number, wt.Branch)
+	return core.Agent{}, fmt.Errorf("%s has no agent that runs to send %s to: the user's Start claude on It… in its %s tab starts one with it, or create_worktrees with its branch %s starts one there", wt.DisplayName(), w.Ref(number), w.Short, wt.Branch)
 }
 
 func (a *App) exitedIn(wt core.ID) (core.Agent, bool) {
@@ -195,8 +202,13 @@ func (a *App) agentNamedIn(wt core.ID, name string) (core.Agent, bool) {
 
 func (a *App) prSendFacts(wt core.Worktree, need core.PRNeed) (prsend.Facts, error) {
 	d, read := a.PRDetail(wt.ID, need.Number)
-	if !read && a.currentToken() != "" && a.PRDetailError(wt.ID, need.Number) == "" {
-		return prsend.Facts{}, fmt.Errorf("still reading #%d from GitHub; call %s again in a few seconds", need.Number, sendPRTool)
+	signedIn := false
+	if sp, _, ok := a.spaceOfWorktree(wt.ID); ok {
+		signedIn, _ = a.spaceSignedIn(sp.ID)
+	}
+	if !read && signedIn && a.PRDetailError(wt.ID, need.Number) == "" {
+		w := a.Host(wt.ID).Words
+		return prsend.Facts{}, fmt.Errorf("still reading %s from %s; call %s again in a few seconds", w.Ref(need.Number), w.Site, sendPRTool)
 	}
 	n := prsend.Need{Number: need.Number, Failed: need.Failed, Weak: need.Weak, Unread: need.ChecksUnread, News: need.News}
 	since := time.Time{}
@@ -206,7 +218,7 @@ func (a *App) prSendFacts(wt core.Worktree, need core.PRNeed) (prsend.Facts, err
 	return prsend.FactsOf(d, read, n, since), nil
 }
 
-func prSendLeaveOut(items []prsend.Item, raw string, number int) ([]string, error) {
+func prSendLeaveOut(items []prsend.Item, raw string, ref string) ([]string, error) {
 	var names []string
 	if strings.HasPrefix(raw, "[") {
 		if err := json.Unmarshal([]byte(raw), &names); err != nil {
@@ -232,7 +244,7 @@ func prSendLeaveOut(items []prsend.Item, raw string, number int) ([]string, erro
 			for _, it := range items {
 				labels = append(labels, it.Label)
 			}
-			return nil, fmt.Errorf("leave_out names %q, which #%d's send has no item of; its items: %s", name, number, strings.Join(labels, ", "))
+			return nil, fmt.Errorf("leave_out names %q, which %s's send has no item of; its items: %s", name, ref, strings.Join(labels, ", "))
 		}
 	}
 	return off, nil

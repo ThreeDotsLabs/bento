@@ -11,17 +11,19 @@ import (
 )
 
 type StartTrace struct {
-	Pane     string      `json:"pane"`
-	Space    string      `json:"space"`
-	Worktree string      `json:"worktree"`
-	Kind     string      `json:"kind"`
-	Engine   string      `json:"engine"`
-	Start    time.Time   `json:"start"`
-	End      time.Time   `json:"end"`
-	Err      string      `json:"err,omitempty"`
-	Steps    []TraceStep `json:"steps"`
-	MacCPU   float64     `json:"macCPU"`
-	VMCPU    float64     `json:"vmCPU"`
+	Pane      string      `json:"pane"`
+	Space     string      `json:"space"`
+	Worktree  string      `json:"worktree"`
+	Kind      string      `json:"kind"`
+	Engine    string      `json:"engine"`
+	Start     time.Time   `json:"start"`
+	End       time.Time   `json:"end"`
+	Err       string      `json:"err,omitempty"`
+	Steps     []TraceStep `json:"steps"`
+	MacCPU    float64     `json:"macCPU"`
+	VMCPU     float64     `json:"vmCPU"`
+	Alongside int         `json:"alongside"`
+	Pressure  string      `json:"pressure,omitempty"`
 }
 
 type TraceStep struct {
@@ -74,6 +76,10 @@ func (s *Store) StartTrace(t StartTrace, now func() time.Time) *Tracer {
 	}
 	if last, ok := s.Last(); ok {
 		t.MacCPU, t.VMCPU = last.MachineCPU, last.Engine.CPU
+	}
+	t.Alongside = s.underWay()
+	if t.Pressure == "" {
+		t.Pressure = MemoryPressure()
 	}
 	tr := &Tracer{t: t, store: s, now: now}
 	s.putStart(tr)
@@ -183,6 +189,21 @@ func (s *Store) putStart(tr *Tracer) {
 	if len(s.starts) > maxStarts {
 		s.starts = s.starts[len(s.starts)-maxStarts:]
 	}
+}
+
+func (s *Store) underWay() int {
+	s.mu.RLock()
+	trs := append([]*Tracer(nil), s.starts...)
+	s.mu.RUnlock()
+	n := 0
+	for _, tr := range trs {
+		tr.mu.Lock()
+		if !tr.done {
+			n++
+		}
+		tr.mu.Unlock()
+	}
+	return n
 }
 
 func (s *Store) Starts() []StartTrace {

@@ -1,0 +1,15 @@
+//go:build !darwin
+
+package typepace
+
+import (
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/files"
+)
+
+func Watch(fsys files.FS, view uintptr) {}
+func SetAtOnce(on bool)                 {}
+func Output()                           {}
+func FrameStart(now time.Time)          {}
+func FrameEnd(now time.Time)            {}

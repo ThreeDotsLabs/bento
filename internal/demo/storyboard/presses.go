@@ -1,6 +1,7 @@
 package storyboard
 
 import (
+	"fmt"
 	"hash/fnv"
 	"slices"
 	"strconv"
@@ -35,6 +36,12 @@ func (p *Player) beatOver() bool {
 		p.watchOpened()
 		return p.t >= max(p.pressAt, p.movedAt)+AfterPress || p.t >= p.pressAt+openedFor+AfterPress
 	case beatKey:
+		if p.answered != "" && p.s.state.InFront() == p.answered {
+			if p.t >= p.doneAt+8*time.Second {
+				p.err = fmt.Errorf("%s stayed in front 8 s after the key that answered it", p.answered)
+			}
+			return false
+		}
 		return p.t >= p.doneAt+AfterKey
 	case beatStep:
 		return p.t >= p.doneAt+AfterStep

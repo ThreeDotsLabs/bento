@@ -4,12 +4,12 @@ import (
 	"fmt"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 )
 
-func (u *ShipView) DraftItem(wt core.Worktree, pr github.PR) (menus.MenuItem, bool) {
+func (u *ShipView) DraftItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, bool) {
 	if !pr.Open() {
 		return menus.MenuItem{}, false
 	}
@@ -24,10 +24,10 @@ func (u *ShipView) DraftItem(wt core.Worktree, pr github.PR) (menus.MenuItem, bo
 	return item, true
 }
 
-func (u *ShipView) PRInFront() (core.Worktree, github.PR, bool) {
+func (u *ShipView) PRInFront() (core.Worktree, forge.PR, bool) {
 	wt, ok := u.State().ActiveWorktree()
 	if !ok || u.Pulls() == nil {
-		return core.Worktree{}, github.PR{}, false
+		return core.Worktree{}, forge.PR{}, false
 	}
 	n := wt.PR.Number
 	if tab, ok := u.State().ActiveTab(); ok && len(tab.Panes) > 0 && tab.Active().Kind == core.PanePR {
@@ -41,12 +41,12 @@ func (u *ShipView) PRInFront() (core.Worktree, github.PR, bool) {
 	if pr, ok := u.Pulls().PRForBranch(wt.ID); ok {
 		return wt, pr, true
 	}
-	return wt, github.PR{}, false
+	return wt, forge.PR{}, false
 }
 
 func (u *ShipView) ReRequestItem(wt core.Worktree, n int) menus.MenuItem {
 	item := menus.MenuItem{Id: "pr-rerequest-review", Label: "Re-request Review", Hint: u.Hint(keymap.PRRerequestReview)}
-	d, ok := github.Detail{}, false
+	d, ok := forge.Detail{}, false
 	if u.Pulls() != nil {
 		d, ok = u.Pulls().PRDetail(wt.ID, n)
 	}

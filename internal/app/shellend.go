@@ -85,9 +85,11 @@ func (a *App) tickShellEnds(now time.Time) {
 			case term.CommandStarted:
 				s.cmdOpen, s.cmdAt, s.outAt, s.waitRead, s.waiting = true, now, now, false, false
 				a.apply(now, core.ShellCommandStarted{PaneID: id, Line: ev.Line})
+				a.watchTyped(now, id, s, ev.Line)
 			case term.CommandEnded:
 				start := s.cmdAt
 				s.cmdOpen, s.lastEndAt, s.lost, s.waiting = false, now, nil, false
+				s.typed = nil
 				if start.IsZero() {
 					start = now
 				}

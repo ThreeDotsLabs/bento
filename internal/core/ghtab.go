@@ -12,7 +12,27 @@ func GitHubRef(link string) (ref string, pull bool, ok bool) {
 	if !ok {
 		return "", false, false
 	}
-	return ref, strings.Contains(link, "/pull/"), true
+	return ref, strings.Contains(link, "/pull/") || strings.Contains(link, "/-/merge_requests/"), true
+}
+
+func RefParts(ref string) (repo, mark, n string) {
+	at := strings.LastIndexAny(ref, "#!")
+	if at < 0 {
+		return ref, "", ""
+	}
+	return ref[:at], ref[at : at+1], ref[at+1:]
+}
+
+func RefLink(ref string) string {
+	repo, mark, n := RefParts(ref)
+	host, path, _ := strings.Cut(repo, "/")
+	if !strings.Contains(host, ".") || !strings.Contains(path, "/") {
+		return ref
+	}
+	if mark == "!" {
+		return "https://" + repo + "/-/merge_requests/" + n
+	}
+	return "https://" + repo + "/-/issues/" + n
 }
 
 func GitHubTabTitle(ref, title string) string {
@@ -20,8 +40,8 @@ func GitHubTabTitle(ref, title string) string {
 	if title == "" {
 		return ref
 	}
-	_, n, _ := strings.Cut(ref, "#")
-	return "#" + n + " " + title
+	_, mark, n := RefParts(ref)
+	return mark + n + " " + title
 }
 
 type OpenGitHubLink struct{ Link string }
@@ -105,7 +125,7 @@ func (a *applier) addGitHubTab(wt *Worktree, id ID, ref string, pull bool, title
 			p := t.only()
 			p.Link = ref
 			if pull {
-				_, n, _ := strings.Cut(ref, "#")
+				_, _, n := RefParts(ref)
 				p.PR, _ = strconv.Atoi(n)
 			}
 			a.visitRecent(t.ID)
@@ -146,5 +166,8 @@ func gitHubPath(ref string, pull bool) string {
 }
 
 func (p Pane) GitHubURL() string {
+	if l := RefLink(p.Link); l != p.Link {
+		return l
+	}
 	return "https://github.com/" + gitHubPath(p.Link, p.PR > 0)
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
@@ -401,7 +402,7 @@ func (u *CodeView) LayoutNavChooser(gtx layout.Context) {
 			key.FocusFilter{Target: &p.Tag},
 			key.Filter{Focus: &p.Tag, Name: key.NameUpArrow},
 			key.Filter{Focus: &p.Tag, Name: key.NameDownArrow},
-			key.Filter{Focus: &p.Tag, Name: key.NameReturn, Optional: key.ModCommand},
+			key.Filter{Focus: &p.Tag, Name: key.NameReturn, Optional: keymap.Shortcut()},
 			key.Filter{Focus: &p.Tag, Name: key.NameEscape},
 		)...)
 		if !ok {

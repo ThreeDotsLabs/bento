@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
 
 type pushFacts struct {
@@ -279,12 +280,18 @@ func (a *App) pushWebLink(wtID core.ID) (label, url string) {
 	if !ok || !s.loaded || s.list.Err != "" || s.list.Repo.Name == "" {
 		return "", ""
 	}
+	w := a.repoWords(s.list.Repo)
+	other := a.otherHost(s.list.Repo.Host)
 	for _, pr := range s.list.PRs {
 		if pr.HeadRef == wt.Branch {
-			return fmt.Sprintf("Open PR #%d", pr.Number), fmt.Sprintf("%s/pull/%d", s.list.Repo.URL(), pr.Number)
+			url := fmt.Sprintf("%s/pull/%d", s.list.Repo.URL(), pr.Number)
+			if other && pr.URL != "" {
+				url = pr.URL
+			}
+			return "Open " + w.Short + " " + w.Ref(pr.Number), url
 		}
 	}
-	return "Open on GitHub", s.list.Repo.URL() + "/tree/" + wt.Branch
+	return "Open on " + w.Site, s.list.Repo.URL() + "/tree/" + wt.Branch
 }
 
 func (a *App) pushInTerminal(now time.Time, ev core.PushInTerminalRequested) {
@@ -394,7 +401,7 @@ func DefaultPushLogPath(fsys files.FS) string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, "Library", "Logs", "bento", "pushes.jsonl")
+	return osdirs.Log(home, "pushes.jsonl")
 }
 
 func (l *LineLog) Record(e any) {

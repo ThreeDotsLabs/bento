@@ -30,10 +30,11 @@ func (a *App) tickShellTitles(now time.Time) {
 		if s.term.TakeEntered() {
 			s.armed, s.runArmed = true, true
 		}
-		argv, ok := s.term.ForegroundCommand()
+		argv, pid, ok := a.foregroundOf(id, s)
 		if !ok {
 			argv = nil
 		}
+		a.watchForeground(now, id, s, argv, pid)
 		a.followShellCodex(now, id, s, argv)
 		a.tickShellPushes(now, id, s, argv)
 		a.followShellRun(now, id, s, argv)

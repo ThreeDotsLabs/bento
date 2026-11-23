@@ -184,6 +184,9 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	if from.Effort == "" {
 		from.Effort = l.EffortFrom
 	}
+	if from.Model == "" {
+		from.Model = l.Model
+	}
 	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
 	line := n.Program
 	if n.Bare {

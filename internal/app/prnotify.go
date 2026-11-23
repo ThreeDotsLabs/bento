@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 )
 
@@ -52,6 +53,7 @@ func (a *App) prNews(now time.Time, spaceID core.ID, r prRead) (hot bool) {
 
 func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.Duration) {
 	seen := a.State.PRSeen()
+	w := a.spaceWords(sp.ID)
 	var loud, pushes []core.Ping
 	prs := map[int]bool{}
 	acts := map[core.ID]notify.ToastAction{}
@@ -99,7 +101,7 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 	}
 	st := a.State.Settings
 	for i, p := range pushes {
-		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, silent: i > 0 || len(loud) > 0, toast: prToast(p)})
+		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, silent: i > 0 || len(loud) > 0, toast: prToast(p, w)})
 	}
 	if len(loud) == 0 {
 		return
@@ -109,18 +111,18 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 		var lines []string
 		for _, p := range loud {
 			cards = append(cards, historyOf(p, now))
-			lines = append(lines, fmt.Sprintf("#%d %s", p.PR.Number, summaryWhat(p.What)))
+			lines = append(lines, w.Ref(p.PR.Number)+" "+summaryWhat(p.What))
 		}
 		a.apply(now, core.RecordHistory{Entries: cards})
 		p := core.Ping{ID: prAwayID, Kind: core.PingPR, News: core.NewsAway,
-			Title: fmt.Sprintf("%d pull requests changed", len(prs)), Where: sp.Name,
+			Title: fmt.Sprintf("%d %s changed", len(prs), w.PRs), Where: sp.Name,
 			What: "In the last " + agoText(away), Detail: nameList(lines)}
 		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, unrecorded: true,
 			toast: notify.Toast{ID: string(p.ID), Title: p.Title, Subtitle: p.What, Body: p.Detail}})
 		return
 	}
 	for i, p := range loud {
-		t := prToast(p)
+		t := prToast(p, w)
 		t.Action = acts[p.ID]
 		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, silent: i > 0, toast: t})
 	}
@@ -184,14 +186,14 @@ func prPing(sp core.Space, ev prEvent) core.Ping {
 	return p
 }
 
-func prToast(p core.Ping) notify.Toast {
+func prToast(p core.Ping, w forge.Words) notify.Toast {
 	body := p.Detail
 	if body == "" {
 		body = p.Where
 	}
 	sub := p.Title
 	if !p.PR.IsZero() {
-		sub = fmt.Sprintf("#%d %s", p.PR.Number, p.Title)
+		sub = w.Ref(p.PR.Number) + " " + p.Title
 	}
 	return notify.Toast{ID: string(p.ID), Title: upperFirst(p.What), Subtitle: sub, Body: body}
 }

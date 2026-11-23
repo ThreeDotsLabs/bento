@@ -194,24 +194,32 @@ func (u *UI) worktreeAgentLine(card core.ApprovalCard, it core.ApprovalItem) uiv
 	if e := it.Param("effort"); e != "" {
 		mode += " · effort " + e
 	}
+	if b := core.StartBudgetWords(it.Param("budget")); b != "" {
+		mode += " · " + b
+	}
+	if m := it.Param("model"); m != "" {
+		mode = m + " · " + mode
+	}
 	name := uiview.FirstMessageAgent(card, it)
 	sb := core.Sandbox{Type: u.state.Sandboxing.DefaultType}
 	cmd := name
 	if use, ok := card.UseRow(); ok {
 		if words, amber, note := u.startRunsIn(use, cmd); words != "" {
 			line := uiview.FactLine("agent", "Agent", name+" · "+mode+" · "+words+" ("+note+")")
-			if amber {
+			if amber || it.Param("budget") == core.BudgetParamUnlimited {
 				line = uiview.WarnLine("agent", "Agent", line.Text)
 			}
 			return line
 		}
 	} else if sp, ok := u.state.Space(core.ID(it.Param("space"))); ok {
 		sb = sp.Sandbox
-		cmd = kit.CmpOr(u.SpaceConfigOf(sp, u.now).Agent.Command, name)
+		if it.Param("agent") == "" {
+			cmd = kit.CmpOr(u.SpaceConfigOf(sp, u.now).Agent.Command, name)
+		}
 	}
 	words, amber := shipview.RunsInWords(sb, agent.SkipsPermissions(cmd))
 	line := uiview.FactLine("agent", "Agent", name+" · "+mode+" · "+words)
-	if amber {
+	if amber || it.Param("budget") == core.BudgetParamUnlimited {
 		line = uiview.WarnLine("agent", "Agent", line.Text)
 	}
 	return line

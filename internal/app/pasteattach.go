@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/github"
 )
 
@@ -56,7 +57,7 @@ func (a *App) PasteAttachment(then func(paths []string, clipboard bool, problem 
 	})
 }
 
-func uploadPosted(a *App, c github.API, repo github.Repo, body string, files []core.PostedFile) (string, error) {
+func uploadPosted(a *App, c forge.API, repo forge.Repo, body string, files []core.PostedFile) (string, error) {
 	if repo.Name == "" {
 		return body, fmt.Errorf("bento can't tell the repository to upload %s to yet", files[0].Name)
 	}
@@ -76,5 +77,5 @@ func uploadPosted(a *App, c github.API, repo github.Repo, body string, files []c
 		}
 		names, urls[f.Name] = append(names, f.Name), u
 	}
-	return github.PlaceAttachments(body, names, urls), nil
+	return forge.PlaceAttachments(body, names, urls), nil
 }

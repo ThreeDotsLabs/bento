@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 const (
@@ -19,10 +19,10 @@ const (
 type prRead struct {
 	now      time.Time
 	viewer   string
-	open     []github.PR
-	activity map[int]github.Activity
-	outcomes map[int]github.Outcome
-	head     github.BranchHead
+	open     []forge.PR
+	activity map[int]forge.Activity
+	outcomes map[int]forge.Outcome
+	head     forge.BranchHead
 	branch   string
 	repoURL  string
 }
@@ -42,7 +42,7 @@ type prEvent struct {
 	url          string
 }
 
-func prPlan(mem core.PRSpaceMemory, open []github.PR, viewer string) (activity, outcomes []int) {
+func prPlan(mem core.PRSpaceMemory, open []forge.PR, viewer string) (activity, outcomes []int) {
 	isOpen := map[int]bool{}
 	for _, pr := range open {
 		isOpen[pr.Number] = true
@@ -145,7 +145,7 @@ func prDetect(mem core.PRSpaceMemory, r prRead, st core.Settings) (core.PRSpaceM
 	return next, events
 }
 
-func failedOf(pr github.PR, st core.Settings) []string {
+func failedOf(pr forge.PR, st core.Settings) []string {
 	failed := slices.Clone(pr.Failed)
 	if st.PRWeakChecks {
 		failed = append(failed, pr.FailedWeak...)
@@ -153,7 +153,7 @@ func failedOf(pr github.PR, st core.Settings) []string {
 	return failed
 }
 
-func checksNews(m *core.PRMemory, pr github.PR, st core.Settings) *prEvent {
+func checksNews(m *core.PRMemory, pr forge.PR, st core.Settings) *prEvent {
 	failed := failedOf(pr, st)
 	ev := &prEvent{number: pr.Number, title: pr.Title, branch: pr.HeadRef, kind: core.NewsFailed, focus: core.PRFocusChecks, what: "Checks failed"}
 	switch {
@@ -184,7 +184,7 @@ func checksNews(m *core.PRMemory, pr github.PR, st core.Settings) *prEvent {
 	return ev
 }
 
-func checksPassed(pr github.PR, st core.Settings) bool {
+func checksPassed(pr forge.PR, st core.Settings) bool {
 	if len(failedOf(pr, st)) > 0 {
 		return false
 	}
@@ -197,7 +197,7 @@ func checksPassed(pr github.PR, st core.Settings) bool {
 	return false
 }
 
-func passNews(m *core.PRMemory, pr github.PR, st core.Settings) *prEvent {
+func passNews(m *core.PRMemory, pr forge.PR, st core.Settings) *prEvent {
 	if !checksPassed(pr, st) || m.PassedOID == pr.HeadOID {
 		return nil
 	}
@@ -212,7 +212,7 @@ func passNews(m *core.PRMemory, pr github.PR, st core.Settings) *prEvent {
 	return ev
 }
 
-func failedDetail(pr github.PR, failed []string) string {
+func failedDetail(pr forge.PR, failed []string) string {
 	s := nameList(failed)
 	if len(pr.Failed) > 0 {
 		s += " · blocks the merge"
@@ -237,9 +237,9 @@ func sameNames(a, b []string) bool {
 	return slices.Equal(a, b)
 }
 
-func conversationNews(pr github.PR, act github.Activity, since time.Time, viewer string, st core.Settings) (*prEvent, time.Time) {
+func conversationNews(pr forge.PR, act forge.Activity, since time.Time, viewer string, st core.Settings) (*prEvent, time.Time) {
 	seen := since
-	var fresh []github.ActivityItem
+	var fresh []forge.ActivityItem
 	for _, it := range act.Items {
 		if !it.At.After(since) {
 			continue
@@ -308,7 +308,7 @@ func commentCount(n int) string {
 	return fmt.Sprintf(" · %d comments", n)
 }
 
-func quoteOf(it github.ActivityItem) string {
+func quoteOf(it forge.ActivityItem) string {
 	body := firstLine(it.Body)
 	if it.Path == "" {
 		return body
@@ -326,7 +326,7 @@ func quoteOf(it github.ActivityItem) string {
 	return at + " · " + body
 }
 
-func readiness(pr github.PR, act github.Activity) string {
+func readiness(pr forge.PR, act forge.Activity) string {
 	var missing []string
 	switch {
 	case act.Needed > 0 && act.Approvals < act.Needed:
@@ -356,7 +356,7 @@ func readiness(pr github.PR, act github.Activity) string {
 	return "Not yet: " + strings.Join(missing, ", ") + "."
 }
 
-func outcomeNews(m *core.PRMemory, o github.Outcome, r prRead, st core.Settings) *prEvent {
+func outcomeNews(m *core.PRMemory, o forge.Outcome, r prRead, st core.Settings) *prEvent {
 	if o.Title != "" {
 		m.Title = o.Title
 	}
@@ -382,7 +382,7 @@ func outcomeNews(m *core.PRMemory, o github.Outcome, r prRead, st core.Settings)
 	return ev
 }
 
-func mergeNews(m *core.PRMemory, o github.Outcome, r prRead, st core.Settings) (ev *prEvent, done bool) {
+func mergeNews(m *core.PRMemory, o forge.Outcome, r prRead, st core.Settings) (ev *prEvent, done bool) {
 	failed, pending := o.Failed()
 	finished := len(o.Checks) > 0 && !pending
 	done = !r.now.Before(m.WatchUntil) || finished
@@ -462,10 +462,10 @@ func pushNews(mem core.PRSpaceMemory, r prRead, st core.Settings) (head string, 
 	return h.OID, w, ev
 }
 
-func checkCount(cs []github.Check) string {
+func checkCount(cs []forge.Check) string {
 	n := 0
 	for _, c := range cs {
-		if github.CheckOutcome(c) == "SUCCESS" {
+		if forge.CheckOutcome(c) == "SUCCESS" {
 			n++
 		}
 	}

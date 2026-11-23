@@ -31,6 +31,7 @@ type Ask struct {
 	No, Other, Yes   Button
 	More             []Item
 	Dots             []Item
+	Link             Button
 	Fold             bool
 	Then             []Then
 	Lit              string
@@ -114,6 +115,7 @@ const (
 	PressOther
 	PressMore
 	PressDots
+	PressLink
 	PressThen
 	PressFold
 )
@@ -124,15 +126,15 @@ type Press struct {
 }
 
 type Sheet struct {
-	no, other, yes, arrow, dots, fold widget.Clickable
-	moreMenu, dotsMenu                menus.Menu
-	then                              []widget.Clickable
-	picked                            Press
-	list                              widget.List
-	firstRow                          int
-	Shrink                            int
-	col                               Column
-	footY                             int
+	no, other, yes, arrow, dots, fold, link widget.Clickable
+	moreMenu, dotsMenu                      menus.Menu
+	then                                    []widget.Clickable
+	picked                                  Press
+	list                                    widget.List
+	firstRow                                int
+	Shrink                                  int
+	col                                     Column
+	footY                                   int
 }
 
 func (s *Sheet) MoreLit() string { return s.moreMenu.LitID() }
@@ -177,7 +179,7 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 		return r.Stop(), d
 	}
 	headC, headD := rec(func(gtx layout.Context) layout.Dimensions { return s.head(m, gtx, a) })
-	foot := a.No.Label != "" || a.Other.Label != "" || a.Yes.Label != "" || len(a.Dots) > 0
+	foot := a.No.Label != "" || a.Other.Label != "" || a.Yes.Label != "" || len(a.Dots) > 0 || a.Link.Label != ""
 	var footC op.CallOp
 	var footD layout.Dimensions
 	if foot {
@@ -248,6 +250,9 @@ func (s *Sheet) input(gtx layout.Context, a *Ask) Press {
 	}
 	if a.Yes.Click == nil && s.yes.Clicked(gtx) && press.Kind == PressNone && a.Yes.Label != "" && a.Yes.Off == "" && !a.Yes.Busy {
 		press = Press{Kind: PressYes}
+	}
+	if s.link.Clicked(gtx) && press.Kind == PressNone && a.Link.Label != "" {
+		press = Press{Kind: PressLink}
 	}
 	for len(s.then) < len(a.Then) {
 		s.then = append(s.then, widget.Clickable{})
@@ -776,6 +781,14 @@ func (s *Sheet) foot(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensio
 				s.dotsMenu.Area.Activation = pointer.ButtonPrimary
 				return m.IconButton(gtx, &s.dots, a.ID+":dots", m.Icons().More, s.dotsMenu.Area.Active(), 26)
 			}, func() []menus.MenuItem { return s.sheetItems(a.Dots, PressDots) })
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if a.Link.Label == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.button(m, gtx, &s.link, kit.CmpOr(a.Link.ID, a.ID+":link"), a.Link, false)
+			})
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X

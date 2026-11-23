@@ -7,7 +7,7 @@ import (
 	"strconv"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 func hasAttachments(items []commentArg) bool {
@@ -89,7 +89,7 @@ func (a *App) postTextsOf(it core.ApprovalItem) (postTexts, error) {
 	return pt, nil
 }
 
-func (pt postTexts) place(a *App, ctx context.Context, c github.API, repo github.Repo, texts map[string]string) error {
+func (pt postTexts) place(a *App, ctx context.Context, c forge.API, repo forge.Repo, texts map[string]string) error {
 	for _, k := range pt.keys {
 		body, missing, err := uploadAttachments(a.Files, ctx, c, repo, pt.dir, texts[k], pt.files[k], nil)
 		if err != nil {

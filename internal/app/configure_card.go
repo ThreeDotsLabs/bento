@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -44,26 +43,21 @@ func (a *App) takeSecret(item core.ID) (secrets.Value, bool) {
 func secretItem(space, name string) string { return space + "." + name }
 
 func (a *App) setKeychainSecret(item, value string) error {
-	args, stdin, err := keychainCommand(item, value)
-	if err != nil {
-		return err
-	}
-	cmd := a.programs().Command(context.Background(), "security", args...)
-	cmd.Stdin = strings.NewReader(stdin)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.New("the Keychain refused it: " + strings.TrimSpace(string(out)))
-	}
-	return nil
+	return a.secrets().add(secretsService, item, value)
 }
 
 func keychainCommand(item, value string) (args []string, stdin string, err error) {
+	return keychainAddCommand(secretsService, item, value)
+}
+
+func keychainAddCommand(service, item, value string) (args []string, stdin string, err error) {
 	if strings.ContainsAny(item, "\r\n") {
 		return nil, "", fmt.Errorf("the secret's name %q has a line break: the Keychain item can't be named with it", item)
 	}
 	quote := func(s string) string {
 		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 	}
-	line := "add-generic-password -U -s " + quote(secretsService) + " -a " + quote(item) + " -X " + hex.EncodeToString([]byte(value)) + "\n"
+	line := "add-generic-password -U -s " + quote(service) + " -a " + quote(item) + " -X " + hex.EncodeToString([]byte(value)) + "\n"
 	return []string{"-i"}, line, nil
 }
 

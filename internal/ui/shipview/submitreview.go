@@ -11,7 +11,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
-	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -56,7 +57,9 @@ var reviewKinds = []struct {
 	{core.PRRequestChanges, "request-changes", "Request changes", "Submit feedback suggesting changes."},
 }
 
-func pendingComments(d github.Detail) int {
+const requestChangesFree = "On GitLab Free this doesn't block the merge."
+
+func pendingComments(d forge.Detail) int {
 	n := 0
 	for _, t := range d.Threads {
 		for _, c := range t.Comments {
@@ -68,7 +71,7 @@ func pendingComments(d github.Detail) int {
 	return n
 }
 
-func (u *ShipView) SubmitReviewButton(gtx layout.Context, c *widget.Clickable, id string, wt core.ID, d github.Detail) layout.Dimensions {
+func (u *ShipView) SubmitReviewButton(gtx layout.Context, c *widget.Clickable, id string, wt core.ID, d forge.Detail) layout.Dimensions {
 	if c.Clicked(gtx) {
 		r := &SubmitReview{wt: wt, number: d.PR.Number, Kind: core.PRSubmitComment, anchor: u.LastPress()}
 		if kept, ok := u.ShipGithubDrafts().Reviews[u.State().PRKeyOf(wt, d.PR.Number)]; ok {
@@ -100,6 +103,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 		return
 	}
 	d, _ := u.Pulls().PRDetail(r.wt, r.number)
+	w := u.WordsOf(r.wt)
 	running, done, ok := r.Run.Poll(u.RunHost(), gtx)
 	if done && ok {
 		r.sent = true
@@ -122,7 +126,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 	}
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &r.Editor, Name: key.NameReturn, Required: key.ModCommand},
+			key.Filter{Focus: &r.Editor, Name: key.NameReturn, Required: keymap.Shortcut()},
 			key.Filter{Focus: &r.Editor, Name: key.NameEscape},
 		)
 		if !ok {
@@ -195,6 +199,9 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 					}
 					desc = fmt.Sprintf(desc, base)
 				}
+				if k.kind == core.PRRequestChanges && !uiview.OnGitHub(w) {
+					desc += " " + requestChangesFree
+				}
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.radioRow(gtx, &r.kinds[i], "review-kind:"+k.id, k.label, desc, r.Kind == k.kind)
 				}))
@@ -210,7 +217,7 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 						kit.Hspace(theme.Pad),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							if r.disabled {
-								return u.DisabledButton(gtx, "btn:submit-review-ok", "Submit review ⌘↩", "Write a summary first: GitHub takes Comment and Request changes only with words or pending comments")
+								return u.DisabledButton(gtx, "btn:submit-review-ok", "Submit review ⌘↩", "Write a summary first: "+w.Site+" takes Comment and Request changes only with words or pending comments")
 							}
 							return u.BusyButton(gtx, &r.submit, "btn:submit-review-ok", "Submit review ⌘↩", true, running)
 						}),

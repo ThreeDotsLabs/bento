@@ -7,11 +7,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
-var SubmitHint = keymap.Chord{Mods: key.ModShortcut, Name: key.NameReturn}.String()
+func SubmitHint() string { return keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String() }
 
 func SubmitChord(gtx layout.Context, ed *widget.Editor) (pressed, alt bool) {
 	for {
-		ev, ok := gtx.Event(key.Filter{Focus: ed, Name: key.NameReturn, Required: key.ModShortcut, Optional: key.ModAlt})
+		ev, ok := gtx.Event(key.Filter{Focus: ed, Name: key.NameReturn, Required: keymap.Shortcut(), Optional: key.ModAlt})
 		if !ok {
 			return pressed, alt
 		}

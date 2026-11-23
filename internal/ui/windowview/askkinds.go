@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/restart"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -116,9 +117,6 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 	for _, a := range u.State().GitAsksOf(pane.ID) {
 		out = append(out, askItem{key: "git:" + string(a.ID), Kind: uiview.SlotGit, at: a.At, group: 1})
 	}
-	if pane.Kind == core.PaneSignIn && urg[uiview.SlotSignInTab] > 0 {
-		out = append(out, askItem{key: "sign-in-tab", Kind: uiview.SlotSignInTab, group: 1})
-	}
 	for _, k := range []uiview.SlotKind{uiview.SlotNetwork, uiview.SlotMemory, uiview.SlotCommand} {
 		if urg[k] == uiview.SlotBlocks {
 			at := time.Time{}
@@ -203,8 +201,6 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 		}
 	case uiview.SlotHoldAsk:
 		v = u.holdAskView(pane, ag)
-	case uiview.SlotSignInTab:
-		v = u.SignInTabBar(pane)
 	case uiview.SlotRestart:
 		if strings.HasPrefix(it.key, mcpRestartKey) {
 			v = u.mcpRestartRow(pane, ag)
@@ -392,7 +388,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 			a.No.Click = v.Shut
 		}
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
 	a.Then = h.Then
@@ -556,7 +552,7 @@ func (u *WindowView) askScriptCard(gtx layout.Context, pane core.Pane, w *PaneAs
 	if u.Term.State(pane.ID).LineTyped {
 		a.Yes.Chord = ""
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
 	a.Then = h.Then
@@ -616,7 +612,7 @@ func (u *WindowView) askMcpNewCard(gtx layout.Context, pane core.Pane, w *PaneAs
 	if u.Term.State(pane.ID).LineTyped {
 		a.Yes.Chord = ""
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
 	a.Then = append(a.Then, h.Then...)
@@ -711,7 +707,7 @@ func (u *WindowView) askHostSheet(gtx layout.Context, pane core.Pane, w *PaneAsk
 	if u.Term.State(pane.ID).LineTyped {
 		a.Yes.ChordOff = true
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
 	a.Then = h.Then

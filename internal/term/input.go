@@ -11,6 +11,9 @@ var errEnded = errors.New("the terminal's program has ended")
 type inputQueue struct {
 	mu      sync.Mutex
 	pending []byte
+	writing bool
+	now     *ptyNow
+	direct  int
 	err     error
 	wake    chan struct{}
 }
@@ -29,6 +32,17 @@ func (s *Session) send(p []byte) error {
 	defer q.mu.Unlock()
 	if q.err != nil {
 		return q.err
+	}
+	if q.now != nil && len(q.pending) == 0 && !q.writing {
+		n, err := q.now.write(p)
+		if err != nil {
+			q.err = fmt.Errorf("writing to the terminal: %w", err)
+			return q.err
+		}
+		q.direct += n
+		if p = p[n:]; len(p) == 0 {
+			return nil
+		}
 	}
 	q.pending = append(q.pending, p...)
 	select {
@@ -49,12 +63,19 @@ func (s *Session) writeLoop() {
 		}
 		q.mu.Lock()
 		buf, q.pending = q.pending, buf[:0]
+		q.writing = len(buf) > 0
 		q.mu.Unlock()
-		if _, err := s.pty.Write(buf); err != nil {
-			q.mu.Lock()
+		if len(buf) == 0 {
+			continue
+		}
+		_, err := s.pty.Write(buf)
+		q.mu.Lock()
+		q.writing = false
+		if err != nil {
 			q.err = fmt.Errorf("writing to the terminal: %w", err)
 			q.mu.Unlock()
 			return
 		}
+		q.mu.Unlock()
 	}
 }

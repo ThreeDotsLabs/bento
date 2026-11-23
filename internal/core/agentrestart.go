@@ -272,6 +272,7 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 		p.SessionID, p.Saved = NewSessionID(), false
 	}
 	ag.Ready = false
+	ag.Asleep, ag.AsleepAt = false, time.Time{}
 	a.setStatus(ag, Idle)
 	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry})
 	return r

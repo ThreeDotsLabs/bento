@@ -24,3 +24,26 @@ end
 function __bento_postexec --on-event fish_postexec
     printf '\e]133;D;%d\a' $status
 end
+
+# claude and codex typed here go to bento through the scripts' folder
+# (shellinteg.Typed), first on PATH when fish started. The user's
+# config.fish and conf.d run after this file, and one that puts another
+# claude's folder first would win. At the first prompt, after all of
+# them, the folder goes first again, once; in a sandbox's login shell
+# with the rest of what bento put first (BENTO_PATH_FIRST).
+function __bento_typed_first --on-event fish_prompt
+    functions -e __bento_typed_first
+    set -l first
+    if set -q BENTO_PATH_FIRST
+        set first (string split : -- $BENTO_PATH_FIRST)
+        set -e BENTO_PATH_FIRST
+    else if set -q BENTO_TYPED_DIR
+        set first $BENTO_TYPED_DIR
+    end
+    test -n "$first"; or return 0
+    set -l rest
+    for d in $PATH
+        contains -- $d $first; or set -a rest $d
+    end
+    set -gx PATH $first $rest
+end

@@ -93,6 +93,8 @@ func (u *SettingsView) RowsOf(p uiview.SettingsPage) (*PageRows, bool) {
 		u.mcpRows(b)
 	case uiview.PageGitHub:
 		u.githubRows(b)
+	case uiview.PageGitLab:
+		u.gitlabRows(b)
 	case uiview.PagePermissions:
 		u.permissionsRows(b)
 	case uiview.PageSpaces:

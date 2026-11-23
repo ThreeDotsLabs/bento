@@ -59,6 +59,8 @@ import (
 	"unsafe"
 )
 
+type System = Mac
+
 type Mac struct{}
 
 func (Mac) Image() []byte {

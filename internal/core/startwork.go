@@ -241,6 +241,9 @@ func IssueRefOf(link string) (string, bool) {
 		s = strings.TrimPrefix(s, p)
 	}
 	s = strings.TrimPrefix(s, "www.")
+	if ref, ok := gitLabRefOf(s); ok {
+		return ref, true
+	}
 	rest, ok := strings.CutPrefix(s, "github.com/")
 	if !ok {
 		return "", false
@@ -301,4 +304,28 @@ func (s *State) CameFrom(ref string, pull bool) (Space, Worktree, bool) {
 		}
 	}
 	return Space{}, Worktree{}, false
+}
+
+func gitLabRefOf(s string) (string, bool) {
+	s, _, _ = strings.Cut(s, "#")
+	s, _, _ = strings.Cut(s, "?")
+	repo, page, ok := strings.Cut(strings.Trim(s, "/"), "/-/")
+	host, path, _ := strings.Cut(repo, "/")
+	if !ok || !strings.Contains(host, ".") || !strings.Contains(path, "/") {
+		return "", false
+	}
+	parts := strings.Split(page, "/")
+	if len(parts) < 2 {
+		return "", false
+	}
+	if n, err := strconv.Atoi(parts[1]); err != nil || n <= 0 {
+		return "", false
+	}
+	switch parts[0] {
+	case "merge_requests":
+		return strings.ToLower(host) + "/" + path + "!" + parts[1], true
+	case "issues", "work_items":
+		return strings.ToLower(host) + "/" + path + "#" + parts[1], true
+	}
+	return "", false
 }

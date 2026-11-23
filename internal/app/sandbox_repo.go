@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -28,7 +29,7 @@ func (a *App) RepoSandbox(root string) (sandbox.RepoFile, error) {
 	out.Found, out.Shared, out.Local, out.HasSandbox = f.Found, f.Shared, f.Local, f.HasSandbox
 	out.Sandbox, out.Project, out.Hash = f.Sandbox, f.Project.Sandbox, f.Hash
 	if f.Shared {
-		out.By, out.When = a.lastCommit(root, spacefile.Project.Rel())
+		out.By, out.When = a.lastCommitKept(root, spacefile.Project.Rel())
 	}
 	return out, nil
 }
@@ -59,6 +60,9 @@ func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
 		return err
 	}
 	a.settleTrust(now, sp, f)
+	if f.Shared {
+		a.lastCommitKept(expandPath(a.Files, sp.Path), spacefile.Project.Rel())
+	}
 	if f.Local {
 		a.excludeLocal(sp)
 	}
@@ -80,12 +84,13 @@ func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
 		a.noteTeamMoved(sp, tools.TeamMoved(sp.Sandbox.Frozen, next.Frozen, next.Toolchains))
 	}
 	if known && seen != f.Hash && len(changes) > 0 && !told {
-		by, when := a.lastCommit(expandPath(a.Files, sp.Path), spacefile.Project.Rel())
-		title := sp.Name + ": space.yml changed"
-		if by != "" {
-			title += " · " + by + ", " + when
-		}
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: strings.Join(changes, "\n"), SpacePath: sp.Path, Info: true}})
+		a.lastCommitThen(expandPath(a.Files, sp.Path), spacefile.Project.Rel(), func(by, when string) {
+			title := sp.Name + ": space.yml changed"
+			if by != "" {
+				title += " · " + by + ", " + when
+			}
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: title, Body: strings.Join(changes, "\n"), SpacePath: sp.Path, Info: true}})
+		})
 	}
 	return nil
 }
@@ -264,15 +269,77 @@ func oldSettings(fsys files.FS, root string, sp core.Space) (project, mine space
 	return project, mine, nil
 }
 
-func (a *App) lastCommit(root, rel string) (by, when string) {
+const LastCommitFresh = 10 * time.Second
+
+type lastCommits struct {
+	mu   sync.Mutex
+	seen map[string]lastCommitSeen
+}
+
+type lastCommitSeen struct {
+	by         string
+	when, at   time.Time
+	refreshing bool
+}
+
+func (m *lastCommits) keep(key string, s lastCommitSeen) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.seen == nil {
+		m.seen = map[string]lastCommitSeen{}
+	}
+	m.seen[key] = s
+}
+
+func (a *App) lastCommitKept(root, rel string) (by, when string) {
 	if !worktree.GitAt(a.Files, root) {
 		return "", ""
 	}
-	log, err := a.gitAt(root).Log(git.Urgent(context.Background()), git.LogQuery{Paths: []string{rel}, Limit: 1})
-	if err != nil || len(log) == 0 {
+	key, now, m := root+"\x00"+rel, a.now(), &a.lastCommits
+	m.mu.Lock()
+	seen, ok := m.seen[key]
+	read := !seen.refreshing && (!ok || now.Sub(seen.at) >= LastCommitFresh)
+	if read {
+		if m.seen == nil {
+			m.seen = map[string]lastCommitSeen{}
+		}
+		m.seen[key] = lastCommitSeen{by: seen.by, when: seen.when, at: seen.at, refreshing: true}
+	}
+	m.mu.Unlock()
+	if read {
+		a.background(func() { m.keep(key, a.readLastCommit(context.Background(), root, rel, a.now())) })
+	}
+	if seen.by == "" {
 		return "", ""
 	}
-	return log[0].Author.Name, gitAgo(a.now().Sub(log[0].Author.When))
+	return seen.by, gitAgo(now.Sub(seen.when))
+}
+
+func (a *App) lastCommitThen(root, rel string, then func(by, when string)) {
+	if !worktree.GitAt(a.Files, root) {
+		then("", "")
+		return
+	}
+	key, m := root+"\x00"+rel, &a.lastCommits
+	a.background(func() {
+		seen := a.readLastCommit(context.Background(), root, rel, a.now())
+		m.keep(key, seen)
+		a.post(func() {
+			if seen.by == "" {
+				then("", "")
+				return
+			}
+			then(seen.by, gitAgo(a.now().Sub(seen.when)))
+		})
+	})
+}
+
+func (a *App) readLastCommit(ctx context.Context, root, rel string, now time.Time) lastCommitSeen {
+	log, err := a.gitAt(root).Log(ctx, git.LogQuery{Paths: []string{rel}, Limit: 1})
+	if err != nil || len(log) == 0 {
+		return lastCommitSeen{at: now}
+	}
+	return lastCommitSeen{by: log[0].Author.Name, when: log[0].Author.When, at: now}
 }
 
 func gitAgo(d time.Duration) string {

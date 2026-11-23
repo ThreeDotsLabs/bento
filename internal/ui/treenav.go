@@ -5,6 +5,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
@@ -30,7 +31,7 @@ func (u *UI) navFilters() []event.Filter {
 		filters = append(filters,
 			key.Filter{Focus: &u.rootTag, Name: key.NameUpArrow, Required: key.ModShift},
 			key.Filter{Focus: &u.rootTag, Name: key.NameDownArrow, Required: key.ModShift},
-			key.Filter{Focus: &u.rootTag, Name: "A", Required: key.ModShortcut},
+			key.Filter{Focus: &u.rootTag, Name: "A", Required: keymap.Shortcut()},
 		)
 	}
 	return filters

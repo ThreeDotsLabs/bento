@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func (a *App) bootProxy(ctx context.Context, s *sandboxStart, b *sandbox.Boot) e
 	}
 	_, si, err := a.proxyKey(ctx, bind, false)
 	if err != nil {
-		return fmt.Errorf("%s has no key: %w", s.account.Name, err)
+		return fmt.Errorf("%s has no key: %w: Settings › Accounts › %s, Sign In…", s.account.Name, err, s.account.Name)
 	}
 	pem, err := a.agentCA().PEM()
 	if err != nil {
@@ -97,9 +98,11 @@ func (a *App) bootProxy(ctx context.Context, s *sandboxStart, b *sandbox.Boot) e
 	return nil
 }
 
+var noOwnLogin = []string{"DISABLE_LOGIN_COMMAND=1", "DISABLE_LOGOUT_COMMAND=1"}
+
 func (a *App) proxyEnv(acc core.Account) []string {
-	env := []string{"DISABLE_LOGIN_COMMAND=1", "DISABLE_LOGOUT_COMMAND=1",
-		"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}
+	env := append(slices.Clone(noOwnLogin),
+		"CLAUDE_ENABLE_STREAM_WATCHDOG=0")
 	switch acc.Kind {
 	case core.AccountGateway:
 		env = append(env, "ANTHROPIC_AUTH_TOKEN="+proxyStandIn)
@@ -194,7 +197,7 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 		if !b.test {
 			a.keyFailed(b.account, paneID, err)
 		}
-		refuse(http.StatusUnauthorized, "authentication_error", "bento couldn't get "+b.account.Name+"'s key: "+err.Error()+". Settings › Accounts › "+b.account.Name+".")
+		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err))
 		return
 	}
 	var watch answerWatcher = noWatch{}
@@ -421,4 +424,12 @@ func claudeRequestBody(acc core.Account, path string, body []byte) ([]byte, erro
 	}
 	fields["model"], _ = json.Marshal(mapped)
 	return json.Marshal(fields)
+}
+
+func keyRefusal(acc core.Account, err error) string {
+	why := strings.TrimSuffix(firstLine(err.Error()), ".")
+	if acc.BrowserSignIn() {
+		return acc.Name + " can't work: " + why + ". Sign in on bento's balloon, or Settings › Accounts."
+	}
+	return acc.Name + " can't work: " + why + ". Check its key on bento's balloon, or Settings › Accounts › " + acc.Name + "."
 }

@@ -14,12 +14,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/appicon"
 	"github.com/ThreeDotsLabs/bento/internal/browser"
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/mermaid"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
-	"github.com/ThreeDotsLabs/bento/internal/pasteboard"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/trash"
 	"github.com/ThreeDotsLabs/bento/internal/usage"
@@ -43,6 +44,8 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 			return term.Start(emu, opts)
 		},
 		NewEmulator:         newEmulator,
+		MemoryPressure:      perf.MemoryPressure,
+		KeepAwake:           core.KeepAwakeFor(perf.TotalMemory()),
 		StartCodex:          agent.StartCodexBackend,
 		StartController:     agent.StartProviderController,
 		OldHookFiles:        oldHookFiles(),
@@ -70,11 +73,12 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		OpenFile:             openInEditor,
 		OpenTarget:           openTarget,
 		NotificationSettings: openNotificationSettings,
-		Trash:                trash.Mac{},
+		Trash:                trash.System{},
 		DrawDiagram: func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error) {
 			return mermaid.Render(ctx, src, mermaid.Options{Dark: dark, Scale: scale})
 		},
 		ConciergeDir:   filepath.Join(root, "concierge"),
+		PluginDir:      filepath.Join(root, "claude-plugin"),
 		ManagedMCPPath: agent.ManagedMCPPath,
 		AdoptEnv:       adoptShellEnv,
 	}
@@ -96,7 +100,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	wd.Accounts.ForgetKeychain = func(service string) error { return app.ForgetKeychainItem(wd.Programs, service) }
 	wd.Accounts.APILog = app.NewLineLog(macFiles, app.DefaultAPILogPath(macFiles))
 	wd.GitHub.OpenURL = openURL
-	wd.Sandbox.Pasteboard = pasteboard.Mac{}
+	wd.Sandbox.Pasteboard = desktop.pasteboard()
 	wd.Sandbox.AutoMeasure = true
 	wd.Sandbox.SharedConfig = filepath.Join(root, "claude-config.noindex")
 	if exe, err := os.Executable(); err == nil {

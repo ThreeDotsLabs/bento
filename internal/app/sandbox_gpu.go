@@ -9,13 +9,13 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/gpuprobe"
 )
 
-func (a *App) startGPU(ctx context.Context, s *sandboxStart, eng sandbox.Engine, info detect.Engine, image, helperDir string) (sandbox.GPU, string) {
+func (a *App) startGPU(ctx context.Context, s *sandboxStart, eng sandbox.Engine, info detect.Engine, image, helperVolume string) (sandbox.GPU, string) {
 	if s.sb.Type == core.SandboxDocker && !info.NativeLinux {
 		return sandbox.GPU{}, sandbox.GPUDockerOnMac
 	}
 	done := s.step("GPU")
 	gpu, why, err := gpuprobe.Detect(ctx, eng, gpuprobe.Probe{
-		Image: image, HelperDir: helperDir, Toolkit: info.NVIDIAToolkit,
+		Image: image, HelperVolume: helperVolume, Toolkit: info.NVIDIAToolkit,
 		Labels: map[string]string{
 			sandbox.LabelManaged: "true", sandbox.LabelOwner: s.settings.InstallID,
 			sandbox.LabelSpace: string(s.sp.ID), sandbox.LabelPane: string(s.paneID), sandbox.LabelKind: "gpu-probe",

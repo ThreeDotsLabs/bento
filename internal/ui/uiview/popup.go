@@ -3,6 +3,7 @@ package uiview
 import (
 	"gioui.org/io/key"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
 type PopupKind int
@@ -49,10 +50,9 @@ type PopupList struct {
 	Origin   FocusArea
 }
 
-const (
-	RecentNumberMods   = key.ModShortcut
-	SwitcherNumberMods = key.ModCtrl
-)
+func RecentNumberMods() key.Modifiers { return keymap.Shortcut() }
+
+const SwitcherNumberMods = key.ModCtrl
 
 var PopupIDs = map[PopupKind]string{
 	PopupSwitcher:     "popup:switcher",
