@@ -91,9 +91,9 @@ func ChangePlace(ch core.SettingChange) (place, label string) {
 	if ch.ThisMac() {
 		r, ok := appsettings.Find(ch.Key)
 		if !ok {
-			return "This Mac", ch.Label
+			return "", ch.Label
 		}
-		return "This Mac › " + r.Page, strings.TrimPrefix(ch.Label, r.Page+" › ")
+		return r.Page, r.PlaceOf(ch.Label)
 	}
 	page := "Sandbox"
 	if r, ok := spacesettings.Find(ch.Key); ok {

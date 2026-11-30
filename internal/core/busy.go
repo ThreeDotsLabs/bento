@@ -6,6 +6,12 @@ func BusyKeys(c Command) []string {
 	switch c := c.(type) {
 	case PRAction:
 		return []string{prBusyKey(c)}
+	case CIAction:
+		return []string{CIBusyKey(c)}
+	case IssueAction:
+		return []string{IssueBusyKey(c.Repo, c.Number, c.Kind)}
+	case IssueCreate:
+		return []string{IssueCreateBusyKey(c.Repo)}
 	case ChangesAction:
 		keys := make([]string, 0, len(c.Paths))
 		for _, p := range c.Paths {

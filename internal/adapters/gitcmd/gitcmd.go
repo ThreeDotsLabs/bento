@@ -77,6 +77,18 @@ const MaxRunning = 4
 
 var running = make(chan struct{}, MaxRunning)
 
+func Turn(ctx context.Context) (release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	select {
+	case running <- struct{}{}:
+		return func() { <-running }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 func Run(fsys files.FS, dir string, args ...string) (string, error) {
 	running <- struct{}{}
 	defer func() { <-running }()
@@ -84,17 +96,34 @@ func Run(fsys files.FS, dir string, args ...string) (string, error) {
 }
 
 func RunNow(fsys files.FS, dir string, args ...string) (string, error) {
-	out, stderr, err := spawn.Cmd{
+	out, stderr, err := Spawn(fsys, dir, args...).Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, Said(string(stderr)))
+	}
+	return string(out), nil
+}
+
+func Spawn(fsys files.FS, dir string, args ...string) spawn.Cmd {
+	return spawn.Cmd{
 		Path:     "git",
 		Args:     Args(args...),
 		Dir:      dir,
 		Env:      append(fsys.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"),
 		PipeWait: PipeWait,
-	}.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(stderr)))
 	}
-	return string(out), nil
+}
+
+func Said(stderr string) string {
+	s := strings.TrimSpace(stderr)
+	if i := strings.Index(s, "usage: "); i == 0 || i > 0 && s[i-1] == '\n' {
+		before := strings.TrimSpace(s[:i])
+		if before != "" {
+			return before
+		}
+		first, _, _ := strings.Cut(s, "\n")
+		return strings.TrimSpace(first)
+	}
+	return s
 }
 
 func Fetch(fsys files.FS, dir string, args ...string) *exec.Cmd {

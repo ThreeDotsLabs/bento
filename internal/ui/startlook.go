@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -233,11 +234,11 @@ func (u *UI) spaceLook(it core.ApprovalItem) lookParts {
 	how := "Docker"
 	for _, pr := range sandbox.Presets {
 		if pr.Type == runs {
-			how = pr.Name
+			how = pr.Name()
 		}
 	}
 	if runs == core.SandboxNone {
-		how, p.caution = "On your Mac, no sandbox: its agents read your whole home folder", true
+		how, p.caution = "No sandbox: its agents read your whole home folder", true
 	}
 	p.sub = joinDot(how, it.Param(core.UseParamAccount))
 	return p
@@ -878,6 +879,8 @@ func (u *UI) startWorkInRow(gtx layout.Context, card core.ApprovalCard, use core
 	return row
 }
 
+var startFolderOpts = uiview.PathOpts{Kind: filepick.Folder, Title: "The folder to work in, added as a space", Button: "Choose Folder"}
+
 func (u *UI) startFolderField(gtx layout.Context, r *uiview.ApprovalRow, s *shipview.StartSheetState, id string) layout.Dimensions {
 	u.TextField(&s.Folder, uiview.AreaConcierge)
 	if r.EditKey == "folder" && !r.EditAsked {
@@ -885,7 +888,7 @@ func (u *UI) startFolderField(gtx layout.Context, r *uiview.ApprovalRow, s *ship
 		gtx.Execute(key.FocusCmd{Tag: &s.Folder})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		layout.Flexed(1, u.PathAround(id+":folder", &s.Folder, startFolderOpts, func(gtx layout.Context) layout.Dimensions {
 			border := theme.BorderLight
 			if gtx.Source.Focused(&s.Folder) {
 				border = theme.Accent
@@ -896,7 +899,7 @@ func (u *UI) startFolderField(gtx layout.Context, r *uiview.ApprovalRow, s *ship
 				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
 				return u.Area(id+":folder", es.Layout)(gtx)
 			})
-		}),
+		})),
 		kit.Hspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, &s.UseFolder, id+":use-folder", "Use This Folder", false)

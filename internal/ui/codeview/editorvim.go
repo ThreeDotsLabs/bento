@@ -13,8 +13,10 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -446,6 +448,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 	on := u.VimOn()
 	st.vimMenu.Area.Activation = pointer.ButtonPrimary
 	if !on && st.vimChipBtn.Clicked(gtx) {
+		u.CountAction(keymap.EditorToggleVim, analytics.Click)
 		u.vimToggle()
 	}
 	text := "Vim"
@@ -529,7 +532,7 @@ func (st *EditorState) cmdLine() (bool, string, string) {
 func (u *CodeView) vimMenuItems(st *EditorState) []menus.MenuItem {
 	s := u.State().Settings.Editor
 	return []menus.MenuItem{
-		{Id: "vim-toggle", Label: "Vim Motions", Ticked: s.Vim, TickSlot: true, Action: func() { u.vimToggle() }},
+		{Id: "vim-toggle", Label: "Vim Motions", Ticked: s.Vim, TickSlot: true, Of: keymap.EditorToggleVim, Action: func() { u.vimToggle() }},
 		{Id: "vim-hints", Label: "Key Hints", Ticked: !s.VimHintsOff, TickSlot: true, Action: func() {
 			u.Sink().Push(u.vimSetting(func(s *core.EditorSettings) { s.VimHintsOff = !s.VimHintsOff }))
 		}},
@@ -614,7 +617,10 @@ func (v *EditorPane) layoutVimBanner(u *CodeView, gtx layout.Context, st *Editor
 		return layout.Dimensions{}
 	}
 	return u.stripBar(gtx, "editor:vim-banner", theme.Accent, "Use Vim motions in the editor? Normal, insert and visual modes; ⌘ shortcuts keep working.", []uiview.StripAction{
-		{Id: "editor:vim-on", Label: "Turn On", Primary: true, Do: func() { u.vimToggle() }},
+		{Id: "editor:vim-on", Label: "Turn On", Primary: true, Do: func() {
+			u.CountAction(keymap.EditorToggleVim, analytics.Click)
+			u.vimToggle()
+		}},
 		{Id: "editor:vim-not-now", Label: "Not Now", Do: func() {
 			u.Sink().Push(u.vimSetting(func(s *core.EditorSettings) { s.VimBannerOff = true }))
 		}},

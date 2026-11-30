@@ -93,9 +93,20 @@ func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.
 				} `json:"author"`
 				Labels *struct {
 					Nodes []struct {
-						Name string `json:"name"`
+						Name  string `json:"name"`
+						Color string `json:"color"`
 					} `json:"nodes"`
 				} `json:"labels"`
+				StateReason string `json:"stateReason"`
+				Assignees   *struct {
+					Nodes []struct {
+						Login string `json:"login"`
+					} `json:"nodes"`
+				} `json:"assignees"`
+				Milestone *struct {
+					Title  string `json:"title"`
+					Number int    `json:"number"`
+				} `json:"milestone"`
 				ClosedBy *struct {
 					Nodes []pr `json:"nodes"`
 				} `json:"closedByPullRequestsReferences"`
@@ -121,7 +132,8 @@ func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.
 	err := c.GraphQL(ctx, `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){issueOrPullRequest(number:$number){__typename
     ... on PullRequest{number title body state url authorAssociation author{login}}
-    ... on Issue{number title body state url authorAssociation createdAt author{login} labels(first:20){nodes{name}}
+    ... on Issue{number title body state stateReason url authorAssociation createdAt author{login} labels(first:20){nodes{name color}}
+      assignees(first:20){nodes{login}} milestone{title number}
       comments(last:50){nodes{id body createdAt author{login}}}
       closedByPullRequestsReferences(first:10,includeClosedPrs:true){nodes{`+prOfIssue+`}}
       timelineItems(first:50,itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT]){nodes{
@@ -139,10 +151,20 @@ func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.
 	if it.Author != nil {
 		d.Author = it.Author.Login
 	}
+	d.StateReason = it.StateReason
 	if it.Labels != nil {
 		for _, l := range it.Labels.Nodes {
 			d.Labels = append(d.Labels, l.Name)
+			d.LabelColors = append(d.LabelColors, l.Color)
 		}
+	}
+	if it.Assignees != nil {
+		for _, a := range it.Assignees.Nodes {
+			d.Assignees = append(d.Assignees, a.Login)
+		}
+	}
+	if it.Milestone != nil {
+		d.Milestone, d.MilestoneNumber = it.Milestone.Title, it.Milestone.Number
 	}
 	if it.Comments != nil {
 		for _, n := range it.Comments.Nodes {

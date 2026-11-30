@@ -177,7 +177,7 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 		if ge.Message == "" {
 			ge.Message = strings.TrimSpace(string(raw))
 		}
-		return resp.StatusCode, &forge.Error{Status: resp.StatusCode, Message: ge.Message}
+		return resp.StatusCode, &forge.Error{Status: resp.StatusCode, Message: ge.Message, Asked: method + " " + path}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

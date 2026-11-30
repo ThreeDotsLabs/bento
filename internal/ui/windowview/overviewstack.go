@@ -10,6 +10,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -60,10 +61,12 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 		st.pickUp(u, v)
 	}
 	if st.done.Clicked(gtx) {
+		u.CountAction(keymap.OverviewDoneAll, analytics.Click)
 		v.doneWithAllFinished(u)
 	}
 	if st.resume.Clicked(gtx) {
-		u.Sink().Push(core.ResumeInterrupted{})
+		u.CountAction(keymap.OverviewResumeAll, analytics.Click)
+		v.resumeAll(u)
 	}
 	var count core.DeckCounts
 	count.Count(v.deckNow)

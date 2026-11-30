@@ -90,8 +90,9 @@ var (
 	FlameNeutral color.NRGBA
 	FlamePalette []color.NRGBA
 
-	PerfSeries []color.NRGBA
-	PerfOther  color.NRGBA
+	PerfSeries  []color.NRGBA
+	PerfOther   color.NRGBA
+	UsageItself color.NRGBA
 
 	statusColors map[core.Status]color.NRGBA
 	statusPeaks  map[core.Status]color.NRGBA
@@ -115,7 +116,7 @@ type palette struct {
 	indentGuide                                              color.NRGBA
 	findMatch, findCurrent, findCurrentText, findMark        color.NRGBA
 	blameHeat                                                [10]color.NRGBA
-	multiSelected, flameNeutral, perfOther                   color.NRGBA
+	multiSelected, flameNeutral, perfOther, usageItself      color.NRGBA
 	selectedInactive, codeBox, codeBoxCard                   color.NRGBA
 	flame, perf                                              []color.NRGBA
 }
@@ -137,7 +138,7 @@ var darkPalette = palette{
 	prMerged: rgb(0xc678dd), prDraft: rgb(0x99a2ae), treeModified: rgb(0x6c9fe6), treeAdded: rgb(0x8dc46b), indentGuide: rgb(0x343a43),
 	findMatch: rgb(0x665014), findCurrent: rgb(0xf2a93b), findCurrentText: rgb(0x1c1f24), findMark: rgb(0xc08a2a),
 	blameHeat: [10]color.NRGBA{rgb(0x3a2c22), rgb(0x4a3424), rgb(0x5c3d26), rgb(0x714728), rgb(0x88522a), rgb(0xa05e2c), rgb(0xb96b2f), rgb(0xd27933), rgb(0xe98a3a), rgb(0xf8a65c)},
-	checkWeak: rgb(0xd19a66), cpuHeat: rgb(0xd19a66), betaFill: rgb(0x312a4d), betaEdge: rgb(0x463b72), betaInk: rgb(0xb8a6ff), multiSelected: rgb(0x28323f), selectedInactive: rgb(0x3a3f47), flameNeutral: rgb(0x3f4550), perfOther: rgb(0x6c7684),
+	checkWeak: rgb(0xd19a66), cpuHeat: rgb(0xd19a66), betaFill: rgb(0x312a4d), betaEdge: rgb(0x463b72), betaInk: rgb(0xb8a6ff), multiSelected: rgb(0x28323f), selectedInactive: rgb(0x3a3f47), flameNeutral: rgb(0x3f4550), perfOther: rgb(0x6c7684), usageItself: rgb(0x535b67),
 	flame: []color.NRGBA{
 		rgb(0x4d7cb0),
 		rgb(0x5a9868),
@@ -172,7 +173,7 @@ var lightPalette = palette{
 	prMerged: rgb(0x8250df), prDraft: rgb(0x59636e), treeModified: rgb(0x0a50c2), treeAdded: rgb(0x067d17), indentGuide: rgb(0xe6e9ed),
 	findMatch: rgb(0xffe8a3), findCurrent: rgb(0xff9a1f), findCurrentText: rgb(0x1f2328), findMark: rgb(0xd18a00),
 	blameHeat: [10]color.NRGBA{rgb(0xfde3c8), rgb(0xfbd0a3), rgb(0xf8bb7c), rgb(0xf3a257), rgb(0xe98a3a), rgb(0xd87326), rgb(0xbd5d1a), rgb(0x9c4a14), rgb(0x7a390f), rgb(0x57280a)},
-	checkWeak: rgb(0xbc4c00), cpuHeat: rgb(0xa8641c), betaFill: rgb(0xefebff), betaEdge: rgb(0xd8cff9), betaInk: rgb(0x5a43c4), multiSelected: rgb(0xe8eef8), selectedInactive: rgb(0xdcdfe4), flameNeutral: rgb(0xd5d9df), perfOther: rgb(0x8a939e),
+	checkWeak: rgb(0xbc4c00), cpuHeat: rgb(0xa8641c), betaFill: rgb(0xefebff), betaEdge: rgb(0xd8cff9), betaInk: rgb(0x5a43c4), multiSelected: rgb(0xe8eef8), selectedInactive: rgb(0xdcdfe4), flameNeutral: rgb(0xd5d9df), perfOther: rgb(0x8a939e), usageItself: rgb(0xaab1bb),
 	flame: []color.NRGBA{
 		rgb(0xb8cfe9),
 		rgb(0xbddcc3),
@@ -263,7 +264,7 @@ func Set(m Mode) {
 	CheckPending, CheckWeak, Batch, BatchPeak = p.working, p.checkWeak, p.working, p.batchPeak
 	CPUHeat = p.cpuHeat
 	BetaFill, BetaEdge, BetaInk = p.betaFill, p.betaEdge, p.betaInk
-	MultiSelected, FlameNeutral, PerfOther = p.multiSelected, p.flameNeutral, p.perfOther
+	MultiSelected, FlameNeutral, PerfOther, UsageItself = p.multiSelected, p.flameNeutral, p.perfOther, p.usageItself
 	SelectedInactive, CodeBox, CodeBoxCard = p.selectedInactive, p.codeBox, p.codeBoxCard
 	FlamePalette, PerfSeries = p.flame, p.perf
 	statusColors = map[core.Status]color.NRGBA{

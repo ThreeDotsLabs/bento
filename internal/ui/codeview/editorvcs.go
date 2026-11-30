@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -317,17 +318,21 @@ func (v *EditorPane) layoutStrip(u *CodeView, gtx layout.Context, st *EditorStat
 	c := m.changes[m.at]
 	old := m.head[c.Old0:c.Old1]
 	if m.prev.Clicked(gtx) {
+		u.CountAction(keymap.EditorPrevChange, analytics.Click)
 		v.stepChange(gtx, st, -1)
 	}
 	if m.next.Clicked(gtx) {
+		u.CountAction(keymap.EditorNextChange, analytics.Click)
 		v.stepChange(gtx, st, 1)
 	}
 	past := st.rev != ""
 	if m.rollback.Clicked(gtx) && !past {
+		u.CountAction(keymap.EditorRollbackLines, analytics.Click)
 		v.rollbackChanges(u, st, []int{m.at}, gtx.Now)
 		return
 	}
 	if m.diff.Clicked(gtx) && !past {
+		u.CountAction(keymap.ShowDiff, analytics.Click)
 		u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: st.Path, Open: true})
 	}
 	if m.copy.Clicked(gtx) {

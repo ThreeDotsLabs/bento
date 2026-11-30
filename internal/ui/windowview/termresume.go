@@ -2,12 +2,13 @@ package windowview
 
 import (
 	"image"
-	"image/color"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -27,13 +28,21 @@ func stillGivesWay(t uiview.Terminal, pane core.Pane) bool {
 	if !ok || !s.Still() {
 		return false
 	}
-	return pane.StartError != "" || pane.HeldCommand != "" || uiview.SandboxStateShown(pane)
+	return startGivesWay(pane)
+}
+
+func startGivesWay(pane core.Pane) bool {
+	return pane.StartError != "" || pane.HeldCommand != "" ||
+		pane.Sandbox.Phase == core.PhaseBlocked || pane.Sandbox.Phase == core.PhaseNeedsGrant
 }
 
 type drawnTerminal interface{ Drew() bool }
 
 func startShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
 	if !uiview.StartActive(pane) {
+		return false
+	}
+	if resuming(t) && !startGivesWay(pane) {
 		return false
 	}
 	if t != nil {
@@ -58,57 +67,90 @@ func wakeShown(t uiview.Terminal, pane core.Pane) bool {
 	return !exited
 }
 
-func wakingLine(step string) string {
-	if step == "" {
-		return "You can type once it's up"
+func stepsQuiet(pane core.Pane, now time.Time) bool {
+	return !uiview.PaneSandboxed(pane) && now.Before(pane.Starting.Began.Add(uiview.StartQuietFor))
+}
+
+func startToastShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
+	kept := wakeShown(t, pane) || resuming(t) && uiview.StartActive(pane) && !startGivesWay(pane)
+	return kept && !stepsQuiet(pane, now)
+}
+
+func asleepToastShown(ag core.Agent, pane core.Pane) bool {
+	return ag.Asleep && !uiview.StartActive(pane) && !startGivesWay(pane)
+}
+
+const (
+	startToastWidth  unit.Dp = 420
+	asleepToastWidth unit.Dp = 320
+)
+
+var toastInset = layout.Inset{Top: 12, Right: 18, Left: 12}
+
+func (u *WindowView) cornerToast(gtx layout.Context, size image.Point, width unit.Dp, w layout.Widget) {
+	room := size.X - gtx.Dp(toastInset.Left) - gtx.Dp(toastInset.Right)
+	if room <= 0 {
+		return
 	}
-	return step + " · you can type once it's up"
-}
-
-const wakingFade = 0x8c
-
-func (u *WindowView) wakingCover(gtx layout.Context, size image.Point, pane core.Pane, bg color.NRGBA) {
-	gtx.Constraints = layout.Exact(size)
-	bg.A = wakingFade
-	kit.Fill(gtx, bg)
-	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min = image.Point{}
-		return u.Area("term:waking:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Loader(theme.Text, wakingLoader)),
-				kit.Vspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, "Waking up").Layout),
-				kit.Vspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, wakingLine(u.WakingStep(pane))).Layout),
-			)
-		})(gtx)
-	})
-}
-
-var wakingLoader = kit.LoaderSize{Box: 28, Text: theme.TextSize}
-
-func (u *WindowView) resumingChip(gtx layout.Context, size image.Point) {
-	inset := gtx.Dp(theme.Pad)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(min(room, gtx.Dp(width)), size.Y)}
 	macro := op.Record(gtx.Ops)
-	gtx.Constraints.Min = image.Point{}
-	dims := u.Area("term:resuming", func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Surface, gtx.Dp(theme.Radius))
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 8, Right: 8, Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
-						kit.Hspace(5),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Resuming…").Layout),
-					)
-				})
-			},
-		)
-	})(gtx)
+	dims := u.Surface(gtx, gtx.Dp(asksheet.Radius), func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return w(gtx)
+	})
 	call := macro.Stop()
-	defer op.Offset(image.Pt(size.X-dims.Size.X-inset, inset)).Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt(size.X-gtx.Dp(toastInset.Right)-dims.Size.X, gtx.Dp(toastInset.Top))).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
+}
+
+func (u *WindowView) startToast(gtx layout.Context, size image.Point, pane core.Pane) {
+	u.cornerToast(gtx, size, startToastWidth, u.Area("term:start-toast:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
+		return u.StartToast(gtx, pane)
+	}))
+}
+
+func AsleepToastWords(ag core.Agent, now time.Time) (title, sub string) {
+	return "Asleep since " + ClockTime(ag.AsleepAt, now), "Type to wake it · its conversation goes on"
+}
+
+func (u *WindowView) asleepToast(gtx layout.Context, size image.Point, st *TermTag, ag core.Agent) {
+	if st.wake.Clicked(gtx) {
+		u.Sink().Push(core.WakeAgents{PaneIDs: []core.ID{ag.PaneID}})
+	}
+	title, sub := AsleepToastWords(ag, gtx.Now)
+	id := "term:asleep:" + string(ag.PaneID)
+	u.cornerToast(gtx, size, asleepToastWidth, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
+			ring := func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					dims := u.PulsedDot(gtx, u.State().AgentStatus(&ag), true, uiview.PulseOf{Agent: ag.ID})
+					u.Strokes.Zz(gtx, dims.Size.X, gtx.Metric.PxPerDp, asleepZzColour())
+					return dims
+				})
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(ring),
+				kit.Hspace(12),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							dims := u.HoverArea(gtx, &st.asleepTip, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout)
+							if st.asleepTip.Showing(gtx.Now) && u.Modal() == "" {
+								u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipBelow, 280,
+									u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, AsleepTip(ag, gtx.Now)).Layout)
+							}
+							return dims
+						}),
+						kit.Vspace(theme.PadSmall),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub).Layout),
+						kit.Vspace(10),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = 0
+							return u.Button(gtx, &st.wake, "btn:wake:"+string(ag.ID), "Wake Up", false)
+						}),
+					)
+				}),
+			)
+		})
+	}))
 }

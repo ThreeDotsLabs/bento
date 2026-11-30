@@ -13,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -344,7 +345,7 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 			u.SetFocusArea(uiview.AreaPane)
 			u.SetRefocus()
 		default:
-			u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path})
+			u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path})
 			u.FocusToolWindowOf(gtx, h.Area)
 		}
 	}
@@ -446,6 +447,11 @@ func (u *CodeView) FoldFileRow(r uiview.TreeRow, expand bool, sel *string) bool 
 	return true
 }
 
+func (u *CodeView) openFromTree(cmd core.OpenFile) {
+	u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.FileTree++ })
+	u.Sink().Push(cmd)
+}
+
 func (u *CodeView) OpenFileRow(r uiview.TreeRow) bool {
 	f := r.File
 	switch {
@@ -455,16 +461,16 @@ func (u *CodeView) OpenFileRow(r uiview.TreeRow) bool {
 		u.ToggleDir(r.Worktree.ID, f.Path)
 		return true
 	}
-	u.Sink().Push(core.OpenFile{WorktreeID: r.Worktree.ID, Path: f.Path})
+	u.openFromTree(core.OpenFile{WorktreeID: r.Worktree.ID, Path: f.Path})
 	u.SetFocusArea(uiview.AreaPane)
 	u.SetRefocus()
 	return true
 }
 
 func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) []menus.MenuItem {
-	rename := menus.MenuItem{Id: "tree-rename", Label: "Rename", Hint: u.Hint(keymap.RenameFile), Action: func() { u.StartFileRename(host, wt.ID, f.Path) }}
-	del := menus.MenuItem{Id: "tree-delete", Label: "Delete", Hint: u.Hint(keymap.DeleteTreeFiles), Danger: true, Action: func() { u.DeleteTreeRow(host, wt.ID, f.Path) }}
-	paste := menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, f.Path)) }}
+	rename := menus.MenuItem{Id: "tree-rename", Label: "Rename", Hint: u.Hint(keymap.RenameFile), Of: keymap.RenameFile, Action: func() { u.StartFileRename(host, wt.ID, f.Path) }}
+	del := menus.MenuItem{Id: "tree-delete", Label: "Delete", Hint: u.Hint(keymap.DeleteTreeFiles), Of: keymap.DeleteTreeFiles, Danger: true, Action: func() { u.DeleteTreeRow(host, wt.ID, f.Path) }}
+	paste := menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, f.Path)) }}
 	create := u.NewMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
 	folder := u.NewFolderMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
 	refresh := u.RefreshFilesItem(wt.ID)
@@ -487,8 +493,8 @@ func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) 
 		create,
 		folder,
 		menus.Separator(),
-		{Id: "file-open", Label: "Open", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }},
-		{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }},
+		{Id: "file-open", Label: "Open", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }},
+		{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }},
 		{Id: "file-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
 		rename,
 		{Id: "file-system-editor", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, f.Path)}) }},

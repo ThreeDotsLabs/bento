@@ -172,9 +172,9 @@ func (v *DiffPane) revertMenuItems(u *CodeView, wt core.Worktree, sel string) []
 	}
 	var items []menus.MenuItem
 	if bs := v.selectedBlocks(); len(bs) > 0 {
-		items = append(items, menus.MenuItem{Id: "diff-revert-selected", Label: fmt.Sprintf("Rollback %d Selected Changes", len(bs)), Hint: u.Hint(keymap.DiffRevert), Action: func() { v.revert(u, wt, bs) }})
+		items = append(items, menus.MenuItem{Id: "diff-revert-selected", Label: fmt.Sprintf("Rollback %d Selected Changes", len(bs)), Hint: u.Hint(keymap.DiffRevert), Of: keymap.DiffRevert, Action: func() { v.revert(u, wt, bs) }})
 	} else if b := v.rowBlock(v.MenuRow); b >= 0 {
-		items = append(items, menus.MenuItem{Id: "diff-revert", Label: "Rollback Change", Hint: u.Hint(keymap.DiffRevert), Action: func() { v.revert(u, wt, []int{b}) }})
+		items = append(items, menus.MenuItem{Id: "diff-revert", Label: "Rollback Change", Hint: u.Hint(keymap.DiffRevert), Of: keymap.DiffRevert, Action: func() { v.revert(u, wt, []int{b}) }})
 	}
 	file := gitdiff.File{Path: sel}
 	if u.Changes() != nil {

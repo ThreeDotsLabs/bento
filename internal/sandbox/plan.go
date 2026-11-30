@@ -23,6 +23,7 @@ const (
 	PasteDir    = "/opt/bento/paste"
 	CacheRoot   = "/opt/bento/cache"
 	GoMacDir    = "/opt/bento/gomac"
+	MacReadRoot = "/opt/bento/mac"
 	ShellDir    = "/opt/bento/shell"
 	ReceiverDir = "/opt/bento/receiver"
 	SocketPath  = "/var/run/docker.sock"
@@ -254,6 +255,8 @@ type CacheMount struct {
 	Strategy    core.CacheStrategy
 	Owned       bool
 	GoDownloads string
+	MacRead     string
+	MacReadEnv  []core.KeyValue
 }
 
 var (
@@ -726,6 +729,9 @@ func (p *Plan) mounted(at string) bool {
 
 func (p *Plan) caches(sb core.Sandbox, f Facts) {
 	for _, c := range f.Caches {
+		if rest, ok := strings.CutPrefix(c.Target, "~/"); ok {
+			c.Target = path.Join(p.Home, rest)
+		}
 		switch c.Strategy {
 		case core.CacheMac:
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: c.MacPath, Target: c.Target, Why: "your Mac's own " + c.Name + " cache, writable"})
@@ -735,9 +741,17 @@ func (p *Plan) caches(sb core.Sandbox, f Facts) {
 			if c.Strategy == core.CacheGoMac && c.GoDownloads != "" {
 				p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: c.GoDownloads, Target: GoMacDir, ReadOnly: true, Why: "your Mac's Go downloads, read-only"})
 			}
+			if c.Strategy == core.CacheMacRead && c.MacRead != "" {
+				p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: c.MacRead, Target: MacReadRoot + "/" + c.Name, ReadOnly: true, Why: "your Mac's " + c.Name + " downloads, read-only"})
+			}
 		}
 		for _, kv := range c.Env {
 			p.Env = append(p.Env, kv.Key+"="+kv.Value)
+		}
+		if c.Strategy == core.CacheMacRead && c.MacRead != "" {
+			for _, kv := range c.MacReadEnv {
+				p.Env = append(p.Env, kv.Key+"="+kv.Value)
+			}
 		}
 		if c.Strategy == core.CacheGoMac && c.GoDownloads != "" {
 			p.Env = append(p.Env, "GOPROXY=file://"+GoMacDir+",https://proxy.golang.org,direct", "GONOPROXY=none")
@@ -807,7 +821,7 @@ func (p *Plan) env(sb core.Sandbox, f Facts) {
 		env = append(env, f.ToolsEnv...)
 	}
 	env = append(env, f.BentoEnv...)
-	p.Env = append(env, p.Env...)
+	p.Env = JoinEnv(env, p.Env)
 }
 
 func (p *Plan) volume(v VolumeSpec) {
@@ -882,3 +896,25 @@ func shortHash(s string) string {
 }
 
 func equalSandbox(a, b core.Sandbox) bool { return Key(a) == Key(b) }
+
+func JoinEnv(env, cache []string) []string {
+	out := append([]string(nil), env...)
+	for _, kv := range cache {
+		name, value, _ := strings.Cut(kv, "=")
+		if at := lastNamed(out, name); at >= 0 && strings.HasPrefix(value, "-") {
+			out[at] += " " + value
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func lastNamed(env []string, name string) int {
+	for i := len(env) - 1; i >= 0; i-- {
+		if strings.HasPrefix(env[i], name+"=") {
+			return i
+		}
+	}
+	return -1
+}

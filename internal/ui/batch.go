@@ -19,6 +19,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
@@ -39,7 +40,7 @@ func batchSignature(batch []core.Thread) string {
 	return b.String()
 }
 
-func batchSummary(batch []core.Thread, ownPR int) (files int, split string) {
+func batchSummary(batch []core.Thread, ownPR int, w forge.Words) (files int, split string) {
 	type key struct {
 		pr   int
 		path string
@@ -66,7 +67,7 @@ func batchSummary(batch []core.Thread, ownPR int) (files int, split string) {
 	for _, pr := range order {
 		place := "the worktree's files"
 		if pr != 0 {
-			place = fmt.Sprintf("PR #%d", pr)
+			place = w.Short + " " + w.Ref(pr)
 		}
 		parts = append(parts, fmt.Sprintf("%d on %s", counts[pr], place))
 	}
@@ -266,7 +267,7 @@ func (u *UI) LayoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensi
 	if b.BalloonOK.Clicked(gtx) {
 		u.sink.Push(core.DismissHint{Hint: core.HintBatchBalloon})
 	}
-	files, split := batchSummary(batch, u.OwnPR(wt.ID))
+	files, split := batchSummary(batch, u.OwnPR(wt.ID), u.WordsOf(wt.ID))
 	detail := "in " + kit.Plural(files, "file", "files")
 	if split != "" {
 		detail += " · " + split
@@ -744,7 +745,8 @@ func (u *UI) sheetComments(gtx layout.Context, wt core.Worktree, sh *sendSheet, 
 	ownPR := u.OwnPR(wt.ID)
 	group := func(t core.Thread) string {
 		if pr := otherPR(t, ownPR); pr != 0 {
-			return fmt.Sprintf("PR #%d", pr)
+			w := u.WordsOf(wt.ID)
+			return w.Short + " " + w.Ref(pr)
 		}
 		return t.Path
 	}

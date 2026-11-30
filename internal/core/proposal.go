@@ -112,7 +112,7 @@ func (s *State) ProposalPins(c ApprovalCard) ProposalPins {
 			loose := false
 			if it.Param(UseParamRuns) == "on_your_mac" {
 				loose = true
-				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: name, What: "runs On your Mac: no sandbox, agents run as you", Why: it.Param(UseParamWhy)})
+				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: name, What: "runs with No sandbox: agents run as you", Why: it.Param(UseParamWhy)})
 			}
 			for _, ch := range NewSpaceSettings(it) {
 				if ch.Looser() {

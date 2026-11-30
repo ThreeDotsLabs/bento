@@ -209,7 +209,10 @@ func (a *App) callerForks(caller core.ID, then func()) (ok, known bool) {
 }
 
 func forkLaunchWhy(space string, kind core.AgentKind, command string, to core.Sandbox) string {
-	if agent.CanFork(kind, command, to.On() && to.Type != core.SandboxMac) {
+	switch {
+	case !agent.Forks(kind):
+		return core.NoForkerWhy(kind)
+	case agent.CanFork(kind, command, to.On() && to.Type != core.SandboxMac):
 		return ""
 	}
 	return core.LaunchCantForkWhy(kind, space, command)
@@ -338,6 +341,10 @@ func (a *App) continueWait(now time.Time, run *continueRun) {
 	pc.WorktreeID, pc.Files = run.target, slices.Clone(pc.Files)
 	if err := a.Dispatch(now, core.WaitToContinue{PaneID: run.caller, Continue: pc}); err != nil {
 		a.continueOver(run)
+		if pc.Fork {
+			a.continueStopped(run, fmt.Errorf("%w: no fork started", err))
+			return
+		}
 		a.continueStopped(run, fmt.Errorf("%w: nothing started and nothing moved; %s stays as it is", err, wt.DisplayName()))
 		return
 	}
@@ -363,6 +370,10 @@ func (a *App) continueCancelled(ev core.ContinueCancelled) {
 		return
 	}
 	a.continueOver(run)
+	if ev.Continue.Fork {
+		a.continueDone(run)(rowResult{Err: fmt.Errorf("cancelled by you while %s's turn went on: no fork started", run.agent), Cancelled: true})
+		return
+	}
 	a.continueDone(run)(rowResult{Err: fmt.Errorf("cancelled by you while %s's turn went on: nothing moved and nothing started; %s stays as it is", run.agent, ev.Continue.Name), Cancelled: true})
 	a.continueDidntRun(run.target, ev.Continue.Name, !run.existing, run.head, didntRun{why: "You cancelled it while " + run.agent + "'s turn went on.", done: true, row: run.rowID})
 }
@@ -373,6 +384,10 @@ func (a *App) continuesLeft() {
 			continue
 		}
 		a.continueOver(run)
+		if run.ask.pc.Fork {
+			a.continueDone(run).onErr(errors.New("its tab was closed while it waited: no fork started"))
+			continue
+		}
 		name := "the new worktree"
 		if _, wt, ok := a.worktreeOf(run.target); ok {
 			name = wt.DisplayName()
@@ -384,11 +399,38 @@ func (a *App) continuesLeft() {
 
 func (a *App) continueCutOff(ev core.ContinueDidntRun) {
 	c := ev.Continue
+	if c.Fork {
+		a.forkCutOff(ev)
+		return
+	}
 	if !c.Starting {
 		a.continueDidntRun(c.WorktreeID, c.Name, true, "", didntRun{why: "bento quit while it waited for " + ev.Agent + "'s turn to end."})
 		return
 	}
 	a.continueCutWhileStarting(ev)
+}
+
+func (a *App) forkCutOff(ev core.ContinueDidntRun) {
+	c, name := ev.Continue, ev.Agent
+	title := "The fork of " + name + " didn't run"
+	body := "bento quit while it waited for " + name + "'s turn to end. Nothing started: fork it again from " + name + "'s menu."
+	if c.Starting {
+		body = "bento quit while it started, before its tab opened. Nothing started: fork it again from " + name + "'s menu."
+		if tab, ok := a.State.TabOfPane(c.Pane); ok {
+			title = "The fork of " + name + " was cut off by a quit"
+			body = "“" + tab.Title + "” is back beside " + name + ", with the conversation up to the fork."
+		}
+	}
+	now := a.now()
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: body}})
+	if c.ByHand() {
+		return
+	}
+	if card, ok := a.State.Card(c.CardID); ok {
+		if ag, ok := a.State.AgentForPane(card.Caller); ok {
+			a.apply(now, core.QueuePrompt{AgentID: ag.ID, At: now, Text: "bento: " + title + ". " + body})
+		}
+	}
 }
 
 func (a *App) continueCutWhileStarting(ev core.ContinueDidntRun) {
@@ -521,6 +563,7 @@ type continueSide struct {
 	kind                       core.AgentKind
 	toSandbox                  core.Sandbox
 	asked                      string
+	fork                       bool
 }
 
 func (a *App) runContinue(now time.Time, ev core.ContinueRequested) {
@@ -572,7 +615,10 @@ func (a *App) continueGoOn(run *continueRun, side continueSide) {
 		return
 	}
 	doing := "Starting " + a.callerAgentName(run.caller) + " in " + side.to + "…"
-	if n := len(side.files); n > 0 {
+	switch n := len(side.files); {
+	case side.fork:
+		doing = "Starting a fork of " + a.callerAgentName(run.caller) + "…"
+	case n > 0:
 		doing = "Moving " + plural(n, "file", "files") + ", starting " + a.callerAgentName(run.caller) + " in " + side.to + "…"
 	}
 	if run.done != nil {
@@ -597,17 +643,23 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 		return continueSide{}, fmt.Errorf("%s is in another space now", target.DisplayName())
 	case target.Removing:
 		return continueSide{}, fmt.Errorf("%s is being removed", target.DisplayName())
+	case run.pc.Fork && target.ID != own.ID:
+		return continueSide{}, fmt.Errorf("a fork stays in %s, the agent's worktree", own.DisplayName())
 	}
 	for _, o := range a.State.Agents {
-		if o.WorktreeID == target.ID {
+		if o.WorktreeID == target.ID && !run.pc.Fork {
 			return continueSide{}, fmt.Errorf("someone started an agent in %s meanwhile (%s)", target.DisplayName(), cmp.Or(o.Name, string(core.AgentClaude)))
 		}
 	}
 	if !core.PlainSessionID(run.pc.Session) {
 		return continueSide{}, errors.New("its session id isn't a plain id, so bento makes no file name or argument of it")
 	}
-	if why := a.State.ContinueApart(run.caller); why != "" {
-		return continueSide{}, errors.New(why)
+	apart := a.State.ContinueApart(run.caller)
+	if run.pc.Fork {
+		apart = a.State.ForkApart(run.caller)
+	}
+	if apart != "" {
+		return continueSide{}, errors.New(apart)
 	}
 	from, to, kind, crosses := a.State.ContinueEdge(run.caller)
 	cfg, err := a.paneConfigOf(spaceCfg, cfgErr, p, true)
@@ -623,7 +675,7 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 	}
 	side := continueSide{src: expandHome(a.Files, own.Path), dst: expandHome(a.Files, target.Path), from: own.DisplayName(), to: target.DisplayName(), branch: own.Branch,
 		pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
-		kind: kind, toSandbox: to, asked: "when you approved"}
+		kind: kind, toSandbox: to, asked: "when you approved", fork: run.pc.Fork}
 	if run.pc.ByHand() {
 		side.asked = "when you started it"
 	}
@@ -650,6 +702,9 @@ type continuePrep struct {
 }
 
 func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
+	if s.fork {
+		return a.prepareFork(s)
+	}
 	ctx := context.Background()
 	var out continuePrep
 	srcRepo, dstRepo := a.gitAt(s.src), a.gitAt(s.dst)
@@ -713,6 +768,22 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 	return out, nil
 }
 
+func (a *App) prepareFork(s continueSide) (continuePrep, error) {
+	var out continuePrep
+	_, forkDir, err := startDir(a.Files, s.src, s.pane, s.cfg, true)
+	if err != nil {
+		return out, err
+	}
+	out.forkDir = forkDir
+	if s.carry != nil {
+		pl := *s.carry
+		if err := pl.run(a.Files); err != nil {
+			return out, fmt.Errorf("its conversation couldn't be copied to where the fork reads it: %w", err)
+		}
+	}
+	return out, nil
+}
+
 func shortOid(id string) string {
 	if len(id) > 7 {
 		return id[:7]
@@ -737,6 +808,10 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 		a.continueFailed(run, fmt.Errorf("%s is gone", run.pc.Name))
 		return
 	}
+	if run.pc.Fork {
+		a.openFork(now, run, prep.forkDir)
+		return
+	}
 	words := core.ContinueWords{Agent: a.callerAgentName(run.caller), Goes: run.pc.Goes, Part: run.pc.Part,
 		Worktree: target.DisplayName(), Folder: target.Path, Branch: target.Branch, Existing: side.existing,
 		From: side.from, FromFolder: side.src, FromBranch: side.branch, At: prep.at, Brought: prep.brought, Stayed: prep.stayed, Facts: run.ask.facts}
@@ -751,6 +826,23 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 	}
 	_, _, p, _ := a.State.Pane(run.caller)
 	if p.ContinueNext != nil {
+		run.pane = p.ContinueNext.Pane
+	}
+	if !run.pc.Open || !front || run.pane == "" {
+		return
+	}
+	if ag, ok := a.State.AgentForPane(run.pane); ok && a.Dispatch(now, core.FocusAgent{ID: ag.ID}) == nil {
+		run.opened = true
+	}
+}
+
+func (a *App) openFork(now time.Time, run *continueRun, dir string) {
+	front := paneInFront(a.State, run.caller)
+	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: dir}); err != nil {
+		a.continueFailed(run, err)
+		return
+	}
+	if _, _, p, _ := a.State.Pane(run.caller); p.ContinueNext != nil {
 		run.pane = p.ContinueNext.Pane
 	}
 	if !run.pc.Open || !front || run.pane == "" {
@@ -835,6 +927,10 @@ func (a *App) continueRuns(run *continueRun) {
 }
 
 func (a *App) continueWent(run *continueRun, kept []string, err error) {
+	if run.pc.Fork {
+		a.forkWent(run)
+		return
+	}
 	now := a.now()
 	a.continueOver(run)
 	a.refreshChanges(run.pc.WorktreeID)
@@ -884,6 +980,33 @@ func (a *App) continueWent(run *continueRun, kept []string, err error) {
 	}
 }
 
+func (a *App) forkWent(run *continueRun) {
+	now := a.now()
+	a.continueOver(run)
+	a.apply(now, core.ContinueEnded{PaneID: run.caller})
+	title := "its fork"
+	if tab, ok := a.State.TabOfPane(run.pane); ok {
+		title = tab.Title
+	}
+	went := core.ForkWentWords(run.agent, title)
+	out := map[string]string{"worktree": string(run.pc.WorktreeID)}
+	var open core.Command
+	if ag, ok := a.State.AgentForPane(run.pane); ok {
+		out["agent"], out["tab"] = string(ag.ID), string(ag.TabID)
+		open = core.FocusAgent{ID: ag.ID}
+	}
+	if !run.opened {
+		n := core.Notice{Title: went, Body: "A copy of " + run.agent + "'s conversation, right after its tab in " + run.pc.Name + ".", Info: true, Until: now.Add(DoneNoticeFor), Row: run.rowID}
+		if open != nil {
+			n.Open, n.OpenLabel = open, "Open Its Tab"
+		}
+		a.apply(now, core.AddNotice{Notice: n})
+	}
+	if run.done != nil {
+		a.continueDone(run)(rowResult{Note: went + " in " + run.pc.Name, Out: out})
+	}
+}
+
 func (a *App) continueFailed(run *continueRun, err error) {
 	now := a.now()
 	if run.ended {
@@ -902,6 +1025,10 @@ func (a *App) continueFailed(run *continueRun, err error) {
 	}
 	a.takeCopyBack(run)
 	name := a.callerAgentName(run.caller)
+	if run.pc.Fork {
+		a.forkFailed(run, name, err)
+		return
+	}
 	who := name + " didn't go on in " + run.pc.Name
 	if !run.pc.Goes {
 		who = "A copy of " + name + " didn't start in " + run.pc.Name
@@ -919,6 +1046,19 @@ func (a *App) continueFailed(run *continueRun, err error) {
 		return
 	}
 	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Continue in " + run.pc.Name + " stopped", Body: sentenceCase(why.Error()) + "."}})
+}
+
+func (a *App) forkFailed(run *continueRun, name string, err error) {
+	now := a.now()
+	why := fmt.Errorf("the fork of %s didn't start: %s. %s stays as it is", name, strings.TrimSuffix(err.Error(), "."), name)
+	if run.starting {
+		a.apply(now, core.ContinueEnded{PaneID: run.caller})
+	}
+	if run.done != nil {
+		a.continueDone(run).onErr(why)
+		return
+	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Fork Conversation stopped", Body: sentenceCase(why.Error()) + "."}})
 }
 
 func (a *App) takeCopyBack(run *continueRun) {
@@ -1000,6 +1140,9 @@ func continueWaits(s *core.State, card core.ApprovalCard) bool {
 func (a *App) continueWords(card core.ApprovalCard) string {
 	pc, _ := a.State.ContinueWaitsOn(card)
 	a.apply(a.now(), core.CallerAway{CardID: card.ID})
+	if pc.Fork {
+		return "approved: a fork of you opens in a new tab right after yours once this turn of yours ends. End your turn now, with no other tool call: nothing starts until it ends, and nothing waits on the user. Then a copy of you starts there, a fork of this whole conversation as the turn leaves it, and you stay here with the user. How its start went comes to you as a message."
+	}
 	with := ""
 	if len(pc.Files) > 0 {
 		with = ", with " + strings.Join(pc.Files, ", ") + " moved there from your worktree"

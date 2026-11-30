@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -147,7 +148,10 @@ func HistoryNoteWords(c core.SettingsChange, now time.Time) string {
 
 func historyWhere(c core.SettingsChange) string {
 	if c.ThisMac() {
-		return "This Mac › " + c.Label
+		if r, ok := appsettings.Find(c.Key); ok && c.Kind != core.ChangeOfSpace {
+			return r.Page + " › " + r.PlaceOf(c.Label)
+		}
+		return c.Label
 	}
 	if c.Kind != core.ChangeOfSpace {
 		if r, ok := spacesettings.Find(c.Key); ok {
@@ -262,7 +266,7 @@ func (u *SettingsView) historyRows(b *PageRows) {
 type historyFilter struct{ id, name, label string }
 
 func (u *SettingsView) historyFilterList() []historyFilter {
-	out := []historyFilter{{"", "Everywhere", "all"}, {"mac", "This Mac", "mac"}}
+	out := []historyFilter{{"", "Everywhere", "all"}, {"mac", "bento", "mac"}}
 	seen := map[core.ID]bool{}
 	for _, c := range slices.Backward(u.State().SettingsHistory) {
 		if c.SpaceID == "" || seen[c.SpaceID] {

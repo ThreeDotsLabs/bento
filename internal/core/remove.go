@@ -176,6 +176,9 @@ func (a *applier) removeWorktree(c RemoveWorktree) error {
 	if wt.Removing {
 		return ValidationError{"the worktree is already being removed"}
 	}
+	if wt.Gone {
+		return ValidationError{goneWhy + "; close its tabs instead"}
+	}
 	if sp.Worktrees[0].ID == c.ID && len(sp.Worktrees) > 1 {
 		return ValidationError{"the main checkout cannot be removed; close the space instead"}
 	}

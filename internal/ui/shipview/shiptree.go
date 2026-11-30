@@ -68,6 +68,7 @@ type shipPlace struct {
 
 type shipTreeIn struct {
 	wt      core.Worktree
+	site    string
 	card    core.ApprovalCard
 	callee  string
 	agent   []string

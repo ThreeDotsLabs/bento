@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -25,6 +26,9 @@ func (u *UI) ActionOn(act keymap.Action) bool {
 }
 
 func (u *UI) SandboxTypeOffered(t, keep core.SandboxType) bool {
+	if !sandbox.OnThisOS(t) {
+		return false
+	}
 	f, ok := settingsview.SandboxFeature(t)
 	return !ok || u.Beta(f) || t == keep
 }

@@ -49,6 +49,14 @@ func (s *Session) Draft(text string) error {
 	return s.tab.Write([]byte("\x1b[200~" + text + "\x1b[201~"))
 }
 
+func (s *Session) PastePictures(_ context.Context, paths []string) ([]int, error) {
+	pieces := make([]typedPiece, len(paths))
+	for i, p := range paths {
+		pieces[i] = typedPiece{path: p, n: i}
+	}
+	return pastePieces(s.tab, pieces, s.sleep, s.now)
+}
+
 func (s *Session) Interrupt() (bool, error) {
 	return s.t.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, "")
 }

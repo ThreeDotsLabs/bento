@@ -1,21 +1,17 @@
 package gopls
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"go/version"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
-	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/langkit"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
@@ -25,8 +21,6 @@ const (
 	MinVersion    = "v0.19.0"
 	Module        = "golang.org/x/tools/gopls"
 )
-
-const probeTimeout = 15 * time.Second
 
 type Adapter struct{}
 
@@ -52,17 +46,13 @@ type goEnv struct {
 func queryGo(ctx context.Context, env server.Env) (goEnv, error) {
 	goPath, err := env.LookPath("go")
 	if err != nil {
-		return goEnv{}, fmt.Errorf("go was not found on PATH; gopls needs it: %w", err)
+		return goEnv{}, &server.Needs{How: "installs with", What: "Go", Short: "Go", Found: langkit.NotOnPath("go")}
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, goPath, "env", "GOVERSION", "GOBIN", "GOPATH")
-	cmd.Env = env.CommandEnv()
-	out, err := cmd.Output()
+	out, err := langkit.Output(ctx, env, goPath, "env", "GOVERSION", "GOBIN", "GOPATH")
 	if err != nil {
-		return goEnv{}, fmt.Errorf("go env: %w", withStderr(err))
+		return goEnv{}, err
 	}
-	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	for len(lines) < 3 {
 		lines = append(lines, "")
 	}
@@ -74,14 +64,6 @@ func queryGo(ctx context.Context, env server.Env) (goEnv, error) {
 		return goEnv{}, errors.New("go env did not report GOVERSION")
 	}
 	return g, nil
-}
-
-func withStderr(err error) error {
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return err
 }
 
 func ManagedDir(dataDir, goVersion string) string {
@@ -96,12 +78,12 @@ func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, err
 	var outdated *server.Binary
 	var probeErrs []error
 	for _, c := range candidates(env, g) {
-		bin, err := probe(ctx, env, c.path, g.Version)
+		bin, err := probe(ctx, env, c.Path, g.Version)
 		if err != nil {
 			probeErrs = append(probeErrs, err)
 			continue
 		}
-		bin.Managed = c.managed
+		bin.Managed, bin.Newer = c.Managed, c.Newer
 		if !bin.Outdated {
 			return bin, nil
 		}
@@ -115,54 +97,41 @@ func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, err
 	return server.Binary{}, errors.Join(append([]error{server.ErrNotFound}, probeErrs...)...)
 }
 
-type candidate struct {
-	path    string
-	managed bool
-}
-
-func candidates(env server.Env, g goEnv) []candidate {
-	var out []candidate
-	seen := map[string]bool{}
-	add := func(p string, managed bool) {
-		if p == "" {
-			return
-		}
-		key := p
-		if r, err := env.Files.EvalSymlinks(p); err == nil {
-			key = r
-		}
-		if seen[key] {
-			return
-		}
-		if st, err := env.Files.Stat(p); err != nil || st.IsDir() {
-			return
-		}
-		seen[key] = true
-		out = append(out, candidate{p, managed})
-	}
+func candidates(env server.Env, g goEnv) []langkit.Candidate {
+	var c []langkit.Candidate
 	if env.DataDir != "" {
-		add(filepath.Join(ManagedDir(env.DataDir, g.Version), "gopls"), true)
-		for _, p := range sameMinorInstalls(env.Files, env.DataDir, g.Version) {
-			add(p, true)
+		c = append(c, langkit.Candidate{Path: filepath.Join(ManagedDir(env.DataDir, g.Version), "gopls"), Managed: true})
+		for _, in := range sameMinorInstalls(env.Files, env.DataDir, g.Version) {
+			c = append(c, langkit.Candidate{Path: filepath.Join(in.dir, "gopls"), Managed: true, Newer: newerPin(in.gopls)})
 		}
 	}
-	if p, err := env.LookPath("gopls"); err == nil {
-		add(p, false)
-	}
+	c = append(c, langkit.OnPath(env, "gopls")...)
 	if g.GOBIN != "" {
-		add(filepath.Join(g.GOBIN, "gopls"), false)
+		c = append(c, langkit.Candidate{Path: filepath.Join(g.GOBIN, "gopls")})
 	}
 	if first := strings.Split(g.GOPATH, string(os.PathListSeparator))[0]; first != "" {
-		add(filepath.Join(first, "bin", "gopls"), false)
+		c = append(c, langkit.Candidate{Path: filepath.Join(first, "bin", "gopls")})
 	}
 	if env.Home != "" {
-		add(filepath.Join(env.Home, "go", "bin", "gopls"), false)
+		c = append(c, langkit.Candidate{Path: filepath.Join(env.Home, "go", "bin", "gopls")})
 	}
-	return out
+	return langkit.Existing(env.Files, c)
 }
 
-func sameMinorInstalls(fsys files.FS, dataDir, goVersion string) []string {
-	prefix := "gopls_" + PinnedVersion + "_go_"
+type install struct {
+	dir   string
+	gopls string
+	goV   string
+}
+
+func newerPin(v string) string {
+	if langkit.CompareVersions(PinnedVersion, v) > 0 {
+		return PinnedVersion
+	}
+	return ""
+}
+
+func sameMinorInstalls(fsys files.FS, dataDir, goVersion string) []install {
 	lang := strings.TrimPrefix(goVersion, "go")
 	if i := strings.Index(lang, "."); i >= 0 {
 		if j := strings.Index(lang[i+1:], "."); j >= 0 {
@@ -170,37 +139,52 @@ func sameMinorInstalls(fsys files.FS, dataDir, goVersion string) []string {
 		}
 	}
 	entries, _ := fsys.ReadDir(filepath.Join(dataDir, "lsp"))
-	var out []string
+	var out []install
 	for _, e := range entries {
-		v, ok := strings.CutPrefix(e.Name(), prefix)
-		if ok && (v == lang || strings.HasPrefix(v, lang+".")) {
-			out = append(out, filepath.Join(dataDir, "lsp", e.Name(), "gopls"))
+		rest, ok := strings.CutPrefix(e.Name(), "gopls_")
+		if !ok {
+			continue
+		}
+		gopls, goV, ok := strings.Cut(rest, "_go_")
+		if ok && (goV == lang || strings.HasPrefix(goV, lang+".")) {
+			out = append(out, install{dir: filepath.Join(dataDir, "lsp", e.Name()), gopls: gopls, goV: goV})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		vi := "go" + strings.TrimPrefix(filepath.Base(filepath.Dir(out[i])), prefix)
-		vj := "go" + strings.TrimPrefix(filepath.Base(filepath.Dir(out[j])), prefix)
-		return version.Compare(vi, vj) > 0
+	sort.SliceStable(out, func(i, j int) bool {
+		if pi, pj := out[i].gopls == PinnedVersion, out[j].gopls == PinnedVersion; pi != pj {
+			return pi
+		}
+		if c := langkit.CompareVersions(out[i].gopls, out[j].gopls); c != 0 {
+			return c > 0
+		}
+		return version.Compare("go"+out[i].goV, "go"+out[j].goV) > 0
 	})
 	return out
 }
 
-func probe(ctx context.Context, env server.Env, path, goVersion string) (server.Binary, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "version", "-json")
-	cmd.Env = env.CommandEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return server.Binary{}, fmt.Errorf("%s version: %w", path, withStderr(err))
+func pruneOlder(env server.Env, goVersion string, progress func(string)) {
+	for _, in := range sameMinorInstalls(env.Files, env.DataDir, goVersion) {
+		if in.gopls == PinnedVersion {
+			continue
+		}
+		if err := env.Files.RemoveAll(in.dir); err != nil && progress != nil {
+			progress("couldn't remove the older gopls " + in.gopls + ": " + err.Error())
+		}
 	}
-	v, err := ParseVersion(out)
+}
+
+func probe(ctx context.Context, env server.Env, path, goVersion string) (server.Binary, error) {
+	out, err := langkit.Output(ctx, env, path, "version", "-json")
+	if err != nil {
+		return server.Binary{}, err
+	}
+	v, err := ParseVersion([]byte(out))
 	if err != nil {
 		return server.Binary{}, fmt.Errorf("%s: %w", path, err)
 	}
 	bin := server.Binary{Path: path, Version: v.Gopls, BuildGo: v.Go, Env: env.CommandEnv()}
 	if why := Check(v, goVersion); why != "" {
-		bin.Outdated, bin.Reason = true, why
+		bin.Outdated, bin.Reason = true, "answers wrong on this module: "+why
 	}
 	return bin, nil
 }
@@ -223,11 +207,8 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	if err := env.Files.MkdirAll(dir, 0o755); err != nil {
 		return server.Binary{}, fmt.Errorf("installing gopls: %w", err)
 	}
-	if progress == nil {
-		progress = func(string) {}
-	}
 	cmd := InstallCommand(ctx, env, g.Go, dir)
-	tail, err := runStreaming(cmd, progress)
+	tail, err := langkit.RunStreaming(cmd, progress)
 	if err != nil {
 		return server.Binary{}, fmt.Errorf("go install %s@%s: %w\n%s", Module, PinnedVersion, err, tail)
 	}
@@ -236,50 +217,12 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 		return server.Binary{}, fmt.Errorf("the installed gopls does not run: %w", err)
 	}
 	bin.Managed = true
+	pruneOlder(env, g.Version, progress)
 	return bin, nil
 }
 
-func runStreaming(cmd *exec.Cmd, progress func(string)) (string, error) {
-	r, w := io.Pipe()
-	cmd.Stdout, cmd.Stderr = w, w
-	if err := cmd.Start(); err != nil {
-		return "", err
-	}
-	var (
-		mu   sync.Mutex
-		tail []string
-		done = make(chan struct{})
-	)
-	crash.Go("gopls: reading go install output", func() {
-		defer close(done)
-		sc := bufio.NewScanner(r)
-		for sc.Scan() {
-			line := sc.Text()
-			mu.Lock()
-			tail = append(tail, line)
-			if len(tail) > 20 {
-				tail = tail[1:]
-			}
-			mu.Unlock()
-			progress(line)
-		}
-		_, _ = io.Copy(io.Discard, r)
-	})
-	err := cmd.Wait()
-	w.Close()
-	<-done
-	mu.Lock()
-	defer mu.Unlock()
-	return strings.Join(tail, "\n"), err
-}
-
 func (Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
-	cmd := exec.Command(bin.Path)
-	cmd.Dir = rootDir
-	if bin.Env != nil {
-		cmd.Env = bin.Env
-	}
-	return cmd
+	return langkit.Command(bin, rootDir)
 }
 
 func options() map[string]any {

@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -72,6 +74,13 @@ type prEntry struct {
 	insightsOK  bool
 	rank        *rankInput
 	rankedGen   int
+	compares    map[string]*baseCompare
+}
+
+type baseCompare struct {
+	cmp  forge.Comparison
+	err  string
+	busy bool
 }
 
 type spacePulls struct {
@@ -88,6 +97,15 @@ type spacePulls struct {
 	merged                                    []forge.PR
 	mergedErr                                 string
 	mergedWanted, mergedLoaded, mergedLoading bool
+	dispatch                                  map[string]*dispatchRead
+	issues                                    map[forge.IssueState]*issuesRead
+}
+
+type dispatchRead struct {
+	flows []forge.Workflow
+	err   string
+	busy  bool
+	at    time.Time
 }
 
 type prDefaults struct {
@@ -227,6 +245,7 @@ func (a *App) login(now time.Time) {
 			if gen == a.pulls.loginGen {
 				if err != nil {
 					a.pulls.auth.Err = "Could not start the login: " + err.Error()
+					a.signInFailed(err)
 				} else {
 					a.pulls.auth.Device = &dc
 				}
@@ -281,6 +300,7 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 			if err != nil && tok == "" {
 				a.pulls.auth.Err = loginError(err)
 				a.pulls.mu.Unlock()
+				a.signInFailed(err)
 				return
 			}
 			a.pulls.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
@@ -289,6 +309,7 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 			}
 			a.pulls.token = tok
 			a.pulls.mu.Unlock()
+			a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.CodeHostSignIn.SignedIn.Github++ })
 			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Signed in to GitHub", Body: "as " + login, Info: true}})
 			a.refreshAllPulls()
 			a.readAllMerged()
@@ -298,11 +319,15 @@ func (a *App) pollLogin(gen int, c forge.API, dc forge.DeviceCode) {
 	}
 	a.post(func() {
 		a.pulls.mu.Lock()
-		if gen == a.pulls.loginGen {
+		expired := gen == a.pulls.loginGen
+		if expired {
 			a.pulls.auth.Device = nil
 			a.pulls.auth.Err = loginError(forge.ErrExpired)
 		}
 		a.pulls.mu.Unlock()
+		if expired {
+			a.signInFailed(forge.ErrExpired)
+		}
 	})
 }
 
@@ -1160,31 +1185,61 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 			then(err)
 		}
 	}
+	actor, hand := a.actor, then == nil
+	wrote, failed := prWrite(act.Kind)
 	sp, wt, ok := a.spaceOfWorktree(act.WorktreeID)
-	if !ok {
+	outside := !ok && act.WorktreeID == "" && act.Repo != ""
+	if !ok && !outside {
 		finish(fmt.Errorf("worktree %s not found", act.WorktreeID))
 		return
 	}
-	if act.Kind == core.PRRebaseStack {
-		a.rebaseStackThen(now, sp, wt, act.Number, then)
-		return
+	var token string
+	var repo forge.Repo
+	var d forge.Detail
+	var info forge.RepoInfo
+	if outside {
+		l, err := a.parseLink(act.Repo)
+		if err != nil {
+			finish(err)
+			return
+		}
+		repo = l.Repo
+		token = a.tokenOfRepo(repo)
+		switch act.Kind {
+		case core.PRRebaseStack, core.PRStackWith, core.PRUnstack:
+			err := errors.New("a stack is changed from a space with the repository's clone: add " + repo.String() + " as a space first")
+			a.refuse(act, err.Error())
+			finish(err)
+			return
+		}
+	} else {
+		if act.Kind == core.PRRebaseStack {
+			a.rebaseStackThen(now, sp, wt, act.Number, then)
+			return
+		}
+		a.pulls.mu.Lock()
+		s := a.pulls.space(sp.ID)
+		token = a.tokenLocked(s.host)
+		repo = s.list.Repo
+		d = s.entry(act.Number).detail
+		info = s.list.Info
+		a.pulls.mu.Unlock()
 	}
-	a.pulls.mu.Lock()
-	s := a.pulls.space(sp.ID)
-	token := a.tokenLocked(s.host)
-	repo := s.list.Repo
-	e := s.entry(act.Number)
-	d := e.detail
-	info := s.list.Info
-	a.pulls.mu.Unlock()
 	w := a.repoWords(repo)
 	if token == "" {
 		a.refuse(act, a.notSignedIn(repo.Host))
 		a.apply(now, core.AddNotice{Notice: a.signInNotice(repo.Host)})
-		finish(errors.New(a.notSignedIn(repo.Host)))
+		var err error = signedOut(a.notSignedIn(repo.Host))
+		if failed != nil {
+			err = counted(err, hostFailed(failed, hostWhy(err)))
+			if hand {
+				a.Analytics.Error(a.actorCtx(), err)
+			}
+		}
+		finish(err)
 		return
 	}
-	if d.PR.ID == "" && act.Kind != core.PRStackWith {
+	if !outside && d.PR.ID == "" && act.Kind != core.PRStackWith {
 		a.refuse(act, "the "+w.PR+" is still loading")
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The " + w.PR + " is still loading", Body: "Try again in a moment."}})
 		finish(fmt.Errorf("%s %s is still loading; read it first", w.PR, w.Ref(act.Number)))
@@ -1196,13 +1251,16 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		var err error
+		if outside {
+			d, err = c.PRDetail(ctx, repo, act.Number)
+		}
 		done := ""
 		side := "RIGHT"
 		if act.Side == core.SideOld {
 			side = "LEFT"
 		}
 		body := act.Body
-		if len(act.Files) > 0 {
+		if err == nil && len(act.Files) > 0 {
 			body, err = uploadPosted(a, c, repo, act.Body, act.Files)
 		}
 		reviewID := ""
@@ -1265,6 +1323,21 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 			case core.PRRequestReview:
 				err = c.RequestReviewers(ctx, repo, act.Number, act.Reviewers)
 				done = "Asked " + core.AndList(act.Reviewers) + " to review " + w.Ref(act.Number) + " again"
+			case core.PRClose:
+				if strings.TrimSpace(body) != "" {
+					sent = &forge.Sent{Body: body}
+					sent.ID, err = c.Comment(ctx, d.PR.ID, body)
+				}
+				if err == nil {
+					err = c.ClosePR(ctx, d.PR.ID)
+					done = "Closed " + w.Ref(act.Number)
+				}
+			case core.PRReopen:
+				err = c.ReopenPR(ctx, d.PR.ID)
+				done = "Reopened " + w.Ref(act.Number)
+			case core.PREdit:
+				err = c.EditPR(ctx, d.PR.ID, forge.PREdit{Title: act.Change.Title, Body: act.Change.Body, Base: act.Change.Base})
+				done = editedWords(w.Ref(act.Number), act.Change)
 			case core.PRUnstack:
 				if d.Stack == nil {
 					err = fmt.Errorf("%s is not in a stack", w.Ref(act.Number))
@@ -1274,11 +1347,26 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 				}
 			}
 		}
+		why := hostWhy(err)
+		err = a.whyRefused(ctx, c, repo, err)
+		if err != nil && failed != nil {
+			err = counted(err, hostFailed(failed, why))
+		}
 		a.post(func() {
+			defer a.acting(actor)()
 			busy(err != nil)
 			now := a.now()
 			switch {
 			case err != nil:
+				if hand {
+					a.Analytics.Error(a.actorCtx(), err)
+				}
+			case wrote != nil:
+				a.count(wrote)
+			}
+			switch {
+			case err != nil:
+			case outside:
 			case sent != nil:
 				sent.Author, sent.At = d.Viewer, now
 				if act.Pending {
@@ -1296,14 +1384,24 @@ func (a *App) prActionThen(now time.Time, act core.PRAction, then func(error)) {
 					title = "Single sign-on required"
 				}
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: err.Error(), Retry: act}})
+			} else if act.Kind == core.PRClose {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: done, Body: "Its branch " + d.PR.HeadRef + " stays.", Info: true, Until: now.Add(core.PRCloseUndoFor),
+					Actions: []core.NoticeAction{{Label: "Undo", Cmd: core.PRAction{WorktreeID: act.WorktreeID, Repo: act.Repo, Number: act.Number, Kind: core.PRReopen}}}}})
 			} else if done != "" {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: done, Info: true}})
 			}
 			finish(err)
-			a.refreshPRDetail(wt.ID, act.Number)
-			if act.Kind == core.PRMerge || act.Kind == core.PRReady || act.Kind == core.PRToDraft || act.Kind == core.PRApprove || act.Kind == core.PRRequestChanges || act.Kind == core.PRStackWith || act.Kind == core.PRUnstack || act.Kind == core.PRRequestReview {
-				a.refreshPulls(sp.ID)
-			}
+			list := act.Kind == core.PRMerge || act.Kind == core.PRReady || act.Kind == core.PRToDraft || act.Kind == core.PRApprove || act.Kind == core.PRRequestChanges || act.Kind == core.PRStackWith || act.Kind == core.PRUnstack || act.Kind == core.PRRequestReview || act.Kind == core.PRClose || act.Kind == core.PRReopen || act.Kind == core.PREdit
+			a.settle(now, "pr:"+repo.String()+"#"+strconv.Itoa(act.Number), func() {
+				a.rereadPages(repo, act.Number)
+				if outside {
+					return
+				}
+				a.refreshPRDetail(wt.ID, act.Number)
+				if list {
+					a.refreshPulls(sp.ID)
+				}
+			})
 		})
 	})
 }
@@ -1494,20 +1592,28 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 	}
 	finish := a.startBusy(req)
 	a.createBegin(now, wt, req)
-	fail := func(reason string) {
+	actor := a.actor
+	fail := func(why error) {
 		a.createEnd(wt.ID)
-		a.refuse(req, reason)
+		a.refuse(req, why.Error())
 		finish(true)
 		if then != nil {
-			then(0, "", "", errors.New(reason))
+			then(0, "", "", why)
 		}
+	}
+	failed := func(err error) error {
+		err = counted(err, hostFailed(func(u *reportpb.Usage) { u.CodeHost.PullRequests.Created.Failed++ }, hostWhy(err)))
+		if then == nil {
+			a.Analytics.Error(a.actorCtx(), err)
+		}
+		return err
 	}
 	run := func(now time.Time) {
 		if req.Push {
 			a.createStep(now, wt.ID, CreateStepPush, core.StepDone, "Pushed")
 		}
 		if a.createCancelled(wt.ID) {
-			fail(core.PRCreateCancelled)
+			fail(errors.New(core.PRCreateCancelled))
 			return
 		}
 		a.pulls.mu.Lock()
@@ -1516,7 +1622,7 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 		a.pulls.mu.Unlock()
 		token = a.tokenOr(list.Repo.Host, token)
 		if token == "" {
-			fail(a.notSignedIn(list.Repo.Host))
+			fail(failed(signedOut(a.notSignedIn(list.Repo.Host))))
 			a.apply(now, core.AddNotice{Notice: a.signInNotice(list.Repo.Host)})
 			return
 		}
@@ -1577,13 +1683,14 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				stackErr = stackOn(ctx, c, stacked, req.StackOn, number)
 			}
 			a.post(func() {
+				defer a.acting(actor)()
 				now := a.now()
 				if stopped {
-					fail(core.PRCreateCancelled)
+					fail(errors.New(core.PRCreateCancelled))
 					return
 				}
 				if err != nil {
-					fail(err.Error())
+					fail(failed(err))
 					if then == nil {
 						a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create the " + w.PR, Body: err.Error(), Retry: core.CreatePR{WorktreeID: req.WorktreeID, Base: req.Base, Title: req.Title, Body: req.Body, Draft: req.Draft, Reviewers: req.Reviewers, Attachments: req.Attachments}}})
 					}
@@ -1591,6 +1698,7 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 				}
 				a.createEnd(wt.ID)
 				finish(false)
+				a.count(func(u *reportpb.Usage) { u.CodeHost.PullRequests.Created.Ok++ })
 				a.apply(now, core.DropPRDraft{WorktreeID: wt.ID})
 				if then != nil {
 					if len(missing) > 0 {
@@ -1624,10 +1732,10 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 	if req.Push {
 		a.runPush(now, wt.ID, pushOptions{forPR: true}, run, func(time.Time) {
 			if a.createCancelled(wt.ID) {
-				fail(core.PRCreateCancelled)
+				fail(errors.New(core.PRCreateCancelled))
 				return
 			}
-			fail("the push did not go through")
+			fail(errors.New("the push did not go through"))
 		})
 		return
 	}
@@ -1635,6 +1743,9 @@ func (a *App) createPRThen(now time.Time, req core.CreatePR, then func(number in
 }
 
 func (a *App) OpenURL(url string) {
+	if l, err := a.parseLink(url); err == nil && l.Pull {
+		a.Analytics.CountBy(cmp.Or(a.actor, analytics.You), func(u *reportpb.Usage) { u.CodeHost.PullRequests.OpenedOnWeb++ })
+	}
 	if a.GitHub.OpenURL != nil && url != "" {
 		_ = a.GitHub.OpenURL(url)
 	}
@@ -1849,15 +1960,17 @@ func (a *App) executeRequestReview(it core.ApprovalItem, done rowDone) {
 		done.onErr(errors.New("the space is gone"))
 		return
 	}
+	rerequested := func(u *reportpb.Usage) { u.CodeHost.PullRequests.ReviewRerequested.Failed++ }
 	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		done.onErr(a.notSignedInTo(repo.Host, rerequested))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
 	logins := core.ReviewersOf(it)
 	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
+	actor := a.actor
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
@@ -1868,15 +1981,86 @@ func (a *App) executeRequestReview(it core.ApprovalItem, done rowDone) {
 			}
 		}
 		if err == nil {
-			err = c.RequestReviewers(ctx, repo, n, logins)
+			why := func(*reportpb.Usage) {}
+			if err = c.RequestReviewers(ctx, repo, n, logins); err != nil {
+				why = hostWhy(err)
+			}
+			if err = a.whyRefused(ctx, c, repo, err); err != nil {
+				err = counted(err, hostFailed(rerequested, why))
+			}
 		}
 		a.post(func() {
-			a.postedOn(space, n)
+			defer a.acting(actor)()
+			a.postedOn(space, repo, n)
 			if err != nil {
 				done.onErr(err)
 				return
 			}
-			done(rowResult{})
+			a.count(func(u *reportpb.Usage) { u.CodeHost.PullRequests.ReviewRerequested.Ok++ })
+			done(rowResult{Out: map[string]string{"url": a.providerFor(repo.Host).PRURL(repo, n)}})
 		})
 	})
+}
+
+func editedWords(ref string, ch core.PRChange) string {
+	var parts []string
+	if ch.Title != nil {
+		parts = append(parts, "title")
+	}
+	if ch.Body != nil {
+		parts = append(parts, "description")
+	}
+	if ch.Base != nil {
+		if len(parts) == 0 {
+			return ref + " now merges into " + *ch.Base
+		}
+		parts = append(parts, "base ("+*ch.Base+")")
+	}
+	return "Changed the " + core.AndList(parts) + " of " + ref
+}
+
+func (a *App) BaseCompare(wt core.ID, number int, base string) (forge.Comparison, string) {
+	sp, _, ok := a.spaceOfWorktree(wt)
+	if !ok || strings.TrimSpace(base) == "" {
+		return forge.Comparison{}, "no such branch"
+	}
+	a.pulls.mu.Lock()
+	s := a.pulls.space(sp.ID)
+	e := s.entry(number)
+	d, repo := e.detail, s.list.Repo
+	token := a.tokenLocked(repo.Host)
+	key := base + "@" + d.PR.HeadOID
+	if e.compares == nil {
+		e.compares = map[string]*baseCompare{}
+	}
+	if c, ok := e.compares[key]; ok {
+		a.pulls.mu.Unlock()
+		if c.busy {
+			return forge.Comparison{}, "reading"
+		}
+		return c.cmp, c.err
+	}
+	if token == "" || d.PR.ID == "" {
+		a.pulls.mu.Unlock()
+		return forge.Comparison{}, a.notSignedIn(repo.Host)
+	}
+	e.compares[key] = &baseCompare{busy: true}
+	a.pulls.mu.Unlock()
+	head := cmp.Or(d.PR.HeadOID, d.PR.HeadRef)
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		got, err := a.hostClient(repo, token).Compare(ctx, repo, base, head)
+		a.post(func() {
+			a.pulls.mu.Lock()
+			defer a.pulls.mu.Unlock()
+			c := &baseCompare{cmp: got}
+			if err != nil {
+				w := a.repoWords(repo)
+				c.err = w.Site + " can't compare " + base + " with this " + w.PR + ": is it a branch of " + repo.String() + "?"
+			}
+			a.pulls.space(sp.ID).entry(number).compares[key] = c
+		})
+	})
+	return forge.Comparison{}, "reading"
 }

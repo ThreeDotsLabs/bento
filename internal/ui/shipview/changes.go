@@ -17,6 +17,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -1407,13 +1408,13 @@ func (v *CommitView) selectionMenu(u *ShipView, wt core.Worktree) []menus.MenuIt
 	items := []menus.MenuItem{
 		{Id: "selection-head", Label: kit.Plural(len(files), "file", "files") + " selected", Disabled: true},
 		menus.Separator(),
-		{Id: "selection-mark-reviewed", Label: "Mark as Reviewed", Hint: u.Hint(keymap.MarkReviewed), Action: func() { v.markRows(u, wt, files, true) }},
+		{Id: "selection-mark-reviewed", Label: "Mark as Reviewed", Hint: u.Hint(keymap.MarkReviewed), Of: keymap.MarkReviewed, Action: func() { v.markRows(u, wt, files, true) }},
 		{Id: "selection-mark-not-reviewed", Label: "Mark as Not Reviewed", Action: func() { v.markRows(u, wt, files, false) }},
 		u.MarkSelectionItem(paths, v.markChange),
 		menus.Separator(),
 	}
 	if !u.State().Settings.ChangesStaged {
-		items = append(items, menus.MenuItem{Id: "selection-include", Label: "Include in Commit", Hint: u.Hint(keymap.ToggleTicked), Action: func() { u.ToggleSelectedTick() }})
+		items = append(items, menus.MenuItem{Id: "selection-include", Label: "Include in Commit", Hint: u.Hint(keymap.ToggleTicked), Of: keymap.ToggleTicked, Action: func() { u.ToggleSelectedTick() }})
 	}
 	items = append(items, u.MoveFilesItem("selection-move", wt, paths), u.MoveIntoFilesItem("selection-move-into", wt, paths))
 	items = append(items, u.GitItems(wt, "selection", files)...)
@@ -1888,9 +1889,11 @@ func (v *CommitView) form(u *ShipView, wt core.Worktree, ch gitdiff.Changes) lay
 	return func(gtx layout.Context) layout.Dimensions {
 		committing := wt.Changes.Committing()
 		if v.commit.Clicked(gtx) {
+			u.CountAction(keymap.CommitNow, analytics.Click)
 			v.request(u, wt, ch, false)
 		}
 		if v.commitPush.Clicked(gtx) {
+			u.CountAction(keymap.CommitAndPush, analytics.Click)
 			v.request(u, wt, ch, true)
 		}
 		v.handleRun(u, gtx, wt)
@@ -2205,7 +2208,7 @@ func (v *CommitView) pushMessage(u *ShipView, wt core.Worktree) {
 func (v *CommitView) fileMenu(u *ShipView, wt core.Worktree, r changeRow) []menus.MenuItem {
 	untracked := r.File.Kind == gitdiff.Untracked
 	items := []menus.MenuItem{
-		{Id: "show-diff", Label: "Show Diff", Hint: u.Hint(keymap.ShowDiff), Action: func() {
+		{Id: "show-diff", Label: "Show Diff", Hint: u.Hint(keymap.ShowDiff), Of: keymap.ShowDiff, Action: func() {
 			u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: r.Path, Open: true})
 		}},
 		{Id: "open-in-editor", Label: "Jump to Source", Action: func() {
@@ -2221,7 +2224,7 @@ func (v *CommitView) fileMenu(u *ShipView, wt core.Worktree, r changeRow) []menu
 	items = append(items, u.MoveFilesItem("move-to-worktree", wt, []string{r.Path}), u.MoveIntoFilesItem("move-into-worktree", wt, []string{r.Path}))
 	items = append(items, menus.Separator())
 	items = append(items, u.MarkItems(r.Path, r.score, v.markChange)...)
-	items = append(items, menus.Separator(), menus.MenuItem{Id: "refresh", Label: "Refresh", Hint: u.Hint(keymap.RefreshChanges), Action: func() {
+	items = append(items, menus.Separator(), menus.MenuItem{Id: "refresh", Label: "Refresh", Hint: u.Hint(keymap.RefreshChanges), Of: keymap.RefreshChanges, Action: func() {
 		u.Sink().Push(core.RefreshChanges{WorktreeID: wt.ID})
 	}})
 	return items
@@ -2244,10 +2247,10 @@ func (v *CommitView) TreeMenu(u *ShipView, wt core.Worktree) []menus.MenuItem {
 
 func (v *CommitView) gitTreeMenu(u *ShipView, wt core.Worktree) []menus.MenuItem {
 	return []menus.MenuItem{
-		{Id: "expand-all", Label: "Expand All", Hint: u.Hint(keymap.ExpandAll), Action: func() { v.FoldAll(wt.ID, false) }},
-		{Id: "collapse-all", Label: "Collapse All", Hint: u.Hint(keymap.CollapseAll), Action: func() { v.FoldAll(wt.ID, true) }},
+		{Id: "expand-all", Label: "Expand All", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Action: func() { v.FoldAll(wt.ID, false) }},
+		{Id: "collapse-all", Label: "Collapse All", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Action: func() { v.FoldAll(wt.ID, true) }},
 		menus.Separator(),
-		{Id: "refresh", Label: "Refresh", Hint: u.Hint(keymap.RefreshChanges), Action: func() {
+		{Id: "refresh", Label: "Refresh", Hint: u.Hint(keymap.RefreshChanges), Of: keymap.RefreshChanges, Action: func() {
 			u.Sink().Push(core.RefreshChanges{WorktreeID: wt.ID})
 		}},
 	}
@@ -2290,8 +2293,8 @@ func (u *ShipView) IgnoreItems(wt core.Worktree, paths []string) []menus.MenuIte
 		return func() { u.Sink().Push(core.ChangesAction{WorktreeID: wt.ID, Action: action, Paths: paths}) }
 	}
 	return []menus.MenuItem{
-		{Id: "add-to-gitignore", Label: "Add to .gitignore", Hint: u.Hint(keymap.AddToGitignore), Disabled: len(paths) == 0, Action: push(core.ActionIgnore)},
-		{Id: "ignore-for-me", Label: "Ignore for Me", Hint: u.Hint(keymap.IgnoreForMe), Disabled: len(paths) == 0, Action: push(core.ActionExclude)},
+		{Id: "add-to-gitignore", Label: "Add to .gitignore", Hint: u.Hint(keymap.AddToGitignore), Of: keymap.AddToGitignore, Disabled: len(paths) == 0, Action: push(core.ActionIgnore)},
+		{Id: "ignore-for-me", Label: "Ignore for Me", Hint: u.Hint(keymap.IgnoreForMe), Of: keymap.IgnoreForMe, Disabled: len(paths) == 0, Action: push(core.ActionExclude)},
 	}
 }
 
@@ -2477,18 +2480,23 @@ func (u *ShipView) StepFile(step int) {
 
 func (v *CommitView) fileToolsInput(u *ShipView, gtx layout.Context, ft *FileTools, at fileToolsAt) {
 	if ft.refresh.Clicked(gtx) && at.ok && !at.step {
+		u.CountAction(keymap.RefreshChanges, analytics.Click)
 		u.Sink().Push(core.RefreshChanges{WorktreeID: at.wt.ID})
 	}
 	if ft.rollback.Clicked(gtx) && at.ok && !at.step {
+		u.CountAction(keymap.RollbackSelected, analytics.Click)
 		u.RollbackSelected(at.wt)
 	}
 	if ft.expandAll.Clicked(gtx) && at.ok {
+		u.CountAction(keymap.ExpandAll, analytics.Click)
 		at.fold(false)
 	}
 	if ft.collapseAll.Clicked(gtx) && at.ok {
+		u.CountAction(keymap.CollapseAll, analytics.Click)
 		at.fold(true)
 	}
 	if ft.search.Clicked(gtx) && at.ok && at.filter != nil {
+		u.CountAction(keymap.FilterFiles, analytics.Click)
 		if !at.step {
 			u.SetFocusArea(uiview.AreaCommit)
 			u.SetLastToolWindow(uiview.TwCommit)

@@ -3,12 +3,14 @@ package settingsview
 import (
 	"fmt"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -694,9 +696,9 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 	}
 	if c.adding {
 		children = append(children,
-			layout.Rigid(u.Field("field:cache-path", "Folder inside the sandbox", &c.addPath, "/home/agent/.cache/pip", false)),
+			layout.Rigid(u.Field("field:cache-path", "Folder inside the sandbox", &c.addPath, "/home/agent/.cache/bazel", false)),
 			kit.Vspace(6),
-			layout.Rigid(u.Field("field:cache-env", "Variable that points tools at it (optional; the Mac sandbox needs it)", &c.addEnv, "PIP_CACHE_DIR", false)),
+			layout.Rigid(u.Field("field:cache-env", "Variable that points tools at it (optional; the Mac sandbox needs it)", &c.addEnv, "BAZEL_CACHE", false)),
 			kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -711,7 +713,7 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 		)
 	}
 	if len(list) == 0 {
-		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No go.mod or package.json here: no caches needed.").Layout))
+		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "No project file here that bento keeps a cache for.").Layout))
 	}
 	for i, ch := range list {
 		k := caches.KindOf(ch)
@@ -725,7 +727,7 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 				on := ch.Strategy == st
 				chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: 4, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Chip(gtx, &c.strategies[i][j], "cache-strategy:"+ch.Name+":"+string(st), cacheStrategyName(st), on)
+						return u.Chip(gtx, &c.strategies[i][j], "cache-strategy:"+ch.Name+":"+string(st), cacheStrategyName(ch.Name, st), on)
 					})
 				}))
 			}
@@ -759,13 +761,19 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 			})(gtx)
 		}), kit.Vspace(8))
 	}
-	costs := []string{
+	var costs []string
+	for _, ch := range list {
+		if slices.Contains(caches.KindOf(ch).Strategies, core.CacheMacRead) {
+			costs = append(costs, macReadCost(ch.Name))
+		}
+	}
+	costs = append(costs,
 		"Fresh per space: the first build downloads and compiles everything; nothing of your Mac is readable.",
 		"Per space + your Go downloads, read-only: the first build downloads nothing Go has on your Mac, private modules included; go checks each against go.sum.",
 		"Copied from your Mac once: fast first build, a second copy on disk.",
 		"Shared by all spaces: one copy; an agent in one space can poison another space's builds.",
 		"Your Mac's own, writable: no copy, no wait; whatever an agent writes, your Mac's builds trust. Asks first.",
-	}
+	)
 	children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "What each choice costs").Layout), kit.Vspace(4))
 	for _, line := range costs {
 		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, line)
@@ -805,6 +813,17 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func macReadCost(name string) string {
+	tool, what := name, "files"
+	switch name {
+	case "maven":
+		tool, what = "Maven", "artifacts"
+	case "nuget":
+		tool, what = "NuGet", "packages"
+	}
+	return "Per space + " + caches.MacWords(name) + ", read-only: the first build downloads nothing " + tool + " already has on your Mac, private " + what + " included; nothing in the sandbox can change it."
 }
 
 type imageSheet struct {
@@ -1053,7 +1072,7 @@ func (u *SettingsView) setupSheet(gtx layout.Context, f *SandboxForm) layout.Dim
 		kit.Vspace(8),
 		layout.Rigid(u.Field("field:setup-commands", "Commands inside, before the agent, one per line", &s.setup, "gcloud auth activate-service-account --key-file=…", false)),
 		kit.Vspace(8),
-		layout.Rigid(u.Field("field:setup-mounts", "Extra folders: the Mac's path, then a path inside and ro, per line; ~ is the home on each side", &s.mounts, "~/data /data ro", false)),
+		layout.Rigid(u.PathFieldLabelled("field:setup-mounts", "Extra folders: the Mac's path, then a path inside and ro, per line; ~ is the home on each side", &s.mounts, "~/data /data ro", extraFolderOpts)),
 		help(folders),
 		kit.Vspace(12),
 		layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Services on your Mac").Layout),
@@ -1137,4 +1156,15 @@ func serviceState(st sandbox.ServiceStatus) (string, color.NRGBA) {
 		return "started, not answering", uiview.SbAmber()
 	}
 	return fmt.Sprintf("stopped (exit code %d)", st.Code), SbRed()
+}
+
+var extraFolderOpts = uiview.PathOpts{Kind: filepick.Folder, Lines: true, Title: "A folder agents reach, read-only", Button: "Add Folder", Take: AddExtraFolder}
+
+func AddExtraFolder(text, picked string) string {
+	line := picked + " " + picked + " ro"
+	text = strings.TrimRight(text, "\n")
+	if text == "" {
+		return line
+	}
+	return text + "\n" + line
 }

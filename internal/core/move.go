@@ -105,6 +105,9 @@ func (a *applier) moveChanges(c MoveChanges) error {
 	if wt.Removing {
 		return ValidationError{"the worktree is being removed"}
 	}
+	if wt.Gone {
+		return ValidationError{goneWhy}
+	}
 	if len(c.Paths) == 0 {
 		return ValidationError{"no files to move"}
 	}
@@ -121,6 +124,8 @@ func (a *applier) moveChanges(c MoveChanges) error {
 			return ValidationError{"the changes can only move to another worktree of the same space"}
 		case target.Removing:
 			return ValidationError{"the worktree is being removed"}
+		case target.Gone:
+			return ValidationError{goneWhy}
 		}
 		c.Branch = target.Branch
 	} else {

@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -108,8 +109,11 @@ func (v *CommitView) shipStepTag(r *changeRow, in shipTreeIn, it core.ApprovalIt
 		v.shipSet(r).who = "changed"
 	}
 	r.count = "on this Mac"
-	if s := it.Kind.LeavesApp(); s != "" {
+	if s := it.LeavesApp(); s != "" {
 		r.count = s
+		if s == "posts to "+forge.GitHubWords.Site && in.site != "" {
+			r.count = "posts to " + in.site
+		}
 	}
 	if where := shipStepElsewhere(in, it); where != "" {
 		r.count = where

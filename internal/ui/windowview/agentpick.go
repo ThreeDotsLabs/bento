@@ -25,6 +25,10 @@ type ModelSource interface {
 	DefaultModel(kind core.AgentKind) (model, from string)
 }
 
+type OpencodeModelSource interface {
+	OpencodeModels(dir string) ([]core.ListedModel, bool)
+}
+
 const AgentsLookEvery = 10 * time.Second
 
 func (u *WindowView) SpaceAgent(sp core.Space) (word, name string) {
@@ -53,7 +57,7 @@ func (u *WindowView) OtherAgents(sp core.Space) []core.FoundAgent {
 }
 
 func onMacOnly(sp core.Space, word string) bool {
-	return sp.Sandbox.On() && !uiview.SandboxAgentSupported(word)
+	return sp.Sandbox.On() && !uiview.SandboxAgentSupported(word, sp.Sandbox.Type)
 }
 
 func OtherAgentDetail(sp core.Space, f core.FoundAgent) (detail string, warn bool) {
@@ -63,7 +67,14 @@ func OtherAgentDetail(sp core.Space, f core.FoundAgent) (detail string, warn boo
 	if !f.BuiltIn {
 		return "your type · bento sees no status", false
 	}
-	return f.Name + " session", false
+	return f.Name + " session" + sandboxAccounts(sp, f.Word), false
+}
+
+func sandboxAccounts(sp core.Space, word string) string {
+	if sp.Sandbox.On() && word == string(core.AgentOpencode) {
+		return ", on bento's accounts"
+	}
+	return ""
 }
 
 func (u *WindowView) SpaceAgentDetail(sp core.Space) (detail string, warn bool) {
@@ -72,7 +83,7 @@ func (u *WindowView) SpaceAgentDetail(sp core.Space) (detail string, warn bool) 
 	case onMacOnly(sp, word):
 		return uiview.NotInSandboxYet(name) + " (planned)", true
 	case sp.Sandbox.On():
-		return "the space's agent, in " + sp.Sandbox.Type.Name(), false
+		return "the space's agent, in " + sp.Sandbox.Type.Name() + sandboxAccounts(sp, word), false
 	}
 	return "the space's agent", false
 }
@@ -243,7 +254,7 @@ func (u *WindowView) TabAgentMark(gtx layout.Context, tab core.Tab) layout.Dimen
 
 func (u *WindowView) SandboxPlannedFor(sp core.Space, t core.SandboxType) (string, bool) {
 	word, name := u.SpaceAgent(sp)
-	if t == core.SandboxNone || uiview.SandboxAgentSupported(word) {
+	if t == core.SandboxNone || uiview.SandboxAgentSupported(word, t) {
 		return "", false
 	}
 	return "not for " + name + " yet (planned)", true

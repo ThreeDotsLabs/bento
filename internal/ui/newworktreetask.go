@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
@@ -340,6 +341,7 @@ func (u *UI) startTask(f *taskField, open bool) {
 		cmd.Base = base
 	}
 	f.started = true
+	u.CountUse(func(c *reportpb.Usage) { c.Worktrees.CreatedFrom.NewWorktreeSheet++ })
 	if f.draft != "" {
 		u.sink.Push(core.SetTaskDraft{SpaceID: f.space})
 	}
@@ -574,9 +576,9 @@ func (u *UI) layoutTaskField(gtx layout.Context) {
 	case back:
 		crumb = "‹ New tab"
 	}
-	keys := keymap.Spell("Esc keeps your words · ⇧Return new line · ⌘V image")
+	keys := keymap.Spell("Esc keeps your words · ⇧Return new line · ⌘V images")
 	if back {
-		keys = keymap.Spell("Esc goes back, keeps your words · ⇧Return new line · ⌘V image")
+		keys = keymap.Spell("Esc goes back, keeps your words · ⇧Return new line · ⌘V images")
 	}
 	u.OverlayRounded(gtx, layout.N, 120, width, asksheet.Radius, "popup:newtab", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
@@ -904,7 +906,7 @@ func (u *UI) taskEffortChip(gtx layout.Context, f *taskField) layout.Dimensions 
 
 func (u *UI) taskEffortItems(f *taskField) []menus.MenuItem {
 	var items []menus.MenuItem
-	for _, level := range f.effortLevels() {
+	for _, level := range u.opencodeEffortLevels(f, f.effortLevels()) {
 		hint := ""
 		if level == f.spaceEffort && level != "" {
 			hint = "the space's default"

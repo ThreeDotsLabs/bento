@@ -64,6 +64,10 @@ type Player struct {
 	i                                          int
 	ph                                         phase
 	t, phaseAt, restAt                         time.Duration
+	marksOf                                    int
+	marksAt                                    time.Duration
+	ringAt                                     []ringOn
+	ringDrawn                                  []float64
 	step, typed, began                         int
 	stepFrom                                   time.Duration
 	after                                      beat
@@ -196,7 +200,7 @@ func NewPlayer(o Options, user *ui.UI, ks []Keyframe) (*Player, error) {
 	if !o.Muted {
 		dev = o.device()
 	}
-	p := &Player{o: o, ks: ks, s: newShow(o, user), i: 1, shots: shotsOf(ks), spans: spansOf(ks), decided: -1, snd: sound.NewScheduler(dev), muted: o.Muted}
+	p := &Player{o: o, ks: ks, s: newShow(o, user), i: 1, shots: shotsOf(ks), spans: spansOf(ks), decided: -1, marksOf: -1, snd: sound.NewScheduler(dev), muted: o.Muted}
 	p.pull = spring{omega: pullOmega, target: 1}
 	p.cam.cx.omega, p.cam.cy.omega, p.cam.z.omega = camOmega, camOmega, camOmega
 	p.hand.x.omega, p.hand.y.omega = handOmega, handOmega
@@ -250,6 +254,56 @@ func (p *Player) ringed(k Keyframe) []scene.Target {
 		}
 	}
 	return out
+}
+
+func (p *Player) markSeed() uint32 {
+	if p.still {
+		return 0
+	}
+	return uint32(p.t / markBoil)
+}
+
+func (p *Player) markTime() markTime {
+	if p.still {
+		return markTime{words: 1, rings: 1}
+	}
+	if p.marksOf != p.i {
+		p.marksOf, p.marksAt = p.i, p.t
+	}
+	mt := markTime{seed: p.markSeed(), words: drawnBy(p.t, p.marksAt)}
+	if p.restAt > 0 {
+		mt.rings = drawnBy(p.t, p.restAt)
+	}
+	return mt
+}
+
+func (p *Player) ringsOn(ts []scene.Target) []float64 {
+	kept := p.ringAt[:0]
+	for _, r := range p.ringAt {
+		if slices.Contains(ts, r.t) {
+			kept = append(kept, r)
+		}
+	}
+	p.ringAt = kept
+	p.ringDrawn = p.ringDrawn[:0]
+	for _, t := range ts {
+		at := slices.IndexFunc(p.ringAt, func(r ringOn) bool { return r.t == t })
+		if at < 0 {
+			p.ringAt = append(p.ringAt, ringOn{t: t, at: p.t})
+			at = len(p.ringAt) - 1
+		}
+		on := 1.0
+		if !p.still {
+			on = drawnBy(p.t, p.ringAt[at].at)
+		}
+		p.ringDrawn = append(p.ringDrawn, on)
+	}
+	return p.ringDrawn
+}
+
+type ringOn struct {
+	t  scene.Target
+	at time.Duration
 }
 
 func (p *Player) soundHint() bool {
@@ -1254,10 +1308,15 @@ func (p *Player) layoutAt(gtx layout.Context, user *ui.UI) ui.DemoAction {
 	bar := barAt.Stop()
 	p.drawn = marksDrawn{}
 	if f.Title == "" && p.ph == phaseHold && pull > 0.98 {
-		p.drawn = s.drawMarks(gtx, k, pl, p.dim())
+		p.drawn = s.drawMarks(gtx, k, pl, p.dim(), p.markTime())
+	} else {
+		p.marksOf = -1
 	}
 	if f.Title == "" && pull > 0.98 {
-		p.drawn.played = s.drawRings(gtx, pl, p.ringed(k))
+		ts := p.ringed(k)
+		p.drawn.played = s.drawRings(gtx, pl, ts, p.ringsOn(ts), p.markSeed())
+	} else {
+		p.ringAt = p.ringAt[:0]
 	}
 	if pull > 0.98 {
 		if c, ok := p.caption(); ok && f.Title == "" {

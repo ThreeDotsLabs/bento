@@ -10,6 +10,9 @@ import (
 )
 
 func (u *SettingsView) AccountChip(gtx layout.Context, c *widget.Clickable, ag core.Agent) layout.Dimensions {
+	if u.State().OpencodePane(ag.PaneID) {
+		return u.opencodeChip(gtx, c, ag)
+	}
 	if !u.State().SeveralAccounts(ag.SpaceID, core.AgentKindOfName(ag.Name)) {
 		return layout.Dimensions{}
 	}
@@ -68,4 +71,24 @@ func (u *SettingsView) AccountMoveBar(pane core.Pane) uiview.SlotView {
 			}},
 		},
 	}
+}
+
+func (u *SettingsView) opencodeChip(gtx layout.Context, c *widget.Clickable, ag core.Agent) layout.Dimensions {
+	any := false
+	for _, p := range core.Providers {
+		any = any || len(u.State().ProviderAccounts(p)) > 0
+	}
+	if !any {
+		return layout.Dimensions{}
+	}
+	if c.Clicked(gtx) {
+		u.OpenUsagePopup()
+	}
+	text := "· " + core.OpencodeOwnSignInName
+	if acc, ok := u.State().PaneAccount(ag.PaneID); ok {
+		text = "· " + acc.Name
+	}
+	return layout.Inset{Left: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.QuietControl(gtx, c, "status:account", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)
+	})
 }

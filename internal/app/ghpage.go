@@ -14,6 +14,7 @@ const ghReadFor = 30 * time.Second
 type ghPage struct {
 	page   forge.Page
 	loaded bool
+	again  bool
 }
 
 func (a *App) openGitHubLink(now time.Time, ev core.GitHubLinkOpenRequested) {
@@ -97,6 +98,7 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 		a.ghPages[ref] = p
 	}
 	if p.page.Read.Reading {
+		p.again = true
 		return
 	}
 	p.page.Read.Reading = true
@@ -129,6 +131,10 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 			p.page.Read.Reading, p.loaded = false, true
 			if title := pageTitle(p.page); title != "" {
 				a.apply(a.now(), core.TitleGitHubTab{Ref: ref, Title: title})
+			}
+			if p.again {
+				p.again = false
+				a.ReadGitHubPage(ref, pull)
 			}
 		})
 	})

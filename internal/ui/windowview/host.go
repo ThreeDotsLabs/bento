@@ -13,6 +13,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -129,6 +131,7 @@ type Host interface {
 	ContinueBar(pane core.Pane) uiview.SlotView
 	ContinueHolds(pane core.ID) bool
 	ContinueMenuItem(pane core.ID) menus.MenuItem
+	ForkMenuItem(pane core.ID) menus.MenuItem
 	CornerPane() core.ID
 	DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions
 	DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d core.Dirty, links *DirtyLinks) layout.Dimensions
@@ -186,6 +189,7 @@ type Host interface {
 	Lines(gtx layout.Context, l *widget.List, n int, row layout.ListElement) layout.Dimensions
 	LinkPickPane() (pane core.ID, ok bool)
 	LinkPreview(found core.LinkTargets) string
+	OpensWith(target string) string
 	LinkTargets(pane core.ID, text string) core.LinkTargets
 	LinksPending() bool
 	Look() uiview.Presentation
@@ -225,8 +229,8 @@ type Host interface {
 	OpenConfirm(spec uiview.ConfirmSpec)
 	OpenCreatePR(wt core.Worktree)
 	OpenInBento(path string, line int)
-	OpenLinkPick(pane core.ID, link term.Link, found core.LinkTargets)
-	OpenLinkTarget(pane core.ID, found core.LinkTargets, t core.LinkTarget)
+	OpenLinkPick(pane core.ID, link term.Link, found core.LinkTargets, system bool)
+	OpenLinkTarget(pane core.ID, found core.LinkTargets, t core.LinkTarget, system bool)
 	OpenMenus() []*menus.Menu
 	OpenNewSpaceSheet()
 	OpenOverviewNewTab()
@@ -312,13 +316,14 @@ type Host interface {
 	RowPanelOpen() bool
 	RowResume(gtx layout.Context, st *RowState, ag core.Agent) layout.Dimensions
 	Rows() map[core.ID]*RowState
-	RunAction(gtx layout.Context, a keymap.Action)
+	RunAction(gtx layout.Context, a keymap.Action, how analytics.How)
+	CountAction(a keymap.Action, how analytics.How)
+	CountUse(f func(*reportpb.Usage))
 	RunCommand(cmd core.Command)
 	SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.PaneRun) uiview.SlotView
-	SandboxPasteImage(pane core.ID)
-	SandboxPasteWithoutText(pane core.ID)
+	SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func())
 	SandboxState(gtx layout.Context, pane core.Pane) layout.Dimensions
-	WakingStep(pane core.Pane) string
+	StartToast(gtx layout.Context, pane core.Pane) layout.Dimensions
 	SandboxTabOf(pane core.ID) *uiview.SandboxTab
 	SaveBuffers(tabs []core.Tab, wts []core.ID)
 	SbIcons() uiview.SandboxIcons

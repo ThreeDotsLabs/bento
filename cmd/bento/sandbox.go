@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe/attempt"
 )
 
 func sandboxAttach(args []string) int {
@@ -127,7 +128,7 @@ func verifyRun(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	if err := probe.Run(r, os.Stdout); err != nil {
+	if err := attempt.Run(r, os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}

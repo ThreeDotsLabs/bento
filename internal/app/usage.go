@@ -23,11 +23,11 @@ func (a *App) scheduleUsage(at time.Time) {
 }
 
 func (a *App) tickUsage(now time.Time) {
-	if a.Usage == nil {
+	if a.Usage == nil || !a.claudeUsed() {
 		return
 	}
 	a.drainUsage(now)
-	if a.usage.inflight || now.Before(a.usage.next) {
+	if a.usage.inflight || now.Before(a.usage.next) || a.usageWaitsForOutside() {
 		return
 	}
 	a.usage.inflight = true
@@ -47,6 +47,25 @@ func (a *App) tickUsage(now time.Time) {
 		}
 	})
 	a.drainUsage(now)
+}
+
+func (a *App) claudeUsed() bool {
+	s := a.State
+	if pick := s.NewSpaceAgentNow(); pick.Known() && s.AgentWordKind(pick.Word) == core.AgentClaude {
+		return true
+	}
+	if s.ConciergeKind() == core.AgentClaude {
+		return true
+	}
+	if f, _ := s.FoundAgentOf(string(core.AgentClaude)); f.Installed() {
+		return true
+	}
+	for _, acc := range s.MacAccounts(core.AgentClaude) {
+		if acc.ID != core.TerminalAccountID(core.AgentClaude) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) drainUsage(now time.Time) {

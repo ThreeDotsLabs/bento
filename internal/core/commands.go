@@ -104,7 +104,16 @@ type ImportWorktrees struct {
 	SpaceID ID
 	Found   []WorktreeInfo
 	Select  string
+	By      ImportBy
 }
+
+type ImportBy string
+
+const (
+	ImportAtStart ImportBy = ""
+	ImportByHand  ImportBy = "hand"
+	ImportByWatch ImportBy = "watch"
+)
 
 type OpenFirstTab struct {
 	WorktreeID ID
@@ -214,6 +223,10 @@ type SetAgentsSort struct{ Sort AgentSort }
 
 type SetAgentsSaid struct{ Hide bool }
 
+type SetAgentsHideIdle struct{ On bool }
+
+type SetAgentsHideWorking struct{ On bool }
+
 type SetOpenToolWindows struct{ Windows []string }
 
 type SetSidebarWidth struct{ Width int }
@@ -222,9 +235,18 @@ type SetSpacesHeight struct{ Height int }
 
 type SetShipStepsWidth struct{ Width int }
 
+type SetServerDeclined struct {
+	Group    string
+	Declined bool
+}
+
 type SetRightSidebarWidth struct{ Width int }
 
 type SetRightTopHeight struct{ Height int }
+
+type SetBottomRowHeight struct{ Share int }
+
+type SetBottomRowSplit struct{ Share int }
 
 type SetToolWindowLayout struct{ Places []ToolWindowPlace }
 
@@ -269,6 +291,8 @@ type SetCopyOnSelect struct{ Off bool }
 
 type HideClaudeThemeHint struct{}
 
+type PasteTipSeen struct{}
+
 type SetLiveChanges struct{ Mode string }
 
 type RememberFind struct{ Query string }
@@ -282,6 +306,10 @@ type SetNotifications struct {
 	InputPath   string
 	MessagePath string
 }
+
+type SetAnalytics struct{ On bool }
+
+type SetAskNotToTrack struct{ On bool }
 
 type SetWindowFocused struct{ Focused bool }
 
@@ -428,6 +456,7 @@ type OpenLink struct {
 	PaneID ID
 	Target string
 	Kind   LinkKind
+	System bool
 }
 
 func (NewSpace) isCommand()                {}
@@ -460,19 +489,26 @@ func (RenamePane) isCommand()              {}
 func (SetAgentsGrouped) isCommand()        {}
 func (SetAgentsFolded) isCommand()         {}
 func (SetAgentsSaid) isCommand()           {}
+func (SetAgentsHideIdle) isCommand()       {}
+func (SetAgentsHideWorking) isCommand()    {}
 func (SetAgentsSort) isCommand()           {}
 func (SetOpenToolWindows) isCommand()      {}
 func (SetSidebarWidth) isCommand()         {}
 func (SetSpacesHeight) isCommand()         {}
 func (SetRightSidebarWidth) isCommand()    {}
 func (SetShipStepsWidth) isCommand()       {}
+func (SetServerDeclined) isCommand()       {}
 func (SetRightTopHeight) isCommand()       {}
+func (SetBottomRowHeight) isCommand()      {}
+func (SetBottomRowSplit) isCommand()       {}
 func (SetToolWindowLayout) isCommand()     {}
 func (SetKeymapPreset) isCommand()         {}
 func (SetKeybinding) isCommand()           {}
 func (ResetKeybinding) isCommand()         {}
 func (ResetKeybindings) isCommand()        {}
 func (SetNotifications) isCommand()        {}
+func (SetAnalytics) isCommand()            {}
+func (SetAskNotToTrack) isCommand()        {}
 func (SetWindowFocused) isCommand()        {}
 func (AgentSetWaiting) isCommand()         {}
 func (AgentSetShells) isCommand()          {}
@@ -494,6 +530,7 @@ func (SetBlockAgentEscape) isCommand()     {}
 func (SetCopyOnSelect) isCommand()         {}
 func (SetTerminalColours) isCommand()      {}
 func (HideClaudeThemeHint) isCommand()     {}
+func (PasteTipSeen) isCommand()            {}
 func (RememberFind) isCommand()            {}
 func (SetFindOptions) isCommand()          {}
 func (AgentSetStatus) isCommand()          {}

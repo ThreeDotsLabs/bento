@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 
@@ -21,22 +22,28 @@ import (
 type side struct {
 	right                  bool
 	top, bottom            dock
+	foot                   dock
 	handleLabel, lineLabel string
 	strip                  stripView
 	origin                 image.Point
 	stripAt                image.Rectangle
-	icons                  [2][]stripIcon
+	icons                  [3][]stripIcon
+	slots                  [3]image.Rectangle
+	lineY                  int
 	handle                 sideHandle
 	line                   splitLine
 	shownW                 int
 	folded, peek           bool
 	peekTag, peekBlock     bool
+	colAt                  image.Rectangle
+	splitY                 int
+	topWin, botWin         uiview.ToolWindowID
 }
 
 func newSides() [2]side {
 	return [2]side{
-		{top: dockLeftTop, bottom: dockLeftBottom, handleLabel: "handle:left", lineLabel: "handle:left-split"},
-		{right: true, top: dockRightTop, bottom: dockRightBottom, handleLabel: "handle:right", lineLabel: "handle:right-split"},
+		{top: dockLeftTop, bottom: dockLeftBottom, foot: dockBottomLeft, handleLabel: "handle:left", lineLabel: "handle:left-split"},
+		{right: true, top: dockRightTop, bottom: dockRightBottom, foot: dockBottomRight, handleLabel: "handle:right", lineLabel: "handle:right-split"},
 	}
 }
 
@@ -87,23 +94,19 @@ func (s *side) setTopHeight(h int) core.Command {
 }
 
 func (u *UI) sideOf(id uiview.ToolWindowID) *side {
-	if k := u.docks.place[id]; k == dockRightTop || k == dockRightBottom {
+	if k := u.docks.place[id]; k == dockRightTop || k == dockRightBottom || k == dockBottomRight {
 		return &u.sides[1]
 	}
 	return &u.sides[0]
 }
 
+func (u *UI) inRowDock(id uiview.ToolWindowID) bool { return u.docks.place[id].inRow() }
+
 func (s *side) shown(u *UI) bool {
 	return u.inDock(s.top) != uiview.TwNone || u.inDock(s.bottom) != uiview.TwNone
 }
 
-func (u *UI) inDock(k dock) uiview.ToolWindowID {
-	id := u.docks.active[k]
-	if id == uiview.TwConcierge && u.fillsPane {
-		return uiview.TwNone
-	}
-	return id
-}
+func (u *UI) inDock(k dock) uiview.ToolWindowID { return u.drawnIn(&u.docks, k) }
 
 func (u *UI) ConciergeFillsPane() bool { return u.fillsPane }
 
@@ -111,130 +114,109 @@ func (u *UI) conciergeFills() bool {
 	return u.startShows() && !u.OverviewOpen() && u.docks.shown(uiview.TwConcierge) && u.toolWindowAvailable(uiview.TwConcierge)
 }
 
-func (s *side) hasIcons(u *UI) bool {
-	for id := uiview.TwSpaces; id < uiview.TwCount; id++ {
-		k := u.docks.place[id]
-		if toolWindows[id].icon != nil && (k == s.top || k == s.bottom) && u.toolWindowAvailable(id) {
-			return true
-		}
-	}
-	return false
-}
+func (s *side) hasIcons(u *UI) bool { return u.hasIconsIn(&u.docks, s) }
 
 func (u *UI) layoutBody(gtx layout.Context) layout.Dimensions {
 	u.fillsPane = u.conciergeFills()
 	left, right := &u.sides[0], &u.sides[1]
+	size := gtx.Constraints.Max
 	left.origin = image.Pt(0, u.bodyTop)
-	right.origin = image.Pt(gtx.Constraints.Max.X-gtx.Dp(theme.StripWidth), u.bodyTop)
+	right.origin = image.Pt(size.X-gtx.Dp(theme.StripWidth), u.bodyTop)
 	left.stripAt, right.stripAt = image.Rectangle{}, image.Rectangle{}
 	for i := range u.sides {
 		if s := &u.sides[i]; s.shown(u) {
 			s.handle.update(u, s, gtx)
 		}
 	}
-	u.fitColumns(gtx)
-	u.mainX, u.footAsks = 0, u.footAsks[:0]
-	if left.hasStrip(u) {
-		u.mainX += gtx.Dp(theme.StripWidth)
+	u.updateRowLines(gtx)
+	for i := range u.sides {
+		if s := &u.sides[i]; s.shown(u) {
+			s.line.update(u, s, gtx, u.plan.colLeast[i], max(u.plan.colMost[i], u.plan.colLeast[i]))
+		}
 	}
-	if left.inRow(u) {
-		u.mainX += left.shownW + gtx.Dp(theme.DragHandleHit)
+	p := u.planBody(gtx, &u.docks, u.drag.active)
+	u.plan = p
+	u.fitColumns(p)
+	u.placeColumns(p)
+	u.mainX, u.footAsks = p.main.Min.X, u.footAsks[:0]
+	u.rowTop = 0
+	if !p.row.Empty() {
+		u.rowTop = u.bodyTop + p.rowLine.Min.Y
 	}
-	var children []layout.FlexChild
-	if left.hasStrip(u) {
-		children = append(children, layout.Rigid(left.strip.layout(u, left)))
+	at := func(r image.Rectangle, w layout.Widget) {
+		if r.Empty() {
+			return
+		}
+		t := op.Offset(r.Min).Push(gtx.Ops)
+		cgtx := gtx
+		cgtx.Constraints = layout.Exact(r.Size())
+		w(cgtx)
+		t.Pop()
 	}
-	if left.inRow(u) {
-		children = append(children, u.sideColumn(left), layout.Rigid(left.handle.layout(u, left)))
+	at(p.strip[0], left.strip.layout(u, left))
+	if !p.col[0].Empty() {
+		at(p.col[0], func(gtx layout.Context) layout.Dimensions { return u.layoutSide(gtx, left) })
+		at(p.handle[0], left.handle.layout(u, left))
 	}
-	if u.OverviewOpen() {
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+	switch {
+	case u.OverviewOpen():
+		at(p.main, func(gtx layout.Context) layout.Dimensions {
 			u.tabsBottom = u.bodyTop + max(u.Overview.BarPx, gtx.Dp(windowview.OvBarH))
 			dims := u.contain(gtx, "the Overview", u.Overview.Layout(&u.WindowView))
 			u.layoutPeek(gtx)
 			return dims
-		}))
-	} else if u.fillsPane {
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+		})
+	case u.fillsPane:
+		at(p.main, func(gtx layout.Context) layout.Dimensions {
 			u.tabsBottom = u.bodyTop
 			kit.Fill(gtx, theme.Surface)
 			return u.toolWindowBody(uiview.TwConcierge)(gtx)
-		}))
-	} else {
-		children = append(children, layout.Flexed(1, u.layoutMain))
+		})
+	default:
+		at(p.main, u.layoutMain)
 	}
-	if right.inRow(u) {
-		children = append(children, layout.Rigid(right.handle.layout(u, right)), u.sideColumn(right))
+	if !p.col[1].Empty() {
+		at(p.handle[1], right.handle.layout(u, right))
+		at(p.col[1], func(gtx layout.Context) layout.Dimensions { return u.layoutSide(gtx, right) })
 	}
-	if right.hasStrip(u) {
-		children = append(children, layout.Rigid(right.strip.layout(u, right)))
+	at(p.strip[1], right.strip.layout(u, right))
+	if !p.row.Empty() {
+		for _, k := range [2]dock{dockBottomLeft, dockBottomRight} {
+			id := u.inDock(k)
+			at(p.dock[k], func(gtx layout.Context) layout.Dimensions {
+				kit.Fill(gtx, theme.Surface)
+				return u.toolWindowBody(id)(gtx)
+			})
+		}
+		kit.FillRectAt(gtx, p.rowLine, theme.Border)
+		kit.FillRectAt(gtx, p.split, theme.Border)
+		u.rowLines[0].layout(gtx, p.rowLine)
+		u.rowLines[1].layout(gtx, p.split)
 	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
+	return layout.Dimensions{Size: size}
+}
+
+func (u *UI) placeColumns(p bodyPlan) {
+	for i := range u.sides {
+		s := &u.sides[i]
+		s.colAt, s.splitY, s.topWin, s.botWin = image.Rectangle{}, 0, uiview.TwNone, uiview.TwNone
+		if !p.col[i].Empty() {
+			s.colAt = p.col[i].Add(image.Pt(0, u.bodyTop))
+		}
+	}
 }
 
 func (s *side) hasStrip(u *UI) bool { return !u.look.Strips && (s.hasIcons(u) || u.drag.active) }
 
 func (s *side) inRow(u *UI) bool { return s.shown(u) && !s.folded }
 
-func (u *UI) sideColumn(s *side) layout.FlexChild {
-	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints = layout.Exact(image.Pt(s.shownW, gtx.Constraints.Max.Y))
-		return u.layoutSide(gtx, s)
-	})
-}
-
 const ovBoardLeast unit.Dp = 600
 
-func (u *UI) fitColumns(gtx layout.Context) {
+func (u *UI) fitColumns(p bodyPlan) {
 	for i := range u.sides {
 		s := &u.sides[i]
-		s.shownW, s.folded = gtx.Dp(s.width(u)), false
-	}
-	if !u.OverviewOpen() {
-		u.sides[0].peek, u.sides[1].peek = false, false
-		return
-	}
-	room := gtx.Constraints.Max.X - gtx.Dp(ovBoardLeast)
-	for i := range u.sides {
-		if u.sides[i].hasStrip(u) {
-			room -= gtx.Dp(theme.StripWidth)
-		}
-	}
-	handle := gtx.Dp(theme.DragHandleHit)
-	on := [2]bool{u.sides[0].shown(u), u.sides[1].shown(u)}
-	want := [2]int{u.sides[0].shownW, u.sides[1].shownW}
-	least := [2]int{gtx.Dp(core.MinSidebarWidth), gtx.Dp(core.MinRightSidebarWidth)}
-	w := want
-	over := func() int {
-		n := -room
-		for i := range w {
-			if on[i] {
-				n += w[i] + handle
-			}
-		}
-		return n
-	}
-	for _, i := range [2]int{1, 0} {
-		if n := over(); n > 0 && on[i] {
-			w[i] = max(least[i], w[i]-n)
-		}
-	}
-	for _, i := range [2]int{1, 0} {
-		if over() <= 0 {
-			break
-		}
-		if !on[i] {
-			continue
-		}
-		on[i], u.sides[i].folded = false, true
-		if o := 1 - i; on[o] {
-			w[o] = min(want[o], max(least[o], room-handle))
-		}
-	}
-	for i := range u.sides {
-		s := &u.sides[i]
-		s.shownW = w[i]
-		if !s.folded {
+		s.shownW, s.folded = p.w[i], p.folded[i]
+		if !s.folded || !u.OverviewOpen() {
 			s.peek = false
 		}
 	}
@@ -245,7 +227,7 @@ func (u *UI) columnOf(id uiview.ToolWindowID) *side {
 		return nil
 	}
 	s := u.sideOf(id)
-	if s.folded && !s.peek {
+	if s.folded && !s.peek && !u.inRowDock(id) {
 		return nil
 	}
 	return s
@@ -261,22 +243,23 @@ func (u *UI) overviewPanel() *side {
 func (u *UI) layoutSide(gtx layout.Context, s *side) layout.Dimensions {
 	kit.Fill(gtx, theme.Surface)
 	top, bottom := u.inDock(s.top), u.inDock(s.bottom)
+	s.topWin, s.botWin = top, bottom
 	switch {
 	case bottom == uiview.TwNone:
 		return u.toolWindowBody(top)(gtx)
 	case top == uiview.TwNone:
 		return u.toolWindowBody(bottom)(gtx)
 	}
-	minH := gtx.Dp(theme.ToolHeaderHeight + theme.RowHeight)
-	maxH := max(gtx.Constraints.Max.Y-gtx.Dp(u.toolWindowMinHeight(bottom)), minH)
-	s.line.update(u, s, gtx, minH, maxH)
 	var topH int
-	if dp := s.line.heightDp(u, s); dp > 0 {
-		topH = gtx.Dp(unit.Dp(dp))
+	if r := u.plan.dock[s.top]; !r.Empty() && !u.plan.dock[s.bottom].Empty() {
+		topH = r.Dy()
 	} else {
-		topH = u.toolWindowHeight(top, gtx)
+		row := !u.plan.row.Empty()
+		_, minH, maxH := u.columnTop(gtx, s, top, bottom, row)
+		s.line.update(u, s, gtx, minH, maxH)
+		topH, _, _ = u.columnTop(gtx, s, top, bottom, row)
 	}
-	topH = min(max(topH, minH), maxH)
+	s.splitY = s.colAt.Min.Y + topH
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, topH))

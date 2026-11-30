@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
@@ -283,6 +284,9 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			a.fresh.mu.Unlock()
 			if told != "" {
 				a.fetchTold(told, spaceID, got)
+				if got.err != nil && len(thens) == 0 {
+					a.endedFor(analytics.You, analytics.WrapFailure(got.err, mainFetchFailed(got.err)))
+				}
 			}
 			for _, then := range thens {
 				then(got)

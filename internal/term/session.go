@@ -160,6 +160,10 @@ func openPTY(cols, rows int) (ptmx, tty *os.File, err error) {
 		tty.Close()
 		return nil, nil, err
 	}
+	if ptmx, err = pollMaster(ptmx); err != nil {
+		tty.Close()
+		return nil, nil, err
+	}
 	return ptmx, tty, nil
 }
 
@@ -215,6 +219,10 @@ func StartFunc(emu Emulator, opts Options, prog Program) (*Session, error) {
 	tty, err = pollable(tty)
 	if err != nil {
 		ptmx.Close()
+		return nil, fmt.Errorf("polling the pty: %w", err)
+	}
+	if ptmx, err = pollMaster(ptmx); err != nil {
+		tty.Close()
 		return nil, fmt.Errorf("polling the pty: %w", err)
 	}
 	emu.Resize(opts.Cols, opts.Rows)
@@ -555,7 +563,7 @@ func (s *Session) Resize(cols, rows int) error {
 		s.pipe.setSize(cols, rows)
 		return nil
 	}
-	return pty.Setsize(s.pty, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	return setPtySize(s.pty, cols, rows)
 }
 
 func (s *Session) Paste(text string) error {

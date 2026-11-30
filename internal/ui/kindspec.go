@@ -88,7 +88,10 @@ func init() {
 		core.KindTrackFiles:     {sections: filesToolSections, look: (*UI).factsLook},
 		core.KindUpdateWorktree: {sections: placeToolSections, look: (*UI).factsLook},
 		core.KindRewriteCommits: {sections: rewriteToolSections, look: (*UI).factsLook},
-		core.KindUpdatePR:       {sections: placeToolSections, look: (*UI).factsLook},
+		core.KindUpdatePR:       {sections: prToolSections, look: (*UI).factsLook},
+		core.KindRunCI:          {sections: placeToolSections, look: (*UI).factsLook},
+		core.KindUpdateIssue:    {sections: issueToolSections, look: (*UI).factsLook},
+		core.KindOpenIssue:      {sections: issueToolSections, look: (*UI).factsLook},
 		core.KindOpenTab:        {sections: openTabSections, look: (*UI).factsLook},
 		core.KindInterrupt:      {sections: handSections, look: (*UI).factsLook},
 		core.KindCloseSpace:     {sections: handSections, look: (*UI).factsLook},
@@ -574,14 +577,15 @@ var removeSections = []rowSection{
 		if !ok || u.pulls == nil {
 			return []uiview.MergeLine{uiview.FactLine("pr", "PR", "none known")}
 		}
+		w := u.WordsOf(wt.ID)
 		pr, has := u.pulls.PRForBranch(wt.ID)
 		if !has {
-			return []uiview.MergeLine{uiview.FactLine("pr", "PR", "no pull request for "+wt.Branch)}
+			return []uiview.MergeLine{uiview.FactLine("pr", w.Short, "no "+w.PR+" for "+wt.Branch)}
 		}
 		if pr.Open() {
-			return []uiview.MergeLine{uiview.FactLine("pr", "PR", fmt.Sprintf("#%d %s stays open on GitHub", pr.Number, pr.Title))}
+			return []uiview.MergeLine{uiview.FactLine("pr", w.Short, w.Ref(pr.Number)+" "+pr.Title+" stays open on "+w.Site)}
 		}
-		return []uiview.MergeLine{uiview.OkLine("pr", "PR", fmt.Sprintf("#%d %s is %s", pr.Number, pr.Title, strings.ToLower(pr.State)))}
+		return []uiview.MergeLine{uiview.OkLine("pr", w.Short, w.Ref(pr.Number)+" "+pr.Title+" is "+strings.ToLower(pr.State))}
 	}},
 }
 

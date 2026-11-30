@@ -220,6 +220,7 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	if r.OpenIt.Clicked(gtx) {
 		u.OpenContinued(it)
 	}
+
 	restartName, restarts := u.ToolRestart(card, it)
 	if r.RestartCaller.Clicked(gtx) && restarts {
 		u.Restart([]core.ID{card.Caller}, core.PendingRestart{})
@@ -282,6 +283,11 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		}))
 	} else {
 		line(id+":detail", detail, detailInk, 3)
+	}
+	if made := u.MadeLinks(it, r, id); made != nil {
+		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 3}.Layout(gtx, made)
+		}))
 	}
 	if it.Result == core.ResultRunning && core.Continues(it) && it.Kind == core.KindCreateWorktree {
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

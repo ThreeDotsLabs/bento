@@ -378,7 +378,7 @@ func (t *keyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if !b.test {
 			a.keyFailed(b.account, t.paneID, err)
 		}
-		return nil, keyError{keyRefusal(b.account, err)}
+		return nil, keyError{keyRefusal(b.account, err, a.troubleOf(b.account, err))}
 	}
 	if !b.test {
 		a.keyCame(b.account)

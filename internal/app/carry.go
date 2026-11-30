@@ -2,8 +2,10 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +17,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -23,6 +26,10 @@ import (
 )
 
 func (a *App) carryThenStart(now time.Time, paneID core.ID, c core.ConversationCarry, resume bool) {
+	if c.Kind == core.AgentOpencode {
+		a.carryOpencodeThenStart(now, paneID, c, resume)
+		return
+	}
 	gone := a.stopAgentProcess(paneID)
 	plan, err := a.planCarry(paneID, c)
 	if err != nil {
@@ -52,6 +59,61 @@ func (a *App) carryThenStart(now time.Time, paneID core.ID, c core.ConversationC
 				return
 			}
 			a.startAgent(now, paneID, resume)
+		})
+	})
+}
+
+func (a *App) carryOpencodeThenStart(now time.Time, paneID core.ID, c core.ConversationCarry, resume bool) {
+	var exp agent.ConversationExporter
+	if s, ok := a.sessions[paneID]; ok {
+		exp, _ = s.codex.(agent.ConversationExporter)
+	}
+	if exp == nil {
+		a.apply(now, carryFailed(paneID, c, errors.New("its OpenCode server isn't running, so bento couldn't export the conversation")))
+		return
+	}
+	if a.carrying == nil {
+		a.carrying = map[core.ID]int{}
+	}
+	a.carries++
+	n := a.carries
+	a.carrying[paneID] = n
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		data, err := exp.ExportConversation(ctx)
+		cancel()
+		a.post(func() {
+			if a.carrying[paneID] != n {
+				return
+			}
+			now := a.now()
+			if _, _, _, ok := a.State.Pane(paneID); !ok {
+				delete(a.carrying, paneID)
+				return
+			}
+			if err != nil {
+				delete(a.carrying, paneID)
+				a.apply(now, carryFailed(paneID, c, err))
+				return
+			}
+			gone := a.stopAgentProcess(paneID)
+			a.background(func() {
+				gone()
+				a.post(func() {
+					if a.carrying[paneID] != n {
+						return
+					}
+					delete(a.carrying, paneID)
+					if _, _, _, ok := a.State.Pane(paneID); !ok {
+						return
+					}
+					if a.carriedIn == nil {
+						a.carriedIn = map[core.ID]json.RawMessage{}
+					}
+					a.carriedIn[paneID] = data
+					a.startAgent(a.now(), paneID, resume)
+				})
+			})
 		})
 	})
 }

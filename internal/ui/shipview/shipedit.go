@@ -121,5 +121,5 @@ func (u *ShipView) ShipEditWaits(card core.ApprovalCard) string {
 }
 
 func (u *ShipView) SayEditWaits(p string) {
-	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Your edit to " + path.Base(p) + " is on its way into the commit", Body: "Approve again in a moment: the commit then takes what you typed.", Info: true}})
+	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "What you typed in " + path.Base(p) + " is on its way into the commit", Body: "Approve again in a moment: the commit then takes what you typed.", Info: true}})
 }

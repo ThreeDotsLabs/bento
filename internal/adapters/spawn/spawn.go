@@ -1,6 +1,8 @@
 package spawn
 
 import (
+	"context"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -16,15 +18,23 @@ type Cmd struct {
 	Dir      string
 	Env      []string
 	PipeWait time.Duration
+	Stdin    io.Reader
 }
 
 func (c Cmd) Output() (stdout, stderr []byte, err error) {
+	return c.OutputContext(context.Background())
+}
+
+func (c Cmd) OutputContext(ctx context.Context) (stdout, stderr []byte, err error) {
 	noio.Check("exec")
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	path, err := lookPath(c.Path, c.Env)
 	if err != nil {
 		return nil, nil, err
 	}
-	return c.output(path, lastOfEach(c.Env))
+	return c.output(ctx, path, lastOfEach(c.Env))
 }
 
 func lookPath(name string, env []string) (string, error) {

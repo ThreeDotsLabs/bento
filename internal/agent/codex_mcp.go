@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -118,9 +119,10 @@ func tomlValue(v any) string {
 	}
 }
 
-func SandboxCodexFlags(key AccountKey, hookURL, toolsURL string, servers map[string]any, effort, model string) []string {
+func SandboxCodexFlags(key AccountKey, hookURL, toolsURL string, servers map[string]any, effort, model string, noTrack bool) []string {
 	post := func(event string) string { return sandbox.Helper + " hook " + event }
 	overrides := CodexOverrides(toolsURL, post)
+	overrides = append(overrides, core.CodexNoTrack(noTrack)...)
 	envelope, _ := json.Marshal(map[string]any{"mcpServers": servers})
 	overrides = append(overrides, CodexMCPOverrides(string(envelope))...)
 	if model != "" {

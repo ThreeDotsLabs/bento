@@ -328,25 +328,38 @@ func snapshotTime(s string) time.Time {
 	return t
 }
 
-func (a *App) WriteFrozen(spaceID core.ID) {
+func (a *App) WriteFrozen(spaceID core.ID, tool string) {
 	sp, ok := a.State.Space(spaceID)
 	if !ok {
 		return
 	}
 	lock := pick(a.toolLocks().Of(string(spaceID)), sp.Sandbox.Toolchains)
-	var names []string
-	frozen := frozenNames(sp.Sandbox, sp.Sandbox.Toolchains)
-	for _, n := range sortedKeys(sp.Sandbox.Toolchains) {
-		if _, ok := lock[n]; ok && !frozen[n] {
-			names = append(names, n)
-		}
+	if _, ok := lock[tool]; !ok || frozenNames(sp.Sandbox, sp.Sandbox.Toolchains)[tool] {
+		return
 	}
 	a.background(func() {
-		if err := a.writeFrozenOf(sp, lock, names); err != nil {
+		if err := a.writeFrozenOf(sp, lock, []string{tool}); err != nil {
 			a.post(func() {
 				a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: "Couldn't write the hashes to space.yml", Body: err.Error(), SpacePath: sp.Path}})
 			})
 		}
+	})
+}
+
+func (a *App) UpdateHere(spaceID core.ID, tool string, ft core.FrozenTool) {
+	now := a.clock()
+	a.background(func() {
+		locks := a.toolLocks()
+		next := tools.Lock{}
+		for k, v := range locks.Of(string(spaceID)) {
+			next[k] = v
+		}
+		e := tools.FromFrozen(ft)
+		e.Resolved, e.Checked = now, now
+		next[tool] = e
+		locks.Set(string(spaceID), next)
+		_ = locks.Save()
+		a.post(func() {})
 	})
 }
 
@@ -871,7 +884,8 @@ func (a *App) ownNewer(ctx context.Context, lock tools.Lock, now time.Time) tool
 			}
 			pages[key] = listed
 		}
-		e.Newer, e.Checked = tools.NewerListed(listed, e.Version), now
+		e.See(tools.NewerListed(listed, e.Version), now)
+		e.Checked = now
 		lock[name] = e
 	}
 	return lock

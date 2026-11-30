@@ -24,6 +24,9 @@ type Launch struct {
 	PluginDir          string
 	AgentKind          core.AgentKind
 	RemoteURL          string
+	RemoteEnv          []string
+	DecidePermission   func(ctx context.Context, ev Event, input json.RawMessage) (PermissionAnswer, bool)
+	Instructions       string
 	CodexPost          func(event string) string
 	ConfigureCodexMCP  func(context.Context, CodexEffectiveMCP) (CodexMCPSetup, error)
 	PrivateCodexHome   string
@@ -35,6 +38,11 @@ type Launch struct {
 	Resume             bool
 	MustResume         bool
 	ForkFrom           string
+	ContinueNewest     bool
+	ServerWrap         func(term.Options) term.Options
+	TerminalWrap       func(term.Options) term.Options
+	ServerPort         int
+	CarryIn            json.RawMessage
 	HookURL            string
 	PaneID             core.ID
 	Dir                string
@@ -59,6 +67,7 @@ type Launch struct {
 	NoSettings         bool
 	Restricted         bool
 	ProjectFiles       core.FilesAccess
+	NoTrack            bool
 }
 
 type AccountKey struct {
@@ -71,10 +80,11 @@ type AccountKey struct {
 	Env         []string
 	Clear       []string
 	Codex       *CodexProvider
+	Opencode    []string
 }
 
 func (k AccountKey) On() bool {
-	return k.Ask || k.Variable != "" || k.Proxy || len(k.Env) > 0 || len(k.Clear) > 0 || k.Codex != nil
+	return k.Ask || k.Variable != "" || k.Proxy || len(k.Env) > 0 || len(k.Clear) > 0 || k.Codex != nil || len(k.Opencode) > 0
 }
 
 const KeyHelper = `curl -fsS -m 25 "$BENTO_HOOK_URL/key"`
@@ -154,6 +164,7 @@ func (l Launch) commonEnv() []string {
 		"BENTO_AGENT=" + l.Kind().Name(),
 	}
 	env = append(env, core.AgentTerminalEnv()...)
+	env = append(env, core.NoTrackEnv(l.NoTrack)...)
 	if l.Resume {
 		env = append(env, "BENTO_RESUME=1")
 	}
@@ -227,6 +238,7 @@ func (l Launch) CodexOverrides() []string {
 	}
 	out := append(CodexOverrides(l.ToolsURL, post), l.CodexMCP...)
 	out = append(out, l.CodexConfig...)
+	out = append(out, core.CodexNoTrack(l.NoTrack)...)
 	if l.Effort != "" {
 		out = append(out, CodexEffortOverride(l.Effort))
 	}
@@ -299,13 +311,8 @@ func ResolveClaude(fsys files.FS) string {
 }
 
 func CanFork(kind core.AgentKind, command string, helper bool) bool {
-	switch {
-	case helper:
-		return true
-	case kind == core.AgentCodex:
-		return CanControlSession(Launch{AgentKind: core.AgentCodex, Command: command})
-	}
-	return IsClaudeCommand(command)
+	f, ok := ProviderFor(kind).(Forker)
+	return ok && (helper || f.CanFork(Launch{AgentKind: kind, Command: command}))
 }
 
 func IsBareClaude(command string) bool {
@@ -393,13 +400,19 @@ func mcpPermissions(settings map[string]any, ask, deny []string) {
 }
 
 func postCommand(event string) string {
-	if event == HookPermissionRequest {
+	switch event {
+	case HookPermissionRequest:
 		return `curl -sf -m ` + strconv.Itoa(int(AskWait/time.Second)) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null`
-	}
-	if event == HookUserPromptSubmit {
-		return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in *'"decision"'*) printf '%s' "$__bento_out";; esac`
+	case HookUserPromptSubmit:
+		return decisionCommand(event, "decision")
+	case HookPreToolUse:
+		return decisionCommand(event, "permissionDecision")
 	}
 	return `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" >/dev/null 2>&1`
+}
+
+func decisionCommand(event, key string) string {
+	return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in *'"` + key + `"'*) printf '%s' "$__bento_out";; esac`
 }
 
 func (l Launch) userStatusLine() string {
@@ -501,6 +514,8 @@ func SkipsPermissions(command string) bool {
 	}
 	return false
 }
+
+func LookPath(fsys files.FS, name string) (string, error) { return lookPath(fsys, name) }
 
 func lookPath(fsys files.FS, name string) (string, error) {
 	for _, dir := range filepath.SplitList(fsys.Getenv("PATH")) {

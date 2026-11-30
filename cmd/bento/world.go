@@ -9,6 +9,7 @@ import (
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/defaultapp"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/app"
@@ -20,7 +21,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/mermaid"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/outside"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/trash"
 	"github.com/ThreeDotsLabs/bento/internal/usage"
@@ -31,6 +34,7 @@ var macFiles files.FS = files.OS{}
 
 func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.World {
 	root := filepath.Dir(statePath)
+	claudeUsage := usage.New(macFiles, agent.ResolveClaude(macFiles))
 	wd := app.World{
 		Root:     root,
 		Git:      git.New(macFiles),
@@ -48,6 +52,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		KeepAwake:           core.KeepAwakeFor(perf.TotalMemory()),
 		StartCodex:          agent.StartCodexBackend,
 		StartController:     agent.StartProviderController,
+		ListOpencodeModels:  agent.ListOpencodeModels,
 		OldHookFiles:        oldHookFiles(),
 		TypedHelper:         typedHelper(),
 		Player:              notify.NewSystemPlayer(macFiles),
@@ -60,7 +65,8 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		ReuseDir:            gitcmd.ReuseDir(),
 		DockBadge:           appicon.Badge,
 		DockBounce:          appicon.Bounce,
-		Usage:               usage.New(macFiles, agent.ResolveClaude(macFiles)),
+		Usage:               claudeUsage,
+		AccountUsage:        claudeUsage,
 		HistoryDir:          filepath.Join(root, "history"),
 		ShellIntegrationDir: filepath.Join(root, "shell-integration"),
 		ScratchDir:          filepath.Join(root, "scratches"),
@@ -72,6 +78,9 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		},
 		OpenFile:             openInEditor,
 		OpenTarget:           openTarget,
+		DefaultApp:           defaultapp.Name,
+		FileManager:          desktop.fileManager(),
+		ShowInFinder:         showInFinder,
 		NotificationSettings: openNotificationSettings,
 		Trash:                trash.System{},
 		DrawDiagram: func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error) {
@@ -99,6 +108,14 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	wd.Accounts.SignInDir = filepath.Join(root, "sign-in")
 	wd.Accounts.ForgetKeychain = func(service string) error { return app.ForgetKeychainItem(wd.Programs, service) }
 	wd.Accounts.APILog = app.NewLineLog(macFiles, app.DefaultAPILogPath(macFiles))
+	passed := outside.NewIDLog(macFiles, filepath.Join(root, outside.IDsFileName))
+	wd.Accounts.PassedOn = passed
+	if dir, err := inspect.ClaudeDir(macFiles); err == nil {
+		wd.OutsideReaders = append(wd.OutsideReaders, outside.NewClaudeReader(macFiles, filepath.Join(dir, "projects"), filepath.Join(root, outside.StateFileName(core.AgentClaude)), passed))
+	}
+	if home := agent.CodexHome(macFiles); home != "" {
+		wd.OutsideReaders = append(wd.OutsideReaders, outside.NewCodexReader(macFiles, filepath.Join(home, "sessions"), filepath.Join(root, outside.StateFileName(core.AgentCodex)), passed))
+	}
 	wd.GitHub.OpenURL = openURL
 	wd.Sandbox.Pasteboard = desktop.pasteboard()
 	wd.Sandbox.AutoMeasure = true

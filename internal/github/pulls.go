@@ -3,6 +3,7 @@ package github
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -231,7 +232,7 @@ const detailQuery = `query($owner:String!,$name:String!,$number:Int!){
       closingIssuesReferences(first:10){nodes{number title url}}
       reviewThreads(first:100){totalCount nodes{id isResolved isOutdated path line startLine originalLine originalStartLine diffSide
         comments(first:100){nodes{id author{login} body createdAt url state}} hunk: comments(first:1){nodes{diffHunk}}}}
-      totalCommentsCount additions deletions changedFiles url viewerCanUpdate
+      totalCommentsCount additions deletions changedFiles url viewerCanUpdate headRef{id}
       squashHeadline: viewerMergeHeadlineText(mergeType:SQUASH) squashBody: viewerMergeBodyText(mergeType:SQUASH)
       mergeHeadline: viewerMergeHeadlineText(mergeType:MERGE) mergeBody: viewerMergeBodyText(mergeType:MERGE)
       mergeCommit{oid statusCheckRollup{contexts(first:100){nodes{__typename
@@ -360,11 +361,12 @@ func (c *Client) PRDetail(ctx context.Context, repo forge.Repo, number int) (for
 						} `json:"hunk"`
 					} `json:"nodes"`
 				} `json:"reviewThreads"`
-				ViewerCanUpdate bool   `json:"viewerCanUpdate"`
-				SquashHeadline  string `json:"squashHeadline"`
-				SquashBody      string `json:"squashBody"`
-				MergeHeadline   string `json:"mergeHeadline"`
-				MergeBody       string `json:"mergeBody"`
+				ViewerCanUpdate bool            `json:"viewerCanUpdate"`
+				HeadRefNode     json.RawMessage `json:"headRef"`
+				SquashHeadline  string          `json:"squashHeadline"`
+				SquashBody      string          `json:"squashBody"`
+				MergeHeadline   string          `json:"mergeHeadline"`
+				MergeBody       string          `json:"mergeBody"`
 				StackFull       *struct {
 					Number  int    `json:"number"`
 					Size    int    `json:"size"`
@@ -439,7 +441,7 @@ func (c *Client) PRDetail(ctx context.Context, repo forge.Repo, number int) (for
 		return forge.Detail{}, err
 	}
 	p := out.Repository.PullRequest
-	d := forge.Detail{PR: p.prNode.toPR(out.Viewer.Login), Body: p.Body, CanUpdate: p.ViewerCanUpdate,
+	d := forge.Detail{PR: p.prNode.toPR(out.Viewer.Login), Body: p.Body, CanUpdate: p.ViewerCanUpdate, HeadGone: p.State == "CLOSED" && string(p.HeadRefNode) == "null",
 		SquashText: forge.CommitText{Headline: p.SquashHeadline, Body: p.SquashBody},
 		MergeText:  forge.CommitText{Headline: p.MergeHeadline, Body: p.MergeBody}}
 	if p.Rollup != nil {

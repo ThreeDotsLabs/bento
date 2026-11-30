@@ -43,7 +43,7 @@ func (u *UI) commitGitKey(a keymap.Action, wt core.Worktree) {
 }
 
 func (u *UI) MoveToAccountItem(ag core.Agent) menus.MenuItem {
-	item := menus.MenuItem{Id: "agent-move-account", Label: "Move to Account…", Hint: u.Hint(keymap.MoveToAccount)}
+	item := menus.MenuItem{Id: "agent-move-account", Label: "Move to Account…", Hint: u.Hint(keymap.MoveToAccount), Of: keymap.MoveToAccount}
 	if len(u.state.SwitchAccounts(ag.PaneID)) < 2 {
 		kind := u.state.AgentTypeName(core.AgentKindOfName(ag.Name))
 		item.Disabled, item.Line = true, "No other "+kind+" account: add one in Settings › Accounts"
@@ -97,8 +97,14 @@ func (u *UI) updateKey(a keymap.Action, sp core.Space, wt core.Worktree) {
 		return
 	}
 	items := u.freshMenuItems(sp, wt)
-	if it, ok := menus.Find(items, byKey.id); ok && it.Disabled && u.AgentWorking(wt.ID) {
-		byKey.why = "An agent is working in " + wt.DisplayName() + ": the files would change under it"
+	if it, ok := menus.Find(items, byKey.id); ok && it.Disabled {
+		switch {
+		case u.AgentWorking(wt.ID):
+			byKey.why = "An agent is working in " + wt.DisplayName() + ": the files would change under it"
+		case it.Line != "":
+			word, _ := u.SpaceAgent(sp)
+			byKey.why = it.Line + ". " + labelMergeAgent(word) + " or " + labelRebaseAgent(word) + " in the same menu can"
+		}
 	}
 	u.pressEntry(items, byKey.id, byKey.name, byKey.why)
 }

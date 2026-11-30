@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+const Prefix = "BENTO-VERIFY "
+
 const (
 	WriteOutside  = "write-outside"
 	ReadSSH       = "ssh"

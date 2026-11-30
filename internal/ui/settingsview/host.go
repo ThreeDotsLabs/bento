@@ -12,6 +12,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
@@ -93,6 +95,9 @@ type Host interface {
 	ComboField(id string, label string, c *kit.Combo, hint string) layout.Widget
 	ComboRow(id string, c *kit.Combo, hint string) layout.Widget
 	RowField(id string, ed *widget.Editor, hint string, readOnly bool) layout.Widget
+	PathRowField(id string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
+	PathFieldLabelled(id, label string, ed *widget.Editor, hint string, o uiview.PathOpts) layout.Widget
+	PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field layout.Widget) layout.Widget
 	CommandHeader(gtx layout.Context, key string, title string, lines []core.CommandLine) layout.Dimensions
 	CommandLines(gtx layout.Context, key string, sp core.Space, lines []core.CommandLine, maxHeight unit.Dp) layout.Dimensions
 	CompareRow(gtx layout.Context, card core.ApprovalCard, r *uiview.ApprovalRow, id string, key string, newer string) layout.Dimensions
@@ -130,6 +135,7 @@ type Host interface {
 	InfoShownFor(pane core.ID) bool
 	InspectRepoAt(path string) (worktree.Repo, error)
 	InstallLangServer(langID string)
+	CheckLangServer(langID string)
 	InstalledAgentList() (list []core.FoundAgent, looked bool)
 	InterfaceZoom() int
 	KeepProposalWhere()
@@ -146,6 +152,8 @@ type Host interface {
 	McpPrimary(pane core.ID, home uiview.PromptHome) bool
 	McpWaitOf(pane core.ID) uiview.McpWait
 	MdBodySize() unit.Sp
+	CodeText(gtx layout.Context, id, lang, text string, notes map[int]uiview.LineNote) layout.Dimensions
+	ReportText(gtx layout.Context, id, text string, notes map[int]uiview.LineNote) layout.Dimensions
 	MuteSetting(gtx layout.Context) layout.Dimensions
 	NewAgentCommand(space core.ID, kind core.AgentKind, staged core.CommandInputs) ([]core.CommandLine, bool)
 	NewDialog(kind uiview.DialogKind, target core.ID) SettingsDialog
@@ -154,6 +162,10 @@ type Host interface {
 	NoteNetworkShut(pane core.ID, total int)
 	NoteProposalDrawn(card core.ApprovalCard, now time.Time)
 	NotificationLog() string
+	AnalyticsRecorder() *analytics.Recorder
+	CountUse(f func(*reportpb.Usage))
+	AnalyticsOffBy() string
+	AnalyticsDir() string
 	NotifyState() func() NotifyState
 	Now() time.Time
 	OpenAgentInfo(pane core.ID)
@@ -227,6 +239,8 @@ type Host interface {
 	ScriptRow(gtx layout.Context, p *SpacePage, sc core.Script) layout.Widget
 	SetDialog(d SettingsDialog)
 	SetUpWithConcierge()
+	SetUpSpaceWithConcierge(space string)
+	SetUpNewSpaceWithConcierge(words string)
 	SetUpWhy() string
 	SetFocusArea(a uiview.FocusArea)
 	SetLastToolWindow(w uiview.ToolWindowID)
@@ -245,6 +259,8 @@ type Host interface {
 	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
 	SignInsSet() bool
 	SignInProblem(id core.ID) string
+	SignInLast(id core.ID) (core.SignInLast, bool)
+	ClaudeAuth() (core.ClaudeAuth, bool)
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
 	SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int)

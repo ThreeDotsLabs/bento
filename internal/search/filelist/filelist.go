@@ -155,15 +155,13 @@ func split(out []byte) []string {
 }
 
 func (l *List) git(ctx context.Context, stdin []byte, args ...string) ([]byte, error) {
-	cmd := gitcmd.CommandContext(l.fsys, ctx, l.root, args...)
+	cmd := gitcmd.Spawn(l.fsys, l.root, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, stderr, err := cmd.OutputContext(ctx)
 	if err != nil {
-		return out, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), l.root, err, strings.TrimSpace(stderr.String()))
+		return out, fmt.Errorf("git %s in %s: %w: %s", strings.Join(args, " "), l.root, err, strings.TrimSpace(string(stderr)))
 	}
 	return out, nil
 }

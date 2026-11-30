@@ -45,6 +45,8 @@ func (u *WindowView) OpenCommandSetting(sp core.Space, setting string) {
 		u.OpenSpaceMCP(sp)
 	case core.CommandFromAccounts:
 		u.OpenSettingsAt(uiview.PageAccounts)
+	case core.CommandFromAnalytics:
+		u.OpenSettingsAt(uiview.PageAnalytics)
 	}
 }
 

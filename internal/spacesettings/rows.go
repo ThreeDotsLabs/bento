@@ -15,6 +15,18 @@ const (
 	ThisMac
 )
 
+func (s Source) Pill() string {
+	switch s {
+	case Team:
+		return "team"
+	case You, ThisMac:
+		return "local"
+	}
+	return "Default"
+}
+
+const BentoPillTip = "Kept by bento on this Mac, in no file"
+
 func (s Source) Tag() string {
 	switch s {
 	case Team:
@@ -158,7 +170,7 @@ var Rows = []Row{
 	{Key: "sandbox.image.args.*", Label: "Build argument", Help: "A value the image is built with, or a command on your Mac whose answer it is.", Files: InFiles, Effect: NewAgents, change: script},
 	{Key: "sandbox.agent", Label: "Command inside (older)", Help: "The agent's command inside the sandbox, over Command: can only be removed.", Files: InFiles, Effect: NewAgents, change: script},
 	{Key: "sandbox.env.*", Label: "Variable", Help: "A variable the agents get; from-mac passes your Mac's.", Files: InFiles, Effect: NewAgents, change: grows},
-	{Key: "sandbox.caches.*", Label: "Cache", Help: "Where a package cache lives: per space, shared, or your Mac's own folder.", Files: InFiles, Effect: NewAgents, change: cache},
+	{Key: "sandbox.caches.*", Label: "Cache", Help: "Where a package cache lives (Go, npm, pnpm, Yarn, uv, Poetry, pip, Maven, Gradle, NuGet, Composer, SwiftPM): per space, shared, with your Mac's downloads read-only, or your Mac's own folder.", Files: InFiles, Effect: NewAgents, change: cache},
 	{Key: "sandbox.built-inside", Label: "Folders built inside", Help: "Folders of the worktree kept in the sandbox, not shared with your Mac.", Files: InFiles, Effect: NewAgents, change: neutral},
 	{Key: "sandbox.folders.*", Label: "Extra folder", Help: "A folder of your Mac the agents see, read-only or writable.", Files: InFiles, Effect: NewAgents, change: grows},
 	{Key: "sandbox.secrets.*", Label: "Secret", Help: "A secret the agents get, and the command on your Mac that gets it.", Files: InFiles, Effect: NewAgents, change: script},

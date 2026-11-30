@@ -47,7 +47,10 @@ func (p *accountsPage) offerOf(word string) *widget.Bool {
 }
 
 func (p *accountsPage) notOffered(types []core.AgentType) []string {
-	words := []string{string(core.AgentClaude), string(core.AgentCodex)}
+	var words []string
+	for _, k := range core.BuiltInAgents {
+		words = append(words, string(k))
+	}
 	for _, t := range types {
 		words = append(words, t.Command)
 	}
@@ -60,10 +63,13 @@ func (p *accountsPage) notOffered(types []core.AgentType) []string {
 	return out
 }
 
-var installLines = map[string]string{
-	string(core.AgentClaude): "npm install -g @anthropic-ai/claude-code",
-	string(core.AgentCodex):  "npm install -g @openai/codex",
-}
+var installLines = func() map[string]string {
+	out := map[string]string{}
+	for _, k := range core.BuiltInAgents {
+		out[string(k)] = core.AgentInstallLine(string(k))
+	}
+	return out
+}()
 
 func (u *SettingsView) agentFound(gtx layout.Context, word string) layout.Dimensions {
 	p := &u.Settings.acc
@@ -182,7 +188,11 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 							layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, command).Layout),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								what := "bento's suggestions · meter"
-								if command != string(core.AgentClaude) && command != string(core.AgentCodex) {
+								switch {
+								case core.AgentRunsInSandbox(command):
+								case core.AgentRunsIn(command, core.SandboxMac):
+									what += " · the Mac sandbox; Docker and the VM planned"
+								default:
 									what += " · no sandbox yet (planned)"
 								}
 								return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what).Layout)
@@ -195,7 +205,10 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 			})
 		})
 	}
-	rows := []layout.FlexChild{builtIn("Claude Code", "claude"), builtIn("Codex", "codex")}
+	var rows []layout.FlexChild
+	for _, k := range core.BuiltInAgents {
+		rows = append(rows, builtIn(k.Display(), string(k)))
+	}
 	for i := range p.typeRows {
 		r := &p.typeRows[i]
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

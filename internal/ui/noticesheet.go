@@ -1,16 +1,21 @@
 package ui
 
 import (
+	"cmp"
+	"image"
 	"strconv"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
@@ -117,6 +122,9 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 			}
 		}
 	}
+	if r.Line != "" {
+		r.LineWords = u.noticeWords(n, r.ID+":line", r.Line, cmp.Or(n.Body, r.Line), theme.FontUI, theme.TextSizeNote)
+	}
 	guarded := b.Guarded(&u.ShipView, gtx, n)
 	dims, press := b.Line.Layout(u.MenusOf(), gtx, &r)
 	if guarded {
@@ -197,6 +205,22 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 		u.AskForcePush(ask, core.DismissNotice{ID: n.ID})
 		return
 	}
+	if ask, ok := a.Cmd.(core.AskMergeWithAgent); ok {
+		for _, sp := range u.state.Spaces {
+			for _, wt := range sp.Worktrees {
+				if wt.ID != ask.WorktreeID {
+					continue
+				}
+				f, _ := u.FreshnessOf(wt.ID)
+				ref := f.Ref
+				if ref == "" {
+					ref = "origin/main"
+				}
+				u.mergeWithAgent(sp, wt, ref, ask.Rebase)
+			}
+		}
+		return
+	}
 	if _, ok := a.Cmd.(core.AskRemove); ok {
 		u.sink.Push(a.Cmd)
 		return
@@ -229,6 +253,20 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	body, foot := noticeFoot(n)
 	if a.Reason == "" {
 		a.Fact = strings.TrimSpace(body + "\n" + foot)
+	}
+	switch {
+	case a.Reason != "":
+		face, size := theme.FontUI, theme.TextSize
+		if a.ReasonMono {
+			face, size = theme.FontMono, theme.TextSizeMono
+		}
+		shown := "“" + a.Reason + "”"
+		if a.By != "" {
+			shown += " · " + a.By
+		}
+		a.Words = u.noticeWords(n, a.ID+":reason", shown, a.Reason, face, size)
+	case a.Fact != "":
+		a.Words = u.noticeWords(n, a.ID+":reason", a.Fact, a.Fact, theme.FontUI, theme.TextSize)
 	}
 	for i, r := range n.Rows {
 		a.Rows = append(a.Rows, asksheet.Row{ID: "r" + itoa(i), Kind: r.Kind, KindLost: r.Lost, Value: r.Value, Mono: r.Mono})
@@ -404,14 +442,25 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 	switch lookOf(n) {
 	case lookLine:
 		return asksheet.ResultFrame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return u.noticeLine(gtx, n, b) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.TextButton(gtx, &b.Close, "notice-close:"+string(n.ID), "×")
-					})
-				}),
-			)
+			xgtx := gtx
+			xgtx.Constraints.Min = image.Point{}
+			m := op.Record(gtx.Ops)
+			x := layout.Inset{Left: 6}.Layout(xgtx, func(gtx layout.Context) layout.Dimensions {
+				return u.TextButton(gtx, &b.Close, "notice-close:"+string(n.ID), "×")
+			})
+			closeCall := m.Stop()
+			lgtx := gtx
+			lgtx.Constraints.Max.X = max(gtx.Constraints.Max.X-x.Size.X, 0)
+			lgtx.Constraints.Min.X = lgtx.Constraints.Max.X
+			line := u.noticeLine(lgtx, n, b)
+			y := 0
+			if line.Size.Y <= gtx.Dp(shortLine) {
+				y = max((line.Size.Y-x.Size.Y)/2, 0)
+			}
+			st := op.Offset(image.Pt(line.Size.X, y)).Push(gtx.Ops)
+			closeCall.Add(gtx.Ops)
+			st.Pop()
+			return layout.Dimensions{Size: image.Pt(line.Size.X+x.Size.X, max(line.Size.Y, y+x.Size.Y))}
 		}))
 	case lookSheet:
 		return asksheet.Frame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
@@ -422,6 +471,8 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 		return u.notice(gtx, n)
 	}))
 }
+
+const shortLine = unit.Dp(48)
 
 func noticeLookWidth(gtx layout.Context, n core.Notice, own int) int {
 	switch lookOf(n) {

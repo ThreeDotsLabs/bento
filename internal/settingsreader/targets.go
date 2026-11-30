@@ -24,7 +24,7 @@ func n(alts ...[]string) [][]string { return alts }
 
 func l(cs ...string) []string { return cs }
 
-var targets = withVocab(append(appTargets(), spaceTargets()...))
+var targets = withVocab(append(append(appTargets(), languageTargets()...), spaceTargets()...))
 
 func appTargets() []target {
 	fontSize := func(key, area string, base float64) target {
@@ -127,9 +127,6 @@ func appTargets() []target {
 		sw("editor.inline_blame", n(l("blame")), l("editor", "lines", "git"), true),
 		{key: "editor.usages_popup", kind: vSwitch, need: n(l("usages")), also: l("editor", "popup", "panel"), on: l("popup"), off: l("panel")},
 		{key: "editor.find_panel", kind: vSwitch, need: n(l("find in files")), also: l("panel", "dialog", "editor"), on: l("panel"), off: l("dialog")},
-		{key: "editor.language_servers.go", kind: vSwitch, need: n(l("gopls"), l("server", "tool go")), also: l("editor", "server", "tool go"), bare: true},
-		{key: "editor.language_servers.typescript", kind: vSwitch, need: n(l("vtsls"), l("server", "typescript")), also: l("editor", "server", "typescript"), bare: true},
-		{key: "editor.language_servers.rust", kind: vSwitch, need: n(l("rust-analyzer"), l("server", "tool rust")), also: l("editor", "server", "tool rust"), bare: true},
 		sw("editor.vim", n(l("vim")), l("editor"), true),
 		sw("editor.vim_yanks_only", n(l("yank")), l("vim", "clipboard", "delete", "copy"), true),
 		{key: "editor.vim_hints_off", kind: vSwitch, need: n(l("vim", "hints"), l("hints")), also: l("vim", "editor"), on: l("hide", "off"), off: l("show", "on")},
@@ -174,6 +171,7 @@ func appTargets() []target {
 		{key: "spaces.hide_no_agents", kind: vSwitch, need: n(l("no agents")), also: l("worktree"), on: l("hide"), off: l("show")},
 		{key: "worktrees.fetch_main", kind: vSwitch, need: n(l("fetch")), also: l("main", "background", "git"), on: l("fetch"), bare: true},
 		{key: "worktrees.merge_prompt", kind: vText, need: n(l("merge", "prompt")), also: l("agent", "main")},
+		{key: "worktrees.rebase_prompt", kind: vText, need: n(l("rebase", "prompt")), also: l("agent", "main")},
 		sw("worktrees.uncommitted_count", n(l("uncommitted")), l("file", "files", "count", "worktree"), true),
 		{key: "worktrees.uncommitted_hide_working", kind: vSwitch, need: n(l("uncommitted", "working")), also: l("file", "files", "count", "agent", "worktree"), on: l("hide"), off: l("show")},
 		sw("worktrees.remove_in_background", n(l("remove", "background"), l("delete", "background")), l("worktree", "file", "files"), true),

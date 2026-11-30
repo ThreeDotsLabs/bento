@@ -374,6 +374,10 @@ type window struct {
 	// cmdKeys is for storing the current key event while
 	// waiting for a doCommandBySelector.
 	cmdKeys cmdKeys
+	// bento: inCmdChord is set while macOS interprets a key pressed with
+	// ⌘; text it inserts meanwhile is the layout's, not typed (BENTO.md,
+	// Command chords on every layout).
+	inCmdChord bool
 }
 
 type cmdKeys struct {
@@ -595,7 +599,19 @@ func gio_onKeys(h C.uintptr_t, event C.CFTypeRef, cstr C.CFTypeRef, ti C.double,
 		w.cmdKeys.eventStr = str
 		w.cmdKeys.eventMods = kmods
 		w.cmdKeys.eventRepeat = bool(repeat)
+		w.inCmdChord = kmods.Contain(key.ModCommand)
 		C.interpretKeyEvents(w.view, event)
+		w.inCmdChord = false
+		if kmods.Contain(key.ModCommand) && w.cmdKeys.eventStr != "" {
+			// bento: macOS called no doCommandBySelector for this chord
+			// (Polish Pro's ⌥⌘ chords): deliver it as one would have
+			// (BENTO.md, Command chords on every layout).
+			ev := w.cmdKeys
+			w.cmdKeys = cmdKeys{}
+			for _, ke := range cmdKeyEvents(ev) {
+				w.processEvent(ke)
+			}
+		}
 	}
 	for _, k := range str {
 		if n, ok := convertKey(k); ok {
@@ -628,6 +644,16 @@ func gio_onCommandBySelector(h C.uintptr_t) C.bool {
 	ev := w.cmdKeys
 	w.cmdKeys = cmdKeys{}
 	handled := false
+	for _, ke := range cmdKeyEvents(ev) {
+		handled = w.processEvent(ke) || handled
+	}
+	return C.bool(handled)
+}
+
+// cmdKeyEvents are the key presses of a key event macOS interprets as a
+// command: a command key (Backspace, the arrows), or any key with ⌘.
+func cmdKeyEvents(ev cmdKeys) []key.Event {
+	var out []key.Event
 	for _, k := range ev.eventStr {
 		n, ok := convertCommandKey(k)
 		if !ok && ev.eventMods.Contain(key.ModCommand) {
@@ -636,15 +662,14 @@ func gio_onCommandBySelector(h C.uintptr_t) C.bool {
 		if !ok {
 			continue
 		}
-		ke := key.Event{
+		out = append(out, key.Event{
 			Name:      n,
 			Modifiers: ev.eventMods,
 			State:     key.Press,
 			Repeat:    ev.eventRepeat,
-		}
-		handled = w.processEvent(ke) || handled
+		})
 	}
-	return C.bool(handled)
+	return out
 }
 
 //export gio_onFlagsChanged
@@ -677,6 +702,9 @@ func gio_onFlagsChanged(h C.uintptr_t, curMods C.NSUInteger) {
 func gio_onText(h C.uintptr_t, cstr C.CFTypeRef) {
 	str := nsstringToString(cstr)
 	w := windowFor(h)
+	if w.inCmdChord {
+		return
+	}
 	w.w.EditorInsert(str)
 }
 
@@ -875,6 +903,12 @@ func gio_substringForProposedRange(h C.uintptr_t, crng C.NSRange, actual C.NSRan
 func gio_insertText(h C.uintptr_t, cstr C.CFTypeRef, crng C.NSRange) {
 	w := windowFor(h)
 	str := nsstringToString(cstr)
+	if w.inCmdChord {
+		// bento: a ⌘ chord types nothing, whatever the layout puts on
+		// its key with ⌥ (Polish Pro's ⌥C is "ć").
+		w.w.SetComposingRegion(key.Range{Start: -1, End: -1})
+		return
+	}
 	// macOS IME in some cases calls insertText for command keys such as backspace
 	// instead of doCommandBySelector.
 	for _, r := range str {

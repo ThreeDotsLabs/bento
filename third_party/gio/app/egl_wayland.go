@@ -76,6 +76,13 @@ func (c *wlContext) Refresh() error {
 	return nil
 }
 
+// Present asks when the frame is shown before presenting it (bento,
+// window.presenting).
+func (c *wlContext) Present() error {
+	c.win.presenting()
+	return c.Context.Present()
+}
+
 func (c *wlContext) Lock() error {
 	return c.Context.MakeCurrent()
 }

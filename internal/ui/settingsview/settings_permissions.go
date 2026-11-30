@@ -419,10 +419,10 @@ func (u *SettingsView) everywhereRuleRow(r everywhereRow, w *uiview.PermRowW) la
 				note = n
 			}
 		}
-		head := "Set in bento's settings on this Mac"
+		head := "A rule of yours, for every space"
 		switch {
 		case r.rule.Rule != r.saved.Rule:
-			head = "Changed in bento's settings on this Mac"
+			head = "Changed, not saved yet"
 		case note != nil:
 			head = "Set by you, " + note.Where + ", " + note.At.Format("2 Jan")
 		}
@@ -437,7 +437,7 @@ func (u *SettingsView) everywhereRuleRow(r everywhereRow, w *uiview.PermRowW) la
 				})
 			},
 			Word: func(gtx layout.Context) layout.Dimensions {
-				return u.sourceWord(gtx, "word:"+r.id, "perms-tag:"+r.id+":you", "this Mac", func() []menus.MenuItem {
+				return u.sourceWord(gtx, "word:"+r.id, "perms-tag:"+r.id+":you", "", func() []menus.MenuItem {
 					s := &u.Settings.perms
 					rule := r.rule
 					return []menus.MenuItem{
@@ -566,7 +566,7 @@ func (u *SettingsView) folderReadRow(b *PageRows, r core.FolderRead) {
 		s.revoke[k] = c
 	}
 	shown := kit.CmpOr(r.Shown, r.Path)
-	says := "The Concierge (" + u.State().Settings.Concierge.AgentKind().Display() + ") reads " + shown
+	says := "The Concierge (" + u.State().ConciergeKind().Display() + ") reads " + shown
 	line := core.FolderReadWhat + " · " + core.FolderReadWhere(shown) + " · until " + core.FolderReadUntil(shown, filepath.Base(r.Path)) + " · " + core.FolderReadNot
 	id := "settings:perm-folder-read:" + r.Path
 	b.InGroup(func(gtx layout.Context) layout.Dimensions {

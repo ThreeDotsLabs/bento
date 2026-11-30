@@ -48,7 +48,7 @@ func (r *repo) Add(ctx context.Context, w AddWorktree) Op[Event, struct{}] {
 	case w.Branch == "" && w.Base != "":
 		args = append(args, "--detach", w.Path, string(w.Base))
 	case w.New:
-		args = append(args, "-b", w.Branch, w.Path)
+		args = append(args, "--no-track", "-b", w.Branch, w.Path)
 		if w.Base != "" {
 			args = append(args, string(w.Base))
 		}

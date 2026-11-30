@@ -10,7 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 )
 
-const ovSpacesFieldOver = 10
+const SpacesFieldOver = 10
 
 func (u *WindowView) ovSpacesShown() int {
 	n := 0
@@ -102,7 +102,7 @@ func ovTilesHint(agents, shells int, withShells bool) string {
 func (v *OverviewView) SpacesMenu(u *WindowView) []menus.MenuItem {
 	o := &u.State().Overview
 	spaces := u.State().Spaces
-	many := len(spaces) > ovSpacesFieldOver
+	many := len(spaces) > SpacesFieldOver
 	v.spaceMenu.FilterHint = ""
 	if many {
 		v.spaceMenu.FilterHint = "Filter " + kit.Plural(len(spaces), "space", "spaces")

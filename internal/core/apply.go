@@ -45,7 +45,7 @@ func NewState() *State {
 			AgentsGrouped: true,
 			AgentsSort:    SortByRecent,
 		},
-		Settings: Settings{AgentsAskSaid: true},
+		Settings: Settings{AgentsAskSaid: true, NewSpaceAgentMigrated: true},
 	}
 }
 
@@ -61,6 +61,7 @@ func ApplyAt(s *State, cmd Command, now time.Time) ([]Event, error) {
 	if err := a.apply(cmd); err != nil {
 		return nil, err
 	}
+	a.settleGone()
 	a.settleLoneTicks()
 	a.settleOverview()
 	a.followSeen()
@@ -99,6 +100,12 @@ func (a *applier) apply(cmd Command) error {
 		return a.closeSpace(c)
 	case MoveSpace:
 		return a.moveSpace(c)
+	case MoveWorktree:
+		return a.moveWorktree(c)
+	case PlaceWorktrees:
+		return a.placeWorktrees(c)
+	case OrderWorktrees:
+		return a.orderWorktrees(c)
 	case ToggleSpaceCollapsed:
 		sp := a.s.space(c.ID)
 		if sp == nil {
@@ -147,6 +154,9 @@ func (a *applier) apply(cmd Command) error {
 		}
 		if wt.Removing {
 			return ValidationError{"the worktree is being removed"}
+		}
+		if wt.Gone {
+			return ValidationError{goneWhy}
 		}
 		a.openFirstTab(sp.ID, wt, c.Background)
 		return nil
@@ -253,6 +263,9 @@ func (a *applier) apply(cmd Command) error {
 		}
 		if wt.Removing {
 			return ValidationError{"the worktree is being removed"}
+		}
+		if wt.Gone {
+			return ValidationError{goneWhy}
 		}
 		kind := c.Kind
 		if kind == "" {
@@ -587,7 +600,7 @@ func (a *applier) apply(cmd Command) error {
 		if strings.TrimSpace(c.Target) == "" {
 			return ValidationError{"nothing to open"}
 		}
-		a.emit(OpenLinkRequested{PaneID: c.PaneID, Target: c.Target, Kind: c.Kind})
+		a.emit(OpenLinkRequested{PaneID: c.PaneID, Target: c.Target, Kind: c.Kind, System: c.System})
 		return nil
 	case RenamePane:
 		return a.renamePane(c)
@@ -601,6 +614,14 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case SetAgentsSaid:
 		a.s.Sidebar.AgentsHideSaid = c.Hide
+		a.emit(SettingsChanged{})
+		return nil
+	case SetAgentsHideIdle:
+		a.s.Sidebar.AgentsHideIdle = c.On
+		a.emit(SettingsChanged{})
+		return nil
+	case SetAgentsHideWorking:
+		a.s.Sidebar.AgentsHideWorking = c.On
 		a.emit(SettingsChanged{})
 		return nil
 	case SetAgentsSort:
@@ -625,6 +646,18 @@ func (a *applier) apply(cmd Command) error {
 		a.s.Sidebar.SpacesHeight = max(c.Height, 0)
 		a.emit(SettingsChanged{})
 		return nil
+	case SetServerDeclined:
+		i := slices.Index(a.s.ServersDeclined, c.Group)
+		switch {
+		case c.Declined && i < 0:
+			a.s.ServersDeclined = append(a.s.ServersDeclined, c.Group)
+		case !c.Declined && i >= 0:
+			a.s.ServersDeclined = slices.Delete(a.s.ServersDeclined, i, i+1)
+		default:
+			return nil
+		}
+		a.emit(SettingsChanged{})
+		return nil
 	case SetShipStepsWidth:
 		if c.Width != 0 {
 			c.Width = min(max(c.Width, MinShipStepsWidth), MaxShipStepsWidth)
@@ -638,6 +671,20 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case SetRightTopHeight:
 		a.s.RightSidebar.TopHeight = max(c.Height, 0)
+		a.emit(SettingsChanged{})
+		return nil
+	case SetBottomRowHeight:
+		if c.Share < 0 || c.Share > MaxBottomRowShare {
+			return ValidationError{fmt.Sprintf("the bottom row's height is a share from 0 to %d, not %d", MaxBottomRowShare, c.Share)}
+		}
+		a.s.BottomRow.Height = c.Share
+		a.emit(SettingsChanged{})
+		return nil
+	case SetBottomRowSplit:
+		if c.Share < 0 || c.Share > MaxBottomRowShare {
+			return ValidationError{fmt.Sprintf("the bottom row's split is a share from 0 to %d, not %d", MaxBottomRowShare, c.Share)}
+		}
+		a.s.BottomRow.Split = c.Share
 		a.emit(SettingsChanged{})
 		return nil
 	case SetToolWindowLayout:
@@ -786,6 +833,16 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case HideClaudeThemeHint:
 		a.s.Settings.ClaudeThemeHintOff = true
+	case PasteTipSeen:
+		a.s.Settings.PasteTipSeen = true
+		a.emit(SettingsChanged{})
+		return nil
+	case SetAnalytics:
+		a.s.Settings.AnalyticsOff = !c.On
+		a.emit(SettingsChanged{})
+		return nil
+	case SetAskNotToTrack:
+		a.s.Settings.AskNotToTrack = c.On
 		a.emit(SettingsChanged{})
 		return nil
 	case SetNotifications:
@@ -953,6 +1010,8 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case SetAgentName:
 		return a.setAgentName(c)
+	case SetNewSpaceAgent, SetAgentsFound, RecordNewSpaceAgentMigrated:
+		return a.applyNewSpaceAgent(cmd)
 	case SetAgentsOffered:
 		return a.setAgentsOffered(c)
 	case AgentSetInfo:
@@ -1094,6 +1153,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyUsageTokens(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyUsageOutside(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyUsageRecord(cmd); !errors.Is(err, ErrUnknownCommand) {
@@ -1419,7 +1481,8 @@ func (a *applier) newWorktree(c NewWorktree) error {
 		first.Base = sp.Worktrees[0].Branch
 	}
 	a.s.FirstTabs[firstTabKey(sp.ID, branch)] = first
-	a.emit(WorktreeRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
+	a.emit(WorktreeRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: base, PullRequest: c.PullRequest, Remote: remote, Repo: strings.TrimSpace(c.Repo),
+		Head: strings.TrimSpace(c.Head), HeadRepo: strings.TrimSpace(c.HeadRepo), Existing: c.Existing, Tab: c.Tab, Prompt: strings.TrimSpace(c.Prompt), Images: ImagesIn(c.Prompt, c.Images),
 		Effort: c.Effort, Agent: strings.TrimSpace(c.Agent), Model: c.Model, Parent: c.Parent, FromDefault: c.FromDefault, Background: c.Background, NoTab: c.NoTab})
 	return nil
 }
@@ -1453,7 +1516,7 @@ func (a *applier) checkStartPicks(sp *Space, c NewWorktree) error {
 	if strings.ContainsAny(agent, " \t/") {
 		return ValidationError{fmt.Sprintf("%q is not the word of an agent's program", agent)}
 	}
-	if sp.Sandbox.On() && !AgentRunsInSandbox(agent) {
+	if sp.Sandbox.On() && !AgentRunsIn(agent, sp.Sandbox.Type) {
 		return ValidationError{AgentRefusedInSandbox(a.s.AgentNameOf(agent), sp.Sandbox.Type.Name())}
 	}
 	return nil
@@ -1491,7 +1554,13 @@ func (a *applier) importWorktrees(c ImportWorktrees) error {
 				wt.Name = wt.Branch
 			}
 			wt.Path, wt.Branch = f.Path, f.Branch
+			wt.Gone = false
 			unmatched[f.Path] = false
+			kept = append(kept, wt)
+			continue
+		}
+		if c.By != ImportAtStart && (wt.Removing || len(wt.Tabs) > 0) {
+			wt.Gone = wt.Gone || !wt.Removing
 			kept = append(kept, wt)
 			continue
 		}
@@ -1507,6 +1576,9 @@ func (a *applier) importWorktrees(c ImportWorktrees) error {
 	madeForConversation := false
 	for _, f := range c.Found {
 		if !unmatched[f.Path] {
+			continue
+		}
+		if c.By == ImportByWatch && a.bentoOwns(sp.ID, f) {
 			continue
 		}
 		wt := a.addWorktree(sp, f.Branch, f.Path)
@@ -1657,7 +1729,8 @@ func (a *applier) addWorktree(sp *Space, branch, path string) *Worktree {
 func (a *applier) openTab(wt *Worktree, title string, kind PaneKind, command string, background bool) {
 	renamed := title != ""
 	if title == "" && kind == PaneAgent && a.s.Settings.FixedAgentTitles {
-		title = "claude"
+		sp, _ := a.s.worktree(wt.ID)
+		title = a.s.newAgentName(sp, command)
 	} else if title == "" {
 		title = strconv.Itoa(nextTabNumber(wt.Tabs))
 	}
@@ -1706,7 +1779,8 @@ func (a *applier) newPane(sp *Space, wt *Worktree, tabID ID, kind PaneKind, comm
 	}
 	switch kind {
 	case PaneAgent:
-		pane.Name = "claude"
+		name := a.s.newAgentName(sp, pane.Command)
+		pane.Name = name
 		pane.SessionID = sessionID
 		if sessionID == "" {
 			pane.SessionID = NewSessionID()
@@ -1715,7 +1789,7 @@ func (a *applier) newPane(sp *Space, wt *Worktree, tabID ID, kind PaneKind, comm
 		}
 		ag := Agent{
 			ID:          a.s.newID("ag"),
-			Name:        "claude",
+			Name:        name,
 			SpaceID:     sp.ID,
 			WorktreeID:  wt.ID,
 			TabID:       tabID,
@@ -2241,7 +2315,7 @@ func (a *applier) setToolWindowLayout(c SetToolWindowLayout) error {
 		switch {
 		case strings.TrimSpace(p.Window) == "":
 			return ValidationError{"a tool window needs its key"}
-		case !slices.Contains([]string{DockLeftTop, DockLeftBottom, DockRightTop, DockRightBottom}, p.Dock):
+		case !slices.Contains(Docks, p.Dock):
 			return ValidationError{"unknown dock " + p.Dock}
 		case seen[p.Window]:
 			continue

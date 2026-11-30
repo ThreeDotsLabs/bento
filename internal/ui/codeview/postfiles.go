@@ -113,11 +113,12 @@ func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview
 		r := e.Open()
 		b, err := io.ReadAll(r)
 		_ = r.Close()
+		text := string(b)
 		switch {
-		case err == nil && len(b) > 0:
-			ed.Insert(string(b))
-		case err == nil && u.Pulls() != nil:
-			u.Pulls().PasteAttachment(func(paths []string, fromClipboard bool, problem string) {
+		case err != nil:
+		case u.Pulls() != nil && (text == "" || core.NamesPictures(text)):
+			typeText := func() { ed.Insert(text) }
+			u.Pulls().PasteAttachment(text, func(paths []string, fromClipboard bool, problem string) {
 				wp.Problem = problem
 				for _, p := range paths {
 					name := core.PastedName(p, fromClipboard, func(n string) bool {
@@ -126,7 +127,9 @@ func (u *CodeView) GithubPaste(gtx layout.Context, ed *widget.Editor, wp *uiview
 					wp.Files = append(wp.Files, core.PostedFile{Name: name, Path: p})
 					ed.Insert(pastedText(name))
 				}
-			})
+			}, typeText)
+		default:
+			ed.Insert(text)
 		}
 	}
 }

@@ -24,20 +24,21 @@ const (
 const DefaultBehindAbove = 10
 
 type FreshnessSettings struct {
-	Behind           BehindMode    `json:"behind,omitempty"`
-	Above            int           `json:"above,omitempty"`
-	Merged           MergedMode    `json:"merged,omitempty"`
-	FetchOff         bool          `json:"fetchOff,omitempty"`
-	ShowAhead        bool          `json:"showAhead,omitempty"`
-	HintDone         bool          `json:"hintDone,omitempty"`
-	DirtyOff         bool          `json:"dirtyOff,omitempty"`
-	DirtyHideWorking bool          `json:"dirtyHideWorking,omitempty"`
-	PRSlim           bool          `json:"prSlim,omitempty"`
-	DirtyHintDone    bool          `json:"dirtyHintDone,omitempty"`
-	PRSuggest        PRSuggestMode `json:"prSuggest,omitempty"`
-	HideMerged       bool          `json:"hideMerged,omitempty"`
-	HideNoAgents     bool          `json:"hideNoAgents,omitempty"`
-	MergeAgentPrompt string        `json:"mergeAgentPrompt,omitempty"`
+	Behind            BehindMode    `json:"behind,omitempty"`
+	Above             int           `json:"above,omitempty"`
+	Merged            MergedMode    `json:"merged,omitempty"`
+	FetchOff          bool          `json:"fetchOff,omitempty"`
+	ShowAhead         bool          `json:"showAhead,omitempty"`
+	HintDone          bool          `json:"hintDone,omitempty"`
+	DirtyOff          bool          `json:"dirtyOff,omitempty"`
+	DirtyHideWorking  bool          `json:"dirtyHideWorking,omitempty"`
+	PRSlim            bool          `json:"prSlim,omitempty"`
+	DirtyHintDone     bool          `json:"dirtyHintDone,omitempty"`
+	PRSuggest         PRSuggestMode `json:"prSuggest,omitempty"`
+	HideMerged        bool          `json:"hideMerged,omitempty"`
+	HideNoAgents      bool          `json:"hideNoAgents,omitempty"`
+	MergeAgentPrompt  string        `json:"mergeAgentPrompt,omitempty"`
+	RebaseAgentPrompt string        `json:"rebaseAgentPrompt,omitempty"`
 }
 
 func (f FreshnessSettings) ShowsDirty() bool { return !f.DirtyOff }
@@ -152,9 +153,16 @@ type (
 		How        UpdateHow
 		Background bool
 	}
-	MergeWithAgent struct{ WorktreeID ID }
-	AbortUpdate    struct{ WorktreeID ID }
-	UndoUpdate     struct {
+	MergeWithAgent struct {
+		WorktreeID ID
+		Rebase     bool
+	}
+	AskMergeWithAgent struct {
+		WorktreeID ID
+		Rebase     bool
+	}
+	AbortUpdate struct{ WorktreeID ID }
+	UndoUpdate  struct {
 		WorktreeID    ID
 		Before, After string
 	}
@@ -165,6 +173,7 @@ func (DismissFreshnessHint) isCommand() {}
 func (FetchMain) isCommand()            {}
 func (UpdateFromMain) isCommand()       {}
 func (MergeWithAgent) isCommand()       {}
+func (AskMergeWithAgent) isCommand()    {}
 func (AbortUpdate) isCommand()          {}
 func (UndoUpdate) isCommand()           {}
 
@@ -176,7 +185,10 @@ type UpdateFromMainRequested struct {
 	Background bool
 }
 
-type MergeWithAgentRequested struct{ WorktreeID ID }
+type MergeWithAgentRequested struct {
+	WorktreeID ID
+	Rebase     bool
+}
 
 type UpdateAbortRequested struct{ WorktreeID ID }
 
@@ -271,6 +283,8 @@ func (a *applier) applyFreshness(cmd Command) error {
 		}
 		a.emit(MergeWithAgentRequested(c))
 		return nil
+	case AskMergeWithAgent:
+		return ValidationError{"merge with an agent is confirmed in the view"}
 	case AbortUpdate:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}

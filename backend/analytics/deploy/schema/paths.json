@@ -1,0 +1,10 @@
+[
+  {
+    "name": "version",
+    "type": "STRING"
+  },
+  {
+    "name": "path",
+    "type": "STRING"
+  }
+]

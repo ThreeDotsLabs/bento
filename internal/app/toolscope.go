@@ -224,7 +224,10 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 			return errors.New("the worktree is gone")
 		}
 		return a.canWrite(sc, wt)
-	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR:
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR, core.KindRunCI, core.KindUpdateIssue, core.KindOpenIssue:
+		if p["space"] == "" && p[core.ParamRepo] != "" {
+			return nil
+		}
 		_, err := space(p["space"])
 		return err
 	case core.KindRollback, core.KindTrackFiles, core.KindUpdateWorktree, core.KindRewriteCommits:

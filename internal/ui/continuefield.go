@@ -58,7 +58,11 @@ func (u *UI) continueWhy(pane core.ID) string {
 	if why == "" && ok {
 		why = u.continueLaunchWhy(sp, p, cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)))
 	}
-	for _, name := range []string{ag.Name, wt.DisplayName(), sp.Name} {
+	return whySentence(why, ag.Name, wt.DisplayName(), sp.Name)
+}
+
+func whySentence(why string, names ...string) string {
+	for _, name := range names {
 		if name != "" && (strings.HasPrefix(why, name+" ") || strings.HasPrefix(why, name+"'s ")) {
 			return why
 		}
@@ -67,6 +71,9 @@ func (u *UI) continueWhy(pane core.ID) string {
 }
 
 func (u *UI) continueLaunchWhy(sp core.Space, p core.Pane, kind core.AgentKind) string {
+	if !agent.Forks(kind) {
+		return core.NoForkerWhy(kind)
+	}
 	command := u.SpaceConfigOf(sp, u.now).Agent.Command
 	if p.AgentPick != "" {
 		command = p.AgentPick
@@ -529,6 +536,9 @@ func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	}
 	working := theme.StatusColor(core.Working)
 	v := uiview.SlotView{Strip: "continue:" + string(pane.ID), Accent: working, Icon: u.icons.History, IconInk: working, TextID: "continue-bar", Ink: theme.Text}
+	if pc.Fork {
+		return u.forkBar(pane.ID, agent, pc.Starting, v)
+	}
 	if pc.Starting {
 		v.Loading = true
 		v.Text, v.Note = "A copy of "+agent+" is starting in "+pc.Name+"…", agent+" takes keys again once the copy runs"
@@ -548,6 +558,25 @@ func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 		}},
 	}
 	return v
+}
+
+func (u *UI) forkBar(pane core.ID, agent string, starting bool, v uiview.SlotView) uiview.SlotView {
+	if starting {
+		v.Loading = true
+		v.Text, v.Note = "A fork of "+agent+" is starting…", agent+" takes keys again once the fork runs"
+		return v
+	}
+	v.Text, v.Note = ForkBarWords(agent), "with this conversation · "+agent+" here stays"
+	v.Actions = []uiview.StripAction{
+		{Id: "continue-bar-cancel", Label: "Cancel", Tip: "No fork starts; " + agent + " goes on as it is", Do: func() {
+			u.sink.Push(core.CancelContinue{PaneID: pane})
+		}},
+	}
+	return v
+}
+
+func ForkBarWords(agent string) string {
+	return "A fork opens in a new tab when " + agent + "'s turn ends"
 }
 
 func continueBarWords(agent, worktree string) string {

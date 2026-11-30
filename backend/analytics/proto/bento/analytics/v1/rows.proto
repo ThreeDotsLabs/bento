@@ -1,0 +1,50 @@
+// The rows the server appends to BigQuery with the Storage Write API. A
+// field's name is its column's (deploy/schema/<table>.json); proto2 so
+// that an unset field is NULL.
+syntax = "proto2";
+
+package bento.analytics.v1;
+
+option go_package = "github.com/ThreeDotsLabs/bento/backend/analytics/internal/rowpb";
+
+// ReportRow is a row of the reports table: one report.
+message ReportRow {
+  // Day is the DATE the server received the report, as days since
+  // 1970-01-01 in UTC.
+  optional int32 day = 1;
+  // ReceivedAt and SentAt are TIMESTAMPs, in microseconds since the epoch.
+  optional int64 received_at = 2;
+  optional int64 sent_at = 3;
+  // InstallId is the install id's 16 bytes in hex.
+  optional string install_id = 4;
+  // LaunchId is the launch id in hex, 16 digits.
+  optional string launch_id = 5;
+  optional int64 part = 6;
+  // Trigger and Os are the names of the enum values, TRIGGER_QUIT.
+  optional string trigger = 7;
+  // Version is bento's version, 0.15.0.
+  optional string version = 8;
+  optional string os = 9;
+  // Country is the two letters Cloudflare put in Bento-Country.
+  optional string country = 10;
+  // Report is the JSON of the report's fields 8 to 19.
+  optional string report = 11;
+  repeated Counter counters = 12;
+  // Raw is the report as bento sent it, without the fields its format
+  // doesn't name; a report kept raw, as sent.
+  optional bytes raw = 13;
+}
+
+// Counter is one counter of a report.
+message Counter {
+  // Actor is X of a top-level field named by_X, unset for the others.
+  optional string actor = 1;
+  optional string path = 2;
+  optional int64 n = 3;
+}
+
+// PathRow is a row of the paths table: a counter a version can send.
+message PathRow {
+  optional string version = 1;
+  optional string path = 2;
+}

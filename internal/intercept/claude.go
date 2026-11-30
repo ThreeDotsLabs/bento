@@ -99,6 +99,8 @@ func (w *claudeWatch) Body(p []byte) {
 	w.body = append(w.body, p...)
 }
 
+func (w *claudeWatch) ID() string { return w.r.ID }
+
 func (w *claudeWatch) End(err error) Report {
 	switch {
 	case w.stream:
@@ -123,6 +125,7 @@ func (w *claudeWatch) End(err error) Report {
 			w.r.Unread = note(w.r.Unread, "answer: "+jerr.Error())
 			break
 		}
+		w.r.ID = m.ID
 		w.r.Model = m.Model
 		w.r.Usage = m.Usage.usage()
 		w.r.Complete = true
@@ -148,6 +151,7 @@ func (w *claudeWatch) event(name string, data []byte) {
 			return
 		}
 		w.started = true
+		w.r.ID = e.Message.ID
 		w.r.Model = e.Message.Model
 		w.r.Usage = e.Message.Usage.usage()
 	case "message_delta":
@@ -168,6 +172,7 @@ func (w *claudeWatch) event(name string, data []byte) {
 }
 
 type claudeMessage struct {
+	ID    string      `json:"id"`
 	Model string      `json:"model"`
 	Usage claudeUsage `json:"usage"`
 }

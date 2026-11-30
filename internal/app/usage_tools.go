@@ -18,10 +18,24 @@ import (
 )
 
 type usageWindowOut struct {
-	Name     string    `json:"name"`
-	Percent  float64   `json:"percent"`
-	ResetsAt time.Time `json:"resets_at,omitzero"`
-	Forecast string    `json:"forecast,omitempty"`
+	Name     string           `json:"name"`
+	Percent  float64          `json:"percent"`
+	ResetsAt time.Time        `json:"resets_at,omitzero"`
+	Forecast string           `json:"forecast,omitempty"`
+	Itself   float64          `json:"bento_itself,omitempty"`
+	Outside  *usageOutsideOut `json:"outside_bento,omitempty"`
+	Legacy   float64          `json:"other_before_told_apart,omitempty"`
+}
+
+type usageOutsideOut struct {
+	Percent  float64          `json:"percent"`
+	BySource []usageSourceOut `json:"by_source,omitempty"`
+}
+
+type usageSourceOut struct {
+	Source  string  `json:"source"`
+	About   string  `json:"about,omitempty"`
+	Percent float64 `json:"percent"`
 }
 
 type usageAccountOut struct {
@@ -156,6 +170,9 @@ func (a *App) usageAccountsOut(agents []core.Agent, now time.Time) []usageAccoun
 			if f, ok := a.State.UsageForecast(id, l.Key()); ok && l.Weekly() {
 				w.Forecast = core.ForecastWords(f, l.ResetsAt, now.Location())
 			}
+			if l.Weekly() {
+				a.usageFromOut(&w, acc, l, now)
+			}
 			o.Windows = append(o.Windows, w)
 		}
 		if since, blind := a.State.UsageCantMeasure(id, now); blind && !o.PerToken {
@@ -167,6 +184,26 @@ func (a *App) usageAccountsOut(agents []core.Agent, now time.Time) []usageAccoun
 		out = append(out, o)
 	}
 	return out
+}
+
+func (a *App) usageFromOut(w *usageWindowOut, acc core.Account, l core.UsageLimit, now time.Time) {
+	s := a.State
+	end := l.ResetsAt
+	this := core.SplitUsageWeek(s.UsageHours(acc.ID, end.Add(-7*24*time.Hour), end), l.Key(), end)
+	from := s.UsageFrom(acc.ID, l, this, now)
+	w.Itself, w.Legacy = round1(from.Itself), round1(from.Legacy)
+	if round1(from.Outside) == 0 {
+		return
+	}
+	out := &usageOutsideOut{Percent: round1(from.Outside)}
+	for _, p := range from.Parts {
+		if round1(p.Percent) == 0 {
+			continue
+		}
+		name, about := from.SourceWords(p, acc.Agent, now)
+		out.BySource = append(out.BySource, usageSourceOut{Source: name, About: about, Percent: round1(p.Percent)})
+	}
+	w.Outside = out
 }
 
 func (a *App) usageAgentOut(ag core.Agent, now time.Time) usageAgentOut {

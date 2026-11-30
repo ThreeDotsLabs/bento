@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"image"
 	"strings"
 
@@ -145,6 +146,13 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 	if u.OverviewOpen() {
 		base -= gtx.Dp(windowview.OvHintH)
 	}
+	if u.rowTop > 0 {
+		row := u.rowTop - gtx.Dp(windowview.NoticeEdge)
+		if u.OverviewOpen() {
+			row -= gtx.Dp(windowview.OvHintH)
+		}
+		base = min(base, row)
+	}
 	if sw := &u.Settings.Win; u.SettingsOpen() && !sw.ShownAt.Empty() {
 		base = min(base, sw.ShownAt.Max.Y-sw.FootH-gtx.Dp(windowview.NoticeEdge))
 	}
@@ -164,6 +172,9 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 			}
 			continue
 		}
+		if n.Kind == core.AccountKeyNotice {
+			u.pingsDrawn = append(u.pingsDrawn, n.ID)
+		}
 		w := gtx.Dp(windowview.NoticeWidth)
 		if n.Progress != nil && b.OutputShown(n) || len(n.Actions) > 1 {
 			w = gtx.Dp(windowview.NoticeWideWidth)
@@ -175,14 +186,22 @@ func (u *UI) layoutNotices(gtx layout.Context) {
 			w = gtx.Dp(windowview.NoticeWidestWidth)
 		}
 		w = min(noticeLookWidth(gtx, n, w), max(size.X-2*gtx.Dp(windowview.NoticeEdge), 0))
-		m := op.Record(gtx.Ops)
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, size.Y)}
-		dims := b.Over.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-			return u.noticeLookDraw(gtx, n)
-		})
-		call := m.Stop()
-		if over := b.Over.Hovered(); over != b.Hovered && timed(n) {
+		draw := func() (layout.Dimensions, op.CallOp) {
+			m := op.Record(gtx.Ops)
+			dims := b.Over.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+				return u.noticeLookDraw(gtx, n)
+			})
+			return dims, m.Stop()
+		}
+		u.noticeBoxMax = size.Y / 2
+		dims, call := draw()
+		if room := bottom - gtx.Dp(windowview.NoticeEdge); b.WordsOpen && dims.Size.Y > room {
+			u.noticeBoxMax = max(b.WordsBoxH-(dims.Size.Y-room), gtx.Dp(windowview.NoticeWordsMinH))
+			dims, call = draw()
+		}
+		if over := b.Over.Hovered() || b.WordsOpen; over != b.Hovered && timed(n) {
 			b.Hovered = over
 			u.sink.Push(core.HoverNotice{ID: n.ID, Hover: over, At: gtx.Now})
 		}
@@ -300,15 +319,11 @@ func (u *UI) notice(gtx layout.Context, n core.Notice) layout.Dimensions {
 							return u.LinkedText(gtx, "notice-text:"+string(n.ID), body, n.OpenLabel, &b.Open, "notice-open:"+string(n.ID), theme.TextSizeNote, theme.TextDim)
 						})(gtx)
 					}
-					f := theme.FontUI
-					if running {
-						f = theme.FontMono
+					if !running {
+						return u.noticeWords(n, "notice-body:"+string(n.ID), body, cmp.Or(n.Body, body), theme.FontUI, theme.TextSizeNote)(gtx)
 					}
-					l := u.Label(f, theme.TextSizeNote, theme.TextDim, body)
-					l.MaxLines = 0
-					if running {
-						l.MaxLines = 1
-					}
+					l := u.Label(theme.FontMono, theme.TextSizeNote, theme.TextDim, body)
+					l.MaxLines = 1
 					return kit.LabelledBox("notice-body:"+string(n.ID), l.Layout)(gtx)
 				})
 			}),
@@ -532,6 +547,11 @@ func (u *UI) noticeSelectedText(gtx layout.Context) string {
 	for _, b := range u.notices {
 		if gtx.Source.Focused(&b.Sel) {
 			return b.Sel.SelectedText()
+		}
+	}
+	for _, b := range u.notices {
+		if gtx.Source.Focused(&b.WordsSel) {
+			return b.WordsSel.SelectedText()
 		}
 	}
 	if sel := &u.Commit.Run.Btns.Sel; gtx.Source.Focused(sel) {

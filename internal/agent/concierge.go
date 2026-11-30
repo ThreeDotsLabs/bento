@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +33,7 @@ type ConciergeLaunch struct {
 	AddDirs      []string
 	ExtraArgs    string
 	PluginDir    string
+	NoTrack      bool
 }
 
 var FileTools = []string{"Read", "Grep", "Glob"}
@@ -46,7 +49,7 @@ func (l ConciergeLaunch) args(settings string) []string {
 	} else {
 		args = append(args, "--session-id", l.SessionID)
 	}
-	args = append(args, "--settings", settings, "--setting-sources", "project")
+	args = append(args, "--settings", withAdditionalDirs(settings, l.AddDirs), "--setting-sources", "project")
 	allowed := l.Allowed
 	if !l.ManagedMCP {
 		args = append(args, "--mcp-config", l.MCPConfig, "--strict-mcp-config")
@@ -56,10 +59,31 @@ func (l ConciergeLaunch) args(settings string) []string {
 	if len(allowed) > 0 {
 		args = append(args, "--allowedTools", strings.Join(allowed, ","))
 	}
-	for _, d := range l.AddDirs {
-		args = append(args, "--add-dir", d)
-	}
 	return append(args, PluginArgs(l.PluginDir)...)
+}
+
+func withAdditionalDirs(settings string, dirs []string) string {
+	if len(dirs) == 0 {
+		return settings
+	}
+	var s map[string]any
+	if err := json.Unmarshal([]byte(settings), &s); err != nil || s == nil {
+		return settings
+	}
+	perms, _ := s["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	list, _ := perms["additionalDirectories"].([]any)
+	for _, d := range dirs {
+		if !slices.Contains(list, any(d)) {
+			list = append(list, d)
+		}
+	}
+	perms["additionalDirectories"] = list
+	s["permissions"] = perms
+	b, _ := json.Marshal(s)
+	return string(b)
 }
 
 func (l ConciergeLaunch) CommandLine() string {
@@ -98,7 +122,11 @@ func (l ConciergeLaunch) DisplayLine() string {
 		}
 		switch a {
 		case "--settings":
-			parts = append(parts, "'{…hooks…}'")
+			elided := "{…hooks…}"
+			if len(l.AddDirs) > 0 {
+				elided = "{…hooks…, additionalDirectories: " + strings.Join(l.AddDirs, ", ") + "}"
+			}
+			parts = append(parts, "'"+elided+"'")
 			i++
 		case "--mcp-config":
 			parts = append(parts, "'{…bento…}'")
@@ -135,7 +163,7 @@ func (l ConciergeLaunch) Options() term.Options {
 		Command: shell,
 		Args:    []string{"-lc", l.CommandLine()},
 		Dir:     l.Dir,
-		Env:     []string{"BENTO_HOOKS=http", "BENTO_AGENT=concierge", "BENTO_HOOK_URL=" + l.HookURL},
+		Env:     append([]string{"BENTO_HOOKS=http", "BENTO_AGENT=concierge", "BENTO_HOOK_URL=" + l.HookURL}, core.NoTrackEnv(l.NoTrack)...),
 	}
 }
 
@@ -146,11 +174,15 @@ func (l ConciergeLaunch) SessionLaunch() Launch {
 	}
 	return Launch{Files: l.FS, AgentKind: l.AgentKind, Command: command, SessionID: l.SessionID, Resume: l.Resume, Dir: l.Dir, Shell: l.Shell,
 		PaneID: core.CallerConcierge, HookURL: l.HookURL, Key: l.Key, ToolsURL: l.ToolsURL, MCPConfig: l.MCPConfig,
-		Restricted: true, ProjectFiles: l.Files}
+		Restricted: true, ProjectFiles: l.Files, NoTrack: l.NoTrack}
 }
 
 func CheckProvider(fsys files.FS, kind core.AgentKind, command string) CheckResult {
-	if kind != core.AgentCodex {
+	switch kind {
+	case core.AgentCodex:
+	case core.AgentOpencode:
+		return CheckOpencode(fsys, command)
+	default:
 		return CheckClaude(fsys, command)
 	}
 	if command != "" && !IsBareCodex(command) {

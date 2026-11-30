@@ -3,6 +3,7 @@ package cpu
 import (
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -21,6 +22,7 @@ type CPU struct {
 
 type Host interface {
 	ClosePopup()
+	CountUse(f func(*reportpb.Usage))
 	DotSized(gtx layout.Context, s core.Status, none bool, size unit.Dp) layout.Dimensions
 	Escape()
 	Home() string

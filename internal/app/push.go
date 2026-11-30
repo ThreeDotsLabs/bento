@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
@@ -244,6 +245,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 		refused(errPushRunning)
 		return
 	}
+	actor := a.actor
 	a.pushes.mu.Lock()
 	e := a.pushes.get(wtID)
 	out := e.out
@@ -268,6 +270,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 		}
 		cmd := "git rebase " + shellQuoteApp(upstream)
 		a.openTaskOr(now, wtID, cmd, cmd, func(now time.Time) {
+			defer a.acting(actor)()
 			a.readOutgoing(wtID)
 			next := pushOptions{forPR: opts.forPR, target: opts.target, by: opts.by, ended: opts.ended}
 			if opts.sha != "" {
@@ -275,6 +278,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			}
 			a.runPush(now, wtID, next, then, failed)
 		}, func(now time.Time) {
+			defer a.acting(actor)()
 			a.readOutgoing(wtID)
 			if opts.ended != nil {
 				opts.ended(now, gitdiff.PushResult{Err: errPullFailed}, nil, sha)
@@ -373,6 +377,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 		entry.Reuse = reuse
 		a.PushLog.Record(entry)
 		a.post(func() {
+			defer a.acting(actor)()
 			cancel()
 			a.pushes.mu.Lock()
 			e.cancel = nil
@@ -390,10 +395,13 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 				return
 			}
 			if res.Err == nil {
+				a.count(func(u *reportpb.Usage) { u.Shipping.Pushed++ })
 				a.apply(now, core.SetPushTarget{WorktreeID: wtID, Target: core.PushTarget{Remote: target.Remote, Branch: target.Branch}})
 				if opts.by != "" {
 					a.notePush(now, wtID, pendingPush{by: opts.by})
 				}
+			} else if opts.ended == nil && !res.Cancelled {
+				a.Analytics.Error(a.actorCtx(), counted(res.Err, pushFailed(res)))
 			}
 			a.pushEnded(now, wtID, opts, res, incoming, what)
 			if opts.ended != nil {

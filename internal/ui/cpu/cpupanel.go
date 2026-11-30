@@ -14,6 +14,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -108,6 +109,7 @@ func (u *CPU) OpenCPUPanel() {
 		return
 	}
 	u.cpuScrollRest, u.cpuOver, u.cpuOrder = 0, false, u.cpuOrder[:0]
+	u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.CpuUse++ })
 	u.SetPopupList(uiview.PopupList{Kind: uiview.PopupCPU})
 }
 

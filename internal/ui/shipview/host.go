@@ -11,6 +11,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -29,37 +31,44 @@ import (
 type ShipView struct {
 	*kit.Kit
 	Host
-	ShipUnreadOut                map[core.ID]int
-	tabCtx                       ShipCtx
-	Ships                        map[core.ID]*ShipState
-	ShipSteps                    [uiview.HomeKinds]*ShipChanges
-	ShipAsks                     map[core.ID]*ShipAsk
-	PostStates                   map[string]*PostState
-	PostClicks                   map[string]*widget.Clickable
-	MergeRows                    map[core.ID]*MergeRowState
-	TeamDiffs                    map[core.ID]*TeamDiff
-	Commit                       CommitView
-	Prs                          PullsView
-	PrTab                        PrTabView
-	GitHub                       GitHubPageView
-	GitHubPages                  uiview.GitHubPageSource
-	PromptStates                 map[uiview.PromptKey]*uiview.PromptState
-	PromptWs                     map[core.AskRef]*uiview.PromptWidgets
-	ProposalWas                  ProposalWhere
-	Push                         PushSource
-	PushShown                    core.ID
-	PushAsking                   bool
-	GhSelection, GhSelectionPrev PreviewSelection
-	PushedPage                   PushedPage
+	ShipUnreadOut                           map[core.ID]int
+	tabCtx                                  ShipCtx
+	Ships                                   map[core.ID]*ShipState
+	ShipSteps                               [uiview.HomeKinds]*ShipChanges
+	ShipAsks                                map[core.ID]*ShipAsk
+	PostStates                              map[string]*PostState
+	PostClicks                              map[string]*widget.Clickable
+	MergeRows                               map[core.ID]*MergeRowState
+	TeamDiffs                               map[core.ID]*TeamDiff
+	Commit                                  CommitView
+	Prs                                     PullsView
+	PrTab                                   PrTabView
+	PendingPREdit                           core.PRKey
+	PendingIssueEdit, PendingIssueDuplicate string
+	GitHub                                  GitHubPageView
+	GitHubPages                             uiview.GitHubPageSource
+	PromptStates                            map[uiview.PromptKey]*uiview.PromptState
+	PromptWs                                map[core.AskRef]*uiview.PromptWidgets
+	ProposalWas                             ProposalWhere
+	Push                                    PushSource
+	PushShown                               core.ID
+	PushAsking                              bool
+	GhSelection, GhSelectionPrev            PreviewSelection
+	PushedPage                              PushedPage
 }
 
 type Host interface {
+	CountAction(a keymap.Action, how analytics.How)
+	CountUse(f func(*reportpb.Usage))
 	FocusArea() uiview.FocusArea
 	MenusOf() *menus.Menus
 	OpenBudgetSheet(owner core.BudgetOwner)
 	OpenSettingsOn(p uiview.SettingsPage, section string)
 	Restart(panes []core.ID, how core.PendingRestart)
 	RunHost() uiview.RunHost
+	OpenRunWorkflow(wt core.Worktree, workflow, ref string)
+	OpenNewIssue(wt core.Worktree)
+	OpenPicker(spec uiview.PickerSpec)
 	AccountsSrc() uiview.AccountsSource
 	ActiveNoGit() (core.Space, bool)
 	AddAskShrink(dy int)
@@ -149,7 +158,6 @@ type Host interface {
 	FramedBox(gtx layout.Context, w layout.Widget) layout.Dimensions
 	FreshnessOf(wt core.ID) (core.Freshness, bool)
 	GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []menus.MenuItem
-	GithubMark(gtx layout.Context, size unit.Dp, c kit.Colour) layout.Dimensions
 	GoToAgent(id core.ID)
 	GoToAppPage(p uiview.SettingsPage)
 	GoToPane(pane core.ID)
@@ -162,6 +170,7 @@ type Host interface {
 	Hint(a keymap.Action) string
 	History() uiview.HistorySource
 	Home() string
+	HostMark(gtx layout.Context, site string, size unit.Dp, c kit.Colour) layout.Dimensions
 	IconCount(gtx layout.Context, id string, ic *widget.Icon, n int, c kit.Colour, sentence string) layout.Dimensions
 	Icons() kit.IconSet
 	InProposal() bool
@@ -225,7 +234,7 @@ type Host interface {
 	OpenSendBack(card core.ApprovalCard)
 	ReviewShip(card core.ApprovalCard, inCard bool)
 	OpenSettingsAt(p uiview.SettingsPage)
-	OpenGitLabSignIn()
+	OpenGitLabSignIn(host string)
 	OpenAccountEdit(id core.ID)
 	OpenSettingsHistory(filter string, change core.ID)
 	OpenSource(wt core.ID, path string, line int, col int)

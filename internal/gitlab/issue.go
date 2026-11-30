@@ -15,19 +15,30 @@ func (c *Client) Issue(ctx context.Context, repo forge.Repo, number int) (forge.
 	project := repo.String()
 	issuePath := fmt.Sprintf("%s/issues/%d", projectPath(project), number)
 	var is struct {
-		IID         int       `json:"iid"`
-		Title       string    `json:"title"`
-		Description string    `json:"description"`
-		State       string    `json:"state"`
-		WebURL      string    `json:"web_url"`
-		CreatedAt   time.Time `json:"created_at"`
-		Labels      []string  `json:"labels"`
-		Author      *restUser `json:"author"`
+		IID         int        `json:"iid"`
+		Title       string     `json:"title"`
+		Description string     `json:"description"`
+		State       string     `json:"state"`
+		WebURL      string     `json:"web_url"`
+		CreatedAt   time.Time  `json:"created_at"`
+		Labels      []string   `json:"labels"`
+		Author      *restUser  `json:"author"`
+		Assignees   []restUser `json:"assignees"`
+		Milestone   *struct {
+			ID    int    `json:"id"`
+			Title string `json:"title"`
+		} `json:"milestone"`
 	}
 	if _, err := c.rest(ctx, http.MethodGet, issuePath, nil, &is); err != nil {
 		return forge.IssueDetail{}, err
 	}
 	d := forge.IssueDetail{Number: is.IID, Title: is.Title, Body: is.Description, URL: is.WebURL, Created: is.CreatedAt, Labels: is.Labels}
+	for _, a := range is.Assignees {
+		d.Assignees = append(d.Assignees, a.Username)
+	}
+	if is.Milestone != nil {
+		d.Milestone, d.MilestoneNumber = is.Milestone.Title, is.Milestone.ID
+	}
 	switch is.State {
 	case "opened":
 		d.State = forge.StateOpen

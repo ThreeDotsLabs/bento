@@ -172,15 +172,10 @@ func (u *SettingsView) permWord(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 }
 
 func permWordText(s spacesettings.Source) string {
-	switch s {
-	case spacesettings.Team:
-		return "space.yml"
-	case spacesettings.You:
-		return "space.local.yml"
-	case spacesettings.ThisMac:
-		return "this Mac"
+	if s == spacesettings.Default {
+		return "default"
 	}
-	return "bento"
+	return s.Pill()
 }
 
 func (u *SettingsView) permWordItems(f *SpaceMCPForm, sp core.Space, e *uiview.PermElem) []menus.MenuItem {
@@ -189,7 +184,7 @@ func (u *SettingsView) permWordItems(f *SpaceMCPForm, sp core.Space, e *uiview.P
 	head := map[spacesettings.Source]string{
 		spacesettings.Team:    "The team's, in " + spacefile.SharedName,
 		spacesettings.You:     "Yours, in " + spacefile.LocalName,
-		spacesettings.ThisMac: "Kept by bento on this Mac",
+		spacesettings.ThisMac: "Kept by bento on this Mac, in no file",
 	}[tag]
 	items := []menus.MenuItem{menuHead("perms-word-head:"+e.Id, kit.CmpOr(head, "bento's default"))}
 	place := core.MCPToolRule{Server: f.Perms.Chosen, Rule: core.MCPRuleMark}

@@ -16,6 +16,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -544,6 +545,9 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 	}
 	pending := pr && u.pendingReview(wt.ID, c.Ctx.PR)
 	ghBlocked := u.composerGitHubBlocked()
+	words := uiview.WordsOf(u.Pulls(), wt.ID)
+	site := words.Site
+	blockedWhy := "The diff shows other commits than the " + words.PR + "'s latest: " + site + " takes comments on its latest commit only. Show All Changes to comment"
 	commentLabel, reviewLabel := "Comment", "Start a review"
 	if pending {
 		commentLabel, reviewLabel = "Add single comment", "Add review comment"
@@ -589,35 +593,35 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 		githubButtons := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if ghBlocked {
-					return u.DisabledButton(gtx, "btn:composer-github", commentLabel, "The diff shows other commits than the pull request's latest: GitHub takes comments on its latest commit only. Show All Changes to comment")
+					return u.DisabledButton(gtx, "btn:composer-github", commentLabel, blockedWhy)
 				}
-				return u.Tipped(gtx, "tip:composer-github", "Posts to GitHub now", func(gtx layout.Context) layout.Dimensions {
+				return u.Tipped(gtx, "tip:composer-github", "Posts to "+site+" now", func(gtx layout.Context) layout.Dimensions {
 					return u.BusyButton(gtx, &c.github, "btn:composer-github", commentLabel, false, running && !c.runPending)
 				})
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if ghBlocked {
-					return u.DisabledButton(gtx, "btn:composer-review", reviewLabel, "The diff shows other commits than the pull request's latest: GitHub takes comments on its latest commit only. Show All Changes to comment")
+					return u.DisabledButton(gtx, "btn:composer-review", reviewLabel, blockedWhy)
 				}
-				return u.Tipped(gtx, "tip:composer-review", "Pending on GitHub: only you see it until you submit the review", func(gtx layout.Context) layout.Dimensions {
+				return u.Tipped(gtx, "tip:composer-review", "Pending on "+site+": only you see it until you submit the review", func(gtx layout.Context) layout.Dimensions {
 					return u.BusyButton(gtx, &c.addToReview, "btn:composer-review", reviewLabel, false, running && c.runPending)
 				})
 			}),
 		}
 		rows = []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ActionGroup(gtx, "composer:group-agent", "Agent", false, agentButtons...)
+				return u.ActionGroup(gtx, "composer:group-agent", "Agent", "", agentButtons...)
 			}),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ActionGroup(gtx, "composer:group-github", "GitHub", true, githubButtons...)
+				return u.ActionGroup(gtx, "composer:group-github", site, site, githubButtons...)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !ghBlocked {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("composer:github-blocked", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Commenting on GitHub needs the range to end at the latest commit").Layout))
+				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("composer:github-blocked", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Commenting on "+site+" needs the range to end at the latest commit").Layout))
 			}),
 		}
 	} else {
@@ -977,6 +981,7 @@ func (u *CodeView) LayoutThreadIn(gtx layout.Context, wt core.Worktree, t core.T
 		u.Sink().Push(core.FocusAgent{ID: ag.ID})
 	}
 	if w.beside.Clicked(gtx) && hasAgent && inDiff {
+		u.CountUse(func(c *reportpb.Usage) { c.Diffs.AgentBeside++ })
 		u.DiffRef().showBeside(ag.PaneID)
 	}
 	if w.sendNow.Clicked(gtx) && hasAgent {
@@ -984,7 +989,7 @@ func (u *CodeView) LayoutThreadIn(gtx layout.Context, wt core.Worktree, t core.T
 	}
 	label := "Local"
 	if t.Source == core.SourceGitHub {
-		label = "GitHub"
+		label = uiview.WordsOf(u.Pulls(), wt.ID).Site
 	}
 	lines := fmt.Sprintf("line %d", t.Start)
 	if t.End > t.Start {

@@ -39,17 +39,17 @@ func Explain(t Tool, spec string, listed []string) Reading {
 	}
 	switch s.Kind {
 	case Latest:
-		r.Line = "The newest release · takes any newer one, " + strconv.Itoa(major(rel[0])+1) + " too"
+		r.Line = "The newest release · offers any newer one on Update, " + strconv.Itoa(major(rel[0])+1) + " too"
 		if pre := newerPre(listed, rel[0], t.Prefix); pre != "" {
 			r.Note = "skips pre-releases: " + pre + " is listed, not taken"
 		}
 	case LTSSpec:
-		r.Line = "The newest long-term support · moves to the next LTS line when " + t.Title + " names one"
+		r.Line = "The newest long-term support · offers the next LTS line on Update when " + t.Title + " names one"
 	case Major:
 		n := count(rel, s.Text)
-		r.Line = same + "Takes newer " + s.Text + ".x when they come (" + nextPatch(r.Today) + ", " + nextMinor(r.Today) + "…) · never " + nextOf(s.Text) + " · " + releasesWord(n) + " in " + s.Text + " so far"
+		r.Line = same + "Offers newer " + s.Text + ".x on Update (" + nextPatch(r.Today) + ", " + nextMinor(r.Today) + "…) · never " + nextOf(s.Text) + " · " + releasesWord(n) + " in " + s.Text + " so far"
 	case Minor:
-		r.Line = same + "Takes newer " + s.Text + ".x when they come · never " + nextOf(s.Text)
+		r.Line = same + "Offers newer " + s.Text + ".x on Update · never " + nextOf(s.Text)
 		if count(rel, s.Text) == 1 {
 			r.Note = t.Title + " released only " + r.Today + " in " + s.Text + ": this stays " + r.Today + "."
 		}

@@ -227,6 +227,9 @@ func (a *App) moveRow(sc toolScope, row core.ApprovalItem, p map[string]string) 
 	if p["cancel"] == "true" {
 		return a.cancelMoveRow(row, ag, p)
 	}
+	if a.State.OpencodePane(ag.PaneID) {
+		return a.opencodeMoveRow(row, ag, p)
+	}
 	to, err := a.accountOf(ag, p["account"])
 	if err != nil {
 		return row, err
@@ -267,7 +270,11 @@ func (a *App) listAccounts(sc toolScope, ref string) (any, error) {
 	kind := core.AgentKindOfName(ag.Name)
 	def, _ := a.State.DefaultAccount(kind)
 	out := []accountOut{}
-	for _, acc := range a.State.SwitchAccounts(ag.PaneID) {
+	accts := a.State.SwitchAccounts(ag.PaneID)
+	if a.State.OpencodePane(ag.PaneID) {
+		accts = a.opencodeAccounts(ag.PaneID)
+	}
+	for _, acc := range accts {
 		o := accountOut{ID: acc.ID, Name: acc.Name, Agent: acc.Agent.Name(), Kind: string(acc.Kind), NewAgentsUse: acc.ID == def.ID, Move: a.moveWords(ag, acc)}
 		if sp, ok := a.State.Space(acc.SpaceID); ok && acc.Project() && sc.knows(sp.ID) {
 			o.Space = sp.Name

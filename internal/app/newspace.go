@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
@@ -59,10 +62,11 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 			mains = append(mains, expandPath(a.Files, sp.Path))
 		}
 	}
+	actor := cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		var res gitdiff.CloneResult
 		if _, err := a.Files.Lstat(dir); err == nil {
-			res.Err = errors.New(path + " is there already: nothing was cloned over it")
+			res.Err = analytics.NewFailure(path+" is there already: nothing was cloned over it", func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.FolderExists++ })
 		} else if err := a.Files.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
 			res.Err = err
 		} else {
@@ -74,6 +78,7 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 			}
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			cancel()
 			now := a.now()
 			delete(a.spaceClones, dir)
@@ -88,8 +93,12 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 				title := "Couldn't clone " + c.Clone
 				if res.Cancelled {
 					title = "Clone cancelled"
-				} else if reason, _ := cloneReason(out, res.Err); reason != "" {
-					body = reason + ". " + body
+				} else {
+					reason, _, why := cloneReason(out, res.Err)
+					if reason != "" {
+						body = reason + ". " + body
+					}
+					a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(res.Err, why))
 				}
 				n := core.Notice{ID: run.notice, Title: title, Body: body,
 					Progress: &core.NoticeProgress{Started: run.started, Ended: now, Output: out}}
@@ -99,6 +108,8 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 				a.apply(now, core.UpdateNotice{Notice: n})
 				return
 			}
+			a.count(func(u *reportpb.Usage) { u.NewSpace.Clone.Ok++ })
+			a.Analytics.Took(now.Sub(run.started), func(t *reportpb.Timings) *reportpb.Spread { return t.Clone })
 			_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
 			a.addCreatedSpace(now, c, "Cloned "+c.Clone+" · "+strings.TrimPrefix(clonedNote(a.Files, path, now.Sub(run.started), res), "Cloned "))
 		})
@@ -169,6 +180,7 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 	said = append(said, writeStartLike(a.Files, root, c.Files)...)
 	if err := a.Dispatch(now, c.Space); err != nil {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: strings.Join(append(said, err.Error()), "\n")}})
+		a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
 		return
 	}
 	sp, ok := a.State.SpaceByName(c.Space.Name)
@@ -182,6 +194,7 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 	}
 	if sp, ok := a.State.Space(sp.ID); ok {
 		said = append([]string{runsInWords(sp.Sandbox)}, said...)
+		a.countSpaceAdded(sp, strings.TrimSpace(c.Clone) != "")
 	}
 	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Added " + sp.Name, Body: strings.Join(said, "\n"), Info: true, SpacePath: sp.Path, Until: now.Add(DoneCreateFor)}})
 }

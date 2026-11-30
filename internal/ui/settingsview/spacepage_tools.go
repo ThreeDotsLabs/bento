@@ -167,7 +167,6 @@ func toolTitle(name string) string {
 }
 
 func (u *SettingsView) toolsBars(gtx layout.Context, p *SpacePage, ts tools.State) {
-	f := p.D.Sandbox()
 	w := &u.Settings.Win.Sp
 	for _, h := range ts.Held {
 		id := "tools-held:" + h.Tool
@@ -193,25 +192,6 @@ func (u *SettingsView) toolsBars(gtx layout.Context, p *SpacePage, ts tools.Stat
 		text := "From the team: " + toolTitle(m.Tool) + " " + m.Was.Version + " → " + m.To + ", by a commit" + by + ". Same releaser and host: new agents get " + m.To + "."
 		p.Add(10, u.toolsBar(id, text, theme.TextDim, func(gtx layout.Context) layout.Dimensions {
 			return u.SmallButton(gtx, look, "btn:tools-moved-look:"+m.Tool, "Look at It", false)
-		}))
-	}
-	var unfrozen []string
-	for _, name := range toolchainNames(f.Sb.Toolchains) {
-		e, locked := ts.Lock[name]
-		ft, frozen := f.Sb.Frozen[name]
-		if locked && e.Version != "" && e.Spec == f.Sb.Toolchains[name] && (!frozen || ft.For != e.Spec) {
-			unfrozen = append(unfrozen, toolTitle(name)+" "+e.Version)
-		}
-	}
-	if len(unfrozen) > 0 && !p.D.IsDraft() {
-		write := w.Click("btn:tools-write-frozen")
-		if write.Clicked(gtx) {
-			u.ToolsSrc.WriteFrozen(p.Sp.ID)
-			u.Settings.Win.nextWhat = "This Mac's files of " + strings.Join(unfrozen, ", ") + " written to " + spacefile.SharedName
-		}
-		text := "Hashes aren't in space.yml yet: " + strings.Join(unfrozen, ", ") + " come from this Mac's lock; teammates may get other files until they're written. Starts work as before meanwhile."
-		p.Add(10, u.toolsBar("tools-unfrozen", text, theme.TextDim, func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, write, "btn:tools-write-frozen", "Write Them", false)
 		}))
 	}
 }
@@ -493,7 +473,17 @@ func (u *SettingsView) toolSuggestions(gtx layout.Context, p *SpacePage) {
 	repo := u.State().SpaceRepo(p.Sp.ID)
 	dismissed := u.Live().Sandboxing.DismissedIn(repo)
 	var found []repocheck.Finding
-	for _, x := range repocheck.Quiet(repocheck.Check(files, f.Sb), dismissed) {
+	quiet := repocheck.Quiet(repocheck.Check(files, f.Sb), dismissed)
+	inLanguages := map[string]bool{}
+	for _, l := range repocheck.LanguagesOf(files, f.Sb, quiet) {
+		for _, x := range l.Missing {
+			inLanguages[x.ID] = true
+		}
+	}
+	for _, x := range quiet {
+		if inLanguages[x.ID] {
+			continue
+		}
 		switch x.Fix.Kind {
 		case repocheck.FixFreeze, repocheck.FixAddPackage, repocheck.FixOwnTool:
 			if !x.OK {
@@ -714,9 +704,10 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 	if locked && e.Newer != "" {
 		newer = e.Newer
 	}
+	here := !frozen && locked && e.Version != "" && e.Spec == spec && !p.D.IsDraft()
 	key := "tools." + name
 	p.Row(uiview.SetRow{Key: key, Id: key, Label: title, More: more,
-		Tag: u.betaToolWord(p, key, name, title, frozen, ft),
+		Tag: u.betaToolWord(p, key, name, title, frozen, here, ft),
 		Control: func(gtx layout.Context) layout.Dimensions {
 			text, ink := todayWords(st.bad[name], tst.failed[name], resolving, frozen, ft, reading, typing)
 			if ink != theme.TextDim && ink != theme.Text {
@@ -726,14 +717,20 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		}})
 }
 
-func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, frozen bool, ft core.FrozenTool) layout.Widget {
+func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, frozen, here bool, ft core.FrozenTool) layout.Widget {
 	return u.toolWord(p, key, func() []menus.MenuItem {
 		f := p.D.Sandbox()
 		w := &u.Settings.Win.Sp
 		var out []menus.MenuItem
-		if frozen {
+		switch {
+		case frozen:
 			out = append(out, menus.MenuItem{Id: "btn:tool-source:" + name, Label: "Source…", Line: toolSourceLine(name, frozen, ft), Action: func() { u.openSourcePanel(p, name, ft) }})
-		} else {
+		case here:
+			out = append(out, menus.MenuItem{Id: "btn:tool-write-frozen:" + name, Label: "Write to space.yml", Line: "teammates get the same files; it goes with your next commit", Action: func() {
+				u.ToolsSrc.WriteFrozen(p.Sp.ID, name)
+				u.Settings.Win.nextWhat = "This Mac's files of " + title + " written to " + spacefile.SharedName
+			}})
+		default:
 			out = append(out, menus.MenuItem{Id: "tool-source-line:" + name, Label: toolSourceLine(name, frozen, ft), Disabled: true})
 		}
 		return append(out, menus.MenuItem{Id: "btn:tool-remove:" + name, Label: "Remove", Line: "take " + title + " and its frozen files out of " + p.Sp.Name, Action: func() {
@@ -760,7 +757,7 @@ func todayWords(bad, failed string, resolving, frozen bool, ft core.FrozenTool, 
 	case frozen:
 		return "→ " + ft.Version + " today, frozen", theme.Text
 	case r.Today != "":
-		return "→ " + r.Today + " today · not frozen yet", theme.TextDim
+		return "→ " + r.Today + " today, frozen on this Mac", theme.Text
 	}
 	return "Resolved at the next agent's start", theme.TextDim
 }

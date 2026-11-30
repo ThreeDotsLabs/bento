@@ -40,6 +40,11 @@ type show struct {
 	k          Keyframe
 	laid       placing
 	ops        op.Ops
+	loops      loopBuf
+	units      []float32
+	ringsOut   []image.Rectangle
+	ringsOn    []float64
+	marksOff   bool
 	yoursOps   op.Ops
 	yours      op.CallOp
 	yoursAt    time.Time

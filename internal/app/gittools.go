@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -29,9 +31,13 @@ type gitToolArgs struct {
 	Commit  string   `json:"commit"`
 	Message string   `json:"message"`
 	Space   string   `json:"space"`
+	Repo    string   `json:"repo"`
 	Number  int      `json:"number"`
 	Thread  string   `json:"thread"`
 	On      int      `json:"on"`
+	Title   *string  `json:"title"`
+	Body    *string  `json:"body"`
+	Base    *string  `json:"base"`
 	Why     string   `json:"why"`
 	Ref     string   `json:"ref"`
 	After   []string `json:"after"`
@@ -46,7 +52,9 @@ type gitToolSeen struct {
 	freshKnown bool
 	pr         forge.Detail
 	prLoaded   bool
+	mergedBy   string
 	staged     []string
+	host       hostPlace
 }
 
 func (a *App) gitTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
@@ -62,6 +70,18 @@ func (a *App) gitTool(ctx context.Context, caller concierge.Caller, t concierge.
 	}
 	if refused != nil {
 		return nil, refused
+	}
+	if seen.host.outside() && seen.host.repo.Name != "" {
+		if err := a.readOutside(ctx, &seen, args.Number); err != nil {
+			return nil, err
+		}
+	}
+	if repo := seen.host.repo; repo.Name != "" && (t.Kind == core.KindUpdatePR || t.Kind == core.KindRunCI) {
+		if tok := a.tokenOfRepo(repo); tok != "" {
+			if err := a.refuseArchived(ctx, a.hostClient(repo, tok), repo); err != nil {
+				return nil, err
+			}
+		}
 	}
 	var row core.ApprovalItem
 	var noun string
@@ -86,7 +106,10 @@ func (a *App) gitTool(ctx context.Context, caller concierge.Caller, t concierge.
 		row, err = a.rewriteRow(ctx, seen, args)
 		noun = "this rewrite"
 	case core.KindUpdatePR:
-		row, err = a.updatePRRow(seen, args)
+		row, err = a.updatePRRow(ctx, seen, args)
+		noun = "this"
+	case core.KindRunCI:
+		row, err = a.runCIRow(ctx, seen, raw)
 		noun = "this"
 	default:
 		err = fmt.Errorf("cannot stage %s", t.Kind)
@@ -102,7 +125,7 @@ func (a *App) gitTool(ctx context.Context, caller concierge.Caller, t concierge.
 	seen.place.pin(rows, noun)
 	var out any
 	if lerr := a.onLoop(ctx, func() {
-		if _, _, ok := a.worktreeOf(seen.place.wt.ID); !ok {
+		if _, _, ok := a.worktreeOf(seen.place.wt.ID); !ok && !seen.host.outside() {
 			err = errors.New("the worktree is gone")
 			return
 		}
@@ -119,14 +142,22 @@ func (a *App) gitToolSnapshot(caller concierge.Caller, t concierge.Tool, args gi
 	}
 	sc := a.scopeOf(caller.ID)
 	var seen gitToolSeen
+	if t.Kind == core.KindRunCI {
+		return a.ciSnapshot(sc, args)
+	}
 	if t.Kind == core.KindUpdatePR {
-		sp, err := a.findSpace(sc, args.Space)
+		host, err := a.hostPlaceOf(sc, args.Space, args.Repo)
 		if err != nil {
 			return seen, err
 		}
+		seen.host = host
 		if args.Number <= 0 {
 			return seen, errors.New("number is required: the pull request")
 		}
+		if host.outside() {
+			return seen, nil
+		}
+		sp := host.sp
 		if len(sp.Worktrees) == 0 {
 			return seen, errors.New("the space has no worktree")
 		}
@@ -140,6 +171,7 @@ func (a *App) gitToolSnapshot(caller concierge.Caller, t concierge.Tool, args gi
 		}
 		seen.place = place
 		seen.pr, seen.prLoaded = a.PRDetail(sp.Worktrees[0].ID, args.Number)
+		seen.mergedBy = a.mergedOnCard(caller.ID, sp.ID, args.Number)
 		return seen, nil
 	}
 	place, err := a.gitPlaceOf(sc, args.Worktree)
@@ -415,7 +447,7 @@ var updateHows = map[string]core.UpdateHow{
 func (a *App) updateRow(seen gitToolSeen, args gitToolArgs, dirty []string) (core.ApprovalItem, error) {
 	row := gitRow(seen)
 	wt, sp := seen.place.wt, seen.place.sp
-	words := []string{core.UpdateFetch, core.UpdateWordPull, core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordBranch}
+	words := []string{core.UpdateFetch, core.UpdateWordPull, core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordBranch, core.UpdateWordMergeAgent, core.UpdateWordRebaseAgent}
 	if !slices.Contains(words, args.Action) {
 		return row, fmt.Errorf("action is one of %s, not %q", strings.Join(words, ", "), args.Action)
 	}
@@ -431,10 +463,16 @@ func (a *App) updateRow(seen gitToolSeen, args gitToolArgs, dirty []string) (cor
 	}
 	f := seen.fresh
 	ref := cmp.Or(f.Ref, "origin/"+cmp.Or(f.Base, "main"))
+	if args.Action == core.UpdateWordMergeAgent || args.Action == core.UpdateWordRebaseAgent {
+		return a.agentUpdateRow(row, sp, wt, f, ref, args.Action == core.UpdateWordRebaseAgent)
+	}
 	switch args.Action {
 	case core.UpdateWordPull:
 		if !f.IsBase {
 			return row, fmt.Errorf("pull fast-forwards the base's own checkout; %s is on %s, not %s: rebase or merge it, or pull_branch for origin/%s", wt.DisplayName(), wt.Branch, f.Base, wt.Branch)
+		}
+		if f.Ahead > 0 && f.Behind > 0 {
+			return row, fmt.Errorf("pull can't fast-forward: %s has %s of its own and %s %s: merge_with_agent or rebase_with_agent, which the user picks between", wt.DisplayName(), plural(f.Ahead, "commit", "commits"), ref, plural(f.Behind, "new one", "new ones"))
 		}
 	case core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordBranch:
 		if f.IsBase {
@@ -474,6 +512,32 @@ func (a *App) updateRow(seen gitToolSeen, args gitToolArgs, dirty []string) (cor
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Warn: true, Text: wt.Branch + " is on " + branch + " already: after the rebase its next push overwrites it, which asks you"})
 	}
 	row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Undo in its balloon puts the branch back; on conflicts it stays open, with Abort"})
+	return row, nil
+}
+
+func (a *App) agentUpdateRow(row core.ApprovalItem, sp core.Space, wt core.Worktree, f core.Freshness, ref string, rebase bool) (core.ApprovalItem, error) {
+	name := wt.DisplayName()
+	switch {
+	case wt.Branch == "" || wt.Branch == "HEAD":
+		return row, fmt.Errorf("%s has no branch checked out to merge into", name)
+	case f.IsBase && (f.Ahead == 0 || f.Behind == 0):
+		return row, fmt.Errorf("%s is the base's own checkout and has no commits of its own that %s lacks, or nothing new from it: pull it, fast-forward only", name, ref)
+	case !f.IsBase && rebase:
+		return row, fmt.Errorf("rebase_with_agent is for the base's own checkout when it went its own way; for %s: rebase, or merge_with_agent", name)
+	case a.State.WorktreeStatus(wt.ID) == core.Working:
+		return row, fmt.Errorf("an agent is working in %s: the files would change under it; wait until it is done", name)
+	case sp.Sandbox.On() && sp.Sandbox.Git != core.GitCommit:
+		return row, fmt.Errorf("%s's sandbox can't commit: the agent could not finish the %s", sp.Name, map[bool]string{false: "merge", true: "rebase"}[rebase])
+	}
+	word := a.agentWord(wt.ID)
+	if rebase {
+		row.Title = "Rebase " + wt.Branch + " onto " + ref + " with " + word
+	} else {
+		row.Title = "Merge " + ref + " into " + wt.Branch + " with " + word
+	}
+	row.Verb = "Start"
+	row.Detail = a.State.Settings.Freshness.AgentPromptFor(rebase, ref, wt.Branch)
+	row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "bento fetches " + ref + ", then a new " + word + " tab in " + name + " starts with this task; when " + ref + " has nothing new, no tab opens"})
 	return row, nil
 }
 
@@ -579,26 +643,53 @@ var prWords = map[string]core.PRActionKind{
 	core.PRWordStack:    core.PRStackWith,
 	core.PRWordUnstack:  core.PRUnstack,
 	core.PRWordRebase:   core.PRRebaseStack,
+	core.PRWordClose:    core.PRClose,
+	core.PRWordReopen:   core.PRReopen,
+	core.PRWordEdit:     core.PREdit,
 }
 
-func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem, error) {
-	sp, n := seen.place.sp, args.Number
-	w := a.spaceWords(sp.ID)
-	row := core.ApprovalItem{Params: map[string]string{"space": string(sp.ID), "number": strconv.Itoa(n)}}
-	putWords(row.Params, w)
+func (a *App) mergedOnCard(caller, space core.ID, n int) string {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok {
+		return ""
+	}
+	for _, rows := range [][]core.ApprovalItem{card.Items, card.Next} {
+		for _, it := range rows {
+			if it.Kind == core.KindMergePR && it.Param("space") == string(space) && it.Param("number") == strconv.Itoa(n) {
+				return it.CallerRef()
+			}
+		}
+	}
+	return ""
+}
+
+func (a *App) updatePRRow(ctx context.Context, seen gitToolSeen, args gitToolArgs) (core.ApprovalItem, error) {
+	host, n := seen.host, args.Number
+	w := host.words
+	row := core.ApprovalItem{Params: map[string]string{"number": strconv.Itoa(n)}}
+	host.put(row.Params)
 	if _, ok := prWords[args.Action]; !ok {
-		return row, fmt.Errorf("action is ready, draft, update_branch, resolve, unresolve, stack, unstack or rebase_stack, not %q", args.Action)
+		return row, fmt.Errorf("action is ready, draft, update_branch, resolve, unresolve, stack, unstack, rebase_stack, close, reopen or edit, not %q", args.Action)
 	}
 	if !seen.prLoaded {
 		return row, fmt.Errorf("bento hasn't read %s yet: get_pull_request reads it; then call update_pull_request again", w.Ref(n))
 	}
 	d := seen.pr
+	if args.Action == core.PRWordReopen {
+		return a.reopenPRRow(row, d, w, host)
+	}
+	if host.outside() {
+		switch args.Action {
+		case core.PRWordStack, core.PRWordUnstack, core.PRWordRebase:
+			return row, fmt.Errorf("a stack is changed from a space with %s's clone: add it as a space first", host.repo)
+		}
+	}
 	if d.PR.State != "" && d.PR.State != "OPEN" {
 		return row, fmt.Errorf("%s is %s: only an open %s changes", w.Ref(n), strings.ToLower(d.PR.State), w.PR)
 	}
 	row.Params[core.GitParamAction] = args.Action
 	pr := w.Ref(n)
-	row.Detail = pr + " " + d.PR.Title + " · " + sp.Name
+	row.Detail = pr + " " + d.PR.Title + " · " + host.name()
 	switch args.Action {
 	case core.PRWordReady:
 		if !d.PR.Draft {
@@ -616,7 +707,7 @@ func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem
 		}
 		row.Title, row.Verb = "Update "+pr+"'s branch with "+d.PR.BaseRef, w.Update
 		how := w.Site + " merges " + plural(d.Behind, "commit", "commits") + " of " + d.PR.BaseRef + " into " + d.PR.HeadRef
-		if merges, _ := a.spaceView(sp.ID).Can(forge.CanUpdateByMerge); !merges {
+		if merges, _ := a.providerFor(host.repo.Host).View().Can(forge.CanUpdateByMerge); !merges {
 			how = w.Site + " rebases " + d.PR.HeadRef + " onto " + d.PR.BaseRef + ", " + plural(d.Behind, "commit", "commits") + " ahead"
 		}
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: how + ": pull it here after"})
@@ -651,6 +742,14 @@ func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem
 		}
 		row.Title, row.Verb = "Unstack "+pr+"'s stack", "Unstack"
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Each open " + w.PR + " keeps its base branch; merged ones stay"})
+	case core.PRWordClose:
+		if seen.mergedBy != "" {
+			return row, fmt.Errorf("%s is merged by %s on your card: closing it there too says two things; take one of them back", pr, seen.mergedBy)
+		}
+		row.Title, row.Verb = "Close "+pr+" "+d.PR.Title, "Close "+w.PRTitle
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Closed without merging; its branch " + d.PR.HeadRef + " stays, and it can be reopened"})
+	case core.PRWordEdit:
+		return a.editPRRow(ctx, row, d, args, w, host)
 	case core.PRWordRebase:
 		if d.Stack == nil || len(d.Stack.Entries) < 2 {
 			return row, fmt.Errorf("%s is not in a stack", pr)
@@ -661,9 +760,131 @@ func (a *App) updatePRRow(seen gitToolSeen, args gitToolArgs) (core.ApprovalItem
 	return row, nil
 }
 
+func (a *App) reopenPRRow(row core.ApprovalItem, d forge.Detail, w forge.Words, host hostPlace) (core.ApprovalItem, error) {
+	pr := w.Ref(d.PR.Number)
+	switch {
+	case d.PR.State == "MERGED":
+		return row, fmt.Errorf("%s is merged: a merged %s doesn't reopen", pr, w.PR)
+	case d.PR.Open():
+		return row, fmt.Errorf("%s is open already", pr)
+	case d.HeadGone:
+		return row, errors.New(forge.ReopenGoneWhy(d, pr))
+	}
+	row.Params[core.GitParamAction] = core.PRWordReopen
+	row.Detail = pr + " " + d.PR.Title + " · " + host.name()
+	row.Title, row.Verb = "Reopen "+pr+" "+d.PR.Title, "Reopen "+w.PRTitle
+	return row, nil
+}
+
+func (a *App) editPRRow(ctx context.Context, row core.ApprovalItem, d forge.Detail, args gitToolArgs, w forge.Words, host hostPlace) (core.ApprovalItem, error) {
+	pr := w.Ref(d.PR.Number)
+	var changed []string
+	if args.Title != nil {
+		t := strings.TrimSpace(*args.Title)
+		switch {
+		case t == "":
+			return row, errors.New("title must not be empty: omit it to keep " + strconv.Quote(d.PR.Title))
+		case t != d.PR.Title:
+			row.Params[core.GitParamTitle] = t
+			row.Params["title_was"] = d.PR.Title
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Title: " + d.PR.Title + " → " + t})
+			row.Editable = append(row.Editable, core.GitParamTitle)
+			changed = append(changed, "title")
+		}
+	}
+	if args.Body != nil && strings.TrimSpace(*args.Body) != strings.TrimSpace(d.Body) {
+		row.Params[core.GitParamBody] = *args.Body
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Description: " + bodyChange(d.Body, *args.Body)})
+		row.Editable = append(row.Editable, core.GitParamBody)
+		changed = append(changed, "description")
+	}
+	if args.Base != nil {
+		b := strings.TrimSpace(*args.Base)
+		switch {
+		case b == "":
+			return row, errors.New("base must not be empty: omit it to keep " + d.PR.BaseRef)
+		case b == d.PR.HeadRef:
+			return row, fmt.Errorf("%s is %s's own branch: a %s can't merge into itself", b, pr, w.PR)
+		case b != d.PR.BaseRef:
+			fact := "Base: " + d.PR.BaseRef + " → " + b
+			cmp, err := a.compareWithBase(ctx, host, b, d)
+			if err != nil {
+				return row, fmt.Errorf(w.Site+" can't compare %s with %s: %w (is %s a branch of the repository?)", b, d.PR.HeadRef, err, b)
+			}
+			fact += fmt.Sprintf(": %s would be in this %s (now %d)", plural(cmp.Ahead, "commit", "commits"), w.PR, len(d.Commits))
+			row.Params[core.GitParamBase] = b
+			row.Params["base_was"] = d.PR.BaseRef
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Warn: cmp.Ahead > len(d.Commits), Text: fact})
+			changed = append(changed, "base")
+		}
+	}
+	if len(changed) == 0 {
+		return row, fmt.Errorf("nothing to change: give title, body or base, different from what %s has", pr)
+	}
+	row.Params[core.GitParamAction] = core.PRWordEdit
+	row.Detail = pr + " " + d.PR.Title + " · " + host.name()
+	row.Title, row.Verb = "Edit "+pr+": "+core.AndList(changed), "Edit "+w.PRTitle
+	if b, ok := row.Params[core.GitParamBase]; ok {
+		row.Title = "Edit " + pr + ": " + strings.Join(changed, ", ")
+		row.Title = strings.Replace(row.Title, "base", "base "+d.PR.BaseRef+" → "+b, 1)
+	}
+	return row, nil
+}
+
+func bodyChange(was, now string) string {
+	lines := func(s string) []string {
+		if strings.TrimSpace(s) == "" {
+			return nil
+		}
+		return strings.Split(strings.TrimSpace(s), "\n")
+	}
+	a, b := lines(was), lines(now)
+	if len(a) == 0 {
+		return fmt.Sprintf("new, %s", plural(len(b), "line", "lines"))
+	}
+	if len(b) == 0 {
+		return "emptied"
+	}
+	added, removed := 0, 0
+	seen := map[string]int{}
+	for _, l := range a {
+		seen[l]++
+	}
+	for _, l := range b {
+		if seen[l] > 0 {
+			seen[l]--
+			continue
+		}
+		added++
+	}
+	for _, c := range seen {
+		removed += c
+	}
+	return fmt.Sprintf("+%d −%d lines", added, removed)
+}
+
+func (a *App) compareWithBase(ctx context.Context, host hostPlace, base string, d forge.Detail) (forge.Comparison, error) {
+	repo := host.repo
+	if !host.outside() {
+		a.pulls.mu.Lock()
+		repo = a.pulls.space(host.sp.ID).list.Repo
+		a.pulls.mu.Unlock()
+	}
+	c, err := a.repoAPI(repo)
+	if err != nil {
+		return forge.Comparison{}, err
+	}
+	head := cmp.Or(d.PR.HeadOID, d.PR.HeadRef)
+	return c.Compare(ctx, repo, base, head)
+}
+
 func (a *App) executeGitTool(now time.Time, it core.ApprovalItem, done rowDone) {
 	if it.Kind == core.KindUpdatePR {
 		a.executeUpdatePR(now, it, done)
+		return
+	}
+	if it.Kind == core.KindRunCI {
+		a.executeRunCI(now, it, done)
 		return
 	}
 	id := core.ID(it.Param(core.GitParamWorktree))
@@ -688,7 +909,7 @@ func (a *App) executeGitTool(now time.Time, it core.ApprovalItem, done rowDone) 
 		if it.Param(core.GitParamAction) == core.UpdateFetch {
 			a.fetchByHandThen(now, sp.ID, func(got fetchOutcome) {
 				if got.err != nil {
-					done.onErr(fmt.Errorf("could not fetch %s: %s", got.ref, lastGitLine(got.err.Error())))
+					done.onErr(analytics.WrapFailure(fmt.Errorf("could not fetch %s: %s", got.ref, lastGitLine(got.err.Error())), mainFetchFailed(got.err)))
 					return
 				}
 				note := "fetched " + got.ref
@@ -699,7 +920,12 @@ func (a *App) executeGitTool(now time.Time, it core.ApprovalItem, done rowDone) 
 			})
 			return
 		}
-		a.runUpdateThen(now, wt.ID, updateHows[it.Param(core.GitParamAction)], func(end updateEnd) { done(updateResult(wt, end)) })
+		switch act := it.Param(core.GitParamAction); act {
+		case core.UpdateWordMergeAgent, core.UpdateWordRebaseAgent:
+			a.mergeWithAgentThen(now, wt.ID, act == core.UpdateWordRebaseAgent, done)
+		default:
+			a.runUpdateThen(now, wt.ID, updateHows[act], func(end updateEnd) { done(updateResult(wt, end)) })
+		}
 	case core.KindRewriteCommits:
 		a.executeRewrite(now, wt, it, done)
 	default:
@@ -758,6 +984,14 @@ func (a *App) executeRollback(wt core.Worktree, it core.ApprovalItem, done rowDo
 }
 
 func updateResult(wt core.Worktree, end updateEnd) rowResult {
+	r := updateOutcome(wt, end)
+	if end.err == nil && end.res.Err != nil {
+		r.Err = analytics.WrapFailure(r.Err, worktreeUpdateFailed(end.facts, end.res))
+	}
+	return r
+}
+
+func updateOutcome(wt core.Worktree, end updateEnd) rowResult {
 	res := end.res
 	switch {
 	case end.err != nil:
@@ -785,11 +1019,13 @@ func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalIt
 		retryWhy: "the rewrite is of the commits the card read", stageAgain: "rewrite_commits, read on the branch as it is now"}
 	switch it.Param(core.GitParamAction) {
 	case core.RewriteUndo:
+		actor := a.actor
 		a.background(func() {
 			now, err := gitdiff.Head(context.Background(), a.gitAt(dir))
 			a.post(func() {
+				defer a.acting(actor)()
 				if err == nil && now != head {
-					done.onErr(moved)
+					done.fail(moved, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 					return
 				}
 				a.undoCommitThen(core.UndoCommitRequested{WorktreeID: wt.ID, OID: it.Param(core.GitParamCommit)}, func(err error) {
@@ -802,16 +1038,22 @@ func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalIt
 			})
 		})
 	case core.RewriteReword:
+		actor := a.actor
 		a.background(func() {
 			err := rewordFrom(a.gitAt(dir), head, map[string]string{it.Param(core.GitParamCommit): strings.TrimSpace(it.Param(core.GitParamMessage))})
 			sha, _ := gitdiff.Head(context.Background(), a.gitAt(dir))
 			a.post(func() {
+				defer a.acting(actor)()
 				a.refreshChanges(wt.ID)
 				a.readFreshness(wt.ID)
 				if err != nil {
-					done.onErr(err)
+					done.fail(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 					return
 				}
+				a.count(func(u *reportpb.Usage) {
+					u.Shipping.Ship.CommitReworded++
+					u.Shipping.CommitsRewritten.Ok++
+				})
 				done(rowResult{Note: "reworded " + short(it.Param(core.GitParamCommit)) + "; the branch is at " + short(sha), Out: map[string]string{"commit": sha}})
 			})
 		})
@@ -828,9 +1070,10 @@ func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalIt
 		}
 		a.commitWith(now, core.CommitRequested{WorktreeID: wt.ID, Message: strings.TrimSpace(it.Param(core.GitParamMessage)), Amend: true}, sel, func(oid string, err error) {
 			if err != nil {
-				done.onErr(err)
+				done.fail(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 				return
 			}
+			a.count(func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Ok++ })
 			done(rowResult{Out: map[string]string{"commit": oid}, Note: "amended as " + short(oid)})
 		}, atHead)
 	default:
@@ -839,6 +1082,10 @@ func (a *App) executeRewrite(now time.Time, wt core.Worktree, it core.ApprovalIt
 }
 
 func (a *App) executeUpdatePR(now time.Time, it core.ApprovalItem, done rowDone) {
+	if it.Param("space") == "" && it.Param(core.ParamRepo) != "" {
+		a.executeOutsidePR(it, done)
+		return
+	}
 	sp, ok := a.State.Space(core.ID(it.Param("space")))
 	if !ok || len(sp.Worktrees) == 0 {
 		done.onErr(errors.New("the space is gone"))
@@ -848,10 +1095,19 @@ func (a *App) executeUpdatePR(now time.Time, it core.ApprovalItem, done rowDone)
 	on, _ := strconv.Atoi(it.Param(core.GitParamOn))
 	word := it.Param(core.GitParamAction)
 	act := core.PRAction{WorktreeID: sp.Worktrees[0].ID, Number: n, Kind: prWords[word], ThreadID: it.Param(core.GitParamThread), Resolved: word == core.PRWordResolve, Parent: on}
+	if word == core.PRWordEdit {
+		act.Change = editOf(it)
+	}
 	a.whenPRLoaded(sp, n, func(err error) {
 		if err != nil {
 			done.onErr(err)
 			return
+		}
+		if d, ok := a.PRDetail(sp.Worktrees[0].ID, n); ok {
+			if err := stillAsStaged(it, d); err != nil {
+				done.onErr(err)
+				return
+			}
 		}
 		a.prActionThen(a.now(), act, func(err error) {
 			if err != nil {
@@ -865,4 +1121,87 @@ func (a *App) executeUpdatePR(now time.Time, it core.ApprovalItem, done rowDone)
 			done(r)
 		})
 	})
+}
+
+func (a *App) executeOutsidePR(it core.ApprovalItem, done rowDone) {
+	n, _ := strconv.Atoi(it.Param("number"))
+	word := it.Param(core.GitParamAction)
+	act := core.PRAction{Repo: it.Param(core.ParamRepo), Number: n, Kind: prWords[word], ThreadID: it.Param(core.GitParamThread), Resolved: word == core.PRWordResolve}
+	if word == core.PRWordEdit {
+		act.Change = editOf(it)
+	}
+	c, repo, err := a.outsideRepo(act.Repo)
+	if err != nil {
+		done.onErr(err)
+		return
+	}
+	actor := a.actor
+	a.background(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		d, err := c.PRDetail(ctx, repo, n)
+		if err == nil {
+			err = stillAsStaged(it, d)
+		}
+		a.post(func() {
+			defer a.acting(actor)()
+			if err != nil {
+				done.onErr(err)
+				return
+			}
+			a.prActionThen(a.now(), act, func(err error) {
+				if err != nil {
+					done.onErr(err)
+					return
+				}
+				r := rowResult{}
+				if d.PR.URL != "" {
+					r.Out = map[string]string{"url": d.PR.URL}
+				}
+				done(r)
+			})
+		})
+	})
+}
+
+func editOf(it core.ApprovalItem) core.PRChange {
+	var ch core.PRChange
+	for _, f := range []struct {
+		key string
+		to  **string
+	}{{core.GitParamTitle, &ch.Title}, {core.GitParamBody, &ch.Body}, {core.GitParamBase, &ch.Base}} {
+		if v, ok := it.Params[f.key]; ok {
+			v := v
+			*f.to = &v
+		}
+	}
+	return ch
+}
+
+func stillAsStaged(it core.ApprovalItem, d forge.Detail) error {
+	pw := it.PRWords()
+	pr, site := pw.Ref(d.PR.Number), pw.SiteName()
+	switch it.Param(core.GitParamAction) {
+	case core.PRWordClose, core.PRWordEdit:
+		if !d.PR.Open() {
+			return fmt.Errorf("%s is %s already on %s", pr, strings.ToLower(d.PR.State), site)
+		}
+	case core.PRWordReopen:
+		if d.PR.Open() {
+			return fmt.Errorf("%s is open already on %s", pr, site)
+		}
+		if why := forge.ReopenGoneWhy(d, pr); why != "" {
+			return errors.New(why)
+		}
+		return nil
+	default:
+		return nil
+	}
+	if was, ok := it.Params["title_was"]; ok && was != d.PR.Title {
+		return fmt.Errorf("%s's title changed on "+site+" since this was staged (now %q): stage the edit again", pr, d.PR.Title)
+	}
+	if was, ok := it.Params["base_was"]; ok && was != d.PR.BaseRef {
+		return fmt.Errorf("%s's base changed on "+site+" since this was staged (now %s): stage the edit again", pr, d.PR.BaseRef)
+	}
+	return nil
 }

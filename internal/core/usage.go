@@ -20,27 +20,30 @@ const (
 )
 
 type Usage struct {
-	Snapshot    UsageSnapshot         `json:"snapshot,omitzero"`
-	Error       string                `json:"-"`
-	ErrorAt     time.Time             `json:"-"`
-	Samples     []UsageSample         `json:"samples,omitempty"`
-	Fired       map[string]UsageFired `json:"fired,omitempty"`
-	Shares      []UsageShare          `json:"shares,omitempty"`
-	Pending     []UsageSpend          `json:"pending,omitempty"`
-	Weighing    string                `json:"weighing,omitempty"`
-	Rates       map[string]UsageRate  `json:"rates,omitempty"`
-	RatesLearnt string                `json:"ratesLearnt,omitempty"`
+	Snapshot    UsageSnapshot               `json:"snapshot,omitzero"`
+	Error       string                      `json:"-"`
+	ErrorAt     time.Time                   `json:"-"`
+	Samples     []UsageSample               `json:"samples,omitempty"`
+	Fired       map[string]UsageFired       `json:"fired,omitempty"`
+	Shares      []UsageShare                `json:"shares,omitempty"`
+	Pending     []UsageSpend                `json:"pending,omitempty"`
+	Weighing    string                      `json:"weighing,omitempty"`
+	Rates       map[string]UsageRate        `json:"rates,omitempty"`
+	RatesLearnt string                      `json:"ratesLearnt,omitempty"`
+	Readers     map[AgentKind]OutsideReader `json:"-"`
 }
 
 type UsageSpend struct {
-	AccountID  ID      `json:"accountId"`
-	Limit      string  `json:"limit,omitempty"`
-	Model      string  `json:"model,omitempty"`
-	AgentID    ID      `json:"agentId"`
-	WorktreeID ID      `json:"worktreeId,omitempty"`
-	SpaceID    ID      `json:"spaceId,omitempty"`
-	Title      string  `json:"title,omitempty"`
-	Weight     float64 `json:"cost"`
+	AccountID  ID          `json:"accountId"`
+	Limit      string      `json:"limit,omitempty"`
+	Model      string      `json:"model,omitempty"`
+	AgentID    ID          `json:"agentId"`
+	WorktreeID ID          `json:"worktreeId,omitempty"`
+	SpaceID    ID          `json:"spaceId,omitempty"`
+	Title      string      `json:"title,omitempty"`
+	Source     UsageSource `json:"source,omitempty"`
+	Program    AgentKind   `json:"program,omitempty"`
+	Weight     float64     `json:"cost"`
 }
 
 type UsageSample struct {
@@ -57,14 +60,16 @@ type UsageFired struct {
 }
 
 type UsageShare struct {
-	AccountID  ID        `json:"accountId,omitempty"`
-	Limit      string    `json:"limit"`
-	ResetsAt   time.Time `json:"resetsAt"`
-	AgentID    ID        `json:"agentId,omitempty"`
-	WorktreeID ID        `json:"worktreeId,omitempty"`
-	SpaceID    ID        `json:"spaceId,omitempty"`
-	Title      string    `json:"title,omitempty"`
-	Percent    float64   `json:"percent"`
+	AccountID  ID          `json:"accountId,omitempty"`
+	Limit      string      `json:"limit"`
+	ResetsAt   time.Time   `json:"resetsAt"`
+	AgentID    ID          `json:"agentId,omitempty"`
+	WorktreeID ID          `json:"worktreeId,omitempty"`
+	SpaceID    ID          `json:"spaceId,omitempty"`
+	Title      string      `json:"title,omitempty"`
+	Source     UsageSource `json:"source,omitempty"`
+	Program    AgentKind   `json:"program,omitempty"`
+	Percent    float64     `json:"percent"`
 }
 
 type UsageLevel int
@@ -261,8 +266,18 @@ func (a *applier) reportUsage(c ReportUsage) error {
 	u := &a.s.Usage
 	prev := u.Snapshot
 	now := c.Snapshot.At
-	u.attribute(a.s, TerminalAccountID(AgentClaude), prev.Limits, c.Snapshot.Limits, now)
-	a.usageRead(TerminalAccountID(AgentClaude), prev.Limits, c.Snapshot.Limits, now)
+	terminal := TerminalAccountID(AgentClaude)
+	split := usageSurfaces{rows: c.Snapshot.Breakdown, at: now, came: len(c.Snapshot.Breakdown) > 0}
+	split.week, _ = c.Snapshot.Limit("weekly_all")
+	first := u.firstSplit(terminal, c.Snapshot.Limits, a.s.AccountMeter(terminal).surfaces(), split)
+	if first {
+		u.placeFirstSplit(terminal, c.Snapshot.Limits, split)
+	}
+	u.attribute(a.s, terminal, prev.Limits, c.Snapshot.Limits, split, now)
+	if split.came && !first {
+		u.fitSurfaces(a.s, terminal, c.Snapshot.Limits, split)
+	}
+	a.usageRead(terminal, prev.Limits, c.Snapshot.Limits, split, now)
 	u.Snapshot = c.Snapshot
 	u.Error, u.ErrorAt = "", time.Time{}
 	a.judgeUsage(now)
@@ -385,7 +400,7 @@ func pruneSamples(samples []UsageSample, now time.Time) []UsageSample {
 	return out
 }
 
-func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time.Time) {
+func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, split usageSurfaces, now time.Time) {
 	s.foldEndedShares(account, prev, cur, now)
 	u.Shares = pruneShares(u.Shares, now)
 	for _, lim := range cur {
@@ -412,6 +427,15 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 		if growth <= 0 {
 			continue
 		}
+		nobody := UsageSourceElsewhere
+		if targets := split.of(lim); targets != nil {
+			if growth -= u.takeSurfaces(account, lim, targets, growth); growth <= 0 {
+				continue
+			}
+			if !split.came {
+				nobody = UsageSourceUntold
+			}
+		}
 		var total float64
 		for _, sp := range u.Pending {
 			if sp.waitsOn(account, lim) {
@@ -419,22 +443,27 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 			}
 		}
 		if total == 0 {
-			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, Percent: growth})
+			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, Source: nobody, Percent: growth})
 			continue
 		}
-		if between {
+		explained := s.explainedGrowth(account, key, total, growth, between)
+		if between && explained == growth {
 			u.learnRate(account, key, total, growth, now)
 		}
+		if rest := growth - explained; rest > 0 {
+			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, Source: nobody, Percent: rest})
+		}
 		for _, sp := range u.Pending {
-			if !sp.waitsOn(account, lim) {
+			if !sp.waitsOn(account, lim) || explained <= 0 {
 				continue
 			}
 			title := sp.Title
 			if ag := s.agent(sp.AgentID); ag != nil {
 				title = s.agentTitle(ag)
 			}
-			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Percent: growth * sp.Weight / total})
-			s.agentUsed(account, lim, sp.AgentID, growth*sp.Weight/total, had, now)
+			part := explained * sp.Weight / total
+			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Source: sp.Source, Program: sp.Program, Percent: part})
+			s.agentUsed(account, lim, sp.AgentID, part, had, now)
 		}
 		u.Pending = dropSpend(u.Pending, account, key)
 	}
@@ -446,6 +475,21 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time
 		}
 	}
 	u.Pending = out
+}
+
+const (
+	explainedTimes = 2
+	explainedStep  = 1
+)
+
+func (s *State) explainedGrowth(account ID, limitKey string, weight, growth float64, between bool) float64 {
+	if rate, ok := s.UsageRate(account, limitKey); ok {
+		return min(growth, explainedTimes*weight/rate+explainedStep)
+	}
+	if between {
+		return growth
+	}
+	return 0
 }
 
 func meterReading(meter, reading []UsageLimit, now time.Time, own bool) []UsageLimit {
@@ -521,7 +565,7 @@ func (sh UsageShare) Account() ID {
 func (u *Usage) addShare(sh UsageShare) {
 	for i := range u.Shares {
 		x := &u.Shares[i]
-		if x.Account() == sh.Account() && x.Limit == sh.Limit && x.AgentID == sh.AgentID && sameCycle(x.ResetsAt, sh.ResetsAt) {
+		if x.Account() == sh.Account() && x.Limit == sh.Limit && x.AgentID == sh.AgentID && x.Source == sh.Source && x.Program == sh.Program && sameCycle(x.ResetsAt, sh.ResetsAt) {
 			x.Percent += sh.Percent
 			if sh.Title != "" {
 				x.Title = sh.Title
@@ -562,31 +606,37 @@ func (sp UsageSpend) waitsOn(account ID, lim UsageLimit) bool {
 	return sp.Limit == lim.Key()
 }
 
-func (u *Usage) addSpend(s *State, account ID, ag *Agent, model string, weight float64) {
-	limits := s.AccountMeter(account).Limits
+func (s *State) spendOf(account ID, ag *Agent, weight float64) UsageSpend {
+	if ag == nil {
+		return UsageSpend{AccountID: account, Source: UsageSourceBento, Weight: weight}
+	}
+	return UsageSpend{AccountID: account, AgentID: ag.ID, WorktreeID: ag.WorktreeID, SpaceID: ag.SpaceID, Title: s.agentTitle(ag), Weight: weight}
+}
+
+func (u *Usage) addSpend(s *State, add UsageSpend, model string) {
+	limits := s.AccountMeter(add.AccountID).Limits
 	if len(limits) == 0 {
-		if acc, ok := s.Account(account); ok && acc.Kind != AccountPlan {
+		if acc, ok := s.Account(add.AccountID); ok && acc.Kind != AccountPlan {
 			return
 		}
-		u.addSpendTo(s, account, "", model, ag, weight)
+		add.Model = model
+		u.addSpendTo(add)
 		return
 	}
 	for _, l := range limits {
 		if l.DrawnOnBy(model) {
-			u.addSpendTo(s, account, l.Key(), "", ag, weight)
+			on := add
+			on.Limit = l.Key()
+			u.addSpendTo(on)
 		}
 	}
 }
 
-func (u *Usage) addSpendTo(s *State, account ID, limit, model string, ag *Agent, weight float64) {
-	add := UsageSpend{AccountID: account, Limit: limit, Model: model, Weight: weight}
-	if ag != nil {
-		add.AgentID, add.WorktreeID, add.SpaceID, add.Title = ag.ID, ag.WorktreeID, ag.SpaceID, s.agentTitle(ag)
-	}
+func (u *Usage) addSpendTo(add UsageSpend) {
 	for i := range u.Pending {
 		sp := &u.Pending[i]
-		if sp.AccountID == account && sp.Limit == limit && sp.Model == model && sp.AgentID == add.AgentID {
-			sp.Weight += weight
+		if sp.AccountID == add.AccountID && sp.Limit == add.Limit && sp.Model == add.Model && sp.AgentID == add.AgentID && sp.Source == add.Source && sp.Program == add.Program {
+			sp.Weight += add.Weight
 			sp.Title = add.Title
 			return
 		}

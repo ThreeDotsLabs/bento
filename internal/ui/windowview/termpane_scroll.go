@@ -110,7 +110,7 @@ func (v *TermPane) ScrollActive(u *WindowView, a keymap.Action) {
 
 func (v *TermPane) scrollMenu(u *WindowView, st *TermTag, t uiview.Terminal) menus.MenuItem {
 	item := func(id, label string, a keymap.Action) menus.MenuItem {
-		return menus.MenuItem{Id: id, Label: label, Hint: u.Hint(a), Action: func() { v.scrollAction(st, t, a) }}
+		return menus.MenuItem{Id: id, Label: label, Hint: u.Hint(a), Of: a, Action: func() { v.scrollAction(st, t, a) }}
 	}
 	return menus.MenuItem{Id: "term-scroll", Label: "Scroll", Disabled: st.Scroll.Lines == 0, Sub: []menus.MenuItem{
 		item("term-scroll-page-up", "Page Up", keymap.TerminalPageUp),

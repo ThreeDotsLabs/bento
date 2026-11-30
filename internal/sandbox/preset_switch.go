@@ -13,25 +13,26 @@ import (
 
 type Preset struct {
 	Type    core.SandboxType
-	Name    string
 	What    string
 	Blocks  []string
 	Sandbox core.Sandbox
 }
 
 var Presets = []Preset{
-	{Type: core.SandboxNone, Name: "On your Mac", What: "No sandbox: agents run as you.",
+	{Type: core.SandboxNone, What: "Agents run directly on your system and can access everything.",
 		Sandbox: core.Sandbox{}},
-	{Type: core.SandboxMac, Name: "Mac sandbox", What: "Built into macOS; writes stay in the worktree.",
+	{Type: core.SandboxMac, What: "Built into macOS. Writes only in the worktree.",
 		Blocks:  []string{"Docker inside", "sudo", "your keys"},
 		Sandbox: core.Sandbox{Type: core.SandboxMac, Preset: PresetBalanced, Network: core.NetOpen}},
-	{Type: core.SandboxDocker, Name: "Docker", What: "A Linux container; only what bento mounts exists.",
+	{Type: core.SandboxDocker, What: "A Linux container. Agents can access only what bento mounts there.",
 		Blocks:  []string{"your Mac's ports", "Docker inside", "sudo", "your keys", "macOS builds", "8 GB"},
 		Sandbox: core.Sandbox{Type: core.SandboxDocker, Preset: PresetBalanced, Network: core.NetNoLocal}},
-	{Type: core.SandboxVM, Name: "Private VM", What: "A Linux VM per space, with its own Docker.",
+	{Type: core.SandboxVM, What: "A Linux VM per space, with its own Docker.",
 		Blocks:  []string{"your Mac's ports", "your keys", "macOS builds"},
 		Sandbox: core.Sandbox{Type: core.SandboxVM, Preset: PresetBalanced, Network: core.NetNoLocal}},
 }
+
+func (p Preset) Name() string { return p.Type.Name() }
 
 func PresetOf(t core.SandboxType) Preset {
 	for _, p := range Presets {
@@ -338,7 +339,7 @@ func keepOwn(to *core.Sandbox, from core.Sandbox) {
 
 func dropWhy(p presetPart, to core.SandboxType) string {
 	if p.opt == OptNetwork && p.label == "Network" {
-		return PresetOf(to).Name + " doesn't offer it"
+		return PresetOf(to).Name() + " doesn't offer it"
 	}
 	if p.label == "The Private VM's size" {
 		return "only the Private VM has one"
@@ -346,7 +347,7 @@ func dropWhy(p presetPart, to core.SandboxType) string {
 	if c := Availability(to, p.opt); c.Avail != Works {
 		return c.Text
 	}
-	return PresetOf(to).Name + " has no use for it"
+	return PresetOf(to).Name() + " has no use for it"
 }
 
 func NetworkShort(m core.NetworkMode) string {

@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
@@ -35,6 +36,7 @@ func (u *UI) openRecentTabs() {
 	if len(entries) > 1 && (entries[0].Current || entries[0].Id == "tab:"+string(here)) {
 		selected = 1
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.RecentTabs++ })
 	u.openPopup(popupState{recentPopup: recentPopup{recentAll: entries}, PopupList: uiview.PopupList{Kind: uiview.PopupRecent, Entries: entries, Selected: selected}})
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 }
@@ -515,6 +517,7 @@ func (u *UI) openRecentEntry(e uiview.SwitcherEntry) {
 			return
 		}
 	case strings.HasPrefix(id, "closed:"):
+		u.CountUse(func(c *reportpb.Usage) { c.Tabs.Reopened++ })
 		u.sink.Push(core.ReopenTab{ID: core.ID(strings.TrimPrefix(id, "closed:"))})
 	}
 	u.focusArea = uiview.AreaPane

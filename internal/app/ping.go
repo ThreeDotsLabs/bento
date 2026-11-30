@@ -105,6 +105,7 @@ func (a *App) NoticesDrawn(now time.Time, ids []core.ID) {
 	for _, id := range ids {
 		i := slices.IndexFunc(a.State.Pings, func(p core.Ping) bool { return p.ID == id })
 		if i < 0 {
+			a.accountNoticeDrawn(now, id)
 			continue
 		}
 		p := a.State.Pings[i]
@@ -117,6 +118,23 @@ func (a *App) NoticesDrawn(now time.Time, ids []core.ID) {
 		a.noticesDrawn[id] = p.At
 		a.Notify.Log.Record(notify.Entry{At: now, Event: "notice", Key: string(id), Kind: p.Kind.String(), Title: p.Title, Result: "drawn", Focused: a.windowFocused})
 	}
+}
+
+func (a *App) accountNoticeDrawn(now time.Time, id core.ID) {
+	i := slices.IndexFunc(a.State.Notices, func(n core.Notice) bool { return n.ID == id && n.Kind == core.AccountKeyNotice })
+	if i < 0 || a.Notify == nil {
+		return
+	}
+	n := a.State.Notices[i]
+	said := n.Title + "\n" + n.Body
+	if a.accountNoticesDrawn[id] == said {
+		return
+	}
+	if a.accountNoticesDrawn == nil {
+		a.accountNoticesDrawn = map[core.ID]string{}
+	}
+	a.accountNoticesDrawn[id] = said
+	a.Notify.Log.Record(notify.Entry{At: now, Event: "notice", Key: string(n.AccountID), Kind: core.AccountKeyNotice, Title: n.Title, Result: "drawn", Focused: a.windowFocused})
 }
 
 func (a *App) noticesGone(now time.Time, ev core.PingsGone) {

@@ -128,6 +128,7 @@ func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
 	if p.Path != "" {
 		a.apply(now, core.SetPaneStart{PaneID: pane, Error: p.String(), File: p.Path})
 	}
+	a.agentStartFailed(pane, err)
 	return false
 }
 

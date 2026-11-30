@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"cmp"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/clipboard"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/appicon"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 )
 
 var desktop desktopOS = linuxDesktop{}
@@ -123,6 +125,19 @@ func sweepReceiverSockets(dir string) {
 
 func (linuxDesktop) pasteboard() app.Pasteboard { return clipboard.System{} }
 
+func (linuxDesktop) picker() filepick.Picker {
+	return filepick.Linux{Look: exec.LookPath, Run: runPickTool}
+}
+
+func runPickTool(path string, args []string) (string, int, error) {
+	out, err := exec.Command(path, args...).Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return string(out), ee.ExitCode(), err
+	}
+	return string(out), 0, err
+}
+
 func (linuxDesktop) register(exe string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -145,3 +160,5 @@ func (linuxDesktop) register(exe string) error {
 	}
 	return os.WriteFile(entry, []byte(body), 0o644)
 }
+
+func (linuxDesktop) fileManager() string { return "File Manager" }

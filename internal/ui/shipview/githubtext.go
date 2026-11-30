@@ -108,7 +108,7 @@ func (u *ShipView) GithubRowField(gtx layout.Context, card core.ApprovalCard, it
 
 func (u *ShipView) filesRepo(it core.ApprovalItem) string {
 	if r := it.Param(core.CommentParamRepo); r != "" {
-		return r
+		return core.RepoRefName(r)
 	}
 	if it.Step != nil && u.Pulls() != nil {
 		if list, ok := u.Pulls().PullRequests(it.Step.Worktree); ok && list.Repo.Name != "" {

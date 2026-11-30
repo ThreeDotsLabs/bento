@@ -95,7 +95,7 @@ func Reconcile(lock Lock, frozen map[string]core.FrozenTool, wanted map[string]s
 		next := FromFrozen(ft)
 		switch {
 		case had && mine.Spec == spec && mine.Version == next.Version && sameFiles(mine, next):
-			next.Resolved, next.Checked, next.Newer = mine.Resolved, mine.Checked, mine.Newer
+			next.Resolved, next.Checked, next.Newer, next.Rebuilt, next.Coming = mine.Resolved, mine.Checked, mine.Newer, mine.Rebuilt, mine.Coming
 		case had && mine.Spec == spec && mine.Version != "" && !SameTrust(mine, next):
 			held = append(held, Held{Tool: name, From: mine.Version, To: next.Version, Why: trustWhy(mine, next)})
 			out[name] = mine
@@ -106,29 +106,6 @@ func Reconcile(lock Lock, frozen map[string]core.FrozenTool, wanted map[string]s
 		out[name] = next
 	}
 	return out, held
-}
-
-func SortCheck(before, after Lock, frozen map[string]bool) (write []string, held []Held, out Lock) {
-	out = Lock{}
-	for name, e := range after {
-		out[name] = e
-	}
-	for _, name := range sortedNames(after) {
-		b, had := before[name]
-		a := after[name]
-		if !frozen[name] || !had || b.Version == a.Version && sameFiles(b, a) {
-			continue
-		}
-		if SameTrust(b, a) {
-			write = append(write, name)
-			continue
-		}
-		held = append(held, Held{Tool: name, From: b.Version, To: a.Version, Why: trustWhy(b, a)})
-		keep := b
-		keep.Checked = a.Checked
-		out[name] = keep
-	}
-	return write, held, out
 }
 
 func trustWhy(a, b Entry) string {

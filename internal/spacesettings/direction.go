@@ -168,6 +168,11 @@ func cache(r Row, old, new string) Direction {
 		return "fresh"
 	}
 	a, b := strategy(old), strategy(new)
+	for _, s := range []*string{&a, &b} {
+		if *s == "mac-read" {
+			*s = "gomac"
+		}
+	}
 	if a == "own" || b == "own" {
 		return grows(r, old, new)
 	}

@@ -87,6 +87,7 @@ type tileModel struct {
 	Plan      string
 	PerToken  bool
 	Big, Unit string
+	Outside   string
 	Foot      string
 	FootInk   ink
 	At        time.Time
@@ -124,14 +125,17 @@ type seriesInfo struct {
 }
 
 const (
-	otherWords  = "other (chats, outside the app)"
-	beforeWords = "Before bento kept a record"
+	otherWords   = "other (chats, outside the app)"
+	beforeWords  = "Before bento kept a record"
+	outsideBand  = "outside bento"
+	itselfLegend = core.UsageItselfWords
 )
 
 const (
 	colourOther  = -1
 	colourMore   = -2
 	colourBefore = -3
+	colourItself = -4
 )
 
 type chartWeek struct {
@@ -157,6 +161,9 @@ const (
 	rowWorktree
 	rowAgent
 	rowOther
+	rowItself
+	rowOutside
+	rowSource
 )
 
 type treeRow struct {
@@ -165,6 +172,7 @@ type treeRow struct {
 	Fold                          string
 	Label                         string
 	Note                          string
+	Sub, Tip, TipID               string
 	Depth                         int
 	Folded                        bool
 	Foldable                      bool
@@ -328,13 +336,13 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 	}
 	m.PartHead = "Part " + of
 	if key.rng == RangeThisWeek {
-		m.Tree, m.Ran = thisWeekTree(s, acc.ID, week, this, folded, now)
+		m.Tree, m.Ran = thisWeekTree(s, acc, week, this, folded, now)
 	} else {
 		var parts []core.UsageSplit
 		for _, c := range cycles {
 			parts = append(parts, splitOf(c))
 		}
-		m.Tree, m.Ran = pastTree(s, parts, folded)
+		m.Tree, m.Ran = pastTree(s, acc, parts, folded, now)
 	}
 	for _, r := range m.Tree {
 		m.MaxPart = max(m.MaxPart, r.Part)
@@ -389,6 +397,7 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 	if week.Scope != "" {
 		t.Unit += " · " + week.Scope
 	}
+	t.Outside = outsideWords(s, a.ID, week, now)
 	words, in := forecastOf(s, a.ID, week, core.UsageSplit{}, now)
 	if i := strings.Index(words, " · "); i >= 0 {
 		words = words[:i]
@@ -398,6 +407,16 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 	}
 	t.Foot, t.FootInk = words, in
 	return t
+}
+
+func outsideWords(s *core.State, account core.ID, week core.UsageLimit, now time.Time) string {
+	end := week.ResetsAt
+	this := core.SplitUsageWeek(s.UsageHours(account, end.Add(-usageWeekLength), end), week.Key(), end)
+	words := core.UsedPercent(s.UsageFrom(account, week, this, now).Outside)
+	if words == "0%" {
+		return ""
+	}
+	return "· " + words + " outside bento"
 }
 
 func accountKindWord(a core.Account) string {
@@ -466,7 +485,10 @@ func seriesKeys(s *core.State) map[core.ID]int {
 const seriesColours = 5
 
 func seriesOfPart(p core.UsageSplitPart, index map[core.ID]int) (string, int) {
-	if p.Other() || p.Space == "" {
+	switch {
+	case p.Itself():
+		return "itself", colourItself
+	case p.Other() || p.Space == "":
 		return "other", colourOther
 	}
 	if i, ok := index[p.Space]; ok && i < seriesColours {
@@ -493,6 +515,7 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 		parts map[int]float64
 	}
 	var weeks [][]hourParts
+	outside := 0.0
 	for _, end := range cycles {
 		sp := splitOf(end)
 		var hours []hourParts
@@ -507,7 +530,12 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 				switch colour {
 				case colourMore:
 					name = "other spaces"
+				case colourItself:
+					name = itselfLegend
 				case colourOther:
+					if p.Outside() {
+						outside += p.Percent
+					}
 				default:
 					name = s.Spaces[colour].Name
 				}
@@ -523,20 +551,42 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 		}
 		weeks = append(weeks, hours)
 	}
+	if i, ok := order["other"]; ok && outside >= fromSeen {
+		series[i].Name = outsideBand
+	}
+	totals := make([]float64, len(series))
+	for _, hours := range weeks {
+		for _, hp := range hours {
+			for k, v := range hp.parts {
+				totals[k] += v
+			}
+		}
+	}
+	var kept []seriesInfo
+	for i, si := range series {
+		if totals[i] >= fromSeen {
+			kept = append(kept, si)
+		}
+	}
 	rank := func(si seriesInfo) int {
 		switch si.Colour {
 		case colourBefore:
 			return -1
 		case colourMore:
 			return 100
-		case colourOther:
+		case colourItself:
 			return 101
+		case colourOther:
+			return 102
 		}
 		return si.Colour
 	}
-	sorted := slices.Clone(series)
+	sorted := kept
 	slices.SortStableFunc(sorted, func(a, b seriesInfo) int { return rank(a) - rank(b) })
 	remap := make([]int, len(series))
+	for i := range remap {
+		remap[i] = -1
+	}
 	for i, si := range sorted {
 		remap[order[si.Key]] = i
 	}
@@ -546,7 +596,9 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 		sums := make([]float64, len(sorted))
 		for _, hp := range weeks[wi] {
 			for k, v := range hp.parts {
-				sums[remap[k]] += v
+				if remap[k] >= 0 {
+					sums[remap[k]] += v
+				}
 			}
 			cw.Points = append(cw.Points, chartPoint{At: hp.at, Parts: slices.Clone(sums)})
 		}
@@ -656,7 +708,7 @@ func (b *treeBuild) worktree(spaceID, id core.ID) *treeWorktree {
 	return wt
 }
 
-func (b *treeBuild) rows(other treeRow, hasOther bool) (rows []treeRow, ran int) {
+func (b *treeBuild) rows(from []treeRow) (rows []treeRow, ran int) {
 	order := map[core.ID]int{}
 	for i := range b.s.Spaces {
 		order[b.s.Spaces[i].ID] = i
@@ -725,13 +777,11 @@ func (b *treeBuild) rows(other treeRow, hasOther bool) (rows []treeRow, ran int)
 			out = append(out, wt.agents...)
 		}
 	}
-	if hasOther {
-		out = append(out, other)
-	}
-	return out, ran
+	return append(out, from...), ran
 }
 
-func thisWeekTree(s *core.State, account core.ID, week core.UsageLimit, this core.UsageSplit, folded map[string]bool, now time.Time) ([]treeRow, int) {
+func thisWeekTree(s *core.State, acc core.Account, week core.UsageLimit, this core.UsageSplit, folded map[string]bool, now time.Time) ([]treeRow, int) {
+	account := acc.ID
 	b := &treeBuild{s: s, folded: folded, spaces: map[core.ID]*treeSpace{}}
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	today := map[core.ID]float64{}
@@ -740,7 +790,9 @@ func thisWeekTree(s *core.State, account core.ID, week core.UsageLimit, this cor
 			continue
 		}
 		for _, p := range h.Parts {
-			today[p.Agent] += p.Percent
+			if p.Agent != "" {
+				today[p.Agent] += p.Percent
+			}
 		}
 	}
 	key := week.Key()
@@ -761,14 +813,10 @@ func thisWeekTree(s *core.State, account core.ID, week core.UsageLimit, this cor
 		row.Colour = wt.row.Colour
 		wt.agents = append(wt.agents, row)
 	}
-	other := treeRow{Kind: rowOther, ID: "usage-row:other", Label: otherWords, Colour: colourOther, Lately: true}
-	hasOther := false
 	closed := map[core.ID]int{}
 	for _, sh := range s.Usage.SharesOf(account, week) {
 		switch {
 		case sh.AgentID == "":
-			other.Part += sh.Percent
-			hasOther = true
 		case live[sh.AgentID]:
 		default:
 			wt := b.worktree(sh.SpaceID, sh.WorktreeID)
@@ -785,16 +833,19 @@ func thisWeekTree(s *core.State, account core.ID, week core.UsageLimit, this cor
 			wt.agents = append(wt.agents, row)
 		}
 	}
-	other.Today = today[""]
-	other.Part = max(other.Part-this.Before, 0)
-	hasOther = hasOther && other.Part >= 0.05
 	for _, sp := range b.spaces {
 		sp.row.Budget, sp.row.BudgetInk = ownerBudget(s, core.BudgetOwner{Kind: core.BudgetOfSpace, ID: core.ID(strings.TrimPrefix(sp.row.Fold, "space:"))})
 		for _, wt := range sp.worktrees {
 			wt.row.Budget, wt.row.BudgetInk = ownerBudget(s, core.BudgetOwner{Kind: core.BudgetOfWorktree, ID: core.ID(strings.TrimPrefix(wt.row.Fold, "worktree:"))})
 		}
 	}
-	rows, ran := b.rows(other, hasOther)
+	from := s.UsageFrom(account, week, this, now)
+	splits := []core.UsageSplit{this}
+	hour, day := core.UsageFromSplits(splits, now.Add(-time.Hour)), core.UsageFromSplits(splits, midnight)
+	waiting := s.UsageFromWaiting(account, key)
+	rows, ran := b.rows(fromTreeRows(fromRows(from, fromWordsOf(s, acc, now)), folded,
+		func(r fromRow) float64 { return partOf(hour, r) + partOf(waiting, r) },
+		func(r fromRow) float64 { return partOf(day, r) + partOf(waiting, r) }))
 	if this.Before > 0 {
 		rows = append(rows, beforeRow(this.Before, true))
 	}
@@ -851,11 +902,9 @@ func ownerBudget(s *core.State, owner core.BudgetOwner) (string, ink) {
 	return "each agent " + b.Words(), inkDim
 }
 
-func pastTree(s *core.State, splits []core.UsageSplit, folded map[string]bool) ([]treeRow, int) {
+func pastTree(s *core.State, acc core.Account, splits []core.UsageSplit, folded map[string]bool, now time.Time) ([]treeRow, int) {
 	b := &treeBuild{s: s, folded: folded, spaces: map[core.ID]*treeSpace{}}
-	other := treeRow{Kind: rowOther, ID: "usage-row:other", Label: otherWords, Colour: colourOther}
 	before := 0.0
-	hasOther := false
 	type agentKey struct{ agent, worktree, space core.ID }
 	index := map[agentKey]int{}
 	for _, sp := range splits {
@@ -863,8 +912,6 @@ func pastTree(s *core.State, splits []core.UsageSplit, folded map[string]bool) (
 		for _, h := range sp.Hours {
 			for _, p := range h.Parts {
 				if p.Other() {
-					other.Part += p.Percent
-					hasOther = true
 					continue
 				}
 				wt := b.worktree(p.Space, p.Worktree)
@@ -887,7 +934,8 @@ func pastTree(s *core.State, splits []core.UsageSplit, folded map[string]bool) (
 			}
 		}
 	}
-	rows, ran := b.rows(other, hasOther)
+	from := core.UsageFromSplits(splits, time.Time{})
+	rows, ran := b.rows(fromTreeRows(fromRows(from, fromWordsOf(s, acc, now)), folded, nil, nil))
 	if before > 0 {
 		rows = append(rows, beforeRow(before, false))
 	}

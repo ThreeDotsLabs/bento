@@ -25,17 +25,19 @@ import (
 )
 
 type SettingsState struct {
-	Page                 uiview.SettingsPage
-	setUp, setUpNewSpace widget.Clickable
-	mcp                  mcpSettings
-	github               githubSettings
-	gitlab               gitlabSettings
-	perms                permsSettings
-	preset               string
-	pending              map[keymap.Action]*string
-	search               widget.Editor
-	list                 widget.List
-	Focused              bool
+	Page                        uiview.SettingsPage
+	countedPage                 uiview.SettingsPage
+	pageCounted                 bool
+	askConcierge, setUpNewSpace widget.Clickable
+	mcp                         mcpSettings
+	github                      githubSettings
+	gitlab                      gitlabSettings
+	perms                       permsSettings
+	preset                      string
+	pending                     map[keymap.Action]*string
+	search                      widget.Editor
+	list                        widget.List
+	Focused                     bool
 
 	presetMenu menus.Menu
 	presetBtn  widget.Clickable
@@ -59,6 +61,9 @@ type SettingsState struct {
 	Unmute                                                                                                  widget.Clickable
 	notice, pulse                                                                                           widget.Bool
 	dockBadge                                                                                               widget.Bool
+	analytics                                                                                               widget.Bool
+	askNotToTrack                                                                                           widget.Bool
+	analyticsView                                                                                           analyticsView
 	BetaOn                                                                                                  []widget.Bool
 	notifyOS, notifyTest                                                                                    widget.Clickable
 	notifySent                                                                                              rowResult
@@ -132,6 +137,8 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.sound.Value, u.Settings.toast.Value = !st.SoundOff, !st.ToastOff
 	u.Settings.notice.Value, u.Settings.pulse.Value = !st.NoticeOff, !st.PulseOff
 	u.Settings.dockBadge.Value = !st.DockBadgeOff
+	u.Settings.analytics.Value = !st.AnalyticsOff
+	u.Settings.askNotToTrack.Value = st.AskNotToTrack
 	u.Settings.loadBeta(st)
 	u.Settings.loadPRNotify(st)
 	u.Settings.channels.Value = st.Channels
@@ -403,9 +410,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 		bg.Constraints = layout.Constraints{Min: image.Pt(size.X, 0), Max: image.Pt(size.X, size.Y)}
 		bd := layout.Flex{Axis: layout.Vertical}.Layout(bg,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.setUpBand(gtx, &s.setUp, "settings:set-up")
-				})
+				return u.conciergeLine(gtx, &s.askConcierge)
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)))
 		band = m.Stop()
@@ -496,6 +501,8 @@ func (u *SettingsView) appPage(gtx layout.Context) layout.Dimensions {
 		return u.keymapPage(gtx, u.stagedKeymap())
 	case uiview.PageGeneral:
 		return u.generalPage(gtx)
+	case uiview.PageAgents:
+		return u.agentsPage(gtx)
 	case uiview.PageTerminal:
 		return u.terminalPage(gtx)
 	case uiview.PageDiff:
@@ -532,6 +539,8 @@ func (u *SettingsView) appPage(gtx layout.Context) layout.Dimensions {
 		return u.searchPage(gtx)
 	case uiview.PageNotifications:
 		return u.notificationsPage(gtx)
+	case uiview.PageAnalytics:
+		return u.analyticsPage(gtx)
 	case uiview.PagePulls:
 		return u.pullsPage(gtx)
 	case uiview.PageHistory:

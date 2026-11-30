@@ -11,6 +11,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -247,10 +249,12 @@ func (b *mdBar) clicks(u *CodeView, gtx layout.Context) {
 	tb := b.tb
 	for i, name := range core.MDViews {
 		if tb.views[i].Clicked(gtx) && name != b.view {
+			u.CountUse(func(c *reportpb.Usage) { c.Editor.MarkdownViewSwitched++ })
 			u.setMDView(b.st, name)
 		}
 	}
 	if tb.wrap.Clicked(gtx) {
+		u.CountAction(keymap.EditorSoftWrap, analytics.Click)
 		u.toggleEditorWrap(b.st)
 	}
 	if tb.smaller.Clicked(gtx) {
@@ -504,8 +508,8 @@ func (b *mdBar) moreItems(u *CodeView, fold mdBarFold) []menus.MenuItem {
 	}
 	if fold >= mdBarNoSize {
 		items = append(items,
-			menus.MenuItem{Id: "md-larger", Label: "Larger Text (" + tb.sizeLabel + ")", Hint: u.Hint(keymap.EditorZoomIn), Action: func() { u.zoomReading(1) }},
-			menus.MenuItem{Id: "md-smaller", Label: "Smaller Text", Hint: u.Hint(keymap.EditorZoomOut), Action: func() { u.zoomReading(-1) }},
+			menus.MenuItem{Id: "md-larger", Label: "Larger Text (" + tb.sizeLabel + ")", Hint: u.Hint(keymap.EditorZoomIn), Of: keymap.EditorZoomIn, Action: func() { u.zoomReading(1) }},
+			menus.MenuItem{Id: "md-smaller", Label: "Smaller Text", Hint: u.Hint(keymap.EditorZoomOut), Of: keymap.EditorZoomOut, Action: func() { u.zoomReading(-1) }},
 		)
 	}
 	items = append(items, menus.MenuItem{Id: "md-auto", Label: "Size Follows the Display", Ticked: tb.said.auto, Action: u.toggleReadingAuto}, menus.Separator())

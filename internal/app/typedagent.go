@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -46,7 +47,7 @@ type typedReply struct {
 func (a *App) answerTyped(ctx context.Context, pane core.ID, req agent.TypedRequest) (agent.TypedLaunch, error) {
 	reply := make(chan typedReply, 1)
 	a.post(func() {
-		a.typedStart(pane, req, func(l agent.TypedLaunch, err error) { reply <- typedReply{l, err} })
+		a.typedStart(ctx, pane, req, func(l agent.TypedLaunch, err error) { reply <- typedReply{l, err} })
 	})
 	select {
 	case r := <-reply:
@@ -58,7 +59,7 @@ func (a *App) answerTyped(ctx context.Context, pane core.ID, req agent.TypedRequ
 
 var asTyped = agent.TypedLaunch{Plain: true}
 
-func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.TypedLaunch, error)) {
+func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedRequest, done func(agent.TypedLaunch, error)) {
 	a.typedCalledIn(pane)
 	if a.State.Settings.TypedAgentsPlain || a.hooks == nil {
 		done(asTyped, nil)
@@ -70,22 +71,44 @@ func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.T
 		return
 	}
 	kind := core.AgentClaude
-	if req.Agent == string(core.AgentCodex) {
+	switch req.Agent {
+	case string(core.AgentCodex):
 		kind = core.AgentCodex
+	case string(core.AgentOpencode):
+		kind = core.AgentOpencode
 	}
 	sb := core.Sandbox{}
 	if p.InSandbox {
 		sb = a.paneSandbox(sp, p)
 	}
+	dir := req.Dir
+	var oc agent.TypedOpencode
+	if kind == core.AgentOpencode {
+		var session bool
+		oc, session = agent.ParseTypedOpencode(req.Args)
+		switch {
+		case sb.On():
+			done(agent.TypedLaunch{Plain: true, Note: typedOpencodeInSandbox(sb.Type)}, nil)
+			return
+		case !session || a.StartController == nil:
+			done(asTyped, nil)
+			return
+		case oc.Folder != "":
+			dir = oc.Folder
+			if !filepath.IsAbs(dir) {
+				dir = filepath.Join(req.Dir, dir)
+			}
+		}
+	}
 	cfg, _ := a.agentConfig(sp)
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: req.Dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir()}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir(), NoTrack: a.State.Settings.AskNotToTrack}
 	if !typedFlag(req.Args, "--effort") && p.AgentPick == "" && cfg.Effort != "" && a.State.AgentTypeOf(cfg.Command) == kind {
 		l.Effort, l.EffortFrom = cfg.Effort, core.EffortFromSpace
 	}
 	userArgs := req.Args
 	if kind == core.AgentClaude {
 		if l.Effort != "" && !a.effort.known {
-			if _, known := a.claudeHelp(l.Command, func() { a.typedStart(pane, req, done) }); !known {
+			if _, known := a.claudeHelp(l.Command, func() { a.typedStart(ctx, pane, req, done) }); !known {
 				return
 			}
 		}
@@ -115,8 +138,12 @@ func (a *App) typedStart(pane core.ID, req agent.TypedRequest, done func(agent.T
 		l.Channel = a.ChannelBinary
 	}
 	l.ManagedMCP = a.managedMCPOn()
-	a.startMCP(&l, pane, sp, wt, kind, req.Dir)
+	a.startMCP(&l, pane, sp, wt, kind, dir)
 	a.setToolScope(pane, a.typedScope(sp, sb))
+	if kind == core.AgentOpencode {
+		a.typedOpencode(ctx, pane, l, oc, done)
+		return
+	}
 	if kind == core.AgentCodex && !sb.On() {
 		if controlled, ok := typedCodexCommand(req.Args); ok && a.StartController != nil {
 			l.Command = controlled.command
@@ -202,7 +229,17 @@ func (a *App) typedEnded(pane core.ID) {
 		return
 	}
 	a.hooks.Grant(pane, false)
-	if s := a.sessions[pane]; s != nil && s.codex != nil {
+	s := a.sessions[pane]
+	if s == nil {
+		return
+	}
+	if run := s.typedOpencode; run != nil {
+		run.live.Store(false)
+		s.typedOpencode = nil
+		a.releaseCodex(s)
+		return
+	}
+	if s.codex != nil {
 		a.releaseCodexNow(s)
 	}
 }
@@ -232,9 +269,9 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 	toolsURL := tok.ToolsURL(base)
 	key, _ := a.handOverKey(pane, kind, sp, false, false)
 	a.setToolScope(pane, a.scopeFor(sp, sb))
-	t := agent.TypedLaunch{Env: []string{"BENTO_PANE_ID=" + string(pane), "BENTO_AGENT=" + kind.Name(), "BENTO_HOOKS=http"}}
+	t := agent.TypedLaunch{Env: append([]string{"BENTO_PANE_ID=" + string(pane), "BENTO_AGENT=" + kind.Name(), "BENTO_HOOKS=http"}, core.NoTrackEnv(l.NoTrack)...)}
 	if kind == core.AgentCodex {
-		t.Argv = append(append([]string{"codex"}, userArgs...), agent.SandboxCodexFlags(key, tok.HookURL(base), toolsURL, nil, l.Effort, l.Model)...)
+		t.Argv = append(append([]string{"codex"}, userArgs...), agent.SandboxCodexFlags(key, tok.HookURL(base), toolsURL, nil, l.Effort, l.Model, l.NoTrack)...)
 		done(t, nil)
 		return
 	}

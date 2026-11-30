@@ -99,7 +99,7 @@ func (u *ShipView) filesLine(gtx layout.Context, id string, rf postRowFiles, rep
 	if !rf.card.Open() {
 		when = "with it"
 	}
-	words := fmt.Sprintf("%s %s to GitHub %s: %s", countWord(n, "file", "files"), goWord(n), when, who)
+	words := fmt.Sprintf("%s %s to %s %s: %s", countWord(n, "file", "files"), goWord(n), u.hostOfItem(rf.it).Words.Site, when, who)
 	return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area(id+":files-line", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout))
 }
 

@@ -31,7 +31,7 @@ func (u *SettingsView) toolWord(p *SpacePage, key string, extra func() []menus.M
 				src = spacesettings.Team
 			}
 		}
-		word := map[spacesettings.Source]string{spacesettings.Team: "space.yml", spacesettings.You: "space.local.yml", spacesettings.ThisMac: "this Mac"}[src]
+		word := src.Pill()
 		return u.sourceWord(gtx, "word:tool:"+string(p.Sp.ID)+":"+key, "setting-tag:"+key+":"+sourceID(src), word, func() []menus.MenuItem {
 			var base []menus.MenuItem
 			if v.Source != spacesettings.Default {

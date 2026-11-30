@@ -36,9 +36,11 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetChangesSource(a)
 	view.SetEditorSource(a)
 	view.SetLinkSource(a)
+	view.SetOpensWith(a.OpensWith)
 	a.PathReads = func(read func()) { crash.Go("reading a link's path", read) }
 	view.SetSearchSource(a)
 	view.SetFiles(a.Files)
+	view.SetPathReads(func(read func()) { crash.Go("reading a typed folder", read) })
 	view.SetLangSource(a)
 	view.SetPullSource(a)
 	view.SetGitHubPageSource(a)

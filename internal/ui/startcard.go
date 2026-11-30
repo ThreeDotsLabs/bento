@@ -9,6 +9,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -80,7 +81,13 @@ func (u *UI) usePicker(gtx layout.Context, card core.ApprovalCard, it core.Appro
 		ed, editable := u.FieldOf(card, it, r, f.Key, false)
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.ParamRow(gtx, id+":"+f.Key, f, ed, editable, false)
+				row := func(gtx layout.Context) layout.Dimensions {
+					return u.ParamRow(gtx, id+":"+f.Key, f, ed, editable, false)
+				}
+				if !editable {
+					return row(gtx)
+				}
+				return u.PathAround(id+":"+f.Key, ed, cloneFolderOpts, row)(gtx)
 			})
 		}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			path := strings.TrimSpace(it.Param(core.UseParamPath))
@@ -291,3 +298,5 @@ func (u *UI) quoteBox(gtx layout.Context, id, head, text string, headInk kit.Col
 		)
 	})
 }
+
+var cloneFolderOpts = uiview.PathOpts{Kind: filepick.Folder, Title: "Where the clone goes", Button: "Choose Folder"}

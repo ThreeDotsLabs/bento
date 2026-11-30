@@ -19,6 +19,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/alecthomas/chroma/v2"
@@ -171,7 +172,10 @@ func CodeLexer(lang string) chroma.Lexer {
 		lexer, _ := l.(chroma.Lexer)
 		return lexer
 	}
-	lexer := lexers.Get(lang)
+	lexer := highlight.Named(lang)
+	if lexer == nil {
+		lexer = lexers.Get(lang)
+	}
 	codeLexers.Store(lang, lexer)
 	return lexer
 }
@@ -205,6 +209,51 @@ func codeSpans(toks []chroma.Token, f font.Font, size unit.Sp) []ProseSpan {
 		spans = append(spans, ProseSpan{Font: f, Size: size, Color: SyntaxColour(t.Type), Text: value})
 	}
 	return spans
+}
+
+func reportSpans(toks []chroma.Token, f font.Font, size unit.Sp) []ProseSpan {
+	strong := f
+	strong.Weight = font.SemiBold
+	spans := make([]ProseSpan, 0, len(toks))
+	for i, t := range toks {
+		value := strings.TrimRight(t.Value, "\n")
+		if value == "" {
+			continue
+		}
+		face, colour := f, theme.SyntaxText
+		switch {
+		case t.Type.InCategory(chroma.LiteralNumber):
+			face, colour = strong, theme.SyntaxNumber
+		case t.Type == chroma.KeywordConstant:
+			face, colour = strong, theme.SyntaxKeyword
+		case t.Type.InCategory(chroma.LiteralString):
+			colour = theme.SyntaxString
+		case t.Type.InCategory(chroma.Comment):
+			colour = theme.SyntaxComment
+		case t.Type == chroma.Punctuation:
+			colour = theme.TextFaint
+		case t.Type == chroma.NameTag:
+			switch nextOf(toks, i) {
+			case "{":
+				face, colour = strong, theme.Text
+			case ":":
+				colour = theme.TextDim
+			default:
+				face, colour = strong, theme.SyntaxKeyword
+			}
+		}
+		spans = append(spans, ProseSpan{Font: face, Size: size, Color: colour, Text: value})
+	}
+	return spans
+}
+
+func nextOf(toks []chroma.Token, i int) string {
+	for _, t := range toks[i+1:] {
+		if t.Type != chroma.TextWhitespace {
+			return t.Value
+		}
+	}
+	return ""
 }
 
 func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []ProseSpan, marks []proseMark, width int, lead ProseLeading, open func(string)) layout.Dimensions {

@@ -68,7 +68,8 @@ func (a *App) dockerCaches(ctx context.Context, s *sandboxStart, empty bool) (in
 		return 0, err
 	}
 	own := map[string]bool{}
-	for _, m := range caches.Resolve(s.settings.InstallID, s.sp.ID, s.sb.Caches, "", "", a.Files.Getenv) {
+	found, _ := caches.Detect(a.Files, expandPath(a.Files, s.sp.Path))
+	for _, m := range caches.Resolve(s.settings.InstallID, s.sp.ID, caches.Choices(s.sb.Caches, found), "", "", a.Files.Getenv) {
 		if m.Owned && m.Strategy != core.CacheShared {
 			own[m.Volume] = true
 		}

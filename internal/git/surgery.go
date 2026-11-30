@@ -27,9 +27,10 @@ func (r *repo) ApplyHunks(ctx context.Context, patch []byte, opt ApplyOptions) e
 	if opt.ThreeWay {
 		args = append(args, "--3way")
 	}
-	cmd := gitcmd.CommandContext(r.fsys, ctx, r.top, append(args, "-")...)
+	cmd := gitcmd.Spawn(r.fsys, r.top, append(args, "-")...)
 	cmd.Stdin = strings.NewReader(string(patch))
-	out, err := cmd.CombinedOutput()
+	stdout, stderr, err := cmd.OutputContext(ctx)
+	out := append(stdout, stderr...)
 	if err == nil {
 		return nil
 	}
@@ -133,7 +134,7 @@ func (r *repo) MergeTree(ctx context.Context, ours, theirs Oid) (Oid, []string, 
 		return "", nil, err
 	}
 	if code > 1 {
-		msg := strings.TrimSpace(stderr)
+		msg := gitcmd.Said(stderr)
 		return "", nil, classified(msg, fmt.Errorf("git merge-tree: %s", msg))
 	}
 	ls := strings.Split(strings.TrimSpace(out), "\n")

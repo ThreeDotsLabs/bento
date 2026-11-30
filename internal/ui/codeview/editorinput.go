@@ -3,6 +3,7 @@ package codeview
 import (
 	"image"
 	"io"
+	"path"
 	"slices"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
@@ -122,9 +124,10 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 			}
 		}
 		if v.RunAction(u, gtx, st, wt, a) {
+			u.CountAction(a, analytics.Shortcut)
 			return
 		}
-		u.RunAction(gtx, a)
+		u.RunAction(gtx, a, analytics.Shortcut)
 		return
 	}
 	if st.rev != "" {
@@ -709,6 +712,7 @@ func (v *EditorPane) applyEdits(u *CodeView, st *EditorState, edits []buffer.Edi
 		return ends
 	}
 	ends := st.Buf.Edit(edits, st.Sels, kind, now)
+	u.countEdited(v, st)
 	st.shiftSpans(edits)
 	st.shiftMarks(edits)
 	st.lastEdit = now
@@ -718,6 +722,18 @@ func (v *EditorPane) applyEdits(u *CodeView, st *EditorState, edits []buffer.Edi
 		u.Sink().Push(core.PinEditorTab{TabID: u.tabOfPane(st.paneID)})
 	}
 	return ends
+}
+
+func (u *CodeView) countEdited(v *EditorPane, st *EditorState) {
+	if st.editCounted {
+		return
+	}
+	st.editCounted = true
+	where := analytics.InEditor
+	if v.hosted {
+		where = v.typedIn
+	}
+	u.AnalyticsRecorder().Edited(path.Join(string(st.Wt), st.Path), where)
 }
 
 func (v *EditorPane) scheduleHighlightNow(u *CodeView, st *EditorState, now time.Time) {

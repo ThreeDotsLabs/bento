@@ -661,23 +661,69 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if ev.Hook == HookUserPromptSubmit {
-		context := ToolSelectionInstructions
-		r.mu.Lock()
-		note := r.promptNote
-		r.mu.Unlock()
-		if note != nil {
-			if line := note(paneID); line != "" {
-				context += " " + line
-			}
-		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
 			"hookEventName":     HookUserPromptSubmit,
-			"additionalContext": context,
+			"additionalContext": r.PromptContext(paneID),
 		}})
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (r *Receiver) PromptContext(paneID core.ID) string {
+	context := ToolSelectionInstructions
+	r.mu.Lock()
+	note := r.promptNote
+	r.mu.Unlock()
+	if note != nil {
+		if line := note(paneID); line != "" {
+			context += " " + line
+		}
+	}
+	return context
+}
+
+type PermissionAnswer struct {
+	Allow   bool
+	Message string
+}
+
+func (r *Receiver) DecidePermission(ctx context.Context, ev Event, input json.RawMessage) (PermissionAnswer, bool) {
+	ev.Hook = HookPermissionRequest
+	if r.pushDenial(ev) != nil {
+		return PermissionAnswer{Message: PushToShip}, true
+	}
+	if _, _, mcpTool := SplitMCPTool(ev.ToolName); !mcpTool {
+		return PermissionAnswer{}, false
+	}
+	r.mu.Lock()
+	ask := r.ask
+	r.mu.Unlock()
+	if ask == nil {
+		return PermissionAnswer{}, false
+	}
+	if len(input) == 0 {
+		input = json.RawMessage("{}")
+	}
+	payload, _ := json.Marshal(map[string]any{"hook_event_name": HookPermissionRequest, "session_id": ev.SessionID, "tool_name": ev.ToolName, "tool_input": input})
+	answer := ask(ctx, ev.PaneID, payload)
+	if answer == nil {
+		return PermissionAnswer{}, false
+	}
+	var response struct {
+		Output struct {
+			Decision struct {
+				Behavior string `json:"behavior"`
+				Message  string `json:"message"`
+			} `json:"decision"`
+		} `json:"hookSpecificOutput"`
+	}
+	if json.Unmarshal(answer, &response) != nil {
+		return PermissionAnswer{Message: "bento could not confirm permission"}, true
+	}
+	d := response.Output.Decision
+	return PermissionAnswer{Allow: d.Behavior == "allow", Message: d.Message}, true
 }
 
 func (r *Receiver) SetTurnNotes(f func(paneID core.ID) string) {
@@ -723,7 +769,7 @@ func (r *Receiver) SetShips(f func(paneID core.ID) bool) {
 const PushToShip = "bento: don't push with git here. Stage the push with bento's push tool (below your commit steps, with open_pr and the replies after it if they belong to it), then call request_approval: the user approves the list on one card, and bento pushes what they approved."
 
 func (r *Receiver) pushDenial(ev Event) []byte {
-	if ev.Hook != HookPermissionRequest || ev.ToolName != "Bash" || !IsGitPush(ev.ToolCommand) {
+	if ev.Hook != HookPreToolUse && ev.Hook != HookPermissionRequest || ev.ToolName != "Bash" || !IsGitPush(ev.ToolCommand) {
 		return nil
 	}
 	r.mu.Lock()
@@ -732,10 +778,11 @@ func (r *Receiver) pushDenial(ev Event) []byte {
 	if !hasTools || ships == nil || !ships(ev.PaneID) {
 		return nil
 	}
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": HookPermissionRequest,
-		"decision":      map[string]any{"behavior": "deny", "message": PushToShip},
-	}})
+	out := map[string]any{"hookEventName": HookPermissionRequest, "decision": map[string]any{"behavior": "deny", "message": PushToShip}}
+	if ev.Hook == HookPreToolUse {
+		out = map[string]any{"hookEventName": HookPreToolUse, "permissionDecision": "deny", "permissionDecisionReason": PushToShip}
+	}
+	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": out})
 	return b
 }
 

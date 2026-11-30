@@ -21,6 +21,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
 
@@ -40,6 +41,11 @@ type Files struct {
 	Taskfile        string
 	Skipped         []Skip
 	Known           map[string]Known
+	Present         []string
+	Needs           []Need
+	Mvnw            bool
+	Caches          []caches.Found
+	Built           []caches.Folder
 	hash            map[string]string
 }
 
@@ -124,6 +130,7 @@ func Read(fsys fs.FS) Files {
 			}
 		}
 	}
+	f.readLanguages(fsys, read)
 	return f
 }
 
@@ -145,8 +152,6 @@ func lockTool(name string) (tool, title string) {
 		return "python", "Python"
 	case "uv.lock":
 		return "uv", "uv"
-	case "composer.lock":
-		return "", "PHP (composer)"
 	case "mix.lock":
 		return "", "Elixir (mix)"
 	}
@@ -358,7 +363,7 @@ func fits(tool, want, spec string) bool {
 }
 
 func lineParts(tool string) int {
-	if tool == "node" {
+	if tool == "node" || tool == "java" {
 		return 1
 	}
 	return 2
@@ -394,6 +399,7 @@ type Fix struct {
 	Ports      []int
 	Type       core.SandboxType
 	Tool, Spec string
+	Also       []string
 	Backend    string
 	Why        string
 }
@@ -431,8 +437,10 @@ func (fx Fix) Apply(sb core.Sandbox) core.Sandbox {
 		next[fx.Tool] = fx.Spec
 		sb.Toolchains = next
 	case FixAddPackage:
-		if !slices.Contains(sb.Packages, fx.Tool) {
-			sb.Packages = append(slices.Clone(sb.Packages), fx.Tool)
+		for _, name := range append([]string{fx.Tool}, fx.Also...) {
+			if !slices.Contains(sb.Packages, name) {
+				sb.Packages = append(slices.Clone(sb.Packages), name)
+			}
 		}
 	}
 	return sb
@@ -464,7 +472,7 @@ func Check(f Files, sb core.Sandbox) []Finding {
 	if !sb.On() {
 		return nil
 	}
-	c := checker{f: f, sb: sb, name: sandbox.PresetOf(sb.Type).Name, ownImage: sb.Image.Dockerfile != ""}
+	c := checker{f: f, sb: sb, name: sandbox.PresetOf(sb.Type).Name(), ownImage: sb.Image.Dockerfile != ""}
 	c.compose()
 	c.env()
 	c.locks()
@@ -472,6 +480,7 @@ func Check(f Files, sb core.Sandbox) []Finding {
 	c.xcode()
 	c.goMod()
 	c.versions()
+	c.needs()
 	c.uses()
 	return c.out
 }
@@ -607,6 +616,9 @@ func (c *checker) locks() {
 		return
 	}
 	for _, l := range c.f.Locks {
+		if l == "composer.lock" {
+			continue
+		}
 		tool, title := lockTool(l)
 		if tool == "" {
 			c.add("lock:"+l, l, title+" isn't in bento's catalogue",

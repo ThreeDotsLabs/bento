@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -100,6 +101,7 @@ func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Workt
 		case pushedToPR:
 			u.Sink().Push(core.ShowPushedPR{TabID: tab.ID, Number: pr.Number, Title: pr.Title})
 		case pushedNoPR:
+			u.CountAction(keymap.CreatePullRequest, analytics.Click)
 			u.OpenCreatePR(wt)
 		case pushedToBase:
 			u.reviewPushed(wt.ID, pushed.Upstream, pushed.Scope())
@@ -109,6 +111,7 @@ func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Workt
 		u.reviewPushed(wt.ID, "", core.CommitScope{})
 	}
 	if p.close.Clicked(gtx) {
+		u.CountAction(keymap.CloseTab, analytics.Click)
 		u.Sink().Push(core.CloseTab{ID: tab.ID})
 	}
 	for _, c := range pushed.Commits {

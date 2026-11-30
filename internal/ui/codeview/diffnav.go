@@ -154,7 +154,7 @@ func (v *DiffPane) navSend(u *CodeView, gtx layout.Context, code *EditorPane, st
 		return
 	default:
 		n.want = nil
-		u.editorNotice("No language server", LangText(s))
+		u.editorNotice(NoServerWords(s))
 		return
 	}
 	n.want = nil

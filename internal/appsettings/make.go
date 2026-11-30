@@ -66,6 +66,20 @@ func grouped(group string, r Row) Row {
 	return r
 }
 
+func movedFrom(page string, r Row) Row {
+	r.Was = page
+	return r
+}
+
+func (r Row) PlaceOf(label string) string {
+	for _, p := range []string{r.Page, r.Was} {
+		if rest, ok := strings.CutPrefix(label, p+" › "); ok && p != "" {
+			return rest
+		}
+	}
+	return label
+}
+
 func oneOf(v string, values []string) (string, error) {
 	for _, w := range values {
 		if strings.EqualFold(v, w) {

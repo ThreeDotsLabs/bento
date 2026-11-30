@@ -19,6 +19,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
@@ -286,21 +288,27 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	v.navSession(u, gtx, wt, sel)
 	d, loaded = v.ed().current(u, d, loaded)
 	if v.prev.Clicked(gtx) {
+		u.CountAction(keymap.PreviousChange, analytics.Click)
 		v.StepHunk(-1)
 	}
 	if v.next.Clicked(gtx) {
+		u.CountAction(keymap.NextChange, analytics.Click)
 		v.StepHunk(1)
 	}
 	if v.side.Clicked(gtx) {
+		u.CountAction(keymap.ToggleUnified, analytics.Click)
 		v.SetUnified(u, false)
 	}
 	if v.expandAllBtn.Clicked(gtx) {
+		u.CountAction(keymap.DiffExpandAll, analytics.Click)
 		v.ToggleExpandAll(u)
 	}
 	if v.wrapBtn.Clicked(gtx) {
+		u.CountAction(keymap.DiffSoftWrap, analytics.Click)
 		u.ToggleDiffWrap()
 	}
 	if v.unify.Clicked(gtx) {
+		u.CountAction(keymap.ToggleUnified, analytics.Click)
 		v.SetUnified(u, true)
 	}
 	if v.Md.chip.Clicked(gtx) {
@@ -312,9 +320,11 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		u.OpenSource(wt.ID, sel, line, col)
 	}
 	if v.besideBtn.Clicked(gtx) {
+		u.CountAction(keymap.AgentBeside, analytics.Click)
 		u.ToggleBeside(v, wt)
 	}
 	if v.markReviewed.Clicked(gtx) {
+		u.CountAction(keymap.MarkReviewed, analytics.Click)
 		u.toggleReviewed(v, wt)
 	}
 	if loaded {
@@ -596,6 +606,7 @@ func (u *CodeView) ToggleBeside(v *DiffPane, wt core.Worktree) {
 		return
 	}
 	if ag, ok := u.State().Agent(id); ok {
+		u.CountUse(func(c *reportpb.Usage) { c.Diffs.AgentBeside++ })
 		v.showBeside(ag.PaneID)
 	}
 }
@@ -756,7 +767,8 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 						case v.src.Ship != nil && v.src.Ship.F.Label != "":
 							label = sel + " · " + v.src.Ship.F.Label
 						case v.Pr > 0:
-							label = fmt.Sprintf("PR #%d · %s", v.Pr, sel)
+							w := uiview.WordsOf(u.Pulls(), wt.ID)
+							label = w.Short + " " + w.Ref(v.Pr) + " · " + sel
 						case v.Branch && u.Branches() != nil:
 							info, _ := u.Branches().BranchInfo(wt.ID)
 							label = fmt.Sprintf("%s → %s · %s", wt.Branch, info.Base, sel)
@@ -953,7 +965,7 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 	var items []menus.MenuItem
 	if ls, ok := v.selectionLines(); ok {
 		items = append(items,
-			menus.MenuItem{Id: "diff-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Action: func() { v.copySelection(u) }},
+			menus.MenuItem{Id: "diff-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.copySelection(u) }},
 			menus.MenuItem{Id: "diff-comment-selection", Label: "Comment on Selection…", Action: func() { v.openComposerFor(u, wt, sel, ls) }},
 			menus.Separator(),
 		)
@@ -979,7 +991,7 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 			}
 			text := l.Text
 			items = append(items,
-				menus.MenuItem{Id: "diff-comment", Label: label, Hint: u.Hint(keymap.CommentOnLines), Action: func() { v.openComposerFor(u, wt, sel, s) }},
+				menus.MenuItem{Id: "diff-comment", Label: label, Hint: u.Hint(keymap.CommentOnLines), Of: keymap.CommentOnLines, Action: func() { v.openComposerFor(u, wt, sel, s) }},
 				menus.MenuItem{Id: "diff-copy-line", Label: "Copy Line", Action: func() { u.SetPendingCopy(text) }},
 				menus.Separator(),
 			)
@@ -989,18 +1001,18 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 	items = append(items, v.revertMenuItems(u, wt, sel)...)
 	if n := u.State().BatchCount(wt.ID); n > 0 {
 		items = append(items,
-			menus.MenuItem{Id: "diff-send-batch", Label: "Send Batch to Agent… (" + kit.Plural(n, "comment", "comments") + ")", Hint: u.Hint(keymap.SendBatch), Action: func() {
+			menus.MenuItem{Id: "diff-send-batch", Label: "Send Batch to Agent… (" + kit.Plural(n, "comment", "comments") + ")", Hint: u.Hint(keymap.SendBatch), Of: keymap.SendBatch, Action: func() {
 				u.OpenBatchSheet(wt, u.TargetFor(wt, sel))
 			}},
 			menus.Separator(),
 		)
 	}
 	items = append(items,
-		menus.MenuItem{Id: "diff-zoom-in", Label: "Zoom In", Hint: u.Hint(keymap.DiffZoomIn), Action: func() { u.ZoomDiff(+1) }},
-		menus.MenuItem{Id: "diff-zoom-out", Label: "Zoom Out", Hint: u.Hint(keymap.DiffZoomOut), Action: func() { u.ZoomDiff(-1) }},
-		menus.MenuItem{Id: "diff-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.DiffZoomReset), Disabled: u.State().Settings.DiffFontSize == 0, Action: func() { u.ZoomDiff(0) }},
+		menus.MenuItem{Id: "diff-zoom-in", Label: "Zoom In", Hint: u.Hint(keymap.DiffZoomIn), Of: keymap.DiffZoomIn, Action: func() { u.ZoomDiff(+1) }},
+		menus.MenuItem{Id: "diff-zoom-out", Label: "Zoom Out", Hint: u.Hint(keymap.DiffZoomOut), Of: keymap.DiffZoomOut, Action: func() { u.ZoomDiff(-1) }},
+		menus.MenuItem{Id: "diff-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.DiffZoomReset), Of: keymap.DiffZoomReset, Disabled: u.State().Settings.DiffFontSize == 0, Action: func() { u.ZoomDiff(0) }},
 		menus.Separator(),
-		menus.MenuItem{Id: "diff-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.DiffSoftWrap), Ticked: v.Wrap, Action: func() { u.ToggleDiffWrap() }},
+		menus.MenuItem{Id: "diff-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.DiffSoftWrap), Of: keymap.DiffSoftWrap, Ticked: v.Wrap, Action: func() { u.ToggleDiffWrap() }},
 		menus.Separator(),
 		menus.MenuItem{Id: "diff-open-in-editor", Label: "Jump to Source", Action: func() {
 			line := 0
@@ -1014,10 +1026,10 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 		menus.MenuItem{Id: "diff-open-system-editor", Label: "Open in System Editor", Action: func() {
 			u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, sel)})
 		}},
-		menus.MenuItem{Id: "diff-mark-reviewed", Label: "Mark Reviewed", Hint: u.Hint(keymap.MarkReviewed), Action: func() { u.toggleReviewed(v, wt) }},
+		menus.MenuItem{Id: "diff-mark-reviewed", Label: "Mark Reviewed", Hint: u.Hint(keymap.MarkReviewed), Of: keymap.MarkReviewed, Action: func() { u.toggleReviewed(v, wt) }},
 	)
 	items = append(items, menus.MenuItem{Id: "diff-annotate", Label: "Annotate with Git Blame", Ticked: v.blame.on,
-		Disabled: !v.canBlame(u, wt, sel), Action: func() { v.blame.on = !v.blame.on }})
+		Disabled: !v.canBlame(u, wt, sel), Action: func() { v.toggleBlame(u) }})
 	switch {
 	case v.Pr == 0 && !v.Branch:
 		items = append(items, menus.Separator(), u.MoveFilesItem("diff-move-to-worktree", wt, []string{sel}), u.MoveIntoFilesItem("diff-move-into-worktree", wt, []string{sel}), menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
@@ -2074,6 +2086,7 @@ func (v *DiffPane) sourcePlace() (line, col int) {
 
 func (u *CodeView) OpenSource(wt core.ID, path string, line, col int) {
 	u.saveDiffEdit()
+	u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.Diff++ })
 	u.Sink().Push(core.OpenFile{WorktreeID: wt, Path: path, Line: line, Col: col, Pin: true, Source: true})
 }
 

@@ -73,6 +73,9 @@ func (a *applier) applyRun(cmd Command) error {
 		if wt.Removing {
 			return ValidationError{"the worktree is being removed"}
 		}
+		if wt.Gone {
+			return ValidationError{goneWhy}
+		}
 		if sp.Run == "" {
 			return ValidationError{NoRunCommand}
 		}

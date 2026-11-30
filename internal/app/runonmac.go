@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
@@ -353,16 +356,25 @@ func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) erro
 	name := l.Server.Name()
 	switch args.Op {
 	case "install", "update":
+		st := a.serverState(l)
+		if n := st.Needs; n != nil {
+			msg := fmt.Sprintf("%s needs %s: %s; nothing installs until this Mac has it", name, n.What, n.Found)
+			if n.Command != "" {
+				msg += " (the user runs " + n.Command + ")"
+			}
+			return errors.New(msg)
+		}
 		cmd := "install " + name
-		if v := pinnedVersion(l); v != "" {
+		if v := lang.PinnedOf(l.Server); v != "" {
 			cmd += " " + v
 		}
-		if note := installNote(l); note != "" {
+		if note := st.Install; note != "" {
 			cmd += " (" + note + ")"
 		}
+		group := lang.GroupName(l)
 		row.Params[core.RunParamCommand] = cmd
-		row.Params[core.HandParamWhere] = "bento's data folder, for every space's " + l.Name
-		row.Title, row.Verb = strings.ToUpper(args.Op[:1])+args.Op[1:]+" "+name+" for "+l.Name, strings.ToUpper(args.Op[:1])+args.Op[1:]
+		row.Params[core.HandParamWhere] = "bento's data folder, for every space's " + group
+		row.Title, row.Verb = strings.ToUpper(args.Op[:1])+args.Op[1:]+" "+name+" for "+group, strings.ToUpper(args.Op[:1])+args.Op[1:]
 	case "restart":
 		_, wt, err := a.runWorktree(sc, row, args.Worktree)
 		if err != nil {
@@ -508,11 +520,11 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 			a.RestartServer(wtID, p[core.RunParamPath])
 			done(rowResult{Note: "restarted"})
 		default:
-			a.InstallServer(p[core.RunParamLanguage])
+			a.installServer(p[core.RunParamLanguage])
 			done(rowResult{Note: "installing: the editor's bar shows how it goes"})
 		}
 	case core.RunWhatBento:
-		a.bentoRestart = &pendingRestart{update: p[core.RunParamOp] == "update", now: p[core.RunParamWhen] == core.RunNow, done: done}
+		a.bentoRestart = &pendingRestart{update: p[core.RunParamOp] == "update", now: p[core.RunParamWhen] == core.RunNow, done: done, actor: cmp.Or(a.actor, analytics.Bento)}
 		if a.bentoRestart.update && !a.Updates.Snapshot().Ready {
 			a.Updates.Start()
 		}
@@ -535,6 +547,25 @@ func (a *App) dispatchDone(now time.Time, done rowDone, note string, cmds ...cor
 type pendingRestart struct {
 	update, now bool
 	done        rowDone
+	actor       analytics.Actor
+}
+
+func (a *App) countUpdate() {
+	if a.Updates == nil {
+		return
+	}
+	st := a.Updates.Snapshot()
+	actor, card := analytics.You, false
+	if r := a.bentoRestart; r != nil && r.update {
+		actor, card = r.actor, true
+	}
+	if st.Ready && !a.updateReady && !st.Build {
+		a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.App.Update.Installed++ })
+	}
+	if st.Error != "" && st.Error != a.updateErr && !card {
+		a.Analytics.Error(analytics.WithActor(context.Background(), actor), analytics.NewFailure(st.Error, func(u *reportpb.Usage) { u.App.Update.Failed++ }))
+	}
+	a.updateReady, a.updateErr = st.Ready, st.Error
 }
 
 func (a *App) tickBentoRestart() {
@@ -546,7 +577,7 @@ func (a *App) tickBentoRestart() {
 		st := a.Updates.Snapshot()
 		if st.Error != "" {
 			a.bentoRestart = nil
-			r.done.onErr(errors.New("the update failed: " + st.Error))
+			r.done.onErr(analytics.NewFailure("the update failed: "+st.Error, func(u *reportpb.Usage) { u.App.Update.Failed++ }))
 			return
 		}
 		if !st.Ready {

@@ -525,7 +525,7 @@ func (u *SettingsView) whoSeesRow(gtx layout.Context, p *SpacePage, s core.SeenB
 
 func whoSeesLine(other core.Space, s core.SeenBy, name string) string {
 	if s.Always {
-		return core.RunsIn(other.Sandbox) + ", with no sandbox of its own"
+		return "No sandbox of its own: its agents run as you"
 	}
 	return "Runs " + core.RunsWords(other.Sandbox) + " · set in " + other.Name + " › Sandbox"
 }

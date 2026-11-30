@@ -43,6 +43,7 @@ var Secrets = []string{
 	".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud", ".config/gh", ".config/glab-cli", ".netrc", ".npmrc",
 	".pypirc", ".password-store", ".cargo/credentials", ".cargo/credentials.toml", "Library/Keychains",
 	".zsh_history", ".bash_history", ".claude/.credentials.json", ".codex/auth.json", ".config/bento",
+	".local/share/opencode",
 	".orbstack", ".colima", ".lima", ".rd", ".docker",
 	"Library/Application Support/Google/Chrome", "Library/Application Support/Firefox", "Library/Safari",
 	"Library/Cookies", "Library/Mail", "Library/Messages",

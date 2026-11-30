@@ -120,6 +120,16 @@ func (t *Tab) wholeOrNothing(gtx layout.Context, l material.LabelStyle) layout.D
 	return dims
 }
 
+func (t *Tab) fitsWhole(gtx layout.Context, l material.LabelStyle) bool {
+	l.MaxLines = 1
+	room := gtx.Constraints.Max.X
+	gtx.Constraints.Min.X, gtx.Constraints.Max.X = 0, 1<<20
+	rec := op.Record(gtx.Ops)
+	dims := l.Layout(gtx)
+	rec.Stop()
+	return dims.Size.X <= room
+}
+
 func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 	v := &t.view
 	for len(v.rows) < len(m.Tree) {
@@ -197,11 +207,51 @@ func (t *Tab) treeRow(gtx layout.Context, m *tabModel, i int) layout.Dimensions 
 	return row(gtx)
 }
 
+const (
+	treeCaretBox   unit.Dp = 16
+	treeSwatch     unit.Dp = 9
+	treeSwatchGap  unit.Dp = 7
+	treeSubPadding unit.Dp = 4
+)
+
+func fromWordsRow(r *treeRow) bool {
+	return r.Kind == rowItself || r.Kind == rowOutside || r.Kind == rowSource
+}
+
+func headRow(r *treeRow) bool {
+	return r.Kind == rowSpace || r.Kind == rowOutside && r.Foldable
+}
+
 func (t *Tab) treeName(gtx layout.Context, r *treeRow) layout.Dimensions {
+	name := func(gtx layout.Context) layout.Dimensions {
+		if r.Sub == "" {
+			return t.treeNameLine(gtx, r)
+		}
+		return layout.Inset{Top: treeSubPadding, Bottom: treeSubPadding}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.treeNameLine(gtx, r) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					left := unit.Dp(18*r.Depth) + treeCaretBox + treeSwatch + treeSwatchGap
+					return layout.Inset{Left: left}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.Sub)
+						l.MaxLines = 2
+						return t.Area(r.ID+":sub", l.Layout)(gtx)
+					})
+				}),
+			)
+		})
+	}
+	if r.Tip == "" {
+		return name(gtx)
+	}
+	return t.Tipped(gtx, r.TipID, r.Tip, t.Area(r.ID+":name", name))
+}
+
+func (t *Tab) treeNameLine(gtx layout.Context, r *treeRow) layout.Dimensions {
 	return layout.Inset{Left: unit.Dp(18 * r.Depth)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				size := image.Pt(gtx.Dp(16), gtx.Dp(16))
+				size := image.Pt(gtx.Dp(treeCaretBox), gtx.Dp(treeCaretBox))
 				if !r.Foldable {
 					return layout.Dimensions{Size: size}
 				}
@@ -218,17 +268,17 @@ func (t *Tab) treeName(gtx layout.Context, r *treeRow) layout.Dimensions {
 					return layout.Inset{Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return t.DotSized(gtx, r.Status, false, theme.DotSmall)
 					})
-				case rowSpace, rowOther:
-					sz := gtx.Dp(9)
-					t.swatch(gtx, image.Pt(sz, sz), gtx.Dp(2), r.Colour)
-					return layout.Dimensions{Size: image.Pt(sz+gtx.Dp(7), sz)}
+				case rowWorktree:
+					return layout.Dimensions{}
 				}
-				return layout.Dimensions{}
+				sz := gtx.Dp(treeSwatch)
+				t.swatch(gtx, image.Pt(sz, sz), gtx.Dp(2), r.Colour)
+				return layout.Dimensions{Size: image.Pt(sz+gtx.Dp(treeSwatchGap), sz)}
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				font, c := theme.FontUI, theme.Text
 				switch {
-				case r.Kind == rowSpace:
+				case headRow(r):
 					font = theme.FontUIMedium
 				case r.Kind == rowOther || r.Note != "":
 					c = theme.TextDim
@@ -242,6 +292,9 @@ func (t *Tab) treeName(gtx layout.Context, r *treeRow) layout.Dimensions {
 						gtx.Constraints.Max.X = max(room, 0)
 						l := t.Label(font, theme.TextSizeSmall, c, r.Label)
 						l.MaxLines = 1
+						if fromWordsRow(r) {
+							l.MaxLines = 2
+						}
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -274,7 +327,7 @@ func (t *Tab) treePart(gtx layout.Context, m *tabModel, r *treeRow, c treeCols) 
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			font := theme.FontUI
-			if r.Kind == rowSpace {
+			if headRow(r) {
 				font = theme.FontUIMedium
 			}
 			return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -312,6 +365,8 @@ func seriesColour(i int) color.NRGBA {
 	switch {
 	case i == colourOther:
 		return theme.PerfOther
+	case i == colourItself:
+		return theme.UsageItself
 	case i == colourMore:
 		return theme.TextFaint
 	case i == colourBefore:

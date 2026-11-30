@@ -28,8 +28,8 @@ func (u *UI) GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []m
 	push := func(action core.ChangesActionKind, paths []string) func() {
 		return func() { u.sink.Push(core.ChangesAction{WorktreeID: wt.ID, Action: action, Paths: paths}) }
 	}
-	add := menus.MenuItem{Id: id("add-to-git"), Label: "Add to Git", Hint: u.Hint(keymap.AddToGit), Disabled: len(unversioned) == 0, Action: push(core.ActionTrack, unversioned)}
-	keep := menus.MenuItem{Id: id("keep-on-disk"), Label: "Keep on Disk", Hint: u.Hint(keymap.KeepOnDisk), Disabled: len(added) == 0, Action: push(core.ActionUntrack, added)}
+	add := menus.MenuItem{Id: id("add-to-git"), Label: "Add to Git", Hint: u.Hint(keymap.AddToGit), Of: keymap.AddToGit, Disabled: len(unversioned) == 0, Action: push(core.ActionTrack, unversioned)}
+	keep := menus.MenuItem{Id: id("keep-on-disk"), Label: "Keep on Disk", Hint: u.Hint(keymap.KeepOnDisk), Of: keymap.KeepOnDisk, Disabled: len(added) == 0, Action: push(core.ActionUntrack, added)}
 	if len(files) > 1 {
 		if len(unversioned) > 0 {
 			add.Hint = kit.Plural(len(unversioned), "file", "files")
@@ -41,7 +41,7 @@ func (u *UI) GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []m
 	return append(u.leftOutItems(wt, prefix, files),
 		add,
 		menus.MenuItem{Id: id("remove-from-changes"), Label: "Remove from Changes", Sub: []menus.MenuItem{
-			{Id: id("rollback"), Label: "Rollback", Hint: u.Hint(keymap.RollbackSelected), Danger: true, Action: func() { u.Rollback(wt, files) }},
+			{Id: id("rollback"), Label: "Rollback", Hint: u.Hint(keymap.RollbackSelected), Of: keymap.RollbackSelected, Danger: true, Action: func() { u.Rollback(wt, files) }},
 			keep,
 		}},
 		u.DeleteItem(id("delete"), keymap.DeleteFiles, shipview.OnDisk(files), func() { u.DeleteCommitFiles(wt, files) }),

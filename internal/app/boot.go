@@ -52,6 +52,7 @@ type NewEmulator func(cols, rows int) (term.Emulator, error)
 
 func (a *App) StartDeferred(ctx context.Context, now time.Time) {
 	a.publishForges()
+	a.readGlabHosts()
 	a.applyConnectionReuse()
 	a.listWorktreesLater()
 	a.afterWorktrees(now)
@@ -282,6 +283,16 @@ func (a *App) nextToStart() (core.ID, bool) {
 		return id, true
 	}
 	return "", false
+}
+
+func (a *App) placesFree(now time.Time) int {
+	n := startsAtOnce(a.memoryPressure(now))
+	for id, at := range a.boot.starting {
+		if !a.startSettled(id, at, now) {
+			n--
+		}
+	}
+	return n
 }
 
 func (a *App) startSettled(id core.ID, at, now time.Time) bool {

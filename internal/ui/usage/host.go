@@ -15,6 +15,16 @@ import (
 type Usage struct {
 	*kit.Kit
 	Host
+
+	split popupSplit
+}
+
+type popupSplit struct {
+	rev     uint64
+	account core.ID
+	limit   string
+	end     time.Time
+	split   core.UsageSplit
 }
 
 type Host interface {

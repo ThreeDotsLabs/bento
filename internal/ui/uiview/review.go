@@ -7,6 +7,7 @@ import (
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 type ReviewTarget struct {
@@ -52,9 +53,17 @@ func Since(now, t time.Time) string {
 		return fmt.Sprintf("%d s", int(d.Seconds()))
 	case d < time.Hour:
 		return fmt.Sprintf("%d min", int(d.Minutes()))
+	case d < 2*day:
+		return fmt.Sprintf("%d h", int(d.Hours()))
+	case d < 60*day:
+		return kit.Plural(int(d/day), "day", "days")
+	case d < 365*day:
+		return kit.Plural(int(d/(30*day)), "month", "months")
 	}
-	return fmt.Sprintf("%d h", int(d.Hours()))
+	return kit.Plural(int(d/(365*day)), "year", "years")
 }
+
+const day = 24 * time.Hour
 
 func Ago(now, t time.Time) string {
 	s := Since(now, t)

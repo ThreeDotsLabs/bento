@@ -54,9 +54,9 @@ func (u *UI) AddressBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, 
 	inside := "host.docker.internal:" + port
 	v := uiview.SlotView{Strip: "block-address:" + string(pane.ID), Accent: uiview.SbAmber(), Icon: u.icons.Info, IconInk: uiview.SbAmber(),
 		TextID: "block-address:" + string(pane.ID), Text: "Blocked: " + b.Detail + timesWords(b.Count), Ink: theme.Text, Bold: true}
-	why := sandbox.PresetOf(r.Sb.Type).Name + " lets through only the ports you list"
+	why := sandbox.PresetOf(r.Sb.Type).Name() + " lets through only the ports you list"
 	if b.Local {
-		why = "in " + sandbox.PresetOf(r.Sb.Type).Name + ", localhost is this container, not your Mac"
+		why = "in " + sandbox.PresetOf(r.Sb.Type).Name() + ", localhost is this container, not your Mac"
 	}
 	n, _ := strconv.Atoi(port)
 	switch {

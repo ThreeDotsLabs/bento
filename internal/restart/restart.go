@@ -132,8 +132,14 @@ func commandLacks(had, now []core.CommandLine, sandboxLacks bool, lacks *[]Lack)
 			out = append(out, Lack{Key: KeyEffort, Label: "Effort", Now: words, Keys: []string{"agent.effort"}})
 		case core.CommandFromSandboxing:
 			out = append(out, Lack{Key: KeyCommand + ":sandbox", Label: "The sandbox's command", Now: words, Keys: []string{"sandbox.runs-in", "sandbox.agent"}})
+		case core.CommandFromAnalytics:
+			now := "off"
+			if strings.HasPrefix(by[s][0], "+ ") {
+				now = "on"
+			}
+			out = append(out, Lack{Key: KeyCommand + ":analytics", Label: "Ask agents not to track", Now: now, Keys: []string{"analytics.ask_not_to_track"}})
 		default:
-			out = append(out, Lack{Key: KeyCommand + ":bento", Label: "bento's flags"})
+			out = append(out, Lack{Key: KeyCommand + ":bento", Label: "bento's flags", Now: words})
 		}
 	}
 	return out

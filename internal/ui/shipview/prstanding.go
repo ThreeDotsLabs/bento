@@ -185,6 +185,7 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 	if v.showChecks.Clicked(gtx) {
 		v.checksOpen = !v.checksOpen
 	}
+	v.ciTo = ciTarget{wt: wt, number: d.PR.Number, head: d.PR.HeadRef, base: d.PR.BaseRef}
 	children := []layout.FlexChild{
 		layout.Rigid(u.Area("pr-merge:status", func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUIBold, theme.TextSize, toneColour(st.Tone), st.Line)
@@ -214,6 +215,9 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 					return u.Link(gtx, &v.showChecks, "pr-checks:show", text)
 				}
 			}
+		}
+		if st.Tally.Failed > 0 && right == nil {
+			right = v.rerunFailedLink(u, wt, d)
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return v.step(u, gtx, "pr-step:checks", st.Checks, detail, right)
@@ -471,10 +475,11 @@ func PrSideOf(d forge.Detail) []PrSideSection {
 		}
 		side = append(side, PrSideSection{"Closes", lines})
 	}
+	milestone := []PrSideLine{{Text: "No milestone", Faint: true}}
 	if d.Milestone != "" {
-		side = append(side, PrSideSection{"Milestone", []PrSideLine{{Text: d.Milestone}}})
+		milestone = []PrSideLine{{Text: d.Milestone}}
 	}
-	return side
+	return append(side, PrSideSection{"Milestone", milestone})
 }
 
 func (u *ShipView) prSideLine(gtx layout.Context, section string, l PrSideLine, again layout.Widget) layout.Dimensions {
@@ -536,15 +541,67 @@ func (v *PrTabView) prAgain(u *ShipView, wt core.ID, number int, login string) l
 }
 
 func (v *PrTabView) prSide(u *ShipView, gtx layout.Context, wt core.ID, d forge.Detail) layout.Dimensions {
-	return sideColumn(u, gtx, PrSideOf(d), func(l PrSideLine) layout.Widget {
+	repo := ""
+	if u.Pulls() != nil {
+		if list, ok := u.Pulls().PullRequests(wt); ok && list.Repo.Owner != "" {
+			repo = list.Repo.String()
+		}
+	}
+	fields := []core.IssueActionKind{core.IssueAssignees, core.IssueLabels, core.IssueMilestone}
+	for i, field := range fields {
+		if v.gears[i].Clicked(gtx) && repo != "" {
+			spec := uiview.PickerSpec{Field: field, Repo: repo, Number: d.PR.Number, WorktreeID: wt}
+			for _, sp := range u.State().Spaces {
+				for _, w := range sp.Worktrees {
+					if w.ID == wt {
+						spec.SpaceID = sp.ID
+					}
+				}
+			}
+			switch field {
+			case core.IssueAssignees:
+				spec.Has = d.Assignees
+			case core.IssueLabels:
+				spec.Has = d.Labels
+			case core.IssueMilestone:
+				if d.Milestone != "" {
+					spec.Has = []string{d.Milestone}
+				}
+			}
+			u.OpenPicker(spec)
+		}
+	}
+	if v.gearFor == nil {
+		ws := [3]layout.Widget{sideGear(u, &v.gears[0], "Assignees"), sideGear(u, &v.gears[1], "Labels"), sideGear(u, &v.gears[2], "Milestone")}
+		v.gearFor = func(section string) layout.Widget {
+			switch section {
+			case "Assignees":
+				return ws[0]
+			case "Labels":
+				return ws[1]
+			case "Milestone":
+				return ws[2]
+			}
+			return nil
+		}
+	}
+	gear := v.gearFor
+	if repo == "" {
+		gear = nil
+	}
+	return sideColumnWith(u, gtx, PrSideOf(d), func(l PrSideLine) layout.Widget {
 		if l.Again != "" && d.PR.State == "OPEN" {
 			return v.prAgain(u, wt, d.PR.Number, l.Again)
 		}
 		return nil
-	})
+	}, gear)
 }
 
 func sideColumn(u *ShipView, gtx layout.Context, sections []PrSideSection, again func(PrSideLine) layout.Widget) layout.Dimensions {
+	return sideColumnWith(u, gtx, sections, again, nil)
+}
+
+func sideColumnWith(u *ShipView, gtx layout.Context, sections []PrSideSection, again func(PrSideLine) layout.Widget, gear func(section string) layout.Widget) layout.Dimensions {
 	var children []layout.FlexChild
 	for i, s := range sections {
 		if i > 0 {
@@ -554,8 +611,22 @@ func sideColumn(u *ShipView, gtx layout.Context, sections []PrSideSection, again
 				})
 			}))
 		}
+		var g layout.Widget
+		if gear != nil {
+			g = gear(s.Name)
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 3}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s.Name).Layout)
+			return layout.Inset{Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, s.Name).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if g == nil {
+							return layout.Dimensions{}
+						}
+						return g(gtx)
+					}),
+				)
+			})
 		}))
 		for _, l := range s.Lines {
 			act := again(l)

@@ -6,7 +6,7 @@ package spawn
 //#include <signal.h>
 //#include <spawn.h>
 //#include <stdlib.h>
-//static int bento_spawn(pid_t *pid, const char *path, char **argv, char **envp, const char *dir, int out, int err) {
+//static int bento_spawn(pid_t *pid, const char *path, char **argv, char **envp, const char *dir, int in, int out, int err) {
 //	posix_spawn_file_actions_t actions;
 //	posix_spawnattr_t attr;
 //	int rc = posix_spawn_file_actions_init(&actions);
@@ -24,7 +24,8 @@ package spawn
 //	rc = posix_spawnattr_setsigmask(&attr, &none);
 //	if (rc == 0) rc = posix_spawnattr_setsigdefault(&attr, &all);
 //	if (rc == 0) rc = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT);
-//	if (rc == 0) rc = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+//	if (rc == 0 && in < 0) rc = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+//	if (rc == 0 && in >= 0) rc = posix_spawn_file_actions_adddup2(&actions, in, 0);
 //	if (rc == 0) rc = posix_spawn_file_actions_adddup2(&actions, out, 1);
 //	if (rc == 0) rc = posix_spawn_file_actions_adddup2(&actions, err, 2);
 //#pragma clang diagnostic push
@@ -40,6 +41,7 @@ import "C"
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -53,7 +55,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
-func (c Cmd) output(path string, env []string) ([]byte, []byte, error) {
+func (c Cmd) output(ctx context.Context, path string, env []string) ([]byte, []byte, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, nil, err
@@ -69,12 +71,35 @@ func (c Cmd) output(path string, env []string) ([]byte, []byte, error) {
 		return nil, nil, err
 	}
 	defer errR.Close()
+	var inR, inW *os.File
+	if c.Stdin != nil {
+		if inR, inW, err = os.Pipe(); err != nil {
+			outW.Close()
+			errW.Close()
+			return nil, nil, err
+		}
+		defer inW.Close()
+	}
 
-	pid, err := c.start(path, env, outW, errW)
+	pid, err := c.start(path, env, inR, outW, errW)
 	outW.Close()
 	errW.Close()
+	if inR != nil {
+		inR.Close()
+	}
 	if err != nil {
 		return nil, nil, err
+	}
+
+	wrote := make(chan struct{})
+	if inW != nil {
+		crash.Go("spawn: write input", func() {
+			defer close(wrote)
+			io.Copy(inW, c.Stdin)
+			inW.Close()
+		})
+	} else {
+		close(wrote)
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -93,7 +118,9 @@ func (c Cmd) output(path string, env []string) ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	stop := context.AfterFunc(ctx, func() { proc.Kill() })
 	state, err := proc.Wait()
+	stop()
 	if err != nil {
 		return nil, nil, fmt.Errorf("wait for %s: %w", c.Path, err)
 	}
@@ -114,13 +141,20 @@ func (c Cmd) output(path string, env []string) ([]byte, []byte, error) {
 			<-read
 		}
 	}
+	if inW != nil {
+		inW.Close()
+	}
+	<-wrote
 	if !state.Success() {
+		if err := ctx.Err(); err != nil {
+			return stdout.Bytes(), stderr.Bytes(), err
+		}
 		return stdout.Bytes(), stderr.Bytes(), &exec.ExitError{ProcessState: state, Stderr: stderr.Bytes()}
 	}
 	return stdout.Bytes(), stderr.Bytes(), nil
 }
 
-func (c Cmd) start(path string, env []string, stdout, stderr *os.File) (int, error) {
+func (c Cmd) start(path string, env []string, stdin, stdout, stderr *os.File) (int, error) {
 	cPath := C.CString(path)
 	defer C.free(unsafe.Pointer(cPath))
 	argv := cStrings(append([]string{c.Path}, c.Args...))
@@ -132,8 +166,12 @@ func (c Cmd) start(path string, env []string, stdout, stderr *os.File) (int, err
 		cDir = C.CString(c.Dir)
 		defer C.free(unsafe.Pointer(cDir))
 	}
+	in := C.int(-1)
+	if stdin != nil {
+		in = C.int(stdin.Fd())
+	}
 	var pid C.pid_t
-	rc := C.bento_spawn(&pid, cPath, &argv[0], &envp[0], cDir, C.int(stdout.Fd()), C.int(stderr.Fd()))
+	rc := C.bento_spawn(&pid, cPath, &argv[0], &envp[0], cDir, in, C.int(stdout.Fd()), C.int(stderr.Fd()))
 	if rc != 0 {
 		if c.Dir != "" {
 			if _, err := os.Stat(c.Dir); err != nil {

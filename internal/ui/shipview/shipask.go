@@ -9,6 +9,8 @@ import (
 	"gioui.org/text"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -48,7 +50,7 @@ func (u *ShipView) ShipStart(wt core.Worktree) {
 }
 
 func shipAskPrompt(wt core.Worktree) string {
-	return "Ship your work in " + wt.Branch + " with bento's ship tool: commit what is ready, push it and open a pull request. I review the proposal in bento before anything leaves the Mac."
+	return "Propose your work in " + wt.Branch + " on your card: commit what is ready, push it and open a pull request (commit, push and open_pr, then request_approval). I review the card in bento before anything leaves the Mac."
 }
 
 func (u *ShipView) AskToShip(wt core.Worktree) {
@@ -70,6 +72,7 @@ func (u *ShipView) shipAskSend(wt core.Worktree) {
 	if !ok || text == "" {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Shipping.Ship.AgentAsked++ })
 	u.Sink().Push(core.QueuePrompt{AgentID: ag.ID, Text: text, At: u.Now()})
 	a.open = false
 	a.ed.SetText("")
@@ -134,6 +137,7 @@ func (u *ShipView) shipNothing(gtx layout.Context, wt core.Worktree) layout.Dime
 	ag, hasAg := u.shipAgentOf(wt.ID)
 	drafting := u.State().ShipDrafting(wt.ID)
 	if a.start.Clicked(gtx) && !drafting {
+		u.CountAction(keymap.ShipStart, analytics.Click)
 		u.ShipStart(wt)
 	}
 	if a.ask.Clicked(gtx) && hasAg {

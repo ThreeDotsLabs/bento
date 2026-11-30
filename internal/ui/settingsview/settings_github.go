@@ -9,6 +9,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -215,10 +216,12 @@ func (u *SettingsView) githubCloneRows(b *PageRows, own string) {
 	s := &u.Settings.github
 	b.Group("github-clones", "Where new clones go", nil)
 	folderField := func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(260))
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(360))
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		u.TextField(&s.cloneFolder, uiview.AreaPane)
-		return u.lookEditor(gtx, "field:github-clone-folder", &s.cloneFolder, core.DefaultCloneFolder, true)
+		return u.PathAround("field:github-clone-folder", &s.cloneFolder, uiview.PathOpts{Kind: filepick.Folder, Title: "Where new clones go", Button: "Choose Folder", Row: true}, func(gtx layout.Context) layout.Dimensions {
+			return u.lookEditor(gtx, "field:github-clone-folder", &s.cloneFolder, core.DefaultCloneFolder, true)
+		})(gtx)
 	}
 	b.Row(u.macRow("github.clone_folder", LookRow{ID: "field:github-clone-folder", Label: "Folder", Named: "Where new clones go", Control: folderField}),
 		"When the Concierge clones a repository for a link you paste. The card shows the folder before anything is cloned, and you can change it there.")

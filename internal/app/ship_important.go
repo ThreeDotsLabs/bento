@@ -61,7 +61,7 @@ func checkImportantPaths(ctx context.Context, r *shipRead, args shipArgs) error 
 	}
 	for _, m := range args.pushImportant {
 		if p := cleanPath(m.Path); !slices.Contains(carried, p) {
-			return fmt.Errorf("push.important: %s is not among the files this ship carries (your changes, as get_changes lists them, and your commits not pushed yet)", p)
+			return fmt.Errorf("push.important: %s is not among the files your steps carry (your changes, as get_changes lists them, and your commits not pushed yet)", p)
 		}
 	}
 	return nil

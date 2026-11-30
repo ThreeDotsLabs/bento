@@ -33,16 +33,18 @@ func StyledLabel(th *theme.Theme, f font.Font, size unit.Sp, c color.NRGBA, s st
 }
 
 func LabelledBox(id string, w layout.Widget) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		dims := w(gtx)
-		call := m.Stop()
-		m2 := gtx.Dp(2)
-		defer clip.Rect{Min: image.Pt(-m2, -m2), Max: dims.Size.Add(image.Pt(m2, m2))}.Push(gtx.Ops).Pop()
-		semantic.LabelOp(id).Add(gtx.Ops)
-		call.Add(gtx.Ops)
-		return dims
-	}
+	return func(gtx layout.Context) layout.Dimensions { return LabelBox(gtx, id, w) }
+}
+
+func LabelBox(gtx layout.Context, id string, w layout.Widget) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	dims := w(gtx)
+	call := m.Stop()
+	m2 := gtx.Dp(2)
+	defer clip.Rect{Min: image.Pt(-m2, -m2), Max: dims.Size.Add(image.Pt(m2, m2))}.Push(gtx.Ops).Pop()
+	semantic.LabelOp(id).Add(gtx.Ops)
+	call.Add(gtx.Ops)
+	return dims
 }
 
 func Labelled(id string, w layout.Widget) layout.Widget {

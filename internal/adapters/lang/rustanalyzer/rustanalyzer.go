@@ -1,19 +1,15 @@
 package rustanalyzer
 
 import (
-	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
-	"runtime"
 	"strings"
-	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/lang/langkit"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
 )
 
@@ -22,10 +18,33 @@ const (
 	Repo          = "rust-lang/rust-analyzer"
 )
 
-const probeTimeout = 15 * time.Second
+var Pins = langkit.Pins{
+	langkit.DarwinARM64: asset("aarch64-apple-darwin", 13874039, "eb474adfd12b6e66a6d0a7c25ed51210a64a0237f326f898e32e25164c9b11ad"),
+	langkit.DarwinAMD64: asset("x86_64-apple-darwin", 14625353, "1e2f706ee97d9f931ea36ed4e83f839efd0ac09870e18ec8350877d7b98ad8a0"),
+	langkit.LinuxARM64:  asset("aarch64-unknown-linux-gnu", 14315613, "32a75657041a7a2ebf635c1e3968753e2639778b68dd4fb13c4b2584255f2ba8"),
+	langkit.LinuxAMD64:  asset("x86_64-unknown-linux-gnu", 14843571, "b2d24ce2bda2ea05b1ad7c2917d205f8111775f703ccd908e6061803ae8257d0"),
+}
+
+func asset(target string, size int64, sum string) langkit.Asset {
+	return langkit.Asset{
+		URL:    "https://github.com/" + Repo + "/releases/download/" + PinnedRelease + "/rust-analyzer-" + target + ".gz",
+		SHA256: sum, Size: size, Format: langkit.Gz, File: "rust-analyzer",
+	}
+}
 
 type Adapter struct {
-	Download func(ctx context.Context, url string) (io.ReadCloser, error)
+	Download langkit.Fetch
+	Platform langkit.Platform
+	Assets   langkit.Pins
+}
+
+func (a Adapter) pin() (langkit.Asset, bool) {
+	pins := a.Assets
+	if pins == nil {
+		pins = Pins
+	}
+	p, ok := pins[a.platform()]
+	return p, ok
 }
 
 func New() Adapter { return Adapter{} }
@@ -36,119 +55,64 @@ func (Adapter) Name() string { return "rust-analyzer" }
 
 func (Adapter) Pinned() string { return PinnedRelease }
 
-func (Adapter) InstallNote() string {
-	return "downloads the release from GitHub into bento's data folder, about 40 MB · rustup's copy is used when you have one"
+func (a Adapter) InstallNote() string {
+	pin, ok := a.pin()
+	if !ok {
+		return ""
+	}
+	return langkit.DownloadNote(pin, "GitHub") + " · rustup's copy is used when you have one"
 }
 
-func ManagedDir(dataDir string) string {
-	return filepath.Join(dataDir, "lsp", "rust-analyzer_"+PinnedRelease)
+func (a Adapter) platform() langkit.Platform {
+	if a.Platform != "" {
+		return a.Platform
+	}
+	return langkit.ThisPlatform()
 }
 
-func managedBin(dataDir string) string { return filepath.Join(ManagedDir(dataDir), "rust-analyzer") }
+var managed = langkit.Managed{Name: "rust-analyzer", Pinned: PinnedRelease}
+
+func ManagedDir(dataDir string) string { return managed.Dir(dataDir, PinnedRelease) }
+
+func managedBin(dataDir string) string { return binIn(ManagedDir(dataDir), PinnedRelease) }
+
+func binIn(dir, _ string) string { return filepath.Join(dir, "rust-analyzer") }
 
 func AssetName() string {
-	arch := runtime.GOARCH
-	switch arch {
-	case "arm64":
-		arch = "aarch64"
-	case "amd64":
-		arch = "x86_64"
+	pin, ok := Pins[langkit.ThisPlatform()]
+	if !ok {
+		return ""
 	}
-	os := runtime.GOOS
-	switch os {
-	case "darwin":
-		os = "apple-darwin"
-	case "linux":
-		os = "unknown-linux-gnu"
-	}
-	return "rust-analyzer-" + arch + "-" + os + ".gz"
-}
-
-func AssetURL() string {
-	return "https://github.com/" + Repo + "/releases/download/" + PinnedRelease + "/" + AssetName()
-}
-
-func withStderr(err error) error {
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
-	}
-	return err
+	return path.Base(pin.URL)
 }
 
 func (a Adapter) Locate(ctx context.Context, env server.Env) (server.Binary, error) {
-	var probeErrs []error
-	for _, c := range candidates(ctx, env) {
-		bin, err := probe(ctx, env, c.path)
-		if err != nil {
-			probeErrs = append(probeErrs, err)
-			continue
-		}
-		bin.Managed = c.managed
-		return bin, nil
-	}
-	return server.Binary{}, errors.Join(append([]error{server.ErrNotFound}, probeErrs...)...)
-}
-
-type candidate struct {
-	path    string
-	managed bool
-}
-
-func candidates(ctx context.Context, env server.Env) []candidate {
-	var out []candidate
-	seen := map[string]bool{}
-	add := func(p string, managed bool) {
-		if p == "" || seen[p] {
-			return
-		}
-		if st, err := env.Files.Stat(p); err != nil || st.IsDir() {
-			return
-		}
-		seen[p] = true
-		out = append(out, candidate{p, managed})
-	}
+	var cands []langkit.Candidate
 	if rustup, err := env.LookPath("rustup"); err == nil {
-		add(rustupWhich(ctx, env, rustup), false)
+		cands = append(cands, langkit.Candidate{Path: rustupWhich(ctx, env, rustup)})
 	}
-	if p, err := env.LookPath("rust-analyzer"); err == nil {
-		add(p, false)
-	}
+	cands = append(cands, langkit.OnPath(env, "rust-analyzer")...)
 	if env.Home != "" {
-		add(filepath.Join(env.Home, ".cargo", "bin", "rust-analyzer"), false)
+		cands = append(cands, langkit.Candidate{Path: filepath.Join(env.Home, ".cargo", "bin", "rust-analyzer")})
 	}
-	if env.DataDir != "" {
-		add(managedBin(env.DataDir), true)
+	cands = append(cands, managed.Candidates(env, binIn)...)
+	bin, err := langkit.First(ctx, env, cands, func(c langkit.Candidate) (server.Binary, error) {
+		return langkit.Probe(ctx, env, c, ParseVersion, "--version")
+	})
+	if errors.Is(err, server.ErrNotFound) {
+		if _, ok := a.pin(); !ok {
+			return server.Binary{}, langkit.NoBuild("rust-analyzer", a.platform())
+		}
 	}
-	return out
+	return bin, err
 }
 
 func rustupWhich(ctx context.Context, env server.Env, rustup string) string {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, rustup, "which", "rust-analyzer")
-	cmd.Env = env.CommandEnv()
-	out, err := cmd.Output()
+	out, err := langkit.Output(ctx, env, rustup, "which", "rust-analyzer")
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
-}
-
-func probe(ctx context.Context, env server.Env, path string) (server.Binary, error) {
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "--version")
-	cmd.Env = env.CommandEnv()
-	out, err := cmd.Output()
-	if err != nil {
-		return server.Binary{}, fmt.Errorf("%s --version: %w", path, withStderr(err))
-	}
-	v := ParseVersion(string(out))
-	if v == "" {
-		return server.Binary{}, fmt.Errorf("%s --version said %q", path, strings.TrimSpace(string(out)))
-	}
-	return server.Binary{Path: path, Version: v, Env: env.CommandEnv()}, nil
+	return strings.TrimSpace(out)
 }
 
 func ParseVersion(out string) string {
@@ -164,76 +128,23 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	if env.DataDir == "" {
 		return server.Binary{}, errors.New("installing rust-analyzer: bento's data dir is not set")
 	}
-	if progress == nil {
-		progress = func(string) {}
+	pin, ok := a.pin()
+	if !ok {
+		return server.Binary{}, langkit.NoBuild("rust-analyzer", a.platform())
 	}
-	dir := ManagedDir(env.DataDir)
-	if err := env.Files.MkdirAll(dir, 0o755); err != nil {
-		return server.Binary{}, fmt.Errorf("installing rust-analyzer: %w", err)
-	}
-	url := AssetURL()
-	progress("Downloading " + AssetName())
-	download := a.Download
-	if download == nil {
-		download = httpDownload
-	}
-	body, err := download(ctx, url)
-	if err != nil {
-		return server.Binary{}, fmt.Errorf("downloading %s: %w", url, err)
-	}
-	defer body.Close()
-	gz, err := gzip.NewReader(body)
-	if err != nil {
-		return server.Binary{}, fmt.Errorf("%s is not gzip: %w", AssetName(), err)
-	}
-	tmp := managedBin(env.DataDir) + ".part"
-	f, err := env.Files.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
-	if err != nil {
+	if err := langkit.Install(ctx, env.Files, a.Download, pin, ManagedDir(env.DataDir), progress); err != nil {
 		return server.Binary{}, err
 	}
-	n, err := io.Copy(f, gz)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		env.Files.Remove(tmp)
-		return server.Binary{}, fmt.Errorf("unpacking %s: %w", AssetName(), err)
-	}
-	progress(fmt.Sprintf("Unpacked %d MB", n>>20))
-	if err := env.Files.Rename(tmp, managedBin(env.DataDir)); err != nil {
-		return server.Binary{}, err
-	}
-	bin, err := probe(ctx, env, managedBin(env.DataDir))
+	bin, err := langkit.Probe(ctx, env, langkit.Candidate{Path: managedBin(env.DataDir), Managed: true}, ParseVersion, "--version")
 	if err != nil {
 		return server.Binary{}, fmt.Errorf("the downloaded rust-analyzer does not run: %w", err)
 	}
-	bin.Managed = true
+	managed.Prune(env, progress)
 	return bin, nil
 }
 
-func httpDownload(ctx context.Context, url string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %s", resp.Status)
-	}
-	return resp.Body, nil
-}
-
 func (Adapter) Command(bin server.Binary, rootDir string) *exec.Cmd {
-	cmd := exec.Command(bin.Path)
-	cmd.Dir = rootDir
-	if bin.Env != nil {
-		cmd.Env = bin.Env
-	}
-	return cmd
+	return langkit.Command(bin, rootDir)
 }
 
 func options() map[string]any {
@@ -252,3 +163,5 @@ func (Adapter) Capabilities() server.Capabilities {
 }
 
 func (Adapter) WatchGlobs() []string { return []string{"**/*.rs", "**/Cargo.toml", "**/Cargo.lock"} }
+
+func (Adapter) Downloads() []langkit.Pins { return []langkit.Pins{Pins} }

@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -636,9 +637,9 @@ func (u *SettingsView) sourceWordOf(gtx layout.Context, from review.Source) layo
 	word := string(from)
 	switch from {
 	case review.FromProject:
-		word = "space.yml"
+		word = spacesettings.Team.Pill()
 	case review.FromLocal:
-		word = "space.local.yml"
+		word = spacesettings.You.Pill()
 	}
 	return kit.LabelledBox("badge:"+string(from), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, word).Layout)(gtx)
 }

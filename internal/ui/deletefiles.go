@@ -44,7 +44,7 @@ func (u *UI) sendDelete(wt core.ID, paths []string, do func(), cmds []core.Comma
 }
 
 func (u *UI) DeleteItem(id string, hint keymap.Action, paths []string, open func()) menus.MenuItem {
-	return menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Danger: true, Disabled: len(paths) == 0, Action: open}
+	return menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Of: hint, Danger: true, Disabled: len(paths) == 0, Action: open}
 }
 
 func (u *UI) DeleteCommitFiles(wt core.Worktree, files []gitdiff.File) {

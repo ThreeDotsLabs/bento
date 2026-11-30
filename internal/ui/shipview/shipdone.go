@@ -175,8 +175,26 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 			if st.prTab.Clicked(gtx) {
 				u.Sink().Push(core.OpenPR{WorktreeID: c.Wt.ID, Number: p.n, As: core.TabBranch})
 			}
+			made := madeLinksOf(it)
+			if st.prWeb.Clicked(gtx) && made.url != "" && u.Pulls() != nil {
+				u.Pulls().OpenURL(made.url)
+			}
 			right = func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &st.prTab, id+":pr-tab", "PR Tab", theme.TextSizeNote)
+				tab := func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &st.prTab, id+":pr-tab", "PR Tab", theme.TextSizeNote)
+				}
+				if made.url == "" {
+					return tab(gtx)
+				}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Rigid(tab),
+					kit.Hspace(theme.Pad),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.TipWith(gtx, id+":pr-web:tip", made.host, "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+							return u.LinkSized(gtx, &st.prWeb, id+":pr-web", made.onWeb, theme.TextSizeNote)
+						})
+					}),
+				)
 			}
 		}
 	case core.KindMergeOn:

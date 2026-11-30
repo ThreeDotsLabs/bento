@@ -76,7 +76,7 @@ func (u *ShipView) shipReplyRow(gtx layout.Context, c *ShipCtx, it core.Approval
 	if ctx.Answers == "" && line.Quote != "" {
 		ctx.Answers, ctx.AnswersAuthor = line.Quote, line.QuoteAuthor
 	}
-	on := "#" + strconv.Itoa(line.Number)
+	on := u.WordsOf(c.Wt.ID).Ref(line.Number)
 	row := asksheet.Row{ID: strconv.Itoa(line.Index), Kind: "Comment", Prefix: "on ", Value: on, Sub: postSub(ctx), Faint: line.Off || it.Off}
 	switch {
 	case line.Kind == core.KindReply || ctx.AnswersAuthor != "":

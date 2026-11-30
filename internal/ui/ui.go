@@ -16,8 +16,10 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -61,7 +63,10 @@ type UI struct {
 
 	usageTab usage.Tab
 
-	fsys files.FS
+	fsys       files.FS
+	picker     filepick.Picker
+	pathReads  func(read func())
+	pathFields map[*widget.Editor]*pathState
 
 	avatars   map[avatarKey]*avatarDrawn
 	avatarOps map[image.Image]paint.ImageOp
@@ -120,6 +125,7 @@ type UI struct {
 	editorSrc uiview.EditorSource
 
 	links        LinkSource
+	opensWith    func(target string) string
 	linksPending bool
 
 	filesOpen map[core.ID]bool
@@ -131,6 +137,9 @@ type UI struct {
 	review         codeview.ReviewState
 	statusBar      statusBarView
 	sides          [2]side
+	plan           bodyPlan
+	rowLines       [2]rowLine
+	rowTop         int
 	drag           stripDrag
 	bodyTop        int
 	tabsBottom     int
@@ -167,6 +176,7 @@ type UI struct {
 	dialog      *dialogState
 	stacked     []stackedDialog
 	rename      renameState
+	hidTools    []uiview.ToolWindowID
 	focusedTab  core.ID
 	previousTab core.ID
 	refocus     bool
@@ -210,6 +220,7 @@ type UI struct {
 	focusArea uiview.FocusArea
 
 	pendingAction keymap.Action
+	pendingHow    analytics.How
 	pendingCopy   string
 	lastCopy      string
 	repos         RepoTool
@@ -247,6 +258,7 @@ type UI struct {
 	diagramOps                  diagramOps
 	windowFocused, reduceMotion bool
 	noticesHeight               int
+	noticeBoxMax                int
 	mainX                       int
 	footAsks                    []image.Rectangle
 
@@ -296,6 +308,9 @@ type UI struct {
 	profiling       bool
 	profileDone     chan string
 	profileDir      string
+	analytics       *analytics.Recorder
+	analyticsOffBy  string
+	analyticsDir    string
 	notificationLog string
 	notifyState     func() settingsview.NotifyState
 	perfTab         settingsview.PerfView
@@ -323,6 +338,10 @@ func (u *UI) SetProfileDir(dir string) { u.profileDir = dir }
 
 func (u *UI) SetNotifyState(f func() settingsview.NotifyState) { u.notifyState = f }
 
+func (u *UI) SetAnalytics(rec *analytics.Recorder, offBy, dir string) {
+	u.analytics, u.analyticsOffBy, u.analyticsDir = rec, offBy, dir
+}
+
 func (u *UI) SetNotificationLog(path string) { u.notificationLog = path }
 
 func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.ShellLookup) *UI {
@@ -336,6 +355,7 @@ func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.Sh
 		return u.HoldForDraft(cmd) || u.HoldForProposal(cmd) || u.HoldForCard(cmd)
 	}
 	sink.Each = func(cmd core.Command) {
+		u.countPushed(cmd)
 		if windowview.LeavesOverview(cmd) && (u.focusArea == uiview.AreaOverview || u.DockHasKeys()) {
 			u.LeaveOverview(true)
 		}
@@ -348,6 +368,7 @@ func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.Sh
 	u.docks = newDocks()
 	u.docks.load(state.ToolWindows)
 	u.sides = newSides()
+	u.rowLines = newRowLines()
 	u.Prs.List.Axis = layout.Vertical
 	u.PrTab.List.Axis = layout.Vertical
 	u.Spaces.List.Axis = layout.Vertical
@@ -389,6 +410,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 		tag.Drawn.ForgetHidden(gtx.Now)
 	}
 	u.md.Sweep()
+	u.pathKeys(gtx)
 	u.GhSelectionPrev, u.GhSelection = u.GhSelection, shipview.PreviewSelection{}
 	u.FindShown = findview.FindShown{}
 	u.dropStaleRows()
@@ -401,7 +423,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.filterKeysPrev, u.filterKeys = u.filterKeys, nil
 	if a := u.pendingAction; a != "" {
 		u.pendingAction = ""
-		u.RunAction(gtx, a)
+		u.RunAction(gtx, a, u.pendingHow)
 	}
 	if s := u.pendingCopy; s != "" {
 		u.pendingCopy, u.lastCopy = "", s
@@ -440,6 +462,15 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 				}
 			}
 			u.sideButton(gtx, e.Buttons)
+		}
+	}
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: kit.OverlayPress, Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			u.lastPress = e.Position.Round()
 		}
 	}
 	if !u.restored {
@@ -518,7 +549,7 @@ func (u *UI) sideButton(gtx layout.Context, b pointer.Buttons) {
 	if u.Modal() != "" {
 		return
 	}
-	u.RunAction(gtx, a)
+	u.RunAction(gtx, a, analytics.Shortcut)
 }
 
 func (u *UI) layoutMain(gtx layout.Context) layout.Dimensions {

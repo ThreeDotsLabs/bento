@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"math"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -23,6 +25,31 @@ import (
 func (u *UI) SetActions(a uiview.Actions) { u.actions = a }
 
 func (u *UI) RunActions() uiview.Actions { return u.actions }
+
+func (u *UI) RunSite(cmd core.Command) string {
+	var wt core.ID
+	var link string
+	switch c := cmd.(type) {
+	case core.PRAction:
+		wt = c.WorktreeID
+	case core.CIAction:
+		wt, link = c.WorktreeID, c.Repo
+	case core.IssueAction:
+		wt, link = c.WorktreeID, cmp.Or(c.Repo, c.Link)
+	case core.IssueCreate:
+		wt, link = c.WorktreeID, c.Repo
+	case core.CreatePR:
+		wt = c.WorktreeID
+	}
+	if wt != "" {
+		return u.WordsOf(wt).Site
+	}
+	rest, ok := strings.CutPrefix(link, "https://")
+	if host, _, _ := strings.Cut(rest, "/"); ok && host != "github.com" && u.pulls != nil {
+		return u.pulls.GitLabView().Words.Site
+	}
+	return forge.GitHubWords.Site
+}
 
 func (u *UI) Busy(key string) bool {
 	return u.actions != nil && u.actions.Busy(key)
@@ -41,9 +68,9 @@ func (u *UI) Refusal(gtx layout.Context, id string, r *uiview.ActionRun) layout.
 	if !r.Refused || r.Active {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 	}
-	text := "GitHub did not take it."
+	text := r.Site() + " did not take it."
 	if r.Reason != "" {
-		text = "GitHub did not take it: " + strings.TrimRight(r.Reason, ".") + "."
+		text = r.Site() + " did not take it: " + strings.TrimRight(r.Reason, ".") + "."
 	}
 	return u.Area(id+":refused", func(gtx layout.Context) layout.Dimensions {
 		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, text)

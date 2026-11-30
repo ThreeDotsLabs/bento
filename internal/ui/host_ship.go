@@ -118,7 +118,12 @@ func (u *UI) ShipAskDeaf(k uiview.PromptKey, now time.Time) bool {
 	return w != nil && w.Deaf(&u.WindowView, now)
 }
 
-func (u *UI) ShipSideWidth(tw uiview.ToolWindowID) unit.Dp { return u.sideOf(tw).width(u) }
+func (u *UI) ShipSideWidth(tw uiview.ToolWindowID) unit.Dp {
+	if w, ok := u.rowWindowWidth(tw); ok {
+		return w
+	}
+	return u.sideOf(tw).width(u)
+}
 
 func (u *UI) ShipOverviewDrawing() core.ID { return u.Overview.Drawing }
 
@@ -758,6 +763,10 @@ func (u *UI) besideColumn(gtx layout.Context) (image.Rectangle, bool) {
 	if !u.inProposal || !u.docks.shown(uiview.TwConcierge) {
 		return image.Rectangle{}, false
 	}
+	if u.inRowDock(uiview.TwConcierge) {
+		r := u.plan.dock[u.docks.place[uiview.TwConcierge]]
+		return r.Add(image.Pt(0, u.bodyTop)), !r.Empty()
+	}
 	s := u.sideOf(uiview.TwConcierge)
 	if !s.inRow(u) {
 		return image.Rectangle{}, false
@@ -936,13 +945,13 @@ func (u *UI) NewSpaceProposalItems(gtx layout.Context, p *settingsview.SpacePage
 	proposedSheetRow(u, p, nameYours, uiview.SetRow{Id: "new-space-name", Label: "Name", Control: u.Field("field:name", "", ed, filepath.Base(p.Sp.Path), false), More: nameMore,
 		Tag: func(gtx layout.Context) layout.Dimensions { return u.ProposalTag(gtx, "proposal-tag:name", nameYours) }})
 
-	p.Heading("new-space-cards", "How agents run here", "each card says what it blocks")
+	p.Heading("new-space-cards", "How agents run here", "")
 	p.Add(10, func(gtx layout.Context) layout.Dimensions {
 		return u.PresetCardsRow(gtx, d.Sandbox(), func(t core.SandboxType) {
 			if w := core.RunsWord(t); w != row.Param(core.UseParamRuns) {
 				u.sink.Push(core.EditApprovalItem{CardID: card.ID, ItemID: row.ID, Key: core.UseParamRuns, Value: w})
 			}
-		})
+		}, settingsview.PresetTag{Changes: true})
 	}, "sandbox.runs-in")
 	p.Add(8, func(gtx layout.Context) layout.Dimensions { return u.ProposedRunsLines(gtx, card, row, name) })
 

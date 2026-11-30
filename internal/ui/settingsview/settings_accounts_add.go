@@ -58,6 +58,7 @@ func kindName(k core.AccountKind, agent core.AgentKind) (string, string) {
 func (u *SettingsView) startAddAccount() {
 	p := &u.Settings.acc
 	p.adding, p.step, p.err, p.tall = true, 0, "", false
+	p.forOpencode = false
 	p.draft = core.Account{Agent: core.AgentClaude, Kind: core.AccountPlan, Way: core.WayBrowser}
 	for _, ed := range []*widget.Editor{&p.addName, &p.value, &p.script, &p.token, &p.url, &p.search} {
 		ed.SetText("")

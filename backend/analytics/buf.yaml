@@ -1,0 +1,7 @@
+# The rows the server writes to BigQuery (proto/bento/analytics/v1).
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - DEFAULT

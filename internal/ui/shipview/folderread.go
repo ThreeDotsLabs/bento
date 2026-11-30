@@ -31,7 +31,7 @@ func (u *ShipView) folderReadCard(gtx layout.Context, card core.ApprovalCard, it
 	shown := it.Param(core.FolderReadParamShown)
 	id := "card:" + string(card.Caller)
 	lines := []struct{ name, label, text string }{
-		{"who", "Who", core.FolderReadWho(u.State().Settings.Concierge.AgentKind().Display())},
+		{"who", "Who", core.FolderReadWho(u.State().ConciergeKind().Display())},
 		{"what", "What", core.FolderReadWhat},
 		{"where", "Where", core.FolderReadWhere(shown)},
 		{"until", "Until", core.FolderReadUntil(shown, filepath.Base(it.Param(core.FolderReadParamPath)))},

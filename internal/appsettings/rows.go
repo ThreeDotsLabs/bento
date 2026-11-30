@@ -31,6 +31,7 @@ const (
 	NewAgents
 	NewSpaces
 	NextStart
+	NewTabs
 )
 
 func (e Effect) Line() string {
@@ -45,6 +46,8 @@ func (e Effect) Line() string {
 		return "New spaces only: a space keeps its own"
 	case NextStart:
 		return "At bento's next start"
+	case NewTabs:
+		return "Agents and terminals started after the change get it; running ones keep theirs until a restart"
 	}
 	return ""
 }
@@ -59,10 +62,11 @@ const (
 
 var everySpace = []string{
 	"review.rules.", "review.signals.", "review.channels",
-	"worktrees.fetch_main", "worktrees.merge_prompt",
+	"worktrees.fetch_main", "worktrees.merge_prompt", "worktrees.rebase_prompt",
 	"sandboxing.",
 	"github.viewed_sync",
 	"usage.budget", "usage.rules.", "usage.while",
+	"analytics.ask_not_to_track",
 }
 
 func reachOf(key string) Reach {
@@ -81,6 +85,7 @@ type Choice struct {
 type Row struct {
 	Key        string
 	Page       string
+	Was        string
 	Label      string
 	Group      string
 	Help       string

@@ -36,7 +36,6 @@ const (
 	SlotHoldAsk
 	SlotScript
 	SlotGit
-	SlotAsleep
 	SlotKinds
 )
 
@@ -59,8 +58,6 @@ func (k SlotKind) Key() string {
 		return "command"
 	case SlotInterrupted:
 		return "interrupted"
-	case SlotAsleep:
-		return "asleep"
 	case SlotOutbox:
 		return "outbox"
 	case SlotBatch:

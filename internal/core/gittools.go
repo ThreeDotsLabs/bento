@@ -25,6 +25,9 @@ const (
 	GitParamPins     = "pins"
 	GitParamThread   = "thread"
 	GitParamOn       = "on"
+	GitParamTitle    = "title"
+	GitParamBody     = "body"
+	GitParamBase     = "base"
 )
 
 const (
@@ -35,11 +38,13 @@ const (
 )
 
 const (
-	UpdateFetch      = "fetch"
-	UpdateWordPull   = "pull"
-	UpdateWordRebase = "rebase"
-	UpdateWordMerge  = "merge"
-	UpdateWordBranch = "pull_branch"
+	UpdateFetch           = "fetch"
+	UpdateWordPull        = "pull"
+	UpdateWordRebase      = "rebase"
+	UpdateWordMerge       = "merge"
+	UpdateWordBranch      = "pull_branch"
+	UpdateWordMergeAgent  = "merge_with_agent"
+	UpdateWordRebaseAgent = "rebase_with_agent"
 )
 
 const (
@@ -57,11 +62,14 @@ const (
 	PRWordStack    = "stack"
 	PRWordUnstack  = "unstack"
 	PRWordRebase   = "rebase_stack"
+	PRWordClose    = "close"
+	PRWordReopen   = "reopen"
+	PRWordEdit     = "edit"
 )
 
 func GitToolKind(k ApprovalKind) bool {
 	switch k {
-	case KindRollback, KindUpdateWorktree, KindRewriteCommits, KindTrackFiles, KindUpdatePR:
+	case KindRollback, KindUpdateWorktree, KindRewriteCommits, KindTrackFiles, KindUpdatePR, KindRunCI:
 		return true
 	}
 	return false

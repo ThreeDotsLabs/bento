@@ -237,5 +237,5 @@ func WorkFactsText(facts []RowFact) string {
 	if len(lines) == 0 {
 		return ""
 	}
-	return "Where your work can go, as bento checked it when your work started:\n" + strings.Join(lines, "\n") + "\nWhen you are done, propose your work with the ship tool."
+	return "Where your work can go, as bento checked it when your work started:\n" + strings.Join(lines, "\n") + "\nWhen you are done, put your work on your card: stage commit, push and open_pr as the facts above allow, then call request_approval. Proposing is not committing: nothing on your card runs before the user approves it."
 }

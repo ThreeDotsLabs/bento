@@ -36,6 +36,7 @@ type Session interface {
 	Terminal() Terminal
 	Prompt(ctx context.Context, p Prompt) (Delivered, error)
 	Draft(text string) error
+	PastePictures(ctx context.Context, paths []string) (missed []int, err error)
 	Interrupt() (bool, error)
 	Exited() (code int, ok bool)
 	LastLine() string

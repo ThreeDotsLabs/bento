@@ -646,6 +646,13 @@ func (u *SettingsView) permsLand(gtx layout.Context, f *SpaceMCPForm, v *uiview.
 
 const permsListWidth = 210
 
+const (
+	permsPaneMin     = 300
+	permsListStacked = 4 * 42
+)
+
+const permNameMin unit.Dp = 72
+
 const permsHeadRows = 2
 
 func (u *SettingsView) permsIntro(gtx layout.Context, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, planned bool) layout.Dimensions {
@@ -675,6 +682,27 @@ func (u *SettingsView) permsIntro(gtx layout.Context, f *SpaceMCPForm, sp core.S
 func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, v *uiview.PermsView, statuses []uiview.McpStatus) layout.Dimensions {
 	size := gtx.Constraints.Max
 	kit.FillRoundRect(gtx, size, theme.Well, gtx.Dp(lookWellR))
+	pane := func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = gtx.Constraints.Max
+		if f.Perms.Chosen == PermChosenGitHub {
+			return u.permsGitHubPane(gtx, d, sp)
+		}
+		return u.permsPane(gtx, f, sp, plan, v, statuses)
+	}
+	if size.X < gtx.Dp(permsListWidth+permsPaneMin) {
+		h := min(gtx.Dp(permsListStacked), size.Y/3)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints = layout.Exact(image.Pt(size.X, h))
+				return u.permsList(gtx, f, sp, v, statuses)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				kit.FillRectAt(gtx, image.Rect(0, 0, size.X, gtx.Dp(1)), theme.Hair)
+				return layout.Dimensions{Size: image.Pt(size.X, gtx.Dp(1))}
+			}),
+			layout.Flexed(1, pane),
+		)
+	}
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			w := gtx.Dp(permsListWidth)
@@ -684,13 +712,7 @@ func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *Space
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.vlineFull(gtx, size.Y)
 		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min = gtx.Constraints.Max
-			if f.Perms.Chosen == PermChosenGitHub {
-				return u.permsGitHubPane(gtx, d, sp)
-			}
-			return u.permsPane(gtx, f, sp, plan, v, statuses)
-		}),
+		layout.Flexed(1, pane),
 	)
 }
 

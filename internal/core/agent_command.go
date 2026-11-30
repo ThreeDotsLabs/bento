@@ -29,6 +29,7 @@ const (
 	CommandFromAccounts   = "accounts"
 	CommandFromTask       = "task"
 	CommandFromEffort     = "effort"
+	CommandFromAnalytics  = "analytics"
 )
 
 func CommandSettingWords(setting string) string {
@@ -45,6 +46,8 @@ func CommandSettingWords(setting string) string {
 		return "Settings › Accounts"
 	case CommandFromTask:
 		return "the task"
+	case CommandFromAnalytics:
+		return "Settings › Analytics"
 	}
 	return "always"
 }

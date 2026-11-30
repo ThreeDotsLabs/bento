@@ -11,6 +11,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 )
 
 type desktopOS interface {
@@ -18,10 +19,12 @@ type desktopOS interface {
 	open(target string) *exec.Cmd
 	openInEditor(path string) *exec.Cmd
 	reveal(path string) *exec.Cmd
+	fileManager() string
 	notificationSettings() (*exec.Cmd, error)
 	containerGateways() []string
 	receiverSocket() (net.Listener, error)
 	pasteboard() app.Pasteboard
+	picker() filepick.Picker
 	register(exe string) error
 }
 

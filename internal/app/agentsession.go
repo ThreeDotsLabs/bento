@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"errors"
+	"log/slog"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -16,7 +19,35 @@ func (a *App) agentRunner() agents.Runner { return a.Agents }
 func (a *App) attachRun(s *session, pane core.ID, kind core.AgentKind) {
 	if at, ok := a.Agents.(agents.Attacher); ok && s.term != nil {
 		s.run = at.Attach(pane, kind, s.term)
+		if stop, ok := s.codex.(agent.TurnInterrupter); ok && s.run != nil {
+			s.run = interruptsThrough{Session: s.run, term: &interruptingTerminal{Terminal: s.run.Terminal(), stop: stop}}
+		}
 	}
+}
+
+type interruptsThrough struct {
+	agents.Session
+	term *interruptingTerminal
+}
+
+func (s interruptsThrough) Interrupt() (bool, error) { return s.term.InterruptTurn() }
+
+func (s interruptsThrough) Terminal() agents.Terminal { return s.term }
+
+type interruptingTerminal struct {
+	agents.Terminal
+	stop agent.TurnInterrupter
+}
+
+func (t *interruptingTerminal) InterruptTurn() (bool, error) {
+	crash.Go("interrupting an agent's turn", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := t.stop.InterruptTurn(ctx); err != nil {
+			slog.Warn("interrupting an agent's turn through its server", "err", err)
+		}
+	})
+	return true, nil
 }
 
 func (s *session) live() bool { return s.run != nil || s.term != nil }

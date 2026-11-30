@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
@@ -46,6 +47,7 @@ func (a *App) notifyTool(now time.Time, caller concierge.Caller, title, message 
 		a.conc.lastNotify = map[core.ID]time.Time{}
 	}
 	a.conc.lastNotify[caller.ID] = now
+	a.count(func(u *reportpb.Usage) { u.Agents.NotifiedYou++ })
 	if !caller.Agent() {
 		const who = "Concierge"
 		a.ring(now, ringing{

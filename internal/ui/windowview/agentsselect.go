@@ -292,8 +292,8 @@ func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 		}}, menus.Separator())
 	}
 	return append(items,
-		menus.MenuItem{Id: "agents-close", Label: "Close " + kit.Plural(n, "Agent", "Agents"), Hint: u.Hint(keymap.KillAgent), Action: func() { u.CloseAgents(sel) }},
+		menus.MenuItem{Id: "agents-close", Label: "Close " + kit.Plural(n, "Agent", "Agents"), Hint: u.Hint(keymap.KillAgent), Of: keymap.KillAgent, Action: func() { u.CloseAgents(sel) }},
 		menus.Separator(),
-		menus.MenuItem{Id: "agents-copy-paths", Label: "Copy Paths", Hint: u.Hint(keymap.CopyAgentPath), Action: func() { u.SetPendingCopy(u.AgentPaths(sel)) }},
+		menus.MenuItem{Id: "agents-copy-paths", Label: "Copy Paths", Hint: u.Hint(keymap.CopyAgentPath), Of: keymap.CopyAgentPath, Action: func() { u.SetPendingCopy(u.AgentPaths(sel)) }},
 	)
 }

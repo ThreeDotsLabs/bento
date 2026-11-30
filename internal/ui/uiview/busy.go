@@ -6,6 +6,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 )
 
 type Actions interface {
@@ -17,6 +18,7 @@ type Actions interface {
 type RunHost interface {
 	PushCmd(cmd core.Command)
 	RunActions() Actions
+	RunSite(cmd core.Command) string
 }
 
 type ActionRun struct {
@@ -27,6 +29,7 @@ type ActionRun struct {
 	Refused bool
 	Reason  string
 	body    string
+	site    string
 }
 
 func (r *ActionRun) Start(u RunHost, gtx layout.Context, cmd core.Command) {
@@ -36,13 +39,20 @@ func (r *ActionRun) Start(u RunHost, gtx layout.Context, cmd core.Command) {
 func (r *ActionRun) StartAt(u RunHost, now time.Time, cmd core.Command) {
 	u.PushCmd(cmd)
 	keys := core.BusyKeys(cmd)
-	*r = ActionRun{Active: len(keys) > 0, at: now, seen: false}
+	*r = ActionRun{Active: len(keys) > 0, at: now, seen: false, site: u.RunSite(cmd)}
 	if r.Active {
 		r.key = keys[0]
 	}
 	if act, ok := cmd.(core.PRAction); ok {
 		r.body = act.Body
 	}
+}
+
+func (r *ActionRun) Site() string {
+	if r.site == "" {
+		return forge.GitHubWords.Site
+	}
+	return r.site
 }
 
 func (r *ActionRun) Poll(u RunHost, gtx layout.Context) (running, done, ok bool) {

@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -184,9 +185,11 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 		case h.Comparing && anchor < 0:
 			h.Anchor = c.OID
 		case h.Comparing:
+			u.CountUse(func(c *reportpb.Usage) { c.Diffs.CommitsCompared++ })
 			set(rangeScope(commits, anchor, i))
 			h.StopCompare()
 		case cl.Modifiers.Contain(key.ModShift) && anchor >= 0:
+			u.CountUse(func(c *reportpb.Usage) { c.Diffs.CommitsCompared++ })
 			set(rangeScope(commits, anchor, i))
 		case scope.Count == 1 && scope.To == c.OID:
 			set(core.CommitScope{})

@@ -40,6 +40,7 @@ type PermsPage struct {
 	Chip               PermChip
 	Chips              [PermChips]widget.Clickable
 	Who                widget.Enum
+	WhoW               int
 	Touched            string
 	Land               PermLanding
 	ListKeys, PaneKeys int

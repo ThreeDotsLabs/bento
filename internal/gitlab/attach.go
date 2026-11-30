@@ -17,8 +17,8 @@ import (
 )
 
 func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int64, path string) (string, error) {
-	if c.Token == "" {
-		return "", forge.ErrUnauthorized
+	if c.token() == "" {
+		return "", notSignedIn(false)
 	}
 	contentType, _, ok := forge.AttachmentType(path)
 	if !ok {
@@ -67,7 +67,7 @@ func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
-		return "", forge.ErrUnauthorized
+		return "", notSignedIn(true)
 	case resp.StatusCode == http.StatusRequestEntityTooLarge:
 		return "", &forge.Error{Host: "GitLab", Status: resp.StatusCode, Message: filepath.Base(path) + " is larger than GitLab takes"}
 	case resp.StatusCode >= 400:

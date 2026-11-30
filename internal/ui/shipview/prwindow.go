@@ -756,7 +756,7 @@ func (u *ShipView) prFooter(gtx layout.Context, wt core.Worktree) layout.Dimensi
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if running && (u.Pulls() == nil || !u.Pulls().CreatePRStoppable(wt.ID)) {
-					return u.DisabledButton(gtx, "btn:cancel", "Cancel", "Sent to GitHub already: nothing is left to stop")
+					return u.DisabledButton(gtx, "btn:cancel", "Cancel", "Sent to "+u.WordsOf(wt.ID).Site+" already: nothing is left to stop")
 				}
 				return u.Button(gtx, cancelBtn, "btn:cancel", "Cancel", false)
 			}),

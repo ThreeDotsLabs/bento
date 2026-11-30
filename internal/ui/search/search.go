@@ -139,7 +139,7 @@ func (u *Search) AccountActions() []SearchItem {
 			if a.ID == def.ID {
 				continue
 			}
-			items = append(items, SearchItem{Kind: SearchAction, Id: "action:account-use:" + string(a.ID), Title: "Use " + a.Name + " for New " + u.State().AgentTypeName(kind) + " Agents", Detail: u.State().AccountSummary(a.ID, u.Now()), Cmd: core.SetDefaultAccount{Agent: kind, ID: a.ID}})
+			items = append(items, SearchItem{Kind: SearchAction, Id: "action:account-use:" + string(a.ID), Title: "Use " + a.Name + " for New " + u.State().AgentTypeName(kind) + " Agents", Detail: u.State().AccountSummary(a.ID, u.Now()), Cmd: core.SetDefaultAccount{Agent: kind, ID: a.ID, From: core.ChoiceFromSearch}})
 		}
 	}
 	if ag, ok := u.UsageAgent(); ok {
@@ -152,7 +152,7 @@ func (u *Search) AccountActions() []SearchItem {
 				title = "Restart This Agent on " + r.Acc.Name
 			}
 			items = append(items, SearchItem{Kind: SearchAction, Id: "action:account-move:" + string(r.Acc.ID), Title: title, Detail: r.Hint + " · " + u.State().AccountSummary(r.Acc.ID, u.Now()),
-				Cmd: core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: r.Acc.ID}})
+				Cmd: core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: r.Acc.ID, From: core.ChoiceFromSearch}})
 		}
 	}
 	return items

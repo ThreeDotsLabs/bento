@@ -12,7 +12,9 @@ import (
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -28,6 +30,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/agentrun"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/app"
 	"github.com/ThreeDotsLabs/bento/internal/appearance"
 	"github.com/ThreeDotsLabs/bento/internal/appicon"
@@ -40,6 +43,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/cursorkeep"
 	"github.com/ThreeDotsLabs/bento/internal/demo/live"
 	"github.com/ThreeDotsLabs/bento/internal/display"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -102,7 +106,7 @@ func main() {
 	}
 	statePath := flag.String("state", "", "path of the JSON state file (default: ~/.config/bento/state.json)")
 	flag.BoolVar(&printStartup, "print-startup", false, "print the startup timeline to stdout once the window is ready")
-	flag.BoolVar(&profiling, "profile", profileByDefault(sourceDir), "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (default on for a build from source)")
+	flag.BoolVar(&profiling, "profile", false, "record a CPU profile every 10 minutes, each followed by a heap snapshot, into "+osdirs.LogShown("profiles")+" (a build from source takes the heap snapshots without it); on macOS Go's CPU profiler can end bento, go.dev/issue/52672")
 	flag.Parse()
 	if play != nil && play.cpuProfile != "" {
 		f, err := macFiles.Create(play.cpuProfile)
@@ -127,7 +131,7 @@ func main() {
 	if err := dropInheritedFromAgent(); err != nil {
 		log.Fatal(err)
 	}
-	if path := fatalLog(sourceDir); path != "" {
+	if path := fatalLog(); path != "" {
 		if err := recordFatalErrors(path, version()); err != nil {
 			fmt.Fprintf(os.Stderr, "bento: the fatal log: %v\n", err)
 		}
@@ -196,7 +200,7 @@ var printStartup bool
 
 var profiling bool
 
-func profileByDefault(sourceDir string) bool {
+func snapshotHeapByDefault(sourceDir string) bool {
 	return sourceDir != ""
 }
 
@@ -236,7 +240,7 @@ func run(statePath string) error {
 	mainProbe := perf.NewMainThread()
 	watchdog := perf.NewWatchdog(perf.WatchdogConfig{
 		Files:  macFiles,
-		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: mainProbe, GC: perf.ReadGC,
+		Meters: meters, Store: sampler.Store(), Sources: sources, Dir: freezeDir, Main: mainProbe, GC: perf.ReadGC, Froze: froze,
 	})
 	recording.End()
 	perfCtx, stopPerf := context.WithCancel(context.Background())
@@ -249,8 +253,8 @@ func run(statePath string) error {
 		var raiser perf.Raiser
 		crash.Go("running bento's threads ahead of other programs'", func() { raiser.Keep(perfCtx, 0) })
 	}
-	profiler := perf.Profiler{Files: macFiles, Dir: perf.DefaultProfileDir(macFiles), Every: 10 * time.Minute, Keep: 36}
-	if profiling {
+	profiler := perf.Profiler{Files: macFiles, Dir: perf.DefaultProfileDir(macFiles), Every: 10 * time.Minute, Keep: 36, CPU: profiling}
+	if profiling || snapshotHeapByDefault(sourceDir) {
 		crash.Go("recording profiles", func() {
 			if err := profiler.Run(perfCtx); err != nil {
 				log.Printf("recording profiles: %v", err)
@@ -455,6 +459,9 @@ func run(statePath string) error {
 				winframe.Remember(v)
 			}
 			cursorkeep.Keep(macFiles, w, v)
+			scrollpace.SetBuild(version())
+			scrollpace.SetProbe(scrollProbe(sources))
+			scrollpace.Focus(time.Now(), focused)
 			scrollpace.Watch(macFiles, v)
 			typepace.Watch(macFiles, v)
 			typepace.SetAtOnce(macFiles.Getenv("BENTO_TYPE_ON_TICK") == "")
@@ -476,6 +483,7 @@ func run(statePath string) error {
 			}
 			appmenu.AddQuit(quit)
 			closeguard.Guard(v, mayClose)
+			filepick.Watch(v)
 			appmenu.AddAppearance([]appmenu.Appearance{
 				{Key: core.AppearanceAuto, Title: "Auto"},
 				{Key: core.AppearanceLight, Title: "Light"},
@@ -526,6 +534,7 @@ func run(statePath string) error {
 				if win != nil {
 					win.Close()
 				}
+				quitAnalytics(a)
 				a.Close()
 				if err := a.FlushAndWait(); err != nil {
 					return err
@@ -537,6 +546,9 @@ func run(statePath string) error {
 			fullscreen = e.Config.Mode == gioapp.Fullscreen
 			if a != nil {
 				a.SetWindowFocused(time.Now(), e.Config.Focused)
+			}
+			if e.Config.Focused != focused {
+				scrollpace.Focus(time.Now(), e.Config.Focused)
 			}
 			focused = e.Config.Focused
 			if view != nil {
@@ -564,6 +576,7 @@ func run(statePath string) error {
 						view.SetSoundOutput(soundOut.Now)
 					}
 					win.First = live.FirstLaunch(stateExisted, a.State)
+					win.Analytics, win.Again = a.Analytics, stateExisted && a.State.DemoUnfinished
 					view.SetWatchDemo(func() { watchAsked.Store(true) })
 					if updates.source != nil {
 						view.SetUpdates(updates.source)
@@ -624,11 +637,13 @@ func run(statePath string) error {
 				screen += " · " + perf.ScreenUnfocused
 			}
 			meters.SetScreen(now, screen)
+			tickStart := time.Now()
 			crash.Guard("updating agents and worktrees", func() {
 				if err := a.Tick(now); err != nil {
 					log.Printf("tick: %v", err)
 				}
 			})
+			tickTook := time.Since(tickStart)
 			panics := 0
 			if !firstUntil.IsZero() && !now.Before(firstUntil) {
 				firstUntil = time.Time{}
@@ -747,7 +762,7 @@ func run(statePath string) error {
 			}
 			end := time.Now()
 			meters.FrameEnd(end)
-			scrollpace.FrameEnd(end)
+			scrollpace.FrameEnd(end, scrollpace.Frame{Tick: tickTook, Layout: layTook, After: afterTook, Submit: submitTook, Where: view.PointerPlace(), Screen: screen})
 			typepace.FrameEnd(end)
 			if atOnce := !a.State.Settings.Perf.ScrollOnTick; atOnce != scrollAtOnce {
 				scrollAtOnce = atOnce
@@ -765,12 +780,14 @@ func run(statePath string) error {
 					fmt.Print(rec.Snapshot().Text())
 				}
 				launchLog.FirstFrame = launchLog.ms(end)
+				a.Analytics.Took(end.Sub(launchLog.start), func(t *reportpb.Timings) *reportpb.Spread { return t.AppStart })
 				launchLog.Queued = a.QueuedAgents()
 				a.FirstFrameDrawn()
 				w.Invalidate()
 			}
 			if at, ok := a.AgentsStarted(); ok && !launchLog.written {
 				launchLog.Agents, launchLog.written = launchLog.ms(at), true
+				a.Analytics.Took(at.Sub(launchLog.start), func(t *reportpb.Timings) *reportpb.Spread { return t.AppReady })
 				launchLog.Steps = launchSteps(rec.Snapshot(), launchLog)
 				crash.Go("writing the launch log", (*launchLog).save)
 			}
@@ -811,11 +828,13 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	view, err := timed(ctx, rec, phaseView, func() (*ui.UI, error) {
 		view := appview.New(th, a, sink)
 		view.SetNotifyState(func() ui.NotifyState { return notifyState(a.Toaster) })
+		view.SetPicker(desktop.picker())
 		return view, nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
+	startAnalytics(ctx, statePath, a, view)
 	return a, view, nil
 }
 
@@ -828,6 +847,28 @@ func timed[T any](ctx context.Context, rec *telemetry.Recorder, name string, f f
 		span.SetStatus(codes.Error, err.Error())
 	}
 	return v, err
+}
+
+func scrollProbe(src perf.Sources) func() scrollpace.Counters {
+	pid := os.Getpid()
+	mem, _ := src.(perf.MemSource)
+	return func() scrollpace.Counters {
+		p, err := src.Process(pid)
+		if err != nil {
+			return scrollpace.Counters{}
+		}
+		mac, err := src.MachineCPU()
+		if err != nil {
+			return scrollpace.Counters{}
+		}
+		c := scrollpace.Counters{BentoCPU: p.CPU, MachineCPU: mac, Known: true}
+		if mem != nil {
+			if m, err := mem.Memory(); err == nil {
+				c.Faults = m.Faults
+			}
+		}
+		return c
+	}
 }
 
 func version() string {
@@ -868,8 +909,8 @@ func versionLabel(release, commit string, settings []debug.BuildSetting) string 
 }
 
 func typedAgent(args []string) int {
-	if len(args) == 0 || args[0] != "claude" && args[0] != "codex" {
-		fmt.Fprintln(os.Stderr, "usage: bento typed-agent claude|codex [arguments]")
+	if len(args) == 0 || !slices.Contains(agent.TypedAgents, args[0]) {
+		fmt.Fprintln(os.Stderr, "usage: bento typed-agent "+strings.Join(agent.TypedAgents, "|")+" [arguments]")
 		return 2
 	}
 	dir, _ := os.Getwd()

@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/newfile"
@@ -478,6 +479,9 @@ func (u *UI) commitNew(gtx layout.Context, st *newFileState, c newCheck) {
 		tpl := ""
 		if st.row.what == newKind && st.tpl < len(st.tpls) {
 			tpl = st.tpls[st.tpl].ID
+		}
+		if !isDir {
+			u.CountUse(func(c *reportpb.Usage) { c.Editor.FileCreatedInTree++ })
 		}
 		u.sink.Push(core.CreateFile{WorktreeID: st.wt, Path: c.path, Dir: isDir, Template: tpl})
 	} else if !isDir {

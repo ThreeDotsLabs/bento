@@ -25,35 +25,48 @@ const (
 	PagePermissions
 	PageHistory
 	PageGitLab
+	PageAgents
+	PageAnalytics
 )
 
 var SettingsPages = []struct {
-	Page     SettingsPage
-	ID, Name string
+	Page            SettingsPage
+	ID, Name, Group string
 }{
-	{PageGeneral, "general", "General"},
-	{PageNotifications, "notifications", "Notifications"},
-	{PageKeymap, "keymap", "Keymap"},
-	{PageTerminal, "terminal", "Terminal"},
-	{PageEditor, "editor", "Editor"},
-	{PageDiff, "diff", "Diff"},
-	{PageReview, "review", "Review"},
-	{PagePulls, "pull-requests", "Pull Requests"},
-	{PageWorktrees, "worktrees", "Worktrees"},
-	{PageSpaces, "spaces", "Spaces"},
-	{PageAccounts, "accounts", "Accounts"},
-	{PageSandboxing, "sandboxing", "Sandboxing"},
-	{PagePermissions, "permissions", "Permissions"},
-	{PageHistory, "history", "History"},
-	{PageMCP, "mcp", "MCP Sign-ins"},
-	{PageGitHub, "github", "GitHub"},
-	{PageGitLab, "gitlab", "GitLab"},
-	{PageSearch, "search", "Search"},
-	{PageConcierge, "concierge", "Concierge"},
-	{PageUsage, "usage", "Usage"},
-	{PageBeta, "beta", "Beta"},
-	{PageDebug, "debug", "Debug"},
+	{PageAccounts, "accounts", "Accounts", ""},
+	{PageConcierge, "concierge", "Concierge", ""},
+	{PageAgents, "agents", "Agents", GroupAgents},
+	{PagePermissions, "permissions", "Permissions", GroupAgents},
+	{PageSandboxing, "sandboxing", "Sandboxing", GroupAgents},
+	{PageMCP, "mcp", "MCP Sign-ins", GroupAgents},
+	{PageUsage, "usage", "Usage", GroupAgents},
+	{PageHistory, "history", "History", GroupAgents},
+	{PageGitHub, "github", "GitHub", GroupCode},
+	{PageGitLab, "gitlab", "GitLab", GroupCode},
+	{PagePulls, "pull-requests", "Pull Requests", GroupCode},
+	{PageReview, "review", "Review", GroupCode},
+	{PageWorktrees, "worktrees", "Worktrees", GroupCode},
+	{PageGeneral, "general", "General", GroupApp},
+	{PageNotifications, "notifications", "Notifications", GroupApp},
+	{PageKeymap, "keymap", "Keymap", GroupApp},
+	{PageSearch, "search", "Search", GroupApp},
+	{PageAnalytics, "analytics", "Analytics", GroupApp},
+	{PageTerminal, "terminal", "Terminal", GroupEditors},
+	{PageEditor, "editor", "Editor", GroupEditors},
+	{PageDiff, "diff", "Diff", GroupEditors},
+	{PageBeta, "beta", "Beta", GroupAdvanced},
+	{PageDebug, "debug", "Debug", GroupAdvanced},
+	{PageSpaces, "spaces", "Spaces", GroupSpaces},
 }
+
+const (
+	GroupAgents   = "Agents"
+	GroupCode     = "Code hosts and review"
+	GroupApp      = "The app"
+	GroupEditors  = "Editors"
+	GroupAdvanced = "Advanced"
+	GroupSpaces   = "Spaces"
+)
 
 func PageName(p SettingsPage) string {
 	for _, sp := range SettingsPages {
@@ -62,4 +75,25 @@ func PageName(p SettingsPage) string {
 		}
 	}
 	return ""
+}
+
+type PageSection struct {
+	Page    SettingsPage
+	Section string
+}
+
+var MovedSections = map[PageSection]PageSection{
+	{PageGeneral, "agents-panel"}: {PageAgents, "agents-panel"},
+	{PageGeneral, "sleep"}:        {PageAgents, "sleep"},
+	{PageGeneral, "restart"}:      {PageAgents, "restart"},
+	{PageGeneral, "overview"}:     {PageAgents, "overview"},
+	{PagePulls, "badge"}:          {PagePulls, "after-push"},
+	{PageWorktrees, "hide"}:       {PageWorktrees, "spaces-tree"},
+}
+
+func Landing(p SettingsPage, section string) (SettingsPage, string) {
+	if to, ok := MovedSections[PageSection{p, section}]; ok {
+		return to.Page, to.Section
+	}
+	return p, section
 }

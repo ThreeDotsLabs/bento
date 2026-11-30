@@ -27,6 +27,8 @@ func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFac
 			ID         string `json:"id"`
 			Name       string `json:"nameWithOwner"`
 			IsFork     bool   `json:"isFork"`
+			Archived   bool   `json:"isArchived"`
+			Issues     *bool  `json:"hasIssuesEnabled"`
 			Permission string `json:"viewerPermission"`
 			AutoMerge  bool   `json:"autoMergeAllowed"`
 			Merge      bool   `json:"mergeCommitAllowed"`
@@ -47,14 +49,15 @@ func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFac
 		} `json:"viewer"`
 	}
 	err := c.GraphQL(ctx, `query($owner:String!,$name:String!){
-  repository(owner:$owner,name:$name){id nameWithOwner isFork viewerPermission autoMergeAllowed mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed owner{login} parent{nameWithOwner} defaultBranchRef{name}}
+  repository(owner:$owner,name:$name){id nameWithOwner isFork isArchived viewerPermission autoMergeAllowed mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed owner{login} parent{nameWithOwner} defaultBranchRef{name} hasIssuesEnabled}
   viewer{login}
 }`, map[string]any{"owner": repo.Owner, "name": repo.Name}, &out)
 	if err != nil {
 		return forge.RepoFacts{}, err
 	}
 	r := out.Repository
-	f := forge.RepoFacts{ID: r.ID, Name: r.Name, Owner: r.Owner.Login, IsFork: r.IsFork, Viewer: out.Viewer.Login, AutoMerge: r.AutoMerge}
+	f := forge.RepoFacts{ID: r.ID, Name: r.Name, Owner: r.Owner.Login, IsFork: r.IsFork, Viewer: out.Viewer.Login, AutoMerge: r.AutoMerge, Archived: r.Archived,
+		Role: strings.ToLower(r.Permission), IssuesOff: r.Issues != nil && !*r.Issues}
 	f.CanPush, f.CanAdmin = Permission(r.Permission)
 	if r.Parent != nil {
 		f.Parent = r.Parent.Name
@@ -174,4 +177,32 @@ func checks(names []string) string {
 		return "passing checks"
 	}
 	return "checks: " + strings.Join(names, ", ")
+}
+
+func (c *Client) TokenScopes(ctx context.Context) ([]string, bool, error) {
+	if c.Token == "" {
+		return nil, false, forge.ErrUnauthorized
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api()+"/user", nil)
+	if err != nil {
+		return nil, false, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := c.http().Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+	defer resp.Body.Close()
+	h, ok := resp.Header["X-Oauth-Scopes"]
+	if !ok || resp.StatusCode != http.StatusOK {
+		return nil, false, nil
+	}
+	var scopes []string
+	for _, s := range strings.Split(strings.Join(h, ","), ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			scopes = append(scopes, s)
+		}
+	}
+	return scopes, true, nil
 }

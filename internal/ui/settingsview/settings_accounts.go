@@ -3,6 +3,7 @@ package settingsview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"strings"
 	"time"
 
@@ -10,9 +11,11 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -26,6 +29,7 @@ type accountsPage struct {
 	types        bool
 	typeRows     []agentTypeRow
 	editTypes    widget.Clickable
+	agentPick    newSpaceAgentPick
 	addType      widget.Clickable
 	saveTypes    widget.Clickable
 	typesCancel  widget.Clickable
@@ -34,24 +38,32 @@ type accountsPage struct {
 
 	testAllShown bool
 
-	name        widget.Editor
-	nameFor     core.ID
-	rename      widget.Clickable
-	test        widget.Clickable
-	useNew      widget.Bool
-	ownSignIn   widget.Bool
-	remove      widget.Clickable
-	newToken    widget.Editor
-	replacing   bool
-	replace     widget.Clickable
-	saveToken   widget.Clickable
-	signInAgain widget.Clickable
-	whatGets    widget.Clickable
+	joined, inPanel bool
+	joins           [][2]int
+	joinShown       bool
+
+	more         widget.Clickable
+	moreMenu     menus.Menu
+	renaming     bool
+	focusName    bool
+	name         widget.Editor
+	nameFor      core.ID
+	rename       widget.Clickable
+	renameCancel widget.Clickable
+	test         widget.Clickable
+	useNew       widget.Bool
+	ownSignIn    widget.Bool
+	newToken     widget.Editor
+	replacing    bool
+	replace      widget.Clickable
+	saveToken    widget.Clickable
+	signInAgain  widget.Clickable
+	readAgain    widget.Clickable
+	whatGets     widget.Clickable
 
 	editOn     bool
 	editing    core.Account
 	opened     time.Time
-	edit       widget.Clickable
 	editKind   widget.Clickable
 	save       widget.Clickable
 	team       bool
@@ -70,6 +82,14 @@ type accountsPage struct {
 
 	sheet string
 	gets  agentGetsSheet
+
+	ocRows      map[core.ID]*widget.Clickable
+	ocOwn       widget.Clickable
+	ocUse       [2]widget.Bool
+	ocOwnUse    [2]widget.Bool
+	forOpencode bool
+	ocProv      core.Provider
+	ocProvs     [2]widget.Clickable
 
 	adding      bool
 	step        int
@@ -150,6 +170,12 @@ func (u *SettingsView) accountsPage(gtx layout.Context) layout.Dimensions {
 			}
 		}
 	}
+	if j := &u.Settings.jump; j.pending && j.page == uiview.PageAccounts {
+		j.pending = false
+		if j.entry == "settings:new-space-agent" {
+			p.list.ScrollTo(1)
+		}
+	}
 	if p.sheet != "" {
 		return layout.Stack{}.Layout(gtx,
 			layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -164,6 +190,12 @@ func (u *SettingsView) accountsPage(gtx layout.Context) layout.Dimensions {
 
 const accountDetailMin unit.Dp = 360
 
+const accountListW unit.Dp = 320
+
+const accountPanelR unit.Dp = 8
+
+func AccountPanelFill() color.NRGBA { return theme.Well }
+
 func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	detail := func(gtx layout.Context) layout.Dimensions {
@@ -175,22 +207,20 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 		})
 	}
 	panes := func(gtx layout.Context) layout.Dimensions {
-		if gtx.Constraints.Max.X < gtx.Dp(320+16+accountDetailMin) {
+		p.joined = gtx.Constraints.Max.X >= gtx.Dp(accountListW+16+accountDetailMin)
+		if !p.joined {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Flexed(0.4, u.accountList),
-				layout.Rigid(kit.Hline(theme.Border)),
-				kit.Vspace(12),
-				layout.Flexed(0.6, detail),
+				kit.Vspace(8),
+				layout.Flexed(0.6, u.accountPanel(detail)),
 			)
 		}
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(320), gtx.Dp(320)
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(accountListW), gtx.Dp(accountListW)
 				return u.accountList(gtx)
 			}),
-			layout.Rigid(uiview.Vline(theme.Border)),
-			kit.Hspace(16),
-			layout.Flexed(1, detail),
+			layout.Flexed(1, u.accountPanel(detail)),
 		)
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -202,6 +232,24 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 6}.Layout(gtx, u.Area("account:error", u.resultLine(p.err, testFailed)))
 		}),
 	)
+}
+
+func (u *SettingsView) accountPanel(w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = gtx.Constraints.Max
+		r := gtx.Dp(accountPanelR)
+		rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Max}, NE: r, SE: r, SW: r, NW: r}
+		if a := &u.Settings.acc; a.joined && a.joinShown {
+			rr.NW = 0
+		}
+		paint.FillShape(gtx.Ops, AccountPanelFill(), rr.Op(gtx.Ops))
+		u.Settings.acc.inPanel = true
+		u.Area("account-panel", func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 14, Left: 16, Bottom: 6, Right: 4}.Layout(gtx, w)
+		})(gtx)
+		u.Settings.acc.inPanel = false
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}
 }
 
 func (u *SettingsView) pageScrolled(gtx layout.Context, l *widget.List, w layout.Widget) layout.Dimensions {

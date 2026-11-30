@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -26,9 +27,11 @@ type settingsWin struct {
 	ignoredOpen        map[string]*widget.Clickable
 	Team               bool
 	chip               string
+	funnel, chipClear  widget.Clickable
 	spaceBtns          map[core.ID]*widget.Clickable
 	spaceTips          map[core.ID]*kit.Tooltip
 	pageBtns           [len(uiview.SpacePageOrder)]widget.Clickable
+	newSpace           widget.Clickable
 	navSel             int
 	navPad             int
 	navItems           []navItem
@@ -157,8 +160,10 @@ func (u *SettingsView) OpenSettingsWhereItWas() {
 	if w := u.SettingsWas; w.space != "" {
 		if sp, ok := u.State().Space(w.space); ok {
 			u.ShowSpacePage(sp, w.tab)
+			return
 		}
 	}
+	u.countPage(u.Settings.Page)
 }
 
 func (u *SettingsView) OpenSettings() { u.OpenSettingsWhereItWas() }
@@ -181,6 +186,7 @@ func (u *SettingsView) OpenSettingsAt(p uiview.SettingsPage) {
 }
 
 func (u *SettingsView) OpenSettingsOn(p uiview.SettingsPage, section string) {
+	p, section = uiview.Landing(p, section)
 	u.OpenSettingsAt(p)
 	u.Settings.jump = settingsJump{pending: true, page: p, section: section}
 }
@@ -206,6 +212,7 @@ func (u *SettingsView) GoToAppPage(p uiview.SettingsPage) {
 		u.SetDialog(u.NewDialog(uiview.DialogSettings, ""))
 	}
 	u.Settings.Page = p
+	u.countPage(p)
 }
 
 func (u *SettingsView) ShowSpacePage(sp core.Space, tab uiview.SpaceTab) {
@@ -214,10 +221,14 @@ func (u *SettingsView) ShowSpacePage(sp core.Space, tab uiview.SpaceTab) {
 	}
 	u.Settings.Win.Proposal.Commit = ""
 	u.FlushSettings()
+	u.Settings.pageCounted = false
 	w := &u.Settings.Win
 	if d := u.ShownDialog(); d.Kind() == uiview.DialogSpaceSettings && d.Target() == sp.ID {
 		d.SetSpaceTab(tab)
 		return
+	}
+	if !uiview.IsProposedSpace(sp.ID) {
+		u.CountUse(func(c *reportpb.Usage) { c.Spaces.SettingsOpened++ })
 	}
 	d := u.NewDialog(uiview.DialogSpaceSettings, sp.ID)
 	d.SetSpaceTab(tab)
@@ -437,6 +448,9 @@ func (u *SettingsView) FlushSettings() {
 			if !slices.ContainsFunc(ap.Sent, func(s core.Command) bool { return sameCommand(s, c) }) {
 				u.Sink().Push(c)
 				ap.Awaiting = true
+				if !ap.Undoing {
+					u.countShortcut(c)
+				}
 			}
 		}
 	case uiview.DialogSpaceSettings:
@@ -510,6 +524,9 @@ func (u *SettingsView) keepStep(st settingsStep) {
 	}
 	w.Steps = append(w.Steps, st)
 	w.Balloon = uiview.SettingsBalloon{Text: st.what, Until: u.Now().Add(balloonFor)}
+	if st.space == "" {
+		u.CountUse(func(c *reportpb.Usage) { c.Settings.Changed++ })
+	}
 }
 
 func (u *SettingsView) undoSettings() {

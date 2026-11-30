@@ -29,7 +29,7 @@ func spacePageHelp(t uiview.SpaceTab) []string {
 
 func sandboxPageHelp() []string {
 	var out []string
-	for _, t := range core.SandboxTypes {
+	for _, t := range sandbox.KindsOnThisOS() {
 		out = append(out, uiview.PresetName(t)+": "+sandbox.WordsOf(t).Line)
 	}
 	for _, w := range sandbox.NetworkWords(core.SandboxDocker) {

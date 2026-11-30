@@ -27,7 +27,13 @@ func (codexModels) Kind() AgentKind { return AgentCodex }
 
 func (codexModels) Models() []Model { return nil }
 
-var agentModels = []AgentModels{claudeModels{}, codexModels{}}
+type opencodeModels struct{}
+
+func (opencodeModels) Kind() AgentKind { return AgentOpencode }
+
+func (opencodeModels) Models() []Model { return nil }
+
+var agentModels = []AgentModels{claudeModels{}, codexModels{}, opencodeModels{}}
 
 func ModelsOf(kind AgentKind) (AgentModels, bool) {
 	if kind == "" {
@@ -79,6 +85,13 @@ func AgentRunsInSandbox(word string) bool {
 	return word == string(AgentClaude) || word == string(AgentCodex)
 }
 
+func AgentRunsIn(word string, t SandboxType) bool {
+	if word == string(AgentOpencode) {
+		return t == SandboxMac
+	}
+	return AgentRunsInSandbox(word)
+}
+
 const AgentNotInstalled = "not installed"
 
 func NotInSandboxWords(sandbox string) string {
@@ -98,4 +111,10 @@ func (s *State) AgentNameOf(word string) string {
 		}
 	}
 	return word
+}
+
+type ListedModel struct {
+	Ref, Name, Provider, ProviderName string
+	Variants                          []string
+	Released                          int64
 }

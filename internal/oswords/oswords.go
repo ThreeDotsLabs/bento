@@ -11,6 +11,7 @@ type vocabulary interface {
 	say(s string) string
 	fileManager() string
 	keyring() string
+	install(program string) string
 }
 
 type mac struct{}
@@ -18,6 +19,8 @@ type mac struct{}
 func (mac) say(s string) string { return s }
 func (mac) fileManager() string { return "Finder" }
 func (mac) keyring() string     { return "Keychain" }
+
+func (mac) install(program string) string { return "brew install " + program }
 
 type pc struct {
 	files, keys string
@@ -42,10 +45,8 @@ func newPC(desktop string) *pc {
 	return &pc{
 		files: files, keys: keys, said: map[string]string{},
 		replacer: strings.NewReplacer(
-			"the Mac sandboxes", "the Linux sandboxes",
-			"the Mac sandbox", "the Linux sandbox",
-			"Mac sandboxes", "Linux sandboxes",
-			"Mac sandbox", "Linux sandbox",
+			"the Mac sandbox", "the Mac sandbox",
+			"Mac sandbox", "Mac sandbox",
 			"This Mac", "This Computer",
 			"this Mac", "this computer",
 			"your Mac's", "your computer's",
@@ -58,6 +59,10 @@ func newPC(desktop string) *pc {
 			"~/Library/Logs/bento", "~/.local/state/bento",
 		),
 	}
+}
+
+func (p *pc) install(program string) string {
+	return "install " + program + " with your package manager"
 }
 
 func (p *pc) say(s string) string {
@@ -103,6 +108,8 @@ func Say(s string) string { return current().say(s) }
 func FileManager() string { return current().fileManager() }
 
 func Keyring() string { return current().keyring() }
+
+func Install(program string) string { return current().install(program) }
 
 func UseMac() (restore func()) { return use(mac{}) }
 

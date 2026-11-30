@@ -130,19 +130,29 @@ func (a *applier) closeUsageHours(at time.Time) {
 	a.s.forecastUsage(at)
 }
 
-func (a *applier) recordUsageTokens(c CountAgentTokens, ag *Agent, weight float64) {
-	at := c.At
+func (a *applier) recordUsageTokens(sp UsageSpend, model string, t Tokens, at time.Time) {
 	if at.IsZero() {
 		at = a.now
 	}
 	a.closeUsageHours(at)
+	a.s.UsageRecord.addTokens(sp, model, t, a.s.UsageRecord.Open.Hour)
+}
+
+func (a *applier) recordOutsideTokens(sp UsageSpend, model string, t Tokens, at time.Time) {
+	a.closeUsageHours(a.now)
 	r := &a.s.UsageRecord
-	add := UsageRecordRow{Kind: UsageAgentRow, Account: string(c.AccountID), Hour: r.Open.Hour, Model: c.Model}
-	if ag != nil {
-		add.Agent, add.Worktree, add.Space, add.Title = string(ag.ID), string(ag.WorktreeID), string(ag.SpaceID), a.s.agentTitle(ag)
+	hour := UsageHourOf(at)
+	if hour.After(r.Open.Hour) {
+		hour = r.Open.Hour
 	}
+	r.addTokens(sp, model, t, hour)
+}
+
+func (r *UsageRecord) addTokens(sp UsageSpend, model string, t Tokens, hour time.Time) {
+	add := UsageRecordRow{Kind: UsageAgentRow, Account: string(sp.AccountID), Hour: hour, Model: model,
+		Agent: string(sp.AgentID), Worktree: string(sp.WorktreeID), Space: string(sp.SpaceID), Title: sp.Title, Source: sp.Source, Program: sp.Program}
 	i := slices.IndexFunc(r.Open.Rows, func(x UsageRecordRow) bool {
-		return x.Kind == UsageAgentRow && x.Account == add.Account && x.Agent == add.Agent && x.Model == add.Model
+		return x.Kind == UsageAgentRow && x.Hour.Equal(add.Hour) && x.Account == add.Account && x.Agent == add.Agent && x.Source == add.Source && x.Program == add.Program && x.Model == add.Model
 	})
 	if i < 0 {
 		r.Open.Rows = append(r.Open.Rows, add)
@@ -150,26 +160,26 @@ func (a *applier) recordUsageTokens(c CountAgentTokens, ag *Agent, weight float6
 	}
 	row := &r.Open.Rows[i]
 	row.Worktree, row.Space, row.Title = add.Worktree, add.Space, add.Title
-	row.Units += weight
-	row.Input += c.Tokens.Input
-	row.Output += c.Tokens.Output
-	row.CacheRead += c.Tokens.CacheRead
-	row.CacheWrite += c.Tokens.CacheWrite
+	row.Units += sp.Weight
+	row.Input += t.Input
+	row.Output += t.Output
+	row.CacheRead += t.CacheRead
+	row.CacheWrite += t.CacheWrite
 }
 
-func (a *applier) usageRead(account ID, prev, cur []UsageLimit, at time.Time) {
-	a.recordUsageReading(account, prev, cur, at)
+func (a *applier) usageRead(account ID, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
+	a.recordUsageReading(account, prev, cur, split, at)
 	a.s.UsageRecord.forecast(account, cur, at)
 	a.alertUsage(account, cur, at)
 }
 
-func (a *applier) accountUsageRead(c ReportAccountUsage, prev, cur []UsageLimit, at time.Time) {
+func (a *applier) accountUsageRead(c ReportAccountUsage, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
 	if len(c.Limits) > 0 {
-		a.usageRead(c.AccountID, prev, cur, at)
+		a.usageRead(c.AccountID, prev, cur, split, at)
 	}
 }
 
-func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, at time.Time) {
+func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
 	a.closeUsageHours(at)
 	r := &a.s.UsageRecord
 	for _, lim := range cur {
@@ -178,7 +188,10 @@ func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, at time
 			r.keepLastReading(account, before)
 		}
 		i := r.openReading(account, lim, r.Open.Hour)
-		r.Open.Rows[i].Percent, r.Open.Rows[i].ResetsAt = lim.Percent, lim.ResetsAt
+		r.Open.Rows[i].Percent, r.Open.Rows[i].ResetsAt, r.Open.Rows[i].Sources = lim.Percent, lim.ResetsAt, true
+		if p := split.percents(lim); p != nil {
+			r.Open.Rows[i].Surfaces = p
+		}
 	}
 }
 
@@ -203,7 +216,7 @@ func (r *UsageRecord) openReading(account ID, lim UsageLimit, hour time.Time) in
 	if i := slices.IndexFunc(r.Open.Rows, func(x UsageRecordRow) bool { return x.readingOf(account, lim, hour) }); i >= 0 {
 		return i
 	}
-	r.Open.Rows = append(r.Open.Rows, UsageRecordRow{Kind: UsageReadingRow, Account: string(account), At: hour, LimitKey: lim.Key(), Percent: lim.Percent, ResetsAt: lim.ResetsAt})
+	r.Open.Rows = append(r.Open.Rows, UsageRecordRow{Kind: UsageReadingRow, Account: string(account), At: hour, LimitKey: lim.Key(), Percent: lim.Percent, ResetsAt: lim.ResetsAt, Sources: true})
 	return len(r.Open.Rows) - 1
 }
 

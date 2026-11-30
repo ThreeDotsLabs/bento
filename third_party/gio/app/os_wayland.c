@@ -23,9 +23,20 @@ const struct xdg_surface_listener gio_xdg_surface_listener = {
 	.configure = gio_onXdgSurfaceConfigure,
 };
 
+// xdg_toplevel sends these from versions 4 and 5. Nothing here uses
+// them, but libwayland calls a function for every event: bento binds
+// xdg_wm_base 6, for the suspended state (gio_onToplevelConfigure).
+static void gio_onToplevelConfigureBounds(void *data, struct xdg_toplevel *toplevel, int32_t width, int32_t height) {
+}
+
+static void gio_onToplevelWMCapabilities(void *data, struct xdg_toplevel *toplevel, struct wl_array *capabilities) {
+}
+
 const struct xdg_toplevel_listener gio_xdg_toplevel_listener = {
 	.configure = gio_onToplevelConfigure,
 	.close = gio_onToplevelClose,
+	.configure_bounds = gio_onToplevelConfigureBounds,
+	.wm_capabilities = gio_onToplevelWMCapabilities,
 };
 
 const struct zxdg_toplevel_decoration_v1_listener gio_zxdg_toplevel_decoration_v1_listener = {

@@ -107,7 +107,7 @@ func (f *EditorSettingsForm) Load(s core.EditorSettings) {
 			b = &widget.Bool{}
 			f.Servers[l.ID] = b
 		}
-		b.Value = s.Servers[l.ID] != "off"
+		b.Value = lang.ServerOn(s.Servers, l)
 	}
 }
 
@@ -156,12 +156,9 @@ func (f *EditorSettingsForm) Staged(cur core.EditorSettings) core.EditorSettings
 	s.UsagesPopup = f.UsagesPop.Value
 	s.FindPanel = f.FindPanel.Value
 	s.Servers = nil
-	for id, b := range f.Servers {
-		if !b.Value {
-			if s.Servers == nil {
-				s.Servers = map[string]string{}
-			}
-			s.Servers[id] = "off"
+	for _, l := range lang.ServerGroups() {
+		if b, ok := f.Servers[l.ID]; ok {
+			s.Servers = lang.SetServerOn(s.Servers, l, b.Value)
 		}
 	}
 	return s

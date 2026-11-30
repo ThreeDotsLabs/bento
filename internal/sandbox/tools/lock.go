@@ -40,14 +40,12 @@ type Entry struct {
 	Resolved time.Time         `json:"resolved,omitzero"`
 	Checked  time.Time         `json:"checked,omitzero"`
 	Newer    string            `json:"newer,omitempty"`
+	Rebuilt  bool              `json:"rebuilt,omitempty"`
+	Coming   *Coming           `json:"coming,omitempty"`
 	Own      *core.OwnTool     `json:"own,omitempty"`
 }
 
 type Lock map[string]Entry
-
-type Change struct {
-	Tool, From, To string
-}
 
 const maxTries = 5
 
@@ -99,9 +97,16 @@ func missingPlatforms(t Tool, l Locked) []string {
 
 const CheckEvery = 24 * time.Hour
 
-func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]string, now time.Time) (Lock, []Change, map[string]string) {
+const OfferAfter = 3 * 24 * time.Hour
+
+type Coming struct {
+	Version string    `json:"version"`
+	Rebuilt bool      `json:"rebuilt,omitempty"`
+	Seen    time.Time `json:"seen"`
+}
+
+func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]string, now time.Time) (Lock, map[string]string) {
 	out := Lock{}
-	var changes []Change
 	problems := map[string]string{}
 	names := make([]string, 0, len(wanted))
 	for n := range wanted {
@@ -128,31 +133,87 @@ func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]strin
 			out[name] = e
 			continue
 		}
-		if fresh {
-			if s, _ := ParseSpec(spec); s.Kind == Exact {
-				e.Newer = newerOfMajor(ctx, src, t, e.Version)
-				e.Checked = now
-				out[name] = e
+		if !fresh {
+			next, err := Resolve(ctx, src, t, spec, now)
+			if err != nil {
+				problems[name] = err.Error()
+				if had {
+					out[name] = e
+				}
 				continue
 			}
-		}
-		next, err := Resolve(ctx, src, t, spec, now)
-		if err != nil {
-			problems[name] = err.Error()
-			if had {
-				out[name] = e
-			}
+			out[name] = next
 			continue
 		}
-		if fresh && next.Version != e.Version {
-			changes = append(changes, Change{Tool: name, From: e.Version, To: next.Version})
+		found, rebuilt, err := newerThan(ctx, src, t, e, now)
+		if err != nil {
+			problems[name] = err.Error()
+			out[name] = e
+			continue
 		}
-		if fresh && next.Version == e.Version {
-			next.Resolved = e.Resolved
-		}
-		out[name] = next
+		e.see(found, rebuilt, now)
+		e.Checked = now
+		out[name] = e
 	}
-	return out, changes, problems
+	return out, problems
+}
+
+func newerThan(ctx context.Context, src Source, t Tool, e Entry, now time.Time) (version string, rebuilt bool, err error) {
+	if s, _ := ParseSpec(e.Spec); s.Kind == Exact {
+		if v := newerOfMajor(ctx, src, t, e.Version); v != "" {
+			return v, false, nil
+		}
+		l, err := src.Lock(ctx, t, e.Version)
+		if err != nil || len(l.Files) == 0 {
+			return "", false, nil
+		}
+		return e.Version, !sameFiles(e, Entry{Files: l.Files}), nil
+	}
+	next, err := Resolve(ctx, src, t, e.Spec, now)
+	if err != nil {
+		return "", false, err
+	}
+	switch c := Compare(next.Version, e.Version); {
+	case c > 0:
+		return next.Version, false, nil
+	case c == 0 && !sameFiles(e, next):
+		return e.Version, true, nil
+	}
+	return "", false, nil
+}
+
+func (e *Entry) see(version string, rebuilt bool, now time.Time) {
+	if version == "" || e.Newer != "" && !e.Rebuilt && Compare(version, e.Newer) < 0 {
+		e.Newer, e.Rebuilt = "", false
+	}
+	if version == "" || version == e.Newer && rebuilt == e.Rebuilt {
+		e.Coming = nil
+		return
+	}
+	if c := e.Coming; c == nil || c.Version != version || c.Rebuilt != rebuilt {
+		e.Coming = &Coming{Version: version, Rebuilt: rebuilt, Seen: now}
+	}
+	if now.Sub(e.Coming.Seen) >= OfferAfter {
+		e.Newer, e.Rebuilt, e.Coming = e.Coming.Version, e.Coming.Rebuilt, nil
+	}
+}
+
+func (e *Entry) See(version string, now time.Time) { e.see(version, false, now) }
+
+func (l Lock) WithoutRebuilds(frozen map[string]bool) Lock {
+	out := Lock{}
+	for n, e := range l {
+		if !frozen[n] {
+			if e.Rebuilt {
+				e.Newer, e.Rebuilt = "", false
+			}
+			if e.Coming != nil && e.Coming.Rebuilt {
+				e.Coming = nil
+			}
+		}
+		out[n] = e
+	}
+	return out
 }
 
 func newerOfMajor(ctx context.Context, src Source, t Tool, version string) string {

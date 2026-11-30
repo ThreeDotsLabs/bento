@@ -42,11 +42,11 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 			root, refused = a.folderReadRoot(in.Folder)
 			return
 		}
-		if !caller.Agent() && a.State.Settings.Concierge.AgentKind() != core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff {
+		if !caller.Agent() && a.State.ConciergeKind() != core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff {
 			refused = errors.New("read a space's files with your own Read, Grep and Glob; read_project_file reads a folder that is no space yet (folder)")
 			return
 		}
-		if caller.Agent() || a.State.Settings.Concierge.AgentKind() != core.AgentCodex || a.State.Settings.Concierge.Files == core.FilesOff {
+		if caller.Agent() || a.State.ConciergeKind() != core.AgentCodex || a.State.Settings.Concierge.Files == core.FilesOff {
 			refused = errors.New("the Concierge cannot read project files; Settings › Concierge › Project files")
 			return
 		}

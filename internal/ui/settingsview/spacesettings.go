@@ -83,6 +83,9 @@ type AgentForm struct {
 	SpaceID       core.ID
 	accountMenu   menus.Menu
 	accountTest   widget.Clickable
+	agentMenu     menus.Menu
+	agentCopy     widget.Clickable
+	agentAdd      widget.Clickable
 	accountSignIn widget.Clickable
 	Effort        string
 	effortMenu    menus.Menu
@@ -664,7 +667,11 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 func (u *SettingsView) accountSignInLine(f *AgentForm, acc core.Account) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if f.accountSignIn.Clicked(gtx) {
-			u.Sink().Push(core.SignInAgain{AccountID: acc.ID})
+			from := core.SignInFromUnsaid
+			if f.SpaceID == core.DraftSpaceID {
+				from = core.SignInFromNewSpace
+			}
+			u.Sink().Push(core.SignInAgain{AccountID: acc.ID, From: from})
 		}
 		why := u.SignInProblem(acc.ID)
 		if why == "" {

@@ -63,6 +63,7 @@ func (c *wlVkContext) Release() {
 }
 
 func (c *wlVkContext) Present() error {
+	c.win.presenting()
 	return c.ctx.present()
 }
 

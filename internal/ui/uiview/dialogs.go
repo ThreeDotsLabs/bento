@@ -24,6 +24,9 @@ const (
 	DialogMoveChanges
 	DialogMCPCalls
 	DialogAddRemote
+	DialogRunWorkflow
+	DialogNewIssue
+	DialogPicker
 )
 
 type ConfirmSpec struct {

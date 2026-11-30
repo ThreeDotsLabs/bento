@@ -612,7 +612,7 @@ const (
 	loopRounded = 0.42
 )
 
-func loop(ops *op.Ops, b loopBox, s float32, seed uint32) clip.PathSpec {
+func loop(ops *op.Ops, b loopBox, s float32, seed uint32, drawn float64, buf *loopBuf) clip.PathSpec {
 	d := roll(seed*13 + 900)
 	k := float64(max(s, 1))
 	l, t, r, bt := float64(b.min.X), float64(b.min.Y), float64(b.max.X), float64(b.max.Y)
@@ -657,7 +657,8 @@ func loop(ops *op.Ops, b loopBox, s float32, seed uint32) clip.PathSpec {
 	from := whole - arc/2
 	length := whole + min(0.06*whole, loopOver*k)
 	steps := max(int(math.Ceil(length/(loopStep*k))), 8)
-	knots := make([]float64, int(length/(loopKnot*k))+3)
+	knots := grown(buf.knots, int(length/(loopKnot*k))+3)
+	buf.knots = knots
 	for i := range knots {
 		knots[i] = d.next() - 0.5
 	}
@@ -667,7 +668,8 @@ func loop(ops *op.Ops, b loopBox, s float32, seed uint32) clip.PathSpec {
 		}
 		return 0
 	}
-	pts := make([]f32.Point, steps+1)
+	pts := grown(buf.pts, steps+1)
+	buf.pts = pts
 	for i := range pts {
 		u := float64(i) / float64(steps)
 		p, n := at(from + u*length)
@@ -686,12 +688,35 @@ func loop(ops *op.Ops, b loopBox, s float32, seed uint32) clip.PathSpec {
 			u*(x*room(side, loopDriftX)+y*room(row, loopDriftY))
 		pts[i] = f32.Pt(float32(p[0]+n[0]*out*k), float32(p[1]+n[1]*out*k))
 	}
+	end := clamp01(drawn) * float64(steps)
+	n := int(end)
 	var path clip.Path
 	path.Begin(ops)
 	path.MoveTo(pts[0])
-	for i := 1; i < steps; i++ {
+	for i := 1; i < n && i < steps; i++ {
 		path.QuadTo(pts[i], pts[i].Add(pts[i+1]).Mul(0.5))
 	}
-	path.LineTo(pts[steps])
+	if n >= steps {
+		path.LineTo(pts[steps])
+	} else if n > 0 {
+		last := pts[n-1].Add(pts[n]).Mul(0.5)
+		if n == 1 {
+			last = pts[0]
+		}
+		next := pts[n].Add(pts[n+1]).Mul(0.5)
+		path.LineTo(last.Add(next.Sub(last).Mul(float32(end - float64(n)))))
+	}
 	return path.End()
+}
+
+type loopBuf struct {
+	knots []float64
+	pts   []f32.Point
+}
+
+func grown[T any](b []T, n int) []T {
+	if cap(b) < n {
+		return make([]T, n)
+	}
+	return b[:n]
 }

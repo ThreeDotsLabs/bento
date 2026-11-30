@@ -18,7 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe/attempt"
 	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
 )
 
@@ -161,7 +161,7 @@ func start(kind string, e env, execute execFn) error {
 		if err := os.Setenv("PATH", path); err != nil {
 			return err
 		}
-		return probe.Run(*boot.Verify, os.Stdout)
+		return attempt.Run(*boot.Verify, os.Stdout)
 	}
 	return fmt.Errorf("unknown kind %q", kind)
 }

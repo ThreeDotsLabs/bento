@@ -15,7 +15,10 @@ var gitHubTexts = map[ApprovalKind]GitHubText{
 	KindReview:        {Params: []string{"body", "comment.N.body"}},
 	KindMergeOn:       {Why: "the commit written on main: GitHub shows a commit's message as plain text, not Markdown"},
 	KindRequestReview: {Why: "a review request names its reviewers and sends no text"},
-	KindUpdatePR:      {Why: "a pull request's state changes on GitHub; no text is posted"},
+	KindUpdatePR:      {Params: []string{GitParamBody}},
+	KindUpdateIssue:   {Params: []string{"body"}},
+	KindOpenIssue:     {Params: []string{"body"}},
+	KindRunCI:         {Why: "a re-run or a cancel sends no text, and a workflow's inputs are plain values"},
 }
 
 func GitHubTextOf(k ApprovalKind) (GitHubText, bool) {
@@ -48,11 +51,11 @@ func IsGitHubMarkdown(k ApprovalKind, key string) bool {
 
 func (k PRActionKind) PostsMarkdown() (markdown, known bool) {
 	switch k {
-	case PRComment, PRReply, PRApprove, PRRequestChanges, PRSubmitComment:
+	case PRComment, PRReply, PRApprove, PRRequestChanges, PRSubmitComment, PRClose, PREdit:
 		return true, true
 	case PRMerge, PRAutoMerge:
 		return false, true
-	case PRResolve, PRStartReview, PRAutoMergeOff, PRUpdateBranch, PRReady, PRToDraft, PRRebaseStack, PRStackWith, PRUnstack, PRRequestReview:
+	case PRResolve, PRStartReview, PRAutoMergeOff, PRUpdateBranch, PRReady, PRToDraft, PRRebaseStack, PRStackWith, PRUnstack, PRRequestReview, PRReopen:
 		return false, true
 	}
 	return false, false

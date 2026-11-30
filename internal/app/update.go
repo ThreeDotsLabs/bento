@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -99,6 +101,7 @@ type updateEnd struct {
 }
 
 func (a *App) runUpdateThen(now time.Time, wtID core.ID, how core.UpdateHow, then func(updateEnd)) {
+	row, actor := then != nil, cmp.Or(a.actor, analytics.Bento)
 	if then == nil {
 		then = func(updateEnd) {}
 	}
@@ -194,6 +197,14 @@ func (a *App) runUpdateThen(now time.Time, wtID core.ID, how core.UpdateHow, the
 			}}
 			a.updateEnded(ended, &done, facts, res)
 			a.apply(ended, core.UpdateNotice{Notice: done})
+			switch count, known := updates[facts.how]; {
+			case !known:
+				a.Analytics.Bug()
+			case res.Err == nil:
+				a.Analytics.CountBy(actor, count)
+			case !row:
+				a.endedFor(actor, analytics.WrapFailure(res.Err, worktreeUpdateFailed(facts, res)))
+			}
 			a.readFreshness(wtID)
 			a.refreshChanges(wtID)
 			then(updateEnd{facts: facts, res: res})
@@ -237,9 +248,26 @@ func (a *App) updateEnded(now time.Time, done *core.Notice, f updateFacts, res g
 		done.Actions = append(done.Actions, core.NoticeAction{
 			Label: "Abort " + strings.ToUpper(verb[:1]) + verb[1:], Cmd: core.AbortUpdate{WorktreeID: wtID}, Plain: len(done.Actions) > 0,
 		})
+	case f.how == core.UpdatePull && res.Own > 0 && res.Incoming > 0:
+		done.Title = f.failed()
+		done.Body = f.branch + " has " + plural(res.Own, "commit", "commits") + " of its own and " + f.ref + " " + plural(res.Incoming, "new one", "new ones") + ": Pull can't fast-forward."
+		word := a.agentWord(wtID)
+		done.Actions = []core.NoticeAction{
+			{Label: "Rebase with " + word + "…", Cmd: core.AskMergeWithAgent{WorktreeID: wtID, Rebase: true}},
+			{Label: "Merge with " + word + "…", Cmd: core.AskMergeWithAgent{WorktreeID: wtID}, Plain: true},
+		}
 	default:
 		done.Title, done.Body, done.Retry = f.failed(), lastGitLine(res.Output), retry
 	}
+}
+
+func (a *App) agentWord(wtID core.ID) string {
+	sp, _, ok := a.worktreeOf(wtID)
+	if !ok {
+		return "claude"
+	}
+	cfg, _ := a.agentConfig(sp)
+	return a.State.AgentTypeOf(cfg.Command).Name()
 }
 
 func conflictPrompt(f updateFacts, files []string) string {

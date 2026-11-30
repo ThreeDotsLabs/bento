@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
@@ -191,10 +192,16 @@ func (a *App) getToolSource(ctx context.Context, caller concierge.Caller, raw js
 				}
 			}
 			a.teamChangeOf(sp.ID, name, out)
+			a.waitingOf(sp.ID, name, out)
 			return out, nil
 		}
 		if spec, ok := sp.Sandbox.Toolchains[name]; ok {
-			return map[string]any{"name": name, "space": sp.Name, "spec": spec, "frozen_in": "not yet: this Mac's lock has its files (Image and tools › Write them puts the hashes in space.yml)"}, nil
+			out := map[string]any{"name": name, "space": sp.Name, "spec": spec, "frozen_in": "frozen on this Mac only: this Mac's lock has its files, teammates may get others. propose_tools action freeze writes them to .bento/space.yml (by hand: the tool's menu on Image and tools › Write to space.yml)"}
+			if e, ok := a.toolLocks().Of(string(sp.ID))[name]; ok && e.Version != "" {
+				out["version"] = e.Version
+			}
+			a.waitingOf(sp.ID, name, out)
+			return out, nil
 		}
 	} else if err := a.onLoop(ctx, func() { _ = a.notAnAgentTab(caller) }); err != nil {
 		return nil, err
@@ -240,6 +247,22 @@ func (a *App) getToolSource(ctx context.Context, caller concierge.Caller, raw js
 		out["version"], out["suite"], out["maintainer"], out["files"] = v, suite, p.Maintainer, files
 	}
 	return out, nil
+}
+
+func (a *App) waitingOf(spaceID core.ID, name string, out map[string]any) {
+	e, ok := a.toolLocks().Of(string(spaceID))[name]
+	if !ok {
+		return
+	}
+	switch {
+	case e.Newer != "" && e.Rebuilt:
+		out["newer"] = e.Newer + ", the same version built again (other files): offered; propose_tools update without a version takes it, keeping the spec"
+	case e.Newer != "":
+		out["newer"] = e.Newer + ": offered; propose_tools update without a version takes it, keeping the spec"
+	}
+	if c := e.Coming; c != nil {
+		out["coming"] = c.Version + ": seen " + c.Seen.Format("2006-01-02") + ", offered from " + c.Seen.Add(tools.OfferAfter).Format("2006-01-02") + " (bento waits " + strconv.Itoa(int(tools.OfferAfter.Hours()/24)) + " days)"
+	}
 }
 
 var toolFixes = []repocheck.FixKind{repocheck.FixAddTool, repocheck.FixFreeze, repocheck.FixAddPackage, repocheck.FixOwnTool}
@@ -347,7 +370,7 @@ func (a *App) proposeTools(ctx context.Context, caller concierge.Caller, t conci
 		it.SignIn, it.Header = strings.TrimSpace(it.SignIn), strings.TrimSpace(it.Header)
 		it.VersionListURL, it.VersionRegex, it.VersionJSONPath = strings.TrimSpace(it.VersionListURL), strings.TrimSpace(it.VersionRegex), strings.TrimSpace(it.VersionJSONPath)
 		if !slices.Contains(concierge.ToolActions, it.Action) {
-			return nil, fmt.Errorf("tools[%d]: action is add, update, remove or keep, not %q", i, it.Action)
+			return nil, fmt.Errorf("tools[%d]: action is add, update, remove, keep or freeze, not %q", i, it.Action)
 		}
 		if it.ownExtras() && it.Source == "" {
 			return nil, fmt.Errorf("tools[%d]: sign_in, header and version_list_url are for a tool from a source of the user's: give source too", i)
@@ -402,6 +425,7 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	p := map[string]string{core.ToolParamSpace: string(sp.ID), core.ToolParamAction: it.Action, core.ToolParamName: it.Name, core.ToolParamWhy: why, core.ToolParamFile: spacefile.Project.Rel()}
 	row := core.ApprovalItem{Kind: core.KindTool, Ref: "tool:" + string(sp.ID) + ":" + it.Name, Params: p}
 	has, isPackage := sp.Sandbox.Toolchains[it.Name], slices.Contains(sp.Sandbox.Packages, it.Name)
+	offered := false
 	_, hasTool := sp.Sandbox.Toolchains[it.Name]
 	switch it.Action {
 	case "remove":
@@ -421,6 +445,8 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 		}
 	case "keep":
 		return a.keepRow(sp, row, it)
+	case "freeze":
+		return a.freezeRow(sp, row, it)
 	case "update":
 		if !hasTool {
 			return row, fmt.Errorf("%s has no tool %s to update: action add", sp.Name, it.Name)
@@ -429,6 +455,14 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 		if ft, ok := sp.Sandbox.Frozen[it.Name]; ok {
 			p[core.ToolParamBefore] = has + " (" + ft.Version + ")"
 		}
+		if it.Version == "" {
+			e := a.toolLocks().Of(string(sp.ID))[it.Name]
+			if e.Newer == "" {
+				return row, fmt.Errorf("no newer %s is offered in %s yet (get_tool_source says what waits): give version to move it anyway", it.Name, sp.Name)
+			}
+			it.Version, offered = e.Newer, true
+		}
+		spec = it.Version
 	}
 	req := FreezeRequest{Name: it.Name, Spec: spec, Source: it.Source}
 	var facts []core.ToolFact
@@ -467,6 +501,9 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	}
 	ft := fz.Tool
 	ft.For = specFor(it, ft)
+	if it.Action == "update" && (offered || takes(has, it.Version)) {
+		ft.For = has
+	}
 	if ft.Own != nil && it.ownExtras() {
 		o := *ft.Own
 		o.SignIn, o.Header = own.SignIn, own.Header
@@ -493,6 +530,46 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	}
 	row.Title = verb + it.Name + " " + ft.Version + " in " + sp.Name
 	row.Detail = "for every agent of " + sp.Name + " from their next start; frozen in " + spacefile.Project.Rel()
+	return row, nil
+}
+
+func takes(spec, version string) bool {
+	s, err := tools.ParseSpec(spec)
+	if err != nil || s.Kind != tools.Major && s.Kind != tools.Minor {
+		return false
+	}
+	v, err := tools.ParseSpec(version)
+	return err == nil && v.Kind == tools.Exact && strings.HasPrefix(version, s.Text+".")
+}
+
+func (a *App) freezeRow(sp core.Space, row core.ApprovalItem, it toolItem) (core.ApprovalItem, error) {
+	spec, ok := sp.Sandbox.Toolchains[it.Name]
+	if !ok {
+		return row, fmt.Errorf("%s has no tool %s", sp.Name, it.Name)
+	}
+	if ft, frozen := sp.Sandbox.Frozen[it.Name]; frozen && ft.For == spec {
+		return row, fmt.Errorf("%s's %s is frozen in .bento/space.yml already, at %s", sp.Name, it.Name, ft.Version)
+	}
+	e, ok := a.toolLocks().Of(string(sp.ID))[it.Name]
+	if !ok || e.Version == "" || e.Spec != spec || len(e.Files) == 0 {
+		return row, fmt.Errorf("this Mac has no files of %s %s yet: they come with the next agent's start in %s", it.Name, spec, sp.Name)
+	}
+	ft := e.Frozen()
+	ft.For = spec
+	var hashes []string
+	for _, pl := range []string{"linux-arm64", "linux-x64", "macos-arm64"} {
+		if f, ok := ft.Files[pl]; ok {
+			hashes = append(hashes, pl+" "+core.ShortHash(f.Checksum))
+		}
+	}
+	facts := []core.ToolFact{{Name: "From", Text: "this Mac's lock: the files its agents have now"}, {Name: "Frozen", Text: strings.Join(hashes, ", ")}}
+	b, _ := json.Marshal(ft)
+	fb, _ := json.Marshal(facts)
+	p := row.Params
+	p[core.ToolParamSpec], p[core.ToolParamVersion], p[core.ToolParamFrozen], p[core.ToolParamFacts] = spec, ft.Version, string(b), string(fb)
+	p[core.ToolParamBefore] = spec + " (frozen on this Mac only)"
+	row.Title = "Write " + it.Name + " " + ft.Version + " to space.yml in " + sp.Name
+	row.Detail = "teammates' agents get the same files; it goes with your next commit"
 	return row, nil
 }
 

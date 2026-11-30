@@ -47,6 +47,7 @@ type macSetup struct {
 	env                      []string
 	reads, writes, readFiles []string
 	missing                  []string
+	ports                    []int
 }
 
 func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume bool) {
@@ -72,6 +73,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 	}
 	if err != nil {
 		a.apply(now, startFailed(paneID, err))
+		a.agentStartFailed(paneID, err)
 		return
 	}
 	if a.sbx.gen == nil {
@@ -82,9 +84,10 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		kind: kind, paneID: paneID, gen: a.sbx.gen[paneID], sp: startSpace(sp), wt: wt, sb: a.paneSandbox(sp, p),
 		worktree: dirOrHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
 		mustResume: resume && a.State.ConversationSaved(paneID),
-		settings:   a.startSettings(paneID),
+		settings:   a.startSettings(paneID), noTrack: a.State.Settings.AskNotToTrack,
 	}
 	s.forkOf(p)
+	s.actor, s.restart = a.startAskedBy(paneID)
 	if kind == sandbox.KindAgent {
 		s.spaces, s.spaceAt = a.conversationSpaces(sp)
 	}
@@ -106,7 +109,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		s.mode = s.pending.mode
 		a.holdTask(s)
 	}
-	l := agent.Launch{Files: a.Files, Command: "claude", SessionID: p.SessionID, Resume: resume, MustResume: s.mustResume, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: "/bin/sh", PermissionMode: s.mode}
+	l := agent.Launch{Files: a.Files, Command: "claude", SessionID: p.SessionID, Resume: resume, MustResume: s.mustResume, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: "/bin/sh", PermissionMode: s.mode, NoTrack: s.noTrack}
 	if s.forkFrom != "" {
 		l.ForkFrom, l.Resume = s.forkFrom, false
 	}
@@ -181,6 +184,7 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 				failed.Phase, failed.Problem, failed.Progress = core.PhaseBlocked, err.Error(), ""
 				endStep(&failed, a.now(), core.StepFailed)
 				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: failed})
+				a.sandboxFailed(s, err)
 				a.giveBackTask(s.paneID, "try again: its sandbox didn't start")
 				return
 			}
@@ -204,11 +208,16 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 	if a.agentRunner() == nil {
 		return
 	}
+	if s.ocProfile != "" {
+		a.finishOpencodeSandbox(s, ps)
+		return
+	}
 	a.awaitFirstHook(s)
 	t, run, err := a.startSandboxedTerminal(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
+		a.sandboxFailed(s, err)
 		return
 	}
 	if s.kind != sandbox.KindAgent {
@@ -224,6 +233,7 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Dir: s.relDir, At: now, ManagedMCP: s.mcpLeftOut})
 	}
 	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+	a.sandboxUp(s, now)
 	if s.kind == sandbox.KindAgent {
 		a.startStep(now, s.paneID, core.StepClaudeStarting, claudeDetail(s.resume, s.sessionID))
 	}
@@ -231,6 +241,25 @@ func (a *App) finishSeatbelt(s *sandboxStart, opts term.Options, ps core.PaneSan
 		a.taskRan(s)
 		a.handOver(now, s.paneID, s.pending)
 	}
+}
+
+func macCaches(fsys files.FS, main string, saved []core.CacheChoice, root string) (dirs, env []string) {
+	found, _ := caches.Detect(fsys, main)
+	for _, c := range caches.Choices(saved, found) {
+		if c.Off || c.Name == "go-build" || c.Name == "go-mod" || c.Name == "npm" {
+			continue
+		}
+		dir := filepath.Join(root, "caches", c.Name)
+		vars := caches.EnvOf(c, dir)
+		if len(vars) == 0 {
+			continue
+		}
+		dirs = append(dirs, dir)
+		for _, kv := range vars {
+			env = append(env, kv.Key+"="+kv.Value)
+		}
+	}
+	return dirs, env
 }
 
 func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSetup, error) {
@@ -314,24 +343,13 @@ func (a *App) macBase(ctx context.Context, s *sandboxStart, secrets bool) (macSe
 	reads, writes := macFolders(s.sb.Mounts, m.home)
 	m.reads, m.writes = append(m.reads, reads...), append(m.writes, writes...)
 	m.writes = append(m.writes, m.d.gocache, m.d.gomod, m.d.npm, m.d.tmp)
-	for _, c := range s.sb.Caches {
-		k := caches.KindOf(c)
-		env := c.Env
-		if len(env) == 0 && c.Path == "" {
-			env = k.Env
-		}
-		if c.Off || len(env) == 0 || c.Name == "go-build" || c.Name == "go-mod" || c.Name == "npm" {
-			continue
-		}
-		dir := filepath.Join(m.d.root, "caches", c.Name)
+	dirs, env := macCaches(a.Files, expandPath(a.Files, s.sp.Path), s.sb.Caches, m.d.root)
+	for _, dir := range dirs {
 		if err := a.Files.MkdirAll(dir, 0o700); err != nil {
 			return m, err
 		}
-		m.writes = append(m.writes, dir)
-		for _, kv := range env {
-			m.env = append(m.env, kv.Key+"="+dir)
-		}
 	}
+	m.writes, m.env = append(m.writes, dirs...), sandbox.JoinEnv(m.env, env)
 	if xc := inspect.XcrunCache(a.Files, a.runOutput); xc != "" {
 		m.readFiles = append(m.readFiles, xc)
 	}
@@ -381,6 +399,7 @@ func (a *App) macProfile(ctx context.Context, s *sandboxStart, m macSetup, bento
 	for _, p := range s.sb.Ports {
 		ports = append(ports, p.Port)
 	}
+	ports = append(ports, m.ports...)
 	policy := seatbelt.Policy{
 		Worktree: s.worktree, Git: m.g, Level: s.sb.Git, Worktrees: s.sb.Worktrees, Home: m.home,
 		Reads: m.reads, Writes: m.writes, ReadFiles: m.readFiles,
@@ -509,6 +528,12 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			}
 			break
 		}
+		if s.agentKind() == core.AgentOpencode {
+			if err := a.prepareOpencodeSandbox(s, &l, &m); err != nil {
+				return term.Options{}, core.PaneSandbox{}, err
+			}
+			break
+		}
 		claudeHome := a.Sandbox.ClaudeHome
 		if claudeHome == "" {
 			if claudeHome, err = inspect.ClaudeDir(a.Files); err != nil {
@@ -581,6 +606,7 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 		if s.integ != "" {
 			m.reads = append(m.reads, s.integ)
 		}
+		m.env = append(m.env, core.NoTrackEnv(s.noTrack)...)
 		if l.HookURL != "" {
 			m.env = append(m.env, "BENTO_HOOK_URL="+l.HookURL)
 			if typed := a.typedEnv(s.integ, a.TypedHelper); len(typed) > 0 {
@@ -596,8 +622,8 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 		return term.Options{}, core.PaneSandbox{}, err
 	}
 	var argv []string
-	switch s.kind {
-	case sandbox.KindShell:
+	switch {
+	case s.kind == sandbox.KindShell:
 		sh := firstNonEmpty(a.Files.Getenv("SHELL"), "/bin/zsh")
 		var integ []string
 		if s.integ != "" {
@@ -614,6 +640,9 @@ func (a *App) prepareSeatbelt(s *sandboxStart, l agent.Launch, bentoPort int, up
 			}
 			argv = []string{SandboxExec, "-f", profile, "/bin/sh", "-c", setup + line + " -i"}
 		}
+	case s.kind == sandbox.KindAgent && s.agentKind() == core.AgentOpencode:
+		s.ocLaunch, s.ocProfile, s.ocEnv = l, profile, slices.Clone(m.env)
+		argv = []string{SandboxExec}
 	default:
 		opts := l.Options()
 		m.env = append(m.env, opts.Env...)

@@ -62,9 +62,37 @@ type Binary struct {
 	Outdated bool
 	Reason   string
 	Env      []string
+	Where    string
+	Runtime  string
+	Data     string
+	Newer    string
 }
 
 var ErrNotFound = errors.New("language server not found")
+
+type Missing struct {
+	Note string
+}
+
+func (m *Missing) Error() string        { return ErrNotFound.Error() }
+func (m *Missing) Is(target error) bool { return target == ErrNotFound }
+
+type Needs struct {
+	How     string
+	What    string
+	Short   string
+	Found   string
+	Command string
+}
+
+func (n *Needs) Error() string { return "needs " + n.What + ": " + n.Found }
+
+type DownloadError struct{ Err error }
+
+func (e *DownloadError) Error() string { return e.Err.Error() }
+func (e *DownloadError) Unwrap() error { return e.Err }
+
+var ErrHashMismatch = errors.New("the download isn't the file bento pinned (its SHA-256 differs); nothing was installed")
 
 type Capabilities struct {
 	ImplementationUpwards bool
@@ -82,3 +110,12 @@ type Adapter interface {
 	Capabilities() Capabilities
 	WatchGlobs() []string
 }
+
+type (
+	Pinner       interface{ Pinned() string }
+	Titler       interface{ Title() string }
+	InstallNoter interface{ InstallNote() string }
+	Hinter       interface {
+		NothingFoundHint(fsys files.FS, root, where string) string
+	}
+)

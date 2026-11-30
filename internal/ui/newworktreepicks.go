@@ -59,8 +59,17 @@ func taskSpaceWhy(sp core.Space) string {
 }
 
 func (u *UI) taskSpaceItems(f *taskField) []menus.MenuItem {
+	menu := &f.spaceChip.menu
+	menu.FilterHint = ""
+	if n := len(u.state.Spaces); n > windowview.SpacesFieldOver {
+		menu.FilterHint = "Filter " + kit.Plural(n, "space", "spaces")
+	}
+	query := strings.ToLower(menu.FilterText())
 	var items []menus.MenuItem
 	for _, sp := range u.state.Spaces {
+		if query != "" && !strings.Contains(strings.ToLower(sp.Name), query) {
+			continue
+		}
 		it := menus.MenuItem{Id: "task-space:" + sp.Name, Label: sp.Name, Hint: sandboxWords(sp), Radio: true, TickSlot: true, Ticked: sp.ID == f.space}
 		if why := taskSpaceWhy(sp); why != "" {
 			it.Disabled, it.Line, it.Hint = true, why, ""
@@ -71,6 +80,9 @@ func (u *UI) taskSpaceItems(f *taskField) []menus.MenuItem {
 			}
 		}
 		items = append(items, it)
+	}
+	if query != "" && len(items) == 0 {
+		items = append(items, menus.MenuItem{Id: "task-space-none", Label: "No space matches “" + menu.FilterText() + "”", Disabled: true})
 	}
 	return items
 }
@@ -101,7 +113,7 @@ func (u *UI) taskAgentRows(sp core.Space) []taskAgentRow {
 		switch {
 		case !a.Installed():
 			row.why = core.AgentNotInstalled
-		case sp.Sandbox.On() && !core.AgentRunsInSandbox(a.Word):
+		case sp.Sandbox.On() && !core.AgentRunsIn(a.Word, sp.Sandbox.Type):
 			row.why = core.NotInSandboxWords(sp.Sandbox.Type.Name())
 		}
 		rows = append(rows, row)
@@ -167,11 +179,19 @@ func (f *taskField) keptModel(sp core.Space) string {
 	if _, ok := f.taskModels(); !ok {
 		return ""
 	}
-	return sp.TaskModels[modelKind(f.kind)]
+	return sp.TaskModels[f.modelKindIn(sp)]
 }
 
-func modelKind(k core.AgentKind) core.AgentKind {
-	return cmp.Or(k, core.AgentClaude)
+func (f *taskField) modelKindIn(sp core.Space) core.AgentKind {
+	return cmp.Or(f.kind, sp.AgentRuns, core.AgentClaude)
+}
+
+func (u *UI) modelKind(f *taskField) core.AgentKind {
+	sp, _ := u.state.Space(f.space)
+	if f.kind == "" && sp.AgentRuns == "" && sp.ID != "" {
+		return u.state.AgentTypeOf(u.SpaceConfigOf(sp, u.Now()).Agent.Command)
+	}
+	return f.modelKindIn(sp)
 }
 
 func (u *UI) keepTaskModel(f *taskField) {
@@ -182,7 +202,7 @@ func (u *UI) keepTaskModel(f *taskField) {
 	if _, ok := f.taskModels(); !ok {
 		return
 	}
-	u.sink.Push(core.SetTaskModel{SpaceID: f.space, Kind: modelKind(f.kind), Model: f.taskModel()})
+	u.sink.Push(core.SetTaskModel{SpaceID: f.space, Kind: u.modelKind(f), Model: f.taskModel()})
 }
 
 func (f *taskField) taskModel() string {
@@ -210,7 +230,7 @@ func (u *UI) taskDefaultModel(f *taskField) (model, from string) {
 	if _, ok := f.taskModels(); !ok {
 		return "", ""
 	}
-	return u.modelSrc.DefaultModel(modelKind(f.kind))
+	return u.modelSrc.DefaultModel(u.modelKind(f))
 }
 
 func (u *UI) taskModelLabel(f *taskField) string {
@@ -246,9 +266,105 @@ func (u *UI) taskModelItems(f *taskField, word string) []menus.MenuItem {
 				Action: pickModel(model.ID)})
 		}
 	}
+	if u.modelKind(f) == core.AgentOpencode {
+		rows, has := u.opencodeModelRows(f, now, pickModel)
+		items = append(items, rows...)
+		known = known || has
+	}
 	items = append(items, menus.MenuItem{Id: "task-model:other", Label: "Other…", Line: "any name " + word + " --model takes", Radio: true, TickSlot: true,
 		Ticked: now != "" && !known, Action: func() { f.typeModel() }})
 	return items
+}
+
+const opencodeModelsShown = 12
+
+func (u *UI) opencodeModels(f *taskField) ([]core.ListedModel, bool) {
+	src, ok := u.modelSrc.(windowview.OpencodeModelSource)
+	if !ok {
+		return nil, false
+	}
+	sp, _ := u.state.Space(f.space)
+	return src.OpencodeModels(sp.Path)
+}
+
+func (u *UI) opencodeModelRows(f *taskField, now string, pick func(string) func()) (rows []menus.MenuItem, has bool) {
+	models, ok := u.opencodeModels(f)
+	if !ok {
+		return []menus.MenuItem{{Id: "task-model:opencode-asking", Label: "Asking OpenCode for its models…", Disabled: true}}, false
+	}
+	if len(models) == 0 {
+		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "OpenCode lists no models", Line: "Add Account… in Settings › Accounts, or /connect in OpenCode's screen", Disabled: true}}, false
+	}
+	sp, _ := u.state.Space(f.space)
+	sandboxed := sp.Sandbox.On()
+	var order []string
+	byProvider := map[string][]core.ListedModel{}
+	names := map[string]string{}
+	for _, m := range models {
+		if sandboxed && len(u.state.ProviderAccounts(core.Provider(m.Provider))) == 0 {
+			continue
+		}
+		if _, seen := byProvider[m.Provider]; !seen {
+			order = append(order, m.Provider)
+		}
+		byProvider[m.Provider] = append(byProvider[m.Provider], m)
+		names[m.Provider] = m.ProviderName
+	}
+	for _, prov := range order {
+		var sub []menus.MenuItem
+		ticked := false
+		for i, m := range byProvider[prov] {
+			if i == opencodeModelsShown {
+				break
+			}
+			on := m.Ref == now
+			ticked = ticked || on
+			sub = append(sub, menus.MenuItem{Id: "task-model:" + m.Ref, Label: m.Name, Hint: m.Ref, Radio: true, TickSlot: true, Ticked: on, Action: pick(m.Ref)})
+		}
+		has = has || ticked
+		rows = append(rows, menus.MenuItem{Id: "task-model-provider:" + prov, Label: names[prov], Line: u.opencodePayer(prov, sandboxed), TickSlot: true, Ticked: ticked, Sub: sub})
+	}
+	if len(rows) == 0 {
+		return []menus.MenuItem{{Id: "task-model:opencode-none", Label: "No models in the sandbox", Line: "In a sandbox OpenCode runs on bento's accounts: Add Account… in Settings › Accounts", Disabled: true}}, false
+	}
+	return rows, has
+}
+
+func (u *UI) opencodePayer(prov string, sandboxed bool) string {
+	if prov == "ollama" {
+		return "on this Mac: nobody pays"
+	}
+	p := core.Provider(prov)
+	if p.Agent() != "" {
+		if a, ok := u.state.DefaultProviderAccount(p); ok {
+			return a.Name + ", through bento"
+		}
+		if accts := u.state.ProviderAccounts(p); sandboxed && len(accts) > 0 {
+			return accts[0].Name + ", through bento"
+		}
+		return core.OpencodeOwnSignInName
+	}
+	return core.OpencodeOwnSignInName + " · bento doesn't count it"
+}
+
+func (u *UI) opencodeEffortLevels(f *taskField, levels []string) []string {
+	if u.modelKind(f) != core.AgentOpencode || f.taskModel() == "" {
+		return levels
+	}
+	models, _ := u.opencodeModels(f)
+	for _, m := range models {
+		if m.Ref != f.taskModel() {
+			continue
+		}
+		var out []string
+		for _, l := range levels {
+			if l == "" || slices.Contains(m.Variants, l) {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	return levels
 }
 
 func (f *taskField) typeModel() {

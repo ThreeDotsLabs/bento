@@ -10,4 +10,6 @@ const (
 	NoticeEdge        unit.Dp = 12
 	NoticeSlide       unit.Dp = 24
 	NoticeOutputLines         = 8
+	NoticeBodyLines           = 8
+	NoticeWordsMinH   unit.Dp = 72
 )

@@ -249,13 +249,6 @@ func (sb Sandbox) WithOther(folder, home string, r Reach) Sandbox {
 	return sb
 }
 
-func RunsIn(sb Sandbox) string {
-	if sb.Type == SandboxNone {
-		return "On your Mac"
-	}
-	return sb.Type.Name()
-}
-
 func RunsWords(sb Sandbox) string {
 	switch sb.Type {
 	case SandboxMac:

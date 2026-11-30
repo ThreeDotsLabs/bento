@@ -66,6 +66,8 @@ func (w *responsesWatch) Body(p []byte) {
 	w.body = append(w.body, p...)
 }
 
+func (w *responsesWatch) ID() string { return w.r.ID }
+
 func (w *responsesWatch) End(err error) Report {
 	if w.stream {
 		w.sse.Flush()
@@ -93,6 +95,7 @@ func (w *responsesWatch) End(err error) Report {
 }
 
 type responsesResponse struct {
+	ID     string `json:"id"`
 	Model  string `json:"model"`
 	Status string `json:"status"`
 	Usage  struct {
@@ -109,6 +112,9 @@ type responsesResponse struct {
 }
 
 func (w *responsesWatch) response(r responsesResponse) {
+	if r.ID != "" {
+		w.r.ID = r.ID
+	}
 	if r.Model != "" {
 		w.r.Model = r.Model
 	}
@@ -143,6 +149,9 @@ func (w *responsesWatch) event(name string, data []byte) {
 	}
 	switch name {
 	case "response.created", "response.in_progress":
+		if e.Response.ID != "" {
+			w.r.ID = e.Response.ID
+		}
 		if e.Response.Model != "" {
 			w.r.Model = e.Response.Model
 		}

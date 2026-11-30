@@ -22,11 +22,20 @@ func (a *App) openLink(ev core.OpenLinkRequested) {
 	if a.OpenTarget == nil {
 		return
 	}
+	if ev.System {
+		if file, isFile := a.linkedFile(ev); isFile {
+			a.openInSystem(file)
+			return
+		}
+	}
 	var target string
 	var ok bool
 	switch ev.Kind {
 	case core.LinkURL:
-		if file, isFile := fileURLPath(ev.Target); isFile && a.openInEditor(ev.PaneID, file, "") {
+		if file, isFile := fileURLPath(ev.Target); isFile {
+			if !a.openInEditor(ev.PaneID, file, "") {
+				a.openInSystem(file)
+			}
 			return
 		}
 		target, ok = ev.Target, true
@@ -35,17 +44,16 @@ func (a *App) openLink(ev core.OpenLinkRequested) {
 		if len(found.Targets) != 1 {
 			return
 		}
-		target, ok = found.Targets[0].Full, true
-		if a.openInEditor(ev.PaneID, target, found.Text) {
-			return
+		if full := found.Targets[0].Full; !a.openInEditor(ev.PaneID, full, found.Text) {
+			a.openInSystem(full)
 		}
+		return
 	case core.LinkHost:
 		if file, isFile := a.linkFile(ev.PaneID, ev.Target); isFile {
-			if a.openInEditor(ev.PaneID, file, ev.Target) {
-				return
+			if !a.openInEditor(ev.PaneID, file, ev.Target) {
+				a.openInSystem(file)
 			}
-			target, ok = file, true
-			break
+			return
 		}
 		target, ok = term.HostURL(ev.Target), true
 	case core.LinkOSC8:
@@ -56,6 +64,35 @@ func (a *App) openLink(ev core.OpenLinkRequested) {
 	}
 	if ok {
 		_ = a.OpenTarget(target)
+	}
+}
+
+func (a *App) linkedFile(ev core.OpenLinkRequested) (string, bool) {
+	switch ev.Kind {
+	case core.LinkURL, core.LinkOSC8:
+		if strings.ContainsFunc(ev.Target, unsafeRune) {
+			return "", false
+		}
+		return fileURLPath(ev.Target)
+	case core.LinkPath:
+		found := a.linkTargetsBy(a.patientLook(), ev.PaneID, ev.Target)
+		if len(found.Targets) != 1 {
+			return "", false
+		}
+		return found.Targets[0].Full, true
+	case core.LinkHost:
+		return a.linkFile(ev.PaneID, ev.Target)
+	}
+	return "", false
+}
+
+func (a *App) openInSystem(full string) {
+	if real, ok := safeFile(a.Files, full); ok {
+		_ = a.OpenTarget(real)
+		return
+	}
+	if _, err := a.Files.Stat(full); err == nil && a.ShowInFinder != nil {
+		a.ShowInFinder(full)
 	}
 }
 
@@ -318,7 +355,7 @@ func (a *App) openInEditor(paneID core.ID, full, text string) bool {
 	if err != nil || st.IsDir() {
 		return false
 	}
-	if unsafeExtensions[strings.TrimPrefix(strings.ToLower(filepath.Ext(full)), ".")] {
+	if core.RunsWhenOpened(full) {
 		return false
 	}
 	line, col := 0, 0
@@ -425,13 +462,6 @@ func resolveLinkPathBy(fsys files.FS, text, dir string, exists func(string) bool
 	return "", false
 }
 
-var unsafeExtensions = map[string]bool{
-	"action": true, "app": true, "applescript": true, "class": true, "command": true,
-	"desktop": true, "inetloc": true, "jar": true, "mobileconfig": true, "mpkg": true,
-	"pkg": true, "scpt": true, "terminal": true, "tool": true, "url": true,
-	"webloc": true, "workflow": true,
-}
-
 func osc8Target(fsys files.FS, s string) (string, bool) {
 	if s == "" || strings.ContainsFunc(s, unsafeRune) {
 		return "", false
@@ -484,7 +514,7 @@ func safeFile(fsys files.FS, p string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if unsafeExtensions[strings.ToLower(strings.TrimPrefix(filepath.Ext(real), "."))] {
+	if core.RunsWhenOpened(real) {
 		return "", false
 	}
 	switch {

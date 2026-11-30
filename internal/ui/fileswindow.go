@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -70,13 +71,16 @@ func (v *filesView) layout(u *UI) layout.Widget {
 		if ok {
 			flt = u.projectFilter("files", wt.ID)
 			if v.search.Clicked(gtx) {
+				u.CountAction(keymap.FilterFiles, analytics.Click)
 				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
 				flt.Show()
 			}
 			if v.locate.Clicked(gtx) {
+				u.CountAction(keymap.SelectOpenedFile, analytics.Click)
 				u.selectOpenedFile(gtx)
 			}
 			if v.add.Clicked(gtx) {
+				u.CountAction(keymap.NewInTree, analytics.Click)
 				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
 				u.newInTree()
 			}
@@ -175,7 +179,7 @@ func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow,
 			return []menus.MenuItem{
 				u.NewMenuItem(uiview.AreaFiles, wt, ""),
 				u.NewFolderMenuItem(uiview.AreaFiles, wt, ""),
-				{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Action: func() { u.PasteFiles(wt, "") }},
+				{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt, "") }},
 				menus.Separator(),
 				u.RefreshFilesItem(wt),
 			}

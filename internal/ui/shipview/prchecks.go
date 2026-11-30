@@ -61,6 +61,8 @@ type checkTreeMemo struct {
 	required []bool
 	counts   map[string]int
 	leaves   map[string][]forge.Check
+	rows     map[*forge.Check]*checkRowState
+	built    uint64
 }
 
 func (v *mergeBox) checkTreeOf(key string, cs []forge.Check) *checkTreeMemo {
@@ -79,7 +81,7 @@ func (v *mergeBox) checkTreeWith(key string, cs []forge.Check, stages bool) *che
 	if stages {
 		tree = stageTree(cs)
 	}
-	m := &checkTreeMemo{first: first, n: len(cs), tree: tree, stages: stages, counts: map[string]int{}, leaves: map[string][]forge.Check{}}
+	m := &checkTreeMemo{first: first, n: len(cs), tree: tree, stages: stages, counts: map[string]int{}, leaves: map[string][]forge.Check{}, rows: map[*forge.Check]*checkRowState{}}
 	var walk func(n forge.CheckNode)
 	walk = func(n forge.CheckNode) {
 		if n.Check != nil {
@@ -104,6 +106,8 @@ func (v *mergeBox) checkTreeWith(key string, cs []forge.Check, stages bool) *che
 	if v.checkTrees == nil {
 		v.checkTrees = map[string]*checkTreeMemo{}
 	}
+	v.treesBuilt++
+	m.built = v.treesBuilt
 	v.checkTrees[key] = m
 	return m
 }
@@ -229,14 +233,16 @@ func (v *mergeBox) checkRow(u *ShipView, gtx layout.Context, l checkList, c *for
 		workflow = c.Workflow
 	}
 	lead := theme.IconInline + theme.Pad + unit.Dp(depth+1)*checkTreeIndent
-	row := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: lead}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return v.checkRowLine(u, gtx, l, c, outcome, name, workflow, took, link)
-		})
-	}
-	field := v.sendField(u, l, c, outcome)
-	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, u.Area(l.check+":"+c.Name+":"+strings.ToLower(outcome), func(gtx layout.Context) layout.Dimensions {
-		if (c.Why == "" || outcome != "FAILURE") && field == nil {
+	rs := v.rowState(l, c)
+	rs.u, rs.outcome, rs.lead = u, outcome, lead
+	rs.name, rs.workflow, rs.took, rs.link = name, workflow, took, link
+	rs.field, rs.refused = v.sendField(u, l, c, outcome), v.ciRefusal(rs)
+	return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, u.Area(l.check+":"+c.Name+":"+strings.ToLower(outcome), rs.framed))
+}
+
+func (v *mergeBox) checkRowBody(u *ShipView, gtx layout.Context, l checkList, c *forge.Check, outcome string, lead unit.Dp, row, field, refused layout.Widget) layout.Dimensions {
+	{
+		if (c.Why == "" || outcome != "FAILURE") && field == nil && refused == nil {
 			return row(gtx)
 		}
 		why, under := layout.Widget(NoWidget), layout.Widget(NoWidget)
@@ -254,8 +260,14 @@ func (v *mergeBox) checkRow(u *ShipView, gtx layout.Context, l checkList, c *for
 				return layout.Inset{Left: lead + theme.IconInline + theme.Pad, Top: theme.Pad, Bottom: theme.Pad}.Layout(gtx, field)
 			}
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(row), layout.Rigid(why), layout.Rigid(under))
-	}))
+		no := layout.Widget(NoWidget)
+		if refused != nil {
+			no = func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: lead + theme.IconInline + theme.Pad, Top: 1}.Layout(gtx, refused)
+			}
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(row), layout.Rigid(why), layout.Rigid(no), layout.Rigid(under))
+	}
 }
 
 type prCheckSend struct {
@@ -326,6 +338,7 @@ func (v *mergeBox) checkRowLine(u *ShipView, gtx layout.Context, l checkList, c 
 			}
 			return layout.Inset{Right: theme.Pad}.Layout(gtx, kit.LabelledBox(l.check+"-time:"+c.Name, u.Label(theme.FontMono, theme.TextSizeSmall, checkTimeColour(outcome), took).Layout))
 		}),
+		layout.Rigid(v.ciLinkOf(v.rowState(l, c), outcome)),
 		layout.Rigid(v.sendLinkOf(u, l, c, outcome)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if c.URL == "" {

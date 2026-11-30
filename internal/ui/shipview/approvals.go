@@ -93,7 +93,7 @@ func (u *ShipView) KindIcon(k core.ApprovalKind) *widget.Icon {
 		return u.Icons().Trash
 	case core.KindMergePR:
 		return u.Icons().Pr
-	case core.KindRequestReview:
+	case core.KindRequestReview, core.KindRunCI:
 		return u.Icons().Refresh
 	case core.KindUseSpace:
 		return u.Icons().Folder
@@ -197,7 +197,7 @@ func (u *ShipView) CardTitle(card core.ApprovalCard) string {
 	if card.MCP && n == 1 {
 		return name + " wants to call " + card.Items[0].Param(core.MCPParamTool) + " on " + core.MCPServerWords(card.Items[0].Param(core.MCPParamServer))
 	}
-	title, _ := u.State().CardSentence(card, u.cardWho(card), u.cardLogin())
+	title, _ := u.State().CardSentence(card, u.cardWho(card), u.cardLogin(card))
 	return title
 }
 
@@ -430,9 +430,15 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 							notes = append(notes, preparingWords(card))
 						}
 						if card.Open() && card.Posts() && u.Pulls() != nil {
-							if login := u.Pulls().GitHubAuth().Login; login != "" {
-								notes = append(notes, "as "+login+" on GitHub")
+							var as []string
+							for _, it := range card.Items {
+								if a := u.itemAuth(it); a.Login != "" {
+									if w := "as " + a.Login + " on " + u.hostOfItem(it).Words.Site; !slices.Contains(as, w) {
+										as = append(as, w)
+									}
+								}
 							}
+							notes = append(notes, as...)
 						}
 						note := strings.Join(notes, " · ")
 						if note == "" {
@@ -628,6 +634,9 @@ func (u *ShipView) CardFooter(gtx layout.Context, card core.ApprovalCard, w *Car
 		words := cancelWords(row, p, len(card.Items) == 1)
 		if pc, waits := u.State().ContinueWaitsOn(card); waits {
 			words = "Cancel: nothing moves and nothing starts; " + pc.Name + " stays as it is, and " + u.CardCallee(card) + " hears you cancelled."
+			if pc.Fork {
+				words = "Cancel: no fork starts, and " + u.CardCallee(card) + " hears you cancelled."
+			}
 		}
 		if !card.WroteWhileApplying.IsZero() {
 			words = "Stop " + core.RowNoun(row) + "? " + words
@@ -924,7 +933,7 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if s := it.Kind.LeavesApp(); s != "" {
+					if s := u.leavesAppTo(it); s != "" {
 						return u.CardTag(gtx, s, theme.Accent)
 					}
 					return layout.Dimensions{}
@@ -1338,7 +1347,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 			v.Text = u.AskRequestTitle(card, kit.CmpOr(card.CallerName, u.CardCallee(card)))
 		}
 		if card.Posts() {
-			v.Text, v.Bold, v.Note = kit.CmpOr(card.CallerName, "The Concierge")+" wants to post on GitHub", true, card.PostsSummary()
+			v.Text, v.Bold, v.Note = kit.CmpOr(card.CallerName, "The Concierge")+" wants to post on "+u.cardSites(card), true, card.PostsSummary()
 		}
 		switch {
 		case card.Revising():
@@ -1587,13 +1596,13 @@ func (u *ShipView) PostOf(gtx layout.Context, card core.ApprovalCard, it core.Ap
 		ctx.Answers, ctx.AnswersAuthor = it.Param(core.CommentParamQuote), it.Param(core.CommentParamQuoteAuthor)
 	}
 	p := Post{id: id, kind: it.Kind, number: n, thread: it.Param("thread"), replyTo: it.Param(core.CommentParamReplyTo),
-		ctx: ctx, wt: wt, first: first, off: it.Off, ed: ed, editable: editable && !it.Off,
+		ctx: ctx, wt: wt, item: it, words: u.hostOfItem(it).Words, first: first, off: it.Off, ed: ed, editable: editable && !it.Off,
 		place: uiview.NotePlace{Card: card.ID, Agent: u.CallerOf(card), Ref: it.RefOf(), Field: "body"}}
 	if card.Open() {
 		p.tick = &r.Tick
 	}
 	p.files, p.hasFiles = postRowFilesOf(card, it, "body", p.editable)
-	p.repo = it.Param(core.CommentParamRepo)
+	p.repo = core.RepoRefName(it.Param(core.CommentParamRepo))
 	if it.Kind == core.KindReply {
 		p.resolve, p.resolveEditable = &r.Resolve, card.Open() && !it.Off && slices.Contains(it.Editable, "resolve")
 	}

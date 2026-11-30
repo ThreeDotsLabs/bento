@@ -6,8 +6,10 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/claudestore"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
+	"github.com/ThreeDotsLabs/bento/internal/outside"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/term"
@@ -120,8 +122,10 @@ type AccountsConfig struct {
 	TestProgram    func(core.AgentKind) string
 	TestFor        time.Duration
 	SignInDir      string
+	ClaudeKeychain claudestore.Keychain
 	ForgetKeychain func(service string) error
 	APILog         *LineLog
+	PassedOn       outside.PassedOn
 }
 
 type TokenStore interface {

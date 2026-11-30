@@ -655,14 +655,14 @@ func spaceWayWhy(w core.AccountWay) string {
 func (u *SettingsView) addForRow() layout.FlexChild {
 	p := &u.Settings.acc
 	return u.formRow("For", func(gtx layout.Context) layout.Dimensions {
-		value, note := "This Mac", "In bento on This Mac: any space can pick it."
+		value, note := "Every space", "Kept by bento, in no file: any space can pick it."
 		if sp, ok := u.State().Space(p.forSpace); ok {
 			value, note = sp.Name, "In "+sp.Name+"'s files, for its agents only."
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.PopUp(gtx, "account-add-for", value, string(p.forSpace), func() []menus.MenuItem {
-					items := []menus.MenuItem{{Id: "account-add-for:mac", Label: "This Mac", Hint: "in bento on This Mac", Radio: true, Ticked: p.forSpace == "", Action: func() { p.forSpace, p.team = "", false }}}
+					items := []menus.MenuItem{{Id: "account-add-for:mac", Label: "Every space", Hint: "kept by bento", Radio: true, Ticked: p.forSpace == "", Action: func() { p.forSpace, p.team = "", false }}}
 					for _, sp := range u.State().Spaces {
 						if sp.Path == "" {
 							continue

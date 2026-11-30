@@ -25,7 +25,7 @@ func At(store, name string, e Entry) (string, bool) {
 	if len(bins) == 0 {
 		bins = []string{"bin"}
 	}
-	return path.Join(dir, bins[0]), true
+	return path.Join(dir, BinAt(bins[0], e.Version)), true
 }
 
 type Link struct {

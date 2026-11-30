@@ -93,10 +93,11 @@ func keyringValue(v string) string {
 }
 
 func glabConfig(fsys files.FS) (string, bool) {
-	var dirs []string
 	if d := fsys.Getenv("GLAB_CONFIG_DIR"); d != "" {
-		dirs = append(dirs, d)
+		b, err := fsys.ReadFile(filepath.Join(d, "config.yml"))
+		return string(b), err == nil
 	}
+	var dirs []string
 	home, err := fsys.UserHomeDir()
 	if err == nil {
 		dirs = append(dirs, filepath.Join(home, ".config", "glab-cli"))
@@ -113,6 +114,38 @@ func glabConfig(fsys files.FS) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func GlabHosts(fsys files.FS) []string {
+	text, ok := glabConfig(fsys)
+	if !ok {
+		return nil
+	}
+	return parseGlabHosts(text)
+}
+
+func parseGlabHosts(text string) []string {
+	var out []string
+	inHosts := false
+	hostIndent := -1
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		indent := len(line) - len(strings.TrimLeft(line, " \t"))
+		switch {
+		case indent == 0:
+			inHosts, hostIndent = trimmed == "hosts:", -1
+		case inHosts && (hostIndent < 0 || indent <= hostIndent):
+			hostIndent = indent
+			key, _, _ := strings.Cut(trimmed, ":")
+			if h := strings.ToLower(yamlScalar(key)); h != "" {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
 }
 
 type glabHost struct {

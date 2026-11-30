@@ -8,7 +8,9 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
@@ -50,26 +52,39 @@ func (u *SettingsView) NewSpaceName(d SettingsDialog) string {
 }
 
 func (u *SettingsView) NewSpaceWhy(d SettingsDialog) string {
+	why, _ := u.newSpaceProblem(d)
+	return why
+}
+
+func (u *SettingsView) newSpaceProblem(d SettingsDialog) (string, newSpaceRed) {
 	u.checkPath(d)
 	switch {
 	case d.RepoErr() != "":
-		return d.RepoErr()
+		if isGitLink(strings.TrimSpace(d.PathField().Text())) {
+			return d.RepoErr(), redClone
+		}
+		return d.RepoErr(), redFolder
 	case d.Draft() != nil && d.Draft().link != "":
 	case u.ReposKnown() && d.Repo().Root == "":
-		return typeAFolder
+		return typeAFolder, redFolder
 	}
 	name := u.NewSpaceName(d)
 	switch {
 	case name == "":
-		return typeAFolder
+		return typeAFolder, redFolder
 	case u.spaceNamed(name):
-		return fmt.Sprintf("A space named %s exists already", name)
+		return fmt.Sprintf("A space named %s exists already", name), redFolder
 	case !d.Sandbox().Ready():
-		return "Choose the sandbox's network first"
+		return "Choose the sandbox's network first", redSandbox
 	case d.Agent().edited() && !d.Agent().valid():
-		return "The agent's working directory is not valid"
+		return "The agent's working directory is not valid", redAccount
 	}
-	return ""
+	if d.Draft() != nil {
+		if st := u.followNewSpaceAgent(d); st.why != "" {
+			return st.why, redAccount
+		}
+	}
+	return "", redNone
 }
 
 const typeAFolder = "Type a folder or paste a git link"
@@ -107,6 +122,7 @@ func (u *SettingsView) OpenNewSpace() {
 	if u.ShownDialog().Kind() != uiview.DialogNone {
 		u.CloseDialog()
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.AppMenu++ })
 	u.OpenNewSpaceSheet()
 }
 
@@ -179,6 +195,7 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 func (u *SettingsView) followDraftFiles(d SettingsDialog, file sandbox.RepoFile, err error) {
 	f, dr := d.Sandbox(), d.Draft()
 	f.loadSource(file, err)
+	dr.teamFile = err == nil && file.Shared
 	zero := sandbox.Key(core.Sandbox{})
 	base, team, by := u.usualSandbox(), false, ""
 	if err == nil && file.HasSandbox {
@@ -269,7 +286,7 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 		nameHint = linkName(dr.link)
 	}
 	p.Row(uiview.SetRow{Id: "new-space-folder", Label: "Folder", NoTag: true,
-		Control: fieldAs(460, u.RowField("field:path", d.PathField(), "~/src/my-project, or a git link", false)),
+		Control: fieldAs(520, u.PathRowField("field:path", d.PathField(), "~/src/my-project, or a git link", uiview.PathOpts{Kind: filepick.Folder, Title: "The folder of the new space", Button: "Choose Folder"})),
 		LineW:   u.newSpaceStatus(d)})
 	if f := d.Agent(); f.cfgErr != nil {
 		p.Add(4, func(gtx layout.Context) layout.Dimensions {
@@ -279,11 +296,9 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	p.Row(uiview.SetRow{Id: "new-space-name", Label: "Name", NoTag: true, Control: fieldAs(240, u.RowField("field:name", d.NameField(), nameHint, false))})
 
 	p.Heading("new-space-cards", "How agents run here", "")
-	p.Add(0, func(gtx layout.Context) layout.Dimensions {
-		return u.PresetCardsRow(gtx, d.Sandbox(), func(t core.SandboxType) { u.pickDraftCard(d, t) })
+	p.Add(8, func(gtx layout.Context) layout.Dimensions {
+		return u.PresetCardsRow(gtx, d.Sandbox(), func(t core.SandboxType) { u.pickDraftCard(d, t) }, u.draftTag(d, name))
 	}, "sandbox.runs-in")
-	line, _ := u.draftCardsLine(d, name)
-	p.Add(8, u.Area("new-space:cards-line", u.NoteColour(line, theme.TextDim)))
 
 	switch {
 	case dr.link != "":
@@ -299,11 +314,35 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	}
 
 	p.Add(14, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })
+	agentSt := u.followNewSpaceAgent(d)
+	agentCtl, agentLine := u.draftAgentRow(d, agentSt)
+	p.Row(uiview.SetRow{Key: "agent.command", Label: "Agent", NoTag: true, Control: agentCtl, LineW: agentLine})
 	control, account := u.agentAccountControl(d.Agent(), false)
+	if agentSt.command == "" {
+		control, account = u.noAgentAccount()
+	}
 	p.Row(uiview.SetRow{Key: "account", Keys: []string{"accounts.*"}, Label: "Account", Control: control, LineW: account})
 	p.Add(12, func(gtx layout.Context) layout.Dimensions {
-		return u.setUpBand(gtx, &u.Settings.setUpNewSpace, "new-space:set-up")
+		return u.setUpBand(gtx, &u.Settings.setUpNewSpace, "new-space:set-up", func() string { return u.newSpaceMessage(d) })
 	})
+}
+
+func (u *SettingsView) newSpaceMessage(d SettingsDialog) string {
+	dr := d.Draft()
+	folder := strings.TrimSpace(d.PathField().Text())
+	if folder == newSpacePrefill {
+		folder = ""
+	}
+	name := strings.TrimSpace(d.NameField().Text())
+	runs := ""
+	if dr != nil && dr.picked {
+		runs = uiview.PresetName(d.Sandbox().Sb.Type)
+	}
+	link, dest := "", ""
+	if dr != nil {
+		link, dest = dr.link, dr.dest
+	}
+	return core.NewSpaceMessage(folder, link, dest, name, runs)
 }
 
 func (u *SettingsView) newSpaceSeenBy(name string) string { return u.State().NewSpaceSeenBy(name) }
@@ -324,35 +363,22 @@ func (u *SettingsView) newSpaceStatus(d SettingsDialog) layout.Widget {
 	return u.Area(id, u.NoteColour(status, colour))
 }
 
-func (u *SettingsView) draftCardsLine(d SettingsDialog, name string) (string, kit.Colour) {
+func (u *SettingsView) draftTag(d SettingsDialog, name string) PresetTag {
 	dr, sb := d.Draft(), d.Sandbox().Sb
-	changes := func(sb core.Sandbox) string {
-		cs := sandbox.PresetChanges(sb)
-		if len(cs) == 0 {
-			return uiview.PresetName(sb.Type)
-		}
-		var labels []string
-		for _, c := range cs {
-			labels = append(labels, c.Label)
-		}
-		return uiview.PresetName(sb.Type) + " · " + kit.Plural(len(cs), "change", "changes") + ": " + strings.Join(labels, ", ")
-	}
-	mine := sameSandbox(sb, dr.base) == false
+	mine := !sameSandbox(sb, dr.base)
 	switch {
 	case dr.like != nil && !mine:
-		return "Like " + dr.like.from + ": " + changes(sb), theme.Accent
+		return PresetTag{Words: "like " + dr.like.from, Changes: true}
 	case dr.team && !mine:
-		by := ""
+		words := name + "'s team settings"
 		if dr.teamBy != "" {
-			by = ", by " + dr.teamBy
+			words += ", by " + dr.teamBy
 		}
-		return name + "'s team settings: " + changes(sb) + by + " · another card changes it only for you", uiview.SourceInk(spacesettings.Team)
+		return PresetTag{Words: words, Ink: uiview.SourceInk(spacesettings.Team), Changes: true}
 	case dr.team:
-		return "In " + spacefile.LocalName + ": " + changes(sb) + " · written at Create; the team's " + uiview.PresetName(dr.base.Type) + " stays in " + spacefile.SharedName, uiview.SourceInk(spacesettings.You)
-	case !mine && !sb.On():
-		return "On your Mac: no sandbox, as Settings › Sandboxing has it for new spaces", theme.TextDim
+		return PresetTag{Words: "only for you, in " + spacefile.LocalName, Ink: uiview.SourceInk(spacesettings.You), Changes: true}
 	case !mine:
-		return changes(sb) + ": your usual for new spaces, from Settings › Sandboxing", theme.TextDim
+		return PresetTag{Words: "default", Changes: true}
 	}
-	return "In " + spacefile.LocalName + ": " + changes(sb) + " · written at Create", uiview.SourceInk(spacesettings.You)
+	return PresetTag{Changes: true}
 }

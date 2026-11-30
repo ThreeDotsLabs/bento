@@ -70,7 +70,7 @@ func (u *UI) runMenuItem(sp core.Space, wt core.Worktree) menus.MenuItem {
 	if _, running := u.runOf(wt); running {
 		label = "Stop"
 	}
-	return menus.MenuItem{Id: "run", Label: label + " " + sp.Run, Hint: u.Hint(keymap.RunToggle), Action: func() { u.toggleRun(wt) }}
+	return menus.MenuItem{Id: "run", Label: label + " " + sp.Run, Hint: u.Hint(keymap.RunToggle), Of: keymap.RunToggle, Action: func() { u.toggleRun(wt) }}
 }
 
 func (v *runView) deaf(now time.Time, does string) bool {

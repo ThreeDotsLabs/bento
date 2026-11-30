@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"image/color"
 	"math"
 
 	"gioui.org/f32"
@@ -23,6 +24,16 @@ import (
 const dragSlop unit.Dp = 4
 
 const dropReach unit.Dp = 48
+
+const (
+	stripSlot      unit.Dp = 32
+	stripLineWidth unit.Dp = 20
+)
+
+const (
+	previewAlpha       = 0x24
+	previewClosedAlpha = 0x0f
+)
 
 type stripDrag struct {
 	tag       struct{}
@@ -118,13 +129,13 @@ func (d *stripDrag) target(u *UI, gtx layout.Context) (dropTarget, bool) {
 		}
 		y := int(d.pos.Y) - r.Min.Y
 		g := 0
-		if y >= r.Dy()/2 {
+		switch {
+		case y >= r.Dy()/2:
+			g = 2
+		case s.lineY >= 0 && y >= s.lineY:
 			g = 1
 		}
-		t := dropTarget{s: s, k: s.top, before: uiview.TwNone}
-		if g == 1 {
-			t.k = s.bottom
-		}
+		t := dropTarget{s: s, k: [3]dock{s.top, s.bottom, s.foot}[g], before: uiview.TwNone}
 		pad := gtx.Dp(theme.PadSmall)
 		var last *stripIcon
 		for j := range s.icons[g] {
@@ -141,8 +152,12 @@ func (d *stripDrag) target(u *UI, gtx layout.Context) (dropTarget, bool) {
 		switch {
 		case last != nil:
 			t.lineY = last.r.Max.Y + pad/2
+		case !s.slots[g].Empty():
+			t.lineY = (s.slots[g].Min.Y + s.slots[g].Max.Y) / 2
 		case g == 0:
 			t.lineY = pad / 2
+		case g == 1:
+			t.lineY = s.lineY + pad
 		default:
 			t.lineY = r.Dy() - pad/2
 		}
@@ -159,6 +174,7 @@ func (d *stripDrag) layout(u *UI, gtx layout.Context) {
 	pointer.CursorGrabbing.Add(gtx.Ops)
 	area.Pop()
 	if t, ok := d.target(u, gtx); ok {
+		u.layoutDropPreview(gtx, d.id, t)
 		r := t.s.stripAt
 		inset, h := gtx.Dp(2), gtx.Dp(2)
 		y := r.Min.Y + t.lineY - h/2
@@ -198,4 +214,62 @@ func (u *UI) pressArea(gtx layout.Context, tag *bool, id uiview.ToolWindowID, w 
 	event.Op(gtx.Ops, tag)
 	call.Add(gtx.Ops)
 	return dims
+}
+
+func (u *UI) dropPlace(gtx layout.Context, id uiview.ToolWindowID, t dropTarget) (r image.Rectangle, closed, ok bool) {
+	after := u.docks.clone()
+	closed = !after.shown(id)
+	after.move(id, t.k, t.before)
+	after.show(id)
+	bgtx := gtx
+	bgtx.Constraints = layout.Exact(u.plan.size)
+	p := u.planBody(bgtx, &after, false)
+	r = p.dock[t.k]
+	return r.Add(image.Pt(0, u.bodyTop)), closed, !r.Empty()
+}
+
+func (u *UI) layoutDropPreview(gtx layout.Context, id uiview.ToolWindowID, t dropTarget) {
+	r, closed, ok := u.dropPlace(gtx, id, t)
+	if !ok {
+		return
+	}
+	fill, alpha := theme.Accent, uint8(previewAlpha)
+	if closed {
+		alpha = previewClosedAlpha
+	}
+	fill.A = alpha
+	kit.FillRectAt(gtx, r, fill)
+	labelRect(gtx, r, "drop-preview:"+dockKeys[t.k])
+	edge := gtx.Dp(2)
+	if closed {
+		dashedRect(gtx, r, theme.Accent, edge)
+		return
+	}
+	in := r.Inset(edge)
+	kit.FillRectAt(gtx, image.Rect(r.Min.X, r.Min.Y, r.Max.X, in.Min.Y), theme.Accent)
+	kit.FillRectAt(gtx, image.Rect(r.Min.X, in.Max.Y, r.Max.X, r.Max.Y), theme.Accent)
+	kit.FillRectAt(gtx, image.Rect(r.Min.X, in.Min.Y, in.Min.X, in.Max.Y), theme.Accent)
+	kit.FillRectAt(gtx, image.Rect(in.Max.X, in.Min.Y, r.Max.X, in.Max.Y), theme.Accent)
+}
+
+func dashedRect(gtx layout.Context, r image.Rectangle, c color.NRGBA, w int) {
+	if w <= 0 || r.Dx() < 2*w || r.Dy() < 2*w {
+		return
+	}
+	dash, gap := 3*w, 2*w
+	for x := r.Min.X; x < r.Max.X; x += dash + gap {
+		e := min(x+dash, r.Max.X)
+		kit.FillRectAt(gtx, image.Rect(x, r.Min.Y, e, r.Min.Y+w), c)
+		kit.FillRectAt(gtx, image.Rect(x, r.Max.Y-w, e, r.Max.Y), c)
+	}
+	for y := r.Min.Y + w; y < r.Max.Y-w; y += dash + gap {
+		e := min(y+dash, r.Max.Y-w)
+		kit.FillRectAt(gtx, image.Rect(r.Min.X, y, r.Min.X+w, e), c)
+		kit.FillRectAt(gtx, image.Rect(r.Max.X-w, y, r.Max.X, e), c)
+	}
+}
+
+func labelRect(gtx layout.Context, r image.Rectangle, name string) {
+	defer clip.Rect(r).Push(gtx.Ops).Pop()
+	kit.SemanticArea(gtx, name)
 }

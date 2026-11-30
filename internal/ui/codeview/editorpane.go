@@ -17,6 +17,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
@@ -48,16 +49,18 @@ type EditorPane struct {
 	altTap                      time.Time
 	altArmed                    bool
 	hosted                      bool
+	typedIn                     analytics.Where
 	discarded                   map[*EditorState]uint64
 	closing                     []*EditorState
 }
 
 type EditorState struct {
-	wrote  func()
-	Tag    int
-	paneID core.ID
-	Wt     core.ID
-	Path   string
+	wrote       func()
+	Tag         int
+	paneID      core.ID
+	Wt          core.ID
+	Path        string
+	editCounted bool
 
 	Buf        *buffer.Buffer
 	Sels       []buffer.Selection
@@ -895,21 +898,21 @@ func (v *EditorPane) layoutSource(u *CodeView, gtx layout.Context, st *EditorSta
 func (v *EditorPane) MenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
 	items := v.baseMenuItems(u, st, wt)
 	if mdOn(st) && st.rev == "" {
-		task := menus.MenuItem{Id: "editor-md-task", Label: "Toggle Task", Hint: u.Hint(keymap.MarkdownTask), Action: func() { v.markdownTask(u, st, time.Now()) }}
+		task := menus.MenuItem{Id: "editor-md-task", Label: "Toggle Task", Hint: u.Hint(keymap.MarkdownTask), Of: keymap.MarkdownTask, Action: func() { v.markdownTask(u, st, time.Now()) }}
 		items = slices.Insert(items, 4, task)
 	}
 	return items
 }
 
 func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktree) []menus.MenuItem {
-	annotate := menus.MenuItem{Id: "editor-annotate", Label: "Annotate with Git Blame", Hint: u.Hint(keymap.EditorAnnotate),
+	annotate := menus.MenuItem{Id: "editor-annotate", Label: "Annotate with Git Blame", Hint: u.Hint(keymap.EditorAnnotate), Of: keymap.EditorAnnotate,
 		Ticked: st.blame.on, Disabled: !v.canBlame(u, st), Action: func() { v.toggleBlame(u, st) }}
 	annotate = u.NeedsGitAt(wt.ID, annotate)
-	wrap := menus.MenuItem{Id: "editor-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.EditorSoftWrap), Ticked: u.editorWraps(st), TickSlot: true, Action: func() { u.toggleEditorWrap(st) }}
+	wrap := menus.MenuItem{Id: "editor-soft-wrap", Label: "Soft-Wrap Lines", Hint: u.Hint(keymap.EditorSoftWrap), Of: keymap.EditorSoftWrap, Ticked: u.editorWraps(st), TickSlot: true, Action: func() { u.toggleEditorWrap(st) }}
 	if st.rev != "" {
 		return []menus.MenuItem{
-			{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Action: func() { v.Copy(u, st) }},
-			{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Action: func() { st.SelectAll() }},
+			{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.Copy(u, st) }},
+			{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Of: keymap.EditSelectAll, Action: func() { st.SelectAll() }},
 			menus.Separator(),
 			annotate,
 			wrap,
@@ -919,27 +922,27 @@ func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktre
 	}
 	items := []menus.MenuItem{
 		{Id: "editor-cut", Label: "Cut", Hint: "⌘X", Action: func() { v.cut(u, st, time.Now()) }},
-		{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Action: func() { v.Copy(u, st) }},
+		{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.Copy(u, st) }},
 		{Id: "editor-paste", Label: "Paste", Hint: "⌘V", Action: func() { st.wantPaste = true }},
-		{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Action: func() { st.SelectAll() }},
+		{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Of: keymap.EditSelectAll, Action: func() { st.SelectAll() }},
 	}
 	if touched := st.changesTouched(); v.anyRangeSelected(st) && len(touched) > 1 {
 		items = append(items, menus.Separator(),
-			menus.MenuItem{Id: "editor-rollback-change", Label: fmt.Sprintf("Rollback %d Selected Changes", len(touched)), Hint: u.Hint(keymap.EditorRollbackLines),
+			menus.MenuItem{Id: "editor-rollback-change", Label: fmt.Sprintf("Rollback %d Selected Changes", len(touched)), Hint: u.Hint(keymap.EditorRollbackLines), Of: keymap.EditorRollbackLines,
 				Action: func() { v.rollbackChanges(u, st, touched, time.Now()) }},
 			menus.Separator())
 	} else if i := st.menuChange(); i >= 0 {
 		items = append(items, menus.Separator(),
 			menus.MenuItem{Id: "editor-show-change", Label: "Show Change", Action: func() { st.vcs.open, st.vcs.at = true, i }},
-			menus.MenuItem{Id: "editor-rollback-change", Label: "Rollback Change", Hint: u.Hint(keymap.EditorRollbackLines),
+			menus.MenuItem{Id: "editor-rollback-change", Label: "Rollback Change", Hint: u.Hint(keymap.EditorRollbackLines), Of: keymap.EditorRollbackLines,
 				Action: func() { v.rollbackChanges(u, st, []int{i}, time.Now()) }},
 			menus.Separator())
 	}
 	return append(items,
-		menus.MenuItem{Id: "editor-comment", Label: "Comment on Lines…", Hint: u.Hint(keymap.EditorCommentLines), Action: func() { u.commentOnEditorLines(st, wt) }},
+		menus.MenuItem{Id: "editor-comment", Label: "Comment on Lines…", Hint: u.Hint(keymap.EditorCommentLines), Of: keymap.EditorCommentLines, Action: func() { u.commentOnEditorLines(st, wt) }},
 		annotate,
 		wrap,
-		menus.MenuItem{Id: "editor-goto-line", Label: "Go to Line…", Hint: u.Hint(keymap.EditorGotoLine), Action: func() { u.OpenGotoLine() }},
+		menus.MenuItem{Id: "editor-goto-line", Label: "Go to Line…", Hint: u.Hint(keymap.EditorGotoLine), Of: keymap.EditorGotoLine, Action: func() { u.OpenGotoLine() }},
 		menus.MenuItem{Id: "editor-jump", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, st.Path)}) }},
 	)
 }

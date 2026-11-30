@@ -1,19 +1,21 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
+	"github.com/ThreeDotsLabs/bento/internal/claudestore"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
@@ -27,6 +29,7 @@ type TerminalSignIn struct {
 	SubscriptionType, RateLimitTier string
 	AccountID                       string
 	APIKey                          bool
+	Place                           claudestore.Place
 }
 
 type KeySources interface {
@@ -57,22 +60,26 @@ type keyCall struct {
 }
 
 type keys struct {
-	mu        sync.Mutex
-	panes     map[core.ID]keyBinding
-	cache     map[core.ID]keyEntry
-	inflight  map[core.ID]*keyCall
-	lastRenew map[core.AgentKind]time.Time
-	signIns   map[core.AgentKind]signInEntry
-	signInMu  sync.Mutex
-	failed    map[core.ID]keyTrouble
-	taps      map[core.ID]*signInTap
-	heldRenew map[core.ID]time.Time
-	ca        *agentCA
+	mu          sync.Mutex
+	panes       map[core.ID]keyBinding
+	providers   map[core.ID]map[core.Provider]keyBinding
+	cache       map[core.ID]keyEntry
+	inflight    map[core.ID]*keyCall
+	lastRenew   map[core.AgentKind]time.Time
+	renewFailed map[core.AgentKind]renewFailed
+	signIns     map[core.AgentKind]signInEntry
+	signInMu    sync.Mutex
+	failed      map[core.ID]keyTrouble
+	taps        map[core.ID]*signInTap
+	heldRenew   map[core.ID]time.Time
+	last        map[core.ID]core.SignInLast
+	signedAt    map[core.ID]time.Time
+	ca          *agentCA
 }
 
 const (
 	renewBefore = 10 * time.Minute
-	renewEvery  = 10 * time.Minute
+	renewEvery  = time.Minute
 	terminalFor = 30 * time.Second
 )
 
@@ -80,7 +87,7 @@ func (a *App) keySources() KeySources {
 	if a.Accounts.Sources != nil {
 		return a.Accounts.Sources
 	}
-	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}}
+	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}, keychain: a.Accounts.ClaudeKeychain}
 }
 
 func (a *App) clock() time.Time {
@@ -176,12 +183,28 @@ func (a *App) rebindAccounts() {
 		a.keys.panes[id] = b
 		delete(a.keys.cache, acc.ID)
 	}
+	for _, bs := range a.keys.providers {
+		for p, b := range bs {
+			acc, ok := a.State.Account(b.account.ID)
+			if !ok || sameAccount(acc, b.account) {
+				continue
+			}
+			b.account = acc
+			bs[p] = b
+			delete(a.keys.cache, acc.ID)
+		}
+	}
 }
 
 func (a *App) unbindKey(paneID core.ID) {
 	a.keys.mu.Lock()
 	defer a.keys.mu.Unlock()
 	delete(a.keys.panes, paneID)
+}
+
+func (a *App) unbindPane(paneID core.ID) {
+	a.unbindKey(paneID)
+	a.unbindProviders(paneID)
 }
 
 func (a *App) keyFor(ctx context.Context, paneID core.ID) (string, error) {
@@ -275,8 +298,11 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 		return a.terminalKey(ctx, acc.Agent)
 	case core.WayBrowser, core.WayPaste:
 		raw, err = a.accountTokens().Get(acc.ID)
+		if err != nil {
+			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
+		}
 		if err == nil && raw == "" {
-			err = signInMissing("bento holds no sign-in for it")
+			err = analytics.WrapFailure(signInMissing("bento holds no sign-in for it"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.BentoSignInMissing++ })
 		}
 		if err == nil {
 			return a.heldKey(ctx, acc, readHeld(raw))
@@ -284,7 +310,7 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 	case core.WayEnv:
 		raw, err = src.Env(ctx, acc.Value)
 		if err == nil && strings.TrimSpace(raw) == "" {
-			err = fmt.Errorf("$%s is empty in your login shell (a line in ~/.zshrc alone isn't read there: use ~/.zprofile)", acc.Value)
+			err = analytics.WrapFailure(fmt.Errorf("$%s is empty in your login shell (a line in ~/.zshrc alone isn't read there: use ~/.zprofile)", acc.Value), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.VariableEmpty++ })
 		}
 	case core.WayFile:
 		raw, err = src.File(acc.Value)
@@ -297,13 +323,13 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 		}
 		raw, err = src.Command(ctx, b.dir, acc.Value)
 		if err == nil && strings.TrimSpace(raw) == "" {
-			err = errors.New("the script printed nothing")
+			err = analytics.NewFailure("the script printed nothing", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ScriptPrintedNothing++ })
 		}
 	default:
 		err = fmt.Errorf("unknown way to a key %q", acc.Way)
 	}
 	if err != nil {
-		return secrets.Value{}, errors.New(firstLine(err.Error()))
+		return secrets.Value{}, keepFault(errors.New(firstLine(err.Error())), err)
 	}
 	return secrets.NewValue(strings.TrimSpace(raw)), nil
 }
@@ -328,9 +354,13 @@ func (a *App) terminalSignIn(ctx context.Context, kind core.AgentKind) (Terminal
 	src := a.keySources()
 	si, err := src.Terminal(kind)
 	if err != nil {
-		return TerminalSignIn{}, signInMissing(firstLine(err.Error()))
+		if _, named := analytics.FailureOf(err); !named {
+			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
+		}
+		return TerminalSignIn{}, keepFault(keepRead(signInMissing(firstLine(err.Error())), err), err)
 	}
 	now := a.clock()
+	var failed *renewFailed
 	if !si.ExpiresAt.IsZero() && si.ExpiresAt.Sub(now) < renewBefore && !si.RefreshToken.Empty() {
 		a.keys.mu.Lock()
 		last := a.keys.lastRenew[kind]
@@ -340,26 +370,47 @@ func (a *App) terminalSignIn(ctx context.Context, kind core.AgentKind) (Terminal
 				a.keys.lastRenew = map[core.AgentKind]time.Time{}
 			}
 			a.keys.lastRenew[kind] = now
+		} else if f, ok := a.keys.renewFailed[kind]; ok {
+			failed = &f
 		}
 		a.keys.mu.Unlock()
 		if due {
-			if err := src.Renew(ctx, kind, si); err == nil {
-				if again, err := src.Terminal(kind); err == nil {
-					si = again
-				}
+			renewErr := src.Renew(ctx, kind, si)
+			if again, err := src.Terminal(kind); err == nil {
+				si = again
 			}
+			a.keys.mu.Lock()
+			delete(a.keys.renewFailed, kind)
+			if renewErr != nil {
+				line := strings.TrimPrefix(firstLine(renewErr.Error()), "Claude Code couldn't renew its sign-in: ")
+				failed = &renewFailed{line: line, again: now.Add(renewEvery)}
+				if a.keys.renewFailed == nil {
+					a.keys.renewFailed = map[core.AgentKind]renewFailed{}
+				}
+				a.keys.renewFailed[kind] = *failed
+			}
+			a.keys.mu.Unlock()
 		}
 	}
 	if si.AccessToken.Empty() {
-		return TerminalSignIn{}, signInMissing(kind.Display() + " isn't signed in on this Mac")
+		return TerminalSignIn{}, analytics.WrapFailure(signInMissing(kind.Display()+" isn't signed in on this Mac"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
+	}
+	if !si.ExpiresAt.IsZero() && !now.Before(si.ExpiresAt) && failed != nil && kind.Name() == string(core.AgentClaude) {
+		f := *failed
+		f.place = si.Place
+		return TerminalSignIn{}, analytics.WrapFailure(keepRead(signInMissing("bento couldn't renew This Mac's sign-in: "+f.line), &f), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
 	}
 	if !si.ExpiresAt.IsZero() && !now.Before(si.ExpiresAt) {
-		return TerminalSignIn{}, signInMissing("the sign-in of " + kind.Display() + " on this Mac ran out")
+		return TerminalSignIn{}, analytics.WrapFailure(keepRead(signInMissing("the sign-in of "+kind.Display()+" on this Mac ran out"), &ranOut{at: si.ExpiresAt, place: si.Place}), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
 	}
 	return si, nil
 }
 
 func (a *App) handOverKey(paneID core.ID, kind core.AgentKind, sp core.Space, onMac, resume bool) (agent.AccountKey, core.Account) {
+	if kind.Name() == core.AgentOpencode.Name() {
+		return a.opencodeKeys(paneID, sp)
+	}
+	a.unbindProviders(paneID)
 	acc, src, ok := a.State.AccountFor(paneID, kind)
 	if _, _, p, found := a.State.Pane(paneID); found && resume && p.AccountRan != "" && src == core.AccountFromDefault {
 		if ran, known := a.State.Account(p.AccountRan); known && ran.Agent.Name() == kind.Name() {
@@ -446,7 +497,10 @@ func kvEnv(kvs []core.KeyValue) []string {
 	return env
 }
 
-type macKeySources struct{ macSources }
+type macKeySources struct {
+	macSources
+	keychain claudestore.Keychain
+}
 
 type claudeCredentials struct {
 	OAuth *struct {
@@ -463,36 +517,35 @@ func (m macKeySources) Terminal(kind core.AgentKind) (TerminalSignIn, error) {
 	if kind.Name() != string(core.AgentClaude) {
 		return TerminalSignIn{}, fmt.Errorf("bento can't hand %s's own sign-in to a sandbox yet", kind.Display())
 	}
-	b, err := readClaudeCredentials(m.fsys, m.progs)
+	read, err := m.claudeStore().Read()
 	if err != nil {
-		return TerminalSignIn{}, err
+		return TerminalSignIn{}, storeReadError(err)
 	}
-	return parseClaudeCredentials(b)
+	si, err := parseClaudeCredentials(read.JSON)
+	si.Place = read.Place
+	return si, err
 }
 
-func readClaudeCredentials(fsys files.FS, progs Programs) ([]byte, error) {
-	dir := fsys.Getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home, _ := fsys.UserHomeDir()
-		dir = filepath.Join(home, ".claude")
+func (m macKeySources) claudeStore() claudestore.Store {
+	kc := m.keychain
+	if kc == nil && runtime.GOOS == "darwin" {
+		kc = claudestore.Security{Run: m.progs.Spawn}
 	}
-	if b, err := fsys.ReadFile(filepath.Join(dir, ".credentials.json")); err == nil {
-		return b, nil
+	return claudestore.Store{Files: m.fsys, Keychain: kc}
+}
+
+func storeReadError(err error) error {
+	count := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ }
+	if claudestore.KindOf(err) == claudestore.NoItem {
+		count = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ }
 	}
-	if runtime.GOOS != "darwin" {
-		return nil, signInMissing("Claude Code isn't signed in on this machine")
-	}
-	out, _, err := progs.Spawn(spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", "Claude Code-credentials", "-w"}})
-	if err != nil {
-		return nil, signInMissing("Claude Code isn't signed in on this Mac")
-	}
-	return out, nil
+	return analytics.WrapFailure(keepRead(signInMissing(err.Error()), err), count)
 }
 
 func parseClaudeCredentials(b []byte) (TerminalSignIn, error) {
 	var c claudeCredentials
 	if err := json.Unmarshal(b, &c); err != nil || c.OAuth == nil {
-		return TerminalSignIn{}, signInMissing("Claude Code's sign-in on this Mac doesn't read")
+		return TerminalSignIn{}, analytics.WrapFailure(signInMissing("Claude Code's sign-in on this Mac doesn't read"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
 	}
 	si := TerminalSignIn{
 		AccessToken:      secrets.NewValue(strings.TrimSpace(c.OAuth.AccessToken)),
@@ -516,7 +569,7 @@ func (m macKeySources) Renew(ctx context.Context, kind core.AgentKind, s Termina
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return errors.New("Claude Code couldn't renew its sign-in: " + firstLine(string(out)))
+		return errors.New("Claude Code couldn't renew its sign-in: " + cmp.Or(strings.TrimSpace(firstLine(string(out))), err.Error()))
 	}
 	return nil
 }

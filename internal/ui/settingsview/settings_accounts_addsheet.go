@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -192,12 +193,23 @@ func (u *SettingsView) addSheet(gtx layout.Context) layout.Dimensions {
 
 func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 	p := &u.Settings.acc
-	labels := u.addAgents()
+	labels := u.addSegments()
 	if len(p.agents) < len(labels)+1 {
 		p.agents = make([]widget.Clickable, len(labels)+1)
 	}
-	for i, k := range labels {
+	for i, sg := range labels {
 		if p.agents[i].Clicked(gtx) {
+			k := sg.kind
+			p.forOpencode = sg.opencode
+			if sg.opencode {
+				if p.ocProv == "" {
+					p.ocProv = core.ProviderAnthropic
+				}
+				k = p.ocProv.Agent()
+				if p.draft.Kind == core.AccountPlan {
+					p.draft.Kind = core.AccountAPIKey
+				}
+			}
 			p.draft.Agent = k
 			if !core.HasTerminalSignIn(k) && p.draft.Kind == core.AccountPlan {
 				p.draft.Kind = core.AccountAPIKey
@@ -211,8 +223,17 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 		u.openAgentTypes()
 		return
 	}
+	for i, prov := range core.Providers {
+		if p.ocProvs[i].Clicked(gtx) && p.forOpencode {
+			p.ocProv = prov
+			p.draft.Agent = prov.Agent()
+		}
+	}
 	for i, k := range core.AccountKinds {
 		if p.kinds[i].Clicked(gtx) {
+			if k == core.AccountPlan && p.forOpencode {
+				continue
+			}
 			p.draft.Kind = k
 			if k == core.AccountGateway && strings.TrimSpace(p.url.Text()) == "" {
 				u.fillOpenRouter()
@@ -372,6 +393,22 @@ func (u *SettingsView) addAgents() []core.AgentKind {
 	return u.AccountGroups()
 }
 
+type addSegment struct {
+	kind     core.AgentKind
+	opencode bool
+}
+
+func (u *SettingsView) addSegments() []addSegment {
+	var out []addSegment
+	for _, k := range u.addAgents() {
+		out = append(out, addSegment{kind: k})
+		if k.Name() == string(core.AgentCodex) {
+			out = append(out, addSegment{kind: core.AgentOpencode, opencode: true})
+		}
+	}
+	return out
+}
+
 var addCardWays = []core.AccountWay{core.WayBrowser, core.WayTerminal, core.WayPaste, core.WayEnv, core.WayScript, core.WayFile}
 
 var scriptExamples = []string{
@@ -382,12 +419,12 @@ var scriptExamples = []string{
 
 func (u *SettingsView) addWhatBody() []layout.FlexChild {
 	p := &u.Settings.acc
-	agents := u.addAgents()
-	labels, ids := make([]string, 0, len(agents)+1), make([]string, 0, len(agents)+1)
+	segs := u.addSegments()
+	labels, ids := make([]string, 0, len(segs)+1), make([]string, 0, len(segs)+1)
 	on := 0
-	for i, k := range agents {
-		labels, ids = append(labels, u.State().AgentTypeName(k)), append(ids, k.Name())
-		if p.draft.Agent.Name() == k.Name() {
+	for i, sg := range segs {
+		labels, ids = append(labels, u.State().AgentTypeName(sg.kind)), append(ids, sg.kind.Name())
+		if sg.opencode == p.forOpencode && (sg.opencode || p.draft.Agent.Name() == sg.kind.Name()) {
 			on = i
 		}
 	}
@@ -412,10 +449,21 @@ func (u *SettingsView) addWhatBody() []layout.FlexChild {
 				layout.Rigid(u.detailNote("Yours to choose. It shows in the status bar and on tabs.")),
 			)
 		}),
-		u.detailLabel("What you have"),
 	}
+	if p.forOpencode {
+		body = append(body, u.detailLabel("Its models"))
+		for i, prov := range core.Providers {
+			note := "An API key, or a gateway that speaks Messages. Listed under Claude Code too: one meter, one budget."
+			if prov == core.ProviderOpenAI {
+				note = "An API key, or a gateway that speaks Responses. Listed under Codex too: one meter, one budget."
+			}
+			body = append(body, u.choiceRow(&p.ocProvs[i], "account-provider:"+string(prov), prov.Display(), note, p.ocProv == prov, false, false))
+		}
+		body = append(body, layout.Rigid(u.detailNote("A Claude plan can't run OpenCode (Anthropic's terms); a ChatGPT plan isn't offered to it.")))
+	}
+	body = append(body, u.detailLabel("What you have"))
 	for i, k := range core.AccountKinds {
-		if k == core.AccountPlan && !core.HasTerminalSignIn(p.draft.Agent) {
+		if k == core.AccountPlan && (!core.HasTerminalSignIn(p.draft.Agent) || p.forOpencode) {
 			continue
 		}
 		name, note := kindName(k, p.draft.Agent)
@@ -554,7 +602,7 @@ func (u *SettingsView) wayRows() []layout.FlexChild {
 	case core.WayFile:
 		body = append(body, u.formRow("File", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Field("field:account-file", "", &p.value, "~/.config/claude/token", false)),
+				layout.Rigid(u.PathFieldLabelled("field:account-file", "", &p.value, "~/.config/claude/token", uiview.PathOpts{Kind: filepick.File, Hidden: true, Title: "The file that holds the key", Button: "Use This File"})),
 				kit.Vspace(4),
 				layout.Rigid(u.detailNote("Read when the agent asks; the key is what the file holds.")),
 			)
@@ -668,7 +716,7 @@ func (u *SettingsView) addGatewayBody() []layout.FlexChild {
 			case core.WayEnv:
 				rows = append(rows, layout.Rigid(u.Field("field:account-var", "", &p.value, p.draft.KeyVariable(), false)))
 			case core.WayFile:
-				rows = append(rows, layout.Rigid(u.Field("field:account-file", "", &p.value, "~/.config/openrouter/key", false)))
+				rows = append(rows, layout.Rigid(u.PathFieldLabelled("field:account-file", "", &p.value, "~/.config/openrouter/key", uiview.PathOpts{Kind: filepick.File, Hidden: true, Title: "The file that holds the key", Button: "Use This File"})))
 			case core.WayScript:
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.scriptBox(gtx, "field:account-script", &p.script, `op read "op://Private/OpenRouter/key"`, 3, false)

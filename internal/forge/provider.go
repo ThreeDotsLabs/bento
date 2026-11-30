@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -24,6 +25,7 @@ type Connection struct {
 	Token string
 	OAuth bool
 	HTTP  *http.Client
+	Renew func(ctx context.Context) string
 }
 
 type Providers []Provider

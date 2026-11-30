@@ -13,6 +13,7 @@ import (
 
 const (
 	pageGeneral       = "General"
+	pageAgents        = "Agents"
 	pageNotifications = "Notifications"
 	pageKeymap        = "Keymap"
 	pageTerminal      = "Terminal"
@@ -31,7 +32,7 @@ var Rows = rows()
 
 func rows() []Row {
 	var out []Row
-	for _, page := range [][]Row{generalRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), sandboxingRows(), githubRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), betaRows(), debugRows()} {
+	for _, page := range [][]Row{windowRows(), agentPageRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), sandboxingRows(), githubRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), analyticsRows(), betaRows(), debugRows()} {
 		out = append(out, page...)
 	}
 	for i := range out {
@@ -40,10 +41,15 @@ func rows() []Row {
 	return out
 }
 
-func generalRows() []Row {
-	rows := windowRows()
-	rows = append(rows, agentsRows()...)
-	return append(rows, restartRows()...)
+func agentPageRows() []Row {
+	rows := agentsRows()
+	rows = append(rows, restartRows()...)
+	rows = append(rows, agentTabRows()...)
+	rows = append(rows, overviewRows()...)
+	for i := range rows {
+		rows[i].Was = pageGeneral
+	}
+	return rows
 }
 
 func windowRows() []Row {
@@ -83,15 +89,20 @@ func windowRows() []Row {
 		switchRow("tabs.close_on_clean_exit", pageGeneral, "Close a tab when its program exits cleanly", "A program that ends without an error (/exit, Ctrl-D, exit) closes its tab.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.CleanExitKeepsTab },
 			func(s *core.State, b bool) core.Command { c := closeOf(s.Settings); c.CleanExitKeepsTab = !b; return c }),
-		switchRow("tabs.stop_working_agent", pageGeneral, "Stop a working agent when its tab closes", "Closing an agent's tab while it works sends it Esc; off, it works on until its process is let go.", AtOnce, switchNeutral,
-			func(st core.Settings) bool { return st.InterruptWorking },
-			func(s *core.State, b bool) core.Command { c := closeOf(s.Settings); c.InterruptWorking = b; return c }),
 		switchRow("tabs.shell_titles", pageGeneral, "Name shell tabs after the shell", "A shell tab keeps its shell's name (zsh), not the running command's.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.FixedShellTitles },
 			func(s *core.State, b bool) core.Command {
 				return core.SetTabTitles{FixedShell: b, FixedAgent: s.Settings.FixedAgentTitles}
 			}),
-		switchRow("tabs.agent_titles", pageGeneral, "Name agent tabs after the agent", "An agent's tab keeps the agent's name (claude, codex), not its session's.", AtOnce, switchNeutral,
+	}
+}
+
+func agentTabRows() []Row {
+	return []Row{
+		switchRow("tabs.stop_working_agent", pageAgents, "Stop a working agent when its tab closes", "Closing an agent's tab while it works sends it Esc; off, it works on until its process is let go.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return st.InterruptWorking },
+			func(s *core.State, b bool) core.Command { c := closeOf(s.Settings); c.InterruptWorking = b; return c }),
+		switchRow("tabs.agent_titles", pageAgents, "Name agent tabs after the agent", "An agent's tab keeps the agent's name (claude, codex), not its session's.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.FixedAgentTitles },
 			func(s *core.State, b bool) core.Command {
 				return core.SetTabTitles{FixedShell: s.Settings.FixedShellTitles, FixedAgent: b}
@@ -101,14 +112,14 @@ func windowRows() []Row {
 
 func restartRows() []Row {
 	return []Row{
-		choiceRow("agents.sleep_after", pageGeneral, "Idle agents sleep after", "How long an agent idles off screen before its process ends to free the Mac's memory, only while more agents run than the Mac keeps awake (a third of its memory in GB, at least 4) or macOS says memory is short, the longest idle first: its tab keeps its last screen, and a key typed into it or a prompt sent to it wakes it, its conversation resumed. A launch leaves such agents asleep. Never: every agent runs, and every one starts at a launch.", AtOnce, choiceNeutral,
+		choiceRow("agents.sleep_after", pageAgents, "Idle agents sleep after", "How long an agent idles off screen before its process ends to free the Mac's memory, only while more agents run than the Mac keeps awake (a third of its memory in GB, at least 4) or macOS says memory is short, the longest idle first: its tab keeps its last screen, and a key typed into it or a prompt sent to it wakes it, its conversation resumed. A launch leaves such agents asleep. Never: every agent runs, and every one starts at a launch.", AtOnce, choiceNeutral,
 			choices("never", "Never", "30m", "30 minutes", "1h", "1 hour", "4h", "4 hours", "24h", "1 day"),
 			func(s *core.State) string { return core.SleepAfterKey(s.Settings.SleepAfterFor()) },
 			func(_ *core.State, v string) core.Command {
 				d, _ := core.SleepAfterOf(v)
 				return core.SetSleepAfter{After: d}
 			}),
-		choiceRow("restart.working_agent", pageGeneral, "A working agent", "What an agent that was working when bento quit, its turn cut off, does at the next start: marked, resumed at once with the resume prompt typed unasked, or idle.", NextStart, towards("resume"),
+		choiceRow("restart.working_agent", pageAgents, "A working agent", "What an agent that was working when bento quit, its turn cut off, does at the next start: marked, resumed at once with the resume prompt typed unasked, or idle.", NextStart, towards("resume"),
 			choices("mark", "Waits, marked Interrupted", core.AfterRestartResume, "Is resumed at once", core.AfterRestartIdle, "Comes back idle"),
 			func(s *core.State) string { return cmp.Or(s.Settings.AfterRestart, "mark") },
 			func(s *core.State, v string) core.Command {
@@ -117,18 +128,23 @@ func restartRows() []Row {
 				}
 				return core.SetRestartSettings{After: v, Prompt: s.Settings.ResumePromptText()}
 			}),
-		{Key: "restart.resume_prompt", Page: pageGeneral, Label: "Resume prompt", Help: "What a resumed agent is sent, typed into its session as you would type it; empty for \"continue\".", Type: Text, Effect: NextStart, change: typed,
+		{Key: "restart.resume_prompt", Page: pageAgents, Label: "Resume prompt", Help: "What a resumed agent is sent, typed into its session as you would type it; empty for \"continue\".", Type: Text, Effect: NextStart, change: typed,
 			get: func(s *core.State, _ string) string { return s.Settings.ResumePromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				return core.SetRestartSettings{After: s.Settings.AfterRestart, Prompt: cmp.Or(v, core.DefaultResumePrompt)}, nil
 			}},
-		choiceRow("overview.send_pause", pageGeneral, "Card stays after a send", "How long the Overview's card stays after a send, in seconds.", AtOnce, choiceNeutral,
+	}
+}
+
+func overviewRows() []Row {
+	return []Row{
+		choiceRow("overview.send_pause", pageAgents, "Card stays after a send", "How long the Overview's card stays after a send, in seconds.", AtOnce, choiceNeutral,
 			pauseChoices(),
 			func(s *core.State) string { return seconds(s.Settings.SendPauseFor(false)) },
 			func(s *core.State, v string) core.Command {
 				return core.SetSendPauses{Send: pause(v), Working: s.Settings.SendPauseFor(true)}
 			}),
-		choiceRow("overview.working_pause", pageGeneral, "…while the agent works", "How long the Overview's card stays after a send to a working agent, in seconds; Claude queues what you send while it works.", AtOnce, choiceNeutral,
+		choiceRow("overview.working_pause", pageAgents, "…while the agent works", "How long the Overview's card stays after a send to a working agent, in seconds; Claude queues what you send while it works.", AtOnce, choiceNeutral,
 			pauseChoices(),
 			func(s *core.State) string { return seconds(s.Settings.SendPauseFor(true)) },
 			func(s *core.State, v string) core.Command {
@@ -293,7 +309,7 @@ func terminalRows() []Row {
 		switchRow("terminal.shell_integration", pageTerminal, "Say how a long shell command ended", "zsh, bash and fish start with bento's startup file, which reports each command's end and exit code: a long one that ends says how.", NewShells, onLooser,
 			func(st core.Settings) bool { return !st.ShellIntegrationOff },
 			func(_ *core.State, b bool) core.Command { return core.SetShellIntegration{Off: !b} }),
-		choiceRow("terminal.typed_agents", pageTerminal, "claude and codex you type in a shell tab", "Start as bento's agents: with an agent tab's hooks, bento's tools, session, effort and the space's account, and the tab becomes an agent tab until it ends. Start as typed: exactly what you typed.", AtOnce, ranked(core.TypedAgentsPlain, core.TypedAgentsStart),
+		choiceRow("terminal.typed_agents", pageTerminal, "claude, codex and opencode you type in a shell tab", "Start as bento's agents: with an agent tab's hooks, bento's tools, session, effort and the space's account, and the tab becomes an agent tab until it ends. Start as typed: exactly what you typed.", AtOnce, ranked(core.TypedAgentsPlain, core.TypedAgentsStart),
 			choices(core.TypedAgentsStart, "Start as bento's agents", core.TypedAgentsPlain, "Start as typed"),
 			func(s *core.State) string { return core.TypedAgentsValue(s.Settings) },
 			func(_ *core.State, v string) core.Command {

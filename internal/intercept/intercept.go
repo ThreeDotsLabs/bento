@@ -23,6 +23,7 @@ type Provider interface {
 type Watch interface {
 	Head(status int, h http.Header)
 	Body(p []byte)
+	ID() string
 	End(err error) Report
 }
 
@@ -30,6 +31,7 @@ var ErrAgentLeft = errors.New("the agent hung up")
 
 type Report struct {
 	Status   int
+	ID       string
 	Model    string
 	Limits   []core.UsageLimit
 	Plan     Plan
@@ -67,6 +69,7 @@ type Tap struct {
 	status  int
 	read    int
 	stopped string
+	id      string
 }
 
 func Start(p Provider, req Request) *Tap {
@@ -98,13 +101,21 @@ func (t *Tap) Body(p []byte) {
 	}
 	t.read += len(p)
 	t.guard("body", func() { t.w.Body(p) })
+	if t.w != nil && t.id == "" {
+		t.guard("id", func() { t.id = t.w.ID() })
+	}
 }
+
+func (t *Tap) ID() string { return t.id }
 
 func (t *Tap) End(err error) Report {
 	var r Report
 	if t.w != nil {
 		w := t.w
 		t.guard("end", func() { r = w.End(err) })
+	}
+	if r.ID == "" {
+		r.ID = t.id
 	}
 	r.Status = t.status
 	if t.stopped != "" {

@@ -20,5 +20,9 @@ type mergeBox struct {
 	sendTo                       prCheckSend
 	links                        map[string]*widget.Clickable
 	scrollChecks                 bool
+	ciTo                         ciTarget
+	ciRuns                       map[string]*ciRun
+	checkMenus                   map[string]*menus.Menu
+	treesBuilt                   uint64
 	site                         string
 }

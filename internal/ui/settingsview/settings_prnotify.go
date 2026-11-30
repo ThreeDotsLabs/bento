@@ -83,11 +83,7 @@ func (u *SettingsView) pullsRows(b *PageRows) {
 	sw("notifications.pull_requests.after_merge_pass", "settings:pr-after-merge-pass", &s.prAfterPass, true, "Also when they all pass", "", "", parentOf(on && s.prAfter.Value, kitIf(on, "Checks failed after the merge", "Notify me")))
 	sw("notifications.pull_requests.after_push", "settings:pr-after-push", &s.prAfterPush, false, "Checks after a push to the default branch", "For 60 minutes after you push straight onto it: failed, and all passed.", "main, or whatever GitHub names the default branch.", parentOf(on, "Notify me"))
 
-	b.Group("badge", "In the Spaces tree", nil)
-	badgeLine := map[string]string{"numbers": "Icon, number and every mark.", "slim": "Icon and the most urgent mark."}[f.prBadge.Value]
-	b.Row(u.macRow("pull_requests.badge", LookRow{ID: "settings:pr-badge", Label: "Pull request badge",
-		Control: u.enumTrack("settings:pr-badge", &f.prBadge, []string{"numbers", "slim"}, []string{"Every mark", "Most urgent"}), Line: badgeLine}),
-		"What a worktree's row in the Spaces tree says about its pull request. A click on the badge opens the pull request's tab. The hover card always has the number, the checks and the review.")
+	b.Group("after-push", "After a push", nil)
 	suggestLine := map[string]string{
 		"balloon": "One balloon per branch once the push is over, and a mark on the row until the PR exists.",
 		"mark":    "The row's mark and the Pull Requests window's banner; no balloon.",

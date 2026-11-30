@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -52,7 +53,7 @@ func (a *App) watchForeground(now time.Time, id core.ID, s *session, argv []stri
 	program, ok := "", false
 	if len(argv) > 0 {
 		program = filepath.Base(argv[0])
-		ok = (program == "claude" || program == "codex") && agent.TypedSession(program, argv[1:])
+		ok = slices.Contains(agent.TypedAgents, program) && agent.TypedSession(program, argv[1:])
 	}
 	if ok && s.fg != nil && s.fg.pid == pid {
 		return
@@ -93,7 +94,7 @@ func typedProgram(line string) (program, argv0 string, ok bool) {
 		return "", "", false
 	}
 	program = filepath.Base(words[0])
-	if program != "claude" && program != "codex" {
+	if !slices.Contains(agent.TypedAgents, program) {
 		return "", "", false
 	}
 	if !agent.TypedSession(program, words[1:]) {

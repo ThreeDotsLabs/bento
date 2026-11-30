@@ -20,9 +20,7 @@ import (
 )
 
 func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, req *http.Request) {
-	a.keys.mu.Lock()
-	b, bound := a.keys.panes[pane]
-	a.keys.mu.Unlock()
+	b, bound := a.bindingFor(pane, core.ProviderOpenAI)
 	if !bound || !b.proxy || b.account.Agent != core.AgentCodex {
 		responsesRefuse(w, http.StatusForbidden, "permission_error", "this tab has no Codex account through bento")
 		return
@@ -59,7 +57,7 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 	key, signin, err := a.proxyKey(req.Context(), b, false)
 	if err != nil {
 		a.keyFailed(b.account, pane, err)
-		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err))
+		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err, a.troubleOf(b.account, err)))
 		return
 	}
 	a.keyCame(b.account)

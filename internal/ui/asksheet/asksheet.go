@@ -25,6 +25,7 @@ type Ask struct {
 	Caution          bool
 	Reason, By, Fact string
 	ReasonMono       bool
+	Words            layout.Widget
 	Rows             []Row
 	WellID           string
 	Well             layout.Widget
@@ -36,6 +37,7 @@ type Ask struct {
 	Then             []Then
 	Lit              string
 	Deaf             bool
+	Warn             string
 }
 
 type Button struct {
@@ -277,6 +279,8 @@ func (s *Sheet) head(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensio
 	}
 	reason := func(gtx layout.Context) layout.Dimensions {
 		switch {
+		case a.Words != nil && (a.Reason != "" || a.Fact != ""):
+			return a.Words(gtx)
 		case a.Reason != "":
 			text := "“" + a.Reason + "”"
 			if a.By != "" {
@@ -792,12 +796,15 @@ func (s *Sheet) foot(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensio
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			why := kit.CmpOr(a.Yes.Off, a.Other.Off)
+			why, id, ink := kit.CmpOr(a.Yes.Off, a.Other.Off), a.ID+":why", theme.TextDim
+			if why == "" {
+				why, id, ink = a.Warn, a.ID+":warn", theme.Batch
+			}
 			if why == "" {
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 			}
 			return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return m.Area(a.ID+":why", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, why))(gtx)
+				return m.Area(id, para(m, theme.FontUI, theme.TextSizeNote, ink, why))(gtx)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

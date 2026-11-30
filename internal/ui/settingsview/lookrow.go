@@ -19,6 +19,10 @@ const LookLabelColumn unit.Dp = 200
 const LookLine unit.Dp = 24
 
 func inMiddle(gtx layout.Context, h int, w layout.Widget) layout.Dimensions {
+	return InMiddle(gtx, h, w)
+}
+
+func InMiddle(gtx layout.Context, h int, w layout.Widget) layout.Dimensions {
 	m := op.Record(gtx.Ops)
 	g := gtx
 	g.Constraints.Min.Y = 0
@@ -74,6 +78,7 @@ type LookRow struct {
 	Named   string
 	Control layout.Widget
 	Word    layout.Widget
+	Says    string
 	Line    string
 	LineW   layout.Widget
 	Caution bool
@@ -153,7 +158,6 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 				word = layout.Inset{Left: 8}.Layout(g, r.Word)
 				wordCall = m.Stop()
 			}
-			ctrl, ctrlCall, fit := u.fitControl(gtx, r.Control, inner, valueW, word.Size.X)
 			in := unit.Dp(0)
 			if r.Indent {
 				in = 14
@@ -184,6 +188,10 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 				}
 				return out
 			}
+			if r.Says != "" {
+				return u.saysValue(gtx, r, ink, col, inner, labelIn, below(true))
+			}
+			ctrl, ctrlCall, fit := u.fitControl(gtx, r.Control, inner, valueW, word.Size.X)
 			controlLine := func(wordBeside bool) layout.FlexChild {
 				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return inMiddle(gtx, gtx.Dp(LookLine), func(gtx layout.Context) layout.Dimensions {
@@ -223,6 +231,39 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 			)
 		})
 	})(gtx)
+}
+
+func (u *SettingsView) saysValue(gtx layout.Context, r LookRow, ink kit.Colour, col, inner int, labelIn func(width int) layout.FlexChild, below []layout.FlexChild) layout.Dimensions {
+	words := u.Area("setting-says:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSize, ink, r.Says)
+		l.MaxLines = 0
+		return l.Layout(gtx)
+	})
+	under := col < gtx.Dp(LookLabelColumn)
+	value := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if under {
+			return words(gtx)
+		}
+		return u.firstLineInMiddle(gtx, theme.FontUI, theme.TextSize, words)
+	})}
+	if r.Control != nil {
+		value = append(value, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			return r.Control(gtx)
+		}))
+	}
+	value = append(value, below...)
+	column := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, value...)
+	}
+	if under {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, labelIn(inner), kit.Vspace(4), layout.Rigid(column))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+		labelIn(col),
+		kit.Hspace(lookRowGap),
+		layout.Flexed(1, column),
+	)
 }
 
 func buttonsThenEnd(gtx layout.Context, gap unit.Dp, buttons []layout.Widget, end layout.Widget) layout.Dimensions {
@@ -348,12 +389,20 @@ func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimension
 }
 
 func (u *SettingsView) lookHeading(label, title string, right layout.Widget) layout.Widget {
+	return u.heading(label, title, right, theme.TextSizeNote, theme.TextDim)
+}
+
+func (u *SettingsView) stressedHeading(label, title string, right layout.Widget) layout.Widget {
+	return u.heading(label, title, right, theme.TextSizeTitle, theme.Text)
+}
+
+func (u *SettingsView) heading(label, title string, right layout.Widget, size unit.Sp, ink kit.Colour) layout.Widget {
 	return u.Area(label, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUIBold, theme.TextSizeNote, theme.TextDim, title)
+					l := u.Label(theme.FontUIBold, size, ink, title)
 					l.MaxLines = 0
 					return l.Layout(gtx)
 				}),

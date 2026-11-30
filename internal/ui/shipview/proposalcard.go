@@ -335,7 +335,7 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 	body = append(body, layout.Rigid(u.Area(x.SecID("source", ""), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, srcLines...)
 	})))
-	runLines := []layout.FlexChild{line("runs", "Runs", preset.Name+" · "+preset.What, theme.Text)}
+	runLines := []layout.FlexChild{line("runs", "Runs", preset.Name()+" · "+preset.What, theme.Text)}
 	switch {
 	case runs == core.SandboxNone:
 		runLines = append(runLines, line("loosens", "", "⚠ loosens · agents in "+name+" run as you: they can read your whole home folder, your keys included", theme.Batch))

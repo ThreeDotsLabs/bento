@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"gioui.org/f32"
@@ -15,6 +16,7 @@ import (
 	"gioui.org/op/paint"
 
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 func outlineWords(k Keyframe) []string {
@@ -25,17 +27,34 @@ func outlineWords(k Keyframe) []string {
 	return append(words, subjectWords(k)...)
 }
 
-func (s *show) outlines(k Keyframe) []image.Rectangle {
-	var out []image.Rectangle
+func (s *show) outlines(k Keyframe) []wordsAt {
+	var out []wordsAt
 	for _, o := range k.Outlines {
+		n := utf8.RuneCountInString(o.Words)
+		if o.Part != "" {
+			n = utf8.RuneCountInString(o.Part)
+		}
 		for _, r := range s.wordsOf(o) {
-			if !slices.Contains(out, r) {
-				out = append(out, r)
+			if !slices.ContainsFunc(out, func(w wordsAt) bool { return w.r == r }) {
+				out = append(out, wordsAt{r: r, n: n})
 			}
 		}
 	}
 	return out
 }
+
+type wordsAt struct {
+	r image.Rectangle
+	n int
+}
+
+func wordsLoop(w image.Rectangle, n int) (image.Rectangle, float32) {
+	cell := float32(w.Dx()) / float32(max(n, 1))
+	half := int(cell/2 + 0.5)
+	return image.Rect(w.Min.X-half, w.Min.Y, w.Max.X+half, w.Max.Y+int(float32(w.Dy())*0.04+0.5)), float32(w.Dy()) / markWordsUnit
+}
+
+const markWordsUnit = 30
 
 func (s *show) wordsOf(o Outline) []image.Rectangle {
 	var out, under []image.Rectangle
@@ -162,8 +181,51 @@ func (s *show) within(r image.Rectangle, t scene.Target, none bool) bool {
 	return ok && r.In(a)
 }
 
-func strokeRRect(gtx layout.Context, r image.Rectangle, rad int, w float32, c color.NRGBA) {
-	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: clip.UniformRRect(r, rad).Path(gtx.Ops), Width: w}.Op())
+const (
+	markDrawOn = 450 * time.Millisecond
+	markBoil   = 3 * filmFrame
+	markHand   = 1.25
+)
+
+type markTime struct {
+	seed         uint32
+	words, rings float64
+}
+
+func drawnBy(t, from time.Duration) float64 {
+	return smooth(clamp01(float64(t-from) / float64(markDrawOn)))
+}
+
+func handRing(gtx layout.Context, buf *loopBuf, r image.Rectangle, free [4]bool, ink, halo color.NRGBA, unit float32, seed uint32, drawn float64) {
+	if drawn <= 0 || r.Empty() {
+		return
+	}
+	w := max(unit, 0.5)
+	in := func(f bool, drift float64) float32 {
+		if f {
+			return w * float32(drift) / 2
+		}
+		return 0
+	}
+	b := loopBox{
+		min:  f32.Pt(float32(r.Min.X)+in(free[0], loopDriftX), float32(r.Min.Y)+in(free[1], loopDriftY)),
+		max:  f32.Pt(float32(r.Max.X)-in(free[2], loopDriftX), float32(r.Max.Y)-in(free[3], loopDriftY)),
+		free: free,
+	}
+	path := loop(gtx.Ops, b, w, seed, drawn, buf)
+	if halo.A > 0 {
+		paint.FillShape(gtx.Ops, halo, clip.Stroke{Path: path, Width: 2*w + 2*markHalo*w}.Op())
+	}
+	paint.FillShape(gtx.Ops, ink, clip.Stroke{Path: path, Width: 2 * w}.Op())
+}
+
+const markHalo = 0.8
+
+func markInk() color.NRGBA     { return theme.Accent }
+func markHaloInk() color.NRGBA { return theme.Bg }
+
+func freeOf(h, natural image.Rectangle) [4]bool {
+	return [4]bool{h.Min.X == natural.Min.X, h.Min.Y == natural.Min.Y, h.Max.X == natural.Max.X, h.Max.Y == natural.Max.Y}
 }
 
 const (
@@ -213,21 +275,25 @@ func underBar(r image.Rectangle, bars []image.Rectangle) (image.Rectangle, image
 
 type marksDrawn struct {
 	holes, rings, marks []image.Rectangle
+	outlined            int
 	played              []image.Rectangle
 	of, in              []image.Rectangle
 	subject             image.Rectangle
 }
 
-func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32) marksDrawn {
+func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32, mt markTime) marksDrawn {
 	m := op.Record(gtx.Ops)
 	defer func() { op.Defer(gtx.Ops, m.Stop()) }()
 	var d marksDrawn
-	for _, r := range s.outlines(k) {
-		r = p.toWindow(r)
-		r.Min.X, r.Max.X = r.Min.X-gtx.Dp(4), r.Max.X+gtx.Dp(4)
+	units := s.units[:0]
+	for _, w := range s.outlines(k) {
+		r, u := wordsLoop(p.toWindow(w.r), w.n)
 		d.marks = append(d.marks, r)
+		units = append(units, u)
 	}
+	s.units = units
 	outlined := len(d.marks)
+	d.outlined = outlined
 	for _, r := range s.underlines(k) {
 		d.marks = append(d.marks, p.toWindow(r))
 	}
@@ -237,42 +303,78 @@ func (s *show) drawMarks(gtx layout.Context, k Keyframe, p placing, dim float32)
 			d.subject = d.subject.Union(h)
 		}
 		dimAround(gtx, s.area, d.holes, uint8(dimAlpha*dim))
-		for _, h := range d.holes {
+		for i, h := range d.holes {
 			if slices.ContainsFunc(d.marks, func(m image.Rectangle) bool { return m.Overlaps(h) }) {
 				continue
 			}
-			strokeRRect(gtx, h, gtx.Dp(6), float32(gtx.Dp(2)), withAlpha(outlineInk, uint8(255*dim)))
+			natural := d.of[i].Inset(-gtx.Dp(ringGap))
+			if !d.in[i].Empty() {
+				natural = grow(d.of[i], gtx.Dp(wordsGapX), gtx.Dp(wordsGapY))
+			}
+			a := uint8(255 * dim)
+			handRing(gtx, &s.loops, h, freeOf(h, natural), withAlpha(markInk(), a), withAlpha(markHaloInk(), a), markUnit(gtx), mt.seed+uint32(i)*7, mt.rings)
 			d.rings = append(d.rings, h)
 		}
 	}
 	for i, r := range d.marks {
+		if s.marksOff {
+			break
+		}
 		if i < outlined {
-			strokeRRect(gtx, r, gtx.Dp(4), float32(gtx.Dp(2)), outlineInk)
+			handRing(gtx, &s.loops, r, [4]bool{}, markInk(), color.NRGBA{}, units[i], mt.seed+uint32(i)*11, mt.words)
 		} else {
-			fillRect(gtx, r, outlineInk)
+			fillRect(gtx, r, markInk())
 		}
 	}
 	return d
 }
 
-func (s *show) drawRings(gtx layout.Context, p placing, ts []scene.Target) []image.Rectangle {
+func (s *show) drawRings(gtx layout.Context, p placing, ts []scene.Target, drawn []float64, seed uint32) []image.Rectangle {
 	if len(ts) == 0 {
 		return nil
 	}
 	m := op.Record(gtx.Ops)
 	defer func() { op.Defer(gtx.Ops, m.Stop()) }()
-	var out []image.Rectangle
-	for _, t := range ts {
+	out, on := s.ringsOut[:0], s.ringsOn[:0]
+	defer func() { s.ringsOut, s.ringsOn = out, on }()
+	touch := gtx.Dp(2)
+	for i, t := range ts {
 		a, ok := s.anchor(t)
 		if !ok {
 			continue
 		}
-		r := p.toWindow(a).Inset(-gtx.Dp(3))
-		strokeRRect(gtx, r, gtx.Dp(6), float32(gtx.Dp(2)), outlineInk)
-		out = append(out, r)
+		r := p.toWindow(a)
+		d := 1.0
+		if i < len(drawn) {
+			d = drawn[i]
+		}
+		if j := slices.IndexFunc(out, func(o image.Rectangle) bool { return o.Inset(-touch).Overlaps(r) }); j >= 0 {
+			out[j], on[j] = out[j].Union(r), min(on[j], d)
+			continue
+		}
+		out, on = append(out, r), append(on, d)
+	}
+	for i, e := range out {
+		natural := e.Inset(-gtx.Dp(markAir))
+		h := natural
+		for _, n := range s.controls() {
+			h = clearOf(h, e, n)
+		}
+		for _, n := range s.wordsBeside(e) {
+			h = clearOf(h, e, n)
+		}
+		out[i] = h
+		if s.marksOff {
+			continue
+		}
+		handRing(gtx, &s.loops, h, freeOf(h, natural), markInk(), markHaloInk(), markUnit(gtx), seed+uint32(i)*13, on[i])
 	}
 	return out
 }
+
+const markAir = 5
+
+func markUnit(gtx layout.Context) float32 { return gtx.Metric.PxPerDp * markHand }
 
 func (s *show) holesOf(gtx layout.Context, parts []subjectPart, p placing) (holes, of, in []image.Rectangle) {
 	beside := s.controls()

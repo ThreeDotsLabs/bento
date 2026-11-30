@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"image"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -28,7 +29,7 @@ func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) lay
 		top := (lineH - h) / 2
 		track := theme.BorderLight
 		if b.Value {
-			track = theme.TextDim
+			track = theme.Accent
 		}
 		if !gtx.Enabled() {
 			track = theme.Mix(track, theme.Well, 0.5)
@@ -42,13 +43,18 @@ func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) lay
 			x = r.Max.X - pad - k
 		}
 		knob := theme.Popup
-		if theme.Current() != theme.Light {
+		switch {
+		case b.Value:
+			knob = switchKnobOn
+		case theme.Current() != theme.Light:
 			knob = theme.Text
 		}
 		kit.FillEllipse(gtx, image.Rect(x, top+pad, x+k, top+pad+k), knob)
 		return layout.Dimensions{Size: image.Pt(w, lineH), Baseline: top + h - pad}
 	}))
 }
+
+var switchKnobOn = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 
 func (u *SettingsView) switchOf(gtx layout.Context, id string, on bool, set func(bool)) layout.Dimensions {
 	w := &u.Settings.Win.Sp
@@ -286,6 +292,19 @@ func (u *SettingsView) stepperBox(gtx layout.Context, less, more *widget.Clickab
 func (u *SettingsView) sourceWord(gtx layout.Context, menuID, label, word string, items func() []menus.MenuItem) layout.Dimensions {
 	m := u.Settings.Win.Sp.Menu(menuID)
 	m.Width = 300
+	if word == "" {
+		return m.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			tip := "Changed from the default"
+			if m.Area.Active() {
+				tip = ""
+			}
+			return u.winTip(gtx, menuID+":tip", tip, kit.LabelledBox(label+":more", kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(3).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, u.Icons().Undo, 14, theme.TextFaint)
+				})
+			})))
+		}, items)
+	}
 	return m.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		return kit.LabelledBox(label+":more", kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 2, Right: 2, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

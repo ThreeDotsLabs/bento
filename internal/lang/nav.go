@@ -5,9 +5,17 @@ type Status struct {
 	Server   string
 	Version  string
 	Install  string
+	Title    string
+	Group    string
 	State    string
+	Needs    *Needs
+	Declined bool
+	Failed   string
+	Again    bool
+	Where    string
 	Detail   string
 	Pinned   string
+	Newer    string
 	Folders  int
 }
 

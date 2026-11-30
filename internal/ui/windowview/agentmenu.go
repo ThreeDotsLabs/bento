@@ -22,7 +22,7 @@ type AgentAt struct {
 
 var AgentGroupRows = map[string]bool{
 	"mark-agent-unread": true, "resume-agent": true, "mark-agent-idle": true,
-	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-move-account": true, "agent-restart-unsandboxed": true,
+	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-fork": true, "agent-move-account": true, "agent-restart-unsandboxed": true,
 	"agent-restart-sandboxed": true, "agent-interrupt": true, "agent-sleep": true, "agent-wake": true, "agent-rename": true,
 	"agent-info": true, "agent-budget": true, "agent-space-settings": true, "copy-agent-path": true, "kill-agent": true,
 }
@@ -49,7 +49,7 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	starting := pane.StartUnderway()
 	one := []core.ID{pane.ID}
 	items := []menus.MenuItem{
-		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Disabled: ag.Status != core.Idle, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
+		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Of: keymap.MarkAgentUnread, Disabled: ag.Status != core.Idle, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
 	}
 	if uiview.Resumable(ag) {
 		items = append(items,
@@ -58,14 +58,14 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 		)
 	}
 	restart := menus.MenuItem{Id: "agent-restart", Label: "Restart", Hint: u.restartHint(sp, pane, ag, at.RestartChord), Action: func() { u.Restart(one, core.PendingRestart{}) }}
-	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Action: func() {
+	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Of: keymap.AgentRestartFresh, Action: func() {
 		u.Restart(one, core.PendingRestart{Fresh: true})
 	}}
 	if starting {
 		restart.Disabled, restart.Hint = true, "starting"
 		fresh.Disabled, fresh.Hint = true, "starting"
 	}
-	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.MoveToAccountItem(ag))
+	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.ForkMenuItem(pane.ID), u.MoveToAccountItem(ag))
 	if u.State().RunsSandboxed(pane.ID) {
 		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Disabled: starting, Action: func() { u.askRestartUnsandboxed(pane.ID) }})
 	}
@@ -80,16 +80,16 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	items = append(items, u.sleepItem(ag))
 	return append(items,
 		menus.Separator(),
-		menus.MenuItem{Id: "agent-rename", Label: "Rename", Hint: u.Hint(keymap.RenamePane), Action: at.Rename},
-		menus.MenuItem{Id: "agent-info", Label: "Get Info", Hint: u.Hint(keymap.AgentInfo), Action: at.info},
+		menus.MenuItem{Id: "agent-rename", Label: "Rename", Hint: u.Hint(keymap.RenamePane), Of: keymap.RenamePane, Action: at.Rename},
+		menus.MenuItem{Id: "agent-info", Label: "Get Info", Hint: u.Hint(keymap.AgentInfo), Of: keymap.AgentInfo, Action: at.info},
 		u.BudgetMenuItem(ag),
-		menus.MenuItem{Id: "agent-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Action: func() { u.OpenSpaceSettings(sp) }},
-		menus.MenuItem{Id: "copy-agent-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyAgentPath), Action: func() {
+		menus.MenuItem{Id: "agent-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Of: keymap.SpaceSettings, Action: func() { u.OpenSpaceSettings(sp) }},
+		menus.MenuItem{Id: "copy-agent-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyAgentPath), Of: keymap.CopyAgentPath, Action: func() {
 			u.SetPendingCopy(u.agentPath(ag))
 			u.WakeAt(u.Now())
 		}},
 		menus.Separator(),
-		menus.MenuItem{Id: "kill-agent", Label: "Close", Hint: u.Hint(keymap.CloseTab), Action: func() { u.Sink().Push(core.KillAgent{ID: ag.ID}) }},
+		menus.MenuItem{Id: "kill-agent", Label: "Close", Hint: u.Hint(keymap.CloseTab), Of: keymap.CloseTab, Action: func() { u.Sink().Push(core.KillAgent{ID: ag.ID}) }},
 	)
 }
 
@@ -101,6 +101,10 @@ func (u *WindowView) restartHint(sp core.Space, pane core.Pane, ag core.Agent, c
 	return hint
 }
 
+type turnInterrupter interface {
+	InterruptTurn() (bool, error)
+}
+
 func (u *WindowView) interruptAgent(ag core.Agent) {
 	if u.Shells() == nil {
 		return
@@ -109,7 +113,13 @@ func (u *WindowView) interruptAgent(ag core.Agent) {
 	if t == nil {
 		return
 	}
-	if sent, _ := t.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, ""); sent {
+	var sent bool
+	if stop, ok := t.(turnInterrupter); ok {
+		sent, _ = stop.InterruptTurn()
+	} else {
+		sent, _ = t.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, "")
+	}
+	if sent {
 		u.Sink().Push(core.AgentInterrupted{AgentID: ag.ID})
 	}
 }
@@ -291,9 +301,9 @@ func (u *WindowView) RestartBar(pane core.Pane) uiview.SlotView {
 func (u *WindowView) sleepItem(ag core.Agent) menus.MenuItem {
 	one := []core.ID{ag.PaneID}
 	if ag.Asleep {
-		return menus.MenuItem{Id: "agent-wake", Label: "Wake Up", Hint: u.Hint(keymap.AgentWake), Action: func() { u.Sink().Push(core.WakeAgents{PaneIDs: one}) }}
+		return menus.MenuItem{Id: "agent-wake", Label: "Wake Up", Hint: u.Hint(keymap.AgentWake), Of: keymap.AgentWake, Action: func() { u.Sink().Push(core.WakeAgents{PaneIDs: one}) }}
 	}
-	it := menus.MenuItem{Id: "agent-sleep", Label: "Put to Sleep", Hint: u.Hint(keymap.AgentSleep), Action: func() { u.Sink().Push(core.SleepAgents{PaneIDs: one}) }}
+	it := menus.MenuItem{Id: "agent-sleep", Label: "Put to Sleep", Hint: u.Hint(keymap.AgentSleep), Of: keymap.AgentSleep, Action: func() { u.Sink().Push(core.SleepAgents{PaneIDs: one}) }}
 	if why := u.State().SleepBlocker(ag.PaneID); why != "" {
 		it.Disabled, it.Line = true, "Can't now: "+why+"."
 	}

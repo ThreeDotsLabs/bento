@@ -153,7 +153,7 @@ func Render(k Keyframe, r *Renderer, o Options) (*Picture, error) {
 			if rest {
 				dim = 1
 			}
-			d := s.drawMarks(gtx, k, p, dim)
+			d := s.drawMarks(gtx, k, p, dim, markTime{words: 1, rings: 1})
 			for i, m := range d.marks {
 				pic.Layer[fmt.Sprintf("mark:%d", i)] = m
 			}

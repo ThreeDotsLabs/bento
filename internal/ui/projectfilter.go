@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -108,6 +109,7 @@ func (u *UI) projectFilterFoot(gtx layout.Context, f *uiview.TreeFilter, id stri
 		u.openGotoFileWith(wt, f.Query())
 	}
 	if f.Contents.Clicked(gtx) {
+		u.CountAction(keymap.FindInFiles, analytics.Click)
 		kit.SetEditorText(&u.Find.Query, f.Query())
 		u.OpenFindInFiles()
 	}

@@ -8,8 +8,9 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
-	"gioui.org/unit"
+	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
@@ -44,66 +45,102 @@ func blocksOf(sb core.Sandbox) []string {
 	return out
 }
 
-func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick func(t core.SandboxType)) layout.Dimensions {
+type PresetTag struct {
+	Words   string
+	Ink     kit.Colour
+	Changes bool
+}
+
+func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick func(t core.SandboxType), tag PresetTag) layout.Dimensions {
 	w := &u.Settings.Win.Sp
-	var cards []layout.Widget
+	type choice struct {
+		p          sandbox.Preset
+		id         string
+		click      *widget.Clickable
+		selectable bool
+		status     string
+	}
+	choices := make([]choice, 0, len(sandbox.Presets))
 	for _, c := range sandbox.Presets {
+		if !sandbox.OnThisOS(c.Type) {
+			continue
+		}
 		id := "sandbox-type:" + c.Type.Key()
-		click := w.Click(id)
 		selectable, status, _ := u.TypeState(c.Type)
 		if !u.SandboxTypeOffered(c.Type, f.Loaded.Type) {
 			selectable, status = false, "Beta is off"
 		}
-		on := f.Sb.Type == c.Type
-		if click.Clicked(gtx) && selectable && !on {
-			pick(c.Type)
-			on = true
+		choices = append(choices, choice{c, id, w.Click(id), selectable, status})
+	}
+	choose := func(t core.SandboxType) {
+		if f.Sb.Type != t {
+			pick(t)
 		}
-		blocks, changes := c.Blocks, 0
+	}
+	for i, c := range choices {
+		if c.click.Clicked(gtx) && c.selectable {
+			choose(c.p.Type)
+			gtx.Execute(key.FocusCmd{Tag: c.click})
+			w.pressedPreset = c.click
+		}
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: c.click, Name: key.NameUpArrow}, key.Filter{Focus: c.click, Name: key.NameDownArrow})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); !ok || e.State != key.Press {
+				continue
+			} else if next := nextSelectable(len(choices), i, e.Name == key.NameUpArrow, func(j int) bool { return choices[j].selectable }); next >= 0 {
+				choose(choices[next].p.Type)
+				gtx.Execute(key.FocusCmd{Tag: choices[next].click})
+				w.pressedPreset = nil
+			}
+		}
+	}
+	rows := make([]layout.FlexChild, 0, len(choices))
+	for _, c := range choices {
+		on := f.Sb.Type == c.p.Type
+		blocks, changes := c.p.Blocks, []string(nil)
 		if on {
-			blocks, changes = blocksOf(f.Sb), len(sandbox.PresetChanges(f.Sb))
+			blocks = blocksOf(f.Sb)
+			for _, ch := range sandbox.PresetChanges(f.Sb) {
+				changes = append(changes, ch.Label)
+			}
 		}
-		cards = append(cards, func(gtx layout.Context) layout.Dimensions {
-			label := id
-			if !selectable && !on {
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			label := c.id
+			if !c.selectable && !on {
 				label += ":disabled"
 			}
-			card := func(gtx layout.Context) layout.Dimensions {
-				return u.presetCard(gtx, c, blocks, changes, on, selectable, status)
+			ring := gtx.Source.Focused(c.click) && w.pressedPreset != c.click
+			row := func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return u.presetRow(gtx, c.p, blocks, changes, on, ring, c.selectable, c.status, tag)
 			}
-			if !selectable && !on {
-				return u.TipWith(gtx, id, uiview.PresetName(c.Type)+" can't be chosen: "+status, "", kit.TipAbove, u.Area(label, card))
+			if !c.selectable && !on {
+				return u.TipWith(gtx, c.id, uiview.PresetName(c.p.Type)+" can't be chosen: "+c.status, "", kit.TipAbove, u.Area(label, row))
 			}
-			if !selectable {
-				return u.Area(label, card)(gtx)
+			if !c.selectable {
+				return u.Area(label, row)(gtx)
 			}
-			return click.Layout(gtx, kit.LabelledBox(label, card))
-		})
-	}
-	perLine := len(cards)
-	if gtx.Constraints.Max.X < gtx.Dp(presetCardMin)*len(cards)+gtx.Dp(8)*(len(cards)-1) {
-		perLine = 2
-	}
-	var lines []layout.FlexChild
-	for start := 0; start < len(cards); start += perLine {
-		line := make([]layout.FlexChild, 0, 2*perLine)
-		for i, card := range cards[start:min(start+perLine, len(cards))] {
-			if i > 0 {
-				line = append(line, kit.Hspace(8))
-			}
-			line = append(line, layout.Flexed(1, card))
-		}
-		if start > 0 {
-			lines = append(lines, kit.Vspace(8))
-		}
-		lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx, line...)
+			return c.click.Layout(gtx, kit.LabelledBox(label, row))
 		}))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-const presetCardMin unit.Dp = 120
+func nextSelectable(n, i int, up bool, ok func(j int) bool) int {
+	step := 1
+	if up {
+		step = -1
+	}
+	for j := i + step; j >= 0 && j < n; j += step {
+		if ok(j) {
+			return j
+		}
+	}
+	return -1
+}
 
 func (u *SettingsView) runPresetLink(gtx layout.Context, t core.SandboxType) layout.Widget {
 	w := &u.Settings.Win.Sp
@@ -148,71 +185,86 @@ func (u *SettingsView) engineToStart() string {
 	return ""
 }
 
-func (u *SettingsView) presetCard(gtx layout.Context, p sandbox.Preset, blocks []string, changes int, on, selectable bool, status string) layout.Dimensions {
-	t, what := p.Type, p.What
-	border, fill := theme.Border, theme.Popup
+func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, changes []string, on, ring, selectable bool, status string, tag PresetTag) layout.Dimensions {
+	t := p.Type
+	nameInk, whatInk := theme.TextDim, theme.TextDim
 	if on {
-		border = theme.TextDim
+		nameInk = theme.Text
 	}
-	nameInk := theme.Text
 	if !selectable && !on {
-		nameInk = theme.TextFaint
+		nameInk, whatInk = theme.TextFaint, theme.TextFaint
 	}
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(theme.Radius)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, r)
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, r)
-			if on {
-				in := gtx.Dp(1)
-				u.Strokes.Rrect(gtx, image.Rect(in, in, gtx.Constraints.Min.X-in, gtx.Constraints.Min.Y-in), r-in, 1, border)
-			}
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				blocked, ink, wide := "Blocks nothing", theme.TextDim, true
-				if len(blocks) > 0 {
-					blocked, wide = "✕ "+strings.ReplaceAll(strings.Join(blocks, " · "), " GB", "\u00a0GB"), false
-				}
+	return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					dims := u.RadioDot(gtx, on)
+					if ring {
+						u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}.Inset(-2), dims.Size.X/2+2, 2, theme.Accent)
+					}
+					return dims
+				})
+			}),
+			kit.Hspace(9),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
-					layout.Rigid(u.presetTitle(t, nameInk)),
-					kit.Vspace(3),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what)
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(u.presetTitle(t, nameInk)),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if !on || tag.Words == "" {
+									return layout.Dimensions{}
+								}
+								ink := tag.Ink
+								if ink == (kit.Colour{}) {
+									ink = theme.TextDim
+								}
+								return layout.Inset{Left: 8}.Layout(gtx, u.Area("preset-tag:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, ink, tag.Words).Layout))
+							}),
+						)
+					}),
+					kit.Vspace(2),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontUI, theme.TextSizeNote, whatInk, p.What)
 						l.MaxLines = 2
 						return l.Layout(gtx)
 					}),
-					kit.Vspace(5),
-					layout.Rigid(u.Area("preset-blocks:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, blocked)
-						l.MaxLines = 3
-						if wide {
-							return u.CautionBefore(gtx, "preset:"+t.Key(), l.Layout)
-						}
-						return l.Layout(gtx)
-					})),
 				}
-				if on && changes > 0 {
-					children = append(children, kit.Vspace(5), layout.Rigid(u.Area("preset-changes:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(changes, "change", "changes")).Layout(gtx)
+				switch {
+				case !p.Sandbox.On():
+					children = append(children, kit.Vspace(3), layout.Rigid(u.Area("preset-blocks:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
+						return u.CautionBefore(gtx, "preset:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Blocks nothing").Layout)
+					})))
+				case on:
+					words := "✕ " + strings.ReplaceAll(strings.Join(blocks, " · "), " GB", "\u00a0GB")
+					children = append(children, kit.Vspace(3), layout.Rigid(u.Area("preset-blocks:"+t.Key(), func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words)
+						l.MaxLines = 3
+						return l.Layout(gtx)
 					})))
 				}
+				if on && len(changes) > 0 && tag.Changes {
+					words := kit.Plural(len(changes), "change", "changes") + ": " + strings.Join(changes, ", ")
+					children = append(children, kit.Vspace(2), layout.Rigid(u.Area("preset-changes:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, words).Layout)))
+				}
 				if !selectable && !on {
-					children = append(children, kit.Vspace(5), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Not here: "+status)
-						l.MaxLines = 2
-						return l.Layout(gtx)
+					children = append(children, kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(u.Area("preset-why:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Not here: "+status).Layout)),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								way := u.runPresetLink(gtx, t)
+								if way == nil {
+									return layout.Dimensions{}
+								}
+								return layout.Inset{Left: 8}.Layout(gtx, way)
+							}),
+						)
 					}))
-					if way := u.runPresetLink(gtx, t); way != nil {
-						children = append(children, kit.Vspace(3), layout.Rigid(way))
-					}
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-			})
-		},
-	)
+			}),
+		)
+	})
 }
 
 func (u *SettingsView) presetTitle(t core.SandboxType, ink kit.Colour) layout.Widget {
@@ -243,7 +295,7 @@ func (u *SettingsView) SandboxPage(gtx layout.Context, p *SpacePage) {
 	p.Add(4, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.PresetCardsRow(gtx, f, func(t core.SandboxType) { u.switchPreset(p, t) })
+				return u.PresetCardsRow(gtx, f, func(t core.SandboxType) { u.switchPreset(p, t) }, PresetTag{})
 			}),
 			kit.Vspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -339,7 +391,7 @@ func (u *SettingsView) sandboxFoot(p *SpacePage) {
 	if p.D.Sandbox().spaceID == "" {
 		return
 	}
-	p.Heading("on-mac", "On your Mac", "")
+	p.Heading("on-mac", "Runs on your Mac", "")
 	d := p.D
 	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.scriptsLine(gtx, d) }, "mac.script-consent")
 }

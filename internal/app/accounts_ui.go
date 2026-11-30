@@ -15,6 +15,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -44,6 +46,7 @@ type accountsUI struct {
 }
 
 func (a *App) AddAccount(now time.Time, acc core.Account, token string) error {
+	defer a.acting(analytics.You)()
 	if acc.Way == core.WayBrowser {
 		return errors.New("a browser sign-in adds its account once it signed in: Add Account opens its tab")
 	}
@@ -145,13 +148,14 @@ func (a *App) TestAccount(acc core.Account, token string) {
 	run(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), a.testFor())
 		defer cancel()
-		t := a.runTest(ctx, acc, b, token, testCmd, claudeKey, proxied)
+		t, err := a.runTest(ctx, acc, b, token, testCmd, claudeKey, proxied)
 		t.At = a.clock()
 		a.setTest(id, t)
+		a.countCheck(err)
 	})
 }
 
-func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string, claudeKey agent.AccountKey, proxied bool) AccountTest {
+func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string, claudeKey agent.AccountKey, proxied bool) (AccountTest, error) {
 	codex := acc.Agent.Name() == string(core.AgentCodex)
 	if codex && acc.Kind == core.AccountPlan && a.Accounts.Ask == nil {
 		return a.testCodex(ctx, acc, secrets.Value{})
@@ -163,13 +167,17 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 		var err error
 		if key, err = a.accountKey(ctx, b, true); err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) && acc.Way == core.WayScript {
-				return AccountTest{Line: "The script didn't finish in " + minutesWords(a.testFor()) + ". It said: " + lastLine(err.Error())}
+				return testFailed("The script didn't finish in "+minutesWords(a.testFor())+". It said: "+lastLine(err.Error()), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ScriptWaitsForInput++ })
 			}
-			return AccountTest{Line: err.Error()}
+			return testFailedWith(err)
 		}
 	}
 	if a.Accounts.Ask != nil {
-		return a.Accounts.Ask(ctx, acc, key)
+		t := a.Accounts.Ask(ctx, acc, key)
+		if !t.OK {
+			return t, analytics.NewFailure(t.Line, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		}
+		return t, nil
 	}
 	switch acc.Agent.Name() {
 	case string(core.AgentClaude):
@@ -178,7 +186,7 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 		return a.testCodex(ctx, acc, key)
 	}
 	if testCmd == "" {
-		return AccountTest{OK: true, Line: "The key came · no test command"}
+		return AccountTest{OK: true, Line: "The key came · no test command"}, nil
 	}
 	return askOwnAgent(a.Files, ctx, a.programs(), acc, key, testCmd, a.Shell)
 }
@@ -190,13 +198,13 @@ func (a *App) testProgram(kind core.AgentKind) string {
 	return agent.ResolveClaude(a.Files)
 }
 
-func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBinding, key secrets.Value, k agent.AccountKey, proxied bool) AccountTest {
+func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBinding, key secrets.Value, k agent.AccountKey, proxied bool) (AccountTest, error) {
 	claude := a.testProgram(acc.Agent)
 	if !proxied {
 		return askClaude(a.Files, ctx, a.programs(), claude, acc, directRoute(acc, key), key, a.clock())
 	}
 	if a.hooks == nil || k.CAPath == "" {
-		return AccountTest{Line: "bento's HTTPS proxy is off in this build: no agent on this account gets its key"}
+		return testFailed("bento's HTTPS proxy is off in this build: no agent on this account gets its key", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
 	binding := a.testBinding()
 	b.proxy, b.test, b.given = true, true, key
@@ -244,10 +252,10 @@ func directRoute(acc core.Account, key secrets.Value) claudeRoute {
 	return r
 }
 
-func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string, acc core.Account, route claudeRoute, key secrets.Value, now time.Time) AccountTest {
+func askClaude(fsys files.FS, ctx context.Context, progs Programs, claude string, acc core.Account, route claudeRoute, key secrets.Value, now time.Time) (AccountTest, error) {
 	dir, err := fsys.MkdirTemp("", "bento-account-test-")
 	if err != nil {
-		return AccountTest{Line: err.Error()}
+		return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
 	defer fsys.RemoveAll(dir)
 	args := []string{"-p", "Reply with exactly the word: ok", "--output-format", "stream-json", "--verbose", "--tools", ""}
@@ -280,7 +288,7 @@ type claudeLimit struct {
 	RateLimitType string `json:"rateLimitType"`
 }
 
-func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secrets.Value, now time.Time) AccountTest {
+func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secrets.Value, now time.Time) (AccountTest, error) {
 	var limit *claudeLimit
 	answered, said, status := false, "", 0
 	for _, line := range strings.Split(out, "\n") {
@@ -311,10 +319,10 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 		}
 	}
 	if limit != nil {
-		return AccountTest{OK: true, Limited: true, Line: limitLine(*limit, now)}
+		return AccountTest{OK: true, Limited: true, Line: limitLine(*limit, now)}, nil
 	}
 	if runErr == nil && answered {
-		return AccountTest{OK: true, Line: "Claude Code answered with it"}
+		return AccountTest{OK: true, Line: "Claude Code answered with it"}, nil
 	}
 	why := firstNonEmpty(said, firstLine(errOut))
 	if why == "" && runErr != nil {
@@ -322,16 +330,23 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 	}
 	why = scrub(why, key)
 	if status == 429 {
-		return AccountTest{OK: true, Limited: true, Line: "Signed in · " + why}
+		return AccountTest{OK: true, Limited: true, Line: "Signed in · " + why}, nil
 	}
 	line := "Claude Code refused it: " + why
+	refused := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderRefused++ }
+	switch status {
+	case 0:
+		refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ }
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ }
+	}
 	if hint, kind := kindHint(acc, key); status == 401 && hint != "" {
 		if !strings.HasSuffix(line, ".") {
 			line += "."
 		}
-		return AccountTest{Line: line + " " + hint, Kind: kind}
+		return AccountTest{Line: line + " " + hint, Kind: kind}, analytics.NewFailure(line, refused)
 	}
-	return AccountTest{Line: line}
+	return testFailed(line, refused)
 }
 
 func kindHint(acc core.Account, key secrets.Value) (string, core.AccountKind) {
@@ -370,7 +385,7 @@ func limitLine(l claudeLimit, now time.Time) string {
 	return line
 }
 
-func askOwnAgent(fsys files.FS, ctx context.Context, progs Programs, acc core.Account, key secrets.Value, testCmd, shell string) AccountTest {
+func askOwnAgent(fsys files.FS, ctx context.Context, progs Programs, acc core.Account, key secrets.Value, testCmd, shell string) (AccountTest, error) {
 	if shell == "" {
 		shell = firstNonEmpty(fsys.Getenv("SHELL"), "/bin/sh")
 	}
@@ -379,9 +394,9 @@ func askOwnAgent(fsys files.FS, ctx context.Context, progs Programs, acc core.Ac
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return AccountTest{Line: scrub(firstLine(string(out)), key)}
+		return testFailed(scrub(firstLine(string(out)), key), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
-	return AccountTest{OK: true, Line: testCmd + " answered"}
+	return AccountTest{OK: true, Line: testCmd + " answered"}, nil
 }
 
 func scrub(s string, key secrets.Value) string {

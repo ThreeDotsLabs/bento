@@ -10,6 +10,7 @@ const (
 	NotFound State = "not-found"
 	TooOld   State = "too-old"
 	NoSignIn State = "no-sign-in"
+	NoAgent  State = "no-agent"
 	Running  State = "running"
 	Exited   State = "exited"
 	Failed   State = "failed"
@@ -17,6 +18,7 @@ const (
 
 type Status struct {
 	Provider                       string
+	Program                        string
 	Account                        string
 	Model                          string
 	ContextUsed                    int

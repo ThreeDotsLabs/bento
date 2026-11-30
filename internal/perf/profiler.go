@@ -17,6 +17,7 @@ type Profiler struct {
 	Dir   string
 	Every time.Duration
 	Keep  int
+	CPU   bool
 }
 
 func DefaultProfileDir(fsys files.FS) string {
@@ -44,6 +45,10 @@ func (p Profiler) Run(ctx context.Context) error {
 }
 
 func (p Profiler) record(ctx context.Context, stamp string) error {
+	if !p.CPU {
+		wait(ctx, p.Every)
+		return nil
+	}
 	f, err := p.Files.Create(filepath.Join(p.Dir, "cpu-"+stamp+".pprof"))
 	if err != nil {
 		return fmt.Errorf("cpu profile: %w", err)
@@ -52,14 +57,18 @@ func (p Profiler) record(ctx context.Context, stamp string) error {
 	if err := pprof.StartCPUProfile(f); err != nil {
 		return fmt.Errorf("cpu profile: %w", err)
 	}
-	t := time.NewTimer(p.Every)
+	wait(ctx, p.Every)
+	pprof.StopCPUProfile()
+	return f.Close()
+}
+
+func wait(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
 	case <-t.C:
 	}
-	pprof.StopCPUProfile()
-	return f.Close()
 }
 
 func (p Profiler) snapshotHeap(stamp string) error {

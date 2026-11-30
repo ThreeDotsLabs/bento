@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -34,6 +36,7 @@ type createRun struct {
 	branch, base          string
 	pr                    int
 	remote, repo          string
+	head, headRepo        string
 	words                 forge.Words
 	asIs                  bool
 	tab                   core.PaneKind
@@ -53,6 +56,7 @@ type createRun struct {
 	settings              worktree.Settings
 	notice                core.ID
 	started               time.Time
+	actor                 analytics.Actor
 	fromWorktree, fromTab core.ID
 	cancelled             bool
 	toTerminal            bool
@@ -198,7 +202,7 @@ func (r *createRun) end(at time.Time, failed bool, name string) {
 }
 
 func (r *createRun) again() core.NewWorktree {
-	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
+	return core.NewWorktree{SpaceID: r.space, Branch: r.branch, Base: r.base, PullRequest: r.pr, Remote: r.remote, Repo: r.repo, Head: r.head, HeadRepo: r.headRepo, Tab: r.tab, Prompt: r.prompt, Images: r.images,
 		Effort: r.effort, Agent: r.pick, Model: r.model, Parent: r.parent, FromDefault: r.fromDefault, Background: r.background, NoTab: r.noTab}
 }
 
@@ -240,7 +244,9 @@ func (a *App) requestCreate(now time.Time, ev core.WorktreeRequested) {
 		return
 	}
 	sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
+	actor := a.actor
 	a.withScript(now, sp, sc, "Creating "+ev.Branch, "", func(now time.Time, run bool) {
+		defer a.acting(actor)()
 		a.createWith(now, ev, run, sc.Text)
 	})
 }
@@ -259,14 +265,14 @@ func (a *App) createWith(now time.Time, ev core.WorktreeRequested, runScript boo
 	settings.RunScript = runScript && settings.OnCreate == asked
 	if err != nil {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + ev.Branch, Body: err.Error(), SpacePath: sp.Path}})
-		a.createFailedFor(ev.SpaceID, ev.Branch, err)
+		a.createFailed(cmp.Or(a.actor, analytics.Bento), ev.SpaceID, ev.Branch, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Worktrees.CreateFailed.Other++ }))
 		return
 	}
 	run := &createRun{
 		space: sp.ID, spaceName: sp.Name, main: ev.MainID, dir: expandHome(a.Files, sp.Path), branch: ev.Branch, base: ev.Base,
-		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, words: a.spaceWords(sp.ID), asIs: ev.Existing,
+		settings: settings, started: now, pr: ev.PullRequest, remote: ev.Remote, repo: ev.Repo, head: ev.Head, headRepo: ev.HeadRepo, words: a.spaceWords(sp.ID), asIs: ev.Existing,
 		tab: ev.Tab, prompt: ev.Prompt, images: ev.Images, effort: ev.Effort, pick: ev.Agent, model: ev.Model, parent: ev.Parent, fromDefault: ev.FromDefault,
-		background: ev.Background, noTab: ev.NoTab,
+		background: ev.Background, noTab: ev.NoTab, actor: cmp.Or(a.actor, analytics.Bento),
 	}
 	cfg, _ := a.agentConfig(sp)
 	run.agentName = cmp.Or(ev.Agent, a.State.AgentTypeOf(cfg.Command).Name())
@@ -322,6 +328,7 @@ func (a *App) createAdd(run *createRun) {
 	tool, dir := a.Worktrees, run.dir
 	opts := worktree.CreateOptions{Branch: run.branch, Base: run.base, Settings: run.settings}
 	pr, remote, fromDefault, noTab, words := run.pr, run.remote, run.fromDefault, run.noTab, run.words
+	head, sameRepo := run.head, core.PRSource{Repo: run.repo, HeadRepo: run.headRepo}.SameRepo()
 	a.background(func() {
 		if fromDefault {
 			base, branch, local := a.defaultBase(ctx, dir)
@@ -365,6 +372,11 @@ func (a *App) createAdd(run *createRun) {
 				return
 			}
 			opts.Base = ref
+			if head != "" && sameRepo {
+				if gitdiff.FetchBranch(ctx, a.gitAt(dir), gitdiff.Target{Remote: remote, Branch: head}) == nil {
+					opts.Upstream = worktree.Upstream{Remote: remote, Branch: head}
+				}
+			}
 			a.createTold(run, func(at time.Time) { run.begin(core.CreateStepAdd, at) })
 		}
 		opts.Existing = worktree.BranchExists(a.gitAt(dir), opts.Branch) || run.asIs && worktree.RemoteWithBranch(a.gitAt(dir), opts.Branch) != ""
@@ -373,7 +385,7 @@ func (a *App) createAdd(run *createRun) {
 			a.post(func() {
 				cancel()
 				run.cancel = nil
-				a.createEnded(a.now(), run, worktree.CreateResult{Err: errors.New(why), Stop: worktree.StopOther, Output: why})
+				a.createEnded(a.now(), run, worktree.CreateResult{Err: analytics.NewFailure(why, func(u *reportpb.Usage) { u.Worktrees.CreateFailed.BranchExists++ }), Stop: worktree.StopOther, Output: why})
 			})
 			return
 		}
@@ -490,9 +502,13 @@ func (a *App) createEnded(now time.Time, run *createRun, res worktree.CreateResu
 			n.Body += " Your words are back in ⌘T N."
 		}
 		a.createDone(now, run, n)
-		a.createFailedFor(run.space, run.branch, fmt.Errorf("creating the worktree failed: %s", lastGitLine(res.Output)))
+		a.createFailed(run.actor, run.space, run.branch, createFailure(fmt.Errorf("creating the worktree failed: %s", lastGitLine(res.Output)), res))
 		return
 	}
+	if byTool(run.actor) {
+		a.Analytics.CountBy(run.actor, func(u *reportpb.Usage) { u.Worktrees.CreatedFrom.ToolCall++ })
+	}
+	a.Analytics.Took(now.Sub(run.started), func(t *reportpb.Timings) *reportpb.Spread { return t.WorktreeCreate })
 	if run.noTab {
 		run.made, run.background = wt, true
 		run.mu.Lock()
@@ -728,11 +744,19 @@ func (a *App) worktreeMade(space core.ID, branch string) {
 	pw.done(errors.New("the worktree is not in the tree once its creation ended"))
 }
 
-func (a *App) createFailedFor(space core.ID, branch string, err error) {
+func (a *App) createFailedFor(space core.ID, branch string, err error) bool {
 	key := createKey(space, branch)
-	if pw, ok := a.conc.worktrees[key]; ok {
+	pw, ok := a.conc.worktrees[key]
+	if ok {
 		delete(a.conc.worktrees, key)
 		pw.done(err)
+	}
+	return ok
+}
+
+func (a *App) createFailed(actor analytics.Actor, space core.ID, branch string, err error) {
+	if !a.createFailedFor(space, branch, err) {
+		a.endedFor(actor, err)
 	}
 }
 
@@ -762,7 +786,9 @@ func (a *App) createInTask(now time.Time, ev core.CreateInTerminalRequested) {
 		return
 	}
 	sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
+	actor := a.actor
 	a.withScript(now, sp, sc, "Creating "+ev.Branch, "", func(now time.Time, run bool) {
+		defer a.acting(actor)()
 		a.createInTaskWith(now, ev, run, sc.Text)
 	})
 }
@@ -779,15 +805,19 @@ func (a *App) createInTaskWith(now time.Time, ev core.CreateInTerminalRequested,
 	}
 	settings.RunScript = runScript && settings.OnCreate == asked
 	dir, branch := expandHome(a.Files, sp.Path), ev.Branch
+	actor := cmp.Or(a.actor, analytics.Bento)
 	if err != nil {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + branch, Body: err.Error(), SpacePath: sp.Path}})
-		a.createFailedFor(ev.SpaceID, branch, err)
+		a.createFailed(actor, ev.SpaceID, branch, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Worktrees.CreateFailed.Other++ }))
 		return
 	}
 	g := a.gitAt(dir)
 	a.background(func() {
 		existing := worktree.BranchExists(g, branch)
-		a.post(func() { a.createInTaskOpen(a.now(), ev, settings, existing) })
+		a.post(func() {
+			defer a.acting(actor)()
+			a.createInTaskOpen(a.now(), ev, settings, existing)
+		})
 	})
 }
 
@@ -797,10 +827,11 @@ func (a *App) createInTaskOpen(now time.Time, ev core.CreateInTerminalRequested,
 		return
 	}
 	dir, branch := expandHome(a.Files, sp.Path), ev.Branch
+	actor := cmp.Or(a.actor, analytics.Bento)
 	cmd, err := a.Worktrees.CreateCommand(dir, worktree.CreateOptions{Branch: branch, Base: ev.Base, Existing: existing, Settings: settings})
 	if err != nil {
 		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + branch, Body: err.Error(), SpacePath: sp.Path}})
-		a.createFailedFor(ev.SpaceID, branch, err)
+		a.createFailed(actor, ev.SpaceID, branch, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Worktrees.CreateFailed.Other++ }))
 		return
 	}
 	if place, perr := worktree.Place(settings.Home, dir, settings.Path, branch); perr == nil {
@@ -814,7 +845,7 @@ func (a *App) createInTaskOpen(now time.Time, ev core.CreateInTerminalRequested,
 		})
 	}, nil)
 	a.onTaskFailure(task, func(code int) {
-		a.createFailedFor(ev.SpaceID, branch, fmt.Errorf("creating the worktree failed (exit code %d); its tab shows why", code))
+		a.createFailed(actor, ev.SpaceID, branch, analytics.WrapFailure(fmt.Errorf("creating the worktree failed (exit code %d); its tab shows why", code), func(u *reportpb.Usage) { u.Worktrees.CreateFailed.Other++ }))
 	})
 }
 

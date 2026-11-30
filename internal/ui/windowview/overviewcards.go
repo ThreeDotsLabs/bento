@@ -966,7 +966,8 @@ func (u *WindowView) tileCardWords(s *OvShown) (string, bool) {
 				what = "checks failed"
 			}
 		}
-		return "PR #" + uiview.Itoa(p.Need.Number) + " · " + what, true
+		w := p.Need.PRWords
+		return w.Short() + " " + w.Ref(p.Need.Number) + " · " + what, true
 	}
 	return "", false
 }

@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -24,6 +25,7 @@ func (u *UI) reopenClosedTab() {
 	case removed:
 		u.sink.Push(core.UndoRemove{ID: r.Worktree.ID})
 	default:
+		u.CountUse(func(c *reportpb.Usage) { c.Tabs.Reopened++ })
 		u.sink.Push(core.ReopenTab{ID: tab.TabID})
 	}
 }

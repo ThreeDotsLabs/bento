@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -20,6 +21,8 @@ const maxRunning = 3
 type startTrack struct {
 	polling bool
 	next    time.Time
+	actor   analytics.Actor
+	restart bool
 }
 
 func (a *App) setStart(now time.Time, paneID core.ID, st core.AgentStart) {
@@ -47,6 +50,7 @@ func (a *App) startOf(paneID core.ID) (core.AgentStart, bool) {
 func (a *App) queueStart(now time.Time, paneID core.ID, wake bool) {
 	steps := []core.StartStep{{Name: core.StepWaiting, State: core.StepNow, Began: now}}
 	a.setStart(now, paneID, core.AgentStart{Began: now, Resume: true, Wake: wake, Steps: append(steps, a.tailPlan(paneID, true)...)})
+	a.startAsker(paneID, false)
 }
 
 func (a *App) tailPlan(paneID core.ID, resume bool) []core.StartStep {
@@ -74,6 +78,7 @@ func openingName(resume bool) string {
 }
 
 func (a *App) noteQueue(now time.Time) {
+	free := a.placesFree(now)
 	for i, id := range a.boot.queue {
 		st, ok := a.startOf(id)
 		if !ok || !st.Waiting() {
@@ -85,11 +90,13 @@ func (a *App) noteQueue(now time.Time) {
 		} else {
 			detail += fmt.Sprintf(" · %d ahead of this one", i)
 		}
-		if st.Steps[0].Detail == detail {
+		held := st.Held || i >= free
+		if st.Steps[0].Detail == detail && st.Held == held {
 			continue
 		}
 		st.Steps = slices.Clone(st.Steps)
 		st.Steps[0].Detail = detail
+		st.Held = held
 		a.setStart(now, id, st)
 	}
 }
@@ -118,15 +125,20 @@ func (a *App) beginStart(now time.Time, paneID core.ID, resume bool) {
 	if !ok {
 		return
 	}
-	if st.Waiting() {
+	goesOn := st.Active()
+	switch {
+	case st.Waiting() && st.Held:
 		st.Steps = []core.StartStep{st.Steps[0]}
 		st.Steps[0].State, st.Steps[0].Took = core.StepDone, now.Sub(st.Steps[0].Began)
-	} else {
+	case st.Waiting():
+		st.Steps = nil
+	default:
 		st = core.AgentStart{Began: now}
 	}
 	st.Steps = append(st.Steps, a.tailPlan(paneID, resume)...)
 	st.Resume, st.Running = resume, nil
 	a.setStart(now, paneID, st)
+	a.startAsker(paneID, goesOn)
 }
 
 func (a *App) startStep(now time.Time, paneID core.ID, name, detail string) {
@@ -228,6 +240,7 @@ func (a *App) tickStarts(now time.Time) {
 		}
 		s := a.sessions[id]
 		if s != nil && s.shown() {
+			a.agentUp(now, p)
 			a.endStart(now, id)
 			a.startDrawn(id)
 			a.forgetScreen(id)

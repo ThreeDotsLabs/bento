@@ -340,12 +340,12 @@ func (u *UI) PaneMenu(pane core.Pane) []menus.MenuItem {
 	return []menus.MenuItem{
 		menus.Separator(),
 		{Id: "pane-split", Label: "Split", Sub: []menus.MenuItem{
-			{Id: "pane-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Action: split(core.SplitH, core.PaneShell)},
-			{Id: "pane-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Action: split(core.SplitV, core.PaneShell)},
+			{Id: "pane-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Of: keymap.SplitRight, Action: split(core.SplitH, core.PaneShell)},
+			{Id: "pane-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Of: keymap.SplitDown, Action: split(core.SplitV, core.PaneShell)},
 			{Id: "pane-split-right-agent", Label: "Split Right with Agent", Action: split(core.SplitH, core.PaneAgent)},
 			{Id: "pane-split-down-agent", Label: "Split Down with Agent", Action: split(core.SplitV, core.PaneAgent)},
 		}},
-		{Id: "pane-zoom", Label: zoom, Hint: u.Hint(keymap.ZoomPane), Disabled: len(tab.Panes) < 2, Action: func() {
+		{Id: "pane-zoom", Label: zoom, Hint: u.Hint(keymap.ZoomPane), Of: keymap.ZoomPane, Disabled: len(tab.Panes) < 2, Action: func() {
 			u.sink.Push(core.FocusPane{PaneID: pane.ID})
 			u.sink.Push(core.ToggleZoom{TabID: tab.ID})
 		}},

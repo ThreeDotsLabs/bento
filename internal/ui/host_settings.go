@@ -137,6 +137,8 @@ func (u *UI) SettingsLangStatus(wt core.ID, path string) lang.Status {
 
 func (u *UI) InstallLangServer(langID string) { u.LangSrc.InstallServer(langID) }
 
+func (u *UI) CheckLangServer(langID string) { u.LangSrc.CheckServer(langID) }
+
 var toolSections = []rowSection{
 	{name: "source", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine { return settingsview.ToolSourceLines(x) }},
 	{name: "reach", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine { return u.ToolReachLines(x) }},

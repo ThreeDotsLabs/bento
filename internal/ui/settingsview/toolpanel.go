@@ -601,9 +601,13 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 		oldFT, from = pn.moved.Was, pn.moved.Was.Version
 	}
 	var res ToolResolve
+	here := pn.kind == panelUpdate && len(pn.ft.Files) == 0
 	if pn.kind == panelUpdate {
 		from, to = pn.ft.Version, pn.entry.Newer
 		oldFT = pn.ft
+		if here {
+			from, oldFT = pn.entry.Version, pn.entry.Frozen()
+		}
 		res = u.ToolsSrc.ResolveTool(pn.name, pn.ft.Backend, to)
 		if _, pick := tools.Find(pn.name); pick {
 			res = u.ToolsSrc.ResolveTool(pn.name, "", to)
@@ -642,9 +646,19 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 	if taken {
 		switch {
 		case pn.kind == panelUpdate && len(newFT.Files) > 0:
-			f.Sb.Toolchains = withTool(f.Sb.Toolchains, pn.name, to)
+			spec := f.Sb.Toolchains[pn.name]
+			if s, err := tools.ParseSpec(spec); err != nil || s.Kind == tools.Exact {
+				spec = to
+			}
 			nf := newFT
-			nf.For = to
+			nf.For = spec
+			if here && spec == f.Sb.Toolchains[pn.name] {
+				u.ToolsSrc.UpdateHere(p.Sp.ID, pn.name, nf)
+				u.Settings.Win.nextWhat = toolTitle(pn.name) + " " + from + " → " + to + " on this Mac: new agents get it"
+				u.CloseToolsPanel()
+				return layout.Dimensions{}
+			}
+			f.Sb.Toolchains = withTool(f.Sb.Toolchains, pn.name, spec)
 			f.Sb.Frozen = withFrozen(f.Sb.Frozen, pn.name, &nf)
 			u.Settings.Win.nextWhat = toolTitle(pn.name) + " " + from + " → " + to + ", its new hashes in space.yml, for " + whoOf(p.D.SaveFor().Project)
 			u.CloseToolsPanel()
@@ -665,6 +679,13 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 	title := "Update " + pn.name + " " + from + " → " + to
 	where := "bento's daily check found a newer release. Nothing changes until you press Update."
 	foot := "Update writes " + to + " and its new hashes to space.yml"
+	if here {
+		foot = "Update gives new agents on this Mac " + to + "; space.yml stays as it is"
+	}
+	if pn.kind == panelUpdate && pn.entry.Rebuilt {
+		title = "Update " + pn.name + " " + to + ", rebuilt"
+		where = "The same version, built again: new files. Nothing changes until you press Update."
+	}
 	keepWord, takeWord := "Not Now", "Update to "+to
 	if pn.kind == panelHeld {
 		title = pn.name + " " + from + " → " + to + " lowers trust: " + pn.held.Why
@@ -750,6 +771,17 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 			{ID: "proof", Kind: "Proof", Value: cell(newS, newFT, "checked"), Aside: same("checked", "same proof")},
 			{ID: "was", Kind: "Was", Value: from + " · " + cell(oldS, oldFT, "released"), Sub: cell(oldS, oldFT, "checked")},
 		},
+	}
+	notesURL := ""
+	if pn.kind != panelHeld && !(pn.kind == panelUpdate && pn.entry.Rebuilt) {
+		notesURL = tools.NotesURL(pn.name, to, newFT)
+	}
+	notes := u.Settings.Win.Sp.Click("compare:row:changes:aside")
+	if notes.Clicked(gtx) && notesURL != "" {
+		u.Sink().Push(core.OpenURL{URL: notesURL})
+	}
+	if notesURL != "" {
+		a.Rows = append(a.Rows, asksheet.Row{ID: "changes", Kind: "Changes", Value: toolTitle(pn.name) + " " + to, Aside: "release notes ↗", AsideClick: notes})
 	}
 	for _, pl := range tools.Platforms {
 		fa, okA := oldFT.Files[string(pl)]

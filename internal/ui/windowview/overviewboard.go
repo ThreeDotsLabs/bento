@@ -2240,10 +2240,10 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 	items := []menus.MenuItem{
 		{Id: "overview-open", Label: "Open", Hint: "return", Action: func() { v.Open(u, id) }},
 		{Id: "overview-look", Label: "Quick Look", Hint: "space", Action: func() { v.Look.toggle(u, v, id) }},
-		{Id: "overview-open-tab", Label: "Open Its Tab", Hint: u.Hint(keymap.OverviewOpenTab), Action: func() { v.openTab(u, id) }},
+		{Id: "overview-open-tab", Label: "Open Its Tab", Hint: u.Hint(keymap.OverviewOpenTab), Of: keymap.OverviewOpenTab, Action: func() { v.openTab(u, id) }},
 		menus.Separator(),
 		{Id: "overview-pin-digit", Label: "Pin to Digit", Sub: b.digitMenu(u, v, id)},
-		{Id: "overview-hide", Label: "Hide", Hint: u.Hint(keymap.OverviewHide), Action: func() { b.hide(u, id) }},
+		{Id: "overview-hide", Label: "Hide", Hint: u.Hint(keymap.OverviewHide), Of: keymap.OverviewHide, Action: func() { b.hide(u, id) }},
 	}
 	if u.ovSeveralSpaces() {
 		sp := s.Space
@@ -2260,12 +2260,12 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 				u.WakeAt(u.Now())
 			}},
 			menus.Separator(),
-			menus.MenuItem{Id: "overview-close", Label: "Close", Hint: u.Hint(keymap.OverviewClose), Action: func() { v.closeAgent(u, id) }},
+			menus.MenuItem{Id: "overview-close", Label: "Close", Hint: u.Hint(keymap.OverviewClose), Of: keymap.OverviewClose, Action: func() { v.closeAgent(u, id) }},
 		)
 	}
 	items = append(items, menus.Separator())
 	if canDone(u, s) {
-		items = append(items, menus.MenuItem{Id: "overview-done", Label: "Done", Hint: u.Hint(keymap.OverviewDone), Action: func() { v.Deck.doneWith(u, v, id) }})
+		items = append(items, menus.MenuItem{Id: "overview-done", Label: "Done", Hint: u.Hint(keymap.OverviewDone), Of: keymap.OverviewDone, Action: func() { v.Deck.doneWith(u, v, id) }})
 	}
 	ag := *s.Agent
 	group := u.AgentGroup(ag, AgentAt{

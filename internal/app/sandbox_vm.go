@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -57,7 +59,7 @@ func (a *App) vmAction(spaceID core.ID, doing string, f func(ctx context.Context
 	})
 }
 
-var errNoLima = errors.New("the Private VM needs Lima, which isn't installed: brew install lima")
+var errNoLima = analytics.NewFailure("the Private VM needs Lima, which isn't installed: brew install lima", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.LimaNotInstalled++ })
 
 func (a *App) lima(det detect.Detection) vm.Lima {
 	run := a.Sandbox.VM

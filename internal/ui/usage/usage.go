@@ -43,7 +43,7 @@ func UsageColour(level core.UsageLevel) color.NRGBA {
 
 func (u *Usage) LayoutUsageView(v *UsageView, gtx layout.Context, narrow bool) layout.Dimensions {
 	prefs := u.State().Settings.UsagePrefs()
-	if !prefs.Show {
+	if !prefs.Show || u.usageKind() == "" {
 		return layout.Dimensions{}
 	}
 	acc, us, named := u.usageInView()
@@ -417,29 +417,72 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 		accID = core.TerminalAccountID(core.AgentClaude)
 	}
 	if weekly, ok := us.TightestWeekly(); ok {
-		if shares := u.State().Usage.SharesOf(accID, weekly); len(shares) > 0 {
+		var agents []core.UsageShare
+		for _, sh := range u.State().Usage.SharesOf(accID, weekly) {
+			if sh.AgentID != "" && len(agents) < 6 {
+				agents = append(agents, sh)
+			}
+		}
+		from := u.popupFrom(accID, weekly, now)
+		if len(agents) > 0 || len(from) > 0 {
 			children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)), section("This week by agent · "+sharesSplit))
-			for i, sh := range shares {
-				if i >= 6 {
-					break
-				}
-				name, where := sh.Title, u.usageWhere(sh)
-				c := theme.Text
-				if sh.AgentID == "" {
-					name, where, c = "other (chats, outside the app)", "", theme.TextDim
-				}
-				children = append(children, row(func(gtx layout.Context) layout.Dimensions {
+		}
+		line := func(name, where string, c color.NRGBA, indent unit.Dp, pct float64) layout.FlexChild {
+			return row(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, c, name).Layout),
 						kit.Hspace(8),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where).Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where)
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
 					)
-				}, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("~%d%%", int(sh.Percent+0.5))).Layout))
+				})
+			}, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sharePercentAbout(pct)).Layout)
+		}
+		for _, sh := range agents {
+			children = append(children, line(sh.Title, u.usageWhere(sh), theme.Text, 0, sh.Percent))
+		}
+		for _, r := range from {
+			c, indent := theme.Text, unit.Dp(0)
+			switch r.Kind {
+			case fromLegacy:
+				c = theme.TextDim
+			case fromSource:
+				indent = popupSourceIndent
 			}
+			children = append(children, line(r.Label, r.Sub, c, indent, r.Part))
 		}
 	}
 	children = append(children, kit.Vspace(6))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+const popupSourceIndent unit.Dp = 12
+
+func sharePercentAbout(pct float64) string { return fmt.Sprintf("~%d%%", int(pct+0.5)) }
+
+func (u *Usage) popupFrom(account core.ID, week core.UsageLimit, now time.Time) []fromRow {
+	s := u.State()
+	c := &u.split
+	if c.rev != s.UsageTabRev || c.account != account || c.limit != week.Key() || !c.end.Equal(week.ResetsAt) {
+		end := week.ResetsAt
+		*c = popupSplit{rev: s.UsageTabRev, account: account, limit: week.Key(), end: end,
+			split: core.SplitUsageWeek(s.UsageHours(account, end.Add(-usageWeekLength), end), week.Key(), end)}
+	}
+	acc, ok := s.Account(account)
+	if !ok {
+		acc = core.Account{ID: account}
+	}
+	var out []fromRow
+	for _, r := range fromRows(s.UsageFrom(account, week, c.split, now), fromWordsOf(s, acc, now)) {
+		if sharePercentAbout(r.Part) != "~0%" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 func (u *Usage) usageWhere(sh core.UsageShare) string {
@@ -610,10 +653,14 @@ func (u *Usage) WorktreeTooltip(gtx layout.Context, sp core.Space, wt core.Workt
 }
 
 func (u *Usage) usageProviderName() string {
-	if u.usageKind() == core.AgentCodex {
+	switch k := u.usageKind(); k {
+	case core.AgentCodex:
 		return "Codex"
+	case core.AgentClaude:
+		return "Claude"
+	default:
+		return u.State().AgentTypeName(k)
 	}
-	return "Claude"
 }
 
 var usageTabEntries = []uiview.SwitcherEntry{

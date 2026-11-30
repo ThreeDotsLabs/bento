@@ -30,6 +30,7 @@ type Result struct {
 	UndoID     string
 	Mark       ResultMark
 	What, Line string
+	LineWords  layout.Widget
 	Next       []Action
 	Undo       bool
 	UndoFor    string
@@ -90,7 +91,11 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 		}
 		rows := []layout.FlexChild{layout.Rigid(m.Area(r.ID+":what", what))}
 		if r.Line != "" {
-			rows = append(rows, kit.Vspace(1), layout.Rigid(m.Area(r.ID+":line", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))))
+			line := m.Area(r.ID+":line", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
+			if r.LineWords != nil {
+				line = r.LineWords
+			}
+			rows = append(rows, kit.Vspace(1), layout.Rigid(line))
 		}
 		if r.Drains {
 			rows = append(rows, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -169,6 +174,14 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 			}),
 			kit.Vspace(6),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad }),
+		), press
+	}
+	if r.Small {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(mark),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return kit.WordsThen(gtx, 4, words, func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad })
+			}),
 		), press
 	}
 	dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

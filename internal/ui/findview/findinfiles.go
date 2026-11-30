@@ -15,6 +15,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
@@ -234,6 +235,7 @@ func (u *FindView) findOpen(m grep.Match, pin bool) {
 			}
 		}
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.SearchResult++ })
 	u.PushCmd(core.OpenFile{WorktreeID: target, Path: p, Line: m.Line, Col: m.Col, Pin: pin})
 	u.SetFocusArea(uiview.AreaPane)
 	u.SetRefocus()

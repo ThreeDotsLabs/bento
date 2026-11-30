@@ -41,7 +41,7 @@ func (u *ShipView) SheetTitle(card core.ApprovalCard, overview bool) (string, bo
 	if overview {
 		who = ""
 	}
-	return u.State().CardSentence(card, who, u.cardLogin())
+	return u.State().CardSentence(card, who, u.cardLogin(card))
 }
 
 func (u *ShipView) sentenced(card core.ApprovalCard) bool {
@@ -66,11 +66,19 @@ func (u *ShipView) cardWho(card core.ApprovalCard) string {
 	return "The agent"
 }
 
-func (u *ShipView) cardLogin() string {
-	if u.Pulls() == nil {
-		return ""
+func (u *ShipView) cardLogin(card core.ApprovalCard) string {
+	login, site := "", ""
+	for _, it := range card.Items {
+		if it.Off || it.Kind.LeavesApp() == "" {
+			continue
+		}
+		s := u.hostOfItem(it).Words.Site
+		if site != "" && s != site {
+			return ""
+		}
+		site, login = s, u.itemAuth(it).Login
 	}
-	return u.Pulls().GitHubAuth().Login
+	return login
 }
 
 func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, o CardSheetOpts, well layout.Widget) layout.Dimensions {
@@ -86,6 +94,9 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 	a := asksheet.Ask{ID: o.ID, TitleID: titleID, Title: title, Caution: caution, Reason: card.Reason(), Deaf: o.Deaf, Lit: o.Lit, Well: well,
 		Dots: w.dots[:0], More: w.more[:0]}
 	behind := newer.ID != ""
+	if len(card.ChangedAfter) > 0 && card.Open() {
+		a.Warn = ChangedAfterLine(card)
+	}
 	var no string
 	for _, b := range foot {
 		switch {

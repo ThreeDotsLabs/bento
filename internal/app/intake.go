@@ -188,7 +188,7 @@ type linkedPROut struct {
 
 type githubOff struct {
 	SignedIn  bool   `json:"signed_in"`
-	Supported bool   `json:"github_supported"`
+	Supported bool   `json:"host_supported"`
 	Fact      string `json:"fact"`
 }
 
@@ -316,8 +316,9 @@ type candidateOut struct {
 
 type findOut struct {
 	Repo          string         `json:"repo"`
-	Host          string         `json:"host,omitempty"`
-	Supported     bool           `json:"github_supported"`
+	Host          string         `json:"host"`
+	Site          string         `json:"site"`
+	Supported     bool           `json:"host_supported"`
 	SignedIn      bool           `json:"signed_in"`
 	Viewer        string         `json:"you,omitempty"`
 	IsFork        bool           `json:"is_fork,omitempty"`
@@ -415,13 +416,12 @@ func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge
 	if a.otherHost(target.Host) {
 		tok = a.tokenFor(target.Host)
 	}
-	out := findOut{Repo: target.String(), Supported: a.readsPulls(target.Host), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
+	out := findOut{Repo: target.String(), Host: target.Host, Site: a.repoWords(target).Site, Supported: a.readsPulls(target.Host), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
 	facts := &repoFacts{reads: a.readsPulls}
 	if out.Supported && tok != "" {
 		facts.c = a.hostClient(target, tok)
 	}
 	if !out.Supported {
-		out.Host = target.Host
 		out.Facts = append(out.Facts, notSupported(target.Host).Fact)
 	} else if tok == "" {
 		site := a.providerFor(target.Host).View().Words.Site

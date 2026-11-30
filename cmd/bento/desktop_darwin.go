@@ -6,6 +6,7 @@ import (
 	"syscall"
 
 	"github.com/ThreeDotsLabs/bento/internal/app"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/pasteboard"
 )
 
@@ -27,6 +28,8 @@ func (macDesktop) openInEditor(path string) *exec.Cmd { return exec.Command("ope
 
 func (macDesktop) reveal(path string) *exec.Cmd { return exec.Command("open", "-R", path) }
 
+func (macDesktop) fileManager() string { return "Finder" }
+
 func (macDesktop) notificationSettings() (*exec.Cmd, error) {
 	return exec.Command("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension"), nil
 }
@@ -36,5 +39,7 @@ func (macDesktop) containerGateways() []string { return nil }
 func (macDesktop) receiverSocket() (net.Listener, error) { return nil, nil }
 
 func (macDesktop) pasteboard() app.Pasteboard { return pasteboard.Mac{} }
+
+func (macDesktop) picker() filepick.Picker { return filepick.System() }
 
 func (macDesktop) register(string) error { return nil }

@@ -17,6 +17,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -50,6 +51,7 @@ type MenuItem struct {
 	Disabled   bool
 	Danger     bool
 	Action     func()
+	Of         keymap.Action
 	Sub        []MenuItem
 	Ticked     bool
 	TickSlot   bool
@@ -355,6 +357,9 @@ func (m *Menu) keep(pos, size image.Point) image.Point {
 func (m *Menu) rows(gtx layout.Context, u *Menus, build func() []MenuItem) []MenuItem {
 	items := build()
 	m.items = items
+	if m.sel >= 0 && m.sel < len(items) && (items[m.sel].Label == "" || items[m.sel].Disabled) {
+		m.moveIn(items, &m.sel, +1)
+	}
 	if text := m.FilterText(); m.FilterHint != "" && text != m.filterWas {
 		m.filterWas, m.sel = text, -1
 		if text != "" {
@@ -434,7 +439,7 @@ func (m *Menu) update(u *Menus, gtx layout.Context, items []MenuItem) {
 			continue
 		}
 		if m.clicks[i].Clicked(gtx) || (m.activate && i == m.sel) {
-			m.run(it)
+			m.run(u, it)
 		}
 	}
 	if m.open < 0 {
@@ -452,7 +457,7 @@ func (m *Menu) update(u *Menus, gtx layout.Context, items []MenuItem) {
 			m.subSel = j
 		}
 		if m.subClicks[j].Clicked(gtx) || (m.subActivate && j == m.subSel) {
-			m.run(it)
+			m.run(u, it)
 		}
 	}
 }
@@ -496,9 +501,12 @@ func (m *Menu) openSub(items []MenuItem, i int, keyboard bool) {
 	}
 }
 
-func (m *Menu) run(it MenuItem) {
+func (m *Menu) run(u *Menus, it MenuItem) {
 	if it.Action != nil {
 		it.Action()
+	}
+	if it.Of != "" {
+		u.ChoseAction(it.Of)
 	}
 	if it.Stays {
 		m.Area.holdRelease = true

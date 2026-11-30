@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type closeUndoKey struct {
@@ -106,6 +108,10 @@ func (u *UI) isUndoCloseFilter(f key.Filter) bool {
 }
 
 func (u *UI) undoCloseKey(now time.Time) {
+	if _, ok := u.spacesUndoFirst(now); ok {
+		u.UndoSpacesMove()
+		return
+	}
 	n, ok := u.closeUndoNotice(now)
 	if !ok || !u.closeUndoArmed(n) {
 		return
@@ -151,6 +157,9 @@ func (u *UI) EditUndoMenu() (title string, shown, enabled bool) {
 	if u.OverviewOpen() {
 		return u.OverviewUndoMenu()
 	}
+	if name, ok := u.spacesUndoFirst(u.now); ok {
+		return "Undo " + name, true, true
+	}
 	if n, ok := u.closeUndoNotice(u.now); ok && u.closeUndoArmed(n) {
 		return closeUndoMenuTitle(n), true, true
 	}
@@ -163,6 +172,27 @@ func (u *UI) EditUndo() {
 		return
 	}
 	u.closeUndo.menu = true
+}
+
+func (u *UI) spacesUndoArmed() bool {
+	name, _ := u.SpacesUndoNext()
+	return name != "" && u.focusArea == uiview.AreaSpaces && !u.OverviewOpen()
+}
+
+func (u *UI) spacesUndoFirst(now time.Time) (string, bool) {
+	if u.focusArea != uiview.AreaSpaces || u.OverviewOpen() || u.Modal() != "" {
+		return "", false
+	}
+	name, notices := u.SpacesUndoNext()
+	if name == "" {
+		return "", false
+	}
+	if n, ok := u.closeUndoNotice(now); ok && u.closeUndoArmed(n) {
+		if i := slices.IndexFunc(u.state.Notices, func(x core.Notice) bool { return x.ID == n.ID }); i >= notices {
+			return "", false
+		}
+	}
+	return name, true
 }
 
 func (u *UI) followMenuUndoClose(now time.Time) {

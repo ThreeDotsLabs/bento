@@ -4,6 +4,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 type Output struct {
@@ -28,7 +30,7 @@ const Every = 300 * time.Millisecond
 
 func Watch(wake func()) *Watcher {
 	w := &Watcher{stop: make(chan struct{}), poke: make(chan struct{}, 1), wake: wake}
-	go w.run()
+	crash.Go("reading the sound output", w.run)
 	return w
 }
 

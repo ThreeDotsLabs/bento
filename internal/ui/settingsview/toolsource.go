@@ -12,7 +12,8 @@ type ToolsSource interface {
 	ToolVersions(name, backend string) VersionsRead
 	ToolSource(name string, ft core.FrozenTool) SourceRead
 	PackageSource(name, snapshot string, p core.FrozenPackage) SourceRead
-	WriteFrozen(spaceID core.ID)
+	WriteFrozen(spaceID core.ID, tool string)
+	UpdateHere(spaceID core.ID, tool string, ft core.FrozenTool)
 	OwnRelease(repo, tag string) OwnReleaseRead
 	OwnAddress(addr string) OwnAddressRead
 	OwnFiles(req OwnFilesRequest) OwnFilesRead

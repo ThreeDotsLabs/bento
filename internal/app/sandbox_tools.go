@@ -104,25 +104,14 @@ func (a *App) spaceToolLock(ctx context.Context, spaceID core.ID, sb core.Sandbo
 			}
 			return nil, err
 		}
-		resolved, changes, problems := tools.Refresh(ctx, src, base, wanted, now)
-		frozen := frozenNames(sb, wanted)
-		write, checkHeld, lock := tools.SortCheck(base, resolved, frozen)
-		lock = a.ownNewer(ctx, lock, now)
+		resolved, problems := tools.Refresh(ctx, src, base, wanted, now)
+		lock := a.ownNewer(ctx, resolved.WithoutRebuilds(frozenNames(sb, wanted)), now)
 		locks.Set(string(spaceID), lock)
 		if err := locks.Save(); err != nil {
 			problems["lock"] = "bento's lock wasn't written: " + err.Error()
 		}
-		if len(write) > 0 {
-			if err := a.writeFrozen(spaceID, lock, write); err != nil {
-				problems["frozen"] = "space.yml wasn't written: " + err.Error()
-			}
-		}
 		a.noteToolProblems(spaceID, problems)
-		a.noteHeld(spaceID, teamHeld, checkHeld)
-		moved := slices.DeleteFunc(changes, func(c tools.Change) bool { return frozen[c.Tool] })
-		if len(moved) > 0 {
-			a.post(func() { a.toolsMoved(spaceID, moved) })
-		}
+		a.noteHeld(spaceID, teamHeld)
 		for _, name := range sortedKeys(wanted) {
 			if _, ok := lock[name]; !ok {
 				return lock, fmt.Errorf("tools.%s: %s", name, problems[name])
@@ -131,6 +120,11 @@ func (a *App) spaceToolLock(ctx context.Context, spaceID core.ID, sb core.Sandbo
 		return lock, nil
 	})
 	return pick(lock, wanted), err
+}
+
+func frozenDiffers(sb core.Sandbox, differs []tools.Differ) []tools.Differ {
+	frozen := frozenNames(sb, sb.Toolchains)
+	return slices.DeleteFunc(differs, func(d tools.Differ) bool { return !frozen[d.Tool] })
 }
 
 func frozenNames(sb core.Sandbox, wanted map[string]string) map[string]bool {
@@ -217,37 +211,12 @@ func (a *App) noteHeld(spaceID core.ID, lists ...[]tools.Held) {
 	if t.held == nil {
 		t.held = map[core.ID][]tools.Held{}
 	}
-	same := slices.Equal(t.held[spaceID], all)
 	if len(all) == 0 {
 		delete(t.held, spaceID)
 	} else {
 		t.held[spaceID] = all
 	}
 	t.mu.Unlock()
-	if same || len(all) == 0 {
-		return
-	}
-	a.post(func() { a.toolsHeld(spaceID, all) })
-}
-
-func (a *App) toolsHeld(spaceID core.ID, held []tools.Held) {
-	sp, ok := a.State.Space(spaceID)
-	if !ok {
-		return
-	}
-	var lines []string
-	for _, h := range held {
-		title := h.Tool
-		if t, ok := tools.Find(h.Tool); ok {
-			title = t.Title
-		}
-		lines = append(lines, title+" "+h.From+" → "+h.To+": "+h.Why)
-	}
-	a.apply(a.clock(), core.AddNotice{Notice: core.Notice{
-		Title:     sp.Name + ": trust lowered, waiting for you",
-		Body:      strings.Join(lines, "\n") + "\nAgents keep the files they had until you look, on Image and tools.",
-		SpacePath: sp.Path,
-	}})
 }
 
 func toolsDue(lock tools.Lock, wanted map[string]string, now time.Time) bool {
@@ -294,29 +263,6 @@ func (a *App) noteToolProblems(spaceID core.ID, problems map[string]string) {
 		return
 	}
 	t.problems[spaceID] = problems
-}
-
-func (a *App) toolsMoved(spaceID core.ID, changes []tools.Change) {
-	sp, ok := a.State.Space(spaceID)
-	if !ok {
-		return
-	}
-	var lines []string
-	for _, c := range changes {
-		title := c.Tool
-		if t, ok := tools.Find(c.Tool); ok {
-			title = t.Title
-		}
-		lines = append(lines, title+" "+c.From+" → "+c.To)
-	}
-	now := a.clock()
-	a.apply(now, core.AddNotice{Notice: core.Notice{
-		Title:     sp.Name + ": newer tools for new agents",
-		Body:      strings.Join(lines, "\n") + "\nRunning agents keep theirs, and are told. Pin a version on Image and tools to keep it.",
-		SpacePath: sp.Path, Info: true,
-	}})
-	a.apply(now, core.TellSpaceAgents{SpaceID: sp.ID, At: now,
-		Text: "A note from bento: a daily check moved this space's tools for new agents (" + strings.Join(lines, ", ") + "). You keep the versions you started with until you're restarted."})
 }
 
 func (a *App) storeHas(store, toolAt string) bool {
@@ -411,7 +357,7 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 		}
 		missing, differs := tools.ParseProbe(out, lock, plat)
 		missing = slices.DeleteFunc(missing, func(n string) bool { return !slices.Contains(unsure, n) })
-		if len(differs) > 0 {
+		if differs = frozenDiffers(s.sb, differs); len(differs) > 0 {
 			return "", nil, nil, differs[0]
 		}
 		if len(missing) > 0 {
@@ -476,7 +422,7 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 	store = a.macToolsStore()
 	names := lock.Names()
 	missing, differs := tools.StoreCheck(a.Files, store, lock, names, tools.MacArm64)
-	if len(differs) > 0 {
+	if differs = frozenDiffers(s.sb, differs); len(differs) > 0 {
 		return nil, nil, "", differs[0]
 	}
 	if len(missing) > 0 {

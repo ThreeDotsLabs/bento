@@ -14,6 +14,7 @@ type AgentStart struct {
 	Began   time.Time
 	Resume  bool
 	Wake    bool
+	Held    bool
 	Steps   []StartStep
 	Running []RunningLine
 }
@@ -26,7 +27,7 @@ type RunningLine struct {
 func (s AgentStart) Active() bool { return !s.Began.IsZero() }
 
 func (s AgentStart) endedAt(now time.Time) AgentStart {
-	out := AgentStart{Began: s.Began, Resume: s.Resume, Wake: s.Wake, Steps: make([]StartStep, 0, len(s.Steps))}
+	out := AgentStart{Began: s.Began, Resume: s.Resume, Wake: s.Wake, Held: s.Held, Steps: make([]StartStep, 0, len(s.Steps))}
 	for _, st := range s.Steps {
 		switch st.State {
 		case StepTodo:
@@ -60,6 +61,8 @@ func (s AgentStart) Waiting() bool {
 	}
 	return false
 }
+
+func (s AgentStart) WaitsItsTurn() bool { return s.Held && s.Waiting() }
 
 func (s AgentStart) Now() (StartStep, bool) {
 	for _, st := range s.Steps {

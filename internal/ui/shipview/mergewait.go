@@ -38,7 +38,7 @@ func MergeWaitTip(w core.MergeRemoval) string {
 }
 
 func (u *ShipView) RemoveWhenMergedItem(sp core.Space, wt core.Worktree) menus.MenuItem {
-	item := menus.MenuItem{Id: "remove-when-merged", Label: "Remove When Merged", Hint: u.Hint(keymap.RemoveWhenMerged)}
+	item := menus.MenuItem{Id: "remove-when-merged", Label: "Remove When Merged", Hint: u.Hint(keymap.RemoveWhenMerged), Of: keymap.RemoveWhenMerged}
 	var pr forge.PR
 	ok := false
 	if u.Pulls() != nil {

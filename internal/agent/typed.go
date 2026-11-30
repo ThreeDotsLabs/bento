@@ -23,7 +23,11 @@ import (
 
 const TypedPath = "/typed"
 
+var TypedAgents = []string{"claude", "codex", "opencode"}
+
 const TypedWait = 40 * time.Second
+
+var ErrTypedLate = errors.New("bento couldn't start it in time")
 
 type TypedRequest struct {
 	Agent string   `json:"agent"`
@@ -50,6 +54,9 @@ var (
 
 func TypedSession(agent string, args []string) bool {
 	switch agent {
+	case "opencode":
+		_, ok := ParseTypedOpencode(args)
+		return ok
 	case "claude":
 		for _, a := range args {
 			switch a {
@@ -106,6 +113,17 @@ type TypedRun struct {
 	Client  *http.Client
 	Stderr  io.Writer
 	ByHand  func(env []string) bool
+	Wait    time.Duration
+}
+
+func (run TypedRun) wait(agent string) time.Duration {
+	switch {
+	case run.Wait > 0:
+		return run.Wait
+	case agent == "opencode":
+		return TypedOpencodeWait
+	}
+	return TypedWait
 }
 
 func TypedByHand(env []string) bool {
@@ -131,7 +149,10 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 	if !TypedSession(agent, args) || base == "" || !run.ByHand(run.Environ) {
 		return plain()
 	}
-	l, err := askTyped(run, base, TypedRequest{Agent: agent, Args: args, Dir: run.Dir})
+	if agent == "opencode" && !opencodeFolderOK(run.Dir, args) {
+		return plain()
+	}
+	l, err := askTyped(run, base, TypedRequest{Agent: agent, Args: args, Dir: run.Dir}, run.wait(agent))
 	if err != nil {
 		fmt.Fprintf(run.Stderr, "bento: %s starts as typed: %v\n", agent, err)
 		return plain()
@@ -164,14 +185,27 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 	return execIn(run, argv, env)
 }
 
-func askTyped(run TypedRun, base string, req TypedRequest) (TypedLaunch, error) {
+func opencodeFolderOK(dir string, args []string) bool {
+	t, _ := ParseTypedOpencode(args)
+	if t.Folder == "" {
+		return true
+	}
+	folder := t.Folder
+	if !filepath.IsAbs(folder) {
+		folder = filepath.Join(dir, folder)
+	}
+	st, err := os.Stat(folder)
+	return err == nil && st.IsDir()
+}
+
+func askTyped(run TypedRun, base string, req TypedRequest, wait time.Duration) (TypedLaunch, error) {
 	var l TypedLaunch
 	body, _ := json.Marshal(req)
 	client := run.Client
 	if client == nil {
-		client = &http.Client{Timeout: TypedWait}
+		client = &http.Client{Timeout: wait}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), TypedWait)
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	hr, err := http.NewRequestWithContext(ctx, http.MethodPost, base+TypedPath, bytes.NewReader(body))
 	if err != nil {
@@ -180,6 +214,10 @@ func askTyped(run TypedRun, base string, req TypedRequest) (TypedLaunch, error) 
 	hr.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(hr)
 	if err != nil {
+		var timeout interface{ Timeout() bool }
+		if ctx.Err() != nil || errors.As(err, &timeout) && timeout.Timeout() {
+			return l, ErrTypedLate
+		}
 		return l, errors.New("bento didn't answer")
 	}
 	defer resp.Body.Close()

@@ -42,6 +42,9 @@ type dialogState struct {
 	draft     *settingsview.NewSpaceDraft
 	off       bool
 	base      kit.Combo
+	rw        *runWorkflowForm
+	ni        *newIssueForm
+	pick      *pickerForm
 
 	ok            widget.Clickable
 	cancel        widget.Clickable
@@ -137,6 +140,9 @@ func (u *UI) OpenConfirm(spec uiview.ConfirmSpec) {
 }
 
 func (u *UI) CloseDialog() {
+	if u.dialog.isDraft() {
+		u.NewSpaceCancelled(u.dialog)
+	}
 	if settingsview.SettingsWindow(u.dialog.kind) && !u.dialog.isDraft() {
 		w := &u.Settings.Win
 		if why := u.SettingsWrong(); why != "" {
@@ -289,6 +295,12 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 			gtx.Execute(key.FocusCmd{Tag: &d.pr.Title})
 		case uiview.DialogAddRemote:
 			gtx.Execute(key.FocusCmd{Tag: &d.path})
+		case uiview.DialogRunWorkflow:
+			gtx.Execute(key.FocusCmd{Tag: &d.rw.workflow.Ed})
+		case uiview.DialogNewIssue:
+			gtx.Execute(key.FocusCmd{Tag: &d.ni.title})
+		case uiview.DialogPicker:
+			gtx.Execute(key.FocusCmd{Tag: &d.pick.p.search})
 		default:
 			gtx.Execute(key.FocusCmd{Tag: &d.name})
 		}
@@ -361,6 +373,18 @@ func (u *UI) LayoutDialog(gtx layout.Context) {
 	}
 	if d.prWindowed() && d.pr.Base.Update(gtx) {
 		gtx.Execute(key.FocusCmd{Tag: &d.pr.Title})
+	}
+	if d.kind == uiview.DialogRunWorkflow {
+		u.updateRunWorkflow(gtx, d)
+		if u.dialog != d {
+			return
+		}
+	}
+	if d.kind == uiview.DialogNewIssue {
+		u.updateNewIssue(gtx, d)
+		if u.dialog != d {
+			return
+		}
 	}
 	if !d.prWindowed() && d.base.Update(gtx) {
 		u.submitDialog()
@@ -489,6 +513,12 @@ func (d *dialogState) focusTargets() []event.Tag {
 		return []event.Tag{&d.mc.filter, &d.name, &d.base.Ed, &d.cancel, &d.ok}
 	case uiview.DialogAddRemote:
 		return []event.Tag{&d.name, &d.path, &d.cancel, &d.ok}
+	case uiview.DialogRunWorkflow:
+		return append(d.rw.targets(), &d.cancel, &d.ok)
+	case uiview.DialogNewIssue:
+		return append(d.ni.targets(), &d.cancel, &d.ok)
+	case uiview.DialogPicker:
+		return []event.Tag{&d.pick.p.search, &d.cancel, &d.ok}
 	case uiview.DialogSpaceSettings:
 		head := d.saveFor.Targets()
 		switch {
@@ -576,6 +606,12 @@ func (d *dialogState) id() string {
 		return "move-changes"
 	case uiview.DialogAddRemote:
 		return "add-remote"
+	case uiview.DialogRunWorkflow:
+		return "run-workflow"
+	case uiview.DialogNewIssue:
+		return "new-issue"
+	case uiview.DialogPicker:
+		return "picker"
 	}
 	return ""
 }
@@ -612,6 +648,12 @@ func (d *dialogState) title() string {
 		return "Move Changes to a New Worktree"
 	case uiview.DialogAddRemote:
 		return "Add Remote"
+	case uiview.DialogRunWorkflow:
+		return "Run Workflow"
+	case uiview.DialogNewIssue:
+		return "New Issue in " + d.ni.repo
+	case uiview.DialogPicker:
+		return pickerTitle(d.pick)
 	}
 	return ""
 }
@@ -659,6 +701,12 @@ func (u *UI) dialogBody(gtx layout.Context) layout.Dimensions {
 		return u.moveBody(gtx)
 	case uiview.DialogAddRemote:
 		return u.addRemoteBody(gtx)
+	case uiview.DialogRunWorkflow:
+		return u.runWorkflowBody(gtx)
+	case uiview.DialogNewIssue:
+		return u.newIssueBody(gtx)
+	case uiview.DialogPicker:
+		return u.issuePickerBody(gtx, d.pick.p)
 	}
 	return layout.Dimensions{}
 }
@@ -748,6 +796,16 @@ func (u *UI) dialogButtons(gtx layout.Context) layout.Dimensions {
 		okLabel = u.markOKLabel(&d.mark)
 	case uiview.DialogMoveChanges:
 		okLabel = u.moveOKLabel(d)
+	case uiview.DialogRunWorkflow:
+		okLabel = "Run Workflow"
+		why = u.runWorkflowWhy(d.rw)
+		off, why, tip = why != "", "", why
+	case uiview.DialogNewIssue:
+		okLabel = "Open Issue"
+		why = newIssueWhy(d.ni)
+		off, why, tip = why != "", "", why
+	case uiview.DialogPicker:
+		okLabel = "Apply"
 	case uiview.DialogAddRemote:
 		okLabel = "Add Remote"
 		var field string
@@ -809,6 +867,9 @@ func (u *UI) dialogButtons(gtx layout.Context) layout.Dimensions {
 			if danger {
 				return u.DangerButton(gtx, &d.ok, "btn:ok", okLabel)
 			}
+			if d.kind == uiview.DialogRunWorkflow && d.rw.run.Active || d.kind == uiview.DialogNewIssue && d.ni.run.Active {
+				return u.BusyButton(gtx, &d.ok, "btn:ok", okLabel, true, true)
+			}
 			if off {
 				return u.DisabledButton(gtx, "btn:ok", okLabel, cmp.Or(tip, uiview.UpperFirst(why)))
 			}
@@ -854,6 +915,18 @@ func (u *UI) submitDialog() {
 		}
 	case uiview.DialogAddRemote:
 		if !u.submitAddRemote() {
+			return
+		}
+	case uiview.DialogRunWorkflow:
+		if !u.submitRunWorkflow() {
+			return
+		}
+	case uiview.DialogNewIssue:
+		if !u.submitNewIssue() {
+			return
+		}
+	case uiview.DialogPicker:
+		if !u.submitPicker() {
 			return
 		}
 	case uiview.DialogConfirm:

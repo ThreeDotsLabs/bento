@@ -87,7 +87,7 @@ func (a *App) readDirty(wtID core.ID) {
 				a.readDirty(wtID)
 			}
 			if moved {
-				a.refreshIfLoaded(wtID)
+				a.staleIfLoaded(wtID)
 			}
 		})
 	})

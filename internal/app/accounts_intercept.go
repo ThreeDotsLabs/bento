@@ -3,6 +3,7 @@ package app
 import (
 	"cmp"
 	"errors"
+	"log"
 	"net/http"
 	"slices"
 	"sync"
@@ -121,6 +122,7 @@ type answerWatch struct {
 	mu          sync.Mutex
 	stalled     bool
 	ended       bool
+	passed      bool
 }
 
 func (a *App) watchAnswer(pane core.ID, acc core.Account, req *http.Request, path string) *answerWatch {
@@ -161,6 +163,18 @@ func (w *answerWatch) head(status int, h http.Header) {
 func (w *answerWatch) body(p []byte) {
 	w.moved()
 	w.tap.Body(p)
+	w.passOn(w.tap.ID())
+}
+
+func (w *answerWatch) passOn(id string) {
+	ids := w.a.Accounts.PassedOn
+	if w.passed || id == "" || ids == nil || !modelAnswerPath(w.path) {
+		return
+	}
+	w.passed = true
+	if err := ids.Pass(w.acc.Agent, id, w.a.clock()); err != nil {
+		w.a.passOnFailed.Do(func() { log.Printf("keeping the ids of the answers bento passed on: %v", err) })
+	}
 }
 
 func (w *answerWatch) moved() {
@@ -208,6 +222,7 @@ func (w *answerWatch) unreachable(err error) {
 func (w *answerWatch) end(err error) {
 	w.stop()
 	r := w.tap.End(err)
+	w.passOn(r.ID)
 	if len(r.Limits) > 0 && w.acc.ID != core.TerminalAccountID(core.AgentClaude) {
 		at := w.a.clock()
 		account, limits := w.acc.ID, r.Limits
@@ -257,7 +272,7 @@ func (w *answerWatch) end(err error) {
 					return
 				}
 				ag, ok := w.a.State.AgentForPane(w.pane)
-				if !ok {
+				if !ok || w.a.State.OpencodePane(w.pane) {
 					return
 				}
 				model := ag.Model

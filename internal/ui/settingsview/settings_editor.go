@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
@@ -15,59 +16,106 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *SettingsView) serverInstallable(f *uiview.EditorSettingsForm, l lang.Language) bool {
+const ServersNote = "A server this Mac already has is used as it is. One bento installs goes into a folder of its own, which nothing else on this Mac uses. A newer version comes with a newer bento and waits here as Update."
+
+func (u *SettingsView) serverStatus(l lang.Language) (lang.Status, bool) {
 	wt, ok := u.State().ActiveWorktree()
-	if !ok || !u.LangSourceSet() || !f.Servers[l.ID].Value {
-		return false
+	if !ok || !u.LangSourceSet() {
+		return lang.Status{}, false
 	}
-	return u.SettingsLangStatus(wt.ID, "settings"+l.Extensions[0]).State == "missing"
+	return u.SettingsLangStatus(wt.ID, lang.SamplePath(l)), true
 }
 
-func (u *SettingsView) serverWhere(f *uiview.EditorSettingsForm, l lang.Language) string {
-	b := f.Servers[l.ID]
-	var st lang.Status
-	if wt, ok := u.State().ActiveWorktree(); ok && u.LangSourceSet() {
-		st = u.SettingsLangStatus(wt.ID, "settings"+l.Extensions[0])
+func (u *SettingsView) serverLine(f *uiview.EditorSettingsForm, l lang.Language, st lang.Status) string {
+	on := f.Servers[l.ID].Value
+	if !on {
+		return l.ServerOffWhy
 	}
 	switch st.State {
 	case "":
 	case "off":
-		if b.Value {
-			return "turning on…"
-		}
+		return "turning on…"
+	case "needs":
+		return "needs " + st.Needs.What + ": " + st.Needs.Found
 	case "missing":
-		if st.Detail == "declined" || st.Detail == "" {
-			return "not installed"
+		switch {
+		case st.Failed != "":
+			return st.Failed
+		case st.Detail != "":
+			return st.Detail
 		}
-		return st.Detail
+		return "not installed"
 	case "locating":
 		return "looking…"
 	case "installing":
 		return "installing… " + st.Detail
 	case "outdated":
-		return st.Version + " on your PATH, " + st.Detail
+		return st.Version + " on your PATH " + st.Detail
 	default:
-		where := st.Version
-		if strings.Contains(st.Detail, "data folder") {
-			where += " in bento's folder"
+		if st.Newer != "" && st.Failed != "" {
+			return st.Failed
 		}
-		return where
+		return strings.Join(slices.DeleteFunc([]string{st.Version, st.Where, serverUpdate(st)}, func(s string) bool { return s == "" }), " · ")
 	}
 	return ""
 }
 
-func (u *SettingsView) serverControl(f *uiview.EditorSettingsForm, l lang.Language) layout.Widget {
+func serverUpdate(st lang.Status) string {
+	if st.Newer == "" {
+		return ""
+	}
+	return st.Newer + " available"
+}
+
+func serverUpdates(st lang.Status) bool {
+	switch st.State {
+	case "", "off", "none", "missing", "needs", "locating", "installing", "outdated":
+		return false
+	}
+	return st.Newer != ""
+}
+
+func (u *SettingsView) serverControl(f *uiview.EditorSettingsForm, l lang.Language, st lang.Status) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		var install layout.Widget
-		if u.serverInstallable(f, l) {
-			id := "settings:editor-server-install-" + l.ID
-			c := u.StripButton("settings", id)
-			if c.Clicked(gtx) {
-				u.InstallLangServer(l.ID)
+		var button layout.Widget
+		if f.Servers[l.ID].Value {
+			switch {
+			case st.State == "missing":
+				id := "settings:editor-server-install-" + l.ID
+				c := u.StripButton("settings", id)
+				if c.Clicked(gtx) {
+					u.InstallLangServer(l.ID)
+				}
+				button = u.smallButton(c, id, "Install")
+			case serverUpdates(st):
+				id := "settings:editor-server-install-" + l.ID
+				c := u.StripButton("settings", id)
+				if c.Clicked(gtx) {
+					u.InstallLangServer(l.ID)
+				}
+				button = u.smallButton(c, id, "Update")
+			case st.State == "installing":
+				id := "settings:editor-server-install-" + l.ID
+				c := u.StripButton("settings", id)
+				label := "Install"
+				if st.Newer != "" {
+					label = "Update"
+				}
+				button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, c, id, label) }
+			case st.State == "needs", st.State == "locating" && st.Again:
+				id := "settings:editor-server-check-" + l.ID
+				c := u.StripButton("settings", id)
+				if st.State == "locating" {
+					button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, c, id, "Check Again") }
+					break
+				}
+				if c.Clicked(gtx) {
+					u.CheckLangServer(l.ID)
+				}
+				button = u.smallButton(c, id, "Check Again")
 			}
-			install = u.smallButton(c, id, "Install")
 		}
-		return controls(u.boolSwitch("settings:editor-server-"+l.ID, f.Servers[l.ID]), install)(gtx)
+		return controls(u.boolSwitch("settings:editor-server-"+l.ID, f.Servers[l.ID]), button)(gtx)
 	}
 }
 
@@ -207,15 +255,18 @@ func (u *SettingsView) editorRows(b *PageRows) {
 
 	b.Group("servers", "Language servers", nil)
 	for _, l := range lang.ServerGroups() {
-		pinned := ""
-		if p, ok := l.Server.(interface{ Pinned() string }); ok {
-			pinned = " " + p.Pinned()
+		id := "settings:editor-server-" + l.ID
+		st, _ := u.serverStatus(l)
+		row := LookRow{ID: id, Label: lang.GroupName(l), Named: appsettings.ServerRowLabel(l),
+			Sub:     strings.TrimSpace(lang.TitleOf(l.Server) + " " + lang.PinnedOf(l.Server)),
+			Control: u.serverControl(f, l, st), Line: u.serverLine(f, l, st)}
+		if st.State == "needs" && f.Servers[l.ID].Value {
+			row.LineW = u.Area("setting-line:"+id, u.NoteColour(row.Line, theme.Caution))
 		}
-		named := l.Name + " navigation through " + l.Server.Name() + pinned
-		b.Row(u.macRow("editor.language_servers."+l.ID, LookRow{ID: "settings:editor-server-" + l.ID, Label: l.Name, Named: named, Sub: l.Server.Name() + pinned,
-			Control: u.serverControl(f, l), Line: u.serverWhere(f, l)}),
-			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here. Off hides the strip and the chooser for that language."))
+		b.Row(u.macRow("editor.language_servers."+l.ID, row),
+			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here; an update to a newer version waits here too. Off hides the strip and the chooser for that language. What agents get for a language in a sandbox is in a space's Settings › Image and tools › Languages."))
 	}
+	b.OnPage(8, u.Area("settings:editor-servers-note", u.NoteColour(ServersNote, theme.TextDim)))
 
 	b.Group("vim", "Vim", nil)
 	sw("editor.vim", "settings:editor-vim", &f.Vim, "Vim motions", vimHelp())

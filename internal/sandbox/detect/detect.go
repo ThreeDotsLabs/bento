@@ -21,8 +21,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 type Detection struct {
@@ -59,7 +61,16 @@ type Engine struct {
 	CPUs          int
 	NVIDIAToolkit bool
 	NativeLinux   bool
+	Product       Product
 }
+
+type Product int
+
+const (
+	ProductOther Product = iota
+	ProductDockerEngine
+	ProductPodman
+)
 
 const MinDesktop = "4.44.3"
 
@@ -120,6 +131,10 @@ func Detect(ctx context.Context, o Options) Detection {
 	return d
 }
 
+func Engines(ctx context.Context, o Options) []Engine {
+	return engines(ctx, o.withDefaults())
+}
+
 func (d Detection) Engine(chosen string) (Engine, bool) {
 	for _, e := range d.Engines {
 		if chosen != "" && e.Endpoint == chosen && e.Usable() {
@@ -178,6 +193,9 @@ func (d Detection) Problem() string {
 }
 
 func macSandbox(ctx context.Context, o Options) Mac {
+	if !sandbox.OnThisOS(core.SandboxMac) {
+		return Mac{Detail: sandbox.MacOnlyWords}
+	}
 	if _, err := o.Files.Stat(o.SandboxExec); err != nil {
 		return Mac{Detail: "sandbox-exec is missing"}
 	}
@@ -353,6 +371,9 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 		Platform   struct {
 			Name string `json:"Name"`
 		} `json:"Platform"`
+		Components []struct {
+			Name string `json:"Name"`
+		} `json:"Components"`
 	}
 	if err := get("/version", &v); err != nil {
 		e.Err = err.Error()
@@ -380,7 +401,22 @@ func probe(ctx context.Context, c candidate, timeout time.Duration) Engine {
 	case e.Name == "":
 		e.Name = "Docker"
 	}
+	e.Product = productOf(v.Platform.Name, v.Components)
 	return e
+}
+
+func productOf(platform string, components []struct {
+	Name string `json:"Name"`
+}) Product {
+	for _, c := range components {
+		if strings.HasPrefix(c.Name, "Podman") {
+			return ProductPodman
+		}
+	}
+	if strings.HasPrefix(platform, "Docker Engine") {
+		return ProductDockerEngine
+	}
+	return ProductOther
 }
 
 const deniedFix = "you aren't in the docker group: sudo usermod -aG docker $USER, then log out and back in"

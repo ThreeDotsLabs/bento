@@ -663,7 +663,7 @@ func (u *UI) startCPUProfile() {
 	}
 	if u.profileDir != "" {
 		u.perfNotice("Profiles are already being recorded",
-			"This bento, built from source, records a CPU profile every 10 minutes, each followed by a heap snapshot, in\n"+u.profileDir)
+			"This bento, started with -profile, records a CPU profile every 10 minutes, each followed by a heap snapshot, in\n"+u.profileDir)
 		return
 	}
 	path, f, err := createProfileFile(u.fsys, "bento-cpu")

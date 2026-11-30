@@ -125,7 +125,7 @@ func (a *App) startRead(ctx context.Context, seen intakeSeen, l forge.Link, link
 	case ok:
 		if cfg, perr := spacefile.Parse(spacefile.Project.Rel(), []byte(text)); perr != nil {
 			r.unread = "its " + spacefile.Project.Rel() + " doesn't read: " + perr.Error()
-		} else if cmd := strings.TrimSpace(cfg.Agent.Command); cmd != "" && cmd != spaceconfig.DefaultCommand {
+		} else if cmd := strings.TrimSpace(cfg.Agent.Command); cmd != "" && !core.BuiltInAgentWord(cmd) {
 			r.guard = cmd
 		}
 	}
@@ -146,7 +146,7 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 		}
 	}
 	clone := core.UseOption{Pick: "clone", Label: "Clone to " + r.found.Clone.Path, Reason: r.found.Clone.Reason, Path: r.found.Clone.Path,
-		Command: cmp.Or(r.guard, spaceconfig.DefaultCommand), Base: r.found.DefaultBranch}
+		Command: cmp.Or(r.guard, a.newSpaceAgentCommand()), Base: r.found.DefaultBranch}
 	clone.Agent = core.AgentKindOf(clone.Command).Name()
 	options = append(options, clone)
 	pick := ""

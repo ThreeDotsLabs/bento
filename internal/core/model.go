@@ -12,9 +12,12 @@ import (
 type ID string
 
 type State struct {
-	MacHome string  `json:"-"`
-	Spaces  []Space `json:"spaces"`
-	Agents  []Agent `json:"agents"`
+	MacHome            string       `json:"-"`
+	AgentsFound        []FoundAgent `json:"-"`
+	AgentsFoundKnown   bool         `json:"-"`
+	newSpaceAgentMoved bool
+	Spaces             []Space `json:"spaces"`
+	Agents             []Agent `json:"agents"`
 
 	DemoUnfinished bool `json:"demoUnfinished,omitempty"`
 	DemoPlaying    bool `json:"-"`
@@ -24,9 +27,11 @@ type State struct {
 
 	Sidebar         Sidebar             `json:"sidebar"`
 	RightSidebar    RightSidebar        `json:"rightSidebar,omitzero"`
+	BottomRow       BottomRow           `json:"bottomRow,omitzero"`
 	ShipStepsWidth  int                 `json:"shipStepsWidth,omitempty"`
 	ToolWindows     []ToolWindowPlace   `json:"toolWindows,omitempty"`
 	OpenToolWindows []string            `json:"openToolWindows"`
+	ServersDeclined []string            `json:"serversDeclined,omitempty"`
 	Settings        Settings            `json:"settings"`
 	Usage           Usage               `json:"usage,omitzero"`
 	AccountUsage    map[ID]AccountMeter `json:"accountUsage,omitempty"`
@@ -95,23 +100,36 @@ type State struct {
 }
 
 type Sidebar struct {
-	Collapsed      bool      `json:"collapsed,omitempty"`
-	Width          int       `json:"width"`
-	AgentsGrouped  bool      `json:"agentsGrouped"`
-	AgentsSort     AgentSort `json:"agentsSort"`
-	AgentsHideSaid bool      `json:"agentsHideSaid,omitempty"`
-	AgentsFolded   []ID      `json:"agentsFolded,omitempty"`
-	SpacesHeight   int       `json:"spacesHeight,omitempty"`
+	Collapsed         bool      `json:"collapsed,omitempty"`
+	Width             int       `json:"width"`
+	AgentsGrouped     bool      `json:"agentsGrouped"`
+	AgentsSort        AgentSort `json:"agentsSort"`
+	AgentsHideSaid    bool      `json:"agentsHideSaid,omitempty"`
+	AgentsHideIdle    bool      `json:"agentsHideIdle,omitempty"`
+	AgentsHideWorking bool      `json:"agentsHideWorking,omitempty"`
+	AgentsFolded      []ID      `json:"agentsFolded,omitempty"`
+	SpacesHeight      int       `json:"spacesHeight,omitempty"`
 }
 
 func (sb Sidebar) AgentsGroupFolded(space ID) bool {
 	return slices.Contains(sb.AgentsFolded, space)
 }
 
+func (sb Sidebar) HidesStatus(st Status) bool {
+	return st == Idle && sb.AgentsHideIdle || st == Working && sb.AgentsHideWorking
+}
+
 type RightSidebar struct {
 	Width     int `json:"width,omitempty"`
 	TopHeight int `json:"topHeight,omitempty"`
 }
+
+type BottomRow struct {
+	Height int `json:"height,omitempty"`
+	Split  int `json:"split,omitempty"`
+}
+
+const MaxBottomRowShare = 1000
 
 type ToolWindowPlace struct {
 	Window string `json:"window"`
@@ -123,7 +141,11 @@ const (
 	DockLeftBottom  = "left-bottom"
 	DockRightTop    = "right-top"
 	DockRightBottom = "right-bottom"
+	DockBottomLeft  = "bottom-left"
+	DockBottomRight = "bottom-right"
 )
+
+var Docks = []string{DockLeftTop, DockLeftBottom, DockBottomLeft, DockRightTop, DockRightBottom, DockBottomRight}
 
 const FindHistoryLimit = 20
 
@@ -145,121 +167,126 @@ const (
 )
 
 type Settings struct {
-	MCP                  MCPSettingsApp        `json:"mcp,omitzero"`
-	Permissions          PermissionSettings    `json:"permissions,omitzero"`
-	Clone                CloneSettings         `json:"clone,omitzero"`
-	GitLabHosts          []string              `json:"gitLabHosts,omitempty"`
-	ViewedSyncOff        bool                  `json:"viewedSyncOff,omitempty"`
-	KeymapPreset         string                `json:"keymapPreset,omitempty"`
-	Keybindings          map[string]string     `json:"keybindings,omitempty"`
-	SoundOff             bool                  `json:"soundOff,omitempty"`
-	ToastOff             bool                  `json:"toastOff,omitempty"`
-	SoundDone            string                `json:"soundDone,omitempty"`
-	SoundInput           string                `json:"soundRequest,omitempty"`
-	SoundMessage         string                `json:"soundMessage,omitempty"`
-	NoticeOff            bool                  `json:"noticeOff,omitempty"`
-	PulseOff             bool                  `json:"pulseOff,omitempty"`
-	DockBadgeOff         bool                  `json:"dockBadgeOff,omitempty"`
-	PRNotifyOff          bool                  `json:"prNotifyOff,omitempty"`
-	PRCommentsOff        bool                  `json:"prCommentsOff,omitempty"`
-	PRBots               bool                  `json:"prBots,omitempty"`
-	PRReviewsOff         bool                  `json:"prReviewsOff,omitempty"`
-	PRChecksOff          bool                  `json:"prChecksOff,omitempty"`
-	PRWeakChecks         bool                  `json:"prWeakChecks,omitempty"`
-	PRAfterMergeOff      bool                  `json:"prAfterMergeOff,omitempty"`
-	PRChecksPassOff      bool                  `json:"prChecksPassOff,omitempty"`
-	PRAfterMergePassOff  bool                  `json:"prAfterMergePassOff,omitempty"`
-	PRAfterPushOff       bool                  `json:"prAfterPushOff,omitempty"`
-	PRReviewAskOff       bool                  `json:"prReviewAskOff,omitempty"`
-	SoundPR              string                `json:"soundPr,omitempty"`
-	PRNotifyIntroduced   bool                  `json:"prNotifyIntroduced,omitempty"`
-	MutedUntil           time.Time             `json:"pausedUntil,omitzero"`
-	MuteNoEnd            bool                  `json:"muteNoEnd,omitempty"`
-	MutedAt              time.Time             `json:"mutedAt,omitzero"`
-	RemoveWorktree       RemoveWorktreeOptions `json:"removeWorktree,omitzero"`
-	BetaOff              []BetaFeature         `json:"betaOff,omitempty"`
-	BlockAgentEscape     bool                  `json:"blockAgentEscape,omitempty"`
-	InterfaceZoom        int                   `json:"interfaceZoom,omitempty"`
-	NoCopyOnSelect       bool                  `json:"noCopyOnSelect,omitempty"`
-	TerminalFontSize     float64               `json:"terminalFontSize,omitempty"`
-	TerminalFont         string                `json:"terminalFont,omitempty"`
-	TerminalWeight       string                `json:"terminalWeight,omitempty"`
-	TerminalThickness    int                   `json:"terminalThickness,omitempty"`
-	UsageHidden          bool                  `json:"usageHidden,omitempty"`
-	UsageCompact         bool                  `json:"usageCompact,omitempty"`
-	UsageWarn            int                   `json:"usageWarn,omitempty"`
-	UsageAlert           int                   `json:"usageAlert,omitempty"`
-	UsageAlertsOff       bool                  `json:"usageAlertsOff,omitempty"`
-	UsagePaceOff         bool                  `json:"usagePaceOff,omitempty"`
-	UsageResetOff        bool                  `json:"usageResetOff,omitempty"`
-	UsageShares          bool                  `json:"usageShares,omitempty"`
-	SoundUsage           string                `json:"soundUsage,omitempty"`
-	UsageBurst           UsageRule             `json:"usageBurst,omitzero"`
-	UsageDay             UsageRule             `json:"usageDay,omitzero"`
-	CloseGrace           int                   `json:"closeGrace,omitempty"`
-	CloseGraceOff        bool                  `json:"closeGraceOff,omitempty"`
-	CleanExitKeepsTab    bool                  `json:"cleanExitKeepsTab,omitempty"`
-	SendPause            int                   `json:"sendPause,omitempty"`
-	SendPauseOff         bool                  `json:"sendPauseOff,omitempty"`
-	WorkingPause         int                   `json:"workingPause,omitempty"`
-	WorkingPauseOff      bool                  `json:"workingPauseOff,omitempty"`
-	FixedShellTitles     bool                  `json:"fixedShellTitles,omitempty"`
-	FixedAgentTitles     bool                  `json:"fixedAgentTitles,omitempty"`
-	InterruptWorking     bool                  `json:"interruptWorking,omitempty"`
-	AfterRestart         string                `json:"afterRestart,omitempty"`
-	ResumePrompt         string                `json:"resumePrompt,omitempty"`
-	SleepAfter           *time.Duration        `json:"sleepAfter,omitempty"`
-	NoShellRerun         bool                  `json:"noShellRerun,omitempty"`
-	ShellIntegrationOff  bool                  `json:"shellIntegrationOff,omitempty"`
-	TypedAgentsPlain     bool                  `json:"typedAgentsPlain,omitempty"`
-	NoLocalCommands      bool                  `json:"noLocalCommands,omitempty"`
-	NoCommandLog         bool                  `json:"noCommandLog,omitempty"`
-	RemoveForeground     bool                  `json:"removeForeground,omitempty"`
-	PushNoCheck          bool                  `json:"pushNoCheck,omitempty"`
-	PushNoReuse          bool                  `json:"pushNoReuse,omitempty"`
-	PushShowOutput       bool                  `json:"pushShowOutput,omitempty"`
-	FindHistory          []string              `json:"findHistory,omitempty"`
-	FindCase             bool                  `json:"findCase,omitempty"`
-	FindWords            bool                  `json:"findWords,omitempty"`
-	FindRegex            bool                  `json:"findRegex,omitempty"`
-	DiffFontSize         float64               `json:"diffFontSize,omitempty"`
-	DiffWrap             bool                  `json:"diffWrap,omitempty"`
-	DiffUnified          bool                  `json:"diffUnified,omitempty"`
-	DiffRendered         bool                  `json:"diffRendered,omitempty"`
-	DiffRenderedHTML     bool                  `json:"diffRenderedHTML,omitempty"`
-	LiveChanges          string                `json:"liveChanges,omitempty"`
-	Appearance           string                `json:"appearance,omitempty"`
-	UIFont               string                `json:"uiFont,omitempty"`
-	TerminalColours      string                `json:"terminalColours,omitempty"`
-	ClaudeThemeHintOff   bool                  `json:"claudeThemeHintOff,omitempty"`
-	ChangesStaged        bool                  `json:"changesStaged,omitempty"`
-	ChangesSort          ChangesSort           `json:"changesSort,omitempty"`
-	ChangesPreviewOff    bool                  `json:"changesPreviewOff,omitempty"`
-	CommitMessages       []string              `json:"commitMessages,omitempty"`
-	ChangesShowReviewed  bool                  `json:"changesShowReviewed,omitempty"`
-	ChangesShowGenerated bool                  `json:"changesShowGenerated,omitempty"`
-	ChangesShowIdentical bool                  `json:"changesShowIdentical,omitempty"`
-	CommitFormHidden     bool                  `json:"commitFormHidden,omitempty"`
-	PRSort               ChangesSort           `json:"prSort,omitempty"`
-	PRShowReviewed       bool                  `json:"prShowReviewed,omitempty"`
-	PRShowGenerated      bool                  `json:"prShowGenerated,omitempty"`
-	PRShowIdentical      bool                  `json:"prShowIdentical,omitempty"`
-	PRTree               bool                  `json:"prTree,omitempty"`
-	Channels             bool                  `json:"channels,omitempty"`
-	Editor               EditorSettings        `json:"editor,omitzero"`
-	BatchIntroDone       bool                  `json:"batchIntroDone,omitempty"`
-	BatchBalloonDone     bool                  `json:"batchBalloonDone,omitempty"`
-	Review               ReviewSettings        `json:"review,omitzero"`
-	Concierge            ConciergeSettings     `json:"concierge,omitzero"`
-	Freshness            FreshnessSettings     `json:"freshness,omitzero"`
-	Perf                 PerfSettings          `json:"perf,omitzero"`
-	Accounts             []Account             `json:"accounts,omitempty"`
-	DefaultAccounts      map[string]ID         `json:"defaultAccounts,omitempty"`
-	AgentTypes           []AgentType           `json:"agentTypes,omitempty"`
-	AgentsNotOffered     []string              `json:"agentsNotOffered,omitempty"`
-	AccountsMigrated     bool                  `json:"accountsMigrated,omitempty"`
-	AgentsAskSaid        bool                  `json:"agentsAskSaid,omitempty"`
-	OldHooksSaid         bool                  `json:"oldHooksSaid,omitempty"`
+	MCP                   MCPSettingsApp        `json:"mcp,omitzero"`
+	Permissions           PermissionSettings    `json:"permissions,omitzero"`
+	Clone                 CloneSettings         `json:"clone,omitzero"`
+	GitLabHosts           []string              `json:"gitLabHosts,omitempty"`
+	ViewedSyncOff         bool                  `json:"viewedSyncOff,omitempty"`
+	KeymapPreset          string                `json:"keymapPreset,omitempty"`
+	Keybindings           map[string]string     `json:"keybindings,omitempty"`
+	SoundOff              bool                  `json:"soundOff,omitempty"`
+	ToastOff              bool                  `json:"toastOff,omitempty"`
+	SoundDone             string                `json:"soundDone,omitempty"`
+	SoundInput            string                `json:"soundRequest,omitempty"`
+	SoundMessage          string                `json:"soundMessage,omitempty"`
+	AnalyticsOff          bool                  `json:"analyticsOff,omitempty"`
+	AskNotToTrack         bool                  `json:"askNotToTrack,omitempty"`
+	NoticeOff             bool                  `json:"noticeOff,omitempty"`
+	PulseOff              bool                  `json:"pulseOff,omitempty"`
+	DockBadgeOff          bool                  `json:"dockBadgeOff,omitempty"`
+	PRNotifyOff           bool                  `json:"prNotifyOff,omitempty"`
+	PRCommentsOff         bool                  `json:"prCommentsOff,omitempty"`
+	PRBots                bool                  `json:"prBots,omitempty"`
+	PRReviewsOff          bool                  `json:"prReviewsOff,omitempty"`
+	PRChecksOff           bool                  `json:"prChecksOff,omitempty"`
+	PRWeakChecks          bool                  `json:"prWeakChecks,omitempty"`
+	PRAfterMergeOff       bool                  `json:"prAfterMergeOff,omitempty"`
+	PRChecksPassOff       bool                  `json:"prChecksPassOff,omitempty"`
+	PRAfterMergePassOff   bool                  `json:"prAfterMergePassOff,omitempty"`
+	PRAfterPushOff        bool                  `json:"prAfterPushOff,omitempty"`
+	PRReviewAskOff        bool                  `json:"prReviewAskOff,omitempty"`
+	SoundPR               string                `json:"soundPr,omitempty"`
+	PRNotifyIntroduced    bool                  `json:"prNotifyIntroduced,omitempty"`
+	MutedUntil            time.Time             `json:"pausedUntil,omitzero"`
+	MuteNoEnd             bool                  `json:"muteNoEnd,omitempty"`
+	MutedAt               time.Time             `json:"mutedAt,omitzero"`
+	RemoveWorktree        RemoveWorktreeOptions `json:"removeWorktree,omitzero"`
+	BetaOff               []BetaFeature         `json:"betaOff,omitempty"`
+	BlockAgentEscape      bool                  `json:"blockAgentEscape,omitempty"`
+	InterfaceZoom         int                   `json:"interfaceZoom,omitempty"`
+	NoCopyOnSelect        bool                  `json:"noCopyOnSelect,omitempty"`
+	TerminalFontSize      float64               `json:"terminalFontSize,omitempty"`
+	TerminalFont          string                `json:"terminalFont,omitempty"`
+	TerminalWeight        string                `json:"terminalWeight,omitempty"`
+	TerminalThickness     int                   `json:"terminalThickness,omitempty"`
+	UsageHidden           bool                  `json:"usageHidden,omitempty"`
+	UsageCompact          bool                  `json:"usageCompact,omitempty"`
+	UsageWarn             int                   `json:"usageWarn,omitempty"`
+	UsageAlert            int                   `json:"usageAlert,omitempty"`
+	UsageAlertsOff        bool                  `json:"usageAlertsOff,omitempty"`
+	UsagePaceOff          bool                  `json:"usagePaceOff,omitempty"`
+	UsageResetOff         bool                  `json:"usageResetOff,omitempty"`
+	UsageShares           bool                  `json:"usageShares,omitempty"`
+	SoundUsage            string                `json:"soundUsage,omitempty"`
+	UsageBurst            UsageRule             `json:"usageBurst,omitzero"`
+	UsageDay              UsageRule             `json:"usageDay,omitzero"`
+	CloseGrace            int                   `json:"closeGrace,omitempty"`
+	CloseGraceOff         bool                  `json:"closeGraceOff,omitempty"`
+	CleanExitKeepsTab     bool                  `json:"cleanExitKeepsTab,omitempty"`
+	SendPause             int                   `json:"sendPause,omitempty"`
+	SendPauseOff          bool                  `json:"sendPauseOff,omitempty"`
+	WorkingPause          int                   `json:"workingPause,omitempty"`
+	WorkingPauseOff       bool                  `json:"workingPauseOff,omitempty"`
+	FixedShellTitles      bool                  `json:"fixedShellTitles,omitempty"`
+	FixedAgentTitles      bool                  `json:"fixedAgentTitles,omitempty"`
+	InterruptWorking      bool                  `json:"interruptWorking,omitempty"`
+	AfterRestart          string                `json:"afterRestart,omitempty"`
+	ResumePrompt          string                `json:"resumePrompt,omitempty"`
+	SleepAfter            *time.Duration        `json:"sleepAfter,omitempty"`
+	NoShellRerun          bool                  `json:"noShellRerun,omitempty"`
+	ShellIntegrationOff   bool                  `json:"shellIntegrationOff,omitempty"`
+	TypedAgentsPlain      bool                  `json:"typedAgentsPlain,omitempty"`
+	NoLocalCommands       bool                  `json:"noLocalCommands,omitempty"`
+	NoCommandLog          bool                  `json:"noCommandLog,omitempty"`
+	RemoveForeground      bool                  `json:"removeForeground,omitempty"`
+	PushNoCheck           bool                  `json:"pushNoCheck,omitempty"`
+	PushNoReuse           bool                  `json:"pushNoReuse,omitempty"`
+	PushShowOutput        bool                  `json:"pushShowOutput,omitempty"`
+	FindHistory           []string              `json:"findHistory,omitempty"`
+	FindCase              bool                  `json:"findCase,omitempty"`
+	FindWords             bool                  `json:"findWords,omitempty"`
+	FindRegex             bool                  `json:"findRegex,omitempty"`
+	DiffFontSize          float64               `json:"diffFontSize,omitempty"`
+	DiffWrap              bool                  `json:"diffWrap,omitempty"`
+	DiffUnified           bool                  `json:"diffUnified,omitempty"`
+	DiffRendered          bool                  `json:"diffRendered,omitempty"`
+	DiffRenderedHTML      bool                  `json:"diffRenderedHTML,omitempty"`
+	LiveChanges           string                `json:"liveChanges,omitempty"`
+	Appearance            string                `json:"appearance,omitempty"`
+	UIFont                string                `json:"uiFont,omitempty"`
+	TerminalColours       string                `json:"terminalColours,omitempty"`
+	ClaudeThemeHintOff    bool                  `json:"claudeThemeHintOff,omitempty"`
+	PasteTipSeen          bool                  `json:"pasteTipSeen,omitempty"`
+	ChangesStaged         bool                  `json:"changesStaged,omitempty"`
+	ChangesSort           ChangesSort           `json:"changesSort,omitempty"`
+	ChangesPreviewOff     bool                  `json:"changesPreviewOff,omitempty"`
+	CommitMessages        []string              `json:"commitMessages,omitempty"`
+	ChangesShowReviewed   bool                  `json:"changesShowReviewed,omitempty"`
+	ChangesShowGenerated  bool                  `json:"changesShowGenerated,omitempty"`
+	ChangesShowIdentical  bool                  `json:"changesShowIdentical,omitempty"`
+	CommitFormHidden      bool                  `json:"commitFormHidden,omitempty"`
+	PRSort                ChangesSort           `json:"prSort,omitempty"`
+	PRShowReviewed        bool                  `json:"prShowReviewed,omitempty"`
+	PRShowGenerated       bool                  `json:"prShowGenerated,omitempty"`
+	PRShowIdentical       bool                  `json:"prShowIdentical,omitempty"`
+	PRTree                bool                  `json:"prTree,omitempty"`
+	Channels              bool                  `json:"channels,omitempty"`
+	Editor                EditorSettings        `json:"editor,omitzero"`
+	BatchIntroDone        bool                  `json:"batchIntroDone,omitempty"`
+	BatchBalloonDone      bool                  `json:"batchBalloonDone,omitempty"`
+	Review                ReviewSettings        `json:"review,omitzero"`
+	Concierge             ConciergeSettings     `json:"concierge,omitzero"`
+	Freshness             FreshnessSettings     `json:"freshness,omitzero"`
+	Perf                  PerfSettings          `json:"perf,omitzero"`
+	Accounts              []Account             `json:"accounts,omitempty"`
+	DefaultAccounts       map[string]ID         `json:"defaultAccounts,omitempty"`
+	AgentTypes            []AgentType           `json:"agentTypes,omitempty"`
+	AgentsNotOffered      []string              `json:"agentsNotOffered,omitempty"`
+	AccountsMigrated      bool                  `json:"accountsMigrated,omitempty"`
+	AgentsAskSaid         bool                  `json:"agentsAskSaid,omitempty"`
+	NewSpaceAgent         string                `json:"newSpaceAgent,omitempty"`
+	NewSpaceAgentMigrated bool                  `json:"newSpaceAgentMigrated,omitempty"`
+	OldHooksSaid          bool                  `json:"oldHooksSaid,omitempty"`
 }
 
 const (
@@ -320,6 +347,7 @@ type Space struct {
 	Collapsed          bool                 `json:"collapsed"`
 	Worktrees          []Worktree           `json:"worktrees"`
 	LegacyAgentCommand string               `json:"agentCommand,omitempty"`
+	AgentRuns          AgentKind            `json:"agentRuns,omitempty"`
 	Sandbox            Sandbox              `json:"sandbox,omitzero"`
 	Team               TeamSettings         `json:"team,omitzero"`
 	SandboxFiled       bool                 `json:"sandboxFiled,omitempty"`
@@ -404,6 +432,7 @@ type Worktree struct {
 	Unnamed       bool          `json:"unnamed,omitempty"`
 	RemoveOnMerge *MergeRemoval `json:"removeOnMerge,omitempty"`
 	Removing      bool          `json:"-"`
+	Gone          bool          `json:"-"`
 	Deleted       []DeletedFile `json:"deleted,omitempty"`
 	UserEdited    []string      `json:"userEdited,omitempty"`
 	Made          []MadeCommit  `json:"made,omitempty"`
@@ -512,8 +541,10 @@ type Pane struct {
 	Effort                 string            `json:"effort,omitempty"`
 	Model                  string            `json:"model,omitempty"`
 	AccountPick            ID                `json:"accountPick,omitempty"`
+	ProviderPicks          map[Provider]ID   `json:"providerPicks,omitempty"`
 	AccountRan             ID                `json:"accountRan,omitempty"`
 	AccountNext            ID                `json:"accountNext,omitempty"`
+	AccountNextFrom        ChoiceFrom        `json:"accountNextFrom,omitempty"`
 	AccountFrom            ID                `json:"accountFrom,omitempty"`
 	MovedAtOnce            bool              `json:"-"`
 	RestartNext            *PendingRestart   `json:"-"`

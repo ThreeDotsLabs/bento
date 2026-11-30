@@ -1,0 +1,1655 @@
+
+Íö
+bento/reports/v1/actions.protobento.reports.v1"¬	
+Actions7
+spaces (2.bento.reports.v1.SpacesActionsRspaces@
+	worktrees (2".bento.reports.v1.WorktreesActionsR	worktrees1
+tabs (2.bento.reports.v1.TabsActionsRtabs7
+agents (2.bento.reports.v1.AgentsActionsRagentsG
+tool_windows (2$.bento.reports.v1.ToolWindowsActionsRtoolWindows4
+usage (2.bento.reports.v1.UsageActionsRusageC
+
+navigation (2#.bento.reports.v1.NavigationActionsR
+navigation=
+overview (2!.bento.reports.v1.OverviewActionsRoverview=
+terminal	 (2!.bento.reports.v1.TerminalActionsRterminal4
+panes
+ (2.bento.reports.v1.PanesActionsRpanesA
+
+file_trees (2".bento.reports.v1.FileTreesActionsR	fileTrees7
+window (2.bento.reports.v1.WindowActionsRwindow7
+commit (2.bento.reports.v1.CommitActionsRcommit1
+ship (2.bento.reports.v1.ShipActionsRshipJ
+pull_requests (2%.bento.reports.v1.PullRequestsActionsRpullRequests1
+diff (2.bento.reports.v1.DiffActionsRdiff7
+review (2.bento.reports.v1.ReviewActionsRreview@
+	concierge (2".bento.reports.v1.ConciergeActionsR	concierge7
+editor (2.bento.reports.v1.EditorActionsReditor=
+markdown (2!.bento.reports.v1.MarkdownActionsRmarkdown"r
+	ActionUse
+shortcut (Rshortcut
+menu (Rmenu
+find_action (R
+findAction
+click (Rclick"é
+
+SpacesActions8
+	new_space (2.bento.reports.v1.ActionUseRnewSpace@
+select_space1 (2.bento.reports.v1.ActionUseRselectSpace1@
+select_space2 (2.bento.reports.v1.ActionUseRselectSpace2@
+select_space3 (2.bento.reports.v1.ActionUseRselectSpace3@
+select_space4 (2.bento.reports.v1.ActionUseRselectSpace4@
+select_space5 (2.bento.reports.v1.ActionUseRselectSpace5@
+select_space6 (2.bento.reports.v1.ActionUseRselectSpace6@
+select_space7 (2.bento.reports.v1.ActionUseRselectSpace7@
+select_space8	 (2.bento.reports.v1.ActionUseRselectSpace8@
+select_space9
+ (2.bento.reports.v1.ActionUseRselectSpace9:
+
+next_space (2.bento.reports.v1.ActionUseR	nextSpaceB
+previous_space (2.bento.reports.v1.ActionUseRpreviousSpace>
+rename_space (2.bento.reports.v1.ActionUseRrenameSpace?
+move_space_up (2.bento.reports.v1.ActionUseRmoveSpaceUpC
+move_space_down (2.bento.reports.v1.ActionUseRmoveSpaceDownB
+space_settings (2.bento.reports.v1.ActionUseRspaceSettingse
+!space_settings_from_spaces_window (2.bento.reports.v1.ActionUseRspaceSettingsFromSpacesWindow:
+
+add_remote (2.bento.reports.v1.ActionUseR	addRemoteD
+delete_selected (2.bento.reports.v1.ActionUseRdeleteSelected"¯
+WorktreesActions>
+new_worktree (2.bento.reports.v1.ActionUseRnewWorktreeO
+start_work_from_a_link (2.bento.reports.v1.ActionUseRstartWorkFromALinkK
+open_a_link_in_bento (2.bento.reports.v1.ActionUseRopenALinkInBentoD
+remove_worktree (2.bento.reports.v1.ActionUseRremoveWorktree[
+move_changes_to_new_worktree (2.bento.reports.v1.ActionUseRmoveChangesToNewWorktree8
+	copy_path (2.bento.reports.v1.ActionUseRcopyPath;
+run_or_stop (2.bento.reports.v1.ActionUseR	runOrStopN
+update_from_main_pull (2.bento.reports.v1.ActionUseRupdateFromMainPullR
+update_from_main_rebase	 (2.bento.reports.v1.ActionUseRupdateFromMainRebaseP
+update_from_main_merge
+ (2.bento.reports.v1.ActionUseRupdateFromMainMergeY
+pull_the_branch_from_origin (2.bento.reports.v1.ActionUseRpullTheBranchFromOriginP
+fetch_main_from_origin (2.bento.reports.v1.ActionUseRfetchMainFromOriginI
+remove_when_merged (2.bento.reports.v1.ActionUseRremoveWhenMerged"Ç
+TabsActions4
+new_tab (2.bento.reports.v1.ActionUseRnewTab?
+new_agent_tab (2.bento.reports.v1.ActionUseRnewAgentTab?
+new_shell_tab (2.bento.reports.v1.ActionUseRnewShellTab8
+	close_tab (2.bento.reports.v1.ActionUseRcloseTab?
+close_tab_now (2.bento.reports.v1.ActionUseRcloseTabNowG
+reopen_closed_tab (2.bento.reports.v1.ActionUseRreopenClosedTabN
+undo_from_the_balloon (2.bento.reports.v1.ActionUseRundoFromTheBalloonA
+close_all_tabs (2.bento.reports.v1.ActionUseRcloseAllTabs6
+next_tab	 (2.bento.reports.v1.ActionUseRnextTab>
+previous_tab
+ (2.bento.reports.v1.ActionUseRpreviousTab<
+select_tab1 (2.bento.reports.v1.ActionUseR
+selectTab1<
+select_tab2 (2.bento.reports.v1.ActionUseR
+selectTab2<
+select_tab3 (2.bento.reports.v1.ActionUseR
+selectTab3<
+select_tab4 (2.bento.reports.v1.ActionUseR
+selectTab4<
+select_tab5 (2.bento.reports.v1.ActionUseR
+selectTab5<
+select_tab6 (2.bento.reports.v1.ActionUseR
+selectTab6<
+select_tab7 (2.bento.reports.v1.ActionUseR
+selectTab7<
+select_tab8 (2.bento.reports.v1.ActionUseR
+selectTab8<
+select_tab9 (2.bento.reports.v1.ActionUseR
+selectTab9:
+
+rename_tab (2.bento.reports.v1.ActionUseR	renameTab?
+move_tab_left (2.bento.reports.v1.ActionUseRmoveTabLeftA
+move_tab_right (2.bento.reports.v1.ActionUseRmoveTabRight"∑	
+AgentsActions<
+close_agent (2.bento.reports.v1.ActionUseR
+closeAgentC
+close_agent_now (2.bento.reports.v1.ActionUseRcloseAgentNow>
+rename_agent (2.bento.reports.v1.ActionUseRrenameAgent8
+	copy_path (2.bento.reports.v1.ActionUseRcopyPathA
+mark_as_unread (2.bento.reports.v1.ActionUseRmarkAsUnreadH
+put_agent_to_sleep (2.bento.reports.v1.ActionUseRputAgentToSleep?
+wake_up_agent (2.bento.reports.v1.ActionUseRwakeUpAgentC
+move_to_account (2.bento.reports.v1.ActionUseRmoveToAccountO
+get_info_on_this_agent	 (2.bento.reports.v1.ActionUseRgetInfoOnThisAgentb
+ get_info_on_this_worktrees_agent
+ (2.bento.reports.v1.ActionUseRgetInfoOnThisWorktreesAgent@
+restart_agent (2.bento.reports.v1.ActionUseRrestartAgentS
+restart_selected_agents (2.bento.reports.v1.ActionUseRrestartSelectedAgentsh
+#restart_agent_in_a_new_conversation (2.bento.reports.v1.ActionUseRrestartAgentInANewConversation@
+filter_agents (2.bento.reports.v1.ActionUseRfilterAgentsJ
+next_that_needs_you (2.bento.reports.v1.ActionUseRnextThatNeedsYouR
+previous_that_needs_you (2.bento.reports.v1.ActionUseRpreviousThatNeedsYou"Ï
+ToolWindowsActionsI
+spaces_tool_window (2.bento.reports.v1.ActionUseRspacesToolWindowI
+agents_tool_window (2.bento.reports.v1.ActionUseRagentsToolWindowM
+worktree_tool_window (2.bento.reports.v1.ActionUseRworktreeToolWindowK
+compose_tool_window (2.bento.reports.v1.ActionUseRcomposeToolWindow7
+terminal (2.bento.reports.v1.ActionUseRterminalG
+focus_active_pane (2.bento.reports.v1.ActionUseRfocusActivePaneR
+hide_active_tool_window (2.bento.reports.v1.ActionUseRhideActiveToolWindowN
+hide_all_tool_windows (2.bento.reports.v1.ActionUseRhideAllToolWindows"Ï
+UsageActions:
+
+open_usage (2.bento.reports.v1.ActionUseR	openUsageH
+budget_for_a_while (2.bento.reports.v1.ActionUseRbudgetForAWhileV
+end_the_budget_for_a_while (2.bento.reports.v1.ActionUseRendTheBudgetForAWhile"‚
+NavigationActions/
+back (2.bento.reports.v1.ActionUseRback5
+forward (2.bento.reports.v1.ActionUseRforward7
+switcher (2.bento.reports.v1.ActionUseRswitcher<
+recent_tabs (2.bento.reports.v1.ActionUseR
+recentTabs7
+overview (2.bento.reports.v1.ActionUseRoverviewA
+notifications (2.bento.reports.v1.ActionUseRnotifications\
+mute_or_unmute_notifications (2.bento.reports.v1.ActionUseRmuteOrUnmuteNotificationsW
+dismiss_all_notifications (2.bento.reports.v1.ActionUseRdismissAllNotifications=
+show_cpu_use	 (2.bento.reports.v1.ActionUseR
+showCpuUse9
+	sandboxes
+ (2.bento.reports.v1.ActionUseR	sandboxes8
+	last_pane (2.bento.reports.v1.ActionUseRlastPaneH
+search_everywhere (2.bento.reports.v1.ActionUseRsearchEverywhere<
+find_action (2.bento.reports.v1.ActionUseR
+findAction7
+settings (2.bento.reports.v1.ActionUseRsettingsF
+cycle_appearance (2.bento.reports.v1.ActionUseRcycleAppearance"ƒ
+OverviewActions?
+open_the_card (2.bento.reports.v1.ActionUseRopenTheCard?
+back_to_board (2.bento.reports.v1.ActionUseRbackToBoardH
+put_the_cards_down (2.bento.reports.v1.ActionUseRputTheCardsDown=
+open_its_tab (2.bento.reports.v1.ActionUseR
+openItsTabT
+hide_or_show_on_the_board (2.bento.reports.v1.ActionUseRhideOrShowOnTheBoard<
+close_agent (2.bento.reports.v1.ActionUseR
+closeAgent8
+	next_card (2.bento.reports.v1.ActionUseRnextCard@
+previous_card (2.bento.reports.v1.ActionUseRpreviousCardU
+next_card_with_prefix_key	 (2.bento.reports.v1.ActionUseRnextCardWithPrefixKey]
+previous_card_with_prefix_key
+ (2.bento.reports.v1.ActionUseRpreviousCardWithPrefixKey/
+done (2.bento.reports.v1.ActionUseRdoneP
+done_with_all_finished (2.bento.reports.v1.ActionUseRdoneWithAllFinished:
+
+resume_all (2.bento.reports.v1.ActionUseR	resumeAll:
+
+quick_look (2.bento.reports.v1.ActionUseR	quickLookS
+pin_or_unpin_the_balloon (2.bento.reports.v1.ActionUseRpinOrUnpinTheBalloon3
+recent (2.bento.reports.v1.ActionUseRrecent/
+undo (2.bento.reports.v1.ActionUseRundo/
+find (2.bento.reports.v1.ActionUseRfind4
+zoom_in (2.bento.reports.v1.ActionUseRzoomIn6
+zoom_out (2.bento.reports.v1.ActionUseRzoomOut<
+actual_size (2.bento.reports.v1.ActionUseR
+actualSizeM
+next_view_of_the_card (2.bento.reports.v1.ActionUseRnextViewOfTheCard"µ
+TerminalActions>
+clear_buffer (2.bento.reports.v1.ActionUseRclearBuffer/
+find (2.bento.reports.v1.ActionUseRfindW
+press_the_bars_main_button (2.bento.reports.v1.ActionUseRpressTheBarsMainButton}
+.answer_the_permission_prompt_with_the_keyboard (2.bento.reports.v1.ActionUseR(answerThePermissionPromptWithTheKeyboardI
+increase_font_size (2.bento.reports.v1.ActionUseRincreaseFontSizeI
+decrease_font_size (2.bento.reports.v1.ActionUseRdecreaseFontSizeC
+reset_font_size (2.bento.reports.v1.ActionUseRresetFontSize"©
+PanesActions=
+find_in_pane (2.bento.reports.v1.ActionUseR
+findInPane<
+split_right (2.bento.reports.v1.ActionUseR
+splitRight:
+
+split_down (2.bento.reports.v1.ActionUseR	splitDownO
+focus_pane_on_the_left (2.bento.reports.v1.ActionUseRfocusPaneOnTheLeftQ
+focus_pane_on_the_right (2.bento.reports.v1.ActionUseRfocusPaneOnTheRightE
+focus_pane_above (2.bento.reports.v1.ActionUseRfocusPaneAboveE
+focus_pane_below (2.bento.reports.v1.ActionUseRfocusPaneBelow8
+	next_pane (2.bento.reports.v1.ActionUseRnextPane8
+	zoom_pane	 (2.bento.reports.v1.ActionUseRzoomPane:
+
+close_pane
+ (2.bento.reports.v1.ActionUseR	closePane"˝
+FileTreesActions>
+filter_files (2.bento.reports.v1.ActionUseRfilterFilesI
+select_opened_file (2.bento.reports.v1.ActionUseRselectOpenedFile6
+new_file (2.bento.reports.v1.ActionUseRnewFile<
+paste_files (2.bento.reports.v1.ActionUseR
+pasteFiles3
+rename (2.bento.reports.v1.ActionUseRrename3
+delete (2.bento.reports.v1.ActionUseRdelete"Ú
+WindowActionsG
+zoom_interface_in (2.bento.reports.v1.ActionUseRzoomInterfaceInI
+zoom_interface_out (2.bento.reports.v1.ActionUseRzoomInterfaceOutM
+reset_interface_zoom (2.bento.reports.v1.ActionUseRresetInterfaceZoom"Ñ
+CommitActionsI
+commit_tool_window (2.bento.reports.v1.ActionUseRcommitToolWindowL
+go_to_commit_message (2.bento.reports.v1.ActionUseRgoToCommitMessage/
+push (2.bento.reports.v1.ActionUseRpush3
+commit (2.bento.reports.v1.ActionUseRcommitC
+commit_and_push (2.bento.reports.v1.ActionUseRcommitAndPush8
+	show_diff (2.bento.reports.v1.ActionUseRshowDiff7
+rollback (2.bento.reports.v1.ActionUseRrollback>
+delete_files (2.bento.reports.v1.ActionUseRdeleteFilesG
+include_in_commit	 (2.bento.reports.v1.ActionUseRincludeInCommit9
+
+add_to_git
+ (2.bento.reports.v1.ActionUseRaddToGit=
+keep_on_disk (2.bento.reports.v1.ActionUseR
+keepOnDiskE
+add_to_gitignore (2.bento.reports.v1.ActionUseRaddToGitignore?
+ignore_for_me (2.bento.reports.v1.ActionUseRignoreForMe:
+
+expand_all (2.bento.reports.v1.ActionUseR	expandAll>
+collapse_all (2.bento.reports.v1.ActionUseRcollapseAll5
+refresh (2.bento.reports.v1.ActionUseRrefresh"ô
+ShipActions>
+ship_approve (2.bento.reports.v1.ActionUseRshipApproveS
+ship_send_notes_to_agent (2.bento.reports.v1.ActionUseRshipSendNotesToAgentX
+ship_send_back_to_the_agent (2.bento.reports.v1.ActionUseRshipSendBackToTheAgentA
+ship_next_view (2.bento.reports.v1.ActionUseRshipNextViewA
+ship_next_step (2.bento.reports.v1.ActionUseRshipNextStepI
+ship_previous_step (2.bento.reports.v1.ActionUseRshipPreviousStep/
+ship (2.bento.reports.v1.ActionUseRshipM
+ask_the_agent_to_ship (2.bento.reports.v1.ActionUseRaskTheAgentToShip8
+	ship_show	 (2.bento.reports.v1.ActionUseRshipShowI
+ship_reword_commit
+ (2.bento.reports.v1.ActionUseRshipRewordCommitE
+ship_undo_commit (2.bento.reports.v1.ActionUseRshipUndoCommit"ë
+PullRequestsActions>
+delete_files (2.bento.reports.v1.ActionUseRdeleteFilesV
+pull_requests_tool_window (2.bento.reports.v1.ActionUseRpullRequestsToolWindowK
+create_pull_request (2.bento.reports.v1.ActionUseRcreatePullRequestO
+refresh_pull_requests (2.bento.reports.v1.ActionUseRrefreshPullRequestsS
+open_on_github_or_gitlab (2.bento.reports.v1.ActionUseRopenOnGithubOrGitlab`
+open_pull_request_conversation (2.bento.reports.v1.ActionUseRopenPullRequestConversationW
+send_pull_request_to_agent (2.bento.reports.v1.ActionUseRsendPullRequestToAgentE
+convert_to_draft (2.bento.reports.v1.ActionUseRconvertToDraftE
+ready_for_review	 (2.bento.reports.v1.ActionUseRreadyForReviewG
+re_request_review
+ (2.bento.reports.v1.ActionUseRreRequestReviewI
+close_pull_request (2.bento.reports.v1.ActionUseRclosePullRequestK
+reopen_pull_request (2.bento.reports.v1.ActionUseRreopenPullRequestG
+edit_pull_request (2.bento.reports.v1.ActionUseReditPullRequestH
+re_run_failed_jobs (2.bento.reports.v1.ActionUseRreRunFailedJobs>
+run_workflow (2.bento.reports.v1.ActionUseRrunWorkflow8
+	new_issue (2.bento.reports.v1.ActionUseRnewIssue<
+close_issue (2.bento.reports.v1.ActionUseR
+closeIssue>
+reopen_issue (2.bento.reports.v1.ActionUseRreopenIssue:
+
+edit_issue (2.bento.reports.v1.ActionUseR	editIssue"Î	
+DiffActions<
+next_change (2.bento.reports.v1.ActionUseR
+nextChangeD
+previous_change (2.bento.reports.v1.ActionUseRpreviousChange8
+	next_file (2.bento.reports.v1.ActionUseRnextFile@
+previous_file (2.bento.reports.v1.ActionUseRpreviousFileQ
+unified_or_side_by_side (2.bento.reports.v1.ActionUseRunifiedOrSideBySideX
+expand_all_unchanged_lines (2.bento.reports.v1.ActionUseRexpandAllUnchangedLinesI
+next_unseen_change (2.bento.reports.v1.ActionUseRnextUnseenChangeQ
+previous_unseen_change (2.bento.reports.v1.ActionUseRpreviousUnseenChangeE
+comment_on_lines	 (2.bento.reports.v1.ActionUseRcommentOnLinesF
+rollback_changes
+ (2.bento.reports.v1.ActionUseRrollbackChangesK
+compare_two_commits (2.bento.reports.v1.ActionUseRcompareTwoCommitsE
+show_all_commits (2.bento.reports.v1.ActionUseRshowAllCommitsI
+increase_font_size (2.bento.reports.v1.ActionUseRincreaseFontSizeI
+decrease_font_size (2.bento.reports.v1.ActionUseRdecreaseFontSizeC
+reset_font_size (2.bento.reports.v1.ActionUseRresetFontSizeC
+soft_wrap_lines (2.bento.reports.v1.ActionUseRsoftWrapLinesN
+agent_beside_the_diff (2.bento.reports.v1.ActionUseRagentBesideTheDiff"Í
+ReviewActions3
+outbox (2.bento.reports.v1.ActionUseRoutboxZ
+mark_reviewed_and_go_to_next (2.bento.reports.v1.ActionUseRmarkReviewedAndGoToNextJ
+send_batch_to_agent (2.bento.reports.v1.ActionUseRsendBatchToAgent:
+
+show_batch (2.bento.reports.v1.ActionUseR	showBatch@
+discard_batch (2.bento.reports.v1.ActionUseRdiscardBatch"ˇ
+ConciergeActionsO
+concierge_tool_window (2.bento.reports.v1.ActionUseRconciergeToolWindowG
+ask_the_concierge (2.bento.reports.v1.ActionUseRaskTheConciergeZ
+review_proposal_in_settings (2.bento.reports.v1.ActionUseRreviewProposalInSettings`
+set_up_bento_with_the_concierge (2.bento.reports.v1.ActionUseRsetUpBentoWithTheConciergeJRask_concierge"§
+EditorActions9
+
+go_to_file (2.bento.reports.v1.ActionUseRgoToFile?
+find_in_files (2.bento.reports.v1.ActionUseRfindInFilesE
+new_scratch_file (2.bento.reports.v1.ActionUseRnewScratchFile/
+save (2.bento.reports.v1.ActionUseRsave9
+
+go_to_line (2.bento.reports.v1.ActionUseRgoToLine5
+replace (2.bento.reports.v1.ActionUseRreplace8
+	find_next (2.bento.reports.v1.ActionUseRfindNext@
+find_previous (2.bento.reports.v1.ActionUseRfindPreviousZ
+duplicate_line_or_selection	 (2.bento.reports.v1.ActionUseRduplicateLineOrSelection<
+delete_line
+ (2.bento.reports.v1.ActionUseR
+deleteLine=
+move_line_up (2.bento.reports.v1.ActionUseR
+moveLineUpA
+move_line_down (2.bento.reports.v1.ActionUseRmoveLineDownG
+move_statement_up (2.bento.reports.v1.ActionUseRmoveStatementUpK
+move_statement_down (2.bento.reports.v1.ActionUseRmoveStatementDownV
+comment_with_line_comment (2.bento.reports.v1.ActionUseRcommentWithLineCommentF
+extend_selection (2.bento.reports.v1.ActionUseRextendSelectionF
+shrink_selection (2.bento.reports.v1.ActionUseRshrinkSelectione
+!add_selection_for_next_occurrence (2.bento.reports.v1.ActionUseRaddSelectionForNextOccurrenceL
+unselect_occurrence (2.bento.reports.v1.ActionUseRunselectOccurrenceQ
+select_all_occurrences (2.bento.reports.v1.ActionUseRselectAllOccurrencesG
+clone_caret_above (2.bento.reports.v1.ActionUseRcloneCaretAboveG
+clone_caret_below (2.bento.reports.v1.ActionUseRcloneCaretBelowG
+go_to_declaration (2.bento.reports.v1.ActionUseRgoToDeclarationM
+go_to_implementation (2.bento.reports.v1.ActionUseRgoToImplementation<
+find_usages (2.bento.reports.v1.ActionUseR
+findUsagesA
+usages_in_file (2.bento.reports.v1.ActionUseRusagesInFile=
+go_to_symbol (2.bento.reports.v1.ActionUseR
+goToSymbolE
+comment_on_lines (2.bento.reports.v1.ActionUseRcommentOnLinesB
+rollback_lines (2.bento.reports.v1.ActionUseRrollbackLines<
+next_change (2.bento.reports.v1.ActionUseR
+nextChangeR
+annotate_with_git_blame (2.bento.reports.v1.ActionUseRannotateWithGitBlameD
+previous_change  (2.bento.reports.v1.ActionUseRpreviousChangeI
+increase_font_size! (2.bento.reports.v1.ActionUseRincreaseFontSizeI
+decrease_font_size" (2.bento.reports.v1.ActionUseRdecreaseFontSizeC
+reset_font_size# (2.bento.reports.v1.ActionUseRresetFontSizeC
+soft_wrap_lines$ (2.bento.reports.v1.ActionUseRsoftWrapLinesU
+toggle_rendered_markdown% (2.bento.reports.v1.ActionUseRtoggleRenderedMarkdownI
+toggle_vim_motions& (2.bento.reports.v1.ActionUseRtoggleVimMotions?
+show_vim_keys' (2.bento.reports.v1.ActionUseRshowVimKeys?
+keep_tab_open( (2.bento.reports.v1.ActionUseRkeepTabOpen"N
+MarkdownActions;
+
+formatting (2.bento.reports.v1.ActionUseR
+formattingB<Z:github.com/ThreeDotsLabs/bento/internal/analytics/reportpbbproto3
+Ç
+bento/reports/v1/language.protobento.reports.v1*Ü
+Language
+LANGUAGE_UNSPECIFIED 
+LANGUAGE_OTHER
+LANGUAGE_ASSEMBLY
+
+LANGUAGE_C
+LANGUAGE_C_SHARP
+LANGUAGE_C_PLUS_PLUS
+LANGUAGE_CSS
+LANGUAGE_DART
+LANGUAGE_DOCKERFILE
+LANGUAGE_GO	
+LANGUAGE_GROOVY
+
+LANGUAGE_HCL
+LANGUAGE_HTML
+LANGUAGE_JAVA
+LANGUAGE_JAVA_SCRIPT
+LANGUAGE_JSON
+LANGUAGE_KOTLIN
+LANGUAGE_LUA
+LANGUAGE_MAKEFILE
+LANGUAGE_MARKDOWN
+LANGUAGE_PHP
+LANGUAGE_POWER_SHELL
+LANGUAGE_PYTHON
+
+LANGUAGE_R
+LANGUAGE_RUBY
+LANGUAGE_RUST
+LANGUAGE_SCSS
+LANGUAGE_SHELL
+LANGUAGE_SQL
+LANGUAGE_SWIFT
+LANGUAGE_TOML
+LANGUAGE_TSX
+LANGUAGE_TYPE_SCRIPT 
+LANGUAGE_VBA!
+LANGUAGE_VISUAL_BASIC_NET"
+LANGUAGE_XML#
+LANGUAGE_YAML$B<Z:github.com/ThreeDotsLabs/bento/internal/analytics/reportpbbproto3
+”g
+bento/reports/v1/settings.protobento.reports.v1"Ï
+SettingsInUse;
+general (2!.bento.reports.v1.GeneralSettingsRgeneral8
+agents (2 .bento.reports.v1.AgentsSettingsRagentsM
+notifications (2'.bento.reports.v1.NotificationsSettingsRnotifications8
+keymap (2 .bento.reports.v1.KeymapSettingsRkeymap>
+terminal (2".bento.reports.v1.TerminalSettingsRterminal8
+editor (2 .bento.reports.v1.EditorSettingsReditor2
+diff (2.bento.reports.v1.DiffSettingsRdiff8
+review (2 .bento.reports.v1.ReviewSettingsRreviewK
+pull_requests (2&.bento.reports.v1.PullRequestsSettingsRpullRequestsA
+	worktrees	 (2#.bento.reports.v1.WorktreesSettingsR	worktrees>
+accounts
+ (2".bento.reports.v1.AccountsSettingsRaccountsD
+
+sandboxing (2$.bento.reports.v1.SandboxingSettingsR
+sandboxing8
+github (2 .bento.reports.v1.GitHubSettingsRgithub8
+search (2 .bento.reports.v1.SearchSettingsRsearch5
+usage (2.bento.reports.v1.UsageSettingsRusage2
+beta (2.bento.reports.v1.BetaSettingsRbeta"î
+GeneralSettingsQ
+tabs_close_grace (2'.bento.reports.v1.TabsCloseGraceSettingRtabsCloseGrace;
+tabs_close_on_clean_exit (H RtabsCloseOnCleanExitàB
+_tabs_close_on_clean_exitJJJRagents_sleep_afterRrestart_working_agentRtabs_stop_working_agent"£
+AgentsSettingsW
+agents_sleep_after (2).bento.reports.v1.AgentsSleepAfterSettingRagentsSleepAfter`
+restart_working_agent (2,.bento.reports.v1.RestartWorkingAgentSettingRrestartWorkingAgent:
+tabs_stop_working_agent (H RtabsStopWorkingAgentàB
+_tabs_stop_working_agent"Æ
+NotificationsSettings4
+notifications_sound (H RnotificationsSoundà=
+notifications_dock_badge (HRnotificationsDockBadgeà6
+notifications_notice (HRnotificationsNoticeà4
+notifications_pulse (HRnotificationsPulseà4
+notifications_toast (HRnotificationsToastàB
+_notifications_soundB
+_notifications_dock_badgeB
+_notifications_noticeB
+_notifications_pulseB
+_notifications_toast"\
+KeymapSettingsJ
+keymap_preset (2%.bento.reports.v1.KeymapPresetSettingRkeymapPreset"ä
+TerminalSettingsB
+terminal_block_agent_escape (H RterminalBlockAgentEscapeàA
+terminal_shell_integration (HRterminalShellIntegrationà`
+terminal_typed_agents (2,.bento.reports.v1.TerminalTypedAgentsSettingRterminalTypedAgents5
+terminal_offer_rerun (HRterminalOfferRerunàB
+_terminal_block_agent_escapeB
+_terminal_shell_integrationB
+_terminal_offer_rerun"â
+EditorSettingsK
+editor_open_in (2%.bento.reports.v1.EditorOpenInSettingReditorOpenInP
+editor_autosave (2'.bento.reports.v1.EditorAutosaveSettingReditorAutosaveT
+markdown_opens_in (2(.bento.reports.v1.MarkdownOpensInSettingRmarkdownOpensIn9
+markdown_remote_images (H RmarkdownRemoteImagesà@
+editor_language_servers_go (HReditorLanguageServersGoàP
+"editor_language_servers_typescript (HReditorLanguageServersTypescriptàD
+editor_language_servers_rust (HReditorLanguageServersRustàH
+editor_language_servers_python	 (HReditorLanguageServersPythonà>
+editor_language_servers_c
+ (HReditorLanguageServersCàD
+editor_language_servers_java (HReditorLanguageServersJavaàH
+editor_language_servers_kotlin (HReditorLanguageServersKotlinàH
+editor_language_servers_csharp (HReditorLanguageServersCsharpàB
+editor_language_servers_php (H	ReditorLanguageServersPhpàF
+editor_language_servers_swift (H
+ReditorLanguageServersSwiftàR
+#editor_language_servers_shellscript (HR editorLanguageServersShellscriptàB
+editor_language_servers_sql (HReditorLanguageServersSqlà"
+
+editor_vim (HR	editorVimàB
+_markdown_remote_imagesB
+_editor_language_servers_goB%
+#_editor_language_servers_typescriptB
+_editor_language_servers_rustB!
+_editor_language_servers_pythonB
+_editor_language_servers_cB
+_editor_language_servers_javaB!
+_editor_language_servers_kotlinB!
+_editor_language_servers_csharpB
+_editor_language_servers_phpB 
+_editor_language_servers_swiftB&
+$_editor_language_servers_shellscriptB
+_editor_language_servers_sqlB
+_editor_vim"d
+DiffSettingsT
+diff_live_changes (2(.bento.reports.v1.DiffLiveChangesSettingRdiffLiveChanges"Í
+ReviewSettingsG
+review_group (2$.bento.reports.v1.ReviewGroupSettingRreviewGroup$
+review_fold (H R
+reviewFoldàc
+review_rules_identical (2-.bento.reports.v1.ReviewRulesIdenticalSettingRreviewRulesIdenticalc
+review_rules_generated (2-.bento.reports.v1.ReviewRulesGeneratedSettingRreviewRulesGeneratedT
+review_rules_lock (2(.bento.reports.v1.ReviewRulesLockSettingRreviewRulesLock`
+review_rules_vendored (2,.bento.reports.v1.ReviewRulesVendoredSettingRreviewRulesVendoredW
+review_rules_moved (2).bento.reports.v1.ReviewRulesMovedSettingRreviewRulesMoved`
+review_rules_symlinks (2,.bento.reports.v1.ReviewRulesSymlinksSettingRreviewRulesSymlinksZ
+review_rules_binary	 (2*.bento.reports.v1.ReviewRulesBinarySettingRreviewRulesBinary`
+review_rules_fixtures
+ (2,.bento.reports.v1.ReviewRulesFixturesSettingRreviewRulesFixturesf
+review_rules_whitespace (2..bento.reports.v1.ReviewRulesWhitespaceSettingRreviewRulesWhitespace]
+review_rules_deleted (2+.bento.reports.v1.ReviewRulesDeletedSettingRreviewRulesDeleted3
+review_signals_size (HRreviewSignalsSizeà5
+review_signals_churn (HRreviewSignalsChurnà9
+review_signals_authors (HRreviewSignalsAuthorsà1
+review_signals_age (HRreviewSignalsAgeà3
+review_signals_kind (HRreviewSignalsKindà,
+review_channels (HRreviewChannelsà3
+commit_staged_split (HRcommitStagedSplitàB
+_review_foldB
+_review_signals_sizeB
+_review_signals_churnB
+_review_signals_authorsB
+_review_signals_ageB
+_review_signals_kindB
+_review_channelsB
+_commit_staged_split"‰
+PullRequestsSettingsC
+notifications_pull_requests (H RnotificationsPullRequestsàT
+$notifications_pull_requests_comments (HR!notificationsPullRequestsCommentsàR
+#notifications_pull_requests_reviews (HR notificationsPullRequestsReviewsàP
+"notifications_pull_requests_checks (HRnotificationsPullRequestsChecksàa
++notifications_pull_requests_review_requests (HR'notificationsPullRequestsReviewRequestsà`
+pull_requests_suggest (2,.bento.reports.v1.PullRequestsSuggestSettingRpullRequestsSuggestB
+_notifications_pull_requestsB'
+%_notifications_pull_requests_commentsB&
+$_notifications_pull_requests_reviewsB%
+#_notifications_pull_requests_checksB.
+,_notifications_pull_requests_review_requests"c
+WorktreesSettings5
+worktrees_fetch_main (H RworktreesFetchMainàB
+_worktrees_fetch_main"b
+AccountsSettingsN
+new_space_agent (2&.bento.reports.v1.NewSpaceAgentSettingRnewSpaceAgent"Ú
+SandboxingSettingsq
+sandboxing_new_spaces_run_in (21.bento.reports.v1.SandboxingNewSpacesRunInSettingRsandboxingNewSpacesRunIni
+sandboxing_usual_network (2/.bento.reports.v1.SandboxingUsualNetworkSettingRsandboxingUsualNetwork"Z
+GitHubSettings1
+github_viewed_sync (H RgithubViewedSyncàB
+_github_viewed_sync"c
+SearchSettings7
+search_read_sentences (H RsearchReadSentencesàB
+_search_read_sentences"È
+UsageSettingsg
+usage_rules_burst_action (2..bento.reports.v1.UsageRulesBurstActionSettingRusageRulesBurstActiona
+usage_rules_day_action (2,.bento.reports.v1.UsageRulesDayActionSettingRusageRulesDayAction"
+
+usage_show (H R	usageShowà&
+usage_alerts (HRusageAlertsà"
+
+usage_pace (HR	usagePaceà$
+usage_reset (HR
+usageResetà&
+usage_shares (HRusageSharesàB
+_usage_showB
+_usage_alertsB
+_usage_paceB
+_usage_resetB
+_usage_shares"O
+BetaSettings+
+beta_private_vm (H RbetaPrivateVmàB
+_beta_private_vm*€
+TabsCloseGraceSetting(
+$TABS_CLOSE_GRACE_SETTING_UNSPECIFIED  
+TABS_CLOSE_GRACE_SETTING_OFF'
+#TABS_CLOSE_GRACE_SETTING_10_SECONDS%
+!TABS_CLOSE_GRACE_SETTING_1_MINUTE&
+"TABS_CLOSE_GRACE_SETTING_5_MINUTES*ã
+AgentsSleepAfterSetting*
+&AGENTS_SLEEP_AFTER_SETTING_UNSPECIFIED $
+ AGENTS_SLEEP_AFTER_SETTING_NEVER)
+%AGENTS_SLEEP_AFTER_SETTING_30_MINUTES%
+!AGENTS_SLEEP_AFTER_SETTING_1_HOUR&
+"AGENTS_SLEEP_AFTER_SETTING_4_HOURS$
+ AGENTS_SLEEP_AFTER_SETTING_1_DAY*≈
+RestartWorkingAgentSetting-
+)RESTART_WORKING_AGENT_SETTING_UNSPECIFIED &
+"RESTART_WORKING_AGENT_SETTING_MARK(
+$RESTART_WORKING_AGENT_SETTING_RESUME&
+"RESTART_WORKING_AGENT_SETTING_IDLE*É
+KeymapPresetSetting%
+!KEYMAP_PRESET_SETTING_UNSPECIFIED #
+KEYMAP_PRESET_SETTING_JETBRAINS 
+KEYMAP_PRESET_SETTING_PREFIX*û
+TerminalTypedAgentsSetting-
+)TERMINAL_TYPED_AGENTS_SETTING_UNSPECIFIED (
+$TERMINAL_TYPED_AGENTS_SETTING_AGENTS'
+#TERMINAL_TYPED_AGENTS_SETTING_TYPED*Ö
+EditorOpenInSetting&
+"EDITOR_OPEN_IN_SETTING_UNSPECIFIED "
+EDITOR_OPEN_IN_SETTING_PREVIEW"
+EDITOR_OPEN_IN_SETTING_NEW_TAB*à
+EditorAutosaveSetting'
+#EDITOR_AUTOSAVE_SETTING_UNSPECIFIED ;
+7EDITOR_AUTOSAVE_SETTING_ON_SWITCH_IDLE_CLOSE_AND_COMMIT!
+EDITOR_AUTOSAVE_SETTING_DELAY!
+EDITOR_AUTOSAVE_SETTING_FOCUS"
+EDITOR_AUTOSAVE_SETTING_WINDOW
+EDITOR_AUTOSAVE_SETTING_OFF*∂
+MarkdownOpensInSetting)
+%MARKDOWN_OPENS_IN_SETTING_UNSPECIFIED &
+"MARKDOWN_OPENS_IN_SETTING_RENDERED#
+MARKDOWN_OPENS_IN_SETTING_SPLIT$
+ MARKDOWN_OPENS_IN_SETTING_SOURCE*¥
+DiffLiveChangesSetting)
+%DIFF_LIVE_CHANGES_SETTING_UNSPECIFIED &
+"DIFF_LIVE_CHANGES_SETTING_ANIMATED$
+ DIFF_LIVE_CHANGES_SETTING_STATIC!
+DIFF_LIVE_CHANGES_SETTING_OFF*≠
+ReviewGroupSetting$
+ REVIEW_GROUP_SETTING_UNSPECIFIED 
+REVIEW_GROUP_SETTING_NEVER0
+,REVIEW_GROUP_SETTING_ABOVE_A_NUMBER_OF_FILES
+REVIEW_GROUP_SETTING_ALWAYS*»
+ReviewRulesIdenticalSetting.
+*REVIEW_RULES_IDENTICAL_SETTING_UNSPECIFIED '
+#REVIEW_RULES_IDENTICAL_SETTING_FOLD(
+$REVIEW_RULES_IDENTICAL_SETTING_LOWER&
+"REVIEW_RULES_IDENTICAL_SETTING_OFF*»
+ReviewRulesGeneratedSetting.
+*REVIEW_RULES_GENERATED_SETTING_UNSPECIFIED '
+#REVIEW_RULES_GENERATED_SETTING_FOLD(
+$REVIEW_RULES_GENERATED_SETTING_LOWER&
+"REVIEW_RULES_GENERATED_SETTING_OFF*Ø
+ReviewRulesLockSetting)
+%REVIEW_RULES_LOCK_SETTING_UNSPECIFIED "
+REVIEW_RULES_LOCK_SETTING_FOLD#
+REVIEW_RULES_LOCK_SETTING_LOWER!
+REVIEW_RULES_LOCK_SETTING_OFF*√
+ReviewRulesVendoredSetting-
+)REVIEW_RULES_VENDORED_SETTING_UNSPECIFIED &
+"REVIEW_RULES_VENDORED_SETTING_FOLD'
+#REVIEW_RULES_VENDORED_SETTING_LOWER%
+!REVIEW_RULES_VENDORED_SETTING_OFF*¥
+ReviewRulesMovedSetting*
+&REVIEW_RULES_MOVED_SETTING_UNSPECIFIED #
+REVIEW_RULES_MOVED_SETTING_FOLD$
+ REVIEW_RULES_MOVED_SETTING_LOWER"
+REVIEW_RULES_MOVED_SETTING_OFF*√
+ReviewRulesSymlinksSetting-
+)REVIEW_RULES_SYMLINKS_SETTING_UNSPECIFIED &
+"REVIEW_RULES_SYMLINKS_SETTING_FOLD'
+#REVIEW_RULES_SYMLINKS_SETTING_LOWER%
+!REVIEW_RULES_SYMLINKS_SETTING_OFF*π
+ReviewRulesBinarySetting+
+'REVIEW_RULES_BINARY_SETTING_UNSPECIFIED $
+ REVIEW_RULES_BINARY_SETTING_FOLD%
+!REVIEW_RULES_BINARY_SETTING_LOWER#
+REVIEW_RULES_BINARY_SETTING_OFF*√
+ReviewRulesFixturesSetting-
+)REVIEW_RULES_FIXTURES_SETTING_UNSPECIFIED &
+"REVIEW_RULES_FIXTURES_SETTING_FOLD'
+#REVIEW_RULES_FIXTURES_SETTING_LOWER%
+!REVIEW_RULES_FIXTURES_SETTING_OFF*Õ
+ReviewRulesWhitespaceSetting/
++REVIEW_RULES_WHITESPACE_SETTING_UNSPECIFIED (
+$REVIEW_RULES_WHITESPACE_SETTING_FOLD)
+%REVIEW_RULES_WHITESPACE_SETTING_LOWER'
+#REVIEW_RULES_WHITESPACE_SETTING_OFF*æ
+ReviewRulesDeletedSetting,
+(REVIEW_RULES_DELETED_SETTING_UNSPECIFIED %
+!REVIEW_RULES_DELETED_SETTING_FOLD&
+"REVIEW_RULES_DELETED_SETTING_LOWER$
+ REVIEW_RULES_DELETED_SETTING_OFF*≈
+PullRequestsSuggestSetting-
+)PULL_REQUESTS_SUGGEST_SETTING_UNSPECIFIED )
+%PULL_REQUESTS_SUGGEST_SETTING_BALLOON&
+"PULL_REQUESTS_SUGGEST_SETTING_MARK%
+!PULL_REQUESTS_SUGGEST_SETTING_OFF*œ
+NewSpaceAgentSetting'
+#NEW_SPACE_AGENT_SETTING_UNSPECIFIED !
+NEW_SPACE_AGENT_SETTING_OTHER"
+NEW_SPACE_AGENT_SETTING_CLAUDE!
+NEW_SPACE_AGENT_SETTING_CODEX$
+ NEW_SPACE_AGENT_SETTING_OPENCODE*®
+SandboxingNewSpacesRunInSetting4
+0SANDBOXING_NEW_SPACES_RUN_IN_SETTING_UNSPECIFIED 3
+/SANDBOXING_NEW_SPACES_RUN_IN_SETTING_NO_SANDBOX4
+0SANDBOXING_NEW_SPACES_RUN_IN_SETTING_MAC_SANDBOX/
++SANDBOXING_NEW_SPACES_RUN_IN_SETTING_DOCKER3
+/SANDBOXING_NEW_SPACES_RUN_IN_SETTING_PRIVATE_VM*Ä
+SandboxingUsualNetworkSetting0
+,SANDBOXING_USUAL_NETWORK_SETTING_UNSPECIFIED (
+$SANDBOXING_USUAL_NETWORK_SETTING_ASK)
+%SANDBOXING_USUAL_NETWORK_SETTING_OPEN-
+)SANDBOXING_USUAL_NETWORK_SETTING_NO_LOCAL)
+%SANDBOXING_USUAL_NETWORK_SETTING_HOST*–
+UsageRulesBurstActionSetting0
+,USAGE_RULES_BURST_ACTION_SETTING_UNSPECIFIED )
+%USAGE_RULES_BURST_ACTION_SETTING_HOLD)
+%USAGE_RULES_BURST_ACTION_SETTING_TELL(
+$USAGE_RULES_BURST_ACTION_SETTING_OFF*∆
+UsageRulesDayActionSetting.
+*USAGE_RULES_DAY_ACTION_SETTING_UNSPECIFIED '
+#USAGE_RULES_DAY_ACTION_SETTING_HOLD'
+#USAGE_RULES_DAY_ACTION_SETTING_TELL&
+"USAGE_RULES_DAY_ACTION_SETTING_OFFB<Z:github.com/ThreeDotsLabs/bento/internal/analytics/reportpbbproto3
+è∑
+bento/reports/v1/usage.protobento.reports.v1"÷
+
+Usage,
+app (2.bento.reports.v1.AppUsageRappK
+agent_accounts (2$.bento.reports.v1.AgentAccountsUsageRagentAccountsP
+code_host_sign_in (2%.bento.reports.v1.CodeHostSignInUsageRcodeHostSignIn<
+	new_space (2.bento.reports.v1.NewSpaceUsageRnewSpace5
+spaces (2.bento.reports.v1.SpacesUsageRspaces5
+agents (2.bento.reports.v1.AgentsUsageRagents>
+	sandboxes (2 .bento.reports.v1.SandboxesUsageR	sandboxes>
+	worktrees (2 .bento.reports.v1.WorktreesUsageR	worktrees;
+shipping	 (2.bento.reports.v1.ShippingUsageRshipping>
+	approvals
+ (2 .bento.reports.v1.ApprovalsUsageR	approvals>
+	concierge (2 .bento.reports.v1.ConciergeUsageR	concierge<
+	code_host (2.bento.reports.v1.CodeHostUsageRcodeHost5
+review (2.bento.reports.v1.ReviewUsageRreview;
+overview (2.bento.reports.v1.OverviewUsageRoverviewN
+navigation_opened (2!.bento.reports.v1.NavigationUsageRnavigationOpened/
+tabs (2.bento.reports.v1.TabsUsageRtabs2
+diffs (2.bento.reports.v1.DiffsUsageRdiffs5
+editor (2.bento.reports.v1.EditorUsageReditor;
+settings (2.bento.reports.v1.SettingsUsageRsettingsJ
+notifications (2$.bento.reports.v1.NotificationsUsageRnotifications?
+
+tool_reads (2 .bento.reports.v1.ToolReadsUsageR	toolReads/
+demo (2.bento.reports.v1.DemoUsageRdemo"?
+AppUsage3
+update (2.bento.reports.v1.AppUpdateRupdate"A
+	AppUpdate
+	installed (R	installed
+failed (Rfailed"á
+AgentAccountsUsageT
+test_button_pressed (2$.bento.reports.v1.AccountTestResultsRtestButtonPressed9
+sign_in (2 .bento.reports.v1.AccountsSignInRsignInd
+agent_moved_to_other_account (2$.bento.reports.v1.AccountsAgentMovedRagentMovedToOtherAccount%
+accounts_added (RaccountsAdded'
+accounts_edited (RaccountsEdited)
+accounts_removed (RaccountsRemoved8
+budget (2 .bento.reports.v1.AccountsBudgetRbudget[
+default_account_changed (2#.bento.reports.v1.AccountChosenFromRdefaultAccountChangedh
+concierge_account_changed	 (2,.bento.reports.v1.ConciergeAccountChosenFromRconciergeAccountChanged"o
+ConciergeAccountChosenFrom
+usage_popup (R
+usagePopup
+settings (Rsettings
+other (Rother"ò
+AccountChosenFrom
+usage_popup (R
+usagePopup
+search (Rsearch
+settings (Rsettings
+balloon (Rballoon
+other (Rother"i
+AccountTestResults
+passed (Rpassed;
+failed (2#.bento.reports.v1.AccountTestFailedRfailed" 
+AccountTestFailed&
+sign_in_expired (RsignInExpired&
+sign_in_missing (RsignInMissing,
+sign_in_unreadable (RsignInUnreadable1
+bento_sign_in_missing (RbentoSignInMissing%
+variable_empty (RvariableEmpty3
+script_waits_for_input (RscriptWaitsForInput4
+script_printed_nothing (RscriptPrintedNothing)
+provider_refused (RproviderRefused1
+provider_unreachable	 (RproviderUnreachable
+other
+ (Rother"æ
+AccountsSignInN
+signed_in_from (2(.bento.reports.v1.AccountsSignInSignedInRsignedInFrom
+	cancelled (R	cancelled>
+failed (2&.bento.reports.v1.AccountsSignInFailedRfailed"Ω
+AccountsSignInSignedIn+
+settings_accounts (RsettingsAccounts'
+failure_balloon (RfailureBalloon&
+new_space_sheet (RnewSpaceSheet'
+concierge_error (RconciergeError,
+login_in_concierge (RloginInConcierge+
+login_in_agent_tab (RloginInAgentTab!
+start_screen (RstartScreen"é
+AccountsSignInFailed.
+agent_not_installed (RagentNotInstalled'
+keychain_denied (RkeychainDenied5
+other_account_signed_in (RotherAccountSignedIn
+	timed_out (RtimedOut3
+concierge_cant_sign_in (RconciergeCantSignIn
+other (Rother"é
+AccountsAgentMovedA
+
+moved_from (2".bento.reports.v1.AccountMovedFromR	movedFrom
+failed (Rfailed
+
+moved_back (R	movedBack"í
+AccountMovedFrom
+usage_popup (R
+usagePopup
+	move_them (RmoveThem
+search (Rsearch
+tool (Rtool
+other (Rother"8
+AccountsBudget
+set (Rset
+ended (Rended"§
+CodeHostSignInUsage?
+	signed_in (2".bento.reports.v1.GitHostsSignedInRsignedInL
+sign_in_failed (2&.bento.reports.v1.GitHostsSignInFailedRsignInFailed"B
+GitHostsSignedIn
+github (Rgithub
+gitlab (Rgitlab"ﬁ
+GitHostsSignInFailed*
+denied_in_browser (RdeniedInBrowser!
+code_expired (RcodeExpired
+glab_failed (R
+glabFailed#
+token_refused (RtokenRefused
+	timed_out (RtimedOut
+other (Rother"Ì
+NewSpaceUsageA
+opened_from (2 .bento.reports.v1.NewSpaceOpenedR
+openedFrom5
+added (2.bento.reports.v1.NewSpaceAddedRaddedB
+
+add_failed (2#.bento.reports.v1.NewSpaceAddFailedR	addFailedg
+cancelled_while_showing (2/.bento.reports.v1.NewSpaceCancelledWhileShowingRcancelledWhileShowing5
+clone (2.bento.reports.v1.NewSpaceCloneRclone"s
+NewSpaceOpened
+app_menu (RappMenu#
+spaces_window (RspacesWindow!
+start_screen (RstartScreen"ê
+NewSpaceAdded=
+source (2%.bento.reports.v1.NewSpaceAddedSourceRsource@
+sandbox (2&.bento.reports.v1.NewSpaceAddedSandboxRsandbox"A
+NewSpaceAddedSource
+folder (Rfolder
+link (Rlink"s
+NewSpaceAddedSandbox
+none (Rnone
+mac_sandbox (R
+macSandbox
+docker (Rdocker
+vm (Rvm"†
+NewSpaceAddFailed%
+folder_missing (RfolderMissing
+	is_a_file (RisAFile2
+sandbox_network_unset (RsandboxNetworkUnset
+other (Rother"‹
+NewSpaceCancelledWhileShowing
+
+no_problem (R	noProblem'
+account_problem (RaccountProblem'
+sandbox_problem (RsandboxProblem%
+folder_problem (RfolderProblem#
+clone_problem (RcloneProblem"^
+NewSpaceClone
+ok (Rok=
+failed (2%.bento.reports.v1.NewSpaceCloneFailedRfailed"Ì
+NewSpaceCloneFailed$
+host_not_found (RhostNotFound0
+repository_not_found (RrepositoryNotFound&
+sign_in_refused (RsignInRefused
+	disk_full (RdiskFull#
+folder_exists (RfolderExists
+other (Rother"¬
+SpacesUsage@
+
+git_remote (2!.bento.reports.v1.SpacesGitRemoteR	gitRemote
+selected (Rselected
+renamed (Rrenamed
+closed (Rclosed'
+settings_opened (RsettingsOpened2
+settings_file_changed (RsettingsFileChangedF
+rows_dragged (2#.bento.reports.v1.SpacesRowsDraggedRrowsDragged"E
+SpacesRowsDragged
+space (Rspace
+worktree (Rworktree"F
+SpacesGitRemote
+
+add_failed (R	addFailed
+added (Radded"ª
+AgentsUsage9
+started (2.bento.reports.v1.AgentsStartedRstartedF
+start_failed (2#.bento.reports.v1.AgentsStartFailedRstartFailed9
+restart (2.bento.reports.v1.AgentsRestartRrestartD
+put_to_sleep (2".bento.reports.v1.AgentsPutToSleepR
+putToSleep
+woke_up (RwokeUp
+closed (Rclosed 
+interrupted (Rinterrupted
+renamed (Rrenamed
+info_opened	 (R
+infoOpened!
+prompts_sent
+ (RpromptsSent-
+next_that_needs_you (RnextThatNeedsYou%
+turns_finished (RturnsFinished!
+notified_you (RnotifiedYou"ç
+AgentsStarted:
+agent (2$.bento.reports.v1.AgentsStartedAgentRagent@
+sandbox (2&.bento.reports.v1.AgentsStartedSandboxRsandbox"à
+AgentsStartedAgent
+claude_code (R
+claudeCode
+codex (Rcodex
+other_agent (R
+otherAgent
+opencode (Ropencode"s
+AgentsStartedSandbox
+none (Rnone
+mac_sandbox (R
+macSandbox
+docker (Rdocker
+vm (Rvm"’
+AgentsStartFailed#
+not_installed (RnotInstalled$
+not_in_sandbox (RnotInSandbox/
+account_cant_be_used (RaccountCantBeUsed.
+sandbox_didnt_start (RsandboxDidntStart
+other (Rother"7
+AgentsRestart
+ok (Rok
+failed (Rfailed"d
+AgentsPutToSleep
+asked (Rasked
+idle (Ridle&
+short_of_memory (RshortOfMemory"ñ
+SandboxesUsageI
+start_failed (2&.bento.reports.v1.SandboxesStartFailedRstartFailed<
+started (2".bento.reports.v1.SandboxesStartedRstarted<
+blocked (2".bento.reports.v1.SandboxesBlockedRblocked=
+container_engine_app_opened (RcontainerEngineAppOpened"Ù
+SandboxesStartFailed,
+engine_not_running (RengineNotRunning$
+engine_too_old (RengineTooOld#
+engine_denied (RengineDenied.
+no_container_engine (RnoContainerEngine,
+lima_not_installed (RlimaNotInstalled 
+vm_disk_full (R
+vmDiskFull=
+claude_code_version_unknown (RclaudeCodeVersionUnknown*
+image_user_failed (RimageUserFailed6
+container_create_failed	 (RcontainerCreateFailed*
+bento_helper_died
+ (RbentoHelperDied
+other (Rother"[
+SandboxesStarted
+mac_sandbox (R
+macSandbox
+docker (Rdocker
+vm (Rvm"l
+SandboxesBlocked
+address (Raddress
+command (Rcommand$
+memory_ran_out (RmemoryRanOut"Å
+WorktreesUsageL
+create_failed (2'.bento.reports.v1.WorktreesCreateFailedRcreateFailedM
+work_from_link (2'.bento.reports.v1.WorktreesWorkFromLinkRworkFromLinkL
+changes_moved (2'.bento.reports.v1.WorktreesChangesMovedRchangesMoved<
+removed (2".bento.reports.v1.WorktreesRemovedRremoved^
+update_from_main_failed (2'.bento.reports.v1.WorktreesUpdateFailedRupdateFromMainFailedV
+main_fetch_failed (2*.bento.reports.v1.WorktreesMainFetchFailedRmainFetchFailedF
+branch_pull (2%.bento.reports.v1.WorktreesBranchPullR
+branchPullE
+created_from (2".bento.reports.v1.WorktreesCreatedRcreatedFromV
+updated_from_main	 (2*.bento.reports.v1.WorktreesUpdatedFromMainRupdatedFromMain/
+link_opened_in_bento
+ (RlinkOpenedInBento?
+run_command (2.bento.reports.v1.WorktreesRunR
+runCommand5
+new_worktree_sheet_left (RnewWorktreeSheetLeft"í
+WorktreesCreateFailed#
+branch_exists (RbranchExists!
+base_missing (RbaseMissing
+	disk_full (RdiskFull
+other (Rother"I
+WorktreesWorkFromLink
+started (Rstarted
+failed (Rfailed"?
+WorktreesChangesMoved
+ok (Rok
+failed (Rfailed"g
+WorktreesRemoved
+ok (Rok+
+set_to_when_merged (RsetToWhenMerged
+failed (Rfailed"¶
+WorktreesUpdateFailed
+	conflicts (R	conflicts(
+not_fast_forward (RnotFastForward/
+uncommitted_changes (RuncommittedChanges
+other (Rother"á
+WorktreesMainFetchFailed-
+origin_unreachable (RoriginUnreachable&
+sign_in_refused (RsignInRefused
+other (Rother"=
+WorktreesBranchPull
+ok (Rok
+failed (Rfailed"Ç
+WorktreesCreated,
+new_worktree_sheet (RnewWorktreeSheet#
+spaces_window (RspacesWindow
+	tool_call (RtoolCall"ï
+WorktreesUpdatedFromMain
+merge (Rmerge
+rebase (Rrebase!
+fast_forward (RfastForward(
+merge_with_agent (RmergeWithAgent"B
+WorktreesRun
+started (Rstarted
+stopped (Rstopped"ª
+ShippingUsageJ
+committed_from (2#.bento.reports.v1.ShippingCommittedRcommittedFromK
+commit_failed (2&.bento.reports.v1.ShippingCommitFailedRcommitFailed
+pushed (RpushedE
+push_failed (2$.bento.reports.v1.ShippingPushFailedR
+pushFailedW
+commits_rewritten (2*.bento.reports.v1.ShippingCommitsRewrittenRcommitsRewrittenT
+changes_rolled_back (2$.bento.reports.v1.ShippingRolledBackRchangesRolledBackO
+commit_window_files (2.bento.reports.v1.ShippingFilesRcommitWindowFiles2
+ship (2.bento.reports.v1.ShippingShipRship"z
+ShippingCommitted#
+commit_window (RcommitWindow
+	ship_card (RshipCard#
+approval_card (RapprovalCard"≈
+ShippingCommitFailed
+
+no_message (R	noMessage.
+files_changed_since (RfilesChangedSince!
+hook_refused (RhookRefused%
+signing_failed (RsigningFailed
+other (Rother"“
+ShippingPushFailed3
+branch_moved_on_origin (RbranchMovedOnOrigin
+lease_stale (R
+leaseStale)
+protected_branch (RprotectedBranch!
+secret_found (RsecretFound1
+pre_push_hook_refused (RprePushHookRefused&
+sign_in_refused (RsignInRefused'
+already_pushing (RalreadyPushing
+other (Rother"B
+ShippingCommitsRewritten
+ok (Rok
+failed (Rfailed"<
+ShippingRolledBack
+ok (Rok
+failed (Rfailed"á
+ShippingFiles 
+added_to_git (R
+addedToGit
+ignored (Rignored 
+kept_on_disk (R
+keptOnDisk
+deleted (Rdeleted"ƒ
+ShippingShip
+opened (Ropened
+agent_asked (R
+agentAsked-
+notes_sent_to_agent (RnotesSentToAgent'
+commit_reworded (RcommitReworded#
+commit_undone (RcommitUndone"Ê
+ApprovalsUsageH
+permissions (2&.bento.reports.v1.ApprovalsPermissionsRpermissions6
+cards (2 .bento.reports.v1.ApprovalsCardsRcardsQ
+card_rows_proposed (2#.bento.reports.v1.ApprovalsProposedRcardRowsProposedM
+agent_requested (2$.bento.reports.v1.ApprovalsRequestedRagentRequested0
+review_rules_changed (RreviewRulesChanged"ƒ
+ApprovalsPermissionsG
+allowed (2-.bento.reports.v1.ApprovalsPermissionsAllowedRallowedD
+denied (2,.bento.reports.v1.ApprovalsPermissionsDeniedRdenied
+
+taken_back (R	takenBack"Ÿ
+ApprovalsPermissionsAllowed
+
+bento_tool (R	bentoTool$
+other_mcp_tool (RotherMcpTool
+folder (Rfolder
+script (Rscript$
+new_mcp_server (RnewMcpServer
+git_command (R
+gitCommand"˘
+ApprovalsPermissionsDenied
+
+bento_tool (R	bentoTool$
+other_mcp_tool (RotherMcpTool
+folder (Rfolder
+script (Rscript$
+new_mcp_server (RnewMcpServer
+git_command (R
+gitCommand
+never_again (R
+neverAgain"¥
+ApprovalsCards
+proposed (Rproposed
+approved (Rapproved
+declined (Rdeclined
+	withdrawn (R	withdrawn0
+reviewed_in_settings (RreviewedInSettings"ä
+ApprovalsProposed'
+permission_rule (RpermissionRule#
+sandbox_tools (RsandboxTools'
+settings_change (RsettingsChange"T
+ApprovalsRequested
+
+mcp_server (R	mcpServer
+folder_read (R
+folderRead"y
+ConciergeUsageB
+opened_from (2!.bento.reports.v1.ConciergeOpenedR
+openedFrom#
+messages_sent (RmessagesSent"≠
+ConciergeOpened
+tool_window (R
+toolWindow#
+ask_concierge (RaskConcierge1
+set_up_with_concierge (RsetUpWithConcierge!
+start_screen (RstartScreen"æ
+CodeHostUsageK
+pull_requests (2&.bento.reports.v1.CodeHostPullRequestsRpullRequests,
+ci (2.bento.reports.v1.CodeHostCiRci8
+issues (2 .bento.reports.v1.CodeHostIssuesRissues>
+comments (2".bento.reports.v1.CodeHostCommentsRcomments8
+errors (2 .bento.reports.v1.CodeHostErrorsRerrors"ö
+CodeHostPullRequestsG
+created (2-.bento.reports.v1.CodeHostPullRequestsCreatedRcreatedD
+merged (2,.bento.reports.v1.CodeHostPullRequestsMergedRmergedD
+closed (2,.bento.reports.v1.CodeHostPullRequestsClosedRclosedJ
+reopened (2..bento.reports.v1.CodeHostPullRequestsReopenedRreopenedD
+edited (2,.bento.reports.v1.CodeHostPullRequestsEditedReditedT
+marked_ready (21.bento.reports.v1.CodeHostPullRequestsMarkedReadyRmarkedReadyd
+converted_to_draft (26.bento.reports.v1.CodeHostPullRequestsConvertedToDraftRconvertedToDraftf
+review_rerequested (27.bento.reports.v1.CodeHostPullRequestsReviewRerequestedRreviewRerequested"
+sent_to_agent	 (RsentToAgent/
+conversation_opened
+ (RconversationOpened"
+opened_on_web (RopenedOnWeb"E
+CodeHostPullRequestsCreated
+ok (Rok
+failed (Rfailed"D
+CodeHostPullRequestsMerged
+ok (Rok
+failed (Rfailed"D
+CodeHostPullRequestsClosed
+ok (Rok
+failed (Rfailed"F
+CodeHostPullRequestsReopened
+ok (Rok
+failed (Rfailed"D
+CodeHostPullRequestsEdited
+ok (Rok
+failed (Rfailed"I
+CodeHostPullRequestsMarkedReady
+ok (Rok
+failed (Rfailed"N
+$CodeHostPullRequestsConvertedToDraft
+ok (Rok
+failed (Rfailed"O
+%CodeHostPullRequestsReviewRerequested
+ok (Rok
+failed (Rfailed"±
+
+CodeHostCiW
+failed_jobs_rerun (2+.bento.reports.v1.CodeHostCiFailedJobsRerunRfailedJobsRerunJ
+workflow_run (2'.bento.reports.v1.CodeHostCiWorkflowRunRworkflowRun"C
+CodeHostCiFailedJobsRerun
+ok (Rok
+failed (Rfailed"?
+CodeHostCiWorkflowRun
+ok (Rok
+failed (Rfailed"ô
+CodeHostIssuesA
+created (2'.bento.reports.v1.CodeHostIssuesCreatedRcreated>
+closed (2&.bento.reports.v1.CodeHostIssuesClosedRclosedD
+reopened (2(.bento.reports.v1.CodeHostIssuesReopenedRreopened>
+edited (2&.bento.reports.v1.CodeHostIssuesEditedRedited"?
+CodeHostIssuesCreated
+ok (Rok
+failed (Rfailed">
+CodeHostIssuesClosed
+ok (Rok
+failed (Rfailed"@
+CodeHostIssuesReopened
+ok (Rok
+failed (Rfailed">
+CodeHostIssuesEdited
+ok (Rok
+failed (Rfailed"Q
+CodeHostComments%
+comments_added (RcommentsAdded
+failed (Rfailed"„
+CodeHostErrors+
+signed_out_of_host (RsignedOutOfHost%
+token_rejected (RtokenRejected
+sso_blocked (R
+ssoBlocked
+not_allowed (R
+notAllowed/
+not_found_or_deleted (RnotFoundOrDeleted&
+changed_on_host (RchangedOnHost!
+rate_limited (RrateLimited)
+host_unreachable (RhostUnreachable
+other	 (Rother"•
+ReviewUsage0
+file_marked_reviewed (RfileMarkedReviewed,
+comment_batch_sent (RcommentBatchSent6
+comment_batch_discarded (RcommentBatchDiscarded"ö
+OverviewUsage
+opened (Ropened
+card_opened (R
+cardOpened(
+card_marked_done (RcardMarkedDone&
+card_tab_opened (RcardTabOpened"È
+NavigationUsage+
+search_everywhere (RsearchEverywhere
+recent_tabs (R
+recentTabs
+cpu_use (RcpuUse%
+sandboxes_page (RsandboxesPage
+	usage_tab (RusageTab+
+notification_list (RnotificationList"Ò
+	TabsUsage4
+opened (2.bento.reports.v1.TabsOpenedRopened
+closed (Rclosed
+reopened (Rreopened.
+undone_from_balloon (RundoneFromBalloon
+
+pane_split (R	paneSplitQ
+tool_window_shown (2%.bento.reports.v1.TabsToolWindowShownRtoolWindowShownX
+tool_window_moved_to (2'.bento.reports.v1.TabsToolWindowMovedToRtoolWindowMovedTo"◊
+TabsToolWindowMovedTo
+left_top (RleftTop
+left_bottom (R
+leftBottom
+	right_top (RrightTop!
+right_bottom (RrightBottom
+bottom_left (R
+bottomLeft!
+bottom_right (RbottomRight"ç
+
+TabsOpened
+shell (Rshell
+editor (Reditor!
+pull_request (RpullRequest
+issue (Rissue
+sandbox (Rsandbox"Ú
+TabsToolWindowShown
+agents (Ragents
+commit (Rcommit
+compose (Rcompose
+	concierge (R	concierge
+worktree (Rworktree#
+pull_requests (RpullRequests
+spaces (Rspaces
+terminal (Rterminal"r
+
+DiffsUsage
+opened (Ropened)
+commits_compared (RcommitsCompared!
+agent_beside (RagentBeside"‡
+EditorUsageL
+file_opened_from (2".bento.reports.v1.EditorFileOpenedRfileOpenedFrom0
+scratch_file_created (RscratchFileCreated$
+went_to_symbol (RwentToSymbol.
+went_to_declaration (RwentToDeclaration4
+went_to_implementation (RwentToImplementation!
+usages_found (RusagesFound
+blame_shown (R
+blameShown4
+markdown_view_switched
+ (RmarkdownViewSwitched/
+file_created_in_tree (RfileCreatedInTreeF
+files_edited (2#.bento.reports.v1.EditorFilesEditedRfilesEditedR
+language_servers (2'.bento.reports.v1.EditorLanguageServersRlanguageServers"„
+EditorLanguageServers
+	installed (R	installed
+updated (RupdatedZ
+install_failed (23.bento.reports.v1.EditorLanguageServerInstallFailedRinstallFailed
+not_now (RnotNow
+
+kept_older (R	keptOlder"ë
+!EditorLanguageServerInstallFailed'
+download_failed (RdownloadFailed-
+not_the_file_pinned (RnotTheFilePinned
+other (Rother"ö
+EditorFileOpened
+
+go_to_file (RgoToFile
+	file_tree (RfileTree
+link (Rlink#
+search_result (RsearchResult
+diff (Rdiff"á
+EditorFilesEdited5
+in (2%.bento.reports.v1.EditorFilesEditedInRin;
+kind (2'.bento.reports.v1.EditorFilesEditedKindRkind"e
+EditorFilesEditedIn
+editor (Reditor
+diff_tab (RdiffTab
+	ship_card (RshipCard"]
+EditorFilesEditedKind
+code (Rcode
+markdown (Rmarkdown
+other (Rother"ó
+SettingsUsageA
+page_opened (2 .bento.reports.v1.SettingsOpenedR
+pageOpened
+changed (Rchanged)
+shortcut_changed (RshortcutChanged"ô
+SettingsOpened
+general (Rgeneral$
+notifications (Rnotifications
+keymap (Rkeymap
+terminal (Rterminal
+editor (Reditor
+diff (Rdiff
+review (Rreview#
+pull_requests (RpullRequests
+	worktrees	 (R	worktrees
+accounts
+ (Raccounts
+
+sandboxing (R
+sandboxing
+github (Rgithub
+search (Rsearch
+usage (Rusage
+beta (Rbeta
+debug (Rdebug
+	concierge (R	concierge 
+permissions (Rpermissions 
+mcp_sign_ins (R
+mcpSignIns
+history (Rhistory
+	analytics (R	analytics
+spaces (Rspaces
+gitlab (Rgitlab
+agents (Ragents"w
+NotificationsUsage
+muted (Rmuted#
+all_dismissed (RallDismissed&
+cut_words_shown (RcutWordsShown"Ú
+ToolReadsUsage
+
+agent_list (R	agentList#
+agent_details (RagentDetails#
+approval_card (RapprovalCard)
+worktree_changes (RworktreeChanges
+cpu_use (RcpuUse)
+settings_history (RsettingsHistory
+issue (Rissue!
+pull_request (RpullRequest
+	sandboxes	 (R	sandboxes
+settings
+ (Rsettings!
+review_rules (RreviewRules.
+space_settings_file (RspaceSettingsFile.
+sandbox_tool_source (RsandboxToolSource
+token_usage (R
+tokenUsage!
+account_list (RaccountList'
+permission_list (RpermissionList&
+mcp_server_list (RmcpServerList*
+pull_request_list (RpullRequestList
+
+space_list (R	spaceList8
+sandbox_tool_suggestions (RsandboxToolSuggestions#
+worktree_list (RworktreeList!
+project_file (RprojectFile4
+project_files_searched (RprojectFilesSearched!
+shell_output (RshellOutput'
+terminal_screen (RterminalScreen4
+sandbox_tools_searched (RsandboxToolsSearched0
+repository_looked_up (RrepositoryLookedUp%
+folder_checked (RfolderChecked
+mac_checked (R
+macChecked"•
+	DemoUsage0
+first_window_skipped (RfirstWindowSkipped7
+started (2.bento.reports.v1.DemoStartedRstarted1
+ended (2.bento.reports.v1.DemoEndedRended
+paused (Rpaused
+
+taken_over (R	takenOver
+
+next_scene (R	nextScene%
+previous_scene (RpreviousScene1
+sound (2.bento.reports.v1.DemoSoundRsound%
+furthest_scene	 (RfurthestScene#
+started_muted
+ (RstartedMuted"w
+DemoStarted!
+first_window (RfirstWindow
+	help_menu (RhelpMenu(
+again_after_quit (RagainAfterQuit"S
+	DemoEnded
+finished (Rfinished
+exited (Rexited
+quit (Rquit"G
+	DemoSound
+
+turned_off (R	turnedOff
+	turned_on (RturnedOnB<Z:github.com/ThreeDotsLabs/bento/internal/analytics/reportpbbproto3
+ˇ
+google/protobuf/timestamp.protogoogle.protobuf";
+	Timestamp
+seconds (Rseconds
+nanos (RnanosBÖ
+com.google.protobufBTimestampProtoPZ2google.golang.org/protobuf/types/known/timestamppb¯¢GPB™Google.Protobuf.WellKnownTypesbproto3
+•@
+bento/reports/v1/report.protobento.reports.v1bento/reports/v1/actions.protobento/reports/v1/language.protobento/reports/v1/settings.protobento/reports/v1/usage.protogoogle/protobuf/timestamp.proto"E
+SendReportRequest0
+report (2.bento.reports.v1.ReportRreport"
+SendReportResponse"¿
+Report
+
+install_id (R	installId
+	launch_id (RlaunchId
+part (Rpart3
+sent_at (2.google.protobuf.TimestampRsentAt3
+trigger (2.bento.reports.v1.TriggerRtrigger>
+bento_version (2.bento.reports.v1.VersionRbentoVersion1
+os (2!.bento.reports.v1.OperatingSystemRos?
+environment (2.bento.reports.v1.EnvironmentRenvironment<
+
+onboarding	 (2.bento.reports.v1.OnboardingR
+onboardingF
+bento_problems
+ (2.bento.reports.v1.BentoProblemsRbentoProblemsG
+settings_in_use (2.bento.reports.v1.SettingsInUseRsettingsInUse.
+by_you (2.bento.reports.v1.UsageRbyYou:
+by_concierge (2.bento.reports.v1.UsageRbyConcierge4
+	by_agents (2.bento.reports.v1.UsageRbyAgents2
+by_bento (2.bento.reports.v1.UsageRbyBento3
+actions (2.bento.reports.v1.ActionsRactions3
+timings (2.bento.reports.v1.TimingsRtimings9
+	languages (2.bento.reports.v1.LanguagesR	languages"a
+Version
+major (Rmajor
+minor (Rminor
+patch (Rpatch
+local (Rlocal"8
+
+MajorMinor
+major (Rmajor
+minor (Rminor"◊
+Environment3
+machine (2.bento.reports.v1.MachineRmachine-
+linux (2.bento.reports.v1.LinuxRlinux6
+agents (2.bento.reports.v1.AgentProgramRagentsN
+container_engines (2!.bento.reports.v1.ContainerEngineRcontainerEngines-
+tools (2.bento.reports.v1.ToolsRtools-
+setup (2.bento.reports.v1.SetupRsetup"È
+Machine;
+
+os_version (2.bento.reports.v1.MajorMinorR	osVersionL
+cpu_architecture (2!.bento.reports.v1.CpuArchitectureRcpuArchitecture
+	memory_gb (RmemoryGb
+cores (Rcores 
+cpu_speed_ms (R
+cpuSpeedMs"»
+LinuxB
+distribution (2.bento.reports.v1.DistributionRdistributionF
+display_server (2.bento.reports.v1.DisplayServerRdisplayServer3
+desktop (2.bento.reports.v1.DesktopRdesktop"u
+AgentProgram-
+agent (2.bento.reports.v1.AgentRagent6
+version (2.bento.reports.v1.MajorMinorRversion"Á
+Tools0
+github_cli_installed (RgithubCliInstalled0
+gitlab_cli_installed (RgitlabCliInstalled-
+shell (2.bento.reports.v1.ShellRshellK
+language_servers (2 .bento.reports.v1.LanguageServerRlanguageServers"ø
+LanguageServer8
+name (2$.bento.reports.v1.LanguageServerNameRname;
+found (2%.bento.reports.v1.LanguageServerFoundRfound6
+version (2.bento.reports.v1.MajorMinorRversion"Â
+Setup
+spaces (Rspaces
+	worktrees (R	worktrees
+agents_open (R
+agentsOpenE
+agent_accounts (2.bento.reports.v1.AgentAccountRagentAccounts>
+agents_use_computers_sign_in (RagentsUseComputersSignIn"à
+AgentAccount6
+kind (2".bento.reports.v1.AgentAccountKindRkind@
+key_from (2%.bento.reports.v1.AgentAccountKeyFromRkeyFrom"±
+
+Onboarding&
+demo_seconds (H RdemoSecondsàG
+seconds_to_first_working_agent (HRsecondsToFirstWorkingAgentàB
+_demo_secondsB!
+_seconds_to_first_working_agent"9
+BentoSourceLine
+file (Rfile
+line (Rline"ª
+BentoProblemsL
+unnamed_failures (2!.bento.reports.v1.BentoSourceLineRunnamedFailures1
+crashes (2.bento.reports.v1.CrashRcrashes)
+bugs (2.bento.reports.v1.BugRbugs"q
+Crash/
+kind (2.bento.reports.v1.CrashKindRkind7
+stack (2!.bento.reports.v1.BentoSourceLineRstack"N
+Bug1
+at (2!.bento.reports.v1.BentoSourceLineRat
+times (Rtimes"ñ
+Timings5
+	app_start (2.bento.reports.v1.SpreadRappStart5
+	app_ready (2.bento.reports.v1.SpreadRappReady9
+agent_start (2.bento.reports.v1.SpreadR
+agentStart7
+
+agent_wake (2.bento.reports.v1.SpreadR	agentWakeJ
+sandbox_start_docker (2.bento.reports.v1.SpreadRsandboxStartDockerB
+sandbox_start_vm (2.bento.reports.v1.SpreadRsandboxStartVmD
+sandbox_start_mac (2.bento.reports.v1.SpreadRsandboxStartMac;
+window_froze (2.bento.reports.v1.SpreadRwindowFrozeA
+worktree_create	 (2.bento.reports.v1.SpreadRworktreeCreate.
+clone
+ (2.bento.reports.v1.SpreadRcloneP
+language_server_install (2.bento.reports.v1.SpreadRlanguageServerInstallQ
+agent_slept_before_woken (2.bento.reports.v1.SpreadRagentSleptBeforeWoken"≥
+Spread(
+under_one_second (RunderOneSecond/
+one_to_three_seconds (RoneToThreeSeconds/
+three_to_ten_seconds (RthreeToTenSeconds1
+ten_to_thirty_seconds (RtenToThirtySeconds@
+thirty_seconds_to_two_minutes (RthirtySecondsToTwoMinutes(
+over_two_minutes (RoverTwoMinutes"¿
+	Languages7
+edited (2.bento.reports.v1.LanguageFilesRedited=
+	committed (2.bento.reports.v1.LanguageFilesR	committed;
+reviewed (2.bento.reports.v1.LanguageFilesRreviewed"]
+LanguageFiles6
+language (2.bento.reports.v1.LanguageRlanguage
+files (Rfiles*ñ
+Trigger
+TRIGGER_UNSPECIFIED 
+TRIGGER_DAILY
+TRIGGER_QUIT
+TRIGGER_FAILURE
+TRIGGER_ONBOARDING_DONE
+TRIGGER_UNEXPECTED_QUIT*â
+OperatingSystem 
+OPERATING_SYSTEM_UNSPECIFIED 
+OPERATING_SYSTEM_MACOS
+OPERATING_SYSTEM_LINUX
+OPERATING_SYSTEM_WINDOWS*à
+CpuArchitecture 
+CPU_ARCHITECTURE_UNSPECIFIED 
+CPU_ARCHITECTURE_OTHER
+CPU_ARCHITECTURE_ARM64
+CPU_ARCHITECTURE_X86_64*Ÿ
+Distribution
+DISTRIBUTION_UNSPECIFIED 
+DISTRIBUTION_OTHER
+DISTRIBUTION_UBUNTU
+DISTRIBUTION_DEBIAN
+DISTRIBUTION_FEDORA
+DISTRIBUTION_ARCH
+DISTRIBUTION_NIXOS
+DISTRIBUTION_OPENSUSE*c
+DisplayServer
+DISPLAY_SERVER_UNSPECIFIED 
+DISPLAY_SERVER_WAYLAND
+DISPLAY_SERVER_X11*Ω
+Desktop
+DESKTOP_UNSPECIFIED 
+DESKTOP_OTHER
+DESKTOP_GNOME
+DESKTOP_KDE
+DESKTOP_HYPRLAND
+DESKTOP_SWAY
+DESKTOP_COSMIC
+DESKTOP_XFCE
+DESKTOP_CINNAMON*k
+Agent
+AGENT_UNSPECIFIED 
+AGENT_OTHER
+AGENT_CLAUDE_CODE
+AGENT_CODEX
+AGENT_OPENCODE*≤
+ContainerEngine 
+CONTAINER_ENGINE_UNSPECIFIED 
+CONTAINER_ENGINE_OTHER
+CONTAINER_ENGINE_ORBSTACK#
+CONTAINER_ENGINE_DOCKER_DESKTOP
+CONTAINER_ENGINE_COLIMA$
+ CONTAINER_ENGINE_RANCHER_DESKTOP
+CONTAINER_ENGINE_LIMA"
+CONTAINER_ENGINE_DOCKER_ENGINE
+CONTAINER_ENGINE_PODMAN*q
+Shell
+SHELL_UNSPECIFIED 
+SHELL_OTHER
+	SHELL_ZSH
+
+SHELL_BASH
+
+SHELL_FISH
+SHELL_NUSHELL*Ç
+LanguageServerName$
+ LANGUAGE_SERVER_NAME_UNSPECIFIED 
+LANGUAGE_SERVER_NAME_OTHER
+LANGUAGE_SERVER_NAME_GOPLS
+LANGUAGE_SERVER_NAME_VTSLS&
+"LANGUAGE_SERVER_NAME_RUST_ANALYZER
+LANGUAGE_SERVER_NAME_TY
+LANGUAGE_SERVER_NAME_CLANGD
+LANGUAGE_SERVER_NAME_JDTLS#
+LANGUAGE_SERVER_NAME_KOTLIN_LSP"
+LANGUAGE_SERVER_NAME_CSHARP_LS	!
+LANGUAGE_SERVER_NAME_PHPACTOR
+&
+"LANGUAGE_SERVER_NAME_SOURCEKIT_LSP-
+)LANGUAGE_SERVER_NAME_BASH_LANGUAGE_SERVER
+LANGUAGE_SERVER_NAME_SQLS*˛
+LanguageServerFound%
+!LANGUAGE_SERVER_FOUND_UNSPECIFIED %
+!LANGUAGE_SERVER_FOUND_BENTOS_COPY&
+"LANGUAGE_SERVER_FOUND_ON_YOUR_PATH!
+LANGUAGE_SERVER_FOUND_TOO_OLD#
+LANGUAGE_SERVER_FOUND_NOT_FOUND)
+%LANGUAGE_SERVER_FOUND_NEEDS_TOOLCHAIN*±
+AgentAccountKind"
+AGENT_ACCOUNT_KIND_UNSPECIFIED 
+AGENT_ACCOUNT_KIND_OTHER
+AGENT_ACCOUNT_KIND_PLAN
+AGENT_ACCOUNT_KIND_API_KEY
+AGENT_ACCOUNT_KIND_GATEWAY* 
+AgentAccountKeyFrom&
+"AGENT_ACCOUNT_KEY_FROM_UNSPECIFIED  
+AGENT_ACCOUNT_KEY_FROM_OTHER*
+&AGENT_ACCOUNT_KEY_FROM_BROWSER_SIGN_IN+
+'AGENT_ACCOUNT_KEY_FROM_TERMINAL_SIGN_IN!
+AGENT_ACCOUNT_KEY_FROM_PASTED)
+%AGENT_ACCOUNT_KEY_FROM_SHELL_VARIABLE!
+AGENT_ACCOUNT_KEY_FROM_SCRIPT
+AGENT_ACCOUNT_KEY_FROM_FILE*é
+	CrashKind
+CRASH_KIND_UNSPECIFIED 
+CRASH_KIND_PANIC
+CRASH_KIND_FATAL_ERROR
+CRASH_KIND_SIGNAL
+CRASH_KIND_OUT_OF_MEMORY2h
+ReportServiceW
+
+SendReport#.bento.reports.v1.SendReportRequest$.bento.reports.v1.SendReportResponseB<Z:github.com/ThreeDotsLabs/bento/internal/analytics/reportpbbproto3

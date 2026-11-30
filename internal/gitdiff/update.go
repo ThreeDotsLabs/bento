@@ -30,7 +30,7 @@ type UpdateResult struct {
 	Output        string
 	Stopped       UpdateStep
 	NoBranch      bool
-	Incoming      int
+	Incoming, Own int
 	Conflicts     []string
 	Before, After string
 	Open          string
@@ -64,7 +64,7 @@ func RunUpdate(ctx context.Context, r git.Real, u Update, began func(UpdateStep,
 	began(UpdateApply, time.Now())
 	if ids, err := resolve(ctx, r, u.Ref); err == nil && h.Oid != "" {
 		if c, err := compare(ctx, r, h.Oid, ids[0]); err == nil {
-			res.Incoming = c.OnlyB
+			res.Incoming, res.Own = c.OnlyB, c.OnlyA
 		}
 	}
 	res.Before = string(h.Oid)

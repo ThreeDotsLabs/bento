@@ -36,6 +36,10 @@ type NewSpaceDraft struct {
 	likeFile                    widget.Editor
 	likeFileUse, likeFileCancel widget.Clickable
 	create, cancel              widget.Clickable
+	teamFile                    bool
+	agentPicked                 bool
+	agentStart                  string
+	agentMenu                   menus.Menu
 }
 
 func (u *SettingsView) draftRoot(d SettingsDialog) string {
@@ -82,6 +86,7 @@ func (u *SettingsView) withDraft(fn func()) {
 }
 
 func (u *SettingsView) dropDraft() {
+	u.NewSpaceCancelled(u.ShownDialog())
 	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
 }
 
@@ -121,7 +126,11 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 		then = append(then, u.draftPending(d, ns.Path)...)
 	}
 	c.Then = then
+	first := u.firstSpaceAgent(d)
 	u.SetDialog(u.NewDialog(uiview.DialogNone, ""))
+	if first != nil {
+		u.Sink().Push(first)
+	}
 	u.Sink().Push(c)
 }
 
@@ -286,6 +295,9 @@ func (u *SettingsView) draftFoot(gtx layout.Context, d SettingsDialog) layout.Di
 	text, ink := "Nothing is made until Create · Cancel leaves nothing on disk or in bento", theme.TextDim
 	if why != "" {
 		text, ink = why, theme.Danger
+		if why == newSpaceAgentLooking {
+			ink = theme.TextDim
+		}
 	}
 	side := "Changes go to " + spacefile.LocalName + ", only you"
 	if d.SaveFor().Project {

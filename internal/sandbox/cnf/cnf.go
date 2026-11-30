@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
@@ -114,11 +115,13 @@ func Install(fsys files.FS, helper string, index []byte) error {
 	return nil
 }
 
+var tmpSeq atomic.Uint64
+
 func writeIfChanged(fsys files.FS, dst string, b []byte) error {
 	if have, err := fsys.ReadFile(dst); err == nil && bytes.Equal(have, b) {
 		return nil
 	}
-	tmp := dst + ".tmp"
+	tmp := fmt.Sprintf("%s.%d.tmp", dst, tmpSeq.Add(1))
 	if err := fsys.WriteFile(tmp, b, 0o644); err != nil {
 		return err
 	}

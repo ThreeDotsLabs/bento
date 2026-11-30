@@ -395,11 +395,14 @@ type mcpStarted struct {
 
 func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, sandboxed, ownConfig bool) mcpStart {
 	config := a.ClaudeConfig
-	if kind == core.AgentCodex {
+	switch kind {
+	case core.AgentCodex:
 		config = ""
 		if a.Accounts.CodexHome != "" {
 			config = filepath.Join(a.Accounts.CodexHome, "config.toml")
 		}
+	case core.AgentOpencode:
+		config = agent.OpencodeConfigFile(a.Files)
 	}
 	return mcpStart{
 		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, root: dirOrHome(a.Files, wt.Path),
@@ -414,7 +417,11 @@ func (a *App) planUses(st mcpStart) []mcp.Use {
 	kind := agent.MCPKindOf(st.kind)
 	var config []byte
 	if st.config != "" {
-		config, _ = a.Files.ReadFile(st.config)
+		if st.kind == core.AgentOpencode {
+			config, _, _ = agent.ReadOpencodeConfig(a.Files, st.config)
+		} else {
+			config, _ = a.Files.ReadFile(st.config)
+		}
 	}
 	servers := slices.Clone(st.effective)
 	if st.effective == nil {

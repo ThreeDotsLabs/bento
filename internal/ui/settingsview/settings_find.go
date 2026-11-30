@@ -3,6 +3,7 @@ package settingsview
 import (
 	"image"
 	"path"
+	"slices"
 	"strings"
 
 	"gioui.org/io/event"
@@ -12,6 +13,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -23,12 +25,13 @@ import (
 )
 
 type settingsFind struct {
-	Ed    widget.Editor
-	query string
-	hits  []SettingEntry
-	sel   int
-	rows  []widget.Clickable
-	list  widget.List
+	Ed           widget.Editor
+	query        string
+	hits         []SettingEntry
+	sel          int
+	rows         []widget.Clickable
+	list         widget.List
+	showAll, ask widget.Clickable
 }
 
 func (f *settingsFind) words() []string {
@@ -56,6 +59,15 @@ func (e SettingEntry) matches(words []string) bool {
 	return true
 }
 
+func firstNamed(hits []SettingEntry, words []string) int {
+	for i, e := range hits {
+		if e.inLabel(words) {
+			return i
+		}
+	}
+	return 0
+}
+
 func (e SettingEntry) inLabel(words []string) bool {
 	label := strings.ToLower(e.Label)
 	for _, w := range words {
@@ -71,8 +83,12 @@ func (u *SettingsView) RowsOf(p uiview.SettingsPage) (*PageRows, bool) {
 	switch p {
 	case uiview.PageGeneral:
 		u.generalRows(b)
+	case uiview.PageAgents:
+		u.agentsRows(b)
 	case uiview.PageNotifications:
 		u.notificationsRows(b)
+	case uiview.PageAnalytics:
+		u.analyticsRows(b)
 	case uiview.PageTerminal:
 		u.terminalRows(b)
 	case uiview.PageEditor:
@@ -128,6 +144,7 @@ func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 		}
 	case uiview.PageAccounts:
 		return []SettingEntry{
+			at("settings:new-space-agent", core.NewSpaceAgentLabel, "The agent new spaces and the Concierge start on: Claude Code, Codex or an agent of your own.", nil),
 			at("btn:account-add", "Add Account", "A plan, an API key or a gateway such as OpenRouter, for Claude Code, Codex or an agent of your own.", nil),
 			at("btn:account-test-all", "Test All accounts", "Get each key its way and ask the agent with it.", nil),
 			at("", "Use for New Agents", "Which account new agents of each type start with.", nil),
@@ -159,10 +176,93 @@ func settingsPageID(p uiview.SettingsPage) string {
 func (u *SettingsView) findSettings(words []string, typed string) []SettingEntry {
 	chip := u.Settings.Win.chip
 	var out []SettingEntry
-	if chip == "" || chip == "mac" {
+	switch chip {
+	case "", "mac":
 		out = u.findAppSettings(words, typed)
+	case "changed":
+		out = u.changedAppSettings(words)
 	}
 	return append(out, u.findSpaceSettings(words, chip)...)
+}
+
+func (u *SettingsView) changedAppSettings(words []string) []SettingEntry {
+	now, def := appsettings.Values(u.State()), appDefaults()
+	byPage := map[string][]string{}
+	for key, v := range now {
+		if strings.TrimSpace(v) == strings.TrimSpace(def[key]) {
+			continue
+		}
+		if r, ok := appsettings.Find(key); ok {
+			byPage[r.Page] = append(byPage[r.Page], key)
+		}
+	}
+	var out, last []SettingEntry
+	for _, p := range uiview.SettingsPages {
+		keys := byPage[p.Name]
+		if len(keys) == 0 {
+			continue
+		}
+		slices.Sort(keys)
+		var entries []SettingEntry
+		if b, ok := u.RowsOf(p.Page); ok {
+			entries = b.Entries
+		} else {
+			entries = u.FixedEntries(p.Page)
+		}
+		found := map[int]SettingEntry{}
+		var own []SettingEntry
+		for _, key := range keys {
+			r, _ := appsettings.Find(key)
+			e, i := SettingEntry{page: p.Page, section: settingsPageID(p.Page), Label: strings.TrimPrefix(appsettings.Name(key), r.Page+" › ")}, rowEntry(entries, r)
+			if i >= 0 {
+				if _, ok := found[i]; ok {
+					continue
+				}
+				e = entries[i]
+			}
+			e.Setting, e.value, e.source = key, kitOr(r.ValueLabel(now[key]), "empty"), spacesettings.ThisMac
+			if len(words) > 0 && !e.matches(words) {
+				continue
+			}
+			if i >= 0 {
+				found[i] = e
+			} else {
+				own = append(own, e)
+			}
+		}
+		var hits []SettingEntry
+		for i := range entries {
+			if e, ok := found[i]; ok {
+				hits = append(hits, e)
+			}
+		}
+		hits = append(hits, own...)
+		if p.Page == uiview.PageKeymap {
+			last = hits
+			continue
+		}
+		out = append(out, hits...)
+	}
+	return append(out, last...)
+}
+
+func rowEntry(entries []SettingEntry, r appsettings.Row) int {
+	first, inGroup := -1, r.Group == ""
+	for i, e := range entries {
+		if r.Group != "" && e.Label == r.Group {
+			inGroup = true
+		}
+		if e.Heading || e.Label != r.Label {
+			continue
+		}
+		if inGroup {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
 }
 
 func (u *SettingsView) findSpaceSettings(words []string, chip string) []SettingEntry {
@@ -216,7 +316,7 @@ func chipPasses(chip string, e SettingEntry) bool {
 	case "team":
 		return e.source == spacesettings.Team
 	case "you":
-		return e.source == spacesettings.You
+		return e.source == spacesettings.You || e.source == spacesettings.ThisMac
 	case "mac":
 		return e.source == spacesettings.ThisMac
 	}
@@ -322,13 +422,18 @@ func (u *SettingsView) findInput(gtx layout.Context) {
 			break
 		}
 	}
+	if s.Win.chipClear.Clicked(gtx) || f.showAll.Clicked(gtx) {
+		u.setFilter("")
+	}
 	chip := s.Win.chip
 	if q := chip + "|" + strings.Join(f.words(), " "); q != f.query {
 		f.query, f.sel = q, 0
 		f.hits = nil
 		if q != "|" {
 			f.hits = u.findSettings(f.words(), strings.TrimSpace(f.Ed.Text()))
+			f.sel = firstNamed(f.hits, f.words())
 		}
+		defer f.reveal()
 		f.list.Position = layout.Position{BeforeEnd: true}
 	}
 	for len(f.rows) < len(f.hits) {
@@ -390,19 +495,80 @@ func samePlace(a, b SettingEntry) bool {
 	return a.page == b.page && a.space == b.space && a.tab == b.tab
 }
 
-func chipName(chip string) string {
+func (u *SettingsView) noHit(gtx layout.Context) layout.Dimensions {
+	f := &u.Settings.Find
+	typed := strings.TrimSpace(f.Ed.Text())
+	why := u.SetUpWhy()
+	if f.ask.Clicked(gtx) && why == "" {
+		u.askConciergeAbout(typed)
+		return layout.Dimensions{}
+	}
+	const id = "btn:settings-no-hit-ask"
+	return layout.Inset{Left: 16, Right: 12, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = 0
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Area("settings:no-hits", u.NoteColour("No setting has “"+typed+"”.", theme.TextDim))),
+			kit.Vspace(8),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if why != "" {
+					return u.disabledRowButton(gtx, id, askConciergeLabel)
+				}
+				return u.rowButton(gtx, &f.ask, id, askConciergeLabel)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if why == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: 4}.Layout(gtx, u.Area("settings:no-hits:why", u.NoteColour(why, uiview.SbAmber())))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if u.Settings.Win.chip == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.rowButton(gtx, &f.showAll, "btn:settings-filter-show-all", "Show All")
+				})
+			}),
+		)
+	})
+}
+
+func filterLeavesNothing(chip string) string {
 	switch chip {
 	case "changed":
-		return "changed from bento's default in any space"
+		return "Nothing is changed from the default yet."
 	case "team":
-		return "set by a space's team"
+		return "Nothing is set by the team yet."
 	case "you":
-		return "set for you only in any space"
+		return "Nothing is set for you alone yet."
 	case "mac":
-		return "kept on this Mac"
+		return "Nothing is kept by bento yet."
 	}
-	return "here"
+	return "Nothing is here."
 }
+
+func (u *SettingsView) findTop(gtx layout.Context) layout.Dimensions {
+	w := &u.Settings.Win
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 12, Right: 8, Top: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Flexed(1, u.findField),
+					kit.Hspace(4),
+					layout.Rigid(u.findFilter),
+				)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if w.chip == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, u.filterChipOn)
+		}),
+	)
+}
+
+const findPlaceholder = "Search"
 
 func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
 	f := &u.Settings.Find
@@ -418,7 +584,7 @@ func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
 			}),
 			kit.Hspace(6),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				es := u.Editor(&f.Ed, "Search settings, keys, values")
+				es := u.Editor(&f.Ed, findPlaceholder)
 				es.Font = theme.FontUI
 				es.TextSize = theme.TextSize
 				es.Color = theme.Text
@@ -426,7 +592,6 @@ func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
 				es.SelectionColor = theme.TextSelection
 				return u.Area("field:settings-search", es.Layout)(gtx)
 			}),
-			layout.Rigid(u.findFilter),
 		)
 	})
 }
@@ -434,63 +599,98 @@ func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
 func (u *SettingsView) findFilter(gtx layout.Context) layout.Dimensions {
 	w := &u.Settings.Win
 	m := w.Sp.Menu("settings-filter")
-	m.Width = 220
-	word := "All"
-	for _, c := range settingsChips {
-		if c.id == w.chip {
-			word = c.name
+	m.Width = 280
+	w.funnel.Clicked(gtx)
+	items := func() []menus.MenuItem {
+		out := []menus.MenuItem{menuHead("settings-filter-head", "Show"),
+			{Id: "settings-chip:all", Label: "All settings", Radio: true, Ticked: w.chip == "", Action: func() { u.setFilter("") }}}
+		for _, c := range settingsChips {
+			out = append(out, menus.MenuItem{Id: "settings-chip:" + c.id, Label: c.menu, Hint: c.where, Radio: true, Ticked: w.chip == c.id, Action: func() { u.setFilter(c.id) }})
 		}
-	}
-	pick := func(id string) func() {
-		return func() {
-			w.chip = id
-			u.Settings.Find.query = "\x00"
-		}
+		return out
 	}
 	return m.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return kit.LabelledBox("settings-filter:more", kit.LabelledBox("settings-filter:is:"+kit.CmpOr(w.chip, "all"), func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, word).Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.Icons().Dropdown, 12, theme.TextDim)
-					}),
-				)
-			})
-		}))(gtx)
-	}, func() []menus.MenuItem {
-		items := []menus.MenuItem{menuHead("settings-filter-head", "Show"),
-			{Id: "settings-chip:all", Label: "All settings", Radio: true, Ticked: w.chip == "", Action: pick("")}}
-		for _, c := range settingsChips {
-			items = append(items, menus.MenuItem{Id: "settings-chip:" + c.id, Label: chipMenuWords(c.id), Radio: true, Ticked: w.chip == c.id, Action: pick(c.id)})
+		tip := "Show: " + filterMenuWord(w.chip)
+		if m.Area.Active() {
+			tip = ""
 		}
-		return items
-	})
+		return kit.LabelledBox("settings-filter:is:"+kit.CmpOr(w.chip, "all"), func(gtx layout.Context) layout.Dimensions {
+			return u.winTip(gtx, "settings-filter", tip, func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &w.funnel, "settings-filter:more", u.Icons().Filter, w.chip != "" || m.Area.Active(), 24)
+			})
+		})(gtx)
+	}, items)
 }
 
-func chipMenuWords(id string) string {
-	switch id {
-	case "changed":
-		return "Changed from the default"
-	case "team":
-		return "Set by the team"
-	case "you":
-		return "Yours"
-	case "mac":
-		return "Kept on this Mac"
+func (u *SettingsView) setFilter(id string) {
+	u.Settings.Win.chip = id
+	u.Settings.Find.query = "\x00"
+}
+
+func filterMenuWord(id string) string {
+	for _, c := range settingsChips {
+		if c.id == id {
+			return c.menu
+		}
 	}
-	return id
+	return "All settings"
+}
+
+func (u *SettingsView) filterChipOn(gtx layout.Context) layout.Dimensions {
+	w := &u.Settings.Win
+	name := ""
+	for _, c := range settingsChips {
+		if c.id == w.chip {
+			name = c.name
+		}
+	}
+	const id = "btn:settings-filter-clear"
+	gtx.Constraints.Min = image.Point{}
+	return kit.LabelledBox("settings-filter-chip:"+w.chip, func(gtx layout.Context) layout.Dimensions {
+		return w.chipClear.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
+			r := gtx.Dp(10)
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
+					if held := u.Held(&w.chipClear, id); held || w.chipClear.Hovered() {
+						kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), r)
+					}
+					u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, r)
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 8, Right: 6, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, name).Layout),
+							kit.Hspace(5),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, u.Icons().Close, 12, theme.TextDim)
+							}),
+						)
+					})
+				},
+			)
+		}))
+	})(gtx)
 }
 
 func (u *SettingsView) findHits(gtx layout.Context) layout.Dimensions {
 	s := &u.Settings
 	f := &s.Find
 	if len(f.hits) == 0 {
-		why := "No setting has “" + strings.TrimSpace(f.Ed.Text()) + "” on it or under it."
-		if !f.active() {
-			why = "No setting is " + chipName(s.Win.chip) + "."
+		if f.active() {
+			return u.noHit(gtx)
 		}
-		return layout.Inset{Left: 16, Right: 12, Top: 8}.Layout(gtx, u.Area("settings:no-hits", u.NoteColour(why, theme.TextDim)))
+		return layout.Inset{Left: 16, Right: 12, Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(u.Area("settings:no-hits", u.NoteColour(filterLeavesNothing(s.Win.chip), theme.TextDim))),
+				kit.Vspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.rowButton(gtx, &f.showAll, "btn:settings-filter-show-all", "Show All")
+				}),
+			)
+		})
 	}
 	type row struct {
 		page uiview.SettingsPage
@@ -526,7 +726,7 @@ func (u *SettingsView) findHits(gtx layout.Context) layout.Dimensions {
 		}
 		h := f.hits[r.hit]
 		on := r.hit == f.sel
-		if h.space == "" {
+		if h.space == "" && h.value == "" {
 			return u.ClickRow(gtx, &f.rows[r.hit], "settings-hit:"+h.Key(), on, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 				semantic.SelectedOp(on).Add(gtx.Ops)
 				return layout.Inset{Left: 24, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, h.Label).Layout)

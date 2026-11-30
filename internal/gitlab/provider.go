@@ -112,7 +112,7 @@ func (Provider) IssueURL(r forge.Repo, number int) string {
 func (Provider) HeadRef(number int) string { return fmt.Sprintf("refs/merge-requests/%d/head", number) }
 
 func (Provider) Connect(c forge.Connection) forge.API {
-	return &Client{Host: c.Host, Token: c.Token, HTTP: c.HTTP}
+	return &Client{Host: c.Host, Token: c.Token, HTTP: c.HTTP, Renew: c.Renew}
 }
 
 var Words = forge.Words{Site: "GitLab", PR: "merge request", PRs: "merge requests", PRTitle: "Merge Request", PRsTitle: "Merge Requests", Short: "MR", RefMark: "!", Update: "Rebase"}

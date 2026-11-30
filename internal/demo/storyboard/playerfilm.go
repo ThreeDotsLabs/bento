@@ -12,7 +12,6 @@ import (
 	"gioui.org/op/paint"
 
 	"github.com/ThreeDotsLabs/bento/internal/ui"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 const (
@@ -320,8 +319,6 @@ func (p *Player) layoutFilm(gtx layout.Context, user *ui.UI, k Keyframe) ui.Demo
 	gtx.Execute(op.InvalidateCmd{})
 	return act
 }
-
-var outlineInk = theme.Accent
 
 func fillRect(gtx layout.Context, r image.Rectangle, c color.NRGBA) {
 	paint.FillShape(gtx.Ops, c, clip.Rect(r).Op())

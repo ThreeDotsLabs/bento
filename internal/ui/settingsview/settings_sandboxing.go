@@ -76,6 +76,7 @@ func (u *SettingsView) sandboxingPage(gtx layout.Context) layout.Dimensions {
 	}
 	if s.accounts.Clicked(gtx) {
 		u.Settings.Page = uiview.PageAccounts
+		u.countPage(uiview.PageAccounts)
 	}
 	if s.page.Clicked(gtx) {
 		u.leaveSettings(func() { u.OpenSandboxes(u.SandboxesSpaceFor(u.State().ActiveSpaceID)) })
@@ -135,7 +136,7 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 		Line: "Preselected when you pick a sandbox for a new space."}),
 		"With Ask every time, nothing is preselected.")
 
-	b.Group("sandboxing-mac", "This Mac", nil)
+	b.Group("sandboxing-mac", "Engines and sign-in", nil)
 	b.Row(LookRow{ID: "btn:settings-sandboxes-page", Label: "Engines, image and disk", Control: u.smallButton(&s.page, "btn:settings-sandboxes-page", "Sandboxes Page…")},
 		"This Mac's engines, Speed and Measure, Isolation and Verify, disk and bento's image are on the Sandboxes page. Disk: images, volumes and containers; Clean up. bento's image.")
 	b.Row(LookRow{ID: "btn:settings-accounts", Label: "Sign-in and keys", Control: u.smallButton(&s.accounts, "btn:settings-accounts", "Accounts…"),
@@ -477,8 +478,11 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 	if h := u.Hint(keymap.SpaceSettings); h != "" {
 		open += ", or " + h + " for the active space"
 	}
-	def, _ := u.State().DefaultAccount(core.AgentClaude)
-	follows := "Default: account " + kit.CmpOr(def.Name, "this Mac's sign-in") + " (Settings › Accounts) · agent command " + spaceconfig.DefaultCommand
+	follows := "Default: agent " + core.NewSpaceAgentLabel + ", none picked yet (Settings › Accounts)"
+	if pick := u.State().NewSpaceAgentNow(); pick.Known() {
+		def, _ := u.State().DefaultAccount(u.State().AgentWordKind(pick.Word))
+		follows = "Default: account " + kit.CmpOr(def.Name, "this Mac's sign-in") + " (Settings › Accounts) · agent command " + pick.Word + ", the " + core.NewSpaceAgentLabel
+	}
 	follows += " · MCP: bento holds sign-ins, writes wait for a card"
 	newType := u.State().Sandboxing.DefaultType
 	starts := "No sandbox"

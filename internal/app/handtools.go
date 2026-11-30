@@ -234,6 +234,12 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if what != core.TabShell && what != core.TabAgent {
 		return row, fmt.Errorf("what is %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, what)
 	}
+	if p[core.TabParamFork] != "" {
+		if what != core.TabAgent {
+			return row, errors.New("fork is for an agent tab, not a shell")
+		}
+		return a.forkRow(sc, row, p)
+	}
 	sp, wt, err := a.findWorktree(sc, p[core.TabParamWorktree])
 	if err != nil {
 		return row, err
@@ -384,6 +390,10 @@ func (a *App) closedTab(sc toolScope, ref string) (core.RecentTab, error) {
 
 func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, done rowDone) {
 	p := it.Params
+	if p[core.TabParamFork] != "" {
+		a.executeFork(now, it, done)
+		return
+	}
 	wtID := core.ID(p[core.TabParamWorktree])
 	_, wt, ok := a.worktreeOf(wtID)
 	if !ok {
@@ -451,12 +461,13 @@ func tabIDs(wt core.Worktree) []core.ID {
 }
 
 type arrangeArgs struct {
-	Action string `json:"action"`
-	Tab    string `json:"tab"`
-	Agent  string `json:"agent"`
-	Space  string `json:"space"`
-	To     int    `json:"to"`
-	Dir    string `json:"dir"`
+	Action   string `json:"action"`
+	Tab      string `json:"tab"`
+	Agent    string `json:"agent"`
+	Space    string `json:"space"`
+	Worktree string `json:"worktree"`
+	To       int    `json:"to"`
+	Dir      string `json:"dir"`
 }
 
 func (a *App) arrange(raw []byte) (any, error) {
@@ -500,6 +511,28 @@ func (a *App) arrange(raw []byte) (any, error) {
 			return nil, err
 		}
 		return fmt.Sprintf("Moved %s to place %d of the spaces.", sp.Name, args.To), nil
+	case "move_worktree":
+		sp, wt, err := a.findWorktree(allSpaces, args.Worktree)
+		if err != nil {
+			return nil, err
+		}
+		sib := core.WorktreeSiblings(&sp, wt.ID)
+		if sib == nil {
+			return nil, fmt.Errorf("%s is %s's main checkout: it stays first", wt.DisplayName(), sp.Name)
+		}
+		first := 1
+		if !slices.ContainsFunc(sp.Worktrees, func(w core.Worktree) bool { return w.ID == wt.Parent }) {
+			first = 2
+		}
+		last := first + len(sib) - 1
+		if args.To < first || args.To > last {
+			return nil, fmt.Errorf("to is %d to %d: the worktrees beside %s in %s", first, last, wt.DisplayName(), sp.Name)
+		}
+		from := slices.Index(sib, wt.ID)
+		if err := a.Dispatch(now, core.MoveWorktree{ID: wt.ID, Delta: args.To - first - from}); err != nil {
+			return nil, err
+		}
+		return fmt.Sprintf("Moved %s to place %d of %s's worktrees beside it.", wt.DisplayName(), args.To, sp.Name), nil
 	case "split":
 		_, t, err := tab()
 		if err != nil {
@@ -528,5 +561,5 @@ func (a *App) arrange(raw []byte) (any, error) {
 		}
 		return fmt.Sprintf("Toggled the zoom of “%s”.", t.Title), nil
 	}
-	return nil, errors.New("action is move_tab, move_space, split or zoom")
+	return nil, errors.New("action is move_tab, move_space, move_worktree, split or zoom")
 }

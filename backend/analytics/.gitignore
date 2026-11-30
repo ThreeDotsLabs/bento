@@ -1,0 +1,5 @@
+# Terraform run here by hand keeps its state and providers in
+# $STATE (Makefile), never here: the state holds the edge secret.
+deploy/terraform/.terraform/
+*.tfstate
+*.tfstate.*

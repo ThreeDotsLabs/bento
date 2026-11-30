@@ -95,7 +95,7 @@ func (a *App) standingGrants() []standingGrant {
 	}
 	for _, r := range a.State.FolderReadsStanding(a.expand) {
 		r := r
-		out = append(out, standingGrant{id: grantID("folder\x00" + r.Path + "\x00" + r.Session), words: folderReadWords(r, a.State.Settings.Concierge.AgentKind().Display()), folder: &r})
+		out = append(out, standingGrant{id: grantID("folder\x00" + r.Path + "\x00" + r.Session), words: folderReadWords(r, a.State.ConciergeKind().Display()), folder: &r})
 	}
 	return out
 }

@@ -17,6 +17,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -151,6 +153,7 @@ func (u *WindowView) ToggleOverview() {
 	v.Opening = true
 	v.Board.reveal = true
 	u.SetFocusArea(uiview.AreaOverview)
+	u.CountUse(func(c *reportpb.Usage) { c.Overview.Opened++ })
 	u.Sink().Push(core.SetOverviewOpen{Open: true})
 	v.Deck.openedAt = u.Now()
 }
@@ -198,6 +201,9 @@ func LeavesOverview(cmd core.Command) bool {
 }
 
 func linkOpensInWindow(c core.OpenLink) bool {
+	if c.System {
+		return false
+	}
 	switch c.Kind {
 	case core.LinkPath:
 		return true
@@ -517,9 +523,11 @@ func (l *ovLabels) waitInk() kit.Colour {
 func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions {
 	f, fit := u.OverviewFilter(), &v.barFit
 	if v.clockBtn.Clicked(gtx) {
+		u.CountAction(keymap.OverviewRecent, analytics.Click)
 		u.OpenOverviewRecent()
 	}
 	if v.closeBtn.Clicked(gtx) {
+		u.CountAction(keymap.ToggleOverview, analytics.Click)
 		u.CloseOverview()
 	}
 	v.spaceBtn.Clicked(gtx)
@@ -701,9 +709,11 @@ func (v *OverviewView) sizeControl(u *WindowView, gtx layout.Context, word bool)
 		b.setSize(u, sizePct(o), !o.Fit)
 	}
 	if v.sizeLess.Clicked(gtx) {
+		u.CountAction(keymap.OverviewZoomOut, analytics.Click)
 		b.zoomBy(u, -1)
 	}
 	if v.sizeMore.Clicked(gtx) {
+		u.CountAction(keymap.OverviewZoomIn, analytics.Click)
 		b.zoomBy(u, 1)
 	}
 	if pct := sizePct(o); l.size == "" || l.sizePct != pct {
@@ -880,6 +890,7 @@ func (v *OverviewView) OpenFirstWaiting(u *WindowView) {
 	if len(v.deckNow) == 0 {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Agents.NextThatNeedsYou++ })
 	v.Open(u, v.deckNow[0].PaneID)
 }
 
@@ -1048,6 +1059,9 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 	case keymap.OverviewClose:
 		v.closeAgent(u, v.target(u))
 	case keymap.OverviewNext, keymap.OverviewNextPrefix, keymap.NextBlocked:
+		if a == keymap.NextBlocked {
+			u.CountUse(func(c *reportpb.Usage) { c.Agents.NextThatNeedsYou++ })
+		}
 		if !u.OverviewInside() {
 			v.stack.pickUp(u, v)
 			break
@@ -1062,7 +1076,7 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 	case keymap.OverviewDoneAll:
 		v.doneWithAllFinished(u)
 	case keymap.OverviewResumeAll:
-		u.Sink().Push(core.ResumeInterrupted{})
+		v.resumeAll(u)
 	case keymap.OverviewQuickLook:
 		switch f := u.OverviewFilter(); {
 		case u.OverviewInside():
@@ -1122,6 +1136,9 @@ func (v *OverviewView) target(u *WindowView) core.ID {
 func (v *OverviewView) Open(u *WindowView, id core.ID) {
 	if id == "" {
 		return
+	}
+	if u.State().InFront() != id {
+		u.CountUse(func(c *reportpb.Usage) { c.Overview.CardOpened++ })
 	}
 	if !u.State().Overview.Open {
 		v.Deck.wanted = id
@@ -1246,13 +1263,19 @@ func (v *OverviewView) openTab(u *WindowView, id core.ID) {
 	}
 	if _, _, p, ok := u.State().Pane(id); ok {
 		if ag, ok := u.State().AgentForPane(p.ID); ok {
+			u.CountUse(func(c *reportpb.Usage) { c.Overview.CardTabOpened++ })
 			u.LeaveForTab(core.FocusAgent{ID: ag.ID})
 			return
 		}
 	}
 	if tab, ok := u.State().TabOfPane(id); ok {
+		u.CountUse(func(c *reportpb.Usage) { c.Overview.CardTabOpened++ })
 		u.LeaveForTab(core.SelectTab{ID: tab.ID})
 	}
+}
+
+func (v *OverviewView) resumeAll(u *WindowView) {
+	u.Sink().Push(core.ResumeInterrupted{})
 }
 
 func (v *OverviewView) closeAgent(u *WindowView, id core.ID) {

@@ -10,6 +10,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
+	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -24,9 +25,7 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 	kind := u.State().AgentTypeOf(kit.CmpOr(command, spaceconfig.DefaultCommand))
 	help := "Typed as in a terminal, wrappers too (op run -- claude)."
 	var hint layout.Widget
-	if sp.Sandbox.On() && !uiview.SandboxAgentSupported(kind.Name()) {
-		hint = u.NoteColour(uiview.NotInSandboxYet(u.State().AgentTypeName(kind))+" (planned): this space's agent tabs won't start while it runs in "+sp.Sandbox.Type.Name()+". Set Sandbox to On your Mac, or open "+u.State().AgentTypeName(kind)+" with ⌘T › Agent with…", theme.TextDim)
-	} else if inSandboxSays(f, v.Command) {
+	if (!sp.Sandbox.On() || uiview.SandboxAgentSupported(kind.Name(), sp.Sandbox.Type)) && inSandboxSays(f, v.Command) {
 		hint = u.inSandboxNote(f, v.Command)
 	}
 	if hint == nil && agent.HasOwnSettings(command) {
@@ -36,36 +35,35 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 	if hint != nil {
 		help = ""
 	}
-	p.Row(uiview.SetRow{Key: "agent.command", Keys: []string{"sandbox.agent"}, Label: "Command", Help: help, More: hint,
-		Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
-			return u.lookEditor(gtx, "field:agent-command", &f.Cmd, spaceconfig.DefaultCommand, true)
-		})})
-	switch f.SpaceID {
-	case "":
-	case core.DraftSpaceID:
-		p.Text("agent-line:draft", "The full line, with what bento adds, shows here once "+sp.Name+" exists: Create, then Settings › "+sp.Name+" › Agent.")
-	default:
-		where := "on your Mac"
-		if sp.Sandbox.On() {
-			where = "in " + sp.Sandbox.Type.Name()
-		}
-		lines, _ := u.agentLines(p, kind, command)
-		key := "space-agent:" + string(sp.ID) + ":" + kind.Name()
-		p.HeadingWith("line", "A new agent runs, "+where, func(gtx layout.Context) layout.Dimensions {
-			if len(lines) == 0 {
-				return layout.Dimensions{}
-			}
-			return u.CopyCommand(gtx, key, lines)
-		})
-		p.InGroup(inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.agentLineBox(gtx, p, kind, command) }), "agent.command")
+	effective := kit.CmpOr(command, spaceconfig.DefaultCommand)
+	face, _ := SpaceAgentFace(u.State(), effective)
+	unread := unreadOf(d)
+	if unread != nil && spacefile.ProblemOf(unread).Typo {
+		unread = nil
 	}
-	u.variablesTable(gtx, p, kind, command)
-
-	p.Heading("starts", "How it starts", "")
+	agentRow := uiview.SetRow{Key: "agent.command", Keys: []string{"sandbox.agent"}, Id: spaceAgentRowID, Label: "Agent", KeepLine: true,
+		LineW: u.spaceAgentLine(d, sp, effective), Control: u.spaceAgentControl(d, face, unread != nil)}
+	if unread != nil {
+		agentRow.LineW, agentRow.Grey = nil, spacefile.ProblemOf(unread).Head()+": nothing picked here applies until it reads."
+	}
+	if v, ok := p.S.Value("agent.command"); ok && v.Source != spacesettings.Default {
+		agentRow.Tag = func(gtx layout.Context) layout.Dimensions {
+			return u.spaceWord(gtx, p, v, "agent.command", agentRow.Keys)
+		}
+	}
+	p.Row(agentRow)
 	if f.SpaceID != "" {
 		control, line := u.agentAccountControl(f, d.SaveFor().Project)
 		p.Row(uiview.SetRow{Key: "account", Keys: []string{"accounts.*"}, Label: "Account", Control: control, More: line})
 	}
+	p.Row(uiview.SetRow{Key: "agent.command", Label: "Command", Help: help, More: hint, NoTag: true, ProposalAbove: true,
+		Control: fieldAs(420, func(gtx layout.Context) layout.Dimensions {
+			placeholder := spaceconfig.DefaultCommand
+			if !f.Shared.Value && strings.TrimSpace(f.Cfg.Project.Command) != "" {
+				placeholder = f.Cfg.Project.Command
+			}
+			return u.lookEditor(gtx, "field:agent-command", &f.Cmd, placeholder, true)
+		})})
 	dirHelp := "Relative to each worktree's root."
 	var dirWrong layout.Widget
 	if f.dirErr != "" {
@@ -97,6 +95,26 @@ func (u *SettingsView) AgentPage(gtx layout.Context, p *SpacePage) {
 			)
 		}})
 	}
+	switch f.SpaceID {
+	case "":
+	case core.DraftSpaceID:
+		p.Text("agent-line:draft", "The full line, with what bento adds, shows here once "+sp.Name+" exists: Create, then Settings › "+sp.Name+" › Agent.")
+	default:
+		where := "on your Mac"
+		if sp.Sandbox.On() {
+			where = "in " + sp.Sandbox.Type.Name()
+		}
+		lines, _ := u.agentLines(p, kind, command)
+		key := "space-agent:" + string(sp.ID) + ":" + kind.Name()
+		p.HeadingWith("line", "A new agent runs, "+where, func(gtx layout.Context) layout.Dimensions {
+			if len(lines) == 0 {
+				return layout.Dimensions{}
+			}
+			return u.CopyCommand(gtx, key, lines)
+		})
+		p.InGroup(inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.agentLineBox(gtx, p, kind, command) }), "agent.command")
+	}
+	u.variablesTable(gtx, p, kind, command)
 }
 
 func inSandboxSays(f *AgentForm, command string) bool {
@@ -444,6 +462,12 @@ func (u *SettingsView) serversItGet(gtx layout.Context, p *SpacePage, kind core.
 }
 
 func (u *SettingsView) CodeBox(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return u.CodeFrame(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(10).Layout(gtx, w)
+	})
+}
+
+func (u *SettingsView) CodeFrame(gtx layout.Context, w layout.Widget) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := gtx.Dp(theme.Radius)
@@ -453,11 +477,9 @@ func (u *SettingsView) CodeBox(gtx layout.Context, w layout.Widget) layout.Dimen
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.UniformInset(10).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				dims := w(gtx)
-				dims.Size.X = gtx.Constraints.Max.X
-				return dims
-			})
+			dims := w(gtx)
+			dims.Size.X = gtx.Constraints.Max.X
+			return dims
 		},
 	)
 }

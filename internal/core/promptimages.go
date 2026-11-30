@@ -1,7 +1,9 @@
 package core
 
 import (
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -111,4 +113,21 @@ func NumberedInOrder(text string, images []PromptImage) (string, []PromptImage) 
 		b.WriteString(ImageToken(n))
 	}
 	return b.String(), out
+}
+
+var pictureTypes = map[AgentKind][]string{
+	AgentClaude:   {".png", ".jpg", ".jpeg", ".gif", ".webp"},
+	AgentCodex:    {".png", ".jpg", ".jpeg", ".gif", ".webp"},
+	AgentOpencode: {".png", ".jpg", ".jpeg", ".gif", ".webp"},
+}
+
+func (k AgentKind) PictureTypes() []string {
+	if t, ok := pictureTypes[k]; ok {
+		return t
+	}
+	return pictureTypes[AgentClaude]
+}
+
+func (k AgentKind) TakesPicture(path string) bool {
+	return slices.Contains(k.PictureTypes(), strings.ToLower(filepath.Ext(path)))
 }

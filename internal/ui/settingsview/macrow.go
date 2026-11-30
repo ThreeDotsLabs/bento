@@ -34,7 +34,7 @@ func (u *SettingsView) macRow(key string, r LookRow) LookRow {
 		}
 	}
 	r.Word = func(gtx layout.Context) layout.Dimensions {
-		return u.sourceWord(gtx, "word:"+key, "setting-tag:"+key+":you", "this Mac", func() []menus.MenuItem {
+		return u.sourceWord(gtx, "word:"+key, "setting-tag:"+key+":you", "", func() []menus.MenuItem {
 			return u.macWordItems(key, row, def)
 		})
 	}
@@ -42,7 +42,7 @@ func (u *SettingsView) macRow(key string, r LookRow) LookRow {
 }
 
 func (u *SettingsView) macWordItems(key string, row appsettings.Row, def string) []menus.MenuItem {
-	head := menuHead("word-head:"+key, "Set in bento's settings on this Mac")
+	head := menuHead("word-head:"+key, "Changed from bento's default")
 	last, known := core.SettingsChange{}, false
 	if c, ok := u.lastChange("", "", key); ok && c.Kind == core.ChangeOfSetting {
 		last, known = c, true

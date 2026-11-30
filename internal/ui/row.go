@@ -84,8 +84,6 @@ func (u *UI) rowRankOf(pane core.Pane, ag core.Agent, k uiview.SlotKind) int {
 		return 5
 	case uiview.SlotManagedMCP:
 		return 7
-	case uiview.SlotAsleep:
-		return 2
 	case uiview.SlotSandbox:
 		return 8
 	case uiview.SlotHoldAsk:
@@ -534,8 +532,6 @@ func (u *UI) slotName(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uivie
 		return "Network", true
 	case uiview.SlotManagedMCP:
 		return "MCP managed by your organisation", false
-	case uiview.SlotAsleep:
-		return "Asleep", false
 	case uiview.SlotApplying, uiview.SlotApproval:
 		var card core.ApprovalCard
 		if k == uiview.SlotApplying {

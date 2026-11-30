@@ -267,26 +267,26 @@ func (u *UI) RestartOfferBar(gtx layout.Context) layout.Dimensions {
 		line, show = map[bool]string{true: "Its conversation resumes.", false: "Each one's conversation resumes."}[len(agents) == 1], "Show Which…"
 	}
 	foot := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(u.Area("restart-offer:head", u.Label(theme.FontUI, theme.TextSize, theme.Text, head).Layout)),
-					layout.Rigid(u.Area("restart-offer:line", u.NoteColour(line, theme.TextDim))),
-				)
-			}),
-			kit.Hspace(theme.Pad),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if waiting == 0 {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.SmallButton(gtx, &v.notNow, "btn:restart-offer-not-now", "Not Now", false)
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &v.show, "btn:restart-offer-show", show, false)
-			}),
-		)
+		return kit.WordsThen(gtx, theme.Pad, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(u.Area("restart-offer:head", u.Label(theme.FontUI, theme.TextSize, theme.Text, head).Layout)),
+				layout.Rigid(u.Area("restart-offer:line", u.NoteColour(line, theme.TextDim))),
+			)
+		}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if waiting == 0 {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.SmallButton(gtx, &v.notNow, "btn:restart-offer-not-now", "Not Now", false)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &v.show, "btn:restart-offer-show", show, false)
+				}),
+			)
+		})
 	}
 	return u.Area("restart-offer", func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -346,7 +346,7 @@ func (u *UI) PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, boo
 	return uiview.SlotView{
 		Strip: "restart-lacks:" + string(pane.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
 		TextID: "restart-bar:lacks", Text: "Lacks " + restart.Names(lacks), Ink: theme.Text,
-		Note: "changed since " + who + " started · a restart resumes the conversation",
+		Note: "changed since " + who + " started: " + u.lackWords(lacks) + " · a restart resumes the conversation",
 		Actions: []uiview.StripAction{{Id: "btn:restart-lacks", Label: label,
 			Tip: "Restarts " + who + " with " + u.lackWords(lacks) + "; at its prompt at once, in a turn when it ends, waiting for you once you answer.",
 			Do:  func() { u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true}) }}},

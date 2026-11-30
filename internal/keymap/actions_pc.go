@@ -151,6 +151,7 @@ var jetbrainsPCKeys = map[Action]string{
 	CreatePullRequest:     "ctrl+alt+P",
 	RefreshPulls:          "ctrl+alt+R",
 	OpenOnGitHub:          "ctrl+alt+shift+G",
+	NewIssue:              "ctrl+alt+shift+I",
 	OpenConversation:      "ctrl+shift+P",
 	SendPRToAgent:         "ctrl+alt+shift+P",
 	ToggleConcierge:       "ctrl+alt+C",

@@ -182,7 +182,13 @@ func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 		on = 1
 		line = "Each connects with /mcp and " + who + " asks before each call; from its next start."
 	}
-	col := func(gtx layout.Context) int { return min(gtx.Dp(permNameColumn), gtx.Constraints.Max.X/2) }
+	col := func(gtx layout.Context) int {
+		c := min(gtx.Dp(permNameColumn), gtx.Constraints.Max.X/2)
+		if room := gtx.Constraints.Max.X - gtx.Dp(theme.PadSmall) - p.WhoW; p.WhoW > 0 && room < c {
+			c = max(room, gtx.Dp(permNameMin))
+		}
+		return c
+	}
 	return u.Area("perms-who-row", func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -194,12 +200,14 @@ func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 					}),
 					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.LookTrack(gtx, "perms-who", ids, []string{"bento, on this Mac", "each agent itself"}, on, func(i int) {
+						d := u.LookTrack(gtx, "perms-who", ids, []string{"bento, on this Mac", "each agent itself"}, on, func(i int) {
 							p.Who.Value, f.staged.Through = ids[i], ""
 							if i == 1 {
 								f.staged.Through = core.ThroughAgent
 							}
 						})
+						p.WhoW = d.Size.X
+						return d
 					}),
 				)
 			}),

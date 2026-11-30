@@ -19,6 +19,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/term"
@@ -598,6 +599,7 @@ func (d *ovDeckView) doneWith(u *WindowView, v *OverviewView, id core.ID) {
 	if !ok {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Overview.CardMarkedDone++ })
 	name := u.AgentTitle(&ag)
 	v.Undo.push(u, fmt.Sprintf("Done on %q", name), core.RestoreResults{Results: []core.AgentResult{r}}, core.RestoreDeck{Deck: u.State().Overview.Deck})
 	u.notePlaceDid(id, "Done")

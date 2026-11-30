@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
@@ -55,6 +56,10 @@ func (e stepError) result() rowResult {
 
 type rowDone func(rowResult)
 
+func (d rowDone) fail(err error, count func(*reportpb.Usage)) {
+	d.onErr(counted(err, count))
+}
+
 func (d rowDone) onErr(err error) {
 	var se stepError
 	if errors.As(err, &se) {
@@ -74,6 +79,7 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 		return
 	}
 	finish := func(r rowResult) {
+		a.countLinkStart(card, it, r)
 		at := a.now()
 		res, msg := core.ResultDone, ""
 		switch {
@@ -147,6 +153,10 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 				return before, true
 			}
 		}
+	case core.KindOpenTab:
+		if it.Param(core.TabParamFork) != "" {
+			return rowResult{Err: errQuitMidFork, NoRetry: true, RetryWhy: "a fork waits for its agent's turn as it is staged: stage it again"}, true
+		}
 	case core.KindRemoveWorktree:
 		if _, _, ok := a.worktreeOf(core.ID(it.Param("worktree"))); !ok {
 			return before, true
@@ -169,7 +179,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 				}
 			}
 		}
-	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR:
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR, core.KindRunCI, core.KindUpdateIssue, core.KindOpenIssue:
 		return rowResult{Err: quitMidPost(it)}, true
 	case core.KindMCPCall:
 		return rowResult{Err: errQuitMidCall}, true
@@ -179,6 +189,7 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 
 var (
 	errQuitMidContinue = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back; to go on there, stage it again with create_worktrees")
+	errQuitMidFork     = errors.New("bento quit before this fork started: nothing was closed; to fork again, stage it again with open_tabs fork")
 	errQuitMidMove     = errors.New("bento quit while the move ran: look at both worktrees, then Retry From Here or leave it")
 	errQuitMidCall     = errors.New("bento quit while this call went to its server: look at what it changed there, then Retry From Here or leave it")
 )
@@ -306,7 +317,7 @@ func (a *App) requestApproval(ctx context.Context, caller concierge.Caller, raw 
 
 func (a *App) holdsApproval(caller core.ID) bool {
 	if caller == core.CallerConcierge {
-		return agent.CanBackgroundToolResults(a.State.Settings.Concierge.AgentKind())
+		return agent.CanBackgroundToolResults(a.State.ConciergeKind())
 	}
 	ag, ok := a.State.AgentForPane(caller)
 	return ok && agent.CanBackgroundToolResults(core.AgentKind(ag.Name))
@@ -691,6 +702,14 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 			problem = "name a reviewer to ask"
 		}
 		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: core.RequestReviewTitle(logins), Detail: it.Detail, Problem: problem})
+		return
+	}
+	if it.Kind == core.KindUpdateIssue || it.Kind == core.KindOpenIssue {
+		title := it.Title
+		if it.Kind == core.KindOpenIssue && strings.TrimSpace(it.Param("title")) != "" {
+			title = "Open issue: " + strings.TrimSpace(it.Param("title"))
+		}
+		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: title, Detail: it.Detail, Problem: describeIssueEdited(it)})
 		return
 	}
 	if it.Kind == core.KindReply || it.Kind == core.KindComment || it.Kind == core.KindReview {

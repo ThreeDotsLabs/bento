@@ -52,7 +52,7 @@ func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
 	case mac:
 		where = "In the Mac sandbox · no image: agents run on macOS, with the same tools as in Docker, from this Mac's store."
 	case !sb.On():
-		where = "On your Mac: no sandbox, so agents use your Mac's own tools. What's set here is for when " + p.Sp.Name + " runs in a sandbox."
+		where = "No sandbox: agents use your Mac's own tools. What's set here is for when " + p.Sp.Name + " runs in a sandbox."
 	case own:
 		where = "In " + sb.Type.Name() + " · your Dockerfile, " + sb.Image.Dockerfile + ", built on this Mac"
 	}
@@ -63,12 +63,14 @@ func (u *SettingsView) ImagePage(gtx layout.Context, p *SpacePage) {
 		u.toolsInit(p)
 		u.toolsJobs(gtx, p)
 		u.toolsBars(gtx, p, ts)
+		u.imageLanguages(gtx, p, ts)
 		u.toolSuggestions(gtx, p)
 		u.imageBase(gtx, p, im, mac, own)
 		u.betaTools(gtx, p, ts, mac, own)
 		u.betaPackages(gtx, p, mac, own)
 		u.frozenSection(gtx, p)
 	} else {
+		u.imageLanguages(gtx, p, ts)
 		u.imageBase(gtx, p, im, mac, own)
 		u.imageTools(gtx, p, ts, mac)
 		u.imagePackages(gtx, p, mac, own)

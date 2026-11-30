@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -80,6 +81,7 @@ func (u *WindowView) spacesChipCounts() (n [2]int) {
 
 func (v *spacesFilterView) update(u *WindowView, gtx layout.Context) {
 	if v.search.Clicked(gtx) {
+		u.CountAction(keymap.FilterFiles, analytics.Click)
 		f := u.NamesFilter()
 		if f.Open {
 			f.Close()

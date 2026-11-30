@@ -21,7 +21,7 @@ const (
 var accountWrites = []core.Command{core.SwitchNewAgents{}}
 
 func accountRows() []Row {
-	return []Row{defaultAccountRow(), accountNameRow(), macAccountRow(), offerRow()}
+	return []Row{newSpaceAgentRow(), defaultAccountRow(), accountNameRow(), macAccountRow(), offerRow()}
 }
 
 const macAccountKey = core.MacAccountKeyPrefix + "*"
@@ -185,11 +185,18 @@ func firstLine(s string) string {
 
 func defaultAccountRow() Row {
 	return Row{Key: defaultAccountKey, Page: pageAccounts, Label: "Use for New Agents",
-		Help:   "Which of This Mac's accounts new agents of a type start with (default_account.claude, default_account.codex, or a type of the user's own), in every space and tab that names none; agents running now keep theirs.",
+		Help:   "Which of This Mac's accounts new agents of a type start with (default_account.claude, default_account.codex, or a type of the user's own), in every space and tab that names none; agents running now keep theirs. OpenCode runs each provider's models on its own account: default_account.opencode.anthropic and default_account.opencode.openai are one of Claude Code's or Codex's API keys or gateways of that provider (never a plan), or \"" + core.OpencodeOwnSignInName + "\" for the providers OpenCode signed in itself.",
 		Type:   OneOf,
 		Effect: NewAgents, change: neutral, AlwaysAsks: true,
 		CardLine: "Spaces that name their own account keep theirs.",
 		choices: func(s *core.State, key string) []Choice {
+			if prov, ok := opencodeProvider(key); ok {
+				var out []Choice
+				for _, a := range s.ProviderAccounts(prov) {
+					out = append(out, Choice{Value: a.Name, Label: a.Name})
+				}
+				return append(out, Choice{Value: core.OpencodeOwnSignInName, Label: core.OpencodeOwnSignInName})
+			}
 			kind, ok := accountType(s, key)
 			if !ok {
 				return nil
@@ -201,6 +208,12 @@ func defaultAccountRow() Row {
 			return out
 		},
 		get: func(s *core.State, key string) string {
+			if prov, ok := opencodeProvider(key); ok {
+				if a, ok := s.DefaultProviderAccount(prov); ok {
+					return a.Name
+				}
+				return core.OpencodeOwnSignInName
+			}
 			kind, ok := accountType(s, key)
 			if !ok {
 				return ""
@@ -209,6 +222,9 @@ func defaultAccountRow() Row {
 			return a.Name
 		},
 		set: func(s *core.State, key, v string) (core.Command, error) {
+			if prov, ok := opencodeProvider(key); ok {
+				return setProviderDefault(s, prov, v)
+			}
 			kind, ok := accountType(s, key)
 			if !ok {
 				return nil, fmt.Errorf("no agent type %s: %s", name(defaultAccountKey, key), wordList(defaultAccountKeys(s)))
@@ -221,7 +237,7 @@ func defaultAccountRow() Row {
 				}
 				return nil, fmt.Errorf("%q is no account of %s on this Mac: %s", v, s.AgentTypeName(kind), wordList(names))
 			}
-			return core.SetDefaultAccount{Agent: kind, ID: a.ID}, nil
+			return core.SetDefaultAccount{Agent: kind, ID: a.ID, From: core.ChoiceFromSettings}, nil
 		},
 		each: func(s *core.State) map[string]string {
 			out := map[string]string{}
@@ -230,9 +246,42 @@ func defaultAccountRow() Row {
 					out[core.DefaultAccountKey(kind)] = a.Name
 				}
 			}
+			for _, prov := range core.Providers {
+				if len(s.ProviderAccounts(prov)) == 0 {
+					continue
+				}
+				if a, ok := s.DefaultProviderAccount(prov); ok {
+					out[core.DefaultProviderAccountKey(prov)] = a.Name
+				} else {
+					out[core.DefaultProviderAccountKey(prov)] = core.OpencodeOwnSignInName
+				}
+			}
 			return out
 		},
 	}
+}
+
+func opencodeProvider(key string) (core.Provider, bool) {
+	word, ok := strings.CutPrefix(name(defaultAccountKey, key), core.AgentOpencode.Name()+".")
+	if !ok {
+		return "", false
+	}
+	p := core.Provider(word)
+	return p, p.Agent() != ""
+}
+
+func setProviderDefault(s *core.State, prov core.Provider, v string) (core.Command, error) {
+	if core.SameAccountName(v, core.OpencodeOwnSignInName) {
+		return core.SetProviderDefault{Provider: prov, ID: core.OpencodeOwnSignIn}, nil
+	}
+	names := []string{core.OpencodeOwnSignInName}
+	for _, a := range s.ProviderAccounts(prov) {
+		if core.SameAccountName(a.Name, v) {
+			return core.SetProviderDefault{Provider: prov, ID: a.ID}, nil
+		}
+		names = append(names, a.Name)
+	}
+	return nil, fmt.Errorf("%q is no API key or gateway of %s on this Mac: %s", v, prov.Display(), wordList(names))
 }
 
 func accountNameRow() Row {
@@ -401,6 +450,9 @@ func defaultAccountKeys(s *core.State) []string {
 }
 
 func newAgentsOf(s *core.State, key string) string {
+	if prov, ok := opencodeProvider(key); ok {
+		return "OpenCode's " + prov.Display() + " models"
+	}
 	word := name(defaultAccountKey, key)
 	switch word {
 	case string(core.AgentClaude), string(core.AgentCodex):
@@ -437,4 +489,39 @@ func offerOf(s *core.State, key string) string {
 func DefaultAccountWords(key, new string) string {
 	return say(lowerFirst(newAgentsOf(nil, key)), "start on "+new,
 		"agents running now, and spaces that name their own account, keep theirs").String()
+}
+
+func newSpaceAgentRow() Row {
+	return Row{Key: core.NewSpaceAgentKey, Page: pageAccounts, Label: core.NewSpaceAgentLabel,
+		Help:   "The agent new spaces start on, and the Concierge's next conversation when Settings › Concierge › Agent is Same as New Spaces: claude, codex, or an agent type of the user's own by its command's word. Empty: nobody chose, and the only agent on this Mac stands in. A space keeps its own agent (its agent.command).",
+		Type:   OneOf,
+		Effect: NewSpaces, change: neutral,
+		CardLine: "New spaces and the Concierge's next conversation start on it; a space keeps its own.",
+		choices: func(s *core.State, _ string) []Choice {
+			var out []Choice
+			for _, c := range s.AgentCandidates() {
+				label := c.Name
+				if f, known := s.FoundAgentOf(c.Word); known && !f.Installed() {
+					label += " (not on this Mac)"
+				}
+				out = append(out, Choice{Value: c.Word, Label: label})
+			}
+			return out
+		},
+		get: func(s *core.State, _ string) string { return s.Settings.NewSpaceAgent },
+		set: func(s *core.State, _ string, v string) (core.Command, error) {
+			v = strings.TrimSpace(v)
+			if v == s.Settings.NewSpaceAgent {
+				return core.SetNewSpaceAgent{Word: v}, nil
+			}
+			var words []string
+			for _, c := range s.AgentCandidates() {
+				words = append(words, c.Word)
+			}
+			if !slices.Contains(words, v) {
+				return nil, fmt.Errorf("no agent %q: %s, or a type of your own added in Settings › Accounts › Agent Types…", v, wordList(words))
+			}
+			return core.SetNewSpaceAgent{Word: v}, nil
+		},
+	}
 }

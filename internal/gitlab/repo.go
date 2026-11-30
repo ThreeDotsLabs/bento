@@ -39,7 +39,8 @@ func (c *Client) Repository(ctx context.Context, repo forge.Repo) (forge.RepoFac
 	name := cmp.Or(p.PathWithNamespace, repo.String())
 	f := forge.RepoFacts{ID: name, Name: name, Owner: cmp.Or(p.Namespace.FullPath, namespaceOf(name)), Viewer: out.CurrentUser.name(),
 		CanPush: out.Project.Permissions.PushCode, CanAdmin: out.Project.Permissions.AdminProject,
-		AutoMerge: true, Methods: methods, DefaultBranch: p.DefaultBranch}
+		AutoMerge: true, Methods: methods, DefaultBranch: p.DefaultBranch, Archived: p.Archived,
+		Role: p.role(), IssuesOff: p.IssuesEnabled != nil && !*p.IssuesEnabled}
 	if p.ForkedFrom != nil {
 		f.IsFork, f.Parent = true, p.ForkedFrom.PathWithNamespace
 	}

@@ -84,6 +84,7 @@ func (h HostView) Can(c Capability) (bool, string) {
 var GitHubView = HostView{Words: GitHubWords}
 
 type HostSignIn struct {
-	Host string
-	Auth AuthState
+	Host                       string
+	Auth                       AuthState
+	GlabInstalled, GlabRunning bool
 }

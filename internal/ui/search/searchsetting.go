@@ -71,6 +71,9 @@ func SettingItemID(ch core.SettingChange) string {
 
 func SettingWhere(ch core.SettingChange) string {
 	place, label := uiview.ChangePlace(ch)
+	if place == "" {
+		return label
+	}
 	return place + " › " + label
 }
 

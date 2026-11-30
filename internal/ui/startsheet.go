@@ -961,7 +961,7 @@ func (u *UI) startWorkIn(gtx layout.Context, card core.ApprovalCard, use core.Ap
 				u.TextField(&s.Folder, uiview.AreaConcierge)
 				return layout.Inset{Left: 22, Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						layout.Flexed(1, u.PathAround(id+":folder", &s.Folder, startFolderOpts, func(gtx layout.Context) layout.Dimensions {
 							border := theme.BorderLight
 							if gtx.Source.Focused(&s.Folder) {
 								border = theme.Accent
@@ -972,7 +972,7 @@ func (u *UI) startWorkIn(gtx layout.Context, card core.ApprovalCard, use core.Ap
 								es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
 								return u.Area(id+":folder", es.Layout)(gtx)
 							})
-						}),
+						})),
 						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return u.Button(gtx, &s.UseFolder, id+":use-folder", "Use This Folder", false)

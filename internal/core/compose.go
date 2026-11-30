@@ -168,6 +168,9 @@ func (a *applier) applyCompose(cmd Command) error {
 		if wt.Removing {
 			return ValidationError{"the worktree is being removed"}
 		}
+		if wt.Gone {
+			return ValidationError{goneWhy}
+		}
 		file, err := composeFile(c.File)
 		if err != nil {
 			return err

@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
@@ -126,6 +127,7 @@ func (v *AgentsView) filterUpdate(u *WindowView, gtx layout.Context) {
 	if !v.search.Clicked(gtx) {
 		return
 	}
+	u.CountAction(keymap.FilterAgents, analytics.Click)
 	if f := u.AgentsFilter(); f.Open {
 		f.Close()
 	} else {

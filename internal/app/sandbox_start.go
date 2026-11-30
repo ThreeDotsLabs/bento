@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -39,6 +41,9 @@ import (
 
 type sandboxStart struct {
 	kind                                 string
+	ocLaunch                             agent.Launch
+	ocProfile                            string
+	ocEnv                                []string
 	paneID                               core.ID
 	gen                                  int
 	sp                                   core.Space
@@ -69,6 +74,7 @@ type sandboxStart struct {
 	concierge                            bool
 	hookURL, toolsURL, macHook, bootBase string
 	settings                             core.SandboxSettings
+	noTrack                              bool
 	mcpLeftOut                           bool
 	mcp                                  struct {
 		in  mcpStart
@@ -94,6 +100,8 @@ type sandboxStart struct {
 	began         time.Time
 	say           func(string)
 	vmBusy        bool
+	actor         analytics.Actor
+	restart       bool
 }
 
 func (s *sandboxStart) forkOf(p core.Pane) {
@@ -192,6 +200,7 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	}
 	if err != nil {
 		a.apply(now, startFailed(paneID, err))
+		a.agentStartFailed(paneID, err)
 		return
 	}
 	if a.sbx.gen == nil {
@@ -203,9 +212,10 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		worktree: expandHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
 		mustResume: resume && a.State.ConversationSaved(paneID),
 		settings:   a.startSettings(paneID), det: a.sbx.detection, detected: a.sbx.detected, fallback: a.sbx.fallback[paneID],
-		diskOK: a.sbx.diskOK[paneID], mainGit: p.MainGit,
+		diskOK: a.sbx.diskOK[paneID], mainGit: p.MainGit, noTrack: a.State.Settings.AskNotToTrack,
 	}
 	s.forkOf(p)
+	s.actor, s.restart = a.startAskedBy(paneID)
 	if kind == sandbox.KindAgent && sb.Contains() {
 		s.otherFiles = a.otherFilesOf(sp)
 	}
@@ -316,12 +326,17 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		})
 	}
 	stopped := func() { stoppedFor("try again: its sandbox didn't start") }
-	fail := func(problem string) {
+	fail := func(err error) {
+		problem := err.Error()
 		update(func(p *core.PaneSandbox) {
 			p.Phase, p.Problem, p.Progress = core.PhaseBlocked, problem, ""
 			endStep(p, a.now(), core.StepFailed)
 		})
 		a.diskFailure(s, vmEng, problem, update)
+		if s.sb.Type == core.SandboxVM && noSpace(problem) {
+			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.VmDiskFull++ })
+		}
+		a.sandboxFailed(s, err)
 		s.trace.Finish(errorString(problem))
 		stopped()
 	}
@@ -341,6 +356,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 			p.Phase, p.Problem, p.Progress, p.EngineDown = core.PhaseBlocked, err.Error(), "", down.name
 			endStep(p, a.now(), core.StepFailed)
 		})
+		a.sandboxFailed(s, err)
 		if down.name != "" {
 			stoppedFor("start " + down.name)
 			return
@@ -354,6 +370,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		vmEng = eng
 		if !a.vmDiskGate(ctx, s, eng, update) {
 			s.trace.Finish(errorString("the VM's disk is full"))
+			a.sandboxFailed(s, analytics.NewFailure("the VM's disk is full", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.VmDiskFull++ }))
 			return
 		}
 	}
@@ -363,7 +380,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	g, err := a.gitFactsOf(s.sp, s.worktree)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	main := expandPath(a.Files, s.sp.Path)
@@ -371,7 +388,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	imgRef, build, fingerprint, err := a.sandboxImage(s, main)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	if hasStep(s.steps, stepApprovals) {
@@ -391,7 +408,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	err = a.ensureImage(ctx, eng, imgRef, build, fingerprint, update)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	if tag, layer := packagesLayer(s.sb, imgRef); layer != nil {
@@ -406,7 +423,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		err = a.ensureImage(ctx, eng, tag, layer, "", update)
 		done(err)
 		if err != nil {
-			fail(err.Error() + a.keptImage(s.sp.ID))
+			fail(fmt.Errorf("%w%s", err, a.keptImage(s.sp.ID)))
 			return
 		}
 		imgRef = tag
@@ -416,7 +433,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	helper, err := a.ensureHelper(ctx, eng, info.Arch, imgRef, s.settings.InstallID)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	s.hookReady = a.installHook(s, helper.dir)
@@ -424,7 +441,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	who, err := a.imageUser(ctx, eng, imgRef, s.sb.Image.User, helper, s.settings.InstallID)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	var toolsVolume string
@@ -435,7 +452,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		toolsVolume, toolsPaths, toolsEnv, err = a.engineTools(ctx, s, eng, imgRef, info.Arch, update)
 		done(err)
 		if err != nil {
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	}
@@ -454,7 +471,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		claudeDir, claudeVersion, err = a.codexForSandbox(ctx, who, update)
 		done(err)
 		if err != nil {
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	} else if !s.sb.Image.OwnClaude {
@@ -464,13 +481,13 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		claudeDir, claudeVersion, err = a.claudeForSandbox(ctx, who, update)
 		done(err)
 		if err != nil {
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	}
 	facts, err := a.sandboxFacts(s, g, main, who, helper, claudeDir, info)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	facts.ToolsVolume, facts.ToolsPaths, facts.ToolsEnv, facts.ToolsAt = toolsVolume, toolsPaths, toolsEnv, s.toolsAt
@@ -489,14 +506,14 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		facts.SharedConfig, err = a.sharedConfig(ctx, facts.ClaudeHome, a.macEngine(ctx, s, eng), imgRef)
 		done(err)
 		if err != nil {
-			fail(err.Error())
+			fail(err)
 			return
 		}
 		done = s.step("Conversations into the Mac's folders")
 		err = a.sharedConversationsHome(s, facts)
 		done(err)
 		if err != nil {
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	}
@@ -504,7 +521,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	boot, missing, err := a.sandboxBoot(ctx, s, main, facts)
 	done(err)
 	if err != nil {
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	payload, _ := json.Marshal(boot)
@@ -542,7 +559,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	plan, err := sandbox.Build(s.sb, facts)
 	if err != nil {
 		a.dropBoot(bootTok)
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	held, ok := heldMainGit(s, g, plan, s.mainGit == core.MainGitRefused)
@@ -556,7 +573,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		done(err)
 		if err != nil {
 			a.dropBoot(bootTok)
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	}
@@ -565,17 +582,17 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	engMu.Unlock()
 	if plan.Firewall != nil && !a.firewallReady() {
 		a.dropBoot(bootTok)
-		fail("No local network isn't available in this version of bento: choose Open or Host")
+		fail(errors.New("No local network isn't available in this version of bento: choose Open or Host"))
 		return
 	}
-	enter(stepVolumes, "")
+	enter(stepVolumes, caches.MountsWords(facts.Caches))
 	if s.sb.Type == core.SandboxVM {
 		done = s.step("Volumes from your Mac")
 		err = a.seedVMVolumes(ctx, s, eng, plan, update)
 		done(err)
 		if err != nil {
 			a.dropBoot(bootTok)
-			fail(err.Error())
+			fail(err)
 			return
 		}
 	}
@@ -584,7 +601,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
-		fail(err.Error())
+		fail(err)
 		return
 	}
 	if s.sb.Docker == core.DockerSocket {
@@ -601,7 +618,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
-		fail("Creating the container: " + err.Error())
+		fail(analytics.WrapFailure(fmt.Errorf("Creating the container: %w", err), func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ContainerCreateFailed++ }))
 		return
 	}
 	engMu.Lock()
@@ -692,6 +709,7 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 		a.dropBoot(bootTok)
 		a.removeContainer(sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID})
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
+		a.sandboxFailed(s, err)
 		return
 	}
 	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, fallback: s.fallback, shared: s.shared}
@@ -715,6 +733,7 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Dir: s.relDir, At: now})
 	}
 	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+	a.sandboxUp(s, now)
 	if s.kind == sandbox.KindAgent {
 		a.startStep(now, s.paneID, core.StepContainerStarting, "")
 	}
@@ -815,9 +834,9 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 	e, ok := det.Engine(s.settings.Engine)
 	if !ok {
 		if down, isDown := det.Down(); isDown {
-			return nil, detect.Engine{}, engineDown{name: down.Name, problem: det.Problem()}
+			return nil, detect.Engine{}, analytics.WrapFailure(engineDown{name: down.Name, problem: det.Problem()}, engineProblem(det))
 		}
-		return nil, detect.Engine{}, errors.New(det.Problem())
+		return nil, detect.Engine{}, analytics.NewFailure(det.Problem(), engineProblem(det))
 	}
 	a.sbx.mu.Lock()
 	defer a.sbx.mu.Unlock()
@@ -952,14 +971,14 @@ func (a *App) buildImage(ctx context.Context, eng sandbox.Engine, ref string, bu
 func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override string, helper helperPlace, owner string) (sandbox.Whoami, error) {
 	cfg, err := eng.ImageConfig(ctx, ref)
 	if err != nil {
-		return sandbox.Whoami{}, err
+		return sandbox.Whoami{}, imageUserFailed(err)
 	}
 	user := override
 	if user == "" {
 		user = cfg.User
 	}
 	if user == "" || user == "root" || user == "0" || strings.HasPrefix(user, "0:") {
-		return sandbox.Whoami{}, sandbox.ErrRootImage
+		return sandbox.Whoami{}, imageUserFailed(sandbox.ErrRootImage)
 	}
 	key := ref + "\x00" + user
 	a.sbx.mu.Lock()
@@ -983,16 +1002,20 @@ func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override s
 		code, out, err = ask()
 	}
 	if err != nil {
-		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %w", ref, err)
+		return sandbox.Whoami{}, imageUserFailed(fmt.Errorf("asking the image %s who runs in it: %w", ref, err))
 	}
 	if code != 0 {
-		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %s", ref, helperExit(code, out))
+		err := fmt.Errorf("asking the image %s who runs in it: %s", ref, helperExit(code, out))
+		if helperDied(code, out) {
+			return sandbox.Whoami{}, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.BentoHelperDied++ })
+		}
+		return sandbox.Whoami{}, imageUserFailed(err)
 	}
 	if err := json.Unmarshal([]byte(lastLine(out)), &w); err != nil {
-		return sandbox.Whoami{}, fmt.Errorf("asking the image %s who runs in it: %w", ref, err)
+		return sandbox.Whoami{}, imageUserFailed(fmt.Errorf("asking the image %s who runs in it: %w", ref, err))
 	}
 	if w.UID == 0 {
-		return sandbox.Whoami{}, sandbox.ErrRootImage
+		return sandbox.Whoami{}, imageUserFailed(sandbox.ErrRootImage)
 	}
 	w.User = user
 	a.sbx.mu.Lock()
@@ -1038,7 +1061,7 @@ func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update f
 		version = claudebin.ParseVersion(res.Version)
 	}
 	if version == "" {
-		return "", "", errors.New("Claude Code isn't installed on this Mac, so bento doesn't know which version to run: install it, or use the image's own claude (Space Settings › Sandbox › Image)")
+		return "", "", analytics.NewFailure("Claude Code isn't installed on this Mac, so bento doesn't know which version to run: install it, or use the image's own claude (Space Settings › Sandbox › Image)", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ClaudeCodeVersionUnknown++ })
 	}
 	store := a.Sandbox.Claude
 	store.Files = a.Files
@@ -1180,6 +1203,14 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	downloads, _ := inspect.GoDownloads(a.Files, modCache)
 	f.GoPrivate = private
 	f.Caches = caches.Resolve(s.settings.InstallID, s.sp.ID, choices, macHome, downloads, a.Files.Getenv)
+	for i, c := range f.Caches {
+		if c.MacRead == "" {
+			continue
+		}
+		if st, err := a.Files.Stat(c.MacRead); err != nil || !st.IsDir() {
+			f.Caches[i].MacRead, f.Caches[i].MacReadEnv = "", nil
+		}
+	}
 	return f, nil
 }
 
@@ -1240,6 +1271,10 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 			b.Env[k] = v
 		}
 	}
+	for _, kv := range core.NoTrackEnv(s.noTrack) {
+		name, value, _ := strings.Cut(kv, "=")
+		b.Env[name] = value
+	}
 	b.Setup = append(b.Setup, s.sb.Setup...)
 	if s.agentKind() == core.AgentCodex && s.kind == sandbox.KindAgent {
 		b.Env["CODEX_HOME"] = filepath.Join(f.ImageHome, ".codex")
@@ -1276,7 +1311,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		}
 		flags := sandboxAgentFlags(s.key.Ask, s.mcp.out.ask, s.mcp.out.deny, s.mode, s.resume, s.toolsURL, s.mcp.out.servers, s.effort, s.model)
 		if s.agentKind() == core.AgentCodex {
-			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort, s.model)
+			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort, s.model, s.noTrack)
 		} else {
 			b.Files = append(b.Files, pluginBootFiles()...)
 			flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
@@ -1297,13 +1332,14 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		secrets := agentSecrets(s.sp.Sandbox)
 		var transport []string
 		for _, name := range slices.Sorted(maps.Keys(b.Env)) {
-			if !slices.Contains(secrets, name) {
+			if !slices.Contains(secrets, name) && !core.IsNoTrack(name) {
 				transport = append(transport, name)
 			}
 		}
 		secrets = slices.DeleteFunc(secrets, func(n string) bool { _, ok := b.Env[n]; return !ok })
 		inv := sandboxInvocation(argv, flags, s.sessionID, s.resume, s.command, s.commandFrom, s.mcp.out.asked, secrets, transport)
 		inv.From.Effort, inv.From.Model = s.effortFrom, s.model
+		inv.Env = core.NoTrackEnv(s.noTrack)
 		lines := agent.Explain(inv)
 		a.post(func() { a.setPaneCommand(s.paneID, lines) })
 	}

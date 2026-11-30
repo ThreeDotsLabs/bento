@@ -31,8 +31,7 @@ type SandboxSource interface {
 	TestSecret(spaceID core.ID, s core.Secret, approved map[string]bool)
 	SandboxCaches(spaceID core.ID) ([]caches.Found, []caches.Folder)
 	SandboxServices(spaceID core.ID) []sandbox.ServiceStatus
-	PasteImage(paneID core.ID)
-	PasteWithoutText(paneID core.ID)
+	PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func())
 	RepoSandbox(root string) (sandbox.RepoFile, error)
 	SpaceWorktree(root string) (w spacefile.Worktree, mine bool, err error)
 	SandboxDisk() sandbox.DiskState

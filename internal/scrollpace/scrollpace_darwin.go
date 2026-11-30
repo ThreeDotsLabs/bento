@@ -36,16 +36,18 @@ package scrollpace
 import "C"
 
 import (
-	"log"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/runlog"
 )
 
 const maxLines = 20000
+
+const keepLines = 20000
 
 var (
 	recorder = Recorder{Done: func(g Gesture) {
@@ -77,8 +79,22 @@ func SetAtOnce(on bool) {
 	recorder.SetAtOnce(on)
 }
 
-func FrameStart(now time.Time) { recorder.FrameStart(now) }
-func FrameEnd(now time.Time)   { recorder.FrameEnd(now) }
+func FrameStart(now time.Time)        { recorder.FrameStart(now) }
+func FrameEnd(now time.Time, f Frame) { recorder.FrameEnd(now, f) }
+
+func Focus(at time.Time, on bool) { recorder.Focus(at, on) }
+
+func SetBuild(build string) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.Build = build
+}
+
+func SetProbe(probe func() Counters) {
+	recorder.mu.Lock()
+	defer recorder.mu.Unlock()
+	recorder.Probe = probe
+}
 
 func logPath(fsys files.FS) string {
 	home, err := fsys.UserHomeDir()
@@ -89,23 +105,5 @@ func logPath(fsys files.FS) string {
 }
 
 func write(fsys files.FS, path string, lines <-chan string) {
-	var f files.File
-	if path != "" {
-		if err := fsys.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-			f, _ = fsys.Create(path)
-		}
-	}
-	if f != nil {
-		defer f.Close()
-	}
-	for n := 0; n < maxLines; n++ {
-		l := <-lines
-		if f == nil {
-			continue
-		}
-		if _, err := f.WriteString(l); err != nil {
-			log.Printf("scrollpace: %v", err)
-			return
-		}
-	}
+	runlog.Write(fsys, path, lines, maxLines, keepLines)
 }

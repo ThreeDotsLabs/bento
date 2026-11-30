@@ -26,7 +26,7 @@ func classified(out string, err error) error {
 func kindOf(out string) error {
 	low := strings.ToLower(out)
 	switch {
-	case strings.Contains(low, "not a git repository"):
+	case strings.Contains(low, "not a git repository"), strings.Contains(low, "does not point to a valid repository"):
 		return ErrNotARepository
 	case strings.Contains(low, "no space left on device"):
 		return ErrDiskFull

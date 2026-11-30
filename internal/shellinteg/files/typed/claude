@@ -1,10 +1,10 @@
 #!/bin/sh
-# bento: claude and codex typed in a bento shell tab, in any shell. This
-# folder is first on the tab's PATH; the script hands the command to
-# bento's helper, which starts it as bento's agent, or exactly as typed
-# when it starts no session or wasn't typed at the tab's prompt
-# (agent.RunTyped). exec keeps this process, so the helper sees who
-# started it.
+# bento: claude, codex and opencode typed in a bento shell tab, in any
+# shell. This folder is first on the tab's PATH; the script hands the
+# command to bento's helper, which starts it as bento's agent, or
+# exactly as typed when it starts no session or wasn't typed at the
+# tab's prompt (agent.RunTyped). exec keeps this process, so the helper
+# sees who started it.
 name=$(basename "$0")
 if [ -x "${BENTO_TYPED_AGENT:-}" ]; then
   exec "$BENTO_TYPED_AGENT" typed-agent "$name" "$@"

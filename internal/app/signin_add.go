@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -33,7 +34,7 @@ func (a *App) AddAccountSignIn(now time.Time, acc core.Account, email string) er
 		}
 		a.addDrafts[acc.ID] = addDraft{account: acc, email: strings.TrimSpace(email)}
 	}
-	if err := a.Dispatch(now, core.SignInToAdd{Account: acc}); err != nil {
+	if err := a.Dispatch(now, core.SignInToAdd{Account: acc, From: core.SignInFromAccounts}); err != nil {
 		if fresh {
 			delete(a.addDrafts, acc.ID)
 		}
@@ -51,6 +52,7 @@ func (a *App) addAccountOf(id core.ID) (acc core.Account, adding, ok bool) {
 }
 
 func (a *App) addSignedIn(now time.Time, r *sheetRun, keep func(core.Account) error) (core.Account, error) {
+	defer a.acting(analytics.You)()
 	draft := r.view.Account
 	add := draft
 	add.ID = ""

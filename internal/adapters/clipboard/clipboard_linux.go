@@ -58,7 +58,7 @@ func session() clipboard {
 
 const wait = 2 * time.Second
 
-func (System) Image() []byte {
+func (System) Images() [][]byte {
 	c := session()
 	if c == nil {
 		return nil
@@ -68,7 +68,7 @@ func (System) Image() []byte {
 	for _, t := range c.types(ctx) {
 		if t == "image/png" {
 			if b := c.read(ctx, t); len(b) > 0 {
-				return b
+				return [][]byte{b}
 			}
 		}
 	}

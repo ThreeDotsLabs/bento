@@ -114,7 +114,7 @@ func (u *SettingsView) presetChangeRow(gtx layout.Context, p *SpacePage, c prese
 		},
 	}
 	if c.src != spacesettings.Default {
-		word := map[spacesettings.Source]string{spacesettings.Team: "space.yml", spacesettings.You: "space.local.yml", spacesettings.ThisMac: "this Mac"}[c.src]
+		word := c.src.Pill()
 		row.Word = func(gtx layout.Context) layout.Dimensions {
 			return u.sourceWord(gtx, "word:preset:"+string(p.Sp.ID)+":"+id, "preset-change-tag:"+id+":"+sourceID(c.src), word, func() []menus.MenuItem {
 				head := "Yours, in " + spacefile.LocalName

@@ -590,7 +590,7 @@ func forecastLines(c *chartModel, at time.Time) ([]kit.TipLine, []int) {
 func (t *Tab) legend(gtx layout.Context, m *tabModel) layout.Dimensions {
 	c := &m.Chart
 	items := make([]layout.Widget, 0, len(c.Series)+2)
-	if len(c.Series) >= 2 || len(c.Series) == 1 && (c.Series[0].Key == "before" || c.Series[0].Key == "other") {
+	if len(c.Series) >= 2 || len(c.Series) == 1 && (c.Series[0].Key == "before" || c.Series[0].Key == "other" || c.Series[0].Key == "itself") {
 		for _, s := range c.Series {
 			items = append(items, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,

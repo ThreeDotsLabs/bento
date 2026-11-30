@@ -20,6 +20,7 @@ import (
 	"golang.org/x/exp/shiny/materialdesign/icons"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -131,6 +132,7 @@ type film struct {
 	tabs           []image.Rectangle
 	icon           image.Rectangle
 	layer          map[string]image.Rectangle
+	loops          loopBuf
 	still          bool
 	at, clock      time.Duration
 	subject, light f32.Point
@@ -687,7 +689,7 @@ func (f *film) markLoop(gtx layout.Context, m GreyMark) (image.Rectangle, bool) 
 	if !f.still {
 		seed = uint32(f.frame() / 3)
 	}
-	paint.FillShape(gtx.Ops, f.look.mark, clip.Stroke{Path: loop(gtx.Ops, b, s, seed), Width: 2 * s}.Op())
+	paint.FillShape(gtx.Ops, f.look.mark, clip.Stroke{Path: loop(gtx.Ops, b, s, seed, 1, &f.loops), Width: 2 * s}.Op())
 	by := 4 * s
 	return image.Rectangle{
 		Min: b.min.Sub(f32.Pt(by, by)).Round(),
@@ -975,6 +977,7 @@ func (f *film) tracked(gtx layout.Context, at image.Point, h int, fnt font.Font,
 }
 
 func writeAt(gtx layout.Context, th *theme.Theme, at image.Point, h int, fnt font.Font, size unit.Sp, c color.NRGBA, words string) image.Point {
+	words = oswords.Say(words)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	m := op.Record(gtx.Ops)
 	paint.ColorOp{Color: c}.Add(gtx.Ops)
@@ -989,6 +992,7 @@ func writeAt(gtx layout.Context, th *theme.Theme, at image.Point, h int, fnt fon
 }
 
 func measureText(gtx layout.Context, th *theme.Theme, fnt font.Font, size unit.Sp, words string) int {
+	words = oswords.Say(words)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
 	m := op.Record(gtx.Ops)
 	d := widget.Label{MaxLines: 1}.Layout(gtx, th.Shaper, fnt, size, words, op.CallOp{})
@@ -999,7 +1003,7 @@ func measureText(gtx layout.Context, th *theme.Theme, fnt font.Font, size unit.S
 func writeTracked(gtx layout.Context, th *theme.Theme, at image.Point, h int, fnt font.Font, size unit.Sp, c color.NRGBA, words string) image.Point {
 	x := at.X
 	gap := int(float32(gtx.Sp(size)) * 0.16)
-	for _, r := range strings.ToUpper(words) {
+	for _, r := range strings.ToUpper(oswords.Say(words)) {
 		d := writeAt(gtx, th, image.Pt(x, at.Y), h, fnt, size, c, string(r))
 		x += d.X + gap
 	}

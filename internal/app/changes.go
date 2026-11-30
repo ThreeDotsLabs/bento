@@ -28,6 +28,7 @@ type worktreeChanges struct {
 	again          bool
 	then, thenNext []func()
 	readAt         time.Time
+	failed         bool
 	diffs          map[string]gitdiff.FileDiff
 	reading        map[string]bool
 	last           map[string]gitdiff.FileDiff
@@ -42,12 +43,14 @@ type worktreeChanges struct {
 	repo           *insightsCache
 	rank           *rankInput
 	rankedGen      int
+	stale, asked   bool
 }
 
 type changesCache struct {
 	mu      sync.Mutex
 	byWT    map[core.ID]*worktreeChanges
 	results chan func()
+	pacing  core.ID
 }
 
 func (c *changesCache) get(wt core.ID) *worktreeChanges {
@@ -68,7 +71,8 @@ func (a *App) Changes(wt core.ID) (gitdiff.Changes, bool) {
 	}
 	a.changes.mu.Lock()
 	w := a.changes.get(wt)
-	ch, loaded, start := w.changes, w.loaded, !w.loaded && !w.loading
+	ch, loaded, start := w.changes, w.loaded, !w.loaded && !w.loading && !w.failed
+	w.asked = w.asked || w.stale
 	if start {
 		w.loading = true
 	}
@@ -152,6 +156,10 @@ func (a *App) worktreeDir(wt core.ID) (string, bool) {
 }
 
 func (a *App) readChanges(wt core.ID) {
+	a.changes.mu.Lock()
+	w := a.changes.get(wt)
+	w.stale, w.asked = false, false
+	a.changes.mu.Unlock()
 	sp, _, _ := a.worktreeOf(wt)
 	dir, ok := a.worktreeDir(wt)
 	if !ok || a.noGitAt(wt) {
@@ -184,6 +192,8 @@ func (a *App) readChanges(wt core.ID) {
 			a.changes.mu.Lock()
 			w := a.changes.get(wt)
 			w.loading = false
+			say := err != nil && !w.failed
+			w.failed, w.readAt = err != nil, a.now()
 			if err == nil {
 				candidates := w.missed
 				switch {
@@ -194,7 +204,6 @@ func (a *App) readChanges(wt core.ID) {
 				}
 				w.missed = notCommitted(cur.Changes, candidates, ch)
 				w.changes, w.loaded, w.head, w.place, w.commit = ch, true, head, place, commit
-				w.readAt = a.now()
 				last := make(map[string]gitdiff.FileDiff, len(w.diffs))
 				for _, f := range ch.Files {
 					if d, ok := w.diffs[f.Path]; ok {
@@ -212,9 +221,10 @@ func (a *App) readChanges(wt core.ID) {
 			done := w.then
 			w.then, w.thenNext = w.thenNext, nil
 			a.changes.mu.Unlock()
-			if err != nil {
+			if say {
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not read changes", Body: err.Error()}})
-			} else {
+			}
+			if err == nil {
 				a.dirtyFromChanges(wt, ch)
 				a.readInsights(wt, ch)
 				a.readDiskBlobs(wt)
@@ -347,13 +357,14 @@ func (a *App) tickChanges(now time.Time) {
 		}
 		break
 	}
+	a.tickStaleChanges()
 	wt, ok := a.State.ActiveWorktree()
 	if !ok {
 		return
 	}
 	a.changes.mu.Lock()
 	w := a.changes.get(wt.ID)
-	due := w.loaded && !w.loading && now.Sub(w.readAt) >= ChangesPoll
+	due := (w.loaded || w.failed) && !w.loading && now.Sub(w.readAt) >= ChangesPoll
 	a.changes.mu.Unlock()
 	if due {
 		a.refreshChanges(wt.ID)
@@ -368,7 +379,7 @@ func (a *App) nextChangesPoll() (time.Time, bool) {
 	a.changes.mu.Lock()
 	defer a.changes.mu.Unlock()
 	w := a.changes.get(wt.ID)
-	if !w.loaded || w.loading {
+	if !w.loaded && !w.failed || w.loading {
 		return time.Time{}, false
 	}
 	return w.readAt.Add(ChangesPoll), true
@@ -455,18 +466,18 @@ func commitMessageFile(fsys files.FS, message string) (string, error) {
 	return f.Name(), err
 }
 
-func stagedCount(ctx context.Context, r git.Changes) int {
+func stagedPaths(ctx context.Context, r git.Changes) []string {
 	ch, err := r.Status(ctx, git.StatusOptions{})
 	if err != nil {
-		return 0
+		return nil
 	}
-	n := 0
+	var out []string
 	for _, f := range ch.Files {
 		if f.Staged {
-			n++
+			out = append(out, f.Path)
 		}
 	}
-	return n
+	return out
 }
 
 func pushedNotice(branch string, what gitdiff.AheadInfo, now time.Time) core.Notice {
@@ -526,12 +537,16 @@ func (a *App) changesActionThen(ev core.ChangesActionRequested, then func(error)
 	}
 	dir := expandHome(a.Files, wt.Path)
 	finish := a.startBusy(core.ChangesAction{WorktreeID: ev.WorktreeID, Paths: ev.Paths})
+	actor := a.actor
 	a.background(func() {
 		err := runChangesAction(a.Files, context.Background(), a.gitAt(dir), ev)
 		a.post(func() {
+			defer a.acting(actor)()
 			finish(err != nil)
 			if err != nil {
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: changesActionName(ev.Action) + " failed", Body: err.Error()}})
+			} else {
+				a.count(filesAction(ev.Action))
 			}
 			a.refreshChanges(wt.ID)
 			then(err)
@@ -584,18 +599,83 @@ func (a *App) refreshIfLoaded(wt core.ID) {
 	}
 }
 
-func (a *App) refreshLoadedChanges() {
+func (a *App) staleIfLoaded(wt core.ID) {
+	if active, ok := a.State.ActiveWorktree(); ok && active.ID == wt {
+		a.refreshIfLoaded(wt)
+		return
+	}
 	a.changes.mu.Lock()
-	var ids []core.ID
+	if w, ok := a.changes.byWT[wt]; ok && w.loaded {
+		w.stale, w.asked = true, false
+	}
+	a.changes.mu.Unlock()
+}
+
+func (a *App) refreshLoadedChanges() {
+	active, hasActive := a.State.ActiveWorktree()
+	now := false
+	a.changes.mu.Lock()
 	for id, w := range a.changes.byWT {
-		if w.loaded {
-			ids = append(ids, id)
+		switch {
+		case !w.loaded:
+		case hasActive && id == active.ID:
+			now = true
+		default:
+			w.stale, w.asked = true, false
 		}
 	}
 	a.changes.mu.Unlock()
-	for _, id := range ids {
+	if now {
+		a.refreshChanges(active.ID)
+	}
+}
+
+func (a *App) tickStaleChanges() {
+	if !a.windowFocused {
+		return
+	}
+	a.changes.mu.Lock()
+	id, ok := a.nextStaleChanges()
+	if ok {
+		w := a.changes.byWT[id]
+		w.stale, w.asked = false, false
+		a.changes.pacing = id
+	}
+	a.changes.mu.Unlock()
+	if ok {
 		a.refreshChanges(id)
 	}
+}
+
+func (a *App) nextStaleChanges() (core.ID, bool) {
+	if w, ok := a.changes.byWT[a.changes.pacing]; ok && w.loading {
+		return "", false
+	}
+	var id core.ID
+	var oldest time.Time
+	found := false
+	for wid, w := range a.changes.byWT {
+		if !w.stale || !w.asked || w.loading {
+			continue
+		}
+		if !found || w.readAt.Before(oldest) {
+			id, oldest, found = wid, w.readAt, true
+		}
+	}
+	return id, found
+}
+
+func (a *App) nextStaleWake() (time.Time, bool) {
+	if !a.windowFocused {
+		return time.Time{}, false
+	}
+	a.changes.mu.Lock()
+	_, ok := a.nextStaleChanges()
+	a.changes.mu.Unlock()
+	if !ok {
+		return time.Time{}, false
+	}
+	return a.now(), true
 }
 
 type Insights = review.Insights

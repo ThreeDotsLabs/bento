@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
@@ -181,15 +182,15 @@ func (it *removeItem) failure() error {
 		if len(it.res.Dirty) > 0 {
 			e.facts = "uncommitted files: " + strings.Join(it.res.Dirty, ", ")
 		}
-		return e
+		return counted(e, func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	case worktree.StopUnread:
-		return fmt.Errorf("the worktree could not be checked for uncommitted files (%s); nothing was removed", lastGitLine(it.res.Err.Error()))
+		return counted(fmt.Errorf("the worktree could not be checked for uncommitted files (%s); nothing was removed", lastGitLine(it.res.Err.Error())), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	case worktree.StopCancelled:
 		return errors.New("the removal was cancelled; the checkout is still there")
 	case worktree.StopHook:
-		return fmt.Errorf("the on-remove script failed (%s); the checkout is still there", lastGitLine(it.res.Output))
+		return counted(fmt.Errorf("the on-remove script failed (%s); the checkout is still there", lastGitLine(it.res.Output)), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	}
-	return fmt.Errorf("removing the worktree failed: %s", lastGitLine(it.res.Output))
+	return counted(fmt.Errorf("removing the worktree failed: %s", lastGitLine(it.res.Output)), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 }
 
 func (it *removeItem) summary() string {

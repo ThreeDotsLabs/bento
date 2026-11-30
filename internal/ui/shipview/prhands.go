@@ -2,6 +2,7 @@ package shipview
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -14,10 +15,10 @@ func (u *ShipView) DraftItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, boo
 		return menus.MenuItem{}, false
 	}
 	act := core.PRAction{WorktreeID: wt.ID, Number: pr.Number, Kind: core.PRToDraft}
-	item := menus.MenuItem{Id: "pr-to-draft", Label: "Convert to Draft", Hint: u.Hint(keymap.PRToDraft)}
+	item := menus.MenuItem{Id: "pr-to-draft", Label: "Convert to Draft", Hint: u.Hint(keymap.PRToDraft), Of: keymap.PRToDraft}
 	if pr.Draft {
 		act.Kind = core.PRReady
-		item = menus.MenuItem{Id: "pr-ready", Label: "Ready for Review", Hint: u.Hint(keymap.PRReady)}
+		item = menus.MenuItem{Id: "pr-ready", Label: "Ready for Review", Hint: u.Hint(keymap.PRReady), Of: keymap.PRReady}
 	}
 	item.Disabled = u.CommandBusy(act)
 	item.Action = func() { u.Sink().Push(act) }
@@ -45,7 +46,7 @@ func (u *ShipView) PRInFront() (core.Worktree, forge.PR, bool) {
 }
 
 func (u *ShipView) ReRequestItem(wt core.Worktree, n int) menus.MenuItem {
-	item := menus.MenuItem{Id: "pr-rerequest-review", Label: "Re-request Review", Hint: u.Hint(keymap.PRRerequestReview)}
+	item := menus.MenuItem{Id: "pr-rerequest-review", Label: "Re-request Review", Hint: u.Hint(keymap.PRRerequestReview), Of: keymap.PRRerequestReview}
 	d, ok := forge.Detail{}, false
 	if u.Pulls() != nil {
 		d, ok = u.Pulls().PRDetail(wt.ID, n)
@@ -93,8 +94,122 @@ func (u *ShipView) PRTabItems(wt core.Worktree, n int) []menus.MenuItem {
 		if pr.Open() {
 			items = append(items, u.ReRequestItem(wt, n))
 		}
+		if edit, ok := u.EditItem(wt, pr); ok {
+			items = append(items, edit)
+		}
+		if closed, ok := u.CloseItem(wt, pr); ok {
+			items = append(items, closed)
+		}
+		items = append(items, u.RerunFailedItem(wt, n))
 	}
 	return items
+}
+
+func (u *ShipView) prCloseWhy(wt core.Worktree, n int) string {
+	if u.Pulls() == nil {
+		return ""
+	}
+	if d, ok := u.Pulls().PRDetail(wt.ID, n); ok {
+		return closeAllowed(d, u.WordsOf(wt.ID))
+	}
+	return ""
+}
+
+func (u *ShipView) prDetailOf(wt core.Worktree, n int) (forge.Detail, bool) {
+	if u.Pulls() == nil {
+		return forge.Detail{}, false
+	}
+	return u.Pulls().PRDetail(wt.ID, n)
+}
+
+func (u *ShipView) CloseItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, bool) {
+	act := core.PRAction{WorktreeID: wt.ID, Number: pr.Number, Kind: core.PRClose}
+	w := u.WordsOf(wt.ID)
+	item := menus.MenuItem{Id: "pr-close", Label: "Close " + w.PRTitle, Hint: u.Hint(keymap.PRClose), Of: keymap.PRClose}
+	switch pr.State {
+	case "MERGED":
+		return menus.MenuItem{}, false
+	case "CLOSED":
+		act.Kind = core.PRReopen
+		item = menus.MenuItem{Id: "pr-reopen", Label: "Reopen " + w.PRTitle, Hint: u.Hint(keymap.PRReopen), Of: keymap.PRReopen}
+	}
+	why := u.prCloseWhy(wt, pr.Number)
+	if d, ok := u.prDetailOf(wt, pr.Number); ok && why == "" && act.Kind == core.PRReopen {
+		why = forge.ReopenGoneWhy(d, w.Ref(pr.Number))
+	}
+	if why != "" {
+		item.Disabled, item.Line = true, why
+		return item, true
+	}
+	item.Disabled = u.CommandBusy(act)
+	item.Action = func() { u.Sink().Push(act) }
+	return item, true
+}
+
+func (u *ShipView) EditItem(wt core.Worktree, pr forge.PR) (menus.MenuItem, bool) {
+	if !pr.Open() {
+		return menus.MenuItem{}, false
+	}
+	item := menus.MenuItem{Id: "pr-edit", Label: "Edit Pull Request…", Hint: u.Hint(keymap.PREdit), Of: keymap.PREdit}
+	if why := u.prCloseWhy(wt, pr.Number); why != "" {
+		item.Disabled, item.Line = true, strings.Replace(why, "close or reopen", "edit", 1)
+		return item, true
+	}
+	item.Action = func() {
+		u.PendingPREdit = u.State().PRKeyOf(wt.ID, pr.Number)
+		u.OpenPR(wt, pr)
+	}
+	return item, true
+}
+
+func (u *ShipView) CloseKey(reopen bool) {
+	wt, pr, ok := u.PRInFront()
+	w := u.WordsOf(wt.ID)
+	name := "Close " + w.PRTitle
+	if reopen {
+		name = "Reopen " + w.PRTitle
+	}
+	why := ""
+	switch {
+	case !ok:
+		why = "No " + w.PR + " in front: open one, or a worktree with one"
+	case pr.State == "MERGED":
+		why = w.Ref(pr.Number) + " is merged"
+	case reopen && pr.Open():
+		why = w.Ref(pr.Number) + " is open"
+	case !reopen && !pr.Open():
+		why = w.Ref(pr.Number) + " is closed already"
+	}
+	if why == "" {
+		item, _ := u.CloseItem(wt, pr)
+		if !item.Disabled {
+			item.Action()
+			return
+		}
+		why = item.Line
+	}
+	if why != "" {
+		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: name, Body: why}})
+	}
+}
+
+func (u *ShipView) EditKey() {
+	wt, pr, ok := u.PRInFront()
+	w := u.WordsOf(wt.ID)
+	why := "No " + w.PR + " in front: open one, or a worktree with one"
+	if ok {
+		item, open := u.EditItem(wt, pr)
+		switch {
+		case !open:
+			why = w.Ref(pr.Number) + " is " + PrStateWord(pr)
+		case !item.Disabled:
+			item.Action()
+			return
+		default:
+			why = item.Line
+		}
+	}
+	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Edit " + w.PRTitle, Body: why}})
 }
 
 func (u *ShipView) ReRequestKey() {

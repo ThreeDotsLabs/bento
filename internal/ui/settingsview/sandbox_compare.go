@@ -62,7 +62,7 @@ func (u *SettingsView) compareSheet(gtx layout.Context, f *SandboxForm) layout.D
 func (u *SettingsView) compareGrid(gtx layout.Context, rows [][]string, colours func(r, c int) color.NRGBA) layout.Dimensions {
 	var children []layout.FlexChild
 	head := []string{""}
-	for _, t := range core.SandboxTypes {
+	for _, t := range sandbox.KindsOnThisOS() {
 		head = append(head, t.Name())
 	}
 	all := append([][]string{head}, rows...)
@@ -105,7 +105,7 @@ func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensio
 	var rows [][]string
 	var avail [][]sandbox.Avail
 	here := []string{"On this Mac"}
-	for _, t := range core.SandboxTypes {
+	for _, t := range sandbox.KindsOnThisOS() {
 		ok, why, _ := u.TypeState(t)
 		switch {
 		case t == core.SandboxNone:
@@ -125,7 +125,7 @@ func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensio
 	for _, o := range shown {
 		row := []string{o.Name()}
 		var as []sandbox.Avail
-		for _, t := range core.SandboxTypes {
+		for _, t := range sandbox.KindsOnThisOS() {
 			c := sandbox.Availability(t, o)
 			row = append(row, c.Text)
 			as = append(as, c.Avail)
@@ -134,7 +134,7 @@ func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensio
 		avail = append(avail, as)
 	}
 	works, wont := []string{"Works"}, []string{"Won't work"}
-	for _, t := range core.SandboxTypes {
+	for _, t := range sandbox.KindsOnThisOS() {
 		w := sandbox.WordsOf(t)
 		works = append(works, strings.Join(w.Works, "\n"))
 		wont = append(wont, strings.Join(w.WontWork, "\n"))

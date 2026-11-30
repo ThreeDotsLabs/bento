@@ -18,7 +18,6 @@ internal/mcp files
 internal/notify files
 internal/perf files
 internal/review files
-internal/sandbox/caches files
 internal/sandbox/claudebin files
 internal/sandbox/cnf files
 internal/sandbox/codexbin files

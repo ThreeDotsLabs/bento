@@ -97,15 +97,15 @@ func (u *SettingsView) folderRows(gtx layout.Context, p *SpacePage) {
 		if ok {
 			state = "Allowed" + sinceWords(g.At, gtx.Now) + " · asks again if it changes"
 		}
-		word, head, file := "space.local.yml", "Yours, in "+spacefile.LocalName, spacefile.Mine
+		word, head, file := spacesettings.You.Pill(), "Yours, in "+spacefile.LocalName, spacefile.Mine
 		if slices.Contains(p.S.File.Project.Sandbox.Mounts, m) {
-			word, head, file = "space.yml", "The team's, in "+spacefile.SharedName, spacefile.Project
+			word, head, file = spacesettings.Team.Pill(), "The team's, in "+spacefile.SharedName, spacefile.Project
 		}
 		path := filepath.Join(sp.Path, file.Rel())
 		row := LookRow{ID: "run-grant:" + id, Label: "A folder agents reach", Sub: "sandbox.folders." + id,
 			Control: u.Area("run-grant-text:"+id, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, m.Source+" → "+target+", "+mode).Layout),
 			Word: func(gtx layout.Context) layout.Dimensions {
-				return u.sourceWord(gtx, "run-grant-word:"+string(sp.ID)+":"+id, "run-grant-tag:"+id+":"+word, word, func() []menus.MenuItem {
+				return u.sourceWord(gtx, "run-grant-word:"+string(sp.ID)+":"+id, "run-grant-tag:"+id+":"+filepath.Base(file.Rel()), word, func() []menus.MenuItem {
 					return []menus.MenuItem{
 						{Id: "run-grant-word-head:" + id, Label: head, Disabled: true},
 						{Id: "btn:run-grant-open:" + id, Label: "Open " + filepath.Base(path), Action: func() { u.OpenInBento(path, 0) }},

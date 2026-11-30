@@ -30,6 +30,10 @@ type AccountRow struct {
 	noteInk          color.NRGBA
 	Off              bool
 	Restart          bool
+	heading          string
+	provider         core.Provider
+	tag              string
+	noMeter          bool
 }
 
 func (u *Usage) UsageAgent() (core.Agent, bool) {
@@ -47,7 +51,7 @@ func (u *Usage) UsageAccountRows() []AccountRow {
 	if u.FocusArea() == uiview.AreaConcierge {
 		ran, _ := u.conciergeUsageAccount()
 		var rows []AccountRow
-		for _, acc := range u.State().MacAccounts(u.State().Settings.Concierge.AgentKind()) {
+		for _, acc := range u.State().MacAccounts(u.State().ConciergeKind()) {
 			row := AccountRow{Acc: acc, Current: acc.ID == ran.ID, Hint: "Move here · next request"}
 			if row.Current {
 				row.Off = true
@@ -57,6 +61,9 @@ func (u *Usage) UsageAccountRows() []AccountRow {
 			rows = append(rows, row)
 		}
 		return rows
+	}
+	if ag, ok := u.UsageAgent(); ok && u.State().OpencodePane(ag.PaneID) {
+		return u.opencodeAccountRows(ag)
 	}
 	if ag, ok := u.UsageAgent(); ok {
 		ran, _ := u.State().PaneAccount(ag.PaneID)
@@ -205,7 +212,7 @@ func (u *Usage) strayMove() (label string, cmd core.RestartOnAccount, ok bool) {
 	if u.State().AllMoveAtOnce(stray, acc) {
 		label = "Move Them to " + acc.Name
 	}
-	return label, core.RestartOnAccount{PaneIDs: stray, AccountID: acc.ID}, true
+	return label, core.RestartOnAccount{PaneIDs: stray, AccountID: acc.ID, From: core.ChoiceFromMoveThem}, true
 }
 
 func (u *Usage) agentsOffSpaceAccount(acc core.Account) []core.ID {
@@ -235,19 +242,25 @@ func (u *Usage) pickAccount(id core.ID) {
 	if u.FocusArea() == uiview.AreaConcierge {
 		settings := u.State().Settings.Concierge
 		settings.Account = row.Acc.ID
-		u.PushCmd(core.SetConciergeSettings{Settings: settings})
+		u.PushCmd(core.SetConciergeSettings{Settings: settings, From: core.ChoiceFromUsagePopup})
 		return
 	}
 	ag, ok := u.UsageAgent()
+	if ok && row.provider != "" {
+		if !row.Current {
+			u.PushCmd(core.SetPaneAccount{PaneID: ag.PaneID, ID: opencodeRowAccount(row.Acc.ID), Provider: row.provider})
+		}
+		return
+	}
 	switch {
 	case !ok:
-		u.PushCmd(core.SetDefaultAccount{Agent: row.Acc.Agent, ID: row.Acc.ID})
+		u.PushCmd(core.SetDefaultAccount{Agent: row.Acc.Agent, ID: row.Acc.ID, From: core.ChoiceFromUsagePopup})
 	case row.Current:
 		u.PushCmd(core.CancelAccountRestart{PaneID: ag.PaneID})
 	case row.Waiting:
-		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, Now: []core.ID{ag.PaneID}})
+		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, Now: []core.ID{ag.PaneID}, From: core.ChoiceFromUsagePopup})
 	default:
-		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID})
+		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, From: core.ChoiceFromUsagePopup})
 	}
 }
 
@@ -340,6 +353,11 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 	}
 	for i, r := range rows {
 		switch {
+		case r.heading != "":
+			if i > 0 {
+				children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)))
+			}
+			children = append(children, section(u.Area("usage-group:"+string(r.provider), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.heading).Layout)))
 		case r.group != "":
 			if i > 0 {
 				children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)))
@@ -413,9 +431,13 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lines := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.usageAccountName(gtx, r, sel) }),
-						kit.Vspace(2),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.UsageMeters(gtx, a, m) }),
-						u.forecastLine(a.ID, m.Limits, gtx.Now, layout.Inset{Top: 2}),
+					}
+					if !r.noMeter {
+						lines = append(lines,
+							kit.Vspace(2),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.UsageMeters(gtx, a, m) }),
+							u.forecastLine(a.ID, m.Limits, gtx.Now, layout.Inset{Top: 2}),
+						)
 					}
 					if today := m.Today.On(gtx.Now).Words(); today != "" {
 						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Area("usage-today:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today).Layout)))
@@ -469,7 +491,11 @@ func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) lay
 		}),
 		kit.Hspace(8),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, usageAccountPlanTag(u.AccountKindTag(a), u.State().AccountMeter(a.ID).Plan))
+			tag := r.tag
+			if tag == "" {
+				tag = usageAccountPlanTag(u.AccountKindTag(a), u.State().AccountMeter(a.ID).Plan)
+			}
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, tag)
 			l.MaxLines = 1
 			return l.Layout(gtx)
 		}),
@@ -576,7 +602,7 @@ func (u *Usage) accountRadio(gtx layout.Context, look radioLook) layout.Dimensio
 
 func (u *Usage) usageKind() core.AgentKind {
 	if u.FocusArea() == uiview.AreaConcierge {
-		return u.State().Settings.Concierge.AgentKind()
+		return u.State().ConciergeKind()
 	}
 	if ag, ok := u.State().AgentInView(); ok {
 		return core.AgentKindOfName(ag.Name)
@@ -584,7 +610,10 @@ func (u *Usage) usageKind() core.AgentKind {
 	if sp, ok := u.State().Space(u.State().ActiveSpaceID); ok {
 		return u.State().AgentTypeOf(u.SpaceConfigOf(sp, u.Now()).Agent.Command)
 	}
-	return core.AgentClaude
+	if pick := u.State().NewSpaceAgentNow(); pick.Known() {
+		return u.State().AgentWordKind(pick.Word)
+	}
+	return ""
 }
 
 func (u *Usage) usageInView() (core.Account, core.Usage, bool) {
@@ -600,7 +629,7 @@ func (u *Usage) usageInView() (core.Account, core.Usage, bool) {
 }
 
 func (u *Usage) conciergeUsageAccount() (core.Account, bool) {
-	kind := u.State().Settings.Concierge.AgentKind()
+	kind := u.State().ConciergeKind()
 	for _, id := range []core.ID{u.State().Concierge.AccountRan, u.State().Settings.Concierge.Account} {
 		if account, ok := u.State().Account(id); ok && account.Agent == kind {
 			return account, true

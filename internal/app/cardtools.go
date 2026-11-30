@@ -21,7 +21,7 @@ func rowActs(it core.ApprovalItem) string {
 	case core.KindSendPrompt:
 		return "types into the agent"
 	}
-	if where := it.Kind.LeavesApp(); where != "" {
+	if where := it.LeavesApp(); where != "" {
 		return where + " then"
 	}
 	return ""
@@ -139,7 +139,7 @@ func (a *App) cardStateWords(card core.ApprovalCard) string {
 		case card.TakenBack:
 			return "waiting for the user's decision: they took back discarding it"
 		case len(card.ChangedAfter) > 0:
-			return fmt.Sprintf("out of date: %s changed after proposal %d; the user can't approve it until you stage what changes and call request_approval, or they approve proposal %d as it was",
+			return fmt.Sprintf("waiting for the user's decision; %s changed after proposal %d: the card names them, and approving runs proposal %d as it was, without them. If they belong in it, stage what changes and call request_approval",
 				strings.Join(card.ChangedAfter, ", "), card.Proposal, card.Proposal)
 		}
 		return "waiting for the user's decision"

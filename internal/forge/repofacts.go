@@ -12,6 +12,9 @@ type RepoFacts struct {
 	AutoMerge     bool
 	Methods       []string
 	DefaultBranch string
+	Archived      bool
+	Role          string
+	IssuesOff     bool
 }
 
 type BranchRules struct {

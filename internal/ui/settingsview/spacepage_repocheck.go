@@ -226,8 +226,13 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 		delete(w.repoDone, repoDoneKey(p.Sp.ID, id))
 		deepCopy(d.prev, &p.D.Sandbox().Sb)
 	}
-	if !x.OK && repoFixAsks(x.Fix.Kind) {
+	sheet := p.D.Kind() == uiview.DialogNewSpace || uiview.IsProposedSpace(p.Sp.ID)
+	if !x.OK && repoFixAsks(x.Fix.Kind) && !sheet {
 		return u.repoFindingAsk(gtx, p, repo, x)
+	}
+	fixLabel, widens := x.Fix.Label, false
+	if !x.OK && repoFixWidens(x.Fix.Kind) {
+		fixLabel, widens = fixLabel+" for "+p.Sp.Name, true
 	}
 	text, ink := x.Text, theme.Text
 	if x.OK {
@@ -251,6 +256,9 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 								layout.Rigid(u.Area("repo-finding-text:"+id, func(gtx layout.Context) layout.Dimensions {
 									l := u.Label(theme.FontUI, theme.TextSize, ink, text)
 									l.MaxLines = 3
+									if widens {
+										return u.CautionBefore(gtx, "repo-finding:"+id, l.Layout)
+									}
 									return l.Layout(gtx)
 								})),
 							}
@@ -264,7 +272,7 @@ func (u *SettingsView) repoFindingRow(gtx layout.Context, p *SpacePage, repo str
 								return layout.Dimensions{}
 							}
 							return layout.Inset{Left: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return u.SmallButton(gtx, fix, "btn:repo-fix:"+id, x.Fix.Label, false)
+								return u.SmallButton(gtx, fix, "btn:repo-fix:"+id, fixLabel, false)
 							})
 						}),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -317,12 +325,17 @@ func repoFixAsks(k repocheck.FixKind) bool {
 	return false
 }
 
-func RepoFindingAsk(space string, x repocheck.Finding, proposed bool) asksheet.Ask {
-	label := x.Fix.Label
-	widens := false
-	switch x.Fix.Kind {
+func repoFixWidens(k repocheck.FixKind) bool {
+	switch k {
 	case repocheck.FixAllowPorts, repocheck.FixHostNetwork, repocheck.FixSudo, repocheck.FixWebKit:
-		widens = true
+		return true
+	}
+	return false
+}
+
+func RepoFindingAsk(space string, x repocheck.Finding, proposed bool) asksheet.Ask {
+	label, widens := x.Fix.Label, repoFixWidens(x.Fix.Kind)
+	if widens {
 		label += " for " + space
 	}
 	a := asksheet.Ask{ID: "repo-finding:" + x.ID, Title: x.Text, Caution: widens,

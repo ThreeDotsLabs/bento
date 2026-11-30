@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -360,11 +361,11 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		var names []string
 		for _, c := range sb.Caches {
 			if !c.Off {
-				names = append(names, c.Name+" ("+cacheStrategyName(c.Strategy)+")")
+				names = append(names, c.Name+" ("+cacheStrategyName(c.Name, c.Strategy)+")")
 			}
 		}
 		if len(names) == 0 {
-			return "Per space, found when an agent starts", "Go and Node caches are detected from go.mod and package.json.", false
+			return "Per space, found when an agent starts", "Found from the project's files: go.mod, package.json, pyproject.toml, pom.xml and the like.", false
 		}
 		return strings.Join(names, ", "), "", hasMacCache(sb)
 	case sandbox.OptNetwork:
@@ -520,18 +521,8 @@ func hasMacCache(sb core.Sandbox) bool {
 	return false
 }
 
-func cacheStrategyName(s core.CacheStrategy) string {
-	switch s {
-	case core.CacheGoMac:
-		return "per space + your Go downloads, read-only"
-	case core.CacheCopy:
-		return "copied from your Mac once"
-	case core.CacheShared:
-		return "shared by all spaces"
-	case core.CacheMac:
-		return "your Mac's own, writable"
-	}
-	return "fresh per space"
+func cacheStrategyName(name string, s core.CacheStrategy) string {
+	return caches.StrategyWords(name, s)
 }
 
 func (f *SandboxForm) editingSecret() bool {

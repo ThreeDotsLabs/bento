@@ -15,12 +15,14 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type blameSource interface {
@@ -80,6 +82,9 @@ func (v *EditorPane) toggleBlame(u *CodeView, st *EditorState) {
 		return
 	}
 	st.blame.on = !st.blame.on
+	if st.blame.on {
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.BlameShown++ })
+	}
 }
 
 func (v *EditorPane) blameWidth(u *CodeView, gtx layout.Context, st *EditorState, size image.Point) int {
@@ -418,7 +423,7 @@ func (u *CodeView) commitCard(gtx layout.Context, tip *kit.Tooltip, wt core.Work
 						if !web {
 							return layout.Dimensions{}
 						}
-						return u.Link(gtx, links.openWeb, "blame-card:open-web", "Open on GitHub")
+						return u.Link(gtx, links.openWeb, "blame-card:open-web", uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)))
 					}),
 				)
 			}),
@@ -440,7 +445,7 @@ func (v *EditorPane) blameMenu(u *CodeView, st *EditorState, wt core.Worktree, b
 		{Id: "blame-copy-hash", Label: "Copy Commit Hash", Disabled: none, Action: func() { u.SetPendingCopy(c.Hash) }},
 	}
 	if u.commitURL(wt, "x") != "" {
-		items = append(items, menus.MenuItem{Id: "blame-open-web", Label: "Open on GitHub", Disabled: none, Action: func() { u.openCommitOnWeb(wt, c.Hash) }})
+		items = append(items, menus.MenuItem{Id: "blame-open-web", Label: uiview.OpenOn(uiview.WordsOf(u.Pulls(), wt.ID)), Disabled: none, Action: func() { u.openCommitOnWeb(wt, c.Hash) }})
 	}
 	return append(items,
 		menus.Separator(),

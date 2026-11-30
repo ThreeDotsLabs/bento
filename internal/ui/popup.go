@@ -17,6 +17,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
@@ -96,6 +98,9 @@ func (u *UI) openSwitcher() {
 func (u *UI) openSearch() { u.openSearchOn(search.FilterAll) }
 
 func (u *UI) openSearchOn(tab search.SearchFilter) {
+	if tab != search.FilterActions {
+		u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.SearchEverywhere++ })
+	}
 	u.openPopup(popupState{SearchPopup: search.SearchPopup{Tab: tab}, PopupList: uiview.PopupList{Kind: uiview.PopupSearch}})
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 }
@@ -248,7 +253,7 @@ func (u *UI) newTabMenu() []menus.MenuItem {
 	}
 	return append(items, menus.Separator(),
 		menus.MenuItem{Id: "newtab-start-work", Label: "Start Work from a Link…", Action: u.openStartAsk},
-		menus.MenuItem{Id: "newtab-open-link", Label: "Open a Link in bento…", Hint: u.Hint(keymap.OpenLink), Action: u.openLinkAsk})
+		menus.MenuItem{Id: "newtab-open-link", Label: "Open a Link in bento…", Hint: u.Hint(keymap.OpenLink), Of: keymap.OpenLink, Action: u.openLinkAsk})
 }
 
 func (u *UI) sandboxPickEntries(sp core.Space) []uiview.SwitcherEntry {
@@ -305,6 +310,9 @@ func (u *UI) ClosePopup() {
 		u.KeepReview(r)
 	}
 	if f := u.popup.task; f != nil {
+		if !f.started && f.cont == nil {
+			u.CountUse(func(c *reportpb.Usage) { c.Worktrees.NewWorktreeSheetLeft++ })
+		}
 		u.keepTaskDraft(f)
 	}
 	u.popup = popupState{}
@@ -1240,7 +1248,7 @@ func (u *UI) searchResults() []search.SearchItem {
 		}
 	}
 	if text := strings.TrimSpace(q); text != "" && u.ConciergeSrc != nil && (p.Tab == search.FilterActions || p.Tab == search.FilterAll) {
-		out = append(out, search.SearchItem{Kind: search.SearchAsk, Id: "action:ask-concierge-text", Title: "Ask Concierge: “" + text + "”", Detail: "types it into the chat", Cmd: core.ConciergeType{Text: text}})
+		out = append(out, search.SearchItem{Kind: search.SearchAsk, Id: "action:ask-concierge-text", Title: "Ask the Concierge: “" + text + "”", Detail: "types it into the chat", Cmd: core.ConciergeType{Text: text}})
 	}
 	return out
 }
@@ -1354,10 +1362,13 @@ func (u *UI) runSearchResult() bool {
 			u.GoToAgent(c.ID)
 			break
 		}
+		if it.Kind == search.SearchFile {
+			u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.SearchResult++ })
+		}
 		u.sink.Push(it.Cmd)
 		u.focusArea = uiview.AreaPane
 	case it.Action != "":
-		u.pendingAction = it.Action
+		u.pendingAction, u.pendingHow = it.Action, analytics.FindAction
 	}
 	return true
 }

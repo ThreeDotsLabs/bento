@@ -499,6 +499,7 @@ func (t *Tab) tile(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			ownLine := false
 			return layout.Inset{Left: 14, Right: 14, Top: 10, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -518,11 +519,27 @@ func (t *Tab) tile(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 							layout.Rigid(t.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, a.Big).Layout),
 							kit.Hspace(6),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, a.Unit)
+								text := a.Unit
+								if a.Outside != "" {
+									whole := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, a.Unit+" "+a.Outside)
+									ownLine = !t.fitsWhole(gtx, whole)
+									if !ownLine {
+										text = whole.Text
+									}
+								}
+								l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text)
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							}),
 						)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !ownLine {
+							return layout.Dimensions{}
+						}
+						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.TrimPrefix(a.Outside, "· "))
+						l.MaxLines = 1
+						return l.Layout(gtx)
 					}),
 					kit.Vspace(4),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

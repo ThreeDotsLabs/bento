@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 )
 
 type Repo struct {
@@ -22,6 +24,7 @@ type Error struct {
 	Message string
 	SAML    bool
 	SSOURL  string
+	Asked   string
 }
 
 func (e *Error) Error() string {
@@ -29,11 +32,13 @@ func (e *Error) Error() string {
 		return "the organization's single sign-on blocks this token: authorise it on GitHub"
 	}
 	host := cmp.Or(e.Host, "GitHub")
-	if e.Status != 0 {
+	if e.Status != 0 && !strings.HasPrefix(e.Message, strconv.Itoa(e.Status)) {
 		return fmt.Sprintf("%s: %s (HTTP %d)", host, e.Message, e.Status)
 	}
 	return host + ": " + e.Message
 }
+
+func (e *Error) Is(target error) bool { return target == ErrUnauthorized && e.Status == 401 }
 
 var ErrUnauthorized = &Error{Status: 401, Message: "not signed in"}
 

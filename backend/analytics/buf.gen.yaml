@@ -1,0 +1,9 @@
+# buf generate (in backend/analytics/): internal/rowpb, by the protoc-gen-go
+# of go.mod's google.golang.org/protobuf.
+version: v2
+plugins:
+  - local: ["go", "run", "google.golang.org/protobuf/cmd/protoc-gen-go"]
+    out: .
+    opt: module=github.com/ThreeDotsLabs/bento/backend/analytics
+inputs:
+  - directory: proto

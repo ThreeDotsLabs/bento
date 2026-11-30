@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gioui.org/layout"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -232,6 +233,7 @@ func (u *ShipView) LiveSettingsOf(sp core.Space) *spacesettings.Space {
 }
 
 func (u *ShipView) ReviewInSettings(card core.ApprovalCard) {
+	u.CountUse(func(c *reportpb.Usage) { c.Approvals.Cards.ReviewedInSettings++ })
 	pages := u.ProposalPages(card)
 	if !u.ConfigureCard(card) || len(pages) == 0 {
 		for _, it := range card.Items {

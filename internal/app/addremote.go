@@ -1,12 +1,15 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -76,12 +79,14 @@ func (a *App) addRemoteByHand(ev core.AddRemoteRequested) {
 	if !ok {
 		return
 	}
+	actor := cmp.Or(a.actor, analytics.Bento)
 	failed := func(err error, facts string) {
 		body := err.Error()
 		if facts != "" {
 			body += ". " + facts
 		}
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Remote " + ev.Name + " not added", Body: body, SpaceID: sp.ID}})
+		a.Analytics.Error(analytics.WithActor(context.Background(), actor), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Spaces.GitRemote.AddFailed++ }))
 	}
 	l, err := a.parseLink(ev.Remote)
 	if err != nil {
@@ -96,6 +101,7 @@ func (a *App) addRemoteByHand(ev core.AddRemoteRequested) {
 				failed(errors.New(why), "")
 				return
 			}
+			defer a.acting(actor)()
 			a.addRemoteTo(sp, ev.Name, l.Repo, "", func(err error, facts string) {
 				a.forgetRemotes(sp.Path)
 				if err != nil {

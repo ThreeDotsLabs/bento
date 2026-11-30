@@ -8,6 +8,8 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/paint"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/demo/storyboard"
@@ -31,11 +33,18 @@ type Window struct {
 	Icon         paint.ImageOp
 	First, alone bool
 	leaving      time.Time
+	since        time.Time
 	out          time.Duration
 	Play         PlayOpener
 	player       *storyboard.Player
 	wantPlay     bool
 	muted        bool
+
+	Analytics *analytics.Recorder
+	Again     bool
+	watched   bool
+	furthest  int
+	exited    bool
 }
 
 func New(user *ui.UI, userApp UserApp, play PlayOpener) *Window {
@@ -51,6 +60,7 @@ func (w *Window) Watch(now time.Time) {
 		return
 	}
 	w.First, w.alone, w.leaving = true, false, time.Time{}
+	w.watched = true
 }
 
 func (w *Window) Next() {
@@ -92,11 +102,15 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 	switch {
 	case w.player != nil:
 		act := w.player.Layout(gtx, w.User)
+		w.countScene()
 		w.handlePlay(now, act)
 		if w.player == nil {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 	case w.First:
+		if w.since.IsZero() {
+			w.since = now
+		}
 		out := time.Duration(-1)
 		if !w.leaving.IsZero() {
 			out = now.Sub(w.leaving)
@@ -118,9 +132,12 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 		switch act := w.User.LayoutFirstWindow(gtx, w.Icon, out, w.User.ReduceMotion(), w.alone); act {
 		case ui.DemoGoOn, ui.DemoGoOnMuted:
 			w.muted = act == ui.DemoGoOnMuted
+			w.countStart()
 			w.GoOn(now)
 			gtx.Execute(op.InvalidateCmd{})
 		case ui.DemoSkip:
+			w.count(func(u *reportpb.Usage) { u.Demo.FirstWindowSkipped++ })
+			w.ended(now)
 			w.skipFirst(now)
 		case ui.DemoExit:
 			w.First, w.alone, w.leaving = false, false, time.Time{}
@@ -140,6 +157,8 @@ func (w *Window) skipFirst(now time.Time) {
 
 func (w *Window) Close() {
 	if w.player != nil {
+		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Quit++ })
+		w.countFurthest()
 		w.player.Close()
 		w.player = nil
 	}
@@ -228,25 +247,86 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 	switch act {
 	case ui.DemoExit:
 		p.Leave()
+		w.exited = true
 	case ui.DemoPause:
 		p.Pause()
+		w.count(func(u *reportpb.Usage) { u.Demo.Paused++ })
 	case ui.DemoGoOn:
 		p.GoOn()
 	case ui.DemoTakeOver:
 		p.TakeOver()
+		w.count(func(u *reportpb.Usage) { u.Demo.TakenOver++ })
 	case ui.DemoNext:
 		p.Next()
+		w.count(func(u *reportpb.Usage) { u.Demo.NextScene++ })
 	case ui.DemoBack:
 		p.Back()
+		w.count(func(u *reportpb.Usage) { u.Demo.PreviousScene++ })
 	case ui.DemoSound:
 		w.ToggleSound(now)
+		if p.Muted() {
+			w.count(func(u *reportpb.Usage) { u.Demo.Sound.TurnedOff++ })
+		} else {
+			w.count(func(u *reportpb.Usage) { u.Demo.Sound.TurnedOn++ })
+		}
 	}
 	if !p.Gone() {
 		return
 	}
+	if w.exited {
+		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Exited++ })
+	} else {
+		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Finished++ })
+	}
+	w.countFurthest()
+	w.exited = false
+	w.ended(now)
 	p.Close()
 	w.player = nil
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
 	_ = w.UserApp.Dispatch(now, core.SetDemoPlaying{On: false, At: now})
 	w.User.StartScreenArrives(now)
+}
+
+func (w *Window) ended(now time.Time) {
+	if w.Analytics != nil && !w.since.IsZero() {
+		w.Analytics.DemoEnded(now.Sub(w.since))
+	}
+	w.since = time.Time{}
+}
+
+func (w *Window) count(f func(*reportpb.Usage)) {
+	w.Analytics.CountBy(analytics.You, f)
+}
+
+func (w *Window) countStart() {
+	if w.muted {
+		w.count(func(u *reportpb.Usage) { u.Demo.StartedMuted++ })
+	}
+	switch {
+	case w.watched:
+		w.count(func(u *reportpb.Usage) { u.Demo.Started.HelpMenu++ })
+	case w.Again:
+		w.count(func(u *reportpb.Usage) { u.Demo.Started.AgainAfterQuit++ })
+	default:
+		w.count(func(u *reportpb.Usage) { u.Demo.Started.FirstWindow++ })
+	}
+	w.watched, w.Again, w.furthest = false, false, 0
+}
+
+func (w *Window) countScene() {
+	if w.player == nil {
+		return
+	}
+	i, _ := w.player.Keyframe()
+	w.furthest = max(w.furthest, i+1)
+}
+
+func (w *Window) countFurthest() {
+	if w.furthest == 0 {
+		return
+	}
+	n := uint32(w.furthest)
+	w.count(func(u *reportpb.Usage) { u.Demo.FurthestScene = append(u.Demo.FurthestScene, n) })
+	w.furthest = 0
 }

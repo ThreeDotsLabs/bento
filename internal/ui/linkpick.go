@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -22,16 +23,26 @@ type LinkSource interface {
 
 func (u *UI) SetLinkSource(s LinkSource) { u.links = s }
 
+func (u *UI) SetOpensWith(f func(target string) string) { u.opensWith = f }
+
+func (u *UI) OpensWith(target string) string {
+	if u.opensWith == nil {
+		return ""
+	}
+	return u.opensWith(target)
+}
+
 const linkPickRows = 10
 
 type linkPick struct {
-	pane  core.ID
-	link  term.Link
-	found core.LinkTargets
-	shown []int
-	fresh bool
-	drawn time.Time
-	more  widget.Clickable
+	pane   core.ID
+	link   term.Link
+	found  core.LinkTargets
+	system bool
+	shown  []int
+	fresh  bool
+	drawn  time.Time
+	more   widget.Clickable
 }
 
 func (u *UI) PathTargets(pane core.ID, text string) (core.LinkTargets, bool) {
@@ -49,7 +60,11 @@ func (u *UI) LinkTargets(pane core.ID, text string) core.LinkTargets {
 	return found
 }
 
-func (u *UI) OpenLinkTarget(pane core.ID, found core.LinkTargets, t core.LinkTarget) {
+func (u *UI) OpenLinkTarget(pane core.ID, found core.LinkTargets, t core.LinkTarget, system bool) {
+	if system {
+		u.sink.Push(core.OpenLink{PaneID: pane, Target: t.Full, Kind: core.LinkPath, System: true})
+		return
+	}
 	if _, ok := u.WorktreeByID(t.WorktreeID); ok && t.Dir {
 		if t.WorktreeID != u.state.ActiveWorktreeID {
 			u.sink.Push(core.OpenWorktree{ID: t.WorktreeID})
@@ -183,6 +198,7 @@ func (u *UI) OpenDocPath(text string) {
 			u.showDirInFiles(t.WorktreeID, t.Path)
 			return
 		}
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.Link++ })
 		u.sink.Push(core.OpenFile{WorktreeID: t.WorktreeID, Path: t.Path, Line: found.Line, Col: found.Col})
 	default:
 		u.goToFileFor(found.Text)

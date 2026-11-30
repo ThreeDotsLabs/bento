@@ -23,6 +23,7 @@ type PendingContinue struct {
 	Starting   bool          `json:"starting,omitempty"`
 	Session    string        `json:"session,omitempty"`
 	Pane       ID            `json:"pane,omitempty"`
+	Fork       bool          `json:"fork,omitempty"`
 }
 
 func (c PendingContinue) ByHand() bool { return c.CardID == "" }
@@ -106,14 +107,27 @@ func (s *State) ContinueRefused(paneID ID) string {
 
 func (s *State) ContinueRefusedFor(paneID, cardID, rowID ID) string {
 	_, _, p, ok := s.Pane(paneID)
-	ag, found := s.AgentForPane(paneID)
+	_, found := s.AgentForPane(paneID)
 	if !ok || !found || p.Kind != PaneAgent {
 		return "only an agent's conversation goes on in another worktree"
 	}
+	if why := s.conversationRefused(paneID, cardID, rowID); why != "" {
+		return why
+	}
+	return s.ContinueApart(paneID)
+}
+
+func (s *State) conversationRefused(paneID, cardID, rowID ID) string {
+	_, _, p, _ := s.Pane(paneID)
+	ag, _ := s.AgentForPane(paneID)
 	card, row, running := s.continueRowRunning(paneID)
 	running = running && (card.ID != cardID || row.ID != rowID)
 	making, made := s.continueMaking(paneID)
 	switch {
+	case p.ContinueNext != nil && p.ContinueNext.Fork && p.ContinueNext.Starting:
+		return "a fork of it is starting already"
+	case p.ContinueNext != nil && p.ContinueNext.Fork:
+		return ForkWaitsWords
 	case p.ContinueNext != nil && p.ContinueNext.Starting:
 		return "it is starting in " + p.ContinueNext.Name + " already"
 	case p.ContinueNext != nil:
@@ -131,7 +145,7 @@ func (s *State) ContinueRefusedFor(paneID, cardID, rowID ID) string {
 	case !PlainSessionID(p.SessionID):
 		return "the session id isn't a plain id, so bento makes no file name or argument of it"
 	}
-	return s.ContinueApart(paneID)
+	return ""
 }
 
 func (s *State) continueRowRunning(paneID ID) (ApprovalCard, ApprovalItem, bool) {
@@ -185,6 +199,13 @@ func (s *State) ContinueEdge(paneID ID) (from, to Sandbox, kind AgentKind, cross
 }
 
 func (s *State) ContinueApart(paneID ID) string {
+	if why := s.apartWhy(paneID); why != "" {
+		return "can't continue there: " + why
+	}
+	return ""
+}
+
+func (s *State) apartWhy(paneID ID) string {
 	from, to, kind, crosses := s.ContinueEdge(paneID)
 	if !crosses {
 		return ""
@@ -193,9 +214,11 @@ func (s *State) ContinueApart(paneID ID) string {
 	who := cmpOr(ag.Name, string(AgentClaude))
 	switch {
 	case to.Conversations(kind) == ConversationsApart:
-		return "can't continue there: this space's " + to.Type.Name() + " agents start without a saved home, so the conversation can't come along"
+		return "this space's " + to.Type.Name() + " agents start without a saved home, so the conversation can't come along"
 	case from.Conversations(kind) == ConversationsApart:
-		return "can't continue there: " + who + " runs in " + from.Type.Name() + " without a saved home, so the conversation can't come along"
+		return who + " runs in " + from.Type.Name() + " without a saved home, so the conversation can't come along"
+	case kind == AgentOpencode:
+		return "OpenCode's conversation crosses a sandbox's edge only with a restart of its tab"
 	}
 	return ""
 }
@@ -218,10 +241,14 @@ func NoForkWhy(version string) string {
 }
 
 func LaunchCantForkWhy(kind AgentKind, space, command string) string {
-	if kind == AgentCodex {
-		return "this codex (" + command + ") runs without bento's session controls, which fork a conversation"
+	if kind == AgentCodex || kind == AgentOpencode {
+		return "this " + kind.Name() + " (" + command + ") runs without bento's session controls, which fork a conversation"
 	}
 	return space + "'s agent command (" + command + ") is a wrapper: bento can't tell it to fork a conversation"
+}
+
+func NoForkerWhy(kind AgentKind) string {
+	return kind.Name() + " can't fork a conversation"
 }
 
 func OneWaitsWords(worktree string) string {
@@ -232,6 +259,8 @@ func (a *applier) applyContinue(cmd Command) error {
 	switch c := cmd.(type) {
 	case WaitToContinue:
 		return a.waitToContinue(c)
+	case ForkConversation:
+		return a.forkConversation(c)
 	case ContinueByHand:
 		return a.continueByHand(c)
 	case CancelContinue:
@@ -286,6 +315,9 @@ func (a *applier) applyContinue(cmd Command) error {
 }
 
 func (a *applier) waitToContinue(c WaitToContinue) error {
+	if c.Continue.Fork {
+		return a.waitToFork(c)
+	}
 	if why := a.s.ContinueRefusedFor(c.PaneID, c.Continue.CardID, c.Continue.RowID); why != "" {
 		return ValidationError{why}
 	}
@@ -300,15 +332,21 @@ func (a *applier) waitToContinue(c WaitToContinue) error {
 		return ValidationError{"the conversation is in " + own.DisplayName() + " already: it goes on in another worktree"}
 	case target.Removing:
 		return ValidationError{target.DisplayName() + " is being removed"}
+	case target.Gone:
+		return ValidationError{target.DisplayName() + " was removed outside bento"}
 	}
 	for i := range a.s.Agents {
 		if ag := &a.s.Agents[i]; ag.WorktreeID == target.ID {
 			return ValidationError{"an agent works in " + target.DisplayName() + " already (" + cmpOr(ag.Name, string(AgentClaude)) + ", " + ag.Status.String() + ")"}
 		}
 	}
-	p := a.s.pane(c.PaneID)
-	next := c.Continue.clone()
-	next.Name, next.Since = target.DisplayName(), a.now
+	a.putContinue(c.PaneID, c.Continue.clone(), target.DisplayName())
+	return nil
+}
+
+func (a *applier) putContinue(paneID ID, next PendingContinue, name string) {
+	p := a.s.pane(paneID)
+	next.Name, next.Since = name, a.now
 	next.Starting, next.Session, next.Pane = false, "", ""
 	p.ContinueNext = &next
 	if next.ByHand() {
@@ -318,7 +356,6 @@ func (a *applier) waitToContinue(c WaitToContinue) error {
 	if ag := a.s.agentByPane(p.ID); ag != nil && !ag.InTurn() {
 		a.startContinue(p)
 	}
-	return nil
 }
 
 func (a *applier) startContinue(p *Pane) {
@@ -348,7 +385,7 @@ func (a *applier) continuesRestarted() {
 		c := *p.ContinueNext
 		p.ContinueNext = nil
 		a.emit(PaneChanged{p.ID})
-		if c.ByHand() || c.Starting {
+		if c.ByHand() || c.Starting || c.Fork {
 			a.emit(ContinueDidntRun{PaneID: p.ID, Agent: cmpOr(ag.Name, string(AgentClaude)), Continue: c})
 			continue
 		}
@@ -407,6 +444,8 @@ func (a *applier) openContinue(c OpenContinue) error {
 		return ValidationError{"it is starting in " + next.Name + " already"}
 	case !PlainSessionID(next.Session):
 		return ValidationError{"the session id isn't a plain id, so bento makes no file name or argument of it"}
+	case next.Fork:
+		return a.openFork(c, next)
 	}
 	_, target := a.s.worktree(next.WorktreeID)
 	switch {
@@ -414,6 +453,8 @@ func (a *applier) openContinue(c OpenContinue) error {
 		return ValidationError{next.Name + " is gone: nothing started there"}
 	case target.Removing:
 		return ValidationError{target.DisplayName() + " is being removed: nothing started there"}
+	case target.Gone:
+		return ValidationError{target.DisplayName() + " was removed outside bento: nothing started there"}
 	}
 	for i := range a.s.Agents {
 		if o := &a.s.Agents[i]; o.WorktreeID == target.ID {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/gitlab"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -17,16 +18,21 @@ import (
 )
 
 type ForgeConfig struct {
-	Providers forge.Providers
-	Client    func(host, token string) forge.API
-	FindToken func(host string) (string, forge.TokenSource)
+	Providers     forge.Providers
+	Client        func(host, token string) forge.API
+	FindToken     func(host string) (string, forge.TokenSource)
+	GlabHosts     func() []string
+	GlabInstalled func() bool
+	GlabLogin     func(ctx context.Context, host string) error
 }
 
 type hostSignIn struct {
-	auth     AuthState
-	token    string
-	checking bool
-	relooked bool
+	auth        AuthState
+	token       string
+	checking    bool
+	glabCancel  context.CancelFunc
+	glabStopped bool
+	relooked    bool
 }
 
 func (c *pullsCache) host(name string) *hostSignIn {
@@ -56,8 +62,48 @@ func (a *App) forges() forge.Providers {
 }
 
 func (a *App) publishForges() {
-	ps := forge.Providers{gitlab.Provider{Hosts: slices.Clone(a.State.Settings.GitLabHosts)}}
+	ps := forge.Providers{gitlab.Provider{Hosts: a.gitlabHosts()}}
 	a.gitlabForges.Store(&ps)
+}
+
+func (a *App) gitlabHosts() []string {
+	out := slices.Clone(a.State.Settings.GitLabHosts)
+	for _, h := range a.glabHosts {
+		if h != "gitlab.com" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (a *App) readGlabHosts() {
+	read := a.Forges.GlabHosts
+	if read == nil {
+		fsys := a.Files
+		read = func() []string { return gitlab.GlabHosts(fsys) }
+	}
+	installed := a.Forges.GlabInstalled
+	if installed == nil {
+		fsys := a.Files
+		installed = func() bool { _, err := agent.LookPath(fsys, "glab"); return err == nil }
+	}
+	a.background(func() {
+		hosts, has := read(), installed()
+		a.post(func() {
+			a.glabInstalled = has
+			if slices.Equal(hosts, a.glabHosts) {
+				return
+			}
+			before := a.gitlabHosts()
+			a.glabHosts = hosts
+			a.publishForges()
+			for _, h := range a.gitlabHosts() {
+				if !slices.Contains(before, h) {
+					a.tokenFor(h)
+				}
+			}
+		})
+	})
 }
 
 func (a *App) providerFor(host string) forge.Provider {
@@ -97,7 +143,43 @@ func (a *App) connect(host, token string) forge.API {
 	if a.Forges.Client != nil {
 		return a.Forges.Client(host, token)
 	}
-	return a.providerFor(host).Connect(forge.Connection{Host: host, Token: token})
+	return a.providerFor(host).Connect(forge.Connection{Host: host, Token: token,
+		Renew: func(context.Context) string { return a.renewHostToken(host, token) }})
+}
+
+func (a *App) renewHostToken(host, old string) string {
+	a.renewMu.Lock()
+	defer a.renewMu.Unlock()
+	a.pulls.mu.Lock()
+	now := a.pulls.host(host).token
+	a.pulls.mu.Unlock()
+	if now != "" && now != old {
+		return now
+	}
+	tok, src := a.findHostToken(host)
+	if tok == "" || tok == old {
+		return ""
+	}
+	a.pulls.mu.Lock()
+	h := a.pulls.host(host)
+	h.token, h.auth.Source = tok, src
+	a.pulls.mu.Unlock()
+	return tok
+}
+
+func (a *App) findHostToken(host string) (string, forge.TokenSource) {
+	find := a.Forges.FindToken
+	if find == nil {
+		p := a.providerFor(host)
+		find = func(host string) (string, forge.TokenSource) { return p.FindToken(a.Files, host) }
+	}
+	if tok, src := find(host); tok != "" {
+		return tok, src
+	}
+	if t, err := a.gitlabKeychain().Get(host); err == nil && t != "" {
+		return t, forge.SourceKeychain
+	}
+	return "", forge.SourceNone
 }
 
 func (a *App) tokenFor(host string) string {
@@ -119,6 +201,7 @@ func (a *App) tokenFor(host string) string {
 }
 
 func (a *App) lookAgainForSignIns() {
+	a.readGlabHosts()
 	var hosts []string
 	a.pulls.mu.Lock()
 	for name, h := range a.pulls.hosts {

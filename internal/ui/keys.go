@@ -10,6 +10,8 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
@@ -167,7 +169,7 @@ func (u *UI) handleKeys(gtx layout.Context) {
 		if e.Name != key.NameShift {
 			u.shifts.other()
 		}
-		if u.Modal() == "" && u.PrefixKey(gtx, e, u.Scopes(), func(a keymap.Action) { u.RunAction(gtx, a) }) {
+		if u.Modal() == "" && u.PrefixKey(gtx, e, u.Scopes(), func(a keymap.Action) { u.RunAction(gtx, a, analytics.Shortcut) }) {
 			continue
 		}
 		switch {
@@ -176,7 +178,7 @@ func (u *UI) handleKeys(gtx layout.Context) {
 			u.Escape()
 		case e.Name == key.NameShift:
 			if u.shifts.press(gtx.Now, u.typedMark(field)) && u.Modal() == "" {
-				u.RunAction(gtx, keymap.SearchEverywhere)
+				u.RunAction(gtx, keymap.SearchEverywhere, analytics.Shortcut)
 			}
 		default:
 			if u.popup.Kind == uiview.PopupHistory && km.Chord(keymap.NotificationHistory).Matches(e) {
@@ -195,7 +197,7 @@ func (u *UI) handleKeys(gtx layout.Context) {
 				continue
 			}
 			if a, ok := matchActions(km, e, selectionActions); ok && selecting {
-				u.RunAction(gtx, a)
+				u.RunAction(gtx, a, analytics.Shortcut)
 				continue
 			}
 			if u.Modal() != "" {
@@ -205,11 +207,12 @@ func (u *UI) handleKeys(gtx layout.Context) {
 				continue
 			}
 			if v, a, ok := u.diffCaretKey(km, e); ok {
+				u.CountAction(a, analytics.Shortcut)
 				v.CaretAction(&u.CodeView, a)
 			} else if a, ok := matchActions(km, e, u.pageActions(selecting)); ok {
-				u.RunAction(gtx, a)
+				u.RunAction(gtx, a, analytics.Shortcut)
 			} else if a, ok := km.Match(e, u.Scopes()...); ok {
-				u.RunAction(gtx, a)
+				u.RunAction(gtx, a, analytics.Shortcut)
 			} else if !u.navigate(e) {
 				u.typeIntoTree(e)
 			}
@@ -308,7 +311,7 @@ func (u *UI) chordFilters(km keymap.Keymap, selecting bool) []key.Filter {
 		if !allowed[info.Scope] || info.ID == keymap.Prefix {
 			continue
 		}
-		if info.ID == keymap.UndoClose && (u.closeUndo.notice == "" || u.closeUndo.typed) {
+		if info.ID == keymap.UndoClose && (u.closeUndo.notice == "" || u.closeUndo.typed) && !u.spacesUndoArmed() {
 			continue
 		}
 		c := km.Chord(info.ID)
@@ -451,6 +454,7 @@ func (u *UI) Escape() {
 	case u.signInEscape():
 	case u.drag.cancel(u):
 	case u.tabs.drag.cancel():
+	case u.Spaces.CancelDrag():
 	case u.clearMenuFilter():
 	case u.dismissMenus():
 	case u.popup.review != nil && u.popup.review.Run.Running():
@@ -676,7 +680,12 @@ func (u *UI) zoomInterface(step int) {
 	u.sink.Push(core.SetInterfaceZoom{Percent: u.InterfaceZoom() + step*core.InterfaceZoomStep})
 }
 
-func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
+func (u *UI) ChoseAction(a keymap.Action) { u.CountAction(a, analytics.Menu) }
+
+func (u *UI) CountAction(a keymap.Action, how analytics.How) { u.analytics.Action(a, how) }
+
+func (u *UI) RunAction(gtx layout.Context, a keymap.Action, how analytics.How) {
+	u.CountAction(a, how)
 	if a == keymap.ToggleOverview {
 		u.ToggleOverview()
 		return
@@ -812,12 +821,16 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabOverview)
 		}
 	case keymap.MoveSpaceUp, keymap.MoveSpaceDown:
+		delta := -1
+		if a == keymap.MoveSpaceDown {
+			delta = 1
+		}
+		if u.focusArea == uiview.AreaSpaces {
+			u.moveSpacesCursorRow(delta)
+			break
+		}
 		if hasSpace {
-			delta := -1
-			if a == keymap.MoveSpaceDown {
-				delta = 1
-			}
-			u.sink.Push(core.MoveSpace{ID: sp.ID, Delta: delta})
+			u.WindowView.MoveSpace(&sp, delta)
 		}
 	case keymap.DeleteSelected:
 		if u.deleteTreeSelection() {
@@ -983,6 +996,7 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 		}
 	case keymap.NextBlocked, keymap.PreviousBlocked:
 		if n, ok := u.needNeighbour(a == keymap.NextBlocked); ok {
+			u.CountUse(func(c *reportpb.Usage) { c.Agents.NextThatNeedsYou++ })
 			u.goToNeed(n)
 		}
 	case keymap.NavigateBack:
@@ -1055,10 +1069,32 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 		}
 	case keymap.PRToDraft, keymap.PRReady:
 		u.DraftKey(a == keymap.PRReady)
+	case keymap.PRClose, keymap.PRReopen:
+		u.CloseKey(a == keymap.PRReopen)
+	case keymap.PREdit:
+		u.EditKey()
+	case keymap.PRRerunFailed:
+		u.RerunFailedKey()
+	case keymap.RunWorkflow:
+		if hasWorktree {
+			u.OpenRunWorkflow(wt, "", "")
+		}
+	case keymap.NewIssue:
+		if hasWorktree {
+			u.OpenNewIssue(wt)
+		}
+	case keymap.IssueClose:
+		u.IssueKey(core.IssueClose)
+	case keymap.IssueReopen:
+		u.IssueKey(core.IssueReopen)
+	case keymap.IssueEdit:
+		u.IssueKey(core.IssueEdit)
 	case keymap.PRRerequestReview:
 		u.ReRequestKey()
 	case keymap.MoveToAccount:
 		u.moveToAccountKey()
+	case keymap.AgentFork:
+		u.forkKey()
 	case keymap.AddRemote:
 		if hasSpace {
 			u.openAddRemote(sp)
@@ -1331,11 +1367,11 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 	case keymap.ToggleConcierge:
 		u.ToggleConcierge()
 	case keymap.AskConcierge:
-		u.ShowConcierge()
+		u.AskConcierge("")
 	case keymap.ReviewProposal:
 		u.ReviewWaitingProposal()
 	case keymap.SetUpWithConcierge:
-		u.setUpWithConcierge()
+		u.setUpWithConcierge(fromElsewhere)
 	case keymap.HideAllTools:
 		u.hideAllToolWindows()
 	case keymap.ToggleTerminal:
@@ -1359,7 +1395,7 @@ func (u *UI) RunAction(gtx layout.Context, a keymap.Action) {
 }
 
 func (u *UI) toolWindowKey(gtx layout.Context, id uiview.ToolWindowID) {
-	if u.OverviewOpen() && u.sideOf(id).folded {
+	if u.OverviewOpen() && u.sideOf(id).folded && !u.inRowDock(id) {
 		u.overviewRailButton(id)
 		return
 	}
@@ -1455,10 +1491,12 @@ func (u *UI) toggleTerminal(wt core.Worktree, ok bool) {
 				}
 				return
 			}
+			u.CountUse(func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Terminal++ })
 			u.SelectTab(t.ID)
 			return
 		}
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Tabs.ToolWindowShown.Terminal++ })
 	u.newShellTab(wt, u.activeTabIn(wt))
 }
 

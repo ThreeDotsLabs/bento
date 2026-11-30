@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
@@ -49,14 +51,17 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 		}
 		if rewords := shipRewords(it); len(rewords) > 0 {
 			dir, head := expandHome(a.Files, wt.Path), cmp.Or(in["commit"], it.Step.Sha)
+			actor := a.actor
 			a.background(func() {
 				err := rewordFrom(a.gitAt(dir), head, rewords)
 				sha, _ := gitdiff.Head(context.Background(), a.gitAt(dir))
 				a.post(func() {
+					defer a.acting(actor)()
 					if err != nil {
-						done.onErr(err)
+						done.fail(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 						return
 					}
+					a.countRewords(len(rewords))
 					step := *it.Step
 					step.Commits = nil
 					it.Step = &step
@@ -70,11 +75,15 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 				dir := expandHome(a.Files, wt.Path)
 				a.background(func() {
 					e := pullStopped(a.gitAt(dir), target)
-					a.post(func() { done.onErr(e) })
+					a.post(func() { done.fail(e, pushFailed(res)) })
 				})
 				return
 			}
-			done(shipPushResult(res, incoming, target, sha))
+			r := shipPushResult(res, incoming, target, sha)
+			if r.Err != nil {
+				r.Err = counted(r.Err, pushFailed(res))
+			}
+			done(r)
 			if res.Rejected && !it.Step.Force {
 				a.recheckRun(now, it, wt, target)
 			}
@@ -242,6 +251,7 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 				done.onErr(err)
 				return
 			}
+			a.count(func(u *reportpb.Usage) { u.Shipping.CommittedFrom.ShipCard++ })
 			done(rowResult{Out: map[string]string{"commit": oid}, Note: "committed as " + short(oid) + ", concluding the merge"})
 		})
 		return
@@ -254,23 +264,26 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 			return
 		}
 		dir := expandHome(a.Files, wt.Path)
+		actor := a.actor
 		a.background(func() {
 			err := reword(dir)
 			sha, _ := gitdiff.Head(context.Background(), a.gitAt(dir))
 			a.post(func() {
+				defer a.acting(actor)()
 				a.refreshChanges(wt.ID)
 				a.readFreshness(wt.ID)
 				if err != nil {
-					done.onErr(err)
+					done.fail(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 					return
 				}
+				a.countRewords(len(rewords))
 				done(rowResult{Note: "reworded " + plural(len(rewords), "commit", "commits"), Out: map[string]string{"commit": sha}})
 			})
 		})
 		return
 	}
 	if message == "" {
-		done.onErr(stepError{err: errors.New("the commit has no message"), stageAgain: "the commit with a message"})
+		done.onErr(stepError{err: analytics.NewFailure("the commit has no message", func(u *reportpb.Usage) { u.Shipping.CommitFailed.NoMessage++ }), stageAgain: "the commit with a message"})
 		return
 	}
 	ev := core.CommitRequested{WorktreeID: wt.ID, Message: message}
@@ -279,13 +292,15 @@ func (a *App) shipCommit(now time.Time, wt core.Worktree, it core.ApprovalItem, 
 		if err != nil || len(paths) == 0 {
 			return err
 		}
-		return errors.New(unlistedWords(paths))
+		return analytics.NewFailure(unlistedWords(paths), func(u *reportpb.Usage) { u.Shipping.CommitFailed.FilesChangedSince++ })
 	}
 	a.commitWith(now, ev, sel, func(oid string, err error) {
 		if err != nil {
 			done.onErr(err)
 			return
 		}
+		a.count(func(u *reportpb.Usage) { u.Shipping.CommittedFrom.ShipCard++ })
+		a.countRewords(len(rewords))
 		if card, ok := a.cardOfItem(it.ID); ok {
 			if ag, ok := a.State.AgentForPane(card.Caller); ok {
 				a.apply(a.now(), core.AgentCommitted{AgentID: ag.ID, OIDs: []string{oid}, Approved: card.Decided})
@@ -1041,6 +1056,7 @@ func (a *App) undoCommit(now time.Time, ev core.UndoCommitRequested) {
 }
 
 func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
+	hand := then == nil
 	if then == nil {
 		then = func(error) {}
 	}
@@ -1050,6 +1066,7 @@ func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
 		return
 	}
 	dir, target := expandHome(a.Files, wt.Path), pushTarget(wt, wt.Branch)
+	actor := a.actor
 	a.background(func() {
 		var msg string
 		var err error
@@ -1060,14 +1077,23 @@ func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
 			msg, err = gitdiff.UndoCommit(ctx, g, ev.OID)
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			now := a.now()
 			defer a.refreshChanges(wt.ID)
 			defer a.readFreshness(wt.ID)
 			if err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not undo the commit", Body: err.Error(), WorktreeID: wt.ID}})
+				err := counted(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
+				if hand {
+					a.Analytics.Error(a.actorCtx(), err)
+				}
 				then(err)
 				return
 			}
+			a.count(func(u *reportpb.Usage) {
+				u.Shipping.Ship.CommitUndone++
+				u.Shipping.CommitsRewritten.Ok++
+			})
 			a.apply(now, core.SetCommitMessage{WorktreeID: wt.ID, Message: strings.TrimSpace(msg)})
 			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "The commit is back in the draft", Body: subject(msg), Info: true, WorktreeID: wt.ID, Until: now.Add(DoneNoticeFor)}})
 			then(nil)

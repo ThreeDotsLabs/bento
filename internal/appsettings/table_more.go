@@ -3,7 +3,6 @@ package appsettings
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -150,27 +149,11 @@ func editorRows() []Row {
 			func(e core.EditorSettings) bool { return e.FindPanel }, func(e *core.EditorSettings, b bool) { e.FindPanel = b }),
 	}
 	for _, l := range lang.ServerGroups() {
-		pinned := ""
-		if p, ok := l.Server.(interface{ Pinned() string }); ok {
-			pinned = " " + p.Pinned()
-		}
-		id := l.ID
-		out = append(out, editorSwitch("editor.language_servers."+id, l.Name+" navigation through "+l.Server.Name()+pinned,
-			"bento runs "+l.Server.Name()+" for "+l.Name+"'s ⌘B, implementations and usages, and offers to install it.", onLooser,
-			func(e core.EditorSettings) bool { return e.Servers[id] != "off" },
+		out = append(out, editorSwitch("editor.language_servers."+l.ID, ServerRowLabel(l),
+			"bento runs "+lang.TitleOf(l.Server)+" for "+lang.GroupName(l)+"'s ⌘B, implementations and usages, and offers to install it.", onLooser,
+			func(e core.EditorSettings) bool { return lang.ServerOn(e.Servers, l) },
 			func(e *core.EditorSettings, b bool) {
-				servers := maps.Clone(e.Servers)
-				delete(servers, id)
-				if !b {
-					if servers == nil {
-						servers = map[string]string{}
-					}
-					servers[id] = "off"
-				}
-				if len(servers) == 0 {
-					servers = nil
-				}
-				e.Servers = servers
+				e.Servers = lang.SetServerOn(e.Servers, l, b)
 			}))
 	}
 	return append(out,
@@ -181,6 +164,10 @@ func editorRows() []Row {
 		editorSwitch("editor.vim_hints_off", "Hide the key hints after g, z and operators", "Vim shows no hints of the keys that can follow.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.VimHintsOff }, func(e *core.EditorSettings, b bool) { e.VimHintsOff = b }),
 	)
+}
+
+func ServerRowLabel(l lang.Language) string {
+	return lang.GroupName(l) + " navigation through " + strings.TrimSpace(lang.TitleOf(l.Server)+" "+lang.PinnedOf(l.Server))
 }
 
 func autosaveChoices() []Choice {
@@ -421,15 +408,6 @@ func pullRows() []Row {
 			func(c core.SetPRNotify) bool { return c.AfterPush }, func(c *core.SetPRNotify, b bool) { c.AfterPush = b }),
 		prSwitch("notifications.pull_requests.review_requests", "Review requested from you", "Tell when the user's review is requested on someone else's pull request.",
 			func(c core.SetPRNotify) bool { return c.ReviewRequests }, func(c *core.SetPRNotify, b bool) { c.ReviewRequests = b }),
-		freshChoice("pull_requests.badge", pagePulls, "Pull request badge", "What a worktree's row in the Spaces tree says about its pull request.",
-			choices("numbers", "Icon, number and every mark", "slim", "Icon and the most urgent mark"),
-			func(f core.FreshnessSettings) string {
-				if f.PRSlim {
-					return "slim"
-				}
-				return "numbers"
-			},
-			func(f *core.FreshnessSettings, v string) { f.PRSlim = v == "slim" }),
 		freshChoice("pull_requests.suggest", pagePulls, "Suggest a pull request after a push", "How bento suggests opening a pull request once a push is over.",
 			choices("balloon", "Balloon and mark", "mark", "Mark only", "off", "Off"),
 			func(f core.FreshnessSettings) string { return word(prSuggestWords, f.PRSuggest, string(f.PRSuggest)) },
@@ -469,12 +447,6 @@ func worktreeRows() []Row {
 			choices("dim", "Dim them, with the merged icon", "leave", "Leave them as they are"),
 			func(f core.FreshnessSettings) string { return word(mergedWords, f.Merged, string(f.Merged)) },
 			func(f *core.FreshnessSettings, v string) { f.Merged = valueOf(mergedWords, v) }),
-		grouped("Hide in the Spaces tree", switchRow("spaces.hide_merged", pageWorktrees, "Merged worktrees", "Put merged worktrees under each space's Hidden row in the Spaces tree.", AtOnce, switchNeutral,
-			func(st core.Settings) bool { return st.Freshness.HideMerged },
-			func(_ *core.State, b bool) core.Command { return core.SetHideMergedWorktrees{On: b} })),
-		grouped("Hide in the Spaces tree", switchRow("spaces.hide_no_agents", pageWorktrees, "Worktrees without agents", "Put worktrees without agents under each space's Hidden row in the Spaces tree.", AtOnce, switchNeutral,
-			func(st core.Settings) bool { return st.Freshness.HideNoAgents },
-			func(_ *core.State, b bool) core.Command { return core.SetHideIdleWorktrees{On: b} })),
 		freshSwitch("worktrees.fetch_main", pageWorktrees, "Fetch the default branch in the background", "Every 10 minutes while the window has focus: one branch, no tags, never asks for a password.",
 			func(f core.FreshnessSettings) bool { return !f.FetchOff }, func(f *core.FreshnessSettings, b bool) { f.FetchOff = !b }),
 		grouped("Merge with an agent", Row{Key: "worktrees.merge_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Update from origin/main › Merge with claude… gives the agent it opens, shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
@@ -484,6 +456,16 @@ func worktreeRows() []Row {
 				f.MergeAgentPrompt = v
 				if v == core.DefaultMergeAgentPrompt {
 					f.MergeAgentPrompt = ""
+				}
+				return core.SetFreshnessSettings{Settings: f}, nil
+			}}),
+		grouped("Rebase with an agent", Row{Key: "worktrees.rebase_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Update from origin/main › Rebase with claude… gives the agent it opens on the main checkout when it has commits of its own and origin has new ones, shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
+			get: func(s *core.State, _ string) string { return s.Settings.Freshness.RebaseAgentPromptText() },
+			set: func(s *core.State, _, v string) (core.Command, error) {
+				f := s.Settings.Freshness
+				f.RebaseAgentPrompt = v
+				if v == core.DefaultRebaseAgentPrompt {
+					f.RebaseAgentPrompt = ""
 				}
 				return core.SetFreshnessSettings{Settings: f}, nil
 			}}),
@@ -503,6 +485,21 @@ func worktreeRows() []Row {
 		switchRow("push.show_output", pageWorktrees, "Always show git's output while pushing", "A push shows what git prints.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return st.PushShowOutput },
 			func(s *core.State, b bool) core.Command { c := pushOf(s.Settings); c.ShowOutput = b; return c }),
+		grouped("Spaces tree", switchRow("spaces.hide_merged", pageWorktrees, "Hide merged worktrees", "Put merged worktrees under each space's Hidden row in the Spaces tree.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return st.Freshness.HideMerged },
+			func(_ *core.State, b bool) core.Command { return core.SetHideMergedWorktrees{On: b} })),
+		grouped("Spaces tree", switchRow("spaces.hide_no_agents", pageWorktrees, "Hide worktrees without agents", "Put worktrees without agents under each space's Hidden row in the Spaces tree.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return st.Freshness.HideNoAgents },
+			func(_ *core.State, b bool) core.Command { return core.SetHideIdleWorktrees{On: b} })),
+		movedFrom(pagePulls, grouped("Spaces tree", freshChoice("pull_requests.badge", pageWorktrees, "Pull request badge", "What a worktree's row in the Spaces tree says about its pull request.",
+			choices("numbers", "Icon, number and every mark", "slim", "Icon and the most urgent mark"),
+			func(f core.FreshnessSettings) string {
+				if f.PRSlim {
+					return "slim"
+				}
+				return "numbers"
+			},
+			func(f *core.FreshnessSettings, v string) { f.PRSlim = v == "slim" }))),
 	}
 }
 
@@ -518,7 +515,7 @@ func sandboxingRows() []Row {
 		return core.SetSandboxDefaults{DefaultType: sb.DefaultType, UsualNetwork: sb.UsualNetwork, Engine: sb.Engine}
 	}
 	var types []Choice
-	for _, t := range core.SandboxTypes {
+	for _, t := range sandbox.KindsOnThisOS() {
 		types = append(types, Choice{Value: t.Key(), Label: t.Name()})
 	}
 	var nets []Choice

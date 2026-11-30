@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
@@ -93,7 +94,18 @@ func (a *App) linkCodexHome(home string) error {
 
 func codexSignedIn(fsys files.FS, home string) bool {
 	b, err := fsys.ReadFile(filepath.Join(home, "auth.json"))
-	return err == nil && strings.Contains(string(b), "tokens")
+	if err != nil {
+		return false
+	}
+	var auth struct {
+		Key    *string         `json:"OPENAI_API_KEY"`
+		Tokens json.RawMessage `json:"tokens"`
+	}
+	if json.Unmarshal(b, &auth) != nil {
+		return strings.Contains(string(b), "tokens")
+	}
+	tokens := strings.TrimSpace(string(auth.Tokens))
+	return tokens != "" && tokens != "null" || auth.Key != nil && strings.TrimSpace(*auth.Key) != ""
 }
 
 type codexInfo struct {
@@ -291,34 +303,34 @@ func (a *App) codexHomeFor(acc core.Account) (string, error) {
 	return a.codexHomeOf(acc.ID)
 }
 
-func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value) AccountTest {
+func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value) (AccountTest, error) {
 	if acc.Kind == core.AccountPlan {
 		home, err := a.codexHomeFor(acc)
 		if err != nil {
-			return AccountTest{Line: err.Error()}
+			return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 		}
 		info, err := askCodexAccount(a.Files, ctx, a.programs(), agent.ResolveCodex(a.Files), home, false, acc.Way != core.WayTerminal)
 		switch {
 		case err != nil:
-			return AccountTest{Line: err.Error()}
+			return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 		case !info.SignedIn:
-			return AccountTest{Line: "Codex is not signed in there"}
+			return testFailed("Codex is not signed in there", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
 		}
 		line := "Signed in"
 		if info.Plan != "" {
 			line += " · ChatGPT " + strings.ToUpper(info.Plan[:1]) + info.Plan[1:]
 		}
-		return AccountTest{OK: true, Line: line}
+		return AccountTest{OK: true, Line: line}, nil
 	}
 	url := agent.CodexBaseURL(acc.Gateway.URL) + "/models"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return AccountTest{Line: err.Error()}
+		return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
 	req.Header.Set("Authorization", "Bearer "+key.Reveal())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return AccountTest{Line: err.Error()}
+		return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ })
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -328,9 +340,13 @@ func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value
 			} `json:"error"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&e)
-		return AccountTest{Line: firstNonEmpty(e.Error.Message, resp.Status)}
+		refused := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderRefused++ }
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
+			refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ }
+		}
+		return testFailed(firstNonEmpty(e.Error.Message, resp.Status), refused)
 	}
-	return AccountTest{OK: true, Line: "The key works at " + strings.TrimPrefix(agent.CodexBaseURL(acc.Gateway.URL), "https://")}
+	return AccountTest{OK: true, Line: "The key works at " + strings.TrimPrefix(agent.CodexBaseURL(acc.Gateway.URL), "https://")}, nil
 }
 
 const codexUsageEvery = 5 * time.Minute
@@ -342,7 +358,7 @@ func (a *App) tickCodexUsage(now time.Time) {
 	if a.Accounts.CodexHomes == "" {
 		return
 	}
-	codexOpen := a.State.Settings.Concierge.AgentKind() == core.AgentCodex && a.conc.session != nil && !a.conc.session.exited
+	codexOpen := a.State.ConciergeKind() == core.AgentCodex && a.conc.session != nil && !a.conc.session.exited
 	for _, ag := range a.State.Agents {
 		if core.AgentKindOfName(ag.Name) == core.AgentCodex {
 			codexOpen = true

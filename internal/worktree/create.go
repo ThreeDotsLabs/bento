@@ -10,10 +10,13 @@ import (
 type CreateOptions struct {
 	Branch, Base string
 	Existing     bool
+	Upstream     Upstream
 	Path         string
 	NoHooks      bool
 	Settings     Settings
 }
+
+type Upstream struct{ Remote, Branch string }
 
 type CreateResult struct {
 	Err    error
@@ -62,6 +65,11 @@ func (t Tool) Create(ctx context.Context, dir string, o CreateOptions, w CreateW
 		return fail(err, StopOther)
 	}
 	res.Path = path
+	if u := o.Upstream; !o.Existing && u.Remote != "" && u.Branch != "" {
+		if err := r.SetUpstream(ctx, o.Branch, u.Remote, git.Ref("refs/heads/"+u.Branch)); err != nil {
+			fmt.Fprintf(lines, "%s does not track %s/%s: %v\n", o.Branch, u.Remote, u.Branch, err)
+		}
+	}
 	keepOutOfStatus(t.Files, context.WithoutCancel(ctx), r, dir, path)
 	if script := o.Settings.OnCreate; script != "" && !o.NoHooks {
 		if !o.Settings.RunScript {
@@ -85,7 +93,7 @@ func addArgs(o CreateOptions, path string) []string {
 	if o.Existing {
 		return []string{"worktree", "add", path, o.Branch}
 	}
-	args := []string{"worktree", "add", "-b", o.Branch, path}
+	args := []string{"worktree", "add", "--no-track", "-b", o.Branch, path}
 	if o.Base != "" {
 		args = append(args, o.Base)
 	}

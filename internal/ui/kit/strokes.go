@@ -33,6 +33,7 @@ const (
 	StrokeChip
 	StrokeChipPins
 	FillChipDie
+	StrokeAsleep
 )
 
 type StrokeKey struct {
@@ -182,6 +183,23 @@ func (s *Strokes) Glyph(gtx layout.Context, shape StrokeShape, px int, width flo
 				p.Arc(rel, rel, 2*math.Pi)
 				p.Close()
 			}
+		}
+		return p.End()
+	})
+}
+
+func (s *Strokes) Zz(gtx layout.Context, px int, width float32, c color.NRGBA) {
+	s.Draw(gtx, StrokeKey{Shape: StrokeAsleep, Size: image.Pt(px, px), Width: width, Colour: c}, func(ops *op.Ops, k StrokeKey) clip.PathSpec {
+		u := float32(k.Size.X) / 8
+		pt := func(x, y float32) f32.Point { return f32.Pt(x*u, y*u) }
+		var p clip.Path
+		p.Begin(ops)
+		for _, z := range [][3]float32{{7.5, -4, 3}, {10.8, -6.9, 2.4}} {
+			x, y, w := z[0], z[1], z[2]
+			p.MoveTo(pt(x, y))
+			p.LineTo(pt(x+w, y))
+			p.LineTo(pt(x, y+w))
+			p.LineTo(pt(x+w, y+w))
 		}
 		return p.End()
 	})

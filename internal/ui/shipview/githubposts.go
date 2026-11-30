@@ -11,6 +11,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -28,6 +29,8 @@ type Post struct {
 	replyTo         string
 	ctx             core.PostContext
 	wt              core.ID
+	item            core.ApprovalItem
+	words           forge.Words
 	first           bool
 	tick            *widget.Clickable
 	off             bool
@@ -75,16 +78,26 @@ func (u *ShipView) postClick(id string) *widget.Clickable {
 	return c
 }
 
+func (p Post) ref() string {
+	if p.ctx.OnIssue {
+		return "#" + strconv.Itoa(p.number)
+	}
+	return p.words.Ref(p.number)
+}
+
 func postWords(p Post) (kind, place string, mono bool) {
 	switch {
 	case p.kind == core.KindReply:
-		return "Reply in thread", kit.CmpOr(p.ctx.Where(), "#"+strconv.Itoa(p.number)), p.ctx.Where() != ""
+		return "Reply in thread", kit.CmpOr(p.ctx.Where(), p.ref()), p.ctx.Where() != ""
 	case p.replyTo != "":
 		return "Reply to comment", p.ctx.AnswersAuthor, false
 	case p.ctx.OnIssue:
-		return "Comment on issue", "#" + strconv.Itoa(p.number), false
+		return "Comment on issue", p.ref(), false
 	}
-	return "Comment on PR", uiview.PostNumber(p.number), false
+	if p.number <= 0 {
+		return "Comment on " + p.words.Short, "", false
+	}
+	return "Comment on " + p.words.Short, p.ref(), false
 }
 
 func (u *ShipView) postRow(gtx layout.Context, p Post) layout.Dimensions {
@@ -266,7 +279,7 @@ func (u *ShipView) postAnswers(gtx layout.Context, p Post, st *PostState) layout
 			}))
 		}
 		if c.Answers == "" && len(c.Last) > 0 {
-			rows = append(rows, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, LastWords(len(c.Last))+" on #"+strconv.Itoa(p.number)).Layout))
+			rows = append(rows, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, LastWords(len(c.Last))+" on "+p.ref()).Layout))
 			for i, cm := range c.Last {
 				i, cm := i, cm
 				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -348,7 +361,7 @@ func postPreview(p Post) string {
 	case c.OnTitle != "":
 		return "no comments yet"
 	}
-	return "#" + strconv.Itoa(p.number) + " wasn't read when this was staged"
+	return p.ref() + " wasn't read when this was staged"
 }
 
 func postAnswersSection(k core.ApprovalKind) string {
@@ -358,17 +371,7 @@ func postAnswersSection(k core.ApprovalKind) string {
 	return "conversation"
 }
 
-func (u *ShipView) postsAs() string {
-	if u.Pulls() == nil {
-		return "as you on GitHub"
-	}
-	if login := u.Pulls().GitHubAuth().Login; login != "" {
-		return "as " + login + " on GitHub"
-	}
-	return "as you on GitHub, once you sign in"
-}
-
-func (u *ShipView) PostsHead(gtx layout.Context, id string, number int, c core.PostContext, wt core.ID, resolves bool, rows []string) layout.Dimensions {
+func (u *ShipView) PostsHead(gtx layout.Context, id string, number int, c core.PostContext, wt core.ID, on core.ApprovalItem, resolves bool, rows []string) layout.Dimensions {
 	open := u.postClick(id + ":open")
 	if open.Clicked(gtx) {
 		switch {
@@ -382,7 +385,15 @@ func (u *ShipView) PostsHead(gtx layout.Context, id string, number int, c core.P
 	if c.OnIssue {
 		icon = u.Icons().Todo
 	}
-	title := uiview.JoinNonEmpty(" ", uiview.PostNumber(number), c.OnTitle)
+	num := ""
+	switch {
+	case number > 0 && c.OnIssue:
+		num = "#" + strconv.Itoa(number)
+	case number > 0:
+		num = u.hostOfItem(on).Words.Ref(number)
+	}
+	title := uiview.JoinNonEmpty(" ", num, c.OnTitle)
+	as := u.postsAsOn(on)
 	note := c.OnRefs
 	if c.OnIssue {
 		note = "issue"
@@ -409,7 +420,7 @@ func (u *ShipView) PostsHead(gtx layout.Context, id string, number int, c core.P
 					}
 					return w(gtx)
 				}
-				noteW := func(gtx layout.Context) layout.Dimensions { return u.postsHeadNote(gtx, id, note, rows) }
+				noteW := func(gtx layout.Context) layout.Dimensions { return u.postsHeadNote(gtx, id, note, as, rows) }
 				if drawnWidth(gtx, titleW)+gtx.Dp(theme.PadSmall)+drawnWidth(gtx, noteW) <= gtx.Constraints.Max.X {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(titleW), kit.Hspace(theme.PadSmall), layout.Rigid(noteW))
@@ -443,7 +454,7 @@ func LastWords(n int) string {
 	return "The last " + kit.Plural(n, "comment", "comments")
 }
 
-func (u *ShipView) postsHeadNote(gtx layout.Context, id, note string, rows []string) layout.Dimensions {
+func (u *ShipView) postsHeadNote(gtx layout.Context, id, note, as string, rows []string) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if note == "" {
@@ -460,7 +471,7 @@ func (u *ShipView) postsHeadNote(gtx layout.Context, id, note string, rows []str
 			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · ").Layout(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.postsAs())
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, as)
 			l.MaxLines = 1
 			w := u.Area(id+":as", l.Layout)
 			for _, r := range rows {
@@ -510,7 +521,7 @@ func (u *ShipView) PostsBody(gtx layout.Context, id string, posts []Post) layout
 					ids[k] = posts[i].id
 				}
 				rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.PostsHead(gtx, id+":on:"+strconv.Itoa(first.number), first.number, first.ctx, first.wt, resolves, ids)
+					return u.PostsHead(gtx, id+":on:"+strconv.Itoa(first.number), first.number, first.ctx, first.wt, first.item, resolves, ids)
 				})}
 				for _, i := range g {
 					i := i

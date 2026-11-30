@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"syscall"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 const (
@@ -70,7 +72,7 @@ func serveForward(ln net.Listener, socket, fallback string) error {
 		if err != nil {
 			return err
 		}
-		go carry(c, socket, fallback)
+		crash.Go("forwarding a connection to bento", func() { carry(c, socket, fallback) })
 	}
 }
 
@@ -85,8 +87,8 @@ func carry(c net.Conn, socket, fallback string) {
 	}
 	defer up.Close()
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, c); closeWrite(up); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(c, up); closeWrite(c); done <- struct{}{} }()
+	crash.Go("forwarding to bento", func() { _, _ = io.Copy(up, c); closeWrite(up); done <- struct{}{} })
+	crash.Go("forwarding from bento", func() { _, _ = io.Copy(c, up); closeWrite(c); done <- struct{}{} })
 	<-done
 	<-done
 }

@@ -120,7 +120,7 @@ func (u *CodeView) ReviewOnCard(gtx layout.Context, card core.ApprovalCard, it c
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.PostsHead(gtx, id+":on:"+strconv.Itoa(n), n, ctx, wt, false, []string{id})
+						return u.PostsHead(gtx, id+":on:"+strconv.Itoa(n), n, ctx, wt, it, false, []string{id})
 					})
 				}),
 				layout.Rigid(kit.Hline(theme.BorderLight)),

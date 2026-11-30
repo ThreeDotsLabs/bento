@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -131,7 +132,7 @@ func (u *SettingsView) likeFileRow(gtx layout.Context, d SettingsDialog) layout.
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Start like the space.yml at").Layout),
 				kit.Hspace(8),
-				layout.Flexed(1, u.Field("field:new-space-like-file", "", &dr.likeFile, "~/src/shop/.bento/space.yml", false)),
+				layout.Flexed(1, u.PathFieldLabelled("field:new-space-like-file", "", &dr.likeFile, "~/src/shop/.bento/space.yml", uiview.PathOpts{Kind: filepick.File, Hidden: true, Title: "A space.yml to start like", Button: "Start Like This"})),
 				kit.Hspace(8),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.SmallButton(gtx, &dr.likeFileUse, "btn:new-space-like-file-use", "Use", false)
@@ -339,7 +340,7 @@ func (u *SettingsView) likeMenuLink(gtx layout.Context, d SettingsDialog, text s
 	m.Area.AbsolutePosition = true
 	return m.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		if text == "Start like…" {
-			return u.ButtonWith(gtx, &d.Draft().likeBtn, id, kit.ButtonPlain, kit.ButtonSmall, u.ButtonLabel(kit.ButtonSmall, "Start Like…"))
+			return u.ButtonWith(gtx, &d.Draft().likeBtn, id, kit.ButtonPlain, kit.ButtonRegular, u.ButtonLabel(kit.ButtonRegular, "Start Like…"))
 		}
 		return kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text+" ›").Layout)(gtx)
 	}, func() []menus.MenuItem { return u.likeItems(d) })
@@ -374,7 +375,7 @@ func (u *SettingsView) NewSpaceFootLinks(gtx layout.Context, d SettingsDialog) l
 	return layout.Inset{Right: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &d.Draft().customize, "btn:new-space-customize", "Customize…", false)
+				return u.Button(gtx, &d.Draft().customize, "btn:new-space-customize", "Customize…", false)
 			}),
 			kit.Hspace(8),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -18,6 +18,20 @@ func (u *Kit) MaterialList(gtx layout.Context, l *widget.List, n int, row layout
 	return dims
 }
 
+func (u *Kit) OverlayList(gtx layout.Context, l *widget.List, n int, row layout.ListElement) layout.Dimensions {
+	done := false
+	defer func() {
+		if !done {
+			RestartList(&l.List)
+		}
+	}()
+	ls := material.List(u.Th.Theme, l)
+	ls.AnchorStrategy = material.Overlay
+	dims := ls.Layout(gtx, n, row)
+	done = true
+	return dims
+}
+
 func RestartList(l *layout.List) {
 	*l = layout.List{
 		Axis:          l.Axis,

@@ -26,7 +26,7 @@ func (a *App) askConciergeProjectRead(ctx context.Context, call agent.MCPCall) [
 	key := conciergeFilePermitKey(call.SessionID, call.Tool, call.Input)
 	wait := make(chan core.MCPAskAnswered, 1)
 	if err := a.onLoop(ctx, func() {
-		st := a.State.Settings.Concierge
+		st, _ := a.State.ConciergeRuns()
 		if st.AgentKind() != core.AgentCodex || st.Files == core.FilesOff || call.SessionID == "" || call.SessionID != a.State.Concierge.SessionID {
 			immediate = agent.AskDeny("the Concierge cannot read these files in this session")
 			return

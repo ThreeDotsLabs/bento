@@ -51,9 +51,9 @@ func (u *UI) CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fi
 			u.StartCompare(src)
 		},
 	}, menus.Separator(), menus.MenuItem{
-		Id:     "commit-copy-sha",
-		Label:  "Copy SHA",
-		Hint:   u.Hint(keymap.EditCopy),
+		Id:    "commit-copy-sha",
+		Label: "Copy SHA",
+		Hint:  u.Hint(keymap.EditCopy), Of: keymap.EditCopy,
 		Action: func() { uiview.CopyText(gtx, c.OID) },
 	})
 	return items

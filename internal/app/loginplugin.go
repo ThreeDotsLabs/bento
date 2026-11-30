@@ -61,7 +61,11 @@ func (a *App) openLoginFor(now time.Time, paneID core.ID) {
 			Actions: []core.NoticeAction{{Label: "Open Accounts…", Cmd: core.OpenAccountsSettings{}}}}})
 		return
 	}
-	a.apply(now, core.SignInAgain{AccountID: acc.ID, Typed: true})
+	from := core.SignInFromAgentLogin
+	if paneID == core.CallerConcierge {
+		from = core.SignInFromConciergeLogin
+	}
+	a.apply(now, core.SignInAgain{AccountID: acc.ID, Typed: true, From: from})
 }
 
 func (a *App) paneAccount(paneID core.ID) (core.Account, bool) {

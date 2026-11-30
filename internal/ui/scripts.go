@@ -104,9 +104,9 @@ func (u *UI) ScriptRow(gtx layout.Context, p *settingsview.SpacePage, sc core.Sc
 	if sc.Name != "" {
 		label += " · " + sc.Name
 	}
-	src, word, file := spacesettings.Team, "space.yml", spacefile.Project
+	src, word, file := spacesettings.Team, spacesettings.Team.Pill(), spacefile.Project
 	if sc.Mine {
-		src, word, file = spacesettings.You, "space.local.yml", spacefile.Mine
+		src, word, file = spacesettings.You, spacesettings.You.Pill(), spacefile.Mine
 	}
 	path := filepath.Join(sp.Path, file.Rel())
 	head := "The team's, in " + spacefile.SharedName

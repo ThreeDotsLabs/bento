@@ -74,7 +74,7 @@ func (u *ShipView) ShipChangesOf(k uiview.HomeKind) *ShipChanges {
 }
 
 func (u *ShipView) shipTreeInOf(c *ShipCtx, sc *ShipChanges) shipTreeIn {
-	in := shipTreeIn{wt: c.Wt, card: c.Card, callee: c.Callee, changes: c.changes, loaded: c.loaded, commits: c.Card.ShipCommits(), spaces: u.State().Spaces}
+	in := shipTreeIn{wt: c.Wt, site: u.WordsOf(c.Wt.ID).Site, card: c.Card, callee: c.Callee, changes: c.changes, loaded: c.loaded, commits: c.Card.ShipCommits(), spaces: u.State().Spaces}
 	if c.hasAg {
 		in.agent = c.ag.Edited
 		if !core.IsShipCaller(c.Card.Caller) {
@@ -189,7 +189,7 @@ func (u *ShipView) shipChangesBody(gtx layout.Context, c *ShipCtx) layout.Dimens
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if sc.StepSel == shipOriginStep {
 				kit.Fill(gtx, theme.Bg)
-				return u.EmptyHint(gtx, stepNoFilesWords(sc.chosenRow(), sc.Ship.steps, c.Callee))
+				return u.EmptyHint(gtx, stepNoFilesWords(sc.chosenRow(), sc.Ship.steps, c.Callee, u.WordsOf(c.Wt.ID).Site))
 			}
 			if sc.StepSel == ShipReplyRow {
 				focus := sc.replyFocus
@@ -426,7 +426,7 @@ func (sc *ShipChanges) layoutFilesPane(u *ShipView, gtx layout.Context, c *ShipC
 				return v.layoutRow(u, gtx, c.Wt, v.Rows[i])
 			})
 		}
-		return u.layoutNoFiles(gtx, stepNoFilesWords(row, sc.Ship.steps, kit.CmpOr(c.Callee, "the agent")))
+		return u.layoutNoFiles(gtx, stepNoFilesWords(row, sc.Ship.steps, kit.CmpOr(c.Callee, "the agent"), u.WordsOf(c.Wt.ID).Site))
 	}
 	marks := sc.stepMarks(c)
 	var m stepRowMark
@@ -553,13 +553,13 @@ func (u *ShipView) shipCommitItems(wt core.Worktree, card core.ApprovalCard, cm 
 	if !card.Open() || cm.Pushed || cm.OID == "" {
 		return nil
 	}
-	items := []menus.MenuItem{{Id: "ship-reword", Label: "Reword…", Hint: u.Hint(keymap.ShipReword), Action: func() {
+	items := []menus.MenuItem{{Id: "ship-reword", Label: "Reword…", Hint: u.Hint(keymap.ShipReword), Of: keymap.ShipReword, Action: func() {
 		if reword != nil {
 			reword(cm.OID)
 		}
 	}}}
 	if cm.OID == newest {
-		items = append(items, menus.MenuItem{Id: "ship-undo-commit", Label: "Undo Commit", Hint: u.Hint(keymap.ShipUndoCommit), Action: func() {
+		items = append(items, menus.MenuItem{Id: "ship-undo-commit", Label: "Undo Commit", Hint: u.Hint(keymap.ShipUndoCommit), Of: keymap.ShipUndoCommit, Action: func() {
 			u.Sink().Push(core.UndoCommit{WorktreeID: wt.ID, OID: cm.OID})
 		}})
 	}

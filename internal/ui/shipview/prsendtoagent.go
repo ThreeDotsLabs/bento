@@ -79,7 +79,7 @@ func (u *ShipView) SendPRToAgent(wt core.Worktree) {
 
 func (u *ShipView) sendPRMenuItem(wt core.Worktree) menus.MenuItem {
 	from, why := u.prSendable(wt)
-	it := menus.MenuItem{Id: "worktree-send-pr", Label: u.PrSendWords(wt.ID, from, true), Hint: u.Hint(keymap.SendPRToAgent)}
+	it := menus.MenuItem{Id: "worktree-send-pr", Label: u.PrSendWords(wt.ID, from, true), Hint: u.Hint(keymap.SendPRToAgent), Of: keymap.SendPRToAgent}
 	if why != "" {
 		it.Disabled, it.Line = true, why
 		return it

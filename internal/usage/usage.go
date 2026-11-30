@@ -21,8 +21,13 @@ type Source interface {
 	Fetch(ctx context.Context) (core.UsageSnapshot, error)
 }
 
+type AccountSource interface {
+	FetchAs(ctx context.Context, creds Credentials) (core.UsageSnapshot, error)
+}
+
 var (
 	ErrUnauthorized  = errors.New("claude usage: token rejected, run claude to sign in again")
+	ErrForbidden     = errors.New("claude usage: the sign-in may not read usage")
 	ErrNoCredentials = errors.New("claude usage: no Claude Code login found")
 	ErrExpired       = errors.New("claude usage: Claude Code login expired, run claude to refresh it")
 )
@@ -45,6 +50,7 @@ type Fetcher struct {
 	BaseURL     string
 	Credentials func() (Credentials, error)
 	ClaudePath  string
+	Version     string
 	Now         func() time.Time
 
 	versionOnce sync.Once
@@ -66,6 +72,10 @@ func (f *Fetcher) Fetch(ctx context.Context) (core.UsageSnapshot, error) {
 	if err != nil {
 		return core.UsageSnapshot{}, err
 	}
+	return f.FetchAs(ctx, creds)
+}
+
+func (f *Fetcher) FetchAs(ctx context.Context, creds Credentials) (core.UsageSnapshot, error) {
 	now := f.Now()
 	if !creds.ExpiresAt.IsZero() && !now.Before(creds.ExpiresAt) {
 		return core.UsageSnapshot{}, ErrExpired
@@ -93,12 +103,10 @@ func (f *Fetcher) Fetch(ctx context.Context) (core.UsageSnapshot, error) {
 		return core.UsageSnapshot{}, ErrUnauthorized
 	case http.StatusTooManyRequests:
 		return core.UsageSnapshot{}, &RateLimited{RetryAfter: retryAfter(resp.Header.Get("Retry-After"), now)}
+	case http.StatusForbidden:
+		return core.UsageSnapshot{}, fmt.Errorf("%w: HTTP 403 %s", ErrForbidden, shortBody(body))
 	default:
-		msg := strings.TrimSpace(string(body))
-		if len(msg) > 200 {
-			msg = msg[:200] + "…"
-		}
-		return core.UsageSnapshot{}, fmt.Errorf("claude usage: HTTP %d %s", resp.StatusCode, msg)
+		return core.UsageSnapshot{}, fmt.Errorf("claude usage: HTTP %d %s", resp.StatusCode, shortBody(body))
 	}
 	snap, err := Parse(body)
 	if err != nil {
@@ -107,6 +115,14 @@ func (f *Fetcher) Fetch(ctx context.Context) (core.UsageSnapshot, error) {
 	snap.At = now
 	snap.Plan = creds.Plan()
 	return snap, nil
+}
+
+func shortBody(body []byte) string {
+	msg := strings.TrimSpace(string(body))
+	if len(msg) > 200 {
+		msg = msg[:200] + "…"
+	}
+	return msg
 }
 
 func retryAfter(h string, now time.Time) time.Time {
@@ -123,6 +139,10 @@ func retryAfter(h string, now time.Time) time.Time {
 func (f *Fetcher) claudeVersion() string {
 	f.versionOnce.Do(func() {
 		f.version = fallbackVersion
+		if f.Version != "" {
+			f.version = f.Version
+			return
+		}
 		path := f.ClaudePath
 		if path == "" {
 			path = "claude"

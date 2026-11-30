@@ -204,8 +204,15 @@ func (u *UI) WorktreeAgent(wt core.ID) (core.Agent, bool) {
 	return core.Agent{}, false
 }
 
-func labelMergeAgent(agent string) string { return "Merge with " + agent + "…" }
-func labelFetch(f core.Freshness) string  { return "Fetch " + fetchedRef(f) }
+func labelMergeAgent(agent string) string  { return "Merge with " + agent + "…" }
+func labelRebaseAgent(agent string) string { return "Rebase with " + agent + "…" }
+func labelFetch(f core.Freshness) string   { return "Fetch " + fetchedRef(f) }
+
+func diverged(f core.Freshness) bool { return f.IsBase && f.Ahead > 0 && f.Behind > 0 }
+
+func pullCantLine(f core.Freshness, branch string) string {
+	return branch + " has " + kit.Plural(f.Ahead, "commit", "commits") + " of its own: Pull can't fast-forward"
+}
 
 func fetchedRef(f core.Freshness) string {
 	if f.Base == "" {
@@ -230,27 +237,35 @@ func (u *UI) AskRebase(ag core.Agent, wt core.Worktree, ref string) {
 	})
 }
 
-func (u *UI) mergeWithAgent(sp core.Space, wt core.Worktree, ref string) {
+func (u *UI) mergeWithAgent(sp core.Space, wt core.Worktree, ref string, rebase bool) {
 	name, _ := u.SpaceAgent(sp)
+	title, action := "Merge "+ref+" into "+wt.Branch+" with "+name, "Start Merge"
+	if rebase {
+		title, action = "Rebase "+wt.Branch+" onto "+ref+" with "+name, "Start Rebase"
+	}
 	u.OpenConfirm(uiview.ConfirmSpec{
-		Title: "Merge " + ref + " into " + wt.Branch + " with " + name,
+		Title: title,
 		Message: "bento fetches " + ref + ", then opens a new " + name + " tab in " + wt.Branch + " with this task. " +
 			"When " + ref + " has nothing new, no tab opens. You can change the task in Settings › Worktrees.",
 		Quote:  "The task " + name + " gets",
-		Quoted: u.state.Settings.Freshness.MergeAgentPromptFor(ref, wt.Branch),
-		Action: "Start Merge",
+		Quoted: u.state.Settings.Freshness.AgentPromptFor(rebase, ref, wt.Branch),
+		Action: action,
 		Safe:   true,
-		Cmd:    core.MergeWithAgent{WorktreeID: wt.ID},
+		Cmd:    core.MergeWithAgent{WorktreeID: wt.ID, Rebase: rebase},
 	})
 }
 
-func (u *UI) mergeAgentItem(sp core.Space, wt core.Worktree, ref, why string) (menus.MenuItem, bool) {
+func (u *UI) mergeAgentItem(sp core.Space, wt core.Worktree, ref, why string, rebase bool) (menus.MenuItem, bool) {
 	if wt.Branch == "" || wt.Branch == "HEAD" {
 		return menus.MenuItem{}, false
 	}
 	word, _ := u.SpaceAgent(sp)
-	item := menus.MenuItem{Id: "fresh-merge-agent", Label: labelMergeAgent(word) + why, Disabled: why != "", Action: func() {
-		u.mergeWithAgent(sp, wt, ref)
+	id, label := "fresh-merge-agent", labelMergeAgent(word)
+	if rebase {
+		id, label = "fresh-rebase-agent", labelRebaseAgent(word)
+	}
+	item := menus.MenuItem{Id: id, Label: label + why, Disabled: why != "", Action: func() {
+		u.mergeWithAgent(sp, wt, ref, rebase)
 	}}
 	if why == "" && !sandboxCommits(sp.Sandbox) {
 		item.Disabled, item.Hint = true, "the sandbox can't commit"
@@ -278,15 +293,26 @@ func (u *UI) freshMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem {
 	}
 	var sub []menus.MenuItem
 	if f.IsBase {
-		sub = append(sub, menus.MenuItem{Id: "fresh-pull", Label: windowview.LabelPullBase + why, Hint: u.Hint(keymap.UpdatePull), Disabled: busy, Action: func() {
+		pull := menus.MenuItem{Id: "fresh-pull", Label: windowview.LabelPullBase + why, Hint: u.Hint(keymap.UpdatePull), Of: keymap.UpdatePull, Disabled: busy, Action: func() {
 			u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdatePull})
-		}})
+		}}
+		if diverged(f) {
+			pull.Disabled, pull.Line = true, pullCantLine(f, wt.Branch)
+			sub = append(sub, pull, menus.Separator())
+			for _, rebase := range []bool{false, true} {
+				if item, ok := u.mergeAgentItem(sp, wt, ref, why, rebase); ok {
+					sub = append(sub, item)
+				}
+			}
+		} else {
+			sub = append(sub, pull)
+		}
 	} else {
 		sub = append(sub,
-			menus.MenuItem{Id: "fresh-rebase", Label: windowview.LabelRebase + why, Hint: u.Hint(keymap.UpdateRebase), Disabled: busy, Action: func() {
+			menus.MenuItem{Id: "fresh-rebase", Label: windowview.LabelRebase + why, Hint: u.Hint(keymap.UpdateRebase), Of: keymap.UpdateRebase, Disabled: busy, Action: func() {
 				u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateRebase})
 			}},
-			menus.MenuItem{Id: "fresh-merge", Label: windowview.LabelMerge + why, Hint: u.Hint(keymap.UpdateMerge), Disabled: busy, Action: func() {
+			menus.MenuItem{Id: "fresh-merge", Label: windowview.LabelMerge + why, Hint: u.Hint(keymap.UpdateMerge), Of: keymap.UpdateMerge, Disabled: busy, Action: func() {
 				u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateMerge})
 			}},
 		)
@@ -296,7 +322,7 @@ func (u *UI) freshMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem {
 				u.AskRebase(ag, wt, ref)
 			}})
 		}
-		if item, ok := u.mergeAgentItem(sp, wt, ref, why); ok {
+		if item, ok := u.mergeAgentItem(sp, wt, ref, why, false); ok {
 			agents = append(agents, item)
 		}
 		if len(agents) > 0 {
@@ -305,12 +331,12 @@ func (u *UI) freshMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem {
 	}
 	items := []menus.MenuItem{{Id: "fresh-update", Label: windowview.LabelUpdateFrom(ref), Sub: sub}}
 	if !f.IsBase && wt.Branch != "" && wt.Branch != "HEAD" {
-		items = append(items, menus.MenuItem{Id: "fresh-pull-branch", Label: "Pull origin/" + wt.Branch + why, Hint: u.Hint(keymap.PullBranch), Disabled: busy, Action: func() {
+		items = append(items, menus.MenuItem{Id: "fresh-pull-branch", Label: "Pull origin/" + wt.Branch + why, Hint: u.Hint(keymap.PullBranch), Of: keymap.PullBranch, Disabled: busy, Action: func() {
 			u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdatePullBranch})
 		}})
 	}
 	return append(items,
-		menus.MenuItem{Id: "fresh-fetch", Label: labelFetch(f), Hint: u.Hint(keymap.FetchMain), Action: func() { u.sink.Push(core.FetchMain{SpaceID: sp.ID}) }})
+		menus.MenuItem{Id: "fresh-fetch", Label: labelFetch(f), Hint: u.Hint(keymap.FetchMain), Of: keymap.FetchMain, Action: func() { u.sink.Push(core.FetchMain{SpaceID: sp.ID}) }})
 }
 
 func (u *UI) freshLines(f core.Freshness, now time.Time) []kit.TipLine {
@@ -414,7 +440,10 @@ func (u *UI) FreshCard(gtx layout.Context, sp core.Space, wt core.Worktree, f co
 		u.AskRebase(ag, wt, ref)
 	}
 	if links.MergeAgent.Clicked(gtx) {
-		u.mergeWithAgent(sp, wt, ref)
+		u.mergeWithAgent(sp, wt, ref, false)
+	}
+	if links.RebaseAgent.Clicked(gtx) {
+		u.mergeWithAgent(sp, wt, ref, true)
 	}
 	type act struct {
 		c    *widget.Clickable
@@ -427,6 +456,16 @@ func (u *UI) FreshCard(gtx layout.Context, sp core.Space, wt core.Worktree, f co
 	switch {
 	case state == core.FreshMerged && len(sp.Worktrees) > 1:
 		acts = append(acts, act{&links.Remove, "remove", "Remove Worktree"})
+	case state == core.FreshBehind && diverged(f) && !busy:
+		for _, rebase := range []bool{false, true} {
+			if item, ok := u.mergeAgentItem(sp, wt, ref, "", rebase); ok && !item.Disabled {
+				c, id := &links.MergeAgent, "merge-agent"
+				if rebase {
+					c, id = &links.RebaseAgent, "rebase-agent"
+				}
+				acts = append(acts, act{c, id, item.Label})
+			}
+		}
 	case state == core.FreshBehind && f.IsBase && !busy:
 		acts = append(acts, act{&links.Pull, "pull", windowview.LabelPullBase})
 	case state == core.FreshBehind && !busy:
@@ -434,7 +473,7 @@ func (u *UI) FreshCard(gtx layout.Context, sp core.Space, wt core.Worktree, f co
 		if hasAgent {
 			acts = append(acts, act{&links.Ask, "ask", windowview.LabelAskRebase(ag.Name)})
 		}
-		if item, ok := u.mergeAgentItem(sp, wt, ref, ""); ok && !item.Disabled {
+		if item, ok := u.mergeAgentItem(sp, wt, ref, "", false); ok && !item.Disabled {
 			acts = append(acts, act{&links.MergeAgent, "merge-agent", item.Label})
 		}
 	case state == core.FreshBehind && hasAgent:

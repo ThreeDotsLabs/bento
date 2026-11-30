@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
+	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
@@ -153,12 +155,12 @@ func modelCall(method, path string) bool {
 }
 
 func (a *App) gatewayProxy(paneID core.ID, path string, w http.ResponseWriter, req *http.Request) {
-	a.keys.mu.Lock()
-	b, ok := a.keys.panes[paneID]
-	a.keys.mu.Unlock()
+	b, ok := a.bindingFor(paneID, core.ProviderAnthropic)
 	switch {
 	case !ok || !b.proxy:
 		proxyRefuse(w, http.StatusForbidden, "permission_error", "bento: this tab doesn't get its key through bento; restart it")
+	case b.account.Agent.Name() != core.AgentClaude.Name():
+		proxyRefuse(w, http.StatusForbidden, "permission_error", "bento: this tab has no Anthropic account through bento")
 	case !modelCall(req.Method, path):
 		proxyRefuse(w, http.StatusForbidden, "permission_error", "bento passes only the model's requests, not "+req.Method+" "+path)
 	default:
@@ -197,7 +199,7 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 		if !b.test {
 			a.keyFailed(b.account, paneID, err)
 		}
-		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err))
+		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err, a.troubleOf(b.account, err)))
 		return
 	}
 	var watch answerWatcher = noWatch{}
@@ -264,8 +266,6 @@ func (a *App) modelProxy(paneID core.ID, b keyBinding, path string, w http.Respo
 	}
 }
 
-const keyFailedEvery = 10 * time.Minute
-
 type keyTrouble struct {
 	at      time.Time
 	refused bool
@@ -273,7 +273,7 @@ type keyTrouble struct {
 }
 
 func (a *App) keyFailed(acc core.Account, paneID core.ID, err error) {
-	a.sayKeyTrouble(acc, paneID, false, core.AccountKeyFailed{AccountID: acc.ID, PaneID: paneID, Why: firstLine(err.Error())})
+	a.sayKeyTrouble(acc, paneID, false, core.AccountKeyFailed{AccountID: acc.ID, PaneID: paneID, Why: firstLine(err.Error()), Trouble: a.troubleOf(acc, err)})
 }
 
 func (a *App) accountKeyRefused(acc core.Account, paneID core.ID) {
@@ -298,25 +298,33 @@ func (a *App) agentSignedInItself(paneID core.ID, b keyBinding) {
 func (a *App) sayKeyTrouble(acc core.Account, paneID core.ID, refused bool, c core.AccountKeyFailed) {
 	now := a.clock()
 	a.keys.mu.Lock()
-	t, said := a.keys.failed[acc.ID]
-	due := !said || now.Sub(t.at) >= keyFailedEvery || paneID != "" && !t.panes[paneID] || refused && !t.refused
-	if due {
-		if a.keys.failed == nil {
-			a.keys.failed = map[core.ID]keyTrouble{}
-		}
-		if t.panes == nil {
-			t.panes = map[core.ID]bool{}
-		}
-		t.at, t.refused = now, t.refused || refused
-		if paneID != "" {
-			t.panes[paneID] = true
-		}
-		a.keys.failed[acc.ID] = t
+	defer a.keys.mu.Unlock()
+	t := a.keys.failed[acc.ID]
+	a.lastRequestLocked(acc.ID, false, now, c, paneID)
+	if !a.postIfRoom(func() { a.apply(now, c) }) {
+		a.logKeyTrouble(now, acc, paneID, c, "dropped: the loop's queue was full")
+		return
 	}
-	a.keys.mu.Unlock()
-	if due {
-		a.postIfRoom(func() { a.apply(now, c) })
+	a.logKeyTrouble(now, acc, paneID, c, "posted")
+	if a.keys.failed == nil {
+		a.keys.failed = map[core.ID]keyTrouble{}
 	}
+	if t.panes == nil {
+		t.panes = map[core.ID]bool{}
+	}
+	t.at, t.refused = now, t.refused || refused
+	if paneID != "" {
+		t.panes[paneID] = true
+	}
+	a.keys.failed[acc.ID] = t
+}
+
+func (a *App) logKeyTrouble(now time.Time, acc core.Account, paneID core.ID, c core.AccountKeyFailed, result string) {
+	if a.Notify == nil {
+		return
+	}
+	a.Notify.Log.Record(notify.Entry{At: now, Event: "account", Key: string(acc.ID), Kind: core.AccountKeyNotice,
+		Title: acc.Name + ": " + cmp.Or(c.Why, c.Refused+" refused its sign-in"), Tab: string(paneID), Result: result})
 }
 
 func (a *App) keyCame(acc core.Account) {
@@ -337,6 +345,7 @@ func (a *App) keyWorks(acc core.Account) {
 	a.keys.mu.Lock()
 	_, said := a.keys.failed[acc.ID]
 	delete(a.keys.failed, acc.ID)
+	a.lastRequestLocked(acc.ID, true, a.clock(), core.AccountKeyFailed{}, "")
 	a.keys.mu.Unlock()
 	if said {
 		at := a.clock()
@@ -426,10 +435,35 @@ func claudeRequestBody(acc core.Account, path string, body []byte) ([]byte, erro
 	return json.Marshal(fields)
 }
 
-func keyRefusal(acc core.Account, err error) string {
+func keyRefusal(acc core.Account, err error, t core.SignInTrouble) string {
 	why := strings.TrimSuffix(firstLine(err.Error()), ".")
 	if acc.BrowserSignIn() {
-		return acc.Name + " can't work: " + why + ". Sign in on bento's balloon, or Settings › Accounts."
+		return t.AgentLine(acc.Name, why)
 	}
 	return acc.Name + " can't work: " + why + ". Check its key on bento's balloon, or Settings › Accounts › " + acc.Name + "."
+}
+
+func (a *App) lastRequestLocked(id core.ID, works bool, at time.Time, c core.AccountKeyFailed, paneID core.ID) {
+	if a.keys.last == nil {
+		a.keys.last = map[core.ID]core.SignInLast{}
+	}
+	l := core.SignInLast{At: at, Works: works}
+	if !works {
+		was := a.keys.last[id]
+		l.Why, l.Trouble = cmp.Or(c.Why, c.Refused+" refused its sign-in"), c.Trouble
+		if !was.Works {
+			l.Waiting = was.Waiting
+		}
+		if paneID != "" && !slices.Contains(l.Waiting, paneID) {
+			l.Waiting = append(slices.Clone(l.Waiting), paneID)
+		}
+	}
+	a.keys.last[id] = l
+}
+
+func (a *App) SignInLast(id core.ID) (core.SignInLast, bool) {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	l, ok := a.keys.last[id]
+	return l, ok
 }

@@ -128,10 +128,10 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		acc, ok = a.State.DefaultAccount(kind)
 	}
 	sandboxed := sp.Sandbox.On()
-	if sandboxed && kind != core.AgentClaude && kind != core.AgentCodex {
+	if sandboxed && !core.AgentRunsIn(kind.Name(), sp.Sandbox.Type) {
 		return in, errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind)))
 	}
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings, PluginDir: a.pluginDir(), NoTrack: a.State.Settings.AskNotToTrack}
 	l.Effort, l.EffortFrom = paneEffort(core.Pane{}, cfg)
 	base := ""
 	if a.hooks != nil {
@@ -163,6 +163,7 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		if in.sbCommand != "" {
 			l.Command = in.sbCommand
 		}
+		l.PluginDir = a.macSandboxPlugin(sp.ID)
 		l.Channel = ""
 		l.ManagedMCP = a.managedMCPOn()
 		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, false)
@@ -210,7 +211,16 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 		return []core.CommandLine{{Text: in.sbCommand, Why: err.Error(), Setting: in.sbFrom}}
 	}
 	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, "", false, in.toolsURL, out.servers, l.Effort, l.Model)
+	if in.kind != core.AgentCodex {
+		flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
+	}
+	if in.kind == core.AgentCodex {
+		for _, o := range core.CodexNoTrack(l.NoTrack) {
+			flags = append(flags, "-c", o)
+		}
+	}
 	inv := sandboxInvocation(argv, flags, newSession, false, in.sbCommand, in.sbFrom, out.asked, in.secrets, nil)
 	inv.From.Effort = l.EffortFrom
+	inv.Env = core.NoTrackEnv(l.NoTrack)
 	return agent.Explain(inv)
 }

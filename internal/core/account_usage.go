@@ -37,12 +37,20 @@ type AccountMeter struct {
 	Out            map[string]time.Time `json:"out,omitempty"`
 	Today          APIDay               `json:"today,omitzero"`
 	LifetimeTokens *int64               `json:"lifetimeTokens,omitempty"`
+	Breakdown      []UsageRow           `json:"breakdown,omitempty"`
+	BreakdownAt    time.Time            `json:"breakdownAt,omitzero"`
+	BreakdownWeek  UsageLimit           `json:"breakdownWeek,omitzero"`
 }
 
 func (s *State) AccountMeter(id ID) AccountMeter {
 	m := s.AccountUsage[id]
-	if id == TerminalAccountID(AgentClaude) && !s.Usage.Snapshot.At.IsZero() {
-		m.Limits, m.At = s.Usage.Snapshot.Limits, s.Usage.Snapshot.At
+	if sn := s.Usage.Snapshot; id == TerminalAccountID(AgentClaude) && !sn.At.IsZero() {
+		m.Limits, m.At = sn.Limits, sn.At
+		m.Breakdown, m.BreakdownAt, m.BreakdownWeek = nil, time.Time{}, UsageLimit{}
+		if len(sn.Breakdown) > 0 {
+			m.Breakdown, m.BreakdownAt = sn.Breakdown, sn.At
+			m.BreakdownWeek, _ = sn.Limit("weekly_all")
+		}
 	}
 	return m
 }
@@ -102,6 +110,9 @@ func (s *State) PaneAccount(paneID ID) (Account, bool) {
 	if !ok {
 		return Account{}, false
 	}
+	if s.OpencodePane(paneID) {
+		return s.opencodePaneAccount(paneID, p)
+	}
 	if p.AccountRan != "" {
 		if a, ok := s.Account(p.AccountRan); ok {
 			return a, true
@@ -145,6 +156,8 @@ type ReportAccountUsage struct {
 	Credits        *UsageCredits
 	AccountID      ID
 	Limits         []UsageLimit
+	Breakdown      []UsageRow
+	FromEndpoint   bool
 	At             time.Time
 	LifetimeTokens *int64
 }
@@ -157,8 +170,14 @@ type AccountRanOut struct {
 type RestartOnAccount struct {
 	PaneIDs   []ID
 	AccountID ID
+	From      ChoiceFrom
 	Now       []ID
 	Quiet     bool
+}
+
+type AgentMovedToAccount struct {
+	PaneID ID
+	From   ChoiceFrom
 }
 
 type CancelAccountRestart struct{ PaneID ID }
@@ -189,18 +208,41 @@ func (a *applier) reportAccountUsage(c ReportAccountUsage, own bool) error {
 	if at.IsZero() {
 		at = a.now
 	}
+	split := m.surfaces()
+	gone := c.FromEndpoint && len(c.Breakdown) == 0 && len(m.Breakdown) > 0
+	if gone {
+		split = usageSurfaces{}
+	}
+	if len(c.Breakdown) > 0 {
+		split = usageSurfaces{rows: slices.Clone(c.Breakdown), at: at, came: true}
+		split.week, _ = limitOf(c.Limits, "weekly_all")
+	}
 	a.s.noteLimitsRead(c.AccountID, c.Limits, at)
 	limits := meterReading(m.Limits, c.Limits, at, own)
 	if len(c.Limits) == 0 {
 		limits = m.Limits
 	}
-	a.accountUsageRead(c, m.Limits, limits, at)
-	if slices.Equal(m.Limits, limits) && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil {
+	a.accountUsageRead(c, m.Limits, limits, split, at)
+	if slices.Equal(m.Limits, limits) && c.LifetimeTokens == nil && c.Plan == "" && c.Credits == nil && !split.came && !gone {
 		return nil
 	}
+	first := a.s.Usage.firstSplit(c.AccountID, limits, m.surfaces(), split)
+	if first {
+		a.s.Usage.placeFirstSplit(c.AccountID, limits, split)
+	}
 	if len(c.Limits) > 0 {
-		a.s.Usage.attribute(a.s, c.AccountID, m.Limits, limits, at)
+		a.s.Usage.attribute(a.s, c.AccountID, m.Limits, limits, split, at)
 		m.Limits = limits
+	}
+	if split.came {
+		if !first {
+			a.s.Usage.fitSurfaces(a.s, c.AccountID, limits, split)
+		}
+		m.Breakdown, m.BreakdownAt, m.BreakdownWeek = split.rows, split.at, split.week
+	}
+	if gone {
+		a.s.Usage.splitGone(c.AccountID, limits)
+		m.Breakdown, m.BreakdownAt, m.BreakdownWeek = nil, time.Time{}, UsageLimit{}
 	}
 	m.At = at
 	if c.Plan != "" {
@@ -262,7 +304,7 @@ func (a *applier) applyAccountUsage(cmd Command) error {
 		if p == nil || p.AccountNext == "" {
 			return nil
 		}
-		p.AccountNext = ""
+		p.AccountNext, p.AccountNextFrom = "", ChoiceFromOther
 		a.emit(PaneAccountChanged{PaneID: c.PaneID})
 		return nil
 	case AccountRefused:
@@ -420,14 +462,14 @@ func (a *applier) switchNewAgents(c SwitchNewAgents) error {
 			verb = "still wait"
 		}
 		n.Body = joinNames(names) + " " + verb + " on " + from.Name + ". They can go on with " + to.Name + " only by a restart."
-		move := NoticeAction{Label: "Restart Them on " + to.Name, Cmd: RestartOnAccount{PaneIDs: panes, AccountID: c.To}, Plain: true}
+		move := NoticeAction{Label: "Restart Them on " + to.Name, Cmd: RestartOnAccount{PaneIDs: panes, AccountID: c.To, From: ChoiceFromMoveThem}, Plain: true}
 		if a.s.AllMoveAtOnce(panes, to) {
 			n.Body = joinNames(names) + " " + verb + " on " + from.Name + ". They can move to " + to.Name + " without a restart."
-			move = NoticeAction{Label: "Move Them to " + to.Name, Cmd: RestartOnAccount{PaneIDs: panes, AccountID: c.To}, Plain: true}
+			move = NoticeAction{Label: "Move Them to " + to.Name, Cmd: RestartOnAccount{PaneIDs: panes, AccountID: c.To, From: ChoiceFromMoveThem}, Plain: true}
 		}
 		n.Actions = append(n.Actions, move)
 	}
-	n.Actions = append(n.Actions, NoticeAction{Label: "Undo", Cmd: SetDefaultAccount{Agent: c.Agent, ID: c.From}, Plain: true})
+	n.Actions = append(n.Actions, NoticeAction{Label: "Undo", Cmd: SetDefaultAccount{Agent: c.Agent, ID: c.From, From: ChoiceFromBalloon}, Plain: true})
 	return a.apply(AddNotice{Notice: n})
 }
 
@@ -463,7 +505,7 @@ func (a *applier) accountBack(c AccountBack) error {
 		Title: a.s.AgentTypeName(acc.Agent) + " · " + acc.Name + " is back", Info: true, Kind: AccountSwitchNotice,
 		Body: "Its " + limitWords(c.Limit) + " limit reset. New agents still use " + def.Name + ".",
 		Actions: []NoticeAction{
-			{Label: "Use " + acc.Name + " Again", Cmd: SetDefaultAccount{Agent: acc.Agent, ID: acc.ID}},
+			{Label: "Use " + acc.Name + " Again", Cmd: SetDefaultAccount{Agent: acc.Agent, ID: acc.ID, From: ChoiceFromBalloon}},
 			{Label: "Stay", Cmd: NotNow{}, Plain: true},
 		},
 	}})
@@ -491,21 +533,27 @@ func (a *applier) restartOnAccount(c RestartOnAccount) error {
 	for _, id := range c.PaneIDs {
 		p := a.s.pane(id)
 		ag := a.s.agentByPane(id)
+		asked := c.From
+		if p.AccountNext == to.ID && p.AccountNextFrom != ChoiceFromOther {
+			asked = p.AccountNextFrom
+		}
 		if a.s.MovesAtOnce(id, to) {
 			from = p.AccountRan
 			froms[from] = true
 			moved, movedIDs = append(moved, a.s.agentTitle(ag)), append(movedIDs, id)
 			a.moveAtOnce(p, to.ID)
+			a.movedAsked(id, asked, c.Quiet)
 			continue
 		}
 		if (ag.Status == Working || ag.Status == Blocked) && !slices.Contains(c.Now, id) {
-			p.AccountNext = to.ID
+			p.AccountNext, p.AccountNextFrom = to.ID, asked
 			a.emit(PaneAccountChanged{PaneID: id})
 			waits, waiting = append(waits, a.s.agentTitle(ag)), append(waiting, id)
 			continue
 		}
 		now = append(now, a.s.agentTitle(ag))
 		a.switchPane(p, to.ID)
+		a.movedAsked(id, asked, c.Quiet)
 	}
 	if c.Quiet {
 		return nil
@@ -610,9 +658,15 @@ func (s *State) AllMoveAtOnce(paneIDs []ID, to Account) bool {
 	return len(paneIDs) > 0
 }
 
+func (a *applier) movedAsked(paneID ID, from ChoiceFrom, quiet bool) {
+	if !quiet {
+		a.emit(AgentMovedToAccount{PaneID: paneID, From: from})
+	}
+}
+
 func (a *applier) moveAtOnce(p *Pane, to ID) {
 	p.AccountFrom = p.AccountRan
-	p.AccountPick, p.AccountRan, p.AccountNext = a.s.pickFor(p, to), to, ""
+	p.AccountPick, p.AccountRan, p.AccountNext, p.AccountNextFrom = a.s.pickFor(p, to), to, "", ChoiceFromOther
 	p.MovedAtOnce = true
 	a.emit(PaneAccountChanged{PaneID: p.ID})
 	a.emit(PaneKeyMoved{PaneID: p.ID})
@@ -626,7 +680,7 @@ func (a *applier) switchPane(p *Pane, to ID) {
 	if p.AccountRan != to {
 		p.AccountFrom = p.AccountRan
 	}
-	p.AccountPick, p.AccountNext = a.s.pickFor(p, to), ""
+	p.AccountPick, p.AccountNext, p.AccountNextFrom = a.s.pickFor(p, to), "", ChoiceFromOther
 	a.emit(PaneAccountChanged{PaneID: p.ID})
 	if ag := a.s.agentByPane(p.ID); ag != nil {
 		a.setStatus(ag, Idle)
@@ -646,8 +700,9 @@ func (a *applier) accountTurnEnded(ag *Agent, from, to Status) {
 		p.AccountFrom = ""
 	}
 	if p.AccountNext != "" && (from == Working || from == Blocked) {
-		to := p.AccountNext
+		to, asked := p.AccountNext, p.AccountNextFrom
 		a.switchPane(p, to)
+		a.movedAsked(p.ID, asked, false)
 		if acc, ok := a.s.Account(to); ok {
 			a.movedNotice(p.ID, acc, false)
 		}
@@ -720,6 +775,7 @@ type AccountKeyFailed struct {
 	PaneID    ID
 	Refused   string
 	Own       bool
+	Trouble   SignInTrouble
 }
 
 type AccountKeyCame struct{ AccountID ID }
@@ -743,11 +799,7 @@ func (a *applier) accountKeyFailed(c AccountKeyFailed) error {
 	}
 	n.Title, n.Body = a.s.keyBalloonWords(acc, c, n.PaneIDs)
 	if acc.BrowserSignIn() {
-		n.Actions = []NoticeAction{
-			{Label: "Sign In Again…", Cmd: SignInAgain{AccountID: acc.ID}},
-			{Label: "Not Now", Cmd: NotNow{}, Plain: true},
-			{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, InDots: true},
-		}
+		n.Actions = signInBalloonActions(acc, c.Trouble)
 	} else {
 		n.Actions = []NoticeAction{
 			{Label: "Test Again", Cmd: TestAccountAgain{AccountID: acc.ID}},
@@ -764,15 +816,43 @@ func (a *applier) accountKeyFailed(c AccountKeyFailed) error {
 	return nil
 }
 
+func signInBalloonActions(acc Account, t SignInTrouble) []NoticeAction {
+	accounts := NoticeAction{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}, InDots: true}
+	notNow := NoticeAction{Label: "Not Now", Cmd: NotNow{}, Plain: true}
+	again := NoticeAction{Label: "Sign In Again…", Cmd: SignInAgain{AccountID: acc.ID, From: SignInFromBalloon}}
+	switch {
+	case t.TryAgain():
+		again.Plain = true
+		return []NoticeAction{{Label: "Try Again", Cmd: ReadSignInAgain{AccountID: acc.ID}}, again, notNow, accounts}
+	case t.NotReached():
+		return []NoticeAction{{Label: "Open Accounts…", Cmd: OpenAccountsSettings{}}, notNow}
+	case t.Missing:
+		again.Label = "Sign In…"
+	}
+	return []NoticeAction{again, notNow, accounts}
+}
+
+type ReadSignInAgain struct{ AccountID ID }
+
+func (ReadSignInAgain) isCommand() {}
+
+type SignInReadAsked struct{ AccountID ID }
+
+func (SignInReadAsked) isEvent() {}
+
 func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (title, body string) {
 	browser := acc.BrowserSignIn()
 	switch {
 	case c.Own:
 		title = acc.Name + " signs in through bento"
+	case browser && c.Trouble.Renewal != "":
+		title = "bento couldn't renew " + acc.Name + ": " + strings.TrimSuffix(c.Trouble.Renewal, ".")
 	case browser && c.Refused != "":
 		title = acc.Name + " can't work: " + c.Refused + " refused its sign-in"
+	case browser && !c.Trouble.ReadAgainAt.IsZero() && c.Trouble.Keychain == KeychainLocked:
+		title = acc.Name + " can't work: the login Keychain is still locked"
 	case browser:
-		title = acc.Name + " can't work: " + strings.TrimSuffix(cmp.Or(c.Why, "its sign-in didn't come"), ".")
+		title = acc.Name + " can't work: " + strings.TrimSuffix(c.Trouble.RefusedWhy(cmp.Or(c.Why, "its sign-in didn't come")), ".")
 	case c.Refused != "":
 		title = acc.Name + "'s key was refused"
 	default:
@@ -813,6 +893,14 @@ func (s *State) keyBalloonWords(acc Account, c AccountKeyFailed, panes []ID) (ti
 			refused = w + "'s request was refused."
 		default:
 			refused = "Requests of " + andList(who) + " were refused."
+		}
+		switch t := c.Trouble; {
+		case !t.ReadAgainAt.IsZero() && t.TryAgain():
+			return title, "bento read again at " + t.ReadAgainAt.Local().Format("15:04:05") + ". " + t.Step()
+		case t.Step() != "":
+			return title, refused + " " + t.Step()
+		case t.Renewal != "" && !t.RenewAgain.IsZero():
+			return title, refused + " bento tries to renew it again on the next request after " + ClockOf(t.RenewAgain) + "."
 		}
 		return title, refused + " Sign in through bento: your sign-in stays out of sandboxes, and accounts switch in one click."
 	}
@@ -876,6 +964,7 @@ func (s *State) UsageInView(fallback ...AgentKind) (acc Account, us Usage, named
 	if ag, ok := s.AgentInView(); ok {
 		if a, ok := s.PaneAccount(ag.PaneID); ok {
 			acc = a
+			named = named || s.OpencodePane(ag.PaneID)
 		}
 	}
 	if acc.ID == TerminalAccountID(AgentClaude) || acc.ID == "" {
@@ -946,3 +1035,5 @@ func (s *State) AgentInView() (Agent, bool) {
 	}
 	return s.AgentForPane(t.Active().ID)
 }
+
+func (s *State) AgentWhere(paneID ID) string { return s.agentWhere(paneID, false) }

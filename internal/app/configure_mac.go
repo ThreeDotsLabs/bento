@@ -51,6 +51,9 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 		if runs, ok = sandboxOfRuns(strings.TrimSpace(args.Runs)); !ok {
 			return nil, fmt.Errorf("runs is one of %s, not %q", strings.Join(concierge.RunsWords, ", "), args.Runs)
 		}
+		if !sandbox.OnThisOS(runs) {
+			return nil, errors.New(sandbox.MacOnlyWords + ": this computer runs " + sandbox.OSName() + "; use on_your_mac, docker or private_vm")
+		}
 	}
 	var seen newSpaceSeen
 	var dest string
@@ -159,7 +162,7 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 		gitlabs = a.GitLabSignIns()
 		seen = a.newSpaceSeen()
 		candidates = a.State.AgentCandidates()
-		concierge = a.State.Settings.Concierge.AgentKind().Display()
+		concierge = a.State.ConciergeKind().Display()
 	}); err != nil {
 		return nil, err
 	}
@@ -170,7 +173,7 @@ func (a *App) checkMac(ctx context.Context) (any, error) {
 	out := macOut{NewSpacesRun: runsWord(seen.settings.DefaultType), Concierge: concierge + " (the program this conversation runs on)",
 		Where: "Settings › Sandboxing (sandboxes, and what new spaces run in), Settings › Accounts (agent programs and their sign-ins), Settings › GitHub (the sign-in), Settings › GitLab (a sign-in per GitLab)"}
 	for _, t := range []core.SandboxType{core.SandboxNone, core.SandboxMac, core.SandboxDocker, core.SandboxVM} {
-		s := macSandboxOut{Runs: runsWord(t), Name: sandbox.PresetOf(t).Name, Available: det.Runs(t, seen.settings.Engine)}
+		s := macSandboxOut{Runs: runsWord(t), Name: sandbox.PresetOf(t).Name(), Available: det.Runs(t, seen.settings.Engine)}
 		s.Detail = sandboxDetail(det, t, seen.settings.Engine)
 		out.Sandboxes = append(out.Sandboxes, s)
 	}

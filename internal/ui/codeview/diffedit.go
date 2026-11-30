@@ -14,6 +14,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -108,6 +109,10 @@ func (v *DiffPane) editSession(u *CodeView, gtx layout.Context, wt core.ID, sel 
 		e.owner = v
 		e.forget()
 		e.dragging = false
+		e.code.typedIn = analytics.InDiffTab
+		if v.src.Ship != nil {
+			e.code.typedIn = analytics.InShipCard
+		}
 	}
 	if e.St != nil && (!on || e.St.Wt != wt || e.St.Path != sel) {
 		e.close(u)
@@ -502,11 +507,13 @@ func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev
 			u.CopyDiffSelection()
 		case DiffEditActions[a]:
 			e.code.RunAction(u, gtx, st, wt, a)
+			u.CountAction(a, analytics.Shortcut)
 		case a == keymap.EditorDeclaration || a == keymap.EditorImplementation || a == keymap.EditorUsages || a == keymap.EditorUsagesInFile:
 			v.navKey(st, a)
+			u.CountAction(a, analytics.Shortcut)
 		default:
 			if info, ok := keymap.Lookup(a); ok && info.Scope != keymap.Editor {
-				u.RunAction(gtx, a)
+				u.RunAction(gtx, a, analytics.Shortcut)
 			}
 		}
 		return

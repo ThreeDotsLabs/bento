@@ -55,4 +55,34 @@ type API interface {
 	MarkFileViewed(ctx context.Context, prID, path string, on bool) error
 	Private(ctx context.Context, fullName string) (bool, error)
 	PrivateRepos(ctx context.Context) (map[string]int, error)
+
+	ClosePR(ctx context.Context, prID string) error
+	ReopenPR(ctx context.Context, prID string) error
+	EditPR(ctx context.Context, prID string, e PREdit) error
+	Compare(ctx context.Context, repo Repo, base, head string) (Comparison, error)
+
+	Issues(ctx context.Context, repo Repo, state IssueState) (IssueList, error)
+	CreateIssue(ctx context.Context, repo Repo, n NewIssue) (number int, url string, err error)
+	CloseIssue(ctx context.Context, repo Repo, number int, reason CloseReason, duplicateOf int) error
+	ReopenIssue(ctx context.Context, repo Repo, number int) error
+	EditIssue(ctx context.Context, repo Repo, number int, title, body *string) error
+	SetMilestone(ctx context.Context, repo Repo, number, milestone int) error
+	AddLabels(ctx context.Context, repo Repo, number int, labels []string) error
+	RemoveLabels(ctx context.Context, repo Repo, number int, labels []string) error
+	AddAssignees(ctx context.Context, repo Repo, number int, logins []string) error
+	RemoveAssignees(ctx context.Context, repo Repo, number int, logins []string) error
+	Choices(ctx context.Context, repo Repo) (RepoChoices, error)
+
+	RerunFailedJobs(ctx context.Context, repo Repo, runID int64) error
+	RerunRun(ctx context.Context, repo Repo, runID int64) error
+	RerunJob(ctx context.Context, repo Repo, jobID int64) error
+	CancelRun(ctx context.Context, repo Repo, runID int64) error
+	DispatchWorkflows(ctx context.Context, repo Repo, ref string) ([]Workflow, error)
+	DispatchWorkflow(ctx context.Context, repo Repo, workflow, ref string, inputs map[string]string) error
+	RunOf(ctx context.Context, repo Repo, runID int64) (Run, error)
+	JobOf(ctx context.Context, repo Repo, jobID int64) (Job, error)
+	DispatchedRun(ctx context.Context, repo Repo, workflow, ref string, after time.Time) (Run, bool, error)
+	WorkflowURL(repo Repo, workflow string) string
+
+	TokenScopes(ctx context.Context) (scopes []string, known bool, err error)
 }

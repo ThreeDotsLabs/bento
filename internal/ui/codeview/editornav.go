@@ -2,6 +2,7 @@ package codeview
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
@@ -26,6 +28,8 @@ type LangSource interface {
 	LangStatus(wt core.ID, path string) lang.Status
 	InstallServer(langID string)
 	DeclineServer(langID string)
+	CheckServer(langID string)
+	NavHint(wt core.ID, path string) string
 	UseOutdated(langID string)
 	RestartServer(wt core.ID, path string)
 	StopServer(wt core.ID, path string)
@@ -105,6 +109,11 @@ func LangText(s lang.Status) string {
 		return s.Server + " · looking…"
 	case "missing":
 		return s.Server + " · not installed"
+	case "needs":
+		if s.Needs != nil && s.Needs.Short != "" {
+			return s.Server + " · needs " + s.Needs.Short
+		}
+		return s.Server + " · needs something"
 	case "off":
 		return s.Server + " · off in Settings"
 	case "outdated":
@@ -113,6 +122,55 @@ func LangText(s lang.Status) string {
 		return name + " · failed"
 	}
 	return name + " · off"
+}
+
+func serverName(s lang.Status) string {
+	if s.Title != "" {
+		return s.Title
+	}
+	return s.Server
+}
+
+func groupName(s lang.Status) string {
+	if s.Group != "" {
+		return s.Group
+	}
+	return s.Language
+}
+
+func NoServerWords(s lang.Status) (title, body string) {
+	settings := "Settings › Editor › Language servers"
+	switch s.State {
+	case "none":
+		if strings.EqualFold(s.Language, lang.Plain.Name) {
+			return "Nothing to look up in plain text", "Definitions and usages come from a language server, and bento reads this file as plain text."
+		}
+		return "No language server for " + s.Language, settings + " lists the languages that have one."
+	case "missing":
+		if s.Declined {
+			return serverName(s) + " isn't installed", "Not Now hid its strip: " + settings + " installs it."
+		}
+		return serverName(s) + " isn't installed", "Install it in " + settings + ", or from the strip above the file in an editor tab."
+	case "needs":
+		if s.Needs == nil {
+			break
+		}
+		body := upperFirst(s.Needs.Found) + "."
+		if s.Needs.Command != "" {
+			body += " " + s.Needs.Command + " installs it."
+		}
+		return serverName(s) + " needs " + s.Needs.What, body
+	case "off":
+		return s.Server + " is off", settings + " turns it on."
+	}
+	return "No language server", LangText(s)
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 func (v *EditorPane) openDocument(u *CodeView, st *EditorState) {
@@ -145,27 +203,67 @@ func (v *EditorPane) closeDocument(u *CodeView, st *EditorState) {
 	u.LangSrc.CloseDocument(st.Wt, st.Path)
 }
 
+const copiedFor = 2 * time.Second
+
 func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
 	s := u.LangStatus(st)
 	l := lang.ForPath(st.Path)
+	group := lang.ServerGroup(l)
+	install := uiview.StripAction{Id: "editor:lsp-install-" + group, Label: "Install", Primary: true, Do: func() { u.LangSrc.InstallServer(l.ID) }}
+	notNow := uiview.StripAction{Id: "editor:lsp-install-no", Label: "Not Now", Do: func() { u.LangSrc.DeclineServer(l.ID) }}
+	check := uiview.StripAction{Id: "editor:lsp-check-" + group, Label: "Check Again", Do: func() { u.LangSrc.CheckServer(l.ID) }}
+	name := strings.TrimSpace(serverName(s) + " " + s.Pinned)
 	switch s.State {
 	case "missing":
-		if s.Detail == "declined" {
+		if s.Declined {
 			return layout.Dimensions{}
 		}
-		text := fmt.Sprintf("Navigation for %s needs %s %s", s.Language, s.Server, s.Pinned)
+		if s.Failed != "" {
+			install.Label = "Try Again"
+			return u.langStrip(gtx, theme.Danger, s.Failed, []uiview.StripAction{install, notNow})
+		}
+		text := fmt.Sprintf("Navigation for %s needs %s", groupName(s), name)
 		if s.Install != "" {
 			text += " · " + s.Install
 		}
 		if s.Detail != "" {
-			text = fmt.Sprintf("Navigation for %s needs %s: %s", s.Language, s.Server, s.Detail)
+			text = fmt.Sprintf("Navigation for %s needs %s: %s", groupName(s), serverName(s), s.Detail)
 		}
-		return u.stripBar(gtx, "editor:lsp-install", theme.Accent, text, []uiview.StripAction{
-			{Id: "editor:lsp-install-go", Label: "Install", Primary: true, Do: func() { u.LangSrc.InstallServer(l.ID) }},
-			{Id: "editor:lsp-install-no", Label: "Not now", Do: func() { u.LangSrc.DeclineServer(l.ID) }},
-		})
+		return u.langStrip(gtx, theme.Accent, text, []uiview.StripAction{install, notNow})
+	case "needs":
+		if s.Declined || s.Needs == nil {
+			return layout.Dimensions{}
+		}
+		n := s.Needs
+		text := fmt.Sprintf("Navigation for %s needs %s, which %s %s · %s", groupName(s), serverName(s), n.How, n.What, n.Found)
+		if n.Command == "" {
+			install.Off = "Nothing to install until this Mac has " + n.What + ": " + n.Found + "."
+			return u.langStrip(gtx, theme.Caution, text, []uiview.StripAction{install, check, notNow})
+		}
+		text += " · " + n.Command
+		copyCmd := uiview.StripAction{Id: "editor:lsp-copy-" + group, Label: "Copy Command", Tip: "Copies " + n.Command + ": run it in a terminal, then Check Again.",
+			Do: func() { u.SetPendingCopy(n.Command); u.langCopied = gtx.Now; u.WakeAt(gtx.Now.Add(copiedFor)) }}
+		if !u.langCopied.IsZero() && gtx.Now.Sub(u.langCopied) < copiedFor {
+			copyCmd.Label = "Copied"
+		}
+		return u.langStrip(gtx, theme.Caution, text, []uiview.StripAction{copyCmd, check, notNow})
+	case "locating":
+		if !s.Again || s.Declined {
+			return layout.Dimensions{}
+		}
+		check.Busy = true
+		return u.langStrip(gtx, theme.Caution, "Looking for "+serverName(s)+"…", []uiview.StripAction{check, notNow})
+	case "installing":
+		if s.Declined {
+			return layout.Dimensions{}
+		}
+		text := "Installing " + name
+		if s.Detail != "" {
+			text += " · " + s.Detail
+		}
+		return u.langStrip(gtx, theme.Accent, text, nil)
 	case "outdated":
-		text := fmt.Sprintf("%s %s on your PATH answers wrong on this module: %s", s.Server, s.Version, s.Detail)
+		text := fmt.Sprintf("%s %s on your PATH %s", s.Server, s.Version, s.Detail)
 		return u.stripBar(gtx, "editor:lsp-outdated", theme.StatusColor(core.Working), text, []uiview.StripAction{
 			{Id: "editor:lsp-update", Label: "Update to " + s.Pinned, Primary: true, Do: func() { u.LangSrc.InstallServer(l.ID) }},
 			{Id: "editor:lsp-keep", Label: "Keep", Do: func() { u.LangSrc.UseOutdated(l.ID) }},
@@ -176,6 +274,14 @@ func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *Edito
 		})
 	}
 	return layout.Dimensions{}
+}
+
+func (u *CodeView) nothingFound(st *EditorState, title, word string) {
+	if hint := u.LangSrc.NavHint(st.Wt, st.Path); hint != "" {
+		u.editorNotice(title+" for "+word, hint)
+		return
+	}
+	u.editorNotice(title, "for "+word)
 }
 
 func (st *EditorState) wordAt(p buffer.Pos) string {
@@ -199,7 +305,7 @@ func (v *EditorPane) navigate(u *CodeView, st *EditorState, kind lang.Kind, at b
 		v.sendNav(u, st, req)
 	case "starting", "locating", "installing":
 	default:
-		u.editorNotice("No language server", LangText(s))
+		u.editorNotice(NoServerWords(s))
 		return
 	}
 	st.nav = req
@@ -234,7 +340,7 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 			return
 		default:
 			st.dropNav()
-			u.editorNotice("No language server", LangText(s))
+			u.editorNotice(NoServerWords(s))
 			return
 		}
 	}
@@ -264,15 +370,29 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	}
 	switch len(locs) {
 	case 0:
-		u.editorNotice("No "+req.kind.String()+" found", "for "+req.word)
+		u.nothingFound(st, "No "+req.kind.String()+" found", req.word)
 	case 1:
 		if req.kind == lang.Definition && v.atLocation(st, locs[0], req.from) {
 			v.navigate(u, st, lang.References, req.from, false)
 			return
 		}
+		u.countNav(req.kind)
 		v.jumpTo(u, st, locs[0])
 	default:
+		u.countNav(req.kind)
 		u.openNavChooser(v, st, req, locs)
+	}
+}
+
+func (u *CodeView) countNav(kind lang.Kind) {
+	switch kind {
+	case lang.Definition:
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.WentToDeclaration++ })
+	case lang.Implementation:
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.WentToImplementation++ })
+	case lang.References:
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.UsagesFound++ })
+	case lang.TypeDefinition:
 	}
 }
 
@@ -309,9 +429,10 @@ func (v *EditorPane) jumpTo(u *CodeView, st *EditorState, l lang.Location) {
 
 func (v *EditorPane) showUsages(u *CodeView, st *EditorState, wt core.Worktree, req navRequest, locs []lang.Location) {
 	if len(locs) == 0 {
-		u.editorNotice("No usages found", "for "+req.word)
+		u.nothingFound(st, "No usages found", req.word)
 		return
 	}
+	u.countNav(req.kind)
 	if u.State().Settings.Editor.UsagesPopup {
 		u.openNavChooser(v, st, req, locs)
 		return
@@ -556,6 +677,7 @@ func (u *CodeView) LayoutSymbols(gtx layout.Context) {
 		}
 		l := c.Locs[p.Selected]
 		u.ClearPopup()
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.WentToSymbol++ })
 		u.Code.jumpTo(u, st, l)
 		u.SetFocusArea(uiview.AreaPane)
 		u.SetRefocus()
@@ -757,4 +879,8 @@ func (u *CodeView) extendSelectionLSP(st *EditorState) bool {
 		}
 	}
 	return false
+}
+
+func (u *CodeView) langStrip(gtx layout.Context, accent color.NRGBA, text string, actions []uiview.StripAction) layout.Dimensions {
+	return u.stripBarLines(gtx, "editor:lsp-install", accent, text, actions, false, 2)
 }

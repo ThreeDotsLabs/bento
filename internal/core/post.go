@@ -143,20 +143,24 @@ func (c ApprovalCard) Posts() bool {
 
 func (c ApprovalCard) PostsSummary() string {
 	type on struct {
-		number            int
+		ref               string
 		replies, comments int
 	}
 	var ons []on
 	for _, it := range c.Items {
 		n, _ := strconv.Atoi(it.Param("number"))
+		r := it.PRWords().Ref(n)
+		if PostContextOf(it.Param).OnIssue {
+			r = GitHubPRWords.Ref(n)
+		}
 		i := -1
 		for j := range ons {
-			if ons[j].number == n {
+			if ons[j].ref == r {
 				i = j
 			}
 		}
 		if i < 0 {
-			ons = append(ons, on{number: n})
+			ons = append(ons, on{ref: r})
 			i = len(ons) - 1
 		}
 		if it.Kind == KindReply || it.Param(CommentParamReplyTo) != "" {
@@ -168,10 +172,10 @@ func (c ApprovalCard) PostsSummary() string {
 	var parts []string
 	for _, o := range ons {
 		if o.replies > 0 {
-			parts = append(parts, countOf(o.replies, "reply", "replies")+" on #"+strconv.Itoa(o.number))
+			parts = append(parts, countOf(o.replies, "reply", "replies")+" on "+o.ref)
 		}
 		if o.comments > 0 {
-			parts = append(parts, countOf(o.comments, "comment", "comments")+" on #"+strconv.Itoa(o.number))
+			parts = append(parts, countOf(o.comments, "comment", "comments")+" on "+o.ref)
 		}
 	}
 	return strings.Join(parts, ", ")

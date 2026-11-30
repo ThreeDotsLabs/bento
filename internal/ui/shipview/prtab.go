@@ -15,6 +15,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -26,9 +27,12 @@ import (
 )
 
 type PrTabView struct {
+	gears   [3]widget.Clickable
+	gearFor func(section string) layout.Widget
 	mergeBox
 	List                        widget.List
 	Comments                    map[core.PRKey]*prCommentBox
+	Edits                       map[core.PRKey]*prEdit
 	web                         widget.Clickable
 	rebase                      widget.Clickable
 	submit, conversation, files widget.Clickable
@@ -79,6 +83,8 @@ func (w *ghThreadWidgets) drafting() bool {
 type prCommentBox struct {
 	Editor  widget.Editor
 	post    widget.Clickable
+	close   widget.Clickable
+	closing bool
 	run     uiview.ActionRun
 	preview uiview.WritePreview
 }
@@ -196,6 +202,7 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 	}
 	list, _ := u.Pulls().PullRequests(wt.ID)
 	v.handle(u, gtx, wt, d, list.Info)
+	v.handleEdit(u, gtx, wt, d, list)
 	items := prTimeline(d)
 	body := markdown.Plain(markdown.Parse(d.Body))
 	texts := []string{d.PR.Title, body}
@@ -209,7 +216,11 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 				body = "No description provided."
 			}
 			card := func(gtx layout.Context) layout.Dimensions {
-				return v.card(u, gtx, wt, fmt.Sprintf("pr-body:%d", d.PR.Number), d.PR.Author, "opened this", body, uiview.Ago(gtx.Now, firstTime(items)))
+				if e := v.EditOf(u.State().PRKeyOf(wt.ID, d.PR.Number)); e.bodyOn {
+					return v.bodyEditor(u, gtx, e, u.LinksIn(wt))
+				}
+				edit := func(gtx layout.Context) layout.Dimensions { return v.bodyEditButton(u, gtx, wt, d) }
+				return prCardWith(u, gtx, fmt.Sprintf("pr-body:%d", d.PR.Number), d.PR.Author, "opened this", body, uiview.Ago(gtx.Now, firstTime(items)), "", func(link string) { u.OpenLink(wt, link) }, edit)
 			}
 			if !v.wide {
 				return card(gtx)
@@ -286,7 +297,7 @@ func (v *PrTabView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, nu
 	railTo := len(blocks)
 	blocks = append(blocks,
 		func(gtx layout.Context) layout.Dimensions { return v.standingBox(u, gtx, wt, d, list.Info) },
-		func(gtx layout.Context) layout.Dimensions { return v.commentBox(u, gtx, wt, number) },
+		func(gtx layout.Context) layout.Dimensions { return v.commentBox(u, gtx, wt, d) },
 	)
 	v.anchors = append(v.anchors, core.PRFocusChecks, core.PRFocusChecks)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -475,7 +486,15 @@ func (v *PrTabView) handle(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 	posted, _ := uiview.SubmitChord(gtx, &box.Editor)
 	if (box.post.Clicked(gtx) || posted) && !box.run.Running() {
 		if body := strings.TrimSpace(box.Editor.Text()); body != "" {
+			box.closing = false
 			box.run.Start(u.RunHost(), gtx, core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRComment, Body: body, Files: box.preview.FilesIn(body)})
+		}
+	}
+	if box.close.Clicked(gtx) && !box.run.Running() {
+		if act, ok := closeAction(wt, d, box); ok && closeAllowed(d, u.WordsOf(wt.ID)) == "" {
+			u.CountAction(closeKey(act), analytics.Click)
+			box.closing = true
+			box.run.Start(u.RunHost(), gtx, act)
 		}
 	}
 	box.Editor.ReadOnly = box.run.Running()
@@ -488,6 +507,7 @@ func (v *PrTabView) handle(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 		u.Sink().Push(core.PRAction{WorktreeID: wt.ID, Number: n, Kind: core.PRReady})
 	}
 	if v.web.Clicked(gtx) {
+		u.CountAction(keymap.OpenOnGitHub, analytics.Click)
 		u.Pulls().OpenURL(d.PR.URL)
 	}
 	if v.reread.Clicked(gtx) {
@@ -526,15 +546,23 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 	v.conversation.Clicked(gtx)
 	word := PrStateWord(pr)
 	state, stateColour := strings.ToUpper(word[:1])+word[1:], PrColour(pr)
+	edit := v.EditOf(u.State().PRKeyOf(wt.ID, pr.Number))
 	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if edit.on {
+					return v.titleFields(u, gtx, wt, d, edit)
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Area(fmt.Sprintf("pr-tab:%d", pr.Number), func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, pr.Title+"  "+w.Ref(pr.Number))
-						l.MaxLines = 0
-						return l.Layout(gtx)
-					})),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						var edit layout.Widget
+						if pr.Open() {
+							edit = func(gtx layout.Context) layout.Dimensions { return v.editButton(u, gtx, wt, d) }
+						}
+						dims := titleWithEdit(u, gtx, fmt.Sprintf("pr-tab:%d", pr.Number), pr.Title+"  "+w.Ref(pr.Number), edit)
+						dims.Size.X = gtx.Constraints.Max.X
+						return dims
+					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.readAge(u, gtx, wt, d) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "pr-tab:open-on-github", openOnTitle(w), keymap.OpenOnGitHub, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
@@ -579,13 +607,24 @@ func (v *PrTabView) header(u *ShipView, gtx layout.Context, wt core.Worktree, d 
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, PrMergeWords(pr.Author, d.Viewer, len(d.Commits))).Layout),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.BaseRef).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if edit.on {
+							return v.basePicker(u, gtx, edit)
+						}
+						return u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.BaseRef).Layout(gtx)
+					}),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, " from ").Layout),
 					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.HeadRef).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("+%d −%d · %s", pr.Additions, pr.Deletions, kit.Plural(pr.ChangedFiles, "file", "files"))).Layout)
 					}),
 				)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !edit.on {
+					return layout.Dimensions{}
+				}
+				return v.baseLine(u, gtx, wt, d, edit)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if v.wide {
@@ -610,6 +649,10 @@ func (v *PrTabView) cardWith(u *ShipView, gtx layout.Context, wt core.Worktree, 
 }
 
 func prCard(u *ShipView, gtx layout.Context, id, author, verb, body, when, sentID string, open func(link string)) layout.Dimensions {
+	return prCardWith(u, gtx, id, author, verb, body, when, sentID, open, nil)
+}
+
+func prCardWith(u *ShipView, gtx layout.Context, id, author, verb, body, when, sentID string, open func(link string), act layout.Widget) layout.Dimensions {
 	return u.BoxPadded(gtx, theme.BorderLight, theme.Surface, prCardPad, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -628,6 +671,12 @@ func prCard(u *ShipView, gtx layout.Context, id, author, verb, body, when, sentI
 						})
 					}),
 					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if act == nil {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Right: theme.Pad}.Layout(gtx, act)
+					}),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, when).Layout),
 				)
 			}),
@@ -696,7 +745,7 @@ func (v *PrTabView) item(u *ShipView, gtx layout.Context, wt core.Worktree, d fo
 		commits, idx := u.ReviewCommitAt(wt, src, c.OID)
 		items := u.CommitMenuItems(gtx, wt, src, commits, idx)
 		if items == nil {
-			items = []menus.MenuItem{{Id: "commit-copy-sha", Label: "Copy SHA", Hint: u.Hint(keymap.EditCopy), Action: func() { uiview.CopyText(gtx, c.OID) }}}
+			items = []menus.MenuItem{{Id: "commit-copy-sha", Label: "Copy SHA", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { uiview.CopyText(gtx, c.OID) }}}
 		}
 		return v.commitMenu(c.OID).Layout(u.MenusOf(), gtx, row, items)
 	case it.review != nil:
@@ -1065,11 +1114,11 @@ func (u *ShipView) threadDestination(gtx layout.Context, w *ghThreadWidgets, id,
 							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if side != "github" || site != forge.GitHubWords.Site {
+										if side != "github" || !uiview.HasHostMark(site) {
 											return layout.Dimensions{}
 										}
 										return layout.Inset{Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-											return u.GithubMark(gtx, theme.IconInline, ink)
+											return u.HostMark(gtx, site, theme.IconInline, ink)
 										})
 									}),
 									layout.Rigid(u.Label(face, look.Text, ink, label).Layout),
@@ -1313,10 +1362,10 @@ func (v *mergeBox) afterMerge(u *ShipView, gtx layout.Context, d forge.Detail) l
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
-func (v *PrTabView) commentBox(u *ShipView, gtx layout.Context, wt core.Worktree, number int) layout.Dimensions {
-	box := v.CommentBoxOf(u.State().PRKeyOf(wt.ID, number))
+func (v *PrTabView) commentBox(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail) layout.Dimensions {
+	box := v.CommentBoxOf(u.State().PRKeyOf(wt.ID, d.PR.Number))
 	label := "Comment"
-	if box.run.Refused {
+	if box.run.Refused && !box.closing {
 		label = "Try Again"
 	}
 	return layout.Inset{Bottom: theme.Pad * 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1341,15 +1390,76 @@ func (v *PrTabView) commentBox(u *ShipView, gtx layout.Context, wt core.Worktree
 						return u.Refusal(gtx, "pr-comment", &box.run)
 					}),
 					kit.Hspace(theme.Pad),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.closeButton(u, gtx, wt, d, box) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.TipWith(gtx, "tip:pr-comment", label, uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-							return u.BusyButton(gtx, &box.post, "btn:pr-comment", label, true, box.run.Running())
+							return u.BusyButton(gtx, &box.post, "btn:pr-comment", label, true, box.run.Running() && !box.closing)
 						})
 					}),
 				)
 			}),
 		)
 	})
+}
+
+func closeAction(wt core.Worktree, d forge.Detail, box *prCommentBox) (core.PRAction, bool) {
+	act := core.PRAction{WorktreeID: wt.ID, Number: d.PR.Number}
+	switch d.PR.State {
+	case "MERGED":
+		return act, false
+	case "CLOSED":
+		act.Kind = core.PRReopen
+	default:
+		act.Kind = core.PRClose
+		if body := strings.TrimSpace(box.Editor.Text()); body != "" {
+			act.Body, act.Files = body, box.preview.FilesIn(body)
+		}
+	}
+	return act, true
+}
+
+func closeLabel(act core.PRAction, w forge.Words) string {
+	switch {
+	case act.Kind == core.PRReopen:
+		return "Reopen " + w.PRTitle
+	case act.Body != "":
+		return "Close with Comment"
+	}
+	return "Close " + w.PRTitle
+}
+
+func closeAllowed(d forge.Detail, w forge.Words) string {
+	if d.CanUpdate || d.Viewer != "" && d.Viewer == d.PR.Author {
+		return ""
+	}
+	return fmt.Sprintf("Only %s's author and people with write access to the repository can close or reopen it", w.Ref(d.PR.Number))
+}
+
+func (v *PrTabView) closeButton(u *ShipView, gtx layout.Context, wt core.Worktree, d forge.Detail, box *prCommentBox) layout.Dimensions {
+	act, ok := closeAction(wt, d, box)
+	if !ok {
+		return layout.Dimensions{}
+	}
+	label := closeLabel(act, u.WordsOf(wt.ID))
+	return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		why := closeAllowed(d, u.WordsOf(wt.ID))
+		if why == "" && act.Kind == core.PRReopen {
+			why = forge.ReopenGoneWhy(d, u.WordsOf(wt.ID).Ref(d.PR.Number))
+		}
+		if why != "" {
+			return u.DisabledButton(gtx, "btn:pr-close", label, why)
+		}
+		return u.ActionTip(gtx, "tip:pr-close", label, closeKey(act), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+			return u.BusyButton(gtx, &box.close, "btn:pr-close", label, false, box.run.Running() && box.closing)
+		})
+	})
+}
+
+func closeKey(act core.PRAction) keymap.Action {
+	if act.Kind == core.PRReopen {
+		return keymap.PRReopen
+	}
+	return keymap.PRClose
 }
 
 func stackableOn(d forge.Detail, list forge.PRList) (forge.PR, bool) {

@@ -32,7 +32,7 @@ type Repo struct {
 var commandOf = map[string]string{
 	"npm": "node", "npx": "node", "corepack": "node", "python3": "python", "pip": "python", "pip3": "python",
 	"cargo": "rust", "rustc": "rust", "rustup": "rust", "gofmt": "go", "javac": "java", "bunx": "bun",
-	"uvx": "uv",
+	"uvx": "uv", "mvn": "maven",
 }
 
 type KnownSource int
@@ -60,6 +60,7 @@ type Known struct {
 	Checks  []string
 	Greyed  string
 	Trap    string
+	Version string
 }
 
 type Lookup func(command string) (Known, bool)
@@ -189,6 +190,7 @@ func ReadRepo(fsys fs.FS, r Repo) Files {
 	if f.Taskfile != "" {
 		names = append(names, "task")
 	}
+	names = append(names, f.lookups()...)
 	for _, n := range names {
 		if k, ok := look(n); ok {
 			f.Known[n] = k
@@ -678,7 +680,7 @@ func (c *checker) uses() {
 	})
 	for _, name := range names {
 		k, ok := c.f.Known[name]
-		if _, versioned := c.f.Versions[name]; !ok || versioned || c.has(k) || name == "go" && c.f.GoMod != "" {
+		if _, versioned := c.f.Versions[name]; !ok || versioned || c.has(k) || c.covers(k.Name) || name == "go" && c.f.GoMod != "" {
 			continue
 		}
 		u := c.f.Commands[name]

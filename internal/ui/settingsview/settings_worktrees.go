@@ -27,6 +27,7 @@ type freshSettings struct {
 	clearSilenced            widget.Clickable
 	mergePrompt              widget.Editor
 	mergeReset               widget.Clickable
+	rebasePrompt             widget.Editor
 }
 
 var prSuggestKeys = map[core.PRSuggestMode]string{core.PRSuggestBalloon: "balloon", core.PRSuggestMark: "mark", core.PRSuggestOff: "off"}
@@ -49,6 +50,7 @@ func (s *freshSettings) seed(f core.FreshnessSettings) {
 		s.prBadge.Value = "slim"
 	}
 	s.mergePrompt.SetText(f.MergeAgentPromptText())
+	s.rebasePrompt.SetText(f.RebaseAgentPromptText())
 }
 
 func (s *freshSettings) staged(cur core.FreshnessSettings) core.FreshnessSettings {
@@ -73,6 +75,9 @@ func (s *freshSettings) staged(cur core.FreshnessSettings) core.FreshnessSetting
 	}
 	if p := strings.TrimSpace(s.mergePrompt.Text()); p != core.DefaultMergeAgentPrompt {
 		out.MergeAgentPrompt = p
+	}
+	if p := strings.TrimSpace(s.rebasePrompt.Text()); p != core.DefaultRebaseAgentPrompt {
+		out.RebaseAgentPrompt = p
 	}
 	return out
 }
@@ -114,11 +119,6 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	sw("worktrees.fetch_main", "settings:fresh-fetch", &s.fetch, "Fetch the default branch in the background", "Every 10 minutes while the window has focus: one branch, no tags, never a password.",
 		"Off: the counts are as old as your last fetch; the row's menu still has Fetch Main Now.")
 
-	b.Group("hide", "Hide in the Spaces tree", nil)
-	const chips = "The same switches as the chips in the Spaces header. Hidden worktrees are under each space's Hidden row."
-	sw("spaces.hide_merged", "settings:spaces-hide-merged", &s.hideMerged, "Merged worktrees", "", chips)
-	sw("spaces.hide_no_agents", "settings:spaces-hide-no-agents", &s.hideNoAgents, "Worktrees without agents", "", chips)
-
 	b.Group("merge-agent", "Merge with an agent", nil)
 	b.Row(u.macRow("worktrees.merge_prompt", LookRow{ID: "settings:merge-agent-prompt", Label: "Prompt",
 		Control: func(gtx layout.Context) layout.Dimensions {
@@ -128,6 +128,16 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 		},
 		Line: "{ref} is what is merged (origin/main), {branch} the worktree's branch."}),
 		"The task Update from origin/main › Merge with claude… gives the agent it opens, after bento has fetched; you see it before anything starts. Sent as typed: one message, Return at the end. Empty is the default.")
+
+	b.Group("rebase-agent", "Rebase with an agent", nil)
+	b.Row(u.macRow("worktrees.rebase_prompt", LookRow{ID: "settings:rebase-agent-prompt", Label: "Prompt",
+		Control: func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return u.textAreaField("settings:rebase-agent-prompt", "", &s.rebasePrompt, core.DefaultRebaseAgentPrompt)(gtx)
+		},
+		Line: "{ref} is what the branch goes onto (origin/main), {branch} the main checkout's branch."}),
+		"The task Update from origin/main › Rebase with claude… gives the agent it opens on the main checkout when it has commits of its own and origin has new ones. Sent as typed: one message, Return at the end. Empty is the default.")
 
 	b.Group("dirty", "Uncommitted changes", nil)
 	sw("worktrees.uncommitted_count", "settings:dirty-show", &s.dirty, "Show the number of uncommitted files", "", "The Spaces tree counts each worktree's files not committed, untracked included.")
@@ -147,6 +157,15 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	sw("push.check_origin", "settings:push-check", &st.pushCheck, "Check origin when Push opens", "So \"origin moved\" is known before the push; the commits show without waiting.", pushes)
 	sw("push.reuse_connection", "settings:push-reuse", &st.pushReuse, "Keep the connection to origin open", "For a minute: the check and the push share one ssh connection.", pushes)
 	sw("push.show_output", "settings:push-output", &st.pushOutput, "Always show git's output while pushing", "", pushes)
+
+	b.Group("spaces-tree", "Spaces tree", nil)
+	const chips = "The same switches as the chips in the Spaces header. Hidden worktrees are under each space's Hidden row."
+	sw("spaces.hide_merged", "settings:spaces-hide-merged", &s.hideMerged, "Hide merged worktrees", "", chips)
+	sw("spaces.hide_no_agents", "settings:spaces-hide-no-agents", &s.hideNoAgents, "Hide worktrees without agents", "", chips)
+	badgeLine := map[string]string{"numbers": "Icon, number and every mark.", "slim": "Icon and the most urgent mark."}[s.prBadge.Value]
+	b.Row(u.macRow("pull_requests.badge", LookRow{ID: "settings:pr-badge", Label: "Pull request badge",
+		Control: u.enumTrack("settings:pr-badge", &s.prBadge, []string{"numbers", "slim"}, []string{"Every mark", "Most urgent"}), Line: badgeLine}),
+		"What a worktree's row in the Spaces tree says about its pull request. A click on the badge opens the pull request's tab. The hover card always has the number, the checks and the review.")
 }
 
 func silencedCount(s *core.State) int {

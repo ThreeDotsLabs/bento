@@ -87,7 +87,7 @@ var folderReadSections = []rowSection{
 }
 
 func (u *UI) folderReadWho() string {
-	return core.FolderReadWho(u.state.Settings.Concierge.AgentKind().Display())
+	return core.FolderReadWho(u.state.ConciergeKind().Display())
 }
 
 func (u *UI) permissionWordsOf(it core.ApprovalItem) (w core.PermWords, title, page string, open core.OpenPermissions) {

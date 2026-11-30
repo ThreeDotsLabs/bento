@@ -26,7 +26,17 @@ type projectREST struct {
 	PipelinesMustSucceed   bool   `json:"only_allow_merge_if_pipeline_succeeds"`
 	DiscussionsMustResolve bool   `json:"only_allow_merge_if_all_discussions_are_resolved"`
 	MergeTrains            bool   `json:"merge_trains_enabled"`
-	Namespace              struct {
+	Archived               bool   `json:"archived"`
+	IssuesEnabled          *bool  `json:"issues_enabled"`
+	Permissions            struct {
+		Project *struct {
+			Level int `json:"access_level"`
+		} `json:"project_access"`
+		Group *struct {
+			Level int `json:"access_level"`
+		} `json:"group_access"`
+	} `json:"permissions"`
+	Namespace struct {
 		FullPath string `json:"full_path"`
 	} `json:"namespace"`
 	ForkedFrom *struct {

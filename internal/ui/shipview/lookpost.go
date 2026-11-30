@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -97,10 +98,14 @@ func (u *ShipView) postOn(card core.ApprovalCard, it core.ApprovalItem) string {
 	if n == "" {
 		return ""
 	}
-	if repo := it.Param(core.CommentParamRepo); repo != "" && !u.callerSpace(card, it) {
-		return repo + "#" + n
+	mark := u.hostOfItem(it).Words.RefMark
+	if core.PostContextOf(it.Param).OnIssue {
+		mark = forge.GitHubWords.RefMark
 	}
-	return "#" + n
+	if repo := it.Param(core.CommentParamRepo); repo != "" && !u.callerSpace(card, it) {
+		return core.RepoRefName(repo) + mark + n
+	}
+	return mark + n
 }
 
 func (u *ShipView) callerSpace(card core.ApprovalCard, it core.ApprovalItem) bool {

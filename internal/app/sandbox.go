@@ -61,9 +61,13 @@ type SandboxConfig struct {
 }
 
 type Pasteboard interface {
-	Image() []byte
+	Images() [][]byte
 	Files() []string
 	SetText(text string)
+	Converts(ext string) bool
+	Picture(path string) (b []byte, ext string, err error)
+	PDFPageCount(path string) (int, error)
+	PDFPages(path string, max int) ([][]byte, error)
 }
 
 func (a *App) sandboxCache() string {
@@ -129,6 +133,13 @@ func (a *App) sandboxDetect() func(ctx context.Context) detect.Detection {
 		return a.Sandbox.Detect
 	}
 	return func(ctx context.Context) detect.Detection { return detect.Detect(ctx, detect.Options{Files: a.Files}) }
+}
+
+func (a *App) sandboxEngines() func(ctx context.Context) []detect.Engine {
+	if a.Sandbox.Detect != nil {
+		return func(ctx context.Context) []detect.Engine { return a.Sandbox.Detect(ctx).Engines }
+	}
+	return func(ctx context.Context) []detect.Engine { return detect.Engines(ctx, detect.Options{Files: a.Files}) }
 }
 
 func (a *App) SandboxDetection() (detect.Detection, bool) {

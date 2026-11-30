@@ -61,6 +61,7 @@ type Pressure interface {
 
 type Watchdog struct {
 	fsys     files.FS
+	froze    func(time.Duration)
 	meters   *Meters
 	store    *Store
 	src      Sources
@@ -126,6 +127,7 @@ type WatchdogConfig struct {
 	Pressure func() string
 	GC       func() GCStat
 	Every    time.Duration
+	Froze    func(length time.Duration)
 }
 
 func NewWatchdog(cfg WatchdogConfig) *Watchdog {
@@ -151,6 +153,7 @@ func NewWatchdog(cfg WatchdogConfig) *Watchdog {
 		fsys:   cfg.Files,
 		meters: cfg.Meters, store: cfg.Store, src: cfg.Sources, dir: cfg.Dir, pid: cfg.Pid, main: cfg.Main,
 		now: cfg.Now, stacks: cfg.Stacks, pressure: cfg.Pressure, gc: cfg.GC, every: cfg.Every,
+		froze: cfg.Froze,
 	}
 }
 
@@ -382,6 +385,9 @@ func (w *Watchdog) finish(now time.Time) {
 	}
 	w.store.addFreeze(fz)
 	w.write(fz)
+	if w.froze != nil {
+		w.froze(fz.Length)
+	}
 }
 
 func heldBackUnseen(fz Freeze) bool {

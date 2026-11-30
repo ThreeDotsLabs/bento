@@ -10,7 +10,7 @@ import (
 )
 
 func (a *App) conciergeAccount() (core.Account, error) {
-	st := a.State.Settings.Concierge
+	st, _ := a.State.ConciergeRuns()
 	if st.Account != "" {
 		if acc, ok := a.State.Account(st.Account); ok && acc.Agent.Name() == st.AgentKind().Name() {
 			return acc, nil
@@ -48,7 +48,7 @@ func (a *App) bindConciergeAccount(acc core.Account) agent.AccountKey {
 }
 
 func (a *App) moveConciergeAccount(now time.Time) {
-	st := a.State.Settings.Concierge
+	st, _ := a.State.ConciergeRuns()
 	var acc core.Account
 	var ok bool
 	if st.Account != "" {

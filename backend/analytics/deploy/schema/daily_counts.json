@@ -1,0 +1,35 @@
+[
+  {
+    "name": "day",
+    "type": "DATE"
+  },
+  {
+    "name": "version",
+    "type": "STRING"
+  },
+  {
+    "name": "os",
+    "type": "STRING"
+  },
+  {
+    "name": "country",
+    "type": "STRING"
+  },
+  {
+    "name": "actor",
+    "type": "STRING"
+  },
+  {
+    "name": "path",
+    "type": "STRING"
+  },
+  {
+    "name": "installs",
+    "type": "INT64",
+    "description": "installs that counted it that day"
+  },
+  {
+    "name": "n",
+    "type": "INT64"
+  }
+]

@@ -14,6 +14,7 @@ type viewSwitches struct {
 	prHideReviewed, prHideGenerated, prHideIdentical             widget.Bool
 	agentsSort                                                   widget.Enum
 	agentsGrouped                                                widget.Bool
+	agentsHideIdle, agentsHideWorking                            widget.Bool
 }
 
 func (v *viewSwitches) seed(s *core.State) {
@@ -25,6 +26,7 @@ func (v *viewSwitches) seed(s *core.State) {
 	v.prHideReviewed.Value, v.prHideGenerated.Value, v.prHideIdentical.Value = pr.Reviewed, pr.Generated, pr.Identical
 	v.agentsSort.Value = string(agentsSortOf(s.Sidebar))
 	v.agentsGrouped.Value = s.Sidebar.AgentsGrouped
+	v.agentsHideIdle.Value, v.agentsHideWorking.Value = s.Sidebar.AgentsHideIdle, s.Sidebar.AgentsHideWorking
 }
 
 func agentsSortOf(sb core.Sidebar) core.AgentSort {
@@ -63,6 +65,12 @@ func (v *viewSwitches) agentCommands(sb core.Sidebar) []core.Command {
 	if v.agentsGrouped.Value != sb.AgentsGrouped {
 		out = append(out, core.SetAgentsGrouped{Grouped: v.agentsGrouped.Value})
 	}
+	if v.agentsHideIdle.Value != sb.AgentsHideIdle {
+		out = append(out, core.SetAgentsHideIdle{On: v.agentsHideIdle.Value})
+	}
+	if v.agentsHideWorking.Value != sb.AgentsHideWorking {
+		out = append(out, core.SetAgentsHideWorking{On: v.agentsHideWorking.Value})
+	}
 	return out
 }
 
@@ -90,6 +98,9 @@ func (u *SettingsView) agentsPanelRows(b *PageRows) {
 	b.Group("agents-panel", "Agents panel", nil)
 	b.Row(u.macRow("agents.sort", LookRow{ID: "settings:agents-sort", Label: "Sort agents by",
 		Control: u.enumTrack("settings:agents-sort", &v.agentsSort, []string{string(core.SortByRecent), string(core.SortBySpace)}, []string{"Recent activity", "Space order"})}),
-		"The same as the sort button in the panel's header.")
+		"The same as the sort in the panel's funnel.")
 	b.Row(u.macRow("agents.grouped", LookRow{ID: "settings:agents-grouped", Label: "Group agents by space", Control: u.boolSwitch("settings:agents-grouped", &v.agentsGrouped)}), "")
+	const hidden = "The same as Hide Idle and Hide Working in the panel's funnel. An agent waiting for you, a result you haven't seen and an interrupted agent always show."
+	b.Row(u.macRow("agents.hide_idle", LookRow{ID: "settings:agents-hide-idle", Label: "Hide idle agents", Control: u.boolSwitch("settings:agents-hide-idle", &v.agentsHideIdle)}), hidden)
+	b.Row(u.macRow("agents.hide_working", LookRow{ID: "settings:agents-hide-working", Label: "Hide working agents", Control: u.boolSwitch("settings:agents-hide-working", &v.agentsHideWorking)}), hidden)
 }

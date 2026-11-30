@@ -168,7 +168,7 @@ func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMes
 	}
 	for i, c := range args.Comment {
 		if c.Review != nil {
-			return nil, fmt.Errorf("comment %d: a review goes with the comment tool, not in ship", i+1)
+			return nil, fmt.Errorf("comment %d: a review goes with the comment tool, not in this step", i+1)
 		}
 	}
 	if args.Commit != nil && strings.TrimSpace(args.Commit.Message) == "" {
@@ -224,12 +224,12 @@ func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, er
 	sp, wt := place.sp, place.wt
 	if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller != caller.ID {
 		name := cmp.Or(other.CallerName, "another agent")
-		return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without shipping", name)
+		return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without proposing yours", name)
 	}
 	if card, ok := a.State.ProposalOf(caller.ID); ok && (card.Open() || card.State == core.CardRevising) {
 		if ships := shipsOn(card); ships != "" && ships != wt.ID {
 			_, other, _ := a.worktreeOf(ships)
-			return shipSeen{}, fmt.Errorf("your card ships %s already, and a card ships one worktree: call request_approval for it first, then stage %s's steps", other.DisplayName(), wt.DisplayName())
+			return shipSeen{}, fmt.Errorf("your card holds %s's steps already, and a card holds one worktree's: call request_approval for it first, then stage %s's steps", other.DisplayName(), wt.DisplayName())
 		}
 	}
 	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller.ID, by: a.callerName(caller.ID),
@@ -453,7 +453,7 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 	merging := false
 	if ch.Open != "" && args.Commit != nil {
 		if ch.Open != gitdiff.OpenMerge {
-			return r, fmt.Errorf("a %s is open in the worktree: finish or abort it before shipping", ch.Open)
+			return r, fmt.Errorf("a %s is open in the worktree: finish or abort it before you commit", ch.Open)
 		}
 		if files := conflicted(ch); len(files) > 0 {
 			return r, fmt.Errorf("the merge in progress has conflicts in %s: resolve them and git add them, then stage the commit", strings.Join(files, ", "))
@@ -846,7 +846,7 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	if r.host != "" && !a.readsPulls(r.host) {
 		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactHost, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
 		if args.OpenPR != nil || args.Merge != nil {
-			return fmt.Errorf("%s isn't supported yet: ship can commit and push there, but not open or merge a pull request", r.host)
+			return fmt.Errorf("%s isn't supported yet: bento can commit and push there, but not open or merge a pull request", r.host)
 		}
 		return nil
 	}

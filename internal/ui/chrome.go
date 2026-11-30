@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
@@ -61,9 +62,11 @@ func (v *titleBarView) layout(u *UI) layout.Widget {
 		}
 		v.newSpace.Clicked(gtx)
 		if v.settings.Clicked(gtx) {
+			u.CountAction(keymap.Settings, analytics.Click)
 			u.OpenSettingsWhereItWas()
 		}
 		if v.overview.Clicked(gtx) {
+			u.CountAction(keymap.ToggleOverview, analytics.Click)
 			u.ToggleOverview()
 		}
 		if v.bell.Clicked(gtx) {
@@ -208,6 +211,7 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 		kit.FillRect(gtx, size, theme.Surface)
 		for id := range v.btns {
 			if v.btns[id].Clicked(gtx) {
+				u.CountAction(toolWindows[id].action, analytics.Click)
 				u.railButton(uiview.ToolWindowID(id))
 			}
 		}
@@ -218,20 +222,22 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 		}
 		kit.FillRectAt(gtx, image.Rect(borderX, 0, borderX+1, size.Y), theme.Border)
 		width, pad := size.X-1, gtx.Dp(theme.PadSmall)
-		for g, k := range [2]dock{s.top, s.bottom} {
-			icons := v.buttons(u, s, gtx, k)
-			y := pad
-			if g == 1 {
-				y = size.Y - pad
-				for i, ic := range icons {
-					y -= ic.size.Y
-					if i > 0 {
-						y -= pad
-					}
-				}
+		dragging := u.drag.active
+		var icons [3][]strippedIcon
+		for g, k := range [3]dock{s.top, s.bottom, s.foot} {
+			icons[g] = v.buttons(u, s, gtx, k)
+		}
+		slot := gtx.Dp(stripSlot)
+		place := func(g, y int) int {
+			s.icons[g], s.slots[g] = s.icons[g][:0], image.Rectangle{}
+			if len(icons[g]) == 0 && dragging {
+				at := image.Pt(iconsX+(width-slot)/2, y)
+				s.slots[g] = image.Rectangle{Min: at, Max: at.Add(image.Pt(slot, slot))}
+				dashedRect(gtx, s.slots[g], theme.TextFaint, gtx.Dp(1))
+				labelRect(gtx, s.slots[g], "strip-slot:"+dockKeys[[3]dock{s.top, s.bottom, s.foot}[g]])
+				return y + slot + pad
 			}
-			s.icons[g] = s.icons[g][:0]
-			for _, ic := range icons {
+			for _, ic := range icons[g] {
 				at := image.Pt(iconsX+(width-ic.size.X)/2, y)
 				t := op.Offset(at).Push(gtx.Ops)
 				ic.call.Add(gtx.Ops)
@@ -239,7 +245,34 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 				s.icons[g] = append(s.icons[g], stripIcon{id: ic.id, r: image.Rectangle{Min: at, Max: at.Add(ic.size)}})
 				y += ic.size.Y + pad
 			}
+			return y
 		}
+		y := place(0, pad)
+		s.lineY = -1
+		if dragging || len(icons[0]) > 0 && len(icons[1]) > 0 {
+			s.lineY = y + pad
+			lw := gtx.Dp(stripLineWidth)
+			line := image.Rect(iconsX+(width-lw)/2, s.lineY, iconsX+(width-lw)/2+lw, s.lineY+1)
+			kit.FillRectAt(gtx, line, theme.BorderLight)
+			name := "strip-line:left"
+			if s.right {
+				name = "strip-line:right"
+			}
+			labelRect(gtx, line, name)
+			y = s.lineY + 1 + 2*pad
+		}
+		place(1, y)
+		h := 0
+		for i, ic := range icons[2] {
+			h += ic.size.Y
+			if i > 0 {
+				h += pad
+			}
+		}
+		if len(icons[2]) == 0 && dragging {
+			h = slot
+		}
+		place(2, size.Y-pad-h)
 		return layout.Dimensions{Size: size}
 	}
 }
@@ -312,6 +345,7 @@ func (u *UI) ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, 
 	id := windowOfArea(area)
 	h := &u.headers[id]
 	if h.hide.Clicked(gtx) {
+		u.CountAction(keymap.HideActiveTool, analytics.Click)
 		u.HideToolWindow(id)
 	}
 	name := u.Area("toolwindow:"+strings.ToLower(title)+focusSuffix(focused), u.Label(theme.FontUIBold, theme.TextSizeNote, titleColour, title).Layout)

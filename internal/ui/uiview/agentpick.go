@@ -2,8 +2,8 @@ package uiview
 
 import "github.com/ThreeDotsLabs/bento/internal/core"
 
-func SandboxAgentSupported(word string) bool {
-	return core.AgentRunsInSandbox(word)
+func SandboxAgentSupported(word string, t core.SandboxType) bool {
+	return core.AgentRunsIn(word, t)
 }
 
 func NotInSandboxYet(name string) string {

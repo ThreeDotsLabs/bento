@@ -282,6 +282,7 @@ type worktreeOut struct {
 	Parent *parentOut `json:"parent,omitempty"`
 	Agents []agentOut `json:"agents"`
 	Shells []shellOut `json:"shells,omitempty"`
+	Gone   string     `json:"gone,omitempty"`
 }
 
 type shellOut struct {
@@ -381,6 +382,9 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 					w.Access = otherAccess(sc, sp.ID)
 				}
 				w.PR = seen[i].PR
+				if wt.Gone {
+					w.Gone = goneWords
+				}
 				for _, ag := range a.State.Agents {
 					if ag.WorktreeID == wt.ID {
 						w.Agents = append(w.Agents, a.agentOutFor(sc, ag))
@@ -1145,6 +1149,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			if target.Removing {
 				return row, fmt.Errorf("%s is being removed: nothing can move into it", target.DisplayName())
 			}
+			if target.Gone {
+				return row, fmt.Errorf("%s was removed outside bento: nothing can move into it", target.DisplayName())
+			}
 			into = target
 		case p["branch"] == "":
 			return row, errors.New("branch (a new worktree) or into (one that exists) is required")
@@ -1156,6 +1163,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		}
 		if wt.Removing {
 			return row, fmt.Errorf("%s is being removed: nothing can move out of it", wt.DisplayName())
+		}
+		if wt.Gone {
+			return row, fmt.Errorf("%s was removed outside bento: nothing can move out of it", wt.DisplayName())
 		}
 		if _, moving := a.State.RunningMove(wt.ID); moving {
 			return row, fmt.Errorf("changes are being moved out of %s already: wait for that move to end", wt.DisplayName())
@@ -1240,6 +1250,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 	case core.KindAddRemote:
 		return a.addRemoteRow(sc, p)
 	case core.KindMergePR:
+		if p["space"] == "" && p[core.ParamRepo] != "" {
+			return a.outsideMergeRow(sc, row, p)
+		}
 		sp, err := a.findSpace(sc, p["space"])
 		if err != nil {
 			return row, err
@@ -1298,6 +1311,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 }
 
 func (a *App) requestReviewRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
+	if p["space"] == "" && p[core.ParamRepo] != "" {
+		return a.outsideReviewRow(sc, row, p)
+	}
 	sp, err := a.findSpace(sc, p["space"])
 	if err != nil {
 		return row, err
@@ -1337,7 +1353,7 @@ func (a *App) requestReviewRow(sc toolScope, row core.ApprovalItem, p map[string
 	}
 	p[core.ParamReviewers] = strings.Join(logins, ", ")
 	if repo, ok := a.repoParam(p); ok {
-		p[core.CommentParamRepo] = repo.String()
+		p[core.CommentParamRepo] = repoRef(repo)
 	}
 	row.Title = core.RequestReviewTitle(logins)
 	row.Detail = w.Ref(n) + " · " + sp.Name
@@ -1638,6 +1654,9 @@ func (a *App) tabRef(sc toolScope, agentRef, tabRef string) (core.ID, string, er
 
 func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[string]string, done rowDone) {
 	defer a.actAs(a.cardBy(sc, it))()
+	actor := callerActor(sc.pane)
+	defer a.acting(actor)()
+	done = a.countingRowFailure(actor, done)
 	p := it.Params
 	if it.Kind == core.KindCreateWorktree && p["space"] == "" && in["space"] != "" {
 		it.Params = maps.Clone(p)
@@ -1693,7 +1712,7 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			return
 		}
 		if p[core.ParamLink] != "" || p[core.ParamFacts] != "" || len(it.Facts) > 0 {
-			id, by := sp.ID, a.changeByNow()
+			id, by, actor := sp.ID, a.changeByNow(), a.actor
 			a.freshFacts(sp, p, func(fresh map[string]string) {
 				sp, ok := a.State.Space(id)
 				if !ok {
@@ -1701,6 +1720,7 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 					return
 				}
 				defer a.actAs(by)()
+				defer a.acting(actor)()
 				a.createRowWorktree(a.now(), sp, fresh, done)
 			})
 			return
@@ -1839,7 +1859,11 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			run(core.CancelAccountRestart{PaneID: ag.PaneID})
 			return
 		}
-		run(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: core.ID(p["account"])})
+		if a.State.OpencodePane(ag.PaneID) {
+			run(core.SetPaneAccount{PaneID: ag.PaneID, ID: core.ID(p["account"]), Provider: core.Provider(p["provider"])})
+			return
+		}
+		run(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: core.ID(p["account"]), From: core.ChoiceFromTool})
 	case core.KindSetBudget:
 		cmds, err := budgetRowCommands(it)
 		if err != nil {
@@ -1851,11 +1875,19 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		a.executeComment(it, in["pushed"], postDone(it, done))
 	case core.KindRequestReview:
 		a.executeRequestReview(it, done)
+	case core.KindUpdateIssue:
+		a.executeUpdateIssue(it, done)
+	case core.KindOpenIssue:
+		a.executeOpenIssue(it, done)
 	case core.KindReview:
 		a.executeReview(it, done)
 	case core.KindReply:
 		a.executeReply(it, in["pushed"], postDone(it, done))
 	case core.KindMergePR:
+		if p["space"] == "" && p[core.ParamRepo] != "" {
+			a.executeOutsideMerge(it, done)
+			return
+		}
 		sp, ok := a.State.Space(core.ID(p["space"]))
 		if !ok || len(sp.Worktrees) == 0 {
 			done.onErr(errors.New("the space is gone"))

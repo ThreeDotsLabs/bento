@@ -156,10 +156,11 @@ func (u *Updater) Run(ctx context.Context) {
 		}
 	}
 }
+
 func (u *Updater) git(ctx context.Context, args ...string) (string, error) {
-	out, err := gitcmd.CommandContext(u.fsys, ctx, u.Dir, args...).CombinedOutput()
+	out, errOut, err := gitcmd.Spawn(u.fsys, u.Dir, args...).OutputContext(ctx)
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
+		return "", fmt.Errorf("git %s: %w\n%s%s", strings.Join(args, " "), err, out, errOut)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
@@ -205,12 +206,10 @@ func (u *Updater) run(pull bool) (err error) {
 	if err = u.validate(ctx, pull); err != nil {
 		return err
 	}
-	lock := gitcmd.CommandContext(u.fsys, ctx, u.Dir, "rev-parse", "--git-path", "bento-update.lock")
-	out, e := lock.Output()
+	lockPath, e := u.git(ctx, "rev-parse", "--git-path", "bento-update.lock")
 	if e != nil {
 		return e
 	}
-	lockPath := strings.TrimSpace(string(out))
 	if !filepath.IsAbs(lockPath) {
 		lockPath = filepath.Join(u.Dir, lockPath)
 	}

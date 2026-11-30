@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	"gioui.org/layout"
@@ -27,18 +28,53 @@ var (
 		return len(core.GitPaths(it)) > 0
 	}}
 
+	prTitleSection = rowSection{name: "title", field: core.GitParamTitle, whole: true, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
+		return slices.Contains(it.Editable, core.GitParamTitle)
+	}, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
+		return u.rowField(gtx, x, uiview.ParamField{Key: core.GitParamTitle, Label: "Title"})
+	}}
+	prBodySection = rowSection{name: "description", field: core.GitParamBody, whole: true, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
+		return slices.Contains(it.Editable, core.GitParamBody)
+	}, full: func(u *UI, gtx layout.Context, x *uiview.RowView) layout.Dimensions {
+		return u.rowField(gtx, x, uiview.ParamField{Key: core.GitParamBody, Label: "Description", Multi: true})
+	}}
+
+	issueWhereSection = rowSection{name: "where", lines: (*UI).issueWhereLines}
+	issueSetSection   = rowSection{name: "sets", lines: (*UI).issueSetLines, shows: func(_ *UI, _ core.ApprovalCard, it core.ApprovalItem) bool {
+		return it.Kind == core.KindOpenIssue
+	}}
+	issueToolSections = []rowSection{issueWhereSection, prTitleSection, prBodySection, issueSetSection, gitWhySection, gitFactsSection}
+
 	filesToolSections   = []rowSection{gitWhereSection, gitFilesSection, gitWhySection, gitFactsSection}
 	placeToolSections   = []rowSection{gitWhereSection, gitWhySection, gitFactsSection}
+	prToolSections      = []rowSection{gitWhereSection, prTitleSection, prBodySection, gitWhySection, gitFactsSection}
 	rewriteToolSections = []rowSection{gitWhereSection, gitAmendFiles, gitMessageSection, gitWhySection, gitFactsSection}
 )
 
 func (u *UI) gitWhereLines(x *uiview.RowView) []uiview.MergeLine {
-	if x.It.Kind == core.KindUpdatePR {
-		where := "#" + x.It.Param("number")
+	pw := x.It.PRWords()
+	if x.It.Kind == core.KindRunCI {
+		where := "CI"
+		if n := x.It.Param("number"); n != "" {
+			n, _ := strconv.Atoi(n)
+			where = pw.Ref(n)
+		}
 		if sp, ok := u.state.Space(core.ID(x.It.Param("space"))); ok {
 			where += " of " + sp.Name
+		} else if r := x.It.Param(core.ParamRepo); r != "" {
+			where += " of " + core.RepoRefName(r)
 		}
-		return []uiview.MergeLine{uiview.FactLine("where", "On", where+" · on GitHub, as you")}
+		return []uiview.MergeLine{uiview.FactLine("where", "On", where+" · on "+pw.SiteName()+", as you")}
+	}
+	if x.It.Kind == core.KindUpdatePR {
+		n, _ := strconv.Atoi(x.It.Param("number"))
+		where := pw.Ref(n)
+		if sp, ok := u.state.Space(core.ID(x.It.Param("space"))); ok {
+			where += " of " + sp.Name
+		} else if r := x.It.Param(core.ParamRepo); r != "" {
+			where += " of " + core.RepoRefName(r)
+		}
+		return []uiview.MergeLine{uiview.FactLine("where", "On", where+" · on "+pw.SiteName()+", as you")}
 	}
 	wt, ok := u.rowWorktree(x.It)
 	if !ok {
@@ -101,4 +137,34 @@ func (u *UI) gitFactLines(x *uiview.RowView) []uiview.MergeLine {
 		out = append(out, uiview.FactLine(id, name, f.Text))
 	}
 	return out
+}
+
+func (u *UI) issueWhereLines(x *uiview.RowView) []uiview.MergeLine {
+	repo := core.RepoRefName(x.It.Param(core.IssueParamRepo))
+	if x.It.Kind == core.KindOpenIssue {
+		return []uiview.MergeLine{uiview.FactLine("where", "In", repo+" · a new issue on "+x.It.PRWords().SiteName()+", as you")}
+	}
+	where := core.OpenedIssueWords
+	if n := x.It.Param("number"); n != "" {
+		where = "#" + n
+	}
+	return []uiview.MergeLine{uiview.FactLine("where", "On", where+" of "+repo+" · on "+x.It.PRWords().SiteName()+", as you")}
+}
+
+func (u *UI) issueSetLines(x *uiview.RowView) []uiview.MergeLine {
+	or := func(xs []string, none string) string {
+		if len(xs) == 0 {
+			return none
+		}
+		return strings.Join(xs, ", ")
+	}
+	m := x.It.Param(core.IssueParamMilestone)
+	if m == "" {
+		m = "none"
+	}
+	return []uiview.MergeLine{
+		uiview.FactLine("labels", "Labels", or(core.IssueList(x.It, core.IssueParamLabels), "none")),
+		uiview.FactLine("assignees", "Assignees", or(core.IssueList(x.It, core.IssueParamAssignees), "nobody")),
+		uiview.FactLine("milestone", "Milestone", m),
+	}
 }

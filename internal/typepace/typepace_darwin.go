@@ -44,16 +44,18 @@ package typepace
 import "C"
 
 import (
-	"log"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/runlog"
 )
 
 const maxLines = 20000
+
+const keepLines = 20000
 
 var (
 	recorder = Recorder{Done: func(t Typing) {
@@ -103,23 +105,5 @@ func logPath(fsys files.FS) string {
 }
 
 func write(fsys files.FS, path string, lines <-chan string) {
-	var f files.File
-	if path != "" {
-		if err := fsys.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-			f, _ = fsys.Create(path)
-		}
-	}
-	if f != nil {
-		defer f.Close()
-	}
-	for n := 0; n < maxLines; n++ {
-		l := <-lines
-		if f == nil {
-			continue
-		}
-		if _, err := f.WriteString(l); err != nil {
-			log.Printf("typepace: %v", err)
-			return
-		}
-	}
+	runlog.Write(fsys, path, lines, maxLines, keepLines)
 }

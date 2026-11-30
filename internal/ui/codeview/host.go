@@ -12,6 +12,8 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/display"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -37,6 +39,7 @@ type CodeView struct {
 	FileTrees     map[core.ID]*uiview.FileTree
 	FlatFiles     map[core.ID]*FlatFiles
 	LangSrc       LangSource
+	langCopied    time.Time
 	VimIntroShown bool
 	MdHinted      bool
 	Texts         TextSource
@@ -49,7 +52,7 @@ type Host interface {
 	DocPathFound(text string) bool
 	OpenDocPath(text string)
 	DocPathPreview(text string) string
-	ActionGroup(gtx layout.Context, id string, name string, github bool, buttons ...layout.FlexChild) layout.Dimensions
+	ActionGroup(gtx layout.Context, id, name, site string, buttons ...layout.FlexChild) layout.Dimensions
 	AgeLit(gtx layout.Context, st *uiview.LiveRow, seeing bool, mode string) float32
 	AgentName(id core.ID) string
 	BatchButton(gtx layout.Context, wt core.Worktree) layout.Dimensions
@@ -150,7 +153,7 @@ type Host interface {
 	PopupList() *uiview.PopupList
 	PopupRowKey(i int) string
 	PostCode(gtx layout.Context, id string, c core.PostContext) layout.Dimensions
-	PostsHead(gtx layout.Context, id string, number int, c core.PostContext, wt core.ID, resolves bool, rows []string) layout.Dimensions
+	PostsHead(gtx layout.Context, id string, number int, c core.PostContext, wt core.ID, on core.ApprovalItem, resolves bool, rows []string) layout.Dimensions
 	PrDiffActive(wt core.Worktree) bool
 	PressCount(gtx layout.Context, key string) int
 	PressedNow(gtx layout.Context, c *widget.Clickable) (key.Modifiers, bool)
@@ -167,7 +170,10 @@ type Host interface {
 	RowOf(card core.ApprovalCard, it core.ApprovalItem, large bool) *uiview.ApprovalRow
 	RowSuggestion(card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string, large bool, left unit.Dp) layout.Widget
 	RowWidgets(id core.ID) (*widget.Clickable, *menus.Menu)
-	RunAction(gtx layout.Context, a keymap.Action)
+	RunAction(gtx layout.Context, a keymap.Action, how analytics.How)
+	CountAction(a keymap.Action, how analytics.How)
+	CountUse(f func(*reportpb.Usage))
+	AnalyticsRecorder() *analytics.Recorder
 	RunHost() uiview.RunHost
 	SegmentedSmall(gtx layout.Context, id string, btns []*widget.Clickable, labels []string, ids []string, on int) layout.Dimensions
 	SegmentedOff(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels []string, ids []string, offs []string, on int) layout.Dimensions

@@ -22,20 +22,21 @@ import (
 )
 
 type spaceWidgets struct {
-	clicks   map[string]*widget.Clickable
-	bools    map[string]*widget.Bool
-	eds      map[string]*widget.Editor
-	tracks   map[string][]widget.Clickable
-	trackIDs map[string][]string
-	menus    map[string]*menus.Menu
-	Open     map[string]bool
-	lists    map[uiview.SpaceTab]*widget.List
-	Seeded   map[sandbox.Option]string
-	Hash     map[core.ID]string
-	image    imagePageState
-	tools    toolsState
-	others   otherSpacesState
-	repoDone map[string]repoDone
+	clicks        map[string]*widget.Clickable
+	bools         map[string]*widget.Bool
+	eds           map[string]*widget.Editor
+	tracks        map[string][]widget.Clickable
+	trackIDs      map[string][]string
+	menus         map[string]*menus.Menu
+	Open          map[string]bool
+	lists         map[uiview.SpaceTab]*widget.List
+	Seeded        map[sandbox.Option]string
+	Hash          map[core.ID]string
+	image         imagePageState
+	tools         toolsState
+	others        otherSpacesState
+	repoDone      map[string]repoDone
+	pressedPreset *widget.Clickable
 }
 
 type repoDone struct {
@@ -169,6 +170,7 @@ func (u *SettingsView) SetRowView(gtx layout.Context, p *SpacePage, r uiview.Set
 	}
 	var items []core.ApprovalItem
 	card, changed := u.ShownProposal()
+	changed = changed && !r.ProposalAbove
 	if changed {
 		items = u.ProposalChangesAt(card, p.Sp.ID, append([]string{r.Key}, r.Keys...))
 		changed = len(items) > 0
@@ -196,6 +198,11 @@ func (u *SettingsView) SetRowView(gtx layout.Context, p *SpacePage, r uiview.Set
 				lines = append(lines, layout.Rigid(u.Area("proposal-part:"+ch.Key, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, ch.Label).Layout)))
 			}
 			lines = append(lines, u.ProposalRowLines(gtx, card, it, ch, false)...)
+		}
+		if r.KeepLine && r.LineW != nil && r.GreyW == nil {
+			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4}.Layout(gtx, r.LineW)
+			}))
 		}
 		row.Word = func(gtx layout.Context) layout.Dimensions {
 			switch {
@@ -225,7 +232,7 @@ func (u *SettingsView) SetRowView(gtx layout.Context, p *SpacePage, r uiview.Set
 }
 
 func (u *SettingsView) spaceWord(gtx layout.Context, p *SpacePage, v spacesettings.Value, id string, more []string) layout.Dimensions {
-	word := map[spacesettings.Source]string{spacesettings.Team: "space.yml", spacesettings.You: "space.local.yml", spacesettings.ThisMac: "this Mac"}[v.Source]
+	word := v.Source.Pill()
 	return u.sourceWord(gtx, "word:"+string(p.Sp.ID)+":"+id, "setting-tag:"+id+":"+sourceID(v.Source), word, func() []menus.MenuItem {
 		return u.spaceWordItems(p, v, id, more)
 	})
@@ -237,7 +244,7 @@ func (u *SettingsView) spaceWordItems(p *SpacePage, v spacesettings.Value, id st
 	head := map[spacesettings.Source]string{
 		spacesettings.Team:    "The team's, in " + spacefile.SharedName,
 		spacesettings.You:     "Yours, in " + spacefile.LocalName,
-		spacesettings.ThisMac: "Kept by bento on this Mac",
+		spacesettings.ThisMac: "Kept by bento on this Mac, in no file",
 	}[v.Source]
 	side := map[spacesettings.Source]core.ChangeSide{spacesettings.Team: core.SideTeam, spacesettings.You: core.SideYou, spacesettings.ThisMac: core.SideMac}[v.Source]
 	var last core.SettingsChange

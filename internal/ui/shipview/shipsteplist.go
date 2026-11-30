@@ -539,7 +539,7 @@ func (u *ShipView) nameThenWords(gtx layout.Context, id, name, words string) lay
 	return layout.Dimensions{Size: image.Pt(nd.Size.X+gap+wd.Size.X, h), Baseline: nd.Baseline}
 }
 
-func stepNoFilesWords(r *stepListRow, steps []stepListRow, callee string) string {
+func stepNoFilesWords(r *stepListRow, steps []stepListRow, callee, site string) string {
 	switch {
 	case r == nil:
 		return ""
@@ -573,7 +573,7 @@ func stepNoFilesWords(r *stepListRow, steps []stepListRow, callee string) string
 	case core.KindMergeOn:
 		return "This step has no files: it sets the pull request's merge."
 	case core.KindShipReply, core.KindComment, core.KindReply, core.KindReview:
-		return "This step has no files: it posts to GitHub."
+		return "This step has no files: it posts to " + site + "."
 	}
 	return "This step has no files: its view is on the right."
 }

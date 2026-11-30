@@ -1,6 +1,10 @@
 package term
 
-import "golang.org/x/sys/unix"
+import (
+	"os"
+
+	"golang.org/x/sys/unix"
+)
 
 const fionread = 0x4004667f
 
@@ -17,3 +21,5 @@ func ttyTakes(fd, n int) bool {
 	}
 	return queued+n <= ttyFits
 }
+
+func pollMaster(f *os.File) (*os.File, error) { return f, nil }

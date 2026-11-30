@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
@@ -42,6 +45,7 @@ type moveRun struct {
 	taken     bool
 	move      gitdiff.Move
 	report    func(error)
+	actor     analytics.Actor
 
 	mu     sync.Mutex
 	posted bool
@@ -135,11 +139,13 @@ func (a *App) moveWithText(now time.Time, ev core.MoveRequested, allowed, asked 
 	}
 	run := &moveRun{
 		req: ev.Move, space: sp.ID, src: src.ID, srcName: src.DisplayName(), srcPath: expandHome(a.Files, src.Path),
-		main: expandHome(a.Files, sp.Worktrees[0].Path), dstName: ev.Move.Branch, started: now,
+		main: expandHome(a.Files, sp.Worktrees[0].Path), dstName: ev.Move.Branch, started: now, actor: cmp.Or(a.actor, analytics.Bento),
 	}
 	if ev.Move.Into == "" && !asked {
 		sc := worktreeScript(a.Files, sp, core.ScriptOnCreate)
+		actor := a.actor
 		a.withScript(now, sp, sc, "Creating "+ev.Move.Branch, "", func(now time.Time, run bool) {
+			defer a.acting(actor)()
 			a.moveWithText(now, ev, run, true, sc.Text)
 		})
 		return
@@ -410,13 +416,23 @@ func (a *App) moveEnded(now time.Time, run *moveRun, done core.Notice) {
 	done.Progress.Output, done.Progress.Steps = run.output.String(), slices.Clone(run.steps)
 	done.Progress.Started, done.Progress.Ended = run.started, now
 	run.mu.Unlock()
-	if report := run.report; report != nil {
-		run.report = nil
-		var err error
-		if done.Progress.Failed() {
-			err = errors.New(strings.TrimSpace(done.Title + ". " + done.Body))
+	failed := done.Progress.Failed()
+	var err error
+	if failed {
+		err = errors.New(strings.TrimSpace(done.Title + ". " + done.Body))
+		if !run.cancelled {
+			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Worktrees.ChangesMoved.Failed++ })
 		}
+	}
+	switch report := run.report; {
+	case report != nil:
+		run.report = nil
 		defer report(err)
+	case failed && !run.cancelled:
+		a.endedFor(run.actor, err)
+	}
+	if !failed {
+		a.Analytics.CountBy(run.actor, func(u *reportpb.Usage) { u.Worktrees.ChangesMoved.Ok++ })
 	}
 	if _, ok := a.notice(run.notice); !ok {
 		return

@@ -36,9 +36,10 @@ func (a *App) tickShellTitles(now time.Time) {
 		}
 		a.watchForeground(now, id, s, argv, pid)
 		a.followShellCodex(now, id, s, argv)
+		a.followTypedOpencode(now, id, s, argv)
 		a.tickShellPushes(now, id, s, argv)
 		a.followShellRun(now, id, s, argv)
-		if ag, attached := a.State.AgentForPane(id); attached && ag.Name == core.AgentCodex.Name() {
+		if ag, attached := a.State.AgentForPane(id); attached && (ag.Name == core.AgentCodex.Name() || ag.Name == core.AgentOpencode.Name()) {
 			continue
 		}
 		if !ok {
@@ -77,6 +78,9 @@ func (a *App) followShellCodex(now time.Time, id core.ID, s *session, argv []str
 }
 
 func shellTitle(argv []string) string {
+	if typedHelperInFront(argv) {
+		argv = argv[2:]
+	}
 	if len(argv) == 0 {
 		return ""
 	}

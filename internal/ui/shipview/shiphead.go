@@ -1,7 +1,6 @@
 package shipview
 
 import (
-	"cmp"
 	"fmt"
 	"image"
 	"path"
@@ -113,27 +112,24 @@ func (u *ShipView) shipMoved(gtx layout.Context, c *ShipCtx) layout.Dimensions {
 }
 
 func (u *ShipView) shipChangedAfter(gtx layout.Context, c *ShipCtx) layout.Dimensions {
-	text := ChangedAfterLine(c.Card, c.Callee)
-	if u.State().ShipBlockedAsItWas(c.Card) != "" || c.Behind {
-		return u.shipAmber(gtx, "ship:changed-after", text, nil, "", "")
-	}
-	return u.shipAmber(gtx, "ship:changed-after", text, &c.St.asItWas, "ship:as-it-was", AsItWasLabel(c.Card))
+	return u.shipAmber(gtx, "ship:changed-after", ChangedAfterLine(c.Card), nil, "", "")
 }
 
-func ChangedAfterLine(card core.ApprovalCard, callee string) string {
-	names := card.ChangedAfter
-	what := uiview.Itoa(len(names)) + " files"
-	switch len(names) {
-	case 1:
-		what = path.Base(names[0])
-	case 2:
-		what = path.Base(names[0]) + " and " + path.Base(names[1])
+func ChangedAfterLine(card core.ApprovalCard) string {
+	names := make([]string, 0, 3)
+	for _, n := range card.ChangedAfter[:min(len(card.ChangedAfter), 3)] {
+		names = append(names, path.Base(n))
 	}
-	return fmt.Sprintf("%s changed after proposal %d: %s · Approve waits for %s's next proposal", what, max(card.Proposal, 1), notInShip(card), cmp.Or(callee, "the agent"))
-}
-
-func AsItWasLabel(card core.ApprovalCard) string {
-	return fmt.Sprintf("Approve Proposal %d As It Was", max(card.Proposal, 1))
+	what := ""
+	switch rest := len(card.ChangedAfter) - len(names); {
+	case rest > 0:
+		what = strings.Join(names, ", ") + " and " + uiview.Itoa(rest) + " more"
+	case len(names) > 1:
+		what = strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	default:
+		what = strings.Join(names, "")
+	}
+	return fmt.Sprintf("%s changed after proposal %d: %s", what, max(card.Proposal, 1), notInShip(card))
 }
 
 func notInShip(card core.ApprovalCard) string {

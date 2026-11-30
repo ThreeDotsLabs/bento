@@ -20,6 +20,11 @@ type PullSource interface {
 	PRForBranch(worktreeID core.ID) (forge.PR, bool)
 	PRDetail(worktreeID core.ID, number int) (forge.Detail, bool)
 	PRDetailError(worktreeID core.ID, number int) string
+	BaseCompare(worktreeID core.ID, number int, base string) (forge.Comparison, string)
+	DispatchWorkflows(worktreeID core.ID, ref string) ([]forge.Workflow, string)
+	Issues(worktreeID core.ID, state forge.IssueState) (forge.IssueList, string)
+	RefreshIssues(worktreeID core.ID)
+	RepoChoices(repo string) (forge.RepoChoices, string)
 	PRDetailRead(worktreeID core.ID, number int) forge.DetailRead
 	PRChanges(worktreeID core.ID, number int) (gitdiff.Changes, bool)
 	PRDiff(worktreeID core.ID, number int, path string) (gitdiff.FileDiff, bool)
@@ -29,7 +34,7 @@ type PullSource interface {
 	Attachments(worktreeID core.ID, paths []string) ([]forge.AttachmentFile, bool)
 	AttachmentPicture(worktreeID core.ID, path string) (AttachmentPicture, bool)
 	AttachmentPath(worktreeID core.ID, path string) (string, bool)
-	PasteAttachment(then func(paths []string, clipboard bool, problem string))
+	PasteAttachment(text string, then func(paths []string, clipboard bool, problem string), typeText func())
 	CreatePRSteps(worktreeID core.ID) []core.ProgressStep
 	CreatePRStoppable(worktreeID core.ID) bool
 	OpenURL(url string)
@@ -38,6 +43,9 @@ type PullSource interface {
 	GitLabView() forge.HostView
 	SignInWithToken(address, token string)
 	SignOutHost(host string)
+	SignInWithGlab(host string)
+	StopGlabSignIn(host string)
+	GitLabTokenStore() string
 }
 
 func PrFileKey(number int, p string) string { return fmt.Sprintf("pr:%d:%s", number, p) }

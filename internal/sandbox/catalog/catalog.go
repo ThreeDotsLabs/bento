@@ -126,7 +126,7 @@ func (c Catalog) Search(ctx context.Context, query string) []Group {
 func (c Catalog) searchPicks(q string) Group {
 	var rs []ranked
 	for i, t := range c.Picks {
-		n, ok := rank(q, t.Name, []string{t.Title})
+		n, ok := rank(q, t.Name, append([]string{t.Title}, t.Also...))
 		if q == "" {
 			n, ok = i, true
 		}

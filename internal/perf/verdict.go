@@ -22,6 +22,7 @@ const (
 	VerdictDocker     = "Waiting for Docker"
 	VerdictMainThread = "The main thread stopped answering"
 	VerdictDrawable   = "Waiting for macOS to take the frame"
+	VerdictCompositor = "Waiting for the compositor to take the frame"
 )
 
 const ScreenUnfocused = "window not focused"
@@ -73,6 +74,8 @@ var drawableMarkers = []string{
 	"gioui.org/app._Cfunc_nextDrawable",
 	"gioui.org/app._Cfunc_presentDrawable",
 }
+
+const eglSwapMarker = "gioui.org/internal/egl._Cfunc_eglSwapBuffers"
 
 func withDrawable(main rawGoroutine) (where string, ok bool) {
 	switch {
@@ -163,6 +166,9 @@ func Verdict(e Evidence) Verdicted {
 		if holder, ok := lockHolder(first, frame); ok {
 			out.Detail = fmt.Sprintf("%s; probably held by %s", frame.state, holder)
 		}
+	case strings.Contains(frame.state, "syscall") && frame.swap:
+		out.Verdict, out.Where = VerdictCompositor, "egl.(*Context).Present"
+		out.Detail = "bento's frame was drawn; eglSwapBuffers waited for the compositor to give a buffer back, as it does for a window out of sight"
 	case strings.Contains(frame.state, "syscall"):
 		if frame.cgo {
 			out.Verdict = VerdictGhostty
@@ -199,6 +205,7 @@ type goroutine struct {
 	cgo     bool
 	running bool
 	docker  bool
+	swap    bool
 }
 
 func frameGoroutine(dump []rawGoroutine) (goroutine, bool) {
@@ -337,6 +344,7 @@ func summarise(raw rawGoroutine) goroutine {
 	g.running = state == "running" || state == "runnable" || strings.Contains(state, "syscall")
 	g.cgo = strings.Contains(raw.body, ghosttyMarker) || strings.Contains(raw.body, "_cgo_") ||
 		strings.Contains(raw.body, ghosttyType)
+	g.swap = strings.Contains(raw.body, eglSwapMarker)
 	g.docker = strings.Contains(raw.body, moduleMarker+"internal/sandbox/docker") ||
 		strings.Contains(raw.body, "github.com/moby/moby/client")
 	for line := range strings.SplitSeq(raw.body, "\n") {

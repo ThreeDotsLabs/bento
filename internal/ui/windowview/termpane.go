@@ -23,6 +23,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/term"
@@ -59,6 +60,8 @@ type TermTag struct {
 	Tag                  int
 	grantSince           time.Time
 	Slot                 uiview.PaneSlot
+	wake                 widget.Clickable
+	asleepTip            kit.Tooltip
 	Drawn                TermRows
 	found                TermMarks
 	findLines            int
@@ -85,6 +88,12 @@ type TermTag struct {
 	Hover                term.Link
 	HoverOn              bool
 	hoverTarget          string
+	hoverFound           core.LinkTargets
+	hoverAlt             bool
+	hintKey              string
+	hintSince            time.Time
+	hintX                int
+	hintGone             bool
 	hoverCell            image.Point
 	hoverCmd             bool
 	hoverLooked          bool
@@ -103,6 +112,8 @@ type TermTag struct {
 	PastBento            pastBentoState
 	Find                 findview.FindBar
 	menu                 menus.Menu
+	pictures             *pictureAsk
+	picturesMenu         menus.Menu
 	resizedAt            time.Time
 	last                 uiview.Terminal
 	dragEv               pointer.Event
@@ -327,17 +338,22 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		v.drawScroll(u, gtx, st, pane, snap, size, inset)
 		if st.HoverOn {
 			v.drawLinkPreview(u, gtx, st, size)
+			v.drawLinkHint(u, gtx, st, size, inset)
+		} else if !st.pressed {
+			st.hintKey = ""
 		}
 		if at, ok := u.LinkPickPane(); ok && at == v.paneOf(st) {
 			u.LayoutLinkPick(gtx, at, size, func(link term.Link, panel image.Point) image.Point {
 				return v.linkAnchor(gtx, link, panel, size, inset, st.SubPx())
 			})
 		}
-		switch {
-		case waking:
-			u.wakingCover(gtx, size, pane, v.sc.BG)
-		case resuming(t) && !st.Find.Open:
-			u.resumingChip(gtx, size)
+		if !st.Find.Open {
+			switch ag, _ := u.State().AgentForPane(pane.ID); {
+			case startToastShown(t, pane, gtx.Now):
+				u.startToast(gtx, size, pane)
+			case asleepToastShown(ag, pane):
+				u.asleepToast(gtx, size, st, ag)
+			}
 		}
 		var found image.Rectangle
 		defer func() { st.Scroll.find = found }()
@@ -355,6 +371,7 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		}
 		return layout.Dimensions{Size: size}
 	}, func() []menus.MenuItem { return u.TermMenu(gtx, st, t, pane) })
+	v.layoutPictureAsk(u, gtx, st, tag, inset)
 	if !exited {
 		return dims
 	}
@@ -525,24 +542,24 @@ func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag,
 func (u *WindowView) TermMenu(gtx layout.Context, st *TermTag, t uiview.Terminal, pane core.Pane) []menus.MenuItem {
 	_, hasSel := t.SelectionText()
 	items := []menus.MenuItem{
-		{Id: "term-paste", Label: "Paste", Hint: u.Hint(keymap.TerminalPaste), Action: func() { u.Term.requestPaste(gtx, st) }},
-		{Id: "term-copy", Label: "Copy", Hint: u.Hint(keymap.TerminalCopy), Disabled: !hasSel && !t.Modes().MouseReport, Action: func() { u.Term.copyOrAsk(gtx, st, t) }},
-		{Id: "term-select-all", Label: "Select All", Hint: u.Hint(keymap.TerminalSelAll), Action: t.SelectAll},
+		{Id: "term-paste", Label: "Paste", Hint: u.Hint(keymap.TerminalPaste), Of: keymap.TerminalPaste, Action: func() { u.Term.requestPaste(gtx, st) }},
+		{Id: "term-copy", Label: "Copy", Hint: u.Hint(keymap.TerminalCopy), Of: keymap.TerminalCopy, Disabled: !hasSel && !t.Modes().MouseReport, Action: func() { u.Term.copyOrAsk(gtx, st, t) }},
+		{Id: "term-select-all", Label: "Select All", Hint: u.Hint(keymap.TerminalSelAll), Of: keymap.TerminalSelAll, Action: t.SelectAll},
 		menus.Separator(),
 		u.Term.scrollMenu(u, st, t),
-		{Id: "term-clear", Label: "Clear Buffer", Hint: u.Hint(keymap.TerminalClear), Action: func() { t.ClearScreen() }},
+		{Id: "term-clear", Label: "Clear Buffer", Hint: u.Hint(keymap.TerminalClear), Of: keymap.TerminalClear, Action: func() { t.ClearScreen() }},
 		{Id: "term-reset", Label: "Reset Terminal", Action: t.Reset},
 		menus.Separator(),
-		{Id: "term-zoom-in", Label: "Increase Font Size", Hint: u.Hint(keymap.TerminalZoomIn), Action: func() { u.ZoomTerminal(1) }},
-		{Id: "term-zoom-out", Label: "Decrease Font Size", Hint: u.Hint(keymap.TerminalZoomOut), Action: func() { u.ZoomTerminal(-1) }},
-		{Id: "term-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.TerminalZoomReset), Disabled: u.State().Settings.TerminalFontSize == 0, Action: func() { u.ZoomTerminal(0) }},
+		{Id: "term-zoom-in", Label: "Increase Font Size", Hint: u.Hint(keymap.TerminalZoomIn), Of: keymap.TerminalZoomIn, Action: func() { u.ZoomTerminal(1) }},
+		{Id: "term-zoom-out", Label: "Decrease Font Size", Hint: u.Hint(keymap.TerminalZoomOut), Of: keymap.TerminalZoomOut, Action: func() { u.ZoomTerminal(-1) }},
+		{Id: "term-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.TerminalZoomReset), Of: keymap.TerminalZoomReset, Disabled: u.State().Settings.TerminalFontSize == 0, Action: func() { u.ZoomTerminal(0) }},
 		menus.Separator(),
 	}
 	items = append(u.Term.linkMenu(u, gtx, st, pane), items...)
 	if ag, ok := u.State().AgentForPane(pane.ID); ok && pane.Kind == core.PaneAgent {
 		items = append(items, u.AgentGroup(ag, AgentAt{info: func() { u.OpenAgentInfo(pane.ID) }})...)
 	} else if pane.Kind != core.PaneConcierge {
-		items = append(items, menus.MenuItem{Id: "rename-tab", Label: "Rename", Hint: u.Hint(keymap.RenameTab), Action: func() {
+		items = append(items, menus.MenuItem{Id: "rename-tab", Label: "Rename", Hint: u.Hint(keymap.RenameTab), Of: keymap.RenameTab, Action: func() {
 			if tab, ok := u.State().TabOfPane(pane.ID); ok {
 				u.StartRename(uiview.RenameTab, tab.ID, tab.Title)
 			}
@@ -563,26 +580,32 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 	case core.LinkPath:
 		open, copyLabel = "Open File", "Copy Path"
 		cells := st.menuCells
-		run = func() { v.openPathLink(u, st, pane.ID, link, cells) }
+		run = func() { v.openPathLink(u, st, pane.ID, link, cells, false) }
 		found := st.menuFound
 		switch n := len(found.Targets); {
 		case n > 1:
 			open = "Open File…"
 			if found.Targets[0].Dir {
 				open = "Show in Files…"
+				break
 			}
+			extra = []menus.MenuItem{{Id: "term-link-system", Label: "Open in Default App…", Hint: keymap.Spell("⌥⌘Click"), Action: func() {
+				v.openPathLink(u, st, pane.ID, link, cells, true)
+			}}}
 		case n == 1:
 			t := found.Targets[0]
 			if copied = t.Path; t.WorktreeID == "" || copied == "" {
 				copied = t.Full
 			}
+			system := func() {
+				u.Sink().Push(core.OpenLink{PaneID: pane.ID, Target: t.Full, Kind: core.LinkPath, System: true})
+			}
 			if !t.Dir {
+				extra = []menus.MenuItem{{Id: "term-link-system", Label: "Open in Default App", Hint: keymap.Spell("⌥⌘Click"), Action: system}}
 				break
 			}
 			open = "Open in Finder"
-			finder := menus.MenuItem{Id: "term-link-finder", Label: "Open in Finder", Action: func() {
-				u.Sink().Push(core.OpenLink{PaneID: pane.ID, Target: t.Full, Kind: core.LinkPath})
-			}}
+			finder := menus.MenuItem{Id: "term-link-finder", Label: "Open in Finder", Hint: keymap.Spell("⌥⌘Click"), Action: system}
 			if wt, ok := u.WorktreeByID(t.WorktreeID); ok {
 				open = "Show in Files"
 				if t.Path == "" && wt.ID != u.State().ActiveWorktreeID {
@@ -598,7 +621,7 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 	if ref, ok := core.IssueRefOf(link); ok && kind != core.LinkPath {
 		items = append([]menus.MenuItem{
 			{Id: "term-link-start", Label: "Start Work on This…", Hint: ref, Action: func() { u.StartWorkFrom(link) }},
-			{Id: "term-link-bento", Label: "Open in bento", Hint: u.Hint(keymap.OpenLink), Action: func() { u.Sink().Push(core.OpenGitHubLink{Link: link}) }},
+			{Id: "term-link-bento", Label: "Open in bento", Hint: u.Hint(keymap.OpenLink), Of: keymap.OpenLink, Action: func() { u.Sink().Push(core.OpenGitHubLink{Link: link}) }},
 			menus.Separator(),
 		}, items...)
 	}
@@ -658,7 +681,7 @@ func (v *TermPane) runAction(u *WindowView, gtx layout.Context, st *TermTag, t u
 		}
 	case keymap.PromptKeys:
 		if u.OverviewInside() {
-			u.RunAction(gtx, keymap.OverviewOpenTab)
+			u.RunAction(gtx, keymap.OverviewOpenTab, analytics.Shortcut)
 			break
 		}
 		u.askTakeKeys(gtx, v.paneOf(st))
@@ -675,7 +698,7 @@ func (v *TermPane) runAction(u *WindowView, gtx layout.Context, st *TermTag, t u
 	case keymap.Prefix:
 		return false
 	default:
-		u.RunAction(gtx, a)
+		u.RunAction(gtx, a, analytics.Shortcut)
 	}
 	return true
 }
@@ -761,17 +784,29 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			r := e.Open()
 			b, err := io.ReadAll(r)
 			_ = r.Close()
-			if err == nil && len(b) > 0 {
-				_ = t.Paste(string(b))
+			if err != nil {
+				continue
+			}
+			text := string(b)
+			typeText := func() {
+				_ = t.Paste(text)
 				v.typedAtPrompt(u, st)
 				v.inputLine(u, st, true)
-				u.Overview.sentToPane(u, v.paneOf(st), key.Event{}, string(b))
+				u.Overview.sentToPane(u, v.paneOf(st), key.Event{}, text)
 			}
-			if err == nil && len(b) == 0 && u.HasSandboxSource() {
-				u.SandboxPasteWithoutText(v.paneOf(st))
+			switch {
+			case !u.HasSandboxSource():
+				if text != "" {
+					typeText()
+				}
+			case text == "" || core.NamesPictures(text):
+				u.SandboxPaste(v.paneOf(st), text, false, v.askPictures(st), typeText)
+			default:
+				typeText()
 			}
 		case key.EditEvent:
 			st.touched = gtx.Now
+			st.hintGone = true
 			if u.EatPrefixText() {
 				continue
 			}
@@ -799,6 +834,12 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			}
 			if e.Name == key.NameCommand {
 				v.refreshHover(u, st, t, e.State == key.Press, inset)
+			}
+			if e.Name == key.NameAlt {
+				st.hoverAlt = e.State == key.Press
+			}
+			if e.State == key.Press && !modifierKey(e.Name) {
+				st.hintGone = true
 			}
 			if e.State == key.Press {
 				st.blinkFrom, st.touched = gtx.Now, gtx.Now
@@ -899,8 +940,12 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				continue
 			}
 			onBar := e.Kind != pointer.Scroll && !st.pressed && !st.reporting && st.Scroll.holds(e.Position)
+			if e.Kind == pointer.Scroll || e.Kind == pointer.Press {
+				st.hintGone = true
+			}
 			if e.Kind != pointer.Scroll {
 				st.shiftHeld = e.Modifiers.Contain(key.ModShift)
+				st.hoverAlt = e.Modifiers.Contain(key.ModAlt)
 				st.onBar = onBar && e.Kind != pointer.Leave
 				st.lastPos, st.lastPosOK = e.Position, e.Kind != pointer.Leave && !onBar
 				v.refreshHover(u, st, t, e.Modifiers.Contain(keymap.Shortcut()), inset)
@@ -976,13 +1021,15 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				if st.link != "" {
 					if e.Kind == pointer.Release && v.onPressedLink(st, e, inset) {
 						pane := v.paneOf(st)
-						if wt, ok := u.PullNewWorktree(pane, st.link); ok && !st.linkAlt {
+						wt, pull := u.PullNewWorktree(pane, st.link)
+						switch {
+						case pull && !st.linkAlt:
 							u.Sink().Push(core.OpenWorktree{ID: wt.ID})
 							u.OpenCreatePR(wt)
-						} else if st.linkKind == core.LinkPath {
-							v.openPathLink(u, st, pane, st.link, st.linkCells)
-						} else {
-							u.Sink().Push(core.OpenLink{PaneID: pane, Target: st.link, Kind: st.linkKind})
+						case st.linkKind == core.LinkPath:
+							v.openPathLink(u, st, pane, st.link, st.linkCells, st.linkAlt)
+						default:
+							u.Sink().Push(core.OpenLink{PaneID: pane, Target: st.link, Kind: st.linkKind, System: st.linkAlt && !pull})
 						}
 					}
 					st.link = ""
@@ -1156,6 +1203,7 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 	st.hoverMiss = ""
 	if l, ok := term.FindHyperlink(t.LinkAt, st.cols, st.rows, col, row); ok {
 		st.Hover, st.hoverText, st.hoverTarget, st.HoverOn = l, "", l.Text, true
+		st.hoverFound = core.LinkTargets{}
 		return
 	}
 	snap := t.Snapshot()
@@ -1168,6 +1216,7 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 		if l, found, ok := v.cutPathLink(u, st, cut); ok && l.Contains(col, row) {
 			st.Hover, st.HoverOn = l, true
 			st.hoverText, st.hoverTarget = cut.Text, u.LinkPreview(found)
+			st.hoverFound = found
 			return
 		}
 	}
@@ -1192,12 +1241,14 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 		}
 		st.Hover, st.HoverOn = l, true
 		st.hoverText, st.hoverTarget = whole, target
+		st.hoverFound = found
 		if len(found.Targets) > 0 {
 			st.hoverTarget = u.LinkPreview(found)
 		}
 		return
 	}
 	st.Hover, st.HoverOn = l, true
+	st.hoverFound = core.LinkTargets{}
 	switch l.Kind {
 	case term.LinkHost:
 		st.hoverText, st.hoverTarget = "", term.HostURL(l.Text)
@@ -1238,8 +1289,6 @@ func (v *TermPane) underlineLink(gtx layout.Context, snap term.Snapshot, l term.
 	}
 }
 
-func linkHoverHint() string { return keymap.Spell("⌘-click to open") }
-
 func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTag, size image.Point) {
 	pad := gtx.Dp(theme.PadSmall)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(size.X-2*pad, 0), size.Y)}
@@ -1255,26 +1304,12 @@ func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTa
 			return layout.Inset{Left: 7, Right: 7, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				text := st.hoverTarget
 				if wt, ok := u.PullNewWorktree(v.paneOf(st), st.hoverTarget); ok {
-					text = "Create Pull Request for " + wt.Branch + " in bento · " + keymap.Spell("⌥⌘-click opens GitHub")
+					text = "Create Pull Request for " + wt.Branch + " in bento"
 				}
 				lbl := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text)
 				lbl.MaxLines = 1
 				lbl.Truncator = "…"
-				if st.hoverCmd {
-					return lbl.Layout(gtx)
-				}
-				hint := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, linkHoverHint())
-				hint.MaxLines = 1
-				m := op.Record(gtx.Ops)
-				hd := kit.LabelledBox("term:link-hint", hint.Layout)(gtx)
-				hintCall := m.Stop()
-				gap := gtx.Dp(10)
-				gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-hd.Size.X-gap, 0)
-				ld := lbl.Layout(gtx)
-				off := op.Offset(image.Pt(ld.Size.X+gap, 0)).Push(gtx.Ops)
-				hintCall.Add(gtx.Ops)
-				off.Pop()
-				return layout.Dimensions{Size: image.Pt(ld.Size.X+gap+hd.Size.X, max(ld.Size.Y, hd.Size.Y)), Baseline: ld.Baseline}
+				return lbl.Layout(gtx)
 			})
 		},
 	)
@@ -1548,8 +1583,44 @@ func (v *TermPane) pasteInSandbox(u *WindowView, st *TermTag, e key.Event) bool 
 	if !ok || pane.Sandbox.Phase != core.PhaseRunning || pane.Sandbox.Unsandboxed {
 		return false
 	}
-	u.SandboxPasteImage(pane.ID)
+	u.SandboxPaste(pane.ID, "", true, v.askPictures(st), func() {})
 	return true
+}
+
+type pictureAsk struct {
+	ask    core.PictureAsk
+	choose func(int)
+	opened bool
+}
+
+func (v *TermPane) askPictures(st *TermTag) func(core.PictureAsk, func(int)) {
+	return func(ask core.PictureAsk, choose func(int)) {
+		st.pictures = &pictureAsk{ask: ask, choose: choose}
+	}
+}
+
+const pictureMenuWidth unit.Dp = 380
+
+func (v *TermPane) layoutPictureAsk(u *WindowView, gtx layout.Context, st *TermTag, tag event.Tag, inset int) {
+	p := st.pictures
+	if p == nil {
+		return
+	}
+	m := &st.picturesMenu
+	m.Numbered, m.Area.AbsolutePosition, m.Width = true, true, pictureMenuWidth
+	defer op.Offset(image.Pt(inset+st.cursorCol*v.CellW, inset+st.cursorRow*v.CellH)).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Exact(image.Pt(max(v.CellW, 1), max(v.CellH, 1)))
+	if !p.opened {
+		p.opened = true
+		m.OpenByKey(gtx, u.MenusOf(), tag)
+	}
+	m.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}, func() []menus.MenuItem { return menus.PictureRows(p.ask, p.choose) })
+	if !m.Area.Active() {
+		gtx.Execute(key.FocusCmd{Tag: tag})
+		st.pictures = nil
+	}
 }
 
 func (u *WindowView) LayoutTerminalIn(gtx layout.Context, id core.ID, t uiview.Terminal, sc theme.TerminalScheme) layout.Dimensions {
@@ -1621,18 +1692,18 @@ func (v *TermPane) textPathLink(u *WindowView, st *TermTag, snap term.Snapshot, 
 	return link, target, found, ok
 }
 
-func (v *TermPane) openPathLink(u *WindowView, st *TermTag, pane core.ID, text string, link term.Link) {
+func (v *TermPane) openPathLink(u *WindowView, st *TermTag, pane core.ID, text string, link term.Link, system bool) {
 	found, ok := u.PathTargets(pane, text)
 	if !ok {
-		u.Sink().Push(core.OpenLink{PaneID: pane, Target: text, Kind: core.LinkPath})
+		u.Sink().Push(core.OpenLink{PaneID: pane, Target: text, Kind: core.LinkPath, System: system})
 		return
 	}
 	switch len(found.Targets) {
 	case 0:
 	case 1:
-		u.OpenLinkTarget(pane, found, found.Targets[0])
+		u.OpenLinkTarget(pane, found, found.Targets[0], system)
 	default:
-		u.OpenLinkPick(pane, link, found)
+		u.OpenLinkPick(pane, link, found, system)
 	}
 }
 

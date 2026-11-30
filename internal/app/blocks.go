@@ -67,7 +67,7 @@ func (a *App) noteBlocks(now time.Time, pane core.ID, hits []blocks.Hit) {
 		if !ok {
 			continue
 		}
-		n.PaneID, n.At, n.Where = pane, now, sandbox.PresetOf(sb.Type).Name
+		n.PaneID, n.At, n.Where = pane, now, sandbox.PresetOf(sb.Type).Name()
 		if i := indexOfKind(notes, n.Kind); i >= 0 {
 			n.Count = notes[i].Count + 1
 			notes[i] = n
@@ -98,7 +98,7 @@ func (a *App) noteMemoryKill(at time.Time, o perf.OOM) {
 	if o.Limit > 0 {
 		limit = sandbox.GBWords(int(o.Limit >> 20))
 	}
-	a.apply(at, core.NoteBlock{PaneID: core.ID(o.Pane), Kind: core.BlockMemory, Detail: limit, Count: 1, Where: sandbox.PresetOf(sb.Type).Name, At: at})
+	a.apply(at, core.NoteBlock{PaneID: core.ID(o.Pane), Kind: core.BlockMemory, Detail: limit, Count: 1, Where: sandbox.PresetOf(sb.Type).Name(), At: at})
 }
 
 type turnNotes struct {

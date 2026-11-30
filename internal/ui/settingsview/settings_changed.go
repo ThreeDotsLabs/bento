@@ -42,6 +42,12 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if s.dockBadge.Value == st.DockBadgeOff {
 		add(uiview.PageNotifications, core.SetDockBadge{On: s.dockBadge.Value})
 	}
+	if s.analytics.Value == st.AnalyticsOff {
+		add(uiview.PageAnalytics, core.SetAnalytics{On: s.analytics.Value})
+	}
+	if s.askNotToTrack.Value != st.AskNotToTrack {
+		add(uiview.PageAnalytics, core.SetAskNotToTrack{On: s.askNotToTrack.Value})
+	}
 	if want, have := s.prNotify(), PrNotifyOf(st); want != have {
 		var pages []uiview.SettingsPage
 		if want.SoundPath != have.SoundPath {
@@ -58,8 +64,15 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if s.betaChanged(st) {
 		add(uiview.PageBeta, s.betaCommand())
 	}
-	if c := s.closeCommand(); c != closeCommandOf(st) {
-		add(uiview.PageGeneral, c)
+	if want, have := s.closeCommand(), closeCommandOf(st); want != have {
+		var pages []uiview.SettingsPage
+		if want.InterruptWorking != have.InterruptWorking {
+			pages = append(pages, uiview.PageAgents)
+		}
+		if have.InterruptWorking = want.InterruptWorking; want != have {
+			pages = append(pages, uiview.PageGeneral)
+		}
+		out = append(out, stagedChange{pages: pages, cmd: want})
 	}
 	if c := (core.SetPushSettings{NoCheck: !s.pushCheck.Value, NoReuse: !s.pushReuse.Value, ShowOutput: s.pushOutput.Value}); c != (core.SetPushSettings{NoCheck: st.PushNoCheck, NoReuse: st.PushNoReuse, ShowOutput: st.PushShowOutput}) {
 		add(uiview.PageWorktrees, c)
@@ -68,13 +81,20 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 		add(uiview.PageWorktrees, core.SetRemoveSettings{Foreground: !s.removeBackground.Value})
 	}
 	if c := s.restartCommand(); c != (core.SetRestartSettings{After: st.AfterRestart, Prompt: st.ResumePromptText()}) {
-		add(uiview.PageGeneral, c)
+		add(uiview.PageAgents, c)
 	}
 	if d, ok := core.SleepAfterOf(s.sleepAfter.Value); ok && d != st.SleepAfterFor() {
-		add(uiview.PageGeneral, core.SetSleepAfter{After: d})
+		add(uiview.PageAgents, core.SetSleepAfter{After: d})
 	}
 	if s.fixedShell.Value != st.FixedShellTitles || s.fixedAgent.Value != st.FixedAgentTitles {
-		add(uiview.PageGeneral, core.SetTabTitles{FixedShell: s.fixedShell.Value, FixedAgent: s.fixedAgent.Value})
+		var pages []uiview.SettingsPage
+		if s.fixedAgent.Value != st.FixedAgentTitles {
+			pages = append(pages, uiview.PageAgents)
+		}
+		if s.fixedShell.Value != st.FixedShellTitles {
+			pages = append(pages, uiview.PageGeneral)
+		}
+		out = append(out, stagedChange{pages: pages, cmd: core.SetTabTitles{FixedShell: s.fixedShell.Value, FixedAgent: s.fixedAgent.Value}})
 	}
 	if prefs, ok := s.Usage.command(); ok && prefs != prefsCommand(st.UsagePrefs()) {
 		add(uiview.PageUsage, prefs)
@@ -89,7 +109,7 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	}
 	add(uiview.PageReview, s.review.commands(st.Review)...)
 	add(uiview.PageReview, s.views.treeCommands(st)...)
-	add(uiview.PageGeneral, s.views.agentCommands(u.State().Sidebar)...)
+	add(uiview.PageAgents, s.views.agentCommands(u.State().Sidebar)...)
 	if want, have := s.fresh.staged(st.Freshness), st.Freshness; want != have {
 		var pages []uiview.SettingsPage
 		if freshPulls(have, want) != have {
@@ -104,7 +124,7 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	add(uiview.PagePermissions, s.perms.commands(u.State())...)
 	add(uiview.PageGitHub, s.github.commands(u.State())...)
 	if want := s.concierge.staged(); !sameConcierge(want, st.Concierge) {
-		add(uiview.PageConcierge, core.SetConciergeSettings{Settings: want})
+		add(uiview.PageConcierge, core.SetConciergeSettings{Settings: want, From: core.ChoiceFromSettings})
 	}
 	if v := s.Appearance.Value; v != AppearanceKey(st.Appearance) {
 		add(uiview.PageGeneral, core.SetAppearance{Mode: v})
@@ -120,7 +140,7 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 		add(uiview.PageGeneral, core.SetInterfaceZoom{Percent: s.zoom})
 	}
 	if s.sendPause != st.SendPauseFor(false) || s.workingPause != st.SendPauseFor(true) {
-		add(uiview.PageGeneral, core.SetSendPauses{Send: s.sendPause, Working: s.workingPause})
+		add(uiview.PageAgents, core.SetSendPauses{Send: s.sendPause, Working: s.workingPause})
 	}
 	if v := s.TermColours.Value; v != terminalColoursKey(st.TerminalColours) {
 		add(uiview.PageTerminal, core.SetTerminalColours{Mode: v})
@@ -138,7 +158,7 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 }
 
 func freshPulls(to, from core.FreshnessSettings) core.FreshnessSettings {
-	to.PRSlim, to.PRSuggest = from.PRSlim, from.PRSuggest
+	to.PRSuggest = from.PRSuggest
 	return to
 }
 

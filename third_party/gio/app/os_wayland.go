@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -200,6 +201,19 @@ type window struct {
 
 	configured        bool
 	lastFrameCallback *C.struct_wl_callback
+	// lastFrameAt is when the frame lastFrameCallback waits for was
+	// presented (bento: every present asks for its callback).
+	lastFrameAt time.Time
+	// suspended says the compositor suspended the window (xdg-shell 6),
+	// out of sight. hiddenFrame says the frame in flight is computed for
+	// the app's sake and not presented; owed that one was, and the window
+	// draws when it is back in sight. hiddenAt is the last such frame,
+	// and hiddenWake the timer of the next (drawHidden).
+	suspended   bool
+	hiddenFrame bool
+	owed        bool
+	hiddenAt    time.Time
+	hiddenWake  *time.Timer
 
 	animating bool
 	// The most recent configure serial waiting to be ack'ed.
@@ -563,6 +577,107 @@ func gio_onToplevelConfigure(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel,
 		w.size = image.Pt(int(width), int(height))
 		w.updateOpaqueRegion()
 	}
+	var list []C.uint32_t
+	if states != nil && states.size > 0 {
+		list = unsafe.Slice((*C.uint32_t)(states.data), int(states.size)/int(unsafe.Sizeof(C.uint32_t(0))))
+	}
+	w.setSuspended(slices.Contains(list, C.uint32_t(C.XDG_TOPLEVEL_STATE_SUSPENDED)))
+	if slices.Contains(list, C.uint32_t(C.XDG_TOPLEVEL_STATE_ACTIVATED)) {
+		// Focused is in sight: a callback asked for while it was away
+		// may never come.
+		w.forgetLateCallback()
+	}
+}
+
+// hiddenAfter is how long a presented frame may go unshown before the
+// window counts as out of sight: a window in sight has its frame callback
+// within a refresh or two. hiddenEvery paces the frames of a window out
+// of sight, which no frame callback paces, while the app still runs its
+// work in frames (bento's notifications, on another workspace).
+const (
+	hiddenAfter = 200 * time.Millisecond
+	hiddenEvery = 100 * time.Millisecond
+)
+
+// The frames of a window out of sight (bento). A Wayland compositor shows
+// nothing of a window on a workspace not shown and keeps its buffers:
+// sway, and Hyprland, which also says so (suspended). A frame presented
+// there waited in eglSwapBuffers until the window was back, minutes, its
+// pings unanswered ("Application Not Responding"). So every present asks
+// for its frame callback, and no frame is presented before the last one's
+// has come: a window whose last frame went unshown for hiddenAfter, or
+// that the compositor suspended, gets frames computed and not presented
+// (Window.validateAndProcess), and draws once it is back in sight.
+
+// setSuspended keeps what the compositor said: suspended, the window is
+// out of sight.
+func (w *window) setSuspended(s bool) {
+	if s == w.suspended {
+		return
+	}
+	w.suspended = s
+	if !s {
+		w.forgetLateCallback()
+	}
+}
+
+// forgetLateCallback drops a frame callback asked for while the window
+// was out of sight, for a window known to be back in sight: the next
+// draw presents.
+func (w *window) forgetLateCallback() {
+	if w.lastFrameCallback == nil || time.Since(w.lastFrameAt) < hiddenAfter {
+		return
+	}
+	C.wl_callback_destroy(w.lastFrameCallback)
+	w.lastFrameCallback = nil
+}
+
+// presenting asks when the frame about to be presented is shown, unless
+// a callback is already pending.
+func (w *window) presenting() {
+	if w.lastFrameCallback != nil {
+		return
+	}
+	w.lastFrameCallback = C.wl_surface_frame(w.surf)
+	// Use the surface as listener data for gio_onFrameDone.
+	C.wl_callback_add_listener(w.lastFrameCallback, &C.gio_callback_listener, unsafe.Pointer(w.surf))
+	w.lastFrameAt = time.Now()
+}
+
+// outOfSight says nothing presented now would be shown.
+func (w *window) outOfSight() bool {
+	return w.suspended || w.lastFrameCallback != nil && time.Since(w.lastFrameAt) >= hiddenAfter
+}
+
+// Suspended says the frame in flight is not to be presented.
+func (w *window) Suspended() bool { return w.hiddenFrame }
+
+// drawHidden is draw for a window out of sight: a frame when one is due,
+// at most every hiddenEvery, computed and not presented.
+func (w *window) drawHidden(anim, sync bool, cfg unit.Metric) {
+	if !anim && !sync {
+		return
+	}
+	if wait := hiddenEvery - time.Since(w.hiddenAt); wait > 0 {
+		if w.hiddenWake == nil {
+			w.hiddenWake = time.AfterFunc(wait, w.Invalidate)
+		}
+		return
+	}
+	if w.hiddenWake != nil {
+		w.hiddenWake.Stop()
+		w.hiddenWake = nil
+	}
+	w.hiddenAt = time.Now()
+	w.hiddenFrame, w.owed = true, true
+	w.ProcessEvent(frameEvent{
+		FrameEvent: FrameEvent{
+			Now:    w.hiddenAt,
+			Size:   w.config.Size,
+			Metric: cfg,
+		},
+		Sync: sync,
+	})
 }
 
 //export gio_onToplevelDecorationConfigure
@@ -691,7 +806,9 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 	case "wl_shm":
 		d.shm = (*C.struct_wl_shm)(C.wl_registry_bind(reg, name, &C.wl_shm_interface, 1))
 	case "xdg_wm_base":
-		d.wm = (*C.struct_xdg_wm_base)(C.wl_registry_bind(reg, name, &C.xdg_wm_base_interface, 1))
+		// Version 6 says when the window is suspended, out of sight
+		// (bento: setSuspended).
+		d.wm = (*C.struct_xdg_wm_base)(C.wl_registry_bind(reg, name, &C.xdg_wm_base_interface, min(version, 6)))
 	case "zxdg_decoration_manager_v1":
 		d.decor = (*C.struct_zxdg_decoration_manager_v1)(C.wl_registry_bind(reg, name, &C.zxdg_decoration_manager_v1_interface, 1))
 		// TODO: Implement and test text-input support.
@@ -1367,7 +1484,7 @@ func gio_onFrameDone(data unsafe.Pointer, callback *C.struct_wl_callback, t C.ui
 	w := callbackLoad(data).(*window)
 	if w.lastFrameCallback == callback {
 		w.lastFrameCallback = nil
-		w.draw(false)
+		w.draw(w.owed)
 	}
 }
 
@@ -1515,6 +1632,10 @@ func (d *wlDisplay) wakeup() {
 }
 
 func (w *window) destroy() {
+	if w.hiddenWake != nil {
+		w.hiddenWake.Stop()
+		w.hiddenWake = nil
+	}
 	if w.lastFrameCallback != nil {
 		C.wl_callback_destroy(w.lastFrameCallback)
 		w.lastFrameCallback = nil
@@ -1773,16 +1894,21 @@ func (w *window) draw(sync bool) {
 		w.ProcessEvent(ConfigEvent{Config: w.config})
 	}
 	anim := w.animating || w.fling.anim.Active()
-	// Draw animation only when not waiting for frame callback.
-	redrawAnim := anim && w.lastFrameCallback == nil
-	if !redrawAnim && !sync {
+	if w.outOfSight() {
+		w.drawHidden(anim, sync, cfg)
 		return
 	}
-	if anim {
-		w.lastFrameCallback = C.wl_surface_frame(w.surf)
-		// Use the surface as listener data for gio_onFrameDone.
-		C.wl_callback_add_listener(w.lastFrameCallback, &C.gio_callback_listener, unsafe.Pointer(w.surf))
+	if w.lastFrameCallback != nil {
+		// The last frame isn't shown yet: this one waits for it, a sync
+		// one too, and gio_onFrameDone draws (bento).
+		w.owed = w.owed || sync
+		return
 	}
+	if !anim && !sync && !w.owed {
+		return
+	}
+	sync = sync || w.owed
+	w.owed, w.hiddenFrame = false, false
 	w.ProcessEvent(frameEvent{
 		FrameEvent: FrameEvent{
 			Now:    time.Now(),

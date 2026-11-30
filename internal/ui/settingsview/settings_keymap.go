@@ -232,7 +232,7 @@ func (u *SettingsView) keymapRow(gtx layout.Context, km keymap.Keymap, info keym
 	var word layout.Dimensions
 	if modified {
 		wordCall, word = measure(u.Area("keymap-word:"+string(info.ID), func(gtx layout.Context) layout.Dimensions {
-			return u.sourceWord(gtx, "word:keymap:"+string(info.ID), "setting-tag:keymap.shortcuts."+string(info.ID)+":you", "this Mac", func() []menus.MenuItem {
+			return u.sourceWord(gtx, "word:keymap:"+string(info.ID), "setting-tag:keymap.shortcuts."+string(info.ID)+":you", "", func() []menus.MenuItem {
 				return u.keymapWordItems(info)
 			})
 		}))
@@ -274,7 +274,7 @@ func (u *SettingsView) keymapWordItems(info keymap.Info) []menus.MenuItem {
 		words = u.stagedKeymap().Format(def)
 	}
 	return []menus.MenuItem{
-		menuHead("word-head:keymap."+string(info.ID), "Set in bento's settings on this Mac"),
+		menuHead("word-head:keymap."+string(info.ID), "Changed from "+s.preset+"'s shortcut"),
 		{Id: "keymap-reset:" + string(info.ID), Label: "Reset to Default", Line: s.preset + "'s: " + words, Action: func() { s.pending[info.ID] = nil }},
 	}
 }

@@ -144,6 +144,9 @@ func (a *applier) openRecent(c OpenRecent) error {
 	if wt.Removing {
 		return ValidationError{"the worktree is being removed"}
 	}
+	if wt.Gone {
+		return ValidationError{goneWhy}
+	}
 	return placeOf(c.Entry.Kind).open(a, sp, wt, NavPlace{RecentTab: c.Entry})
 }
 

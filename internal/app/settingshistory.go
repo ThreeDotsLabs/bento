@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -192,7 +193,20 @@ func (a *App) keepChanges(now time.Time, by changeBy, changes []core.SettingsCha
 			c.Proposed, c.ProposedLabel, c.Added = by.proposed, by.proposedLabel, by.added
 		}
 	}
+	a.countSpaceFiles(changes)
 	a.apply(now, core.RecordSettingsChanges{Changes: changes})
+}
+
+func (a *App) countSpaceFiles(changes []core.SettingsChange) {
+	written := map[core.ID]bool{}
+	for _, c := range changes {
+		if c.SpaceID != "" && (c.Side == core.SideTeam || c.Side == core.SideYou) && c.By != core.SetByTeam {
+			written[c.SpaceID] = true
+		}
+	}
+	for range written {
+		a.count(func(u *reportpb.Usage) { u.Spaces.SettingsFileChanged++ })
+	}
 }
 
 func sideChanges(sp core.Space, was, now spaceSides) []core.SettingsChange {

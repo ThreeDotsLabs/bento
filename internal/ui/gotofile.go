@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -140,6 +141,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 		}
 		e := entries[p.Selected]
 		u.popup = popupState{}
+		u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.GoToFile++ })
 		u.sink.Push(core.OpenFile{WorktreeID: wt.ID, Path: e.path, Line: e.line, Col: max(e.col-1, 0), Pin: pin || e.scratch, Scratch: e.scratch})
 		u.focusArea = uiview.AreaPane
 		u.refocus = true

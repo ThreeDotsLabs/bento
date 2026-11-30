@@ -1,7 +1,6 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -70,6 +68,16 @@ func (r *repo) read(ctx context.Context, args ...string) (string, error) {
 	return out, nil
 }
 
+func turn(ctx context.Context) (release func(), err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if ctx.Value(urgentKey{}) != nil {
+		return func() {}, nil
+	}
+	return gitcmd.Turn(ctx)
+}
+
 func runNow(fsys files.FS, dir string, args ...string) (string, error) {
 	out, err := gitcmd.RunNow(fsys, dir, args...)
 	if err != nil {
@@ -79,16 +87,12 @@ func runNow(fsys files.FS, dir string, args ...string) (string, error) {
 }
 
 func (r *repo) exit(ctx context.Context, args ...string) (stdout, stderr string, code int, err error) {
-	if err := ctx.Err(); err != nil {
+	release, err := turn(ctx)
+	if err != nil {
 		return "", "", 0, err
 	}
-	out, errOut, err := spawn.Cmd{
-		Path:     "git",
-		Args:     gitcmd.Args(args...),
-		Dir:      r.top,
-		Env:      append(r.fsys.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0"),
-		PipeWait: gitcmd.PipeWait,
-	}.Output()
+	defer release()
+	out, errOut, err := gitcmd.Spawn(r.fsys, r.top, args...).OutputContext(ctx)
 	var ex *exec.ExitError
 	if errors.As(err, &ex) {
 		return string(out), string(errOut), ex.ExitCode(), nil
@@ -97,23 +101,23 @@ func (r *repo) exit(ctx context.Context, args ...string) (stdout, stderr string,
 }
 
 func (r *repo) input(ctx context.Context, stdin io.Reader, env []string, args ...string) (string, error) {
-	cmd := gitcmd.CommandContext(r.fsys, ctx, r.top, args...)
+	release, err := turn(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	cmd := gitcmd.Spawn(r.fsys, r.top, args...)
 	cmd.Stdin = stdin
 	cmd.Env = append(cmd.Env, env...)
-	var out, errOut bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errOut
-	err := cmd.Run()
-	if errors.Is(err, exec.ErrWaitDelay) {
-		err = nil
-	}
+	out, errOut, err := cmd.OutputContext(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		msg := strings.TrimSpace(errOut.String())
+		msg := gitcmd.Said(string(errOut))
 		return "", classified(msg, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, msg))
 	}
-	return out.String(), nil
+	return string(out), nil
 }
 
 func (r *repo) abs(path string) string {

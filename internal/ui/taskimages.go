@@ -5,6 +5,7 @@ import (
 	"io"
 	"regexp"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"gioui.org/f32"
@@ -18,18 +19,20 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type PromptImageSource interface {
-	PastePromptImage(then func(path, problem string))
+	PastePromptPicturesWith(kind core.AgentKind, text string, ask func(core.PictureAsk, func(int)), typeText func(), took func(pictures []string, words, problem string))
 	PromptImage(path string) (pic diffimage.Picture, ok bool)
 }
 
@@ -41,6 +44,10 @@ type taskImages struct {
 	pasteTag int
 	pasting  bool
 	problem  string
+	ask      *core.PictureAsk
+	pick     func(int)
+	asked    bool
+	menu     menus.Menu
 	hoverTag int
 	at       f32.Point
 	over     bool
@@ -122,19 +129,38 @@ func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
 		r := e.Open()
 		b, err := io.ReadAll(r)
 		_ = r.Close()
+		text := string(b)
 		switch {
-		case err == nil && len(b) > 0:
-			f.text.Insert(string(b))
-		case err == nil && u.promptImages != nil:
-			u.promptImages.PastePromptImage(func(path, problem string) {
+		case err != nil:
+		case u.promptImages != nil && (text == "" || core.NamesPictures(text)):
+			typeText := func() {
+				if u.popup.task == f {
+					f.text.Insert(text)
+				}
+			}
+			ask := func(a core.PictureAsk, choose func(int)) {
+				if u.popup.task == f {
+					ti.ask, ti.pick, ti.asked = &a, choose, false
+				}
+			}
+			u.promptImages.PastePromptPicturesWith(f.kind, text, ask, typeText, func(pictures []string, words, problem string) {
 				if u.popup.task != f {
 					return
 				}
 				ti.problem = problem
-				if path != "" {
-					f.text.Insert(core.ImageToken(ti.add(path).N))
+				var toks []string
+				for _, p := range pictures {
+					toks = append(toks, core.ImageToken(ti.add(p).N))
+				}
+				if words != "" {
+					toks = append(toks, words)
+				}
+				if len(toks) > 0 {
+					f.text.Insert(strings.Join(toks, " "))
 				}
 			})
+		default:
+			f.text.Insert(text)
 		}
 	}
 }
@@ -171,6 +197,7 @@ func (u *UI) taskWords(gtx layout.Context, f *taskField, words layout.Widget) la
 	}
 	event.Op(gtx.Ops, &ti.pasteTag)
 	dims := words(gtx)
+	u.taskPictureAsk(gtx, f)
 	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &ti.hoverTag)
@@ -246,3 +273,29 @@ func (u *UI) taskImagePicture(ti *taskImages, im core.PromptImage, pic diffimage
 		)
 	}
 }
+
+func (u *UI) taskPictureAsk(gtx layout.Context, f *taskField) {
+	ti := &f.images
+	if ti.ask == nil {
+		return
+	}
+	m := &ti.menu
+	m.Numbered, m.Area.AbsolutePosition, m.Width = true, true, taskPictureMenuWidth
+	caret := f.text.CaretCoords()
+	defer op.Offset(image.Pt(int(caret.X), int(caret.Y))).Push(gtx.Ops).Pop()
+	gtx.Constraints = layout.Exact(image.Pt(1, 1))
+	if !ti.asked {
+		ti.asked = true
+		m.OpenByKey(gtx, &u.Menus, &f.text)
+	}
+	ask, pick := *ti.ask, ti.pick
+	m.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Dimensions{Size: gtx.Constraints.Max}
+	}, func() []menus.MenuItem { return menus.PictureRows(ask, pick) })
+	if !m.Area.Active() {
+		gtx.Execute(key.FocusCmd{Tag: &f.text})
+		ti.ask, ti.pick = nil, nil
+	}
+}
+
+const taskPictureMenuWidth unit.Dp = 380

@@ -1,0 +1,245 @@
+package core
+
+type Provider string
+
+const (
+	ProviderAnthropic Provider = "anthropic"
+	ProviderOpenAI    Provider = "openai"
+)
+
+var Providers = []Provider{ProviderAnthropic, ProviderOpenAI}
+
+func (p Provider) Display() string {
+	switch p {
+	case ProviderAnthropic:
+		return "Anthropic"
+	case ProviderOpenAI:
+		return "OpenAI"
+	}
+	return string(p)
+}
+
+func (p Provider) Agent() AgentKind {
+	switch p {
+	case ProviderAnthropic:
+		return AgentClaude
+	case ProviderOpenAI:
+		return AgentCodex
+	}
+	return ""
+}
+
+func ProviderOf(model string) Provider {
+	for _, p := range Providers {
+		if len(model) > len(p) && model[:len(p)] == string(p) && model[len(p)] == '/' {
+			return p
+		}
+	}
+	return ""
+}
+
+func (a Account) Provider() Provider {
+	if a.Kind != AccountAPIKey && a.Kind != AccountGateway {
+		return ""
+	}
+	switch a.Agent.Name() {
+	case string(AgentClaude):
+		return ProviderAnthropic
+	case string(AgentCodex):
+		return ProviderOpenAI
+	}
+	return ""
+}
+
+const OpencodeOwnSignIn ID = "terminal-opencode"
+
+func (s *State) ProviderAccounts(p Provider) []Account {
+	var out []Account
+	for _, a := range s.MacAccounts(p.Agent()) {
+		if a.Provider() == p {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func ProviderDefaultKey(p Provider) string { return AgentOpencode.Name() + "/" + string(p) }
+
+func (s *State) DefaultProviderAccount(p Provider) (Account, bool) {
+	if id, ok := s.Settings.DefaultAccounts[ProviderDefaultKey(p)]; ok {
+		if id == OpencodeOwnSignIn {
+			return Account{}, false
+		}
+		if a, ok := s.Account(id); ok && a.Provider() == p {
+			return a, true
+		}
+	}
+	accts := s.ProviderAccounts(p)
+	if len(accts) == 0 {
+		return Account{}, false
+	}
+	return accts[0], true
+}
+
+func (s *State) OwnSignInDefault(p Provider) bool {
+	return s.Settings.DefaultAccounts[ProviderDefaultKey(p)] == OpencodeOwnSignIn
+}
+
+func (s *State) ProviderAccountFor(paneID ID, p Provider) (Account, AccountSource, bool) {
+	sp, _, pane, ok := s.Pane(paneID)
+	sandboxed := ok && s.RunsSandboxed(paneID)
+	if ok {
+		if id := pane.ProviderPicks[p]; id != "" {
+			if id == OpencodeOwnSignIn && !sandboxed {
+				return Account{}, AccountFromTab, false
+			}
+			if a, ok := s.Account(id); ok && a.Provider() == p {
+				return a, AccountFromTab, true
+			}
+		}
+		if a, src, ok := s.SpaceAccount(sp.ID, p.Agent()); ok && a.Provider() == p {
+			return a, src, true
+		}
+	}
+	a, ok := s.DefaultProviderAccount(p)
+	if !ok && sandboxed {
+		if accts := s.ProviderAccounts(p); len(accts) > 0 {
+			return accts[0], AccountFromDefault, true
+		}
+	}
+	return a, AccountFromDefault, ok
+}
+
+const OwnSignInSandboxed = "OpenCode's own sign-in is for the Mac only: in a sandbox, OpenCode runs on bento's accounts"
+
+type SetProviderDefault struct {
+	Provider Provider
+	ID       ID
+}
+
+func (SetProviderDefault) isCommand() {}
+
+func (a *applier) setProviderDefault(c SetProviderDefault) error {
+	if c.Provider.Agent() == "" {
+		return ValidationError{"no provider " + string(c.Provider) + ": anthropic or openai"}
+	}
+	st := &a.s.Settings
+	key := ProviderDefaultKey(c.Provider)
+	switch c.ID {
+	case "":
+		if _, ok := st.DefaultAccounts[key]; !ok {
+			return nil
+		}
+		delete(st.DefaultAccounts, key)
+	case OpencodeOwnSignIn:
+		if st.DefaultAccounts == nil {
+			st.DefaultAccounts = map[string]ID{}
+		}
+		st.DefaultAccounts[key] = c.ID
+	default:
+		acc, ok := a.s.Account(c.ID)
+		if !ok {
+			return NotFoundError{"account", c.ID}
+		}
+		if acc.Project() {
+			return ValidationError{"a project's account is for its space only"}
+		}
+		if acc.Provider() != c.Provider {
+			return ValidationError{acc.Name + " isn't an API key or a gateway of " + c.Provider.Display() + ": OpenCode can't run its models on it"}
+		}
+		if st.DefaultAccounts == nil {
+			st.DefaultAccounts = map[string]ID{}
+		}
+		st.DefaultAccounts[key] = c.ID
+	}
+	a.emit(AccountsChanged{})
+	return nil
+}
+
+func (a *applier) setProviderPick(p *Pane, c SetPaneAccount) error {
+	prov := c.Provider
+	if c.ID != "" && c.ID != OpencodeOwnSignIn {
+		acc, ok := a.s.Account(c.ID)
+		if !ok {
+			return NotFoundError{"account", c.ID}
+		}
+		if acc.Provider() == "" {
+			return ValidationError{acc.Name + " can't run OpenCode's models: only API keys and gateways of Anthropic and OpenAI can"}
+		}
+		prov = acc.Provider()
+	}
+	if prov.Agent() == "" {
+		return ValidationError{"which provider's models: anthropic or openai"}
+	}
+	if c.ID == OpencodeOwnSignIn && a.s.RunsSandboxed(p.ID) {
+		return ValidationError{OwnSignInSandboxed}
+	}
+	id := c.ID
+	if id != "" {
+		was := p.ProviderPicks[prov]
+		delete(p.ProviderPicks, prov)
+		got, _, ok := a.s.ProviderAccountFor(p.ID, prov)
+		if (ok && got.ID == id) || (!ok && id == OpencodeOwnSignIn) {
+			id = ""
+		}
+		if was != "" {
+			p.ProviderPicks[prov] = was
+		}
+	}
+	if p.ProviderPicks[prov] == id {
+		return nil
+	}
+	if id == "" {
+		delete(p.ProviderPicks, prov)
+	} else {
+		if p.ProviderPicks == nil {
+			p.ProviderPicks = map[Provider]ID{}
+		}
+		p.ProviderPicks[prov] = id
+	}
+	a.emit(PaneAccountChanged{PaneID: p.ID})
+	a.emit(PaneKeyMoved{PaneID: p.ID})
+	return nil
+}
+
+func (s *State) OpencodePane(paneID ID) bool {
+	if ag := s.agentByPane(paneID); ag != nil {
+		return AgentKindOfName(ag.Name) == AgentOpencode
+	}
+	return false
+}
+
+const OpencodeOwnSignInName = "OpenCode's own sign-in"
+
+func DefaultProviderAccountKey(p Provider) string {
+	return DefaultAccountKeyPrefix + AgentOpencode.Name() + "." + string(p)
+}
+
+func (s *State) opencodePaneAccount(paneID ID, p Pane) (Account, bool) {
+	if ag, ok := s.AgentForPane(paneID); ok && ag.Model != "" {
+		prov := ProviderOf(ag.Model)
+		if prov == "" {
+			return Account{}, false
+		}
+		a, _, ok := s.ProviderAccountFor(paneID, prov)
+		return a, ok
+	}
+	if p.AccountRan != "" {
+		if a, ok := s.Account(p.AccountRan); ok {
+			return a, true
+		}
+	}
+	return Account{}, false
+}
+
+func (s *State) SwitchProviderAccounts(paneID ID, p Provider) []Account {
+	out := s.ProviderAccounts(p)
+	if sp, _, _, ok := s.Pane(paneID); ok {
+		for _, a := range sp.Accounts {
+			if a.Provider() == p {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}

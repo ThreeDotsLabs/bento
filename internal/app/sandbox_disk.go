@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
@@ -27,6 +29,7 @@ func (a *App) OpenEngine(name string) {
 	if app == "" {
 		return
 	}
+	a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.Sandboxes.ContainerEngineAppOpened++ })
 	a.background(func() {
 		_ = a.programs().Command(context.Background(), "open", "-g", "-a", app).Run()
 		a.post(a.RefreshSandboxDetection)

@@ -13,9 +13,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
-	"gioui.org/text"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -28,6 +28,7 @@ type startScreen struct {
 	shownAt                                      time.Time
 	lastFrame                                    uint64
 	checked                                      bool
+	cards                                        map[string]*startAgentCard
 }
 
 func (u *UI) StartScreenArrives(now time.Time) { u.start.shownAt = now }
@@ -36,44 +37,37 @@ func (u *UI) SetIcon(plain paint.ImageOp) { u.icon = plain }
 
 const startReturnGuard = 600 * time.Millisecond
 
+const startBodyWidth = 920
+
+const startLineHeight = 1.45
+
 const startTwoColumns = 828
 
 const startLeadWidth = 84
 
 const (
-	startTitle        = "Set up bento"
-	startSub          = "Your project, how agents run, GitHub, notifications and keys. Two ways to do it; you can switch at any time."
-	startConcierge    = "The Concierge is an agent that sets bento up for you. It asks about your code and how you work, one question at a time, and explains each choice."
-	startCan          = "set up all of bento: your project, how agents run, GitHub, notifications, keys."
+	startTitle        = "Welcome to Bento!"
+	startSub          = "Set up your agents and spaces."
+	startConcierge    = "An agent that sets up Bento for you. It asks about your projects and how you work."
+	startCan          = "set up your project, how agents run, GitHub, notifications and keys."
 	startAsksFirst    = "nothing changes until you press Approve."
-	startCant         = "run commands, edit your files or change what it is allowed to do. It reads a folder only after you allow it."
+	startCant         = "run commands, edit your files or change what it may do. It reads a folder only once you allow it."
 	startSetUpLabel   = "Set Up Everything with the Concierge"
 	startSetUpLine    = `Opens it and sends "` + core.SetUpMessage + `"`
 	startGoOnLabel    = "Go On with the Concierge"
 	startGoOnLine     = "Opens the conversation you started. Sends nothing."
-	startHandLine     = "Add your project as a space, then go through Settings page by page."
-	startNoProgram    = "bento runs Claude Code or Codex and found neither on this Mac."
+	startHandTitle    = "Do it yourself"
+	startHandLine     = "Add your project as a space, then take a look at Settings."
 	startWhyNoProgram = "Needs Claude Code or Codex installed on this Mac."
 	startWhyNone      = "The Concierge isn't available in this window."
 )
-
-func startFootWords(concierge, newSpace string) string {
-	s := "Both stay within reach: the Concierge under the hat on the right edge"
-	if concierge != "" {
-		s += " (" + concierge + ")"
-	}
-	if newSpace != "" {
-		s += ", New Space… on " + newSpace
-	}
-	return s + "."
-}
 
 var handWays = []struct {
 	id, label, line string
 	action          keymap.Action
 }{
 	{"btn:new-space-empty", "New Space…", "A folder on your Mac, or a git link to clone.", keymap.NewSpace},
-	{"btn:start-work-empty", "Start Work from a Link…", "An issue or pull request link: bento clones it and starts.", ""},
+	{"btn:start-work-empty", "Start Work from a Link…", "An issue or pull request link: Bento clones it and starts.", ""},
 	{"btn:sign-in-github-start", core.GitHubSignInLabel, "So agents read issues and open pull requests. Optional.", ""},
 	{"btn:settings-start", "Settings…", "Notifications, Keymap, Terminal, Review, Sandboxing, Accounts.", keymap.Settings},
 }
@@ -86,6 +80,27 @@ func (u *UI) conciergeSetUpWhy() string {
 		return startWhyNone
 	case u.noAgentProgram():
 		return startWhyNoProgram
+	}
+	s := u.state
+	if !s.Settings.Concierge.ConciergeFollows() {
+		return ""
+	}
+	pick := s.NewSpaceAgentNow()
+	switch pick.Why {
+	case core.AgentPickLooking:
+		return startWhyLooking
+	case core.AgentPickNone:
+		return startWhyPick
+	}
+	name := s.AgentWordName(pick.Word)
+	if f, known := s.FoundAgentOf(pick.Word); known && !f.Installed() {
+		return name + " isn't on this Mac: pick another above, or install it."
+	}
+	if _, ok := s.ConciergeRuns(); !ok {
+		return name + " can't run the Concierge: pick Claude Code or Codex above."
+	}
+	if u.pickSignedOut(pick.Word) {
+		return "Sign in to " + name + " first: Sign In… on its card."
 	}
 	return ""
 }
@@ -117,19 +132,52 @@ func (u *UI) checkAgents(again bool) {
 	}
 }
 
-func (u *UI) setUpWithConcierge() {
-	if why := u.conciergeSetUpWhy(); why != "" {
-		u.notifyRefused(why)
-		return
-	}
-	u.ShowConcierge()
-	if u.state.Concierge.SettingUp() {
+func (u *UI) setUpWithConcierge(from setUpFrom) {
+	if !u.setUpReady(from) || u.state.Concierge.SettingUp() {
 		return
 	}
 	u.sink.Push(core.ConciergeType{Text: core.SetUpMessage, Submit: true, SetUp: true})
 }
 
-func (u *UI) SetUpWithConcierge() { u.setUpWithConcierge() }
+func (u *UI) setUpReady(from setUpFrom) bool {
+	if why := u.conciergeSetUpWhy(); why != "" {
+		u.notifyRefused(why)
+		return false
+	}
+	if !u.ConciergeOpen() {
+		if from == fromStartScreen {
+			u.CountUse(func(c *reportpb.Usage) { c.Concierge.OpenedFrom.StartScreen++ })
+		} else {
+			u.CountUse(func(c *reportpb.Usage) { c.Concierge.OpenedFrom.SetUpWithConcierge++ })
+		}
+	}
+	if pick := u.state.NewSpaceAgentNow(); pick.Why == core.AgentPickLone && u.state.Settings.Concierge.ConciergeFollows() {
+		u.sink.Push(core.SetNewSpaceAgent{Word: pick.Word})
+	}
+	u.ShowConcierge()
+	return true
+}
+
+type setUpFrom int
+
+const (
+	fromElsewhere setUpFrom = iota
+	fromStartScreen
+)
+
+func (u *UI) SetUpWithConcierge() { u.setUpWithConcierge(fromElsewhere) }
+
+func (u *UI) SetUpSpaceWithConcierge(space string) {
+	if u.setUpReady(fromElsewhere) {
+		u.sink.Push(core.ConciergeType{Text: core.SetUpSpaceMessage(space), Submit: true})
+	}
+}
+
+func (u *UI) SetUpNewSpaceWithConcierge(words string) {
+	if u.setUpReady(fromElsewhere) {
+		u.sink.Push(core.ConciergeType{Text: words})
+	}
+}
 
 func (u *UI) SetUpWhy() string { return u.conciergeSetUpWhy() }
 
@@ -138,24 +186,38 @@ func (u *UI) notifyRefused(why string) {
 }
 
 func (u *UI) conciergeRunsLine() string {
-	program, version := "Claude Code", ""
-	if u.state.Settings.Concierge.AgentKind() == core.AgentCodex {
-		program = "Codex"
+	program := u.state.ConciergeProduct()
+	if program == "" {
+		return ""
 	}
-	if u.ConciergeSrc != nil {
+	version := ""
+	if st, ok := u.state.ConciergeRuns(); ok {
+		if f, _ := u.state.FoundAgentOf(core.ConciergeProgram(st)); f.Version != "" {
+			version = versionNumber(f.Version)
+		}
+	}
+	if u.ConciergeSrc != nil && version == "" {
 		if st := u.ConciergeSrc.Concierge(); st.Checked && !st.Missing {
 			version = versionNumber(st.Version)
 		}
 	}
-	line := "Runs on " + program + version + ", installed on this Mac"
+	line := "Runs on " + program + version + ", the agent you use"
+	if !u.state.Settings.Concierge.ConciergeFollows() {
+		line = "Runs on " + program + version + ", set in Settings › Concierge"
+	}
 	if account := u.conciergeAccountName(); account != "" {
 		line += ", with " + account
 	}
 	return line + "."
 }
 
+func (u *UI) pickSignedOut(word string) bool {
+	acc, ok := u.state.DefaultAccount(u.state.AgentWordKind(word))
+	return ok && u.SignInProblem(acc.ID) != ""
+}
+
 func (u *UI) conciergeAccountName() string {
-	st := u.state.Settings.Concierge
+	st, _ := u.state.ConciergeRuns()
 	for _, id := range []core.ID{st.Account, u.state.Concierge.AccountRan} {
 		if id == "" {
 			continue
@@ -172,11 +234,12 @@ func (u *UI) conciergeAccountName() string {
 }
 
 func versionNumber(v string) string {
-	f := strings.Fields(v)
-	if len(f) == 0 || f[0] == "" || f[0][0] < '0' || f[0][0] > '9' {
-		return ""
+	for _, w := range strings.Fields(v) {
+		if w[0] >= '0' && w[0] <= '9' {
+			return " " + w
+		}
 	}
-	return " " + f[0]
+	return ""
 }
 
 func (u *UI) layoutStartScreen(gtx layout.Context) layout.Dimensions {
@@ -198,7 +261,7 @@ func (u *UI) layoutStartScreen(gtx layout.Context) layout.Dimensions {
 		return u.MaterialList(gtx, &v.list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 			gtx.Constraints.Min.Y = 0
 			body := func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(780))
+				gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(startBodyWidth))
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return u.startBody(gtx, two)
 			}
@@ -220,12 +283,18 @@ func (u *UI) layoutStartScreen(gtx layout.Context) layout.Dimensions {
 func (u *UI) startInput(gtx layout.Context) {
 	v := &u.start
 	if v.setUp.Clicked(gtx) {
-		u.setUpWithConcierge()
+		u.setUpWithConcierge(fromStartScreen)
 	}
 	if v.checkAgain.Clicked(gtx) {
 		u.checkAgents(true)
+		for _, c := range u.startCards() {
+			if acc, ok := u.state.DefaultAccount(u.state.AgentWordKind(c.word)); ok {
+				u.SignInProblem(acc.ID)
+			}
+		}
 	}
 	if v.newSpace.Clicked(gtx) {
+		u.CountUse(func(c *reportpb.Usage) { c.NewSpace.OpenedFrom.StartScreen++ })
 		u.OpenNewSpaceSheet()
 	}
 	if v.startWork.Clicked(gtx) {
@@ -240,7 +309,7 @@ func (u *UI) startInput(gtx layout.Context) {
 	if v.watch.Clicked(gtx) && u.demoOffered() {
 		u.watchDemo()
 	}
-	for {
+	for u.Modal() == "" {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameReturn}, key.Filter{Name: key.NameEnter})
 		if !ok {
 			break
@@ -252,7 +321,7 @@ func (u *UI) startInput(gtx layout.Context) {
 		if u.Modal() != "" || gtx.Now.Sub(v.shownAt) < startReturnGuard || u.conciergeSetUpWhy() != "" {
 			continue
 		}
-		u.setUpWithConcierge()
+		u.setUpWithConcierge(fromStartScreen)
 	}
 }
 
@@ -261,35 +330,32 @@ func (u *UI) startBody(gtx layout.Context, two bool) layout.Dimensions {
 		if two {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Right: 24, Top: 20, Bottom: 20}.Layout(gtx, u.startConciergeHalf)
+					return layout.Inset{Right: 32, Top: 28, Bottom: 28}.Layout(gtx, u.startConciergeHalf)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Dimensions{}
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 24, Top: 20, Bottom: 20}.Layout(gtx, u.startHandHalf)
+					return layout.Inset{Left: 32, Top: 28, Bottom: 28}.Layout(gtx, u.startHandHalf)
 				}),
 			)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 20, Bottom: 20}.Layout(gtx, u.startConciergeHalf)
+				return layout.Inset{Top: 28, Bottom: 28}.Layout(gtx, u.startConciergeHalf)
 			}),
 			layout.Rigid(kit.Hline(theme.Border)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 20, Bottom: 20}.Layout(gtx, u.startHandHalf)
+				return layout.Inset{Top: 28, Bottom: 28}.Layout(gtx, u.startHandHalf)
 			}),
 		)
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	kids := []layout.FlexChild{
 		layout.Rigid(u.startScreenHead),
+		kit.Vspace(28),
+		layout.Rigid(kit.Hline(theme.Border)),
 		kit.Vspace(20),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !u.noAgentProgram() {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Bottom: 12}.Layout(gtx, u.startNoProgramLine)
-		}),
+		layout.Rigid(u.startAgents),
 		layout.Rigid(kit.Hline(theme.Border)),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !two {
@@ -303,11 +369,13 @@ func (u *UI) startBody(gtx layout.Context, two bool) layout.Dimensions {
 			kit.FillRectAt(gtx, image.Rect(x, 0, x+1, dims.Size.Y), theme.Border)
 			return dims
 		}),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	}
+	if u.demoOffered() {
+		kids = append(kids, layout.Rigid(kit.Hline(theme.Border)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 16}.Layout(gtx, u.startFoot)
-		}),
-	)
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, kids...)
 }
 
 func (u *UI) startScreenHead(gtx layout.Context) layout.Dimensions {
@@ -331,24 +399,12 @@ func (u *UI) startScreenHead(gtx layout.Context) layout.Dimensions {
 				kit.Vspace(4),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					l := u.Dim(startSub)
-					l.MaxLines = 3
+					l.MaxLines, l.LineHeightScale = 3, startLineHeight
 					return u.Area("start:sub", l.Layout)(gtx)
 				}),
 			)
 		}),
 	)
-}
-
-func (u *UI) startNoProgramLine(gtx layout.Context) layout.Dimensions {
-	return u.BoxPadded(gtx, uiview.SbAmber(), theme.Surface, theme.Pad, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Flexed(1, u.Area("start:no-program", u.NoteColour(startNoProgram, uiview.SbAmber()))),
-			kit.Hspace(12),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &u.start.checkAgain, "btn:start-check-again", "Check Again", false)
-			}),
-		)
-	})
 }
 
 func (u *UI) startConciergeHalf(gtx layout.Context) layout.Dimensions {
@@ -362,13 +418,13 @@ func (u *UI) startConciergeHalf(gtx layout.Context) layout.Dimensions {
 	para := func(id, text string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Dim(text)
-			l.MaxLines = 0
+			l.MaxLines, l.LineHeightScale = 0, startLineHeight
 			return u.Area(id, l.Layout)(gtx)
 		})
 	}
 	fact := func(id, lead, text string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 6}.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: 8}.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(startLeadWidth)
@@ -376,7 +432,7 @@ func (u *UI) startConciergeHalf(gtx layout.Context) layout.Dimensions {
 					}),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						l := u.Dim(text)
-						l.MaxLines = 0
+						l.MaxLines, l.LineHeightScale = 0, startLineHeight
 						return l.Layout(gtx)
 					}),
 				)
@@ -385,13 +441,13 @@ func (u *UI) startConciergeHalf(gtx layout.Context) layout.Dimensions {
 	}
 	kids := []layout.FlexChild{
 		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Ask the Concierge").Layout),
-		kit.Vspace(10),
+		kit.Vspace(14),
 		para("start:concierge-what", startConcierge),
-		kit.Vspace(10),
+		kit.Vspace(14),
 		fact("start:can", "Can", startCan),
 		fact("start:asks-first", "Asks first", startAsksFirst),
 		fact("start:cant", "Can't", startCant),
-		kit.Vspace(8),
+		kit.Vspace(10),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if why != "" {
 				return u.DisabledButton(gtx, id, label, why)
@@ -405,9 +461,9 @@ func (u *UI) startConciergeHalf(gtx layout.Context) layout.Dimensions {
 	} else {
 		kids = append(kids, layout.Rigid(u.Area("start:press-line", u.NoteColour(line, theme.TextDim))))
 	}
-	if why != startWhyNoProgram && why != startWhyNone {
-		kids = append(kids, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, u.conciergeRunsLine())
+	if runs := u.conciergeRunsLine(); runs != "" && why == "" {
+		kids = append(kids, kit.Vspace(14), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, runs)
 			l.MaxLines = 2
 			return u.Area("start:runs-on", l.Layout)(gtx)
 		}))
@@ -420,11 +476,11 @@ func (u *UI) startHandHalf(gtx layout.Context) layout.Dimensions {
 	v := &u.start
 	clicks := []*widget.Clickable{&v.newSpace, &v.startWork, &v.signIn, &v.settings}
 	kids := []layout.FlexChild{
-		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Do it by hand").Layout),
-		kit.Vspace(10),
+		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, startHandTitle).Layout),
+		kit.Vspace(14),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Dim(startHandLine)
-			l.MaxLines = 0
+			l.MaxLines, l.LineHeightScale = 0, startLineHeight
 			return u.Area("start:hand-line", l.Layout)(gtx)
 		}),
 		kit.Vspace(4),
@@ -432,7 +488,7 @@ func (u *UI) startHandHalf(gtx layout.Context) layout.Dimensions {
 	for i, w := range handWays {
 		i, w := i, w
 		kids = append(kids, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						hint := ""
@@ -455,20 +511,5 @@ func (u *UI) startHandHalf(gtx layout.Context) layout.Dimensions {
 }
 
 func (u *UI) startFoot(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !u.demoOffered() {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.QuietLink(gtx, &u.start.watch, "btn:watch-demo", "Watch the demo")
-			})
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, startFootWords(u.Hint(keymap.ToggleConcierge), u.Hint(keymap.NewSpace)))
-			l.MaxLines = 2
-			l.Alignment = text.End
-			return u.Area("start:foot", l.Layout)(gtx)
-		}),
-	)
+	return u.QuietLink(gtx, &u.start.watch, "btn:watch-demo", "Watch the demo")
 }

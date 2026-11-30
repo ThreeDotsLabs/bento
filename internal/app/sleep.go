@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -43,46 +44,43 @@ func (a *App) tickSleep(now time.Time) {
 	if after <= 0 {
 		return
 	}
-	var idle []core.Agent
-	awake := 0
+	var could []core.Agent
 	for _, ag := range a.State.Agents {
-		if !ag.Asleep && a.Running(ag.PaneID) {
-			awake++
-		}
-		if a.mayAutoSleep(now, ag, after) {
-			idle = append(idle, ag)
+		if a.mayAutoSleep(ag) {
+			could = append(could, ag)
 		}
 	}
-	idle = a.overKeepAwake(now, idle, awake)
-	ids := make([]core.ID, 0, len(idle))
-	for _, ag := range idle {
+	slept := a.overKeepAwake(now, could, after, a.idleSince)
+	ids := make([]core.ID, 0, len(slept))
+	for _, ag := range slept {
 		ids = append(ids, ag.PaneID)
 	}
 	if len(ids) > 0 {
 		a.apply(now, core.SleepAgents{PaneIDs: ids, Auto: true})
+		a.sleptAuto(now, len(ids))
 	}
 }
 
-func (a *App) overKeepAwake(now time.Time, idle []core.Agent, awake int) []core.Agent {
+func (a *App) overKeepAwake(now time.Time, could []core.Agent, after time.Duration, since func(core.Agent) time.Time) []core.Agent {
+	slices.SortStableFunc(could, func(x, y core.Agent) int {
+		return since(x).Compare(since(y))
+	})
+	keep := a.KeepAwake
 	switch a.memoryPressure(now) {
 	case "warn", "critical":
-		return idle
+		keep = 0
 	}
-	over := awake - a.KeepAwake
-	if over <= 0 {
-		return nil
+	var slept []core.Agent
+	for _, ag := range could[:max(0, len(could)-keep)] {
+		if now.Sub(since(ag)) >= after {
+			slept = append(slept, ag)
+		}
 	}
-	slices.SortStableFunc(idle, func(x, y core.Agent) int {
-		return a.idleSince(x).Compare(a.idleSince(y))
-	})
-	return idle[:min(over, len(idle))]
+	return slept
 }
 
-func (a *App) mayAutoSleep(now time.Time, ag core.Agent, after time.Duration) bool {
+func (a *App) mayAutoSleep(ag core.Agent) bool {
 	if ag.Asleep || !ag.Ready || !a.Running(ag.PaneID) {
-		return false
-	}
-	if now.Sub(a.idleSince(ag)) < after {
 		return false
 	}
 	if a.State.SleepBlocker(ag.PaneID) != "" {
@@ -156,6 +154,7 @@ func (a *App) stillOf(paneID core.ID) {
 }
 
 func (a *App) agentsWoke(now time.Time, ids []core.ID) {
+	a.count(func(u *reportpb.Usage) { u.Agents.WokeUp += uint32(len(ids)) })
 	for _, id := range slices.Backward(ids) {
 		if !a.boot.deferred {
 			a.startAgent(now, id, true)
@@ -185,8 +184,7 @@ func (a *App) sleepAtLaunch(now time.Time) {
 	after := a.State.Settings.SleepAfterFor()
 	shown := a.State.ShownTab()
 	var ids []core.ID
-	var idle []core.Agent
-	awake := 0
+	var could []core.Agent
 	for _, id := range slices.Clone(a.boot.queue) {
 		ag, ok := a.State.AgentForPane(id)
 		if !ok {
@@ -196,26 +194,26 @@ func (a *App) sleepAtLaunch(now time.Time) {
 			if ag.Asleep {
 				a.apply(now, core.WakeAgents{PaneIDs: []core.ID{id}})
 			}
-			awake++
 			continue
 		}
 		switch {
 		case ag.Asleep:
 			ids = append(ids, id)
-			continue
-		case after > 0 && now.Sub(ag.IdleSince()) >= after && a.State.SleepBlocker(id) == "":
-			idle = append(idle, ag)
+		case a.State.SleepBlocker(id) == "":
+			could = append(could, ag)
 		}
-		awake++
 	}
-	for _, ag := range a.overKeepAwake(now, idle, awake) {
-		ids = append(ids, ag.PaneID)
+	if after > 0 {
+		for _, ag := range a.overKeepAwake(now, could, after, core.Agent.IdleSince) {
+			ids = append(ids, ag.PaneID)
+		}
 	}
 	for _, id := range ids {
 		a.unqueue(id)
 		a.endStart(now, id)
 		if ag, ok := a.State.AgentForPane(id); ok && !ag.Asleep {
 			a.apply(now, core.SleepAgents{PaneIDs: []core.ID{id}, Auto: true})
+			a.sleptAuto(now, 1)
 		}
 	}
 }

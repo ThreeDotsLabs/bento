@@ -19,6 +19,7 @@ const (
 	TabParamAgent       = "agent"
 	TabParamSandbox     = "sandbox"
 	TabParamRecent      = "recent"
+	TabParamFork        = "fork"
 	InterruptParamAgent = "agent"
 	CloseSpaceParam     = "space"
 )

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -19,6 +20,22 @@ type Client struct {
 	Token string
 	Base  string
 	HTTP  *http.Client
+	Renew func(ctx context.Context) string
+
+	mu sync.Mutex
+}
+
+func notSignedIn(rejected bool) error {
+	if rejected {
+		return &forge.Error{Host: "GitLab", Status: http.StatusUnauthorized, Message: "the token was rejected: sign in again in Settings › GitLab"}
+	}
+	return &forge.Error{Host: "GitLab", Status: http.StatusUnauthorized, Message: "not signed in"}
+}
+
+func (c *Client) token() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Token
 }
 
 func (c *Client) base() string {
@@ -44,13 +61,43 @@ func (c *Client) http() *http.Client {
 }
 
 func (c *Client) authorize(req *http.Request) {
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Authorization", "Bearer "+c.token())
 }
 
 func (c *Client) send(req *http.Request) (int, []byte, error) {
-	if c.Token == "" {
-		return 0, nil, forge.ErrUnauthorized
+	if c.token() == "" {
+		return 0, nil, notSignedIn(false)
 	}
+	status, raw, err := c.do(req)
+	if status == http.StatusUnauthorized && c.Renew != nil && (req.Body == nil || req.GetBody != nil) {
+		old := c.token()
+		if tok := c.Renew(req.Context()); tok != "" && tok != old {
+			c.mu.Lock()
+			c.Token = tok
+			c.mu.Unlock()
+			again := req.Clone(req.Context())
+			if req.GetBody != nil {
+				if again.Body, err = req.GetBody(); err != nil {
+					return 0, nil, err
+				}
+			}
+			status, raw, err = c.do(again)
+		}
+	}
+	if err != nil {
+		return status, raw, err
+	}
+	if status == http.StatusUnauthorized {
+		return status, raw, notSignedIn(true)
+	}
+	if status >= 400 {
+		return status, raw, &forge.Error{Host: "GitLab", Status: status, Message: messageOf(raw),
+			Asked: req.Method + " " + strings.TrimPrefix(req.URL.EscapedPath(), "/api/v4")}
+	}
+	return status, raw, nil
+}
+
+func (c *Client) do(req *http.Request) (int, []byte, error) {
 	c.authorize(req)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http().Do(req)
@@ -61,12 +108,6 @@ func (c *Client) send(req *http.Request) (int, []byte, error) {
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return resp.StatusCode, nil, fmt.Errorf("reading GitLab's answer: %w", err)
-	}
-	if resp.StatusCode == http.StatusUnauthorized {
-		return resp.StatusCode, raw, forge.ErrUnauthorized
-	}
-	if resp.StatusCode >= 400 {
-		return resp.StatusCode, raw, &forge.Error{Host: "GitLab", Status: resp.StatusCode, Message: messageOf(raw)}
 	}
 	return resp.StatusCode, raw, nil
 }
@@ -192,7 +233,7 @@ func (c *Client) Viewer(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if out.CurrentUser == nil {
-		return "", forge.ErrUnauthorized
+		return "", notSignedIn(true)
 	}
 	return out.CurrentUser.Username, nil
 }

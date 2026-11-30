@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -59,6 +61,7 @@ type removeItem struct {
 	merged, confirmed    bool
 	asked                string
 	by                   string
+	actor                analytics.Actor
 	orClose              core.ID
 	agent                string
 }
@@ -74,7 +77,9 @@ func (a *App) requestRemoval(now time.Time, ev core.WorktreeRemoveRequested) {
 	if ev.NoHooks || ev.Force {
 		sc.Text = ""
 	}
+	actor := a.actor
 	a.withScript(now, sp, sc, "Removing "+wt.DisplayName(), wt.ID, func(now time.Time, run bool) {
+		defer a.acting(actor)()
 		a.removalWith(now, ev, run, sc.Text)
 	})
 }
@@ -99,6 +104,7 @@ func (a *App) removalWith(now time.Time, ev core.WorktreeRemoveRequested, runScr
 		force: ev.Force, deleteBranch: ev.DeleteBranch, noHooks: ev.NoHooks,
 		foreground: a.State.Settings.RemoveForeground,
 		undoable:   ev.Undoable, merged: ev.Merged, confirmed: ev.Confirmed, by: ev.By, orClose: ev.OrClose,
+		actor: cmp.Or(a.actor, analytics.Bento),
 	}
 	for _, ag := range a.State.Agents {
 		if ev.OrClose != "" && ag.TabID == ev.OrClose {
@@ -300,11 +306,23 @@ func (a *App) removalEnded(now time.Time, run *removeRun, item *removeItem, res 
 	entry := item.logEntry(run.name)
 	log := a.RemoveLog
 	a.background(func() { log.Record(entry) })
+	a.countRemoval(item)
 	a.giveBack(now, item)
 	if res.Err == nil && res.Kept != "" {
 		a.keepRemoval(run, item)
 	}
 	a.nextRemoval(now, run)
+}
+
+func (a *App) countRemoval(item *removeItem) {
+	_, waits := a.removals.waiting[item.wt]
+	switch {
+	case item.res.Err == nil:
+		a.Analytics.CountBy(item.actor, func(u *reportpb.Usage) { u.Worktrees.Removed.Ok++ })
+	case item.stop == worktree.StopCancelled, waits:
+	default:
+		a.endedFor(item.actor, item.failure())
+	}
 }
 
 func (a *App) giveBack(now time.Time, item *removeItem) {

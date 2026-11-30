@@ -619,7 +619,7 @@ func (u *ShipView) prSendSince(gtx layout.Context, wt core.ID, ps *uiview.PrSend
 			u.Sink().Push(core.RefreshPRs{WorktreeID: wt, Number: ps.From.Number})
 		}
 	}
-	number := "#" + strconv.Itoa(ps.From.Number)
+	number := u.WordsOf(wt).Ref(ps.From.Number)
 	if now.state != "" {
 		words, ink := number+" "+now.state, theme.PRClosed
 		if now.state == "merged" {

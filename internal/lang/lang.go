@@ -14,6 +14,7 @@ type (
 	Env           = server.Env
 	Binary        = server.Binary
 	Capabilities  = server.Capabilities
+	Needs         = server.Needs
 )
 
 var ErrNotFound = server.ErrNotFound
@@ -28,6 +29,9 @@ type Language struct {
 	LineComment  string
 	BlockComment [2]string
 	Server       ServerAdapter
+	Group        string
+	ServerOff    bool
+	ServerOffWhy string
 }
 
 func (l Language) HasServer() bool { return l.Server != nil }
@@ -80,14 +84,88 @@ func ServerGroup(l Language) string {
 	if l.Server == nil {
 		return ""
 	}
+	return Head(l).ID
+}
+
+func Head(l Language) Language {
+	if l.Server == nil {
+		return l
+	}
 	regMu.RLock()
 	defer regMu.RUnlock()
 	for _, x := range languages {
 		if x.Server != nil && x.Server.Name() == l.Server.Name() {
-			return x.ID
+			return x
 		}
 	}
-	return l.ID
+	return l
+}
+
+func GroupName(l Language) string {
+	h := Head(l)
+	if h.Group != "" {
+		return h.Group
+	}
+	return h.Name
+}
+
+func OffByDefault(l Language) bool { return Head(l).ServerOff }
+
+func ServerOn(servers map[string]string, l Language) bool {
+	switch servers[ServerGroup(l)] {
+	case "off":
+		return false
+	case "on":
+		return true
+	}
+	return !OffByDefault(l)
+}
+
+func SetServerOn(servers map[string]string, l Language, on bool) map[string]string {
+	out := map[string]string{}
+	for k, v := range servers {
+		out[k] = v
+	}
+	group := ServerGroup(l)
+	delete(out, group)
+	if on == OffByDefault(l) {
+		out[group] = map[bool]string{true: "on", false: "off"}[on]
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func SamplePath(l Language) string {
+	if len(l.Extensions) > 0 {
+		return "settings" + l.Extensions[0]
+	}
+	if len(l.Filenames) > 0 {
+		return "settings/" + l.Filenames[0]
+	}
+	return "settings"
+}
+
+func PinnedOf(a ServerAdapter) string {
+	if p, ok := a.(server.Pinner); ok {
+		return p.Pinned()
+	}
+	return ""
+}
+
+func TitleOf(a ServerAdapter) string {
+	if p, ok := a.(server.Titler); ok {
+		return p.Title()
+	}
+	return a.Name()
+}
+
+func InstallNoteOf(a ServerAdapter) string {
+	if p, ok := a.(server.InstallNoter); ok {
+		return p.InstallNote()
+	}
+	return ""
 }
 
 func ServerGroups() []Language {

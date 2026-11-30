@@ -20,6 +20,12 @@ type NoticeButtons struct {
 	actions                map[int]*widget.Clickable
 	OutputOpen             *bool
 	Sel                    widget.Selectable
+	ShowAll, CopyWords     widget.Clickable
+	WordsOpen              bool
+	WordsSel               widget.Selectable
+	WordsList              widget.List
+	CopiedAt               time.Time
+	WordsBoxH              int
 	Quiet                  widget.Clickable
 	Total                  kit.Tooltip
 	Over                   widget.Clickable

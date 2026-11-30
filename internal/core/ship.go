@@ -612,7 +612,7 @@ func PullResolvePrompt(it ApprovalItem) string {
 		n += 1 + len(c.Brings)
 	}
 	return fmt.Sprintf("%s has %d %s this branch lacks, and git expects conflicts with the work here in %s. "+
-		"Rebase onto %s (commit the uncommitted changes first, or git rebase --autostash), resolve the conflicts, run what checks the change, then ship it again.",
+		"Rebase onto %s (commit the uncommitted changes first, or git rebase --autostash), resolve the conflicts, run what checks the change, then propose it again on your card.",
 		t, n, plural(n, "commit"), strings.Join(it.Step.Pull.Files, ", "), t)
 }
 

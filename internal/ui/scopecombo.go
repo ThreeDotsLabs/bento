@@ -10,6 +10,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -201,6 +202,7 @@ func (u *UI) scopeMenuItems(gtx layout.Context, wt core.Worktree, src uiview.Fil
 			Id:     "scope-older",
 			Label:  fmt.Sprintf("… %d older commits", rest),
 			Hint:   "Show All Commits",
+			Of:     keymap.ShowAllCommits,
 			Action: func() { u.showAllCommits() },
 		})
 	}

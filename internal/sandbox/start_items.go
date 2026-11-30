@@ -118,6 +118,8 @@ func cacheWords(s core.CacheStrategy) string {
 	switch s {
 	case core.CacheGoMac:
 		return "per space, with your Mac's Go downloads"
+	case core.CacheMacRead:
+		return "per space, with your Mac's downloads read-only"
 	case core.CacheCopy:
 		return "per space, copied from your Mac"
 	case core.CacheShared:

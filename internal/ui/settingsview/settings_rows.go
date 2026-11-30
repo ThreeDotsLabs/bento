@@ -30,6 +30,7 @@ type pageUI interface {
 	problemLine(id string) layout.Widget
 	lookRow(gtx layout.Context, r LookRow) layout.Dimensions
 	lookHeading(id, title string, right layout.Widget) layout.Widget
+	stressedHeading(id, title string, right layout.Widget) layout.Widget
 }
 
 func (u *SettingsView) lookRow(gtx layout.Context, r LookRow) layout.Dimensions {
@@ -100,6 +101,14 @@ func (b *PageRows) Widget(top unit.Dp, w layout.Widget) {
 }
 
 func (b *PageRows) Group(id, title string, right layout.Widget) {
+	b.group(id, title, right, b.u.lookHeading)
+}
+
+func (b *PageRows) StressedGroup(id, title string, right layout.Widget) {
+	b.group(id, title, right, b.u.stressedHeading)
+}
+
+func (b *PageRows) group(id, title string, right layout.Widget, heading func(id, title string, right layout.Widget) layout.Widget) {
 	top := unit.Dp(18)
 	if len(b.rows) == 0 {
 		top = 0
@@ -108,7 +117,7 @@ func (b *PageRows) Group(id, title string, right layout.Widget) {
 	b.sections = append(b.sections, pageSection{id: id, title: title, row: len(b.rows)})
 	b.well = 0
 	if title != "" {
-		b.Widget(top, b.u.lookHeading("settings-section:"+id, title, right))
+		b.Widget(top, heading("settings-section:"+id, title, right))
 		b.Entry("", title)
 		b.Entries[len(b.Entries)-1].Heading = true
 		top = 0
@@ -125,7 +134,7 @@ func (b *PageRows) Row(r LookRow, help string) {
 	if r.Named != "" {
 		label = r.Named
 	}
-	b.found(r.ID, label, strings.TrimSpace(r.Line+" "+help))
+	b.found(r.ID, label, strings.TrimSpace(r.Says+" "+strings.TrimSpace(r.Line+" "+help)))
 }
 
 func (b *PageRows) InGroup(w layout.Widget) {

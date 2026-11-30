@@ -22,6 +22,8 @@ func (codexProvider) CanControl(l Launch) bool {
 	return ok
 }
 
+func (p codexProvider) CanFork(l Launch) bool { return p.CanControl(l) }
+
 func normalizeCodexCommand(l Launch) (Launch, error) {
 	args, ok := nativeCodexCommand(l.Command)
 	if !ok {

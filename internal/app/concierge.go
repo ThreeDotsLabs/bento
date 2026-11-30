@@ -15,6 +15,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -48,6 +50,7 @@ type conciergeRuntime struct {
 	checkedCmd                           string
 	checking                             bool
 	startAfterCheck                      bool
+	startAfterAgents                     bool
 	freshNext                            bool
 	signInLooking, signInFresh, signedIn bool
 	signInLookAt                         time.Time
@@ -147,7 +150,7 @@ func (a *App) syncAgentTools() {
 	a.conc.agentsMu.Lock()
 	a.conc.toolsOff = off
 	a.conc.setups = setups
-	a.conc.projectReader = a.State.Settings.Concierge.AgentKind() == core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff
+	a.conc.projectReader = a.State.ConciergeKind() == core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff
 	a.conc.agentsMu.Unlock()
 }
 
@@ -185,10 +188,11 @@ const toolInstructions = toolsLead +
 	"Proposing a commit is not committing: nothing is committed before the user approves it. " +
 	"Your card shows what your proposal holds: when your work changes after it, the user can't approve the card until a new proposal of yours holds it, so make that proposal first and run long checks after. " +
 	"The user may not know you can: when your work leaves changes, say that you can propose them, in your own words. " +
-	"The list stops at its first failure; you hear what failed, what bento knows of it and what to stage again. A git push you would have to ask about is sent to the push step. " +
+	"The list stops at its first failure; you hear what failed, what bento knows of it and what to stage again. A git push you type is sent to the push step. " +
 	"bento reports facts (who may push where, the base's rules, an issue's author); you decide from them. " +
 	"For GitHub reads, including CI runs and job logs, use the GitHub server tools offered in your current catalog; gh inside a sandbox has no sign-in. " +
 	"On GitLab, read merge requests with get_pull_request and list_pull_requests; a failed job's log comes with send_pull_request; glab inside a sandbox has no sign-in. " +
+	"Code-host writes are bento's tools, on GitHub and GitLab alike, each a step of your card as the user: update_pull_request (close, reopen, edit its title, description or base, and the rest of a pull request's or merge request's state), open_issue, update_issue (close with a reason, reopen, edit, labels, assignees, milestone, on an issue or a pull request), run_ci (re-run, cancel, run a workflow or a pipeline). These and comment, request_review and merge_pull_request take repo (its link) for a repository the user has no space of: no space or clone is needed to write there. " +
 	"A change in another of the user's spaces is made by an agent there: create_worktrees with that space. " +
 	askInstructions
 
@@ -305,6 +309,7 @@ func (a *App) onLoop(ctx context.Context, f func()) error {
 		defer resume()
 		a.loopSeq++
 		seq = a.loopSeq
+		defer a.acting(analytics.ActorOf(ctx))()
 		f()
 	})
 	select {
@@ -326,12 +331,21 @@ func (a *App) Concierge() concierge.Status {
 		st = concierge.Off
 	}
 	v := concierge.Status{State: st, Detail: a.conc.detail, ExitCode: a.conc.code, Line: a.conciergeLaunch().DisplayLine(), Dir: a.ConciergeDir, ManagedMCP: a.mcp.on}
-	v.Provider = a.State.Settings.Concierge.AgentKind().Display()
+	v.Provider = a.State.ConciergeProduct()
+	if st, ok := a.State.ConciergeRuns(); ok {
+		v.Program = core.ConciergeProgram(st)
+	}
+	if _, ok := a.State.ConciergeRuns(); !ok && a.conc.session == nil && a.ConciergeDir != "" {
+		v.Provider, v.State = "", concierge.Checking
+		if a.State.AgentsFoundKnown {
+			v.State = concierge.NoAgent
+		}
+	}
 	if acc, ok := a.State.Account(a.State.Concierge.AccountRan); ok {
 		v.Account = acc.Name
 	}
 	v.Model, v.ContextUsed, v.Cost, v.CostKnown, v.APIDuration = a.conc.metrics.Model, a.conc.metrics.ContextUsed, a.conc.metrics.Cost, a.conc.metrics.CostKnown, a.conc.metrics.APIDuration
-	if a.conc.check != nil && a.conc.checkedCmd == a.State.Settings.Concierge.AgentKind().Name()+" "+a.State.Settings.Concierge.Command {
+	if a.conc.check != nil && a.conc.checkedCmd == a.State.ConciergeKind().Name()+" "+a.State.Settings.Concierge.Command {
 		v.Version, v.Checked, v.Missing = a.conc.check.Version, true, !a.conc.check.Found
 	}
 	a.conciergeNoSignIn(&v)
@@ -369,8 +383,15 @@ func (a *App) ensureConcierge(now time.Time) {
 	if a.conc.signInLooking {
 		return
 	}
+	if _, ok := a.State.ConciergeRuns(); !ok {
+		if !a.State.AgentsFoundKnown {
+			a.conc.startAfterAgents = true
+			a.RefreshInstalledAgents()
+		}
+		return
+	}
 	cmd := a.State.Settings.Concierge.Command
-	kind := a.State.Settings.Concierge.AgentKind()
+	kind := a.State.ConciergeKind()
 	checkKey := kind.Name() + " " + cmd
 	if a.conc.check != nil && a.conc.checkedCmd == checkKey {
 		a.startConcierge(now, false)
@@ -390,7 +411,7 @@ func (a *App) checkConcierge(cmd string, kind core.AgentKind, checkKey string) {
 	a.background(func() {
 		res := check(cmd)
 		a.post(func() {
-			if a.State.Settings.Concierge.AgentKind().Name()+" "+a.State.Settings.Concierge.Command != checkKey {
+			if a.State.ConciergeKind().Name()+" "+a.State.Settings.Concierge.Command != checkKey {
 				return
 			}
 			a.conc.checking = false
@@ -407,8 +428,11 @@ func (a *App) CheckConciergeProgram(again bool) {
 	if a.ConciergeDir == "" || a.conc.checking || a.conc.session != nil {
 		return
 	}
+	if _, ok := a.State.ConciergeRuns(); !ok {
+		return
+	}
 	cmd := a.State.Settings.Concierge.Command
-	kind := a.State.Settings.Concierge.AgentKind()
+	kind := a.State.ConciergeKind()
 	checkKey := kind.Name() + " " + cmd
 	if a.conc.check != nil && a.conc.checkedCmd == checkKey && !again {
 		return
@@ -421,7 +445,8 @@ func (a *App) CheckConciergeProgram(again bool) {
 
 func (a *App) conciergeLaunch() agent.ConciergeLaunch {
 	l := agent.ConciergeLaunch{FS: a.Files, Dir: a.ConciergeDir, Shell: a.Shell, UserSettings: a.UserSettings, SessionID: a.State.Concierge.SessionID, ManagedMCP: a.mcp.on}
-	a.fillLaunch(&l, a.State.Settings.Concierge, a.checkedDir)
+	st, _ := a.State.ConciergeRuns()
+	a.fillLaunch(&l, st, a.checkedDir)
 	return l
 }
 
@@ -444,6 +469,9 @@ func (a *App) fillLaunch(l *agent.ConciergeLaunch, st core.ConciergeSettings, ex
 	}
 	if st.Files == core.FilesAllow {
 		l.Allowed = append(l.Allowed, agent.FileTools...)
+	}
+	if l.AgentKind == core.AgentCodex && st.ConciergeFollows() {
+		return
 	}
 	l.Tools = append(l.Tools, st.Tools...)
 }
@@ -483,13 +511,15 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 		return
 	}
 	l := a.conciergeLaunch()
-	a.fillLaunch(&l, a.State.Settings.Concierge, a.dirExists)
+	st, _ := a.State.ConciergeRuns()
+	a.fillLaunch(&l, st, a.dirExists)
 	l.SessionID, l.Resume = id, resume
 	if a.AgentProgram != nil && l.AgentKind == core.AgentClaude {
 		l.Command = a.AgentProgram(cmp.Or(strings.TrimSpace(l.Command), "claude"))
 	}
 	l.ManagedMCP = a.managedMCPOn()
 	l.PluginDir = a.pluginDir()
+	l.NoTrack = a.State.Settings.AskNotToTrack
 	if l.AgentKind != core.AgentClaude {
 		l.ManagedMCP = false
 	}
@@ -525,7 +555,7 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 }
 
 func (a *App) conciergeHasSession(id string) bool {
-	kind := a.State.Settings.Concierge.AgentKind()
+	kind := a.State.ConciergeKind()
 	if kind == core.AgentCodex {
 		exists := a.SessionExists
 		if exists == nil {
@@ -606,7 +636,7 @@ func (a *App) tickConcierge(now time.Time) {
 
 func (a *App) conciergeHook(now time.Time, ev agent.Event) {
 	if ev.Model != "" {
-		if a.State.Settings.Concierge.AgentKind() != core.AgentCodex || a.conc.metrics.Model == "" {
+		if a.State.ConciergeKind() != core.AgentCodex || a.conc.metrics.Model == "" {
 			a.conc.metrics.Model = ev.Model
 		}
 		if ev.Hook == agent.HookStatusLine {
@@ -747,7 +777,7 @@ func writeConciergeDir(fsys files.FS, dir string) error {
 
 const settingUp = `## Setting bento up
 
-When the user asks you to set bento up ("Set up bento with me."), hold
+When the user asks you to set bento up ("Set up Bento with me."), hold
 a conversation that ends in one approval card.
 
 - Before your first question read bento's settings (get_settings),
@@ -787,6 +817,12 @@ a conversation that ends in one approval card.
   only when the answers and the files leave more than one that fits. An
   answer that settles a branch closes it: say so in one line, and never
   ask its questions.
+- The space's agent is the Agent for New Spaces (get_settings
+  new_space.agent; check_mac lists the agents installed). Don't ask
+  about it: name it in your summary of how agents run ("shop's agents
+  run Codex, the agent you picked"), and put it on the space you
+  propose (agent.command in propose_space's settings). Another agent
+  only when the user asks for one.
 - Aim for a setup that works the first time: every command the project's
   files name (its tests, lint, build, the services they need) works for
   the first agent, or is named as not working before the card.
@@ -1008,7 +1044,7 @@ code, and give each independent piece its own worktree:
 
 ## Pull requests
 
-An agent ships its own work as a list of steps (commit, push, open_pr…);
+An agent proposes its own work as a list of steps (commit, push, open_pr…);
 nothing leaves the Mac before the user approves its card. When the user
 asks you to commit, push or open a pull request for a worktree, stage
 the same steps on your card with worktree set ("api/fix-mqtt"); one
@@ -1022,6 +1058,63 @@ voice.
 `
 
 func (a *App) callTool(ctx context.Context, caller concierge.Caller, tool string, args json.RawMessage) (any, error) {
+	ctx = analytics.WithActor(ctx, toolActor(caller))
+	out, err := a.runTool(ctx, caller, tool, args)
+	switch count, ok := toolCounts[tool]; {
+	case err != nil:
+		a.Analytics.Error(ctx, err)
+	case ok && !verifyCaller(caller.ID):
+		a.Analytics.Count(ctx, count)
+	}
+	return out, err
+}
+
+var toolCounts = map[string]func(*reportpb.Usage){
+	"list_agents":           func(u *reportpb.Usage) { u.ToolReads.AgentList++ },
+	"get_agent":             func(u *reportpb.Usage) { u.ToolReads.AgentDetails++ },
+	"get_card":              func(u *reportpb.Usage) { u.ToolReads.ApprovalCard++ },
+	"get_changes":           func(u *reportpb.Usage) { u.ToolReads.WorktreeChanges++ },
+	"get_cpu_use":           func(u *reportpb.Usage) { u.ToolReads.CpuUse++ },
+	"get_history":           func(u *reportpb.Usage) { u.ToolReads.SettingsHistory++ },
+	"get_issue":             func(u *reportpb.Usage) { u.ToolReads.Issue++ },
+	"get_pull_request":      func(u *reportpb.Usage) { u.ToolReads.PullRequest++ },
+	"get_sandboxes":         func(u *reportpb.Usage) { u.ToolReads.Sandboxes++ },
+	"get_settings":          func(u *reportpb.Usage) { u.ToolReads.Settings++ },
+	"get_space_config":      func(u *reportpb.Usage) { u.ToolReads.ReviewRules++ },
+	"get_space_file":        func(u *reportpb.Usage) { u.ToolReads.SpaceSettingsFile++ },
+	"get_tool_source":       func(u *reportpb.Usage) { u.ToolReads.SandboxToolSource++ },
+	"get_usage":             func(u *reportpb.Usage) { u.ToolReads.TokenUsage++ },
+	"list_accounts":         func(u *reportpb.Usage) { u.ToolReads.AccountList++ },
+	"list_grants":           func(u *reportpb.Usage) { u.ToolReads.PermissionList++ },
+	"list_mcp_servers":      func(u *reportpb.Usage) { u.ToolReads.McpServerList++ },
+	"list_pull_requests":    func(u *reportpb.Usage) { u.ToolReads.PullRequestList++ },
+	"list_spaces":           func(u *reportpb.Usage) { u.ToolReads.SpaceList++ },
+	"list_tool_suggestions": func(u *reportpb.Usage) { u.ToolReads.SandboxToolSuggestions++ },
+	"list_worktrees":        func(u *reportpb.Usage) { u.ToolReads.WorktreeList++ },
+	"read_project_file":     func(u *reportpb.Usage) { u.ToolReads.ProjectFile++ },
+	"search_project_files":  func(u *reportpb.Usage) { u.ToolReads.ProjectFilesSearched++ },
+	"read_shell_output":     func(u *reportpb.Usage) { u.ToolReads.ShellOutput++ },
+	core.ReadTerminalTool:   func(u *reportpb.Usage) { u.ToolReads.TerminalScreen++ },
+	"search_tools":          func(u *reportpb.Usage) { u.ToolReads.SandboxToolsSearched++ },
+	"find_repository":       func(u *reportpb.Usage) { u.ToolReads.RepositoryLookedUp++ },
+	"check_folder":          func(u *reportpb.Usage) { u.ToolReads.FolderChecked++ },
+	"check_mac":             func(u *reportpb.Usage) { u.ToolReads.MacChecked++ },
+
+	"propose_permission":  func(u *reportpb.Usage) { u.Approvals.CardRowsProposed.PermissionRule++ },
+	"propose_tools":       func(u *reportpb.Usage) { u.Approvals.CardRowsProposed.SandboxTools++ },
+	"propose_settings":    func(u *reportpb.Usage) { u.Approvals.CardRowsProposed.SettingsChange++ },
+	"request_mcp_server":  func(u *reportpb.Usage) { u.Approvals.AgentRequested.McpServer++ },
+	"request_folder_read": func(u *reportpb.Usage) { u.Approvals.AgentRequested.FolderRead++ },
+}
+
+func toolActor(caller concierge.Caller) analytics.Actor {
+	if caller.Agent() {
+		return analytics.Agents
+	}
+	return analytics.Concierge
+}
+
+func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string, args json.RawMessage) (any, error) {
 	if verifyCaller(caller.ID) && tool != "list_spaces" {
 		return nil, errors.New("Verify only lists spaces")
 	}
@@ -1061,8 +1154,10 @@ func (a *App) callTool(ctx context.Context, caller concierge.Caller, tool string
 		}
 	case "request_approval":
 		return a.requestApproval(ctx, caller, args)
-	case "rollback", "track_files", "update_worktree", "rewrite_commits", "update_pull_request":
+	case "rollback", "track_files", "update_worktree", "rewrite_commits", "update_pull_request", "run_ci":
 		return a.gitTool(ctx, caller, t, args)
+	case "update_issue", "open_issue":
+		return a.issueTool(ctx, caller, t, args)
 	case "commit":
 		if out, team, err := a.agentTeamCommit(ctx, caller, t, args); team {
 			return out, err
@@ -1078,6 +1173,15 @@ func (a *App) callTool(ctx context.Context, caller concierge.Caller, tool string
 		}
 		if caller.Agent() && caller.Access != core.AgentsReadAsk {
 			return nil, errors.New("merge_pull_request without when merges a pull request other than your list's: give when (ready or now) for your worktree's, or ask the user to choose Read and ask in " + core.AgentTabsCanPlace)
+		}
+		var err error
+		if args, err = a.readOutsideItems(ctx, args); err != nil {
+			return nil, err
+		}
+	case "request_review":
+		var err error
+		if args, err = a.readOutsideItems(ctx, args); err != nil {
+			return nil, err
 		}
 	case "list_spaces":
 		return a.listSpaces(ctx, caller)
@@ -1401,7 +1505,11 @@ func (a *App) whenPRLoaded(sp core.Space, number int, f func(error)) {
 		a.conc.prLoads = map[string][]func(error){}
 	}
 	key := fmt.Sprintf("%s#%d", sp.ID, number)
-	a.conc.prLoads[key] = append(a.conc.prLoads[key], f)
+	actor := a.actor
+	a.conc.prLoads[key] = append(a.conc.prLoads[key], func(err error) {
+		defer a.acting(actor)()
+		f(err)
+	})
 	a.refreshPRDetail(wt, number)
 }
 

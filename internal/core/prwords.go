@@ -69,3 +69,35 @@ func (w PRWords) AShort() string {
 }
 
 func (w PRWords) Ref(n int) string { return cmpOr(w.Mark, GitHubPRWords.Mark) + strconv.Itoa(n) }
+
+func (w PRWords) CIRun() string {
+	if w.SiteName() == "GitLab" {
+		return "pipeline"
+	}
+	return "workflow run"
+}
+
+func (w PRWords) CIWorkflow() string {
+	if w.SiteName() == "GitLab" {
+		return "pipeline"
+	}
+	return "workflow"
+}
+
+const ParamRepo = "repo"
+
+func RepoRef(host, owner, name string) string {
+	if host == "" || host == "github.com" {
+		return owner + "/" + name
+	}
+	return "https://" + host + "/" + owner + "/" + name
+}
+
+func RepoRefName(ref string) string {
+	if rest, ok := strings.CutPrefix(ref, "https://"); ok {
+		if _, path, ok := strings.Cut(rest, "/"); ok {
+			return path
+		}
+	}
+	return ref
+}

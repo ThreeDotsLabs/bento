@@ -670,9 +670,13 @@ func (u *CodeView) stripBar(gtx layout.Context, id string, accent color.NRGBA, t
 }
 
 func (u *CodeView) stripBarLit(gtx layout.Context, id string, accent color.NRGBA, text string, actions []uiview.StripAction, lit bool) layout.Dimensions {
+	return u.stripBarLines(gtx, id, accent, text, actions, lit, 1)
+}
+
+func (u *CodeView) stripBarLines(gtx layout.Context, id string, accent color.NRGBA, text string, actions []uiview.StripAction, lit bool, lines int) layout.Dimensions {
 	for i := range actions {
 		btn := u.StripButton(id, actions[i].Id)
-		if btn.Clicked(gtx) {
+		if btn.Clicked(gtx) && actions[i].Off == "" && !actions[i].Busy {
 			actions[i].Do()
 		}
 	}
@@ -691,13 +695,25 @@ func (u *CodeView) stripBarLit(gtx layout.Context, id string, accent color.NRGBA
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: theme.Pad + 4, Right: theme.Pad, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					children := []layout.FlexChild{
-						layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.Text, text).Layout),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							l := u.Label(theme.FontUI, theme.TextSize, theme.Text, text)
+							l.MaxLines = lines
+							return l.Layout(gtx)
+						}),
 					}
 					for i := range actions {
 						a := actions[i]
 						btn := u.StripButton(id, a.Id)
 						children = append(children, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							draw := func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, btn, a.Id, a.Label, a.Primary) }
+							switch {
+							case a.Off != "":
+								return u.DisabledButton(gtx, a.Id, a.Label, a.Off)
+							case a.Busy:
+								draw = func(gtx layout.Context) layout.Dimensions {
+									return u.BusyButton(gtx, btn, a.Id, a.Label, a.Primary, true)
+								}
+							}
 							if a.Tip == "" {
 								return draw(gtx)
 							}

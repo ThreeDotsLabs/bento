@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -17,43 +18,54 @@ func (a *App) pastedFilesDir() string {
 	return filepath.Join(a.sandboxCache(), "github-attachments")
 }
 
-func (a *App) PasteAttachment(then func(paths []string, clipboard bool, problem string)) {
+func (a *App) PasteAttachment(text string, then func(paths []string, clipboard bool, problem string), typeText func()) {
 	pb := a.Sandbox.Pasteboard
 	if pb == nil {
-		then(nil, false, "")
+		if text != "" {
+			typeText()
+		}
 		return
 	}
 	dir := a.pastedFilesDir()
 	a.background(func() {
-		var paths []string
-		problem := ""
-		img := pb.Image()
-		if len(img) > 0 {
-			switch {
-			case len(img) > github.AttachmentImageLimit:
-				problem = fmt.Sprintf("The picture is %d MB: GitHub takes pictures up to 10 MB.", (len(img)+1<<20-1)>>20)
-			default:
-				path, err := savePromptImage(a.Files, dir, img, a.now())
-				if err != nil {
-					problem = fmt.Sprintf("The picture couldn't be saved: %v.", err)
-				} else {
-					paths = append(paths, path)
-				}
-			}
-		} else {
-			for _, f := range pb.Files() {
-				info, err := a.Files.Stat(f)
-				if err != nil || info.IsDir() {
-					continue
-				}
-				if err := github.CheckAttachment(f, info.Size()); err != nil {
-					problem = err.Error()
-					continue
-				}
-				paths = append(paths, f)
-			}
+		var paths, problems []string
+		list := pb.Files()
+		var imgs [][]byte
+		if len(list) == 0 {
+			imgs = pb.Images()
 		}
-		a.post(func() { then(paths, len(img) > 0, problem) })
+		now := a.now()
+		for i, img := range imgs {
+			if len(img) > github.AttachmentImageLimit {
+				problems = append(problems, fmt.Sprintf("The picture is %d MB: GitHub takes pictures up to 10 MB.", (len(img)+1<<20-1)>>20))
+				continue
+			}
+			path, err := savePicture(a.Files, dir, img, now, i, "")
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("The picture couldn't be saved: %v.", err))
+				continue
+			}
+			paths = append(paths, path)
+		}
+		prunePictures(a.Files, dir, keepPastedFiles)
+		for _, f := range list {
+			info, err := a.Files.Stat(f)
+			if err != nil || info.IsDir() {
+				continue
+			}
+			if err := github.CheckAttachment(f, info.Size()); err != nil {
+				problems = append(problems, err.Error())
+				continue
+			}
+			paths = append(paths, f)
+		}
+		a.post(func() {
+			if len(paths) == 0 && len(problems) == 0 && text != "" {
+				typeText()
+				return
+			}
+			then(paths, len(imgs) > 0, strings.Join(problems, " "))
+		})
 	})
 }
 

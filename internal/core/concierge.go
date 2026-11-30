@@ -41,7 +41,7 @@ func (k ApprovalKind) AlwaysAsks() bool {
 }
 
 func (k ApprovalKind) LeavesMac() bool {
-	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR
+	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR || k == KindRunCI || k == KindUpdateIssue || k == KindOpenIssue
 }
 
 func (k ApprovalKind) Skippable() bool { return !k.AlwaysAsks() && !k.LeavesMac() }
@@ -50,7 +50,7 @@ func (k ApprovalKind) LeavesApp() string {
 	switch k {
 	case KindSendPrompt:
 		return "leaves the app"
-	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR:
+	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR, KindRunCI, KindUpdateIssue, KindOpenIssue:
 		return "posts to GitHub"
 	case KindPush:
 		return "leaves the Mac"
@@ -58,6 +58,14 @@ func (k ApprovalKind) LeavesApp() string {
 		return "goes to an MCP server"
 	}
 	return ""
+}
+
+func (it ApprovalItem) LeavesApp() string {
+	s := it.Kind.LeavesApp()
+	if s == "posts to GitHub" {
+		return "posts to " + it.PRWords().SiteName()
+	}
+	return s
 }
 
 func (k ApprovalKind) Label() string {
@@ -136,6 +144,12 @@ func (k ApprovalKind) Label() string {
 		return "rewrite commits not pushed"
 	case KindUpdatePR:
 		return "update a pull request"
+	case KindRunCI:
+		return "re-run CI or run a workflow"
+	case KindUpdateIssue:
+		return "change an issue"
+	case KindOpenIssue:
+		return "open an issue"
 	case KindOpenTab:
 		return "open a tab"
 	case KindInterrupt:
@@ -535,6 +549,7 @@ type Concierge struct {
 	Conversations map[AgentKind]ConciergeConversation `json:"conversations,omitempty"`
 	SessionID     string                              `json:"sessionId,omitempty"`
 	Prompted      bool                                `json:"prompted,omitempty"`
+	HintsSeen     bool                                `json:"hintsSeen,omitempty"`
 	SetUpSession  string                              `json:"setUpSession,omitempty"`
 	FolderReads   []FolderRead                        `json:"folderReads,omitempty"`
 	Width         int                                 `json:"width,omitempty"`
@@ -568,7 +583,10 @@ func (s *State) Allowed(caller ID, kind ApprovalKind) bool {
 	return s.Settings.Concierge.Allow[kind] || s.SessionAllow[kind]
 }
 
-type SetConciergeSettings struct{ Settings ConciergeSettings }
+type SetConciergeSettings struct {
+	Settings ConciergeSettings
+	From     ChoiceFrom
+}
 
 type SetConciergeSession struct {
 	SessionID string
@@ -584,6 +602,8 @@ type ConciergeAccountChanged struct{}
 func (ConciergeAccountChanged) isEvent() {}
 
 type ConciergePrompted struct{}
+
+type CloseConciergeHints struct{}
 
 type QueuePrompt struct {
 	AgentID ID
@@ -602,7 +622,31 @@ type ConciergeType struct {
 	SetUp  bool
 }
 
-const SetUpMessage = "Set up bento with me."
+const SetUpMessage = "Set up Bento with me."
+
+func SetUpSpaceMessage(space string) string {
+	return "Set up my space " + space + " with me."
+}
+
+func NewSpaceMessage(folder, link, dest, name, runs string) string {
+	var b strings.Builder
+	switch {
+	case link != "":
+		b.WriteString("Create a new space by cloning " + link + " into " + dest)
+	case folder != "":
+		b.WriteString("Create a new space from " + folder)
+	default:
+		return "Create a new space with me."
+	}
+	if name != "" {
+		b.WriteString(", named " + name)
+	}
+	if runs != "" {
+		b.WriteString(", with " + runs)
+	}
+	b.WriteString(".")
+	return b.String()
+}
 
 type MarkConciergeSetUp struct{}
 
@@ -650,22 +694,24 @@ func (a *applier) applyConcierge(cmd Command) error {
 		st := c.Settings
 		st.Command = strings.TrimSpace(st.Command)
 		st.Args = strings.TrimSpace(st.Args)
-		kind := st.AgentKind()
-		if kind != a.s.Settings.Concierge.AgentKind() && a.s.Concierge.Unsent {
-			return ValidationError{"send or clear the Concierge's unsent message before changing its agent type"}
+		before := a.s.ConciergeKind()
+		was := a.s.Settings.Concierge
+		a.s.Settings.Concierge = st
+		kind, known := a.s.ConciergeKind(), true
+		a.s.Settings.Concierge = was
+		if kind == "" {
+			kind, known = before, false
 		}
-		if kind != a.s.Settings.Concierge.AgentKind() {
-			if a.s.Concierge.Working {
-				return ValidationError{"wait for the Concierge's turn to end or stop it before changing its agent type"}
-			}
-			for _, card := range a.s.Approvals {
-				if card.Caller == CallerConcierge && (card.Open() || card.Running()) {
-					return ValidationError{"finish or withdraw the Concierge's approval card before changing its agent type"}
-				}
+		if kind != before && before != "" {
+			if err := a.conciergeKindChangeRefused(); err != nil {
+				return err
 			}
 		}
-		if kind != AgentClaude && kind != AgentCodex {
+		if known && !kind.RunsConcierge() {
 			return ValidationError{"the Concierge needs a provider with restricted tools"}
+		}
+		if !known && st.Account != "" {
+			return ValidationError{"choose the Agent for New Spaces in Settings › Accounts before the Concierge's account"}
 		}
 		if st.Account != "" {
 			acc, ok := a.s.Account(st.Account)
@@ -696,7 +742,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 			}
 		}
 		st.Tools = tools
-		if kind == AgentCodex && len(st.Tools) > 0 {
+		if kind == AgentCodex && len(st.Tools) > 0 && !st.ConciergeFollows() {
 			return ValidationError{"Codex's restricted Concierge does not support extra native tools; clear Other tools to use its restricted tool set"}
 		}
 		allow := map[ApprovalKind]bool{}
@@ -710,27 +756,17 @@ func (a *applier) applyConcierge(cmd Command) error {
 			st.Allow = nil
 		}
 		previous := a.s.Settings.Concierge
-		if previous.AgentKind() != kind {
-			chat := &a.s.Concierge
-			if chat.Conversations == nil {
-				chat.Conversations = map[AgentKind]ConciergeConversation{}
-			}
-			chat.Conversations[previous.AgentKind()] = ConciergeConversation{SessionID: chat.SessionID, Prompted: chat.Prompted, AccountRan: chat.AccountRan, Outbox: chat.Outbox, AtOnce: chat.AtOnce}
-			next := chat.Conversations[kind]
-			chat.SessionID, chat.Prompted, chat.AccountRan, chat.Outbox, chat.AtOnce = next.SessionID, next.Prompted, next.AccountRan, next.Outbox, next.AtOnce
-			chat.Unsent = false
-		}
 		a.s.Settings.Concierge = st
 		a.emit(SettingsChanged{})
-		if previous.AgentKind() != kind {
-			a.emit(ConciergeRestartRequested{})
+		if a.s.ConciergeKind() != before && before != "" && a.s.ConciergeKind() != "" {
+			a.followConciergeKind(before)
 		} else if previous.Account != st.Account {
 			a.emit(ConciergeAccountChanged{})
 		}
 		return nil
 	case SetConciergeAccount:
 		acc, ok := a.s.Account(c.AccountID)
-		if !ok || acc.Agent.Name() != a.s.Settings.Concierge.AgentKind().Name() {
+		if !ok || acc.Agent.Name() != a.s.ConciergeKind().Name() {
 			return ValidationError{"the account belongs to another agent type"}
 		}
 		if a.s.Concierge.AccountRan == c.AccountID {
@@ -745,6 +781,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 	case SetConciergeSession:
 		a.s.Concierge.SessionID = c.SessionID
 		if c.Fresh {
+			a.s.Concierge.HintsSeen = a.s.Concierge.HintsSeen || a.s.Concierge.Prompted
 			a.s.Concierge.Prompted = false
 			a.s.Concierge.AccountRan = ""
 			a.s.Concierge.AtOnce = nil
@@ -752,10 +789,17 @@ func (a *applier) applyConcierge(cmd Command) error {
 		a.emit(SettingsChanged{})
 		return nil
 	case ConciergePrompted:
-		if a.s.Concierge.Prompted {
+		if a.s.Concierge.Prompted && a.s.Concierge.HintsSeen {
 			return nil
 		}
-		a.s.Concierge.Prompted = true
+		a.s.Concierge.Prompted, a.s.Concierge.HintsSeen = true, true
+		a.emit(SettingsChanged{})
+		return nil
+	case CloseConciergeHints:
+		if a.s.Concierge.HintsSeen {
+			return nil
+		}
+		a.s.Concierge.HintsSeen = true
 		a.emit(SettingsChanged{})
 		return nil
 	case RestartConcierge:
@@ -831,6 +875,7 @@ func (SetConciergeSession) isCommand()      {}
 func (SetConciergeAccount) isCommand()      {}
 func (SetConciergeTurn) isCommand()         {}
 func (ConciergePrompted) isCommand()        {}
+func (CloseConciergeHints) isCommand()      {}
 func (QueuePrompt) isCommand()              {}
 func (RestartConcierge) isCommand()         {}
 func (ConciergeType) isCommand()            {}

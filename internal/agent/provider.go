@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -32,6 +33,10 @@ type ControlledSession interface {
 	PreparedLaunch() Launch
 }
 
+type TurnInterrupter interface {
+	InterruptTurn(ctx context.Context) error
+}
+
 func CanControlSession(l Launch) bool {
 	p, ok := ProviderFor(l.Kind()).(SessionControlProvider)
 	return ok && p.CanControl(l)
@@ -46,6 +51,22 @@ func StartProviderController(ctx context.Context, l Launch, onEvent func(Event))
 		return nil, fmt.Errorf("%s doesn't provide native session control for this command", l.Kind().Name())
 	}
 	return p.StartController(ctx, l, onEvent)
+}
+
+type Forker interface {
+	CanFork(l Launch) bool
+}
+
+func Forks(kind core.AgentKind) bool {
+	_, ok := ProviderFor(kind).(Forker)
+	return ok
+}
+
+type HookPublisher interface{ ControllerPublishesHooks() bool }
+
+func ControllerPublishesHooks(kind core.AgentKind) bool {
+	p, ok := ProviderFor(kind).(HookPublisher)
+	return ok && p.ControllerPublishesHooks()
 }
 
 type BackgroundToolProvider interface{ BackgroundToolResults() bool }
@@ -64,8 +85,9 @@ type NativeLaunch struct {
 }
 
 var providers = map[core.AgentKind]Provider{
-	core.AgentClaude: claudeProvider{},
-	core.AgentCodex:  codexProvider{},
+	core.AgentClaude:   claudeProvider{},
+	core.AgentCodex:    codexProvider{},
+	core.AgentOpencode: opencodeProvider{},
 }
 
 func ProviderFor(kind core.AgentKind) Provider {
@@ -81,6 +103,8 @@ func ProviderFor(kind core.AgentKind) Provider {
 type claudeProvider struct{}
 
 func (claudeProvider) BackgroundToolResults() bool { return true }
+
+func (claudeProvider) CanFork(l Launch) bool { return IsClaudeCommand(l.Command) }
 
 func (claudeProvider) Kind() core.AgentKind                        { return core.AgentClaude }
 func (claudeProvider) SessionExists(fsys files.FS, id string) bool { return SessionExists(fsys, id) }
@@ -131,7 +155,11 @@ func (codexProvider) Configure(l Launch) NativeLaunch {
 			n.Program = ResolveCodex(l.Files)
 		}
 		if l.RemoteURL != "" {
-			n.Args = []string{"--remote", l.RemoteURL, "-c", codexTitleOverride, "resume", l.SessionID}
+			n.Args = []string{"--remote", l.RemoteURL}
+			for _, o := range core.CodexNoTrack(l.NoTrack) {
+				n.Args = append(n.Args, "-c", o)
+			}
+			n.Args = append(n.Args, "-c", codexTitleOverride, "resume", l.SessionID)
 			n.Env = append(n.Env, "BENTO_HOOKS=http", "BENTO_CODEX_REMOTE="+l.RemoteURL)
 			return n
 		}
@@ -207,4 +235,8 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 
 func (r ResolvedLaunch) Options() term.Options {
 	return term.Options{Command: r.shell, Args: []string{"-lc", r.key.Prelude() + r.line}, Dir: r.dir, Env: append([]string(nil), r.env...)}
+}
+
+type ConversationExporter interface {
+	ExportConversation(ctx context.Context) (json.RawMessage, error)
 }

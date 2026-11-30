@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -17,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/alecthomas/chroma/v2"
 )
 
 type MdViews struct {
@@ -313,29 +315,9 @@ func plainOf(in []markdown.Inline) string {
 func (u *CodeView) MdCode(gtx layout.Context, id, lang, text string) layout.Dimensions {
 	st := u.mdStyle()
 	size := st.PreSize()
-	padX, padY := EmPx(gtx, size, st.Pre.PadX), EmPx(gtx, size, st.Pre.PadY)
-	lead := u.mdLead(gtx, st.Mono, size, st.Pre.Line)
-	width := gtx.Constraints.Max.X
-	base := u.proseOrigin()
-	m := op.Record(gtx.Ops)
-	y := padY
-	tgtx := gtx
-	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(width-2*padX, 0), gtx.Constraints.Max.Y)}
-	for i, line := range strings.Split(text, "\n") {
-		drawn := mdExpandTabs(line)
-		if drawn == "" {
-			drawn = " "
-		}
-		lid := fmt.Sprintf("%s/%d", id, i)
-		off := op.Offset(image.Pt(padX, y)).Push(gtx.Ops)
-		u.setProseOrigin(base.Add(image.Pt(padX, y)))
-		spans := codeSpans(u.MdRef().text(lid).codeTokens(lang, drawn), st.Mono, size)
-		d := u.drawProse(tgtx, lid, fmt.Sprintf("md-code-line:%d", i+1), spans, nil, tgtx.Constraints.Max.X, lead, nil)
-		off.Pop()
-		y += d.Size.Y
-	}
-	call := m.Stop()
-	dims := layout.Dimensions{Size: image.Pt(width, y+padY)}
+	pad := image.Pt(EmPx(gtx, size, st.Pre.PadX), EmPx(gtx, size, st.Pre.PadY))
+	call, inner := u.codeLines(gtx, id, lang, text, pad, nil, st.Mono, codeSpans)
+	dims := layout.Dimensions{Size: inner}
 	fill := st.Pre.Fill
 	if fill.A == 0 {
 		fill = theme.Surface
@@ -348,6 +330,76 @@ func (u *CodeView) MdCode(gtx layout.Context, id, lang, text string) layout.Dime
 		boxSlice(gtx, dims.Size, true, true, fill, edge, gtx.Dp(st.Pre.Radius))
 		call.Add(gtx.Ops)
 		return dims
+	})(gtx)
+}
+
+func (u *CodeView) codeLines(gtx layout.Context, id, lang, text string, pad image.Point, notes map[int]uiview.LineNote, mono font.Font, spansOf func([]chroma.Token, font.Font, unit.Sp) []ProseSpan) (op.CallOp, image.Point) {
+	st := u.mdStyle()
+	size := st.PreSize()
+	lead := u.mdLead(gtx, mono, size, st.Pre.Line)
+	width := gtx.Constraints.Max.X
+	base := u.proseOrigin()
+	m := op.Record(gtx.Ops)
+	y := pad.Y
+	tgtx := gtx
+	tgtx.Constraints = layout.Constraints{Max: image.Pt(max(width-2*pad.X, 0), gtx.Constraints.Max.Y)}
+	ten := 0
+	if len(notes) > 0 {
+		_, ten = MeasureProse(gtx, u.Th.Shaper, []ProseSpan{{Font: mono, Size: size, Text: "0000000000"}}, false)
+	}
+	for i, line := range strings.Split(text, "\n") {
+		drawn := mdExpandTabs(line)
+		if drawn == "" {
+			drawn = " "
+		}
+		lid := fmt.Sprintf("%s/%d", id, i)
+		off := op.Offset(image.Pt(pad.X, y)).Push(gtx.Ops)
+		u.setProseOrigin(base.Add(image.Pt(pad.X, y)))
+		spans := spansOf(u.MdRef().text(lid).codeTokens(lang, drawn), mono, size)
+		d := u.drawProse(tgtx, lid, fmt.Sprintf("md-code-line:%d", i+1), spans, nil, tgtx.Constraints.Max.X, lead, nil)
+		if n, ok := notes[i]; ok {
+			at := image.Pt(n.Column*ten/10, 0)
+			if tgtx.Constraints.Max.X-at.X < gtx.Dp(160) {
+				at = image.Pt(0, d.Size.Y)
+			}
+			ngtx := tgtx
+			ngtx.Constraints = layout.Constraints{Max: image.Pt(tgtx.Constraints.Max.X-at.X, tgtx.Constraints.Max.Y)}
+			noff := op.Offset(at).Push(gtx.Ops)
+			beside := d.Size.Y
+			if at.Y > 0 {
+				beside = 0
+			}
+			nd := kit.LabelledBox(fmt.Sprintf("code-note:%s", lid), func(gtx layout.Context) layout.Dimensions {
+				return u.lineNote(gtx, n.Text, beside)
+			})(ngtx)
+			noff.Pop()
+			d.Size.Y = max(d.Size.Y, at.Y+nd.Size.Y)
+		}
+		off.Pop()
+		y += d.Size.Y
+	}
+	return m.Stop(), image.Pt(width, y+pad.Y)
+}
+
+func (u *CodeView) CodeText(gtx layout.Context, id, lang, text string, notes map[int]uiview.LineNote) layout.Dimensions {
+	st := u.mdStyle()
+	return u.textLines(gtx, id, lang, text, notes, st.Mono, codeSpans)
+}
+
+func (u *CodeView) ReportText(gtx layout.Context, id, text string, notes map[int]uiview.LineNote) layout.Dimensions {
+	return u.textLines(gtx, id, "textproto", text, notes, theme.FontMono, reportSpans)
+}
+
+func (u *CodeView) textLines(gtx layout.Context, id, lang, text string, notes map[int]uiview.LineNote, mono font.Font, spans func([]chroma.Token, font.Font, unit.Sp) []ProseSpan) layout.Dimensions {
+	st := u.mdStyle()
+	size := st.PreSize()
+	pad := image.Pt(EmPx(gtx, size, st.Pre.PadX), EmPx(gtx, size, st.Pre.PadY))
+	return kit.LabelledBox("md:"+id, func(gtx layout.Context) layout.Dimensions {
+		return u.selectable(gtx, id, func(gtx layout.Context) layout.Dimensions {
+			call, size := u.codeLines(gtx, id, lang, text, pad, notes, mono, spans)
+			call.Add(gtx.Ops)
+			return layout.Dimensions{Size: size}
+		})
 	})(gtx)
 }
 
@@ -460,7 +512,7 @@ func (u *CodeView) OpenLink(w core.Worktree, link string) {
 
 func markdownHint(wp *uiview.WritePreview) string {
 	if wp.Pastes {
-		return "Markdown · ⌘V pastes a picture or video"
+		return "Markdown · ⌘V pastes pictures or videos"
 	}
 	return "Markdown"
 }

@@ -3,6 +3,7 @@ package settingsview
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,11 +33,11 @@ func draftNote(t uiview.SpaceTab, name string) string {
 	return "Tags say where " + name + "'s own files set a value: what you change here is written at Create."
 }
 
-var settingsChips = [...]struct{ id, name string }{
-	{"changed", "Changed"},
-	{"team", "space.yml"},
-	{"you", "space.local.yml"},
-	{"mac", "This Mac"},
+var settingsChips = [...]struct{ id, name, menu, where string }{
+	{"changed", "Changed", "Changed from the default", ""},
+	{"team", "Set by the team", "Set by the team", "space.yml"},
+	{"you", "Local", "Local, only yours", "space.local.yml or bento"},
+	{"mac", "Kept by bento", "Kept by bento", "in no file"},
 }
 
 var settingsDefaultSize = [2]int{1200, 760}
@@ -219,9 +220,7 @@ func (u *SettingsView) settingsNav(gtx layout.Context) layout.Dimensions {
 	s := &u.Settings
 	w := &s.Win
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 12, Bottom: 6}.Layout(gtx, u.findField)
-		}),
+		layout.Rigid(u.findTop),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			if s.Find.active() || w.chip != "" {
@@ -243,6 +242,8 @@ type navItem struct {
 	space      core.ID
 	tab        uiview.SpaceTab
 	sub        bool
+	heading    bool
+	none       bool
 	prop, head int
 }
 
@@ -265,22 +266,34 @@ func (u *SettingsView) settingsPageList(gtx layout.Context) layout.Dimensions {
 		}
 		items = append(items, navItem{group: "Everything else", page: -1})
 	}
-	items = append(items, navItem{group: "This Mac", page: -1})
-	for i := range uiview.SettingsPages {
+	group := ""
+	for i, p := range uiview.SettingsPages {
+		if p.Group == uiview.GroupSpaces {
+			items = append(items, navItem{page: i, heading: true})
+			continue
+		}
+		if p.Group != group {
+			group = p.Group
+			items = append(items, navItem{group: group, page: -1})
+		}
 		items = append(items, navItem{page: i})
 	}
-	items = append(items, navItem{group: "Spaces", page: -1})
 	open := u.unfoldedSpace()
+	spaces := 0
 	for _, sp := range u.State().Spaces {
 		if uiview.IsProposedSpace(sp.ID) {
 			continue
 		}
+		spaces++
 		items = append(items, navItem{page: -1, space: sp.ID})
 		if sp.ID == open {
 			for _, p := range uiview.SpacePageOrder {
 				items = append(items, navItem{page: -1, space: sp.ID, tab: p.Tab, sub: true})
 			}
 		}
+	}
+	if spaces == 0 {
+		items = append(items, navItem{page: -1, none: true})
 	}
 	d := u.ShownDialog()
 	sel := -1
@@ -300,7 +313,7 @@ func (u *SettingsView) settingsPageList(gtx layout.Context) layout.Dimensions {
 	if sel != w.navSel {
 		w.navSel = sel
 		if p := &s.list.Position; sel >= 0 && (sel < p.First+1 || p.Count > 0 && sel >= p.First+p.Count-1 || p.Count == 0) {
-			first, pad := u.navLanding(gtx, items, max(sel-9, 0))
+			first, pad := u.navLanding(gtx, items, sel)
 			*p = layout.Position{First: first}
 			w.navPad = pad
 		}
@@ -319,20 +332,34 @@ func (u *SettingsView) settingsPageList(gtx layout.Context) layout.Dimensions {
 	})
 }
 
-func (u *SettingsView) navLanding(gtx layout.Context, items []navItem, first int) (int, int) {
+func (u *SettingsView) navLanding(gtx layout.Context, items []navItem, sel int) (int, int) {
 	row := gtx.Dp(theme.MenuRowHeight)
 	m := op.Record(gtx.Ops)
 	g := gtx
 	g.Constraints.Min = image.Point{}
-	group := u.settingsNavRow(g, navItem{group: "Spaces", page: -1}, "").Size.Y
+	group := u.settingsNavRow(g, navItem{group: uiview.GroupAgents, page: -1}, "").Size.Y
+	none := row
+	if slices.ContainsFunc(items, func(it navItem) bool { return it.none }) {
+		none = u.noSpacesRow(g, new(widget.Clickable)).Size.Y
+	}
 	m.Stop()
 	height := func(i int) int {
-		if items[i].group != "" {
+		switch {
+		case items[i].none:
+			return none
+		case items[i].group != "" || items[i].heading:
 			return group
 		}
 		return row
 	}
 	view, tail := gtx.Constraints.Max.Y, 0
+	first, top := max(sel-9, 0), 0
+	for i := 0; i <= min(sel+1, len(items)-1); i++ {
+		top += height(i)
+	}
+	if top <= view {
+		first = 0
+	}
 	for i := first; i < len(items); i++ {
 		tail += height(i)
 	}
@@ -346,6 +373,18 @@ func (u *SettingsView) navLanding(gtx layout.Context, items []navItem, first int
 	return first, view - tail
 }
 
+func (u *SettingsView) noSpacesRow(gtx layout.Context, c *widget.Clickable) layout.Dimensions {
+	return layout.Inset{Left: 16, Right: 12, Top: 2, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.Area(u.Settings.Win.navLabel(navItem{page: -1, none: true}, ""), func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No spaces yet").Layout),
+				kit.Vspace(6),
+				layout.Rigid(u.smallButton(c, "btn:settings-new-space", "New Space…")),
+			)
+		})(gtx)
+	})
+}
+
 func (w *settingsWin) navLabel(it navItem, name string) string {
 	k := navLabelKey{it, name}
 	if l, ok := w.navLabels[k]; ok {
@@ -353,6 +392,8 @@ func (w *settingsWin) navLabel(it navItem, name string) string {
 	}
 	var l string
 	switch {
+	case it.none:
+		l = "settings-spaces:none"
 	case it.group != "":
 		l = "settings-group:" + strings.ToLower(strings.ReplaceAll(it.group, " ", "-"))
 	case it.page >= 0:
@@ -379,6 +420,11 @@ func (u *SettingsView) settingsNavRow(gtx layout.Context, it navItem, open core.
 	w := &s.Win
 	d := u.ShownDialog()
 	switch {
+	case it.none:
+		if w.newSpace.Clicked(gtx) {
+			defer u.OpenNewSpace()
+		}
+		return u.noSpacesRow(gtx, &w.newSpace)
 	case it.group == uiview.ProposalGroup:
 		return layout.Inset{Left: 14, Right: 12, Top: 10, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -390,6 +436,8 @@ func (u *SettingsView) settingsNavRow(gtx layout.Context, it navItem, open core.
 		})
 	case it.group != "":
 		return layout.Inset{Left: 14, Right: 12, Top: 10, Bottom: 3}.Layout(gtx, u.Area(w.navLabel(it, ""), u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextFaint, it.group).Layout))
+	case it.heading:
+		return u.navHeadingRow(gtx, it)
 	case it.page >= 0:
 		p := uiview.SettingsPages[it.page]
 		on := d.Kind() == uiview.DialogSettings && s.Page == p.Page
@@ -415,7 +463,17 @@ func (u *SettingsView) settingsNavRow(gtx layout.Context, it navItem, open core.
 		}
 		on := d.Kind() == uiview.DialogSpaceSettings && d.Target() == sp.ID && d.SpaceTab() == it.tab
 		return u.ClickRow(gtx, &w.pageBtns[idx], w.navLabel(it, ""), on, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 38, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.SpaceTabName(it.tab)).Layout)
+			name := u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.SpaceTabName(it.tab)).Layout
+			if it.tab != uiview.SpaceTabImage {
+				return layout.Inset{Left: 38, Right: 12}.Layout(gtx, name)
+			}
+			return layout.Inset{Left: 38, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(name),
+					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.toolsWaiting(gtx, sp) }),
+				)
+			})
 		})
 	}
 	sp, _ := u.State().Space(it.space)
@@ -442,6 +500,65 @@ func (u *SettingsView) settingsNavRow(gtx layout.Context, it navItem, open core.
 			)
 		})
 	})
+}
+
+func (u *SettingsView) navHeadingRow(gtx layout.Context, it navItem) layout.Dimensions {
+	s := &u.Settings
+	p := uiview.SettingsPages[it.page]
+	on := u.ShownDialog().Kind() == uiview.DialogSettings && s.Page == p.Page
+	c := &s.pageBtns[it.page]
+	id := s.Win.navLabel(it, "")
+	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+		semantic.SelectedOp(on).Add(gtx.Ops)
+		m := op.Record(gtx.Ops)
+		dims := layout.Inset{Left: 14, Right: 12, Top: 10, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			ink := theme.TextFaint
+			if on {
+				ink = theme.Text
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, ink, p.Group).Layout),
+				layout.Flexed(1, layout.Spacer{}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pageMark(gtx, p.Page, p.ID) }),
+			)
+		})
+		call := m.Stop()
+		fill := image.Rect(0, gtx.Dp(7), gtx.Constraints.Max.X, dims.Size.Y)
+		switch {
+		case on:
+			kit.FillRectAt(gtx, fill, theme.Selected)
+		case u.Held(c, id):
+			kit.FillRectAt(gtx, fill, theme.Pressed)
+		case c.Hovered():
+			kit.FillRectAt(gtx, fill, theme.Hover)
+		}
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, dims.Size.Y)}
+	}))
+}
+
+func (u *SettingsView) toolsWaiting(gtx layout.Context, sp core.Space) layout.Dimensions {
+	if u.Sandbox() == nil {
+		return layout.Dimensions{}
+	}
+	lock := u.Sandbox().SpaceTools(sp.ID).Lock
+	var names []string
+	for _, name := range toolchainNames(sp.Sandbox.Toolchains) {
+		if e, ok := lock[name]; ok && e.Newer != "" && e.Spec == sp.Sandbox.Toolchains[name] {
+			names = append(names, toolTitle(name))
+		}
+	}
+	if len(names) == 0 {
+		return layout.Dimensions{}
+	}
+	what := "newer versions waiting"
+	if len(names) == 1 {
+		what = "newer version waiting"
+	}
+	id := "settings-tools-waiting:" + sp.Name
+	tip := fmt.Sprintf("%d %s: %s", len(names), what, strings.Join(names, ", "))
+	return u.winTip(gtx, id, tip, u.Area(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprint(len(names))).Layout))
 }
 
 func (u *SettingsView) onlyYours(gtx layout.Context, sp core.Space) layout.Dimensions {
@@ -471,7 +588,7 @@ func sourceID(s spacesettings.Source) string {
 
 func (u *SettingsView) SourceTag(gtx layout.Context, id string, s spacesettings.Source) layout.Dimensions {
 	ink := uiview.SourceInk(s)
-	return kit.LabelledBox(id+":"+sourceID(s), func(gtx layout.Context) layout.Dimensions {
+	pill := kit.LabelledBox(id+":"+sourceID(s), func(gtx layout.Context) layout.Dimensions {
 		r := gtx.Dp(9)
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
@@ -483,10 +600,14 @@ func (u *SettingsView) SourceTag(gtx layout.Context, id string, s spacesettings.
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 7, Right: 7, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, s.Tag()).Layout)
+				return layout.Inset{Left: 7, Right: 7, Top: 1, Bottom: 1}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, s.Pill()).Layout)
 			},
 		)
-	})(gtx)
+	})
+	if s != spacesettings.ThisMac {
+		return pill(gtx)
+	}
+	return u.winTip(gtx, id+":tip", spacesettings.BentoPillTip, pill)
 }
 
 func (u *SettingsView) settingsPageBody(gtx layout.Context) layout.Dimensions {
@@ -510,7 +631,7 @@ func (u *SettingsView) settingsPageBody(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Right: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.pageHeadLine(gtx, "settings-page-title:"+settingsPageID(u.Settings.Page), uiview.PageName(u.Settings.Page), "This Mac", false, appPageHelp(u.Settings.Page))
+					return u.pageHeadLine(gtx, "settings-page-title:"+settingsPageID(u.Settings.Page), "", uiview.PageName(u.Settings.Page), "", false, appPageHelp(u.Settings.Page))
 				})
 			}),
 			layout.Flexed(1, u.appPage),
@@ -658,14 +779,19 @@ func (u *SettingsView) spacePageHead(gtx layout.Context, d SettingsDialog, sp co
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			title, sub, mono := uiview.SpaceTabName(d.SpaceTab()), sp.Name, false
+			crumb, title, sub, mono := sp.Name, uiview.SpaceTabName(d.SpaceTab()), "", false
 			if d.SpaceTab() == uiview.SpaceTabOverview {
-				title, sub, mono = sp.Name, sp.Path, true
+				crumb, title, sub, mono = "", sp.Name, sp.Path, true
 			}
 			if d.IsDraft() {
-				sub, mono = kit.CmpOr(sp.Name, "a new space")+" › nothing exists until Create", false
+				sub, mono = "nothing exists until Create", false
+				if d.SpaceTab() == uiview.SpaceTabOverview {
+					sub = kit.CmpOr(sp.Name, "a new space") + " › " + sub
+				} else {
+					crumb = kit.CmpOr(sp.Name, "a new space")
+				}
 			}
-			return u.pageHeadLine(gtx, "settings-space-title:"+sp.Name+":"+uiview.SpaceTabID(d.SpaceTab()), title, sub, mono, spacePageHelp(d.SpaceTab()))
+			return u.pageHeadLine(gtx, "settings-space-title:"+sp.Name+":"+uiview.SpaceTabID(d.SpaceTab()), crumb, title, sub, mono, spacePageHelp(d.SpaceTab()))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if d.SpaceTab() == uiview.SpaceTabGitHub {
@@ -706,7 +832,7 @@ func (u *SettingsView) spacePageHead(gtx layout.Context, d SettingsDialog, sp co
 	)
 }
 
-func (u *SettingsView) pageHeadLine(gtx layout.Context, id, title, sub string, mono bool, help []string) layout.Dimensions {
+func (u *SettingsView) pageHeadLine(gtx layout.Context, id, crumb, title, sub string, mono bool, help []string) layout.Dimensions {
 	w := &u.Settings.Win
 	key := id
 	c := w.Sp.Click("settings-help:" + key)
@@ -722,6 +848,12 @@ func (u *SettingsView) pageHeadLine(gtx layout.Context, id, title, sub string, m
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if crumb == "" {
+								return layout.Dimensions{}
+							}
+							return layout.Inset{Right: 6}.Layout(gtx, u.Area("settings-crumb:"+strings.TrimPrefix(id, "settings-space-title:"), u.Label(theme.FontUIMedium, theme.TextSizeTitle, theme.TextDim, crumb+" ›").Layout))
+						}),
 						layout.Rigid(u.Area(id, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),
 						kit.Hspace(10),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -798,18 +930,14 @@ func (u *SettingsView) notCommittedLine(gtx layout.Context, sp core.Space) layou
 	if wt, ok := spaceMainCheckout(sp); ok && wt.Branch != "" && wt.Branch != "main" && wt.Branch != "master" {
 		line += " · on " + wt.Branch
 	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, u.Area("settings:not-committed", func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, head).Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, line+".").Layout),
-			)
-		})),
-		kit.Hspace(10),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.SmallButton(gtx, &u.Settings.Win.commit, "btn:settings-commit", "Commit…", false)
-		}),
-	)
+	return kit.WordsThen(gtx, 10, u.Area("settings:not-committed", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, head).Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, line+".").Layout),
+		)
+	}), func(gtx layout.Context) layout.Dimensions {
+		return u.SmallButton(gtx, &u.Settings.Win.commit, "btn:settings-commit", "Commit…", false)
+	})
 }
 
 func (u *SettingsView) teamUncommitted(sp core.Space) bool {

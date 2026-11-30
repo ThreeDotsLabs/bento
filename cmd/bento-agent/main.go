@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
@@ -41,8 +43,8 @@ func main() {
 	case "codex-controlled":
 		err = agent.RunControlledCodexFromEnv(files.OS{}, args[1:], os.Environ(), os.Stdin, os.Stdout, os.Stderr)
 	case "typed-agent":
-		if len(args) < 2 || args[1] != "claude" && args[1] != "codex" {
-			err = fmt.Errorf("usage: bento-agent typed-agent claude|codex [arguments]")
+		if len(args) < 2 || !slices.Contains(agent.TypedAgents, args[1]) {
+			err = fmt.Errorf("usage: bento-agent typed-agent %s [arguments]", strings.Join(agent.TypedAgents, "|"))
 			break
 		}
 		dir, _ := os.Getwd()

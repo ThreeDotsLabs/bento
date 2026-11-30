@@ -19,24 +19,25 @@ type SpaceClosed struct {
 type WorktreeCreated struct{ ID ID }
 
 type WorktreeRequested struct {
-	SpaceID     ID
-	MainID      ID
-	Branch      string
-	Base        string
-	PullRequest int
-	Remote      string
-	Repo        string
-	Existing    bool
-	Tab         PaneKind
-	Prompt      string
-	Images      []PromptImage
-	Effort      string
-	Agent       string
-	Model       string
-	Parent      ID
-	FromDefault bool
-	Background  bool
-	NoTab       bool
+	SpaceID        ID
+	MainID         ID
+	Branch         string
+	Base           string
+	PullRequest    int
+	Remote         string
+	Repo           string
+	Head, HeadRepo string
+	Existing       bool
+	Tab            PaneKind
+	Prompt         string
+	Images         []PromptImage
+	Effort         string
+	Agent          string
+	Model          string
+	Parent         ID
+	FromDefault    bool
+	Background     bool
+	NoTab          bool
 }
 
 type WorktreesRefreshRequested struct{ SpaceID ID }
@@ -155,6 +156,7 @@ type OpenLinkRequested struct {
 	PaneID ID
 	Target string
 	Kind   LinkKind
+	System bool
 }
 
 type SettingsChanged struct{}

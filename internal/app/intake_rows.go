@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -340,11 +342,12 @@ type cloneRequest struct {
 	card, item      core.ID
 	lenders         []string
 	by              changeBy
+	who             analytics.Actor
 }
 
 func (a *App) cloneInto(now time.Time, req cloneRequest, done rowDone) {
 	dir := expandPath(a.Files, req.path)
-	req.by = a.changeByNow()
+	req.by, req.who = a.changeByNow(), cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		_, err := a.Files.Stat(dir)
 		taken := err == nil
@@ -356,7 +359,7 @@ func (a *App) cloneInto(now time.Time, req cloneRequest, done rowDone) {
 			if req.card != "" && a.Dispatch(a.now(), core.RowRefused{CardID: req.card, ItemID: req.item, Problem: core.FolderTaken(req.path, true)}) == nil {
 				return
 			}
-			done.onErr(fmt.Errorf("%s is taken", req.path))
+			done.onErr(analytics.WrapFailure(fmt.Errorf("%s is taken", req.path), func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.FolderExists++ }))
 		})
 	})
 }
@@ -391,15 +394,21 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 				Refused: func(lender, _ string) { a.cloneRefused(run, lender) }})
 		}
 		command := ""
+		var read *spaceconfig.Config
 		var facts core.NewSpaceFacts
 		var factsErr error
 		if res.Err == nil {
-			if cfg, ferr := filedConfig(a.Files, dir); ferr == nil && strings.TrimSpace(cfg.Agent.Command) != spaceconfig.DefaultCommand {
+			cfg, ferr := filedConfig(a.Files, dir)
+			if ferr == nil && !core.BuiltInAgentWord(cfg.Agent.Command) {
 				command = strings.TrimSpace(cfg.Agent.Command)
+			}
+			if ferr == nil {
+				read = &cfg
 			}
 			facts, factsErr = a.readNewSpaceFacts(ctx, path, dir, seen)
 		}
 		a.post(func() {
+			defer a.acting(req.who)()
 			now := a.now()
 			if a.rowStops[req.item] != nil {
 				delete(a.rowStops, req.item)
@@ -413,6 +422,8 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 				return
 			}
 			delete(a.noLend, req.item)
+			a.count(func(u *reportpb.Usage) { u.NewSpace.Clone.Ok++ })
+			a.Analytics.Took(now.Sub(run.started), func(t *reportpb.Timings) *reportpb.Spread { return t.Clone })
 			restore := a.actAs(req.by)
 			id, aerr := a.addClonedSpace(now, path, repo, facts)
 			restore()
@@ -425,7 +436,16 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 			if factsErr != nil {
 				body += "\nNo sandbox: " + factsErr.Error()
 			}
+			mine := ""
+			if read != nil && command == "" {
+				mine = a.newSpaceCommand(*read)
+			}
 			switch {
+			case mine != "":
+				if err := a.saveSpaceConfig(core.SpaceConfigSaveRequested{Path: path, Command: mine, CommandOnly: true}); err != nil {
+					body += "\n" + mine + " could not be written to its space.local.yml: " + err.Error()
+				}
+				body += "\nIts agents run " + a.State.AgentWordName(mine) + ", the " + core.NewSpaceAgentLabel + "."
 			case command == "":
 			case command == req.guard && req.pick == core.GuardIts:
 				a.apply(now, core.AllowScripts{Repo: canonRepo(a.Files, path), Scripts: []core.Script{{Kind: core.ScriptAgent, Key: "agent.command", Text: command}}})
@@ -461,7 +481,7 @@ func (a *App) cloneFailed(now time.Time, run *cloneRun, req cloneRequest, res gi
 		done(rowResult{Err: errors.New("Cancelled by you" + stoppedWhere(step) + folder), Cancelled: true, Output: out})
 		return
 	}
-	reason, network := cloneReason(out, res.Err)
+	reason, network, count := cloneReason(out, res.Err)
 	why := "The clone stopped" + stoppedWhere(step) + ": " + reason + folder
 	if len(run.lenders) > len(run.refused) && !network {
 		if a.noLend == nil {
@@ -482,7 +502,7 @@ func (a *App) cloneFailed(now time.Time, run *cloneRun, req cloneRequest, res gi
 	if network {
 		facts += "; it was the network: a retry may work"
 	}
-	done(rowResult{Err: errors.New(why), Output: out, Facts: facts})
+	done(rowResult{Err: analytics.WrapFailure(errors.New(why), count), Output: out, Facts: facts})
 }
 
 func (a *App) cloneTold(run *cloneRun, line string, rewrite bool) {
@@ -663,25 +683,33 @@ func lowerFirstWord(s string) string {
 	return strings.ToLower(s[:1]) + s[1:]
 }
 
-func cloneReason(out string, err error) (string, bool) {
+func cloneReason(out string, err error) (string, bool, func(*reportpb.Usage)) {
+	why, network, count := cloneReasonOf(out, err)
+	if f, ok := analytics.FailureOf(err); ok {
+		count = f.Count
+	}
+	return why, network, count
+}
+
+func cloneReasonOf(out string, err error) (string, bool, func(*reportpb.Usage)) {
 	low := strings.ToLower(out + "\n" + err.Error())
 	switch {
 	case strings.Contains(low, "could not resolve host"):
-		return "this Mac can't reach " + hostOf(low), true
+		return "this Mac can't reach " + hostOf(low), true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.HostNotFound++ }
 	case strings.Contains(low, "early eof"), strings.Contains(low, "hung up unexpectedly"), strings.Contains(low, "rpc failed"),
 		strings.Contains(low, "connection reset"), strings.Contains(low, "timed out"), strings.Contains(low, "ssl_read"),
 		strings.Contains(low, "unexpected disconnect"), strings.Contains(low, "network is unreachable"):
-		return "the network went away", true
+		return "the network went away", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.Other++ }
 	case strings.Contains(low, "repository not found"), strings.Contains(low, "does not appear to be a git repository"),
 		strings.Contains(low, "not found"):
-		return "the repository isn't there, or this Mac's sign-in can't see it", true
+		return "the repository isn't there, or this Mac's sign-in can't see it", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.RepositoryNotFound++ }
 	case strings.Contains(low, "permission denied"), strings.Contains(low, "authentication failed"),
 		strings.Contains(low, "could not read username"), strings.Contains(low, "could not read from remote repository"):
-		return "the remote refused this Mac's sign-in", true
+		return "the remote refused this Mac's sign-in", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.SignInRefused++ }
 	case strings.Contains(low, "no space left on device"):
-		return "the disk is full", false
+		return "the disk is full", false, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.DiskFull++ }
 	}
-	return "git said: " + lastGitLine(out), false
+	return "git said: " + lastGitLine(out), false, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.Other++ }
 }
 
 func hostOf(low string) string {
@@ -730,7 +758,7 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 	name := it.Param("name")
 	l, err := a.parseLink(it.Param("remote"))
 	if err != nil {
-		done.onErr(err)
+		done.onErr(analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Spaces.GitRemote.AddFailed++ }))
 		return
 	}
 	a.addRemoteTo(sp, name, l.Repo, it.Param(core.AddRemoteParamURL), func(err error, facts string) {
@@ -744,6 +772,7 @@ func (a *App) executeAddRemote(now time.Time, it core.ApprovalItem, in map[strin
 
 func (a *App) addRemoteTo(sp core.Space, name string, repo forge.Repo, staged string, done func(err error, facts string)) {
 	dir := expandPath(a.Files, sp.Path)
+	actor := cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		ssh := false
 		if u, err := a.remoteURLOf(dir, "origin"); err == nil {
@@ -757,9 +786,13 @@ func (a *App) addRemoteTo(sp core.Space, name string, repo forge.Repo, staged st
 			}
 		} else {
 			err = a.gitAt(dir).CreateRemote(context.Background(), name, url)
+			if err == nil {
+				a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.Spaces.GitRemote.Added++ })
+			}
 		}
 		facts := ""
 		if err != nil {
+			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Spaces.GitRemote.AddFailed++ })
 			var list []string
 			for _, r := range a.remotesOf(dir) {
 				list = append(list, r.Name+" → "+r.Repo)

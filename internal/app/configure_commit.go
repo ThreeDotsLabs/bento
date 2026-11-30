@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -268,7 +270,7 @@ func readTeamFile(fsys files.FS, dir string) ([]byte, error) {
 	return b, nil
 }
 
-var errTeamFileMoved = stepError{err: fmt.Errorf("%s changed since it was staged: nothing was committed", core.TeamFile), noRetry: true,
+var errTeamFileMoved = stepError{err: analytics.WrapFailure(fmt.Errorf("%s changed since it was staged: nothing was committed", core.TeamFile), func(u *reportpb.Usage) { u.Shipping.CommitFailed.FilesChangedSince++ }), noRetry: true,
 	retryWhy: "a retry would commit what the card didn't show", stageAgain: "the commit again: it reads the file anew, and the card shows what changed"}
 
 func (a *App) commitTeamChange(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {
@@ -279,10 +281,11 @@ func (a *App) commitTeamChange(now time.Time, wt core.Worktree, it core.Approval
 	staged := []byte(it.Step.Team.Disk)
 	message := strings.TrimSpace(it.CommitMessage())
 	if message == "" {
-		done.onErr(stepError{err: errors.New("the commit has no message"), stageAgain: "the commit with a message"})
+		done.onErr(stepError{err: analytics.NewFailure("the commit has no message", func(u *reportpb.Usage) { u.Shipping.CommitFailed.NoMessage++ }), stageAgain: "the commit with a message"})
 		return
 	}
 	dir := expandHome(a.Files, wt.Path)
+	actor := a.actor
 	a.background(func() {
 		ctx := context.Background()
 		g := a.gitAt(dir)
@@ -311,6 +314,7 @@ func (a *App) commitTeamChange(now time.Time, wt core.Worktree, it core.Approval
 			}
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			switch {
 			case err != nil:
 				done.onErr(err)
@@ -333,6 +337,7 @@ func (a *App) commitTeamChange(now time.Time, wt core.Worktree, it core.Approval
 					return
 				}
 				delete(a.teamHookFailed, it.ID)
+				a.count(func(u *reportpb.Usage) { u.Shipping.CommittedFrom.ApprovalCard++ })
 				a.noteCommitted(now, it, oid, message)
 				done(rowResult{Out: map[string]string{"commit": oid}, Note: "committed as " + short(oid) + " on " + cmp.Or(it.Step.Team.Branch, "the checkout's branch") + " · not pushed"})
 			})

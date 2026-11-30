@@ -1,6 +1,7 @@
 package core
 
 import (
+	"slices"
 	"strings"
 	"time"
 )
@@ -119,6 +120,34 @@ func (s *State) agentUsed(account ID, lim UsageLimit, agentID ID, percent float6
 		return
 	}
 	series.Slots = append(series.Slots, UsageSlot{Slot: slot, Percent: percent})
+}
+
+func (s *State) agentGaveBack(account ID, lim UsageLimit, agentID ID, percent float64) {
+	if agentID == "" || percent <= 0 || !lim.Weekly() {
+		return
+	}
+	series := s.latelyOf(agentID, account, lim.Key())
+	if series == nil {
+		return
+	}
+	var counted float64
+	w := s.While
+	for i := len(series.Slots) - 1; i >= 0 && percent > 0; i-- {
+		sl := &series.Slots[i]
+		took := min(sl.Percent, percent)
+		sl.Percent -= took
+		percent -= took
+		if w != nil && sl.Slot >= slotOf(w.Started) && slotTime(sl.Slot).Before(w.Until) {
+			counted += took
+		}
+	}
+	series.Slots = slices.DeleteFunc(series.Slots, func(sl UsageSlot) bool { return sl.Percent <= 0 })
+	if counted <= 0 || s.Unlimited(agentID) {
+		return
+	}
+	if c := w.count(account, lim.Key()); c != nil {
+		c.Used = max(0, c.Used-counted)
+	}
 }
 
 func (s *State) latelyOf(agentID, account ID, limitKey string) *UsageLately {

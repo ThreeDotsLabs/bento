@@ -37,11 +37,11 @@ func treeRows() []Row {
 }
 
 func agentsRows() []Row {
-	sort := choiceRow("agents.sort", pageGeneral, "Sort agents by", "Order of the Agents panel: each agent's latest activity first, or the spaces' order with the tabs' order in each.", AtOnce, choiceNeutral,
+	sort := choiceRow("agents.sort", pageAgents, "Sort agents by", "Order of the Agents panel: each agent's latest activity first, or the spaces' order with the tabs' order in each.", AtOnce, choiceNeutral,
 		choices(string(core.SortByRecent), "Recent activity", string(core.SortBySpace), "Space order"),
 		func(s *core.State) string { return cmp.Or(string(s.Sidebar.AgentsSort), string(core.SortByRecent)) },
 		func(_ *core.State, v string) core.Command { return core.SetAgentsSort{Sort: core.AgentSort(v)} })
-	group := Row{Key: "agents.grouped", Page: pageGeneral, Label: "Group agents by space", Help: "Group the Agents panel by space.", Type: Switch, Effect: AtOnce, change: switchNeutral,
+	group := Row{Key: "agents.grouped", Page: pageAgents, Label: "Group agents by space", Help: "Group the Agents panel by space.", Type: Switch, Effect: AtOnce, change: switchNeutral,
 		get: func(s *core.State, _ string) string { return strconv.FormatBool(s.Sidebar.AgentsGrouped) },
 		set: func(_ *core.State, _, v string) (core.Command, error) {
 			b, err := parseBool(v)
@@ -50,5 +50,20 @@ func agentsRows() []Row {
 			}
 			return core.SetAgentsGrouped{Grouped: b}, nil
 		}}
-	return []Row{sort, group}
+	hide := func(key, label, help string, get func(core.Sidebar) bool, cmd func(bool) core.Command) Row {
+		return Row{Key: key, Page: pageAgents, Label: label, Help: help, Type: Switch, Effect: AtOnce, change: switchNeutral,
+			get: func(s *core.State, _ string) string { return strconv.FormatBool(get(s.Sidebar)) },
+			set: func(_ *core.State, _, v string) (core.Command, error) {
+				b, err := parseBool(v)
+				if err != nil {
+					return nil, err
+				}
+				return cmd(b), nil
+			}}
+	}
+	idle := hide("agents.hide_idle", "Hide idle agents", "Take the agents with nothing to show you out of the Agents panel; the agent on screen stays, and they wait under Hidden at the list's end.",
+		func(sb core.Sidebar) bool { return sb.AgentsHideIdle }, func(b bool) core.Command { return core.SetAgentsHideIdle{On: b} })
+	working := hide("agents.hide_working", "Hide working agents", "Take the agents at work out of the Agents panel; the agent on screen stays, and they wait under Hidden at the list's end.",
+		func(sb core.Sidebar) bool { return sb.AgentsHideWorking }, func(b bool) core.Command { return core.SetAgentsHideWorking{On: b} })
+	return []Row{sort, group, idle, working}
 }

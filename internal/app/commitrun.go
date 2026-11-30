@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
@@ -236,6 +238,7 @@ func (a *App) commitAfterSaves(wt core.ID) {
 			return
 		}
 		delete(a.commitsAfterSaves, wt)
+		defer a.acting(analytics.You)()
 		a.commitThen(a.now(), ev, nil)
 	})
 }
@@ -255,6 +258,7 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 	if then == nil {
 		then = func(string, error) {}
 	}
+	actor := a.actor
 	dir := expandHome(a.Files, wt.Path)
 	asIs := step != nil && len(step) == 0
 	stage := (!a.State.Settings.ChangesStaged || wt.Changes.Pinned != nil || step != nil) && !asIs
@@ -292,9 +296,13 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 		hooks := gitdiff.CommitHooks(a.Files, rd, r)
 		changed(func() { run.plan(stage, files, hooks) })
 		var failure core.Notice
+		why := func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ }
 		for _, p := range prepare {
 			if err := p(dir); err != nil {
 				failure = core.Notice{Title: "Could not commit", Body: err.Error()}
+				if f, ok := analytics.FailureOf(err); ok {
+					why = f.Count
+				}
 				break
 			}
 		}
@@ -321,11 +329,13 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 		}
 		var res gitdiff.CommitResult
 		var before map[string]string
+		var staged []string
 		if failure.Title == "" && len(sel) > 0 {
 			before, _ = gitdiff.DiskBlobs(a.Files, rd, r, dir, slices.Collect(maps.Keys(sel)))
 		}
 		if failure.Title == "" {
-			files = stagedCount(rd, r)
+			staged = stagedPaths(rd, r)
+			files = len(staged)
 			if stage {
 				changed(func() { run.end(core.CommitStepStage, false, "", files, a.now()) })
 			}
@@ -353,6 +363,7 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 			rewrote = hookRewrote(a.Files, rd, r, dir, before)
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			cancel()
 			if a.commitRuns[wt.ID] == run {
 				delete(a.commitRuns, wt.ID)
@@ -367,12 +378,18 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				finish(true)
 				a.apply(now, core.SetCommitRun{WorktreeID: wt.ID})
 				a.apply(now, core.AddNotice{Notice: failure})
-				then("", errors.New(strings.TrimSuffix(failure.Title+": "+failure.Body, ": ")))
+				err := counted(errors.New(strings.TrimSuffix(failure.Title+": "+failure.Body, ": ")), why)
+				if step == nil {
+					a.Analytics.Error(a.actorCtx(), err)
+				}
+				then("", err)
 			case res.Committed:
 				finish(false)
 				a.apply(now, core.SetCommitRun{WorktreeID: wt.ID})
 				oid := res.OID
+				a.Analytics.Committed(staged)
 				if step == nil {
+					a.count(committedBy(ev))
 					a.committed(now, wt.ID, ev, files, shelf, oid)
 				}
 				then(oid, nil)
@@ -388,7 +405,11 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				failed := run.progress(false, wt.ID)
 				run.mu.Unlock()
 				a.apply(now, core.SetCommitRun{WorktreeID: wt.ID, Run: failed})
-				then("", commitFailure(res, dir, rewrote...))
+				err := commitFailure(res, dir, rewrote...)
+				if step == nil {
+					a.Analytics.Error(a.actorCtx(), err)
+				}
+				then("", err)
 			}
 		})
 	})
@@ -396,7 +417,9 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 
 func commitFailure(res gitdiff.CommitResult, dir string, rewrote ...string) error {
 	last := lastGitLine(res.Output)
-	failed := func(err error) error { return stepError{err: err, output: res.Output} }
+	failed := func(err error) error {
+		return stepError{err: analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ }), output: res.Output}
+	}
 	var signing *git.SigningError
 	switch {
 	case errors.Is(res.Err, git.ErrDiskFull):
@@ -406,13 +429,14 @@ func commitFailure(res gitdiff.CommitResult, dir string, rewrote ...string) erro
 		}
 		return failed(fmt.Errorf("the disk is full (%s left where the worktree is): %s", left, last))
 	case errors.As(res.Err, &signing):
-		return failed(fmt.Errorf("signing the commit failed: %s", signingWords(res.Output)))
+		why := fmt.Errorf("signing the commit failed: %s", signingWords(res.Output))
+		return stepError{err: analytics.WrapFailure(why, func(u *reportpb.Usage) { u.Shipping.CommitFailed.SigningFailed++ }), output: res.Output}
 	case res.Hook != "":
 		why := fmt.Errorf("the %s hook failed (exit %d)", res.Hook, res.HookCode)
 		if last != "" {
 			why = fmt.Errorf("the %s hook failed (exit %d): %s", res.Hook, res.HookCode, last)
 		}
-		e := stepError{err: why, output: res.Output, noRetry: true, retryWhy: "the hook runs on the same files and fails the same way",
+		e := stepError{err: analytics.WrapFailure(why, func(u *reportpb.Usage) { u.Shipping.CommitFailed.HookRefused++ }), output: res.Output, noRetry: true, retryWhy: "the hook runs on the same files and fails the same way",
 			stageAgain: "fix what the hook says in your worktree, then the commit with the files as they are now, and the steps after it"}
 		if len(rewrote) > 0 {
 			e.facts = "the hook changed " + strings.Join(rewrote, ", ") + " on disk while it ran: the content the commit step pinned is older than the disk now"
@@ -423,7 +447,7 @@ func commitFailure(res gitdiff.CommitResult, dir string, rewrote ...string) erro
 	case res.Err != nil:
 		return failed(res.Err)
 	}
-	return errors.New("the commit did not go through")
+	return analytics.NewFailure("the commit did not go through", func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ })
 }
 
 func hookRewrote(fsys files.FS, ctx context.Context, r git.Changes, dir string, before map[string]string) []string {

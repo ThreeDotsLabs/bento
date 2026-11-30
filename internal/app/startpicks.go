@@ -34,7 +34,7 @@ func (a *App) startPicks(sp core.Space, p map[string]string) error {
 		if !found.Installed() {
 			return fmt.Errorf("%s is %s on this Mac", found.Name, core.AgentNotInstalled)
 		}
-		if sp.Sandbox.On() && !core.AgentRunsInSandbox(agent) {
+		if sp.Sandbox.On() && !core.AgentRunsIn(agent, sp.Sandbox.Type) {
 			return errors.New(core.AgentRefusedInSandbox(found.Name, sp.Sandbox.Type.Name()))
 		}
 		name, takesModel = found.Name, found.BuiltIn

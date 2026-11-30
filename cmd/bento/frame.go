@@ -118,10 +118,7 @@ func crashLog() string {
 	return osdirs.Log(home, "crash.log")
 }
 
-func fatalLog(sourceDir string) string {
-	if sourceDir == "" {
-		return ""
-	}
+func fatalLog() string {
 	return filepath.Join(filepath.Dir(crashLog()), "fatal.log")
 }
 

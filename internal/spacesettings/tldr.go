@@ -28,6 +28,7 @@ type TldrServer struct {
 
 type TldrIn struct {
 	Space              string
+	Agent              string
 	Sandbox            core.Sandbox
 	NoGit              bool
 	Values             *Space
@@ -51,7 +52,11 @@ func ReadTldr(in TldrIn) Tldr {
 	if !sb.On() {
 		can("Do anything you can on this Mac", "no sandbox: agents run as you, with your files and keys", "sandbox.runs-in")
 		can("Reach the internet and your Mac's ports", "nothing filters the network", "sandbox.runs-in")
-		asks("Run commands claude asks about", "claude's own permission prompts", "agent.command")
+		agent := in.Agent
+		if agent == "" {
+			agent = string(core.AgentClaude)
+		}
+		asks("Run commands "+agent+" asks about", agent+"'s own permission prompts", "agent.command")
 	} else {
 		can("Edit files in its worktree", "", "")
 		in.git(can, asks, cant)

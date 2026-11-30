@@ -1,0 +1,12 @@
+package uiview
+
+import "github.com/ThreeDotsLabs/bento/internal/filepick"
+
+type PathOpts struct {
+	Kind          filepick.Kind
+	Title, Button string
+	Hidden        bool
+	Take          func(text, picked string) string
+	Lines         bool
+	Row           bool
+}

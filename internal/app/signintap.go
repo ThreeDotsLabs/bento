@@ -3,9 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +21,9 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
+	"github.com/ThreeDotsLabs/bento/internal/claudestore"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
@@ -163,12 +164,14 @@ func (a *App) signInTook(r *sheetRun, gen uint64, res tapResult) {
 		a.endSignInRun(r)
 		r.view.State = core.SignInUnread
 		r.view.Why, r.view.Details = res.unread, res.details
+		a.countSignIn(r)
 		a.apply(now, core.SignInEnded{AccountID: r.view.Account.ID})
 		a.signInChanged()
 	case res.other:
 		a.endSignInRun(r)
 		r.view.State = core.SignInOther
 		r.view.Email, r.view.Org = res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID)
+		a.countSignIn(r)
 		a.apply(now, core.SignInEnded{AccountID: r.view.Account.ID})
 		a.signInChanged()
 	case r.view.Adding:
@@ -176,13 +179,13 @@ func (a *App) signInTook(r *sheetRun, gen uint64, res tapResult) {
 			a.stopSignIn(now, r, firstLine(err.Error())+" · nothing kept")
 			return
 		}
-		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID), "")
+		a.verifySignIn(now, r, secrets.NewValue(res.held.AccessToken), signInWho{email: res.held.Email, org: firstNonEmpty(res.held.OrgName, res.held.OrgUUID)}, core.SignInTrouble{})
 	default:
 		if err := a.keepHeld(r.view.Account.ID, res.held); err != nil {
 			a.stopSignIn(now, r, "bento couldn't keep the sign-in in the Keychain: "+firstLine(err.Error()))
 			return
 		}
-		a.signedIn(now, r, res.held.Email, firstNonEmpty(res.held.OrgName, res.held.OrgUUID), "")
+		a.verifySignIn(now, r, secrets.NewValue(res.held.AccessToken), signInWho{email: res.held.Email, org: firstNonEmpty(res.held.OrgName, res.held.OrgUUID)}, core.SignInTrouble{})
 	}
 }
 
@@ -402,10 +405,7 @@ func readTokenAnswer(answer, request []byte, tokenURL string, now time.Time, nee
 	return tapResult{held: held}, given
 }
 
-func claudeKeychainItem(dir string) string {
-	sum := sha256.Sum256([]byte(dir))
-	return "Claude Code-credentials-" + hex.EncodeToString(sum[:])[:8]
-}
+func claudeKeychainItem(dir string) string { return claudestore.ServiceOf(dir) }
 
 func (a *App) removeSignInDir(dir string, claude bool) {
 	_ = a.Files.RemoveAll(dir)
@@ -447,7 +447,7 @@ func ForgetKeychainItem(progs Programs, service string) error {
 
 func (a *App) heldKey(ctx context.Context, acc core.Account, h heldSignIn) (secrets.Value, error) {
 	if h.AccessToken == "" {
-		return secrets.Value{}, signInMissing("bento holds no sign-in for it")
+		return secrets.Value{}, analytics.WrapFailure(signInMissing("bento holds no sign-in for it"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.BentoSignInMissing++ })
 	}
 	now := a.clock()
 	if exp := h.expires(); !exp.IsZero() && exp.Sub(now) < renewBefore && h.RefreshToken != "" && a.renewDue(acc.ID, now) {
@@ -458,11 +458,11 @@ func (a *App) heldKey(ctx context.Context, acc core.Account, h heldSignIn) (secr
 			}
 			h = renewed
 		} else if !now.Before(exp) {
-			return secrets.Value{}, signInMissing("its sign-in ran out and couldn't be renewed (" + firstLine(err.Error()) + ")")
+			return secrets.Value{}, analytics.WrapFailure(signInMissing("its sign-in ran out and couldn't be renewed ("+firstLine(err.Error())+")"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
 		}
 	}
 	if exp := h.expires(); !exp.IsZero() && !now.Before(exp) {
-		return secrets.Value{}, signInMissing("its sign-in ran out")
+		return secrets.Value{}, analytics.WrapFailure(signInMissing("its sign-in ran out"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
 	}
 	return secrets.NewValue(h.AccessToken), nil
 }

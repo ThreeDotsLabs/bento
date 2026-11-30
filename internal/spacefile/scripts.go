@@ -17,7 +17,7 @@ func (f File) Scripts() []core.Script {
 	add(core.Script{Kind: core.ScriptOnCreate, Key: "worktree.on-create", Text: f.Worktree.OnCreate, Mine: f.IsMine("worktree", "on-create")})
 	add(core.Script{Kind: core.ScriptOnRemove, Key: "worktree.on-remove", Text: f.Worktree.OnRemove, Mine: f.IsMine("worktree", "on-remove")})
 	add(core.Script{Kind: core.ScriptRun, Key: "run", Text: f.Run, Mine: f.RunMine()})
-	if cmd := strings.TrimSpace(f.Agent.Command); cmd != "" && cmd != string(core.AgentClaude) {
+	if cmd := strings.TrimSpace(f.Agent.Command); cmd != "" && !core.BuiltInAgentWord(cmd) {
 		add(core.Script{Kind: core.ScriptAgent, Key: "agent.command", Text: cmd, Mine: f.IsMine("agent", "command")})
 	}
 	for _, acc := range f.Accounts {

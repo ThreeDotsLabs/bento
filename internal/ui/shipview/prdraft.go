@@ -124,7 +124,7 @@ func (u *ShipView) prAttachments(gtx layout.Context, f *PrForm, wt core.Worktree
 		sizes[f.Path], errs[f.Path] = uiview.ByteCount(f.Size), f.Err
 	}
 	chips := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: theme.PadSmall + 1, Right: 2}.Layout(gtx, u.Area("create-pr:attachments", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Uploaded to GitHub on Create:").Layout))
+		return layout.Inset{Top: theme.PadSmall + 1, Right: 2}.Layout(gtx, u.Area("create-pr:attachments", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Uploaded to "+u.WordsOf(wt.ID).Site+" on Create:").Layout))
 	}}
 	for _, p := range w.Attachments {
 		c, ok := w.remove[p]

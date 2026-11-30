@@ -176,7 +176,7 @@ func (r *repo) MergeBase(ctx context.Context, a, b Oid) (Oid, error) {
 	case code == 1 && strings.TrimSpace(stderr) == "":
 		return "", nil
 	}
-	return "", classified(stderr, fmt.Errorf("git merge-base: %s", strings.TrimSpace(stderr)))
+	return "", classified(stderr, fmt.Errorf("git merge-base: %s", gitcmd.Said(stderr)))
 }
 
 func (r *repo) IsAncestor(ctx context.Context, ancestor, of Oid) (bool, error) {
@@ -189,7 +189,7 @@ func (r *repo) IsAncestor(ctx context.Context, ancestor, of Oid) (bool, error) {
 	case code == 1:
 		return false, nil
 	}
-	return false, classified(stderr, fmt.Errorf("git merge-base --is-ancestor: %s", strings.TrimSpace(stderr)))
+	return false, classified(stderr, fmt.Errorf("git merge-base --is-ancestor: %s", gitcmd.Said(stderr)))
 }
 
 func (r *repo) Reflog(ctx context.Context, ref Ref, limit int) ([]ReflogEntry, error) {

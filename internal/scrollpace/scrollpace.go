@@ -2,6 +2,7 @@ package scrollpace
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"sync"
 	"time"
@@ -10,14 +11,36 @@ import (
 const gap = 150 * time.Millisecond
 
 type Gesture struct {
-	At      time.Time `json:"at"`
-	AtOnce  bool      `json:"atOnce"`
-	Events  int       `json:"events"`
-	Frames  int       `json:"frames"`
-	Ms      int       `json:"ms"`
-	Carried [4]int    `json:"carried"`
-	WaitMs  Spread    `json:"waitMs"`
-	FrameMs Spread    `json:"frameMs"`
+	At           time.Time `json:"at"`
+	AtOnce       bool      `json:"atOnce"`
+	Events       int       `json:"events"`
+	Frames       int       `json:"frames"`
+	Ms           int       `json:"ms"`
+	Carried      [4]int    `json:"carried"`
+	WaitMs       Spread    `json:"waitMs"`
+	FrameMs      Spread    `json:"frameMs"`
+	Build        string    `json:"build,omitempty"`
+	Where        string    `json:"where,omitempty"`
+	Screen       string    `json:"screen,omitempty"`
+	SinceFocusMs int       `json:"sinceFocusMs"`
+	BentoCPU     float64   `json:"bentoCPU,omitempty"`
+	MachineCPU   float64   `json:"machineCPU,omitempty"`
+	Faults       int64     `json:"faults,omitempty"`
+	TickMs       Spread    `json:"tickMs"`
+	LayoutMs     Spread    `json:"layoutMs"`
+	AfterMs      Spread    `json:"afterMs"`
+	SubmitMs     Spread    `json:"submitMs"`
+}
+
+type Frame struct {
+	Tick, Layout, After, Submit time.Duration
+	Where, Screen               string
+}
+
+type Counters struct {
+	BentoCPU, MachineCPU time.Duration
+	Faults               uint32
+	Known                bool
 }
 
 type Spread struct {
@@ -27,18 +50,31 @@ type Spread struct {
 }
 
 type Recorder struct {
-	Done func(Gesture)
+	Done  func(Gesture)
+	Build string
+	Probe func() Counters
 
-	mu         sync.Mutex
-	atOnce     bool
-	waiting    []time.Time
-	drawing    []time.Time
-	frameStart time.Time
-	inFrame    bool
-	last       time.Time
-	cur        *Gesture
-	waits      []time.Duration
-	frames     []time.Duration
+	mu            sync.Mutex
+	atOnce        bool
+	waiting       []time.Time
+	drawing       []time.Time
+	frameStart    time.Time
+	inFrame       bool
+	last          time.Time
+	cur           *Gesture
+	waits         []time.Duration
+	frames        []time.Duration
+	parts         [4][]time.Duration
+	where, screen string
+	focused       bool
+	focusedAt     time.Time
+	began         Counters
+}
+
+func (r *Recorder) Focus(at time.Time, on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.focused, r.focusedAt = on, at
 }
 
 func (r *Recorder) SetAtOnce(on bool) {
@@ -52,8 +88,18 @@ func (r *Recorder) Event(now time.Time, age time.Duration) {
 	defer r.mu.Unlock()
 	r.endIfOver(now)
 	if r.cur == nil {
-		r.cur = &Gesture{At: now, AtOnce: r.atOnce}
+		r.cur = &Gesture{At: now, AtOnce: r.atOnce, Build: r.Build, Where: r.where, Screen: r.screen, SinceFocusMs: -1}
+		if r.focused {
+			r.cur.SinceFocusMs = int(now.Sub(r.focusedAt).Milliseconds())
+		}
 		r.waits, r.frames = r.waits[:0], r.frames[:0]
+		for i := range r.parts {
+			r.parts[i] = r.parts[i][:0]
+		}
+		r.began = Counters{}
+		if r.Probe != nil {
+			r.began = r.Probe()
+		}
 	}
 	r.cur.Events++
 	r.waiting = append(r.waiting, now.Add(-age))
@@ -76,14 +122,18 @@ func (r *Recorder) FrameStart(now time.Time) {
 	r.cur.Carried[min(len(r.drawing), len(r.cur.Carried)-1)]++
 }
 
-func (r *Recorder) FrameEnd(now time.Time) {
+func (r *Recorder) FrameEnd(now time.Time, f Frame) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.where, r.screen = f.Where, f.Screen
 	if !r.inFrame || r.cur == nil {
 		return
 	}
 	r.inFrame = false
 	r.frames = append(r.frames, now.Sub(r.frameStart))
+	for i, d := range [4]time.Duration{f.Tick, f.Layout, f.After, f.Submit} {
+		r.parts[i] = append(r.parts[i], d)
+	}
 	for _, left := range r.drawing {
 		r.waits = append(r.waits, now.Sub(left))
 	}
@@ -97,9 +147,23 @@ func (r *Recorder) endIfOver(now time.Time) {
 	r.cur = nil
 	g.Ms = int(r.last.Sub(g.At).Milliseconds())
 	g.WaitMs, g.FrameMs = spread(r.waits), spread(r.frames)
+	g.TickMs, g.LayoutMs, g.AfterMs, g.SubmitMs = spread(r.parts[0]), spread(r.parts[1]), spread(r.parts[2]), spread(r.parts[3])
+	if r.Probe != nil && r.began.Known {
+		if end := r.Probe(); end.Known {
+			if took := now.Sub(g.At); took > 0 {
+				g.BentoCPU = percent(end.BentoCPU-r.began.BentoCPU, took)
+				g.MachineCPU = percent(end.MachineCPU-r.began.MachineCPU, took)
+			}
+			g.Faults = int64(end.Faults - r.began.Faults)
+		}
+	}
 	if r.Done != nil {
 		r.Done(*g)
 	}
+}
+
+func percent(cpu, took time.Duration) float64 {
+	return math.Round(float64(cpu)/float64(took)*1000) / 10
 }
 
 func SpreadOf(d []time.Duration) Spread { return spread(d) }

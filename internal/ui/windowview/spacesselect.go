@@ -256,7 +256,7 @@ func (u *WindowView) selectionMenu() []menus.MenuItem {
 		items = append(items, removeItem)
 	}
 	return append(items, menus.Separator(),
-		menus.MenuItem{Id: "selection-copy-paths", Label: "Copy Paths", Hint: u.Hint(keymap.CopyWorktreePath), Action: func() { u.SetPendingCopy(WorktreePaths(sel)) }},
+		menus.MenuItem{Id: "selection-copy-paths", Label: "Copy Paths", Hint: u.Hint(keymap.CopyWorktreePath), Of: keymap.CopyWorktreePath, Action: func() { u.SetPendingCopy(WorktreePaths(sel)) }},
 	)
 }
 

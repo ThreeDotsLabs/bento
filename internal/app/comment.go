@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -18,6 +19,7 @@ import (
 
 type commentArg struct {
 	Space       string     `json:"space"`
+	Repo        string     `json:"repo"`
 	Number      int        `json:"number"`
 	Body        string     `json:"body"`
 	Thread      string     `json:"thread"`
@@ -34,6 +36,14 @@ func checkOn(it commentArg) error {
 	case it.On == "" && it.Number <= 0:
 		return errors.New("number is required, or on: open_pr for the pull request your open_pr step opens")
 	case it.On == "":
+		return nil
+	case it.On == RefOpenIssue:
+		switch {
+		case it.Number > 0:
+			return errors.New("pass number or on, not both: number for an issue that is open, on: open_issue for the one your card opens")
+		case it.Thread != "" || it.ReplyTo != "" || it.Review != nil:
+			return errors.New("the issue your open_issue row opens has no comments yet: post a comment on it")
+		}
 		return nil
 	case it.On != core.RefOpenPR:
 		return fmt.Errorf("on is %q: open_pr, the step of your card that opens the pull request", it.On)
@@ -60,14 +70,15 @@ type reviewArg struct {
 }
 
 type commentSeen struct {
-	space  core.Space
-	repo   forge.Repo
-	detail forge.Detail
-	loaded bool
-	use    core.ApprovalItem
-	opens  core.ApprovalItem
-	dir    string
-	viewer string
+	space   core.Space
+	repo    forge.Repo
+	detail  forge.Detail
+	loaded  bool
+	use     core.ApprovalItem
+	opens   core.ApprovalItem
+	dir     string
+	viewer  string
+	outside bool
 }
 
 func (a *App) comment(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw json.RawMessage) (any, error) {
@@ -126,6 +137,14 @@ func (a *App) commentSeen(sc toolScope, items []commentArg) ([]commentSeen, erro
 		if err := checkOn(it); err != nil {
 			return nil, fmt.Errorf("item %d: %w", i+1, err)
 		}
+		if it.On == RefOpenIssue {
+			s, err := a.onOpenIssue(sc, it)
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", i+1, err)
+			}
+			seen[i] = s
+			continue
+		}
 		if it.On != "" {
 			s, err := a.onOpenPR(sc, it)
 			if err != nil {
@@ -133,6 +152,17 @@ func (a *App) commentSeen(sc toolScope, items []commentArg) ([]commentSeen, erro
 			}
 			seen[i] = s
 			continue
+		}
+		if strings.TrimSpace(it.Repo) != "" {
+			place, err := a.hostPlaceOf(sc, it.Space, it.Repo)
+			if err != nil {
+				return nil, fmt.Errorf("item %d: %w", i+1, err)
+			}
+			if place.outside() {
+				seen[i] = commentSeen{repo: place.repo, outside: true}
+				continue
+			}
+			it.Space = string(place.sp.ID)
 		}
 		if use, ok := a.stagedUse(sc, it.Space); ok {
 			repo, _ := a.linkRepo(use.Param(core.UseParamRepo))
@@ -185,6 +215,29 @@ func (a *App) onOpenPR(sc toolScope, it commentArg) (commentSeen, error) {
 	return s, nil
 }
 
+func (a *App) onOpenIssue(sc toolScope, it commentArg) (commentSeen, error) {
+	opens, ok := a.openIssueStep(sc)
+	if !ok {
+		return commentSeen{}, errors.New("your card has no open_issue row: stage open_issue above this, or pass the number of an issue")
+	}
+	sp, ok := a.State.Space(core.ID(opens.Param("space")))
+	if !ok {
+		return commentSeen{}, errors.New("the space your open_issue row opens an issue in is gone")
+	}
+	if it.Space != "" {
+		named, err := a.findSpace(sc, it.Space)
+		if err != nil {
+			return commentSeen{}, err
+		}
+		if named.ID != sp.ID {
+			return commentSeen{}, fmt.Errorf("your open_issue row opens an issue in %s, not %s", sp.Name, named.Name)
+		}
+	}
+	s := commentSeen{space: sp, opens: opens}
+	s.repo, _ = a.linkRepo(opens.Param(core.IssueParamRepo))
+	return s, nil
+}
+
 func (a *App) openPRStep(sc toolScope) (core.ApprovalItem, bool) {
 	card, ok := a.State.ProposalOf(sc.pane)
 	if !ok {
@@ -202,6 +255,11 @@ func (a *App) openPRStep(sc toolScope) (core.ApprovalItem, bool) {
 
 func (a *App) commentRow(ctx context.Context, token string, it commentArg, s commentSeen) (core.ApprovalItem, error) {
 	repo := s.repo
+	if s.outside {
+		if err := a.signedInOutside(ctx, repo); err != nil {
+			return core.ApprovalItem{}, err
+		}
+	}
 	if repo.Name == "" {
 		r, err := a.remoteRepo(expandHome(a.Files, s.space.Path), "origin")
 		if err != nil {
@@ -210,14 +268,34 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 		repo = r
 	}
 	token = a.tokenOr(repo.Host, token)
+	if token != "" {
+		if err := a.refuseArchived(ctx, a.hostClient(repo, token), repo); err != nil {
+			return core.ApprovalItem{}, err
+		}
+	}
 	n := it.Number
 	w := a.repoWords(repo)
-	p := map[string]string{"space": string(s.space.ID), "number": strconv.Itoa(n), core.CommentParamRepo: repo.String(), "body": strings.TrimSpace(it.Body)}
+	p := map[string]string{"space": string(s.space.ID), "number": strconv.Itoa(n), core.CommentParamRepo: repoRef(repo), "body": strings.TrimSpace(it.Body)}
 	putWords(p, w)
 	row := core.ApprovalItem{Params: p, Detail: s.space.Name + " · " + repo.String()}
+	if s.outside {
+		delete(p, "space")
+		row.Detail = repo.String() + " on " + w.Site
+	}
 	if s.use.Ref != "" {
 		p["space"], row.Detail = "", "the repository above · "+repo.String()
 		row.Needs = []core.RowNeed{{Ref: s.use.Ref}}
+	}
+	if it.On == RefOpenIssue {
+		if p["body"] == "" {
+			return row, errors.New("body is required")
+		}
+		p["number"], p[core.CommentParamOn] = "", s.opens.RefOf()
+		row.Needs = append(row.Needs, core.RowNeed{Ref: s.opens.RefOf(), Why: "it posts on the issue that row opens"})
+		row.Kind, row.Title = core.KindComment, "Comment on "+core.OpenedIssueWords
+		row.Detail = "issue: " + s.opens.Param("title")
+		row.Editable = []string{"body"}
+		return row, nil
 	}
 	if it.On != "" {
 		return a.openedRow(ctx, it, s, row, w)
@@ -508,7 +586,7 @@ func (a *App) repoParam(p map[string]string) (forge.Repo, bool) {
 		own = s.list.Repo
 	}
 	a.pulls.mu.Unlock()
-	if own.Name != "" && (p[core.CommentParamRepo] == "" || strings.EqualFold(own.String(), p[core.CommentParamRepo])) {
+	if own.Name != "" && (p[core.CommentParamRepo] == "" || strings.EqualFold(own.String(), core.RepoRefName(p[core.CommentParamRepo]))) {
 		return own, true
 	}
 	if r, ok := a.linkRepo(p[core.CommentParamRepo]); ok && r.Name != "" {
@@ -526,7 +604,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -539,6 +617,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 	quote := p[core.CommentParamQuote]
 	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
+	actor := a.actor
 	a.background(func() {
 		texts := map[string]string{"body": body}
 		err := pt.place(a, context.Background(), c, repo, texts)
@@ -552,12 +631,15 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 			}
 			u, err = c.IssueComment(ctx, repo, n, !core.PostContextOf(func(k string) string { return p[k] }).OnIssue, body)
 		}
+		err = a.commentRefused(ctx, c, repo, err)
 		a.post(func() {
-			a.postedOn(space, n)
+			defer a.acting(actor)()
+			a.postedOn(space, repo, n)
 			if err != nil {
 				done.onErr(err)
 				return
 			}
+			a.count(func(u *reportpb.Usage) { u.CodeHost.Comments.CommentsAdded++ })
 			done(rowResult{Out: map[string]string{"url": u}})
 		})
 	})
@@ -568,7 +650,7 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 	repo, _ := a.repoParam(p)
 	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -581,8 +663,10 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
+	actor := a.actor
 	a.background(func() {
 		var err error
+		posted := false
 		if !went {
 			texts := map[string]string{"body": body}
 			err = pt.place(a, context.Background(), c, repo, texts)
@@ -592,7 +676,10 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 		defer cancel()
 		if !went && err == nil {
 			if _, err = c.Reply(ctx, thread, "", body); err == nil {
+				posted = true
 				a.post(func() { a.markPosted(it.ID, core.PostedReply) })
+			} else {
+				err = counted(err, hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
 			}
 		}
 		if err == nil && resolve {
@@ -601,12 +688,16 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 			}
 		}
 		a.post(func() {
-			a.postedOn(space, n)
+			defer a.acting(actor)()
+			a.postedOn(space, repo, n)
+			if posted {
+				a.count(func(u *reportpb.Usage) { u.CodeHost.Comments.CommentsAdded++ })
+			}
 			if err != nil {
 				done.onErr(err)
 				return
 			}
-			res := rowResult{}
+			res := rowResult{Out: map[string]string{"url": a.providerFor(repo.Host).PRURL(repo, n)}}
 			if went {
 				res.Note = "the reply went before"
 				if resolve {
@@ -627,7 +718,7 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 	}
 	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
 		return
 	}
 	n, _ := strconv.Atoi(p["number"])
@@ -647,6 +738,7 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 	event, body := p[core.ReviewParamEvent], p["body"]
 	c := a.hostClient(repo, token)
 	space := core.ID(p["space"])
+	actor := a.actor
 	a.background(func() {
 		texts := map[string]string{"body": body}
 		for i, d := range drafts {
@@ -662,27 +754,35 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 			}
 			u, err = c.PostReview(ctx, repo, n, event, texts["body"], drafts)
 		}
+		err = a.commentRefused(ctx, c, repo, err)
 		a.post(func() {
-			a.postedOn(space, n)
+			defer a.acting(actor)()
+			a.postedOn(space, repo, n)
 			if err != nil {
 				done.onErr(err)
 				return
 			}
+			a.count(func(u *reportpb.Usage) { u.CodeHost.Comments.CommentsAdded++ })
 			done(rowResult{Out: map[string]string{"url": u}})
 		})
 	})
 }
 
-func (a *App) postedOn(space core.ID, n int) {
-	sp, ok := a.State.Space(space)
-	if !ok {
-		return
-	}
-	for _, wt := range sp.Worktrees {
-		if wt.PR.Number == n {
-			a.refreshPRDetail(wt.ID, n)
+func (a *App) postedOn(space core.ID, repo forge.Repo, n int) {
+	a.settle(a.now(), "posted:"+repo.String()+"#"+strconv.Itoa(n), func() {
+		if repo.Name != "" {
+			a.rereadPages(repo, n)
 		}
-	}
+		sp, ok := a.State.Space(space)
+		if !ok {
+			return
+		}
+		for _, wt := range sp.Worktrees {
+			if wt.PR.Number == n {
+				a.refreshPRDetail(wt.ID, n)
+			}
+		}
+	})
 }
 
 func firstLineOf(s string) string {
@@ -718,13 +818,14 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	token := a.tokenOfRepo(repo)
 	if token == "" {
-		done.onErr(errors.New(a.notSignedIn(repo.Host)))
+		done.onErr(a.notSignedInTo(repo.Host, func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }))
 		return
 	}
 	lines := it.ShipReplies()
 	c := a.hostClient(repo, token)
 	space := core.ID(it.Param("space"))
 	mark := func(key string) { a.post(func() { a.markPosted(it.ID, key) }) }
+	actor := a.actor
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -762,13 +863,17 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 				}
 			}
 			if err != nil {
-				failed = fmt.Errorf("%s: %w", r.Title, err)
+				failed = counted(fmt.Errorf("%s: %w", r.Title, err), hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
 				break
 			}
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			for _, r := range lines {
-				a.postedOn(space, r.Number)
+				a.postedOn(space, repo, r.Number)
+			}
+			if replies > 0 {
+				a.count(func(u *reportpb.Usage) { u.CodeHost.Comments.CommentsAdded += uint32(replies) })
 			}
 			if failed != nil {
 				if replies > 0 {

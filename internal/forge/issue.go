@@ -40,18 +40,23 @@ type IssueComment struct {
 }
 
 type IssueDetail struct {
-	Number      int
-	Title       string
-	Body        string
-	State       string
-	URL         string
-	Author      string
-	Association string
-	Labels      []string
-	Created     time.Time
-	Linked      []LinkedPR
-	Comments    []IssueComment
-	IsPull      bool
+	Number          int
+	Title           string
+	Body            string
+	State           string
+	URL             string
+	Author          string
+	Association     string
+	Labels          []string
+	LabelColors     []string
+	Assignees       []string
+	Milestone       string
+	MilestoneNumber int
+	StateReason     string
+	Created         time.Time
+	Linked          []LinkedPR
+	Comments        []IssueComment
+	IsPull          bool
 }
 
 func (d IssueDetail) Trusted() bool {

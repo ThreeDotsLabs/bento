@@ -18,6 +18,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -57,9 +58,9 @@ func (u *UI) LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, 
 	pick := func() {
 		switch {
 		case p.Selected >= 0 && p.Selected < len(c.shown):
-			found, t := c.found, c.found.Targets[c.shown[p.Selected]]
+			found, t, system := c.found, c.found.Targets[c.shown[p.Selected]], c.system
 			u.ClosePopup()
-			u.OpenLinkTarget(c.pane, found, t)
+			u.OpenLinkTarget(c.pane, found, t, system)
 		case more && p.Selected == len(c.shown):
 			text := c.found.Text
 			u.ClosePopup()
@@ -285,8 +286,8 @@ func (u *UI) LinkPickPane() (pane core.ID, ok bool) {
 	return "", false
 }
 
-func (u *UI) OpenLinkPick(pane core.ID, link term.Link, found core.LinkTargets) {
-	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupLinkPick}, pick: &linkPick{pane: pane, link: link, found: found, fresh: true}}
+func (u *UI) OpenLinkPick(pane core.ID, link term.Link, found core.LinkTargets, system bool) {
+	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupLinkPick}, pick: &linkPick{pane: pane, link: link, found: found, system: system, fresh: true}}
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 	u.popup.pick.filter("")
 }
@@ -444,6 +445,7 @@ func (u *UI) OpenOverviewRecent() {
 	if len(entries) > 1 && entries[0].Current {
 		selected = 1
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.RecentTabs++ })
 	u.openPopup(popupState{recentPopup: recentPopup{places: true, recentAll: entries}, PopupList: uiview.PopupList{Kind: uiview.PopupRecent, Entries: entries, Selected: selected}})
 	u.popup.Query.SingleLine, u.popup.Query.Submit = true, true
 }
@@ -482,7 +484,7 @@ func (u *UI) DockHasKeys() bool {
 
 func (u *UI) overviewRailButton(id uiview.ToolWindowID) {
 	s := u.sideOf(id)
-	if !s.folded {
+	if !s.folded || u.inRowDock(id) {
 		u.toggleToolWindow(id)
 		return
 	}
@@ -584,7 +586,7 @@ func (u *UI) layoutPeek(gtx layout.Context) {
 
 func (u *UI) foldedAway(id uiview.ToolWindowID) bool {
 	s := u.sideOf(id)
-	return u.docks.shown(id) && s.folded && !s.peek
+	return u.docks.shown(id) && s.folded && !s.peek && !u.inRowDock(id)
 }
 
 func (u *UI) FocusedToolWindow() uiview.ToolWindowID { return windowOfArea(u.focusArea) }
@@ -597,7 +599,7 @@ func (u *UI) OverviewPanelShown() bool { return u.overviewPanel() != nil }
 
 func (u *UI) OverviewPanelRight() bool {
 	s := u.overviewPanel()
-	return s != nil && s.right
+	return s != nil && s.right && !u.inRowDock(uiview.TwAgents)
 }
 
 func (u *UI) RenameAgent(ag core.Agent) {
@@ -715,9 +717,9 @@ func (u *UI) HoldSpacesTop(gtx layout.Context, l *layout.List, rows []uiview.Tre
 
 func (u *UI) HasSandboxSource() bool { return u.sandbox != nil }
 
-func (u *UI) SandboxPasteWithoutText(pane core.ID) { u.sandbox.PasteWithoutText(pane) }
-
-func (u *UI) SandboxPasteImage(pane core.ID) { u.sandbox.PasteImage(pane) }
+func (u *UI) SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func()) {
+	u.sandbox.PasteInTab(pane, text, ctrlV, ask, typeText)
+}
 
 func (u *UI) HasFreshnessSource() bool { return u.fresh != nil }
 

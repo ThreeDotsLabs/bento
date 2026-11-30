@@ -127,6 +127,14 @@ func (u *SettingsView) WithNetworkShut(gtx layout.Context, v uiview.SlotView, pa
 }
 
 func (u *SettingsView) SandboxState(gtx layout.Context, pane core.Pane) layout.Dimensions {
+	return u.sandboxState(gtx, pane, false)
+}
+
+func (u *SettingsView) StartToast(gtx layout.Context, pane core.Pane) layout.Dimensions {
+	return u.sandboxState(gtx, pane, true)
+}
+
+func (u *SettingsView) sandboxState(gtx layout.Context, pane core.Pane, panel bool) layout.Dimensions {
 	ps := pane.Sandbox
 	st := u.SandboxTabOf(pane.ID)
 	sp, wt, _, _ := u.State().Pane(pane.ID)
@@ -218,7 +226,7 @@ func (u *SettingsView) SandboxState(gtx layout.Context, pane core.Pane) layout.D
 		}
 	default:
 		children = u.startHeader(pane, sp, wt, ps)
-		if pane.Starting.Waiting() {
+		if pane.Starting.WaitsItsTurn() {
 			add(&st.StartNow, "btn:start-now", "Start Now", true)
 		}
 		logButton()
@@ -238,12 +246,22 @@ func (u *SettingsView) SandboxState(gtx layout.Context, pane core.Pane) layout.D
 			})
 		}))
 	}
+	inset := layout.UniformInset(24)
+	if panel {
+		inset = layout.Inset{Top: 16, Bottom: 14, Left: 18, Right: 18}
+	}
+	body := func(gtx layout.Context) layout.Dimensions {
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
+	}
+	if panel {
+		return body(gtx)
+	}
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(760))
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.UniformInset(24).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+		return body(gtx)
 	})
 }
 
@@ -251,7 +269,10 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 	blocked := ps.Phase == core.PhaseBlocked
 	agentName := u.StartAgentName(pane)
 	title := "Starting " + agentName
-	if pane.Starting.Active() && pane.Starting.Resume {
+	switch {
+	case pane.Starting.Active() && pane.Starting.Wake:
+		title = "Waking " + agentName
+	case pane.Starting.Active() && pane.Starting.Resume:
 		title = "Resuming " + agentName
 	}
 	if uiview.PaneSandboxed(pane) {
@@ -277,6 +298,9 @@ func (u *SettingsView) startHeader(pane core.Pane, sp core.Space, wt core.Worktr
 		}
 	} else if t := typicalTotal(steps); t > 0 {
 		sub += " · usually ready in about " + durationText(t)
+	}
+	if !blocked && pane.Starting.Active() && pane.Starting.Wake {
+		sub += " · you can type once it's up"
 	}
 	out := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -378,7 +402,7 @@ func (u *SettingsView) startCommandLine(pane core.Pane) layout.Widget {
 func StartSteps(pane core.Pane) []core.StartStep {
 	out := make([]core.StartStep, 0, len(pane.Starting.Steps)+len(pane.Sandbox.Steps))
 	for _, s := range pane.Starting.Steps {
-		if s.Name == core.StepWaiting {
+		if s.Name == core.StepWaiting && pane.Starting.Held {
 			out = append(out, s)
 		}
 	}
@@ -593,15 +617,6 @@ func failedHeadline(steps []core.StartStep, agentName string) (string, bool) {
 	return "", false
 }
 
-func (u *SettingsView) WakingStep(pane core.Pane) string {
-	for _, st := range StartSteps(pane) {
-		if st.State == core.StepNow {
-			return startStepName(st.Name, u.StartAgentName(pane))
-		}
-	}
-	return ""
-}
-
 func startStepName(name, agentName string) string {
 	if name == core.StepClaudeStarting {
 		return agentDisplay(agentName) + " starting"
@@ -745,7 +760,7 @@ func (u *SettingsView) TabStartNote(gtx layout.Context, tab core.Tab) layout.Dim
 		switch {
 		case st.Wake:
 			text = "Waking up"
-		case st.Waiting():
+		case st.WaitsItsTurn():
 			text = "Waiting"
 		case st.Resume:
 			text = "Resuming"

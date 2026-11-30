@@ -10,6 +10,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -28,6 +29,7 @@ type GitHubPageView struct {
 	files                                               map[string]*ghFileRow
 	threads                                             map[string]*ghThreadWidgets
 	linked                                              map[string]*widget.Clickable
+	issues                                              map[string]*issueWidgets
 }
 
 type ghFileRow struct {
@@ -54,6 +56,7 @@ func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktre
 		src.ReadGitHubPage(p.Link, pull)
 	}
 	if v.web.Clicked(gtx) {
+		u.CountAction(keymap.OpenOnGitHub, analytics.Click)
 		u.OpenPage(p.GitHubURL())
 	}
 	if v.start.Clicked(gtx) {
@@ -66,7 +69,8 @@ func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktre
 	case page.PR != nil:
 		return v.pullRequest(u, gtx, p, page)
 	case page.Issue != nil:
-		return v.issue(u, gtx, p, page)
+		v.handleIssue(u, gtx, wt, p, *page.Issue)
+		return v.issue(u, gtx, wt, p, page)
 	}
 	return v.unread(u, gtx, p, page)
 }
@@ -123,13 +127,48 @@ func repoOf(ref string) string {
 	return repo
 }
 
-func (v *GitHubPageView) head(u *ShipView, gtx layout.Context, title string, number int, read forge.DetailRead) layout.Dimensions {
+func repoRefOf(ref string) string {
+	repo := repoOf(ref)
+	if host, path, _ := strings.Cut(repo, "/"); strings.Contains(host, ".") && strings.Contains(path, "/") {
+		return "https://" + repo
+	}
+	return repo
+}
+
+func titleWithEdit(u *ShipView, gtx layout.Context, area, text string, edit layout.Widget) layout.Dimensions {
+	title := u.Area(area, func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, text)
+		l.MaxLines = 0
+		return l.Layout(gtx)
+	})
+	if edit == nil {
+		return title(gtx)
+	}
+	egtx := gtx
+	egtx.Constraints.Min = image.Point{}
+	m := op.Record(gtx.Ops)
+	ed := edit(egtx)
+	editOps := m.Stop()
+	gap := gtx.Dp(theme.Pad)
+	tgtx := gtx
+	tgtx.Constraints.Min = image.Point{}
+	tgtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-ed.Size.X-gap)
+	td := title(tgtx)
+	line := gtx.Sp(theme.TextSizeDisplay) * 4 / 3
+	y := max(0, (min(line, td.Size.Y)-ed.Size.Y)/2)
+	st := op.Offset(image.Pt(td.Size.X+gap, y)).Push(gtx.Ops)
+	editOps.Add(gtx.Ops)
+	st.Pop()
+	return layout.Dimensions{Size: image.Pt(td.Size.X+gap+ed.Size.X, max(td.Size.Y, y+ed.Size.Y)), Baseline: td.Baseline}
+}
+
+func (v *GitHubPageView) head(u *ShipView, gtx layout.Context, title string, number int, read forge.DetailRead, edit layout.Widget) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, u.Area(fmt.Sprintf("gh-page:%d", number), func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, fmt.Sprintf("%s  #%d", title, number))
-			l.MaxLines = 0
-			return l.Layout(gtx)
-		})),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			d := titleWithEdit(u, gtx, fmt.Sprintf("gh-page:%d", number), fmt.Sprintf("%s  #%d", title, number), edit)
+			d.Size.X = gtx.Constraints.Max.X
+			return d
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !read.At.IsZero() {
 				gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
@@ -243,7 +282,7 @@ func (v *GitHubPageView) prHead(u *ShipView, gtx layout.Context, d forge.Detail,
 	state, stateColour := strings.ToUpper(word[:1])+word[1:], PrColour(pr)
 	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.head(u, gtx, pr.Title, pr.Number, page.Read) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.head(u, gtx, pr.Title, pr.Number, page.Read, nil) }),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				labels := []string{
@@ -561,19 +600,14 @@ func (v *GitHubPageView) commentLine(u *ShipView, gtx layout.Context, repo strin
 	})
 }
 
-func (v *GitHubPageView) issue(u *ShipView, gtx layout.Context, p core.Pane, page forge.Page) layout.Dimensions {
+func (v *GitHubPageView) issue(u *ShipView, gtx layout.Context, wt core.Worktree, p core.Pane, page forge.Page) layout.Dimensions {
 	d := *page.Issue
 	repo := repoOf(p.Link)
 	open := v.openLink(u, repo)
+	w := v.issueOf(p.Link)
 	blocks := []layout.Widget{
-		func(gtx layout.Context) layout.Dimensions { return v.issueHead(u, gtx, d, page) },
-		func(gtx layout.Context) layout.Dimensions {
-			body := strings.TrimSpace(d.Body)
-			if body == "" {
-				body = "No description provided."
-			}
-			return prCard(u, gtx, fmt.Sprintf("gh-issue-body:%d", d.Number), d.Author, "opened this", body, issueWhen(gtx.Now, d.Created), "", open)
-		},
+		func(gtx layout.Context) layout.Dimensions { return v.issueHead(u, gtx, d, page, w) },
+		func(gtx layout.Context) layout.Dimensions { return v.issueBody(u, gtx, d, w, open) },
 	}
 	if len(d.Linked) > 0 {
 		blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return v.linkedBox(u, gtx, d) })
@@ -583,9 +617,9 @@ func (v *GitHubPageView) issue(u *ShipView, gtx layout.Context, p core.Pane, pag
 			return prCard(u, gtx, "gh-issue-comment:"+c.ID, c.Author, "commented", c.Body, issueWhen(gtx.Now, c.Created), "", open)
 		})
 	}
-	blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Height: theme.Pad * 3}.Layout(gtx) })
+	blocks = append(blocks, func(gtx layout.Context) layout.Dimensions { return v.issueCommentBox(u, gtx, wt, p, d) })
 	side := func(gtx layout.Context) layout.Dimensions {
-		return sideColumn(u, gtx, issueSide(d), func(PrSideLine) layout.Widget { return nil })
+		return sideColumnWith(u, gtx, issueSide(d), func(PrSideLine) layout.Widget { return nil }, v.issueGear(u, w))
 	}
 	return v.pageList(u, gtx, blocks, side)
 }
@@ -598,14 +632,25 @@ func issueWhen(now, at time.Time) string {
 }
 
 func issueSide(d forge.IssueDetail) []PrSideSection {
-	labels := []PrSideLine{{Text: "None", Faint: true}}
-	if len(d.Labels) > 0 {
-		labels = nil
-		for _, l := range d.Labels {
-			labels = append(labels, PrSideLine{Text: l})
+	lines := func(xs []string, none string) []PrSideLine {
+		if len(xs) == 0 {
+			return []PrSideLine{{Text: none, Faint: true}}
 		}
+		out := make([]PrSideLine, len(xs))
+		for i, x := range xs {
+			out[i] = PrSideLine{Text: x}
+		}
+		return out
 	}
-	return []PrSideSection{{"Labels", labels}}
+	milestone := []string(nil)
+	if d.Milestone != "" {
+		milestone = []string{d.Milestone}
+	}
+	return []PrSideSection{
+		{"Assignees", lines(d.Assignees, "Nobody")},
+		{"Labels", lines(d.Labels, "None")},
+		{"Milestone", lines(milestone, "No milestone")},
+	}
 }
 
 func linkedWord(p forge.LinkedPR) string {
@@ -620,15 +665,24 @@ func linkedWord(p forge.LinkedPR) string {
 	return "mentions it"
 }
 
-func (v *GitHubPageView) issueHead(u *ShipView, gtx layout.Context, d forge.IssueDetail, page forge.Page) layout.Dimensions {
-	state, colour := "Open", theme.PROpen
+func (v *GitHubPageView) issueHead(u *ShipView, gtx layout.Context, d forge.IssueDetail, page forge.Page, w *issueWidgets) layout.Dimensions {
+	state, reason := issueStateWords(d)
+	colour := theme.PROpen
 	if d.State == "CLOSED" {
-		state, colour = "Closed", theme.PRMerged
+		colour = theme.PRMerged
 	}
 	who := d.Author + " opened this · " + forge.AssociationWords(d.Association)
+	if reason != "" {
+		who = "closed as " + reason + " · " + who
+	}
 	return layout.Inset{Top: theme.Pad * 2, Bottom: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.head(u, gtx, d.Title, d.Number, page.Read) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if w.editOn {
+					return v.issueTitleFields(u, gtx, w)
+				}
+				return v.head(u, gtx, d.Title, d.Number, page.Read, func(gtx layout.Context) layout.Dimensions { return v.issueEditButton(u, gtx, w) })
+			}),
 			kit.Vspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -643,10 +697,10 @@ func (v *GitHubPageView) issueHead(u *ShipView, gtx layout.Context, d forge.Issu
 				)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if gtx.Constraints.Max.X >= gtx.Dp(prSideFrom) || len(d.Labels) == 0 {
+				if gtx.Constraints.Max.X >= gtx.Dp(prSideFrom) {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("gh-page:side-line", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Labels: "+strings.Join(d.Labels, ", ")).Layout))
+				return layout.Inset{Top: theme.PadSmall}.Layout(gtx, u.Area("gh-page:side-line", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, issueSideText(d)).Layout))
 			}),
 		)
 	})
@@ -695,4 +749,16 @@ func (v *GitHubPageView) linkedBox(u *ShipView, gtx layout.Context, d forge.Issu
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
 	})
+}
+
+func issueSideText(d forge.IssueDetail) string {
+	var parts []string
+	for _, s := range issueSide(d) {
+		var words []string
+		for _, l := range s.Lines {
+			words = append(words, l.Text)
+		}
+		parts = append(parts, s.Name+": "+strings.Join(words, ", "))
+	}
+	return strings.Join(parts, "  ·  ")
 }

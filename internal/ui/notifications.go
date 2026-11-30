@@ -18,6 +18,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -79,6 +80,7 @@ func (u *UI) OpenHistory() {
 	v.selected = -1
 	v.list.Axis = layout.Vertical
 	v.list.Position = layout.Position{}
+	u.CountUse(func(c *reportpb.Usage) { c.NavigationOpened.NotificationList++ })
 	u.popup = popupState{PopupList: uiview.PopupList{Kind: uiview.PopupHistory}}
 }
 
@@ -312,7 +314,7 @@ func (u *UI) notifMenu(now time.Time) []menus.MenuItem {
 		menus.MenuItem{Id: "history-pr-after-push", Label: "Checks After a Push to the Default Branch", Ticked: !st.PRAfterPushOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.AfterPush = !c.AfterPush })},
 		menus.MenuItem{Id: "history-pr-review-requests", Label: "Review Requested from You", Ticked: !st.PRReviewAskOff, Disabled: off, Action: set(func(c *core.SetPRNotify) { c.ReviewRequests = !c.ReviewRequests })},
 		menus.Separator(),
-		menus.MenuItem{Id: "history-dismiss-notices", Label: "Dismiss All Notifications", Hint: u.Hint(keymap.DismissAllNotifications), Disabled: len(u.ShownPings()) == 0, Action: func() { u.DismissAllPings(now) }},
+		menus.MenuItem{Id: "history-dismiss-notices", Label: "Dismiss All Notifications", Hint: u.Hint(keymap.DismissAllNotifications), Of: keymap.DismissAllNotifications, Disabled: len(u.ShownPings()) == 0, Action: func() { u.DismissAllPings(now) }},
 		menus.MenuItem{Id: "history-read-all", Label: "Mark All Pull Requests as Read", Disabled: len(u.state.PRNews) == 0, Action: func() { u.sink.Push(core.ReadAllPRs{}) }},
 		menus.MenuItem{Id: "history-clear-earlier", Label: "Clear Earlier", Disabled: !u.anyDealt(), Action: func() { u.sink.Push(core.ClearHistory{Dealt: true}) }},
 		menus.Separator(),
@@ -583,11 +585,14 @@ func (u *UI) notifRow(gtx layout.Context, r notifRow, selected bool) layout.Dime
 			return layout.Inset{Top: 36, Bottom: 36}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					layout.Rigid(kit.LabelledBox("history:empty-icon", func(gtx layout.Context) layout.Dimensions {
 						return kit.SmallIconColour(gtx, u.icons.CheckOK, 28, theme.BorderLight)
-					}),
+					})),
 					kit.Vspace(6),
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "Nothing waits for you").Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = 0
+						return kit.LabelBox(gtx, "history:empty-line", u.Label(theme.FontUIBold, theme.TextSize, theme.TextDim, "Nothing waits for you").Layout)
+					}),
 				)
 			})
 		})(gtx)

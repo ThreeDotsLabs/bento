@@ -22,7 +22,7 @@ import (
 type conciergeSettings struct {
 	command, tools, args widget.Editor
 	provider             core.AgentKind
-	providers            [2]widget.Clickable
+	agentMenu            menus.Menu
 	account              core.ID
 	accountMenu          menus.Menu
 	files                [3]widget.Clickable
@@ -69,7 +69,7 @@ var (
 		{"propose_permission", "what a space's agents may do with an MCP server", "it changes what a space's agents may do"},
 		{"commit", "a team change: .bento/space.yml in a space's main checkout, nothing else; you push", "it writes the team's file"},
 	}
-	proposeSettingsWhat = "every Settings row of This Mac and each space, Beta's switches on its card; never this page, Permissions' rules for every space or a secret's value (you paste it)"
+	proposeSettingsWhat = "every row of bento's Settings pages and each space's, Beta's switches on its card; never this page, Permissions' rules for every space or a secret's value (you paste it)"
 	notAvailable        = []struct{ what, why string }{
 		{"Task tabs with a shell line", "that is running commands"},
 		{"Settings › Concierge", "the Concierge would widen its own reach"},
@@ -197,18 +197,6 @@ func (s *conciergeSettings) risky() []string {
 
 func (u *SettingsView) conciergePage(gtx layout.Context) layout.Dimensions {
 	s := &u.Settings.concierge
-	for i, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
-		if s.providers[i].Clicked(gtx) {
-			old := s.staged().AgentKind()
-			s.provider = kind
-			if old != kind {
-				s.account = ""
-				if command := strings.TrimSpace(s.command.Text()); command == "claude" || command == "codex" {
-					s.command.SetText(kind.Name())
-				}
-			}
-		}
-	}
 	for i := range s.files {
 		if s.files[i].Clicked(gtx) {
 			s.filesOn = i
@@ -308,15 +296,21 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	}}, choicesHelp(TerminalsMeans)+" "+TerminalsFoot)
 
 	b.Group("launch", "The Concierge", nil)
-	kind := s.staged().AgentKind()
-	provider := func(gtx layout.Context) layout.Dimensions {
-		return u.LevelTrack(gtx, s.providers[:], nil, providerIDs[:], []string{"Claude Code", "Codex"}, max(slices.Index([]core.AgentKind{core.AgentClaude, core.AgentCodex}, kind), 0), "", nil)
-	}
+	runs, known := u.State().ConciergeRunsWith(s.staged())
+	kind := runs.AgentKind()
 	version := kind.Display() + " " + kit.CmpOr(status.version, "not checked yet: the Concierge's window checks it")
-	b.Row(LookRow{ID: "settings:concierge-provider", Label: "Agent", Control: provider, LineW: u.Area("settings:concierge-version", u.NoteColour(version, theme.TextDim))}, "How bento starts the Concierge.")
-	b.Row(LookRow{ID: "settings:concierge-account", Label: "Account", Control: u.conciergeAccountPicker(s, kind)},
+	if !known {
+		kind, version = core.AgentClaude, "Nobody picked the agent you use yet: Settings › Accounts › "+core.NewSpaceAgentLabel+"."
+	}
+	b.Row(LookRow{ID: "settings:concierge-provider", Label: "Agent", Control: u.conciergeAgentPicker(s), LineW: u.Area("settings:concierge-version", u.NoteColour(version, theme.TextDim))}, "How bento starts the Concierge: the Agent for New Spaces, or one of its own.")
+	account := LookRow{ID: "settings:concierge-account", Label: "Account", Control: u.conciergeAccountPicker(s, kind)}
+	placeholder := kind.Name()
+	if !known {
+		account.Control, account.Grey, placeholder = nil, "An account of the agent it runs: pick that agent first.", ""
+	}
+	b.Row(account,
 		"The selected account pays for the Concierge through bento's proxy. Default follows this agent type when a conversation starts; running conversations keep their account until you switch it.")
-	b.Row(LookRow{ID: "settings:concierge-command", Label: "Command", Control: field("settings:concierge-command", &s.command, kind.Name(), 260), Line: "Runs on this Mac, not the space's agent command."}, "")
+	b.Row(LookRow{ID: "settings:concierge-command", Label: "Command", Control: field("settings:concierge-command", &s.command, placeholder, 260), Line: "Runs on this Mac, not the space's agent command."}, "")
 	toolsNote := "Additional Claude Code tool names, comma-separated."
 	argsHint := "--model opus"
 	if kind == core.AgentCodex {
@@ -354,7 +348,92 @@ func (u *SettingsView) conciergeRows(b *PageRows) {
 	b.Entry("settings:concierge-reset", "Reset Page to Defaults")
 }
 
-var providerIDs = [2]string{"settings:concierge-provider:claude", "settings:concierge-provider:codex"}
+type ConciergeAgentChoice struct {
+	ID, Label, Hint string
+	Provider        core.AgentKind
+	Command         string
+}
+
+func ConciergeAgentChoices(s *core.State) []ConciergeAgentChoice {
+	same := "Same as New Spaces"
+	if pick := s.NewSpaceAgentNow(); pick.Known() {
+		same += " (" + s.AgentWordName(pick.Word) + ")"
+	}
+	out := []ConciergeAgentChoice{
+		{ID: "same", Label: same},
+		{ID: string(core.AgentClaude), Label: core.AgentClaude.Display(), Provider: core.AgentClaude},
+		{ID: string(core.AgentCodex), Label: core.AgentCodex.Display(), Provider: core.AgentCodex},
+	}
+	for _, t := range s.Settings.AgentTypes {
+		k := s.AgentTypeOf(t.Command)
+		if t.Command == "" || !k.RunsConcierge() {
+			continue
+		}
+		out = append(out, ConciergeAgentChoice{ID: "type:" + t.Command, Label: kit.CmpOr(t.Name, t.Command), Hint: "your agent type · runs " + k.Display(), Provider: k, Command: t.Command})
+	}
+	return out
+}
+
+func conciergeAgentOn(choices []ConciergeAgentChoice, st core.ConciergeSettings) int {
+	if st.ConciergeFollows() {
+		return 0
+	}
+	cmd := strings.TrimSpace(st.Command)
+	for i, c := range choices[1:] {
+		if c.Command != "" && c.Command == cmd {
+			return i + 1
+		}
+	}
+	for i, c := range choices[1:] {
+		if c.Command == "" && c.Provider == st.AgentKind() {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+func (u *SettingsView) conciergeAgentPicker(s *conciergeSettings) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		choices := ConciergeAgentChoices(u.State())
+		on := conciergeAgentOn(choices, s.staged())
+		s.agentMenu.Area.Activation = pointer.ButtonPrimary
+		s.agentMenu.Area.AbsolutePosition = true
+		s.agentMenu.Width = 320
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return s.agentMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.Area("settings:concierge-agent", func(gtx layout.Context) layout.Dimensions {
+				return u.widePopUpFace(gtx, theme.BorderLight, choices[on].Label)
+			})(gtx)
+		}, func() []menus.MenuItem {
+			var items []menus.MenuItem
+			for i, c := range choices {
+				line := ""
+				if len(s.staged().Tools) > 0 {
+					switch {
+					case i == 0 && u.State().AgentWordKind(u.State().NewSpaceAgentNow().Word) == core.AgentCodex:
+						line = "Codex can't take the extra tools set below: it runs without them."
+					case i > 0 && c.Provider == core.AgentCodex:
+						line = "Codex can't take the extra tools set below: clear Other tools first."
+					}
+				}
+				items = append(items, menus.MenuItem{Id: "concierge-agent:" + c.ID, Label: c.Label, Hint: c.Hint, Radio: true, Ticked: i == on, Line: line,
+					Action: func() { s.pickAgent(u.State(), c) }})
+			}
+			return items
+		})
+	}
+}
+
+func (s *conciergeSettings) pickAgent(st *core.State, c ConciergeAgentChoice) {
+	old, _ := st.ConciergeRunsWith(s.staged())
+	s.provider = c.Provider
+	s.command.SetText(c.Command)
+	now, _ := st.ConciergeRunsWith(s.staged())
+	if old.AgentKind() != now.AgentKind() {
+		s.account = ""
+	}
+}
 
 func choicesHelp(cs []Choice) string {
 	var b strings.Builder

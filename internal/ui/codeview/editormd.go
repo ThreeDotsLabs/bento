@@ -15,9 +15,10 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
-	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
@@ -33,31 +34,16 @@ const mdRerender = 150 * time.Millisecond
 const mdFlash = time.Second
 
 type docMode struct {
-	st        *EditorState
-	link      func(string)
-	jump      func(line int)
-	split     bool
-	full      int
-	lastPress time.Time
-	lastLine  int
+	st    *EditorState
+	link  func(string)
+	split bool
+	full  int
 }
 
-func (d *docMode) press(u *CodeView, gtx layout.Context, v *DiffPane, i int, e pointer.Event) bool {
+func (d *docMode) press(u *CodeView, gtx layout.Context) {
 	gtx.Execute(key.FocusCmd{Tag: &d.st.Tag})
 	u.SetFocusArea(uiview.AreaPane)
 	d.st.docFocused = true
-	if e.Buttons != pointer.ButtonPrimary {
-		return false
-	}
-	if gtx.Now.Sub(d.lastPress) < 400*time.Millisecond && d.lastLine == i {
-		d.lastPress = time.Time{}
-		if from, ok := v.docLineFrom(i); ok {
-			d.jump(from)
-			return true
-		}
-	}
-	d.lastPress, d.lastLine = gtx.Now, i
-	return false
 }
 
 func (d *docMode) lit(now time.Time, from, to int) bool {
@@ -166,6 +152,7 @@ func (u *CodeView) toggleRendered(st *EditorState) {
 	if !core.RendersPath(st.Path) {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Editor.MarkdownViewSwitched++ })
 	if u.mdView(st) == core.MDRendered {
 		u.setMDView(st, st.sourceLayout())
 		return
@@ -189,7 +176,6 @@ func (v *EditorPane) docPane(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	d := st.Doc
 	d.doc.split = split
 	d.doc.link = func(link string) { u.openEditorLink(st, wt, link) }
-	d.doc.jump = func(line int) { u.jumpToSource(st, line) }
 	d.Wt, d.Path, d.TextOK = wt.ID, st.Path, true
 	if st.docVer == st.Buf.Version() && d.Text != nil {
 		return d
@@ -305,8 +291,10 @@ func (v *EditorPane) handleRenderedKey(u *CodeView, gtx layout.Context, st *Edit
 				v.readOnlyNudge(u, st)
 				return
 			}
-			u.RunAction(gtx, a)
+			u.RunAction(gtx, a, analytics.Shortcut)
+			return
 		}
+		u.CountAction(a, analytics.Shortcut)
 		return
 	}
 	if d == nil {
@@ -343,20 +331,11 @@ func (v *EditorPane) readOnlyNudge(u *CodeView, st *EditorState) {
 		return
 	}
 	st.nudged = true
-	how := "double-click a block"
+	how := "pick Source in the bar above"
 	if h := u.Hint(keymap.EditorToggleRendered); h != "" {
 		how = h + " or " + how
 	}
 	u.editorNotice("Rendered is read-only", "To edit "+path.Base(st.Path)+", "+how+".")
-}
-
-func (u *CodeView) jumpToSource(st *EditorState, line int) {
-	if u.mdView(st) != core.MDSplit {
-		u.setMDView(st, st.sourceLayout())
-	}
-	st.docFocused = false
-	st.SetCaret(buffer.Pos{Line: line - 1})
-	st.PendingReveal, st.PendingCentre = true, true
 }
 
 func (u *CodeView) openEditorLink(st *EditorState, wt core.Worktree, link string) {
@@ -377,6 +356,7 @@ func (u *CodeView) openEditorLink(st *EditorState, wt core.Worktree, link string
 	if target == "" {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.Link++ })
 	u.Sink().Push(core.OpenFile{WorktreeID: wt.ID, Path: target, Line: line})
 }
 

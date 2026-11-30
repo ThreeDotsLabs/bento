@@ -402,6 +402,9 @@ func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Workt
 	if drag >= 0 && drag < len(v.Md.tags) && v.Md.lines[drag].Fold == 0 {
 		v.mdPointer(u, gtx, wt, sel, drag)
 	}
+	size := gtx.Constraints.Max
+	v.dragMDScrollbar(gtx, size)
+	defer v.layoutMDScrollbar(gtx, size)
 	return kit.LayoutList(gtx, &v.Md.list.List, len(v.Md.lines), func(gtx layout.Context, i int) layout.Dimensions {
 		l := v.Md.lines[i]
 		children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -424,6 +427,35 @@ func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Workt
 		v.Read.shown.add(i, dims.Size.Y)
 		return dims
 	})
+}
+
+func (v *DiffPane) mdBar(gtx layout.Context, size image.Point) (track image.Rectangle, start, end float32) {
+	start, end = listViewport(v.Md.list.Position, len(v.Md.lines), size.Y)
+	if start > 0 || end < 1 {
+		track = image.Rect(size.X-gtx.Dp(12), 0, size.X, size.Y)
+	}
+	return track, start, end
+}
+
+func (v *DiffPane) dragMDScrollbar(gtx layout.Context, size image.Point) {
+	track, start, end := v.mdBar(gtx, size)
+	if track.Empty() {
+		return
+	}
+	if d := uiview.ScrollbarDelta(gtx, &v.Md.list.Scrollbar, layout.Vertical, track, start, end); d != 0 {
+		v.Md.list.List.ScrollBy(d * float32(len(v.Md.lines)))
+	}
+}
+
+func (v *DiffPane) layoutMDScrollbar(gtx layout.Context, size image.Point) {
+	track, start, end := v.mdBar(gtx, size)
+	if track.Empty() {
+		return
+	}
+	uiview.LayoutScrollbar(gtx, &v.Md.list.Scrollbar, layout.Vertical, track, start, end)
+	c := clip.Rect(track).Push(gtx.Ops)
+	kit.SemanticArea(gtx, "md:scrollbar")
+	c.Pop()
 }
 
 func mergeMDThreads(a, b *mdThreads) *mdThreads {
@@ -1237,8 +1269,8 @@ func (v *DiffPane) mdPointer(u *CodeView, gtx layout.Context, wt core.Worktree, 
 		}
 		if v.doc != nil {
 			e.Position.X -= float32(v.Md.lefts[i])
-			if e.Kind == pointer.Press && v.doc.press(u, gtx, v, i, e) {
-				continue
+			if e.Kind == pointer.Press {
+				v.doc.press(u, gtx)
 			}
 		}
 		switch e.Kind {

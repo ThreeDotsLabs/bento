@@ -1,12 +1,14 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 )
@@ -187,7 +189,7 @@ func (a *App) saveSpaceMCP(ev core.SpaceMCPSaveRequested) {
 	if ev.Project {
 		layer = spacefile.Project
 	}
-	by := a.changeByNow()
+	by, who := a.changeByNow(), cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		was := readSides(a.Files, root)
 		err := spacefile.SetMCP(a.Files, root, layer, ev.MCP, ev.Keys)
@@ -197,6 +199,7 @@ func (a *App) saveSpaceMCP(ev core.SpaceMCPSaveRequested) {
 		}
 		written := readSides(a.Files, root)
 		a.post(func() {
+			defer a.acting(who)()
 			now := a.now()
 			a.recordWritten(now, ev.SpaceID, by, was, written)
 			if err != nil {
@@ -218,7 +221,7 @@ func (a *App) saveSpaceRules(ev core.SpaceRulesSaveRequested) {
 	if ev.Project {
 		layer = spacefile.Project
 	}
-	by := a.changeByNow()
+	by, who := a.changeByNow(), cmp.Or(a.actor, analytics.Bento)
 	a.background(func() {
 		was := readSides(a.Files, root)
 		err := spacefile.SetMCPRules(a.Files, root, layer, ev.Rules)
@@ -228,6 +231,7 @@ func (a *App) saveSpaceRules(ev core.SpaceRulesSaveRequested) {
 		}
 		written := readSides(a.Files, root)
 		a.post(func() {
+			defer a.acting(who)()
 			now := a.now()
 			a.recordWritten(now, ev.SpaceID, by, was, written)
 			if err != nil {

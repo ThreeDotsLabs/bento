@@ -90,7 +90,11 @@ func (a *App) repoLookup(ctx context.Context) repocheck.Lookup {
 
 func knownOf(r catalog.Result) repocheck.Known {
 	src := map[catalog.Source]repocheck.KnownSource{catalog.FromPicks: repocheck.FromPicks, catalog.FromRegistry: repocheck.FromRegistry, catalog.FromDebian: repocheck.FromDebian}[r.Source]
-	return repocheck.Known{Name: r.Name, Source: src, Backend: r.Backend, Checks: r.Checks, Greyed: r.Greyed, Trap: r.Trap}
+	k := repocheck.Known{Name: r.Name, Source: src, Backend: r.Backend, Checks: r.Checks, Greyed: r.Greyed, Trap: r.Trap}
+	if r.Package != nil {
+		k.Version, _ = r.Package.Version()
+	}
+	return k
 }
 
 func (a *App) trackedOf(ctx context.Context, root string) (tracked []string, marked map[string]string) {

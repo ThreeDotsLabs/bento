@@ -3,7 +3,7 @@ package windowview
 import "gioui.org/widget"
 
 type FreshLinks struct {
-	Rebase, Merge, Pull, Ask, MergeAgent, Remove, Fetch widget.Clickable
+	Rebase, Merge, Pull, Ask, MergeAgent, RebaseAgent, Remove, Fetch widget.Clickable
 }
 
 func RebasePrompt(ref string) string {

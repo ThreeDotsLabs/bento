@@ -118,6 +118,7 @@ type Detail struct {
 	MergeChecks   []Check
 	PendingReview string
 	CanUpdate     bool
+	HeadGone      bool
 	Stack         *Stack
 	Viewer        string
 
@@ -268,4 +269,11 @@ type StackEntry struct {
 	HeadRef    string
 	BaseRef    string
 	MergeState string
+}
+
+func ReopenGoneWhy(d Detail, ref string) string {
+	if !d.HeadGone {
+		return ""
+	}
+	return ref + "'s branch " + d.PR.HeadRef + " is gone; push it again first"
 }

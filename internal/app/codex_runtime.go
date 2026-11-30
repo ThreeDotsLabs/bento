@@ -10,6 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 type codexStart struct {
@@ -59,6 +60,12 @@ func (s *codexStart) stop() func() {
 }
 
 func (s *codexStart) close() { s.stop()() }
+
+func (s *codexStart) live() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.cancelled
+}
 
 func (s *codexStart) begin() bool {
 	s.mu.Lock()
@@ -144,6 +151,10 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 		return false
 	}
 	a.cancelCodexStart(id)
+	if data, ok := a.carriedIn[id]; ok {
+		l.CarryIn = data
+		delete(a.carriedIn, id)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	run := &codexStart{cancel: cancel, done: make(chan struct{})}
 	if a.codexStarts == nil {
@@ -152,6 +163,8 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 	a.codexStarts[id] = run
 	l.Key.Env = append([]string(nil), l.Key.Env...)
 	wake := a.OnOutput
+	hooks := a.hooks
+	publish := hooks != nil && agent.ControllerPublishesHooks(l.Kind())
 	a.background(func() {
 		defer close(run.done)
 		if !run.begin() {
@@ -161,7 +174,13 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 		if ctx.Err() != nil {
 			return
 		}
-		backend, err := start(ctx, l, func(agent.Event) {
+		backend, err := start(ctx, l, func(ev agent.Event) {
+			if publish && ev.Hook != agent.HookSessionControl && run.live() {
+				ev.PaneID = id
+				if hooks.Publish(ev) {
+					return
+				}
+			}
 			if wake != nil {
 				wake()
 			}
@@ -171,7 +190,8 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 		}
 		if err != nil {
 			run.close()
-			a.post(func() { a.codexStartFailed(id, run, err) })
+			kind := l.Kind()
+			a.post(func() { a.controlledStartFailed(id, run, kind, err) })
 			return
 		}
 		a.post(func() {
@@ -201,18 +221,30 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 			opts := resolved.Options()
 			opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
 			opts.Env = append(opts.Env, a.ExtraEnv...)
+			if l.TerminalWrap != nil {
+				cols, rows, out := opts.Cols, opts.Rows, opts.OnOutput
+				opts = l.TerminalWrap(opts)
+				opts.Cols, opts.Rows, opts.OnOutput = cols, rows, out
+			}
 			a.fromStill(id, &opts)
 			terminal, err := a.StartTerminal(opts)
 			if err != nil {
 				a.background(run.close)
 				a.apply(a.now(), startFailed(id, err))
+				if term.IsMissingProgram(err) {
+					err = notInstalled(err)
+				}
+				a.agentStartFailed(id, err)
 				return
 			}
 			at := a.now()
 			a.sessions[id] = &session{term: terminal, agent: true, resume: resume, started: at, codex: backend, codexRun: run}
-			a.attachRun(a.sessions[id], id, core.AgentCodex)
+			a.attachRun(a.sessions[id], id, l.Kind())
 			a.apply(at, core.SetPaneStart{PaneID: id, Dir: rel, At: at})
 			a.claudeStarting(at, id, resume, snapshot.ThreadID)
+			if publish {
+				hooks.Publish(agent.Event{PaneID: id, Hook: agent.HookSessionStart, SessionID: snapshot.ThreadID, Agent: l.Kind()})
+			}
 			if after != nil {
 				after()
 			}
@@ -225,16 +257,20 @@ func (a *App) startCodexPane(now time.Time, id core.ID, l agent.Launch, rel stri
 	return a.startControlledPane(now, id, l, rel, resume, after)
 }
 
-func (a *App) codexStartFailed(id core.ID, run *codexStart, err error) {
+func (a *App) controlledStartFailed(id core.ID, run *codexStart, kind core.AgentKind, err error) {
 	if a.codexStarts[id] != run {
 		return
 	}
 	delete(a.codexStarts, id)
 	if errors.Is(err, agent.ErrConversationGone) {
-		a.apply(a.now(), conversationGone(id, core.AgentCodex, "isn't where Codex keeps it any more, so it can't be resumed"))
+		gone := conversationGone(id, kind, "isn't where "+kind.Display()+" keeps it any more, so it can't be resumed")
+		a.apply(a.now(), gone)
+		a.agentStartFailed(id, errors.New(gone.Error))
 		return
 	}
-	a.apply(a.now(), startFailed(id, fmt.Errorf("starting Codex's session controls: %w", err)))
+	err = fmt.Errorf("starting %s's session controls: %w", kind.Display(), err)
+	a.apply(a.now(), startFailed(id, err))
+	a.agentStartFailed(id, err)
 }
 
 func (a *App) tickCodexBackends(now time.Time) {

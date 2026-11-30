@@ -17,7 +17,7 @@ import (
 
 func (a *App) startCodexConcierge(now time.Time, restricted agent.ConciergeLaunch) {
 	l := restricted.SessionLaunch()
-	if len(a.State.Settings.Concierge.Tools) > 0 {
+	if len(a.State.Settings.Concierge.Tools) > 0 && !a.State.Settings.Concierge.ConciergeFollows() {
 		a.conc.state, a.conc.detail = concierge.Failed, "Codex has no equivalent of Claude's extra native-tool allowlist; clear Other tools in Settings › Concierge to use its restricted tool set"
 		return
 	}

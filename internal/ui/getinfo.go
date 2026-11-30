@@ -1072,7 +1072,7 @@ func (u *UI) infoFooter(gtx layout.Context, c *infoPanel, sp core.Space, wt core
 
 func (u *UI) infoMoreItems(gtx layout.Context, sp core.Space, wt core.Worktree, pane core.Pane, sandboxed bool) []menus.MenuItem {
 	items := []menus.MenuItem{
-		{Id: "info-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Action: func() { u.infoLeave(func() { u.OpenSpaceSettings(sp) }) }},
+		{Id: "info-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Of: keymap.SpaceSettings, Action: func() { u.infoLeave(func() { u.OpenSpaceSettings(sp) }) }},
 		{Id: "info-copy-command", Label: "Copy Command", Disabled: pane.Started == nil, Action: func() { uiview.CopyText(gtx, core.CommandText(pane.Started)) }},
 	}
 	if sandboxed {

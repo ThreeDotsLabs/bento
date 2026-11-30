@@ -28,7 +28,6 @@ type ShipState struct {
 	partKeys                     []core.ID
 	firstStep                    core.ID
 	readAgain, takeNewer         widget.Clickable
-	asItWas                      widget.Clickable
 	pushReread                   widget.Clickable
 	pullAsk, pullMine            widget.Clickable
 	pullUndo                     widget.Clickable
@@ -44,6 +43,7 @@ type ShipState struct {
 	compare                      widget.Clickable
 	comparing                    bool
 	autoOff, prTab, removeWT     widget.Clickable
+	prWeb                        widget.Clickable
 	skipped                      widget.Clickable
 	skippedOpen                  bool
 	Reject                       widget.Clickable
@@ -632,9 +632,6 @@ func (u *ShipView) ShipClicks(gtx layout.Context, c *ShipCtx) {
 	if (head || push) && card.Open() {
 		u.Sink().Push(core.ReadCardAgain{CardID: card.ID})
 	}
-	if st.asItWas.Clicked(gtx) {
-		u.shipApproveAsItWas(c)
-	}
 	if st.takeNewer.Clicked(gtx) && card.Open() && c.hasStep {
 		u.Sink().Push(core.TakeNewerOnDisk{WorktreeID: c.Wt.ID, CardID: card.ID, ItemID: c.step.ID})
 	}
@@ -701,16 +698,6 @@ func (u *ShipView) shipApprove(c *ShipCtx) {
 			return
 		}
 		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now})
-	}
-}
-
-func (u *ShipView) shipApproveAsItWas(c *ShipCtx) {
-	if c.Card.Open() && len(c.Card.ChangedAfter) > 0 && u.State().ShipBlockedAsItWas(c.Card) == "" && !c.Behind && !u.CardDeaf(c.Card, c.Now) {
-		if p := u.ShipEditWaits(c.Card); p != "" {
-			u.SayEditWaits(p)
-			return
-		}
-		u.Sink().Push(core.ApproveCard{CardID: c.Card.ID, At: c.Now, AsItWas: true})
 	}
 }
 

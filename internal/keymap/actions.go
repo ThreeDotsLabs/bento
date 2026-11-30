@@ -62,6 +62,7 @@ const (
 	AgentRestart            Action = "agent.restart"
 	AgentsRestart           Action = "agents.restart"
 	AgentRestartFresh       Action = "agent.restartFresh"
+	AgentFork               Action = "agent.fork"
 	FilterAgents            Action = "agents.filter"
 	NextBlocked             Action = "agent.nextBlocked"
 	PreviousBlocked         Action = "agent.previousBlocked"
@@ -277,6 +278,15 @@ const (
 	ShipUndoCommit    Action = "ship.undoCommit"
 	RemoveWhenMerged  Action = "worktree.removeWhenMerged"
 	PRRerequestReview Action = "pr.rerequestReview"
+	PRClose           Action = "pr.close"
+	PRReopen          Action = "pr.reopen"
+	PREdit            Action = "pr.edit"
+	PRRerunFailed     Action = "pr.rerunFailedJobs"
+	RunWorkflow       Action = "github.runWorkflow"
+	NewIssue          Action = "github.newIssue"
+	IssueClose        Action = "issue.close"
+	IssueReopen       Action = "issue.reopen"
+	IssueEdit         Action = "issue.edit"
 	MoveToAccount     Action = "agent.moveToAccount"
 	AddRemote         Action = "space.addRemote"
 )
@@ -364,6 +374,7 @@ var Actions = []Info{
 	{AgentRestart, "Restart Agent", "Agents", Pane},
 	{AgentsRestart, "Restart Selected Agents", "Agents", Agents},
 	{AgentRestartFresh, "Restart Agent in a New Conversation", "Agents", Pane},
+	{AgentFork, "Fork Conversation", "Agents", Global},
 	{FilterAgents, "Filter Agents", "Agents", Agents},
 	{NextBlocked, "Next That Needs You", "Agents", Global},
 	{PreviousBlocked, "Previous That Needs You", "Agents", Global},
@@ -517,9 +528,18 @@ var Actions = []Info{
 	{PRToDraft, "Convert to Draft", "Pull Requests", Global},
 	{PRReady, "Ready for Review", "Pull Requests", Global},
 	{PRRerequestReview, "Re-request Review", "Pull Requests", Global},
+	{PRClose, "Close Pull Request", "Pull Requests", Global},
+	{PRReopen, "Reopen Pull Request", "Pull Requests", Global},
+	{PREdit, "Edit Pull Request…", "Pull Requests", Global},
+	{PRRerunFailed, "Re-run Failed Jobs", "Pull Requests", Global},
+	{RunWorkflow, "Run Workflow…", "Pull Requests", Global},
+	{NewIssue, "New Issue…", "Pull Requests", Global},
+	{IssueClose, "Close Issue", "Pull Requests", Global},
+	{IssueReopen, "Reopen Issue", "Pull Requests", Global},
+	{IssueEdit, "Edit Issue", "Pull Requests", Global},
 
 	{ToggleConcierge, "Concierge Tool Window", "Concierge", Global},
-	{AskConcierge, "Ask Concierge…", "Concierge", Global},
+	{AskConcierge, "Ask the Concierge…", "Concierge", Global},
 	{ReviewProposal, "Review Proposal in Settings…", "Concierge", Global},
 	{SetUpWithConcierge, "Set Up bento with the Concierge…", "Concierge", Global},
 
@@ -759,6 +779,7 @@ var jetbrains = map[Action]Chord{
 	CreatePullRequest:      altCmd("P"),
 	RefreshPulls:           altCmd("R"),
 	OpenOnGitHub:           altShiftCmd("G"),
+	NewIssue:               altCmd("I"),
 	OpenConversation:       shiftCmd("P"),
 	SendPRToAgent:          altShiftCmd("P"),
 	ToggleConcierge:        altCmd("C"),

@@ -155,6 +155,22 @@ func (u *UI) moveSpacesSelection(step int) {
 	u.SelectTreeRow(rows[next])
 }
 
+func (u *UI) moveSpacesCursorRow(delta int) {
+	rows := u.Spaces.Rows(&u.WindowView)
+	i := u.spacesCursor(rows)
+	if i < 0 {
+		return
+	}
+	r := rows[i]
+	switch {
+	case r.File != nil || r.Hidden || r.InGroup || r.Coming || r.Scratch != "" || r.ScratchHead || r.Reason != core.WorktreeKept:
+	case r.Worktree != nil:
+		u.WindowView.MoveWorktree(r.Space, r.Worktree, delta)
+	case r.Space != nil:
+		u.WindowView.MoveSpace(r.Space, delta)
+	}
+}
+
 func (u *UI) SelectTreeRow(r uiview.TreeRow) {
 	if r.Hidden {
 		u.SpacesSelFile = windowview.HiddenSel(r.Space.ID)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -37,6 +38,7 @@ func (d *ovDeckView) shellDone(u *WindowView, v *OverviewView, id core.ID) {
 	if !ok || !p.Ended.Mark() {
 		return
 	}
+	u.CountUse(func(c *reportpb.Usage) { c.Overview.CardMarkedDone++ })
 	v.Undo.push(u, fmt.Sprintf("Done on %q", p.Ended.Line), core.RestoreShellEnds{Ends: []core.PaneEnd{{PaneID: id, End: *p.Ended}}}, core.RestoreDeck{Deck: u.State().Overview.Deck})
 	u.notePlaceDid(id, "Done")
 	if id == u.State().InFront() {

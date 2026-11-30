@@ -8,6 +8,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
@@ -658,6 +659,8 @@ func cacheLets(agents, name, now string, looser bool) Lets {
 		switch v {
 		case "gomac":
 			return Lets{agents, "read your Mac's Go downloads for the " + name + " cache", "read-only"}
+		case "mac-read":
+			return Lets{agents, "read " + caches.MacWords(name) + " for the " + name + " cache", "read-only"}
 		case "copy":
 			return Lets{agents, "start the " + name + " cache from a copy of your Mac's", "yours stays as it is"}
 		case "shared":

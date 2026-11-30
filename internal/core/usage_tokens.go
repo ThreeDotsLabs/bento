@@ -113,8 +113,9 @@ func (a *applier) applyUsageTokens(cmd Command) error {
 		}
 		return nil
 	}
-	a.s.Usage.addSpend(a.s, c.AccountID, ag, c.Model, weight)
-	a.recordUsageTokens(c, ag, weight)
+	spend := a.s.spendOf(c.AccountID, ag, weight)
+	a.s.Usage.addSpend(a.s, spend, c.Model)
+	a.recordUsageTokens(spend, c.Model, c.Tokens, c.At)
 	a.emit(AccountUsageChanged{AccountID: c.AccountID})
 	a.judgeUsage(c.At)
 	return nil

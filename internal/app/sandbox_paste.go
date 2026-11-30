@@ -4,11 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
-	"strings"
 	"time"
-
-	"gioui.org/io/key"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -17,8 +13,6 @@ import (
 )
 
 const MaxPaste = 32 << 20
-
-const keepPasted = 10
 
 func (a *App) pasteDir(typ core.SandboxType, spaceID, paneID core.ID) string {
 	return filepath.Join(a.paneCache(typ, spaceID, "paste"), string(paneID))
@@ -32,93 +26,10 @@ func (a *App) pasteTargets(s *sandboxStart) (mac, inside string) {
 	return mac, sandbox.PasteDir
 }
 
-func (a *App) PasteImage(paneID core.ID) {
-	s, ok := a.sessions[paneID]
-	if !ok {
-		return
-	}
-	dir, inside := s.pasteMac, s.pasteInside
-	pb := a.Sandbox.Pasteboard
-	if dir == "" || !s.agent || pb == nil {
-		_ = s.terminal().Write([]byte{0x16})
-		return
-	}
-	a.background(func() {
-		name := ""
-		if img := pb.Image(); len(img) > 0 && len(img) <= MaxPaste {
-			name, _ = savePasted(a.Files, dir, img, a.now())
-		}
-		a.post(func() {
-			if cur, ok := a.sessions[paneID]; !ok || cur != s {
-				return
-			}
-			if name == "" {
-				_ = s.terminal().Write([]byte{0x16})
-				return
-			}
-			_ = s.terminal().Paste(filepath.Join(inside, name))
-		})
-	})
-}
-
 const pasteSaidFor = refusedFor
-
-func (a *App) PasteWithoutText(paneID core.ID) {
-	s, ok := a.sessions[paneID]
-	pb := a.Sandbox.Pasteboard
-	if !ok || pb == nil {
-		return
-	}
-	dir, inside := s.pasteMac, s.pasteInside
-	a.background(func() {
-		img := pb.Image()
-		name, saveErr := "", error(nil)
-		if s.agent && dir != "" && len(img) > 0 && len(img) <= MaxPaste {
-			name, saveErr = savePasted(a.Files, dir, img, a.now())
-		}
-		a.post(func() {
-			if cur, ok := a.sessions[paneID]; !ok || cur != s || len(img) == 0 {
-				return
-			}
-			now := a.now()
-			switch {
-			case !s.agent:
-				a.saidOnPaste(now, "Nothing to paste in a shell: the clipboard holds an image.",
-					"Images paste into agents: claude, codex. A shell takes text.")
-			case dir == "":
-				_, _ = s.terminal().SendKey(key.Event{Name: "V", Modifiers: key.ModCtrl, State: key.Press}, "")
-			case len(img) > MaxPaste:
-				a.saidOnPaste(now, fmt.Sprintf("The image is too large to paste: %d MB.", (len(img)+1<<20-1)>>20),
-					fmt.Sprintf("Up to %d MB pastes into an agent.", MaxPaste>>20))
-			case saveErr != nil:
-				a.saidOnPaste(now, "The image couldn't be pasted.",
-					fmt.Sprintf("Saving it where the sandbox reads it failed: %v.", saveErr))
-			default:
-				_ = s.terminal().Paste(filepath.Join(inside, name))
-			}
-		})
-	})
-}
 
 func (a *App) saidOnPaste(now time.Time, title, body string) {
 	a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: body, Until: now.Add(pasteSaidFor)}})
-}
-
-func savePasted(fsys files.FS, dir string, img []byte, now time.Time) (string, error) {
-	name := "image-" + strings.Replace(now.Format("20060102-150405.000"), ".", "-", 1) + ".png"
-	if err := writeAtomic(fsys, filepath.Join(dir, name), img, 0o644); err != nil {
-		return "", err
-	}
-	if err := writeAtomic(fsys, filepath.Join(dir, "latest.png"), img, 0o644); err != nil {
-		return "", err
-	}
-	old, _ := fsys.Glob(filepath.Join(dir, "image-*.png"))
-	sort.Strings(old)
-	for len(old) > keepPasted {
-		_ = fsys.Remove(old[0])
-		old = old[1:]
-	}
-	return name, nil
 }
 
 func writeAtomic(fsys files.FS, name string, b []byte, mode os.FileMode) error {

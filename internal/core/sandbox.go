@@ -258,11 +258,12 @@ type Secret struct {
 type CacheStrategy string
 
 const (
-	CacheFresh  CacheStrategy = ""
-	CacheGoMac  CacheStrategy = "gomac"
-	CacheCopy   CacheStrategy = "copy"
-	CacheShared CacheStrategy = "shared"
-	CacheMac    CacheStrategy = "mac"
+	CacheFresh   CacheStrategy = ""
+	CacheGoMac   CacheStrategy = "gomac"
+	CacheMacRead CacheStrategy = "mac-read"
+	CacheCopy    CacheStrategy = "copy"
+	CacheShared  CacheStrategy = "shared"
+	CacheMac     CacheStrategy = "mac"
 )
 
 type CacheChoice struct {
@@ -471,6 +472,10 @@ func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
 		return ConversationsShared
 	case kind == AgentCodex:
 		return ConversationsCarried
+	case kind == AgentOpencode && sb.Type == SandboxMac:
+		return ConversationsCarried
+	case kind == AgentOpencode:
+		return ConversationsApart
 	case sb.Type == SandboxMac && sb.Home == HomeNone:
 		return ConversationsCarried
 	case sb.Type == SandboxMac || sb.Home == HomeLive || sb.Home == HomeShared:
@@ -480,8 +485,11 @@ func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
 }
 
 func (sb Sandbox) ConversationsKeptIn(kind AgentKind) string {
-	if kind == AgentCodex {
+	switch kind {
+	case AgentCodex:
 		return "Codex state"
+	case AgentOpencode:
+		return "OpenCode database"
 	}
 	return "sandbox home"
 }

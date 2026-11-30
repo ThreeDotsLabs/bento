@@ -48,6 +48,39 @@ func DefaultModel(fsys files.FS, kind core.AgentKind) (model, from string) {
 			return "", from
 		}
 		return strings.TrimSpace(c.Model), from
+	case core.AgentOpencode:
+		path := OpencodeConfigFile(fsys)
+		if path == "" {
+			return "", ""
+		}
+		b, read, err := ReadOpencodeConfig(fsys, path)
+		from = homeWords(fsys, read)
+		if err != nil {
+			return "", homeWords(fsys, path)
+		}
+		var c struct {
+			Model json.RawMessage `json:"model"`
+		}
+		if json.Unmarshal(StripJSONC(b), &c) != nil || len(c.Model) == 0 {
+			return "", from
+		}
+		var name string
+		if json.Unmarshal(c.Model, &name) == nil {
+			return strings.TrimSpace(name), from
+		}
+		var ref struct {
+			ProviderID string `json:"providerID"`
+			Model      string `json:"model"`
+			Variant    string `json:"variant"`
+		}
+		if json.Unmarshal(c.Model, &ref) != nil || ref.ProviderID == "" || ref.Model == "" {
+			return "", from
+		}
+		name = ref.ProviderID + "/" + ref.Model
+		if ref.Variant != "" {
+			name += "#" + ref.Variant
+		}
+		return name, from
 	}
 	return "", ""
 }

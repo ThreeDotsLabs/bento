@@ -8,6 +8,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -45,6 +46,7 @@ func (u *UI) needsPill(gtx layout.Context, v *needsView) layout.Dimensions {
 	if !u.OverviewOpen() {
 		v.pill.Clicked(gtx)
 	} else if v.pill.Clicked(gtx) {
+		u.CountAction(keymap.NextBlocked, analytics.Click)
 		u.Overview.OpenFirstWaiting(&u.WindowView)
 	}
 	pill := func(gtx layout.Context) layout.Dimensions {
@@ -87,6 +89,7 @@ func (u *UI) outboxPill(gtx layout.Context, v *outboxView) layout.Dimensions {
 		v.n, v.text = n, strconv.Itoa(n)+" queued"
 	}
 	if v.click.Clicked(gtx) {
+		u.CountAction(keymap.Outbox, analytics.Click)
 		u.OpenOutboxPopup()
 	}
 	return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

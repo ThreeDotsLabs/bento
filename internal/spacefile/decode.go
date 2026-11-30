@@ -121,7 +121,7 @@ sandbox:
   image:    dockerfile, context, tag, user, own-claude, args: {NAME: value | {run: command on the Mac, every: 6h}}
   agent:    the agent's command line inside, over agent.command (older)
   env:      {NAME: value | {from-mac: true}}
-  caches:   {name: fresh | gomac | copy | shared | mac | off | {path, volume, start, env}}
+  caches:   {name: fresh | gomac | mac-read | copy | shared | mac | off | {path, volume, start, env}}
   built-inside: [folders of the worktree kept in the sandbox]
   folders:  {~/on/the/mac: /inside | ~/inside | {at: /inside, read-only: true}}   # ~: each side's home
   secrets:  {NAME: command on the Mac | {run, env, keychain, from-file (tried in this order as written), file: /inside/path, for: agent | all | services, required, signin, then}}
@@ -631,7 +631,7 @@ var (
 	mainWords     = map[string]core.MainCheckoutMode{"asks": core.MainCheckoutAsks, "allowed": core.MainCheckoutAllowed}
 	dockerWords   = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
 	toolsWords    = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
-	cacheWords    = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
+	cacheWords    = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "mac-read": core.CacheMacRead, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
 	deliverWords  = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
@@ -1012,7 +1012,7 @@ func (d decoder) caches(n *yaml.Node) ([]core.CacheChoice, error) {
 				c.Off = true
 			} else {
 				var err error
-				if c.Strategy, err = one(d, v, "cache "+name, cacheWords, "fresh", "gomac", "copy", "shared", "mac", "off"); err != nil {
+				if c.Strategy, err = one(d, v, "cache "+name, cacheWords, "fresh", "gomac", "mac-read", "copy", "shared", "mac", "off"); err != nil {
 					return err
 				}
 			}
@@ -1026,7 +1026,7 @@ func (d decoder) caches(n *yaml.Node) ([]core.CacheChoice, error) {
 			case "volume":
 				c.Volume, err = d.str(v, "volume")
 			case "start":
-				c.Strategy, err = one(d, v, "start", cacheWords, "fresh", "gomac", "copy", "shared", "mac")
+				c.Strategy, err = one(d, v, "start", cacheWords, "fresh", "gomac", "mac-read", "copy", "shared", "mac")
 			case "off":
 				c.Off, err = d.boolean(v, "off")
 			case "env":

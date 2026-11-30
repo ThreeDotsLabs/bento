@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
@@ -141,6 +142,7 @@ func (a *App) revertThen(ev core.RevertRequested, then func(error)) {
 func (a *App) rollback(ev core.ChangesActionRequested) { a.rollbackThen(ev, nil) }
 
 func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
+	hand := then == nil
 	if then == nil {
 		then = func(error) {}
 	}
@@ -152,6 +154,7 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 	dir := expandHome(a.Files, wt.Path)
 	finish := a.startBusy(core.ChangesAction{WorktreeID: ev.WorktreeID, Paths: ev.Paths})
 	tr := a.trasher()
+	actor := a.actor
 	a.background(func() {
 		for _, p := range ev.Paths {
 			a.waitForSaves(ev.WorktreeID, p, renameSaveWait)
@@ -169,6 +172,7 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 			}
 		}
 		a.post(func() {
+			defer a.acting(actor)()
 			now := a.now()
 			finish(err != nil)
 			defer a.refreshChanges(wt.ID)
@@ -177,6 +181,12 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 			}
 			if err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Rollback failed", Body: err.Error()}})
+				err = counted(err, func(u *reportpb.Usage) { u.Shipping.ChangesRolledBack.Failed++ })
+				if hand {
+					a.Analytics.Error(a.actorCtx(), err)
+				}
+			} else {
+				a.count(func(u *reportpb.Usage) { u.Shipping.ChangesRolledBack.Ok++ })
 			}
 			defer then(err)
 			n := len(back.Files) + len(trashed)

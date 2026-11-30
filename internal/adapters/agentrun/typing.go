@@ -46,6 +46,14 @@ func typedPieces(text string, images []core.PromptImage, inside func(core.Prompt
 }
 
 func typePieces(t promptTab, pieces []typedPiece, sleep func(time.Duration), now func() time.Time) (missed []int, err error) {
+	missed, err = pastePieces(t, pieces, sleep, now)
+	if err != nil {
+		return missed, err
+	}
+	return missed, t.Write([]byte("\r"))
+}
+
+func pastePieces(t promptTab, pieces []typedPiece, sleep func(time.Duration), now func() time.Time) (missed []int, err error) {
 	for _, p := range pieces {
 		if p.path == "" {
 			if err := t.Write([]byte("\x1b[200~" + p.words + "\x1b[201~")); err != nil {
@@ -66,7 +74,7 @@ func typePieces(t promptTab, pieces []typedPiece, sleep func(time.Duration), now
 			sleep(imageAttachPoll)
 		}
 	}
-	return missed, t.Write([]byte("\r"))
+	return missed, nil
 }
 
 var escape = regexp.MustCompile(`\x1b\[[0-9;:?<=>]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b[@-Z\\-_]`)

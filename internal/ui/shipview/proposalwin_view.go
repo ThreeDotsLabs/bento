@@ -155,7 +155,7 @@ func proposalChangeCounts(card core.ApprovalCard) string {
 	places := map[string]bool{}
 	var where []string
 	for _, ch := range changes {
-		w := "This Mac"
+		w := "bento"
 		if !ch.ThisMac() {
 			w = ch.SpaceName
 		}
@@ -262,9 +262,6 @@ func (u *ShipView) ProposalWaitsLine(card core.ApprovalCard) asksheet.Result {
 		what = proposalCounts(card)
 	} else if len(pages) == 1 {
 		what += " in " + pages[0].Name
-		if pages[0].Space == "" {
-			what += " (This Mac)"
-		}
 	}
 	return asksheet.Result{ID: "proposal-waits", Mark: asksheet.ResultNone, What: u.CardTitle(card),
 		Line: uiview.UpperFirst(what) + " · what you see here is how things are now",
@@ -768,9 +765,6 @@ func (u *ShipView) CompareView(gtx layout.Context, card core.ApprovalCard) layou
 		children = append(children, kit.Vspace(10), layout.Rigid(u.Area("compare-fold", u.NoteColour("› "+kit.Plural(same, "row", "rows")+" on this page unchanged · Compare off shows them", theme.TextDim))))
 	}
 	title := page.Name
-	if page.Space == "" {
-		title += " · This Mac"
-	}
 	return layout.UniformInset(unit.Dp(20)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{
 			layout.Rigid(u.Area("settings-compare-title", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout)),

@@ -675,6 +675,7 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 	listChanges := map[core.ID][]filelist.Change{}
 	gitTouched := map[core.ID]bool{}
 	rescan := map[core.ID]bool{}
+	worktreesTouched := false
 	for _, ev := range batch {
 		for _, r := range roots {
 			if ev.Path != r.root && !strings.HasPrefix(ev.Path, r.root+string(filepath.Separator)) {
@@ -683,9 +684,13 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 			rel := filepath.ToSlash(strings.TrimPrefix(ev.Path, r.root+string(filepath.Separator)))
 			if ev.Op&fswatch.MustRescan != 0 {
 				rescan[r.id] = true
+				worktreesTouched = true
 			}
 			if rel == ".git" || strings.HasPrefix(rel, ".git/") {
 				gitTouched[r.id] = true
+				if isWorktreeEntry(rel) {
+					worktreesTouched = true
+				}
 				break
 			}
 			if ev.Op&fswatch.IsDir == 0 {
@@ -698,6 +703,9 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 		}
 	}
 	now := a.now()
+	if worktreesTouched {
+		a.worktreesTouched(now, spaceID)
+	}
 	a.spaceFilesTouched(sp, changed, rescan)
 	if a.editor.due == nil {
 		a.editor.due = map[core.ID]time.Time{}
@@ -791,6 +799,9 @@ func (a *App) nextWatchWake() (time.Time, bool) {
 		if !ok || due.Before(t) {
 			t, ok = due, true
 		}
+	}
+	if due, wake := a.worktreeWatchWake(); wake && (!ok || due.Before(t)) {
+		t, ok = due, true
 	}
 	return t, ok
 }

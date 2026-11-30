@@ -5,4 +5,4 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
-func PresetName(t core.SandboxType) string { return sandbox.PresetOf(t).Name }
+func PresetName(t core.SandboxType) string { return sandbox.PresetOf(t).Name() }

@@ -297,6 +297,8 @@ func explainCodex(args []string, from Provenance) []core.CommandLine {
 				l.Why, l.Setting = modelWhy, core.CommandFromTask
 			case strings.HasPrefix(key, "model_provider"), key == "model":
 				l.Why, l.Setting = "the account, through bento", core.CommandFromAccounts
+			case core.IsNoTrack(o):
+				l.Why, l.Setting = noTrackWhy, core.CommandFromAnalytics
 			}
 			out = append(out, l)
 		case a == "--no-daemon":
@@ -308,7 +310,12 @@ func explainCodex(args []string, from Provenance) []core.CommandLine {
 	return out
 }
 
+const noTrackWhy = "asks it not to send its own telemetry"
+
 func envWhy(name string) (string, string) {
+	if core.IsNoTrack(name) {
+		return noTrackWhy, core.CommandFromAnalytics
+	}
 	switch name {
 	case "BENTO_HOOK_URL":
 		return "where the hooks post; its token is hidden", ""

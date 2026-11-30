@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/lsp"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
@@ -25,10 +28,13 @@ type langBinary struct {
 	found      bool
 	err        string
 	locating   bool
+	again      bool
+	needs      *server.Needs
+	note       string
+	failed     string
 	accepted   bool
 	installing bool
 	progress   string
-	declined   bool
 }
 
 type langDoc struct {
@@ -38,11 +44,12 @@ type langDoc struct {
 	lines   []string
 	wt      core.ID
 	path    string
+	sent    chan struct{}
 }
 
 type langSession struct {
 	space   core.ID
-	langID  string
+	group   string
 	adapter server.Adapter
 	client  *lsp.Client
 	cancel  context.CancelFunc
@@ -55,6 +62,7 @@ type langSession struct {
 	pending []func()
 	ready   bool
 	watch   []string
+	sent    chan struct{}
 }
 
 type navResult struct {
@@ -103,7 +111,7 @@ func (a *App) langEnv() server.Env {
 	return server.Env{Files: a.Files, PATH: a.Files.Getenv("PATH"), DataDir: a.LSPDir, Home: home}
 }
 
-func sessionKey(space core.ID, langID string) string { return string(space) + "\x00" + langID }
+func sessionKey(space core.ID, group string) string { return string(space) + "\x00" + group }
 
 func (a *App) LangStatus(wt core.ID, path string) lang.Status {
 	l := lang.ForPath(path)
@@ -111,40 +119,48 @@ func (a *App) LangStatus(wt core.ID, path string) lang.Status {
 	if l.Server == nil {
 		return st
 	}
-	st.Server = l.Server.Name()
-	st.Pinned = pinnedVersion(l)
-	st.Install = installNote(l)
+	head := lang.Head(l)
+	st.Server, st.Title, st.Group = l.Server.Name(), lang.TitleOf(l.Server), lang.GroupName(l)
+	st.Pinned = lang.PinnedOf(l.Server)
+	st.Install = lang.InstallNoteOf(l.Server)
 	if a.langOff(l) {
 		st.State = "off"
 		return st
 	}
+	st.Declined = slices.Contains(a.State.ServersDeclined, head.ID)
 	a.lang.mu.Lock()
 	defer a.lang.mu.Unlock()
-	b := a.langBinaryLocked(l)
+	b := a.langBinaryLocked(head)
 	sp, _, ok := a.worktreeOf(wt)
+	if b.found {
+		st.Newer, st.Failed = b.bin.Newer, b.failed
+	}
 	switch {
 	case b.installing:
 		st.State, st.Detail = "installing", b.progress
 		return st
 	case b.locating:
-		st.State = "locating"
+		st.State, st.Again = "locating", b.again
+		return st
+	case b.needs != nil:
+		st.State, st.Needs = "needs", b.needs
 		return st
 	case !b.found:
-		st.State, st.Detail = "missing", b.err
-		if b.declined {
-			st.Detail = "declined"
+		st.State, st.Detail, st.Failed = "missing", b.err, b.failed
+		if b.note != "" {
+			st.Install = b.note
 		}
 		return st
 	case b.bin.Outdated && !b.accepted:
 		st.State, st.Detail, st.Version = "outdated", b.bin.Reason, b.bin.Version
 		return st
 	}
-	st.Version = b.bin.Version
+	st.Version, st.Where = b.bin.Version, a.binaryWhere(b.bin)
 	if !ok {
 		st.State = "stopped"
 		return st
 	}
-	s, have := a.lang.sessions[sessionKey(sp.ID, l.ID)]
+	s, have := a.lang.sessions[sessionKey(sp.ID, head.ID)]
 	if !have {
 		st.State = "stopped"
 		return st
@@ -153,77 +169,173 @@ func (a *App) LangStatus(wt core.ID, path string) lang.Status {
 	return st
 }
 
+func (a *App) NavHint(wt core.ID, path string) string {
+	l := lang.ForPath(path)
+	h, ok := l.Server.(server.Hinter)
+	if !ok {
+		return ""
+	}
+	sp, w, ok := a.worktreeOf(wt)
+	if !ok || w.Path == "" {
+		return ""
+	}
+	return h.NothingFoundHint(a.Files, expandHome(a.Files, w.Path), sp.Name+"/"+w.DisplayName())
+}
+
+func (a *App) serverState(l lang.Language) lang.Status {
+	st := lang.Status{Install: lang.InstallNoteOf(l.Server)}
+	a.lang.mu.Lock()
+	defer a.lang.mu.Unlock()
+	b := a.langBinaryLocked(lang.Head(l))
+	st.Needs = b.needs
+	if b.note != "" {
+		st.Install = b.note
+	}
+	return st
+}
+
+func (a *App) binaryWhere(bin server.Binary) string {
+	path := bin.Path
+	switch {
+	case bin.Where != "":
+		return bin.Where
+	case bin.Managed:
+		path = a.managedFolder(bin.Path)
+		if path == "" {
+			return "in bento's data folder"
+		}
+	}
+	if home, err := a.Files.UserHomeDir(); err == nil && home != "" {
+		if rest, ok := strings.CutPrefix(path, home+string(filepath.Separator)); ok {
+			return "~/" + rest
+		}
+	}
+	return path
+}
+
+func (a *App) managedFolder(path string) string {
+	root := filepath.Join(a.LSPDir, "lsp")
+	rel, err := filepath.Rel(root, path)
+	if a.LSPDir == "" || err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	first, _, _ := strings.Cut(rel, string(filepath.Separator))
+	return filepath.Join(root, first)
+}
+
 func (a *App) langOff(l lang.Language) bool {
 	if l.Server == nil {
 		return true
 	}
-	return a.State.Settings.Editor.Servers[lang.ServerGroup(l)] == "off"
+	return !lang.ServerOn(a.State.Settings.Editor.Servers, l)
 }
 
-func installNote(l lang.Language) string {
-	if p, ok := l.Server.(interface{ InstallNote() string }); ok {
-		return p.InstallNote()
+func groupOf(langID string) (lang.Language, bool) {
+	l, ok := lang.ByID(langID)
+	if !ok || l.Server == nil {
+		return lang.Language{}, false
 	}
-	return ""
+	return lang.Head(l), true
 }
 
-func pinnedVersion(l lang.Language) string {
-	if p, ok := l.Server.(interface{ Pinned() string }); ok {
-		return p.Pinned()
-	}
-	return ""
-}
-
-func (a *App) langBinaryLocked(l lang.Language) *langBinary {
+func (a *App) langBinaryLocked(head lang.Language) *langBinary {
 	if a.lang.binaries == nil {
 		a.lang.binaries = map[string]*langBinary{}
 	}
-	b, ok := a.lang.binaries[l.ID]
+	b, ok := a.lang.binaries[head.ID]
 	if ok {
 		return b
 	}
-	b = &langBinary{locating: true}
-	a.lang.binaries[l.ID] = b
-	adapter := l.Server
+	b = &langBinary{}
+	a.lang.binaries[head.ID] = b
+	a.locateLocked(head, b)
+	return b
+}
+
+func (a *App) locateLocked(head lang.Language, b *langBinary) {
+	b.locating = true
+	adapter := head.Server
 	env := a.langEnv()
 	a.background(func() {
 		bin, err := adapter.Locate(context.Background(), env)
 		a.post(func() {
 			a.lang.mu.Lock()
-			b.locating = false
-			if err != nil {
-				b.found = false
-				if !errors.Is(err, server.ErrNotFound) {
-					b.err = err.Error()
-				}
-			} else {
+			b.locating, b.again = false, false
+			b.found, b.needs, b.note, b.err = false, nil, "", ""
+			var needs *server.Needs
+			var missing *server.Missing
+			switch {
+			case err == nil:
 				b.bin, b.found = bin, true
+			case errors.As(err, &needs):
+				b.needs = needs
+			case errors.As(err, &missing):
+				b.note = missing.Note
+			case !errors.Is(err, server.ErrNotFound):
+				b.err = err.Error()
 			}
 			a.lang.mu.Unlock()
+			if err == nil {
+				a.startWaitingSessions(head.ID)
+			}
 		})
 	})
-	return b
 }
 
-func (a *App) InstallServer(langID string) {
-	l, ok := lang.ByID(langID)
-	if !ok || a.langOff(l) {
+func (a *App) CheckServer(langID string) {
+	head, ok := groupOf(langID)
+	if !ok || a.langOff(head) {
 		return
 	}
 	a.lang.mu.Lock()
-	b := a.langBinaryLocked(l)
-	if b.installing {
+	defer a.lang.mu.Unlock()
+	b := a.langBinaryLocked(head)
+	if b.locating || b.installing {
+		b.again = b.again || b.locating
+		return
+	}
+	b.again, b.failed = true, ""
+	a.locateLocked(head, b)
+}
+
+func (a *App) InstallServer(langID string) {
+	defer a.acting(analytics.You)()
+	a.installServer(langID)
+}
+
+func (a *App) installServer(langID string) {
+	head, ok := groupOf(langID)
+	if !ok || a.langOff(head) {
+		return
+	}
+	a.lang.mu.Lock()
+	b := a.langBinaryLocked(head)
+	if b.installing || b.needs != nil {
 		a.lang.mu.Unlock()
 		return
 	}
-	b.installing, b.progress, b.declined = true, "Installing…", false
+	b.installing, b.progress, b.failed = true, "starting…", ""
+	update := b.found && b.bin.Managed
+	var running []*langSession
+	for _, s := range a.lang.sessions {
+		if s.group == head.ID && (s.client != nil || s.state == "starting") {
+			running = append(running, s)
+		}
+	}
 	a.lang.mu.Unlock()
-	title := "Installing " + l.Server.Name() + " " + pinnedVersion(l)
+	for _, s := range running {
+		a.stopLangSession(s, "stopped")
+	}
+	if slices.Contains(a.State.ServersDeclined, head.ID) {
+		a.apply(a.now(), core.SetServerDeclined{Group: head.ID})
+	}
+	adapter := head.Server
+	name := strings.TrimSpace(lang.TitleOf(adapter) + " " + lang.PinnedOf(adapter))
 	now := a.now()
-	a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Info: true, Kind: "lsp-install", Progress: &core.NoticeProgress{Line: "go install", Running: true}}})
+	actor := a.actorCtx()
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Installing " + name, Info: true, Kind: "lsp-install", Progress: &core.NoticeProgress{Line: "starting…", Running: true}}})
 	noticeID := a.State.Notices[len(a.State.Notices)-1].ID
 	env := a.langEnv()
-	adapter := l.Server
 	var out strings.Builder
 	a.background(func() {
 		bin, err := adapter.Install(context.Background(), env, func(line string) {
@@ -241,12 +353,17 @@ func (a *App) InstallServer(langID string) {
 		a.post(func() {
 			a.lang.mu.Lock()
 			b.installing = false
-			if err != nil {
-				b.err = err.Error()
-			} else {
-				b.bin, b.found, b.err = bin, true, ""
+			var needs *server.Needs
+			switch {
+			case errors.As(err, &needs):
+				b.needs = needs
+			case err != nil:
+				b.failed = installFailure(name, err)
+			default:
+				b.bin, b.found, b.err, b.needs = bin, true, "", nil
 			}
 			a.lang.mu.Unlock()
+			a.countInstall(actor, now, update, err)
 			a.updateNotice(noticeID, func(n *core.Notice) {
 				if err != nil {
 					n.Title = "Could not install " + adapter.Name()
@@ -256,13 +373,44 @@ func (a *App) InstallServer(langID string) {
 					return
 				}
 				n.Title = adapter.Name() + " " + bin.Version + " installed"
-				n.Body = "Navigation is on for " + l.Name + " files."
+				n.Body = "Navigation is on for " + lang.GroupName(head) + " files."
 				n.Progress = nil
 				n.Until = a.now().Add(6 * time.Second)
 			})
-			a.startWaitingSessions(l.ID)
+			for _, s := range running {
+				a.reopen(s)
+			}
+			a.startWaitingSessions(head.ID)
 		})
 	})
+}
+
+func (a *App) countInstall(ctx context.Context, began time.Time, update bool, err error) {
+	var needs *server.Needs
+	var de *server.DownloadError
+	switch {
+	case errors.As(err, &needs):
+	case errors.Is(err, server.ErrHashMismatch):
+		a.Analytics.Error(ctx, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Editor.LanguageServers.InstallFailed.NotTheFilePinned++ }))
+	case errors.As(err, &de):
+		a.Analytics.Error(ctx, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Editor.LanguageServers.InstallFailed.DownloadFailed++ }))
+	case err != nil:
+		a.Analytics.Error(ctx, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Editor.LanguageServers.InstallFailed.Other++ }))
+	case update:
+		a.Analytics.Count(ctx, func(u *reportpb.Usage) { u.Editor.LanguageServers.Updated++ })
+		a.Analytics.Took(a.now().Sub(began), func(t *reportpb.Timings) *reportpb.Spread { return t.LanguageServerInstall })
+	default:
+		a.Analytics.Count(ctx, func(u *reportpb.Usage) { u.Editor.LanguageServers.Installed++ })
+		a.Analytics.Took(a.now().Sub(began), func(t *reportpb.Timings) *reportpb.Spread { return t.LanguageServerInstall })
+	}
+}
+
+func installFailure(name string, err error) string {
+	var de *server.DownloadError
+	if errors.As(err, &de) {
+		return "Couldn't download " + name + ": " + firstLine(de.Err.Error())
+	}
+	return "Couldn't install " + name + ": " + firstLine(err.Error())
 }
 
 func (a *App) updateNotice(id core.ID, f func(*core.Notice)) {
@@ -276,27 +424,35 @@ func (a *App) updateNotice(id core.ID, f func(*core.Notice)) {
 }
 
 func (a *App) DeclineServer(langID string) {
-	a.lang.mu.Lock()
-	if b, ok := a.lang.binaries[langID]; ok {
-		b.declined = true
+	defer a.acting(analytics.You)()
+	head, ok := groupOf(langID)
+	if !ok {
+		return
 	}
-	a.lang.mu.Unlock()
+	a.apply(a.now(), core.SetServerDeclined{Group: head.ID, Declined: true})
+	a.count(func(u *reportpb.Usage) { u.Editor.LanguageServers.NotNow++ })
 }
 
 func (a *App) UseOutdated(langID string) {
+	defer a.acting(analytics.You)()
+	head, ok := groupOf(langID)
+	if !ok {
+		return
+	}
 	a.lang.mu.Lock()
-	if b, ok := a.lang.binaries[langID]; ok {
+	if b, ok := a.lang.binaries[head.ID]; ok {
 		b.accepted = true
 	}
 	a.lang.mu.Unlock()
-	a.startWaitingSessions(langID)
+	a.count(func(u *reportpb.Usage) { u.Editor.LanguageServers.KeptOlder++ })
+	a.startWaitingSessions(head.ID)
 }
 
-func (a *App) startWaitingSessions(langID string) {
+func (a *App) startWaitingSessions(group string) {
 	a.lang.mu.Lock()
 	var todo []*langSession
 	for _, s := range a.lang.sessions {
-		if s.langID == langID && s.client == nil && s.state != "failed" {
+		if s.group == group && s.client == nil && s.state != "failed" && s.state != "starting" && len(s.docs) > 0 {
 			todo = append(todo, s)
 		}
 	}
@@ -306,8 +462,8 @@ func (a *App) startWaitingSessions(langID string) {
 	}
 }
 
-func (a *App) usableBinaryLocked(l lang.Language) (server.Binary, bool) {
-	b := a.langBinaryLocked(l)
+func (a *App) usableBinaryLocked(head lang.Language) (server.Binary, bool) {
+	b := a.langBinaryLocked(head)
 	if !b.found || b.installing || (b.bin.Outdated && !b.accepted) {
 		return server.Binary{}, false
 	}
@@ -318,10 +474,11 @@ func (a *App) sessionLocked(sp core.Space, l lang.Language) *langSession {
 	if a.lang.sessions == nil {
 		a.lang.sessions = map[string]*langSession{}
 	}
-	key := sessionKey(sp.ID, l.ID)
+	head := lang.Head(l)
+	key := sessionKey(sp.ID, head.ID)
 	s, ok := a.lang.sessions[key]
 	if !ok {
-		s = &langSession{space: sp.ID, langID: l.ID, adapter: l.Server, state: "stopped", folders: map[core.ID]string{}, docs: map[string]*langDoc{}, lastUse: a.now()}
+		s = &langSession{space: sp.ID, group: head.ID, adapter: head.Server, state: "stopped", folders: map[core.ID]string{}, docs: map[string]*langDoc{}, lastUse: a.now()}
 		a.lang.sessions[key] = s
 	}
 	return s
@@ -333,7 +490,7 @@ func (a *App) startSession(s *langSession) {
 		a.lang.mu.Unlock()
 		return
 	}
-	l, _ := lang.ByID(s.langID)
+	l, _ := lang.ByID(s.group)
 	bin, ok := a.usableBinaryLocked(l)
 	if !ok {
 		a.lang.mu.Unlock()
@@ -462,7 +619,7 @@ func (a *App) OpenDocument(wt core.ID, path, text string) {
 			c := s.client
 			dir := expandHome(a.Files, w.Path)
 			name := w.DisplayName()
-			a.background(func() {
+			a.sendLocked(s, nil, func() {
 				_ = c.DidChangeWorkspaceFolders([]lsp.WorkspaceFolder{{URI: lsp.URI(dir), Name: name}}, nil)
 			})
 		}
@@ -475,22 +632,23 @@ func (a *App) OpenDocument(wt core.ID, path, text string) {
 	}
 	d.holders++
 	if had && s.client != nil {
+		if text != d.text {
+			d.version++
+			d.text, d.lines = text, strings.Split(text, "\n")
+			a.changeLocked(s, d, uri)
+		}
 		a.lang.mu.Unlock()
 		return
 	}
 	d.version++
 	d.text, d.lines = text, strings.Split(text, "\n")
-	version := d.version
-	send := func() {
-		a.lang.mu.Lock()
-		c := s.client
-		a.lang.mu.Unlock()
-		if c != nil {
-			_ = c.DidOpen(uri, l.ID, version, text)
-		}
-	}
+	langID := l.ID
 	if s.client == nil || !s.ready {
-		s.pending = append(s.pending, send)
+		s.pending = append(s.pending, func() {
+			a.lang.mu.Lock()
+			defer a.lang.mu.Unlock()
+			a.openLocked(s, d, uri, langID)
+		})
 		start := s.client == nil && s.state != "starting"
 		a.lang.mu.Unlock()
 		if start {
@@ -498,32 +656,70 @@ func (a *App) OpenDocument(wt core.ID, path, text string) {
 		}
 		return
 	}
+	a.openLocked(s, d, uri, langID)
 	a.lang.mu.Unlock()
-	a.background(send)
+}
+
+func (a *App) openLocked(s *langSession, d *langDoc, uri, langID string) {
+	c := s.client
+	if c == nil || s.docs[uri] != d {
+		return
+	}
+	version, text := d.version, d.text
+	a.sendLocked(s, d, func() { _ = c.DidOpen(uri, langID, version, text) })
+}
+
+func (a *App) changeLocked(s *langSession, d *langDoc, uri string) {
+	c := s.client
+	if c == nil || !s.ready {
+		return
+	}
+	version, text := d.version, d.text
+	a.sendLocked(s, d, func() { _ = c.DidChange(uri, version, []lsp.ContentChange{{Text: text}}) })
+}
+
+func (a *App) sendLocked(s *langSession, d *langDoc, send func()) {
+	prev, done := s.sent, make(chan struct{})
+	s.sent = done
+	if d != nil {
+		d.sent = done
+	}
+	a.background(func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		send()
+	})
+}
+
+func waitSent(sent <-chan struct{}) {
+	if sent != nil {
+		<-sent
+	}
 }
 
 func (a *App) ChangeDocument(wt core.ID, path, text string) {
-	s, d, c, uri := a.docOf(wt, path)
+	s, d, _, uri := a.docOf(wt, path)
 	if s == nil || d == nil {
 		return
 	}
 	a.lang.mu.Lock()
+	defer a.lang.mu.Unlock()
 	d.version++
 	d.text, d.lines = text, strings.Split(text, "\n")
-	version := d.version
 	s.lastUse = a.now()
-	a.lang.mu.Unlock()
-	if c != nil {
-		a.background(func() { _ = c.DidChange(uri, version, []lsp.ContentChange{{Text: text}}) })
-	}
+	a.changeLocked(s, d, uri)
 }
 
 func (a *App) SavedDocument(wt core.ID, path string) {
-	_, d, c, uri := a.docOf(wt, path)
+	s, d, c, uri := a.docOf(wt, path)
 	if d == nil || c == nil {
 		return
 	}
-	a.background(func() { _ = c.DidSave(uri, nil) })
+	a.lang.mu.Lock()
+	defer a.lang.mu.Unlock()
+	a.sendLocked(s, nil, func() { _ = c.DidSave(uri, nil) })
 }
 
 func (a *App) CloseDocument(wt core.ID, path string) {
@@ -539,10 +735,10 @@ func (a *App) CloseDocument(wt core.ID, path string) {
 		return
 	}
 	delete(s.docs, uri)
-	a.lang.mu.Unlock()
 	if c != nil {
-		a.background(func() { _ = c.DidClose(uri) })
+		a.sendLocked(s, nil, func() { _ = c.DidClose(uri) })
 	}
+	a.lang.mu.Unlock()
 }
 
 func (a *App) docOf(wt core.ID, path string) (*langSession, *langDoc, *lsp.Client, string) {
@@ -558,7 +754,7 @@ func (a *App) docOf(wt core.ID, path string) (*langSession, *langDoc, *lsp.Clien
 	uri := lsp.URI(full)
 	a.lang.mu.Lock()
 	defer a.lang.mu.Unlock()
-	s, ok := a.lang.sessions[sessionKey(sp.ID, l.ID)]
+	s, ok := a.lang.sessions[sessionKey(sp.ID, lang.ServerGroup(l))]
 	if !ok {
 		return nil, nil, nil, uri
 	}
@@ -598,8 +794,9 @@ func (a *App) Navigate(kind lang.Kind, wt core.ID, path string, line, col int) i
 		a.lang.mu.Unlock()
 		return id
 	}
-	pos := d.position(line, col)
+	pos, sent := d.position(line, col), d.sent
 	a.background(func() {
+		waitSent(sent)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		var locs []lsp.Location
@@ -804,8 +1001,9 @@ func (a *App) SelectionLadder(wt core.ID, path string, version uint64, line, col
 		return nil, false
 	}
 	pos := d.position(line, col)
-	lines := d.lines
+	lines, sent := d.lines, d.sent
 	a.background(func() {
+		waitSent(sent)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		ranges, err := c.SelectionRange(ctx, uri, []lsp.Position{pos})
@@ -858,8 +1056,9 @@ func (a *App) SemanticSpans(wt core.ID, path string, version uint64) ([][]highli
 		a.lang.mu.Unlock()
 		return nil, false
 	}
-	lines := d.lines
+	lines, sent := d.lines, d.sent
 	a.background(func() {
+		waitSent(sent)
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		toks, err := c.SemanticTokensFull(ctx, uri)
@@ -965,8 +1164,9 @@ func (a *App) Arrows(wt core.ID, path string, version uint64) (map[int]lang.Arro
 	}
 	l := lang.ForPath(path)
 	upwards := l.Server.Capabilities().ImplementationUpwards
-	lines := d.lines
+	lines, sent := d.lines, d.sent
 	a.background(func() {
+		waitSent(sent)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		syms, err := c.DocumentSymbol(ctx, uri)
@@ -1016,8 +1216,14 @@ func (a *App) RestartServer(wt core.ID, path string) {
 	}
 	a.lang.mu.Lock()
 	s := a.sessionLocked(sp, l)
+	a.lang.mu.Unlock()
+	a.reopen(s)
+}
+
+func (a *App) reopen(s *langSession) {
+	a.lang.mu.Lock()
 	docs := s.docs
-	s.docs = map[string]*langDoc{}
+	s.docs, s.pending = map[string]*langDoc{}, nil
 	a.lang.mu.Unlock()
 	for uri, d := range docs {
 		a.OpenDocument(d.wt, d.path, d.text)
@@ -1038,11 +1244,15 @@ func (a *App) stopSession(wt core.ID, path, state string) {
 		return
 	}
 	a.lang.mu.Lock()
-	s, ok := a.lang.sessions[sessionKey(sp.ID, l.ID)]
-	if !ok {
-		a.lang.mu.Unlock()
-		return
+	s, ok := a.lang.sessions[sessionKey(sp.ID, lang.ServerGroup(l))]
+	a.lang.mu.Unlock()
+	if ok {
+		a.stopLangSession(s, state)
 	}
+}
+
+func (a *App) stopLangSession(s *langSession, state string) {
+	a.lang.mu.Lock()
 	c := s.client
 	s.client, s.ready, s.state, s.detail = nil, false, state, ""
 	if s.cancel != nil {
@@ -1070,10 +1280,7 @@ func (a *App) tickLang(now time.Time) {
 	}
 	a.lang.mu.Unlock()
 	for _, s := range idle {
-		for id := range s.folders {
-			a.stopSession(id, "x.go", "stopped")
-			break
-		}
+		a.stopLangSession(s, "stopped")
 	}
 }
 

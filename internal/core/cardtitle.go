@@ -412,7 +412,41 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindRewriteCommits:
 		cl = n("rewrite", "commits", "commits in %d places")
 	case KindUpdatePR:
-		cl = n("update", "a "+w.PR(), "%d "+w.PRs())
+		switch it.Param(GitParamAction) {
+		case PRWordClose:
+			cl = n("close", "a "+w.PR(), "%d "+w.PRs())
+		case PRWordReopen:
+			cl = n("reopen", "a "+w.PR(), "%d "+w.PRs())
+		case PRWordEdit:
+			cl = n("edit", "a "+w.PR(), "%d "+w.PRs())
+		default:
+			cl = n("update", "a "+w.PR(), "%d "+w.PRs())
+		}
+		cl.asWhom = true
+	case KindUpdateIssue:
+		switch it.Param(GitParamAction) {
+		case IssueWordClose:
+			cl = n("close", "an issue", "%d issues")
+		case IssueWordReopen:
+			cl = n("reopen", "an issue", "%d issues")
+		case IssueWordEdit:
+			cl = n("edit", "an issue", "%d issues")
+		default:
+			cl = n("change", "an issue", "%d issues")
+		}
+		cl.asWhom = true
+	case KindOpenIssue:
+		cl = n("open", "an issue", "%d issues")
+		cl.asWhom = true
+	case KindRunCI:
+		switch it.Param(GitParamAction) {
+		case CIWordCancel:
+			cl = n("cancel", "a "+w.CIRun(), "%d "+w.CIRun()+"s")
+		case CIWordRunWorkflow:
+			cl = n("run", "a "+w.CIWorkflow(), "%d "+w.CIWorkflow()+"s")
+		default:
+			cl = n("re-run", "CI", "%d "+w.CIRun()+"s")
+		}
 		cl.asWhom = true
 	case KindOpenTab:
 		cl = n("open", "a tab", "%d tabs")
@@ -537,6 +571,12 @@ func (k ApprovalKind) Word() string {
 		return "Rewrite"
 	case KindUpdatePR:
 		return "Update PR"
+	case KindRunCI:
+		return "CI"
+	case KindUpdateIssue:
+		return "Issue"
+	case KindOpenIssue:
+		return "New issue"
 	case KindOpenTab:
 		return "Open tab"
 	case KindInterrupt:

@@ -251,13 +251,14 @@ func (v *AgentsView) updateOrder(u *WindowView, gtx layout.Context) {
 		v.holdUntil = gtx.Now.Add(agentsHoldRelease)
 	}
 	hidden := u.State().Sidebar.AgentsHideSaid
-	if v.order == nil || sortNow != v.orderSort || hidden != v.said.hidden || !gtx.Now.Before(v.holdUntil) {
+	if v.order == nil || sortNow != v.orderSort || hidden != v.said.hidden || v.hide.stale(u.State().Sidebar) || !gtx.Now.Before(v.holdUntil) {
 		v.order, v.orderSort = fresh, sortNow
 		v.said.take(u)
+		v.hide.take(u)
 		return
 	}
 	v.order = HeldOrder(v.order, fresh)
-	if !slices.Equal(v.order, fresh) || v.said.stale(u) {
+	if !slices.Equal(v.order, fresh) || v.said.stale(u) || v.hide.behind(u) {
 		u.WakeAt(v.holdUntil)
 	}
 }

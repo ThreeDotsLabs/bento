@@ -73,11 +73,43 @@ func fixSetting(fx repocheck.Fix, sb core.Sandbox) *fixOut {
 	case repocheck.FixFreeze:
 		return &fixOut{Key: "tools." + fx.Tool, Value: fx.Spec, Label: "Tool: " + fx.Tool + " " + fx.Spec + " from mise's registry (propose_tools freezes its files)"}
 	case repocheck.FixAddPackage:
-		return &fixOut{Key: "packages", Value: append(slices.Clone(sb.Packages), fx.Tool), Label: "Debian package: " + fx.Tool}
+		adds := append([]string{fx.Tool}, fx.Also...)
+		return &fixOut{Key: "packages", Value: append(slices.Clone(sb.Packages), adds...), Label: "Debian package: " + strings.Join(adds, ", ")}
 	case repocheck.FixOwnTool:
 		return &fixOut{Key: "tools." + fx.Tool, Label: "Add as Your Own… (propose_tools with source): " + fx.Why}
 	}
 	return nil
+}
+
+type languageOut struct {
+	Language    string       `json:"language"`
+	FoundFrom   []string     `json:"found_from"`
+	Tools       string       `json:"tools,omitempty"`
+	Caches      string       `json:"caches,omitempty"`
+	BuiltInside string       `json:"built_inside,omitempty"`
+	Missing     []findingOut `json:"missing,omitempty"`
+}
+
+func languagesOut(files repocheck.Files, sb core.Sandbox, findings []repocheck.Finding) []languageOut {
+	out := []languageOut{}
+	for _, x := range repocheck.LanguagesOf(files, sb, findings) {
+		l := languageOut{Language: x.Language.Name, FoundFrom: x.From}
+		for _, ln := range repocheck.Lines(x, sb, func(_, spec string) string { return spec }) {
+			switch {
+			case ln.Finding != nil:
+				f := *ln.Finding
+				l.Missing = append(l.Missing, findingOut{Finding: f.Text, Why: f.Help, File: f.File, Fix: fixSetting(f.Fix, sb)})
+			case ln.Label == repocheck.LineCaches:
+				l.Caches = ln.Text
+			case ln.Label == repocheck.LineBuilt:
+				l.BuiltInside = ln.Text
+			default:
+				l.Tools = ln.Text
+			}
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 type folderOut struct {
@@ -91,6 +123,7 @@ type folderOut struct {
 	TeamSettings map[string]string `json:"team_settings"`
 	CheckedFor   string            `json:"checked_for,omitempty"`
 	Check        []findingOut      `json:"check"`
+	Languages    []languageOut     `json:"languages"`
 	Scripts      []string          `json:"scripts,omitempty"`
 	Note         string            `json:"note,omitempty"`
 }
@@ -121,7 +154,7 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	if linkErr != nil {
 		return nil, linkErr
 	}
-	out := folderOut{Path: typed, TeamSettings: map[string]string{}, Check: []findingOut{}}
+	out := folderOut{Path: typed, TeamSettings: map[string]string{}, Check: []findingOut{}, Languages: []languageOut{}}
 	dir := filepath.Clean(expandPath(a.Files, typed))
 	if isLink(typed) {
 		out.Link, out.CloneTo, out.Path = typed, dest, dest
@@ -182,9 +215,12 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 		sb.Network = core.NetNoLocal
 	}
 	out.CheckedFor = runsWord(sb.Type)
-	for _, f := range repocheck.Check(a.RepoFiles(r.Root), sb) {
+	files := a.RepoFiles(r.Root)
+	findings := repocheck.Check(files, sb)
+	for _, f := range findings {
 		out.Check = append(out.Check, findingOut{Finding: f.Text, Why: f.Help, File: f.File, OK: f.OK, Fix: fixSetting(f.Fix, sb)})
 	}
+	out.Languages = languagesOut(files, sb, findings)
 	return out, nil
 }
 
@@ -210,6 +246,8 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 		return nil, errors.New("folder is the folder (~/src/shop) or a git link to add")
 	case !ok:
 		return nil, fmt.Errorf("runs is one of %s, not %q", strings.Join(concierge.RunsWords, ", "), args.Runs)
+	case !sandbox.OnThisOS(runsType):
+		return nil, errors.New(sandbox.MacOnlyWords + ": this computer runs " + sandbox.OSName() + "; use on_your_mac, docker or private_vm")
 	case why == "":
 		return nil, errors.New("why is required: the user's words, shown on the card")
 	}
@@ -243,9 +281,9 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 		r, err := a.Worktrees.Inspect(dir)
 		switch {
 		case errors.Is(err, worktree.ErrMissing):
-			return nil, errors.New(core.FolderMissing(typed))
+			return nil, folderMissing(typed)
 		case errors.Is(err, worktree.ErrNotFolder):
-			return nil, errors.New(core.FolderIsFile(typed))
+			return nil, folderIsFile(typed)
 		case err != nil:
 			return nil, err
 		}
@@ -370,10 +408,12 @@ func (a *App) describeProposedSpace(now time.Time, card core.ApprovalCard, it co
 	switch {
 	case !ok:
 		problem = "how its agents run is one of " + strings.Join(concierge.RunsWords, ", ")
+	case !sandbox.OnThisOS(runs):
+		problem = sandbox.MacOnlyWords + ": pick another way to run"
 	case runs == core.SandboxVM && !a.State.Settings.Beta(core.BetaPrivateVM):
-		problem = "Private VM is a Beta that is off: turn it on in Settings › Beta, or pick another card"
+		problem = "Private VM is a Beta that is off: turn it on in Settings › Beta, or pick another way to run"
 	case runs != core.SandboxNone && seen.detected && !seen.det.Runs(runs, seen.settings.Engine):
-		problem = runs.Name() + " doesn't run on this Mac now: start it in Settings › Sandboxing, or pick another card"
+		problem = runs.Name() + " doesn't run on this Mac now: start it in Settings › Sandboxing, or pick another way to run"
 	}
 	params := map[string]string{}
 	if ok && runs != f.Sandbox.Type {
@@ -478,10 +518,10 @@ func (a *App) executeProposedSpace(now time.Time, it core.ApprovalItem, done row
 		a.post(func() {
 			switch {
 			case errors.Is(err, worktree.ErrMissing):
-				done.onErr(errors.New(core.FolderMissing(pick.Folder)))
+				done.onErr(folderMissing(pick.Folder))
 				return
 			case errors.Is(err, worktree.ErrNotFolder):
-				done.onErr(errors.New(core.FolderIsFile(pick.Folder)))
+				done.onErr(folderIsFile(pick.Folder))
 				return
 			case err != nil:
 				done.onErr(err)

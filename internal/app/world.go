@@ -11,6 +11,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
@@ -20,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/github"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/outside"
 	"github.com/ThreeDotsLabs/bento/internal/usage"
 	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
@@ -33,36 +35,43 @@ type World struct {
 	GitHub GitHubConfig
 	Forges ForgeConfig
 
-	StartTerminal   TerminalStarter
-	Agents          agents.Runner
-	StartCodex      func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
-	StartController func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
-	NewEmulator     NewEmulator
-	MemoryPressure  func() string
-	KeepAwake       int
-	ExtraEnv        []string
-	UserSettings    string
-	OldHookFiles    []string
-	TypedHelper     string
-	Shell           string
-	AdoptEnv        func(env []string)
-	ContinueGrace   time.Duration
-	SessionExists   func(kind core.AgentKind, sessionID string) bool
-	StopProgram     func(pid int) error
-	PickedProgram   func(word string) string
-	FindProgram     func(word string) string
-	AgentProgram    func(command string) string
-	CheckClaude     func(command string) agent.CheckResult
-	ChannelBinary   string
-	SelfBinary      string
-	ManagedMCPPath  string
-	ClaudeConfig    string
-	Accounts        AccountsConfig
-	MCPServers      MCPConfig
-	Sandbox         SandboxConfig
-	Usage           usage.Source
-	Docker          compose.Docker
-	Programs        Programs
+	StartTerminal      TerminalStarter
+	Agents             agents.Runner
+	StartCodex         func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
+	StartController    func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
+	ListOpencodeModels func(context.Context, agent.Launch, time.Duration) ([]agent.OpencodeModel, error)
+	NewEmulator        NewEmulator
+	MemoryPressure     func() string
+	KeepAwake          int
+	ExtraEnv           []string
+	UserSettings       string
+	OldHookFiles       []string
+	TypedHelper        string
+	Shell              string
+	AdoptEnv           func(env []string)
+	TypedOpencodeWait  time.Duration
+	ContinueGrace      time.Duration
+	SessionExists      func(kind core.AgentKind, sessionID string) bool
+	StopProgram        func(pid int) error
+	PickedProgram      func(word string) string
+	FindProgram        func(word string) string
+	AgentProgram       func(command string) string
+	CheckClaude        func(command string) agent.CheckResult
+	ChannelBinary      string
+	SelfBinary         string
+	ManagedMCPPath     string
+	ClaudeConfig       string
+	Accounts           AccountsConfig
+	MCPServers         MCPConfig
+	Sandbox            SandboxConfig
+	Usage              usage.Source
+	AccountUsage       usage.AccountSource
+	OutsideReaders     []outside.Source
+	Docker             compose.Docker
+	Programs           Programs
+
+	Analytics      *analytics.Recorder
+	AnalyticsOffBy string
 
 	Player               notify.Player
 	Toaster              notify.Toaster
@@ -73,6 +82,9 @@ type World struct {
 	DockBounce           func()
 	OpenFile             func(path string) error
 	OpenTarget           func(target string) error
+	DefaultApp           func(target string) string
+	FileManager          string
+	ShowInFinder         func(path string)
 	Trash                Trasher
 	FetchImage           func(url, token string) ([]byte, error)
 	DrawDiagram          func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error)

@@ -150,6 +150,13 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 		}
 	}
 	defer signal()
+	if s, ok := w.driver.(suspender); ok && s.Suspended() {
+		// Nothing presented would be seen, and a present can wait for
+		// the compositor until the window is back: the frame only routes
+		// input (bento).
+		w.catchFrame(func() { w.queue.Frame(frame) })
+		return nil
+	}
 	for {
 		if w.gpu == nil && !w.nocontext {
 			var err error
@@ -229,6 +236,11 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 		return err
 	}
 }
+
+// suspender is a driver whose frame in flight may be one not to present:
+// on Wayland, the window is out of sight, and a present there can wait
+// for the compositor until it is back (bento, os_wayland.go).
+type suspender interface{ Suspended() bool }
 
 // catchFrame runs f, a step of drawing a frame, and reports whether it
 // panicked; the panic went to FramePanic. Without FramePanic it panics.

@@ -14,20 +14,22 @@ type SpaceItem struct {
 }
 
 type SetRow struct {
-	Key     string
-	Keys    []string
-	Id      string
-	Label   string
-	Control layout.Widget
-	Help    string
-	LineW   layout.Widget
-	Caution bool
-	More    layout.Widget
-	Grey    string
-	GreyW   layout.Widget
-	NoTag   bool
-	Tag     layout.Widget
-	Indent  bool
+	Key           string
+	Keys          []string
+	Id            string
+	Label         string
+	Control       layout.Widget
+	Help          string
+	LineW         layout.Widget
+	Caution       bool
+	More          layout.Widget
+	Grey          string
+	GreyW         layout.Widget
+	NoTag         bool
+	Tag           layout.Widget
+	ProposalAbove bool
+	KeepLine      bool
+	Indent        bool
 }
 
 const LabelWidth = unit.Dp(176)

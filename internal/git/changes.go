@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -419,7 +420,7 @@ func (r *repo) noIndex(ctx context.Context, path string, opt DiffOptions) (strin
 		return "", err
 	}
 	if code > 1 {
-		return "", fmt.Errorf("git diff --no-index %s: %s", path, strings.TrimSpace(stderr))
+		return "", fmt.Errorf("git diff --no-index %s: %s", path, gitcmd.Said(stderr))
 	}
 	return out, nil
 }

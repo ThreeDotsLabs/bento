@@ -15,12 +15,12 @@ var SpacePageOrder = [...]struct {
 	{SpaceTabOverview, "overview", "Overview"},
 	{SpaceTabAgent, "agent", "Agent"},
 	{SpaceTabSandbox, "sandbox", "Sandbox"},
-	{SpaceTabImage, "image", "Image and tools"},
 	{SpaceTabMCP, "permissions", "Tools and permissions"},
-	{SpaceTabScripts, "runs-on-mac", "Runs on your Mac"},
-	{SpaceTabGitHub, "github", "GitHub"},
-	{SpaceTabReview, "review", "Review"},
 	{SpaceTabWorktrees, "worktrees", "Worktrees"},
+	{SpaceTabReview, "review", "Review"},
+	{SpaceTabGitHub, "github", "GitHub"},
+	{SpaceTabImage, "image", "Image and tools"},
+	{SpaceTabScripts, "runs-on-mac", "Runs on your Mac"},
 }
 
 func SpaceTabName(t SpaceTab) string {

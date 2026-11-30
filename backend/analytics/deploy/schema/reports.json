@@ -1,0 +1,82 @@
+[
+  {
+    "name": "day",
+    "type": "DATE",
+    "description": "the day the server received the report, UTC"
+  },
+  {
+    "name": "received_at",
+    "type": "TIMESTAMP"
+  },
+  {
+    "name": "sent_at",
+    "type": "TIMESTAMP",
+    "description": "the sending computer's clock"
+  },
+  {
+    "name": "install_id",
+    "type": "STRING",
+    "description": "16 random bytes in hex, new when sharing is turned on again"
+  },
+  {
+    "name": "launch_id",
+    "type": "STRING",
+    "description": "random per launch, 16 hex digits"
+  },
+  {
+    "name": "part",
+    "type": "INT64",
+    "description": "the launch's reports: 1, 2, 3..."
+  },
+  {
+    "name": "trigger",
+    "type": "STRING",
+    "description": "TRIGGER_QUIT, TRIGGER_DAILY...; NULL when the version has no format"
+  },
+  {
+    "name": "version",
+    "type": "STRING",
+    "description": "bento's version: 0.15.0"
+  },
+  {
+    "name": "os",
+    "type": "STRING",
+    "description": "OPERATING_SYSTEM_MACOS...; NULL when the version has no format"
+  },
+  {
+    "name": "country",
+    "type": "STRING",
+    "description": "two letters from Cloudflare, NULL when unknown"
+  },
+  {
+    "name": "report",
+    "type": "JSON",
+    "description": "fields 8 to 19 of the report (environment, onboarding, bento_problems, settings_in_use), NULL when none"
+  },
+  {
+    "name": "counters",
+    "type": "RECORD",
+    "mode": "REPEATED",
+    "description": "what happened since the previous report of the launch; zeros are not sent",
+    "fields": [
+      {
+        "name": "actor",
+        "type": "STRING",
+        "description": "you, concierge, agents, bento for by_X fields; NULL for the others"
+      },
+      {
+        "name": "path",
+        "type": "STRING"
+      },
+      {
+        "name": "n",
+        "type": "INT64"
+      }
+    ]
+  },
+  {
+    "name": "raw",
+    "type": "BYTES",
+    "description": "the report as bento sent it, without the fields its format does not name"
+  }
+]

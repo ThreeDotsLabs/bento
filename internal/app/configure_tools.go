@@ -749,7 +749,7 @@ func (a *App) proposeSettings(now time.Time, caller concierge.Caller, t concierg
 		case ch.Secret:
 			note = "a secret: the card has an empty field the user pastes the value into (Keychain); never ask for it in the chat"
 		case strings.HasPrefix(ch.Key, "keymap.shortcuts."):
-			note = "a shortcut always asks: a key the user types, bound to an action that approves, ships or deletes, would act unasked; staged for the user's approval"
+			note = "a shortcut always asks: a key the user types, bound to an action that approves, pushes or deletes, would act unasked; staged for the user's approval"
 		case strings.HasPrefix(ch.Key, core.AccountNameKeyPrefix):
 			note = "a rename always asks: a space's files pick an account by its name; " + ch.Lets + "; staged for the user's approval"
 		case strings.HasPrefix(ch.Key, core.BetaKeyPrefix) && !ch.Looser():
@@ -1137,12 +1137,12 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			if strings.Contains(r.Key, "*") {
 				for k := range appsettings.Values(a.State) {
 					if r2, ok := appsettings.Find(k); ok && r2.Key == r.Key && (want[k] || len(terms) > 0) {
-						take(a.appRowOut(r, k, fresh, filtered), "")
+						take(a.appRowOut(r, k, fresh, filtered), r.Was)
 					}
 				}
 				continue
 			}
-			take(a.appRowOut(r, r.Key, fresh, filtered), "")
+			take(a.appRowOut(r, r.Key, fresh, filtered), r.Was)
 		}
 	} else {
 		sc := a.scopeOf(caller.ID)
@@ -1254,7 +1254,7 @@ func macRowsFitting(terms []string, best int) []string {
 		if strings.Contains(r.Key, "*") {
 			continue
 		}
-		if n := matchWords(terms, r.Key+" "+r.Page+" "+r.Label+" "+r.Help); n == len(terms) && n >= best {
+		if n := matchWords(terms, r.Key+" "+r.Page+" "+r.Was+" "+r.Label+" "+r.Help); n == len(terms) && n >= best {
 			out = append(out, r.Key+" ("+appsettings.Name(r.Key)+")")
 			if len(out) == 3 {
 				break

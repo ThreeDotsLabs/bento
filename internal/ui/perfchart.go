@@ -301,44 +301,62 @@ func (u *UI) chartCard(gtx layout.Context, v *settingsview.PerfView, c perfChart
 		}
 	}
 
-	macro := op.Record(gtx.Ops)
+	row := func(gtx layout.Context, l line, width int) layout.Dimensions {
+		value := layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, l.colour, l.value).Layout)
+		if width > 0 {
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = width, width
+			value = layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, l.colour, l.value).Layout)
+			})
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Dp(8)
+				if l.swatch != (color.NRGBA{}) {
+					kit.FillRoundRect(gtx, image.Pt(sz, sz), l.swatch, gtx.Dp(2))
+				}
+				return layout.Dimensions{Size: image.Pt(sz, sz)}
+			}),
+			kit.Hspace(6),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, l.colour, l.name).Layout),
+			kit.Hspace(12),
+			value,
+		)
+	}
 	cgtx := gtx
 	cgtx.Constraints.Min = image.Point{}
-	dims := layout.UniformInset(8).Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, 0, len(lines))
-		for _, l := range lines {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						sz := gtx.Dp(8)
-						if l.swatch == (color.NRGBA{}) {
-							return layout.Dimensions{Size: image.Pt(sz, sz)}
-						}
-						kit.FillRoundRect(gtx, image.Pt(sz, sz), l.swatch, gtx.Dp(2))
-						return layout.Dimensions{Size: image.Pt(sz, sz)}
-					}),
-					kit.Hspace(6),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, l.colour, l.name).Layout),
-					kit.Hspace(12),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.E.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, l.colour, l.value).Layout)
-					}),
-				)
-			}))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+	width := 0
+	measure := op.Record(gtx.Ops)
+	for _, l := range lines {
+		width = max(width, row(cgtx, l, 0).Size.X)
+	}
+	measure.Stop()
+
+	macro := op.Record(gtx.Ops)
+	dims := kit.LabelledBox("perf:card", func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(8).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, len(lines))
+			for _, l := range lines {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return row(gtx, l, width)
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
+	})(cgtx)
 	call := macro.Stop()
 	pos := image.Pt(int(v.HoverPos.X)+14, 4)
 	if pos.X+dims.Size.X > size.X {
 		pos.X = max(0, int(v.HoverPos.X)-dims.Size.X-8)
 	}
+	over := op.Record(gtx.Ops)
 	off := op.Offset(pos).Push(gtx.Ops)
 	rr := clip.RRect{Rect: image.Rectangle{Max: dims.Size}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
 	kit.FillRoundRect(gtx, dims.Size, theme.Popup, gtx.Dp(theme.Radius))
 	u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, theme.BorderLight)
 	call.Add(gtx.Ops)
 	off.Pop()
+	op.Defer(gtx.Ops, over.Stop())
 }
 
 func (u *UI) drawLabel(gtx layout.Context, font font.Font, colour color.NRGBA, text string, at func(size image.Point) image.Point) {

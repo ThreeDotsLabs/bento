@@ -184,6 +184,7 @@ const (
 
 const (
 	spaceArg       = "Space id or name, from list_spaces."
+	repoArg        = "Instead of space: a repository outside the user's spaces, by its link (https://gitlab.com/group/project, https://github.com/owner/name) or owner/name on GitHub. It acts there on the host with the user's sign-in, on your card; no clone is needed."
 	otherSpaceWork = "Work in another of the user's spaces (another repository) goes the same way: pass that space, and an agent starts there. It is that space's own agent: its sandbox and sign-ins, a new conversation, none of your permissions. It gets only your prompt, so the prompt says what changed here and where to read it (the branch, the commit, the pull request's link). This is how a change in another space is committed, pushed and opened as a pull request: you commit only in your own space. For a space you don't know or a repository that is no space yet, pass its name or owner/name: the user gets the request on your card and you are told only that it was sent."
 	worktreeArg    = "Worktree id, or \"space/branch\"."
 	gitWorktreeArg = "The worktree it acts in, as list_worktrees names it (\"space/branch\" or its id); omit for your own. Another worktree of your space goes on your card marked \"not its worktree\", and is refused while that worktree's own agent has a card open: send it what you need with send_prompts, or wait. You, the Concierge, always name it. Another space's code is made by an agent there."
@@ -310,15 +311,16 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "arrange", Title: "Arrange the window", Tier: Free,
-		Description: "Use this when the user asks to arrange what they see, at once and without a card, as focus shows something: move a tab in its strip (move_tab: tab or agent, to its new place from 1), move a space in the Spaces list (move_space: space, to), split a pane's place with a new shell beside it (split: tab or agent, dir right or down, as Split Right / Split Down), or zoom a split tab to its active pane and back (zoom: tab or agent). " +
+		Description: "Use this when the user asks to arrange what they see, at once and without a card, as focus shows something: move a tab in its strip (move_tab: tab or agent, to its new place from 1), move a space in the Spaces list (move_space: space, to), move a worktree among the worktrees beside it in its space, those made from the same worktree, main staying first (move_worktree: worktree, to), split a pane's place with a new shell beside it (split: tab or agent, dir right or down, as Split Right / Split Down), or zoom a split tab to its active pane and back (zoom: tab or agent). " +
 			"It changes only the window, never what runs. Do not use to open an agent (open_tabs, on a card), to close a pane or a tab (close_tabs), or to show something (focus).",
 		Schema: object(map[string]any{
-			"action": enum("What to arrange.", "move_tab", "move_space", "split", "zoom"),
-			"tab":    str("A tab, by its id; or agent."),
-			"agent":  str(agentArg + " Its tab."),
-			"space":  str(spaceArg),
-			"to":     integer("move_tab, move_space: the new place, 1 for the first."),
-			"dir":    enum("split: where the new shell goes.", "right", "down"),
+			"action":   enum("What to arrange.", "move_tab", "move_space", "move_worktree", "split", "zoom"),
+			"tab":      str("A tab, by its id; or agent."),
+			"agent":    str(agentArg + " Its tab."),
+			"space":    str(spaceArg),
+			"worktree": str(worktreeArg),
+			"to":       integer("move_tab, move_space, move_worktree: the new place, 1 for the first (a top-level worktree's 1 is its space's main, which stays first)."),
+			"dir":      enum("split: where the new shell goes.", "right", "down"),
 		}, "action"),
 	},
 	{
@@ -436,7 +438,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "send_pull_request", Title: "Send a pull request to its agent", Git: true, Tier: Ask, Kind: core.KindSendPrompt, ForAgents: true,
-		Description: "Use this when the user asks to send an agent what a pull request (a merge request on GitLab) needs (its failed checks, conflicts, new reviews), as their Send to Agent… does: stages one row on your card, \"Send #1378 to claude in <worktree>\" (!1378 on GitLab), with an item per failed check (the host's one-line why, its link, where its logs are), per conflict with the base, and per review thread and comment since the user last looked, each ticked, and the text bento makes of them: the same text the user's own field would hold. The text is facts only, never what to do with them; the agent decides. It goes to agent, else to the one the user's Send would name (the agent the user last sent to in that worktree, else the agent that shipped the pull request, else the newest in its worktree), typed when its turn ends unless when is now. Nothing is typed until the user approves the card; they may untick items first. The answer names each item: leave_out takes items out by those names. Refused with why when the pull request needs nothing (its checks pass and nobody wrote since the user looked), when its worktree has no agent that runs, or when it has no worktree here. Do not use for any other prompt (send_prompts) or to answer on GitHub or GitLab (comment).",
+		Description: "Use this when the user asks to send an agent what a pull request (a merge request on GitLab) needs (its failed checks, conflicts, new reviews), as their Send to Agent… does: stages one row on your card, \"Send #1378 to claude in <worktree>\" (!1378 on GitLab), with an item per failed check (the host's one-line why, its link, where its logs are), per conflict with the base, and per review thread and comment since the user last looked, each ticked, and the text bento makes of them: the same text the user's own field would hold. The text is facts only, never what to do with them; the agent decides. It goes to agent, else to the one the user's Send would name (the agent the user last sent to in that worktree, else the agent whose card opened the pull request, else the newest in its worktree), typed when its turn ends unless when is now. Nothing is typed until the user approves the card; they may untick items first. The answer names each item: leave_out takes items out by those names. Refused with why when the pull request needs nothing (its checks pass and nobody wrote since the user looked), when its worktree has no agent that runs, or when it has no worktree here. Do not use for any other prompt (send_prompts) or to answer on GitHub or GitLab (comment).",
 		Schema: withRef(object(map[string]any{
 			"worktree":  str(worktreeArg + " The worktree of the pull request's branch; omit when you pass number."),
 			"space":     str(spaceArg + " Only to narrow number to one space; omit, and bento looks in every space."),
@@ -490,7 +492,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "open_tabs", Title: "Open tabs", Tier: Ask, Kind: core.KindOpenTab, ForAgents: true,
-		Description: "Use this when the user asks for a tab to be opened: a shell in a worktree or a folder of it (what shell, as New Shell Tab), optionally with a command typed at its prompt and not run, so the user reads it and presses Return; an agent in a worktree, beside the one there, of another kind (agent, as New Agent Tab with…) or in another sandbox (sandbox, as New Agent Tab in…), in a new conversation with nothing typed; or a closed tab from Recent Tabs (what recent, as Reopen Closed Tab: an agent resumes its conversation). It goes on your card; nothing opens until the user approves it, in the background unless open is true. " +
+		Description: "Use this when the user asks for a tab to be opened: a shell in a worktree or a folder of it (what shell, as New Shell Tab), optionally with a command typed at its prompt and not run, so the user reads it and presses Return; an agent in a worktree, beside the one there, of another kind (agent, as New Agent Tab with…) or in another sandbox (sandbox, as New Agent Tab in…), in a new conversation with nothing typed; a fork of an agent's conversation (fork, as its menu's Fork Conversation: a copy of the whole conversation in a new tab right after its own, the same agent, nothing typed, the agent staying as it is; yours with fork me, to try a second way beside the first); or a closed tab from Recent Tabs (what recent, as Reopen Closed Tab: an agent resumes its conversation). It goes on your card; nothing opens until the user approves it, in the background unless open is true. " +
 			"A shell runs on the user's Mac, as them, outside every sandbox: the card says so, and its command never runs by itself. An agent in a sandbox looser than its space's is marked on the card. Do not use for an agent with a task (create_worktrees, or send_prompts to one that is there), to run a command (run_on_mac runs the named ones), or to arrange tabs (the user's).",
 		Schema: items("Tabs to open.", withRef(object(map[string]any{
 			"what":     enum("shell, agent, or recent (a closed tab of Recent Tabs, by recent).", core.TabShell, core.TabAgent, core.TabRecent),
@@ -500,6 +502,7 @@ var Catalog = []Tool{
 			"agent":    str("agent: the program, as New Agent Tab with… lists it (codex, claude, or a type of the user's); omit for the space's."),
 			"sandbox":  enum("agent: where it runs instead of the space's sandbox, as New Agent Tab in…: none (on the Mac, as the user), mac, docker, vm.", "none", "mac", "docker", "vm"),
 			"recent":   str("recent: the closed tab, by its id or title, as restore lists it."),
+			"fork":     str("agent: the agent whose conversation the new tab forks, as Fork Conversation does: " + agentArg + " Or me, for yourself. It opens in that agent's worktree once its turn ends (yours: end your turn after approval); omit worktree, agent and sandbox."),
 			"open":     boolean("true: the user's view goes to the tab once it opens, because they asked to see it; omit to open it in the background."),
 			"why":      str("Why, in one sentence the user reads on the card."),
 		}, "what"))),
@@ -516,7 +519,7 @@ var Catalog = []Tool{
 	{
 		Name: "sleep_agents", Title: "Put agents to sleep or wake them", Tier: Free,
 		Description: "Use this when the user asks to put agents to sleep, to free their Mac's memory, or to wake them, at once and without a card, as the agent menu's Put to Sleep and Wake Up do: an asleep agent's process ends, its sandbox's container with it, its tab keeps its last screen, and its conversation resumes when it wakes; anything sent to it (a key typed into its tab, a prompt) wakes it. " +
-			"bento puts an agent to sleep by itself once it idled off screen for the setting agents.sleep_after (Settings › General, Never turns it off), only while more agents run than the Mac keeps awake (a third of its memory in GB, at least 4) or macOS says memory is short, and a launch leaves such agents asleep. An agent that works, waits for an answer, left commands, shells or subagents running, has a /loop or a cron scheduled, or holds text typed and not sent can't sleep: the answer says why. Do not use to stop a turn (interrupt_agents), to restart an agent (restart_agents) or to close it (kill_agents).",
+			"bento puts an agent to sleep by itself once it idled off screen for the setting agents.sleep_after (Settings › Agents, Never turns it off), only while more agents run than the Mac keeps awake (a third of its memory in GB, at least 4) or macOS says memory is short, and a launch leaves such agents asleep. An agent that works, waits for an answer, left commands, shells or subagents running, has a /loop or a cron scheduled, or holds text typed and not sent can't sleep: the answer says why. Do not use to stop a turn (interrupt_agents), to restart an agent (restart_agents) or to close it (kill_agents).",
 		Schema: object(map[string]any{
 			"action": enum("sleep (the default) or wake.", "sleep", "wake"),
 			"agents": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "The agents, by id or tab name (list_agents)."},
@@ -573,11 +576,12 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "comment", Title: "Comment on GitHub or GitLab", Git: true, Tier: Ask, Kind: core.KindComment, ForAgents: true, Hands: true,
-		Description: "Use this when the user asks to post on GitHub or GitLab as them, every kind in one call, on one card: a new comment on a pull request (a merge request on GitLab) or an issue (number and body); a reply in a review thread (thread, from get_pull_request; resolve to resolve it); a reply to a top-level comment, which quotes it (reply_to: a comment id from get_pull_request's conversation or get_issue's comments); or inline comments on a pull request posted as one review (review: its event and comments, body its summary). The user sees each item as a row, edits its text, unticks what should not go, and approves; nothing is posted before, and nothing posted as the user ever goes without the card. Then call request_approval. A reply a push answers (\"Fixed in <sha>\") is a step of your list below the push: <sha> becomes the commit it pushed, and it runs only after the push did. A post on the pull request your card's open_pr step opens (a review explaining its changes, say) goes on the same card: on: open_pr in place of number; it runs after that step, on the number it opened, and as the pull request is yours, a review of it is event COMMENT. Do not use to send an agent a pull request's reviews (send_pull_request) or to mark them read (mark).",
+		Description: "Use this when the user asks to post on GitHub or GitLab as them, every kind in one call, on one card: a new comment on a pull request (a merge request on GitLab) or an issue (number and body); a reply in a review thread (thread, from get_pull_request; resolve to resolve it); a reply to a top-level comment, which quotes it (reply_to: a comment id from get_pull_request's conversation or get_issue's comments); or inline comments on a pull request posted as one review (review: its event and comments, body its summary). The user sees each item as a row, edits its text, unticks what should not go, and approves; nothing is posted before, and nothing posted as the user ever goes without the card. Then call request_approval. A reply a push answers (\"Fixed in <sha>\") is a step of your list below the push: <sha> becomes the commit it pushed, and it runs only after the push did. A post on the pull request your card's open_pr step opens (a review explaining its changes, say) goes on the same card: on: open_pr in place of number; it runs after that step, on the number it opened, and as the pull request is yours, a review of it is event COMMENT. A comment on the issue your card's open_issue row opens: on: open_issue, the same way. Do not use to send an agent a pull request's reviews (send_pull_request) or to mark them read (mark).",
 		Schema: items("What to post.", withRef(object(map[string]any{
 			"space":       str(spaceArg + " Its repository is where it posts. Or the owner/name a choose_space or start_work row on your card stages: the post then waits for that row."),
+			"repo":        str(repoArg),
 			"number":      integer("Pull request or issue number; or on."),
-			"on":          enum("open_pr: the pull request your card's open_pr step opens, in place of number.", "open_pr"),
+			"on":          enum("open_pr: the pull request your card's open_pr step opens; open_issue: the issue your card's open_issue row opens; in place of number.", "open_pr", "open_issue"),
 			"body":        str("The text (Markdown); a review's summary, which may be empty."),
 			"thread":      str("A review thread's id, from get_pull_request: the text is a reply in it."),
 			"resolve":     boolean("Resolve the thread after replying."),
@@ -594,7 +598,7 @@ var Catalog = []Tool{
 					"attachments": attachmentsArg,
 				}, "path", "line", "body")},
 			}, "event"),
-		}, "space"))),
+		}))),
 	},
 	{
 		Name: "move_changes", Title: "Move changes to another worktree", Git: true, Tier: Ask, Kind: core.KindMoveChanges, ForAgents: true, Hands: true,
@@ -647,9 +651,10 @@ var Catalog = []Tool{
 		Name: "move_to_account", Title: "Move agents to another account", Tier: AlwaysAsk, Kind: core.KindMoveAccount, ForAgents: true,
 		Description: "Use this when the user asks to move agents to another account, as one click in their usage popup does: at once when no restart is needed (plan to plan, API key to API key), else it restarts with its conversation resumed, after its turn. The account decides who pays, so it always waits on the user's approval card; with cancel, a move waiting for a turn is called off. Then call request_approval. Do not use for the account new agents start with: that is a setting, a space's account or bento's default for new agents, default_account.<agent> (get_settings)." + batchNote,
 		Schema: items("Moves.", withRef(object(map[string]any{
-			"agent":   str(agentArg + " Omit for yourself."),
-			"account": str("The account's name or id, from list_accounts."),
-			"cancel":  boolean("true: call off a move waiting for the agent's turn instead (a click on the account it moves to, in the usage popup); account is then not used."),
+			"agent":    str(agentArg + " Omit for yourself."),
+			"account":  str("The account's name or id, from list_accounts. An OpenCode agent runs each provider's models on an account of its own: the account says which provider's move; terminal-opencode is OpenCode's own sign-in, with provider."),
+			"provider": enum("For an OpenCode agent moving to its own sign-in (terminal-opencode): whose models.", "anthropic", "openai"),
+			"cancel":   boolean("true: call off a move waiting for the agent's turn instead (a click on the account it moves to, in the usage popup); account is then not used."),
 		}))),
 	},
 	{
@@ -657,6 +662,7 @@ var Catalog = []Tool{
 		Description: "Use this when the user asks to merge a pull request (a merge request on GitLab) and the ones below it in its stack (GitHub's only), or with auto_merge: off to disable its auto-merge, as Disable Auto-Merge on its Ship tab or PR tab does. With when, it is a step of your worktree's list (or of the one worktree names): the merge of its pull request, open or opened by an open_pr step above it (number optional), when ready (auto-merge) or now (bypassing the base's rules, only when the user can). The user always confirms, on the host's merge box: where it stands, what lands on the base, the commit written there (the host's text for the method, which they may edit) and the method. The merge is pinned to the head the card showed: a push since is refused, not merged. Do not use to bring a branch up to date (update_worktree, or update_pull_request's update_branch).",
 		Schema: withRef(object(map[string]any{
 			"space":      str(spaceArg),
+			"repo":       str(repoArg),
 			"number":     integer("Pull request number; optional with when."),
 			"method":     enum("Merge method; omit for the repository's default. The user may change it on the card. GitLab merges by the project's method: there only SQUASH or not is chosen.", "SQUASH", "MERGE", "REBASE"),
 			"auto_merge": enum("off: disable the pull request's auto-merge instead of merging it.", "off"),
@@ -671,6 +677,7 @@ var Catalog = []Tool{
 		Description: "Use this when the user asks for the reviewers of a pull request (a merge request on GitLab) to review it again, as the user on its host: it goes back to their review requests, as ↻ beside a reviewer's name on GitHub does. It posts no text and changes no code. Without reviewers it asks who wrote the review threads your replies on the card answer, else everyone who reviewed the pull request or wrote in its threads. A step of your list after the push and the replies it follows; the user sees who is asked, on which pull request, and approves. Then call request_approval. Do not use to post a comment (comment).",
 		Schema: withRef(object(map[string]any{
 			"space":     str(spaceArg),
+			"repo":      str(repoArg),
 			"number":    integer("Pull request number."),
 			"reviewers": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The host's usernames to ask; omit for who reviewed (get_pull_request lists them)."},
 			"after":     afterArg,
@@ -702,7 +709,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "push", Title: "Push, as a step of your card", Git: true, Tier: AlwaysAsk, Kind: core.KindPush, ForAgents: true, Hands: true,
-		Description: "Use this when the user asks to push, or your list's commits should leave the Mac: it stages the push of your worktree's branch (or of the one worktree names) as a step of your card: it sends your commits not on the remote and the ones the commit steps above it make, so it goes below them (request_approval refuses it above one, with the fix). bento reads where it can go (who may push where, what the remote has) and refuses what cannot work with the reason. Nothing leaves the Mac before the user approves; a git push you would have to ask about is sent here instead. If it fails (the remote moved, a hook), request_approval's answer says what bento knows and what to stage again. Do not use to update the branch from its base (update_worktree; pull_first here when the remote moved).",
+		Description: "Use this when the user asks to push, or your list's commits should leave the Mac: it stages the push of your worktree's branch (or of the one worktree names) as a step of your card: it sends your commits not on the remote and the ones the commit steps above it make, so it goes below them (request_approval refuses it above one, with the fix). bento reads where it can go (who may push where, what the remote has) and refuses what cannot work with the reason. Nothing leaves the Mac before the user approves; a git push you type is sent here instead. If it fails (the remote moved, a hook), request_approval's answer says what bento knows and what to stage again. Do not use to update the branch from its base (update_worktree; pull_first here when the remote moved).",
 		Schema: withRef(object(map[string]any{
 			"remote":           str("Remote to push to; omit for where the branch went last, else origin."),
 			"branch":           str("Branch name there; omit for the worktree's branch."),
@@ -755,11 +762,11 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "update_worktree", Title: "Update a worktree from its base", Git: true, Tier: Ask, Kind: core.KindUpdateWorktree, ForAgents: true,
-		Description: "Use this when the user asks to bring a worktree up to date, as the worktree menu's Update from origin/main does: rebase or merge (a branch onto or with its base), pull (the base's own checkout, fast-forward only), pull_branch (Pull origin/‹branch›: what someone else pushed to the worktree's branch) or fetch (Fetch origin/main for the space). It goes on your card; nothing changes until the user approves it. After it runs, its balloon offers Undo (the branch goes back), or on conflicts leaves the rebase or merge open with Abort; the result says the conflicted files. " +
+		Description: "Use this when the user asks to bring a worktree up to date, as the worktree menu's Update from origin/main does: rebase or merge (a branch onto or with its base), pull (the base's own checkout, fast-forward only), pull_branch (Pull origin/‹branch›: what someone else pushed to the worktree's branch), fetch (Fetch origin/main for the space), merge_with_agent or rebase_with_agent (Merge with claude… / Rebase with claude…: bento fetches, then a new agent tab does it and resolves the conflicts; merge_with_agent on a worktree's branch, both on the base's own checkout when it has commits of its own and origin has new ones, where pull can't fast-forward). It goes on your card; nothing changes until the user approves it. After it runs, its balloon offers Undo (the branch goes back), or on conflicts leaves the rebase or merge open with Abort; the result says the conflicted files. " +
 			"Do not use to resolve conflicts (that is your work, or the worktree's agent's: send_prompts), or to push (push with pull_first rebases before pushing).",
 		Schema: withRef(object(map[string]any{
 			"worktree": str(gitWorktreeArg),
-			"action":   enum("How to update it.", core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordPull, core.UpdateWordBranch, core.UpdateFetch),
+			"action":   enum("How to update it.", core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordPull, core.UpdateWordBranch, core.UpdateFetch, core.UpdateWordMergeAgent, core.UpdateWordRebaseAgent),
 			"why":      str("Why, in one sentence the user reads on the card."),
 		}, "action")),
 	},
@@ -778,16 +785,71 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "update_pull_request", Title: "Update a pull request", Git: true, Tier: Ask, Kind: core.KindUpdatePR, ForAgents: true,
-		Description: "Use this when the user asks to change the state of a pull request (a merge request on GitLab) on its host, as the PR tab's buttons do: ready (Ready for Review), draft (Convert to Draft), update_branch (Update branch: GitHub merges the base into its branch; GitLab rebases it, its Rebase), resolve or unresolve a review thread, stack (Stack with #N, on the pull request whose branch is its base), unstack (Unstack), rebase_stack (Rebase Stack…: replays the stack onto its base and force-pushes it with a lease); GitLab has no stack or unstack. It changes the host as the user, so it always waits on your card for the user's approval. " +
-			"Do not use to post text (comment: a reply, a comment, a review), to merge (merge_pull_request) or to ask for a review (request_review). Read the pull request with get_pull_request first.",
+		Description: "Use this when the user asks to change the state of a pull request (a merge request on GitLab) on its host, as the PR tab's buttons do: ready (Ready for Review), draft (Convert to Draft), update_branch (Update branch: GitHub merges the base into its branch; GitLab rebases it, its Rebase), resolve or unresolve a review thread, stack (Stack with #N, on the pull request whose branch is its base), unstack (Unstack), rebase_stack (Rebase Stack…: replays the stack onto its base and force-pushes it with a lease), close (Close Pull Request: closed without merging, its branch stays), reopen (Reopen Pull Request: one closed, not merged), edit (its title, description or base branch: only what you give changes; a new base says on the card how many commits the pull request would carry there); GitLab has no stack or unstack. It changes the host as the user, so it always waits on your card for the user's approval. " +
+			"To close with a comment, stage the comment (comment) and then close, on one card. Do not use to post text (comment: a reply, a comment, a review), to merge (merge_pull_request) or to ask for a review (request_review). Read the pull request with get_pull_request first.",
 		Schema: withRef(object(map[string]any{
 			"space":  str(spaceArg),
+			"repo":   str(repoArg),
 			"number": integer("Pull request number."),
-			"action": enum("What to change.", core.PRWordReady, core.PRWordDraft, core.PRWordUpdate, core.PRWordResolve, core.PRWordUnresolv, core.PRWordStack, core.PRWordUnstack, core.PRWordRebase),
+			"action": enum("What to change.", core.PRWordReady, core.PRWordDraft, core.PRWordUpdate, core.PRWordResolve, core.PRWordUnresolv, core.PRWordStack, core.PRWordUnstack, core.PRWordRebase, core.PRWordClose, core.PRWordReopen, core.PRWordEdit),
 			"thread": str("resolve, unresolve: the review thread's id, from get_pull_request."),
 			"on":     integer("stack: the pull request this one goes on top of (its branch is this one's base)."),
+			"title":  str("edit: the new title; omit to keep it."),
+			"body":   str("edit: the new description (Markdown), whole; omit to keep it."),
+			"base":   str("edit: the branch it merges into instead; omit to keep it."),
 			"why":    str("Why, in one sentence the user reads on the card."),
-		}, "space", "number", "action")),
+		}, "number", "action")),
+	},
+	{
+		Name: "update_issue", Title: "Change an issue", Git: true, Tier: Ask, Kind: core.KindUpdateIssue, ForAgents: true,
+		Description: "Use this when the user asks to change an issue on GitHub or GitLab, as the issue page's buttons and pickers do: close (Close Issue, for a reason: completed, not_planned, or duplicate with duplicate_of, the issue it duplicates), reopen (Reopen Issue), edit (its title, description or both: only what you give changes), labels (add and remove label names; they must exist in the repository), assignees (add and remove logins of people who can be assigned), milestone (an open milestone's title or number, or \"\" to take it off its milestone). labels, assignees and milestone work on a pull request's number too; close, reopen and edit of a pull request are update_pull_request's. It changes the host as the user, so it always waits on your card for the user's approval. GitLab keeps no close reason: duplicate closes with /duplicate, which links the two; milestone names a milestone by its title. " +
+			"Refused when it would do nothing or the host would refuse it: a close of one closed, a reopen of one open, a label, person or milestone the repository doesn't have (the refusal lists the ones it has). To close with a comment, stage the comment (comment) and then the close, on one card. To act on the issue your card's open_issue row opens, pass on: open_issue in place of number. Read the issue first (the github server's issue_read; get_issue on GitLab).",
+		Schema: withRef(object(map[string]any{
+			"space":        str(spaceArg + " Its repository's issue."),
+			"repo":         str(repoArg),
+			"number":       integer("The issue's number (or a pull request's, for labels, assignees and milestone); or on."),
+			"on":           enum("open_issue: the issue your card's open_issue row opens, in place of number.", "open_issue"),
+			"action":       enum("What to change.", core.IssueWordClose, core.IssueWordReopen, core.IssueWordEdit, core.IssueWordLabels, core.IssueWordAssignees, core.IssueWordMilestone),
+			"reason":       enum("close: why; completed when omitted.", core.IssueReasonCompleted, core.IssueReasonNotPlanned, core.IssueReasonDuplicate),
+			"duplicate_of": integer("close with reason duplicate: the issue it duplicates."),
+			"title":        str("edit: the new title; omit to keep it."),
+			"body":         str("edit: the new description (Markdown), whole; omit to keep it."),
+			"add":          map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "labels: label names to put on; assignees: logins to assign."},
+			"remove":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "labels: label names to take off; assignees: logins to unassign."},
+			"milestone":    str("milestone: an open milestone's title or number; \"\" takes it off its milestone."),
+			"why":          str("Why, in one sentence the user reads on the card."),
+		}, "action")),
+	},
+	{
+		Name: "open_issue", Title: "Open an issue", Git: true, Tier: Ask, Kind: core.KindOpenIssue, ForAgents: true,
+		Description: "Use this when the user asks to open a new issue on GitHub or GitLab, as the New Issue sheet does: its title, description (Markdown), and labels, assignees and a milestone the repository has. The user reads and edits it on your card as the host's New Issue form, and approves; nothing is opened before. It opens as the user. Rows on the same card can act on it once it is open: comment and update_issue with on: open_issue. Search the repository's issues first (the github server's search_issues; on GitLab, ask the user) so you don't open one twice.",
+		Schema: withRef(object(map[string]any{
+			"space":     str(spaceArg + " Its repository gets the issue."),
+			"repo":      str(repoArg),
+			"title":     str("The title."),
+			"body":      str("The description (Markdown)."),
+			"labels":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Label names the repository has."},
+			"assignees": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Logins of people who can be assigned."},
+			"milestone": str("An open milestone's title or number."),
+			"why":       str("Why, in one sentence the user reads on the card."),
+		}, "title")),
+	},
+	{
+		Name: "run_ci", Title: "Re-run CI or run a workflow", Git: true, Tier: Ask, Kind: core.KindRunCI, ForAgents: true,
+		Description: "Use this when the user asks to act on CI (GitHub Actions; GitLab's pipelines), as a check row's Re-run and Cancel and the Run Workflow… sheet do: rerun_failed (the failed jobs of a run, run_id; or of every failed run of a pull request's head, number), rerun_all (every job of a run, run_id), rerun_job (one job and the jobs that need it, job_id), cancel (a run that is queued or running, run_id), run_workflow (a workflow with workflow_dispatch, by its file name or name, on branch, the default branch when omitted, with inputs as its file declares them). Ids come from the github server's actions tools or get_pull_request's checks (on GitLab a run is a pipeline, a job its job; run_workflow runs a new pipeline on branch, its inputs the pipeline's variables). It acts on the host as the user, so it always waits on your card for the user's approval. " +
+			"Refused when it would do nothing or the host would refuse it: a run still running is cancelled, not re-run; one that ended can't be cancelled; a workflow without workflow_dispatch on that branch can't be run by hand. Another app's check (not GitHub Actions) is re-run on its own side. Do not use to read logs (the github server's get_job_logs) or to send failed checks to an agent (send_pull_request).",
+		Schema: withRef(object(map[string]any{
+			"space":    str(spaceArg),
+			"repo":     str(repoArg),
+			"action":   enum("What to do.", core.CIWordRerunFailed, core.CIWordRerunAll, core.CIWordRerunJob, core.CIWordCancel, core.CIWordRunWorkflow),
+			"number":   integer("rerun_failed: the pull request whose failed runs re-run, in place of run_id."),
+			"run_id":   integer("rerun_failed, rerun_all, cancel: the workflow run's id."),
+			"job_id":   integer("rerun_job: the job's id."),
+			"workflow": str("run_workflow: the workflow's file name (deploy.yml) or name."),
+			"branch":   str("run_workflow: the branch it runs on; omit for the default branch."),
+			"inputs":   map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "run_workflow: its inputs by name, each a string (\"true\" for a boolean); omitted ones take their defaults."},
+			"why":      str("Why, in one sentence the user reads on the card."),
+		}, "action")),
 	},
 	{
 		Name: "get_card", Title: "Get your approval card", Tier: Free, ForAgents: true,
@@ -801,7 +863,7 @@ var Catalog = []Tool{
 			"A list of steps (commit, push, open_pr, comment, merge_pull_request, any other tool's row) runs top to bottom and stops at its first failure; what ran stays done. Your card is yours to change until the user decides: stage what changes, then call this with rows, your proposal's rows by ref in the order they run (a row of your last proposal you leave out is dropped; rows the user added stay; a row placed above one it needs is refused), and summary, what changed since your last proposal, or, when nothing did, your answer to the user's notes, in one or two sentences the user reads. What the user edited stays.",
 		Schema: object(map[string]any{
 			"rows":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Your proposal's rows by ref (r1, r2…), in the order they run. A row of your last proposal, or one you staged for this one, that you leave out is dropped; rows the user added stay. Omit to keep the rows you staged, each in its place."},
-			"summary": str("What changed since your last proposal, or, when nothing did, your answer to the user's notes, in one or two sentences the user reads: \"The comment now goes with claude's ship, after its push.\""),
+			"summary": str("What changed since your last proposal, or, when nothing did, your answer to the user's notes, in one or two sentences the user reads: \"The comment now goes after claude's push.\""),
 			"leave_out": map[string]any{"type": "array", "description": "With commit steps: the changes no commit takes on purpose, each with why the user reads. Every change neither committed nor here is said back to you as not explained.", "items": object(map[string]any{
 				"path": str("The file, as get_changes lists it."),
 				"why":  str("Why it stays out."),

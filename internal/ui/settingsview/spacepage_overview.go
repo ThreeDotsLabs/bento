@@ -10,6 +10,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -88,6 +89,14 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 	p.Heading("who", "Who set what", "")
 	p.InGroup(inGroupRow(func(gtx layout.Context) layout.Dimensions { return u.whoSetWhatLinks(gtx, p) }), "overview.who")
 
+	if !d.IsDraft() {
+		setUp := w.Click("btn:space-overview:set-up")
+		p.Heading("set-up", "Set up", "")
+		p.InGroup(inGroupRow(func(gtx layout.Context) layout.Dimensions {
+			return u.setUpRow(gtx, setUp, "space-overview:set-up", sp.Name)
+		}), "overview.set-up")
+	}
+
 	if len(p.S.Unknown) > 0 {
 		p.Heading("ignored", "Keys bento doesn't know", "ignored, and kept as they are when bento writes the file")
 		w := &u.Settings.Win
@@ -128,7 +137,11 @@ func (u *SettingsView) cantRunNote(gtx layout.Context, p *SpacePage, t core.Sand
 	}
 	way := u.runPresetLink(gtx, t)
 	head := whose + "; on this Mac: " + status
-	detail := "No agent of " + p.Sp.Name + " starts until it runs. Another card on Sandbox changes it for you only: it goes to space.local.yml."
+	detail := "No agent of " + p.Sp.Name + " starts until it runs. Another way to run on Sandbox changes it for you only: it goes to space.local.yml."
+	if !sandbox.OnThisOS(t) {
+		head = whose + ", which is macOS only"
+		detail = "No agent of " + p.Sp.Name + " starts on this Mac until you pick another way to run on Sandbox: for you only, in space.local.yml; the team's stays."
+	}
 	return u.Area("overview:cant-run", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
@@ -216,7 +229,8 @@ func (u *SettingsView) runsWhere(sp core.Space) string {
 
 func (u *SettingsView) TldrIn(p *SpacePage) spacesettings.TldrIn {
 	sp, d := p.Sp, p.D
-	in := spacesettings.TldrIn{Space: sp.Name, Sandbox: u.formReach(d.Sandbox()), NoGit: sp.NoGit, Values: p.S, Home: u.Home()}
+	in := spacesettings.TldrIn{Space: sp.Name, Sandbox: u.formReach(d.Sandbox()), NoGit: sp.NoGit, Values: p.S, Home: u.Home(),
+		Agent: u.State().AgentTypeOf(d.Agent().Values().Command).Name()}
 	for _, o := range u.State().Spaces {
 		if o.ID != sp.ID {
 			in.Others = append(in.Others, spacesettings.TldrOther{Name: o.Name, Path: o.Path})
@@ -355,7 +369,7 @@ func (u *SettingsView) whoSetWhatLinks(gtx layout.Context, p *SpacePage) layout.
 	return uiview.FlowRow(gtx, 6, 6,
 		button("team", "the team · "+strconv.Itoa(n[spacesettings.Team])),
 		button("you", "you · "+strconv.Itoa(n[spacesettings.You])),
-		button("mac", "this Mac · "+strconv.Itoa(n[spacesettings.ThisMac])),
+		button("mac", "bento · "+strconv.Itoa(n[spacesettings.ThisMac])),
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 4, Top: 3}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, rest).Layout)
 		},

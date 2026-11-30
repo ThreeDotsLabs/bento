@@ -6,6 +6,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -22,6 +23,7 @@ type FindView struct {
 
 type Host interface {
 	MenusOf() *menus.Menus
+	CountUse(f func(*reportpb.Usage))
 	ActiveSelectionLine() (string, bool)
 	Chip(gtx layout.Context, c *widget.Clickable, id string, label string, on bool) layout.Dimensions
 	ClearPopup()

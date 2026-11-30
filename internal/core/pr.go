@@ -5,6 +5,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type PRView struct {
@@ -46,6 +47,7 @@ const (
 	TabList   PRWindowTab = "list"
 	TabBranch PRWindowTab = "branch"
 	TabPR     PRWindowTab = "pr"
+	TabIssues PRWindowTab = "issues"
 )
 
 type BranchReview struct {
@@ -141,10 +143,22 @@ const (
 	PRStackWith      PRActionKind = "stackWith"
 	PRUnstack        PRActionKind = "unstack"
 	PRRequestReview  PRActionKind = "requestReview"
+	PRClose          PRActionKind = "close"
+	PRReopen         PRActionKind = "reopen"
+	PREdit           PRActionKind = "edit"
 )
+
+const PRCloseUndoFor = 10 * time.Second
+
+type PRChange struct {
+	Title, Body, Base *string
+}
+
+func (c PRChange) Empty() bool { return c.Title == nil && c.Body == nil && c.Base == nil }
 
 type PRAction struct {
 	WorktreeID ID
+	Repo       string
 	Number     int
 	Kind       PRActionKind
 	ThreadID   string
@@ -161,6 +175,7 @@ type PRAction struct {
 	Head       string
 	Reviewers  []string
 	Files      []PostedFile
+	Change     PRChange
 }
 
 type PostedFile struct {
@@ -313,7 +328,7 @@ func (a *applier) applyPR(cmd Command) error {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
 		switch c.Tab {
-		case TabList, TabBranch, TabPR:
+		case TabList, TabBranch, TabPR, TabIssues:
 		default:
 			return ValidationError{"unknown tab " + string(c.Tab)}
 		}
@@ -424,6 +439,10 @@ func (a *applier) applyPR(cmd Command) error {
 		}
 		a.emit(PRRefreshRequested{WorktreeID: c.WorktreeID, Number: c.Number})
 		return nil
+	case CIAction:
+		return a.applyCI(c)
+	case IssueAction, IssueCreate:
+		return a.applyIssue(c)
 	case PRAction:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
@@ -459,7 +478,16 @@ func (a *applier) applyPR(cmd Command) error {
 			if len(c.Reviewers) == 0 {
 				return ValidationError{"no reviewer to ask"}
 			}
-		case PRApprove, PRSubmitComment, PRStartReview, PRReady, PRRebaseStack, PRUnstack, PRAutoMergeOff, PRUpdateBranch:
+		case PREdit:
+			switch ch := c.Change; {
+			case ch.Empty():
+				return ValidationError{"nothing to change"}
+			case ch.Title != nil && strings.TrimSpace(*ch.Title) == "":
+				return ValidationError{"title must not be empty"}
+			case ch.Base != nil && strings.TrimSpace(*ch.Base) == "":
+				return ValidationError{"base branch must not be empty"}
+			}
+		case PRApprove, PRSubmitComment, PRStartReview, PRReady, PRToDraft, PRRebaseStack, PRUnstack, PRAutoMergeOff, PRUpdateBranch, PRClose, PRReopen:
 		default:
 			return ValidationError{"unknown pull request action"}
 		}

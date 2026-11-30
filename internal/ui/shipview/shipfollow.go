@@ -38,9 +38,10 @@ func (u *ShipView) shipFollowBox(gtx layout.Context, c *ShipCtx) layout.Dimensio
 	d, ok := u.Pulls().PRDetail(c.Wt.ID, n)
 	if !ok || d.PR.Number != n {
 		if err := u.Pulls().PRDetailError(c.Wt.ID, n); err != "" {
-			return u.EmptyHint(gtx, fmt.Sprintf("GitHub didn't answer for #%d: %s", n, err))
+			w := u.WordsOf(c.Wt.ID)
+			return u.EmptyHint(gtx, fmt.Sprintf("%s didn't answer for %s: %s", w.Site, w.Ref(n), err))
 		}
-		return u.LoadingHint(gtx, fmt.Sprintf("Reading #%d…", n))
+		return u.LoadingHint(gtx, "Reading "+u.WordsOf(c.Wt.ID).Ref(n)+"…")
 	}
 	list, _ := u.Pulls().PullRequests(c.Wt.ID)
 	st := c.St
@@ -90,7 +91,7 @@ func (u *ShipView) shipRefusedPush(gtx layout.Context, c *ShipCtx, it core.Appro
 	oid := it.Out["refused_commit"]
 	undo := c.St.followBox.link("refused:undo")
 	send := c.St.followBox.link("refused:send")
-	facts := "bento's push of " + c.Wt.Branch + " was refused by GitHub: " + it.Error
+	facts := "bento's push of " + c.Wt.Branch + " was refused by " + u.WordsOf(c.Wt.ID).Site + ": " + it.Error
 	agent := u.CallerOf(c.Card)
 	if undo.Clicked(gtx) {
 		u.Sink().Push(core.UndoCommit{WorktreeID: c.Wt.ID, OID: oid})

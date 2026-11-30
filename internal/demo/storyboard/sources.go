@@ -49,6 +49,15 @@ func (p pulls) PRDetail(_ core.ID, n int) (forge.Detail, bool) {
 }
 
 func (pulls) PRDetailError(core.ID, int) string { return "" }
+func (pulls) BaseCompare(core.ID, int, string) (forge.Comparison, string) {
+	return forge.Comparison{Ahead: 14}, ""
+}
+func (pulls) DispatchWorkflows(core.ID, string) ([]forge.Workflow, string) { return nil, "" }
+func (pulls) Issues(core.ID, forge.IssueState) (forge.IssueList, string) {
+	return forge.IssueList{Enabled: true}, ""
+}
+func (pulls) RefreshIssues(core.ID)                          {}
+func (pulls) RepoChoices(string) (forge.RepoChoices, string) { return forge.RepoChoices{}, "" }
 
 func (p pulls) PRDetailRead(core.ID, int) forge.DetailRead { return forge.DetailRead{At: p.s.Now} }
 
@@ -76,7 +85,7 @@ func (pulls) AttachmentPicture(core.ID, string) (uiview.AttachmentPicture, bool)
 
 func (pulls) AttachmentPath(_ core.ID, p string) (string, bool) { return p, true }
 
-func (pulls) PasteAttachment(then func([]string, bool, string)) { then(nil, false, "") }
+func (pulls) PasteAttachment(string, func([]string, bool, string), func()) {}
 
 func (pulls) CreatePRSteps(core.ID) []core.ProgressStep { return nil }
 
@@ -152,5 +161,8 @@ func (_ pulls) Host(core.ID) forge.HostView       { return forge.GitHubView }
 func (_ pulls) GitLabSignIns() []forge.HostSignIn { return nil }
 func (_ pulls) SignInWithToken(string, string)    {}
 func (_ pulls) SignOutHost(string)                {}
+func (_ pulls) SignInWithGlab(string)             {}
+func (_ pulls) StopGlabSignIn(string)             {}
+func (_ pulls) GitLabTokenStore() string          { return "Keychain" }
 
 func (_ pulls) GitLabView() forge.HostView { return forge.HostView{Words: forge.Words{Site: "GitLab"}} }

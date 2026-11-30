@@ -2,8 +2,9 @@ package uiview
 
 import (
 	"fmt"
-	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -54,6 +55,7 @@ type ApprovalRow struct {
 	Team                    teamCommitWidgets
 	OpenTick, OpenIt        widget.Clickable
 	RestartCaller           widget.Clickable
+	OpenMade, OpenMadeWeb   widget.Clickable
 	Texts                   map[string]*widget.Clickable
 	EditKey                 string
 	EditFocused             bool
@@ -102,6 +104,8 @@ func paramFields(k core.ApprovalKind) []ParamField {
 		return []ParamField{{Key: core.ParamReviewers, Label: "Reviewers", Multi: false}}
 	case core.KindRewriteCommits:
 		return []ParamField{{Key: core.GitParamMessage, Label: "Message", Multi: true}}
+	case core.KindUpdatePR:
+		return []ParamField{{Key: core.GitParamTitle, Label: "Title"}, {Key: core.GitParamBody, Label: "Description", Multi: true}}
 	}
 	return nil
 }

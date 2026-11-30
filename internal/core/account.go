@@ -153,7 +153,10 @@ func (s *State) AgentTypeOf(command string) AgentKind {
 }
 
 func AgentTypeIn(types []AgentType, command string) AgentKind {
-	if k := AgentKindOf(command); k == AgentCodex {
+	if k, ok := ownTypeKind(command); ok {
+		return k
+	}
+	if k := AgentKindOf(command); k != AgentClaude {
 		return k
 	}
 	for _, word := range strings.Fields(command) {
@@ -171,8 +174,14 @@ func AgentTypeIn(types []AgentType, command string) AgentKind {
 }
 
 func (s *State) AgentTypeName(kind AgentKind) string {
-	switch kind.Name() {
-	case string(AgentClaude), string(AgentCodex):
+	if cmd, ok := strings.CutPrefix(string(kind), OwnTypePrefix); ok {
+		for _, t := range s.Settings.AgentTypes {
+			if t.Command == cmd {
+				return cmpOr(t.Name, cmd) + " (your type)"
+			}
+		}
+	}
+	if AgentKind(kind.Name()).BuiltIn() {
 		return kind.Display()
 	}
 	for _, t := range s.Settings.AgentTypes {
@@ -189,7 +198,7 @@ func (s *State) MacAccounts(kind AgentKind) []Account {
 		out = append(out, s.terminalSignIn(kind))
 	}
 	for _, a := range s.Settings.Accounts {
-		if a.Agent.Name() == kind.Name() && a.Way != WayTerminal {
+		if kind.holds(a) && a.Way != WayTerminal {
 			out = append(out, a)
 		}
 	}
@@ -209,7 +218,7 @@ func (s *State) ProjectAccounts(kind AgentKind) []Account {
 	var out []Account
 	for _, sp := range s.Spaces {
 		for _, a := range sp.Accounts {
-			if a.Agent.Name() == kind.Name() {
+			if kind.holds(a) {
 				out = append(out, a)
 			}
 		}
@@ -255,7 +264,7 @@ func (s *State) AccountNamed(spaceID ID, kind AgentKind, name string) (Account, 
 	}
 	if sp, ok := s.Space(spaceID); ok {
 		for _, a := range sp.Accounts {
-			if a.Agent.Name() == kind.Name() && sameAccountName(a.Name, name) {
+			if kind.holds(a) && sameAccountName(a.Name, name) {
 				return a, true
 			}
 		}
@@ -285,7 +294,7 @@ const (
 
 func (s *State) DefaultAccount(kind AgentKind) (Account, bool) {
 	if id, ok := s.Settings.DefaultAccounts[kind.Name()]; ok {
-		if a, ok := s.Account(id); ok && a.Agent.Name() == kind.Name() {
+		if a, ok := s.Account(id); ok && kind.holds(a) {
 			return a, true
 		}
 	}
@@ -309,7 +318,11 @@ func SameAccountName(a, b string) bool { return sameAccountName(a, b) }
 func (s *State) AccountAgentTypes() []AgentKind {
 	out := []AgentKind{AgentClaude, AgentCodex}
 	for _, t := range s.Settings.AgentTypes {
-		if t.Provider == "" {
+		switch {
+		case t.Provider != "":
+		case BuiltInAgentWord(t.Command):
+			out = append(out, AgentKind(OwnTypeKey(t.Command)))
+		default:
 			out = append(out, AgentKind(t.Command))
 		}
 	}
@@ -332,7 +345,7 @@ func (s *State) SpaceAccount(spaceID ID, kind AgentKind) (Account, AccountSource
 		return Account{}, AccountFromDefault, false
 	}
 	for _, a := range sp.Accounts {
-		if a.Agent.Name() == kind.Name() {
+		if kind.holds(a) {
 			return a, AccountFromSpaceProject, true
 		}
 	}
@@ -342,7 +355,7 @@ func (s *State) SpaceAccount(spaceID ID, kind AgentKind) (Account, AccountSource
 func (s *State) AccountFor(paneID ID, kind AgentKind) (Account, AccountSource, bool) {
 	_, _, p, ok := s.Pane(paneID)
 	if ok && p.AccountPick != "" {
-		if a, ok := s.Account(p.AccountPick); ok && a.Agent.Name() == kind.Name() {
+		if a, ok := s.Account(p.AccountPick); ok && kind.holds(a) {
 			return a, AccountFromTab, true
 		}
 	}
@@ -394,11 +407,25 @@ type RestoreAccount struct {
 type SetDefaultAccount struct {
 	Agent AgentKind
 	ID    ID
+	From  ChoiceFrom
 }
 
+type ChoiceFrom int
+
+const (
+	ChoiceFromOther ChoiceFrom = iota
+	ChoiceFromUsagePopup
+	ChoiceFromMoveThem
+	ChoiceFromSearch
+	ChoiceFromSettings
+	ChoiceFromBalloon
+	ChoiceFromTool
+)
+
 type SetPaneAccount struct {
-	PaneID ID
-	ID     ID
+	PaneID   ID
+	ID       ID
+	Provider Provider
 }
 
 type SetPaneAccountRan struct {
@@ -458,6 +485,7 @@ func (MarkAccountsMigrated) isCommand() {}
 func (AccountsChanged) isEvent()     {}
 func (SpaceAccountChanged) isEvent() {}
 func (PaneAccountChanged) isEvent()  {}
+func (AgentMovedToAccount) isEvent() {}
 func (PaneKeyMoved) isEvent()        {}
 
 const (
@@ -669,10 +697,15 @@ func (a *applier) applyAccounts(cmd Command) error {
 		}
 		a.emit(AccountsChanged{})
 		return nil
+	case SetProviderDefault:
+		return a.setProviderDefault(c)
 	case SetPaneAccount:
 		p := a.s.pane(c.PaneID)
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
+		}
+		if a.s.OpencodePane(c.PaneID) {
+			return a.setProviderPick(p, c)
 		}
 		if c.ID != "" {
 			if _, ok := a.s.Account(c.ID); !ok {

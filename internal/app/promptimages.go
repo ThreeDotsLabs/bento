@@ -22,27 +22,56 @@ func (a *App) promptImagesDir() string {
 	return filepath.Join(a.sandboxCache(), "prompt-images")
 }
 
-func (a *App) PastePromptImage(then func(path, problem string)) {
+type FieldHands struct {
+	Ask  func(ask core.PictureAsk, choose func(row int))
+	Text func()
+	Took func(pictures []string, words, problem string)
+}
+
+func (a *App) PastePromptPicturesWith(kind core.AgentKind, text string, ask func(core.PictureAsk, func(int)), typeText func(), took func(pictures []string, words, problem string)) {
+	a.PastePromptPictures(kind, text, FieldHands{Ask: ask, Text: typeText, Took: took})
+}
+
+func (a *App) PastePromptPictures(kind core.AgentKind, text string, hands FieldHands) {
 	pb := a.Sandbox.Pasteboard
 	if pb == nil {
-		then("", "")
+		if text != "" {
+			hands.Text()
+		}
 		return
 	}
 	dir := a.promptImagesDir()
 	a.background(func() {
-		img := pb.Image()
-		path, problem := "", ""
-		switch {
-		case len(img) == 0:
-		case len(img) > MaxPaste:
-			problem = fmt.Sprintf("The image is too large to paste: %d MB; up to %d MB pastes.", (len(img)+1<<20-1)>>20, MaxPaste>>20)
-		default:
-			var err error
-			if path, err = savePromptImage(a.Files, dir, img, a.now()); err != nil {
-				problem = fmt.Sprintf("The image couldn't be saved: %v.", err)
+		c := readCopied(a.Files, pb, kind.TakesPicture, text)
+		a.post(func() {
+			take := func(ch pasteChoice) {
+				now := a.now()
+				a.background(func() {
+					t := takeCopied(a.Files, pb, c, ch, dir, c.files, MaxPaste, now)
+					prunePictures(a.Files, dir, keepPromptImages)
+					a.post(func() { hands.Took(t.pictures, pathWords(t.words), strings.Join(t.problems, " ")) })
+				})
 			}
-		}
-		a.post(func() { then(path, problem) })
+			switch {
+			case !c.visual():
+				if text != "" {
+					hands.Text()
+				}
+			case c.asks():
+				ask, rows := c.pictureAsk(kind.Name())
+				hands.Ask(ask, func(row int) {
+					switch {
+					case row < 0 || row >= len(rows):
+					case rows[row] == choiceNames:
+						hands.Text()
+					default:
+						take(rows[row])
+					}
+				})
+			default:
+				take(choiceAttach)
+			}
+		})
 	})
 }
 

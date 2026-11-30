@@ -7,6 +7,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -66,6 +67,9 @@ func (u *UI) MarkMany(wt core.Worktree, targets []uiview.MarkTarget, on bool) {
 	}
 	if files == 0 {
 		return
+	}
+	if on {
+		u.CountUse(func(c *reportpb.Usage) { c.Review.FileMarkedReviewed += uint32(files) })
 	}
 	if len(cmd.Paths) == 1 {
 		t := targets[0]

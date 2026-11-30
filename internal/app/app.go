@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/agents"
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -52,6 +54,9 @@ type App struct {
 	foreground  func(pane core.ID) (argv []string, pid int, ok bool)
 	secretsOnce sync.Once
 	secretStore secretStore
+	actor       analytics.Actor
+	startsAsked startsAsked
+	movesAsked  map[core.ID]analytics.Actor
 	loopSeq     uint64
 	State       *core.State
 	closing     context.Context
@@ -69,77 +74,87 @@ type App struct {
 	store store.Store
 	hooks *agent.Receiver
 
-	OnOutput          func()
-	codexStarts       map[core.ID]*codexStart
-	carrying          map[core.ID]int
-	carries           int
-	boot              bootQueue
-	sleep             sleepState
-	starts            map[core.ID]*startTrack
-	Perf              *perf.Sampler
-	PerfVisible       bool
-	perf              perfState
-	mcp               managedMCP
-	Worktrees         worktree.Tool
-	verdicts          *localcmd.VerdictReader
-	Notify            *notify.Notifier
-	windowFocused     bool
-	noticesDrawn      map[core.ID]time.Time
-	toastFailedSaid   bool
-	soundAt           time.Time
-	dockShown         int
-	dockSaid          bool
-	OverviewHandsAt   time.Time
-	HandsAt           time.Time
-	shellInteg        atomic.Bool
-	shellOutputs      map[core.ID][]shellOutput
-	outputsSwept      time.Time
-	Background        func(func())
-	usage             usagePoll
-	usageRec          usageRecording
-	remote            remoteImages
-	changes           changesCache
-	compose           composeCache
-	shellEnv          shellEnv
-	agents            agentsFound
-	models            map[core.AgentKind]*modelDefault
-	macCfg            macConfigRead
-	reverts           reverts
-	commitRuns        map[core.ID]*commitRun
-	commitsAfterSaves map[core.ID]core.CommitRequested
-	heads             editorHeads
-	blames            editorBlames
-	pulls             pullsCache
-	gitlabForges      atomic.Pointer[forge.Providers]
-	viewed            map[core.ID]*viewedRun
-	ViewedEvery       time.Duration
-	regenRuns         map[string]context.CancelFunc
-	ghPages           map[string]*ghPage
-	attachments       map[string]*attachmentRead
-	attachmentPics    map[string]*attachmentPic
-	branches          branchCache
-	pushes            pushCache
-	removals          removals
-	effort            effortCheck
-	renaming          map[core.ID]bool
-	merges            mergeWatch
-	creations         creations
-	moves             moves
-	fresh             freshCache
-	uncommitted       dirtyCache
-	repos             repoCache
-	remotes           remoteReads
-	texts             textCache
-	editor            editorFiles
-	searches          searches
-	lang              langServers
-	images            imageCache
-	diagrams          diagramCache
-	DiagramBudget     int
-	look              terminalLook
-	commits           commitsCache
-	busy              busySet
-	rankGen           int
+	OnOutput            func()
+	codexStarts         map[core.ID]*codexStart
+	carrying            map[core.ID]int
+	carries             int
+	boot                bootQueue
+	sleep               sleepState
+	starts              map[core.ID]*startTrack
+	Perf                *perf.Sampler
+	PerfVisible         bool
+	perf                perfState
+	mcp                 managedMCP
+	Worktrees           worktree.Tool
+	verdicts            *localcmd.VerdictReader
+	Notify              *notify.Notifier
+	windowFocused       bool
+	noticesDrawn        map[core.ID]time.Time
+	accountNoticesDrawn map[core.ID]string
+	toastFailedSaid     bool
+	soundAt             time.Time
+	dockShown           int
+	dockSaid            bool
+	OverviewHandsAt     time.Time
+	HandsAt             time.Time
+	shellInteg          atomic.Bool
+	shellOutputs        map[core.ID][]shellOutput
+	outputsSwept        time.Time
+	Background          func(func())
+	usage               usagePoll
+	usageRec            usageRecording
+	outside             outsideReading
+	accountUsage        accountPolls
+	remote              remoteImages
+	changes             changesCache
+	compose             composeCache
+	shellEnv            shellEnv
+	agents              agentsFound
+	models              map[core.AgentKind]*modelDefault
+	opencodeModels      map[string]*opencodeModelList
+	macCfg              macConfigRead
+	reverts             reverts
+	commitRuns          map[core.ID]*commitRun
+	commitsAfterSaves   map[core.ID]core.CommitRequested
+	heads               editorHeads
+	blames              editorBlames
+	pulls               pullsCache
+	gitlabForges        atomic.Pointer[forge.Providers]
+	glabHosts           []string
+	renewMu             sync.Mutex
+	glabInstalled       bool
+	viewed              map[core.ID]*viewedRun
+	ViewedEvery         time.Duration
+	regenRuns           map[string]context.CancelFunc
+	ghPages             map[string]*ghPage
+	settles             []settleRead
+	issueChoices        map[string]*choicesRead
+	attachments         map[string]*attachmentRead
+	attachmentPics      map[string]*attachmentPic
+	branches            branchCache
+	pushes              pushCache
+	removals            removals
+	effort              effortCheck
+	renaming            map[core.ID]bool
+	merges              mergeWatch
+	creations           creations
+	moves               moves
+	fresh               freshCache
+	uncommitted         dirtyCache
+	repos               repoCache
+	remotes             remoteReads
+	texts               textCache
+	editor              editorFiles
+	wtWatch             worktreeWatch
+	searches            searches
+	lang                langServers
+	images              imageCache
+	diagrams            diagramCache
+	DiagramBudget       int
+	look                terminalLook
+	commits             commitsCache
+	busy                busySet
+	rankGen             int
 
 	ConciergeShown bool
 	Unsaved        func(wt core.ID) []string
@@ -148,6 +163,8 @@ type App struct {
 	RestartUpdated func()
 	updatesDone    []doneUpdate
 	bentoRestart   *pendingRestart
+	updateReady    bool
+	updateErr      string
 	ApprovalWait   time.Duration
 	AwayAfter      time.Duration
 	conc           conciergeRuntime
@@ -156,19 +173,22 @@ type App struct {
 	cmdv           commandViews
 	ghChecks       map[core.ID]*githubChecks
 
-	sbx       sandboxRuntime
-	catalogue catalogueRuntime
-	keys      keys
-	said      apiSaid
-	holds     holdGates
-	accts     accountsUI
+	sbx          sandboxRuntime
+	catalogue    catalogueRuntime
+	keys         keys
+	said         apiSaid
+	passOnFailed sync.Once
+	holds        holdGates
+	accts        accountsUI
 
 	sessions        map[core.ID]*session
+	carriedIn       map[core.ID]json.RawMessage
 	blocksAt        time.Time
 	turnNotes       turnNotes
 	mainGit         mainGits
 	PathReads       func(read func())
 	pathFacts       pathFacts
+	openers         openers
 	linkIndexes     map[core.ID]linkIndexAt
 	parked          map[core.ID]*session
 	configMu        sync.Mutex
@@ -200,6 +220,8 @@ type App struct {
 	tasks           map[core.ID]func(now time.Time, code int)
 	signIn          *sheetRun
 	signInGen       uint64
+	signInRetrying  bool
+	claudeAuth      claudeAuthLook
 	pluginReady     atomic.Bool
 	signInLooks     map[core.ID]*signInLook
 	addDrafts       map[core.ID]addDraft
@@ -236,6 +258,7 @@ type session struct {
 	termTitle                      string
 	blocks                         *blocks.Scanner
 	shellCodex                     bool
+	typedOpencode                  *typedOpencodeRun
 	foreground                     string
 	armed                          bool
 	running, runArmed, runPiped    bool
@@ -354,6 +377,7 @@ func (a *App) SetWindowFocused(now time.Time, focused bool) {
 	a.apply(now, core.SetWindowFocused{Focused: focused})
 	if focused {
 		a.lookAgainForConcierge(now)
+		a.checkWorktreeStamps(now)
 		a.refreshLoadedChanges()
 		a.readAllDirty(now)
 		a.refreshLookedCompose()
@@ -458,6 +482,7 @@ const (
 
 func (a *App) Start(ctx context.Context, now time.Time) {
 	a.publishForges()
+	a.readGlabHosts()
 	a.applyConnectionReuse()
 	if home, err := a.Files.UserHomeDir(); err == nil {
 		a.State.MacHome = home
@@ -493,6 +518,7 @@ func (a *App) afterWorktrees(now time.Time) {
 	a.fileSpaces(now)
 	a.migrateAccounts(now)
 	a.apply(now, core.SayAgentsAskDefault{At: now})
+	a.apply(now, core.RecordNewSpaceAgentMigrated{At: now})
 	a.sayOldHooks()
 	a.loadUsageRecord()
 	a.apply(now, core.ResumeNav{})
@@ -583,7 +609,7 @@ func (a *App) refreshWorktrees(spaceID core.ID) {
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not refresh the worktrees of " + sp.Name, Body: err.Error()}})
 				return
 			}
-			a.apply(now, core.ImportWorktrees{SpaceID: spaceID, Found: found})
+			a.apply(now, core.ImportWorktrees{SpaceID: spaceID, Found: found, By: core.ImportByHand})
 		})
 	})
 }
@@ -705,7 +731,8 @@ func (a *App) startCommand(now time.Time, paneID core.ID) {
 	if shell == "" {
 		shell = "/bin/sh"
 	}
-	env := append(gitcmd.UserEnv(), a.ExtraEnv...)
+	env := append(gitcmd.UserEnv(), core.NoTrackEnv(a.State.Settings.AskNotToTrack)...)
+	env = append(env, a.ExtraEnv...)
 	s, err := a.StartTerminal(term.Options{Command: shell, Args: []string{"-lc", p.Command}, Dir: dirOrHome(a.Files, wt.Path), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput})
 	if err != nil {
 		return
@@ -747,10 +774,12 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		}
 		return nil
 	}
-	env := append([]string{"BENTO_PANE_ID=" + string(paneID)}, a.ExtraEnv...)
+	noTrack := a.State.Settings.AskNotToTrack
+	env := append([]string{"BENTO_PANE_ID=" + string(paneID)}, core.NoTrackEnv(noTrack)...)
+	env = append(env, a.ExtraEnv...)
 	if a.hooks != nil {
 		url := a.hooks.Register(paneID)
-		l := agent.Launch{Files: a.Files, HookURL: url, UserSettings: a.UserSettings}
+		l := agent.Launch{Files: a.Files, HookURL: url, UserSettings: a.UserSettings, NoTrack: noTrack}
 		env = append(env, "BENTO_HOOK_URL="+url, "BENTO_CLAUDE_SETTINGS="+l.Settings(), "BENTO_CODEX_ARGS="+l.CodexArgs())
 		env = append(env, a.typedEnv(a.ShellIntegrationDir, a.TypedHelper)...)
 	}
@@ -776,7 +805,8 @@ func (a *App) startLogs(paneID core.ID, wt core.Worktree, p core.Pane) *term.Ses
 		shell = "/bin/sh"
 	}
 	root := expandHome(a.Files, wt.Path)
-	s, err := a.StartTerminal(term.Options{Command: shell, Args: []string{"-lc", a.logsCommand(root, p)}, Dir: dirOrHome(a.Files, root), Cols: 80, Rows: 24, Env: a.ExtraEnv, OnOutput: a.OnOutput})
+	env := append(core.NoTrackEnv(a.State.Settings.AskNotToTrack), a.ExtraEnv...)
+	s, err := a.StartTerminal(term.Options{Command: shell, Args: []string{"-lc", a.logsCommand(root, p)}, Dir: dirOrHome(a.Files, root), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput})
 	if err != nil {
 		return nil
 	}
@@ -891,8 +921,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 				command = cfg.Command
 			}
 		}
-		if kind := a.State.AgentTypeOf(command); kind != core.AgentClaude && kind != core.AgentCodex {
-			a.apply(now, startFailed(paneID, errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind)))))
+		if kind := a.State.AgentTypeOf(command); !core.AgentRunsIn(kind.Name(), a.paneSandbox(sp, p).Type) {
+			err := notInSandbox(errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind))))
+			a.apply(now, startFailed(paneID, err))
+			a.agentStartFailed(paneID, err)
 			return
 		}
 		if ag, ok := a.State.AgentForPane(paneID); ok {
@@ -929,11 +961,13 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	}
 	if err != nil {
 		a.apply(now, startFailed(paneID, err))
+		a.agentStartFailed(paneID, err)
 		return
 	}
 	kind := a.State.AgentTypeOf(cfg.Command)
+	cfg.Command = core.OwnTypeCommand(cfg.Command)
 	if ag, ok := a.State.AgentForPane(paneID); ok {
-		a.apply(now, core.SetAgentName{AgentID: ag.ID, Name: kind.Name()})
+		a.apply(now, core.SetAgentName{AgentID: ag.ID, Name: kind.Name(), SpaceRuns: p.AgentPick == ""})
 	}
 	controlled := (a.StartController != nil || a.StartCodex != nil) && agent.CanControlSession(agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command})
 	exists := a.SessionExists
@@ -952,7 +986,9 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 			case seen.own:
 				fork, resume = "", true
 			case !seen.from:
-				a.apply(now, core.SetPaneStart{PaneID: paneID, Error: kind.Name() + "'s conversation " + fork + ", which this tab goes on with, has no transcript on this Mac, so it can't go on here; bento starts no new one in its place", Conversation: true})
+				gone := errors.New(kind.Name() + "'s conversation " + fork + ", which this tab goes on with, has no transcript on this Mac, so it can't go on here; bento starts no new one in its place")
+				a.apply(now, core.SetPaneStart{PaneID: paneID, Error: gone.Error(), Conversation: true})
+				a.agentStartFailed(paneID, gone)
 				return
 			}
 		}
@@ -960,7 +996,9 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	if resume && !controlled && (agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
 		if !exists(kind, p.SessionID) {
 			if a.State.ConversationSaved(paneID) {
-				a.apply(now, conversationGone(paneID, kind, "has no transcript on this Mac, so it can't be resumed"))
+				gone := conversationGone(paneID, kind, "has no transcript on this Mac, so it can't be resumed")
+				a.apply(now, gone)
+				a.agentStartFailed(paneID, errors.New(gone.Error))
 				return
 			}
 			resume = false
@@ -970,6 +1008,7 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	l.MustResume = resume && a.State.ConversationSaved(paneID)
 	l.Effort, l.EffortFrom = paneEffort(p, cfg)
 	l.Model = p.Model
+	l.NoTrack = a.State.Settings.AskNotToTrack
 	asked := l.Effort
 	effort, known := a.claudeEffort(paneID, resume, cfg.Command, l.Effort)
 	if !known {
@@ -1002,6 +1041,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	}
 	l.ManagedMCP = a.managedMCPOn()
 	a.startMCP(&l, paneID, sp, wt, kind, dir)
+	if a.hooks != nil && agent.ControllerPublishesHooks(kind) {
+		l.DecidePermission = a.hooks.DecidePermission
+		l.Instructions = a.hooks.PromptContext(paneID)
+	}
 	if a.startControlledPane(now, paneID, l, rel, resume, func() {
 		if fromConcierge {
 			a.handOver(a.now(), paneID, pending)
@@ -1017,6 +1060,10 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	run, err := a.agentRunner().Start(context.Background(), st)
 	if err != nil {
 		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: err.Error(), At: now})
+		if term.IsMissingProgram(err) {
+			err = notInstalled(err)
+		}
+		a.agentStartFailed(paneID, err)
 		return
 	}
 	a.apply(now, core.SetPaneStart{PaneID: paneID, Dir: rel, At: now, ManagedMCP: l.MCPLeftOut(), NoEffort: noEffort})
@@ -1247,6 +1294,7 @@ func (a *App) Close() {
 	a.closeSignIn()
 	a.editor.writes.Wait()
 	a.closeUsageRecord()
+	a.closeOutside()
 	a.closeCodexStarts()
 	if a.conc.session != nil {
 		_ = a.conc.session.close()
@@ -1314,6 +1362,9 @@ func (a *App) handleCmd(now time.Time, cmd core.Command, events []core.Event) {
 	if len(a.creations.typing) > 0 {
 		defer a.taskTyped(now, cmd)
 	}
+	if c, ok := cmd.(core.SetAnalytics); ok {
+		a.setSharing(c.On)
+	}
 	if send, ok := cmd.(core.SendOutboxNow); ok {
 		if ag, found := a.State.Agent(send.AgentID); found {
 			if s := a.sessions[ag.PaneID]; s != nil {
@@ -1331,6 +1382,7 @@ func (a *App) handleCmd(now time.Time, cmd core.Command, events []core.Event) {
 const refusedFor = 8 * time.Second
 
 func (a *App) DispatchUser(now time.Time, cmd core.Command) error {
+	defer a.acting(analytics.You)()
 	err := a.Dispatch(now, cmd)
 	var refused core.ValidationError
 	if errors.As(err, &refused) && refused.Msg != "" {
@@ -1350,6 +1402,7 @@ func sentenceCase(msg string) string {
 
 func (a *App) Tick(now time.Time) error {
 	a.claudeThemeNotice(now)
+	a.countUpdate()
 	a.tickBentoRestart()
 	var events []agent.Event
 	if a.hooks != nil {
@@ -1369,13 +1422,16 @@ func (a *App) Tick(now time.Time) error {
 	a.tickMergeRemovals(now)
 	a.tickClosedSpaces(now)
 	a.tickParked(now)
+	a.tickSettles(now)
 	a.tickTools(now)
 	if due, ok := a.State.SeenDue(); ok && !now.Before(due) {
 		a.apply(now, core.CheckSeen{})
 	}
 	a.tickConcierge(now)
 	a.tickApprovals(now)
+	a.tickOutside(now)
 	a.tickUsage(now)
+	a.tickAccountUsage(now)
 	a.tickUsageClock(now)
 	a.tickChanges(now)
 	a.tickPulls(now)
@@ -1385,6 +1441,7 @@ func (a *App) Tick(now time.Time) error {
 	a.tickDirty(now)
 	a.tickCompose(now)
 	a.tickWatch(now)
+	a.tickWorktreeWatch(now)
 	a.tickLang(now)
 	a.tickBackground(now)
 	a.tickImagesUnsure(now)
@@ -1414,6 +1471,7 @@ func (a *App) Tick(now time.Time) error {
 		controlled := s.codex != nil || s.codexRun != nil
 		a.releaseCodex(s)
 		a.abandonStart(id, "exited before it could work")
+		startBy, restart, starting := a.startEnding(id)
 		a.endStart(now, id)
 		if c, ok := a.sbx.containers[id]; ok {
 			delete(a.sbx.containers, id)
@@ -1453,11 +1511,18 @@ func (a *App) Tick(now time.Time) error {
 		}
 		if _, _, p, ok := a.State.Pane(id); ok && p.AccountFrom != "" && code != 0 && now.Sub(s.started) < ResumeGrace {
 			a.apply(now, core.AccountRefused{PaneID: id, Line: s.run.LastLine()})
+			if starting {
+				a.startFailed(startBy, restart, accountCantBeUsed(errors.New("the account it moved to refused its session")))
+			}
 			continue
 		}
 		if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace && a.State.ConversationSaved(id) {
 			ag, _ := a.State.AgentForPane(id)
-			a.apply(now, conversationGone(id, core.AgentKindOfName(ag.Name), fmt.Sprintf("couldn't be resumed (%s ended at once, exit %d)", core.AgentKindOfName(ag.Name).Name(), code)))
+			gone := conversationGone(id, core.AgentKindOfName(ag.Name), fmt.Sprintf("couldn't be resumed (%s ended at once, exit %d)", core.AgentKindOfName(ag.Name).Name(), code))
+			a.apply(now, gone)
+			if starting {
+				a.startFailed(startBy, restart, errors.New(gone.Error))
+			}
 			continue
 		}
 		if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace {
@@ -1471,6 +1536,10 @@ func (a *App) Tick(now time.Time) error {
 			if s, ok := a.sessions[id]; ok {
 				s.fallback = true
 			}
+			continue
+		}
+		if starting {
+			a.startFailed(startBy, restart, startExit(code, s))
 		}
 	}
 	a.tickContinues(now)
@@ -1661,11 +1730,15 @@ func (a *App) apply(now time.Time, cmds ...core.Command) {
 
 func (a *App) applyOne(now time.Time, cmd core.Command) error {
 	before := a.historyBefore(cmd)
+	counted := a.countOf(now, cmd)
 	events, err := core.ApplyAt(a.State, cmd, now)
 	if err != nil {
 		return err
 	}
 	a.spacesBefore(&before, events)
+	if counted != nil {
+		counted()
+	}
 	a.handleCmd(now, cmd, events)
 	a.recordHistory(now, before, events)
 	return nil
@@ -1702,6 +1775,12 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	if end, due := a.usageClockWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if at, due := a.outsideWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.accountUsageWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
 	if at, due := a.conciergeSignInWake(); due && (!ok || at.Before(t)) {
 		t, ok = at, true
 	}
@@ -1712,6 +1791,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		t, ok = end, true
 	}
 	if end, due := a.nextParkedWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
+	if end, due := a.settleWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.nextBootWake(); due && (!ok || end.Before(t)) {
@@ -1743,6 +1825,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	}
 	if poll, due := a.nextChangesPoll(); due && (!ok || poll.Before(t)) {
 		t, ok = poll, true
+	}
+	if w, due := a.nextStaleWake(); due && (!ok || w.Before(t)) {
+		t, ok = w, true
 	}
 	if poll, due := a.nextPullsPoll(); due && (!ok || poll.Before(t)) {
 		t, ok = poll, true
@@ -1823,6 +1908,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		a.handleMCP(now, e)
 		a.handleUsageRecord(e)
 		a.handleUsageHold(now, e)
+		a.trackStartAsks(e)
+		a.countAgentEvent(e)
 		switch ev := e.(type) {
 		case core.AgentStatusChanged:
 			a.announce(now, ev.AgentID)
@@ -1953,6 +2040,12 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			}
 		case core.PRActionRequested:
 			a.prAction(now, ev.Action)
+		case core.CIActionRequested:
+			a.ciAction(now, ev.Action)
+		case core.IssueActionRequested:
+			a.issueAction(now, ev.Action)
+		case core.IssueCreateRequested:
+			a.issueCreate(now, ev.Create)
 		case core.PRCreateRequested:
 			a.createPR(now, ev.Create)
 		case core.PRCreateCancelRequested:
@@ -1990,7 +2083,9 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.WorktreesRefreshRequested:
 			a.refreshWorktrees(ev.SpaceID)
 		case core.SignInOpened:
-			a.openSignIn(now, ev.AccountID, ev.Typed)
+			a.openSignIn(now, ev.AccountID, ev.Typed, ev.From)
+		case core.SignInReadAsked:
+			a.readSignInAgain(ev.AccountID)
 		case core.SignInClosed:
 			if r := a.signIn; r != nil && r.id == ev.AccountID {
 				a.dropSignIn(now, r)
@@ -2072,7 +2167,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.UpdateFromMainRequested:
 			a.updateFromMain(now, ev.WorktreeID, ev.How, ev.Background)
 		case core.MergeWithAgentRequested:
-			a.mergeWithAgent(now, ev.WorktreeID)
+			a.mergeWithAgent(now, ev.WorktreeID, ev.Rebase)
 		case core.UpdateAbortRequested:
 			a.abortUpdate(now, ev.WorktreeID)
 		case core.UpdateUndoRequested:
@@ -2120,7 +2215,11 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			}
 			a.typedEnded(ev.PaneID)
 		case core.PaneKeyMoved:
-			a.moveKey(now, ev.PaneID)
+			if a.State.OpencodePane(ev.PaneID) {
+				a.moveProviderKeys(now, ev.PaneID)
+			} else {
+				a.moveKey(now, ev.PaneID)
+			}
 		case core.StartNowRequested:
 			a.startNow(now, ev.PaneID)
 		case core.HeldAgentStartRequested:

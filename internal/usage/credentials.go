@@ -2,19 +2,15 @@ package usage
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
+	"github.com/ThreeDotsLabs/bento/internal/claudestore"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
-
-const keychainService = "Claude Code-credentials"
 
 type Credentials struct {
 	AccessToken  string
@@ -38,45 +34,21 @@ func (c Credentials) Plan() string {
 }
 
 func ReadCredentials(fsys files.FS) (Credentials, error) {
-	if b, err := fsys.ReadFile(credentialsFile(fsys, fsys.Getenv)); err == nil {
-		return parseCredentials(b)
+	var kc claudestore.Keychain
+	if runtime.GOOS == "darwin" {
+		kc = claudestore.Security{Run: func(c spawn.Cmd) ([]byte, []byte, error) {
+			c.Env = fsys.Environ()
+			return c.Output()
+		}}
 	}
-	if runtime.GOOS != "darwin" {
-		return Credentials{}, ErrNoCredentials
-	}
-	b, err := readKeychain(fsys)
+	si, err := claudestore.Store{Files: fsys, Keychain: kc}.Read()
 	if err != nil {
-		return Credentials{}, err
-	}
-	return parseCredentials(b)
-}
-
-func readKeychain(fsys files.FS) ([]byte, error) {
-	out, stderr, err := spawn.Cmd{Path: "security", Args: []string{"find-generic-password", "-s", keychainService, "-w"}, Env: fsys.Environ()}.Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			msg := strings.TrimSpace(string(stderr))
-			if strings.Contains(msg, "could not be found") {
-				return nil, ErrNoCredentials
-			}
-			return nil, fmt.Errorf("claude usage: keychain: %s", msg)
+		if claudestore.KindOf(err) == claudestore.NoItem {
+			return Credentials{}, ErrNoCredentials
 		}
-		return nil, fmt.Errorf("claude usage: keychain: %w", err)
+		return Credentials{}, fmt.Errorf("claude usage: %w", err)
 	}
-	return out, nil
-}
-
-func credentialsFile(fsys files.FS, getenv func(string) string) string {
-	dir := getenv("CLAUDE_CONFIG_DIR")
-	if dir == "" {
-		home := getenv("HOME")
-		if home == "" {
-			home, _ = fsys.UserHomeDir()
-		}
-		dir = filepath.Join(home, ".claude")
-	}
-	return filepath.Join(dir, ".credentials.json")
+	return parseCredentials(si.JSON)
 }
 
 func parseCredentials(b []byte) (Credentials, error) {

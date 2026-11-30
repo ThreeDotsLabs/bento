@@ -96,7 +96,7 @@ func (v *TermPane) PastBentoBar(u *WindowView, gtx layout.Context, pane core.Pan
 
 	add(func(gtx layout.Context) layout.Dimensions {
 		dot, title, note := theme.StatusColor(core.Interrupted), fmt.Sprintf("This %s runs past bento", b.Program), "· so it has no account through bento, no /login, no card on the Overview"
-		if b.Program == "codex" {
+		if b.Program != "claude" {
 			note = "· so it has no account through bento, no card on the Overview"
 		}
 		if b.AddedLine > 0 {
