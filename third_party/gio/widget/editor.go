@@ -744,7 +744,15 @@ func (e *Editor) layout(gtx layout.Context, textMaterial, selectMaterial op.Call
 	defer clip.Rect(image.Rectangle{Max: visibleDims.Size}).Push(gtx.Ops).Pop()
 	pointer.CursorText.Add(gtx.Ops)
 	event.Op(gtx.Ops, e)
-	key.InputHintOp{Tag: e, Hint: e.InputHint}.Add(gtx.Ops)
+	hint := e.InputHint
+	if e.Mask != 0 {
+		// bento: a field that hides its text is a password's as far as
+		// an input method goes, whatever else it expects: on Linux it
+		// gets no method, and so never hears the text (BENTO.md, Input
+		// methods on Linux).
+		hint = key.HintPassword
+	}
+	key.InputHintOp{Tag: e, Hint: hint}.Add(gtx.Ops)
 
 	e.scroller.Add(gtx.Ops)
 

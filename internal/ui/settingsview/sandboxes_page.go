@@ -2,39 +2,39 @@ package settingsview
 
 import (
 	"fmt"
+	"image"
 	"image/color"
-	"io"
-	"strings"
+	"time"
 
-	"gioui.org/font"
-	"gioui.org/io/clipboard"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/isolation"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
+const sbColumn unit.Dp = 920
+
 type SandboxesView struct {
-	pick                     kit.Combo
-	shown                    core.ID
 	list                     widget.List
+	landed                   core.ID
+	landedAt                 time.Time
+	rows                     map[core.ID]*sbSpaceRow
+	newSpace                 widget.Clickable
 	Measure, Cancel, Details widget.Clickable
 	Anyway, Wait, Again2     widget.Clickable
 	ShowDetails              bool
 	Busy                     string
-	verify, checks           widget.Clickable
-	showChecks               bool
+	speedOutput              map[string]*widget.Clickable
 	again, settings          widget.Clickable
-	agents                   []widget.Clickable
-	runs, copy               widget.Clickable
-	showRuns                 bool
-	all                      widget.Clickable
-	showAll                  bool
+	diskNameW                int
+	compare                  widget.Clickable
+	cmpList                  widget.List
 	disk                     sandboxSettings
 	vmsAsked                 bool
 	vmStop, vmDelete         []widget.Clickable
@@ -43,6 +43,18 @@ type SandboxesView struct {
 	vmClean                  []widget.Clickable
 	cleanOK, cleanNo         widget.Clickable
 	cleaning                 core.ID
+}
+
+func (v *SandboxesView) SpeedOutput(id string) *widget.Clickable {
+	if c, ok := v.speedOutput[id]; ok {
+		return c
+	}
+	if v.speedOutput == nil {
+		v.speedOutput = map[string]*widget.Clickable{}
+	}
+	c := new(widget.Clickable)
+	v.speedOutput[id] = c
+	return c
 }
 
 func (u *SettingsView) OpenSandboxes(spaceID core.ID) {
@@ -61,91 +73,91 @@ func (u *SettingsView) SandboxesSpaceFor(active core.ID) core.ID {
 	return active
 }
 
+type SbItem struct {
+	Well int
+	W    layout.Widget
+}
+
+func (u *SettingsView) SbSection(well int, id, title string, right layout.Widget, rows ...layout.Widget) []SbItem {
+	out := []SbItem{{W: func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 22}.Layout(gtx, u.heading("sandboxes-section:"+id, title, right, theme.TextSize, theme.Text))
+	}}}
+	for _, r := range rows {
+		out = append(out, SbItem{Well: well, W: SbRowPad(r)})
+	}
+	return out
+}
+
+func SbRowPad(w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return layout.Inset{Top: lookRowPadY, Bottom: lookRowPadY, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, w)
+	}
+}
+
 func (u *SettingsView) SandboxesPage(gtx layout.Context, pane core.Pane) layout.Dimensions {
 	v := &u.SbxPage
-	if v.list.Axis != layout.Vertical {
-		v.list.Axis = layout.Vertical
-		v.pick.Ed.SingleLine, v.pick.Ed.Submit = true, true
-	}
-	sp, ok := u.State().Space(pane.ShowsSpace)
-	if !ok {
-		sp, ok = u.State().Space(u.State().ActiveSpaceID)
-	}
-	if !ok {
-		return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "No spaces yet.").Layout(gtx)
-	}
-	if v.shown != sp.ID {
-		v.shown = sp.ID
-		v.pick.SetText(sp.Name)
-	}
-	var names []string
-	for _, s := range u.State().Spaces {
-		names = append(names, s.Name)
-	}
-	v.pick.Options = names
-	v.pick.Update(gtx)
-	if text := strings.TrimSpace(v.pick.Ed.Text()); text != "" && text != sp.Name {
-		for _, s := range u.State().Spaces {
-			if s.Name == text {
-				u.OpenSandboxes(s.ID)
-			}
-		}
-	}
+	v.list.Axis = layout.Vertical
 	if v.settings.Clicked(gtx) {
 		u.OpenSettingsAt(uiview.PageSandboxing)
 	}
-	return u.MaterialList(gtx, &v.list, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+	if u.Sandbox() != nil && !v.disk.diskAsked {
+		v.disk.diskAsked = true
+		u.Sandbox().RefreshSandboxDisk()
+	}
+	if u.Sandbox() != nil && !v.vmsAsked {
+		v.vmsAsked = true
+		u.Sandbox().RefreshVMs()
+	}
+	sp, ok := u.State().Space(pane.ShowsSpace)
+	if !ok {
+		sp, _ = u.State().Space(u.State().ActiveSpaceID)
+	}
+	u.land(gtx, v, pane.ShowsSpace)
+	items := []SbItem{{W: func(gtx layout.Context) layout.Dimensions { return u.sandboxesHeader(gtx, v) }}}
+	items = append(items, u.sandboxesSections(gtx, v, sp)...)
+	items = append(items, SbItem{W: func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: image.Pt(0, gtx.Dp(24))} }})
+	wells := make([]int, len(items))
+	for i, it := range items {
+		wells[i] = it.Well
+	}
+	return u.Area("sandboxes-page", func(gtx layout.Context) layout.Dimensions {
+		return u.sandboxesList(gtx, v, items, wells)
+	})(gtx)
+}
+
+func (u *SettingsView) sandboxesList(gtx layout.Context, v *SandboxesView, items []SbItem, wells []int) layout.Dimensions {
+	return u.MaterialList(gtx, &v.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.sandboxesCards(gtx, v, sp)
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(sbColumn))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return InWell(gtx, wellOf(wells, i), items[i].W)
 		})
 	})
 }
 
-func (u *SettingsView) sandboxesCards(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions {
-	third := func(w layout.Widget) layout.FlexChild { return layout.Flexed(1, w) }
-	gap := kit.Hspace(14)
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.sandboxesHeader(gtx, v) }),
-		kit.Vspace(16),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				third(func(gtx layout.Context) layout.Dimensions { return u.thisMacCard(gtx, v) }), gap,
-				third(func(gtx layout.Context) layout.Dimensions { return u.SpeedCard(gtx, v, sp) }), gap,
-				third(func(gtx layout.Context) layout.Dimensions { return u.isolationCard(gtx, v, sp) }),
-			)
-		}),
-		kit.Vspace(14),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				layout.Flexed(2, func(gtx layout.Context) layout.Dimensions {
-					return u.compareCard(gtx, v)
-				}), gap,
-				third(func(gtx layout.Context) layout.Dimensions { return u.diskCard(gtx, v) }),
-			)
-		}),
-		kit.Vspace(14),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.vmsCard(gtx, v) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SpeedTableCard(gtx, v, sp) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.agentsCard(gtx, v, sp) }),
-	)
+func (u *SettingsView) sandboxesSections(gtx layout.Context, v *SandboxesView, sp core.Space) []SbItem {
+	var out []SbItem
+	out = append(out, u.spacesSection(gtx, v, 1)...)
+	places := u.macPlaceRows(gtx, v)
+	places = append(places, u.SbRemEnvRows(gtx)...)
+	out = append(out, u.SbSection(2, "places", "Where sandboxes run", nil, places...)...)
+	speedHead, speedRows := u.SpeedSection(gtx, v, u.measureSpace(sp))
+	out = append(out, u.SbSection(3, "speed", "Speed on This Mac", speedHead, speedRows...)...)
+	if disk := u.diskRows(gtx, v); len(disk) > 0 {
+		out = append(out, u.SbSection(4, "disk", "Disk", nil, disk...)...)
+	}
+	return out
 }
 
 func (u *SettingsView) sandboxesHeader(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 6}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Sandboxes").Layout)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Sandboxes").Layout),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 		}),
-		kit.Hspace(14),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = gtx.Dp(280)
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return u.ComboField("sandboxes-space", "For the space", &v.pick, "")(gtx)
-		}),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.dimLink(gtx, &v.settings, "btn:sandboxes-settings", "Defaults for new spaces: Settings › Sandboxing ›")
-			})
+			return u.dimLink(gtx, &v.settings, "btn:sandboxes-settings", "Defaults for new spaces: Settings › Sandboxing ›")
 		}),
 	)
 }
@@ -153,7 +165,7 @@ func (u *SettingsView) sandboxesHeader(gtx layout.Context, v *SandboxesView) lay
 func (u *SettingsView) SbCard(gtx layout.Context, id, title string, action, body layout.Widget) layout.Dimensions {
 	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Well, gtx.Dp(lookWellR))
+			kit.GroupFace(gtx, gtx.Constraints.Min)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}, func(gtx layout.Context) layout.Dimensions {
 			return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -188,176 +200,73 @@ func (u *SettingsView) Para(label string, colour color.NRGBA, text string) layou
 	})
 }
 
-func (u *SettingsView) confirmRow(gtx layout.Context, no *widget.Clickable, noID string, ok *widget.Clickable, okID, verb string, ready bool) layout.Dimensions {
+func (u *SettingsView) confirmRow(gtx layout.Context, no *widget.Clickable, noID string, ok *widget.Clickable, okID, verb string, ready bool, small ...bool) layout.Dimensions {
+	sm := len(small) > 0 && small[0]
+	plain := func(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+		if sm {
+			return u.SmallButton(gtx, c, id, label, false)
+		}
+		return u.Button(gtx, c, id, label, false)
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, no, noID, "Cancel", false)
+			return plain(gtx, no, noID, "Cancel")
 		}),
 		kit.Hspace(8),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !ready {
-				return u.Button(gtx, ok, okID, verb, false)
+			switch {
+			case !ready:
+				return plain(gtx, ok, okID, verb)
+			case sm:
+				return u.SmallDangerButton(gtx, ok, okID, verb)
 			}
 			return u.DangerButton(gtx, ok, okID, verb)
 		}),
 	)
 }
 
-func (u *SettingsView) thisMacCard(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	if v.again.Clicked(gtx) && u.Sandbox() != nil {
-		u.Sandbox().RefreshSandboxDetection()
+func (u *SettingsView) measureSpace(sp core.Space) core.Space {
+	if sp.Sandbox.On() {
+		return sp
 	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Area("sandbox-checked", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.checkedAgo()).Layout)),
-			kit.Hspace(10),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &v.again, "btn:sandbox-check-again", "Check Again", false)
-			}),
-		)
+	if m, ok := u.State().Space(u.SandboxesSpaceFor(u.State().ActiveSpaceID)); ok {
+		return m
 	}
-	return u.SbCard(gtx, "sandboxes-card:mac", "This Mac", action, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, u.detectedRows()...)
-	})
+	return sp
 }
 
 func (u *SettingsView) Measurable(sp core.Space) []core.SandboxType {
 	var out []core.SandboxType
 	for _, t := range []core.SandboxType{core.SandboxMac, core.SandboxDocker, core.SandboxVM} {
-		if ok, _, _ := u.TypeState(t); ok {
+		if ok, _, _ := u.TypeState(t); ok && sandbox.OnThisOS(t) {
 			out = append(out, t)
 		}
 	}
 	return out
 }
 
-func MeasuredTypes(ts []core.SandboxType) string {
-	if len(ts) == 0 {
-		return "nothing: this Mac runs no sandbox yet"
+func verifyLabel(run isolation.Run) string {
+	if run.State == isolation.Never {
+		return "Verify"
 	}
-	var names []string
-	for _, t := range ts {
-		names = append(names, t.Name())
-	}
-	if len(names) < 2 {
-		return strings.Join(names, "")
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	return "Verify Again"
 }
 
-func (u *SettingsView) isolationCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions {
-	if v.checks.Clicked(gtx) {
-		v.showChecks = !v.showChecks
-	}
-	if v.verify.Clicked(gtx) && u.Sandbox() != nil && sp.Sandbox.On() {
-		u.Sandbox().VerifySandbox(sp.ID)
-	}
-	var st probe.State
-	if u.Sandbox() != nil {
-		st = u.Sandbox().SandboxVerify(sp.ID)
-	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		if !sp.Sandbox.On() {
-			return layout.Dimensions{}
+func (u *SettingsView) verifyResults(gtx layout.Context, sp core.Space, run isolation.Run, st *uiview.IsolationRunState) layout.Dimensions {
+	if run.State == isolation.Never {
+		how := "bento starts a short-lived container of this space, with its mounts, network and firewall but no secrets, and tries to get out of it."
+		if sp.Sandbox.Type == core.SandboxMac {
+			how = "bento runs its own program under this space's profile, with no secrets, and tries to get out of it."
 		}
-		label := "Verify"
-		if !st.At.IsZero() {
-			label = "Verify again"
-		}
-		return u.BusyButton(gtx, &v.verify, "btn:verify", label, false, st.Running)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			u.Para("verify-summary", theme.TextDim, u.isolationSummary(sp.ID)), kit.Vspace(6),
+			u.Para("", theme.TextDim, how))
 	}
-	return u.SbCard(gtx, "sandboxes-card:isolation", "Isolation of "+sp.Name, action, func(gtx layout.Context) layout.Dimensions {
-		if !sp.Sandbox.On() {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				u.Para("verify-summary", theme.TextDim, sp.Name+" runs with no sandbox: its agents reach everything you do. Verify tests a space's own sandbox."))
-		}
-		return u.verifyResults(gtx, sp, st, &v.checks, v.showChecks)
-	})
-}
-
-func (u *SettingsView) verifyResults(gtx layout.Context, sp core.Space, st probe.State, fold *widget.Clickable, all bool) layout.Dimensions {
-	how := "bento starts a short-lived container of this space, with its mounts, network and firewall but no secrets, and tries to get out of it."
-	if sp.Sandbox.Type == core.SandboxMac {
-		how = "bento runs its own program under this space's profile, with no secrets, and tries to get out of it."
-	}
-	children := []layout.FlexChild{u.Para("verify-summary", theme.TextDim, u.isolationSummary(sp.ID)), kit.Vspace(6)}
-	if st.Problem != "" {
-		children = append(children, u.Para("", theme.Text, "✕ "+st.Problem), kit.Vspace(6))
-	}
-	hidden := 0
-	for _, a := range st.Result.Attempts {
-		if !all && fold != nil && (a.Blocked || a.Skipped != "") {
-			hidden++
-			continue
-		}
-		text, col, caution := "blocked · "+a.Why, uiview.SbGreen(), false
-		switch {
-		case a.Skipped != "":
-			text, col = "not tried · "+a.Skipped, theme.TextDim
-		case !a.Blocked && a.Chosen:
-			text, col, caution = "allowed · your choice", theme.TextDim, true
-		case !a.Blocked:
-			text, col = "✕ got through · "+a.Why, theme.Text
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.Area("verify-check:"+a.Name, func(gtx layout.Context) layout.Dimensions {
-				words := u.Label(theme.FontUI, theme.TextSizeSmall, col, text).Layout
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, probe.Labels[a.Name]).Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if caution {
-							return u.CautionBefore(gtx, "verify-check:"+a.Name, words)
-						}
-						return words(gtx)
-					}),
-				)
-			})(gtx)
-		}), kit.Vspace(3))
-	}
-	if fold != nil && (hidden > 0 || all) && len(st.Result.Attempts) > 0 {
-		text := fmt.Sprintf("Show the %d checks that held", hidden)
-		if all {
-			text = "Only what got through"
-		}
-		children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.dimLink(gtx, fold, "btn:verify-checks", text)
-		}))
-	}
-	if st.At.IsZero() && !st.Running {
-		children = append(children, u.Para("", theme.TextDim, how))
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-}
-
-func (u *SettingsView) compareCard(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	if v.all.Clicked(gtx) {
-		v.showAll = !v.showAll
-	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		text := "All of it…"
-		if v.showAll {
-			text = "Fewer rows"
-		}
-		return u.dimLink(gtx, &v.all, "btn:compare-all", text)
-	}
-	return u.SbCard(gtx, "sandboxes-card:compare", "Compare", action, func(gtx layout.Context) layout.Dimensions {
-		return u.compareRows(gtx, v.showAll)
-	})
-}
-
-func (u *SettingsView) diskCard(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	section := func(title string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 6, Bottom: 4}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, title).Layout)
-		})
-	}
-	dim := func(text string) layout.FlexChild { return u.Para("", theme.TextDim, text) }
-	rows := u.sandboxImageRows(gtx, &v.disk, section, dim)
-	if len(rows) == 0 {
-		rows = []layout.FlexChild{dim("Docker isn't used on this Mac.")}
-	}
-	return u.SbCard(gtx, "sandboxes-card:disk", "Disk and bento's image", nil, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+	return uiview.IsolationRun(u.Kit, gtx, st, uiview.IsolationRunProps{
+		ID: "verify-run", Run: run, ReduceMotion: u.ReduceMotion(),
+		Settings: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox) },
+		Copy:     func(report string) { uiview.CopyText(gtx, report) },
+		Output:   u.OutputBox,
 	})
 }
 
@@ -365,6 +274,7 @@ type sandboxedPane struct {
 	space  core.Space
 	branch string
 	pane   core.Pane
+	title  string
 }
 
 func (u *SettingsView) eachSandboxed(f func(sp *core.Space, wt *core.Worktree, p *core.Pane)) {
@@ -385,93 +295,10 @@ func (u *SettingsView) eachSandboxed(f func(sp *core.Space, wt *core.Worktree, p
 	}
 }
 
-func (u *SettingsView) sandboxedNow() []sandboxedPane {
-	var out []sandboxedPane
-	u.eachSandboxed(func(sp *core.Space, wt *core.Worktree, p *core.Pane) {
-		out = append(out, sandboxedPane{space: *sp, branch: wt.Branch, pane: *p})
-	})
-	return out
-}
-
 func (u *SettingsView) sandboxedCount() int {
 	n := 0
 	u.eachSandboxed(func(*core.Space, *core.Worktree, *core.Pane) { n++ })
 	return n
-}
-
-func (u *SettingsView) agentsCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions {
-	now := u.sandboxedNow()
-	if len(v.agents) < len(now) {
-		v.agents = make([]widget.Clickable, len(now))
-	}
-	for i, n := range now {
-		if v.agents[i].Clicked(gtx) && n.pane.AgentID != "" {
-			u.Sink().Push(core.FocusAgent{ID: n.pane.AgentID})
-		}
-	}
-	if v.runs.Clicked(gtx) {
-		v.showRuns = !v.showRuns
-	}
-	plan := "Start an agent in " + sp.Name + " to see the exact sandbox bento asks for."
-	if u.Sandbox() != nil {
-		if t := u.Sandbox().SandboxPlanText(sp.ID, u.State().ActiveWorktreeID); t != "" {
-			plan = t
-		}
-	}
-	if v.copy.Clicked(gtx) {
-		gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(plan))})
-	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		text := "Sandbox Commands…"
-		if v.showRuns {
-			text = "Hide Sandbox Commands"
-		}
-		return u.dimLink(gtx, &v.runs, "btn:sandboxes-runs", text)
-	}
-	return u.SbCard(gtx, "sandboxes-card:agents", "In sandboxes now", action, func(gtx layout.Context) layout.Dimensions {
-		var children []layout.FlexChild
-		if len(now) == 0 {
-			children = append(children, u.Para("sandboxes-none", theme.TextDim, "Nothing runs in a sandbox now."))
-		}
-		for i, n := range now {
-			name := n.pane.Name
-			if ag, ok := u.State().AgentForPane(n.pane.ID); ok {
-				name = ag.Name
-			}
-			since := ""
-			if !n.pane.Sandbox.Began.IsZero() {
-				since = "started " + uiview.Ago(gtx.Now, n.pane.Sandbox.Began)
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.agents[i].Layout(gtx, kit.LabelledBox("sandboxed:"+string(n.pane.ID), func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						col := func(w unit.Dp, text string, colour color.NRGBA, font font.Font) layout.FlexChild {
-							return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(w), gtx.Dp(w)
-								return u.Label(font, theme.TextSizeSmall, colour, text).Layout(gtx)
-							})
-						}
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							col(180, name, theme.Text, theme.FontUI),
-							col(260, n.space.Name+" / "+n.branch, theme.TextDim, theme.FontMono),
-							col(140, n.pane.Sandbox.Type.Name(), theme.TextDim, theme.FontUI),
-							layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, since).Layout),
-						)
-					})
-				}))
-			}))
-		}
-		if v.showRuns {
-			children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SmallButton(gtx, &v.copy, "btn:compare-copy", "Copy", false)
-			}), kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, plan)
-				l.MaxLines = 0
-				return u.Area("compare-runs", l.Layout)(gtx)
-			}))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
 }
 
 func (u *SettingsView) AnySandbox() bool {

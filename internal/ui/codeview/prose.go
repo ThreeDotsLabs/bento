@@ -742,6 +742,12 @@ func (l *ProseLayout) linkUnder(p image.Point) (string, image.Rectangle) {
 	return "", image.Rectangle{}
 }
 
+func PaintProse(gtx layout.Context, shaper *text.Shaper, l *ProseLayout) layout.Dimensions {
+	l.paintBoxes(gtx)
+	l.paint(gtx, shaper)
+	return l.dims()
+}
+
 func (l *ProseLayout) dims() layout.Dimensions {
 	d := layout.Dimensions{Size: l.Size}
 	if len(l.Lines) > 0 {

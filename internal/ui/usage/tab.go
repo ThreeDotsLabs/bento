@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/text"
 	"gioui.org/unit"
@@ -29,6 +30,7 @@ type tabView struct {
 	built bool
 
 	list     widget.List
+	read     kit.ReadingList
 	ranges   [3]widget.Clickable
 	weekBtns []widget.Clickable
 	tiles    []widget.Clickable
@@ -69,6 +71,10 @@ func (t *Tab) Model(now time.Time) *tabModel {
 	return &v.model
 }
 
+func (t *Tab) ReadKey(e key.Event) bool { return t.view.read.Key(&t.view.list.List, e) }
+
+func (t *Tab) ListPosition() layout.Position { return t.view.list.List.Position }
+
 func (t *Tab) LayoutTab(gtx layout.Context) layout.Dimensions {
 	v := &t.view
 	now := gtx.Now
@@ -78,7 +84,9 @@ func (t *Tab) LayoutTab(gtx layout.Context) layout.Dimensions {
 	v.list.Axis = layout.Vertical
 	n := int(elemRow) + len(m.Tree)
 	kit.Fill(gtx, theme.Bg)
+	gtx = kit.OnPane(gtx)
 	return layout.Inset{Left: 20, Right: 20, Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		v.read.Laid(gtx, n)
 		return t.MaterialList(gtx, &v.list, n, func(gtx layout.Context, i int) layout.Dimensions {
 			return t.tabElem(gtx, m, i, now)
 		})
@@ -145,7 +153,17 @@ func (t *Tab) tabElem(gtx layout.Context, m *tabModel, i int, now time.Time) lay
 	case elemBar:
 		return t.tabBar(gtx, m, now)
 	case elemTiles:
-		return layout.Inset{Top: 12, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.tiles(gtx, m) })
+		return layout.Inset{Top: 12, Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.tiles(gtx, m) }),
+				kit.Vspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, core.LimitsFoot())
+					l.MaxLines = 0
+					return t.Area("usage:foot", l.Layout)(gtx)
+				}),
+			)
+		})
 	case elemMissing:
 		if !m.MissingOK {
 			return layout.Dimensions{}
@@ -246,16 +264,6 @@ func (t *Tab) section(gtx layout.Context, id, head, sub string) layout.Dimension
 }
 
 func (t *Tab) tabBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dimensions {
-	asOf, stale := "", false
-	if m.Picked >= 0 {
-		if at := m.Accounts[m.Picked].At; !at.IsZero() {
-			stale = now.Sub(at) > core.UsageStaleAfter
-			asOf = "as of " + core.FormatAge(at, now)
-			if stale {
-				asOf = "as of " + core.UsageClock(at, now) + " · " + core.FormatAge(at, now)
-			}
-		}
-	}
 	note := ""
 	if !m.PastFrom.IsZero() {
 		note = "Last week and 4 weeks: from " + m.PastFrom.In(now.Location()).Format("Mon 2 Jan")
@@ -269,7 +277,11 @@ func (t *Tab) tabBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dime
 		l.MaxLines = 1
 		return layout.Inset{Right: 16}.Layout(gtx, t.Area("usage:range-note", l.Layout))
 	}
-	right := t.barButtons(asOf, stale, m.NoWeek)
+	codex := false
+	for _, a := range m.Accounts {
+		codex = codex || a.Codex
+	}
+	right := t.barButtons(m.NoWeek, codex)
 	if narrow {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -295,24 +307,17 @@ func (t *Tab) tabBar(gtx layout.Context, m *tabModel, now time.Time) layout.Dime
 
 const noWeekWhy = "Your accounts are billed per token: " + core.BudgetWhyPerToken + "."
 
-func (t *Tab) barButtons(asOf string, stale, noWeek bool) []layout.FlexChild {
+func (t *Tab) barButtons(noWeek, codex bool) []layout.FlexChild {
 	v := &t.view
 	return []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if asOf == "" {
+			if !codex {
 				return layout.Dimensions{}
 			}
-			font, c := theme.FontUI, theme.TextDim
-			id := "usage:as-of"
-			if stale {
-				font, c, id = theme.FontUIMedium, theme.StatusColor(core.Working), "usage:as-of:stale"
-			}
-			return layout.Inset{Right: 10}.Layout(gtx, t.Area(id, t.Label(font, theme.TextSizeSmall, c, asOf).Layout))
+			return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return t.ButtonWith(gtx, &v.refresh, "btn:usage-refresh", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Refresh Codex"))
+			})
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return t.ButtonWith(gtx, &v.refresh, "btn:usage-refresh", kit.ButtonPlain, kit.ButtonSmall, t.ButtonLabel(kit.ButtonSmall, "Refresh"))
-		}),
-		kit.Hspace(6),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if noWeek {
 				return t.offButton(gtx, "btn:usage-budget-while", "Budget for a While…", noWeekWhy)
@@ -327,14 +332,15 @@ func (t *Tab) barButtons(asOf string, stale, noWeek bool) []layout.FlexChild {
 }
 
 func (t *Tab) offButton(gtx layout.Context, id, label, why string) layout.Dimensions {
-	return t.Tipped(gtx, "tooltip:"+id, why, t.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+	face := t.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			t.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, kit.ButtonRadius(gtx), 1, theme.Border)
+			kit.PlainFace(gtx, gtx.Constraints.Min, false, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}, func(gtx layout.Context) layout.Dimensions {
 			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, t.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), theme.TextFaint, label).Layout)
 		})
-	}))
+	})
+	return t.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions { return t.GreyedStop(gtx, id, face) })
 }
 
 func (t *Tab) chartHead(gtx layout.Context, m *tabModel, head, sub string) layout.Dimensions {
@@ -378,35 +384,34 @@ func (t *Tab) weekControl(gtx layout.Context, m *tabModel) layout.Dimensions {
 }
 
 func (t *Tab) segment(gtx layout.Context, name string, on, off, hovered bool) layout.Dimensions {
+	trackH := gtx.Dp(kit.ControlBar.Height())
+	h := trackH - 2*gtx.Dp(kit.ControlInset)
 	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Constraints.Min
-		switch {
-		case on:
-			kit.FillRoundRect(gtx, size, theme.Bg, gtx.Dp(4))
-			t.Strokes.Rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(4), 1, theme.BorderLight)
-		case !off && hovered:
-			kit.FillRoundRect(gtx, size, theme.Hover, gtx.Dp(4))
-		}
+		kit.SegThumbFace(gtx, size, trackH, on, !off && hovered, false)
 		return layout.Dimensions{Size: size}
 	}, func(gtx layout.Context) layout.Dimensions {
-		c := theme.TextDim
+		c, f := theme.TextDim, theme.FontUIMedium
 		switch {
 		case off:
 			c = theme.TextFaint
 		case on:
-			c = theme.Text
+			c, f = theme.Text, theme.FontUIBold
 		}
-		return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, t.Label(theme.FontUI, theme.TextSizeSmall, c, name).Layout)
+		return layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = h
+			gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y, h)
+			return layout.Center.Layout(gtx, t.Label(f, kit.ControlBar.Words(), c, name).Layout)
+		})
 	})
 }
 
 func (t *Tab) segments(gtx layout.Context, children []layout.FlexChild) layout.Dimensions {
 	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		size := gtx.Constraints.Min
-		kit.FillRoundRect(gtx, size, theme.SurfaceRaised, gtx.Dp(6))
-		return layout.Dimensions{Size: size}
+		kit.WellFace(gtx, gtx.Constraints.Min)
+		return layout.Dimensions{Size: gtx.Constraints.Min}
 	}, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(kit.ControlInset).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
 		})
 	})
@@ -486,16 +491,16 @@ func (t *Tab) tile(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 	return v.tiles[i].Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Constraints.Min
-			r := gtx.Dp(theme.Radius) + gtx.Dp(2)
-			fill, edge, width := theme.Surface, theme.Border, float32(1)
+			kit.GroupFace(gtx, size)
+			r := min(gtx.Dp(theme.RadiusGroup), size.Y/2)
 			switch {
 			case on:
-				edge, width = theme.Accent, 2
+				t.Strokes.Band(gtx, image.Rectangle{Max: size}, r, max(1, gtx.Dp(kit.RingWidth)), theme.Accent)
 			case v.tiles[i].Hovered():
-				fill = theme.Hover
+				veil := theme.Text
+				veil.A = 0x0e
+				kit.FillRoundRect(gtx, size, veil, r)
 			}
-			kit.FillRoundRect(gtx, size, fill, r)
-			t.Strokes.Rrect(gtx, image.Rectangle{Max: size}, r, width, edge)
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -547,6 +552,14 @@ func (t *Tab) tile(gtx layout.Context, m *tabModel, i int) layout.Dimensions {
 						l.MaxLines = 1
 						return t.Area("usage-tile-foot:"+string(a.ID), l.Layout)(gtx)
 					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if a.Age == "" {
+							return layout.Dimensions{}
+						}
+						l := t.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, a.Age)
+						l.MaxLines = 1
+						return layout.Inset{Top: 2}.Layout(gtx, t.Area("usage-tile-age:"+string(a.ID), l.Layout))
+					}),
 				)
 			})
 		})
@@ -576,6 +589,9 @@ func (t *Tab) windows(gtx layout.Context, m *tabModel) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Dp(44)
 				return t.Tipped(gtx, "tooltip:usage-window-percent:"+w.Name, w.Name+": "+core.UsedPercent(w.Percent)+" used, as the plan reads it", func(gtx layout.Context) layout.Dimensions {
 					return t.Area("usage-window-percent:"+w.Name, func(gtx layout.Context) layout.Dimensions {
+						if w.ResetSince {
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						}
 						return layout.E.Layout(gtx, t.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, core.UsedPercent(w.Percent)).Layout)
 					})(gtx)
 				})
@@ -612,8 +628,7 @@ func (t *Tab) missingBar(gtx layout.Context, m *tabModel, now time.Time) layout.
 	amber := theme.StatusColor(core.Working)
 	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Constraints.Min
-		kit.FillRoundRect(gtx, size, theme.WarnTint, gtx.Dp(6))
-		t.Strokes.Rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(6), 1, amber)
+		kit.NoticeFace(gtx, size, amber)
 		return layout.Dimensions{Size: size}
 	}, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -660,7 +675,7 @@ func (t *Tab) emptyBox(gtx layout.Context, id, head, body string) layout.Dimensi
 	return layout.Inset{Top: 6, Bottom: 16}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Constraints.Min
-			t.Strokes.Rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(6), 1, theme.BorderLight)
+			kit.GroupFace(gtx, size)
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X

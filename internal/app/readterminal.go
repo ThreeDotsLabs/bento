@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/secrets"
 )
 
@@ -28,11 +29,16 @@ type terminalTarget struct {
 	agent     *core.Agent
 	shellName string
 	session   agents.Terminal
+	kept      bool
+	window    bool
 }
 
 func (t terminalTarget) words() string {
 	if t.agent != nil {
 		return "the terminal of " + cmp.Or(t.agent.Name, "the agent") + " in " + t.worktree.DisplayName()
+	}
+	if t.window {
+		return "the shell " + cmp.Or(t.shellName, "tab") + " in " + oswords.Say(terminalWindowWords)
 	}
 	return "the shell " + cmp.Or(t.shellName, "tab") + " in " + t.worktree.DisplayName()
 }
@@ -48,6 +54,7 @@ type terminalOut struct {
 	BeforeCount int      `json:"lines_before_screen_count,omitempty"`
 	Answer      string   `json:"last_answer,omitempty"`
 	Hidden      []string `json:"hidden,omitempty"`
+	Warning     string   `json:"warning,omitempty"`
 	Note        string   `json:"note"`
 }
 
@@ -93,11 +100,15 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 			return
 		}
 		home, _, _, _ := a.State.Pane(caller.ID)
-		perm := a.State.Permission(core.PermissionCall{Caller: caller.ID, SpaceID: home.ID, Server: core.BentoServer, Tool: core.ReadTerminalTool, Mark: core.MarkUnknown})
-		tool := perm.By.Tool == core.ReadTerminalTool
+		readTool := core.ReadTerminalTool
+		if target.window {
+			readTool = core.ReadTerminalWindowTool
+		}
+		perm := a.State.Permission(core.PermissionCall{Caller: caller.ID, SpaceID: home.ID, Server: core.BentoServer, Tool: readTool, Mark: core.MarkUnknown})
+		tool := perm.By.Tool == readTool
 		switch {
 		case perm.Off() && tool:
-			refused = errors.New(core.OffWords(perm, core.ReadTerminalTool, home.Name))
+			refused = errors.New(core.OffWords(perm, readTool, home.Name))
 			return
 		case perm.Runs() && (tool || perm.Grant != nil):
 			return
@@ -133,6 +144,7 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 	}
 	var hides []terminalHide
 	var out terminalOut
+	var stopped, unattached string
 	if err := a.onLoop(ctx, func() {
 		sc := a.scopeOf(caller.ID)
 		if target, refused = a.terminalTarget(sc, args); refused != nil {
@@ -140,7 +152,11 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 		}
 		hides = a.terminalHides()
 		out = terminalOut{Space: target.space.Name, Worktree: target.worktree.DisplayName(), Note: "Read-only: you can't type there. To ask its agent something, send_prompts."}
+		if target.window {
+			out.Worktree = core.TerminalName
+		}
 		if ag := target.agent; ag != nil {
+			stopped = a.stoppedOrFailedScreen(ag.PaneID)
 			out.Agent, out.Status = cmp.Or(ag.Name, string(ag.ID)), ag.Status.String()
 			if r := ag.Reply(); ag.Status == core.Done && r.Has() {
 				out.Answer = r.Text
@@ -148,15 +164,29 @@ func (a *App) readTerminal(ctx context.Context, caller concierge.Caller, raw jso
 		} else {
 			out.Shell, out.Note = target.shellName, "Read-only: you can't type there."
 		}
+		if _, _, p, ok := a.State.Pane(target.pane); ok && p.StartErrorAttach {
+			unattached = p.StartError
+		}
 	}); err != nil {
 		return nil, err
 	}
 	if refused != nil {
 		return nil, refused
 	}
-	if s := target.session; s != nil {
+	if s := target.session; s != nil && target.kept {
+		text, above := s.ReadText()
+		if strings.TrimSpace(text) == "" && out.Answer == "" {
+			return nil, fmt.Errorf("%s isn't running and bento kept no screen of it: there is no screen to read", target.words())
+		}
+		out.Screen, out.Before, out.BeforeCount = splitScreen(text, above, lines)
+		out.Warning = target.words() + " isn't running: this is the screen it left when it stopped, as its tab shows it; it doesn't change until the agent starts again"
+	} else if s != nil {
 		text, above := s.ReadText()
 		out.Screen, out.Before, out.BeforeCount = splitScreen(text, above, lines)
+	} else if stopped != "" {
+		out.Screen, out.Status = stopped, "start stopped"
+	} else if unattached != "" && out.Answer == "" {
+		return nil, fmt.Errorf("bento couldn't attach to %s: %s; it may still run", target.words(), unattachedWhy(unattached))
 	} else if out.Answer == "" {
 		return nil, fmt.Errorf("%s isn't running: there is no screen to read", target.words())
 	}
@@ -206,7 +236,21 @@ func (a *App) terminalTarget(sc toolScope, args terminalArgs) (terminalTarget, e
 			}
 		}
 		if !found {
-			return t, fmt.Errorf("no shell %q (list_worktrees names each worktree's shells)", ref)
+			if tab, ok := a.windowTab(ref); ok {
+				if err := a.windowRefused(sc); err != nil {
+					return t, err
+				}
+				p := tab.Active()
+				if tp, ok := tab.Pane(ref); ok {
+					p = tp
+				}
+				t.pane, t.shellName, t.window = p.ID, tab.Title, true
+				if s, ok := a.sessions.lookup(t.pane); ok {
+					t.session = s.terminal()
+				}
+				return t, nil
+			}
+			return t, fmt.Errorf("no shell %q (list_worktrees names each worktree's shells and the Terminal window's)", ref)
 		}
 		if ag, ok := a.State.AgentForPane(t.pane); ok {
 			t.agent = &ag
@@ -226,13 +270,18 @@ func (a *App) terminalTarget(sc toolScope, args terminalArgs) (terminalTarget, e
 		return t, fmt.Errorf("%s tabs aren't terminals", p.Kind)
 	}
 	t.space, t.worktree = sp, wt
-	if s, ok := a.sessions[t.pane]; ok {
+	if s, ok := a.sessions.lookup(t.pane); ok {
 		t.session = s.terminal()
+	} else if st, ok := a.boot.stills[t.pane]; ok && st != nil {
+		t.session, t.kept = st, true
 	}
 	return t, nil
 }
 
 func (a *App) terminalInReach(sc toolScope, caller concierge.Caller, space core.ID) bool {
+	if space == "" {
+		return false
+	}
 	home, _, _, ok := a.State.Pane(caller.ID)
 	if ok && home.ID == space {
 		return true
@@ -246,11 +295,17 @@ func (a *App) askTerminalRead(caller core.ID, home core.Space, t terminalTarget)
 		reach = "Every space they see"
 	}
 	what := t.words()
-	a.apply(a.now(), core.AskMCPCall{Ask: core.MCPAsk{Caller: caller, SpaceID: home.ID, Server: core.BentoServer, Tool: core.ReadTerminalTool,
+	ask := core.MCPAsk{Caller: caller, SpaceID: home.ID, Server: core.BentoServer, Tool: core.ReadTerminalTool,
 		Args: "read: " + what, Fields: []core.MCPArg{{Name: "read", Value: what}}, Object: what,
 		Description: "Reads the screen and the lines above it, read-only; bento hides the secrets it knows first.",
 		Asks:        "Agents can read terminals is " + reach + " in " + core.AgentsPlace + ": " + t.space.Name + " is past it",
-		Why:         "bento asks before it reads a terminal past the agent's row", Mark: core.MarkReadOnly, At: a.now()}})
+		Why:         "bento asks before it reads a terminal past the agent's row", Mark: core.MarkReadOnly, At: a.now()}
+	if t.window {
+		ask.Tool = core.ReadTerminalWindowTool
+		ask.Asks = "it is outside " + cmp.Or(home.Name, "its space") + ": the Terminal window belongs to no space"
+		ask.Why = ""
+	}
+	a.apply(a.now(), core.AskMCPCall{Ask: ask})
 	asks := a.State.MCPAsksOf(caller)
 	if len(asks) == 0 {
 		return "", nil
@@ -350,4 +405,12 @@ func hiddenWords(hidden []string) []string {
 		out = append(out, h)
 	}
 	return out
+}
+
+func unattachedWhy(line string) string {
+	if strings.HasPrefix(line, "Waiting for bento's helper") {
+		return "bento's helper doesn't answer"
+	}
+	first, _, _ := strings.Cut(line, ". ")
+	return strings.TrimSuffix(first, ".")
 }

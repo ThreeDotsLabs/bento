@@ -2,4 +2,13 @@ package uiview
 
 import "github.com/ThreeDotsLabs/bento/internal/core"
 
-func Resumable(ag core.Agent) bool { return ag.Status == core.Interrupted && !ag.Resuming }
+func Resumable(s *core.State, ag core.Agent) bool {
+	if ag.Status != core.Interrupted || ag.Resuming {
+		return false
+	}
+	if _, waits := s.StoppedWith(&ag); waits {
+		return false
+	}
+	_, didnt := s.DidntStart(ag.PaneID)
+	return !didnt
+}

@@ -511,3 +511,7 @@ func (c *Client) TokenScopes(ctx context.Context) ([]string, bool, error) {
 	}
 	return scopes, scopes != nil, nil
 }
+
+func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words string, n int) (forge.IssueSearch, error) {
+	return forge.IssueSearch{}, forge.ErrUnsupported
+}

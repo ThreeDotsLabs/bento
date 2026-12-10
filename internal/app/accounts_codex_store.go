@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -31,7 +31,7 @@ func readCodexStoredAuth(fsys files.FS, ctx context.Context, home string, keyrin
 		if err := toml.Unmarshal(b, &config); err != nil {
 			return nil, errors.New("Codex's credential-store configuration does not read")
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, errors.New("Codex's credential-store configuration is unavailable")
 	}
 	file := func() ([]byte, error) { return fsys.ReadFile(filepath.Join(home, "auth.json")) }

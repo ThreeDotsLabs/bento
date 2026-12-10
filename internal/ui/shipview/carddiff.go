@@ -1,11 +1,7 @@
 package shipview
 
 import (
-	"strings"
-
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
-	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
-	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 func TextDiffStat(fd gitdiff.FileDiff) string {
@@ -20,5 +16,9 @@ func TextDiffStat(fd gitdiff.FileDiff) string {
 			}
 		}
 	}
-	return "+" + uiview.Itoa(added) + " −" + uiview.Itoa(removed) + " " + strings.TrimPrefix(kit.Plural(added+removed, "line", "lines"), uiview.Itoa(added+removed)+" ")
+	noun := "lines"
+	if added+removed == 1 {
+		noun = "line"
+	}
+	return "+" + Thousands(added) + " −" + Thousands(removed) + " " + noun
 }

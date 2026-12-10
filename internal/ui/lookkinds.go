@@ -87,7 +87,7 @@ func (u *UI) restartLook(x *uiview.RowView) lookParts {
 	var sandbox string
 	switch x.It.Param("sandbox") {
 	case "without":
-		sandbox, p.caution = "with no sandbox: as you on this Mac", true
+		sandbox, p.caution = "with no sandbox: as you on this Mac", x.It.Param(core.ParamLooserThan) == ""
 	case "in_its_sandbox":
 		sandbox = "back in its sandbox"
 	}
@@ -112,6 +112,15 @@ func (u *UI) moveAccountLook(x *uiview.RowView) lookParts {
 	}
 	return lookParts{value: u.agentIn(ag) + " → " + to.Name,
 		sub: to.Name + " pays from then on · " + kit.LowerFirst(u.usageWords(to)) + " · its conversation stays"}
+}
+
+func (u *UI) moveAgentLook(x *uiview.RowView) lookParts {
+	ag, _, ok := u.rowAgent(x.It)
+	if !ok {
+		return lookParts{value: lookTitle(x.It)}
+	}
+	return lookParts{value: u.agentIn(ag) + " → " + u.state.PlaceName(core.ID(x.It.Param("place"))),
+		sub: "on " + x.It.Param("branch") + " · its tab there goes on with this conversation"}
 }
 
 func (u *UI) budgetLook(x *uiview.RowView) lookParts {
@@ -187,10 +196,7 @@ func (u *UI) removeLook(x *uiview.RowView) lookParts {
 		p.lost = append(p.lost, lost("uncommitted", "Uncommitted", core.UncommittedWords(left, after)+" · bento asks again before it discards them"))
 	}
 	if f, read := u.FreshnessOf(wt.ID); read && f.Known {
-		unpushed := f.Ahead
-		if f.Pushed {
-			unpushed = f.PushedAhead
-		}
+		unpushed := f.Unpushed()
 		switch {
 		case unpushed == 0:
 		case x.It.Param("delete_branch") == "true":
@@ -225,6 +231,10 @@ func (u *UI) moveChangesLook(x *uiview.RowView) lookParts {
 	if into, ok := u.state.Worktree(core.ID(x.It.Param("into"))); ok {
 		p.value = files + " → " + into.DisplayName()
 		p.sub = "they leave " + wt.DisplayName() + " and arrive uncommitted; its agent is told"
+		if x.It.Param("start_from") == "true" {
+			p.sub = into.DisplayName() + " starts from " + wt.DisplayName() + "'s commit first; bento keeps what it has as a ref"
+			p.lost = startFromFacts(x.It.Param("own_work"), wt.DisplayName())
+		}
 		return p
 	}
 	p.value = files + " → " + x.It.Param("branch")
@@ -260,6 +270,44 @@ func (u *UI) factsLook(x *uiview.RowView) lookParts {
 		p.sub = joinLine(p.sub, warn)
 	}
 	return p
+}
+
+func (u *UI) serverRemovalLook(x *uiview.RowView) lookParts {
+	p := u.factsLook(x)
+	it := x.It
+	if it.Result != core.ResultPending || it.Detail == "" || u.remEnvSrc == nil {
+		return p
+	}
+	h, ok := u.state.RemEnv(core.ID(it.Param(core.RemEnvParamID)))
+	if !ok {
+		return p
+	}
+	p.sub = strings.Replace(p.sub, it.Detail, core.RemoveServerLine(h.Name, u.agentsOnRemEnvNow(h.ID), it.Param(core.RemEnvParamAskerThere) == "true"), 1)
+	return p
+}
+
+func (u *UI) agentsOnRemEnvNow(id core.ID) int {
+	n := u.state.AgentsOnRemEnv(id)
+	if u.remEnvSrc != nil {
+		if l, ok := u.remEnvSrc.RemEnvLive(id); ok {
+			n = max(n, l.Stats.Agents)
+		}
+	}
+	return n
+}
+
+func (u *UI) LiveCard(card core.ApprovalCard) core.ApprovalCard {
+	cloned := false
+	for i, it := range card.Items {
+		if it.Kind != core.KindRemoveRemEnvServer || it.Result != core.ResultPending {
+			continue
+		}
+		if !cloned {
+			card.Items, cloned = slices.Clone(card.Items), true
+		}
+		card.Items[i].Verb = core.RemoveServerVerb(u.agentsOnRemEnvNow(core.ID(it.Param(core.RemEnvParamID))), it.Param(core.RemEnvParamAskerThere) == "true")
+	}
+	return card
 }
 
 func (u *UI) rollbackLook(x *uiview.RowView) lookParts {
@@ -324,7 +372,19 @@ func (u *UI) spaceFileWords(f *spaceFileRead) (string, bool) {
 	if keys := spacefile.ChangedKeys(was.Sandbox, now.Sandbox); len(keys) > 0 {
 		before, _ := shipview.RunsInWords(was.Sandbox, false)
 		after, amber := shipview.RunsInWords(now.Sandbox, false)
-		parts = append(parts, "sandbox "+before+" → "+after)
+		if before == after {
+			names := make([]string, len(keys))
+			for i, k := range keys {
+				names[i] = strings.TrimPrefix(k, "/")
+			}
+			verb := " changes; still "
+			if len(names) > 1 {
+				verb = " change; still "
+			}
+			parts = append(parts, "sandbox: "+uiview.AndWords(names)+verb+after)
+		} else {
+			parts = append(parts, "sandbox "+before+" → "+after)
+		}
 		widens = widens || amber || len(sandbox.Loosenings(now.Sandbox, "")) > len(sandbox.Loosenings(was.Sandbox, ""))
 	}
 	var added []string
@@ -360,7 +420,7 @@ func (u *UI) movedStat(it core.ApprovalItem, paths []string) string {
 	if found < len(paths) {
 		return "diff"
 	}
-	return "+" + uiview.Itoa(added) + " −" + uiview.Itoa(deleted)
+	return "+" + core.Thousands(added) + " −" + core.Thousands(deleted)
 }
 
 func (u *UI) reviewRuleLook(x *uiview.RowView) lookParts {

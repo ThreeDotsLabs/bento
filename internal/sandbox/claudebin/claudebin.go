@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/release"
 )
 
 const DefaultBase = "https://downloads.claude.ai/claude-code-releases"
@@ -47,7 +49,7 @@ func (s Store) Path(version, platform string) string {
 
 func (s Store) Ensure(ctx context.Context, version, platform string, progress func(done, total int64)) (string, error) {
 	if version == "" {
-		return "", errors.New("the Claude Code version on this Mac is unknown")
+		return "", errors.New(oswords.Say("The Claude Code version on this Mac is unknown."))
 	}
 	path := s.Path(version, platform)
 	if st, err := s.Files.Stat(path); err == nil && st.Mode()&0o100 != 0 {
@@ -66,7 +68,7 @@ func (s Store) Ensure(ctx context.Context, version, platform string, progress fu
 		return "", err
 	}
 	if err := s.Files.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+		return "", notKept(version, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/"+version+"/"+platform+"/claude", nil)
 	if err != nil {
@@ -74,15 +76,15 @@ func (s Store) Ensure(ctx context.Context, version, platform string, progress fu
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("downloading Claude Code %s for %s: %w", version, platform, err)
+		return "", fmt.Errorf("Claude Code %s for Linux didn't download. %w", version, release.Unreached{Host: req.URL.Hostname(), Err: err})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("downloading Claude Code %s for %s: %s", version, platform, resp.Status)
+		return "", fmt.Errorf("Claude Code %s for Linux (%s) didn't download. %w", version, platform, release.Read(resp))
 	}
 	tmp, err := s.Files.CreateTemp(filepath.Dir(path), "claude-*.part")
 	if err != nil {
-		return "", err
+		return "", notKept(version, err)
 	}
 	defer s.Files.Remove(tmp.Name())
 	h := sha256.New()
@@ -93,7 +95,7 @@ func (s Store) Ensure(ctx context.Context, version, platform string, progress fu
 		if n > 0 {
 			if _, err := tmp.Write(buf[:n]); err != nil {
 				tmp.Close()
-				return "", err
+				return "", notKept(version, err)
 			}
 			h.Write(buf[:n])
 			done += int64(n)
@@ -106,20 +108,20 @@ func (s Store) Ensure(ctx context.Context, version, platform string, progress fu
 		}
 		if rerr != nil {
 			tmp.Close()
-			return "", fmt.Errorf("downloading Claude Code: %w", rerr)
+			return "", release.NotDownloaded("Claude Code "+version+" for Linux", rerr)
 		}
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return "", notKept(version, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
-		return "", fmt.Errorf("Claude Code %s for %s doesn't match its checksum; not used", version, platform)
+		return "", fmt.Errorf("Claude Code %s for %s doesn't match its checksum, so bento didn't use it.", version, platform)
 	}
 	if err := s.Files.Chmod(tmp.Name(), 0o755); err != nil {
-		return "", err
+		return "", notKept(version, err)
 	}
 	if err := s.Files.Rename(tmp.Name(), path); err != nil {
-		return "", err
+		return "", notKept(version, err)
 	}
 	return filepath.Dir(path), nil
 }
@@ -131,11 +133,11 @@ func (s Store) checksum(ctx context.Context, client *http.Client, base, version,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", 0, fmt.Errorf("reading Claude Code %s's manifest: %w", version, err)
+		return "", 0, fmt.Errorf("bento couldn't read Claude Code %s's manifest. %w", version, release.Unreached{Host: req.URL.Hostname(), Err: err})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", 0, fmt.Errorf("reading Claude Code %s's manifest: %s", version, resp.Status)
+		return "", 0, fmt.Errorf("bento couldn't read Claude Code %s's manifest. %w", version, release.Read(resp))
 	}
 	var m struct {
 		Platforms map[string]struct {
@@ -144,11 +146,15 @@ func (s Store) checksum(ctx context.Context, client *http.Client, base, version,
 		} `json:"platforms"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&m); err != nil {
-		return "", 0, fmt.Errorf("reading Claude Code %s's manifest: %w", version, err)
+		return "", 0, release.NotRead("Claude Code "+version+"'s manifest", err)
 	}
 	p, ok := m.Platforms[platform]
 	if !ok || len(p.Checksum) != 64 {
-		return "", 0, fmt.Errorf("Claude Code %s has no build for %s", version, platform)
+		return "", 0, fmt.Errorf("Claude Code %s has no build for %s.", version, platform)
 	}
 	return p.Checksum, p.Size, nil
+}
+
+func notKept(version string, err error) error {
+	return release.NotKept("Claude Code "+version+" for Linux", err)
 }

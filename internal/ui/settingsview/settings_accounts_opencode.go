@@ -9,21 +9,20 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
-func (u *SettingsView) opencodeGroup(gtx layout.Context, row func(bool, layout.Widget) layout.FlexChild) []layout.FlexChild {
+func (u *SettingsView) opencodeGroup(gtx layout.Context) []layout.FlexChild {
 	p := &u.Settings.acc
 	if p.ocRows == nil {
 		p.ocRows = map[core.ID]*widget.Clickable{}
 	}
 	if p.ocOwn.Clicked(gtx) {
 		p.sel, p.adding, p.types, p.testAllShown, p.sheet = core.OpencodeOwnSignIn, false, false, false, ""
-		u.cancelSignIn()
 	}
 	ownSel := p.sel == core.OpencodeOwnSignIn && !p.adding && !p.testAllShown
 	children := []layout.FlexChild{
-		row(false, func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return accountListCell(gtx, layout.Inset{Top: 9, Bottom: 5, Left: 12, Right: 12}, u.Area("account-group:"+core.AgentOpencode.Name(), u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, core.AgentOpencode.Display()).Layout))
 		}),
-		row(ownSel, func(gtx layout.Context) layout.Dimensions {
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.opencodeRow(gtx, &p.ocOwn, core.OpencodeOwnSignIn, core.OpencodeOwnSignInName, "", "", ownSel, u.detailNote("For the providers bento has no account for; bento doesn't count it."))
 		}),
 	}
@@ -37,7 +36,6 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context, row func(bool, layout.W
 			}
 			if c.Clicked(gtx) {
 				p.sel, p.adding, p.types, p.testAllShown, p.sheet = a.ID, false, false, false, ""
-				u.cancelSignIn()
 			}
 			right := ""
 			if hasDef && def.ID == a.ID {
@@ -46,7 +44,7 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context, row func(bool, layout.W
 			also := "also " + a.Agent.Display() + "'s · "
 			meter := u.accountMeterLine(a)
 			selected := p.sel == a.ID && !p.adding && !p.testAllShown
-			children = append(children, row(selected, func(gtx layout.Context) layout.Dimensions {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				line := func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, also).Layout),
@@ -61,33 +59,35 @@ func (u *SettingsView) opencodeGroup(gtx layout.Context, row func(bool, layout.W
 }
 
 func (u *SettingsView) opencodeRow(gtx layout.Context, c *widget.Clickable, id core.ID, name, tag, right string, selected bool, meter layout.Widget) layout.Dimensions {
-	return u.Area("opencode-account:"+string(id), func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions { return u.accountRowGround(gtx, c, selected) },
-				func(gtx layout.Context) layout.Dimensions {
-					return accountListCellLined(gtx, layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}, !selected, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
-									kit.Hspace(8),
-									layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, tag).Layout),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if right == "" {
-											return layout.Dimensions{}
-										}
-										return layout.Inset{Left: 8}.Layout(gtx, u.Area("opencode-default:"+string(id), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, right).Layout))
-									}),
-								)
-							}),
-							kit.Vspace(4),
-							layout.Rigid(meter),
-						)
+	return u.RingedRow(gtx, c, selected, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("opencode-account:"+string(id), func(gtx layout.Context) layout.Dimensions {
+			return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Background{}.Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions { return u.accountRowGround(gtx, c, selected) },
+					func(gtx layout.Context) layout.Dimensions {
+						return accountListCell(gtx, layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+										layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
+										kit.Hspace(8),
+										layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, tag).Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											if right == "" {
+												return layout.Dimensions{}
+											}
+											return layout.Inset{Left: 8}.Layout(gtx, u.Area("opencode-default:"+string(id), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, right).Layout))
+										}),
+									)
+								}),
+								kit.Vspace(4),
+								layout.Rigid(meter),
+							)
+						})
 					})
-				})
-		})
-	})(gtx)
+			})
+		})(gtx)
+	})
 }
 
 func (u *SettingsView) opencodeDefaults(a core.Account) []layout.FlexChild {
@@ -161,9 +161,31 @@ func (u *SettingsView) opencodeOwnDetail(gtx layout.Context) layout.Dimensions {
 			return u.switchLine("checkbox:account-opencode-own:"+string(prov), b, "Default for OpenCode's "+prov.Display()+" models")(gtx)
 		}))
 	}
+	on := u.State().Settings.OpencodeSignInBoxed
 	children = append(children,
-		u.detailLabel("In a sandbox"),
-		layout.Rigid(u.detailNote("Not used: in a sandbox, OpenCode runs on bento's accounts with stand-in keys, as Claude Code and Codex do.")),
+		u.detailLabel("In sandboxes and on remote environments"),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			b := &p.ocBoxed
+			if b.Update(gtx) {
+				if err := u.dispatchNow(core.SetOpencodeSignInBoxed{On: b.Value}); err != nil {
+					p.err = err.Error()
+				}
+			}
+			b.Value = u.State().Settings.OpencodeSignInBoxed
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !b.Value {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.Caution(gtx, "setting:opencode-sign-in-boxed", kit.CautionSizeSmall)
+					})
+				}),
+				layout.Flexed(1, u.switchLine("checkbox:opencode-sign-in-boxed", b, "Use in sandboxes and on remote environments")),
+			)
+		}),
+		kit.Vspace(4),
+		layout.Rigid(u.Area("setting-line:opencode-sign-in-boxed", u.detailNote(opencodeBoxedWords(on)))),
 	)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -175,4 +197,11 @@ func providerIndex(p core.Provider) int {
 		}
 	}
 	return 0
+}
+
+func opencodeBoxedWords(on bool) string {
+	if !on {
+		return "Off: in a sandbox and on a remote environment OpenCode runs Anthropic's and OpenAI's models on bento's accounts with stand-in keys, as Claude Code and Codex do, and has no other sign-in but a /login made there."
+	}
+	return "Every OpenCode tab started in a sandbox or on a remote environment, in every space, gets a copy of the sign-ins OpenCode keeps on this Mac (OpenCode Go and Zen, GitHub Copilot…), kept in that sandbox's or host's OpenCode until you log out there. Anthropic's and OpenAI's models still run on bento's accounts."
 }

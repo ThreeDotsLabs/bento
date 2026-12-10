@@ -2,17 +2,38 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"sync/atomic"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
 type leaveGate struct {
-	needs   atomic.Bool
-	allowed atomic.Bool
-	held    atomic.Bool
-	restart atomic.Bool
+	needs    atomic.Bool
+	allowed  atomic.Bool
+	held     atomic.Bool
+	restart  atomic.Bool
+	answered atomic.Int32
+}
+
+func (g *leaveGate) answer(afterMoves bool) {
+	if afterMoves {
+		g.answered.Store(1)
+		return
+	}
+	g.answered.Store(2)
+}
+
+func (g *leaveGate) takeAnswer() (afterMoves, ok bool) {
+	switch g.answered.Swap(0) {
+	case 1:
+		return true, true
+	case 2:
+		return false, true
+	}
+	return false, false
 }
 
 func (g *leaveGate) mayClose(restarting *atomic.Bool) bool {
@@ -50,4 +71,14 @@ func writeUnsaved(w fileWriter, files []ui.UnsavedFile) []string {
 		}
 	}
 	return failed
+}
+
+type dispatcher interface {
+	Dispatch(now time.Time, cmd core.Command) error
+}
+
+func keepSheetAtQuit(d dispatcher, sheet core.KeepSheetAtQuit, now time.Time) {
+	if err := d.Dispatch(now, sheet); err != nil {
+		log.Printf("not kept on quit: the New Worktree sheet: %v", err)
+	}
 }

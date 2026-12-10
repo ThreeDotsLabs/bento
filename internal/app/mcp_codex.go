@@ -105,11 +105,12 @@ func codexEffectiveServers(fsys files.FS, st mcpStart, effective agent.CodexEffe
 			}
 		}
 	}
+	root := st.rootOn(fsys)
 	for d := st.dir; d != "" && d != "/" && d != "."; d = filepath.Dir(d) {
 		if data, err := fsys.ReadFile(filepath.Join(d, ".codex", "config.toml")); err == nil {
 			add(data, mcp.FromProject)
 		}
-		if d == st.root || !strings.HasPrefix(d, st.root+string(filepath.Separator)) {
+		if d == root || !strings.HasPrefix(d, root+string(filepath.Separator)) {
 			break
 		}
 	}
@@ -130,11 +131,15 @@ func codexEffectiveServers(fsys files.FS, st mcpStart, effective agent.CodexEffe
 				break
 			}
 		}
-		if effective.Project[server.Name] || !matched {
+		switch {
+		case effective.Project[server.Name]:
 			server.Source = mcp.FromProject
-		}
-		if !matched {
-			server.Headers, server.Env = nil, nil
+			if !matched {
+				server.Headers, server.Env = nil, nil
+			}
+		case !matched:
+			server.Source = mcp.FromSandbox
+			server.Env = nil
 		}
 		out = append(out, server)
 	}

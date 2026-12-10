@@ -19,28 +19,20 @@ const (
 	ovScrollFade unit.Dp = 28
 	ovScrollBar  unit.Dp = 4
 	ovBarLinger          = time.Second
-	ovBarFade            = 300 * time.Millisecond
 )
 
 func barAlpha(u *WindowView, now, at time.Time) float32 {
-	if at.IsZero() {
+	if at.IsZero() || now.Sub(at) >= ovBarLinger {
 		return 0
 	}
-	switch d := now.Sub(at); {
-	case d < ovBarLinger:
-		u.WakeAt(at.Add(ovBarLinger))
-		return 1
-	case d < ovBarLinger+ovBarFade:
-		u.WakeAt(now)
-		return 1 - float32(d-ovBarLinger)/float32(ovBarFade)
-	}
-	return 0
+	u.WakeAt(at.Add(ovBarLinger))
+	return 1
 }
 
 func scrollCues(gtx layout.Context, r image.Rectangle, scroll, content int, name string, bar float32) {
 	if scroll+r.Dy() < content {
 		fade := image.Rect(r.Min.X, r.Max.Y-gtx.Dp(ovScrollFade), r.Max.X, r.Max.Y)
-		bg := theme.Bg
+		bg := OvGround()
 		clear := color.NRGBA{R: bg.R, G: bg.G, B: bg.B}
 		func() {
 			defer clip.Rect(fade).Push(gtx.Ops).Pop()

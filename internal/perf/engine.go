@@ -25,6 +25,7 @@ type engineState struct {
 	name    string
 	names   []string
 	latency time.Duration
+	silent  time.Duration
 }
 
 func (s *Sampler) SetEngine(name string) {
@@ -36,6 +37,12 @@ func (s *Sampler) SetEngine(name string) {
 func (s *Sampler) SetEngineLatency(d time.Duration) {
 	s.engine.mu.Lock()
 	s.engine.latency = d
+	s.engine.mu.Unlock()
+}
+
+func (s *Sampler) SetEngineSilent(d time.Duration) {
+	s.engine.mu.Lock()
+	s.engine.silent = d
 	s.engine.mu.Unlock()
 }
 

@@ -1,7 +1,10 @@
 package ui
 
 import (
+	"context"
+	"errors"
 	"image"
+	"regexp"
 	"strings"
 
 	"gioui.org/f32"
@@ -10,6 +13,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -49,12 +53,18 @@ func (u *UI) MdDiagram(gtx layout.Context, id, src string) layout.Dimensions {
 	if !ok || err != nil || img == nil {
 		note, colour := "Drawing diagram…", theme.TextDim
 		if ok {
-			note, colour = "Diagram not drawn: "+firstLine(err), theme.Danger
+			note, colour = diagramNote(diagramWhy(err)), theme.Danger
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.MdCode(gtx, id, "mermaid", src) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 3}.Layout(gtx, kit.LabelledBox("md-diagram-note", u.Label(theme.FontUI, theme.TextSizeSmall, colour, note).Layout))
+				return layout.Inset{Top: 3}.Layout(gtx, kit.LabelledBox("md-diagram-note", u.Said(theme.TextSizeSmall, colour, note, "md-diagram-note-said", 6)))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if ok {
+					return layout.Dimensions{}
+				}
+				return u.LoadLine(gtx, "md-diagram-wait:"+id, kit.Load{What: "mermaid is drawing the diagram", Op: "load/diagram"})
 			}),
 		)
 	}
@@ -72,10 +82,40 @@ func (u *UI) MdDiagram(gtx layout.Context, id, src string) layout.Dimensions {
 	})
 }
 
-func firstLine(err error) string {
+func diagramNote(why string) string {
+	if strings.HasPrefix(why, "mermaid said: ") {
+		return "Diagram not drawn. " + why
+	}
+	return "Diagram not drawn: " + why
+}
+
+var parseError = regexp.MustCompile(`Parse error on line (\d+):`)
+
+var sourcePointer = regexp.MustCompile(`(?m)^[ ~-]*\^[ ~-]*$`)
+
+func diagramWhy(err error) string {
 	if err == nil {
 		return ""
 	}
-	s, _, _ := strings.Cut(err.Error(), "\n")
-	return strings.TrimSpace(s)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "mermaid didn't draw it in time."
+	}
+	text := err.Error()
+	if m := parseError.FindStringSubmatchIndex(text); m != nil {
+		head := "line " + text[m[2]:m[3]] + " doesn't parse."
+		rest := text[m[1]:]
+		if p := sourcePointer.FindStringIndex(rest); p != nil {
+			rest = rest[p[1]:]
+		} else {
+			rest = ""
+		}
+		if why := said.Why(rest); why != "" {
+			return head + " mermaid said: " + why
+		}
+		return head
+	}
+	if why := said.Why(text); why != "" {
+		return "mermaid said: " + why
+	}
+	return said.Of(err)
 }

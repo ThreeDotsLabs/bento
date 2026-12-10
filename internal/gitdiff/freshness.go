@@ -11,7 +11,7 @@ import (
 )
 
 type Freshness struct {
-	Main          string
+	Main, MainAt  string
 	Head          string
 	Ahead, Behind int
 	Contained     bool
@@ -38,10 +38,10 @@ func ReadFreshness(ctx context.Context, r git.Repo, head git.Oid, branch, base s
 		return Freshness{}, fmt.Errorf("no branch %s to compare with", base)
 	case remoteAt == "":
 		ref, refAt = local, localAt
-	case localAt != "" && branch != base && aheadOf(ctx, r, localAt, remoteAt):
+	case localAt != "" && branch != base && hasOwn(ctx, r, localAt, remoteAt):
 		ref, refAt = local, localAt
 	}
-	f := Freshness{Main: ref, Head: string(head)}
+	f := Freshness{Main: ref, MainAt: string(refAt), Head: string(head)}
 	c, err := compare(ctx, r, refAt, head)
 	if err != nil {
 		return Freshness{}, err
@@ -70,9 +70,26 @@ func readPushed(ctx context.Context, r git.Facts, t Target, at, base git.Oid, f 
 	}
 }
 
-func aheadOf(ctx context.Context, r git.Facts, a, b git.Oid) bool {
+func hasOwn(ctx context.Context, r git.Facts, a, b git.Oid) bool {
 	c, err := compare(ctx, r, a, b)
-	return err == nil && c.OnlyA > 0 && c.OnlyB == 0
+	return err == nil && c.OnlyA > 0
+}
+
+type LocalBase struct {
+	Own, Missing int
+}
+
+func ReadLocalBase(ctx context.Context, r git.Facts, base string) (LocalBase, error) {
+	local, remote := git.Ref("refs/heads/"+base), git.Ref(Origin(base).Ref())
+	got, err := r.Resolve(ctx, local, remote)
+	if err != nil || got[local] == "" || got[remote] == "" {
+		return LocalBase{}, err
+	}
+	c, err := compare(ctx, r, got[local], got[remote])
+	if err != nil {
+		return LocalBase{}, err
+	}
+	return LocalBase{Own: c.OnlyA, Missing: c.OnlyB}, nil
 }
 
 func ownCommits(ctx context.Context, r git.Facts, branch string) bool {
@@ -116,8 +133,6 @@ func compare(ctx context.Context, r git.Facts, a, b git.Oid) (git.Comparison, er
 
 func FetchBranch(ctx context.Context, r git.Remotes, t Target) error {
 	op := r.Fetch(ctx, t.Remote, git.Refspec{Src: "refs/heads/" + t.Branch, Dst: git.Ref(t.Ref()), Force: true})
-	if _, err := op.Wait(); err != nil {
-		return fmt.Errorf("git fetch %s %s: %w", t.Remote, t.Branch, err)
-	}
-	return nil
+	_, err := op.Wait()
+	return err
 }

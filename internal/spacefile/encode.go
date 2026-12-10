@@ -100,9 +100,6 @@ func sandboxValues(sb core.Sandbox) map[string]*yaml.Node {
 	if sb.Home != core.HomeLive {
 		out["home"] = str(word(homeWords, sb.Home))
 	}
-	if sb.MainCheckout != core.MainCheckoutAsks {
-		out["main-checkout"] = str(word(mainWords, sb.MainCheckout))
-	}
 	if sb.Skills != core.SkillsRead {
 		out["skills"] = str(word(skillsWords, sb.Skills))
 	}
@@ -525,13 +522,37 @@ func AccountNode(a core.Account) *yaml.Node {
 	case a.Keep > 0:
 		put(key, "keep", num(a.Keep))
 	}
-	put(m, "key", key)
+	if len(key.Content) > 0 || !a.SignsInItself() {
+		put(m, "key", key)
+	}
 	if a.Kind == core.AccountGateway {
 		g := mapping()
-		for _, kv := range [][2]string{{"url", a.Gateway.URL}, {"opus", a.Gateway.Opus}, {"sonnet", a.Gateway.Sonnet}, {"haiku", a.Gateway.Haiku}, {"model", a.Gateway.Model}} {
-			if kv[1] != "" {
-				put(g, kv[0], str(kv[1]))
+		for _, kv := range [][2]string{{"url", a.Gateway.URL}, {"fable", a.Gateway.Fable}, {"opus", a.Gateway.Opus}, {"sonnet", a.Gateway.Sonnet}, {"haiku", a.Gateway.Haiku}, {"model", a.Gateway.Model}} {
+			if kv[1] == "" {
+				continue
 			}
+			if w := a.Gateway.Windows[kv[1]]; w > 0 && kv[0] != "url" {
+				e := flow(mapping())
+				put(e, "model", str(kv[1]))
+				put(e, "context", num(w))
+				put(g, kv[0], e)
+				continue
+			}
+			put(g, kv[0], str(kv[1]))
+		}
+		if len(a.Gateway.Models) > 0 {
+			ms := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+			for _, x := range a.Gateway.Models {
+				if x.Context == 0 {
+					ms.Content = append(ms.Content, str(x.ID))
+					continue
+				}
+				e := flow(mapping())
+				put(e, "model", str(x.ID))
+				put(e, "context", num(x.Context))
+				ms.Content = append(ms.Content, e)
+			}
+			put(g, "models", ms)
 		}
 		put(m, "gateway", g)
 	}

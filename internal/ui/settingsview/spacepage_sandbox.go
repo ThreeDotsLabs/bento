@@ -4,14 +4,18 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
@@ -77,23 +81,24 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 			pick(t)
 		}
 	}
-	for i, c := range choices {
+	members, picked := make([]*widget.Clickable, 0, len(choices)), -1
+	for _, c := range choices {
+		if f.Sb.Type == c.p.Type {
+			picked = len(members)
+		}
+		members = append(members, c.click)
+		if w.pressedPreset != nil && w.pressedPreset != c.click && gtx.Focused(c.click) {
+			w.pressedPreset = nil
+		}
+	}
+	u.Choices(gtx, members, picked, kit.ArrowMoves)
+	for _, c := range choices {
 		if c.click.Clicked(gtx) && c.selectable {
+			keyed := gtx.Focused(c.click) && w.pressedPreset != c.click
 			choose(c.p.Type)
 			gtx.Execute(key.FocusCmd{Tag: c.click})
-			w.pressedPreset = c.click
-		}
-		for {
-			ev, ok := gtx.Event(key.Filter{Focus: c.click, Name: key.NameUpArrow}, key.Filter{Focus: c.click, Name: key.NameDownArrow})
-			if !ok {
-				break
-			}
-			if e, ok := ev.(key.Event); !ok || e.State != key.Press {
-				continue
-			} else if next := nextSelectable(len(choices), i, e.Name == key.NameUpArrow, func(j int) bool { return choices[j].selectable }); next >= 0 {
-				choose(choices[next].p.Type)
-				gtx.Execute(key.FocusCmd{Tag: choices[next].click})
-				w.pressedPreset = nil
+			if !keyed {
+				w.pressedPreset = c.click
 			}
 		}
 	}
@@ -113,15 +118,21 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 				label += ":disabled"
 			}
 			ring := gtx.Source.Focused(c.click) && w.pressedPreset != c.click
+			hint := ""
+			if ring && !on && c.selectable {
+				hint = switchHint(f.Sb, c.p.Type)
+			}
 			row := func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return u.presetRow(gtx, c.p, blocks, changes, on, ring, c.selectable, c.status, tag)
+				return u.presetRow(gtx, c.p, blocks, changes, on, ring, hint, c.selectable, c.status, tag)
 			}
 			if !c.selectable && !on {
-				return u.TipWith(gtx, c.id, uiview.PresetName(c.p.Type)+" can't be chosen: "+c.status, "", kit.TipAbove, u.Area(label, row))
+				return u.TipWith(gtx, c.id, presetWhy(c.status), "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+					return u.GreyedMember(gtx, c.click, u.Area(label, row))
+				})
 			}
 			if !c.selectable {
-				return u.Area(label, row)(gtx)
+				return u.GreyedMember(gtx, c.click, u.Area(label, row))
 			}
 			return c.click.Layout(gtx, kit.LabelledBox(label, row))
 		}))
@@ -129,17 +140,15 @@ func (u *SettingsView) PresetCardsRow(gtx layout.Context, f *SandboxForm, pick f
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
-func nextSelectable(n, i int, up bool, ok func(j int) bool) int {
-	step := 1
-	if up {
-		step = -1
+func presetWhy(status string) string { return "Not here: " + status }
+
+func switchHint(sb core.Sandbox, to core.SandboxType) string {
+	hint := keymap.Spell("Space to switch")
+	_, sw := sandbox.SwitchPreset(sb, to)
+	if n := len(sw.Dropped); n > 0 {
+		hint += " · drops " + kit.Plural(n, uiview.PresetName(sb.Type)+" change", uiview.PresetName(sb.Type)+" changes")
 	}
-	for j := i + step; j >= 0 && j < n; j += step {
-		if ok(j) {
-			return j
-		}
-	}
-	return -1
+	return hint
 }
 
 func (u *SettingsView) runPresetLink(gtx layout.Context, t core.SandboxType) layout.Widget {
@@ -185,7 +194,7 @@ func (u *SettingsView) engineToStart() string {
 	return ""
 }
 
-func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, changes []string, on, ring, selectable bool, status string, tag PresetTag) layout.Dimensions {
+func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, changes []string, on, ring bool, hint string, selectable bool, status string, tag PresetTag) layout.Dimensions {
 	t := p.Type
 	nameInk, whatInk := theme.TextDim, theme.TextDim
 	if on {
@@ -200,7 +209,7 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					dims := u.RadioDot(gtx, on)
 					if ring {
-						u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}.Inset(-2), dims.Size.X/2+2, 2, theme.Accent)
+						u.RingHere(gtx, t, image.Rectangle{Max: dims.Size}, dims.Size.X/2)
 					}
 					return dims
 				})
@@ -209,7 +218,7 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						line := []layout.FlexChild{
 							layout.Rigid(u.presetTitle(t, nameInk)),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if !on || tag.Words == "" {
@@ -221,7 +230,18 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 								}
 								return layout.Inset{Left: 8}.Layout(gtx, u.Area("preset-tag:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, ink, tag.Words).Layout))
 							}),
-						)
+						}
+						if hint != "" {
+							line = append(line,
+								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
+								}),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return layout.Inset{Left: 8}.Layout(gtx, u.Area("move-hint:sandbox-type:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, hint).Layout))
+								}),
+							)
+						}
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, line...)
 					}),
 					kit.Vspace(2),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -250,7 +270,7 @@ func (u *SettingsView) presetRow(gtx layout.Context, p sandbox.Preset, blocks, c
 				if !selectable && !on {
 					children = append(children, kit.Vspace(3), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(u.Area("preset-why:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Not here: "+status).Layout)),
+							layout.Rigid(u.Area("preset-why:"+t.Key(), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, presetWhy(status)).Layout)),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								way := u.runPresetLink(gtx, t)
 								if way == nil {
@@ -328,6 +348,9 @@ func (u *SettingsView) SandboxPage(gtx layout.Context, p *SpacePage) {
 	if !f.Sb.On() {
 		p.Heading("agents", "Agents", "")
 		u.agentsAskRow(p, f, "")
+		if u.alwaysForwardShown(f) {
+			u.alwaysForwardRow(p, f)
+		}
 		u.otherSpacesSection(gtx, p)
 		u.whoSeesSection(p)
 		u.sandboxFoot(p)
@@ -429,6 +452,9 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		}
 		key, id := optionKey(o), "sandbox."+string(o)
 		p.Row(uiview.SetRow{Key: key, Id: id, Label: optionLabel(o), GreyW: u.availability(o, cell)})
+		if o == sandbox.OptNetwork && u.alwaysForwardShown(f) {
+			u.alwaysForwardRow(p, f)
+		}
 		return
 	}
 	switch o {
@@ -436,38 +462,19 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		ids := []string{"hidden", "read-only", "commit"}
 		on := gitRank[f.Sb.Git]
 		levels := []core.GitLevel{core.GitHidden, core.GitReadOnly, core.GitCommit}
-		main := f.Sb.Git == core.GitCommit && f.Sb.Type.Containers()
-		var keys []string
-		if !main {
-			keys = []string{"sandbox.main-checkout"}
-		}
-		p.Row(uiview.SetRow{Key: "sandbox.git", Keys: keys, Label: "Git", Help: GitRowHelp(f.Sb.Git), Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
-			return u.sbTrack(gtx, "sandbox-git", []string{"Hidden", "Read-only", "Commit"}, ids, on, grey != "", func(i int) { f.Sb.Git = levels[i] })
+		p.Row(uiview.SetRow{Key: "sandbox.git", Label: "Git", Help: GitRowHelp(f.Sb.Git), Grey: grey, Caution: gitRank[f.Sb.Git] > gitRank[pre.Git], Control: func(gtx layout.Context) layout.Dimensions {
+			return u.sbTrack(gtx, "sandbox-git", []string{"Hidden", "Read-only", "Commit"}, ids, on, grey != "", func(i int) {
+				if levels[i] == core.GitCommit && f.Sb.Git != core.GitCommit && f.Sb.Type.Containers() {
+					f.Confirm = gitCommitConfirm(f.Sb.Worktrees)
+					return
+				}
+				f.Sb.Git = levels[i]
+			})
 		}})
-		if main {
-			allowed := f.Sb.MainCheckout == core.MainCheckoutAllowed
-			on := 0
-			if allowed {
-				on = 1
-			}
-			p.Row(uiview.SetRow{Key: "sandbox.main-checkout", Label: "Main checkout", Indent: true, Help: MainCheckoutHelp(f.Sb.MainCheckout, u.spaceWords(f)), Grey: grey, Caution: allowed, Control: func(gtx layout.Context) layout.Dimensions {
-				return u.sbTrack(gtx, "sandbox-main-checkout", []string{"Asks", "Allowed"}, []string{"asks", "allowed"}, on, grey != "", func(i int) {
-					if i == 0 {
-						f.Sb.MainCheckout = core.MainCheckoutAsks
-						return
-					}
-					if u.granted(f, core.GrantMainCheckout, string(core.MainCheckoutAllowed)) {
-						f.Sb.MainCheckout = core.MainCheckoutAllowed
-						return
-					}
-					f.Confirm = mainCheckoutConfirm()
-				})
-			}})
-		}
 	case sandbox.OptNetwork:
 		u.networkRow(gtx, p, grey)
 	case sandbox.OptLimits:
-		if f.Sb.Type != core.SandboxDocker {
+		if !f.Sb.Type.Containers() {
 			return
 		}
 		u.limitsRows(p, f)
@@ -490,13 +497,16 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 		if f.Sb.Docker == core.DockerSocket {
 			on = 1
 		}
-		p.Row(uiview.SetRow{Key: "sandbox.docker", Label: "Docker inside", Grey: grey, Help: dockerHelp(f.Sb), Caution: on == 1 && f.Sb.Type != core.SandboxVM, Control: func(gtx layout.Context) layout.Dimensions {
+		p.Row(uiview.SetRow{Key: "sandbox.docker", Label: "Docker inside", Grey: grey, Help: dockerHelp(f.Sb), Caution: on == 1, Control: func(gtx layout.Context) layout.Dimensions {
 			return u.sbTrack(gtx, "sandbox-docker", []string{"None", dockerChoice(f.Sb.Type)}, []string{"none", "socket"}, on, grey != "", func(i int) {
 				switch {
 				case i == 0:
 					f.Sb.Docker = core.DockerNone
-				case f.Sb.Type == core.SandboxVM || u.granted(f, core.GrantSocket, "socket"):
+				case f.Sb.Type == core.SandboxVM && u.granted(f, core.GrantSocket, "vm"),
+					f.Sb.Type != core.SandboxVM && u.granted(f, core.GrantSocket, "socket"):
 					f.Sb.Docker = core.DockerSocket
+				case f.Sb.Type == core.SandboxVM:
+					f.Confirm = VMSocketConfirm()
 				default:
 					f.Confirm = SocketConfirm()
 				}
@@ -516,7 +526,7 @@ func (u *SettingsView) sandboxOptionRow(gtx layout.Context, p *SpacePage, o sand
 					f.Sb.Worktrees = m
 					return
 				}
-				f.Confirm = worktreesConfirm(m)
+				f.Confirm = worktreesConfirm(m, f.Sb.Git)
 			})
 		}})
 	case sandbox.OptTools:
@@ -798,7 +808,7 @@ func (u *SettingsView) applyInline(f *SandboxForm, o sandbox.Option) {
 func dockerHelp(sb core.Sandbox) string {
 	switch {
 	case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
-		return "docker, compose and tests that start containers work, against the VM's Docker, never your Mac's."
+		return "Containers it starts see everything in this VM, past the git and .bento rules; never your Mac."
 	case sb.Docker == core.DockerSocket:
 		return "The agent controls your engine, which can mount any folder on your Mac: the same as no sandbox for what it does with Docker."
 	case sb.Type == core.SandboxVM:
@@ -825,8 +835,11 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 	if on >= 0 {
 		help = networkLine(f.Sb.Type, words[on].Mode)
 	}
+	if on >= 0 {
+		help += remEnvNetworkWords(u.State(), p.Sp, f.Sb)
+	}
 	wider := on >= 0 && netRank[f.Sb.Network] > netRank[presetSandbox(f.Sb.Type).Network]
-	p.Row(uiview.SetRow{Key: "sandbox.network", Keys: []string{"sandbox.except", "sandbox.ports"}, Label: "Network", Grey: grey, Help: help, Caution: wider, Control: func(gtx layout.Context) layout.Dimensions {
+	p.Row(uiview.SetRow{Key: "sandbox.network", Keys: []string{"sandbox.except"}, Label: "Network", Grey: grey, Help: help, Caution: wider, Control: func(gtx layout.Context) layout.Dimensions {
 		return u.sbTrack(gtx, "sandbox-network", labels, ids, on, grey != "", func(i int) { u.chooseNetwork(f, words[i].Mode) })
 	}})
 	if grey != "" {
@@ -838,19 +851,142 @@ func (u *SettingsView) networkRow(gtx layout.Context, p *SpacePage, grey string)
 		more = u.rowBox(func(gtx layout.Context) layout.Dimensions { return u.networkLists(gtx, f) })
 	}
 	what := "no addresses, no ports"
-	if len(f.Sb.Except)+len(f.Sb.Ports) > 0 {
+	if len(f.Sb.Except) > 0 {
 		what = strings.TrimPrefix(addressesWords(f.Sb), "Let through: ")
 	}
 	btn := "Add…"
 	switch {
 	case open:
 		btn = "Done"
-	case len(f.Sb.Except)+len(f.Sb.Ports) > 0:
+	case len(f.Sb.Except) > 0:
 		btn = "Change…"
 	}
 	row := LookRow{ID: "sandbox.let-through", Label: "Let through", Indent: true, More: more,
 		Control: u.valueWithButton("sandbox-network-through", what, "sandbox-option:network", btn, false)}
 	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })
+	if u.alwaysForwardShown(f) {
+		u.alwaysForwardRow(p, f)
+	}
+}
+
+func (u *SettingsView) alwaysForwardShown(f *SandboxForm) bool {
+	if f.Sb.Type.Containers() && f.Sb.Network != core.NetHost {
+		return true
+	}
+	sp, _ := u.State().Space(f.spaceID)
+	return len(sp.AlwaysForward) > 0 || len(f.Sb.Ports) > 0
+}
+
+func (u *SettingsView) alwaysForwardRow(p *SpacePage, f *SandboxForm) {
+	w := &u.Settings.Win.Sp
+	sp, _ := u.State().Space(f.spaceID)
+	file := ".bento/space.local.yml"
+	if f.forProject {
+		file = ".bento/space.yml"
+	}
+	control := func(gtx layout.Context) layout.Dimensions {
+		adding := w.Toggle(gtx, "btn:forward-rule-adding")
+		if f.addPort.Clicked(gtx) {
+			if n, err := strconv.Atoi(strings.TrimSpace(f.portNum.Text())); err == nil && n > 0 && n <= 65535 && sp.ID != "" {
+				u.Sink().Push(core.AddForwardRule{SpaceID: sp.ID, Port: n})
+				f.portNum.SetText("")
+				w.Open["btn:forward-rule-adding"] = false
+			}
+		}
+		if len(f.portDrops) < len(f.Sb.Ports) {
+			f.portDrops = make([]widget.Clickable, len(f.Sb.Ports)+4)
+		}
+		for i := range f.Sb.Ports {
+			if f.portDrops[i].Clicked(gtx) {
+				f.Sb.Ports = append(f.Sb.Ports[:i:i], f.Sb.Ports[i+1:]...)
+				break
+			}
+		}
+		var children []layout.FlexChild
+		for _, port := range sp.AlwaysForward {
+			n := strconv.Itoa(port)
+			drop := w.Click("btn:forward-rule-remove:" + n)
+			if drop.Clicked(gtx) {
+				u.Sink().Push(core.RemoveForwardRule{SpaceID: sp.ID, Port: port})
+			}
+			name := ""
+			if lp, ok := sp.ListsPort(port); ok {
+				name = lp.Name
+			}
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.forwardRuleLine(gtx, "forward-rule:"+n, port, name, "", drop, "btn:forward-rule-remove:"+n)
+			}), kit.Vspace(4))
+		}
+		for i, lp := range f.Sb.Ports {
+			if slices.Contains(sp.AlwaysForward, lp.Port) {
+				continue
+			}
+			n := strconv.Itoa(lp.Port)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.forwardRuleLine(gtx, "port:"+n, lp.Port, lp.Name, "listed in "+file, &f.portDrops[i], "btn:port-remove:"+n)
+			}), kit.Vspace(4))
+		}
+		if adding {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(90), gtx.Dp(90)
+						return u.Field("field:port-number", "", &f.portNum, "3000", false)(gtx)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.Button(gtx, &f.addPort, "btn:port-add", "Add", false)
+					}),
+					kit.Hspace(8),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.rowButton(gtx, w.Click("btn:forward-rule-adding"), "btn:forward-rule-cancel", "Cancel")
+					}),
+				)
+			}))
+		} else {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.rowButton(gtx, w.Click("btn:forward-rule-adding"), "btn:forward-rule-add", "Add…")
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+	row := LookRow{ID: "sandbox.always-forward", Label: "Always forward", Indent: true, Control: control, Line: AlwaysForwardNote(sp.Name)}
+	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) }, "sandbox.ports", core.ForwardRulesKey)
+}
+
+func AlwaysForwardNote(space string) string {
+	return "Forwarded by itself when the port starts to listen, in every agent's sandbox in " + space +
+		", on this Mac, to the same number on localhost. Any program on this Mac reaches it there; no other device does."
+}
+
+func (u *SettingsView) forwardRuleLine(gtx layout.Context, id string, port int, name, kept string, drop *widget.Clickable, dropID string) layout.Dimensions {
+	n := strconv.Itoa(port)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.CautionBefore(gtx, id, func(gtx layout.Context) layout.Dimensions {
+				return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+						layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, n).Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if name == "" {
+								return layout.Dimensions{}
+							}
+							return u.Label(theme.FontUI, theme.TextSize, theme.Text, " · "+name).Layout(gtx)
+						}),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, " → localhost:"+n).Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if kept == "" {
+								return layout.Dimensions{}
+							}
+							return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · "+kept).Layout(gtx)
+						}),
+					)
+				})(gtx)
+			})
+		}),
+		kit.Hspace(10),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, drop, dropID, "Remove") }),
+	)
 }
 
 func netShort(m core.NetworkMode) string {
@@ -871,9 +1007,6 @@ func addressesWords(sb core.Sandbox) string {
 	var parts []string
 	for _, e := range sb.Except {
 		parts = append(parts, e.Address)
-	}
-	for _, p := range sb.Ports {
-		parts = append(parts, fmt.Sprintf("port %d opened", p.Port))
 	}
 	return "Let through: " + strings.Join(parts, ", ")
 }
@@ -925,8 +1058,20 @@ func defaultMemMB(totalMB int) int {
 	return 8192
 }
 
+func (u *SettingsView) limitTotals(f *SandboxForm) (memMB, cpus int, name string) {
+	if f.Sb.Type != core.SandboxVM {
+		return u.engineTotals()
+	}
+	d := f.Sb.VM.WithDefaults()
+	cpus = d.CPUs
+	if cpus == core.VMCPUsMax {
+		cpus = runtime.NumCPU()
+	}
+	return d.MemoryGB * 1024, cpus, "this space's VM"
+}
+
 func (u *SettingsView) limitsRows(p *SpacePage, f *SandboxForm) {
-	totalMB, cpus, engine := u.engineTotals()
+	totalMB, cpus, engine := u.limitTotals(f)
 	l := &f.Sb.Limits
 	memKey, cpusKey := "sandbox.limits.memory-mb", "sandbox.limits.cpus"
 	if l.MemoryPct > 0 {
@@ -936,16 +1081,48 @@ func (u *SettingsView) limitsRows(p *SpacePage, f *SandboxForm) {
 		cpusKey = "sandbox.limits.cpus-percent"
 	}
 	p.Row(uiview.SetRow{Key: memKey, Keys: []string{"sandbox.limits.memory-mb", "sandbox.limits.memory-percent"}, Id: "sandbox.limits.memory-mb", Label: "Memory",
-		Help:    memoryLine(*l, totalMB, engine),
-		Control: func(gtx layout.Context) layout.Dimensions { return u.memoryControl(gtx, l, totalMB, engine) }})
+		Help: memoryLine(*l, totalMB, engine),
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return u.memoryControl(gtx, l, &f.memFocused, totalMB, engine)
+		}})
+	help := cpusLine(*l, cpus, engine)
+	control := func(gtx layout.Context) layout.Dimensions { return u.cpusControl(gtx, l, cpus, engine) }
+	var line layout.Widget
+	if h, ok := cpuLimitRemEnv(u.State(), p.Sp, *l); ok {
+		note := "On " + h.Name + " this limit isn't held yet: the machine doesn't let this account's programs limit CPU."
+		line = func(gtx layout.Context) layout.Dimensions {
+			c := u.Settings.Win.Sp.Click("btn:sandbox-cpus-fix-remenv")
+			if c.Clicked(gtx) {
+				u.Host.Sink().Push(core.OpenRemEnv{ID: h.ID})
+			}
+			dim := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, help)
+			dim.MaxLines = 0
+			amber := u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), note)
+			amber.MaxLines = 0
+			var rows []layout.FlexChild
+			if help != "" {
+				rows = append(rows, layout.Rigid(dim.Layout), kit.Vspace(4))
+			}
+			rows = append(rows,
+				layout.Rigid(kit.LabelledBox("sandbox-cpus-remenv-note", amber.Layout)),
+				kit.Vspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = 0
+					return u.Host.SmallButton(gtx, c, "btn:sandbox-cpus-fix-remenv", "Fix on "+h.Name+"…", false)
+				}))
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		}
+	}
 	p.Row(uiview.SetRow{Key: cpusKey, Keys: []string{"sandbox.limits.cpus", "sandbox.limits.cpus-percent"}, Id: "sandbox.limits.cpus", Label: "CPUs",
-		Help:    cpusLine(*l, cpus, engine),
-		Control: func(gtx layout.Context) layout.Dimensions { return u.cpusControl(gtx, l, cpus, engine) }})
+		Help: help, LineW: line, Control: control})
 }
 
 func memoryLine(l core.SandboxLimits, totalMB int, engine string) string {
 	has := " of the " + gbWords(totalMB) + " " + kit.CmpOr(engine, "the engine") + " has"
 	switch {
+	case totalMB > 0 && l.MemoryPct == 0 && l.MemoryMB > totalMB:
+		who := kit.CmpOr(engine, "the engine")
+		return strings.ToUpper(who[:1]) + who[1:] + " has " + gbWords(totalMB) + ": each agent gets at most that; past it, its container is stopped."
 	case totalMB > 0 && l.MemoryPct > 0:
 		return "For each agent, " + gbWords(totalMB*l.MemoryPct/100) + has + "; past it, its container is stopped."
 	case totalMB > 0:
@@ -970,7 +1147,7 @@ func pctOf(v, total int) int {
 	return min(100, max(pctStep, (v*100/max(total, 1)+pctStep/2)/pctStep*pctStep))
 }
 
-func (u *SettingsView) memoryControl(gtx layout.Context, l *core.SandboxLimits, totalMB int, engine string) layout.Dimensions {
+func (u *SettingsView) memoryControl(gtx layout.Context, l *core.SandboxLimits, memFocused *bool, totalMB int, engine string) layout.Dimensions {
 	w := &u.Settings.Win.Sp
 	inPct := l.MemoryPct > 0
 	step := func(less bool) {
@@ -999,6 +1176,26 @@ func (u *SettingsView) memoryControl(gtx layout.Context, l *core.SandboxLimits, 
 	if w.Click("btn:limits-memory-more").Clicked(gtx) {
 		step(false)
 	}
+	ed := w.editor("limits-memory:value")
+	ed.Filter = "0123456789."
+	if focused := gtx.Focused(ed); focused != *memFocused {
+		*memFocused = focused
+		if focused {
+			ed.SetCaret(ed.Len(), 0)
+		}
+	}
+	for {
+		ev, ok := ed.Update(gtx)
+		if !ok {
+			break
+		}
+		switch ev.(type) {
+		case widget.ChangeEvent:
+			typedMemory(l, ed.Text(), inPct, totalMB)
+		case widget.SubmitEvent:
+			gtx.Execute(key.FocusCmd{})
+		}
+	}
 	value := strconv.Itoa(memMB(*l, totalMB) / 1024)
 	if mb := memMB(*l, totalMB); mb%1024 != 0 {
 		value = strings.TrimSuffix(gbWords(mb), " GB")
@@ -1017,13 +1214,16 @@ func (u *SettingsView) memoryControl(gtx layout.Context, l *core.SandboxLimits, 
 			l.MemoryPct, l.MemoryMB = pctOf(memMB(*l, totalMB), totalMB), 0
 		}
 	}
+	if !gtx.Focused(ed) && ed.Text() != value {
+		ed.SetText(value)
+	}
 	pctLine := "one value fits every Mac: " + kit.CmpOr(engine, "the engine") + " has " + gbWords(totalMB) + " here"
 	if totalMB == 0 {
 		pctLine = "a share needs the engine's size: start " + kit.CmpOr(engine, "your engine")
 	}
 	return flowOnLine(gtx, 8, 6,
 		func(gtx layout.Context) layout.Dimensions {
-			return u.stepper(gtx, "btn:limits-memory-less", "btn:limits-memory-more", "limits-memory:value", value)
+			return u.stepperBox(gtx, w.Click("btn:limits-memory-less"), w.Click("btn:limits-memory-more"), "btn:limits-memory-less", "btn:limits-memory-more", kit.LabelledBox("limits-memory:is:"+value, u.stepperField("limits-memory:value", ed, value)))
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return u.PopUp(gtx, "limits-memory-unit", unit, state, func() []menus.MenuItem {
@@ -1095,9 +1295,20 @@ func (u *SettingsView) cpusControl(gtx layout.Context, l *core.SandboxLimits, cp
 	})
 }
 
-func (u *SettingsView) stepper(gtx layout.Context, lessID, moreID, valueID, value string) layout.Dimensions {
-	w := &u.Settings.Win.Sp
-	return u.stepperBox(gtx, w.Click(lessID), w.Click(moreID), lessID, moreID, u.Area(valueID, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, value).Layout))
+func typedMemory(l *core.SandboxLimits, typed string, inPct bool, totalMB int) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(typed), 64)
+	if err != nil || v <= 0 {
+		return
+	}
+	if inPct {
+		l.MemoryPct = min(100, max(pctStep, int(math.Round(v))))
+		return
+	}
+	mb := max(memStepMB, int(math.Round(v*1024)))
+	if totalMB > 0 {
+		mb = min(mb, totalMB)
+	}
+	l.MemoryMB = mb
 }
 
 func (u *SettingsView) scriptsLine(gtx layout.Context, d SettingsDialog) layout.Dimensions {
@@ -1123,4 +1334,69 @@ func (u *SettingsView) scriptsLine(gtx layout.Context, d SettingsDialog) layout.
 			)
 		}}
 	return kit.LabelledBox("space-scripts", func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) })(gtx)
+}
+
+func remEnvNetworkWords(s *core.State, sp core.Space, sb core.Sandbox) string {
+	var held, old []string
+	for _, wt := range sp.Worktrees {
+		h, ok := s.RemEnv(wt.RemEnv)
+		if !ok || slices.Contains(held, h.Name) || slices.Contains(old, h.Name) {
+			continue
+		}
+		if h.Revision >= core.RemEnvNetworkSince {
+			held = append(held, h.Name)
+		} else {
+			old = append(old, h.Name)
+		}
+	}
+	all := append(slices.Clone(held), old...)
+	if len(all) == 0 && sb.Network == core.NetHost {
+		for _, h := range s.Settings.RemEnvs {
+			if h.Setup.State == core.SetupDone {
+				all = append(all, h.Name)
+			}
+		}
+	}
+	if len(all) == 0 {
+		return ""
+	}
+	own := "the machine's own addresses"
+	if len(all) == 1 {
+		own = all[0] + "'s own addresses"
+	}
+	hostIs := "Docker's own network, nothing held: the internet and whatever that network reaches, never " + own + "."
+	if sb.Network == core.NetHost {
+		return " On " + strings.Join(all, " and ") + ", Host is " + hostIs
+	}
+	if !sb.NoNetworkOnRemEnv() {
+		return " On " + strings.Join(all, " and ") + " its agents use Docker's own network there, never the machine's addresses. Host there is " + hostIs
+	}
+	out := ""
+	if len(held) > 0 {
+		on := strings.Join(held, " and ")
+		if sb.Network == core.NetListed {
+			out += " On " + on + ": HTTPS to the internet alone; a program there that doesn't go through a proxy reaches nothing."
+		} else {
+			out += " On " + on + " the same: the internet and what Let through lists, nothing of " + on + "'s own network; a program there that doesn't go through a proxy reaches nothing."
+		}
+	}
+	if len(old) > 0 {
+		out += " On " + strings.Join(old, " and ") + fmt.Sprintf(" its agents run with no network at all: needs bento's server %d on %s; the model still answers.", core.RemEnvNetworkSince, strings.Join(old, " and "))
+	}
+	if out != "" {
+		out += " Host there is " + hostIs
+	}
+	return out
+}
+
+func cpuLimitRemEnv(s *core.State, sp core.Space, l core.SandboxLimits) (core.RemEnv, bool) {
+	if l.CPUs == 0 && l.CPUsPct == 0 {
+		return core.RemEnv{}, false
+	}
+	for _, wt := range sp.Worktrees {
+		if h, ok := s.RemEnv(wt.RemEnv); ok && !remenv.CPULimitHolds(h.Facts, h.Docker) {
+			return h, true
+		}
+	}
+	return core.RemEnv{}, false
 }

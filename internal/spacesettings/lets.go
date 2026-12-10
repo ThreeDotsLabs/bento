@@ -94,7 +94,7 @@ func LetsOf(c LetsChange) Lets {
 		return networkLets(agents, word(r, c.Old), word(r, c.New), looser, c.Runs)
 	case "sandbox.except":
 		return exceptLets(agents, c.Old, c.New, looser)
-	case "sandbox.ports":
+	case "sandbox.ports", core.ForwardRulesKey:
 		return portsLets(agents, c.Old, c.New, looser)
 	case "sandbox.docker":
 		if !looser {
@@ -111,8 +111,6 @@ func LetsOf(c LetsChange) Lets {
 		return Lets{agents, "run as root (sudo) inside their container", "never on your Mac"}
 	case "sandbox.git":
 		return gitLets(agents, word(r, c.New), looser, c.Runs)
-	case "sandbox.main-checkout":
-		return mainCheckoutLets(agents, word(r, c.New), looser)
 	case "sandbox.worktrees":
 		return worktreesLets(agents, word(r, c.New), looser)
 	case "sandbox.home":
@@ -207,6 +205,8 @@ func LetsOf(c LetsChange) Lets {
 		if looser && len(added) > 0 {
 			return Lets{agents, "read " + andList(added) + " on GitHub through bento, without asking", ""}
 		}
+	case core.NewWorktreesOnKey:
+		return Lets{"bento", "starts " + c.Space + "'s new worktrees on " + c.New + " when no other place is picked", ""}
 	case "mac.agent-tools":
 		if !looser {
 			return Lets{agents, "no longer notify you or propose worktrees", ""}
@@ -446,7 +446,7 @@ func portsLets(agents, old, now string, looser bool) Lets {
 func gitLets(agents, now string, looser bool, runs core.SandboxType) Lets {
 	switch {
 	case looser && now == "commit" && runs.Containers():
-		return Lets{agents, "commit with git in their worktrees, and in the main checkout once you allow it there", "pushing still asks"}
+		return Lets{agents, "commit with git, in the main checkout and in worktrees", MainCheckoutStays + "; pushing still asks"}
 	case looser && now == "commit":
 		return Lets{agents, "commit with git, in the main checkout and in worktrees", "config, hooks and other worktrees stay read-only, pushing still asks"}
 	case looser && now == "read-only":
@@ -455,16 +455,6 @@ func gitLets(agents, now string, looser bool, runs core.SandboxType) Lets {
 		return Lets{agents, "no longer use git: they see the files only", ""}
 	case !looser && now == "read-only":
 		return Lets{agents, "no longer commit with git: each commit waits on a card for you", ""}
-	}
-	return Lets{}
-}
-
-func mainCheckoutLets(agents, now string, looser bool) Lets {
-	switch {
-	case looser && now == "allowed":
-		return Lets{agents, "commit with git in the main checkout without asking", MainCheckoutStays}
-	case !looser:
-		return Lets{agents, "ask you again before git writes in the main checkout", ""}
 	}
 	return Lets{}
 }
@@ -488,7 +478,7 @@ func worktreesLets(agents, now string, looser bool) Lets {
 func homeLets(agents, now string, looser bool) Lets {
 	switch {
 	case looser && now == "live":
-		return Lets{agents, "read ~/.claude on your Mac as it is now: CLAUDE.md, agents, commands, plugins and a safe part of settings.json", "read-only; skills as Skills from your home folder says"}
+		return Lets{agents, "read ~/.claude on your Mac as it is now: CLAUDE.md, agents, commands, plugins, keybindings.json, rules, a safe part of settings.json and the scripts its status line names there", "read-only; skills as Skills from your home folder says"}
 	case looser && now == "shared":
 		return Lets{agents, "get one copy of ~/.claude for every agent of the space, made once at the first start", "not ~/.claude as it is now"}
 	case !looser && now == "none":

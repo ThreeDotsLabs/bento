@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/git/internal/opqueue"
 )
@@ -23,18 +24,29 @@ type op[R any] = opqueue.Op[Event, R]
 func newOp[R any]() *op[R] { return opqueue.New[Event, R]() }
 
 type running struct {
-	cmd    *exec.Cmd
+	proc   process
+	pid    int
+	group  bool
 	lines  *lineWriter
 	traceR *os.File
 	traced chan struct{}
 }
+
+type process interface {
+	Wait() error
+	Signal(os.Signal) error
+}
+
+type forked struct{ *exec.Cmd }
+
+func (f forked) Signal(sig os.Signal) error { return f.Process.Signal(sig) }
 
 func start(ctx context.Context, cmd *exec.Cmd, line func(string), event func(traceEvent)) (*running, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	r := &running{cmd: cmd, lines: &lineWriter{onLine: line}, traced: make(chan struct{})}
+	r := &running{lines: &lineWriter{onLine: line}, traced: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = r.lines, r.lines
 	var traceW *os.File
 	if event != nil {
@@ -53,6 +65,7 @@ func start(ctx context.Context, cmd *exec.Cmd, line func(string), event func(tra
 		}
 		return nil, err
 	}
+	r.proc, r.pid, r.group = forked{cmd}, cmd.Process.Pid, true
 	if r.traceR != nil {
 		traceW.Close()
 		crash.Go("git: trace", func() {
@@ -65,25 +78,36 @@ func start(ctx context.Context, cmd *exec.Cmd, line func(string), event func(tra
 	return r, nil
 }
 
+func startSpawned(ctx context.Context, c spawn.Cmd, line func(string)) (*running, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	r := &running{lines: &lineWriter{onLine: line}, traced: make(chan struct{})}
+	close(r.traced)
+	started, err := c.Start(r.lines)
+	if err != nil {
+		return nil, err
+	}
+	r.proc, r.pid = started, started.Pid
+	return r, nil
+}
+
 func (r *running) wait(ctx context.Context) error {
 	done := make(chan struct{})
 	crash.Go("git: stop", func() {
 		select {
 		case <-ctx.Done():
-			pid := r.cmd.Process.Pid
-			if syscall.Kill(-pid, syscall.SIGTERM) != nil {
-				_ = r.cmd.Process.Signal(syscall.SIGTERM)
-			}
+			r.signal(syscall.SIGTERM)
 			select {
 			case <-done:
 			case <-time.After(stopWait):
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
+				r.signal(syscall.SIGKILL)
 			}
 		case <-done:
 		}
 	})
-	err := r.cmd.Wait()
-	if ctx.Err() != nil {
+	err := r.proc.Wait()
+	if ctx.Err() != nil && r.group {
 		r.waitGroup()
 	}
 	close(done)
@@ -100,8 +124,15 @@ func (r *running) wait(ctx context.Context) error {
 	return err
 }
 
+func (r *running) signal(sig syscall.Signal) {
+	if r.group && syscall.Kill(-r.pid, sig) == nil {
+		return
+	}
+	_ = r.proc.Signal(sig)
+}
+
 func (r *running) waitGroup() {
-	pid := r.cmd.Process.Pid
+	pid := r.pid
 	gone := func(d time.Duration) bool {
 		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 			if syscall.Kill(-pid, 0) != nil {

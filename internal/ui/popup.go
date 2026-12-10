@@ -39,6 +39,7 @@ var searchTabNames = []string{"All", "Spaces", "Agents", "Tabs", "Files", "Actio
 
 type popupState struct {
 	recentPopup
+	keysPopup
 	codeview.NavPopup
 	gotoPopup
 	newTabPopup
@@ -52,6 +53,7 @@ type popupState struct {
 
 	pick   *linkPick
 	info   *infoPanel
+	fwd    *forwardsPanel
 	newf   *newFileState
 	budget *budgetSheet
 }
@@ -93,6 +95,17 @@ func (u *UI) dismissPopup() {
 func (u *UI) openSwitcher() {
 	entries := u.switcherEntries()
 	u.openPopup(popupState{PopupList: uiview.PopupList{Kind: uiview.PopupSwitcher, Entries: entries, Selected: u.switcherStart(entries)}, ctrlHeld: true})
+}
+
+func (u *UI) openSwitcherBack() {
+	u.openSwitcher()
+	p := &u.popup
+	for i := len(p.Entries) - 1; i >= 0; i-- {
+		if p.Entries[i].Tab && p.Entries[i].Id != "tab:"+string(u.activeTabID()) {
+			p.Selected = i
+			return
+		}
+	}
 }
 
 func (u *UI) openSearch() { u.openSearchOn(search.FilterAll) }
@@ -139,23 +152,28 @@ func (u *UI) newTabEntries() []uiview.SwitcherEntry { return u.newTabEntriesAt(u
 func (u *UI) newTabEntriesAt(at windowview.NewTabPlace) []uiview.SwitcherEntry {
 	sp := at.Sp
 	_, name := u.SpaceAgent(sp)
-	ownDetail, ownWarn := u.SpaceAgentDetail(sp)
+	ownDetail, ownWarn := u.SpaceAgentDetailAt(sp, at.Wt)
 	shell := "your login shell"
 	if sp.Sandbox.On() {
 		shell = "your login shell, on the Mac"
 	}
+	shellLabel := "Shell"
+	remEnv, onRemEnv := u.state.RemEnv(at.Wt.RemEnv)
+	if onRemEnv {
+		shellLabel, shell = "Shell on "+remEnv.Name, "the account's login shell"
+	}
 	entries := []uiview.SwitcherEntry{
 		{Id: "agent", Label: name, Detail: ownDetail, Warn: ownWarn},
 		u.newWorktreeEntry(sp, name),
-		{Id: "shell", Label: "Shell", Detail: shell},
+		{Id: "shell", Label: shellLabel, Detail: shell},
 	}
-	if sp.Sandbox.On() {
+	if sp.Sandbox.On() || onRemEnv {
 		entries = append(entries, uiview.SwitcherEntry{Id: "sandbox-shell", Label: "Shell in this sandbox", Detail: "the agent's mounts, network and secrets"})
 	}
 	if others := u.OtherAgents(sp); len(others) > 0 {
 		entries = append(entries, uiview.SwitcherEntry{Id: "agents", Label: "Agent with…", Detail: windowview.AgentNames(name, others) + "  ›"})
 	}
-	if rows := u.sandboxPickEntries(sp); len(rows) > 0 {
+	if rows := u.sandboxPickEntries(sp, at.Wt); len(rows) > 0 {
 		entries = append(entries, uiview.SwitcherEntry{Id: "head:sandbox", Label: name + " in a different sandbox", Head: true})
 		entries = append(entries, rows...)
 	}
@@ -176,12 +194,13 @@ func (u *UI) newTabEntriesAt(at windowview.NewTabPlace) []uiview.SwitcherEntry {
 	return entries
 }
 
-func (u *UI) agentEntries(sp core.Space) []uiview.SwitcherEntry {
+func (u *UI) agentEntries(at windowview.NewTabPlace) []uiview.SwitcherEntry {
+	sp := at.Sp
 	_, name := u.SpaceAgent(sp)
-	detail, warn := u.SpaceAgentDetail(sp)
+	detail, warn := u.SpaceAgentDetailAt(sp, at.Wt)
 	entries := []uiview.SwitcherEntry{{Id: "agent", Label: name, Detail: detail, Warn: warn}}
 	for _, f := range u.OtherAgents(sp) {
-		detail, warn := windowview.OtherAgentDetail(sp, f)
+		detail, warn := windowview.OtherAgentDetail(u.WindowView.AgentsSpace(sp, at.Wt), f)
 		entries = append(entries, uiview.SwitcherEntry{Id: "agent-with:" + f.Word, Label: f.Name, Detail: detail, Warn: warn})
 	}
 	return entries
@@ -228,8 +247,8 @@ func (u *UI) newTabMenu() []menus.MenuItem {
 			item.Label, item.Action = "Agent with", nil
 			item.Sub = menus.NumberRows(u.AgentWithItems(sp, wt, u.OtherAgents(sp)))
 		case e.Id == "agent":
-			if sp.Sandbox.On() {
-				item.Label = name + " in " + sp.Sandbox.Type.Name()
+			if as := u.WindowView.AgentsSpace(sp, wt); as.Sandbox.On() {
+				item.Label = name + " in " + as.Sandbox.Type.Name()
 			}
 			item.Hint = u.Hint(keymap.NewAgentTab)
 		case e.Id == "shell":
@@ -256,7 +275,8 @@ func (u *UI) newTabMenu() []menus.MenuItem {
 		menus.MenuItem{Id: "newtab-open-link", Label: "Open a Link in bento…", Hint: u.Hint(keymap.OpenLink), Of: keymap.OpenLink, Action: u.openLinkAsk})
 }
 
-func (u *UI) sandboxPickEntries(sp core.Space) []uiview.SwitcherEntry {
+func (u *UI) sandboxPickEntries(sp core.Space, wt core.Worktree) []uiview.SwitcherEntry {
+	h, onRemEnv := u.state.RemEnv(wt.RemEnv)
 	var out []uiview.SwitcherEntry
 	any := false
 	for _, t := range core.SandboxTypes {
@@ -271,8 +291,11 @@ func (u *UI) sandboxPickEntries(sp core.Space) []uiview.SwitcherEntry {
 				e.Detail = w + " · " + e.Detail
 			}
 		}
-		if why, planned := u.SandboxPlannedFor(sp, t); planned {
+		if why, gap := u.SandboxGapFor(sp, t); gap {
 			e.Detail, e.Off, e.Dim = why, true, true
+		}
+		if onRemEnv && t != core.SandboxDocker {
+			e.Detail, e.Off, e.Dim = core.RemEnvSandboxWhy(h), true, true
 		}
 		out = append(out, e)
 	}
@@ -316,13 +339,13 @@ func (u *UI) ClosePopup() {
 		u.keepTaskDraft(f)
 	}
 	u.popup = popupState{}
-	u.refocus = true
+	u.askRefocus()
 }
 
 func (u *UI) layoutPopup(gtx layout.Context) {
 	p := &u.popup
 	if u.clickedOutside(gtx, uiview.PopupIDs[p.Kind]) {
-		if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew || p.top != nil || p.at != nil {
+		if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupKeys || p.Kind == uiview.PopupOverviewNew || p.top != nil || p.at != nil {
 			u.dismissPopup()
 			return
 		}
@@ -346,6 +369,8 @@ func (u *UI) layoutPopup(gtx layout.Context) {
 		u.LayoutUsagePopup(gtx)
 	case uiview.PopupRecent:
 		u.layoutRecentTabs(gtx)
+	case uiview.PopupKeys:
+		u.layoutKeysList(gtx)
 	case uiview.PopupSubmitReview:
 		u.LayoutSubmitReview(gtx)
 	case uiview.PopupGotoFile:
@@ -380,6 +405,16 @@ func (u *UI) layoutPopup(gtx layout.Context) {
 		u.layoutOverviewNew(gtx)
 	case uiview.PopupBudget:
 		u.layoutBudgetSheet(gtx)
+	case uiview.PopupForwards:
+		c := p.fwd
+		if c != nil && c.fresh && c.seen.IsZero() {
+			c.seen = gtx.Now
+		}
+		if c == nil || (!c.fresh && !c.drawn.Equal(gtx.Now)) || (c.fresh && gtx.Now.Sub(c.seen) > infoFresh) {
+			u.ClosePopup()
+		} else if c.fresh {
+			u.WakeAt(c.seen.Add(infoFresh))
+		}
 	case uiview.PopupInfo:
 		c := p.info
 		if c != nil && c.fresh && c.seen.IsZero() {
@@ -506,15 +541,15 @@ func (u *UI) layoutNewTabChooser(gtx layout.Context) {
 		}
 		title, foot := "New tab", keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · Esc closes · ⌘V a link starts work on it")
 		if p.top != nil {
-			title, foot = "‹ New tab › Agent with", "1–9 opens · ↑↓ move · ↩ opens · ← or Esc back"
+			title, foot = "‹ New tab › Agent with", keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ← or Esc back")
 		}
 		switch {
 		case at.Card:
 			title = sp.Name + " / " + wt.DisplayName() + " ›"
-			foot = "1–9 opens · ↑↓ move · ↩ opens · ⌫ back · Esc closes"
+			foot = keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ⌫ back · Esc closes")
 			if p.top != nil {
 				title += " Agent with"
-				foot = "1–9 opens · ↑↓ move · ↩ opens · ⌫ or Esc back"
+				foot = keymap.Spell("1–9 opens · ↑↓ move · ↩ opens · ⌫ or Esc back")
 			}
 		case wt.ID != "":
 			title += " · " + sp.Name + " / " + wt.DisplayName()
@@ -585,7 +620,7 @@ func (u *UI) openSwitcherNumber(e key.Event) bool {
 
 func (p *popupState) numberLabel(index int) string {
 	if (p.Kind == uiview.PopupOverviewNew || p.Kind == uiview.PopupNewTab) && strings.HasPrefix(p.Entries[index].Id, "link:") {
-		return "↩"
+		return keymap.Spell("↩")
 	}
 	n := p.entryNumber(index)
 	if n == "" || p.Kind != uiview.PopupRecent && p.Kind != uiview.PopupOverviewNew || p.Query.Text() == "" {
@@ -642,7 +677,7 @@ func (u *UI) activateNewTabChooser() (closed bool) {
 		}
 	}
 	if choice == "agents" {
-		p.enterAgentLevel(u.agentEntries(u.newTabAt().Sp))
+		p.enterAgentLevel(u.agentEntries(u.newTabAt()))
 		return false
 	}
 	if choice == newWorktreeRow {
@@ -851,12 +886,9 @@ func (u *UI) PopupColumn(gtx layout.Context, prefix, title string, idx []int) la
 	}
 	for _, i := range idx {
 		e := p.Entries[i]
-		labelColor, detailColor := theme.Text, theme.TextDim
+		labelColor := theme.Text
 		if e.Dim {
 			labelColor = theme.TextDim
-		}
-		if e.Warn {
-			detailColor = uiview.SbAmber()
 		}
 		if e.Head {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -888,57 +920,17 @@ func (u *UI) PopupColumn(gtx layout.Context, prefix, title string, idx []int) la
 			}))
 			continue
 		}
+		look := popupRowLook{}
+		if p.Kind == uiview.PopupNewTab || p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew || p.Kind == uiview.PopupSwitcher && e.Tab {
+			look.keyWidth, look.key = 18, p.numberLabel(i)
+			if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew {
+				look.keyWidth = search.SearchKeyColumn
+			}
+		}
+		look.spaceColumn = p.Kind == uiview.PopupRecent
+		click, selected := &p.Clicks[i], i == p.Selected
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ClickRow(gtx, &p.Clicks[i], prefix+e.Id, i == p.Selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if p.Kind != uiview.PopupNewTab && p.Kind != uiview.PopupRecent && p.Kind != uiview.PopupOverviewNew && !(p.Kind == uiview.PopupSwitcher && e.Tab) {
-								return layout.Dimensions{}
-							}
-							gtx.Constraints.Min.X = gtx.Dp(18)
-							if p.Kind == uiview.PopupRecent || p.Kind == uiview.PopupOverviewNew {
-								gtx.Constraints.Min.X = gtx.Dp(28)
-							}
-							return kit.LabelledBox("number:"+prefix+e.Id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, p.numberLabel(i)).Layout)(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !e.Dot && e.Glyph == nil && e.Strip == nil {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								slot := gtx.Dp(theme.IconInline)
-								gtx.Constraints = layout.Exact(image.Pt(slot, slot))
-								if e.Strip != nil {
-									return kit.LabelledBox("icon:"+prefix+e.Id, func(gtx layout.Context) layout.Dimensions {
-										return e.Strip(&u.icons, gtx, theme.TextDim)
-									})(gtx)
-								}
-								if e.Glyph != nil {
-									return glyphWidget("icon:"+prefix+e.Id, *e.Glyph, slot)(gtx)
-								}
-								return layout.Center.Layout(gtx, kit.LabelledBox("dot:"+prefix+e.Id+":"+dotLabel(e), u.DotWidget(e.Status, e.NoAgent)))
-							})
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if e.File == "" {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.FileIcon(prefix+e.Id, e.File, theme.IconInline))
-						}),
-						layout.Rigid(uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSize, labelColor, e.Label), e.LabelMarks)),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if _, _, _, ok := shellMarkGlyph(e.Shell); !ok {
-								return layout.Dimensions{}
-							}
-							return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.shellMarkWidget("recent-shell", e.Id, e.Shell))
-						}),
-						layout.Flexed(1, layout.Spacer{}.Layout),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailColor, e.Detail), e.DetailMarks)),
-					)
-				})
-			})
+			return u.popupRow(gtx, click, prefix+e.Id, selected, look, e)
 		}))
 	}
 	children = append(children, kit.Vspace(6))
@@ -1016,19 +1008,32 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 		p.Focused = true
 		gtx.Execute(key.FocusCmd{Tag: &p.Query})
 	}
+	if p.PickNow {
+		p.PickNow = false
+		if u.runSearchResult() {
+			return
+		}
+	}
 	for {
-		ev, ok := gtx.Event(
+		ev, ok := gtx.Event(codeview.DigitFilters(&p.Query,
 			key.Filter{Focus: &p.Query, Name: key.NameUpArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameDownArrow},
 			key.Filter{Focus: &p.Query, Name: key.NameTab, Optional: key.ModShift},
 			key.Filter{Focus: &p.Query, Name: key.NameEscape},
 			key.Filter{Focus: &p.Query, Name: key.NameReturn, Required: key.ModAlt},
-		)
+		)...)
 		if !ok {
 			break
 		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press {
+			continue
+		}
+		if i := p.digitRow(uiview.FieldDigit(e, p.Query.Text())); i >= 0 {
+			p.Selected = i
+			if u.runSearchResult() {
+				return
+			}
 			continue
 		}
 		switch e.Name {
@@ -1112,8 +1117,13 @@ func (u *UI) layoutSearch(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.X = gtx.Constraints.Max.X
-					return u.SearchQuery(gtx)
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextDim)
+						}),
+						kit.Hspace(theme.Pad),
+						layout.Flexed(1, u.SearchQuery),
+					)
 				})
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
@@ -1285,32 +1295,40 @@ func (u *UI) placeSaid() bool {
 func (u *UI) searchResultRows(gtx layout.Context) layout.Dimensions {
 	p := &u.popup
 	if len(p.Results) == 0 {
-		return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "no match").Layout)
+		return layout.Inset{Left: 12, Top: 10, Bottom: 10}.Layout(gtx,
+			kit.LabelledBox("search:empty", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "nothing matches").Layout))
 	}
-	var children []layout.FlexChild
-	lastKind := search.SearchKind(-1)
+	words := queryWords(p.Query.Text())
+	children := []layout.FlexChild{kit.Vspace(4)}
 	for i := range p.Results {
 		it := p.Results[i]
-		if it.Kind != lastKind {
-			lastKind = it.Kind
-			if name := it.Kind.String(); name != "" {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 12, Top: 6, Bottom: 2}.Layout(gtx,
-						u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, name).Layout)
-				}))
-			}
-		}
-		if it.Kind == search.SearchSetting {
+		id := "search:" + it.Id
+		keyCol := u.RowNumber(id, p.rowKey(i))
+		switch {
+		case it.Kind == search.SearchSetting:
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.SearchSettingRow(gtx, it, i == p.Selected)
+				return u.SearchSettingRow(gtx, it, i == p.Selected, keyCol)
 			}))
-			continue
+		case it.Kind == search.SearchCommand || it.Agent != nil:
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.ClickRowKeyed(gtx, &p.Clicks[i], id, i == p.Selected, theme.Popup, search.SearchRowHeight(it), func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							keyCol,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return u.SearchRow(gtx, it, i == p.Selected)
+							}),
+						)
+					})
+				})
+			}))
+		default:
+			look := popupRowLook{keyWidth: search.SearchKeyColumn, key: p.rowKey(i), iconColumn: true}
+			e := u.searchEntry(it, words)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.popupRow(gtx, &p.Clicks[i], id, i == p.Selected, look, e)
+			}))
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ClickRow(gtx, &p.Clicks[i], "search:"+it.Id, i == p.Selected, search.SearchRowHeight(it), func(gtx layout.Context) layout.Dimensions {
-				return u.SearchRow(gtx, it, i == p.Selected)
-			})
-		}))
 		for n, line := range it.Lines {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.SearchCommandLine(gtx, n+1, line)
@@ -1328,12 +1346,10 @@ func (u *UI) runSearchResult() bool {
 		return true
 	}
 	it := p.Results[p.Selected]
-	if it.Kind == search.SearchSetting && it.Setting != nil && it.Setting.Old == it.Setting.Value {
+	if !search.Runs(it) {
 		return false
 	}
 	switch it.Id {
-	case "command:problem", "command:not-run", "command:set-list":
-		return false
 	case "command:agents":
 		return u.askInAgents()
 	case "command:count":

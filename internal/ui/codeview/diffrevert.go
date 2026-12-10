@@ -6,8 +6,6 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -84,21 +82,26 @@ func (v *DiffPane) drawRevert(u *CodeView, gtx layout.Context, wt core.Worktree,
 	cgtx := gtx
 	cgtx.Constraints = layout.Exact(image.Pt(w, v.CellH))
 	u.ActionTip(cgtx, fmt.Sprintf("diff:revert:%d", b), "Rollback", keymap.DiffRevert, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, kit.Labelled(fmt.Sprintf("diff-revert:%d", b), func(gtx layout.Context) layout.Dimensions {
-			size := gtx.Constraints.Min
-			colour := theme.TextFaint
-			if c.Hovered() {
-				colour = theme.Text
-				rr := clip.UniformRRect(image.Rectangle{Min: image.Pt(gtx.Dp(2), gtx.Dp(1)), Max: image.Pt(size.X-gtx.Dp(2), size.Y-gtx.Dp(1))}, gtx.Dp(3))
-				paint.FillShape(gtx.Ops, theme.Selected, rr.Op(gtx.Ops))
-			}
-			px := gtx.Dp(14)
-			st := op.Offset(image.Pt((size.X-px)/2, (size.Y-px)/2)).Push(gtx.Ops)
-			u.Strokes.Chevrons(gtx, px, float32(gtx.Dp(1.4)), colour)
-			st.Pop()
-			return layout.Dimensions{Size: size}
-		}))
+		return u.Ringed(gtx, c, gtx.Dp(3), func(gtx layout.Context) layout.Dimensions { return v.revertFace(u, gtx, c, b) })
 	})
+}
+
+func (v *DiffPane) revertFace(u *CodeView, gtx layout.Context, c *widget.Clickable, b int) layout.Dimensions {
+	return c.Layout(gtx, kit.Labelled(fmt.Sprintf("diff-revert:%d", b), func(gtx layout.Context) layout.Dimensions {
+		size := gtx.Constraints.Min
+		colour := theme.TextFaint
+		if held, over := u.Held(c, fmt.Sprintf("diff-revert:%d", b)), c.Hovered(); held || over {
+			colour = theme.Text
+			st := op.Offset(image.Pt(gtx.Dp(2), gtx.Dp(1))).Push(gtx.Ops)
+			kit.ChipFace(gtx, image.Pt(size.X-gtx.Dp(4), size.Y-gtx.Dp(2)), false, over, held)
+			st.Pop()
+		}
+		px := gtx.Dp(14)
+		st := op.Offset(image.Pt((size.X-px)/2, (size.Y-px)/2)).Push(gtx.Ops)
+		u.Strokes.Chevrons(gtx, px, float32(gtx.Dp(1.4)), colour)
+		st.Pop()
+		return layout.Dimensions{Size: size}
+	}))
 }
 
 func (v *DiffPane) blocksIn(from, to int) []int {

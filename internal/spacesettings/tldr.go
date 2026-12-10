@@ -81,10 +81,12 @@ func ReadTldr(in TldrIn) Tldr {
 		default:
 			cant("Run Docker inside", "compose stays on your Mac", "sandbox.docker")
 		}
-		switch sb.Worktrees {
-		case core.WorktreesRead:
+		switch {
+		case sb.Worktrees == core.WorktreesRead:
 			can("Read the space's other worktrees", "uncommitted work included", "sandbox.worktrees")
-		case core.WorktreesWrite:
+		case sb.Worktrees == core.WorktreesWrite && sb.Git == core.GitCommit && sb.Type.Containers():
+			can("Change files in the space's other worktrees", "commits in its own, and in the main checkout", "sandbox.worktrees")
+		case sb.Worktrees == core.WorktreesWrite:
 			can("Change files in the space's other worktrees", "commits only in its own", "sandbox.worktrees")
 		}
 		for _, s := range sb.Secrets {
@@ -189,11 +191,10 @@ func (in TldrIn) git(can, asks, cant func(text, why, key string)) {
 	case sb.Git == core.GitHidden:
 		cant("Use git", "git is hidden: it sees the files only", "sandbox.git")
 		asks("Commit", "each commit waits on a card for you", "sandbox.git")
-	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout != core.MainCheckoutAllowed:
-		can("Commit with git in its worktree", "pushing still asks", "sandbox.git")
-		asks("Commit with git in the main checkout", "git there is read-only until you allow it", "sandbox.main-checkout")
+	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.Worktrees == core.WorktreesWrite:
+		can("Commit with git, in the main checkout and in worktrees", "in the main checkout from every worktree too; config and hooks stay read-only; pushing still asks", "sandbox.git")
 	case sb.Git == core.GitCommit && sb.Type.Containers():
-		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.main-checkout")
+		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.git")
 	case sb.Git == core.GitCommit:
 		can("Commit with git, in the main checkout and in worktrees", "config and hooks stay read-only; pushing still asks", "sandbox.git")
 	default:

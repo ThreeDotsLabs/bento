@@ -1,5 +1,7 @@
 package core
 
+import "strings"
+
 type Provider string
 
 const (
@@ -53,6 +55,23 @@ func (a Account) Provider() Provider {
 
 const OpencodeOwnSignIn ID = "terminal-opencode"
 
+const OpencodeGoProvider = "opencode-go"
+
+func OnOpencodeGo(model string) bool { return strings.HasPrefix(model, OpencodeGoProvider+"/") }
+
+func (s *State) OpencodeGoInUse() bool {
+	for _, ag := range s.Agents {
+		if AgentKindOfName(ag.Name) == AgentOpencode && OnOpencodeGo(ag.Model) {
+			return true
+		}
+	}
+	return false
+}
+
+func OpencodeGoAccount() Account {
+	return Account{ID: OpencodeOwnSignIn, Name: "OpenCode Go", Agent: AgentOpencode, Kind: AccountPlan, Way: WayTerminal}
+}
+
 func (s *State) ProviderAccounts(p Provider) []Account {
 	var out []Account
 	for _, a := range s.MacAccounts(p.Agent()) {
@@ -86,8 +105,8 @@ func (s *State) OwnSignInDefault(p Provider) bool {
 }
 
 func (s *State) ProviderAccountFor(paneID ID, p Provider) (Account, AccountSource, bool) {
-	sp, _, pane, ok := s.Pane(paneID)
-	sandboxed := ok && s.RunsSandboxed(paneID)
+	sp, wt, pane, ok := s.Pane(paneID)
+	sandboxed := ok && (wt.RemEnv != "" || s.RunsSandboxed(paneID))
 	if ok {
 		if id := pane.ProviderPicks[p]; id != "" {
 			if id == OpencodeOwnSignIn && !sandboxed {
@@ -242,4 +261,46 @@ func (s *State) SwitchProviderAccounts(paneID ID, p Provider) []Account {
 		}
 	}
 	return out
+}
+
+func (s *State) ProviderAccountOnRemEnv(spaceID ID, p Provider) (Account, bool) {
+	if a, _, ok := s.SpaceAccount(spaceID, p.Agent()); ok && a.Provider() == p {
+		return a, true
+	}
+	if a, ok := s.DefaultProviderAccount(p); ok {
+		return a, true
+	}
+	if accts := s.ProviderAccounts(p); len(accts) > 0 {
+		return accts[0], true
+	}
+	return Account{}, false
+}
+
+func (s *State) CanMoveAccount(paneID ID) bool {
+	if !s.OpencodePane(paneID) {
+		return len(s.SwitchAccounts(paneID)) >= 2
+	}
+	_, wt, _, ok := s.Pane(paneID)
+	if !ok {
+		return false
+	}
+	own := !s.RunsSandboxed(paneID) && wt.RemEnv == ""
+	for _, p := range Providers {
+		n := len(s.SwitchProviderAccounts(paneID, p))
+		if own {
+			n++
+		}
+		if n >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *State) OpencodeRunsBoxed(provider string) bool {
+	p := Provider(provider)
+	if p.Agent() != "" {
+		return len(s.ProviderAccounts(p)) > 0
+	}
+	return s.Settings.OpencodeSignInBoxed && provider != "ollama"
 }

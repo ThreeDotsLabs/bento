@@ -25,6 +25,8 @@ type File struct {
 type Locked struct {
 	Backend string
 	Files   map[Platform]File
+	Graph   *Graph
+	GoMod   *GoMod
 }
 
 type Source interface {
@@ -33,16 +35,21 @@ type Source interface {
 }
 
 type Entry struct {
-	Spec     string            `json:"spec"`
-	Version  string            `json:"version"`
-	Backend  string            `json:"backend,omitempty"`
-	Files    map[Platform]File `json:"files,omitempty"`
-	Resolved time.Time         `json:"resolved,omitzero"`
-	Checked  time.Time         `json:"checked,omitzero"`
-	Newer    string            `json:"newer,omitempty"`
-	Rebuilt  bool              `json:"rebuilt,omitempty"`
-	Coming   *Coming           `json:"coming,omitempty"`
-	Own      *core.OwnTool     `json:"own,omitempty"`
+	Spec      string            `json:"spec"`
+	Version   string            `json:"version"`
+	Backend   string            `json:"backend,omitempty"`
+	Files     map[Platform]File `json:"files,omitempty"`
+	Graph     *Graph            `json:"graph,omitempty"`
+	GoMod     *GoMod            `json:"goMod,omitempty"`
+	Resolved  time.Time         `json:"resolved,omitzero"`
+	Checked   time.Time         `json:"checked,omitzero"`
+	Newer     string            `json:"newer,omitempty"`
+	Rebuilt   bool              `json:"rebuilt,omitempty"`
+	Coming    *Coming           `json:"coming,omitempty"`
+	Own       *core.OwnTool     `json:"own,omitempty"`
+	MovedFrom string            `json:"movedFrom,omitempty"`
+	MovedAt   time.Time         `json:"movedAt,omitzero"`
+	Prev      *Entry            `json:"prev,omitempty"`
 }
 
 type Lock map[string]Entry
@@ -73,7 +80,7 @@ func Resolve(ctx context.Context, src Source, t Tool, spec string, now time.Time
 		}
 		missing := missingPlatforms(t, l)
 		if len(missing) == 0 {
-			return Entry{Spec: spec, Version: v, Backend: l.Backend, Files: l.Files, Resolved: now, Checked: now}, nil
+			return Entry{Spec: spec, Version: v, Backend: l.Backend, Files: l.Files, Graph: l.Graph, GoMod: l.GoMod, Resolved: now, Checked: now}, nil
 		}
 		if firstMissing == "" {
 			firstMissing = fmt.Sprintf("%s %s has no build for %s", t.Title, v, strings.Join(missing, ", "))
@@ -83,7 +90,7 @@ func Resolve(ctx context.Context, src Source, t Tool, spec string, now time.Time
 }
 
 func missingPlatforms(t Tool, l Locked) []string {
-	if t.Checked != "" && len(l.Files) == 0 {
+	if t.Checked != "" && len(l.Files) == 0 || l.Graph != nil || l.GoMod != nil {
 		return nil
 	}
 	var out []string
@@ -105,9 +112,13 @@ type Coming struct {
 	Seen    time.Time `json:"seen"`
 }
 
-func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]string, now time.Time) (Lock, map[string]string) {
+func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]string, now time.Time) (Lock, map[string]Problem) {
+	return RefreshWith(ctx, src, lock, wanted, nil, now)
+}
+
+func RefreshWith(ctx context.Context, src Source, lock Lock, wanted, updates map[string]string, now time.Time) (Lock, map[string]Problem) {
 	out := Lock{}
-	problems := map[string]string{}
+	problems := map[string]Problem{}
 	names := make([]string, 0, len(wanted))
 	for n := range wanted {
 		names = append(names, n)
@@ -116,16 +127,23 @@ func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]strin
 	for _, name := range names {
 		spec := wanted[name]
 		e, had := lock[name]
-		if had && (e.Own != nil || FromRegistry(name, e)) && e.Spec == spec {
+		follows := e.Own == nil && updates[name] != ""
+		if had && (e.Own != nil || FromRegistry(name, e) && !follows) && e.Spec == spec {
 			out[name] = e
 			continue
 		}
 		t, ok := Find(name)
+		if !ok && IsNpm(name) {
+			t, ok = NpmTool(name, Entry{}), true
+		}
+		if !ok && IsGo(name) {
+			t, ok = GoTool(name, Entry{}, ""), true
+		}
 		if had && !ok {
 			t, ok = ToolOf(name, e)
 		}
 		if !ok {
-			problems[name] = fmt.Sprintf("%q isn't in bento's catalogue: %s", name, strings.Join(Titles(), ", "))
+			problems[name] = Problem{Kind: UnknownTool, Text: fmt.Sprintf("%q isn't in bento's catalogue: %s", name, strings.Join(Titles(), ", "))}
 			continue
 		}
 		fresh := had && e.Spec == spec && e.Version != ""
@@ -136,7 +154,7 @@ func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]strin
 		if !fresh {
 			next, err := Resolve(ctx, src, t, spec, now)
 			if err != nil {
-				problems[name] = err.Error()
+				problems[name] = problemOf(err)
 				if had {
 					out[name] = e
 				}
@@ -147,13 +165,21 @@ func Refresh(ctx context.Context, src Source, lock Lock, wanted map[string]strin
 		}
 		found, rebuilt, err := newerThan(ctx, src, t, e, now)
 		if err != nil {
-			problems[name] = err.Error()
+			problems[name] = problemOf(err)
 			out[name] = e
 			continue
 		}
 		e.see(found, rebuilt, now)
 		e.Checked = now
+		if next, ok := movedByItself(ctx, src, t, e, updates[name], found, rebuilt, now); ok {
+			e = next
+		}
 		out[name] = e
+	}
+	for name, p := range NeedsOf(out) {
+		if _, bad := problems[name]; !bad {
+			problems[name] = p
+		}
 	}
 	return out, problems
 }
@@ -164,10 +190,10 @@ func newerThan(ctx context.Context, src Source, t Tool, e Entry, now time.Time) 
 			return v, false, nil
 		}
 		l, err := src.Lock(ctx, t, e.Version)
-		if err != nil || len(l.Files) == 0 {
+		if err != nil || len(l.Files) == 0 && l.Graph == nil {
 			return "", false, nil
 		}
-		return e.Version, !sameFiles(e, Entry{Files: l.Files}), nil
+		return e.Version, !sameFiles(e, Entry{Files: l.Files, Graph: l.Graph}), nil
 	}
 	next, err := Resolve(ctx, src, t, e.Spec, now)
 	if err != nil {
@@ -308,7 +334,7 @@ func (l Lock) Names() []string {
 	}
 	var own []string
 	for n, e := range l {
-		if e.Own != nil || FromRegistry(n, e) {
+		if e.Own != nil || FromRegistry(n, e) || IsNpm(n) || IsGo(n) {
 			own = append(own, n)
 		}
 	}
@@ -318,7 +344,8 @@ func (l Lock) Names() []string {
 
 type State struct {
 	Lock     Lock
-	Problems map[string]string
+	Problems map[string]Problem
+	Stops    map[string]core.StartStop
 	Held     []Held
 	Moved    []Moved
 	Where    string
@@ -339,4 +366,30 @@ func Words(wanted map[string]string) string {
 		parts[i] = title + " " + wanted[n]
 	}
 	return strings.Join(parts, ", ")
+}
+
+func movedByItself(ctx context.Context, src Source, t Tool, e Entry, mode, found string, rebuilt bool, now time.Time) (Entry, bool) {
+	if found == "" || rebuilt || e.Own != nil {
+		return e, false
+	}
+	if s, _ := ParseSpec(e.Spec); s.Kind == Exact {
+		return e, false
+	}
+	switch mode {
+	case core.ToolUpdatesAtOnce:
+	case core.ToolUpdatesAfterWait:
+		if e.Newer != found {
+			return e, false
+		}
+	default:
+		return e, false
+	}
+	next, err := Resolve(ctx, src, t, e.Spec, now)
+	if err != nil || Compare(next.Version, e.Version) <= 0 || !SameTrust(e, next) {
+		return e, false
+	}
+	prev := e
+	prev.Prev = nil
+	next.MovedFrom, next.MovedAt, next.Prev = e.Version, now, &prev
+	return next, true
 }

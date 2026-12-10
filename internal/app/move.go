@@ -15,12 +15,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
 type moves struct {
 	running map[core.ID]*moveRun
 	done    map[core.ID]*moveRun
+	keptOf  map[core.ID]string
 }
 
 type moveRun struct {
@@ -44,8 +46,14 @@ type moveRun struct {
 	taking    bool
 	taken     bool
 	move      gitdiff.Move
+	kept      keptWork
+	keys      []string
+	keysTo    core.Place
+	keysFrom  string
 	report    func(error)
 	actor     analytics.Actor
+	held      *quitHeld
+	place     string
 
 	mu     sync.Mutex
 	posted bool
@@ -153,12 +161,12 @@ func (a *App) moveWithText(now time.Time, ev core.MoveRequested, allowed, asked 
 	if ev.Move.Into == "" {
 		settings, err := a.worktreeSettings(sp)
 		if err == nil && scriptMoved(settings.OnCreate, text) {
-			a.moveWith(now, ev, false, false)
+			a.askAgain(now, sp, "Could not create worktree "+ev.Move.Branch, "on-create", func() { a.moveWith(now, ev, false, false) })
 			return
 		}
 		settings.RunScript = allowed && settings.OnCreate == text
 		if err != nil {
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + ev.Move.Branch, Body: err.Error(), SpacePath: sp.Path}})
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create worktree " + ev.Move.Branch, Body: settingsUnread(err), SpacePath: sp.Path}})
 			return
 		}
 		run.settings = settings
@@ -187,6 +195,9 @@ func (a *App) moveWithText(now time.Time, ev core.MoveRequested, allowed, asked 
 	a.moves.running[src.ID] = run
 	a.apply(now, core.AddNotice{Notice: core.Notice{Kind: core.MoveKind, WorktreeID: src.ID, SpaceID: sp.ID, Info: true, Progress: &core.NoticeProgress{Running: true, Started: now}}})
 	run.notice = a.State.Notices[len(a.State.Notices)-1].ID
+	run.held, run.place = a.quitHold(core.ID("changes:"+string(src.ID))), a.State.PlaceName(src.RemEnv)
+	defer run.held.panics()
+	run.held.joinNow(changesHold(run.srcName, run.dstName))
 	if run.dst != "" {
 		a.moveCopy(run)
 		return
@@ -222,32 +233,37 @@ func (a *App) moveCreate(run *moveRun) {
 	a.moveChanged(run)
 	tool, dir, src := a.Worktrees, run.main, run.srcPath
 	opts := worktree.CreateOptions{Branch: run.req.Branch, Base: run.req.Base, NoHooks: run.req.NoHooks, Settings: run.settings}
+	held, hook := run.held, hookHold(run.dstName, "on-create", run.place)
 	a.background(func() {
+		defer held.panics()
 		var res worktree.CreateResult
 		if opts.Base == "" {
 			head, err := gitdiff.Head(ctx, a.gitAt(src))
 			if err != nil {
-				res = worktree.CreateResult{Err: err, Stop: worktree.StopOther, Output: err.Error()}
+				res = worktree.CreateResult{Err: err, Stop: worktree.StopOther, Output: keptOutput(err)}
 			}
 			opts.Base = head
 		}
 		if res.Err == nil {
-			res = tool.Create(ctx, dir, opts, worktree.CreateWatch{
-				Line: func(line string) {
-					a.moveTold(run, func(at time.Time) {
-						run.output.WriteString(line + "\n")
-						if len(run.steps) > 0 && run.steps[0].State == core.StepNow {
-							run.steps[0].Line, run.steps[0].Spoke = strings.TrimSpace(line), at
-						}
-					})
-				},
-				Hook: func(kind, name string) {
-					a.moveTold(run, func(at time.Time) {
-						if len(run.steps) > 0 && run.steps[0].State == core.StepNow {
-							run.steps[0].Sub, run.steps[0].Spoke = kind+" · "+name, at
-						}
-					})
-				},
+			a.changeCheckout([]string{opts.Path}, func() {
+				res = tool.Create(ctx, dir, opts, worktree.CreateWatch{
+					Line: func(line string) {
+						a.moveTold(run, func(at time.Time) {
+							run.output.WriteString(line + "\n")
+							if len(run.steps) > 0 && run.steps[0].State == core.StepNow {
+								run.steps[0].Line, run.steps[0].Spoke = strings.TrimSpace(line), at
+							}
+						})
+					},
+					Hook: func(kind, name string) {
+						held.join(hook)
+						a.moveTold(run, func(at time.Time) {
+							if len(run.steps) > 0 && run.steps[0].State == core.StepNow {
+								run.steps[0].Sub, run.steps[0].Spoke = kind+" · "+name, at
+							}
+						})
+					},
+				})
 			})
 		}
 		a.post(func() {
@@ -284,10 +300,11 @@ func (a *App) adoptWorktree(now time.Time, space core.ID, branch, path, base str
 	found := make([]core.WorktreeInfo, 0, len(sp.Worktrees)+1)
 	for i, wt := range sp.Worktrees {
 		if wt.Path != path {
-			found = append(found, core.WorktreeInfo{Branch: wt.Branch, Path: wt.Path, Main: i == 0})
+			found = append(found, core.WorktreeInfo{Branch: wt.Branch, Path: wt.Path, Main: i == 0, RemEnv: wt.RemEnv})
 		}
 	}
-	found = append(found, core.WorktreeInfo{Branch: branch, Path: path, Base: base})
+	host, _, _ := remenv.SplitRemEnvPath(path)
+	found = append(found, core.WorktreeInfo{Branch: branch, Path: path, Base: base, RemEnv: core.ID(host)})
 	a.apply(now, core.ImportWorktrees{SpaceID: space, Found: found})
 	sp, _ = a.State.Space(space)
 	for _, wt := range sp.Worktrees {
@@ -299,40 +316,89 @@ func (a *App) adoptWorktree(now time.Time, space core.ID, branch, path, base str
 }
 
 func (a *App) moveCopy(run *moveRun) {
+	run.held.joinNow(changesHold(run.srcName, run.dstName))
 	run.mu.Lock()
 	run.begin(core.MoveStepCopy, a.now())
 	run.mu.Unlock()
 	a.moveChanged(run)
-	src, dst, paths := run.srcPath, run.dstPath, slices.Clone(run.req.Paths)
+	src, dst, paths, main := run.srcPath, run.dstPath, slices.Clone(run.req.Paths), run.main
 	fromSource, threeWay := run.req.FromSource, run.req.Conflicts
 	clashCheck := run.req.Into != "" && !threeWay
+	keepOwn, dstName, srcName := run.req.KeepOwn, run.dstName, run.srcName
+	at := a.now()
+	if _, from, ok := a.worktreeOf(run.src); ok {
+		if _, to, ok := a.worktreeOf(run.dst); ok {
+			run.keysTo, run.keysFrom = a.keysOff(from, to), a.State.PlaceName(from.RemEnv)
+		}
+	}
+	keysTo := run.keysTo
+	held := run.held
 	a.background(func() {
+		defer held.panics()
 		var m gitdiff.Move
+		var ask *ownWork
+		var kept keptWork
 		err := error(nil)
 		ctx, srcRepo, dstRepo := context.Background(), a.realAt(src), a.realAt(dst)
 		if clashCheck {
 			var dirty []string
-			if dirty, err = a.dirtyPaths(ctx, dst); err == nil {
+			if dirty, err = a.dirtyPaths(ctx, dst); err == nil && fromSource {
+				dirty, err = untrackedOf(ctx, dstRepo)
+			}
+			if err == nil {
 				err = moveClash(run.dstName, paths, dirty)
 			}
 		}
-		if err == nil && fromSource {
-			err = gitdiff.StartFrom(ctx, dstRepo, srcRepo)
+		switch {
+		case err != nil || !fromSource:
+		case keepOwn:
+			kept, err = a.keepAndStart(ctx, dstRepo, srcRepo, dst, main, dstName, srcName, at)
+		default:
+			var w ownWork
+			if w, err = a.ownWorkOf(ctx, dstRepo, srcRepo, dst, main, dstName); err == nil && w.asks() {
+				ask = &w
+			} else if err == nil {
+				err = gitdiff.StartFrom(ctx, a.Files, dst, dstRepo, srcRepo)
+			}
 		}
-		if err == nil {
-			m, err = gitdiff.CopyChanges(a.Files, ctx, srcRepo, dstRepo, src, dst, paths, threeWay)
+		var keys []string
+		if err == nil && ask == nil && keysTo.TakesNoKeys() {
+			if keys, err = a.untrackedKeys(ctx, src, paths); err == nil {
+				paths = slices.DeleteFunc(paths, func(p string) bool { return slices.Contains(keys, p) })
+			}
+		}
+		if err == nil && ask == nil && len(paths) == 0 {
+		} else if err == nil && ask == nil {
+			if err = a.lookFailed("apply"); err != nil {
+				err = gitdiff.ApplyError{Output: "error: patch failed: " + paths[0] + ":1"}
+			} else {
+				m, err = gitdiff.CopyChanges(a.Files, ctx, srcRepo, dstRepo, src, dst, paths, threeWay)
+			}
 		}
 		a.post(func() {
 			now := a.now()
-			run.move = m
+			run.move, run.kept = m, kept
+			run.mu.Lock()
+			run.keys = keys
+			run.mu.Unlock()
+			if ask != nil {
+				run.held.leaveNow("")
+				delete(a.moves.running, run.src)
+				_ = a.Dispatch(now, core.DismissNotice{ID: run.notice})
+				a.apply(now, core.AskStartFrom{Ask: run.startFromAsk(*ask)})
+				return
+			}
 			a.refreshChanges(run.dst)
 			var apply gitdiff.ApplyError
 			var clash clashError
 			switch {
 			case errors.As(err, &clash):
 				a.moveEnded(now, run, run.clashed(clash))
+			case isStartFromStop(err):
+				a.moveEnded(now, run, run.startFromStopped(err))
 			case run.cancelled && err == nil:
 				a.background(func() {
+					defer held.panics()
 					_, _ = m.Discard(context.Background())
 					a.post(func() { a.moveCancelled(a.now(), run) })
 				})
@@ -355,9 +421,13 @@ func (a *App) moveTake(run *moveRun) {
 	run.begin(core.MoveStepTake, a.now())
 	run.mu.Unlock()
 	a.moveChanged(run)
-	m, src := run.move, run.srcPath
+	m, src, held := run.move, run.srcPath, run.held
 	a.background(func() {
-		kept, err := m.TakeOut(context.Background())
+		defer held.panics()
+		kept, err := []string(nil), a.lookFailed("take out")
+		if err == nil {
+			kept, err = m.TakeOut(context.Background())
+		}
 		left := -1
 		if ch, serr := gitdiff.Status(context.Background(), a.gitAt(src)); serr == nil {
 			left = len(ch.Files)
@@ -417,6 +487,12 @@ func (a *App) moveEnded(now time.Time, run *moveRun, done core.Notice) {
 	done.Progress.Started, done.Progress.Ended = run.started, now
 	run.mu.Unlock()
 	failed := done.Progress.Failed()
+	switch {
+	case failed && !run.cancelled:
+		run.held.leaveNow(cmp.Or(done.Title, "it failed"))
+	default:
+		run.held.leaveNow("")
+	}
 	var err error
 	if failed {
 		err = errors.New(strings.TrimSpace(done.Title + ". " + done.Body))
@@ -427,6 +503,12 @@ func (a *App) moveEnded(now time.Time, run *moveRun, done core.Notice) {
 	switch report := run.report; {
 	case report != nil:
 		run.report = nil
+		if run.kept.ref != "" {
+			if a.moves.keptOf == nil {
+				a.moves.keptOf = map[core.ID]string{}
+			}
+			a.moves.keptOf[run.src] = string(run.kept.ref)
+		}
 		defer report(err)
 	case failed && !run.cancelled:
 		a.endedFor(run.actor, err)
@@ -434,7 +516,15 @@ func (a *App) moveEnded(now time.Time, run *moveRun, done core.Notice) {
 	if !failed {
 		a.Analytics.CountBy(run.actor, func(u *reportpb.Usage) { u.Worktrees.ChangesMoved.Ok++ })
 	}
+	done = run.kept.say(done, run.dstName, run.srcName)
+	if run.kept.ref != "" && done.Retry != nil {
+		done.Retry = run.req
+	}
 	if _, ok := a.notice(run.notice); !ok {
+		if run.kept.ref != "" {
+			done.Kind, done.WorktreeID, done.SpaceID = core.MoveKind, run.src, run.space
+			a.apply(now, core.AddNotice{Notice: done})
+		}
 		return
 	}
 	done.ID, done.Kind, done.WorktreeID, done.SpaceID = run.notice, core.MoveKind, run.src, run.space
@@ -472,7 +562,11 @@ func (a *App) moveCancelled(now time.Time, run *moveRun) {
 	run.mu.Unlock()
 	body := "Nothing was moved."
 	if run.created {
-		body += " The worktree " + run.dstName + " was removed again."
+		place := core.ThisMac
+		if _, wt, ok := a.worktreeOf(run.dst); ok {
+			place = a.State.PlaceName(wt.RemEnv)
+		}
+		body += " The worktree " + run.dstName + " on " + place + " is removed again unless something new is in it."
 		a.dropCreated(now, run)
 	}
 	again := run.req
@@ -481,16 +575,23 @@ func (a *App) moveCancelled(now time.Time, run *moveRun) {
 }
 
 func (a *App) dropCreated(now time.Time, run *moveRun) {
+	place := core.ThisMac
 	if run.dst != "" {
-		if _, _, ok := a.worktreeOf(run.dst); ok {
-			a.apply(now, core.FinishRemoval{ID: run.dst, Removed: true})
+		if _, wt, ok := a.worktreeOf(run.dst); ok {
+			place = a.State.PlaceName(wt.RemEnv)
+			if len(wt.Tabs) > 0 {
+				a.leftAsIs(run.dstPath, run.req.Branch, place, "a tab is open in it")
+				return
+			}
 		}
 	}
-	tool, dir := a.Worktrees, run.main
-	opts := worktree.RemoveOptions{Branch: run.req.Branch, Path: run.dstPath, Force: true, NoHooks: true}
-	a.background(func() {
-		if res := tool.Remove(context.Background(), dir, opts, worktree.RemoveWatch{}); res.Err == nil {
-			_ = worktree.DeleteBranch(a.gitAt(dir), opts.Branch)
+	dst := run.dst
+	a.dropAsMade(run.main, run.dstPath, run.req.Branch, true, place, func(removed bool) {
+		if !removed || dst == "" {
+			return
+		}
+		if _, _, ok := a.worktreeOf(dst); ok {
+			a.apply(a.now(), core.FinishRemoval{ID: dst, Removed: true})
 		}
 	})
 }
@@ -528,7 +629,7 @@ func (a *App) moveBack(id core.ID) {
 				n.Body = fmt.Sprintf("%s changed in %s since the move, so one of the two versions would be lost. The changes stay in %s.", changed.Path, where, run.dstName)
 				n.Actions = []core.NoticeAction{{Label: "Show Changes", Cmd: core.ShowChanges{WorktreeID: wt}}}
 			case err != nil:
-				n.Title, n.Body = "Could not move the changes back", lastGitLine(err.Error())
+				gitFailed(&n, "Could not move the changes back", "", err)
 			case len(kept) > 0:
 				n.Title = "Could not move every change back"
 				n.Body = fmt.Sprintf("%s changed in %s since the move, so it stays in both worktrees: taking it back would lose that version. The rest are only in %s again.", strings.Join(kept, ", "), run.dstName, run.srcName)
@@ -563,7 +664,7 @@ func (r *moveRun) removeTarget(quiet bool) core.NoticeAction {
 	if quiet {
 		label = "Remove It"
 	}
-	return core.NoticeAction{Label: label, Cmd: core.AskRemoveWorktree{SpaceID: r.space, Branch: r.dstName}, Plain: !quiet, Quiet: quiet}
+	return core.NoticeAction{Label: label, Cmd: core.AskRemoveWorktree{WorktreeID: r.dst, Called: r.dstName}, Plain: !quiet, Quiet: quiet}
 }
 
 func (r *moveRun) createFailed(res worktree.CreateResult) core.Notice {
@@ -610,12 +711,13 @@ func (r *moveRun) doesNotApply(e gitdiff.ApplyError) core.Notice {
 	}
 	n := core.Notice{
 		Title:    "The changes don't apply to " + base + ": nothing was moved",
-		Body:     fmt.Sprintf("%s is as it was and %s has none of the changes.", r.srcName, r.dstName),
 		Reason:   firstGitError(e.Output),
 		Progress: &core.NoticeProgress{},
 	}
 	if n.Reason != "" {
 		n.ReasonBy = "git"
+	} else {
+		n.Body = fmt.Sprintf("%s is as it was and %s has none of the changes.", r.srcName, r.dstName)
 	}
 	if r.created || r.req.Into != "" && !r.req.FromSource {
 		from := r.into()
@@ -694,12 +796,16 @@ func (r *moveRun) moved(now time.Time, kept []string, left int) core.Notice {
 		}
 	}
 	r.end(now, false, "")
-	n := core.Notice{Title: fmt.Sprintf("Moved %s to %s", plural(total, "file", "files"), r.dstName), Info: true}
+	n := core.Notice{Title: fmt.Sprintf("Moved %s to %s", plural(total-len(r.keys), "file", "files"), r.dstName), Info: true}
 	switch {
 	case left == 0:
 		n.Body = r.srcName + " has no uncommitted changes now."
 	case left > 0:
 		n.Body = fmt.Sprintf("%s keeps %s.", r.srcName, plural(left, "changed file", "changed files"))
+	}
+	if len(r.keys) > 0 {
+		n.Body = core.KeysStayedWords(r.keys, r.keysFrom, r.keysTo.Name) + ". " + n.Body
+		n.Info = false
 	}
 	if c := r.move.Conflicts; len(c) > 0 {
 		n.Title += ", " + plural(len(c), "file", "files") + " with conflicts"
@@ -709,5 +815,19 @@ func (r *moveRun) moved(now time.Time, kept []string, left int) core.Notice {
 	}
 	n.Until = now.Add(DoneMoveFor)
 	n.Actions = []core.NoticeAction{{Label: "Move Back", Cmd: core.MoveBack{NoticeID: r.notice}, Plain: true}}
+	return n
+}
+
+func (r *moveRun) startFromStopped(err error) core.Notice {
+	r.mu.Lock()
+	r.end(time.Now(), true, "")
+	r.mu.Unlock()
+	n := core.Notice{Title: "Moved nothing into " + r.dstName, Body: errSentence(err), Progress: &core.NoticeProgress{}}
+	var ch changedError
+	if errors.As(err, &ch) {
+		n.Title = err.Error()
+		n.Body = "Start from " + r.srcName + " looks at it again."
+		n.Retry = r.req
+	}
 	return n
 }

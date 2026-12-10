@@ -205,15 +205,17 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 	arrow := func(c *widget.Clickable, id string, ic *widget.Icon) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Dp(22)
-			return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(size, h))
-				if c.Hovered() {
-					kit.FillRectAt(gtx, image.Rect(0, 0, size, h), theme.Selected)
-				}
-				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, ic, theme.IconInline, theme.Accent)
-				})
-			}))
+			return u.Ringed(gtx, c, 0, func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints = layout.Exact(image.Pt(size, h))
+					if c.Hovered() {
+						kit.FillRectAt(gtx, image.Rect(0, 0, size, h), theme.Selected)
+					}
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, ic, theme.IconInline, theme.Accent)
+					})
+				}))
+			})
 		})
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -238,7 +240,9 @@ func (v *DiffPane) layoutFold(u *CodeView, gtx layout.Context, r DiffRow, width 
 			}
 			return b.text.Layout(gtx, kit.Labelled(fmt.Sprintf("fold:%d", r.gap), func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = 0
-				return layout.W.Layout(gtx, l.Layout)
+				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.RingedLine(gtx, &b.text, l.Layout)
+				})
 			}))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -11,19 +11,22 @@ import (
 const (
 	gap            = time.Second
 	echoWait       = time.Second
+	lateWait       = time.Minute
 	defaultRefresh = 60
 )
 
 type Typing struct {
-	At      time.Time         `json:"at"`
-	AtOnce  bool              `json:"atOnce"`
-	Keys    int               `json:"keys"`
-	Frames  int               `json:"frames"`
-	Ms      int               `json:"ms"`
-	TakenMs scrollpace.Spread `json:"takenMs"`
-	EchoMs  scrollpace.Spread `json:"echoMs"`
-	DrawnMs scrollpace.Spread `json:"drawnMs"`
-	FrameMs scrollpace.Spread `json:"frameMs"`
+	At       time.Time         `json:"at"`
+	AtOnce   bool              `json:"atOnce"`
+	Keys     int               `json:"keys"`
+	Frames   int               `json:"frames"`
+	Ms       int               `json:"ms"`
+	TakenMs  scrollpace.Spread `json:"takenMs"`
+	EchoMs   scrollpace.Spread `json:"echoMs"`
+	DrawnMs  scrollpace.Spread `json:"drawnMs"`
+	FrameMs  scrollpace.Spread `json:"frameMs"`
+	LateKeys int               `json:"lateKeys,omitempty"`
+	LateMs   scrollpace.Spread `json:"lateMs,omitzero"`
 }
 
 type typed struct {
@@ -39,6 +42,7 @@ type Recorder struct {
 
 	last, prev            time.Time
 	lastKey, keyed, asked bool
+	quiet                 bool
 
 	waiting, sent, echoed, drawing []typed
 	frameStart                     time.Time
@@ -46,6 +50,7 @@ type Recorder struct {
 	lastTyped                      time.Time
 	cur                            *Typing
 	takens, echoes, drawns, frames []time.Duration
+	lates                          []time.Duration
 }
 
 func (r *Recorder) SetAtOnce(on bool) {
@@ -63,13 +68,23 @@ func (r *Recorder) SetRefresh(fps int) {
 	r.refresh = time.Second / time.Duration(fps)
 }
 
+func (r *Recorder) SetQuiet(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.quiet = on
+}
+
 func (r *Recorder) Key(now time.Time, age time.Duration) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.quiet {
+		return
+	}
 	r.endIfOver(now)
 	if r.cur == nil {
 		r.cur = &Typing{At: now, AtOnce: r.atOnce}
 		r.takens, r.echoes, r.drawns, r.frames = r.takens[:0], r.echoes[:0], r.drawns[:0], r.frames[:0]
+		r.lates = r.lates[:0]
 		r.sent, r.echoed, r.drawing = r.sent[:0], r.echoed[:0], r.drawing[:0]
 	}
 	r.cur.Keys++
@@ -84,6 +99,7 @@ func (r *Recorder) Output(now time.Time) bool {
 	if len(r.sent) > 0 {
 		for _, k := range r.sent {
 			if now.Sub(k.taken) > echoWait {
+				r.lates = append(r.lates, now.Sub(k.left))
 				continue
 			}
 			r.echoes = append(r.echoes, now.Sub(k.left))
@@ -148,11 +164,19 @@ func (r *Recorder) endIfOver(now time.Time) {
 	if r.cur == nil || now.Sub(r.lastTyped) < gap {
 		return
 	}
+	if n := len(r.sent); n > 0 && now.Sub(r.sent[n-1].taken) < lateWait {
+		return
+	}
+	for _, k := range r.sent {
+		r.lates = append(r.lates, now.Sub(k.left))
+	}
+	r.sent = r.sent[:0]
 	t := r.cur
 	r.cur = nil
 	t.Ms = int(r.lastTyped.Sub(t.At).Milliseconds())
 	t.TakenMs, t.EchoMs = scrollpace.SpreadOf(r.takens), scrollpace.SpreadOf(r.echoes)
 	t.DrawnMs, t.FrameMs = scrollpace.SpreadOf(r.drawns), scrollpace.SpreadOf(r.frames)
+	t.LateKeys, t.LateMs = len(r.lates), scrollpace.SpreadOf(r.lates)
 	if r.Done != nil {
 		r.Done(*t)
 	}

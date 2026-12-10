@@ -3,10 +3,13 @@ package term
 import (
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 )
 
 var errEnded = errors.New("the terminal's program has ended")
+
+var errClosed = fmt.Errorf("the terminal is closed: %w", io.ErrClosedPipe)
 
 type inputQueue struct {
 	mu      sync.Mutex

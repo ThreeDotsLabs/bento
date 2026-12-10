@@ -136,9 +136,10 @@ func (t Tab) LayoutOrDefault() LayoutNode {
 }
 
 func (t Tab) Pane(id ID) (Pane, bool) {
-	for _, p := range t.Panes {
+	for i := range t.Panes {
+		p := &t.Panes[i]
 		if p.ID == id {
-			return p, true
+			return *p, true
 		}
 	}
 	return Pane{}, false
@@ -186,7 +187,8 @@ func (t Tab) CheckLayout() error {
 		if t.Layout == nil {
 			return fmt.Errorf("tab %s: %d panes without a layout", t.ID, len(t.Panes))
 		}
-		for _, p := range t.Panes {
+		for i := range t.Panes {
+			p := &t.Panes[i]
 			if !Splittable(p.Kind) {
 				return fmt.Errorf("tab %s: a %s pane shares the tab", t.ID, p.Kind)
 			}
@@ -214,7 +216,8 @@ func (t Tab) CheckLayout() error {
 		}
 	}
 	panes := map[ID]bool{}
-	for _, p := range t.Panes {
+	for i := range t.Panes {
+		p := &t.Panes[i]
 		if panes[p.ID] {
 			return fmt.Errorf("tab %s: pane %s is in the tab twice", t.ID, p.ID)
 		}
@@ -264,12 +267,27 @@ func (n LayoutNode) check() error {
 }
 
 func (s *State) CheckLayouts() error {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
-			for _, t := range wt.Tabs {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
+			for i := range wt.Tabs {
+				t := &wt.Tabs[i]
 				if err := t.CheckLayout(); err != nil {
 					return err
 				}
+			}
+		}
+	}
+	for i := range s.Terminal.Tabs {
+		t := &s.Terminal.Tabs[i]
+		if err := t.CheckLayout(); err != nil {
+			return err
+		}
+		for i := range t.Panes {
+			p := &t.Panes[i]
+			if p.Kind != PaneShell || p.AgentID != "" || p.InSandbox {
+				return fmt.Errorf("the Terminal window's tab %s holds a %s pane (agent %q, sandbox %v): shells on the Mac only", t.ID, p.Kind, p.AgentID, p.InSandbox)
 			}
 		}
 	}
@@ -291,6 +309,21 @@ func (n LayoutNode) Rects(bounds Rect) map[ID]Rect {
 	out := map[ID]Rect{}
 	n.rects(bounds, out)
 	return out
+}
+
+func SplitDirFor(w, h float64) SplitDir {
+	if h > w {
+		return SplitV
+	}
+	return SplitH
+}
+
+func (t Tab) SplitDirIn(area Rect, pane ID) SplitDir {
+	r, ok := t.LayoutOrDefault().Rects(area)[pane]
+	if !ok || r.W <= 0 || r.H <= 0 {
+		return SplitH
+	}
+	return SplitDirFor(r.W, r.H)
 }
 
 func (n LayoutNode) rects(r Rect, out map[ID]Rect) {
@@ -385,6 +418,7 @@ type ResizeSplit struct {
 type ClosePane struct {
 	PaneID ID
 	Now    bool
+	Exited bool
 }
 
 type ToggleZoom struct{ TabID ID }
@@ -396,17 +430,12 @@ func (ClosePane) isCommand()   {}
 func (ToggleZoom) isCommand()  {}
 
 func (s *State) tabOfPane(paneID ID) (*Space, *Worktree, *Tab) {
-	for i := range s.Spaces {
-		for j := range s.Spaces[i].Worktrees {
-			wt := &s.Spaces[i].Worktrees[j]
-			for k := range wt.Tabs {
-				if _, ok := wt.Tabs[k].Pane(paneID); ok {
-					return &s.Spaces[i], wt, &wt.Tabs[k]
-				}
-			}
-		}
+	at, ok := s.idxPane(paneID)
+	if !ok {
+		return nil, nil, nil
 	}
-	return nil, nil, nil
+	wt := &s.Spaces[at.sp].Worktrees[at.wt]
+	return &s.Spaces[at.sp], wt, &wt.Tabs[at.tab]
 }
 
 func (t *Tab) pane(id ID) *Pane {
@@ -419,7 +448,7 @@ func (t *Tab) pane(id ID) *Pane {
 }
 
 func (a *applier) splitPane(c SplitPane) error {
-	sp, wt, t := a.s.tabOfPane(c.PaneID)
+	h, t := a.s.paneHome(c.PaneID)
 	if t == nil {
 		return NotFoundError{"pane", c.PaneID}
 	}
@@ -437,8 +466,11 @@ func (a *applier) splitPane(c SplitPane) error {
 	if c.Dir != SplitH && c.Dir != SplitV {
 		return ValidationError{fmt.Sprintf("unknown split direction %q", c.Dir)}
 	}
+	if h.IsWindow() && !slices.Contains(terminalKinds, kind) {
+		return ValidationError{"the Terminal window holds shells only: a split there opens a shell"}
+	}
 	t.keepTitle()
-	pane, resume := a.newPane(sp, wt, t.ID, kind, "", "", "", nil)
+	pane, resume := a.newPane(h, t.ID, kind, "", "", "", nil)
 	if kind == PaneShell && src.Kind == PaneShell {
 		pane.Cwd = src.Cwd
 	}
@@ -468,7 +500,7 @@ func (a *applier) focusPane(t *Tab, id ID) bool {
 }
 
 func (a *applier) focusPaneCmd(c FocusPane) error {
-	_, _, t := a.s.tabOfPane(c.PaneID)
+	_, t := a.s.paneHome(c.PaneID)
 	if t == nil {
 		return NotFoundError{"pane", c.PaneID}
 	}
@@ -480,7 +512,7 @@ func (a *applier) focusPaneCmd(c FocusPane) error {
 }
 
 func (a *applier) resizeSplit(c ResizeSplit) error {
-	_, _, t := a.s.tab(c.TabID)
+	_, t := a.s.tabHome(c.TabID)
 	if t == nil {
 		return NotFoundError{"tab", c.TabID}
 	}
@@ -492,7 +524,7 @@ func (a *applier) resizeSplit(c ResizeSplit) error {
 	if node == nil || node.IsLeaf() {
 		return ValidationError{fmt.Sprintf("tab %q has no split at %v", c.TabID, c.Path)}
 	}
-	ratio := min(max(c.Ratio, MinSplitRatio), MaxSplitRatio)
+	ratio := ClampSplitRatio(c.Ratio)
 	if node.Ratio == ratio {
 		return nil
 	}
@@ -503,7 +535,7 @@ func (a *applier) resizeSplit(c ResizeSplit) error {
 }
 
 func (a *applier) toggleZoom(c ToggleZoom) error {
-	_, _, t := a.s.tab(c.TabID)
+	_, t := a.s.tabHome(c.TabID)
 	if t == nil {
 		return NotFoundError{"tab", c.TabID}
 	}
@@ -516,14 +548,20 @@ func (a *applier) toggleZoom(c ToggleZoom) error {
 }
 
 func (a *applier) closePane(c ClosePane) error {
-	sp, wt, t := a.s.tabOfPane(c.PaneID)
+	h, t := a.s.paneHome(c.PaneID)
 	if t == nil {
 		return NotFoundError{"pane", c.PaneID}
 	}
+	exited := a.exitedOf(c)
 	if len(t.Panes) <= 1 {
 		id := t.ID
-		return a.closeTabsOf(wt, func(x Tab) bool { return x.ID == id }, c.Now)
+		if err := a.closeTabsOf(h, func(x Tab) bool { return x.ID == id }, c.Now); err != nil {
+			return err
+		}
+		a.exitBalloon(h, id, exited)
+		return nil
 	}
+	a.keepClosedMove(t.pane(c.PaneID), t.ID)
 	pane := *t.pane(c.PaneID)
 	layout := t.LayoutOrDefault().clone()
 	was, ok := layout.removeLeaf(pane.ID)
@@ -534,7 +572,7 @@ func (a *applier) closePane(c ClosePane) error {
 	if c.Now {
 		grace = 0
 	}
-	entry := closedPaneEntry(sp.ID, wt.ID, pane)
+	entry := closedPaneEntry(h.SpaceID(), h.ID(), pane)
 	entry.TabID = a.s.newID("tab")
 	entry.FromTabID, entry.LayoutPath, entry.SplitDir, entry.SplitRatio = t.ID, was.path, was.dir, was.ratio
 	ev := PaneClosed{TabID: t.ID, PaneID: pane.ID, AgentID: pane.AgentID}
@@ -576,8 +614,9 @@ func (a *applier) closePane(c ClosePane) error {
 	}
 	a.emit(ev)
 	if ev.Parked {
-		a.closeBalloon(wt, []closedTab{closed}, entry.ParkedUntil, 1)
+		a.closeBalloon(h, []closedTab{closed}, entry.ParkedUntil, 1)
 	}
+	a.exitBalloon(h, entry.TabID, exited)
 	a.retitle(t)
 	return nil
 }
@@ -608,7 +647,7 @@ func closedPaneEntry(spaceID, worktreeID ID, p Pane) RecentTab {
 		Model:      p.Model,
 		Saved:      p.Saved,
 	}
-	entry.LeftInSandbox, entry.Fork = p.LeftInSandbox.clone(), p.Fork.clone()
+	entry.LeftInSandbox, entry.Fork, entry.Stayed = p.LeftInSandbox.clone(), p.Fork.clone(), p.Stayed.clone()
 	if p.SandboxPick != nil {
 		pick := *p.SandboxPick
 		entry.SandboxPick = &pick
@@ -626,16 +665,16 @@ func closedPaneEntry(spaceID, worktreeID ID, p Pane) RecentTab {
 }
 
 func (a *applier) reopenPane(entry RecentTab, parked bool) {
-	sp, wt, t := a.s.tab(entry.FromTabID)
+	h, t := a.s.tabHome(entry.FromTabID)
 	a.s.Recent = slices.DeleteFunc(a.s.Recent, func(r RecentTab) bool { return r.TabID == entry.TabID && r.FromTabID != "" })
 	t.keepTitle()
 	paneID, kept := ID(""), (*Agent)(nil)
 	if parked {
 		paneID, kept = entry.PaneID, entry.keptAgent(entry.PaneID)
 	}
-	pane, resume := a.newPane(sp, wt, t.ID, entry.Kind, "", entry.SessionID, paneID, kept)
+	pane, resume := a.newPane(h, t.ID, entry.Kind, "", entry.SessionID, paneID, kept)
 	pane.Cwd, pane.AgentPick, pane.SandboxPick, pane.Effort, pane.Model = entry.Cwd, entry.AgentPick, entry.SandboxPick, entry.Effort, entry.Model
-	pane.Saved, pane.LeftInSandbox, pane.Fork = entry.Saved, entry.LeftInSandbox.clone(), entry.Fork.clone()
+	pane.Saved, pane.LeftInSandbox, pane.Fork, pane.Stayed = entry.Saved, entry.LeftInSandbox.clone(), entry.Fork.clone(), entry.Stayed.clone()
 	if entry.Title != pane.Name {
 		pane.Title = entry.Title
 	}
@@ -646,7 +685,7 @@ func (a *applier) reopenPane(entry RecentTab, parked bool) {
 	a.focusPane(t, pane.ID)
 	a.emit(PaneOpened{TabID: t.ID, PaneID: pane.ID, Kind: entry.Kind, AgentID: pane.AgentID, Resume: resume, Parked: parked})
 	a.retitle(t)
-	a.setSelection(sp.ID, wt.ID, t.ID)
+	a.selectTabIn(h, t.ID)
 }
 
 type ClosedSplit struct {
@@ -656,8 +695,7 @@ type ClosedSplit struct {
 	Zoomed       bool       `json:"zoomed,omitempty"`
 }
 
-func (a *applier) reopenSplit(wt *Worktree, entry RecentTab, parked bool) {
-	sp, _ := a.s.worktree(wt.ID)
+func (a *applier) reopenSplit(h TabHome, entry RecentTab, parked bool) {
 	split := entry.Split
 	tab := Tab{ID: entry.TabID, Title: entry.Title, Renamed: entry.Renamed, Zoomed: split.Zoomed}
 	ids := map[ID]ID{}
@@ -670,10 +708,10 @@ func (a *applier) reopenSplit(wt *Worktree, entry RecentTab, parked bool) {
 		if parked {
 			paneID, kept = old.ID, entry.keptAgent(old.ID)
 		}
-		pane, resume := a.newPane(sp, wt, tab.ID, kind, "", old.SessionID, paneID, kept)
+		pane, resume := a.newPane(h, tab.ID, kind, "", old.SessionID, paneID, kept)
 		pane.Title, pane.Cwd, pane.AgentDir = old.Title, old.Cwd, old.AgentDir
 		pane.InSandbox, pane.SandboxPick, pane.AgentPick, pane.Effort, pane.Model = old.InSandbox, old.SandboxPick, old.AgentPick, old.Effort, old.Model
-		pane.Saved, pane.LeftInSandbox = old.Saved, old.LeftInSandbox.clone()
+		pane.Saved, pane.LeftInSandbox, pane.Stayed = old.Saved, old.LeftInSandbox.clone(), old.Stayed.clone()
 		ids[old.ID] = pane.ID
 		tab.Panes = append(tab.Panes, pane)
 		if i == 0 {
@@ -685,15 +723,16 @@ func (a *applier) reopenSplit(wt *Worktree, entry RecentTab, parked bool) {
 	layout := split.Layout.clone()
 	layout.rename(ids)
 	tab.Layout, tab.ActivePaneID = &layout, ids[split.ActivePaneID]
-	index := len(wt.Tabs)
-	if parked && entry.Index >= 0 && entry.Index <= len(wt.Tabs) {
+	st := h.Strip
+	index := len(st.Tabs)
+	if parked && entry.Index >= 0 && entry.Index <= len(st.Tabs) {
 		index = entry.Index
 	}
-	wt.Tabs = slices.Insert(wt.Tabs, index, tab)
+	st.Tabs = slices.Insert(st.Tabs, index, tab)
 	for _, ev := range events {
 		a.emit(ev)
 	}
-	a.setSelection(sp.ID, wt.ID, tab.ID)
+	a.selectTabIn(h, tab.ID)
 }
 
 func (n *LayoutNode) rename(ids map[ID]ID) {

@@ -62,7 +62,7 @@ func onMacOnly(sp core.Space, word string) bool {
 
 func OtherAgentDetail(sp core.Space, f core.FoundAgent) (detail string, warn bool) {
 	if onMacOnly(sp, f.Word) {
-		return "with no sandbox: " + uiview.NotInSandboxYet(f.Name), true
+		return "with no sandbox: " + uiview.NotInSandbox(f.Name, f.Word, sp.Sandbox.Type), true
 	}
 	if !f.BuiltIn {
 		return "your type · bento sees no status", false
@@ -77,11 +77,24 @@ func sandboxAccounts(sp core.Space, word string) string {
 	return ""
 }
 
+func (u *WindowView) AgentsSpace(sp core.Space, wt core.Worktree) core.Space {
+	return u.State().WorktreePlace(wt).AgentsSpace(sp)
+}
+
+func (u *WindowView) SpaceAgentDetailAt(sp core.Space, wt core.Worktree) (detail string, warn bool) {
+	h, ok := u.State().RemEnv(wt.RemEnv)
+	if !ok {
+		return u.SpaceAgentDetail(sp)
+	}
+	word, _ := u.SpaceAgent(sp)
+	return "the space's agent, in Docker on " + h.Name + sandboxAccounts(u.AgentsSpace(sp, wt), word), false
+}
+
 func (u *WindowView) SpaceAgentDetail(sp core.Space) (detail string, warn bool) {
 	word, name := u.SpaceAgent(sp)
 	switch {
 	case onMacOnly(sp, word):
-		return uiview.NotInSandboxYet(name) + " (planned)", true
+		return uiview.NotInSandbox(name, word, sp.Sandbox.Type), true
 	case sp.Sandbox.On():
 		return "the space's agent, in " + sp.Sandbox.Type.Name() + sandboxAccounts(sp, word), false
 	}
@@ -102,7 +115,7 @@ func (u *WindowView) AgentWithItems(sp core.Space, wt core.Worktree, others []co
 	for _, f := range others {
 		item := menus.MenuItem{Id: "agent-with:" + f.Word, Label: f.Name, Action: func() { u.OpenAgentTab(sp, wt, f.Word, nil) }}
 		if onMacOnly(sp, f.Word) {
-			item.Label, item.Hint = f.Name+" · no sandbox", "not in a sandbox yet"
+			item.Label, item.Hint = f.Name+" · no sandbox", "not in "+sp.Sandbox.Type.Name()
 		}
 		items = append(items, item)
 	}
@@ -128,10 +141,10 @@ func (u *WindowView) OpenAgentTabAt(at NewTabPlace, word string, t *core.Sandbox
 		word = ""
 	}
 	why := ""
-	if word != "" && onMacOnly(sp, word) {
+	if word != "" && onMacOnly(u.AgentsSpace(sp, wt), word) {
 		none := core.SandboxNone
 		t = &none
-		why = ": " + uiview.NotInSandboxYet(u.State().AgentTypeName(u.State().AgentTypeOf(word)))
+		why = ": " + uiview.NotInSandbox(u.State().AgentTypeName(u.State().AgentTypeOf(word)), word, sp.Sandbox.Type)
 	}
 	cmd := core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Agent: word, Sandbox: t}
 	if t == nil {
@@ -245,17 +258,17 @@ func (u *WindowView) TabAgentMark(gtx layout.Context, tab core.Tab) layout.Dimen
 		return layout.Dimensions{}
 	}
 	word := u.pickedAgentWord(p.ID)
-	if word == "" {
+	if word == "" || word == tab.Title {
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("tab-agent:"+string(tab.ID),
 		u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextFaint, word).Layout))
 }
 
-func (u *WindowView) SandboxPlannedFor(sp core.Space, t core.SandboxType) (string, bool) {
+func (u *WindowView) SandboxGapFor(sp core.Space, t core.SandboxType) (string, bool) {
 	word, name := u.SpaceAgent(sp)
 	if t == core.SandboxNone || uiview.SandboxAgentSupported(word, t) {
 		return "", false
 	}
-	return "not for " + name + " yet (planned)", true
+	return "not for " + name + ": " + core.SandboxGap(word, t), true
 }

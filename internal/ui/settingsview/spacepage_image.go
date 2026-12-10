@@ -5,9 +5,11 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -24,6 +26,7 @@ type imagePageState struct {
 	pkgBad   string
 	added    []uiview.SetRow
 	addedMac bool
+	logOut   uiview.OutputState
 }
 
 func baseWords(from string) string {
@@ -132,7 +135,7 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	showFile := w.Toggle(gtx, "btn:image-dockerfile") && !mac
 	showLog := w.Toggle(gtx, "btn:image-log") && !mac
 	rebuild := w.Click("btn:image-rebuild")
-	canRebuild := !mac && !own && p.Sp.Sandbox.Type == core.SandboxDocker && im.Doing == "" && p.Sp.ID != core.DraftSpaceID
+	canRebuild := !mac && !own && p.Sp.Sandbox.Type.Containers() && im.Doing == "" && p.Sp.ID != core.DraftSpaceID
 	if rebuild.Clicked(gtx) && canRebuild && u.Sandbox() != nil && !u.HeldInProposal() {
 		u.Sandbox().RebuildSpaceImage(p.Sp.ID)
 	}
@@ -142,17 +145,17 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	case im.Doing != "":
 		state = im.Doing + "…"
 	case failed:
-		state, ink = "The last build failed: "+uiview.FirstLineOf(im.Last.Err), theme.Text
+		state, ink = builtWhy(im.Last.Err), theme.Text
 	case im.Last.Tag == im.Tag && !im.Last.At.IsZero():
-		state = "Built " + resolvedAgo(im.Last.At) + " in " + im.Last.Took.Round(1e9).String() + "."
+		state, ink = "Built "+builtAgo(im.Last.At)+" in "+im.Last.Took.Round(1e9).String()+".", theme.Text
 	case im.Good == im.Tag:
-		state = "Built on this Mac; agents start from it."
+		state, ink = "Built on this Mac; agents start from it.", theme.Text
 	}
 	var more []layout.FlexChild
 	if failed {
 		kept := "Running agents keep their image; a new agent's start waits for a build that works."
 		if im.Good != "" && im.Good != im.Tag {
-			kept = "Running agents keep " + im.Good + ", the image that built last; a new agent's start waits for a build that works."
+			kept = "Running agents keep the image that built last; a new agent's start waits for a build that works."
 		}
 		more = append(more, layout.Rigid(u.Area("image-kept", u.NoteColour(kept, theme.TextDim))))
 	}
@@ -171,31 +174,24 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 	}
 	if showLog {
 		log := im.Last.Log
+		more = append(more, kit.Vspace(8))
 		if log == "" {
-			log = "No build of this space's image since bento started: the image there was built before."
-		}
-		lines := strings.Split(strings.TrimRight(log, "\n"), "\n")
-		if len(lines) > 40 {
-			lines = lines[len(lines)-40:]
-		}
-		more = append(more, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.CodeBox(gtx, u.Area("image-log-text", func(gtx layout.Context) layout.Dimensions {
-				var rows []layout.FlexChild
-				for _, l := range lines {
-					ink := theme.TextDim
-					if strings.HasPrefix(l, "E: ") || strings.Contains(l, "ERROR") || strings.Contains(l, "returned a non-zero code") {
-						ink = theme.Text
-					}
-					rows = append(rows, layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, ink, l).Layout))
-				}
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			more = append(more, layout.Rigid(u.Area("image-log-text", u.NoteColour("No build of this space's image since bento started: the image there was built before.", theme.TextDim))))
+		} else {
+			ended := im.Doing == ""
+			o := uiview.Output{Text: log, Failed: ended && failed, Ended: ended}
+			if ended {
+				o.Open = &core.OpenOutputTab{Name: "The build of " + p.Sp.Name + "'s image", Text: log}
+			}
+			more = append(more, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.outputBox(gtx, "image-log-text", o, &w.image.logOut)
 			}))
-		}))
+		}
 	}
 	tag := im.Tag
 	switch {
 	case mac:
-		tag, state, ink = "none", "Agents run on macOS here: there is no image to show, log or rebuild.", theme.TextDim
+		tag, state, ink = "", "Agents run on macOS here: there is no image to show, log or rebuild.", theme.TextDim
 		more = nil
 	case own:
 		tag = "your image"
@@ -224,19 +220,39 @@ func (u *SettingsView) imageBase(gtx layout.Context, p *SpacePage, im sandbox.Sp
 			if showLog {
 				logWord = "Hide Build Log"
 			}
+			var last layout.Widget
+			if tag != "" {
+				last = u.imageTag("image-tag", tag, theme.TextSizeSmall)
+			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return flowOnLine(gtx, 8, 6,
-						u.Area("image-tag", func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Right: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, tag).Layout)
-						}),
+					return u.firstLineInMiddle(gtx, theme.FontUI, theme.TextSize, u.Area("setting-says:image.built",
+						u.Area("image-state", u.Said(theme.TextSize, ink, state, "image-state-said", 0))))
+				}),
+				kit.Vspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return flowMiddle(gtx, 8, 6,
 						button("btn:image-dockerfile", fileWord, mac || own),
 						button("btn:image-log", logWord, mac),
 						button("btn:image-rebuild", "Rebuild", !canRebuild),
+						last,
 					)
 				}),
-				kit.Vspace(4),
-				layout.Rigid(u.Area("image-state", u.NoteColour(state, ink))),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if mac || im.Doing == "" {
+						return layout.Dimensions{}
+					}
+					m := op.Record(gtx.Ops)
+					d := u.WaitLine(gtx, "image-wait", im.Wait)
+					call := m.Stop()
+					if d.Size.Y == 0 {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Top: 4}.Layout(gtx, func(layout.Context) layout.Dimensions {
+						call.Add(gtx.Ops)
+						return d
+					})
+				}),
 			)
 		}})
 }
@@ -302,7 +318,7 @@ func (u *SettingsView) imageTools(gtx layout.Context, p *SpacePage, ts tools.Sta
 		f.Sb.Toolchains = withTool(f.Sb.Toolchains, t.Name, spec)
 		u.Settings.Win.nextWhat = t.Title + " " + spec + " added to " + p.Sp.Name + "'s tools, for " + whoOf(p.D.SaveFor().Project) + "."
 	}
-	p.Row(uiview.SetRow{Id: "tools.add", Keys: []string{"tools.*"}, Label: "Add a tool", NoTag: true,
+	p.Row(uiview.SetRow{Id: "tools.add", Keys: []string{"tools.*", "tool-updates.*"}, Label: "Add a tool", NoTag: true,
 		Control: func(gtx layout.Context) layout.Dimensions {
 			if len(free) == 0 {
 				return u.PlainValue("Every tool of the catalogue is here", true)(gtx)
@@ -371,8 +387,8 @@ func (u *SettingsView) toolRow(gtx layout.Context, p *SpacePage, name string, ts
 		problem = "Not in bento's catalogue: " + strings.Join(tools.Titles(), ", ")
 	case st.bad[name] != "":
 		problem = st.bad[name]
-	case ts.Problems[name] != "" && !locked:
-		problem = uiview.Capitalise(ts.Problems[name])
+	case ts.Problems[name].Text != "" && !locked:
+		problem = uiview.Capitalise(ts.Problems[name].Text)
 	case locked && parsed.Kind == tools.Exact:
 		beside = "→ " + e.Version + ", pinned"
 	case locked:
@@ -597,4 +613,11 @@ func (u *SettingsView) toolsWrong() string {
 		return title + ": " + why
 	}
 	return ""
+}
+
+func builtWhy(err string) string {
+	if !strings.Contains(err, "\n") {
+		return err
+	}
+	return "The last build failed. docker said: " + said.Why(err)
 }

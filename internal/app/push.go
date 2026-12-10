@@ -2,15 +2,19 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const OutgoingFetchFor = time.Minute
@@ -53,6 +57,12 @@ type pushEntry struct {
 	wt         core.ID
 	force      bool
 	toTerminal bool
+	check      *core.PullCheck
+	checkKey   string
+	dirty      []string
+	bringing   core.StepWait
+	bringRate  core.CountRate
+	stepRate   core.CountRate
 }
 
 func (c *pushCache) get(wt core.ID) *pushEntry {
@@ -110,6 +120,9 @@ func (a *App) CommitFiles(wt core.ID, oid string) ([]gitdiff.File, bool) {
 		return nil, false
 	}
 	dir := expandHome(a.Files, w.Path)
+	if w.RemEnv != "" {
+		dir = expandHome(a.Files, macDirOf(a.State, wt))
+	}
 	a.background(func() {
 		list, _ := gitdiff.CommitFiles(context.Background(), a.gitAt(dir), oid)
 		a.post(func() {
@@ -121,6 +134,13 @@ func (a *App) CommitFiles(wt core.ID, oid string) ([]gitdiff.File, bool) {
 		})
 	})
 	return nil, false
+}
+
+func (a *App) OutgoingWait(wt core.ID) (core.StepWait, bool) {
+	a.pushes.mu.Lock()
+	defer a.pushes.mu.Unlock()
+	w := a.pushes.get(wt).bringing
+	return w, w.What != ""
 }
 
 func (a *App) OutgoingChecking(wt core.ID) bool {
@@ -150,6 +170,17 @@ func (a *App) readOutgoing(wtID core.ID) {
 	e.checking = fetch
 	a.pushes.mu.Unlock()
 	dir, target := expandHome(a.Files, wt.Path), pushTarget(wt, wt.Branch)
+	macDir, checkDir := "", dir
+	from := a.remoteOf(wt)
+	if wt.RemEnv != "" {
+		macDir = expandHome(a.Files, macDirOf(a.State, wtID))
+		checkDir = macDir
+		a.pushes.mu.Lock()
+		e.bringRate = core.CountRate{}
+		e.bringing = core.StepWait{What: "Bringing what would go out from " + from.Name, Since: a.now(),
+			Unit: core.WaitBytes, Who: "ssh", Typical: a.usual().Typical(string(from.ID), usualBring), Forecast: a.usual().Forecast(string(from.ID), usualBring, a.now())}
+		a.pushes.mu.Unlock()
+	}
 	landed := func(out gitdiff.Outgoing, err error, plan gitdiff.PushPlan, fetched time.Time, checking bool) bool {
 		a.pushes.mu.Lock()
 		defer a.pushes.mu.Unlock()
@@ -161,7 +192,7 @@ func (a *App) readOutgoing(wtID core.ID) {
 		e.plan, e.planned = plan, true
 		e.checking = checking
 		if err != nil {
-			e.err = err.Error()
+			e.err = upperFirst(gitWhy("", err))
 		}
 		if !fetched.IsZero() {
 			e.fetchedAt = fetched
@@ -179,25 +210,61 @@ func (a *App) readOutgoing(wtID core.ID) {
 	}
 	a.background(func() {
 		ctx, r := context.Background(), a.gitAt(dir)
-		out, err := gitdiff.ReadOutgoingList(ctx, r, target)
-		if err == nil {
+		var out gitdiff.Outgoing
+		var err error
+		at := ""
+		var stopped gitdiff.Stopped
+		if macDir != "" {
+			stopped, _ = gitdiff.ReadStopped(ctx, r)
+			began := a.now()
+			at, err = a.bringToMac(ctx, dir, macDir, "HEAD", func(b bringSeen) {
+				a.pushes.mu.Lock()
+				if e := a.pushes.get(wtID); e.gen == gen {
+					e.bringing = dialogBring(e.bringing, &e.bringRate, b, from.Name, a.now())
+				}
+				a.pushes.mu.Unlock()
+			})
+			a.pushes.mu.Lock()
+			if e := a.pushes.get(wtID); e.gen == gen {
+				e.bringing = core.StepWait{}
+			}
+			a.pushes.mu.Unlock()
+			if err == nil {
+				a.usual().Add(string(from.ID), usualBring, a.now().Sub(began), a.now())
+				r = a.gitAt(macDir)
+				out, err = gitdiff.ReadOutgoingAt(ctx, r, target, at)
+				out.Stopped = stopped
+			}
+		} else if out, err = gitdiff.ReadOutgoingList(ctx, r, target); err == nil {
 			list := out
 			a.post(func() { listed(list) })
 			out, err = gitdiff.CountOutgoing(ctx, r, list)
 		}
 		plan := gitdiff.ReadPushPlan(a.Files, ctx, r, target.Remote)
 		a.post(func() {
-			if !landed(out, err, plan, time.Time{}, fetch) || !fetch {
+			if !landed(out, err, plan, time.Time{}, fetch) {
+				return
+			}
+			if !fetch {
+				a.checkOutgoing(wtID, out, dir, checkDir)
 				return
 			}
 			a.background(func() {
 				_ = gitdiff.FetchBranch(ctx, r, target)
 				fetched := a.now()
 				again, err := out, err
-				if err != nil || out.Moved(ctx, r) {
+				switch {
+				case at != "":
+					again, err = gitdiff.ReadOutgoingAt(ctx, r, target, at)
+					again.Stopped = stopped
+				case err != nil || out.Moved(ctx, r):
 					again, err = gitdiff.ReadOutgoing(ctx, r, target)
 				}
-				a.post(func() { landed(again, err, plan, fetched, false) })
+				a.post(func() {
+					if landed(again, err, plan, fetched, false) {
+						a.checkOutgoing(wtID, again, dir, checkDir)
+					}
+				})
 			})
 		})
 	})
@@ -206,6 +273,24 @@ func (a *App) readOutgoing(wtID core.ID) {
 type pushElsewhere string
 
 func (e pushElsewhere) Error() string { return string(e) }
+
+type pushStoppedError struct {
+	why string
+}
+
+func (a *App) pushStoppedNotice(e pushStoppedError, n *core.Notice, wtID core.ID) {
+	n.Body = e.why
+}
+
+func (e pushStoppedError) Error() string { return e.why }
+
+func stoppedIn(ctx context.Context, r git.Facts, branch string) error {
+	s, err := gitdiff.ReadStopped(ctx, r)
+	if err != nil || !s.Stops() {
+		return nil
+	}
+	return pushStoppedError{why: s.Refusal(branch)}
+}
 
 const (
 	errPushRunning    pushElsewhere = "another push is running in this worktree: Retry From Here once it ends"
@@ -222,6 +307,7 @@ type pushOptions struct {
 	lease            string
 	by               string
 	ended            func(now time.Time, res gitdiff.PushResult, incoming []gitdiff.OutCommit, sha string)
+	checked          bool
 }
 
 func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, failed func(now time.Time)) {
@@ -251,6 +337,10 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 	out := e.out
 	a.pushes.mu.Unlock()
 	dir, branch := expandHome(a.Files, wt.Path), wt.Branch
+	macDir := ""
+	if wt.RemEnv != "" {
+		macDir = expandHome(a.Files, macDirOf(a.State, wtID))
+	}
 	target := opts.target
 	if target.Remote == "" {
 		target = pushTarget(wt, branch)
@@ -263,25 +353,53 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 		sha = "HEAD"
 	}
 	opts.target = target
+	if opts.pullFirst && !opts.checked {
+		a.background(func() {
+			stopped := stoppedIn(context.Background(), a.gitAt(dir), branch)
+			a.post(func() {
+				now := a.now()
+				if stopped == nil {
+					opts.checked = true
+					a.runPush(now, wtID, opts, then, failed)
+					return
+				}
+				defer a.acting(actor)()
+				if opts.ended != nil {
+					opts.ended(now, gitdiff.PushResult{Err: stopped, Output: stopped.Error()}, nil, sha)
+				} else {
+					n := core.Notice{Kind: core.PushKind, WorktreeID: wtID, Title: "Could not push to " + target.Remote}
+					var ps pushStoppedError
+					if errors.As(stopped, &ps) {
+						a.pushStoppedNotice(ps, &n, wtID)
+					} else {
+						n.Body = errSentence(stopped)
+					}
+					a.apply(now, core.AddNotice{Notice: n})
+				}
+				failed(now)
+			})
+		})
+		return
+	}
+	if opts.pullFirst && macDir == "" {
+		a.pullThenPush(now, wtID, opts, then, failed)
+		return
+	}
 	if opts.pullFirst {
 		upstream := out.Upstream
 		if upstream == "" {
 			upstream = target.String()
 		}
-		cmd := "git rebase " + shellQuoteApp(upstream)
-		a.openTaskOr(now, wtID, cmd, cmd, func(now time.Time) {
+		u := typedUpdate{dir: dir, how: git.Rebase, ref: upstream}
+		a.lookThenType(u, func(now time.Time, title, cmd string) {
+			a.pullFirstTyped(now, wtID, title, cmd, opts, sha, actor, then, failed)
+		}, func(now time.Time, err error) {
 			defer a.acting(actor)()
-			a.readOutgoing(wtID)
-			next := pushOptions{forPR: opts.forPR, target: opts.target, by: opts.by, ended: opts.ended}
-			if opts.sha != "" {
-				next.sha = "HEAD"
-			}
-			a.runPush(now, wtID, next, then, failed)
-		}, func(now time.Time) {
-			defer a.acting(actor)()
-			a.readOutgoing(wtID)
+			why := errors.New(a.typedRefusedRow(wtID, u, err).Err.Error())
 			if opts.ended != nil {
-				opts.ended(now, gitdiff.PushResult{Err: errPullFailed}, nil, sha)
+				opts.ended(now, gitdiff.PushResult{Err: why, Output: why.Error()}, nil, sha)
+			} else {
+				a.apply(now, core.AddNotice{Notice: a.typedRefusedNotice(wtID, u, err)})
 			}
 			failed(now)
 		})
@@ -295,10 +413,16 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 	if n := len(out.Commits); n > 0 {
 		facts.what = plural(n, "commit", "commits")
 	}
+	from := a.remoteOf(wt)
+	facts.from = from.Name
 	a.pushes.mu.Lock()
 	plan, planned := e.plan, e.planned
 	facts.host, facts.ssh = plan.Host, plan.SSH
 	steps := plannedPushSteps(plan, facts, wtID, opts.force, now)
+	if from.ID != "" {
+		steps[0].Typical = a.usual().Typical(string(from.ID), usualBring)
+		steps[0].Forecast = a.usual().Forecast(string(from.ID), usualBring, now)
+	}
 	a.pushes.mu.Unlock()
 	a.apply(now, core.AddNotice{Notice: core.Notice{
 		Title: title, Info: true, Kind: core.PushKind, WorktreeID: wtID,
@@ -348,33 +472,60 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 				out, sha = o, o.Head
 			}
 		}
-		res := gitdiff.RunPush(ctx, r, gitdiff.Push{Sha: sha, Target: target, Force: opts.force, Lease: opts.lease}, gitdiff.PushWatch{
-			Line: func(line string) {
+		pushFrom, brought := git.Remotes(r), stoppedIn(rd, r, branch)
+		var bringTook time.Duration
+		if brought == nil && macDir != "" {
+			var oid string
+			began := a.now()
+			if oid, brought = a.bringToMac(ctx, dir, macDir, sha, func(b bringSeen) {
 				at := a.now()
-				changed(func() {
-					e.line = line
-					if p, ok := gitdiff.ParsePushProgress(line); ok {
-						e.percent = p.Percent
-					}
-					e.output.WriteString(line)
-					e.output.WriteByte('\n')
-					e.lineArrived(line, at)
-				})
-			},
-			Step: func(step gitdiff.PushStep, at time.Time) {
-				changed(func() { e.stepBegan(string(step), at) })
-			},
-		})
+				changed(func() { e.bringMoved(b, at) })
+			}); brought == nil {
+				pushFrom, sha = a.gitAt(macDir), oid
+				a.usual().Add(string(from.ID), usualBring, a.now().Sub(began), a.now())
+			}
+			at := a.now()
+			bringTook = at.Sub(began)
+			changed(func() { e.bringEnded(at, brought) })
+		}
+		res := gitdiff.PushResult{Err: brought}
+		if brought != nil {
+			res.Output = brought.Error()
+			res.Cancelled = ctx.Err() != nil
+		} else {
+			res = gitdiff.RunPush(ctx, pushFrom, gitdiff.Push{Sha: sha, Target: target, Force: opts.force, Lease: opts.lease}, gitdiff.PushWatch{
+				Line: func(line string) {
+					at := a.now()
+					changed(func() {
+						e.line = line
+						if p, ok := gitdiff.ParsePushProgress(line); ok {
+							e.percent = p.Percent
+						}
+						e.output.WriteString(line)
+						e.output.WriteByte('\n')
+						e.lineArrived(line, at)
+					})
+				},
+				Step: func(step gitdiff.PushStep, at time.Time) {
+					changed(func() { e.stepBegan(string(step), at) })
+				},
+			})
+		}
 		var incoming []gitdiff.OutCommit
+		var check *core.PullCheck
 		if res.Rejected {
 			_ = gitdiff.FetchBranch(rd, r, target)
 			incoming, _ = gitdiff.Incoming(rd, r, sha, target.Ref())
+			check = a.rejectedCheck(rd, dir, r, sha, target, incoming)
 		}
 		if res.Err == nil {
 			_ = gitdiff.SetUpstream(rd, r, branch, target)
 		}
 		entry := pushLogEntry(logName, len(out.Commits), res)
 		entry.Reuse = reuse
+		if bringTook > 0 {
+			entry.Steps[core.PushStepBring] = float64(bringTook.Round(10*time.Millisecond)) / float64(time.Second)
+		}
 		a.PushLog.Record(entry)
 		a.post(func() {
 			defer a.acting(actor)()
@@ -403,7 +554,7 @@ func (a *App) runPush(now time.Time, wtID core.ID, opts pushOptions, then, faile
 			} else if opts.ended == nil && !res.Cancelled {
 				a.Analytics.Error(a.actorCtx(), counted(res.Err, pushFailed(res)))
 			}
-			a.pushEnded(now, wtID, opts, res, incoming, what)
+			a.pushEnded(now, wtID, opts, res, incoming, check, what)
 			if opts.ended != nil {
 				opts.ended(now, res, incoming, sha)
 			}
@@ -458,7 +609,7 @@ func (a *App) pushProgress(wtID core.ID) {
 	a.apply(a.now(), core.UpdateNotice{Notice: n})
 }
 
-func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdiff.PushResult, incoming []gitdiff.OutCommit, what gitdiff.AheadInfo) {
+func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdiff.PushResult, incoming []gitdiff.OutCommit, check *core.PullCheck, what gitdiff.AheadInfo) {
 	a.pushes.mu.Lock()
 	e := a.pushes.get(wtID)
 	id, started, facts := e.notice, e.started, e.facts
@@ -481,9 +632,12 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 	}}
 	retry := core.ConfirmPush{WorktreeID: wtID, Force: opts.force}
 	switch {
+	case res.Err == nil && opts.by != "":
+		_ = a.Dispatch(now, core.DismissNotice{ID: n.ID})
+		return
 	case res.Err == nil:
 		pushed := pushedNotice(branch, what, now)
-		done.Title, done.Body, done.Info, done.Until = pushed.Title, pushed.Body, true, pushed.Until
+		done.Title, done.Body, done.BodyList, done.Info, done.Until = pushed.Title, pushed.Body, pushed.BodyList, true, pushed.Until
 		if !opts.forPR && opts.by == "" {
 			a.offerPRAfterPush(now, wtID, what, &done)
 			if label, url := a.pushWebLink(wtID); url != "" {
@@ -500,14 +654,24 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		behind := len(incoming)
 		done.Title = rejectedTitle(opts.target, branch, behind)
 		done.Reason, done.ReasonBy = rejectedLine(res.Output), "git"
+		conflicts := check != nil && check.Verdict == core.PullConflicts
+		if conflicts {
+			done.Actions = append(done.Actions, a.pushFixConflicts(wtID, opts.target.String()))
+		}
 		if a.worktreeHasAgent(wtID) {
 			done.Actions = append(done.Actions, core.NoticeAction{Label: "Send to " + a.worktreeAgentName(wtID), Plain: true,
 				Cmd: core.SendToAgent{WorktreeID: wtID, Text: rejectedPrompt(branch, opts.target.String(), res.Output)}})
 		}
 		done.Actions = append(done.Actions,
-			core.NoticeAction{Label: "Pull and Retry", Cmd: core.ConfirmPush{WorktreeID: wtID, PullFirst: true}},
+			core.NoticeAction{Label: "Pull and Retry", Cmd: core.ConfirmPush{WorktreeID: wtID, PullFirst: true}, Plain: conflicts},
 			core.NoticeAction{Label: forcePushLabel, Cmd: askForcePush(wtID, opts.target.String(), incoming), InDots: true},
 		)
+
+	case errors.As(res.Err, new(pushStoppedError)):
+		var ps pushStoppedError
+		errors.As(res.Err, &ps)
+		done.Title, done.Retry = "Could not push to "+opts.target.Remote, retry
+		a.pushStoppedNotice(ps, &done, wtID)
 	case res.Stopped == gitdiff.PushHook:
 		done.Title, done.Body = "Push stopped by pre-push", "Nothing was sent."
 		if a.worktreeHasAgent(wtID) {
@@ -517,15 +681,29 @@ func (a *App) pushEnded(now time.Time, wtID core.ID, opts pushOptions, res gitdi
 		done.Retry = retry
 		done.Progress.Opened = true
 	default:
-		done.Title = "Could not push to " + opts.target.Remote
+		title := "Could not push to " + opts.target.Remote
 		if res.Stopped == gitdiff.PushRemote {
-			done.Title = opts.target.Remote + " refused the push"
+			title = opts.target.Remote + " refused the push"
 		}
-		done.Body = pushFailure(res.Output)
+		gitFailed(&done, title, res.Output, res.Err)
 		done.Retry = retry
+		if why := refusedAgain(res, opts.target); why != "" {
+			done.Retry, done.Body = nil, why
+		}
 		done.Progress.Opened = true
 	}
 	a.apply(now, core.UpdateNotice{Notice: done})
+}
+
+func refusedAgain(res gitdiff.PushResult, target gitdiff.Target) string {
+	var rej *git.RejectedError
+	switch {
+	case res.ProtectedBranch:
+		return target.String() + " is a protected branch: pushing again is refused the same way until its rules allow this push."
+	case errors.As(res.Err, &rej) && rej.Why == git.RemoteHook:
+		return "Pushing again is refused the same way until what " + target.Remote + " said is fixed."
+	}
+	return ""
 }
 
 const forcePushLabel = "Force Push…"
@@ -544,7 +722,7 @@ func rejectedLine(output string) string {
 			return strings.Join(strings.Fields(t), " ")
 		}
 	}
-	return lastGitLine(output)
+	return said.Why(output)
 }
 
 func rejectedPrompt(branch, target, output string) string {
@@ -568,25 +746,6 @@ func (a *App) notice(id core.ID) (core.Notice, bool) {
 	return core.Notice{}, false
 }
 
-func pushFailure(output string) string {
-	for _, l := range strings.Split(output, "\n") {
-		if msg, ok := strings.CutPrefix(strings.TrimSpace(l), "remote: "); ok && strings.HasPrefix(msg, "error:") {
-			return msg
-		}
-	}
-	return lastGitLine(output)
-}
-
-func lastGitLine(output string) string {
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" && !strings.HasPrefix(l, "hint:") {
-			return l
-		}
-	}
-	return ""
-}
-
 func (a *App) cancelPush(wtID core.ID) {
 	a.pushes.mu.Lock()
 	cancel := a.pushes.get(wtID).cancel
@@ -594,4 +753,23 @@ func (a *App) cancelPush(wtID core.ID) {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (a *App) pullFirstTyped(now time.Time, wtID core.ID, title, cmd string, opts pushOptions, sha string, actor analytics.Actor, then, failed func(time.Time)) {
+	a.openTaskOr(now, wtID, title, cmd, func(now time.Time) {
+		defer a.acting(actor)()
+		a.readOutgoing(wtID)
+		next := pushOptions{forPR: opts.forPR, target: opts.target, by: opts.by, ended: opts.ended}
+		if opts.sha != "" {
+			next.sha = "HEAD"
+		}
+		a.runPush(now, wtID, next, then, failed)
+	}, func(now time.Time) {
+		defer a.acting(actor)()
+		a.readOutgoing(wtID)
+		if opts.ended != nil {
+			opts.ended(now, gitdiff.PushResult{Err: errPullFailed}, nil, sha)
+		}
+		failed(now)
+	})
 }

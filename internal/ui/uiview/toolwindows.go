@@ -21,5 +21,6 @@ const (
 	TwFiles
 	TwConcierge
 	TwCompose
+	TwTerminal
 	TwCount
 )

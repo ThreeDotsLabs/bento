@@ -46,7 +46,7 @@ func (a *App) repoAPI(repo forge.Repo) (forge.API, error) {
 	if tok == "" {
 		return nil, signedOut(a.notSignedIn(repo.Host))
 	}
-	return a.hostClient(repo, tok), nil
+	return a.remEnvClient(repo, tok), nil
 }
 
 func (a *App) outsideRepo(ref string) (forge.API, forge.Repo, error) {
@@ -99,13 +99,13 @@ func (a *App) Issues(wt core.ID, state forge.IssueState) (forge.IssueList, strin
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		list, err := a.hostClient(repo, token).Issues(ctx, repo, state)
+		list, err := a.remEnvClient(repo, token).Issues(ctx, repo, state)
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()
 			got := &issuesRead{list: list, at: a.now()}
 			if err != nil {
-				got.err = a.siteOf(repo) + " can't list " + repo.String() + "'s issues: " + err.Error()
+				got.err = hostSentence(a.siteOf(repo)+" can't list "+repo.String()+"'s issues", err)
 				if old := a.pulls.space(sp.ID).issues[state]; old != nil && !old.at.IsZero() {
 					got.list = old.list
 				}
@@ -164,13 +164,13 @@ func (a *App) RepoChoices(repo string) (forge.RepoChoices, string) {
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		ch, err := a.hostClient(l.Repo, token).Choices(ctx, l.Repo)
+		ch, err := a.remEnvClient(l.Repo, token).Choices(ctx, l.Repo)
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()
 			got := &choicesRead{choices: ch, at: a.now()}
 			if err != nil {
-				got.err = a.siteOf(l.Repo) + " can't list " + repo + "'s labels, people and milestones: " + err.Error()
+				got.err = hostSentence(a.siteOf(l.Repo)+" can't list "+repo+"'s labels, people and milestones", err)
 			}
 			a.issueChoices[repo] = got
 		})
@@ -217,7 +217,7 @@ func (a *App) issueActionThen(now time.Time, act core.IssueAction, then func(not
 		defer cancel()
 		done, err := doIssueAction(ctx, c, repo, act)
 		why := hostWhy(err)
-		err = a.whyRefused(ctx, c, repo, err)
+		err = hostRefused(fmt.Sprintf("the change to #%d", act.Number), a.whyRefused(ctx, c, repo, err))
 		if err != nil {
 			err = counted(err, hostFailed(failed, why))
 		}
@@ -229,7 +229,13 @@ func (a *App) issueActionThen(now time.Time, act core.IssueAction, then func(not
 				a.refuse(act, err.Error())
 				if then == nil {
 					a.Analytics.Error(a.actorCtx(), err)
-					a.apply(now, core.AddNotice{Notice: core.Notice{Title: a.siteOf(repo) + " refused the change", Body: err.Error(), Retry: act}})
+					title := a.siteOf(repo) + " refused the change"
+					if unreachableHost(err) {
+						title = "Could not change the issue"
+					}
+					n := core.Notice{Retry: act}
+					hostFailedNotice(&n, title, err)
+					a.apply(now, core.AddNotice{Notice: n})
 				}
 			} else {
 				a.count(wrote)
@@ -349,7 +355,7 @@ func (a *App) issueCreateThen(now time.Time, c core.IssueCreate, then func(n int
 		defer cancel()
 		n, url, err := cl.CreateIssue(ctx, l.Repo, forge.NewIssue{Title: strings.TrimSpace(c.Title), Body: c.Body, Labels: c.Labels, Assignees: c.Assignees, Milestone: c.Milestone})
 		why := hostWhy(err)
-		err = a.whyRefused(ctx, cl, l.Repo, err)
+		err = hostRefused("the new issue", a.whyRefused(ctx, cl, l.Repo, err))
 		if err != nil {
 			err = counted(err, hostFailed(failed, why))
 		}

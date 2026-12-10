@@ -7,7 +7,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
-	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -69,8 +68,6 @@ func (u *UI) MdRef() *codeview.MdViews { return &u.md }
 func (u *UI) SetEditorSource(s uiview.EditorSource) { u.editorSrc = s }
 
 func (u *UI) RunHost() uiview.RunHost { return u }
-
-func (u *UI) SetFindPanel(p findview.FindPanel) { u.Find.Panel = p }
 
 func (u *UI) DiffChanges(wt core.Worktree, pr int, branch bool, scope core.CommitScope) (gitdiff.Changes, uiview.ShipSource, bool) {
 	var ch gitdiff.Changes

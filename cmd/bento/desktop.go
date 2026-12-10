@@ -18,9 +18,10 @@ type desktopOS interface {
 	version() string
 	open(target string) *exec.Cmd
 	openInEditor(path string) *exec.Cmd
-	reveal(path string) *exec.Cmd
+	reveal(paths ...string) *exec.Cmd
 	fileManager() string
 	notificationSettings() (*exec.Cmd, error)
+	localNetworkSettings() (*exec.Cmd, error)
 	containerGateways() []string
 	receiverSocket() (net.Listener, error)
 	pasteboard() app.Pasteboard
@@ -38,6 +39,7 @@ func answerContainers(hooks *agent.Receiver) {
 		for _, ip := range desktop.containerGateways() {
 			_ = hooks.AlsoOn(ip)
 		}
+		hooks.KeepSocket()
 	}
 	listen()
 	crash.Go("watching container bridges", func() {
@@ -65,8 +67,8 @@ func openInEditor(path string) error {
 	return startDetached("opening a file", desktop.openInEditor(path))
 }
 
-func showInFinder(path string) {
-	_ = startDetached("showing a file", desktop.reveal(path))
+func showInFinder(paths ...string) {
+	_ = startDetached("showing a file", desktop.reveal(paths...))
 }
 
 func openURL(url string) error {
@@ -74,6 +76,14 @@ func openURL(url string) error {
 		return fmt.Errorf("not a web address: %q", url)
 	}
 	return startDetached("opening a link", desktop.open(url))
+}
+
+func openLocalNetworkSettings() error {
+	cmd, err := desktop.localNetworkSettings()
+	if err != nil {
+		return err
+	}
+	return startDetached("opening Local Network settings", cmd)
 }
 
 func openNotificationSettings() error {

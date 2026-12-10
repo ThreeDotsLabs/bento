@@ -61,7 +61,7 @@ func (u *SettingsView) usageRows(b *PageRows) {
 	u.budgetWhileRows(b)
 
 	b.Group("limits", "Claude usage limits", nil)
-	const limits = "The plan's rate-limit windows, read the way Claude Code's /usage does. Reading them needs your Claude login from the Keychain; macOS asks once, for \"security\"."
+	const limits = "The plan's rate-limit windows, as its agents report them while they work."
 	b.Row(u.macRow("usage.show", LookRow{ID: "settings:usage-show", Label: "Show usage in the status bar", Control: u.boolSwitch("settings:usage-show", &s.show)}), limits)
 	bar := []popItem{{id: "all", words: "All windows"}, {id: "session", words: "Session and the tightest weekly"}}
 	barOn := 0

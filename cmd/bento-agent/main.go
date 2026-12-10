@@ -4,18 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/agentinit"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/boxports"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/gpuprobe"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 func main() {
@@ -26,15 +32,14 @@ func main() {
 		os.Exit(clipboard(name, args))
 	}
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|statusline|key|whoami|prepare|firewall|version")
+		fmt.Fprintln(os.Stderr, "usage: bento-agent agent|shell|typed-agent|hook <event>|statusline|key|whoami|prepare|firewall|opencode-control|version")
 		os.Exit(2)
 	}
 	var err error
 	switch args[0] {
 	case "agent", "shell", "verify", "typed-agent", "codex-controlled":
 		if err := ensureForward(os.Getenv); err != nil {
-			fmt.Fprintln(os.Stderr, "bento: "+err.Error())
-			os.Exit(1)
+			os.Exit(launcherEnded(args[0], failed(launchnote.CauseOther, "", err)))
 		}
 	}
 	switch args[0] {
@@ -48,9 +53,18 @@ func main() {
 			break
 		}
 		dir, _ := os.Getwd()
-		err = agent.RunTyped(args[1], args[2:], agent.TypedRun{Files: files.OS{}, Environ: os.Environ(), Dir: dir})
+		if err := agent.RunTyped(args[1], args[2:], agent.TypedRun{Files: files.OS{}, Environ: os.Environ(), Dir: dir}); err != nil {
+			fmt.Fprintln(os.Stderr, agent.TypedFailedLine(args[1], err))
+			os.Exit(127)
+		}
+		return
 	case "agent", "shell", "verify":
-		err = start(args[0], realEnv{}, syscallExec)
+		if err := start(args[0], realEnv{}, syscallExec); err != nil {
+			os.Exit(launcherEnded(args[0], err))
+		}
+		return
+	case PasswordWatchCommand:
+		err = watchPasswordCmd(args[1:])
 	case "hook":
 		event := "hook"
 		if len(args) > 1 {
@@ -58,11 +72,13 @@ func main() {
 		}
 		post(os.Getenv("BENTO_HOOK_URL"), event, os.Stdin)
 		return
-	case "statusline":
-		post(os.Getenv("BENTO_HOOK_URL"), "statusline", os.Stdin)
+	case statusline.HelperArg:
+		statusLine(os.Getenv("BENTO_HOOK_URL"), statusline.ParseArgs(args[1:]), os.Stdin, os.Stdout)
 		return
 	case "key":
-		err = fetchKey(os.Getenv("BENTO_HOOK_URL"), os.Stdout)
+		toBento(func() error { return ensureForward(os.Getenv) }, func() {
+			err = fetchKey(os.Getenv("BENTO_HOOK_URL"), os.Stdout)
+		})
 	case "whoami":
 		err = whoami(os.Stdout)
 	case "gpu":
@@ -97,6 +113,21 @@ func main() {
 		signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
 		<-stop
 		return
+	case boxports.TunnelCommand:
+		if len(args) != 2 {
+			err = fmt.Errorf("usage: bento-agent %s PORT", boxports.TunnelCommand)
+			break
+		}
+		err = boxports.Tunnel(args[1], os.Stdin, os.Stdout)
+	case agentinit.ControlCommand:
+		var c net.Conn
+		if c, err = agentinit.DialControl(); err == nil {
+			agentinit.Pipe(c, os.Stdin, os.Stdout)
+			_ = c.Close()
+		}
+	case boxports.PortsCommand:
+		own, _ := strconv.Atoi(os.Getenv(envReceiverPort))
+		err = boxports.Ports(os.Stdout, own, agentinit.ServerPort())
 	case "version":
 		fmt.Println(version)
 		return
@@ -107,6 +138,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "bento: "+err.Error())
 		os.Exit(1)
 	}
+}
+
+func launcherEnded(kind string, err error) int {
+	n := noteOf(err)
+	note(n)
+	if kind != "agent" {
+		fmt.Fprintln(out, "bento: "+launcherWords(n))
+	}
+	return 1
+}
+
+func launcherWords(n launchnote.Note) string {
+	switch {
+	case n.Words != "":
+		return n.Words
+	case n.Cause == launchnote.CauseNoAnswer:
+		return "the shell didn't start: bento didn't answer when its container asked what to run. Open it again."
+	}
+	return "the shell didn't start: bento's launcher in its container stopped before it ran. Open it again."
 }
 
 var version = "dev"

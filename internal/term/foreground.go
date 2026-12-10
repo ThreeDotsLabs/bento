@@ -50,10 +50,23 @@ func (m *foregroundMemo) args(pid int, read func(int) ([]string, error)) ([]stri
 
 func (s *Session) ForegroundPiped() bool {
 	pgrp, ok := s.foregroundGroup()
-	return ok && groupChildren(pgrp, s.process().Pid) > 1
+	if !ok {
+		return false
+	}
+	parent := 0
+	if s.foreground != nil {
+		_, parent, _ = s.foreground()
+	} else if p := s.process(); p != nil {
+		parent = p.Pid
+	}
+	return parent > 0 && groupChildren(pgrp, parent) > 1
 }
 
 func (s *Session) foregroundGroup() (pgrp int, ok bool) {
+	if s.foreground != nil {
+		pgrp, _, ok := s.foreground()
+		return pgrp, ok
+	}
 	p := s.process()
 	if p == nil {
 		return 0, false

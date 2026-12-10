@@ -43,12 +43,7 @@ func (u *SettingsView) openEditAccount(a core.Account, onKind bool) {
 	}
 	if a.Kind == core.AccountGateway {
 		p.url.SetText(a.Gateway.URL)
-		p.models[0].SetText(a.Gateway.Opus)
-		p.models[1].SetText(a.Gateway.Sonnet)
-		p.models[2].SetText(a.Gateway.Haiku)
-		if a.Agent.Name() == string(core.AgentCodex) {
-			p.models[0].SetText(a.Gateway.Model)
-		}
+		u.setModelRows(a.Gateway)
 	}
 	p.step = addStepForm
 	if a.Kind == core.AccountGateway {
@@ -101,6 +96,10 @@ func (u *SettingsView) setDraftKind(k core.AccountKind) {
 	} else {
 		p.step = addStepForm
 	}
+	if p.draft.SignsInItself() {
+		p.draft.Way = core.WayBrowser
+		return
+	}
 	if p.draft.Way == core.WayBrowser && (k != core.AccountPlan || p.editing.Way != core.WayBrowser) {
 		p.draft.Way = core.WayScript
 		if !p.editing.Project() && k != core.AccountGateway {
@@ -129,7 +128,7 @@ func (u *SettingsView) editHead() []layout.FlexChild {
 			})
 		}),
 	}
-	if p.draft.Kind != core.AccountGateway {
+	if p.draft.Kind != core.AccountGateway && !p.draft.SignsInItself() {
 		rows = append(rows, u.formRow("Key comes from", func(gtx layout.Context) layout.Dimensions {
 			return u.PopUp(gtx, editWayMenu, wayName(p.draft.Way), string(p.draft.Way), func() []menus.MenuItem {
 				var items []menus.MenuItem
@@ -161,6 +160,8 @@ func (u *SettingsView) editSheet(gtx layout.Context, cancel layout.FlexChild) la
 	switch {
 	case p.draft.Kind == core.AccountGateway:
 		body = append(body, u.addGatewayBody()...)
+	case p.draft.SignsInItself():
+		body = append(body, layout.Rigid(u.detailNote("A Claude plan signs in with claude where it runs: where it is signed in, and Sign In… for each place, are on the account's page.")), kit.Vspace(10), u.addTestRow(), u.addError())
 	case p.draft.Way == core.WayBrowser:
 		body = append(body, layout.Rigid(u.detailNote("Signed in with the browser. Sign In Again, on the account's page, signs it in once more.")), kit.Vspace(10), u.addTestRow(), u.addError())
 	default:
@@ -202,9 +203,13 @@ func (u *SettingsView) editedAccount() (core.Account, string) {
 	was := p.editing
 	a, tok := u.addDraft()
 	a.ID, a.SpaceID = was.ID, was.SpaceID
-	a.Handover, a.KeyVar, a.Gets, a.OwnSignIn = was.Handover, was.KeyVar, was.Gets, was.OwnSignIn
+	a.Handover, a.KeyVar, a.Gets = was.Handover, was.KeyVar, was.Gets
 	a.Mine, a.OverTeam, a.FromSecret = was.Mine, was.OverTeam, was.FromSecret
 	a.Sources = nil
+	if a.SignsInItself() {
+		a.Way, a.Value, a.FromSecret = core.WayBrowser, "", ""
+		return a, ""
+	}
 	if kind, ok := sourceKindOf(a.Way); ok && len(p.draft.Sources) > 1 {
 		a.Sources = append([]core.SecretSource{{Kind: kind, Value: a.Value}}, p.draft.Sources[1:]...)
 		a.Value = ""
@@ -222,9 +227,9 @@ func (u *SettingsView) saveEdit(now time.Time) {
 	}
 	switch {
 	case a.Way == core.WayPaste && tok == "" && was.Way != core.WayPaste:
-		p.err = "Paste the token: it is kept in your Keychain."
+		p.err = u.secretsKept("Paste the token: it is kept in your Keychain.")
 		return
-	case a.Way == core.WayBrowser && was.Way != core.WayBrowser:
+	case a.Way == core.WayBrowser && was.Way != core.WayBrowser && !a.SignsInItself():
 		p.err = "A browser sign-in is added with Add Account…, or signed in again on the account's page."
 		return
 	}
@@ -282,7 +287,6 @@ func (u *SettingsView) closeEditSheet(sel core.ID) {
 	if sel != "" {
 		p.sel, p.testAllShown = sel, false
 	}
-	u.cancelSignIn()
 }
 
 func (u *SettingsView) keepAccountStep(what string, undo []core.Command, changed core.ID) {
@@ -387,7 +391,7 @@ func (u *SettingsView) spaceSaveFoot() layout.Widget {
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if sp.NoGit {
-										gtx = gtx.Disabled()
+										return u.levelSegmentGreyed(gtx, look, segH, &p.saveFor[0], "account-save-for:team", "The team", noGitWhy(sp.Name), p.team)
 									}
 									return u.levelSegment(gtx, look, segH, &p.saveFor[0], "account-save-for:team", "The team", p.team)
 								}),
@@ -399,7 +403,7 @@ func (u *SettingsView) spaceSaveFoot() layout.Widget {
 			}),
 		}
 		if sp.NoGit {
-			rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area("account-save-for:why", u.detailNote(sp.Name+" isn't a git repository: nothing is shared."))))
+			rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area("account-save-for:why", u.detailNote(noGitWhy(sp.Name)))))
 		}
 		rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area("account-reach", u.detailNote(u.spaceReach(sp)))))
 		return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -505,11 +509,16 @@ func (u *SettingsView) useTeamAgain(now time.Time, a core.Account) {
 }
 
 func (u *SettingsView) spaceAccountLines(a core.Account) []layout.FlexChild {
-	p := &u.Settings.acc
 	var rows []layout.FlexChild
 	for _, src := range laterPlaces(a) {
 		rows = append(rows, kit.Vspace(3), layout.Rigid(u.detailNote("Then, if it prints nothing: "+placeWords(src)+".")))
 	}
+	return append(rows, u.spaceAccountFile(a)...)
+}
+
+func (u *SettingsView) spaceAccountFile(a core.Account) []layout.FlexChild {
+	p := &u.Settings.acc
+	var rows []layout.FlexChild
 	where := "The team's, in .bento/space.yml."
 	if a.Mine {
 		where = "In .bento/space.local.yml, for you alone."
@@ -711,7 +720,7 @@ func (u *SettingsView) addSpaceAccount(now time.Time) {
 	p := &u.Settings.acc
 	a, _ := u.addDraft()
 	a.SpaceID = p.forSpace
-	if why := spaceWayWhy(a.Way); why != "" {
+	if why := spaceWayWhy(a.Way); why != "" && !a.SignsInItself() {
 		p.err = why
 		return
 	}

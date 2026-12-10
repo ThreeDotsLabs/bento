@@ -1,10 +1,12 @@
 package settingsview
 
 import (
-	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"image"
 	"slices"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -306,9 +308,7 @@ func (u *SettingsView) lineChip(gtx layout.Context, text string, ink kit.Colour,
 func (u *SettingsView) commandChip(gtx layout.Context, text string, ink kit.Colour, over bool) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			if over {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(3))
-			}
+			kit.ChipFace(gtx, gtx.Constraints.Min, false, over, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -419,7 +419,7 @@ func (u *SettingsView) variablesTable(gtx layout.Context, p *SpacePage, kind cor
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, fieldAs(320, func(gtx layout.Context) layout.Dimensions {
-					return u.lookEditor(gtx, "field:var-new-value", valueEd, "its value; empty: your Mac's", true)
+					return u.lookEditor(gtx, "field:var-new-value", valueEd, oswords.Say("its value; empty: your Mac's"), true)
 				})),
 				kit.Hspace(8),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -470,9 +470,7 @@ func (u *SettingsView) CodeBox(gtx layout.Context, w layout.Widget) layout.Dimen
 func (u *SettingsView) CodeFrame(gtx layout.Context, w layout.Widget) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(theme.Radius)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Border, r)
+			u.AreaFace(gtx, gtx.Constraints.Min, theme.BorderLight)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

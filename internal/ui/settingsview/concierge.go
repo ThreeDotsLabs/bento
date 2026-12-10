@@ -10,7 +10,6 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
-	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -130,7 +129,7 @@ var ConciergeHints = []hintGroup{
 	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Spaces }, title: "Set up bento", line: "Tell it about your project; approve what it sets up.",
 		example: core.SetUpMessage, setUp: true},
 	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Pr }, title: "Start from an issue or PR", line: "Paste a link; it picks where and writes the instruction.",
-		keys: "⌘V a link in the chat"},
+		keys: "a link in the chat"},
 	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Branch }, title: "Split work into worktrees", line: "Paste a list; a worktree and an agent for each.",
 		example: "Split these into worktrees in … : "},
 	{icon: func(ic kit.IconSet) *widget.Icon { return ic.Settings }, title: "Change settings",
@@ -214,7 +213,11 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 	}
 	if v.signIn.Clicked(gtx) {
 		if st := u.ConciergeSrc.Concierge(); st.SignInAccountID != "" {
-			u.Sink().Push(core.SignInAgain{AccountID: core.ID(st.SignInAccountID), From: core.SignInFromConcierge})
+			cmd := core.Command(core.SignInAgain{AccountID: core.ID(st.SignInAccountID), From: core.SignInFromConcierge})
+			if acc, ok := u.State().Account(core.ID(st.SignInAccountID)); ok {
+				cmd = SignInCommand(acc, core.SignInFromConcierge)
+			}
+			u.Sink().Push(cmd)
 		}
 	}
 	if v.otherAccount.Clicked(gtx) {
@@ -312,11 +315,30 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 		if st.Account != "" {
 			text += " · " + st.Account
 		}
+		metrics := ""
 		if st.Model != "" {
-			text += " · " + uiview.AgentMetricsWords(core.Agent{Model: st.Model, ContextUsed: st.ContextUsed, Cost: st.Cost, CostKnown: st.CostKnown, APIDuration: st.APIDuration})
+			metrics = uiview.AgentMetricsWords(core.Agent{Model: st.Model, Effort: st.Effort, ContextUsed: st.ContextUsed, Cost: st.Cost, CostKnown: st.CostKnown, APIDuration: st.APIDuration})
+		}
+		line := func(gtx layout.Context) layout.Dimensions {
+			if metrics == "" || !u.HasModelMark(st.Model) {
+				all := text
+				if metrics != "" {
+					all += " · " + metrics
+				}
+				return u.NoteColour(all, theme.TextDim)(gtx)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(u.NoteColour(text+" · ", theme.TextDim)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 2.5, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.ModelMark(gtx, st.Model, theme.IconStatus, theme.TextDim)
+					})
+				}),
+				layout.Flexed(1, u.NoteColour(metrics, theme.TextDim)),
+			)
 		}
 		children = append(children, layout.Rigid(kit.Hline(theme.Border)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.UniformInset(8).Layout(gtx, u.Area("concierge:account-model", u.NoteColour(text, theme.TextDim)))
+			return layout.UniformInset(8).Layout(gtx, u.Area("concierge:account-model", line))
 		}))
 	}
 	title := "New chat"
@@ -575,9 +597,7 @@ func (u *SettingsView) hintTile(gtx layout.Context, i int) layout.Dimensions {
 	}
 	frame := func(gtx layout.Context, fill, edge color.NRGBA) layout.Dimensions {
 		size := gtx.Constraints.Min
-		r := gtx.Dp(6)
-		kit.FillRoundRect(gtx, size, fill, r)
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: size}, r, 1, edge)
+		kit.PlainFace(gtx, size, fill == theme.Hover, fill == theme.Pressed)
 		u.tileContent(gtx, i, why)
 		return layout.Dimensions{Size: size}
 	}
@@ -608,7 +628,7 @@ func (u *SettingsView) tileContent(gtx layout.Context, i int, why string) layout
 	foot := func(gtx layout.Context) layout.Dimensions {
 		switch {
 		case g.keys != "":
-			return u.Area(fmt.Sprintf("concierge:keys:%d", i), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, g.keys).Layout)(gtx)
+			return u.Area(fmt.Sprintf("concierge:keys:%d", i), u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Hint(keymap.TerminalPaste)+" "+g.keys).Layout)(gtx)
 		case why != "":
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, `"`+g.example+`"`).Layout),
@@ -661,13 +681,7 @@ func (u *SettingsView) ExampleChip(gtx layout.Context, c *widget.Clickable, id, 
 		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					bg := kit.StateFill(color.NRGBA{}, theme.Hover, theme.Pressed, u.Held(c, id), c.Hovered())
-					r := gtx.Constraints.Min.Y / 2
-					rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: r, SW: r, NE: r, NW: r}
-					if bg.A > 0 {
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, bg, r)
-					}
-					u.Strokes.Rrect(gtx, rr.Rect, r, 1, theme.BorderLight)
+					kit.ChipFace(gtx, gtx.Constraints.Min, false, c.Hovered(), u.Held(c, id))
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
 				func(gtx layout.Context) layout.Dimensions {
@@ -722,7 +736,13 @@ func (u *SettingsView) conciergeChat(gtx layout.Context, st concierge.Status) la
 	}
 	t := u.Shells()(core.CallerConcierge)
 	if t == nil {
-		return layout.Center.Layout(gtx, u.Area("concierge:state", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Starting the Concierge…").Layout))
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
+			return u.UnderLoad(gtx, "concierge:start-wait", kit.Load{What: "bento is starting the Concierge's claude", Op: "concierge/start"}, layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 12, Right: 12}.Layout(gtx, u.Area("concierge:state", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Starting the Concierge…").Layout))
+				})
+		})
 	}
 	return u.DrawConciergeTerm(gtx, t)
 }
@@ -737,8 +757,11 @@ func ConciergeNoSignInWords(st concierge.Status) (title, why, through string) {
 	if st.Detail != "" {
 		why = who + acc + ", and " + strings.TrimSuffix(st.Detail, ".") + "."
 	}
-	return "Sign in to " + providerBrand(st.Provider) + " to use the Concierge", why,
-		"Sign in through bento: your sign-in never goes into a sandbox, and you switch accounts in one click."
+	through = "Sign in through bento: your sign-in never goes into a sandbox, and you switch accounts in one click."
+	if providerBrand(st.Provider) == "Claude" {
+		through = "claude signs in in your browser and keeps the sign-in in this Mac's Keychain."
+	}
+	return "Sign in to " + providerBrand(st.Provider) + " to use the Concierge", why, through
 }
 
 func providerBrand(provider string) string {

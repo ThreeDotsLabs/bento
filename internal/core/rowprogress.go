@@ -18,7 +18,33 @@ type RowProgress struct {
 	Started, Ended time.Time
 	Cancel         Command
 	Cancelling     bool
+	NoCancel       string
 	EndsFirst      bool
+	Waits          []StepWait
+	Run            *NoticeProgress
+}
+
+func (p RowProgress) Said(now time.Time) string {
+	if waits := ShownWaits(p.Waits, now); len(waits) > 0 {
+		what, clock := WaitWords(waits[0], now)
+		return what + " · " + clock
+	}
+	if p.Run == nil || !p.Run.Running || p.Run.Started.IsZero() || now.Sub(p.Run.Started) < WaitShownAfter {
+		return ""
+	}
+	st, ok := p.Run.Current()
+	if !ok {
+		return ""
+	}
+	parts := []string{st.Name, waitClock(st.Took(now))}
+	if l := strings.TrimSpace(st.Line); l != "" {
+		parts = append(parts, l)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (p RowProgress) RunShown(now time.Time) bool {
+	return p.Run != nil && !p.Run.Started.IsZero() && now.Sub(p.Run.Started) >= WaitShownAfter
 }
 
 func (p RowProgress) Words() string {
@@ -108,8 +134,17 @@ func (s *State) RowNow(card ApprovalCard, it ApprovalItem) (RowProgress, bool) {
 	if it.Result != ResultRunning {
 		return RowProgress{}, false
 	}
+	began := func(p RowProgress) RowProgress {
+		if p.Started.IsZero() {
+			p.Started = it.Began
+		}
+		return p
+	}
 	if it.Progress != nil {
-		return *it.Progress, true
+		return began(*it.Progress), true
+	}
+	if p, ok := s.commitOf(it); ok {
+		return began(p), true
 	}
 	for _, n := range s.Notices {
 		p := n.Progress
@@ -117,13 +152,33 @@ func (s *State) RowNow(card ApprovalCard, it ApprovalItem) (RowProgress, bool) {
 			continue
 		}
 		if n.Row == it.ID || s.noticeFollows(card, it, n) {
-			return noticeRowProgress(n), true
+			return began(noticeRowProgress(n)), true
 		}
 	}
 	if it.Kind == KindCreateWorktree {
-		return s.agentStartOf(card, it)
+		p, ok := s.agentStartOf(card, it)
+		return began(p), ok
 	}
-	return RowProgress{}, false
+	return RowProgress{Started: it.Began}, true
+}
+
+func (s *State) commitOf(it ApprovalItem) (RowProgress, bool) {
+	if it.Kind != KindCommit || it.Step == nil {
+		return RowProgress{}, false
+	}
+	_, wt := s.worktree(it.Step.Worktree)
+	if wt == nil || !wt.Changes.Committing() {
+		return RowProgress{}, false
+	}
+	run := wt.Changes.Run
+	out := RowProgress{Doing: "Committing", Started: run.Started, Run: run}
+	if st, ok := run.Current(); ok {
+		out.Step, out.Line = st.Name, strings.TrimSpace(st.Line)
+	}
+	if out.Step == out.Line {
+		out.Line = ""
+	}
+	return out, true
 }
 
 func (s *State) NoticeRow(n Notice) (ApprovalCard, ApprovalItem, bool) {
@@ -173,6 +228,9 @@ func noticeRowProgress(n Notice) RowProgress {
 	out := RowProgress{Doing: n.Title, Line: strings.TrimSpace(p.Line), Output: p.Output, Percent: p.Percent, Started: p.Started, Cancel: p.Cancel}
 	if st, ok := p.Current(); ok {
 		out.Step, out.Line = st.Name, cmpOr(strings.TrimSpace(st.Line), out.Line)
+		if st.Kind == PushStepBring && st.Line != "" {
+			out.Step += " · " + st.Line
+		}
 		if st.Percent > 0 {
 			out.Percent = st.Percent
 		}
@@ -191,13 +249,16 @@ func (s *State) agentStartOf(card ApprovalCard, it ApprovalItem) (RowProgress, b
 		return RowProgress{Doing: "Creating " + branch}, true
 	}
 	out := RowProgress{Doing: "Creating " + branch}
-	for _, wt := range sp.Worktrees {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
 		if wt.Branch != branch {
 			continue
 		}
 		out.Doing = "Starting " + name + " in " + branch
-		for _, t := range wt.Tabs {
-			for _, p := range t.Panes {
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				if p.Kind != PaneAgent || !p.Starting.Active() {
 					continue
 				}

@@ -254,7 +254,7 @@ func (a *applier) sayReset(run *judgeRun) {
 		a.resumeOffer(&n, ended)
 		n.Actions = append(n.Actions,
 			NoticeAction{Label: "Open Usage", Cmd: OpenUsageTab{}, Plain: true},
-			NoticeAction{Label: "Close", Cmd: NotNow{}, Quiet: true})
+			NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true})
 		_ = a.apply(AddNotice{Notice: n})
 	}
 }

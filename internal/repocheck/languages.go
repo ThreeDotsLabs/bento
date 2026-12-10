@@ -11,6 +11,7 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
@@ -251,6 +252,11 @@ func (c *checker) needs() {
 				wants += " " + n.Version
 			}
 			if n.Version != "" && newer(n.Version, debian) && !fits("swift", n.Version, debian) {
+				if !sandbox.OnThisOS(core.SandboxMac) {
+					c.add(id, n.File, wants+": Debian 13 has Swift "+debian+", and bento's catalogue has no other Swift for Linux",
+						"Add it with your own image (Use a Dockerfile…), FROM bento's.", false, Fix{Kind: FixImage, Label: "Open Image"})
+					continue
+				}
 				c.add(id, n.File, wants+": Debian 13 has Swift "+debian+", and bento's catalogue has no other Swift for Linux",
 					"The Mac sandbox builds it with Xcode's Swift.", false, Fix{Kind: FixUse, Label: "Use Mac Sandbox", Type: core.SandboxMac})
 				continue
@@ -259,8 +265,12 @@ func (c *checker) needs() {
 			if n.Version != "" {
 				label += " " + lineOf("swift", n.Version)
 			}
+			orMac := "; or the Mac sandbox builds it with Xcode's Swift."
+			if !sandbox.OnThisOS(core.SandboxMac) {
+				orMac = "; new agents get it."
+			}
 			c.add(id, n.File, wants+": the space's packages have none",
-				"Add puts the Debian 13 package swiftlang, Swift "+debian+", in the space's packages"+c.checks("swiftlang")+"; or the Mac sandbox builds it with Xcode's Swift.", false,
+				"Add puts the Debian 13 package swiftlang, Swift "+debian+", in the space's packages"+c.checks("swiftlang")+orMac, false,
 				Fix{Kind: FixAddPackage, Label: label, Tool: "swiftlang"})
 		case "cmake", "meson":
 			if c.hasPackage(n.Tool) || c.hasTool(n.Tool) {

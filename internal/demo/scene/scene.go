@@ -1,6 +1,10 @@
 package scene
 
-import "time"
+import (
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+)
 
 type Step interface{ step() }
 
@@ -33,7 +37,7 @@ type Click struct {
 
 type Hover struct{ Target Target }
 
-type Key struct{ Chord string }
+type Key struct{ Action keymap.Action }
 
 type Type struct{ Text string }
 

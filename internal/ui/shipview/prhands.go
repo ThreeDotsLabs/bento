@@ -102,7 +102,7 @@ func (u *ShipView) PRTabItems(wt core.Worktree, n int) []menus.MenuItem {
 		}
 		items = append(items, u.RerunFailedItem(wt, n))
 	}
-	return items
+	return append(items, u.LinesFoldItem())
 }
 
 func (u *ShipView) prCloseWhy(wt core.Worktree, n int) string {

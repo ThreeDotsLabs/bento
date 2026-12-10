@@ -1,6 +1,9 @@
 package uiview
 
-import "github.com/ThreeDotsLabs/bento/internal/core"
+import (
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+)
 
 type SwitcherEntry struct {
 	Id                      string
@@ -12,11 +15,14 @@ type SwitcherEntry struct {
 	Status                  core.Status
 	NoAgent                 bool
 	Shell                   core.ShellTabMark
+	Space                   string
 	Open                    func()
 	Current                 bool
+	Menu                    func() []menus.MenuItem
 	OwnFocus                bool
 	Glyph                   *TabGlyph
 	File                    string
+	Path                    string
 	Head                    bool
 	Off                     bool
 	Line                    string

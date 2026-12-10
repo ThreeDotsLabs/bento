@@ -214,6 +214,9 @@ func (u *SettingsView) monoLines(text string, ink kit.Colour) layout.Widget {
 }
 
 func sourceTitle(name, version string) string {
+	if tools.IsGo(name) {
+		name = tools.GoCommand(name)
+	}
 	if version == "" {
 		return "Where " + name + " comes from"
 	}
@@ -230,6 +233,7 @@ func (u *SettingsView) sourcePanel(gtx layout.Context, p *SpacePage, pn *toolsPa
 	case pn.kind == panelPackage:
 		sr = u.ToolsSrc.PackageSource(pn.name, pn.snapshot, pn.pkg)
 		version = ""
+	case pn.ft.GoMod != nil:
 	default:
 		sr = u.ToolsSrc.ToolSource(pn.name, pn.ft)
 	}
@@ -251,7 +255,7 @@ func (u *SettingsView) sourcePanel(gtx layout.Context, p *SpacePage, pn *toolsPa
 	}
 	if copyB.Clicked(gtx) {
 		uiview.CopyText(gtx, hashesText(pn, sr))
-		u.Settings.Win.nextWhat = "The hashes of " + pn.name + " copied"
+		u.Settings.Win.nextWhat = "The hashes of " + toolTitleOrName(pn) + " copied"
 	}
 	if runB.Clicked(gtx) && first != nil && first.Build != nil && first.Build.RunURL != "" {
 		u.Sink().Push(core.OpenURL{URL: first.Build.RunURL})
@@ -262,18 +266,31 @@ func (u *SettingsView) sourcePanel(gtx layout.Context, p *SpacePage, pn *toolsPa
 	var body []layout.Widget
 	switch {
 	case sr.Pending && first == nil:
+		load := kit.Load{What: "bento is reading where " + pn.name + " comes from: its release, its build and its download", Op: "tools/source"}
+		if pn.kind == panelPackage {
+			load = kit.Load{What: "bento is reading where " + pn.name + " comes from in Debian's snapshot archive", Op: "tools/package-source"}
+		}
 		body = append(body, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderRegular)),
-				kit.Hspace(8),
-				layout.Rigid(u.Area("source-reading", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Reading where it comes from: the release, its build, its download…").Layout)),
-			)
+			return u.UnderLoad(gtx, "source-reading-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderRegular)),
+					kit.Hspace(8),
+					layout.Rigid(u.Area("source-reading", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Reading where it comes from: the release, its build, its download…").Layout)),
+				)
+			})
 		})
 	case sr.Err != "" && first == nil:
 		body = append(body, u.Area("source-err", u.says("Couldn't read where it comes from: "+sr.Err, SbRed())))
 	}
 	if first != nil {
 		body = append(body, u.sourceRows(pn, sr, *first, pinB)...)
+	}
+	if gm := pn.ft.GoMod; gm != nil && pn.kind == panelSource {
+		body = append(body,
+			u.panelRow("module", "Module", u.says(gm.Module+" "+pn.ft.Version+" from proxy.golang.org", theme.Text)),
+			u.panelRow("checked", "Checked by", u.says(goSumWords(gm), theme.Text)),
+			u.panelRow("built", "Built", u.says(goBuiltWords(gm), theme.Text)),
+		)
 	}
 	if pn.kind == panelSource && pn.read == nil {
 		body = append(body, u.panelRow("written", "Written to", u.says(writtenWords(pn), theme.Text)))
@@ -318,6 +335,10 @@ func hashesText(pn *toolsPanel, sr SourceRead) string {
 		}
 		return strings.Join(lines, "\n")
 	}
+	if gm := pn.ft.GoMod; gm != nil {
+		v := "v" + strings.TrimPrefix(pn.ft.Version, "v")
+		return gm.Module + " " + v + " " + gm.Sum + "\n" + gm.Module + " " + v + "/go.mod " + gm.ModSum + "\n" + gm.GoSum
+	}
 	files := pn.ft.Files
 	if pn.read != nil && pn.back != nil && pn.back.own != nil {
 		files = pn.back.own.read.Frozen.Files
@@ -331,6 +352,9 @@ func hashesText(pn *toolsPanel, sr SourceRead) string {
 }
 
 func writtenWords(pn *toolsPanel) string {
+	if pn.ft.GoMod != nil {
+		return spacefile.Project.Rel() + ": " + pn.name + ": " + pn.ft.For + ", resolved " + pn.ft.Version + ", with its module's sums"
+	}
 	n := len(pn.ft.Files)
 	return spacefile.Project.Rel() + ": " + pn.name + ": " + pn.ft.For + ", resolved " + pn.ft.Version + ", with " + hashesWord(n)
 }
@@ -765,7 +789,7 @@ func (u *SettingsView) comparePanel(gtx layout.Context, p *SpacePage, pn *toolsP
 	}
 	a := asksheet.Ask{ID: "compare", TitleID: "tools-panel-title", Title: title, Caution: pn.kind == panelHeld, Fact: where,
 		No:  asksheet.Button{ID: "btn:compare-keep", Label: keepWord, Click: keep},
-		Yes: asksheet.Button{ID: "btn:compare-take", Label: takeWord, Chord: "⌘↩", Kind: kit.ButtonPrimary, Click: take},
+		Yes: asksheet.Button{ID: "btn:compare-take", Label: takeWord, Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary, Click: take},
 		Rows: []asksheet.Row{
 			{ID: "from", Kind: "From", Value: to + " · " + cell(newS, newFT, "released"), Aside: same("released", "same releaser"), Sub: builtWords(newS, newFT)},
 			{ID: "proof", Kind: "Proof", Value: cell(newS, newFT, "checked"), Aside: same("checked", "same proof")},
@@ -872,3 +896,31 @@ func badgeTexts(bs []badge) []string {
 }
 
 func lastPart(s string) string { return s[strings.LastIndex(s, "/")+1:] }
+
+func goSumWords(gm *core.FrozenGoMod) string {
+	n := 0
+	for _, l := range strings.Split(gm.GoSum, "\n") {
+		if strings.TrimSpace(l) != "" {
+			n++
+		}
+	}
+	if n == 0 {
+		return "Go's checksum database, sum.golang.org: its module's hash"
+	}
+	return "Go's checksum database, sum.golang.org: its module's hash and " + uiview.Itoa(n) + " lines of its go.sum"
+}
+
+func goBuiltWords(gm *core.FrozenGoMod) string {
+	w := "with this space's Go, where each start needs it, held to these sums"
+	if gm.Go != "" {
+		w += "; its module needs Go " + gm.Go + " or newer"
+	}
+	return w
+}
+
+func toolTitleOrName(pn *toolsPanel) string {
+	if tools.IsGo(pn.name) {
+		return tools.GoCommand(pn.name)
+	}
+	return pn.name
+}

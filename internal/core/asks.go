@@ -12,10 +12,26 @@ const AskedAnswer = "sent to the user: if they have a space or a repository by t
 
 const ByHandShort = "you start it: Open New Worktree… below opens it with the prompt"
 
-const ByHandTail = "an agent from there can't start one here. You can: Open New Worktree… opens it with the prompt filled in."
+const ByHandTail = "You start it yourself."
+
+const HandOnlyBlocked = "you start it yourself: Open New Worktree…"
 
 func ByHand(it ApprovalItem) bool {
 	return it.Kind == KindCreateWorktree && (it.Param(ParamByHand) != "" || it.Result == ResultFailed && strings.HasSuffix(it.Error, ByHandTail))
+}
+
+func (c ApprovalCard) HandRows() (rows []ApprovalItem, only bool) {
+	only = c.Open() && len(c.Items) > 0
+	for _, it := range c.Items {
+		if !ByHand(it) {
+			only = false
+			continue
+		}
+		if it.Result == ResultPending {
+			rows = append(rows, it)
+		}
+	}
+	return rows, only && len(rows) > 0
 }
 
 const AskRowsWaiting = 3
@@ -147,7 +163,7 @@ func (a *applier) handOverRow(c HandOverRow) error {
 		return ValidationError{"the row was handled already"}
 	}
 	it.Result, it.Error, it.Note = ResultDone, "", "Started by you from New Worktree in "+it.Param(ParamAskedFor)
-	if card.Open() && !slices.ContainsFunc(card.Items, func(x ApprovalItem) bool { return x.Result == ResultPending && !x.Off }) {
+	if card.Open() && !slices.ContainsFunc(card.Items, func(x ApprovalItem) bool { return x.Result == ResultPending && (!x.Off || ByHand(x)) }) {
 		card.State, card.Decided, card.Until, card.Delivered = CardDone, a.now, a.now.Add(CardRejectedFor), true
 	}
 	a.emit(ApprovalsChanged{card.ID})
@@ -185,9 +201,7 @@ func (a *applier) tellDiscarded(card *ApprovalCard) {
 	if ag == nil {
 		return
 	}
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, CardID: card.ID, Note: true, Created: a.now,
-		Text: "The user discarded your request for an agent in " + strings.Join(names, ", ") + ": nothing started. Ask them before asking again."})
-	a.emit(OutboxChanged{ag.ID})
+	a.noteAgent(ag, "The user discarded your request for an agent in "+strings.Join(names, ", ")+": nothing started. Ask them before asking again.", card.ID, a.now)
 }
 
 func (c ApprovalCard) AskTellsDiscard() bool {
@@ -209,12 +223,7 @@ func (c *ApprovalCard) askedName(it ApprovalItem) string {
 }
 
 func (a *applier) tellAgent(pane ID, text string) {
-	ag := a.s.agentByPane(pane)
-	if ag == nil {
-		return
-	}
-	ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Note: true, Created: a.now})
-	a.emit(OutboxChanged{ag.ID})
+	a.noteAgent(a.s.agentByPane(pane), text, "", a.now)
 }
 
 func (a *applier) closedSpaceRows(sp Space) {

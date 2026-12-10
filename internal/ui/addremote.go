@@ -22,7 +22,7 @@ type RemoteSource interface {
 func (u *UI) SetRemoteSource(s RemoteSource) { u.remotes = s }
 
 func (u *UI) addRemoteItem(sp core.Space) menus.MenuItem {
-	item := menus.MenuItem{Id: "add-remote", Label: "Add Remote…", Action: func() { u.openAddRemote(sp) }}
+	item := menus.MenuItem{Id: "add-remote", Label: "Add Remote…", Of: keymap.AddRemote, Local: true, Action: func() { u.openAddRemote(sp) }}
 	if sp.ID == u.state.ActiveSpaceID {
 		item.Hint = u.Hint(keymap.AddRemote)
 	}

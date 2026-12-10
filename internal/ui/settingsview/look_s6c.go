@@ -118,7 +118,10 @@ func (u *SettingsView) agentAccountControl(f *AgentForm, team bool) (control, li
 			if _, ok := u.AccountsSrc().AccountTestOf(chosen.ID); !ok {
 				return layout.Dimensions{}
 			}
-			return u.testedState(chosen)(gtx)
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(u.testedState(chosen)),
+				layout.Rigid(u.testedOutputBox(chosen)),
+			)
 		}
 	}
 	return control, line
@@ -131,11 +134,11 @@ func (u *SettingsView) agentAccountItems(f *AgentForm, kind core.AgentKind, name
 			if pa.Agent.Name() != kind.Name() {
 				continue
 			}
-			items = append(items, menus.MenuItem{Id: "space-account:" + string(pa.ID), Label: "The repository's · " + pa.Name, Hint: u.accountMenuHint(pa), Radio: true, Ticked: name == pa.Name, Action: func() { f.accountPick = pa.Name }})
+			items = append(items, menus.MenuItem{Id: "space-account:" + string(pa.ID), Label: "The repository's · " + pa.Name, Hint: u.AccountMenuHint(pa), Radio: true, Ticked: name == pa.Name, Action: func() { f.accountPick = pa.Name }})
 		}
 	}
 	for _, ma := range u.State().MacAccounts(kind) {
-		items = append(items, menus.MenuItem{Id: "space-account:" + string(ma.ID), Label: ma.Name, Hint: u.accountMenuHint(ma), Radio: true, Ticked: name == ma.Name, Action: func() { f.accountPick = ma.Name }})
+		items = append(items, menus.MenuItem{Id: "space-account:" + string(ma.ID), Label: ma.Name, Hint: u.AccountMenuHint(ma), Radio: true, Ticked: name == ma.Name, Action: func() { f.accountPick = ma.Name }})
 	}
 	return append(items, menus.Separator(), menus.MenuItem{Id: "space-account:add", Label: "Add Account…", Action: func() {
 		u.StackDialog(func() {

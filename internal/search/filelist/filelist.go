@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,8 +12,10 @@ import (
 	"sync/atomic"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 )
 
 type Change struct {
@@ -147,7 +148,7 @@ func (l *List) read(ctx context.Context) ([]string, map[string]bool, []string, [
 func split(out []byte) []string {
 	var paths []string
 	for p := range bytes.SplitSeq(out, []byte{0}) {
-		if len(p) > 0 {
+		if len(p) > 0 && git.InsidePath(strings.TrimSuffix(string(p), "/")) {
 			paths = append(paths, string(p))
 		}
 	}
@@ -310,8 +311,7 @@ func (l *List) notIgnored(paths []string) []string {
 		in.WriteByte(0)
 	}
 	out, err := l.git(context.Background(), in.Bytes(), "check-ignore", "--stdin", "-z")
-	var exit *exec.ExitError
-	if err != nil && !(errors.As(err, &exit) && exit.ExitCode() == 1) {
+	if code, ok := spawn.ExitCodeOf(err); err != nil && !(ok && code == 1) {
 		return nil
 	}
 	ignored := map[string]bool{}

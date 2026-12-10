@@ -12,12 +12,25 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
+	"golang.org/x/exp/shiny/iconvg"
+	xf32 "golang.org/x/image/math/f32"
+
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 )
 
 type pathSeg struct {
 	op  byte
 	pts [3]f32.Point
+}
+
+func (s pathSeg) points() int {
+	switch s.op {
+	case 'M', 'L':
+		return 1
+	case 'C':
+		return 3
+	}
+	return 0
 }
 
 func parseSVGPath(d string) ([]pathSeg, error) {
@@ -181,6 +194,8 @@ type svgToken struct {
 func svgTokens(d string) ([]svgToken, error) {
 	var out []svgToken
 	i := 0
+	var cmd byte
+	arg := 0
 	for i < len(d) {
 		c := d[i]
 		switch {
@@ -188,6 +203,11 @@ func svgTokens(d string) ([]svgToken, error) {
 			i++
 		case strings.IndexByte("MmLlHhVvCcSsQqTtAaZz", c) >= 0:
 			out = append(out, svgToken{cmd: c})
+			cmd, arg = c, 0
+			i++
+		case (cmd == 'A' || cmd == 'a') && (arg%7 == 3 || arg%7 == 4) && (c == '0' || c == '1'):
+			out = append(out, svgToken{num: float32(c - '0')})
+			arg++
 			i++
 		default:
 			j := i
@@ -219,6 +239,7 @@ func svgTokens(d string) ([]svgToken, error) {
 				return nil, fmt.Errorf("svg path: %w", err)
 			}
 			out = append(out, svgToken{num: float32(v)})
+			arg++
 			i = j
 		}
 	}
@@ -298,6 +319,63 @@ func mustVector(d string, box float32) vectorGlyph {
 	return vectorGlyph{segs: segs, box: box}
 }
 
+func (g vectorGlyph) transformed(m f32.Affine2D, box float32) vectorGlyph {
+	segs := make([]pathSeg, len(g.segs))
+	for i, s := range g.segs {
+		segs[i] = s
+		for k := range s.points() {
+			segs[i].pts[k] = m.Transform(s.pts[k])
+		}
+	}
+	return vectorGlyph{segs: segs, box: box}
+}
+
+func (g vectorGlyph) iconVG() []byte {
+	var e iconvg.Encoder
+	e.Reset(iconvg.Metadata{
+		ViewBox: iconvg.Rectangle{Max: xf32.Vec2{g.box, g.box}},
+		Palette: iconvg.DefaultPalette,
+	})
+	started, closed := false, false
+	var start f32.Point
+	moveTo := func(p f32.Point) {
+		if started {
+			e.ClosePathAbsMoveTo(p.X, p.Y)
+		} else {
+			e.StartPath(0, p.X, p.Y)
+			started = true
+		}
+		start, closed = p, false
+	}
+	for _, s := range g.segs {
+		switch s.op {
+		case 'M':
+			moveTo(s.pts[0])
+			continue
+		case 'Z':
+			closed = true
+			continue
+		}
+		if closed || !started {
+			moveTo(start)
+		}
+		switch s.op {
+		case 'L':
+			e.AbsLineTo(s.pts[0].X, s.pts[0].Y)
+		case 'C':
+			e.AbsCubeTo(s.pts[0].X, s.pts[0].Y, s.pts[1].X, s.pts[1].Y, s.pts[2].X, s.pts[2].Y)
+		}
+	}
+	if started {
+		e.ClosePathEndPath()
+	}
+	b, err := e.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 func (g vectorGlyph) layout(gtx layout.Context, size int, c kit.Colour) layout.Dimensions {
 	paint.FillShape(gtx.Ops, c, clip.Outline{Path: g.path(gtx, size, false)}.Op())
 	return layout.Dimensions{Size: image.Pt(size, size)}
@@ -340,3 +418,142 @@ var flaskGlyph = mustVector("M5.5 1h5a.5.5 0 0 1 0 1H10v3.9l3.8 6.6A1.7 1.7 0 0 
 var gitlabMark = mustVector("m23.6004 9.5927-.0337-.0862L20.3.9814a.851.851 0 0 0-.3362-.405.8748.8748 0 0 0-.9997.0539.8748.8748 0 0 0-.29.4399l-2.2055 6.748H7.5375l-2.2057-6.748a.8573.8573 0 0 0-.29-.4412.8748.8748 0 0 0-.9997-.0537.8585.8585 0 0 0-.3362.4049L.4332 9.5015l-.0325.0862a6.0657 6.0657 0 0 0 2.0119 7.0105l.0113.0087.03.0213 4.976 3.7264 2.462 1.8633 1.4995 1.1321a1.0085 1.0085 0 0 0 1.2197 0l1.4995-1.1321 2.4619-1.8633 5.006-3.7489.0125-.01a6.0682 6.0682 0 0 0 2.0094-7.003z", 24)
 
 var githubMark = mustVector("M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z", 16)
+
+type subpath struct {
+	start  f32.Point
+	segs   []pathSeg
+	closed bool
+}
+
+func subpaths(segs []pathSeg) []subpath {
+	var out []subpath
+	var cur *subpath
+	var start f32.Point
+	for _, s := range segs {
+		switch s.op {
+		case 'M':
+			start = s.pts[0]
+			out = append(out, subpath{start: start})
+			cur = &out[len(out)-1]
+		case 'Z':
+			if cur != nil {
+				cur.closed = true
+				cur = nil
+			}
+		default:
+			if cur == nil {
+				out = append(out, subpath{start: start})
+				cur = &out[len(out)-1]
+			}
+			cur.segs = append(cur.segs, s)
+		}
+	}
+	return out
+}
+
+func cubicAt(p0 f32.Point, c [3]f32.Point, t float32) f32.Point {
+	u := 1 - t
+	return p0.Mul(u * u * u).Add(c[0].Mul(3 * u * u * t)).Add(c[1].Mul(3 * u * t * t)).Add(c[2].Mul(t * t * t))
+}
+
+func (sp subpath) polygon() []f32.Point {
+	pts := []f32.Point{sp.start}
+	at := sp.start
+	for _, s := range sp.segs {
+		if s.op == 'C' {
+			for _, t := range []float32{0.25, 0.5, 0.75} {
+				pts = append(pts, cubicAt(at, s.pts, t))
+			}
+			at = s.pts[2]
+		} else {
+			at = s.pts[0]
+		}
+		pts = append(pts, at)
+	}
+	return pts
+}
+
+func (sp subpath) end() f32.Point {
+	if len(sp.segs) == 0 {
+		return sp.start
+	}
+	last := sp.segs[len(sp.segs)-1]
+	if last.op == 'C' {
+		return last.pts[2]
+	}
+	return last.pts[0]
+}
+
+func (sp subpath) reversed() subpath {
+	out := subpath{start: sp.end(), closed: sp.closed}
+	for i := len(sp.segs) - 1; i >= 0; i-- {
+		from := sp.start
+		if i > 0 {
+			from = subpath{start: sp.start, segs: sp.segs[:i]}.end()
+		}
+		s := sp.segs[i]
+		if s.op == 'C' {
+			out.segs = append(out.segs, pathSeg{op: 'C', pts: [3]f32.Point{s.pts[1], s.pts[0], from}})
+		} else {
+			out.segs = append(out.segs, pathSeg{op: 'L', pts: [3]f32.Point{from}})
+		}
+	}
+	return out
+}
+
+func signedArea(pts []f32.Point) float32 {
+	var a float32
+	for i, p := range pts {
+		q := pts[(i+1)%len(pts)]
+		a += p.X*q.Y - q.X*p.Y
+	}
+	return a / 2
+}
+
+func inside(p f32.Point, pts []f32.Point) bool {
+	in := false
+	for i, a := range pts {
+		b := pts[(i+1)%len(pts)]
+		if (a.Y > p.Y) != (b.Y > p.Y) && p.X < (b.X-a.X)*(p.Y-a.Y)/(b.Y-a.Y)+a.X {
+			in = !in
+		}
+	}
+	return in
+}
+
+func evenOdd(segs []pathSeg) []pathSeg {
+	subs := subpaths(segs)
+	polys := make([][]f32.Point, len(subs))
+	for i, sp := range subs {
+		polys[i] = sp.polygon()
+	}
+	var out []pathSeg
+	for i, sp := range subs {
+		depth := 0
+		probe := polys[i][0]
+		if len(polys[i]) > 1 {
+			probe = polys[i][0].Add(polys[i][1]).Mul(0.5)
+		}
+		for j := range subs {
+			if j != i && inside(probe, polys[j]) {
+				depth++
+			}
+		}
+		area := signedArea(polys[i])
+		if area != 0 && (area > 0) != (depth%2 == 0) {
+			sp = sp.reversed()
+		}
+		out = append(out, pathSeg{op: 'M', pts: [3]f32.Point{sp.start}})
+		out = append(out, sp.segs...)
+		if sp.closed {
+			out = append(out, pathSeg{op: 'Z'})
+		}
+	}
+	return out
+}
+
+func mustMark(d string) vectorGlyph {
+	g := mustVector(d, 24)
+	g.segs = evenOdd(g.segs)
+	return g
+}

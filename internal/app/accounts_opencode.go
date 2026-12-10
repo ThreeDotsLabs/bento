@@ -35,25 +35,40 @@ func (a *App) unbindProviders(paneID core.ID) {
 }
 
 func (a *App) opencodeKeys(paneID core.ID, sp core.Space) (agent.AccountKey, core.Account) {
+	k, first := a.bindOpencode(paneID, sp, "")
+	if first.ID != "" {
+		a.apply(a.clock(), core.SetPaneAccountRan{PaneID: paneID, ID: first.ID})
+	}
+	return k, first
+}
+
+func (a *App) bindOpencode(paneID core.ID, sp core.Space, ran core.ID) (agent.AccountKey, core.Account) {
 	a.unbindKey(paneID)
 	var k agent.AccountKey
 	var first core.Account
+	kept, keptOK := a.State.Account(ran)
 	bs := map[core.Provider]keyBinding{}
 	for _, p := range core.Providers {
 		acc, _, ok := a.State.ProviderAccountFor(paneID, p)
+		if keptOK && kept.Provider() == p {
+			acc, ok = kept, true
+		}
 		if !ok {
 			continue
 		}
 		bs[p] = keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: true}
 		k.Opencode = append(k.Opencode, string(p))
+		if names := opencodeGatewayNames(acc); len(names) > 0 {
+			if k.OpencodeModels == nil {
+				k.OpencodeModels = map[string][]string{}
+			}
+			k.OpencodeModels[string(p)] = names
+		}
 		if first.ID == "" {
 			first = acc
 		}
 	}
 	a.bindProviders(paneID, bs)
-	if first.ID != "" {
-		a.apply(a.clock(), core.SetPaneAccountRan{PaneID: paneID, ID: first.ID})
-	}
 	return k, first
 }
 
@@ -75,7 +90,7 @@ func (a *App) moveProviderKeys(now time.Time, paneID core.ID) {
 		}
 	}
 	if !slices.Equal(was, want) {
-		if _, running := a.sessions[paneID]; running {
+		if _, running := a.sessions.lookup(paneID); running && a.State.MoveRefusesRestart(paneID, now) == "" {
 			a.startAgent(now, paneID, true)
 		}
 		return
@@ -89,4 +104,25 @@ func (a *App) moveProviderKeys(now time.Time, paneID core.ID) {
 		next[p] = b
 	}
 	a.bindProviders(paneID, next)
+}
+
+func opencodeGatewayNames(acc core.Account) []string {
+	if acc.Kind != core.AccountGateway {
+		return nil
+	}
+	g := acc.Gateway
+	var names []string
+	add := func(n string) {
+		if n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	add(g.Model)
+	for _, s := range g.ClaudeSlots() {
+		add(s.Model)
+	}
+	for _, m := range g.Models {
+		add(m.ID)
+	}
+	return names
 }

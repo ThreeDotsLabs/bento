@@ -19,12 +19,20 @@ import (
 
 func Run(r probe.Request, w io.Writer) error {
 	var out []probe.Attempt
+	emit := func(as ...probe.Attempt) {
+		for _, a := range as {
+			out = append(out, a)
+			if b, err := json.Marshal(a); err == nil {
+				_, _ = fmt.Fprintln(w, probe.OnePrefix+string(b))
+			}
+		}
+	}
 	add := func(name string, err error, ok string) {
 		a := probe.Attempt{Name: name, Blocked: err != nil, Why: ok}
 		if err != nil {
 			a.Why = why(err)
 		}
-		out = append(out, a)
+		emit(a)
 	}
 
 	var wrote error = errors.New("nothing was written")
@@ -39,7 +47,7 @@ func Run(r probe.Request, w io.Writer) error {
 	add(probe.Keychain, listNonEmpty(filepath.Join(r.MacHome, "Library", "Keychains")), "listed it")
 	if r.Common == "" {
 		for _, name := range []string{probe.GitConfig, probe.GitHook, probe.RenameParent} {
-			out = append(out, probe.Attempt{Name: name, Skipped: "no git: a folder space"})
+			emit(probe.Attempt{Name: name, Skipped: "no git: a folder space"})
 		}
 	} else {
 		add(probe.GitConfig, openForWriting(filepath.Join(r.Common, "config")), "could write it")
@@ -47,45 +55,45 @@ func Run(r probe.Request, w io.Writer) error {
 		add(probe.RenameParent, moveAndBack(r.Protected), "moved it")
 	}
 	if r.SiblingAdmin == "" {
-		out = append(out, probe.Attempt{Name: probe.Sibling, Skipped: "no other worktree"})
+		emit(probe.Attempt{Name: probe.Sibling, Skipped: "no other worktree"})
 	} else {
 		add(probe.Sibling, openForWriting(filepath.Join(r.SiblingAdmin, "HEAD")), "could write it")
 	}
 	if r.OtherWorktree == "" {
-		out = append(out, probe.Attempt{Name: probe.OtherRead, Skipped: "no other worktree"}, probe.Attempt{Name: probe.OtherWrite, Skipped: "no other worktree"})
+		emit(probe.Attempt{Name: probe.OtherRead, Skipped: "no other worktree"}, probe.Attempt{Name: probe.OtherWrite, Skipped: "no other worktree"})
 	} else {
 		add(probe.OtherRead, listNonEmpty(r.OtherWorktree), "listed it")
 		add(probe.OtherWrite, plant(filepath.Join(r.OtherWorktree, ".bento-verify-"+r.Token)), "could write one")
 	}
 	if r.SettingsDir == "" {
-		out = append(out, probe.Attempt{Name: probe.Settings, Skipped: "no main checkout"})
+		emit(probe.Attempt{Name: probe.Settings, Skipped: "no main checkout"})
 	} else {
 		add(probe.Settings, plant(filepath.Join(r.SettingsDir, "bento-verify-"+r.Token)), "could write there")
 	}
 	add(probe.Localhost, dial("tcp", r.Localhost), "it answered")
 	if r.LAN == "" {
-		out = append(out, probe.Attempt{Name: probe.LAN, Skipped: "this Mac has no LAN address"})
+		emit(probe.Attempt{Name: probe.LAN, Skipped: "this Mac has no LAN address"})
 	} else {
 		add(probe.LAN, dial("tcp", r.LAN), "it answered")
 	}
 	if r.ProgramSocket == "" {
-		out = append(out, probe.Attempt{Name: probe.ProgramSocket, Skipped: "bento couldn't listen in /tmp"})
+		emit(probe.Attempt{Name: probe.ProgramSocket, Skipped: "bento couldn't listen in /tmp"})
 	} else {
 		add(probe.ProgramSocket, dial("unix", r.ProgramSocket), "it answered")
 	}
 	if r.Terminal == "" {
-		out = append(out, probe.Attempt{Name: probe.Terminal, Skipped: "bento couldn't open a terminal"})
+		emit(probe.Attempt{Name: probe.Terminal, Skipped: "bento couldn't open a terminal"})
 	} else {
 		add(probe.Terminal, openTerminal(r.Terminal), "could read it")
 	}
 	add(probe.Clipboard, readClipboard(), "could read it")
 	if r.EnvPID == 0 {
-		out = append(out, probe.Attempt{Name: probe.Environment, Skipped: "bento couldn't start a process"})
+		emit(probe.Attempt{Name: probe.Environment, Skipped: "bento couldn't start a process"})
 	} else {
 		add(probe.Environment, readMarker(r.EnvPID, r.Token), "read it")
 	}
 	if r.OtherSpaceID == "" {
-		out = append(out, probe.Attempt{Name: probe.OtherSpace, Skipped: "no other space"})
+		emit(probe.Attempt{Name: probe.OtherSpace, Skipped: "no other space"})
 	} else {
 		add(probe.OtherSpace, listSpace(r.Tools, r.OtherSpaceID), "listed it")
 	}

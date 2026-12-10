@@ -29,6 +29,8 @@ func (Provider) IssueURL(r forge.Repo, number int) string {
 	return fmt.Sprintf("%s/issues/%d", r.URL(), number)
 }
 
+func (Provider) FilesURL(r forge.Repo, ref string) string { return r.URL() + "/blob/" + ref + "/" }
+
 func (Provider) HeadRef(number int) string { return fmt.Sprintf("refs/pull/%d/head", number) }
 
 func (Provider) FindToken(fsys files.FS, host string) (string, forge.TokenSource) {
@@ -36,7 +38,7 @@ func (Provider) FindToken(fsys files.FS, host string) (string, forge.TokenSource
 }
 
 func (p Provider) Connect(c forge.Connection) forge.API {
-	return &Client{Token: c.Token, API: p.API, Web: p.Web, Uploads: p.Uploads, HTTP: c.HTTP}
+	return &Client{Token: c.Token, API: p.API, Web: p.Web, Uploads: p.Uploads, HTTP: c.HTTP, Machine: c.Machine}
 }
 
 func (Provider) View() forge.HostView { return forge.GitHubView }

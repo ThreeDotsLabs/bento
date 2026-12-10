@@ -249,6 +249,12 @@ func AskAllow() []byte {
 	return permissionDecision(map[string]any{"behavior": "allow"})
 }
 
+func AskUnanswered() []byte { return []byte(askUnanswered) }
+
+const askUnanswered = `{"bento":"unanswered"}`
+
+func unanswered(answer []byte) bool { return string(answer) == askUnanswered }
+
 func AskDeny(why string) []byte {
 	return permissionDecision(map[string]any{"behavior": "deny", "message": why})
 }

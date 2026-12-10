@@ -1,13 +1,18 @@
 package ui
 
 import (
+	"cmp"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"image"
 	"image/color"
+	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 
+	"gioui.org/f32"
 	"gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -32,12 +37,16 @@ import (
 )
 
 type tabsView struct {
+	inHead       bool
+	prevQuiet    bool
 	newTab       widget.Clickable
 	newMenu      menus.Menu
+	newMenuWas   bool
 	scrollX      int
 	hscroll      int
 	shown        core.ID
 	shownIdx     int
+	shownAvail   int
 	drag         tabDrag
 	slide        tabSlide
 	hidden       []core.ID
@@ -51,14 +60,17 @@ const (
 	tabMaxWidth   unit.Dp = 240
 	tabMoreWidth  unit.Dp = 52
 	tabMoreHeight unit.Dp = 28
+	tabCrossRoom  unit.Dp = 28
+	tabFadeWidth  unit.Dp = 32
+	tabFadeSolid  unit.Dp = 8
 )
 
-func (v *tabsView) layout(u *UI) layout.Widget {
+func (v *tabsView) layout(u *UI, a *tabArea) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.TabHeight))
+		size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.HeadHeight))
 		gtx.Constraints = layout.Exact(size)
 		kit.FillRect(gtx, size, theme.Surface)
-		wt, ok := u.state.ActiveWorktree()
+		h, ok := a.home(u)
 		if !ok {
 			return layout.Dimensions{Size: size}
 		}
@@ -68,12 +80,12 @@ func (v *tabsView) layout(u *UI) layout.Widget {
 				plusDims := v.plus(u, gtx)
 				plusCall := plus.Stop()
 				runW := 0
-				if sp, ok := u.state.Space(u.state.ActiveSpaceID); ok && u.runShown(sp, wt) {
+				if sp, ok := u.state.Space(u.state.ActiveSpaceID); ok && h.wt != nil && u.runShown(sp, *h.wt) {
 					rgtx := gtx
 					rgtx.Constraints.Min = image.Point{}
 					run := op.Record(gtx.Ops)
 					runDims := layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(rgtx, func(gtx layout.Context) layout.Dimensions {
-						return u.runButton(gtx, sp, wt)
+						return u.runButton(gtx, sp, *h.wt)
 					})
 					runCall := run.Stop()
 					runW = runDims.Size.X
@@ -83,11 +95,23 @@ func (v *tabsView) layout(u *UI) layout.Widget {
 				}
 				sgtx := gtx
 				sgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X-plusDims.Size.X-runW, gtx.Constraints.Max.Y)}
-				strip := v.strip(u, sgtx, wt)
+				lead := tabLead(gtx)
+				sgtx.Constraints.Max.X -= lead
+				stripRec := op.Record(gtx.Ops)
+				strip := v.strip(u, sgtx, h)
+				stripCall := stripRec.Stop()
+				if strip.Size.X > 0 {
+					track := tabTrack(gtx, strip.Size).Add(image.Pt(lead, 0))
+					kit.FillRoundRectAt(gtx, track, kit.StripTrackFill(), tabRadius(track.Dy()))
+				}
+				lt := op.Offset(image.Pt(lead, 0)).Push(gtx.Ops)
+				stripCall.Add(gtx.Ops)
+				lt.Pop()
+				strip.Size.X += lead
 				x := strip.Size.X
 				if len(v.hidden) > 0 {
 					t := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
-					x += v.moreButton(u, gtx, wt).Size.X
+					x += v.moreButton(u, gtx, h).Size.X
 					t.Pop()
 				}
 				t := op.Offset(image.Pt(x, (gtx.Constraints.Max.Y-plusDims.Size.Y)/2)).Push(gtx.Ops)
@@ -95,12 +119,100 @@ func (v *tabsView) layout(u *UI) layout.Widget {
 				t.Pop()
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			}),
-			layout.Rigid(kit.Hline(theme.Border)),
 		)
 	}
 }
 
-func (v *tabsView) moreButton(u *UI, gtx layout.Context, wt core.Worktree) layout.Dimensions {
+func tabSegment(gtx layout.Context, w, h int, fill color.NRGBA) {
+	segH := tabFaceHeight(gtx, h)
+	side := gtx.Dp(3)
+	top := tabFaceTop(h, segH)
+	kit.FillRoundRectAt(gtx, image.Rect(side, top, w-side, top+segH), fill, tabRadius(segH))
+}
+
+func tabShape(gtx layout.Context, size image.Point) (image.Rectangle, int) {
+	segH := tabFaceHeight(gtx, size.Y)
+	side, top := gtx.Dp(3), tabFaceTop(size.Y, segH)
+	return image.Rect(side, top, size.X-side, top+segH), tabRadius(segH)
+}
+
+func tabFaceHeight(gtx layout.Context, h int) int {
+	return h - gtx.Dp(12)
+}
+
+func tabTrackHeight(h unit.Dp) unit.Dp {
+	return h - 8
+}
+
+func tabTrack(gtx layout.Context, size image.Point) image.Rectangle {
+	trackH := gtx.Dp(tabTrackHeight(gtx.Metric.PxToDp(size.Y)))
+	top := (size.Y - trackH) / 2
+	return image.Rect(gtx.Dp(1), top, size.X-gtx.Dp(1), top+trackH)
+}
+
+func tabFaceTop(h, segH int) int {
+	return (h - segH) / 2
+}
+
+func (v *tabsView) trackFill() color.NRGBA {
+	if v.inHead {
+		return kit.TrackFill()
+	}
+	return kit.StripTrackFill()
+}
+
+func tabLead(gtx layout.Context) int {
+	return gtx.Dp(theme.TabLead)
+}
+
+func tabRadius(h int) int {
+	return h / 2
+}
+
+func tabFlat(gtx layout.Context, w, h int, fill color.NRGBA) {
+	segH := tabFaceHeight(gtx, h)
+	side := gtx.Dp(3)
+	top := tabFaceTop(h, segH)
+	r := image.Rect(side, top, w-side, top+segH)
+	kit.RimFace(gtx, r, tabRadius(segH), fill)
+}
+
+func (u *UI) tabAgentKind(p core.Pane) core.AgentKind {
+	if p.AgentID == "" {
+		return ""
+	}
+	return cmp.Or(u.state.PaneAgentKind(p.ID), core.AgentClaude)
+}
+
+func (u *UI) tabTile(gtx layout.Context, tabID core.ID, kind core.AgentKind, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
+	side := gtx.Dp(18)
+	r := image.Rect(0, 0, side, side)
+	if kind == "" {
+		kit.FillRoundRectAt(gtx, r, color.NRGBA{R: 0x3b, G: 0x40, B: 0x48, A: 0xff}, gtx.Dp(5))
+		s := float32(side) / 18
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(4.5*s, 5.5*s))
+		p.LineTo(f32.Pt(7.5*s, 8.5*s))
+		p.LineTo(f32.Pt(4.5*s, 11.5*s))
+		p.MoveTo(f32.Pt(9*s, 12*s))
+		p.LineTo(f32.Pt(12.5*s, 12*s))
+		paint.FillShape(gtx.Ops, color.NRGBA{R: 0xd8, G: 0xdd, B: 0xe5, A: 0xff}, clip.Stroke{Path: p.End(), Width: 1.4 * s}.Op())
+	} else {
+		kit.LabelledBox("tab-agent-icon:"+string(tabID)+":"+string(kind), func(gtx layout.Context) layout.Dimensions {
+			return agentTile(gtx, agentMarkOf(kind, u.state.AgentTypeName(kind)), side)
+		})(gtx)
+	}
+	d := gtx.Dp(theme.Dot)
+	at := image.Pt(side-d, side-d)
+	kit.FillEllipse(gtx, image.Rectangle{Min: at, Max: at.Add(image.Pt(d, d))}.Inset(-gtx.Dp(2)), ground)
+	t := op.Offset(at).Push(gtx.Ops)
+	dot(gtx)
+	t.Pop()
+	return layout.Dimensions{Size: image.Pt(side, side)}
+}
+
+func (v *tabsView) moreButton(u *UI, gtx layout.Context, h areaHome) layout.Dimensions {
 	room := image.Pt(gtx.Dp(tabMoreWidth), gtx.Constraints.Max.Y)
 	gap := gtx.Dp(theme.PadSmall)
 	size := image.Pt(room.X-gap, gtx.Dp(tabMoreHeight))
@@ -157,7 +269,8 @@ func (v *tabsView) moreButton(u *UI, gtx layout.Context, wt core.Worktree) layou
 	}
 	m.LayoutLazy(&u.Menus, gtx, trigger, func() []menus.MenuItem {
 		items := make([]menus.MenuItem, 0, len(v.hidden))
-		for _, tab := range wt.Tabs {
+		wt := h.worktree()
+		for _, tab := range h.strip.Tabs {
 			if !slices.Contains(v.hidden, tab.ID) {
 				continue
 			}
@@ -184,6 +297,12 @@ func (u *UI) tabFile(wt core.Worktree, tab core.Tab) string {
 	return u.diffTabFile(wt, tab)
 }
 
+func (u *UI) countTabClick(idx int, active bool) {
+	if !active && idx < len(keymap.SelectTabActions) {
+		u.CountByHand(keymap.SelectTabActions[idx])
+	}
+}
+
 func (v *tabsView) plus(u *UI, gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -201,6 +320,14 @@ func (v *tabsView) plus(u *UI, gtx layout.Context) layout.Dimensions {
 			}
 			return u.ActionTip(gtx, "btn:new-tab", "", keymap.NewTab, kit.TipBelow, button)
 		}
+		defer func() {
+			if open := m.Area.Active(); open != v.newMenuWas {
+				v.newMenuWas = open
+				if open {
+					u.CountByHand(keymap.NewTab)
+				}
+			}
+		}()
 		return m.LayoutLazy(&u.Menus, gtx, trigger, func() []menus.MenuItem {
 			items := u.newTabMenu()
 			m.Width = 0
@@ -212,21 +339,23 @@ func (v *tabsView) plus(u *UI, gtx layout.Context) layout.Dimensions {
 	})
 }
 
-func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dimensions {
+func (v *tabsView) strip(u *UI, gtx layout.Context, home areaHome) layout.Dimensions {
 	avail, h := gtx.Constraints.Max.X, gtx.Constraints.Max.Y
+	v.prevQuiet = false
+	st := home.strip
 	type placed struct {
 		call op.CallOp
 		x, w int
 	}
-	tabs := make([]placed, len(wt.Tabs))
+	tabs := make([]placed, len(st.Tabs))
 	total, activeIdx := 0, -1
-	for i, tab := range wt.Tabs {
+	for i, tab := range st.Tabs {
 		tgtx := gtx
 		tgtx.Constraints = layout.Constraints{Max: image.Pt(min(avail, gtx.Dp(tabMaxWidth)), h)}
 		m := op.Record(gtx.Ops)
-		dims := v.tab(u, wt, tab, i, tab.ID == wt.ActiveTabID)(tgtx)
+		dims := v.tab(u, home, tab, i, tab.ID == st.ActiveTabID)(tgtx)
 		tabs[i] = placed{call: m.Stop(), x: total, w: dims.Size.X}
-		if tab.ID == wt.ActiveTabID {
+		if tab.ID == st.ActiveTabID {
 			activeIdx = i
 		}
 		total += dims.Size.X
@@ -240,7 +369,7 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 		xs[i], ws[i] = p.x, p.w
 	}
 	dragged := func() (from, dx int) {
-		for i, tab := range wt.Tabs {
+		for i, tab := range st.Tabs {
 			if tab.ID == v.drag.id {
 				return i, int(v.drag.x-v.drag.pressX) + v.scrollX - v.drag.pressScroll
 			}
@@ -251,7 +380,7 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 		func(x int) (core.Tab, bool) {
 			for i, p := range tabs {
 				if x >= p.x && x < p.x+p.w {
-					return wt.Tabs[i], true
+					return st.Tabs[i], true
 				}
 			}
 			return core.Tab{}, false
@@ -279,13 +408,14 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 			v.scrollX += int(d)
 		}
 	}
-	if activeIdx >= 0 && (wt.ActiveTabID != v.shown || activeIdx != v.shownIdx) {
-		v.shown, v.shownIdx = wt.ActiveTabID, activeIdx
-		v.scrollX = revealScroll(v.scrollX, tabs[activeIdx].x, tabs[activeIdx].x+tabs[activeIdx].w, avail)
+	if activeIdx >= 0 && (st.ActiveTabID != v.shown || activeIdx != v.shownIdx || v.inHead && avail != v.shownAvail) {
+		v.shown, v.shownIdx, v.shownAvail = st.ActiveTabID, activeIdx, avail
+		fade := gtx.Dp(tabFadeWidth)
+		v.scrollX = revealScroll(v.scrollX, tabs[activeIdx].x-fade, tabs[activeIdx].x+tabs[activeIdx].w+fade, avail)
 	}
 	v.scrollX = v.drag.autoScroll(gtx, v.scrollX, limit, avail)
 	v.scrollX = min(max(v.scrollX, 0), limit)
-	v.noteHidden(u, wt, xs, ws, avail, limit > 0)
+	v.noteHidden(u, st.Tabs, xs, ws, avail, limit > 0)
 	from, held := -1, -1
 	if v.drag.moving || v.drag.landing {
 		var dx int
@@ -307,7 +437,7 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 	}
 	ids := make([]core.ID, len(tabs))
 	placedXs := make([]int, len(tabs))
-	for i, tab := range wt.Tabs {
+	for i, tab := range st.Tabs {
 		ids[i], placedXs[i] = tab.ID, tabs[i].x
 	}
 	v.slide.step(gtx, ids, xs, placedXs, held, held >= 0)
@@ -315,10 +445,20 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 		tabs[i].x = placedXs[i]
 	}
 	size := image.Pt(min(total, avail), h)
-	stack := clip.Rect{Max: size}.Push(gtx.Ops)
+	cutL, cutR := v.scrollX > 0, v.scrollX < limit
+	track := tabTrack(gtx, size)
+	stack := stripClip(gtx.Ops, size, track, cutL, cutR).Push(gtx.Ops)
 	event.Op(gtx.Ops, &v.hscroll)
 	event.Op(gtx.Ops, &v.drag.tag)
 	semantic.LabelOp("tabs").Add(gtx.Ops)
+	cut := clip.Rect{Max: size}
+	if cutL {
+		cut.Min.X = track.Min.X + gtx.Dp(tabFadeSolid)
+	}
+	if cutR {
+		cut.Max.X = track.Max.X - gtx.Dp(tabFadeSolid)
+	}
+	tabsClip := cut.Push(gtx.Ops)
 	off := op.Offset(image.Pt(-v.scrollX, 0)).Push(gtx.Ops)
 	order := make([]int, 0, len(tabs))
 	for i := range tabs {
@@ -335,16 +475,70 @@ func (v *tabsView) strip(u *UI, gtx layout.Context, wt core.Worktree) layout.Dim
 		t.Pop()
 	}
 	off.Pop()
+	tabsClip.Pop()
+	stripFades(gtx, track, v.trackFill(), cutL, cutR)
 	stack.Pop()
 	return layout.Dimensions{Size: size}
 }
 
-func (v *tabsView) noteHidden(u *UI, wt core.Worktree, xs, ws []int, avail int, overflow bool) {
+func stripClip(ops *op.Ops, size image.Point, track image.Rectangle, cutL, cutR bool) clip.Op {
+	if !cutL && !cutR {
+		return clip.Rect{Max: size}.Op()
+	}
+	r := float32(track.Dy()) / 2
+	top, bottom, h := float32(track.Min.Y), float32(track.Max.Y), float32(size.Y)
+	left, right := float32(0), float32(size.X)
+	var p clip.Path
+	p.Begin(ops)
+	if cutL {
+		left = float32(track.Min.X) + r
+	}
+	p.MoveTo(f32.Pt(left, 0))
+	if cutR {
+		right = float32(track.Max.X) - r
+		p.LineTo(f32.Pt(right, 0))
+		p.LineTo(f32.Pt(right, top))
+		p.ArcTo(f32.Pt(right, top+r), f32.Pt(right, top+r), math.Pi)
+	} else {
+		p.LineTo(f32.Pt(right, 0))
+	}
+	p.LineTo(f32.Pt(right, h))
+	p.LineTo(f32.Pt(left, h))
+	if cutL {
+		p.LineTo(f32.Pt(left, bottom))
+		p.ArcTo(f32.Pt(left, top+r), f32.Pt(left, top+r), math.Pi)
+	}
+	p.Close()
+	return clip.Outline{Path: p.End()}.Op()
+}
+
+func stripFades(gtx layout.Context, track image.Rectangle, fill color.NRGBA, cutL, cutR bool) {
+	w, solid := gtx.Dp(tabFadeWidth), gtx.Dp(tabFadeSolid)
+	clear := fill
+	clear.A = 0
+	fade := func(r image.Rectangle, from, to float32) {
+		defer clip.Rect(r).Push(gtx.Ops).Pop()
+		paint.LinearGradientOp{Stop1: f32.Pt(from, 0), Color1: fill, Stop2: f32.Pt(to, 0), Color2: clear}.Add(gtx.Ops)
+		paint.PaintOp{}.Add(gtx.Ops)
+	}
+	if cutL {
+		x := track.Min.X + solid
+		kit.FillRectAt(gtx, image.Rect(0, track.Min.Y, x, track.Max.Y), fill)
+		fade(image.Rect(x, track.Min.Y, track.Min.X+w, track.Max.Y), float32(x), float32(track.Min.X+w))
+	}
+	if cutR {
+		x := track.Max.X - solid
+		kit.FillRectAt(gtx, image.Rect(x, track.Min.Y, track.Max.X+gtx.Dp(1), track.Max.Y), fill)
+		fade(image.Rect(track.Max.X-w, track.Min.Y, x, track.Max.Y), float32(x), float32(track.Max.X-w))
+	}
+}
+
+func (v *tabsView) noteHidden(u *UI, tabs []core.Tab, xs, ws []int, avail int, overflow bool) {
 	v.hidden, v.hiddenWorst, v.hiddenAgents = v.hidden[:0], core.Idle, false
 	if !overflow {
 		return
 	}
-	for i, tab := range wt.Tabs {
+	for i, tab := range tabs {
 		if xs[i] >= v.scrollX && xs[i]+ws[i] <= v.scrollX+avail {
 			continue
 		}
@@ -380,14 +574,56 @@ func (u *UI) tabSandboxMark(gtx layout.Context, tab core.Tab) layout.Dimensions 
 		uiview.SbIcon(u.sbIcons.Types[t], uiview.SbAmber(), 12)))
 }
 
-func (v *tabsView) tab(u *UI, wt core.Worktree, tab core.Tab, idx int, active bool) layout.Widget {
+func (u *UI) tabRemEnvMark(gtx layout.Context, wt core.Worktree, tab core.Tab) layout.Dimensions {
+	if wt.RemEnv == "" || len(tab.Panes) == 0 {
+		return layout.Dimensions{}
+	}
+	h, ok := u.state.RemEnv(wt.RemEnv)
+	if !ok {
+		return layout.Dimensions{}
+	}
+	var words string
+	switch p := tab.Panes[0]; p.Kind {
+	case core.PaneShell:
+		words = core.RemEnvShellWords(h, p.InSandbox)
+	case core.PaneAgent:
+		words = core.RemEnvAgentWords(h)
+	default:
+		return layout.Dimensions{}
+	}
+	ink, label := kit.Colour(theme.TextDim), "tab-on-remenv:"+string(tab.ID)
+	f, notReached := u.state.PaneNotReached(tab.Panes[0])
+	notReached = notReached && f.Shown()
+	switch busy := u.RemEnvOverloaded(h); {
+	case notReached:
+		ink, label = theme.Danger, label+":not-reached"
+	case busy != "":
+		words, ink, label = words+"\n"+busy, theme.Caution, label+":busy"
+	}
+	return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.Tipped(gtx, "tooltip:tab-on-remenv:"+string(tab.ID), words, kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
+			if notReached {
+				return kit.StruckIconColour(gtx, u.icons.Server, theme.IconInline, ink)
+			}
+			return kit.SmallIconColour(gtx, u.icons.Server, theme.IconInline, ink)
+		}))
+	})
+}
+
+func (v *tabsView) tab(u *UI, h areaHome, tab core.Tab, idx int, active bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		st := u.Row(tab.ID)
-		return st.Menu.LayoutLazy(&u.Menus, gtx, v.tabBody(u, st, wt, tab, idx, active), func() []menus.MenuItem { return u.tabMenu(wt, tab, idx) })
+		st.Menu.AboutShape = tabShape
+		return st.Menu.LayoutLazy(&u.Menus, gtx, v.tabBody(u, st, h, tab, idx, active), func() []menus.MenuItem {
+			if h.wt == nil {
+				return u.terminalTabMenu(tab, idx)
+			}
+			return u.tabMenu(h.worktree(), tab, idx)
+		})
 	}
 }
 
-func (v *tabsView) tabBody(u *UI, st *windowview.RowState, wt core.Worktree, tab core.Tab, idx int, active bool) layout.Widget {
+func (v *tabsView) tabBody(u *UI, st *windowview.RowState, h areaHome, tab core.Tab, idx int, active bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		closed, closeNow := false, false
 		for {
@@ -404,25 +640,46 @@ func (v *tabsView) tabBody(u *UI, st *windowview.RowState, wt core.Worktree, tab
 		_, pressed := u.PressedNow(gtx, &st.Click)
 		switch {
 		case closed && closeNow:
+			u.CountByHand(keymap.CloseTabNow)
 			u.CloseTabNow(tab)
 		case closed:
+			u.CountByHand(keymap.CloseTab)
 			u.CloseTab(tab)
 		case pressed && !st.Extra.Hovered() && !u.rename.active(uiview.RenameTab, tab.ID):
+			u.countTabClick(idx, active)
 			u.SelectTab(tab.ID)
 		case clicked && !uiview.EndedPress(gtx, &st.Click):
+			u.countTabClick(idx, active)
 			u.SelectTab(tab.ID)
 		case middleClicked(gtx, st):
+			u.CountByHand(keymap.CloseTab)
 			u.CloseTab(tab)
 		}
 		cut := false
 		dims := u.HoverArea(gtx, &st.Tip, func(gtx layout.Context) layout.Dimensions {
-			return v.tabBox(u, gtx, st, wt, tab, active, &cut)
+			return v.tabBox(u, gtx, st, h, tab, active, &cut)
 		})
+		if u.KeysHeld && idx < len(keymap.SelectTabActions) && u.tabsHaveKeys(h.area) {
+			u.HeldKey(gtx, "tab:"+string(tab.ID), keymap.SelectTabActions[idx], image.Pt(dims.Size.X-gtx.Dp(tabCrossRoom), dims.Size.Y), kit.KeyOnFoot)
+		}
 		split := len(tab.Panes) > 1
-		if (cut || split) && st.Tip.Showing(gtx.Now) && u.Modal() == "" && !st.Menu.Area.Active() && !v.drag.moving {
+		stayed := u.tabStayedLines(tab)
+		if (cut || split || len(stayed) > 0) && st.Tip.Showing(gtx.Now) && u.Modal() == "" && !st.Menu.Area.Active() && !v.drag.moving {
 			u.TooltipBox(gtx, "tooltip:tab:"+string(tab.ID), dims.Size, kit.TipBelow, 420, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, u.shownTabTitle(wt, tab))
-				l.MaxLines = 0
+				title := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, u.shownTabTitle(h.worktree(), tab))
+				title.MaxLines = 0
+				l := layout.Widget(title.Layout)
+				if len(stayed) > 0 {
+					l = func(gtx layout.Context) layout.Dimensions {
+						rows := []layout.FlexChild{layout.Rigid(title.Layout)}
+						for _, s := range stayed {
+							w := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s)
+							w.MaxLines = 0
+							rows = append(rows, layout.Rigid(w.Layout))
+						}
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+					}
+				}
 				chord := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if idx >= len(keymap.SelectTabActions) {
 						return layout.Dimensions{}
@@ -434,7 +691,7 @@ func (v *tabsView) tabBody(u *UI, st *windowview.RowState, wt core.Worktree, tab
 					return kit.LabelledBox("tab-chord:"+string(tab.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, h).Layout)(gtx)
 				})
 				if !split {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(l.Layout), chord)
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(l), chord)
 				}
 				panes := strconv.Itoa(len(tab.Panes)) + " panes"
 				note := ""
@@ -445,7 +702,7 @@ func (v *tabsView) tabBody(u *UI, st *windowview.RowState, wt core.Worktree, tab
 					}
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(l.Layout),
+					layout.Rigid(l),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, panes).Layout),
@@ -498,29 +755,72 @@ func (u *UI) tabPanesMark(gtx layout.Context, tab core.Tab) layout.Dimensions {
 	}))
 }
 
-func (v *tabsView) tabBox(u *UI, gtx layout.Context, st *windowview.RowState, wt core.Worktree, tab core.Tab, active bool, cut *bool) layout.Dimensions {
+func (v *tabsView) tabBox(u *UI, gtx layout.Context, st *windowview.RowState, home areaHome, tab core.Tab, active bool, cut *bool) layout.Dimensions {
+	focused := gtx.Source.Focused(&st.Click)
+	dims := u.RingedRow(gtx, &st.Click, focused, func(gtx layout.Context) layout.Dimensions {
+		return v.tabFace(u, gtx, st, home, tab, active, cut)
+	})
+	if focused {
+		segH := tabFaceHeight(gtx, dims.Size.Y)
+		side := gtx.Dp(3)
+		top := tabFaceTop(dims.Size.Y, segH)
+		u.RingInside(gtx, &st.Click, image.Rect(side, top, dims.Size.X-side, top+segH), tabRadius(segH))
+	}
+	return dims
+}
+
+func (v *tabsView) tabFace(u *UI, gtx layout.Context, st *windowview.RowState, home areaHome, tab core.Tab, active bool, cut *bool) layout.Dimensions {
+	wt := home.worktree()
 	status := u.state.TabStatus(tab.ID)
 	titled, _ := tab.TitlePane()
 	hasAgent := titled.AgentID != ""
-	showClose := active || st.Click.Hovered() || st.Extra.Hovered()
+	showClose := active || st.Click.Hovered() || st.Extra.Hovered() || gtx.Source.Focused(&st.Extra)
 	preview := (tab.Kind() == core.PaneEditor || tab.Kind() == core.PaneLogs) && !tab.Active().Pinned
 	dirty := u.EditorTabDirty(tab)
 	return st.Click.Layout(gtx, kit.Labelled("tab:"+string(tab.ID), func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(theme.TabHeight) - 1
+		h := gtx.Dp(theme.HeadHeight)
+		if v.inHead {
+			h = gtx.Dp(theme.TabHeight)
+		}
 		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 		m := op.Record(gtx.Ops)
 		labelFont, labelColour := tabTitleFace(active, preview)
+		if active {
+			labelColour = kit.TabTitleInk(u.hasKeyboard(home.area))
+		}
+		if active {
+		}
 		dims := layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			padL := unit.Dp(10)
+			padR := gtx.Metric.PxToDp(gtx.Dp(padL) - tabCloseInkEnd(gtx, u.icons.Close))
+			return layout.Inset{Left: padL, Right: padR}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !v.inHead {
+							return layout.Dimensions{}
+						}
+						return u.tabRemEnvMark(gtx, wt, tab)
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabStayedMark(gtx, tab) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if u.remEnvSettingUp(tab) {
+							return kit.LabelledBox("tab-busy:"+string(tab.ID), u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall))(gtx)
+						}
 						if g, ok := u.tabGlyphFor(wt, tab); ok {
 							return glyphWidget("tab-icon:"+string(tab.ID), g, gtx.Dp(theme.IconInline))(gtx)
 						}
 						if !hasAgent && tab.ShellMark(gtx.Now) == core.ShellMarkBusy {
 							return kit.LabelledBox("tab-busy:"+string(tab.ID), u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall))(gtx)
 						}
-						return u.PulsedDotWidget(status, !hasAgent, u.tabPulse(tab.ID, status))(gtx)
+						faint := !hasAgent || u.state.RowFaint(u.state.AgentPtr(titled.ID))
+						ground := v.trackFill()
+						if active {
+							ground = kit.RaisedFill()
+							if u.hasKeyboard(home.area) {
+								ground = kit.KeyTabFill()
+							}
+						}
+						return u.tabTile(gtx, tab.ID, u.tabAgentKind(titled), ground, u.PulsedDotWidget(status, faint, u.tabPulse(tab.ID, status)))
 					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -541,54 +841,62 @@ func (v *tabsView) tabBox(u *UI, gtx layout.Context, st *windowview.RowState, wt
 						if u.rename.active(uiview.RenameTab, tab.ID) {
 							return u.rename.editor(u, gtx, "rename:"+string(tab.ID))
 						}
-						dims, short := labelCut(gtx, u.Label(labelFont, theme.TextSize, labelColour, u.shownTabTitle(wt, tab)))
-						*cut = short
-						return dims
+						words := u.Label(labelFont, theme.TextSize, labelColour, u.shownTabTitle(wt, tab))
+						return kit.OnXMiddleOf(gtx, words, gtx.Constraints.Max.Y, func(gtx layout.Context) layout.Dimensions {
+							dims, short := labelCut(gtx, words)
+							*cut = short
+							if !active {
+								heavy := words
+								heavy.Font, _ = tabTitleFace(true, preview)
+								dims.Size.X = max(dims.Size.X, min(labelWidth(gtx, heavy), gtx.Constraints.Max.X))
+							}
+							return dims
+						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabShellMark(gtx, tab) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TabAgentMark(gtx, tab) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabPanesMark(gtx, tab) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TabStartNote(gtx, tab) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabSilentEngineNote(gtx, tab) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TabMayBeDoneNote(gtx, tab) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabRollingMark(gtx, tab) }),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.tabSandboxMark(gtx, tab) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if v.inHead {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.tabRemEnvMark(gtx, wt, tab) })
+					}),
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return st.Extra.Layout(gtx, kit.Labelled("tab-close:"+string(tab.ID), func(gtx layout.Context) layout.Dimensions {
-							px := gtx.Dp(16)
-							gtx.Constraints = layout.Exact(image.Pt(px, px))
-							if dirty && !st.Extra.Hovered() {
-								return layout.Center.Layout(gtx, kit.LabelledBox("tab-dirty:"+string(tab.ID), func(gtx layout.Context) layout.Dimensions {
-									d := gtx.Dp(7)
-									kit.FillRoundRectAt(gtx, image.Rect(0, 0, d, d), theme.StatusColor(core.Working), d/2)
-									return layout.Dimensions{Size: image.Pt(d, d)}
-								}))
-							}
-							if !showClose {
-								return layout.Dimensions{Size: gtx.Constraints.Max}
-							}
-							colour := theme.TextDim
-							if st.Extra.Hovered() {
-								colour = theme.Text
-							}
-							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-								return kit.SmallIconColour(gtx, u.icons.Close, theme.IconChevron, colour)
-							})
-						}))
+						dims := u.Ringed(gtx, &st.Extra, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+							return v.tabCloseFace(u, gtx, st, tab, dirty, showClose)
+						})
+						if u.KeysHeld && active && u.tabsHaveKeys(home.area) {
+							u.HeldKey(gtx, "tab-close:"+string(tab.ID), keymap.CloseTab, dims.Size, kit.KeyOnCorner)
+						}
+						return dims
 					}),
 				)
 			})
 		})
 		content := m.Stop()
 		dims.Size.Y = h
+		quiet := !active && !st.Click.Hovered()
+		if quiet && v.prevQuiet {
+			lh := gtx.Dp(12)
+			kit.FillRectAt(gtx, image.Rect(0, (h-lh)/2, max(gtx.Dp(1)/2, 1), (h+lh)/2), theme.Mix(v.trackFill(), theme.Text, 0.16))
+		}
+		v.prevQuiet = quiet
 		switch {
 		case active:
-			kit.FillRectAt(gtx, image.Rect(0, 0, dims.Size.X, h+1), theme.Bg)
-			underline := theme.Accent
-			if u.focusArea != uiview.AreaPane {
-				underline = theme.TextFaint
+			fill := kit.RaisedFill()
+			if u.hasKeyboard(home.area) {
+				fill = kit.KeyTabFill()
 			}
-			kit.FillRectAt(gtx, image.Rect(0, h-1, dims.Size.X, h+1), underline)
+			tabFlat(gtx, dims.Size.X, h, fill)
 		case st.Click.Hovered():
-			kit.FillRectAt(gtx, image.Rect(0, 0, dims.Size.X, h), theme.Hover)
+			tabSegment(gtx, dims.Size.X, h, theme.Mix(v.trackFill(), theme.Text, 0.05))
 		}
 		st.MiddleSize = dims.Size
 		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
@@ -616,6 +924,13 @@ func labelCut(gtx layout.Context, l material.LabelStyle) (layout.Dimensions, boo
 	tl := widget.Label{Alignment: l.Alignment, MaxLines: l.MaxLines, Truncator: l.Truncator, WrapPolicy: l.WrapPolicy, LineHeight: l.LineHeight, LineHeightScale: l.LineHeightScale}
 	dims, info := tl.LayoutDetailed(gtx, l.Shaper, l.Font, l.TextSize, l.Text, colour)
 	return dims, info.Truncated > 0
+}
+
+func labelWidth(gtx layout.Context, l material.LabelStyle) int {
+	m := op.Record(gtx.Ops)
+	w := l.Layout(gtx).Size.X
+	m.Stop()
+	return w
 }
 
 func middleClicked(gtx layout.Context, st *windowview.RowState) bool {
@@ -658,49 +973,61 @@ type paneView struct {
 	press       int
 }
 
-func (v *paneView) pressTakesKeys(u *UI, gtx layout.Context) {
+func (v *paneView) pressTakesKeys(u *UI, gtx layout.Context, area uiview.FocusArea) {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &v.press, Kinds: pointer.Press})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press && !u.OverviewInside() {
-			u.focusArea = uiview.AreaPane
+			u.focusArea = area
 		}
 	}
 	event.Op(gtx.Ops, &v.press)
 }
 
-func (v *paneView) layout(u *UI) layout.Widget {
+func (v *paneView) layout(u *UI, a *tabArea) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		kit.Fill(gtx, theme.Bg)
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		v.pressTakesKeys(u, gtx)
+		h, hasHome := a.home(u)
+		area := uiview.AreaPane
+		if hasHome {
+			area = h.area
+		}
+		v.pressTakesKeys(u, gtx, area)
 		v.marked, v.markedFaint = "", false
-		tab, ok := u.state.ActiveTab()
+		var tab core.Tab
+		ok := false
+		if hasHome {
+			tab, ok = h.activeTab()
+		}
 		if !ok || len(tab.Panes) == 0 {
+			if a.window {
+				return layout.Dimensions{Size: gtx.Constraints.Max}
+			}
 			return v.layoutEmpty(u, gtx)
 		}
 		pane := tab.Active()
-		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR {
-			u.noteShownTab(tab.ID)
+		if pane.Kind == core.PaneDiff || pane.Kind == core.PanePR || pane.Kind == core.PaneUsage || pane.Kind == core.PanePerf {
+			a.autoFocusReading(u, gtx, h, tab)
 		}
 		if pane.Kind == core.PaneEditor {
-			wt, _ := u.state.ActiveWorktree()
-			u.autoFocusEditor(gtx, tab, pane)
-			return u.Code.Layout(&u.CodeView, gtx, wt, pane)
+			a.autoFocusEditor(u, gtx, h, tab, pane)
+			return u.Code.Layout(&u.CodeView, gtx, h.worktree(), pane)
 		}
 		if pane.Kind == core.PaneDiff {
-			wt, _ := u.state.ActiveWorktree()
+			wt := h.worktree()
 			return u.diff.Layout(&u.CodeView, gtx, wt, u.DiffTabSrc(wt))
 		}
 		if pane.Kind == core.PanePR {
-			wt, _ := u.state.ActiveWorktree()
-			return u.PrTab.Layout(&u.ShipView, gtx, wt, pane.PR)
+			return u.PrTab.Layout(&u.ShipView, gtx, h.worktree(), pane.PR)
 		}
 		if pane.Kind == core.PaneGitHub {
-			wt, _ := u.state.ActiveWorktree()
-			return u.ShipView.GitHub.Layout(&u.ShipView, gtx, wt, pane)
+			return u.ShipView.GitHub.Layout(&u.ShipView, gtx, h.worktree(), pane)
+		}
+		if pane.Kind == core.PaneRemEnv {
+			return u.layoutRemEnvTab(gtx, pane)
 		}
 		if pane.Kind == core.PaneSandboxes {
 			return layout.UniformInset(theme.Pad*2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -717,20 +1044,25 @@ func (v *paneView) layout(u *UI) layout.Widget {
 			return u.layoutUsageTab(gtx)
 		}
 		if pane.Kind == core.PanePushed {
-			wt, _ := u.state.ActiveWorktree()
-			return u.LayoutPushed(gtx, wt, tab, pane.Pushed)
+			return u.LayoutPushed(gtx, h.worktree(), tab, pane.Pushed)
 		}
 		if pane.Kind == core.PaneShip {
-			wt, _ := u.state.ActiveWorktree()
-			u.noteShownTab(tab.ID)
-			return u.LayoutShipTab(gtx, wt, tab)
+			if v, _, _, ok := u.ShipTabView(); ok && v != core.ShipViewTerminal {
+				a.autoFocusReading(u, gtx, h, tab)
+			} else {
+				a.noteShownTab(tab.ID)
+			}
+			return u.LayoutShipTab(gtx, h.worktree(), tab)
 		}
-		u.autoFocus(gtx, tab, pane)
-		return v.layoutPanes(u, gtx, tab)
+		a.autoFocus(u, gtx, h, tab, pane)
+		return v.layoutPanes(u, a, h, gtx, tab)
 	}
 }
 
 func (v *paneView) layoutEmpty(u *UI, gtx layout.Context) layout.Dimensions {
+	if dims, ok := u.layoutCreateList(gtx); ok {
+		return dims
+	}
 	wt, hasWorktree := u.state.ActiveWorktree()
 	if !hasWorktree && u.startShows() {
 		return u.layoutStartScreen(gtx)
@@ -764,17 +1096,17 @@ func (v *paneView) layoutEmpty(u *UI, gtx layout.Context) layout.Dimensions {
 	})
 }
 
-func (u *UI) autoFocus(gtx layout.Context, tab core.Tab, pane core.Pane) {
+func (a *tabArea) autoFocus(u *UI, gtx layout.Context, h areaHome, tab core.Tab, pane core.Pane) {
 	if u.Modal() != "" {
 		return
 	}
-	paneChanged := u.shownPane != pane.ID
-	u.shownPane = pane.ID
-	if !u.noteShownTab(tab.ID) && !paneChanged && !u.refocus {
+	paneChanged := a.shownPane != pane.ID
+	a.shownPane = pane.ID
+	if !a.noteShownTab(tab.ID) && !paneChanged && !a.refocus {
 		return
 	}
-	u.refocus = false
-	if u.focusArea != uiview.AreaPane {
+	a.refocus = false
+	if u.focusArea != h.area {
 		return
 	}
 	st := u.Term.State(pane.ID)
@@ -785,20 +1117,20 @@ func (u *UI) autoFocus(gtx layout.Context, tab core.Tab, pane core.Pane) {
 	gtx.Execute(key.FocusCmd{Tag: &st.Tag})
 }
 
-func (u *UI) autoFocusEditor(gtx layout.Context, tab core.Tab, pane core.Pane) {
+func (a *tabArea) autoFocusEditor(u *UI, gtx layout.Context, h areaHome, tab core.Tab, pane core.Pane) {
 	if u.Modal() != "" {
 		return
 	}
-	if !u.noteShownTab(tab.ID) && !u.refocus {
+	if !a.noteShownTab(tab.ID) && !a.refocus {
 		return
 	}
-	u.refocus = false
-	if u.focusArea != uiview.AreaPane {
+	a.refocus = false
+	if u.focusArea != h.area {
 		return
 	}
 	st := u.Code.State(pane.ID).Shown()
-	if wt, ok := u.state.ActiveWorktree(); ok && !u.keep.takeLeaveReveal() {
-		u.RevealFile(wt.ID, pane.Path)
+	if h.wt != nil && !u.keep.takeLeaveReveal() {
+		u.RevealFile(h.wt.ID, pane.Path)
 	}
 	if st.Find.Open {
 		st.Find.FocusQuery = true
@@ -807,14 +1139,31 @@ func (u *UI) autoFocusEditor(gtx layout.Context, tab core.Tab, pane core.Pane) {
 	gtx.Execute(key.FocusCmd{Tag: &st.Tag})
 }
 
-func (u *UI) noteShownTab(id core.ID) bool {
-	if u.focusedTab == id {
+func (a *tabArea) autoFocusReading(u *UI, gtx layout.Context, h areaHome, tab core.Tab) {
+	if !a.noteShownTab(tab.ID) && !a.refocus {
+		return
+	}
+	if u.Modal() != "" {
+		return
+	}
+	a.refocus = false
+	if u.focusArea != h.area {
+		return
+	}
+	gtx.Execute(key.FocusCmd{Tag: &u.rootTag})
+	if v, ok := u.diffHere(); ok && h.area == uiview.AreaPane {
+		v.Arrive()
+	}
+}
+
+func (a *tabArea) noteShownTab(id core.ID) bool {
+	if a.focusedTab == id {
 		return false
 	}
-	if u.focusedTab != "" {
-		u.previousTab = u.focusedTab
+	if a.focusedTab != "" {
+		a.previousTab = a.focusedTab
 	}
-	u.focusedTab = id
+	a.focusedTab = id
 	return true
 }
 
@@ -837,9 +1186,13 @@ func fileManagerName() string {
 }
 
 func (u *UI) FinderItem(wt core.Worktree, dir string) menus.MenuItem {
-	return menus.MenuItem{Id: "dir-open-finder", Label: "Open in " + fileManagerName(), Action: func() {
+	it := menus.MenuItem{Id: "dir-open-finder", Label: "Open in " + fileManagerName(), Action: func() {
 		u.sink.Push(core.OpenLink{Target: filepath.Join(wt.Path, dir), Kind: core.LinkURL})
 	}}
+	if why := u.state.OnRemEnvWhy(wt.Path); why != "" {
+		it.Disabled, it.Line, it.Action = true, why, nil
+	}
+	return it
 }
 
 func (u *UI) activeTabIn(wt core.Worktree) core.Tab {
@@ -883,6 +1236,62 @@ func fileDir(tab core.Tab) string {
 }
 
 func (u *UI) SelectTab(id core.ID) {
+	if h, _, ok := u.state.TabHomeOf(id); ok && h.IsWindow() {
+		u.goToTerminalTab(id)
+		return
+	}
 	u.focusArea = uiview.AreaPane
 	u.sink.Push(core.SelectTab{ID: id})
+}
+
+func tabCloseInkEnd(gtx layout.Context, close *widget.Icon) int {
+	box, glyph := gtx.Dp(tabCloseBox), gtx.Dp(theme.IconChevron)
+	in := box - glyph - (box-glyph)/2
+	_, ink := iconInkInset(close, glyph)
+	return in + int(math.Round(float64(ink)))
+}
+
+const tabCloseBox unit.Dp = 16
+
+func (v *tabsView) tabCloseFace(u *UI, gtx layout.Context, st *windowview.RowState, tab core.Tab, dirty, showClose bool) layout.Dimensions {
+	return st.Extra.Layout(gtx, kit.Labelled("tab-close:"+string(tab.ID), func(gtx layout.Context) layout.Dimensions {
+		px := gtx.Dp(tabCloseBox)
+		gtx.Constraints = layout.Exact(image.Pt(px, px))
+		if dirty && !st.Extra.Hovered() {
+			return layout.Center.Layout(gtx, kit.LabelledBox("tab-dirty:"+string(tab.ID), func(gtx layout.Context) layout.Dimensions {
+				d := gtx.Dp(7)
+				kit.FillRoundRectAt(gtx, image.Rect(0, 0, d, d), theme.StatusColor(core.Working), d/2)
+				return layout.Dimensions{Size: image.Pt(d, d)}
+			}))
+		}
+		if !showClose {
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		}
+		colour := theme.TextDim
+		if st.Extra.Hovered() {
+			colour = theme.Text
+		}
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.icons.Close, theme.IconChevron, colour)
+		})
+	}))
+}
+
+func init() {
+	asksheet.HeadIcon = func(gtx layout.Context, a *asksheet.Ask, side int) bool {
+		who := strings.ToLower(a.Title)
+		if strings.HasPrefix(who, "the concierge ") {
+			kit.FillRoundRectAt(gtx, image.Rect(0, 0, side, side), color.NRGBA{R: 0x14, G: 0x16, B: 0x1a, A: 0xff}, side*24/100)
+			in := side * 20 / 100
+			t := op.Offset(image.Pt(in, in)).Push(gtx.Ops)
+			kit.ConciergeMark(gtx, side-2*in, color.NRGBA{R: 0xf2, G: 0xf4, B: 0xf7, A: 0xff})
+			t.Pop()
+			return true
+		}
+		if kind, ok := askerKind(a.Title); ok {
+			agentTile(gtx, agentMarkOf(kind, ""), side)
+			return true
+		}
+		return drawBentoIcon(gtx, side)
+	}
 }

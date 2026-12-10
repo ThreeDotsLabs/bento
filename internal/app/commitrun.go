@@ -298,8 +298,11 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 		var failure core.Notice
 		why := func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ }
 		for _, p := range prepare {
+			if failure.Title != "" {
+				break
+			}
 			if err := p(dir); err != nil {
-				failure = core.Notice{Title: "Could not commit", Body: err.Error()}
+				failure = core.Notice{Title: "Could not commit", Body: sentenceCase(failWords(err))}
 				if f, ok := analytics.FailureOf(err); ok {
 					why = f.Count
 				}
@@ -321,7 +324,8 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 				if err := gitdiff.Stage(rd, r, sel); errors.As(err, &open) {
 					failure, kept = openNotice(open.What), nil
 				} else if err != nil {
-					failure = core.Notice{Title: "Could not stage the changes", Body: err.Error()}
+					failure = core.Notice{Title: "Could not stage the changes"}
+					gitFailed(&failure, failure.Title, "", err)
 				} else if kept != nil && kept.Staged(rd) != nil {
 					kept = nil
 				}
@@ -371,7 +375,7 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 			now := a.now()
 			defer a.refreshChanges(wt.ID)
 			if notBack != nil {
-				defer a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not put the index back", Body: "What was staged before this commit is no longer staged: " + notBack.Error()}})
+				defer a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not put the index back", Body: "What was staged before this commit is no longer staged. " + errSentence(notBack)}})
 			}
 			switch {
 			case failure.Title != "":
@@ -416,7 +420,6 @@ func (a *App) commitWith(now time.Time, ev core.CommitRequested, step gitdiff.Se
 }
 
 func commitFailure(res gitdiff.CommitResult, dir string, rewrote ...string) error {
-	last := lastGitLine(res.Output)
 	failed := func(err error) error {
 		return stepError{err: analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ }), output: res.Output}
 	}
@@ -427,25 +430,20 @@ func commitFailure(res gitdiff.CommitResult, dir string, rewrote ...string) erro
 		if free, ok := freeSpace(dir); ok {
 			left = byteWords(free)
 		}
-		return failed(fmt.Errorf("the disk is full (%s left where the worktree is): %s", left, last))
+		return failed(errors.New("The disk is full (" + left + " left where the worktree is). " + gitSaid(res.Output, res.Err)))
 	case errors.As(res.Err, &signing):
-		why := fmt.Errorf("signing the commit failed: %s", signingWords(res.Output))
+		why := errors.New(gitSentence("Signing the commit failed", res.Output, res.Err))
 		return stepError{err: analytics.WrapFailure(why, func(u *reportpb.Usage) { u.Shipping.CommitFailed.SigningFailed++ }), output: res.Output}
 	case res.Hook != "":
-		why := fmt.Errorf("the %s hook failed (exit %d)", res.Hook, res.HookCode)
-		if last != "" {
-			why = fmt.Errorf("the %s hook failed (exit %d): %s", res.Hook, res.HookCode, last)
-		}
+		why := errors.New(hookSentence(res.Hook, "the commit", res.HookCode, res.Output))
 		e := stepError{err: analytics.WrapFailure(why, func(u *reportpb.Usage) { u.Shipping.CommitFailed.HookRefused++ }), output: res.Output, noRetry: true, retryWhy: "the hook runs on the same files and fails the same way",
 			stageAgain: "fix what the hook says in your worktree, then the commit with the files as they are now, and the steps after it"}
 		if len(rewrote) > 0 {
 			e.facts = "the hook changed " + strings.Join(rewrote, ", ") + " on disk while it ran: the content the commit step pinned is older than the disk now"
 		}
 		return e
-	case res.Err != nil && last != "":
-		return failed(fmt.Errorf("git commit failed: %s", last))
 	case res.Err != nil:
-		return failed(res.Err)
+		return failed(errors.New(gitSentence("The commit did not go through", res.Output, res.Err)))
 	}
 	return analytics.NewFailure("the commit did not go through", func(u *reportpb.Usage) { u.Shipping.CommitFailed.Other++ })
 }
@@ -466,16 +464,6 @@ func hookRewrote(fsys files.FS, ctx context.Context, r git.Changes, dir string, 
 	}
 	slices.Sort(out)
 	return out
-}
-
-func signingWords(output string) string {
-	for _, l := range strings.Split(output, "\n") {
-		l = strings.TrimSpace(l)
-		if strings.HasPrefix(l, "error: ") {
-			return strings.TrimPrefix(l, "error: ")
-		}
-	}
-	return lastGitLine(output)
 }
 
 var freeSpace = func(dir string) (uint64, bool) {
@@ -526,28 +514,16 @@ func (a *App) committed(now time.Time, wtID core.ID, ev core.CommitRequested, fi
 	if ev.Amend {
 		title = "Amended the last commit"
 	}
-	a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: subject(ev.Message), Info: true, Until: now.Add(DoneNoticeFor)}})
+	n := core.Notice{Title: title, Body: subject(ev.Message), Info: true, Until: now.Add(DoneNoticeFor)}
+	if _, wt, ok := a.worktreeOf(wtID); ok && wt.Branch != "" {
+		n.Open, n.OpenLabel = core.RequestPush{WorktreeID: wtID}, "Push…"
+	}
+	a.apply(now, core.AddNotice{Notice: n})
+	a.readFreshness(wtID)
 }
 
 func (a *App) cancelCommit(wtID core.ID) {
 	if run, ok := a.commitRuns[wtID]; ok {
 		run.cancel()
 	}
-}
-
-func (a *App) openCommitOutput(now time.Time, ev core.CommitOutputRequested) {
-	f, err := a.Files.CreateTemp("", "bento-commit-output-*.txt")
-	if err == nil {
-		_, err = f.WriteString(ev.Output)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-	}
-	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not open the commit's output", Body: err.Error()}})
-		return
-	}
-	name := f.Name()
-	a.openTaskTab(now, core.NewTab{WorktreeID: ev.WorktreeID, Kind: core.PaneTask, Title: "git commit", Command: "cat " + shellQuoteApp(name) + "; rm -f " + shellQuoteApp(name)},
-		func(time.Time, func()) {}, nil)
 }

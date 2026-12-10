@@ -117,6 +117,8 @@ func (a *App) spaceWritten(e core.Event) (core.Space, bool) {
 		id = ev.SpaceID
 	case core.SpaceRunChanged:
 		id = ev.SpaceID
+	case core.SpaceLookChanged:
+		id = ev.SpaceID
 	case core.SpaceSettingRemoveRequested:
 		id = ev.SpaceID
 	case core.SpaceWorktreeSaveRequested:
@@ -262,6 +264,24 @@ func sideWords(key, text string) string {
 }
 
 func (a *App) undoChange(now time.Time, ch core.SettingsChange) {
+	if ch.By == core.SetByItself {
+		restore := a.actAs(changeBy{by: core.SetByUndo, undoes: ch.ID})
+		err := a.undoMovedByItself(now, ch)
+		restore()
+		if err != nil {
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't undo " + ch.Label, Body: errSentence(err)}})
+		}
+		return
+	}
+	if core.IsForwardKey(ch.Key) {
+		restore := a.actAs(changeBy{by: core.SetByUndo, undoes: ch.ID})
+		err := a.undoForward(ch)
+		restore()
+		if err != nil {
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't undo " + ch.Label, Body: errSentence(err)}})
+		}
+		return
+	}
 	cmd, err := a.undoCommand(now, ch)
 	if err == nil {
 		restore := a.actAs(changeBy{by: core.SetByUndo, undoes: ch.ID})
@@ -269,7 +289,7 @@ func (a *App) undoChange(now time.Time, ch core.SettingsChange) {
 		restore()
 	}
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't undo " + ch.Label, Body: err.Error() + "."}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't undo " + ch.Label, Body: errSentence(err)}})
 	}
 }
 

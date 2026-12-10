@@ -20,6 +20,16 @@ func undoLeft(until, now time.Time) string {
 
 func (u *UI) reopenClosedTab() {
 	tab, r, removed, ok := u.state.LastClosed()
+	if aside := u.state.SetAsideNow(u.now); len(aside) > 0 {
+		at := tab.At
+		if removed {
+			at = r.At
+		}
+		if !ok || aside[0].At.After(at) {
+			u.sink.Push(core.RestoreSetAside{ID: aside[0].ID})
+			return
+		}
+	}
 	switch {
 	case !ok:
 	case removed:

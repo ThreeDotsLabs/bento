@@ -32,6 +32,14 @@ var markIntro = []byte("\x1b]133;")
 
 type markScanner struct {
 	partial []byte
+	intro   []byte
+}
+
+func (m *markScanner) introOf() []byte {
+	if m.intro == nil {
+		return markIntro
+	}
+	return m.intro
 }
 
 func (m *markScanner) each(chunk []byte, out func([]byte), mark func([]byte)) {
@@ -40,10 +48,11 @@ func (m *markScanner) each(chunk []byte, out func([]byte), mark func([]byte)) {
 		buf = append(m.partial, chunk...)
 		m.partial = nil
 	}
+	intro := m.introOf()
 	for len(buf) > 0 {
-		i := bytes.Index(buf, markIntro)
+		i := bytes.Index(buf, intro)
 		if i < 0 {
-			keep := partialIntro(buf)
+			keep := partialIntro(buf, intro)
 			if len(buf)-keep > 0 {
 				out(buf[:len(buf)-keep])
 			}
@@ -53,7 +62,7 @@ func (m *markScanner) each(chunk []byte, out func([]byte), mark func([]byte)) {
 		if i > 0 {
 			out(buf[:i])
 		}
-		body := buf[i+len(markIntro):]
+		body := buf[i+len(intro):]
 		end, next := oscEnd(body)
 		if end < 0 {
 			if len(body) > markMax {
@@ -68,9 +77,9 @@ func (m *markScanner) each(chunk []byte, out func([]byte), mark func([]byte)) {
 	}
 }
 
-func partialIntro(b []byte) int {
-	for n := min(len(markIntro)-1, len(b)); n > 0; n-- {
-		if bytes.Equal(b[len(b)-n:], markIntro[:n]) {
+func partialIntro(b, intro []byte) int {
+	for n := min(len(intro)-1, len(b)); n > 0; n-- {
+		if bytes.Equal(b[len(b)-n:], intro[:n]) {
 			return n
 		}
 	}

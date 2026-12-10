@@ -13,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -255,7 +256,7 @@ func (v *PullsView) layoutCommits(u *ShipView, gtx layout.Context, wt core.Workt
 			return layout.Dimensions{}
 		}
 		return layout.Inset{Left: theme.Pad * 2, Bottom: theme.PadSmall}.Layout(gtx,
-			u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click a commit, ⇧-click a second for a range").Layout)
+			u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("Click a commit, ⇧-click a second for a range")).Layout)
 	}))
 	if !ok {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {

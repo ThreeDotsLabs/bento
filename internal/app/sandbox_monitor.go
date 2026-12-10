@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"time"
 
@@ -37,8 +38,9 @@ type containerWatch struct {
 }
 
 type engineWatch struct {
-	cancel  context.CancelFunc
-	latency atomic.Int64
+	cancel      context.CancelFunc
+	latency     atomic.Int64
+	silentSince atomic.Int64
 }
 
 func (a *App) watchContainers() {
@@ -67,9 +69,18 @@ func (a *App) watchContainers() {
 		w = &containerWatch{id: c.id, cancel: cancel}
 		m.containers[pane] = w
 		crash.Go("watching a container's memory", func() {
-			_ = mon.Stats(ctx, c.id, func(s sandbox.ContainerStats) {
-				w.latest.Store(&s)
-			})
+			wait := time.Second
+			for {
+				_ = mon.Stats(ctx, c.id, func(s sandbox.ContainerStats) {
+					w.latest.Store(&s)
+				})
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+				wait = min(2*wait, 30*time.Second)
+			}
 		})
 		a.watchEngine(c.engine, mon)
 	}
@@ -126,6 +137,9 @@ func (a *App) watchEngine(eng sandbox.Engine, mon sandbox.Monitor) {
 					a.post(func() { a.recordOOM(e.At, pane) })
 				}
 			})
+			if ctx.Err() == nil {
+				a.post(func() { a.engineStreamClosed(key) })
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(5 * time.Second):
@@ -136,9 +150,18 @@ func (a *App) watchEngine(eng sandbox.Engine, mon sandbox.Monitor) {
 		t := time.NewTicker(PerfPingEvery)
 		defer t.Stop()
 		for {
-			if d, err := mon.Ping(ctx); err == nil {
+			pctx, cancel := context.WithTimeout(ctx, engineCheckTimeout)
+			d, err := mon.Ping(pctx)
+			switch {
+			case err == nil:
 				w.latency.Store(int64(d))
+				w.silentSince.Store(0)
+			case errors.Is(err, context.DeadlineExceeded):
+				w.silentSince.CompareAndSwap(0, a.now().UnixNano())
+			default:
+				w.silentSince.Store(0)
 			}
+			cancel()
 			select {
 			case <-ctx.Done():
 				return
@@ -209,6 +232,15 @@ func (a *App) engineLatency() time.Duration {
 	for _, w := range a.perf.monitor.engines {
 		if d := w.latency.Load(); d > 0 {
 			return time.Duration(d)
+		}
+	}
+	return 0
+}
+
+func (a *App) engineSilentFor(now time.Time) time.Duration {
+	for _, w := range a.perf.monitor.engines {
+		if since := w.silentSince.Load(); since != 0 {
+			return max(now.Sub(time.Unix(0, since)), 0)
 		}
 	}
 	return 0

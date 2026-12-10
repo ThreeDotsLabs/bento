@@ -32,9 +32,10 @@ func (a *App) newSpaceSeen() newSpaceSeen {
 
 func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen newSpaceSeen) (core.NewSpaceFacts, error) {
 	repo, err := a.Worktrees.Inspect(dir)
+	missing := errors.Is(err, worktree.ErrMissing)
 	switch {
-	case errors.Is(err, worktree.ErrMissing):
-		return core.NewSpaceFacts{}, folderMissing(typed)
+	case missing:
+		repo = worktree.Repo{Root: dir}
 	case errors.Is(err, worktree.ErrNotFolder):
 		return core.NewSpaceFacts{}, folderIsFile(typed)
 	case err != nil:
@@ -44,11 +45,11 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 	if !seen.detected && seen.settings.DefaultType != core.SandboxNone {
 		det = a.sandboxDetect()(ctx)
 	}
-	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git}
+	f := core.NewSpaceFacts{Folder: dir, Root: repo.Root, Branch: repo.Branch, Git: repo.Git, Create: missing}
 	f.Sandbox = sandbox.NewSpaceSandbox(seen.settings, func(t core.SandboxType) bool {
 		return det.Runs(t, seen.settings.Engine)
 	})
-	if file, err := a.RepoSandbox(repo.Root); err == nil && file.HasSandbox {
+	if file, err := a.RepoSandbox(repo.Root); !missing && err == nil && file.HasSandbox {
 		f.Sandbox, f.ForProject = file.Sandbox, file.Shared
 	}
 	if f.Sandbox.On() && f.Sandbox.Network == core.NetUnset {
@@ -56,7 +57,7 @@ func (a *App) readNewSpaceFacts(ctx context.Context, typed, dir string, seen new
 			func(u *reportpb.Usage) { u.NewSpace.AddFailed.SandboxNetworkUnset++ })
 	}
 	f.Command = spaceconfig.DefaultAgent.Command
-	if cfg, err := filedConfig(a.Files, repo.Root); err == nil {
+	if cfg, err := filedConfig(a.Files, repo.Root); !missing && err == nil {
 		f.Command = cmp.Or(cfg.Agent.Command, f.Command)
 	}
 	return f, nil
@@ -91,6 +92,9 @@ func (a *App) addSpace(ctx context.Context, caller concierge.Caller, t concierge
 			core.UseParamPick: "folder:" + typed, core.UseParamPath: typed,
 			core.UseParamName: a.freeSpaceName(cmp.Or(strings.TrimSpace(args.Name), filepath.Base(dir)), ""), useParamNameFor: typed,
 			core.UseParamNewSpace: string(facts),
+		}
+		if f.Create {
+			p[core.UseParamCreate] = typed
 		}
 		row, serr := a.useRow(p)
 		if serr != nil {
@@ -155,12 +159,28 @@ func (a *App) addSpaceAt(it core.ApprovalItem, path, repo string, done func(core
 		a.writeNewSpaceAgent(sp.Path, func() { done(sp.ID, nil) })
 	}
 	if f, ok := it.NewSpaceFactsOf(dir); ok {
-		add(f)
+		if !f.Create {
+			add(f)
+			return
+		}
+		a.background(func() {
+			err := a.Files.MkdirAll(dir, 0o755)
+			a.post(func() {
+				if err != nil {
+					done("", fmt.Errorf("couldn't create %s: %w", path, err))
+					return
+				}
+				add(f)
+			})
+		})
 		return
 	}
 	seen := a.newSpaceSeen()
 	a.background(func() {
 		f, err := a.readNewSpaceFacts(context.Background(), path, dir, seen)
+		if err == nil && f.Create {
+			err = folderMissing(path)
+		}
 		a.post(func() {
 			if err != nil {
 				done("", err)

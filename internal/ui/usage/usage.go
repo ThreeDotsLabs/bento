@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,9 +58,8 @@ func (u *Usage) LayoutUsageView(v *UsageView, gtx layout.Context, narrow bool) l
 			u.OpenUsagePopup()
 		}
 	}
-	terminal := acc.ID == core.TerminalAccountID(core.AgentClaude)
 	dims := u.HoverArea(gtx, &v.tip, func(gtx layout.Context) layout.Dimensions {
-		if us.Snapshot.At.IsZero() {
+		if us.At.IsZero() {
 			text := u.usageProviderName() + " usage —"
 			if named {
 				text = acc.Name + " · " + u.State().AccountSummary(acc.ID, now)
@@ -82,8 +82,8 @@ func (u *Usage) LayoutUsageView(v *UsageView, gtx layout.Context, narrow bool) l
 				})
 			}))
 		}
-		if us.Stale(now) || us.Error != "" && terminal {
-			age := "· " + core.FormatAge(us.Snapshot.At, now)
+		if us.Stale(now) {
+			age := "· " + core.ReadingAge(us.At, now)
 			children = append(children, kit.Hspace(8), layout.Rigid(kit.Labelled("usage:stale", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)))
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
@@ -115,33 +115,18 @@ func (u *Usage) usageSegment(gtx layout.Context, lim core.UsageLimit, level core
 
 func UsageBar(gtx layout.Context, width unit.Dp, percent float64, fill color.NRGBA) layout.Dimensions {
 	size := image.Pt(gtx.Dp(width), gtx.Dp(usageBarHeight))
-	r := gtx.Dp(usageBarHeight) / 2
-	kit.FillRoundRect(gtx, size, theme.BorderLight, r)
-	if w := UsageFillWidth(size.X, size.Y, percent); w > 0 {
-		kit.FillRoundRect(gtx, image.Pt(w, size.Y), fill, r)
-	}
+	kit.MeterFace(gtx, size, float32(percent/100), fill)
 	return layout.Dimensions{Size: size}
 }
 
-func UsageFillWidth(track, height int, percent float64) int {
-	if percent <= 0 {
-		return 0
-	}
-	w := int(float64(track) * min(percent, 100) / 100)
-	return min(max(w, height), track)
-}
-
-func (u *Usage) usageTooltip(gtx layout.Context, us core.Usage, prefs core.UsagePrefs) layout.Dimensions {
+func (u *Usage) usageTooltip(gtx layout.Context, us core.UsageSnapshot, prefs core.UsagePrefs) layout.Dimensions {
 	now := gtx.Now
 	var children []layout.FlexChild
-	if us.Snapshot.At.IsZero() {
+	if us.At.IsZero() {
 		text := u.usageProviderName() + " usage has not been read yet."
-		if us.Error != "" {
-			text = us.Error
-		}
 		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout(gtx)
 	}
-	for i, lim := range us.Snapshot.Limits {
+	for i, lim := range us.Limits {
 		if i > 0 {
 			children = append(children, kit.Vspace(3))
 		}
@@ -161,26 +146,27 @@ func (u *Usage) usageTooltip(gtx layout.Context, us core.Usage, prefs core.Usage
 		}))
 	}
 	foot := []string{}
-	if us.Snapshot.Plan != "" {
-		foot = append(foot, us.Snapshot.Plan)
+	if us.Plan != "" {
+		foot = append(foot, us.Plan)
 	}
-	foot = append(foot, "as of "+core.FormatAge(us.Snapshot.At, now), "click for details")
+	foot = append(foot, core.ReadingAge(us.At, now), "click for details")
 	children = append(children, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(foot, " · ")).Layout))
-	if us.Error != "" {
-		children = append(children, kit.Vspace(2), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, us.Error).Layout))
-	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (u *Usage) OpenUsagePopup() {
+	u.PushCmd(core.LookAtLimits{})
 	if _, _, named := u.usageInView(); named {
+		u.asking = moveAsk{}
 		u.SetPopupList(uiview.PopupList{Kind: uiview.PopupUsage, Entries: u.usageAccountEntries(), Selected: -1})
 		return
 	}
 	var entries []uiview.SwitcherEntry
 	entries = append(entries, usageTabEntries...)
+	if acc, _, _ := u.usageInView(); acc.Agent.Name() == core.AgentCodex.Name() {
+		entries = append(entries, codexRefresh)
+	}
 	entries = append(entries,
-		uiview.SwitcherEntry{Id: "refresh", Label: "Refresh", Detail: "fetch now"},
 		uiview.SwitcherEntry{Id: "alerts", Label: "Alerts and Budgets…", Detail: "Settings › Usage"},
 	)
 	u.SetPopupList(uiview.PopupList{Kind: uiview.PopupUsage, Entries: entries})
@@ -210,6 +196,9 @@ func (u *Usage) LayoutUsagePopup(gtx layout.Context) {
 		}
 		switch e.Name {
 		case key.NameEscape:
+			if u.DropMoveAsk() {
+				continue
+			}
 			u.Escape()
 			return
 		case key.NameDownArrow:
@@ -223,17 +212,20 @@ func (u *Usage) LayoutUsagePopup(gtx layout.Context) {
 			}
 		}
 	}
+	clicked := -1
 	for i := range p.Entries {
 		for len(p.Clicks) <= i {
 			p.Clicks = append(p.Clicks, widget.Clickable{})
 		}
 		if p.Clicks[i].Clicked(gtx) {
-			p.Selected = i
-			u.activateUsagePopup()
-			if u.PopupList().Kind != uiview.PopupUsage {
-				return
-			}
-			break
+			clicked = i
+		}
+	}
+	if clicked >= 0 {
+		p.Selected = clicked
+		u.activateUsagePopup()
+		if u.PopupList().Kind != uiview.PopupUsage {
+			return
 		}
 	}
 	acc, us, named := u.usageInView()
@@ -277,6 +269,10 @@ func (u *Usage) activateUsagePopup() {
 		u.pickAccount(core.ID(acc))
 		return
 	}
+	if rowActionEntry(id) {
+		u.answerMove(id)
+		return
+	}
 	u.ClosePopup()
 	switch id {
 	case "open-usage":
@@ -301,7 +297,7 @@ func (u *Usage) activateUsagePopup() {
 	u.SetFocusArea(uiview.AreaPane)
 }
 
-func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usage, prefs core.UsagePrefs, named bool) layout.Dimensions {
+func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.UsageSnapshot, prefs core.UsagePrefs, named bool) layout.Dimensions {
 	terminal := acc.ID == core.TerminalAccountID(core.AgentClaude) || acc.ID == ""
 	now := gtx.Now
 	row := func(l, r layout.Widget) layout.FlexChild {
@@ -322,28 +318,22 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 	if named {
 		head = acc.Name
 	}
-	if us.Snapshot.Plan != "" {
-		head += " · " + us.Snapshot.Plan
+	if plan := u.State().PlanName(acc.ID); plan != "" {
+		head += " · " + plan
 	}
-	age := "never read"
-	if !us.Snapshot.At.IsZero() {
-		age = "as of " + core.FormatAge(us.Snapshot.At, now)
-	}
+	age := readingAgeWords(us.At, core.ReadingStale(us.At, now), u.State().AskingLimits(acc.ID), now)
 	children := []layout.FlexChild{
 		kit.Vspace(6),
 		row(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, head).Layout, u.Area("usage:age", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)),
 		kit.Vspace(4),
 	}
-	if us.Error != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Bottom: 4}.Layout(gtx, u.Area("usage:error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, us.Error).Layout))
-		}))
-	}
-	if us.Snapshot.At.IsZero() && us.Error == "" {
-		text := "Reading Claude Code's login from the Keychain… macOS may ask once."
-		if acc.Agent == core.AgentCodex && acc.Kind == core.AccountPlan {
+	if us.At.IsZero() {
+		text := u.State().NoReadingWords(acc) + ": its agents' answers bring one."
+		if acc.ID == core.OpencodeOwnSignIn {
+			text = "Reading OpenCode Go usage…"
+		} else if acc.Agent == core.AgentCodex && acc.Kind == core.AccountPlan {
 			text = "Reading Codex usage…"
-		} else if !terminal {
+		} else if !acc.SignsInItself() && !terminal {
 			text = u.State().AccountSummary(acc.ID, now) + ": its agents' status line reports its limits, or what they spent."
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -352,8 +342,9 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 			return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, u.Area("usage:account-note", l.Layout))
 		}))
 	}
-	for _, lim := range us.Snapshot.Limits {
-		lim := lim
+	for _, lim := range us.Limits {
+		past := !lim.ResetsAt.IsZero() && !now.Before(lim.ResetsAt)
+		lim := LiveLimit(lim, now)
 		level := prefs.Level(lim.Percent)
 		c := UsageColour(level)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -367,10 +358,18 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 					kit.Hspace(10),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(40)
+						if past {
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						}
 						return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, c, fmt.Sprintf("%d%%", int(lim.Percent))).Layout)
 					}),
 					kit.Hspace(10),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resets "+core.FormatReset(lim.ResetsAt, now)).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if past {
+							return u.Area("usage:reset-since:"+lim.Key(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reset since").Layout)(gtx)
+						}
+						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resets "+core.FormatReset(lim.ResetsAt, now)).Layout(gtx)
+					}),
 				)
 			})
 		}))
@@ -379,10 +378,12 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 	if terminal {
 		todayOf = core.TerminalAccountID(core.AgentClaude)
 	}
-	children = append(children, u.forecastLine(todayOf, us.Snapshot.Limits, now, layout.Inset{Left: 12, Right: 12, Top: 3, Bottom: 2}))
-	if today := u.State().AccountMeter(todayOf).Today.On(now).Words(); today != "" {
+	children = append(children, u.forecastLine(todayOf, us.Limits, now, layout.Inset{Left: 12, Right: 12, Top: 3, Bottom: 2}))
+	if today := DayWords(u.State(), u.State().AccountMeter(todayOf).Today.On(now)); today != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:today", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today).Layout))
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today)
+			l.MaxLines = 0
+			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:today", l.Layout))
 		}))
 	}
 	if tokens := u.State().AccountMeter(todayOf).TokenWords(); tokens != "" {
@@ -399,18 +400,6 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 2}.Layout(gtx, u.Area("usage:credits", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, credits.Words()).Layout))
 		}))
-	}
-	var surface []core.UsageRow
-	for _, r := range us.Snapshot.Breakdown {
-		if r.Percent > 0 {
-			surface = append(surface, r)
-		}
-	}
-	if len(surface) > 0 {
-		children = append(children, kit.Vspace(4), layout.Rigid(kit.Hline(theme.BorderLight)), section("This week by surface"))
-		for _, r := range surface {
-			children = append(children, row(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.Name).Layout, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d%%", int(r.Percent))).Layout))
-		}
 	}
 	accID := acc.ID
 	if terminal {
@@ -435,7 +424,7 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, where)
-							l.MaxLines = 1
+							l.MaxLines = 2
 							return l.Layout(gtx)
 						}),
 					)
@@ -456,7 +445,7 @@ func (u *Usage) usagePopupBody(gtx layout.Context, acc core.Account, us core.Usa
 			children = append(children, line(r.Label, r.Sub, c, indent, r.Part))
 		}
 	}
-	children = append(children, kit.Vspace(6))
+	children = append(children, u.limitsFootLine(), kit.Vspace(6))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
@@ -486,6 +475,14 @@ func (u *Usage) popupFrom(account core.ID, week core.UsageLimit, now time.Time) 
 }
 
 func (u *Usage) usageWhere(sh core.UsageShare) string {
+	where := u.usagePlace(sh)
+	if sh.RemEnv != "" {
+		where += " · " + RemEnvReportsWords(u.State(), sh.RemEnv)
+	}
+	return where
+}
+
+func (u *Usage) usagePlace(sh core.UsageShare) string {
 	sp, _ := u.State().Space(sh.SpaceID)
 	for _, wt := range sp.Worktrees {
 		if wt.ID == sh.WorktreeID {
@@ -498,6 +495,10 @@ func (u *Usage) usageWhere(sh core.UsageShare) string {
 const usageShareAmber = 25.0
 
 func (u *Usage) ShareLabel(id string, pct float64) layout.Widget {
+	return u.ShareLabelAt(id, pct, theme.TextSizeNote, kit.BadgeGlyph)
+}
+
+func (u *Usage) ShareLabelAt(id string, pct float64, size unit.Sp, glyph unit.Dp) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if pct < core.UsageShareNotable {
 			return layout.Dimensions{}
@@ -509,12 +510,12 @@ func (u *Usage) ShareLabel(id string, pct float64) layout.Widget {
 		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					px := gtx.Dp(kit.BadgeGlyph)
+					px := gtx.Dp(glyph)
 					u.Strokes.Glyph(gtx, kit.StrokeTrend, px, kit.BadgeStrokeWidth(px), c)
-					return layout.Dimensions{Size: image.Pt(px, px)}
+					return layout.Dimensions{Size: kit.GlyphSize(kit.StrokeTrend, px)}
 				}),
 				layout.Rigid(layout.Spacer{Width: 3}.Layout),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, c, sharePercent(pct)).Layout),
+				layout.Rigid(u.Label(theme.FontUI, size, c, sharePercent(pct)).Layout),
 			)
 		})(gtx)
 	}
@@ -527,7 +528,11 @@ const sharesSplit = "the account's reading, split by the tokens bento counted"
 const sharesSplitLine = "bento's count: the account's reading, split by tokens"
 
 func (u *Usage) AgentShareBox(gtx layout.Context, ag core.Agent) layout.Dimensions {
-	return u.shareBox(gtx, core.UsageByAgent, ag.ID, "used by this agent, by bento's count")
+	how := "used by this agent, by bento's count"
+	if u.State().AgentRemEnv(ag.ID) != "" {
+		how = "used by this agent"
+	}
+	return u.shareBox(gtx, core.UsageByAgent, ag.ID, how)
 }
 
 func (u *Usage) SpaceShare(gtx layout.Context, sp core.Space, share float64) layout.Dimensions {
@@ -550,6 +555,17 @@ func (u *Usage) shareBox(gtx layout.Context, by core.UsageBy, id core.ID, how st
 	}
 	head := sharePercent(sh.Percent) + " of this week's " + limit + " limit"
 	lines := []string{how, sharesSplit, fmt.Sprintf("%s limit: %d%% used in all · resets %s", limit, int(sh.Limit.Percent+0.5), core.FormatReset(sh.Limit.ResetsAt, u.Now()))}
+	if here := u.State().WeeklyShareHere(by, id, u.Now()); len(sh.RemEnvs) > 0 && (here.AccountID != sh.AccountID || sh.Percent-here.Percent >= 0.5) {
+		part := sh.Percent
+		if here.AccountID == sh.AccountID {
+			part -= here.Percent
+		}
+		if by != core.UsageBySpace && len(sh.RemEnvs) == 1 && sh.Percent-part < 0.5 {
+			lines = append(lines, upperFirst(onRemEnvWords(u.State(), sh.RemEnvs[0])))
+		} else {
+			lines = append(lines, inItLine(u.State(), part, sh.RemEnvs))
+		}
+	}
 	for _, other := range u.State().WeeklyShares(by, id, u.Now()) {
 		if other.AccountID == sh.AccountID && other.Limit.Key() == sh.Limit.Key() {
 			continue
@@ -564,6 +580,7 @@ func (u *Usage) shareBox(gtx layout.Context, by core.UsageBy, id core.ID, how st
 				line += " on " + a.Name
 			}
 		}
+		line += shareMark(u.State(), by, other.RemEnvs)
 		lines = append(lines, line)
 	}
 	if by == core.UsageByAgent {
@@ -603,6 +620,36 @@ func (u *Usage) shareLine(by core.UsageBy, id core.ID) string {
 	return "This week: " + strings.Join(parts, " · ")
 }
 
+func (u *Usage) shareRemEnvLine(by core.UsageBy, id core.ID) string {
+	var remEnvs []core.ID
+	for _, sh := range u.State().WeeklyShares(by, id, u.Now()) {
+		for _, h := range sh.RemEnvs {
+			if !slices.Contains(remEnvs, h) {
+				remEnvs = append(remEnvs, h)
+			}
+		}
+	}
+	switch {
+	case len(remEnvs) == 0:
+		return ""
+	case by != core.UsageBySpace && len(remEnvs) == 1:
+		return onRemEnvWords(u.State(), remEnvs[0])
+	}
+	return upperFirst(RemEnvsSumWords(u.State(), remEnvs))
+}
+
+func inItLine(s *core.State, pct float64, remEnvs []core.ID) string {
+	where := "in a remote environment, as it reports it"
+	switch len(remEnvs) {
+	case 1:
+		where = "on " + hostName(s, remEnvs[0]) + ", " + RemEnvReportsWords(s, remEnvs[0])
+	case 0:
+	default:
+		where = fmt.Sprintf("in %d remote environments, as each reports it", len(remEnvs))
+	}
+	return fmt.Sprintf("In it: ~%d%% by agents %s", int(pct+0.5), where)
+}
+
 func (u *Usage) AgentTooltip(gtx layout.Context, ag core.Agent, title, where string) layout.Dimensions {
 	lines := []kit.TipLine{
 		{Text: title, C: theme.Text},
@@ -611,6 +658,9 @@ func (u *Usage) AgentTooltip(gtx layout.Context, ag core.Agent, title, where str
 		lines = append(lines, kit.TipLine{Text: where, C: theme.TextDim})
 	}
 	lines = append(lines, kit.TipLine{Text: u.shareLine(core.UsageByAgent, ag.ID), C: theme.TextDim})
+	if mark := u.shareRemEnvLine(core.UsageByAgent, ag.ID); mark != "" {
+		lines = append(lines, kit.TipLine{Text: mark, C: theme.TextDim})
+	}
 	if ag.CostKnown || ag.Cost > 0 {
 		cost := fmt.Sprintf("Session cost $%.2f at list price", ag.Cost)
 		if ag.APIDuration > 0 {
@@ -627,6 +677,9 @@ func (u *Usage) WorktreeTooltip(gtx layout.Context, sp core.Space, wt core.Workt
 	lines := []line{
 		{Text: sp.Name + " / " + wt.DisplayName(), C: theme.Text},
 		{Text: u.shareLine(core.UsageByWorktree, wt.ID), C: theme.TextDim},
+	}
+	if mark := u.shareRemEnvLine(core.UsageByWorktree, wt.ID); mark != "" {
+		lines = append(lines, line{Text: mark, C: theme.TextDim})
 	}
 	closed, closedShare := 0, 0.0
 	top := u.State().WeeklyShare(core.UsageByWorktree, wt.ID, u.Now())

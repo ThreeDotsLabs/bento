@@ -198,3 +198,22 @@ func agentKind(command string) string {
 	}
 	return kind
 }
+
+func toolUpdatesChange(r Row, old, new string) Direction {
+	rank := func(t string) int {
+		switch word(r, t) {
+		case core.ToolUpdatesAfterWait:
+			return 1
+		case core.ToolUpdatesAtOnce:
+			return 2
+		}
+		return 0
+	}
+	switch a, b := rank(old), rank(new); {
+	case b > a:
+		return Looser
+	case b < a:
+		return Tighter
+	}
+	return Neutral
+}

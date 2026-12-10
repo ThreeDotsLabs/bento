@@ -6,10 +6,11 @@ import (
 )
 
 type FileHost struct {
-	Area   FocusArea
-	Sel    *string
-	Indent unit.Dp
-	Key    string
+	Area       FocusArea
+	Sel        *string
+	Indent     unit.Dp
+	Key        string
+	ChevronEnd bool
 }
 
 type FileTree struct {

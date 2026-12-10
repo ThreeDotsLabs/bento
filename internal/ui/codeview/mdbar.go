@@ -11,7 +11,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -36,7 +35,7 @@ const (
 
 type mdToolbar struct {
 	views [3]widget.Clickable
-	wrap  widget.Clickable
+	wrap  kit.ActionClick
 
 	face             widget.Clickable
 	faceMenu         menus.Menu
@@ -183,7 +182,7 @@ type mdBar struct {
 }
 
 func (v *EditorPane) layoutMDBar(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
-	if !core.RendersPath(st.Path) {
+	if !core.IsMarkdownPath(st.Path) {
 		return layout.Dimensions{}
 	}
 	tb := &st.toolbar
@@ -201,6 +200,7 @@ func (v *EditorPane) layoutMDBar(u *CodeView, gtx layout.Context, st *EditorStat
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(mdBarHeight))
 	kit.FillRect(gtx, size, theme.Bg)
 	kit.FillRectAt(gtx, image.Rect(0, size.Y-1, size.X, size.Y), theme.Border)
+	gtx = kit.OnPane(gtx)
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 	kit.SemanticArea(gtx, "editor:md-bar")
 
@@ -254,7 +254,7 @@ func (b *mdBar) clicks(u *CodeView, gtx layout.Context) {
 		}
 	}
 	if tb.wrap.Clicked(gtx) {
-		u.CountAction(keymap.EditorSoftWrap, analytics.Click)
+		u.ShareClick(keymap.EditorSoftWrap)
 		u.toggleEditorWrap(b.st)
 	}
 	if tb.smaller.Clicked(gtx) {
@@ -435,7 +435,7 @@ func (b *mdBar) auto(u *CodeView, gtx layout.Context) layout.Dimensions {
 func (b *mdBar) widthSegments(u *CodeView, gtx layout.Context) layout.Dimensions {
 	tb := b.tb
 	return u.barTip(gtx, "md-width", "Line width", "", kit.TipBelow, false, func(gtx layout.Context) layout.Dimensions {
-		return u.SegmentedSmall(gtx, "editor:md-width", tb.widthBtns[:], uiview.MdWidthNames, core.MDWidths, b.widthOn)
+		return u.SegmentedBar(gtx, "editor:md-width", tb.widthBtns[:], uiview.MdWidthNames, core.MDWidths, b.widthOn)
 	})
 }
 
@@ -525,7 +525,7 @@ func (b *mdBar) views(u *CodeView, gtx layout.Context) layout.Dimensions {
 	if b.view != core.MDRendered {
 		children[0] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ActionTip(gtx, "tip:md-wrap", "Soft-Wrap Lines (this tab)", keymap.EditorSoftWrap, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &tb.wrap, "editor:md-wrap", u.Icons().Wrap, u.editorWraps(b.st), 24)
+				return u.IconButton(gtx, u.For(&tb.wrap, keymap.EditorSoftWrap), "editor:md-wrap", u.Icons().Wrap, u.editorWraps(b.st), 24)
 			})
 		})
 		children[1] = kit.Hspace(theme.Pad)

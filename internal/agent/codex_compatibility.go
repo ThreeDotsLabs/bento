@@ -2,8 +2,11 @@ package agent
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
+
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type UnsupportedCodexCapability struct {
@@ -13,9 +16,9 @@ type UnsupportedCodexCapability struct {
 }
 
 func (e *UnsupportedCodexCapability) Error() string {
-	message := "Installed Codex cannot " + e.Feature + "."
+	message := "This Codex can't " + e.Feature + "."
 	if e.Method != "" {
-		message += " Update Codex to a version supporting " + e.Method + " before using this feature."
+		message += " Update Codex, then Retry."
 	}
 	if e.Reason != "" {
 		message += " " + e.Reason
@@ -53,17 +56,19 @@ type codexDiagnostics struct {
 	data []byte
 }
 
+const maxDiagnostics = 16 << 10
+
 func (d *codexDiagnostics) Write(p []byte) (int, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	n := len(p)
-	if len(d.data) < 8192 {
-		take := min(len(p), 8192-len(d.data))
-		d.data = append(d.data, p[:take]...)
+	d.data = append(d.data, p...)
+	if over := len(d.data) - maxDiagnostics; over > 0 {
+		d.data = append(d.data[:0], d.data[over:]...)
 	}
-	return n, nil
+	return len(p), nil
 }
-func (d *codexDiagnostics) summary(env []string) string {
+
+func (d *codexDiagnostics) output(env []string) string {
 	d.mu.Lock()
 	text := string(d.data)
 	d.mu.Unlock()
@@ -73,19 +78,51 @@ func (d *codexDiagnostics) summary(env []string) string {
 			text = strings.ReplaceAll(text, value, Masked)
 		}
 	}
-	for line := range strings.SplitSeq(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "WARNING: proceeding,") {
-			continue
-		}
-		return firstLine(maskText(line))
-	}
-	return ""
+	return maskText(text)
 }
+
+func (d *codexDiagnostics) failed(name, program string, err error, env []string) *StartFailed {
+	out := d.output(env)
+	return &StartFailed{Name: name, Program: program, Said: said.Why(out), Output: out, Err: err, Update: tooOld.MatchString(out)}
+}
+
 func (d *codexDiagnostics) exited(err error, env []string) error {
-	detail := d.summary(env)
-	if detail != "" {
-		detail = " " + detail
+	if notFoundExit(err) {
+		return fmt.Errorf("%w: %v", ErrNotInstalled, err)
 	}
-	return fmt.Errorf("Codex ended before opening its session connection (%v). Integrated sessions require app-server Unix WebSocket and native --remote support; update Codex if these are unavailable.%s", err, detail)
+	return d.failed("Codex", "codex", err, env)
+}
+
+var tooOld = regexp.MustCompile(`(?m)^error: (unexpected argument '--listen'|unrecognized subcommand 'app-server')`)
+
+type StartFailed struct {
+	Name, Program string
+	Said          string
+	Output        string
+	Err           error
+	Update        bool
+}
+
+func (e *StartFailed) Error() string {
+	s := e.Name + " didn't start"
+	if e.Update {
+		s += ": this " + e.Name + " is older than bento needs. Update " + e.Name + ", then Try Again"
+	}
+	if e.Said != "" {
+		return s + ". " + e.Program + " said: " + e.Said
+	}
+	if e.Err == nil {
+		return s + "."
+	}
+	return s + ". " + EndedWords(e.Program, e.Err)
+}
+
+func (e *StartFailed) Unwrap() error { return e.Err }
+
+func EndedWords(program string, err error) string {
+	w := said.Of(err)
+	if rest, ok := strings.CutPrefix(w, "it "); ok {
+		return program + " " + rest + " and said nothing."
+	}
+	return program + " said nothing (" + strings.TrimSuffix(w, ".") + ")."
 }

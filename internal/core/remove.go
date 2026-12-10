@@ -21,8 +21,11 @@ const (
 )
 
 type RemoveWorktrees struct {
-	IDs                          []ID
-	Force, DeleteBranch, NoHooks bool
+	IDs                   []ID
+	DeleteBranch, NoHooks bool
+	Undoable              bool
+	FromBentoOnly         bool
+	By                    string
 }
 
 type CloseRemovedTabs struct {
@@ -35,19 +38,33 @@ type FinishRemoval struct {
 	ID      ID
 	Removed bool
 	Keep    bool
+	Partly  string
 }
 
 type CancelRemoval struct{ SpaceID ID }
 
 type RemoveInTerminal struct {
-	ID                  ID
-	Force, DeleteBranch bool
+	ID           ID
+	DeleteBranch bool
+	HandOver     bool
+	NoHooks      bool
 }
 
 type DeleteBranch struct {
-	SpaceID ID
-	Branch  string
+	SpaceID    ID
+	Branch     string
+	Repo       string
+	WorktreeID ID
+	RemEnv     ID
+	From       DeleteFrom
 }
+
+type DeleteFrom string
+
+const (
+	FromButton  DeleteFrom = "button"
+	FromBalloon DeleteFrom = "balloon"
+)
 
 type ShowChanges struct{ WorktreeID ID }
 
@@ -67,7 +84,12 @@ type WorktreeRemoveRequested struct {
 	Force, DeleteBranch, NoHooks bool
 	Undoable, Merged, Confirmed  bool
 	By                           string
+	Copies                       ID
 	OrClose                      ID
+	Quiet                        bool
+	Answered                     ID
+	Shown                        *RemoveAsk
+	Unlocks                      bool
 }
 
 type WorktreeTabsClosed struct {
@@ -78,13 +100,18 @@ type WorktreeTabsClosed struct {
 type RemovalCancelRequested struct{ SpaceID ID }
 
 type RemoveInTerminalRequested struct {
-	ID                  ID
-	Force, DeleteBranch bool
+	ID           ID
+	DeleteBranch bool
+	NoHooks      bool
 }
 
 type BranchDeleteRequested struct {
-	SpaceID ID
-	Branch  string
+	SpaceID    ID
+	Branch     string
+	Repo       string
+	WorktreeID ID
+	RemEnv     ID
+	From       DeleteFrom
 }
 
 func (WorktreeRemoveRequested) isEvent()   {}
@@ -119,7 +146,7 @@ func (a *applier) applyRemove(cmd Command) error {
 	case RemoveWorktrees:
 		started := false
 		for _, id := range c.IDs {
-			err := a.removeWorktree(RemoveWorktree{ID: id, Force: c.Force, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, KeepDefaults: true})
+			err := a.removeWorktree(RemoveWorktree{ID: id, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, KeepDefaults: true, Undoable: c.Undoable, FromBentoOnly: c.FromBentoOnly, By: c.By})
 			started = started || err == nil
 		}
 		if !started {
@@ -144,8 +171,14 @@ func (a *applier) applyRemove(cmd Command) error {
 		if sp.Worktrees[0].ID == c.ID {
 			return ValidationError{"the main checkout cannot be removed"}
 		}
+		if err := a.s.moveHoldsRefused(c.ID); err != nil {
+			return err
+		}
+		if wt.Removing && !c.HandOver {
+			return ValidationError{"a removal of " + wt.DisplayName() + " is running: wait for its balloon"}
+		}
 		wt.Removing = true
-		a.emit(RemoveInTerminalRequested{ID: c.ID, Force: c.Force, DeleteBranch: c.DeleteBranch})
+		a.emit(RemoveInTerminalRequested{ID: c.ID, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks})
 		return nil
 	case DeleteBranch:
 		if a.s.space(c.SpaceID) == nil {
@@ -154,7 +187,7 @@ func (a *applier) applyRemove(cmd Command) error {
 		if c.Branch == "" {
 			return ValidationError{"no branch to delete"}
 		}
-		a.emit(BranchDeleteRequested{SpaceID: c.SpaceID, Branch: c.Branch})
+		a.emit(BranchDeleteRequested{SpaceID: c.SpaceID, Branch: c.Branch, Repo: c.Repo, WorktreeID: c.WorktreeID, RemEnv: c.RemEnv, From: c.From})
 		return nil
 	case ShowChanges:
 		return ValidationError{"show changes is run by the view"}
@@ -179,11 +212,15 @@ func (a *applier) removeWorktree(c RemoveWorktree) error {
 	if wt.Gone {
 		return ValidationError{goneWhy + "; close its tabs instead"}
 	}
+	if err := a.s.moveHoldsRefused(c.ID); err != nil {
+		return err
+	}
 	if sp.Worktrees[0].ID == c.ID && len(sp.Worktrees) > 1 {
 		return ValidationError{"the main checkout cannot be removed; close the space instead"}
 	}
 	staying := 0
-	for _, w := range sp.Worktrees {
+	for i := range sp.Worktrees {
+		w := &sp.Worktrees[i]
 		if w.ID != c.ID && !w.Removing {
 			staying++
 		}
@@ -191,9 +228,23 @@ func (a *applier) removeWorktree(c RemoveWorktree) error {
 	if staying == 0 {
 		return ValidationError{"cannot remove the last worktree of a space; close the space instead"}
 	}
+	if c.FromBentoOnly {
+		return a.removeFromBento(sp, wt, strings.TrimSpace(c.By))
+	}
+	if a.s.RemEnvGone(*wt) {
+		return ValidationError{a.s.RemEnvLeftName(*wt) + " is no longer in Bento, so nothing can reach " + wt.DisplayName() + ": Remove From Bento takes it out of the list"}
+	}
+	if c.Force {
+		shown, ok := a.s.removeAsked[c.Answered]
+		if c.Answered == "" || !ok || shown.WorktreeID != c.ID || !a.s.removeAskShown[c.Answered] {
+			return ValidationError{"a removal that loses work goes only as the answer to its question"}
+		}
+		a.endRemoveAsk(c.Answered)
+		c.shown = &shown
+	}
 	wt.Removing = true
 	wt.RemoveOnMerge = nil
-	a.emit(WorktreeRemoveRequested{ID: c.ID, SpaceID: sp.ID, Force: c.Force, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, Undoable: c.Undoable && !c.Force, Merged: c.Merged, Confirmed: c.Confirmed, By: strings.TrimSpace(c.By), OrClose: c.OrClose})
+	a.emit(WorktreeRemoveRequested{ID: c.ID, SpaceID: sp.ID, Force: c.Force, DeleteBranch: c.DeleteBranch, NoHooks: c.NoHooks, Undoable: c.Undoable && !c.Force, Merged: c.Merged, Confirmed: c.Confirmed, By: strings.TrimSpace(c.By), Copies: c.Copies, OrClose: c.OrClose, Quiet: c.Quiet, Answered: c.Answered, Shown: c.shown, Unlocks: c.Unlocks})
 	var opts RemoveWorktreeOptions
 	if c.Remember {
 		opts = RemoveWorktreeOptions{DeleteBranch: c.DeleteBranch, Remember: true}
@@ -213,11 +264,11 @@ func (a *applier) closeRemovedTabs(c CloseRemovedTabs) error {
 	if !wt.Removing {
 		return ValidationError{"the worktree is not being removed"}
 	}
-	if c.Keep {
-		a.keepRemoved(sp, wt, c.By)
-	}
-	for _, t := range wt.Tabs {
-		for _, p := range t.Panes {
+	a.keepRemoved(sp, wt, c.By)
+	for i := range wt.Tabs {
+		t := &wt.Tabs[i]
+		for i := range t.Panes {
+			p := &t.Panes[i]
 			a.withdraw(p.ID, "its worktree was removed", a.now, false)
 		}
 	}
@@ -262,6 +313,10 @@ func (a *applier) finishRemoval(c FinishRemoval) error {
 	}
 	if !c.Removed {
 		wt.Removing = false
+		startLeftFailed(wt)
+		if c.Partly != "" {
+			wt.PartlyRemoved, wt.Gone = c.Partly, false
+		}
 		a.giveBackTabs(sp, wt)
 		a.emit(SettingsChanged{})
 		return nil

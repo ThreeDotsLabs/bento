@@ -9,11 +9,11 @@ import (
 )
 
 func (a *App) blockedInSandbox(now time.Time, ev agent.Event) {
-	if _, ok := a.sbx.containers[ev.PaneID]; !ok {
+	_, wt, p, ok := a.State.Pane(ev.PaneID)
+	if !ok {
 		return
 	}
-	_, _, p, ok := a.State.Pane(ev.PaneID)
-	if !ok {
+	if _, mine := a.sbx.containers[ev.PaneID]; !mine && wt.RemEnv == "" {
 		return
 	}
 	var got []core.BlockedAttempt

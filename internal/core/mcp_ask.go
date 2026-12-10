@@ -21,6 +21,11 @@ type MCPAsk struct {
 	At                 time.Time
 	Answered           string
 	Until              time.Time
+	AgentsOwn          bool
+	Port, MacPort      int
+	Program, Was       string
+	Taken              int
+	Last               bool
 }
 
 type MCPArg struct {
@@ -29,13 +34,20 @@ type MCPArg struct {
 }
 
 const (
-	BentoServer      = "bento"
-	ReadTerminalTool = "read_terminal"
+	BentoServer            = "bento"
+	ReadTerminalTool       = "read_terminal"
+	ReadTerminalWindowTool = "read_terminal_window"
 )
 
 func readsTerminal(server, tool string) bool {
-	return server == BentoServer && tool == ReadTerminalTool
+	return server == BentoServer && (tool == ReadTerminalTool || tool == ReadTerminalWindowTool)
 }
+
+func readsWindow(server, tool string) bool {
+	return server == BentoServer && tool == ReadTerminalWindowTool
+}
+
+const TerminalWindowWhy = "the Terminal window belongs to no space: its reads are allowed once, or until you close the asking tab"
 
 const MCPAskAnsweredFor = 3 * time.Second
 
@@ -51,9 +63,11 @@ type MCPAskedTool struct {
 type AskMCPCall struct{ Ask MCPAsk }
 
 type AnswerMCPAsk struct {
-	ID    ID
-	Allow bool
-	At    time.Time
+	ID      ID
+	Allow   bool
+	Scope   GrantScope
+	MacPort int
+	At      time.Time
 }
 
 type EndMCPAsks struct {
@@ -65,9 +79,11 @@ type EndMCPAsks struct {
 }
 
 type MCPAskAnswered struct {
-	ID    ID
-	Allow bool
-	Ended bool
+	ID      ID
+	Allow   bool
+	Ended   bool
+	Scope   GrantScope
+	MacPort int
 }
 
 func (AskMCPCall) isCommand()   {}
@@ -152,13 +168,19 @@ func (a *applier) applyMCPAsk(cmd Command) error {
 		if x.Answered != "" {
 			return ValidationError{x.Answered}
 		}
+		if from := a.s.WaitsFor(AskRef{Kind: AskClaude, ID: x.ID}); from != "" {
+			return ValidationError{WaitsWhy(from)}
+		}
+		if _, _, p, ok := a.s.Pane(x.Caller); ok && p.JoinedFrom != "" && c.Allow {
+			return ValidationError{JoinedWhy(p.JoinedFrom)}
+		}
 		a.s.MCP.Asks = slices.Delete(a.s.MCP.Asks, i, i+1)
 		if c.Allow {
 			a.countAsked(x, 0, 1)
 			a.countAllow(x.Caller, allowKey(x.Server, x.Tool))
 		}
 		a.emit(MCPChanged{})
-		a.emit(MCPAskAnswered{ID: x.ID, Allow: c.Allow})
+		a.emit(MCPAskAnswered{ID: x.ID, Allow: c.Allow, Scope: c.Scope, MacPort: c.MacPort})
 		return nil
 	case EndMCPAsks:
 		if !c.InTerminal {

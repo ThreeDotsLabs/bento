@@ -287,7 +287,7 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 					})
 				}))
 			case b.Chord:
-				short := card.ShortActionLabel()
+				short := u.LiveCard(card).ShortActionLabel()
 				if c.Batch > 0 {
 					short = ""
 				}
@@ -311,6 +311,11 @@ func (u *ShipView) shipFooter(gtx layout.Context, c *ShipCtx) layout.Dimensions 
 		for _, it := range card.Items {
 			if it.Result == core.ResultRunning {
 				s = uiview.ShipRunning(it)
+				if p, ok := u.State().RowNow(card, it); ok {
+					if said := p.Said(gtx.Now); said != "" {
+						s = said
+					}
+				}
 			}
 		}
 		children = []layout.FlexChild{

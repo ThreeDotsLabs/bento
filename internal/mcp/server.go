@@ -24,6 +24,7 @@ const (
 	FromUser    Source = "user"
 	FromLocal   Source = "local"
 	FromBento   Source = "bento"
+	FromSandbox Source = "sandbox"
 )
 
 type Server struct {
@@ -35,6 +36,7 @@ type Server struct {
 	Command   string
 	Args      []string
 	Env       map[string]string
+	OAuth     *App
 }
 
 func (s Server) Remote() bool { return s.Transport == HTTP || s.Transport == SSE }
@@ -94,6 +96,11 @@ type definition struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
+	OAuth   *struct {
+		ClientID     string `json:"clientId"`
+		ClientSecret string `json:"clientSecret"`
+		CallbackPort int    `json:"callbackPort"`
+	} `json:"oauth"`
 }
 
 func ParseServers(raw json.RawMessage, src Source) []Server {
@@ -108,6 +115,12 @@ func ParseServers(raw json.RawMessage, src Source) []Server {
 			continue
 		}
 		s := Server{Name: name, Source: src, URL: d.URL, Headers: d.Headers, Command: d.Command, Args: d.Args, Env: d.Env}
+		if d.OAuth != nil && strings.TrimSpace(d.OAuth.ClientID) != "" {
+			s.OAuth = &App{ClientID: strings.TrimSpace(d.OAuth.ClientID), Secret: d.OAuth.ClientSecret, Port: d.OAuth.CallbackPort, From: AppFromConfig}
+			if src == FromSandbox {
+				s.OAuth.From = AppFromSandbox
+			}
+		}
 		switch strings.ToLower(d.Type) {
 		case "http", "streamable-http", "streamable_http":
 			s.Transport = HTTP

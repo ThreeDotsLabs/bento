@@ -12,6 +12,7 @@ import (
 
 	"gioui.org/f32"
 	"gioui.org/io/clipboard"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
@@ -46,14 +47,21 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 		if !ok {
 			break
 		}
+		if sendsHintAway(ev) {
+			st.hint = nil
+		}
 		switch e := ev.(type) {
 		case key.FocusEvent:
 			st.Focused = e.Focus
 			if e.Focus {
 				u.SetFocusArea(uiview.AreaPane)
 			}
+		case key.PreeditEvent:
+			st.ime.Composed(e)
+			st.lastInput = gtx.Now
 		case key.EditEvent:
-			if st.rev != "" {
+			st.ime.Typed()
+			if st.locked() {
 				continue
 			}
 			if st.Rendered {
@@ -66,6 +74,7 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			v.noteTypedLikeVim(u, gtx, st, e.Text, nil)
 			v.typeText(u, st, e.Text, gtx.Now)
 		case key.Event:
+			u.SeenKey(e)
 			if e.State != key.Press {
 				if e.Name == key.NameAlt {
 					v.altArmed = false
@@ -80,7 +89,7 @@ func (v *EditorPane) handleInput(u *CodeView, gtx layout.Context, st *EditorStat
 			st.plus.over = false
 			v.handleKey(u, gtx, st, wt, e)
 		case transfer.DataEvent:
-			if st.Rendered || st.rev != "" {
+			if st.Rendered || st.locked() {
 				continue
 			}
 			if b, err := io.ReadAll(e.Open()); err == nil {
@@ -114,7 +123,11 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 		st.revealCaret(v, gtx, false)
 		return
 	}
-	if a, ok := u.MatchInText(e, EditorScopes(st)...); ok && !(v.vimOn(u) && vimOwns(e)) {
+	a, ok := u.MatchInText(e, EditorScopes(st)...)
+	if keymap.InsertEdit(e) == keymap.InsertCopy {
+		a, ok = keymap.EditCopy, true
+	}
+	if ok && !(v.vimOn(u) && vimOwns(e)) {
 		if v.vimOn(u) && st.Buf != nil && st.rev == "" {
 			switch a {
 			case keymap.EditCopy:
@@ -130,7 +143,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 		u.RunAction(gtx, a, analytics.Shortcut)
 		return
 	}
-	if st.rev != "" {
+	if st.locked() {
 		switch e.Name {
 		case key.NameDeleteBackward, key.NameDeleteForward, key.NameReturn, key.NameEnter, key.NameTab, "Z", "Y", "X", "V":
 			return
@@ -254,7 +267,7 @@ func (v *EditorPane) handleKey(u *CodeView, gtx layout.Context, st *EditorState,
 
 func (v *EditorPane) RunAction(u *CodeView, gtx layout.Context, st *EditorState, wt core.Worktree, a keymap.Action) bool {
 	now := gtx.Now
-	if st.rev != "" && pastBlocks(a) {
+	if st.locked() && pastBlocks(a) {
 		return true
 	}
 	docSide := st.docFocused && st.Doc != nil && u.mdView(st) == core.MDSplit
@@ -372,25 +385,70 @@ func EditorScopes(st *EditorState) []keymap.Scope {
 	return []keymap.Scope{keymap.Editor, keymap.Pane}
 }
 
-func (v *EditorPane) escape(u *CodeView, gtx layout.Context, st *EditorState) {
+func (v *EditorPane) escNext(u *CodeView, st *EditorState) EscStep {
 	switch {
+	case st.Rendered:
+		if st.Doc != nil && st.Doc.Md.TextSel.On {
+			return EscSelection
+		}
+	case v.vimTakesEsc(u, st):
+		return EscVim
 	case st.vcs.open:
-		st.vcs.open = false
-	case st.rev != "" && !st.Find.Open && !v.anyRangeSelected(st) && len(st.Sels) <= 1:
-		v.leavePast(u, st)
+		return EscPopover
 	case len(st.Sels) > 1:
+		return EscCarets
+	case st.Find.Open:
+		return EscFind
+	case v.anyRangeSelected(st):
+		return EscSelection
+	case st.rev != "":
+		return EscRevision
+	case v.vimOn(u) && !st.Rendered && !st.locked():
+		return EscStay
+	}
+	return EscLeave
+}
+
+func (v *EditorPane) escape(u *CodeView, gtx layout.Context, st *EditorState) {
+	switch v.escNext(u, st) {
+	case EscPopover:
+		st.vcs.open = false
+	case EscRevision:
+		v.leavePast(u, st)
+	case EscCarets:
 		st.Sels = []buffer.Selection{st.Sels[min(st.Primary, len(st.Sels)-1)]}
 		st.Primary = 0
-	case st.Find.Open:
+	case EscFind:
 		st.Find.Open = false
 		st.Matches = nil
-	case v.anyRangeSelected(st):
+	case EscSelection:
 		c := st.Caret()
 		st.Sels = []buffer.Selection{buffer.Caret(c)}
 		st.Primary = 0
+	case EscStay:
 	default:
 		u.Escape()
 	}
+}
+
+func (u *CodeView) EditorEscape(gtx layout.Context) {
+	st, _, ok := u.ActiveEditor()
+	if !ok {
+		return
+	}
+	if u.Code.escNext(u, st) == EscVim {
+		u.Code.vimHandleKey(u, gtx, st, key.Event{Name: key.NameEscape, State: key.Press})
+		return
+	}
+	u.Code.escape(u, gtx, st)
+}
+
+func (u *CodeView) EditorEscNext() (EscStep, bool) {
+	st, _, ok := u.ActiveEditor()
+	if !ok {
+		return EscLeave, false
+	}
+	return u.Code.escNext(u, st), true
 }
 
 func (u *CodeView) zoom(rendered bool, step int) {
@@ -629,10 +687,13 @@ func (v *EditorPane) moveRow(st *EditorState, dir int, extend bool) {
 }
 
 func (v *EditorPane) movePage(st *EditorState, dir int, extend bool) {
-	if v.CellH == 0 {
-		return
+	lines := v.pageLines
+	if lines == 0 {
+		if v.CellH == 0 {
+			return
+		}
+		lines = max(st.viewH/v.CellH-1, 1)
 	}
-	lines := max(st.viewH/v.CellH-1, 1)
 	for i := range st.Sels {
 		s := &st.Sels[i]
 		goal := s.Goal
@@ -704,7 +765,7 @@ func (v *EditorPane) applyEdits(u *CodeView, st *EditorState, edits []buffer.Edi
 	if len(edits) == 0 {
 		return nil
 	}
-	if st.rev != "" {
+	if st.locked() {
 		ends := make([]buffer.Pos, len(edits))
 		for i := range edits {
 			ends[i] = edits[i].Range.Start
@@ -1664,4 +1725,16 @@ func (u *CodeView) extendWithServer(st *EditorState) bool { return u.extendSelec
 func vimOwns(e key.Event) bool {
 	c, ok := keymap.FromEvent(e)
 	return ok && keymap.TerminalOwns(c)
+}
+
+func sendsHintAway(ev event.Event) bool {
+	switch e := ev.(type) {
+	case key.Event:
+		return e.State == key.Press
+	case key.EditEvent:
+		return true
+	case pointer.Event:
+		return e.Kind == pointer.Press || e.Kind == pointer.Scroll
+	}
+	return false
 }

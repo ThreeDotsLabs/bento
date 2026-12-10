@@ -278,7 +278,7 @@ func (u *WindowView) prWaitOf(it OvItem) (uiview.PrAfter, bool) {
 	return p, true
 }
 
-func (u *WindowView) cardWords(s *OvShown) string {
+func (u *WindowView) cardWords(s *OvShown, now time.Time) string {
 	f := u.frontOf(s)
 	switch f.kind {
 	case ovKindPR:
@@ -295,9 +295,11 @@ func (u *WindowView) cardWords(s *OvShown) string {
 		case c.Open():
 			return uiview.ShipToWord(c)
 		case c.Running() && c.CommitsOnly():
-			return "committing: " + shipTrailRunning(c)
+			u.WakeAt(now.Add(time.Second - now.Sub(now.Truncate(time.Second))))
+			return "committing: " + shipTrailRunning(c, now)
 		case c.Running():
-			return "shipping: " + shipTrailRunning(c)
+			u.WakeAt(now.Add(time.Second - now.Sub(now.Truncate(time.Second))))
+			return "shipping: " + shipTrailRunning(c, now)
 		}
 		return strings.ToLower(u.shipEndedShort(c))
 	case ovKindConcierge, ovKindCard:
@@ -307,8 +309,8 @@ func (u *WindowView) cardWords(s *OvShown) string {
 		}
 		if c.Open() {
 			what := "to approve"
-			if c.Caller == core.CallerConcierge && conciergeStarts(c) {
-				what = "to start"
+			if _, hand := c.HandRows(); hand || c.Caller == core.CallerConcierge && conciergeStarts(c) {
+				what = core.HandWord
 			}
 			if len(c.Items) > 0 {
 				return what + ": " + c.Items[0].Title
@@ -762,7 +764,7 @@ func (v *OverviewView) ShipPRHead(u *WindowView) (string, func(), bool) {
 	}, true
 }
 
-func shipTrailRunning(c core.ApprovalCard) string {
+func shipTrailRunning(c core.ApprovalCard, at time.Time) string {
 	var done, now string
 	var after []string
 	for _, it := range c.Items {
@@ -774,6 +776,12 @@ func shipTrailRunning(c core.ApprovalCard) string {
 			done = "✓ " + strings.ToLower(uiview.ShipDone(it)[:1]) + uiview.ShipDone(it)[1:]
 		case core.ResultRunning:
 			now = strings.ToLower(strings.TrimSuffix(uiview.ShipRunning(it), "…"))
+			if it.Progress != nil {
+				if shown := core.ShownWaits(it.Progress.Waits, at); len(shown) > 0 {
+					what, clock := core.WaitWords(shown[len(shown)-1], at)
+					now = what + " · " + clock
+				}
+			}
 		case core.ResultPending:
 			if now == "" {
 				continue
@@ -932,7 +940,7 @@ func (v *OverviewView) nextViewWords(u *WindowView) (string, bool) {
 	return "Show the Card", true
 }
 
-func (u *WindowView) tileCardWords(s *OvShown) (string, bool) {
+func (u *WindowView) tileCardWords(s *OvShown, now time.Time) (string, bool) {
 	if s.Agent == nil {
 		return "", false
 	}
@@ -949,9 +957,11 @@ func (u *WindowView) tileCardWords(s *OvShown) (string, bool) {
 		case c.Open():
 			return uiview.ShipToWord(c), true
 		case c.Running() && c.CommitsOnly():
-			return "committing: " + shipStepNow(c), false
+			u.WakeAt(now.Add(time.Second - now.Sub(now.Truncate(time.Second))))
+			return "committing: " + shipStepNow(c, now), false
 		case c.Running():
-			return "shipping: " + shipStepNow(c), false
+			u.WakeAt(now.Add(time.Second - now.Sub(now.Truncate(time.Second))))
+			return "shipping: " + shipStepNow(c, now), false
 		}
 		return "", false
 	}
@@ -972,10 +982,16 @@ func (u *WindowView) tileCardWords(s *OvShown) (string, bool) {
 	return "", false
 }
 
-func shipStepNow(c core.ApprovalCard) string {
+func shipStepNow(c core.ApprovalCard, now time.Time) string {
 	for _, it := range c.Items {
 		if it.Result != core.ResultRunning {
 			continue
+		}
+		if it.Progress != nil {
+			if shown := core.ShownWaits(it.Progress.Waits, now); len(shown) > 0 {
+				what, clock := core.WaitWords(shown[len(shown)-1], now)
+				return what + " · " + clock
+			}
 		}
 		switch it.Kind {
 		case core.KindCommit:

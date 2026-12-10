@@ -9,7 +9,6 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -32,6 +31,7 @@ type SpaceMCPForm struct {
 
 type spaceMCPRow struct {
 	action, more, keep, list widget.Clickable
+	keySignIn                widget.Clickable
 	menu                     menus.Menu
 	pasting                  bool
 	key                      widget.Editor
@@ -477,6 +477,12 @@ func (u *SettingsView) spaceMCPItems(f *SpaceMCPForm, sp core.Space, x mcp.Use, 
 			case mcp.SignInFinding:
 				out = append(out, menus.MenuItem{Id: "space-mcp-cancel-sign-in:" + x.Name, Label: uiview.CancelSignInLabel, Action: func() { u.McpSrc.CancelMCPSignIn(x.URL) }})
 			default:
+				if ask := u.appAsk(x.URL); ask.Needed {
+					out = append(out, menus.MenuItem{Id: "space-mcp-sign-in:" + x.Name, Label: uiview.SignInLabel, Action: func() {
+						u.McpSrc.SignInMCPWith(x.URL, u.ownAppOf(ownAppSpaceKey+x.URL, ask).app())
+					}})
+					break
+				}
 				out = append(out, menus.MenuItem{Id: "space-mcp-sign-in:" + x.Name, Label: uiview.SignInLabel, Action: func() { u.McpSrc.SignInMCP(x.URL) }},
 					menus.MenuItem{Id: "space-mcp-key:" + x.Name, Label: "Paste a Key…", Action: func() { r.pasting = true }})
 			}
@@ -527,24 +533,23 @@ func (u *SettingsView) spaceMCPItems(f *SpaceMCPForm, sp core.Space, x mcp.Use, 
 	return out
 }
 
+const ownAppSpaceKey = "space:"
+
 func (u *SettingsView) spaceMCPKeyField(gtx layout.Context, x mcp.Use, r *spaceMCPRow) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			border := theme.BorderLight
-			if gtx.Source.Focused(&r.key) {
-				border = theme.Accent
-			}
-			u.TextField(&r.key, uiview.AreaPane)
-			return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				es := material.Editor(u.Th.Theme, &r.key, "Paste "+x.Name+"'s key: it goes to the Keychain, never to a file")
-				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSizeNote, theme.Text, theme.TextDim, theme.TextSelection
-				return u.Area("field:space-mcp-key:"+x.Name, es.Layout)(gtx)
-			})
-		}),
-		kit.Hspace(theme.PadSmall),
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.NowButton(gtx, &r.keep, "btn:space-mcp-keep-key:"+x.Name, "Keep Key")
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return u.LineField(gtx, &r.key, "field:space-mcp-key:"+x.Name, u.secretsKept("Paste "+x.Name+"'s key: it goes to the Keychain, never to a file"), false, false, false)
+				}),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.NowButton(gtx, &r.keep, "btn:space-mcp-keep-key:"+x.Name, "Keep Key")
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.GoogleKeyLine(gtx, r.key.Text(), ownAppSpaceKey, x.URL, &r.keySignIn)
 		}),
 	)
 }

@@ -13,6 +13,7 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/markdown"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -512,7 +513,7 @@ func (u *CodeView) OpenLink(w core.Worktree, link string) {
 
 func markdownHint(wp *uiview.WritePreview) string {
 	if wp.Pastes {
-		return "Markdown · ⌘V pastes pictures or videos"
+		return keymap.Spell("Markdown · ⌘V pastes pictures or videos")
 	}
 	return "Markdown"
 }
@@ -528,6 +529,7 @@ func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.
 	if wp.Tabs[1].Clicked(gtx) {
 		wp.Preview = true
 	}
+	u.ChoicesIn(gtx, wp.Tabs[:], kit.ChosenOf(!wp.Preview, wp.Preview), kit.ArrowChooses)
 	tab := func(i int, label string, on bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return wp.Tabs[i].Layout(gtx, kit.Labelled(fmt.Sprintf("%s:%s", id, strings.ToLower(label)), func(gtx layout.Context) layout.Dimensions {
@@ -535,7 +537,9 @@ func (u *CodeView) WriteOrPreviewAt(gtx layout.Context, id string, place uiview.
 				if on {
 					c, f = theme.Text, theme.FontUIMedium
 				}
-				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, u.Label(f, theme.TextSizeSmall, c, label).Layout)
+				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.RingedLine(gtx, &wp.Tabs[i], u.Label(f, theme.TextSizeSmall, c, label).Layout)
+				})
 				if on {
 					kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X-gtx.Dp(theme.Pad+theme.PadSmall), dims.Size.Y), theme.Accent)
 				}

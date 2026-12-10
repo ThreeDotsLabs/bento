@@ -10,11 +10,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Target struct {
@@ -58,6 +61,7 @@ type Proxy struct {
 	Creds       *Credentials
 	Holder      Holder
 	Tools       *Tools
+	Forbidden   func(t Target, r Refusal)
 	Log         func(t Target, e Entry)
 	HTTP        *http.Client
 	Now         func() time.Time
@@ -70,6 +74,7 @@ type Proxy struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	own      map[string]string
+	readying map[string]*readyRun
 	streams  map[string][]*agentStream
 	pending  map[string]bool
 }
@@ -226,6 +231,11 @@ func (p *Proxy) Serve(w http.ResponseWriter, req *http.Request, t Target) {
 	s := p.session(sid)
 	switch req.Method {
 	case http.MethodGet:
+		if !strings.Contains(req.Header.Get("Accept"), "text/event-stream") {
+			w.Header().Set("Allow", "POST, DELETE")
+			http.Error(w, "an MCP stream asks for text/event-stream", http.StatusMethodNotAllowed)
+			return
+		}
 		if s != nil && !p.attach(ctx, s) {
 			p.waitForSignIn(w, req, s)
 			return
@@ -364,6 +374,10 @@ func (p *Proxy) listTools(w http.ResponseWriter, req *http.Request, t Target, bo
 	if err != nil {
 		p.unreachable(t, err)
 		upstreamFailed(w, m, p.failed(t, err))
+		return
+	}
+	if r, ok := p.refusal(t, resp); ok {
+		writeMessage(w, message{JSONRPC: "2.0", ID: m.ID, Error: &rpcError{Code: -32003, Message: r.Told}})
 		return
 	}
 	var keep func(http.Header)
@@ -524,7 +538,25 @@ func Unreachable(s Server, err error) string {
 	if errors.As(err, &op) && op.Op == "dial" {
 		return s.Name + " at " + s.Host() + " isn't answering: nothing listens there. Start it, or check its address in your MCP config."
 	}
-	return s.Name + " at " + s.Host() + " didn't answer: " + err.Error()
+	return s.Name + " at " + s.Host() + " didn't answer: " + shortReason(err) + "."
+}
+
+type serverFailed struct {
+	words string
+	err   error
+}
+
+func (e *serverFailed) Error() string { return e.words }
+
+func (e *serverFailed) Unwrap() error { return e.err }
+
+func (p *Proxy) unanswered(t Target, err error) error {
+	var ue *url.Error
+	var op *net.OpError
+	if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ue) || errors.As(err, &op) {
+		return &serverFailed{words: p.failed(t, err), err: err}
+	}
+	return err
 }
 
 func (p *Proxy) attach(ctx context.Context, s *session) bool {
@@ -741,6 +773,10 @@ func (p *Proxy) callOn(r *reply, req *http.Request, t Target, s *session, m mess
 	case err != nil:
 		p.unreachable(t, err)
 		r.fail(-32000, p.failed(t, err))
+	case p.refused(t, resp, func(why Refusal) {
+		p.logCall(t, c.Name, c.Arguments, Entry{Write: entry.Write, Error: why.Words})
+		r.result(textResult(why.Told, true))
+	}):
 	case r.streaming():
 		r.relayInto(resp, t.Server.Name, seen, func(err error) string { return p.failed(t, err) })
 	default:
@@ -798,6 +834,31 @@ func (p *Proxy) passOn(req *http.Request, t Target, body []byte, s *session) (*h
 		return nil, func() {}, err
 	}
 	return resp, cancel, nil
+}
+
+func (p *Proxy) refusal(t Target, resp *http.Response) (Refusal, bool) {
+	if resp.StatusCode != http.StatusForbidden {
+		return Refusal{}, false
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	resp.Body.Close()
+	r, ok := ForbiddenWhy(t.Server.Name, resp.Header.Get("WWW-Authenticate"), raw)
+	if !ok {
+		resp.Body = io.NopCloser(bytes.NewReader(raw))
+		return Refusal{}, false
+	}
+	if p.Forbidden != nil {
+		p.Forbidden(t, r)
+	}
+	return r, true
+}
+
+func (p *Proxy) refused(t Target, resp *http.Response, then func(Refusal)) bool {
+	r, ok := p.refusal(t, resp)
+	if ok {
+		then(r)
+	}
+	return ok
 }
 
 func (p *Proxy) upstreamOf(req *http.Request, s *session) string {
@@ -881,13 +942,13 @@ func (p *Proxy) request(ctx context.Context, t Target, method string, params any
 	for try := 0; try < 2; try++ {
 		sid, err := p.ownSession(ctx, t)
 		if err != nil {
-			return nil, err
+			return nil, p.unanswered(t, err)
 		}
 		pb, _ := json.Marshal(params)
 		body, _ := json.Marshal(message{JSONRPC: "2.0", ID: json.RawMessage("1"), Method: method, Params: pb})
 		resp, err := p.post(ctx, t, body, nil, sid)
 		if err != nil {
-			return nil, err
+			return nil, p.unanswered(t, err)
 		}
 		if resp.StatusCode == http.StatusNotFound && sid != "" {
 			resp.Body.Close()
@@ -896,12 +957,15 @@ func (p *Proxy) request(ctx context.Context, t Target, method string, params any
 			p.mu.Unlock()
 			continue
 		}
-		reply, err := readReply(resp, json.RawMessage("1"))
+		reply, err := readReply(resp, json.RawMessage("1"), t.Server.Name)
 		if err != nil {
 			return nil, err
 		}
 		if reply.Error != nil {
-			return nil, fmt.Errorf("%s refused it (%d)", t.Server.Name, reply.Error.Code)
+			if msg := strings.TrimSpace(reply.Error.Message); msg != "" {
+				return nil, fmt.Errorf("%s said: %s", t.Server.Name, msg)
+			}
+			return nil, fmt.Errorf("%s answered with error %d and said nothing", t.Server.Name, reply.Error.Code)
 		}
 		return reply.Result, nil
 	}
@@ -926,7 +990,7 @@ func (p *Proxy) ownSession(ctx context.Context, t Target) (string, error) {
 		return "", err
 	}
 	sid = resp.Header.Get(sessionHeader)
-	if _, err := readReply(resp, json.RawMessage("0")); err != nil {
+	if _, err := readReply(resp, json.RawMessage("0"), t.Server.Name); err != nil {
 		return "", err
 	}
 	note, _ := json.Marshal(message{JSONRPC: "2.0", Method: "notifications/initialized"})
@@ -942,10 +1006,11 @@ func (p *Proxy) ownSession(ctx context.Context, t Target) (string, error) {
 	return sid, nil
 }
 
-func readReply(resp *http.Response, id json.RawMessage) (message, error) {
+func readReply(resp *http.Response, id json.RawMessage, name string) (message, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
-		return message{}, fmt.Errorf("the server answered %s", resp.Status)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return message{}, errors.New(statusWords(name, resp.StatusCode, bodyLine(body)))
 	}
 	var found *message
 	each := func(b []byte) {
@@ -959,12 +1024,12 @@ func readReply(resp *http.Response, id json.RawMessage) (message, error) {
 	} else {
 		b, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 		if err != nil {
-			return message{}, err
+			return message{}, fmt.Errorf("%s's answer broke off: %s", name, said.Of(err))
 		}
 		each(b)
 	}
 	if found == nil {
-		return message{}, errors.New("the server sent no answer")
+		return message{}, errors.New(name + " sent no answer to bento's request")
 	}
 	return *found, nil
 }
@@ -1051,6 +1116,10 @@ func (p *Proxy) forward(w http.ResponseWriter, req *http.Request, t Target, body
 	}
 	if err != nil {
 		upstreamFailed(w, m, p.failed(t, err))
+		return
+	}
+	if r, ok := p.refusal(t, resp); ok && m.ID != nil {
+		writeMessage(w, message{JSONRPC: "2.0", ID: m.ID, Error: &rpcError{Code: -32003, Message: r.Told}})
 		return
 	}
 	var keep func(http.Header)

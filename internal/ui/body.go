@@ -59,7 +59,7 @@ func (u *UI) hasIconsIn(d *docks, s *side) bool {
 func (u *UI) planBody(gtx layout.Context, d *docks, dragging bool) bodyPlan {
 	size := gtx.Constraints.Max
 	p := bodyPlan{size: size, scale: gtx.Metric.PxPerDp}
-	sw, hw := gtx.Dp(theme.StripWidth), gtx.Dp(theme.DragHandleHit)
+	sw, hw := gtx.Dp(theme.StripWidth), gtx.Dp(1)
 	var on [2]bool
 	x0, x1 := 0, size.X
 	for i := range u.sides {

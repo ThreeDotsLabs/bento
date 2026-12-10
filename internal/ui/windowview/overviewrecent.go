@@ -35,13 +35,14 @@ func (u *WindowView) PlaceEntries() []uiview.SwitcherEntry {
 				e.Dot, e.Status, e.NoAgent = true, u.State().TabStatus(t.ID), TabKind(t) != core.PaneAgent
 			}
 		}
-		delta, over := i-n.Cursor, p.Overview != nil
+		delta, reach := u.State().NavSteps(i)
+		over := p.Overview != nil
 		e.Open = func() {
 			u.SetFocusArea(uiview.AreaPane)
 			if over {
 				u.SetFocusArea(uiview.AreaOverview)
 			}
-			if delta != 0 {
+			if reach && delta != 0 {
 				u.NavGo(core.NavigateSteps{Delta: delta})
 			}
 		}
@@ -59,6 +60,9 @@ func (u *WindowView) OverviewPlaceLine(o core.NavOverview) (string, string) {
 		title := o.Title
 		if title == "" {
 			title = "a card"
+		}
+		if u.State().Reachable(core.NavPlace{Overview: &o}) {
+			return title, "card · closed · reopens"
 		}
 		return title, "card · closed since"
 	}

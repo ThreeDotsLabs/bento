@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -21,7 +23,8 @@ import (
 type toolsRuntime struct {
 	mu        sync.Mutex
 	locks     *tools.Locks
-	problems  map[core.ID]map[string]string
+	problems  map[core.ID]map[string]tools.Problem
+	stops     map[core.ID]map[string]core.StartStop
 	installed map[string]bool
 	where     map[core.ID]string
 	given     map[string]bool
@@ -59,6 +62,15 @@ func (a *App) macToolsStore() string {
 	return filepath.Join(a.sandboxCache(), "tools", string(tools.MacArm64))
 }
 
+func (a *App) runMise(ctx context.Context, bin, dir string, env, args []string) ([]byte, []byte, error) {
+	cmd := a.Programs.Command(ctx, bin, args...)
+	cmd.Dir, cmd.Env = dir, env
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	return out, stderr.Bytes(), err
+}
+
 func (a *App) toolSource(ctx context.Context) (tools.Source, error) {
 	if a.Sandbox.Tools != nil {
 		return a.Sandbox.Tools, nil
@@ -67,7 +79,7 @@ func (a *App) toolSource(ctx context.Context) (tools.Source, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work")}, nil
+	return tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work"), Npm: a.npmRegistry(), Go: a.goProxy(), Run: a.runMise}, nil
 }
 
 func (a *App) macMise(ctx context.Context) (string, error) {
@@ -84,47 +96,61 @@ func (a *App) spaceToolLock(ctx context.Context, spaceID core.ID, sb core.Sandbo
 	wanted := sb.Toolchains
 	locks := a.toolLocks()
 	now := a.clock()
-	base, teamHeld := tools.Reconcile(locks.Of(string(spaceID)), sb.Frozen, wanted, now)
+	frozen := sb.Frozen
+	if len(sb.ToolUpdates) > 0 {
+		frozen = maps.Clone(sb.Frozen)
+		mine := locks.Of(string(spaceID))
+		for name := range sb.ToolUpdates {
+			if e, ok := mine[name]; ok && e.Spec == wanted[name] && tools.Compare(e.Version, frozen[name].Version) >= 0 {
+				delete(frozen, name)
+			}
+		}
+	}
+	base, teamHeld := tools.Reconcile(locks.Of(string(spaceID)), frozen, wanted, now)
 	if !toolsDue(base, wanted, now) {
 		a.noteHeld(spaceID, teamHeld, nil)
 		if !sameLock(base, locks.Of(string(spaceID))) {
 			locks.Set(string(spaceID), base)
 			_ = locks.Save()
 		}
+		if err := needsStop(pick(base, wanted)); err != nil {
+			return pick(base, wanted), err
+		}
 		return pick(base, wanted), nil
 	}
-	lock, err := once(&a.sbx.flight, "tools-lock:"+string(spaceID), func() (tools.Lock, error) {
+	lock, err := once(&a.sbx.flight, "tools-lock:"+string(spaceID)+"\x00"+sandbox.ToolsRead(sb)+fmt.Sprint(sb.ToolUpdates), func() (tools.Lock, error) {
 		if say != nil {
 			say("Resolving " + tools.Words(wanted))
 		}
 		src, err := a.toolSource(ctx)
 		if err != nil {
 			if complete(base, wanted) {
-				return base, nil
+				return base, needsStop(pick(base, wanted))
 			}
 			return nil, err
 		}
-		resolved, problems := tools.Refresh(ctx, src, base, wanted, now)
+		resolved, problems := tools.RefreshWith(ctx, src, base, wanted, sb.ToolUpdates, now)
+		a.noteMovedByThemselves(spaceID, resolved, now, say)
 		lock := a.ownNewer(ctx, resolved.WithoutRebuilds(frozenNames(sb, wanted)), now)
 		locks.Set(string(spaceID), lock)
 		if err := locks.Save(); err != nil {
-			problems["lock"] = "bento's lock wasn't written: " + err.Error()
+			problems["lock"] = tools.Problem{Text: "bento's lock wasn't written: " + err.Error()}
 		}
 		a.noteToolProblems(spaceID, problems)
 		a.noteHeld(spaceID, teamHeld)
 		for _, name := range sortedKeys(wanted) {
-			if _, ok := lock[name]; !ok {
-				return lock, fmt.Errorf("tools.%s: %s", name, problems[name])
+			if _, ok := lock[name]; !ok || problems[name].Stops() {
+				return lock, tools.StopError{Name: name, Problem: problems[name]}
 			}
 		}
-		return lock, nil
+		return lock, goModStop(pick(lock, wanted))
 	})
 	return pick(lock, wanted), err
 }
 
 func frozenDiffers(sb core.Sandbox, differs []tools.Differ) []tools.Differ {
 	frozen := frozenNames(sb, sb.Toolchains)
-	return slices.DeleteFunc(differs, func(d tools.Differ) bool { return !frozen[d.Tool] })
+	return slices.DeleteFunc(differs, func(d tools.Differ) bool { return !frozen[d.Tool] && !d.Built })
 }
 
 func frozenNames(sb core.Sandbox, wanted map[string]string) map[string]bool {
@@ -251,12 +277,12 @@ func pick(lock tools.Lock, wanted map[string]string) tools.Lock {
 	return out
 }
 
-func (a *App) noteToolProblems(spaceID core.ID, problems map[string]string) {
+func (a *App) noteToolProblems(spaceID core.ID, problems map[string]tools.Problem) {
 	t := &a.sbx.tools
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.problems == nil {
-		t.problems = map[core.ID]map[string]string{}
+		t.problems = map[core.ID]map[string]tools.Problem{}
 	}
 	if len(problems) == 0 {
 		delete(t.problems, spaceID)
@@ -285,7 +311,11 @@ func (a *App) storeSeen(store string, lock tools.Lock, names []string, p tools.P
 }
 
 func storeKey(lock tools.Lock, name string, p tools.Platform) string {
-	return name + "@" + lock[name].Version + "#" + lock[name].Sum(p)
+	k := name + "@" + lock[name].Version + "#" + lock[name].Sum(p)
+	if t, ok := tools.ToolIn(lock, name); ok && t.Link != "" {
+		k += "#" + t.Link
+	}
+	return k
 }
 
 func (a *App) storeForget(store string) {
@@ -313,10 +343,43 @@ func installWords(lock tools.Lock, names []string) string {
 		title := n
 		if t, ok := tools.Find(n); ok {
 			title = t.Title
+		} else if tools.IsGo(n) {
+			title = tools.GoCommand(n)
 		}
 		parts = append(parts, title+" "+lock[n].Version)
 	}
 	return strings.Join(parts, ", ")
+}
+
+func firstUseWords(lock tools.Lock, missing []string) string {
+	return "First use: " + useWords(lock, missing) + ", a few seconds to a minute each"
+}
+
+func couldntWords(lock tools.Lock, names []string) string {
+	w := useWords(lock, names)
+	w = strings.Replace(w, "installing ", "install ", 1)
+	w = strings.Replace(w, " and building ", " or build ", 1)
+	w = strings.Replace(w, "building ", "build ", 1)
+	return w
+}
+
+func useWords(lock tools.Lock, names []string) string {
+	var installed, built []string
+	for _, n := range names {
+		if tools.IsGo(n) && lock[n].Own == nil {
+			built = append(built, n)
+		} else {
+			installed = append(installed, n)
+		}
+	}
+	var parts []string
+	if len(installed) > 0 {
+		parts = append(parts, "installing "+installWords(lock, installed))
+	}
+	if len(built) > 0 {
+		parts = append(parts, "building "+installWords(lock, built)+" with Go "+lock["go"].Version)
+	}
+	return strings.Join(parts, " and ")
 }
 
 func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engine, img, arch string, update func(func(*core.PaneSandbox))) (volume string, paths, env []string, err error) {
@@ -332,7 +395,7 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 	volume = a.toolsVolume(s.settings.InstallID)
 	created, err := eng.EnsureVolume(ctx, volume, map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: s.settings.InstallID})
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("the tools' volume: %w", err)
+		return "", nil, nil, failedThen("bento couldn't make the tools' volume.", sandboxSaidErr("docker", err))
 	}
 	store := eng.Endpoint() + "\x00" + volume
 	if created {
@@ -352,8 +415,11 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 			Mounts: []sandbox.Mount{{Kind: sandbox.Volume, Source: volume, Target: tools.StoreDir, ReadOnly: true}},
 			Labels: labels, Network: "none",
 		})
-		if err != nil || code != 0 {
-			return "", nil, nil, fmt.Errorf("reading the tools' store: %v %s", err, strings.TrimSpace(out))
+		switch {
+		case err != nil:
+			return "", nil, nil, failedThen("bento couldn't read the tools' store.", sandboxSaidErr("docker", err))
+		case code != 0:
+			return "", nil, nil, outputErr{text: sandboxSaid("bento couldn't read the tools' store.", "sh", out, exitStatus(code)), out: out}
 		}
 		missing, differs := tools.ParseProbe(out, lock, plat)
 		missing = slices.DeleteFunc(missing, func(n string) bool { return !slices.Contains(unsure, n) })
@@ -364,7 +430,7 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 			began := a.now()
 			done := s.step("Tools: first use")
 			defer func() { done(err) }()
-			say("First use: installing " + installWords(lock, missing) + ", a few seconds to a minute each")
+			say(firstUseWords(lock, missing))
 			script, env := tools.Pinned.ContainerInstall(lock, missing, plat)
 			signIn, serr := a.signInEnv(ctx, s, lock, missing)
 			if serr != nil {
@@ -376,12 +442,12 @@ func (a *App) engineTools(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 				Mounts: []sandbox.Mount{{Kind: sandbox.Volume, Source: volume, Target: tools.StoreDir}},
 				Labels: labels,
 			})
-			if err != nil || code != 0 {
-				why := strings.TrimSpace(out)
-				if err != nil {
-					why = strings.TrimSpace(err.Error() + "\n" + why)
-				}
-				return "", nil, nil, fmt.Errorf("installing %s: %s", installWords(lock, missing), tools.Said(why, 4))
+			installing := "bento couldn't " + couldntWords(lock, missing) + "."
+			switch {
+			case err != nil:
+				return "", nil, nil, failedThen(installing, sandboxSaidErr("docker", err))
+			case code != 0:
+				return "", nil, nil, failedThen(installing, tools.MiseFailed{Output: out, Err: exitStatus(code)})
 			}
 			_ = began
 		}
@@ -398,17 +464,26 @@ func (a *App) spaceExtras(ctx context.Context, s *sandboxStart, eng sandbox.Engi
 	img = imgRef
 	if tag, layer := packagesLayer(s.sb, imgRef); layer != nil {
 		if err := a.ensureImage(ctx, eng, tag, layer, "", quiet); err != nil {
-			return "", "", nil, nil, fmt.Errorf("the space's packages: %w", err)
+			return "", "", nil, nil, packagesFailed(err)
 		}
 		img = tag
 	}
 	s.image = img
 	if len(s.sb.Toolchains) > 0 {
 		if toolsVolume, paths, env, err = a.engineTools(ctx, s, eng, img, arch, quiet); err != nil {
-			return "", "", nil, nil, fmt.Errorf("the space's tools: %w", err)
+			return "", "", nil, nil, err
 		}
 	}
 	return img, toolsVolume, paths, env, nil
+}
+
+func packagesFailed(err error) error {
+	var built imageFailed
+	var over sentenceErr
+	if errors.As(err, &built) || errors.As(err, &over) {
+		return err
+	}
+	return failedThen("The space's packages weren't installed.", sandboxSaidErr("docker", err))
 }
 
 func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (paths, env []string, store string, err error) {
@@ -425,9 +500,31 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 	if differs = frozenDiffers(s.sb, differs); len(differs) > 0 {
 		return nil, nil, "", differs[0]
 	}
+	var ask []core.GrantItem
+	for _, n := range slices.Clone(missing) {
+		text := tools.InstallScriptAsk(n, lock[n])
+		if text == "" {
+			continue
+		}
+		st := s.settings
+		switch {
+		case st.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), text), slices.Contains(st.Once, strings.TrimSpace(text)):
+		case st.Refusal(s.sp.Repo(), core.ScriptSandbox, text).Never, slices.Contains(st.Skip, strings.TrimSpace(text)):
+			missing = slices.DeleteFunc(missing, func(m string) bool { return m == n })
+			delete(lock, n)
+			if say != nil {
+				say("Without " + n + ": its install script wasn't run")
+			}
+		default:
+			ask = append(ask, core.GrantItem{Kind: core.GrantCommand, Value: text, Line: installScriptLine(n, lock[n].Graph.Script)})
+		}
+	}
+	if len(ask) > 0 {
+		return nil, nil, "", needsScriptGrant{items: ask}
+	}
 	if len(missing) > 0 {
 		if say != nil {
-			say("First use: installing " + installWords(lock, missing) + ", a few seconds to a minute each")
+			say(firstUseWords(lock, missing))
 		}
 		install := a.Sandbox.MacInstall
 		if install == nil {
@@ -440,17 +537,17 @@ func (a *App) macTools(ctx context.Context, s *sandboxStart, say func(string)) (
 				if err != nil {
 					return err
 				}
-				m := tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work"), Env: signIn}
+				m := tools.Mise{Bin: bin, Files: a.Files, Work: filepath.Join(a.sandboxCache(), "tools", "mise-work"), Env: signIn, Run: a.runMise}
 				return m.Install(ctx, store, lock, names, tools.MacArm64)
 			}
 		}
 		if _, err := once(&a.sbx.flight, "mac-tools:"+installWords(lock, missing), func() (struct{}, error) {
 			return struct{}{}, install(ctx, store, lock, missing)
 		}); err != nil {
-			return nil, nil, "", fmt.Errorf("installing %s: %w", installWords(lock, missing), err)
+			return nil, nil, "", failedThen("bento couldn't "+couldntWords(lock, missing)+" on this Mac.", err)
 		}
 		if err := tools.WriteSums(a.Files, store, lock, missing, tools.MacArm64); err != nil {
-			return nil, nil, "", fmt.Errorf("recording what was installed: %w", err)
+			return nil, nil, "", notRecorded(err)
 		}
 	}
 	a.toolsWhere(s.sp.ID, "the Mac sandbox")
@@ -509,6 +606,17 @@ func (a *App) SpaceTools(spaceID core.ID) tools.State {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	st.Problems = t.problems[spaceID]
+	if sp, ok := a.State.Space(spaceID); ok {
+		read := sandbox.ToolsRead(sp.Sandbox)
+		for name, stop := range t.stops[spaceID] {
+			if stop.Read == read {
+				if st.Stops == nil {
+					st.Stops = map[string]core.StartStop{}
+				}
+				st.Stops[name] = stop
+			}
+		}
+	}
 	st.Held = t.held[spaceID]
 	st.Moved = t.moved[spaceID]
 	st.Where = t.where[spaceID]
@@ -544,6 +652,10 @@ func (a *App) checkToolsDaily() {
 	}
 }
 
+func notRecorded(err error) error {
+	return fileFailed("bento couldn't record what was installed", err)
+}
+
 func (a *App) signInEnv(ctx context.Context, s *sandboxStart, lock tools.Lock, names []string) ([]string, error) {
 	var env []string
 	for _, n := range names {
@@ -556,21 +668,21 @@ func (a *App) signInEnv(ctx context.Context, s *sandboxStart, lock tools.Lock, n
 		case core.SignInGitHub:
 			token = a.currentToken()
 			if token == "" {
-				return nil, fmt.Errorf("%s signs in with your GitHub account, and bento isn't signed in to GitHub: sign in in Settings › GitHub", n)
+				return nil, saidErr{fmt.Errorf("%s signs in with your GitHub account, and bento isn't signed in to GitHub. Sign in in Settings › GitHub.", n)}
 			}
 		default:
 			i := slices.IndexFunc(s.sb.Secrets, func(sec core.Secret) bool { return sec.Name == e.Own.SignIn })
 			if i < 0 {
-				return nil, fmt.Errorf("%s signs in with the secret %s, which the space doesn't have", n, e.Own.SignIn)
+				return nil, saidErr{fmt.Errorf("%s signs in with the secret %s, which the space doesn't have.", n, e.Own.SignIn)}
 			}
 			sec := s.sb.Secrets[i]
 			if sec.Delivery != core.DeliverTools {
-				return nil, fmt.Errorf("%s signs in with %s, which agents get too: a tool's sign-in takes a secret for: tools only", n, sec.Name)
+				return nil, saidErr{fmt.Errorf("%s signs in with %s, which agents get too. A tool's sign-in takes a secret for: tools only.", n, sec.Name)}
 			}
 			approved := func(cmd string) bool { return s.settings.Granted(core.GrantCommand, s.sp.ID, s.sp.Repo(), cmd) }
 			v, st := a.resolver().Resolve(ctx, s.sp.ID, expandPath(a.Files, s.sp.Path), sec, approved, false)
 			if v.Empty() {
-				return nil, fmt.Errorf("%s signs in with %s, which has no value: %s", n, sec.Name, st.Err)
+				return nil, saidErr{fmt.Errorf("%s signs in with %s, which has no value. %s", n, sec.Name, fullStop(st.Err))}
 			}
 			token = v.Reveal()
 		}
@@ -582,10 +694,108 @@ func (a *App) signInEnv(ctx context.Context, s *sandboxStart, lock tools.Lock, n
 func noteToolsAt(s *sandboxStart, store string, lock tools.Lock) error {
 	at := map[string]string{}
 	for _, n := range lock.Names() {
-		if p, ok := tools.At(store, n, lock[n]); ok {
+		if p, ok := tools.At(store, n, lock); ok {
 			at[n] = p
 		}
 	}
 	s.toolsAt = at
 	return sandbox.ToolRefsMissing(s.sb.Env, at)
+}
+
+func needsStop(lock tools.Lock) error {
+	if err := goModStop(lock); err != nil {
+		return err
+	}
+	problems := tools.NeedsOf(lock)
+	if len(problems) == 0 {
+		return nil
+	}
+	name := slices.Sorted(maps.Keys(problems))[0]
+	return tools.StopError{Name: name, Problem: problems[name]}
+}
+
+func goModStop(lock tools.Lock) error {
+	for _, name := range slices.Sorted(maps.Keys(lock)) {
+		if e := lock[name]; tools.IsGo(name) && e.Own == nil {
+			if err := tools.CheckGoMod(name, e); err != nil {
+				return tools.StopError{Name: name, Problem: tools.Problem{Text: "space.yml's module for it isn't one bento builds: " + err.Error()}}
+			}
+		}
+	}
+	return nil
+}
+
+type needsScriptGrant struct{ items []core.GrantItem }
+
+func (needsScriptGrant) Error() string {
+	return "a tool's install script waits for your answer before it runs on your Mac"
+}
+
+func installScriptLine(tool, script string) string {
+	return oswords.Say("Runs on your Mac when ") + tool + " installs: " + strings.ReplaceAll(script, "\n", "; ")
+}
+
+func (a *App) noteMovedByThemselves(spaceID core.ID, lock tools.Lock, now time.Time, say func(string)) {
+	var changes []core.SettingsChange
+	var words []string
+	for _, name := range lock.Names() {
+		e := lock[name]
+		if e.MovedFrom == "" || !e.MovedAt.Equal(now) {
+			continue
+		}
+		title := toolTitleOf(name)
+		words = append(words, title+" "+e.MovedFrom+" → "+e.Version+", by itself")
+		changes = append(changes, core.SettingsChange{At: now, Kind: core.ChangeOfSetting, SpaceID: spaceID, Key: "tools." + name, Label: "Tool: " + title,
+			Side: core.SideMac, Before: e.MovedFrom, After: e.Version, By: core.SetByItself, Why: "its updates: " + e.Spec + " is " + e.Version + " now"})
+	}
+	if len(changes) == 0 {
+		return
+	}
+	if say != nil {
+		say(strings.Join(words, "; "))
+	}
+	a.post(func() {
+		sp, ok := a.State.Space(spaceID)
+		if !ok {
+			return
+		}
+		for i := range changes {
+			changes[i].SpaceName = sp.Name
+		}
+		a.apply(a.clock(), core.RecordSettingsChanges{Changes: changes})
+	})
+}
+
+func (a *App) undoMovedByItself(now time.Time, ch core.SettingsChange) error {
+	name := strings.TrimPrefix(ch.Key, "tools.")
+	sp, ok := a.State.Space(ch.SpaceID)
+	if !ok {
+		return errors.New("the space isn't open any more")
+	}
+	locks := a.toolLocks()
+	lock := locks.Of(string(sp.ID))
+	e, has := lock[name]
+	if !has || e.Prev == nil || e.Version != ch.After {
+		return errors.New(toolTitleOf(name) + " has moved on since: choose its version on Image and tools")
+	}
+	prev := *e.Prev
+	prev.Checked = now
+	lock[name] = prev
+	locks.Set(string(sp.ID), lock)
+	if err := locks.Save(); err != nil {
+		return err
+	}
+	if sp.Sandbox.ToolUpdates[name] != "" {
+		team := true
+		if f, err := spacefile.Read(a.Files, expandPath(a.Files, sp.Path)); err == nil && f.IsMine("tool-updates", name) {
+			team = false
+		}
+		if err := a.Dispatch(now, core.RemoveSpaceSetting{SpaceID: sp.ID, Key: "tool-updates." + name, Team: team}); err != nil {
+			return err
+		}
+	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Info: true, SpaceID: sp.ID, Until: now.Add(core.NetworkUndoFor),
+		Title: toolTitleOf(name) + " is back at " + prev.Version + " in " + sp.Name,
+		Body:  "From each agent's next start. It asks before each update again: " + ch.After + " is offered on its row."}})
+	return nil
 }

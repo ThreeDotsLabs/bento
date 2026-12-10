@@ -1,6 +1,10 @@
 package uiview
 
-import "gioui.org/widget"
+import (
+	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
 
 type FootButton struct {
 	Name, Label, Tip string
@@ -10,4 +14,18 @@ type FootButton struct {
 	Chord            bool
 	Click            *widget.Clickable
 	Do               func()
+}
+
+const (
+	HandOpenName  = "open-worktree"
+	HandOpenLabel = "Open New Worktree…"
+	HandEachWords = "Start each with its Open New Worktree… above."
+)
+
+func HandInFoot(card core.ApprovalCard) (core.ApprovalItem, bool) {
+	rows, only := card.HandRows()
+	if !only || len(rows) != 1 {
+		return core.ApprovalItem{}, false
+	}
+	return rows[0], true
 }

@@ -102,11 +102,27 @@ func Hline(c color.NRGBA) layout.Widget {
 }
 
 func Hspace(d unit.Dp) layout.FlexChild {
+	if i := int(d); float32(i) == float32(d) && i >= 0 && i < len(hspaces) {
+		return hspaces[i]
+	}
 	return layout.Rigid(layout.Spacer{Width: d}.Layout)
 }
 
 func Vspace(d unit.Dp) layout.FlexChild {
+	if i := int(d); float32(i) == float32(d) && i >= 0 && i < len(vspaces) {
+		return vspaces[i]
+	}
 	return layout.Rigid(layout.Spacer{Height: d}.Layout)
+}
+
+var hspaces, vspaces = spacers()
+
+func spacers() (h, v [33]layout.FlexChild) {
+	for i := range h {
+		h[i] = layout.Rigid(layout.Spacer{Width: unit.Dp(i)}.Layout)
+		v[i] = layout.Rigid(layout.Spacer{Height: unit.Dp(i)}.Layout)
+	}
+	return h, v
 }
 
 func Fill(gtx layout.Context, c color.NRGBA) {

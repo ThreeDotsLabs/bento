@@ -30,12 +30,14 @@ func (u *ShipView) ShipMarkStrip(gtx layout.Context, f uiview.ShipFile) layout.D
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					words := u.Label(theme.FontUI, theme.TextSize, theme.Text, why)
+					words.MaxLines = 0
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.importanceBar(gtx, f.Marked) }),
 						kit.Hspace(theme.Pad),
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, who).Layout),
 						kit.Hspace(theme.PadSmall),
-						layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.Text, why).Layout),
+						layout.Flexed(1, words.Layout),
 					)
 				})
 			},

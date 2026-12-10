@@ -1,6 +1,12 @@
 package keymap
 
-import "gioui.org/io/key"
+import (
+	"gioui.org/io/key"
+
+	"github.com/ThreeDotsLabs/bento/internal/forward"
+)
+
+const KeyTipsLine = "After you do something by hand five times, bento says its key."
 
 const (
 	NewSpace                Action = "space.new"
@@ -25,6 +31,7 @@ const (
 	StartWork               Action = "work.start"
 	OpenLink                Action = "work.openLink"
 	MoveChanges             Action = "worktree.moveChanges"
+	RenameWorktree          Action = "worktree.rename"
 	RemoveWorktree          Action = "worktree.remove"
 	CopyWorktreePath        Action = "worktree.copyPath"
 	RunToggle               Action = "worktree.run"
@@ -62,7 +69,14 @@ const (
 	AgentRestart            Action = "agent.restart"
 	AgentsRestart           Action = "agents.restart"
 	AgentRestartFresh       Action = "agent.restartFresh"
+	EngineStart             Action = "engine.start"
+	EngineDontStart         Action = "engine.dontStart"
+	EngineOpen              Action = "engine.open"
+	EngineInterruptAll      Action = "engine.interruptAll"
+	EngineRestart           Action = "engine.restart"
+	RemEnvTryAgain          Action = "remenv.tryAgain"
 	AgentFork               Action = "agent.fork"
+	AgentMovePlace          Action = "agent.movePlace"
 	FilterAgents            Action = "agents.filter"
 	NextBlocked             Action = "agent.nextBlocked"
 	PreviousBlocked         Action = "agent.previousBlocked"
@@ -71,10 +85,16 @@ const (
 	ToggleFiles             Action = "tw.files"
 	ToggleCompose           Action = "tw.compose"
 	ToggleTerminal          Action = "tw.terminal"
+	ToggleTerminalWindow    Action = "tw.terminalWindow"
+	ToggleFind              Action = "tw.find"
 	FocusPane               Action = "tw.pane"
 	HideActiveTool          Action = "tw.hideActive"
 	HideAllTools            Action = "tw.hideAll"
+	ResizeMode              Action = "tw.resize"
+	ResizeNarrower          Action = "tw.resizeNarrower"
+	ResizeWider             Action = "tw.resizeWider"
 	Switcher                Action = "nav.switcher"
+	SwitcherBack            Action = "nav.switcherBack"
 	RecentTabs              Action = "nav.recent"
 	ToggleOverview          Action = "nav.overview"
 	OverviewStepIn          Action = "overview.stepIn"
@@ -112,12 +132,30 @@ const (
 	NotificationHistory     Action = "nav.notifications"
 	MuteNotifications       Action = "nav.mute-notifications"
 	DismissAllNotifications Action = "nav.dismiss-all-notifications"
+	BalloonKeys             Action = "nav.balloon-keys"
+	ContextMenu             Action = "nav.context-menu"
+	ContextMenuKey          Action = "nav.context-menu-key"
 	ShowCPUUse              Action = "nav.cpu-use"
 	Sandboxes               Action = "nav.sandboxes"
+	ShowRemEnvs             Action = "nav.remote-environments"
+	ShowRemovedWorktrees    Action = "nav.removed-worktrees"
+	AddRemEnv               Action = "remote-environments.add"
+	RemoveRemEnv            Action = "remote-environments.remove"
+	UpdateRemEnv            Action = "remote-environments.update"
+	UpdateRemEnvs           Action = "remote-environments.update-all"
+	ChangeRemEnvFolder      Action = "remote-environments.folder"
+	RemoveRemEnvServer      Action = "remote-environments.remove-server"
+	ShowRemEnvConversations Action = "remote-environments.conversations"
 	SearchEverywhere        Action = "nav.searchEverywhere"
 	FindAction              Action = "nav.findAction"
+	KeyboardShortcuts       Action = "nav.keyboardShortcuts"
+	KeyboardShortcutsKey    Action = "nav.keyboardShortcutsKey"
+	ForwardingPanel         Action = "nav.forwarding"
+	ShareFeedback           Action = "help.shareFeedback"
 	Settings                Action = "nav.settings"
 	CycleAppearance         Action = "view.cycleAppearance"
+	SecureKeyboardEntry     Action = "view.secureKeyboardEntry"
+	TurnOffSecureInput      Action = "view.turnOffSecureInput"
 	TerminalCopy            Action = "term.copy"
 	TerminalPaste           Action = "term.paste"
 	TerminalSelAll          Action = "term.selectAll"
@@ -138,6 +176,11 @@ const (
 	RenameFile              Action = "tree.rename"
 	NewInTree               Action = "tree.new"
 	DeleteTreeFiles         Action = "tree.delete"
+	TrashTreeFiles          Action = "tree.trash"
+	CopyTreeFiles           Action = "tree.copy"
+	CutTreeFiles            Action = "tree.cut"
+	MoveHere                Action = "tree.moveHere"
+	DuplicateTreeFiles      Action = "tree.duplicate"
 	TerminalZoomIn          Action = "term.zoomIn"
 	TerminalZoomOut         Action = "term.zoomOut"
 	TerminalZoomReset       Action = "term.zoomReset"
@@ -198,6 +241,7 @@ const (
 	AskConcierge            Action = "concierge.ask"
 	ReviewProposal          Action = "concierge.reviewProposal"
 	SetUpWithConcierge      Action = "concierge.setUp"
+	StarBento               Action = "help.starBento"
 
 	GotoFile             Action = "editor.gotoFile"
 	FindInFiles          Action = "editor.findInFiles"
@@ -252,6 +296,7 @@ const (
 	SendPrefix           Action = "term.sendPrefix"
 	SplitRight           Action = "pane.splitRight"
 	SplitDown            Action = "pane.splitDown"
+	SplitPane            Action = "pane.split"
 	FocusLeft            Action = "pane.focusLeft"
 	FocusRight           Action = "pane.focusRight"
 	FocusUp              Action = "pane.focusUp"
@@ -269,11 +314,12 @@ const (
 	KeepOnDisk        Action = "commit.keepOnDisk"
 	AddToGitignore    Action = "commit.addToGitignore"
 	IgnoreForMe       Action = "commit.ignoreForMe"
-	UpdatePull        Action = "worktree.updatePull"
-	UpdateRebase      Action = "worktree.updateRebase"
-	UpdateMerge       Action = "worktree.updateMerge"
+	Update            Action = "worktree.update"
 	PullBranch        Action = "worktree.pullBranch"
+	MergeIntoBase     Action = "worktree.fastForwardBase"
 	FetchMain         Action = "worktree.fetchMain"
+	BringMainHere     Action = "worktree.bringMainHere"
+	UseMacMainThere   Action = "worktree.useMacMainThere"
 	ShipReword        Action = "ship.reword"
 	ShipUndoCommit    Action = "ship.undoCommit"
 	RemoveWhenMerged  Action = "worktree.removeWhenMerged"
@@ -283,6 +329,8 @@ const (
 	PREdit            Action = "pr.edit"
 	PRRerunFailed     Action = "pr.rerunFailedJobs"
 	RunWorkflow       Action = "github.runWorkflow"
+	HideChangedLines  Action = "pr.hideChangedLines"
+	ShowChangedLines  Action = "pr.showChangedLines"
 	NewIssue          Action = "github.newIssue"
 	IssueClose        Action = "issue.close"
 	IssueReopen       Action = "issue.reopen"
@@ -328,14 +376,16 @@ var Actions = []Info{
 	{StartWork, "Start Work from a Link…", "Worktrees", Global},
 	{OpenLink, "Open a Link in bento…", "Worktrees", Global},
 	{RemoveWorktree, "Remove Worktree…", "Worktrees", Spaces},
+	{RenameWorktree, "Rename Worktree", "Worktrees", Worktrees},
 	{MoveChanges, "Move Changes to New Worktree…", "Worktrees", Global},
 	{CopyWorktreePath, "Copy Path", "Worktrees", Spaces},
 	{RunToggle, "Run / Stop", "Worktrees", Global},
-	{UpdatePull, "Update from Main: Pull (Fast-Forward Only)", "Worktrees", Global},
-	{UpdateRebase, "Update from Main: Rebase", "Worktrees", Global},
-	{UpdateMerge, "Update from Main: Merge", "Worktrees", Global},
+	{Update, "Update from Main", "Worktrees", Global},
 	{PullBranch, "Pull the Branch from origin", "Worktrees", Global},
+	{MergeIntoBase, "Merge the Branch into Main", "Worktrees", Global},
 	{FetchMain, "Fetch Main from origin", "Worktrees", Global},
+	{BringMainHere, "Bring Main from the Remote Environment to This Mac", "Worktrees", Global},
+	{UseMacMainThere, "Use This Mac's Main on the Remote Environment", "Worktrees", Global},
 	{RemoveWhenMerged, "Remove When Merged", "Worktrees", Global},
 
 	{NewTab, "New Tab…", "Tabs", Global},
@@ -375,6 +425,13 @@ var Actions = []Info{
 	{AgentsRestart, "Restart Selected Agents", "Agents", Agents},
 	{AgentRestartFresh, "Restart Agent in a New Conversation", "Agents", Pane},
 	{AgentFork, "Fork Conversation", "Agents", Global},
+	{EngineStart, "Start the Docker Engine That Stopped", "Agents", Global},
+	{EngineDontStart, "Don't Start the Docker Engine That Stopped", "Agents", Global},
+	{EngineOpen, "Open the Docker Engine That Didn't Start", "Agents", Global},
+	{EngineInterruptAll, "Interrupt the Agents That Went On", "Agents", Global},
+	{EngineRestart, "Restart the Docker Engine That Doesn't Answer…", "Agents", Global},
+	{RemEnvTryAgain, "Try the Remote Environment Not Reached Again", "Agents", Global},
+	{AgentMovePlace, "Move Agent to Another Place…", "Agents", Global},
 	{FilterAgents, "Filter Agents", "Agents", Agents},
 	{NextBlocked, "Next That Needs You", "Agents", Global},
 	{PreviousBlocked, "Previous That Needs You", "Agents", Global},
@@ -383,10 +440,15 @@ var Actions = []Info{
 	{ToggleAgents, "Agents Tool Window", "Tool Windows", Global},
 	{ToggleFiles, "Worktree Tool Window", "Tool Windows", Global},
 	{ToggleCompose, "Compose Tool Window", "Tool Windows", Global},
-	{ToggleTerminal, "Terminal", "Tool Windows", Global},
+	{ToggleTerminalWindow, "Terminal Tool Window", "Tool Windows", Global},
+	{ToggleFind, "Find Tool Window", "Tool Windows", Global},
+	{ToggleTerminal, "Shell Tab of This Worktree", "Tool Windows", Global},
 	{FocusPane, "Focus Active Pane", "Tool Windows", Global},
 	{HideActiveTool, "Hide Active Tool Window", "Tool Windows", Global},
 	{HideAllTools, "Hide All Tool Windows", "Tool Windows", Global},
+	{ResizeMode, "Resize…", "Tool Windows", Global},
+	{ResizeNarrower, "Resize Narrower", "Tool Windows", Global},
+	{ResizeWider, "Resize Wider", "Tool Windows", Global},
 
 	{OpenUsage, "Open Usage", "Usage", Global},
 	{StartBudgetWhile, "Budget for a While…", "Usage", Global},
@@ -395,6 +457,7 @@ var Actions = []Info{
 	{NavigateBack, "Back", "Navigation", Global},
 	{NavigateForward, "Forward", "Navigation", Global},
 	{Switcher, "Switcher", "Navigation", Global},
+	{SwitcherBack, "Switcher Backward", "Navigation", Global},
 	{RecentTabs, "Recent Tabs", "Navigation", Global},
 	{ToggleOverview, "Overview", "Navigation", Global},
 	{OverviewStepIn, "Open the Card", "Overview", Overview},
@@ -422,13 +485,31 @@ var Actions = []Info{
 	{NotificationHistory, "Notifications", "Navigation", Global},
 	{MuteNotifications, "Mute Notifications for 1 Hour / Unmute", "Navigation", Global},
 	{DismissAllNotifications, "Dismiss All Notifications", "Navigation", Global},
+	{BalloonKeys, "Go to the Newest Balloon", "Navigation", Global},
+	{ContextMenu, "Show Context Menu", "Navigation", Global},
+	{ContextMenuKey, "Show Context Menu (Menu Key)", "Navigation", Global},
 	{ShowCPUUse, "Show CPU Use", "Navigation", Global},
 	{Sandboxes, "Sandboxes", "Navigation", Global},
+	{ShowRemEnvs, "Remote Environments", "Navigation", Global},
+	{ShowRemovedWorktrees, "Removed Worktrees…", "Navigation", Global},
+	{AddRemEnv, "Add a Remote Environment…", "Remote Environments", Global},
+	{RemoveRemEnv, "Remove This Remote Environment from Bento…", "Remote Environments", Global},
+	{UpdateRemEnv, "Update bento's Server in This Remote Environment…", "Remote Environments", Global},
+	{UpdateRemEnvs, "Update bento's Server in Every Remote Environment…", "Remote Environments", Global},
+	{ChangeRemEnvFolder, "Change This Remote Environment's Folder for Source Code…", "Remote Environments", Global},
+	{RemoveRemEnvServer, "Remove bento's Server from This Remote Environment…", "Remote Environments", Global},
+	{ShowRemEnvConversations, "Show This Remote Environment's Conversations…", "Remote Environments", Global},
 	{LastPane, "Last Pane", "Navigation", Global},
 	{SearchEverywhere, "Search Everywhere", "Navigation", Global},
 	{FindAction, "Find Action", "Navigation", Global},
+	{KeyboardShortcuts, "Keyboard Shortcuts", "Navigation", Global},
+	{KeyboardShortcutsKey, "Keyboard Shortcuts (Second Key)", "Navigation", Global},
+	{ForwardingPanel, forward.PanelName, "Navigation", Global},
+	{ShareFeedback, "Share Feedback…", "Navigation", Global},
 	{Settings, "Settings…", "Navigation", Global},
 	{CycleAppearance, "Cycle Appearance", "Navigation", Global},
+	{SecureKeyboardEntry, "Secure Keyboard Entry", "Navigation", Global},
+	{TurnOffSecureInput, "Turn Off Secure Input Now", "Navigation", Global},
 
 	{TerminalCopy, "Copy", "Terminal", Terminal},
 	{TerminalPaste, "Paste", "Terminal", Terminal},
@@ -448,6 +529,11 @@ var Actions = []Info{
 	{PasteFiles, "Paste", "File Trees", Trees},
 	{RenameFile, "Rename", "File Trees", Trees},
 	{DeleteTreeFiles, "Delete", "File Trees", Trees},
+	{TrashTreeFiles, trashLabel, "File Trees", Trees},
+	{CutTreeFiles, "Cut", "File Trees", Trees},
+	{CopyTreeFiles, "Copy", "File Trees", Trees},
+	{MoveHere, "Move Here", "File Trees", Trees},
+	{DuplicateTreeFiles, "Duplicate", "File Trees", Trees},
 	{EditCopy, "Copy", "Pane", Pane},
 	{EditSelectAll, "Select All", "Pane", Pane},
 	{TerminalZoomIn, "Increase Font Size", "Terminal", Terminal},
@@ -458,6 +544,7 @@ var Actions = []Info{
 	{ZoomInterfaceReset, "Reset Interface Zoom", "Window", Global},
 	{SendPrefix, "Send Prefix Key", "Terminal", Terminal},
 
+	{SplitPane, "Split Pane", "Panes", Terminal},
 	{SplitRight, "Split Right", "Panes", Pane},
 	{SplitDown, "Split Down", "Panes", Pane},
 	{FocusLeft, "Focus Pane on the Left", "Panes", Pane},
@@ -493,8 +580,8 @@ var Actions = []Info{
 	{KeepOnDisk, "Keep on Disk", "Commit", CommitWindow},
 	{AddToGitignore, "Add to .gitignore", "Commit", CommitWindow},
 	{IgnoreForMe, "Ignore for Me", "Commit", CommitWindow},
-	{ExpandAll, "Expand All", "Commit", CommitWindow},
-	{CollapseAll, "Collapse All", "Commit", CommitWindow},
+	{ExpandAll, "Expand All", "Commit", Outlines},
+	{CollapseAll, "Collapse All", "Commit", Outlines},
 	{RefreshChanges, "Refresh", "Commit", CommitWindow},
 	{NextChange, "Next Change", "Diff", Diff},
 	{PreviousChange, "Previous Change", "Diff", Diff},
@@ -533,6 +620,8 @@ var Actions = []Info{
 	{PREdit, "Edit Pull Request…", "Pull Requests", Global},
 	{PRRerunFailed, "Re-run Failed Jobs", "Pull Requests", Global},
 	{RunWorkflow, "Run Workflow…", "Pull Requests", Global},
+	{HideChangedLines, "Hide Changed Lines", "Pull Requests", Global},
+	{ShowChangedLines, "Show Changed Lines", "Pull Requests", Global},
 	{NewIssue, "New Issue…", "Pull Requests", Global},
 	{IssueClose, "Close Issue", "Pull Requests", Global},
 	{IssueReopen, "Reopen Issue", "Pull Requests", Global},
@@ -542,6 +631,7 @@ var Actions = []Info{
 	{AskConcierge, "Ask the Concierge…", "Concierge", Global},
 	{ReviewProposal, "Review Proposal in Settings…", "Concierge", Global},
 	{SetUpWithConcierge, "Set Up bento with the Concierge…", "Concierge", Global},
+	{StarBento, "Star bento on GitHub…", "Navigation", Global},
 
 	{GotoFile, "Go to File…", "Editor", Global},
 	{FindInFiles, "Find in Files…", "Editor", Global},
@@ -605,6 +695,9 @@ func altShiftCmd(n key.Name) Chord {
 	return Chord{Mods: key.ModCommand | key.ModAlt | key.ModShift, Name: n}
 }
 func ctrl(n key.Name) Chord { return Chord{Mods: key.ModCtrl, Name: n} }
+func ctrlShift(n key.Name) Chord {
+	return Chord{Mods: key.ModCtrl | key.ModShift, Name: n}
+}
 func ctrlCmd(n key.Name) Chord {
 	return Chord{Mods: key.ModCtrl | key.ModCommand, Name: n}
 }
@@ -625,6 +718,7 @@ var jetbrains = map[Action]Chord{
 	Prefix:                 ctrl("A"),
 	LastPane:               pre(ctrl("A")),
 	SendPrefix:             pre(plain("A")),
+	SplitPane:              cmd("D"),
 	SplitRight:             pre(shift("5")),
 	SplitDown:              pre(shift("'")),
 	FocusLeft:              pre(plain(key.NameLeftArrow)),
@@ -653,6 +747,7 @@ var jetbrains = map[Action]Chord{
 	SpaceSettingsInSpaces:  cmd(key.NameDownArrow),
 	DeleteSelected:         plain(key.NameDeleteBackward),
 	CopyWorktreePath:       shiftCmd("C"),
+	RenameWorktree:         shift(key.NameF6),
 	RunToggle:              ctrlAlt("R"),
 	NewTab:                 cmd("T"),
 	NewShellTab:            altCmd("T"),
@@ -687,9 +782,15 @@ var jetbrains = map[Action]Chord{
 	ToggleFiles:            cmd("5"),
 	ToggleCompose:          cmd("8"),
 	ToggleTerminal:         alt(key.NameF12),
+	ToggleTerminalWindow:   cmd("7"),
+	ToggleFind:             cmd("9"),
 	HideActiveTool:         shift(key.NameEscape),
 	HideAllTools:           shiftCmd(key.NameF12),
+	ResizeMode:             pre(plain("R")),
+	ResizeNarrower:         shiftCmd("-"),
+	ResizeWider:            shiftCmd("="),
 	Switcher:               ctrl(key.NameTab),
+	SwitcherBack:           ctrlShift(key.NameTab),
 	RecentTabs:             cmd("E"),
 	ToggleOverview:         cmd("6"),
 	OverviewStepIn:         plain(key.NameReturn),
@@ -711,8 +812,12 @@ var jetbrains = map[Action]Chord{
 	OverviewZoomReset:      cmd("0"),
 	OverviewPin:            cmd("P"),
 	NotificationHistory:    altCmd("N"),
+	BalloonKeys:            shiftCmd(key.NameReturn),
+	ContextMenu:            ctrl(key.NameReturn),
 	Sandboxes:              altCmd("S"),
 	FindAction:             shiftCmd("A"),
+	KeyboardShortcuts:      ctrlCmd("K"),
+	ForwardingPanel:        ctrlCmd("P"),
 	Settings:               cmd(","),
 	TerminalCopy:           cmd("C"),
 	TerminalPaste:          cmd("V"),
@@ -728,10 +833,14 @@ var jetbrains = map[Action]Chord{
 	FindInPage:             cmd("F"),
 	FilterFiles:            cmd("F"),
 	SelectOpenedFile:       alt(key.NameF1),
-	NewInTree:              cmd("N"),
 	PasteFiles:             cmd("V"),
 	RenameFile:             shift(key.NameF6),
 	DeleteTreeFiles:        plain(key.NameDeleteBackward),
+	TrashTreeFiles:         cmd(key.NameDeleteBackward),
+	CutTreeFiles:           cmd("X"),
+	CopyTreeFiles:          cmd("C"),
+	MoveHere:               altCmd("V"),
+	DuplicateTreeFiles:     cmd("D"),
 	EditCopy:               cmd("C"),
 	EditSelectAll:          cmd("A"),
 	DiffZoomIn:             cmd("="),
@@ -779,6 +888,7 @@ var jetbrains = map[Action]Chord{
 	CreatePullRequest:      altCmd("P"),
 	RefreshPulls:           altCmd("R"),
 	OpenOnGitHub:           altShiftCmd("G"),
+	SecureKeyboardEntry:    altShiftCmd("S"),
 	NewIssue:               altCmd("I"),
 	OpenConversation:       shiftCmd("P"),
 	SendPRToAgent:          altShiftCmd("P"),
@@ -844,6 +954,8 @@ func prefixOf(p Platform, base map[Action]Chord) map[Action]Chord {
 		m[TogglePullRequests] = altCmd("4")
 		m[ToggleFiles] = altCmd("5")
 		m[ToggleCompose] = altCmd("8")
+		m[ToggleTerminalWindow] = altCmd("7")
+		m[ToggleFind] = altCmd("9")
 		m[ToggleOverview] = altCmd("6")
 	}
 	for a, n := range map[Action]key.Name{

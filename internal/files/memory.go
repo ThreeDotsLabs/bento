@@ -7,10 +7,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -419,8 +421,11 @@ func (m *Memory) Rename(from, to string) error {
 		return &fs.PathError{Op: "rename", Path: to, Err: errors.New("invalid argument")}
 	}
 	if old != nil {
-		if old.mode.IsDir() && (!n.mode.IsDir() || len(m.kids[pt]) > 0) {
-			return &fs.PathError{Op: "rename", Path: to, Err: errors.New("file exists")}
+		switch {
+		case old.mode.IsDir():
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.EEXIST}
+		case n.mode.IsDir():
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: syscall.ENOTDIR}
 		}
 		m.drop(pt)
 	}
@@ -466,6 +471,30 @@ func (m *Memory) Symlink(target, link string) error {
 		return &fs.PathError{Op: "symlink", Path: target, Err: ErrOutside}
 	}
 	m.put(p, &memNode{mode: fs.ModeSymlink | 0o777, target: target, mtime: m.now()})
+	return nil
+}
+
+func (m *Memory) Link(oldname, newname string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, n, err := m.lookup("link", oldname, false)
+	if err != nil {
+		return err
+	}
+	if n.mode.IsDir() {
+		return &fs.PathError{Op: "link", Path: oldname, Err: errors.New("operation not permitted")}
+	}
+	p, _, err := m.lookup("link", newname, false)
+	if err == nil {
+		return &fs.PathError{Op: "link", Path: newname, Err: fs.ErrExist}
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := m.parent("link", newname, p); err != nil {
+		return err
+	}
+	m.put(p, &memNode{mode: n.mode, data: slices.Clone(n.data), target: n.target, mtime: n.mtime})
 	return nil
 }
 

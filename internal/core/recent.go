@@ -22,6 +22,7 @@ type RecentTab struct {
 	Saved         bool              `json:"saved,omitempty"`
 	LeftInSandbox *LeftConversation `json:"leftInSandbox,omitempty"`
 	Fork          *ForkOf           `json:"fork,omitempty"`
+	Stayed        *Stayed           `json:"stayed,omitempty"`
 	Cwd           string            `json:"cwd,omitempty"`
 	AgentPick     string            `json:"agentPick,omitempty"`
 	SandboxPick   *SandboxType      `json:"sandboxPick,omitempty"`
@@ -40,6 +41,7 @@ type RecentTab struct {
 	Branch        bool              `json:"branch,omitempty"`
 	Service       string            `json:"service,omitempty"`
 	ShowsSpace    ID                `json:"showsSpace,omitempty"`
+	ShowsRemEnv   ID                `json:"showsRemoteEnvironment,omitempty"`
 	FromTabID     ID                `json:"fromTabId,omitempty"`
 	LayoutPath    []int             `json:"layoutPath,omitempty"`
 	SplitDir      SplitDir          `json:"splitDir,omitempty"`
@@ -52,7 +54,8 @@ func (r RecentTab) paneIDs() []ID {
 		return []ID{r.PaneID}
 	}
 	ids := make([]ID, 0, len(r.Split.Panes))
-	for _, p := range r.Split.Panes {
+	for i := range r.Split.Panes {
+		p := &r.Split.Panes[i]
 		ids = append(ids, p.ID)
 	}
 	return ids
@@ -69,12 +72,15 @@ func (r RecentTab) keptAgent(paneID ID) *Agent {
 
 func (r RecentTab) sameEntry(o RecentTab) bool { return placeOf(r.Kind).same(r, o) }
 
-type ReopenTab struct{ ID ID }
+type ReopenTab struct {
+	ID    ID
+	Agent string
+}
 
 func (ReopenTab) isCommand() {}
 
-func recentEntry(spaceID ID, wt *Worktree, t Tab) (RecentTab, bool) {
-	place, ok := describePlace(spaceID, wt, t)
+func recentEntry(h TabHome, t Tab) (RecentTab, bool) {
+	place, ok := describePlace(h, t)
 	return place.RecentTab, ok
 }
 
@@ -85,11 +91,11 @@ func (s *State) recentIndex(tabID ID) int {
 }
 
 func (a *applier) visitRecent(tabID ID) {
-	sp, wt, t := a.s.tab(tabID)
+	h, t := a.s.tabHome(tabID)
 	if t == nil {
 		return
 	}
-	entry, ok := recentEntry(sp.ID, wt, *t)
+	entry, ok := recentEntry(h, *t)
 	if !ok {
 		return
 	}
@@ -123,12 +129,12 @@ func (a *applier) trimRecent() {
 	})
 }
 
-func (a *applier) closeRecent(spaceID ID, wt *Worktree, t Tab, index int, parkedUntil time.Time) {
+func (a *applier) closeRecent(h TabHome, t Tab, index int, parkedUntil time.Time) {
 	if PlaceByContent(t.Kind()) {
 		return
 	}
 	i := a.s.recentIndex(t.ID)
-	entry, ok := recentEntry(spaceID, wt, t)
+	entry, ok := recentEntry(h, t)
 	if !ok {
 		if i >= 0 {
 			a.s.Recent = slices.Delete(a.s.Recent, i, i+1)
@@ -139,7 +145,8 @@ func (a *applier) closeRecent(spaceID ID, wt *Worktree, t Tab, index int, parked
 	entry.At = a.now
 	entry.Index = index
 	entry.ParkedUntil = parkedUntil
-	for _, p := range t.Panes {
+	for i := range t.Panes {
+		p := &t.Panes[i]
 		if p.Ended != nil && !parkedUntil.IsZero() {
 			entry.Ends = append(entry.Ends, PaneEnd{PaneID: p.ID, End: *p.Ended})
 		}
@@ -171,32 +178,39 @@ func (a *applier) forgetRecent(match func(RecentTab) bool) {
 }
 
 func (a *applier) reopenTab(c ReopenTab) error {
-	entry, wt, err := a.closedEntry(c.ID)
+	if c.Agent != "" {
+		if _, t := a.s.tabHome(c.ID); t != nil {
+			return a.apply(SelectTab{ID: c.ID})
+		}
+		if i := a.s.recentIndex(c.ID); i < 0 {
+			return ValidationError{c.Agent + "'s tab is no longer in Recent Tabs."}
+		}
+	}
+	entry, h, err := a.closedEntry(c.ID)
 	if err != nil {
 		return err
 	}
-	sp, _ := a.s.worktree(wt.ID)
-	return placeOf(entry.Kind).open(a, sp, wt, NavPlace{RecentTab: entry})
+	return placeOf(entry.Kind).open(a, h.Space, h.Worktree, NavPlace{RecentTab: entry})
 }
 
-func (a *applier) closedEntry(id ID) (RecentTab, *Worktree, error) {
+func (a *applier) closedEntry(id ID) (RecentTab, TabHome, error) {
 	i := a.s.recentIndex(id)
 	if i < 0 {
-		return RecentTab{}, nil, NotFoundError{"recent tab", id}
+		return RecentTab{}, TabHome{}, NotFoundError{"recent tab", id}
 	}
 	entry := a.s.Recent[i]
 	if !entry.Closed {
-		return RecentTab{}, nil, ValidationError{fmt.Sprintf("tab %q is still open", id)}
+		return RecentTab{}, TabHome{}, ValidationError{fmt.Sprintf("tab %q is still open", id)}
 	}
-	_, wt := a.s.worktree(entry.WorktreeID)
-	if wt == nil {
-		return RecentTab{}, nil, NotFoundError{"worktree", entry.WorktreeID}
+	h, ok := a.s.homeByID(entry.WorktreeID)
+	if !ok {
+		return RecentTab{}, TabHome{}, NotFoundError{"worktree", entry.WorktreeID}
 	}
-	return entry, wt, nil
+	return entry, h, nil
 }
 
 func (a *applier) reopenClosed(id ID) error {
-	entry, wt, err := a.closedEntry(id)
+	entry, h, err := a.closedEntry(id)
 	if err != nil {
 		return err
 	}
@@ -208,33 +222,45 @@ func (a *applier) reopenClosed(id ID) error {
 		a.s.Recent[i].Agents, a.s.Recent[i].Ends = nil, nil
 		a.forgetInBalloons([]ID{id})
 		defer a.restoreEnds(entry.Ends)
+	} else {
+		a.forgetInBalloons([]ID{id})
 	}
 	fromOpen := false
 	if entry.FromTabID != "" {
-		_, _, from := a.s.tab(entry.FromTabID)
+		_, from := a.s.tabHome(entry.FromTabID)
 		fromOpen = from != nil
 	}
 	switch {
 	case fromOpen:
 		a.reopenPane(entry, parked)
+		a.takeBackMove(entry.PaneID)
 		return nil
 	case entry.Split != nil:
-		a.reopenSplit(wt, entry, parked)
+		a.reopenSplit(h, entry, parked)
+		for _, pid := range entry.paneIDs() {
+			a.takeBackMove(pid)
+		}
 		return nil
 	case parked && entry.FromTabID != "":
 		a.s.Recent[i].FromTabID, a.s.Recent[i].LayoutPath = "", nil
-		a.addTabAt(wt, tab, entry.Kind, "", entry.SessionID, entry.PaneID, -1, entry.keptAgent(entry.PaneID))
+		a.addTabAt(h, tab, entry.Kind, "", entry.SessionID, entry.PaneID, -1, entry.keptAgent(entry.PaneID))
 	case parked:
-		a.addTabAt(wt, tab, entry.Kind, "", entry.SessionID, entry.PaneID, entry.Index, entry.keptAgent(entry.PaneID))
+		a.addTabAt(h, tab, entry.Kind, "", entry.SessionID, entry.PaneID, entry.Index, entry.keptAgent(entry.PaneID))
+	case a.s.closedMoveOf(id) != nil || slices.ContainsFunc(a.s.StopsClosed, func(c ClosedStop) bool { return c.Pane == entry.PaneID }):
+		a.addTabAt(h, tab, entry.Kind, "", entry.SessionID, entry.PaneID, -1, nil)
 	default:
-		a.addTab(wt, tab, entry.Kind, "", entry.SessionID)
+		a.addTab(h, tab, entry.Kind, "", entry.SessionID)
 	}
-	if _, _, t := a.s.tab(tab.ID); t != nil {
+	for _, pid := range entry.paneIDs() {
+		a.takeBackMove(pid)
+	}
+	if _, t := a.s.tabHome(tab.ID); t != nil {
 		t.only().AgentPick, t.only().SandboxPick, t.only().Effort, t.only().Model = entry.AgentPick, entry.SandboxPick, entry.Effort, entry.Model
 		t.only().Saved, t.only().LeftInSandbox, t.only().Fork = entry.Saved, entry.LeftInSandbox.clone(), entry.Fork.clone()
+		t.only().Stayed = entry.Stayed.clone()
 	}
 	if entry.Kind == PaneShell {
-		a.setNewPaneCwd(wt, entry.Cwd)
+		a.setNewPaneCwd(h, entry.Cwd)
 	}
 	return nil
 }

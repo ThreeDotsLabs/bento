@@ -38,13 +38,18 @@ const (
 )
 
 const (
-	UpdateFetch           = "fetch"
-	UpdateWordPull        = "pull"
-	UpdateWordRebase      = "rebase"
-	UpdateWordMerge       = "merge"
-	UpdateWordBranch      = "pull_branch"
-	UpdateWordMergeAgent  = "merge_with_agent"
-	UpdateWordRebaseAgent = "rebase_with_agent"
+	UpdateWordUpdate          = "update"
+	UpdateFetch               = "fetch"
+	UpdateWordPull            = "pull"
+	UpdateWordRebase          = "rebase"
+	UpdateWordMerge           = "merge"
+	UpdateWordBranch          = "pull_branch"
+	UpdateWordMergeAgent      = "merge_with_agent"
+	UpdateWordRebaseAgent     = "rebase_with_agent"
+	UpdateWordMergeIntoBase   = "merge_into_base"
+	UpdateWordFastForwardBase = "fast_forward_base"
+	UpdateWordBringMain       = "bring_main_here"
+	UpdateWordUseMacMain      = "use_mac_main_there"
 )
 
 const (

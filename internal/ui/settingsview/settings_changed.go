@@ -77,6 +77,9 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	if c := (core.SetPushSettings{NoCheck: !s.pushCheck.Value, NoReuse: !s.pushReuse.Value, ShowOutput: s.pushOutput.Value}); c != (core.SetPushSettings{NoCheck: st.PushNoCheck, NoReuse: st.PushNoReuse, ShowOutput: st.PushShowOutput}) {
 		add(uiview.PageWorktrees, c)
 	}
+	if s.lastPlace.Value == st.LastPlaceOff {
+		add(uiview.PageWorktrees, core.SetLastPlace{On: s.lastPlace.Value})
+	}
 	if s.removeBackground.Value == st.RemoveForeground {
 		add(uiview.PageWorktrees, core.SetRemoveSettings{Foreground: !s.removeBackground.Value})
 	}
@@ -85,6 +88,9 @@ func (u *SettingsView) stagedChanges() []stagedChange {
 	}
 	if d, ok := core.SleepAfterOf(s.sleepAfter.Value); ok && d != st.SleepAfterFor() {
 		add(uiview.PageAgents, core.SetSleepAfter{After: d})
+	}
+	if s.feedbackIcon.Value == st.FeedbackIconOff {
+		add(uiview.PageGeneral, core.SetFeedbackIcon{Off: !s.feedbackIcon.Value})
 	}
 	if s.fixedShell.Value != st.FixedShellTitles || s.fixedAgent.Value != st.FixedAgentTitles {
 		var pages []uiview.SettingsPage
@@ -165,6 +171,15 @@ func freshPulls(to, from core.FreshnessSettings) core.FreshnessSettings {
 func (u *SettingsView) keymapChanges() []core.Command {
 	s := &u.Settings
 	var out []core.Command
+	if on := s.views.keyTips.Value; on == u.State().Settings.KeyTipsOff {
+		out = append(out, core.SetKeyTips{On: on})
+	}
+	if on := s.views.heldKeys.Value; on == u.State().Settings.HeldKeysOff {
+		out = append(out, core.SetHeldKeys{On: on})
+	}
+	if sym := s.views.keysSymbols; sym != u.State().Settings.KeysAsSymbols {
+		out = append(out, core.SetKeysAs{Symbols: sym})
+	}
 	same := s.preset == u.Km().Preset
 	if !same {
 		out = append(out, core.SetKeymapPreset{Name: s.preset})

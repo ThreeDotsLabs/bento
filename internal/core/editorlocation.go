@@ -51,8 +51,12 @@ func requestedEditorDestination(c OpenFile) (editorDestination, error) {
 }
 
 type editorOpen struct {
-	pin, source bool
-	restore     bool
+	pin, source     bool
+	preview, browse bool
+	end             int
+	restore         bool
+	title           string
+	readOnly        bool
 }
 
 func (a *applier) openFile(c OpenFile) error {
@@ -64,7 +68,23 @@ func (a *applier) openFile(c OpenFile) error {
 	if err != nil {
 		return err
 	}
-	return a.openEditor(sp, wt, d, editorOpen{pin: c.Pin, source: c.Source})
+	how := editorOpen{pin: c.Pin, source: c.Source, preview: c.Preview, browse: c.Browse && !c.Step, end: c.End, title: c.Title, readOnly: c.ReadOnly}
+	if !c.Step {
+		return a.openEditor(sp, wt, d, how)
+	}
+	moving := a.navMoving
+	a.navMoving = true
+	err = a.openEditor(sp, wt, d, how)
+	a.navMoving = moving
+	if err != nil {
+		return err
+	}
+	if t := editorTabOf(wt, d.path); t != nil {
+		if place, ok := a.navPlace(t.ID); ok {
+			a.recordNav(place, navJumped)
+		}
+	}
+	return nil
 }
 
 func (a *applier) openEditor(sp *Space, wt *Worktree, d editorDestination, how editorOpen) error {
@@ -73,32 +93,52 @@ func (a *applier) openEditor(sp *Space, wt *Worktree, d editorDestination, how e
 	}
 	how.pin = how.pin || d.scratch()
 	if t := editorTabOf(wt, d.path); t != nil {
+		how.name(t)
 		d.apply(a, t.only(), how)
-		a.setSelection(sp.ID, wt.ID, t.ID)
+		a.selectPlace(sp.ID, wt.ID, t.ID, how.browse)
 		return nil
 	}
-	if t := previewTabOf(wt); t != nil && !how.pin && !a.s.Settings.Editor.OpenInNewTab {
+	newTab := a.s.Settings.Editor.OpenInNewTab && !how.preview
+	if t := previewTabOf(wt); t != nil && !how.pin && !newTab {
 		pane := t.only()
 		pane.Path, pane.Scratch = d.path, d.scratch()
 		pane.Line, pane.Col = 0, 0
-		pane.Wrap, pane.MDView, pane.Past = "", "", nil
+		pane.Wrap, pane.MDView, pane.Past, pane.ReadOnly = "", "", nil, false
 		t.Title, t.Renamed = EditorTabTitle(d.path), false
+		how.name(t)
 		d.apply(a, pane, how)
 		a.emit(FileOpened{WorktreeID: wt.ID, PaneID: pane.ID, Path: d.path})
-		a.setSelection(sp.ID, wt.ID, t.ID)
+		a.selectPlace(sp.ID, wt.ID, t.ID, how.browse)
 		return nil
 	}
 	tab := Tab{ID: a.s.newID("tab"), Title: EditorTabTitle(d.path)}
-	a.addTab(wt, tab, PaneEditor, "", "")
+	if how.browse {
+		moving := a.navMoving
+		a.navMoving = true
+		a.addTab(a.s.homeOf(wt), tab, PaneEditor, "", "")
+		a.navMoving = moving
+	} else {
+		a.addTab(a.s.homeOf(wt), tab, PaneEditor, "", "")
+	}
 	t := &wt.Tabs[len(wt.Tabs)-1]
 	pane := t.only()
 	pane.Path, pane.Scratch = d.path, d.scratch()
-	pane.Pinned = a.s.Settings.Editor.OpenInNewTab
+	pane.Pinned = newTab
+	how.name(t)
 	d.apply(a, pane, how)
 	a.emit(FileOpened{WorktreeID: wt.ID, PaneID: pane.ID, Path: d.path})
 	a.visitRecent(t.ID)
-	a.noteNav(t.ID, false)
+	a.noteNav(t.ID, how.browse)
 	return nil
+}
+
+func (how editorOpen) name(t *Tab) {
+	if how.title != "" {
+		t.Title, t.Renamed = how.title, true
+	}
+	if how.readOnly {
+		t.only().ReadOnly = true
+	}
 }
 
 func (d editorDestination) apply(a *applier, pane *Pane, how editorOpen) {
@@ -113,6 +153,9 @@ func (d editorDestination) apply(a *applier, pane *Pane, how editorOpen) {
 	}
 	a.showSource(pane, OpenFile{Source: how.source})
 	a.gotoPos(pane, d.Line, d.Col)
+	if d.Line > 0 && how.end > d.Col {
+		pane.GotoEnd = how.end
+	}
 }
 
 func (a *applier) showPast(c ShowPast) error {

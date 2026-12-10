@@ -24,6 +24,8 @@ import (
 	giofont "gioui.org/font"
 	"gioui.org/font/opentype"
 	"gioui.org/internal/debug"
+	"gioui.org/internal/ops"
+	"gioui.org/internal/scene"
 	"gioui.org/io/system"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -676,6 +678,9 @@ func (s *shaperImpl) Shape(pathOps *op.Ops, gs []Glyph) clip.PathSpec {
 	var lastPos f32.Point
 	var x fixed.Int26_6
 	var builder clip.Path
+	// A new line of a terminal's output is a new run: its path was built
+	// in a buffer doubled from nothing, 2 MB a frame (bento).
+	ops.Grow(&pathOps.Internal, s.pathSize(gs))
 	builder.Begin(pathOps)
 	for i, g := range gs {
 		if i == 0 {
@@ -740,6 +745,26 @@ func (s *shaperImpl) Shape(pathOps *op.Ops, gs []Glyph) clip.PathSpec {
 		lastPos = lastPos.Add(lastArg)
 	}
 	return builder.End()
+}
+
+// pathSize is at least how many bytes Shape writes for gs, and no more
+// than a command for each glyph the path is not moved to: the macro and
+// aux headers, and a command for each segment of the outlines (a
+// MoveTo's gap), each glyph's move and the gap that ends the path.
+func (s *shaperImpl) pathSize(gs []Glyph) int {
+	n := 1
+	for _, g := range gs {
+		_, faceIdx, gid := splitGlyphID(g.ID)
+		if faceIdx >= len(s.faces) || s.faces[faceIdx] == nil {
+			continue
+		}
+		outline, ok := s.outline(s.faces[faceIdx], faceIdx, font.GID(gid))
+		if !ok {
+			continue
+		}
+		n += 1 + len(outline.Segments)
+	}
+	return ops.TypeMacroLen + ops.TypeAuxLen + n*(scene.CommandSize+4)
 }
 
 func fixedToFloat(i fixed.Int26_6) float32 {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ type ClosedSpace struct {
 	Active         bool
 	ActiveWorktree ID
 	Notice         ID
+	Removed        []RemovedWorktree
 	Final          bool
 }
 
@@ -35,6 +37,10 @@ type SpaceCloseExpired struct{ ID ID }
 
 func (SpaceReopened) isEvent()     {}
 func (SpaceCloseExpired) isEvent() {}
+
+func (s *State) SpaceClosed(id ID) bool {
+	return slices.ContainsFunc(s.ClosedSpaces, func(c ClosedSpace) bool { return c.Space.ID == id })
+}
 
 func (s *State) ClosedSpacesDue(now time.Time) []ID {
 	var due []ID
@@ -63,12 +69,15 @@ func (c ClosedSpace) parkedPanes(out map[ID]bool) {
 	if !c.Parked {
 		return
 	}
-	for _, wt := range c.Space.Worktrees {
-		for _, t := range wt.Tabs {
-			if !canPark(t) {
+	for i := range c.Space.Worktrees {
+		wt := &c.Space.Worktrees[i]
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			if !canPark(*t) {
 				continue
 			}
-			for _, p := range t.Panes {
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				out[p.ID] = true
 			}
 		}
@@ -116,17 +125,25 @@ func (a *applier) keepClosedSpace(sp Space, index int) (interrupt []ID) {
 			c.Agents = append(c.Agents, ag)
 		}
 	}
+	for _, r := range a.s.Removed {
+		if r.SpaceID == sp.ID && !keptWithItsFolder(r) {
+			c.Removed = append(c.Removed, r)
+		}
+	}
 	for _, e := range a.s.Recent {
 		if e.SpaceID == sp.ID {
 			c.Recent = append(c.Recent, e)
 		}
 	}
-	for _, wt := range sp.Worktrees {
-		for _, t := range wt.Tabs {
-			if !canPark(t) {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			if !canPark(*t) {
 				continue
 			}
-			for _, p := range t.Panes {
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				switch ag := a.s.agentByPane(p.ID); {
 				case ag == nil:
 					shells++
@@ -198,8 +215,19 @@ func (a *applier) undoCloseSpace(c UndoCloseSpace) error {
 	}
 	a.s.ClosedSpaces = slices.Delete(a.s.ClosedSpaces, i, i+1)
 	a.dropNotice(closed.Notice)
+	if !closed.Parked {
+		for i := range closed.Space.Worktrees {
+			closed.Space.Worktrees[i].Tabs = endedTerms(closed.Space.Worktrees[i].Tabs)
+		}
+	}
 	a.s.Spaces = slices.Insert(a.s.Spaces, min(closed.Index, len(a.s.Spaces)), closed.Space)
 	a.s.Agents = append(a.s.Agents, closed.Agents...)
+	a.s.Removed = append(a.s.Removed, closed.Removed...)
+	for i := range a.s.Removed {
+		if r := &a.s.Removed[i]; r.SpaceID == c.ID {
+			r.SpacePath = ""
+		}
+	}
 	a.s.Recent = append(a.s.Recent, closed.Recent...)
 	if len(a.s.Recent) > MaxRecentTabs {
 		a.s.Recent = a.s.Recent[:MaxRecentTabs]
@@ -216,4 +244,41 @@ func (a *applier) undoCloseSpace(c UndoCloseSpace) error {
 	}
 	a.selectFirstWorktree(sp)
 	return nil
+}
+
+func keptWithItsFolder(r RemovedWorktree) bool { return r.Trash != "" }
+
+func (a *applier) keepKeptRecords(sp Space) {
+	other := ID("")
+	for i := range a.s.Spaces {
+		o := &a.s.Spaces[i]
+		if o.ID != sp.ID && o.Path != "" && filepath.Clean(o.Path) == filepath.Clean(sp.Path) {
+			other = o.ID
+			break
+		}
+	}
+	for i := range a.s.Removed {
+		r := &a.s.Removed[i]
+		if r.SpaceID != sp.ID || !keptWithItsFolder(*r) {
+			continue
+		}
+		if other != "" {
+			r.SpaceID = other
+			continue
+		}
+		r.SpacePath = sp.Path
+	}
+}
+
+func (a *applier) adoptKeptRecords(sp Space) {
+	if sp.Path == "" {
+		return
+	}
+	for i := range a.s.Removed {
+		r := &a.s.Removed[i]
+		if r.SpacePath == "" || a.s.space(r.SpaceID) != nil || filepath.Clean(r.SpacePath) != filepath.Clean(sp.Path) {
+			continue
+		}
+		r.SpaceID, r.SpacePath = sp.ID, ""
+	}
 }

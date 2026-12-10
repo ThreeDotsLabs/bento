@@ -34,15 +34,7 @@ func (KeepWorktree) isCommand()     {}
 
 type MergeRemovalChanged struct{ ID ID }
 
-type MergeRemovalKept struct {
-	ID     ID
-	Caller ID
-	Name   string
-	PR     int
-}
-
 func (MergeRemovalChanged) isEvent() {}
-func (MergeRemovalKept) isEvent()    {}
 
 func (a *applier) applyMergeRemoval(cmd Command) error {
 	switch c := cmd.(type) {
@@ -69,7 +61,7 @@ func (a *applier) applyMergeRemoval(cmd Command) error {
 		wt.RemoveOnMerge = nil
 		a.emit(MergeRemovalChanged{c.ID})
 		if c.User && w.Caller != "" {
-			a.emit(MergeRemovalKept{ID: c.ID, Caller: w.Caller, Name: wt.DisplayName(), PR: w.PR})
+			a.noteAgent(a.s.agentByPane(w.Caller), "The user kept "+wt.DisplayName()+": it is no longer removed when "+w.WaitWords()+".", "", a.now)
 		}
 		return nil
 	}
@@ -78,10 +70,12 @@ func (a *applier) applyMergeRemoval(cmd Command) error {
 
 func (s *State) MergeRemovals() []Worktree {
 	var out []Worktree
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
 			if wt.RemoveOnMerge != nil && !wt.Removing {
-				out = append(out, wt)
+				out = append(out, *wt)
 			}
 		}
 	}

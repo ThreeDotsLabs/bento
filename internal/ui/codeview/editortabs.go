@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -86,7 +87,7 @@ func (u *CodeView) closeGuarded(tabs []core.Tab, gone []core.ID, cmd core.Comman
 	if len(dirty) > 0 && u.State().Settings.Editor.Autosave == core.AutosaveOff {
 		spec := uiview.ConfirmSpec{
 			Title:   "Save " + path.Base(dirty[0].Path) + "?",
-			Message: "Autosave is off, so nothing was written since ⌘S.",
+			Message: "Autosave is off, so nothing was written since " + u.Hint(keymap.EditorSave) + ".",
 			Action:  "Save",
 			Safe:    true,
 			Native:  true,
@@ -160,7 +161,7 @@ func (u *CodeView) settleClose(c *PendingClose) bool {
 		if msg := b.Pane.landSave(u, st); msg != "" {
 			u.GaveUp = c
 			u.Sink().Push(core.AddNotice{Notice: core.Notice{
-				Title: "Could not save " + path.Base(st.Path), Info: true,
+				Title: "Could not save " + path.Base(st.Path), Line: core.NoticeLineFailed,
 				Body:    msg + ". Nothing was " + c.verb + ", so your text is not lost.",
 				Actions: []core.NoticeAction{{Label: "Close Without Saving", Cmd: core.CloseUnsaved{}, Plain: true}},
 			}})
@@ -201,7 +202,7 @@ func (u *CodeView) TickCloses() {
 func (u *CodeView) notClosed(st *EditorState) { u.NotDone(st, "closed") }
 
 func (u *CodeView) NotDone(st *EditorState, verb string) {
-	u.editorNotice(path.Base(st.Path)+" was not "+verb, "It changed on disk while you had unsaved edits. Answer the strip above its text first.")
+	u.editorKept(path.Base(st.Path)+" was not "+verb, "It changed on disk while you had unsaved edits. Answer the strip above its text first.")
 }
 
 func (u *CodeView) diffBuffersOf(wts []core.ID) (bufs []*EditorState, ok bool) {

@@ -25,10 +25,14 @@ type MCPSource interface {
 	CancelMCPSignIn(url string)
 	PasteMCPKey(url, key string)
 	SignOutMCPServer(url string)
+	MCPSignInApp(url string) mcp.AppAsk
+	SignInMCPWith(url string, app mcp.App)
+	KeepMCPApp(url string, app mcp.App)
 	MCPSpacePlan(space core.ID) (mcp.SpacePlan, bool)
 	RefreshMCPSpacePlan(space core.ID)
 	ListMCPTools(space core.ID, server string)
 	MCPListing(url string) bool
+	MCPListingSince(url string) time.Time
 	MCPServerFacts(worktree core.ID, name, hash string) (mcp.ServerFacts, bool)
 	ReadMCPServerFacts(space, worktree core.ID, use core.MCPServerUse)
 	MCPReach(url string) (mcp.Reach, bool)
@@ -50,6 +54,7 @@ type McpViews struct {
 	log           mcpLogView
 	notNowRestart map[string]bool
 	SignIns       map[string]*uiview.SignInControls
+	apps          map[string]*ownAppFields
 }
 
 type mcpCalls struct {

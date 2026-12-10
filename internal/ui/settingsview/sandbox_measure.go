@@ -20,7 +20,10 @@ func (u *SettingsView) MeasureSoFar(st measure.State) []layout.FlexChild {
 				s := st.Samples[i]
 				if s.Step == step && s.Type == t {
 					val := measure.Format(step, s.Value)
-					if s.Skipped != "" {
+					switch {
+					case s.Failed != "":
+						val = "failed"
+					case s.Skipped != "":
 						val = "skipped"
 					}
 					parts = append(parts, t.Name()+" "+val)
@@ -34,8 +37,8 @@ func (u *SettingsView) MeasureSoFar(st measure.State) []layout.FlexChild {
 		out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.Area("measure-step:"+string(step), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, measure.Labels[step]).Layout),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, strings.Join(parts, " · ")).Layout),
+					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, measure.Labels[step]).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, " · ")).Layout),
 				)
 			})(gtx)
 		}), kit.Vspace(3))

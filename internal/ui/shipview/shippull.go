@@ -83,13 +83,27 @@ func (u *ShipView) shipPullVerdict(gtx layout.Context, c *ShipCtx, it core.Appro
 		}
 		return quiet("git expects no conflicts: bento rebased the branch and the commit to be onto them in memory.")
 	case core.PullChecking:
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)),
-			kit.Hspace(theme.PadSmall),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return quiet("Checking whether the pull is clean: bento rebases the commit to be onto them in memory.")
-			}),
-		)
+		who, place := "git", c.Wt.RemEnv
+		if place != "" {
+			who = "git on its remote environment"
+			if h, ok := u.LiveState().RemEnv(place); ok {
+				who = "git on " + h.Name
+			}
+		}
+		onto := "the new commits"
+		if p.Onto != "" {
+			onto = p.Onto
+		}
+		load := kit.Load{What: who + " is rebasing the commit to be onto " + onto + " in memory", Op: "ship/pull-check", Place: string(place), Since: p.Since}
+		return u.UnderLoad(gtx, "ship:pull:checking-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Loader(theme.Accent, uiview.LoaderRegular)),
+				kit.Hspace(theme.PadSmall),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return quiet("Checking whether the pull is clean: bento rebases the commit to be onto them in memory.")
+				}),
+			)
+		})
 	case core.PullUnchecked, core.PullFailed:
 		why := strings.TrimSuffix(p.Why, ".")
 		if p.Verdict == core.PullFailed {
@@ -106,7 +120,8 @@ func (u *ShipView) shipPullVerdict(gtx layout.Context, c *ShipCtx, it core.Appro
 		if _, ok := u.State().AgentForPane(c.Card.Caller); ok {
 			u.Sink().Push(core.AskPullResolve{CardID: c.Card.ID})
 		} else {
-			u.Sink().Push(core.NewTab{WorktreeID: c.Wt.ID, Kind: core.PaneAgent, Prompt: core.PullResolvePrompt(it)})
+			word, _ := u.SpaceAgent(u.SpaceOfWorktree(c.Wt.ID))
+			u.Sink().Push(core.NewTab{WorktreeID: c.Wt.ID, Kind: core.PaneAgent, Prompt: core.PullResolvePrompt(it, word)})
 		}
 	}
 	if st.pullMine.Clicked(gtx) {

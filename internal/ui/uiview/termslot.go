@@ -35,7 +35,7 @@ const (
 	SlotHold
 	SlotHoldAsk
 	SlotScript
-	SlotGit
+	SlotRolling
 	SlotKinds
 )
 
@@ -88,8 +88,8 @@ func (k SlotKind) Key() string {
 		return "hold-ask"
 	case SlotScript:
 		return "script"
-	case SlotGit:
-		return "git"
+	case SlotRolling:
+		return "rolling"
 	}
 	return "sandbox"
 }
@@ -136,9 +136,11 @@ type SlotView struct {
 	Caution        bool
 	Reason         string
 	Title          string
+	Due            string
 	Unfold         *widget.Clickable
 	UnfoldID       string
 	Actions        []StripAction
+	Later          []StripAction
 	Shut           *widget.Clickable
 	ShutID         string
 	Menu           func() []menus.MenuItem

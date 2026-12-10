@@ -2,12 +2,15 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,9 +19,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 const sharedName = "claude_config"
@@ -53,6 +56,23 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 	if err != nil {
 		return "", err
 	}
+	line := a.sharedFillLine(claudeHome)
+	if slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return e.Name() != ".DS_Store" && !slices.Contains(inspect.SeedNames, e.Name()) && !slices.ContainsFunc(line.Mount, func(s statusline.Script) bool {
+			first, _, _ := strings.Cut(s.Rel, "/")
+			return first == e.Name()
+		})
+	}) {
+		if err := a.Files.WriteFile(ready, []byte(a.now().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+			return "", err
+		}
+		slog.Warn("shared config kept as it was: it holds agents' files, but its first fill didn't finish", "folder", dir)
+		a.post(func() {
+			a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "bento kept " + dir + " as it was",
+				Body: "It holds agents' files, but its first fill didn't finish: skills or settings may be missing in sandboxes with a shared home."}})
+		})
+		return dir, nil
+	}
 	for _, e := range entries {
 		if err := a.Files.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
 			return "", err
@@ -69,7 +89,66 @@ func (a *App) sharedConfig(ctx context.Context, claudeHome string, macEng sandbo
 			}
 		}
 	}
+	record := sharedLine{Command: line.command, Need: line.need}
+	for _, s := range line.Mount {
+		to := filepath.Join(dir, filepath.FromSlash(s.Rel))
+		if !noLinkOnTheWay(a.Files, dir, s.Rel) {
+			continue
+		}
+		if _, err := a.Files.Lstat(to); err == nil {
+			record.Scripts = append(record.Scripts, s.Rel)
+			continue
+		}
+		if err := a.Files.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return "", err
+		}
+		st, err := a.Files.Stat(s.Source)
+		if err != nil {
+			continue
+		}
+		if err := copyRegular(a.Files, s.Source, to, st.Mode().Perm()); err != nil {
+			return "", fmt.Errorf("filling %s from %s: %w", dir, claudeHome, err)
+		}
+		record.Scripts = append(record.Scripts, s.Rel)
+	}
+	b, _ := json.Marshal(record)
+	if err := a.Files.WriteFile(filepath.Join(root, sharedLineName), b, 0o600); err != nil {
+		return "", err
+	}
 	return dir, a.Files.WriteFile(ready, []byte(a.now().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+func noLinkOnTheWay(fsys files.FS, dir, rel string) bool {
+	p := dir
+	for _, part := range strings.Split(rel, "/") {
+		p = filepath.Join(p, part)
+		st, err := fsys.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+		if err != nil || st.Mode()&fs.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+type sharedFill struct {
+	statusline.Brought
+	command string
+	need    []string
+}
+
+func (a *App) sharedFillLine(claudeHome string) sharedFill {
+	b, err := a.Files.ReadFile(filepath.Join(claudeHome, "settings.json"))
+	if err != nil {
+		return sharedFill{}
+	}
+	macHome, _ := a.Files.UserHomeDir()
+	cmd := statusline.Command(b)
+	mac := inspect.StatusMac(a.Files, macHome, claudeHome)
+	got := mac.Bring(statusline.Both(cmd, statusline.FileSuggestionCommand(b)), inspect.SeedNames, nil)
+	return sharedFill{Brought: got, command: cmd, need: statusline.Needs(mac.Read(cmd), sandbox.ClaudeConfigIn("$HOME"))}
 }
 
 func excludeFromBackups(dir string) {
@@ -179,7 +258,7 @@ func (a *App) macEngine(ctx context.Context, s *sandboxStart, eng sandbox.Engine
 	if !ok {
 		return nil
 	}
-	c, err := docker.Dial(e.Endpoint)
+	c, err := a.dialEngine(e.Endpoint, engineName(e))
 	if err != nil {
 		return nil
 	}
@@ -187,3 +266,23 @@ func (a *App) macEngine(ctx context.Context, s *sandboxStart, eng sandbox.Engine
 }
 
 func bentoImage() string { return image.Tag() }
+
+const sharedLineName = sharedName + ".statusline.json"
+
+type sharedLine struct {
+	Command string   `json:"command"`
+	Scripts []string `json:"scripts,omitempty"`
+	Need    []string `json:"need,omitempty"`
+}
+
+func (a *App) sharedStatusLine() (sharedLine, bool) {
+	var l sharedLine
+	if a.Sandbox.SharedConfig == "" {
+		return l, false
+	}
+	b, err := a.Files.ReadFile(filepath.Join(a.Sandbox.SharedConfig, sharedLineName))
+	if err != nil || json.Unmarshal(b, &l) != nil {
+		return sharedLine{}, false
+	}
+	return l, true
+}

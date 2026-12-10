@@ -18,22 +18,46 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
-func (a *App) readTeam(now time.Time, sp core.Space) (told bool) {
-	root := expandPath(a.Files, sp.Path)
+type teamFiles struct {
+	unread bool
+	text   []byte
+	values map[string]string
+	around *spacesettings.Around
+}
+
+func readTeamFiles(fsys files.FS, root string, ahead bool) teamFiles {
 	rel := spacefile.Project.Rel()
-	b, err := a.Files.ReadFile(filepath.Join(root, rel))
+	b, err := fsys.ReadFile(filepath.Join(root, rel))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		b = nil
 	case err != nil:
-		return false
+		return teamFiles{unread: true}
 	}
 	if b != nil {
 		if _, err := spacefile.Parse(rel, b); err != nil {
-			return false
+			return teamFiles{unread: true}
 		}
 	}
-	values := spacesettings.TeamValues(b)
+	t := teamFiles{text: b, values: spacesettings.TeamValues(b)}
+	if ahead {
+		around := teamAround(fsys, root, b)
+		t.around = &around
+	}
+	return t
+}
+
+func (a *App) readTeam(now time.Time, sp core.Space) (told bool) {
+	return a.settleTeam(now, sp, readTeamFiles(a.Files, expandPath(a.Files, sp.Path), false))
+}
+
+func (a *App) settleTeam(now time.Time, sp core.Space, read teamFiles) (told bool) {
+	if read.unread {
+		return false
+	}
+	root := expandPath(a.Files, sp.Path)
+	rel := spacefile.Project.Rel()
+	b, values := read.text, read.values
 	team := sp.Team
 	if team.Applied != nil && maps.Equal(values, team.Applied) && len(team.Waiting) == 0 {
 		a.holdTeam(sp)
@@ -55,7 +79,13 @@ func (a *App) readTeam(now time.Time, sp core.Space) (told bool) {
 		}
 	}
 	news := team.Applied != nil && teamNews(team, values)
-	next, waiting, applied := spacesettings.Pull(team, values, teamAround(a.Files, root, b), core.TeamCommit{}, now)
+	var around spacesettings.Around
+	if read.around != nil {
+		around = *read.around
+	} else {
+		around = teamAround(a.Files, root, b)
+	}
+	next, waiting, applied := spacesettings.Pull(team, values, around, core.TeamCommit{}, now)
 	newWaits := slices.ContainsFunc(waiting, func(c core.TeamChange) bool {
 		return !slices.ContainsFunc(sp.Team.Waiting, func(w core.TeamChange) bool { return w.Key == c.Key && spacefile.SameValue(w.Now, c.Now) })
 	})

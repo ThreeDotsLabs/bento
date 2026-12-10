@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+The entitlements of a release's bento (scripts/sign.sh, RELEASE=1). The
+hardened runtime notarization asks for refuses these by default, and
+macOS files what a program in a bento tab asks for under bento: without
+them a shell's osascript, ffmpeg or a voice mode would be refused
+without a prompt, where an ad hoc build asks. Each has its sentence in
+Info.plist (scripts/macos-app.sh). Apple events are bento's own too:
+Reveal in Finder of several files (cmd/bento/desktop_darwin.go).
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.automation.apple-events</key><true/>
+	<key>com.apple.security.device.audio-input</key><true/>
+	<key>com.apple.security.device.camera</key><true/>
+	<key>com.apple.security.personal-information.addressbook</key><true/>
+	<key>com.apple.security.personal-information.calendars</key><true/>
+	<key>com.apple.security.personal-information.location</key><true/>
+	<key>com.apple.security.personal-information.photos-library</key><true/>
+</dict>
+</plist>

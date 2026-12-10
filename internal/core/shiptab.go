@@ -197,7 +197,7 @@ func (a *applier) addShipTab(sp *Space, wt *Worktree, id ID, view string) {
 	}); i >= 0 {
 		at = i + 1
 	}
-	a.insertTab(wt, Tab{ID: id, Title: ShipTabTitleOf(card, wt.Branch)}, PaneShip, "", "", "", at, nil)
+	a.insertTab(a.s.homeOf(wt), Tab{ID: id, Title: ShipTabTitleOf(card, wt.Branch)}, PaneShip, "", "", "", at, nil)
 	if _, _, t := a.s.tab(id); t != nil {
 		t.only().View = view
 	}

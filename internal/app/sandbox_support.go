@@ -83,6 +83,8 @@ func (a *App) planText(sp core.Space, wt core.Worktree) string {
 
 const firewallBuilt = true
 
+const noLAN = "The rules of No local network weren't put in place."
+
 func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img string, fw sandbox.Firewall, f sandbox.Facts, watch string) error {
 	args := []string{"firewall", "--bento-port", strconv.Itoa(fw.BentoPort)}
 	for _, e := range fw.Exceptions {
@@ -99,17 +101,17 @@ func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img s
 	if watch == "" {
 		code, out, err := eng.RunOnce(ctx, run)
 		if err != nil {
-			return fmt.Errorf("No local network couldn't be installed: %w", err)
+			return failedThen(noLAN, sandboxSaidErr("docker", err))
 		}
 		if code != 0 {
-			return fmt.Errorf("No local network couldn't be installed: %s", lastLine(out))
+			return errors.New(noLAN + " " + helperExit(code, out))
 		}
 		return nil
 	}
 	run.Cmd = append(run.Cmd, "--watch", watch)
 	sidecar, err := eng.RunDetached(ctx, run)
 	if err != nil {
-		return fmt.Errorf("No local network couldn't be installed: %w", err)
+		return failedThen(noLAN, sandboxSaidErr("docker", err))
 	}
 	for {
 		out, _ := eng.Logs(ctx, sidecar)
@@ -120,12 +122,15 @@ func (a *App) installFirewall(ctx context.Context, eng sandbox.Engine, id, img s
 		if err != nil || !st.Running {
 			out, _ = eng.Logs(ctx, sidecar)
 			_ = eng.Remove(context.WithoutCancel(ctx), sidecar)
-			return fmt.Errorf("No local network couldn't be installed: %s", lastLine(out))
+			if err != nil {
+				return failedThen(noLAN, sandboxSaidErr("docker", err))
+			}
+			return errors.New(noLAN + " " + helperExit(st.ExitCode, out))
 		}
 		select {
 		case <-ctx.Done():
 			_ = eng.Remove(context.WithoutCancel(ctx), sidecar)
-			return errors.New("No local network couldn't be installed in a minute")
+			return errors.New("The rules of No local network weren't put in place within a minute.")
 		case <-time.After(100 * time.Millisecond):
 		}
 	}

@@ -267,3 +267,39 @@ func Hide(text string, mark func(Finding) string) (string, []Finding) {
 	}
 	return text, out
 }
+
+type Glimpse struct {
+	Finding
+	Shown string
+}
+
+func InText(text string) []Glimpse {
+	rs := Default().(*ruleset)
+	var lines []Line
+	for i, l := range strings.Split(text, "\n") {
+		lines = append(lines, Line{N: i + 1, Text: l})
+	}
+	var all []found
+	for _, run := range runs(lines) {
+		all = append(all, rs.scanRun("text", run)...)
+	}
+	kept := withoutGenericRepeats(all)
+	var out []Glimpse
+	for _, f := range all {
+		if !slices.ContainsFunc(kept, func(k Finding) bool { return k.Fingerprint == f.Fingerprint && k.RuleID == f.RuleID }) ||
+			slices.ContainsFunc(out, func(g Glimpse) bool { return g.Fingerprint == f.Fingerprint }) {
+			continue
+		}
+		out = append(out, Glimpse{Finding: f.Finding, Shown: glimpseOf(f.secret)})
+	}
+	return out
+}
+
+func glimpseOf(secret string) string {
+	r := []rune(secret)
+	if len(r) <= 8 {
+		return "…"
+	}
+	head := min(13, len(r)/3)
+	return string(r[:head]) + "…" + string(r[len(r)-4:])
+}

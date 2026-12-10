@@ -9,6 +9,13 @@ func UpperFirst(s string) string {
 	return strings.ToUpper(s[:1]) + s[1:]
 }
 
+func Sentence(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.TrimSuffix(UpperFirst(s), ".") + "."
+}
+
 func startsWithPath(s string) bool {
 	word, _, _ := strings.Cut(s, " ")
 	word = strings.TrimRight(word, ".,:;")
@@ -16,7 +23,9 @@ func startsWithPath(s string) bool {
 }
 
 type CrashInfo struct {
-	Version string
-	ShowLog func()
-	Restart func()
+	Version                       string
+	Release, Commit, System, Arch string
+	ShowLog                       func()
+	Restart                       func()
+	OpenURL                       func(url string)
 }

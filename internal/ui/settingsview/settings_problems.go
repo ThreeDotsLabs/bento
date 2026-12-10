@@ -163,7 +163,7 @@ func (u *SettingsView) checkedField(id, label string, ed *widget.Editor, placeho
 				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, label).Layout)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.InputBox(gtx, u.fieldBorder(gtx, id, ed), theme.Bg, func(gtx layout.Context) layout.Dimensions {
+				return u.InputBox(gtx, u.fieldBorder(gtx, id, ed), func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					es := u.Editor(ed, placeholder)
 					es.Font = theme.FontMono
@@ -192,10 +192,8 @@ func (u *SettingsView) textAreaField(id, label string, ed *widget.Editor, placeh
 				border := u.fieldBorder(gtx, id, ed)
 				return layout.Background{}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						r := image.Rectangle{Max: gtx.Constraints.Min}
-						kit.FillRoundRect(gtx, r.Max, theme.Bg, gtx.Dp(theme.Radius))
-						u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, border)
-						return layout.Dimensions{Size: r.Max}
+						u.AreaFace(gtx, gtx.Constraints.Min, border)
+						return layout.Dimensions{Size: gtx.Constraints.Min}
 					},
 					func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: 8, Right: 8, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -221,6 +219,7 @@ func (u *SettingsView) fieldBorder(gtx layout.Context, id string, ed *widget.Edi
 	case u.Settings.bad[id] != "":
 		return theme.Danger
 	case gtx.Source.Focused(ed):
+		u.KeyboardHere()
 		return theme.Accent
 	}
 	return theme.BorderLight

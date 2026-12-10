@@ -8,16 +8,20 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
 
@@ -36,7 +40,9 @@ type MCPConfig struct {
 
 type mcpRuntime struct {
 	once  sync.Once
+	made  atomic.Bool
 	proxy *mcp.Proxy
+	auth  *mcp.AgentAuth
 	creds *mcp.Credentials
 	tools *mcp.Tools
 	log   *mcp.Log
@@ -59,6 +65,8 @@ type mcpRuntime struct {
 	signIns map[string][]signInWaiter
 	reads   map[core.ID][]chan askAnswer
 	signing map[string]*mcpSignInRun
+	typed   map[string]mcp.App
+	forbade map[string]time.Time
 	asks    map[core.ID]chan core.MCPAskAnswered
 }
 
@@ -134,11 +142,13 @@ func (a *App) mcpRT() *mcpRuntime {
 				a.post(func() { a.searchFound(core.ID(t.Caller), tool, f, a.now()) })
 			}
 		}
+		r.proxy.Forbidden = func(t mcp.Target, why mcp.Refusal) { a.post(func() { a.serverForbade(t, why) }) }
 		r.proxy.Unreachable = func(url string, _ error) {
 			now := a.now()
 			reach := mcp.CheckReach(context.Background(), url, now)
 			a.post(func() { a.noteReach(url, reach) })
 		}
+		r.made.Store(true)
 	})
 	return r
 }
@@ -176,10 +186,16 @@ func (a *App) setupMCP() {
 		return
 	}
 	a.hooks.SetProxy(a.serveMCPProxy)
+	a.hooks.SetProxyAuth(a.serveMCPProxyAuth)
 	a.hooks.SetAsk(a.askHook)
 	a.hooks.SetTurnNotes(a.takeTurnNotes)
-	a.hooks.SetGitHold(a.gitHold)
+	a.hooks.SetRewake(a.takeRewake)
+	for _, ag := range a.State.Agents {
+		a.syncTurnNotes(ag.ID)
+		a.syncRewake(ag.ID)
+	}
 	a.hooks.SetMCPConfig(a.serveCodexMCPSetup)
+	a.hooks.SetMCPSandbox(a.serveSandboxServers)
 }
 
 func (r *mcpRuntime) pane(id core.ID) (*paneMCP, bool) {
@@ -222,10 +238,56 @@ func (a *App) serveMCPProxy(pane core.ID, server string, w http.ResponseWriter, 
 		t, ok = p.targets[server]
 	}
 	if !ok {
+		agent.MarkRefused(w, agent.RefusedNotRegistered)
 		http.Error(w, "bento proxies no server "+server+" for this agent", http.StatusNotFound)
 		return
 	}
 	a.mcpRT().proxy.Serve(w, req, t)
+}
+
+func (a *App) serveMCPProxyAuth(pane core.ID, server string, at agent.ProxyAuthAt, w http.ResponseWriter, req *http.Request) {
+	p, ok := a.mcpx.pane(pane)
+	var t mcp.Target
+	if ok {
+		t, ok = p.targets[server]
+	}
+	if !ok {
+		http.Error(w, "bento proxies no server "+server+" for this agent", http.StatusNotFound)
+		return
+	}
+	r := a.mcpRT()
+	r.mu.Lock()
+	if r.auth == nil {
+		r.auth = &mcp.AgentAuth{Proxy: r.proxy, Now: a.now, Deliver: a.deliverAgentSignIn}
+	}
+	auth := r.auth
+	r.mu.Unlock()
+	auth.Serve(w, req, t, mcp.Where{Resource: at.Resource, Browser: a.hooks.Base() + at.Path}, at.Sub)
+}
+
+func (a *App) deliverAgentSignIn(ctx context.Context, t mcp.Target, back *url.URL) (bool, error) {
+	port, err := strconv.Atoi(back.Port())
+	if err != nil || port <= 0 {
+		return false, nil
+	}
+	var sb forwardSandbox
+	var ok bool
+	if err := a.onLoop(ctx, func() { sb, ok = a.forwardSandboxOf(core.ID(t.Caller)) }); err != nil {
+		return true, err
+	}
+	if !ok {
+		return false, nil
+	}
+	dctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	conn, err := sb.dial(dctx, port)
+	if err != nil {
+		return true, fmt.Errorf("bento couldn't reach the agent's sign-in on port %d inside its sandbox: %w.", port, err)
+	}
+	if err := mcp.DeliverOver(conn, back); err != nil {
+		return true, fmt.Errorf("%w.", err)
+	}
+	return true, nil
 }
 
 func (a *App) mcpExpand(ctx context.Context, t mcp.Target, name string) (string, error) {
@@ -238,7 +300,7 @@ func (a *App) mcpExpand(ctx context.Context, t mcp.Target, name string) (string,
 			approved := func(string) bool { return true }
 			v, st := a.resolver().Resolve(ctx, p.space, p.main, sec, approved, false)
 			if v.Empty() {
-				return "", fmt.Errorf("the secret %s didn't resolve: %s", name, st.Err)
+				return "", fmt.Errorf("The secret %s couldn't be read. %s", name, st.Err)
 			}
 			return v.Reveal(), nil
 		}
@@ -296,7 +358,7 @@ func (a *App) syncMCPRules() {
 		}
 	}
 	r.mu.Unlock()
-	if r.proxy == nil {
+	if !r.made.Load() {
 		return
 	}
 	var changed []string
@@ -374,12 +436,15 @@ type mcpStart struct {
 	pane, space, worktree         core.ID
 	kind                          core.AgentKind
 	dir, root                     string
+	wtPath                        string
 	config                        string
 	sandboxed, ownConfig, managed bool
 	settings                      core.MCPSettings
 	consents                      []core.MCPConsent
 	github                        bool
 	base                          string
+	running                       bool
+	noHandshake                   bool
 	main                          string
 	secrets                       []core.Secret
 }
@@ -391,6 +456,7 @@ type mcpStarted struct {
 	ask     []string
 	asked   map[string]string
 	deny    []string
+	repo    mcp.Answers
 }
 
 func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind core.AgentKind, dir string, sandboxed, ownConfig bool) mcpStart {
@@ -405,7 +471,7 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 		config = agent.OpencodeConfigFile(a.Files)
 	}
 	return mcpStart{
-		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, root: dirOrHome(a.Files, wt.Path),
+		pane: pane, space: sp.ID, worktree: wt.ID, kind: kind, dir: dir, wtPath: expandHome(a.Files, wt.Path),
 		config: config, sandboxed: sandboxed, ownConfig: ownConfig, managed: kind == core.AgentClaude && a.managedMCPOn(),
 		settings: sp.MCP, consents: slices.Clone(a.State.MCP.Consents),
 		github: a.currentToken() != "" && a.State.Settings.Concierge.Agents != core.AgentsNone,
@@ -413,19 +479,19 @@ func (a *App) mcpStartFor(pane core.ID, sp core.Space, wt core.Worktree, kind co
 	}
 }
 
+func (st mcpStart) rootOn(fsys files.FS) string {
+	if st.root != "" {
+		return st.root
+	}
+	return dirOrHome(fsys, st.wtPath)
+}
+
 func (a *App) planUses(st mcpStart) []mcp.Use {
 	kind := agent.MCPKindOf(st.kind)
-	var config []byte
-	if st.config != "" {
-		if st.kind == core.AgentOpencode {
-			config, _, _ = agent.ReadOpencodeConfig(a.Files, st.config)
-		} else {
-			config, _ = a.Files.ReadFile(st.config)
-		}
-	}
+	config := a.startConfig(st)
 	servers := slices.Clone(st.effective)
 	if st.effective == nil {
-		servers = kind.Servers(readMCPJSON(a.Files, st.dir, st.root), config, st.dir)
+		servers = kind.Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), config, st.dir)
 	}
 	if st.github {
 		servers = append(servers, a.githubServer())
@@ -437,8 +503,9 @@ func (a *App) planUses(st mcpStart) []mcp.Use {
 			_, use := core.ConsentOf(st.consents, st.space, st.worktree, s.Name, s.Hash())
 			return use
 		},
-		Holds: func(s mcp.Server) bool { return !book.AllRun(st.space, s.Name, s.Yours()) },
-		Off:   func(s mcp.Server) bool { return book.ServerOff(st.space, s.Name, s.Yours()) },
+		Holds:  func(s mcp.Server) bool { return !book.AllRun(st.space, s.Name, s.Yours()) },
+		Off:    func(s mcp.Server) bool { return book.ServerOff(st.space, s.Name, s.Yours()) },
+		Secret: st.secretFor(),
 	})
 	if !kind.Asks() {
 		for i := range uses {
@@ -473,7 +540,7 @@ func (a *App) planMCP(st mcpStart) mcpStarted {
 	if st.initialPlanDone != nil {
 		defer close(st.initialPlanDone)
 	}
-	if st.initialPlanDone == nil && st.kind == core.AgentCodex && st.pane != "" && st.base != "" {
+	if st.initialPlanDone == nil && !st.running && !st.noHandshake && st.kind == core.AgentCodex && st.pane != "" && st.base != "" {
 		a.mcpx.mu.Lock()
 		if a.mcpx.setups == nil {
 			a.mcpx.setups = map[core.ID]mcpStart{}
@@ -499,7 +566,7 @@ func (a *App) planMCP(st mcpStart) mcpStarted {
 	}
 	a.post(func() {
 		if _, _, _, ok := a.State.Pane(st.pane); ok {
-			a.apply(a.now(), core.SetPaneMCP{PaneID: st.pane, Uses: shown})
+			a.apply(a.now(), core.SetPaneMCP{PaneID: st.pane, Uses: shown, Kept: st.running})
 		}
 	})
 	return out
@@ -508,6 +575,9 @@ func (a *App) planMCP(st mcpStart) mcpStarted {
 func (a *App) mcpPlanned(st mcpStart, uses []mcp.Use) (mcpStarted, *paneMCP) {
 	kind := agent.MCPKindOf(st.kind)
 	out := mcpStarted{uses: uses, swapped: mcp.Swapped(uses)}
+	if st.kind == core.AgentClaude {
+		out.repo = mcp.RepoAnswers(uses, st.decided)
+	}
 	p := &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: map[string]mcp.Target{}, urls: map[string]string{}, asked: map[string]string{}, yours: map[string]bool{}}
 	if kind.Asks() && st.base != "" {
 		book := a.permBook()
@@ -582,15 +652,14 @@ func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Wor
 	}
 	st.base = l.HookURL
 	a.offWithoutSandbox(l, sp, kind, st.config)
-	if st.github && (!l.ManagedMCP || kind != core.AgentClaude) && l.HookURL != "" {
+	a.registerOwnMCP(&st, l.ManagedMCP)
+	if st.github {
 		gh := a.githubServer()
-		a.registerMCP(pane, &paneMCP{space: sp.ID, worktree: wt.ID, main: st.main, secrets: st.secrets, settings: sp.MCP, targets: map[string]mcp.Target{
-			gh.Name: {Caller: string(pane), Worktree: string(wt.ID), Space: string(sp.ID), Server: gh, GitHub: true},
-		}})
 		l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(kind).Config(map[string]string{gh.Name: l.HookURL + agent.MCPProxyPath + gh.Name}))
-	} else {
-		st.github = false
-		a.registerMCP(pane, &paneMCP{space: sp.ID, worktree: wt.ID, settings: sp.MCP, targets: map[string]mcp.Target{}})
+	}
+	a.secretServersWithoutSandbox(l, &st)
+	if kind == core.AgentClaude {
+		l.RepoMCP = a.repoAnswersWithoutSandbox(*l, st)
 	}
 	if kind == core.AgentCodex && a.hooks != nil {
 		a.hooks.SetMCPAliases(pane, agent.CodexMCPAliases(l.MCPConfig, l.ToolsURL))
@@ -607,6 +676,115 @@ func (a *App) startMCP(l *agent.Launch, pane core.ID, sp core.Space, wt core.Wor
 		a.mcpx.mu.Unlock()
 	}
 	a.background(func() { a.planMCP(st) })
+}
+
+func (a *App) secretServersWithoutSandbox(l *agent.Launch, st *mcpStart) {
+	proxied, targets := a.secretServers(*l, *st)
+	if len(proxied) == 0 {
+		return
+	}
+	l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(st.kind).Config(proxied))
+	if st.github {
+		gh := a.githubServer()
+		targets[gh.Name] = mcp.Target{Caller: string(st.pane), Worktree: string(st.worktree), Space: string(st.space), Server: gh, GitHub: true}
+	}
+	a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: targets})
+}
+
+func (a *App) repoAnswersWithoutSandbox(l agent.Launch, st mcpStart) mcp.Answers {
+	out := a.spaceRepoAnswers(st)
+	_, targets := a.secretServers(l, st)
+	for name, t := range targets {
+		if t.Server.Source != mcp.FromProject {
+			continue
+		}
+		out.Enabled = slices.DeleteFunc(out.Enabled, func(n string) bool { return n == name })
+		if !slices.Contains(out.Disabled, name) {
+			out.Disabled = append(out.Disabled, name)
+		}
+	}
+	slices.Sort(out.Disabled)
+	return out
+}
+
+func (a *App) spaceRepoAnswers(st mcpStart) mcp.Answers {
+	servers := agent.MCPKindOf(core.AgentClaude).Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), nil, st.dir)
+	if len(servers) == 0 {
+		return mcp.Answers{}
+	}
+	return mcp.RepoAnswers(mcp.Plan(servers, mcp.Facts{OwnConfig: true, Settings: st.settings}), st.decided)
+}
+
+func (a *App) secretServers(l agent.Launch, st mcpStart) (map[string]string, map[string]mcp.Target) {
+	if l.ManagedMCP || st.base == "" {
+		return nil, nil
+	}
+	kind := agent.MCPKindOf(st.kind)
+	var servers []mcp.Server
+	if st.kind == core.AgentClaude && len(st.secrets) > 0 {
+		servers = kind.Servers(readMCPJSON(a.Files, st.dir, st.rootOn(a.Files)), nil, st.dir)
+	}
+	for _, s := range a.ownAppServers(st.kind, st.config, st.dir) {
+		if !slices.ContainsFunc(servers, func(o mcp.Server) bool { return o.Name == s.Name }) {
+			servers = append(servers, s)
+		}
+	}
+	uses := mcp.Plan(servers, mcp.Facts{
+		OwnConfig: true, Settings: st.settings, Secret: st.secretFor(),
+		Consented: func(s mcp.Server) bool {
+			_, use := core.ConsentOf(st.consents, st.space, st.worktree, s.Name, s.Hash())
+			return use
+		},
+	})
+	proxied := map[string]string{}
+	targets := map[string]mcp.Target{}
+	for _, u := range uses {
+		if u.Route != mcp.ThroughBento || u.Source == mcp.FromBento {
+			continue
+		}
+		proxied[u.Name] = st.base + agent.MCPProxyPath + u.Name
+		targets[u.Name] = mcp.Target{Caller: string(st.pane), Worktree: string(st.worktree), Space: string(st.space), Server: u.Server}
+	}
+	return proxied, targets
+}
+
+func (a *App) startConfig(st mcpStart) []byte {
+	if st.config == "" {
+		return nil
+	}
+	if st.kind == core.AgentOpencode {
+		b, _, _ := agent.ReadOpencodeConfig(a.Files, st.config)
+		return b
+	}
+	b, _ := a.Files.ReadFile(st.config)
+	return b
+}
+
+func (st mcpStart) secretFor() func(string) bool {
+	if st.kind != core.AgentClaude {
+		return nil
+	}
+	return st.hasSecret
+}
+
+func (st mcpStart) decided(s mcp.Server) (bool, bool) {
+	return core.ConsentOf(st.consents, st.space, st.worktree, s.Name, s.Hash())
+}
+
+func (st mcpStart) hasSecret(name string) bool {
+	return slices.ContainsFunc(st.secrets, func(s core.Secret) bool { return s.Name == name })
+}
+
+func (a *App) registerOwnMCP(st *mcpStart, managed bool) {
+	if st.github && (!managed || st.kind != core.AgentClaude) && st.base != "" {
+		gh := a.githubServer()
+		a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, main: st.main, secrets: st.secrets, settings: st.settings, targets: map[string]mcp.Target{
+			gh.Name: {Caller: string(st.pane), Worktree: string(st.worktree), Space: string(st.space), Server: gh, GitHub: true},
+		}})
+		return
+	}
+	st.github = false
+	a.registerMCP(st.pane, &paneMCP{space: st.space, worktree: st.worktree, settings: st.settings, targets: map[string]mcp.Target{}})
 }
 
 func (a *App) offWithoutSandbox(l *agent.Launch, sp core.Space, kind core.AgentKind, config string) {
@@ -1081,23 +1259,14 @@ func (a *App) askHook(ctx context.Context, pane core.ID, payload []byte) []byte 
 	if pane == core.CallerConcierge && call.Server == "bento" && (call.Tool == "read_project_file" || call.Tool == "search_project_files") {
 		return a.askConciergeProjectRead(ctx, call)
 	}
-	p, known := a.mcpx.pane(pane)
-	if !known {
+	rule := a.mcpAskRule(pane, call)
+	if !rule.known {
+		return a.askJoined(ctx, pane, call)
+	}
+	if !rule.asked {
 		return nil
 	}
-	why, asked := p.asked[call.Server]
-	if !asked {
-		return nil
-	}
-	tool, listed := mcp.Tool{Name: call.Tool}, false
-	if url := p.urls[call.Server]; url != "" {
-		if t, ok := a.mcpRT().tools.Tool(url, call.Tool); ok {
-			tool, listed = t, true
-		}
-	}
-	book := a.permBook()
-	perm := book.Resolve(core.PermissionCall{Caller: pane, SpaceID: p.space, Server: call.Server, Tool: call.Tool,
-		Mark: mcpMark(tool, listed), Yours: p.yours[call.Server], Tightened: tool.Tightened})
+	p, why, tool, listed, book, perm := rule.p, rule.why, rule.tool, rule.listed, rule.book, rule.perm
 	switch {
 	case perm.Off():
 		a.logAsked(pane, p, call, mcp.Entry{Write: true, Decision: mcp.DecisionOff, Error: "turned off"})
@@ -1127,7 +1296,9 @@ func (a *App) askHook(ctx context.Context, pane core.ID, payload []byte) []byte 
 			r.asks = map[core.ID]chan core.MCPAskAnswered{}
 		}
 		r.asks[id] = ch
-	}); err != nil || id == "" {
+	}); err != nil {
+		return agent.AskUnanswered()
+	} else if id == "" {
 		return nil
 	}
 	select {
@@ -1135,7 +1306,7 @@ func (a *App) askHook(ctx context.Context, pane core.ID, payload []byte) []byte 
 		switch {
 		case ans.Ended:
 			a.logAsked(pane, p, call, mcp.Entry{OK: true, Write: true, Decision: mcp.DecisionInTerminal})
-			return nil
+			return agent.AskUnanswered()
 		case ans.Allow:
 			a.logAsked(pane, p, call, mcp.Entry{OK: true, Write: true, Decision: mcp.DecisionAllowed})
 			return agent.AskAllow()
@@ -1149,6 +1320,36 @@ func (a *App) askHook(ctx context.Context, pane core.ID, payload []byte) []byte 
 		})
 		return nil
 	}
+}
+
+type mcpAskRule struct {
+	p            *paneMCP
+	known, asked bool
+	why          string
+	tool         mcp.Tool
+	listed       bool
+	book         core.PermBook
+	perm         core.Permission
+}
+
+func (a *App) mcpAskRule(pane core.ID, call agent.MCPCall) mcpAskRule {
+	var r mcpAskRule
+	if r.p, r.known = a.mcpx.pane(pane); !r.known {
+		return r
+	}
+	if r.why, r.asked = r.p.asked[call.Server]; !r.asked {
+		return r
+	}
+	r.tool = mcp.Tool{Name: call.Tool}
+	if url := r.p.urls[call.Server]; url != "" {
+		if t, ok := a.mcpRT().tools.Tool(url, call.Tool); ok {
+			r.tool, r.listed = t, true
+		}
+	}
+	r.book = a.permBook()
+	r.perm = r.book.Resolve(core.PermissionCall{Caller: pane, SpaceID: r.p.space, Server: call.Server, Tool: call.Tool,
+		Mark: mcpMark(r.tool, r.listed), Yours: r.p.yours[call.Server], Tightened: r.tool.Tightened})
+	return r
 }
 
 func argsInFull(input json.RawMessage) (string, []core.MCPArg) {
@@ -1293,8 +1494,10 @@ func (a *App) signInsOf(url string) []core.MCPSignIn {
 }
 
 func (a *App) SetMCPKey(url, key string) error {
-	cred := mcp.Credential{Key: strings.TrimSpace(key)}
-	if err := a.mcpRT().creds.Store.Set(url, cred); err != nil {
+	store := a.mcpRT().creds.Store
+	old, _, _ := store.Get(url)
+	cred := mcp.Credential{Key: strings.TrimSpace(key), App: old.App}
+	if err := store.Set(url, cred); err != nil {
 		return err
 	}
 	if cred.Key != "" {
@@ -1306,7 +1509,8 @@ func (a *App) SetMCPKey(url, key string) error {
 func (a *App) SignOutMCP(url string) error {
 	creds := a.mcpRT().creds
 	creds.Kept(url)
-	return creds.Store.Set(url, mcp.Credential{})
+	old, _, _ := creds.Store.Get(url)
+	return creds.Store.Set(url, old.SignedOut())
 }
 
 func (a *App) mcpSignedIn(url string) {
@@ -1685,5 +1889,63 @@ func (g githubStore) Set(url string, c mcp.Credential) error {
 func (a *App) setPaneCommand(pane core.ID, lines []core.CommandLine) {
 	if _, _, _, ok := a.State.Pane(pane); ok {
 		a.apply(a.now(), core.SetPaneCommand{PaneID: pane, Lines: lines})
+	}
+}
+
+func (a *App) askJoined(ctx context.Context, pane core.ID, call agent.MCPCall) []byte {
+	var ask core.MCPAsk
+	if err := a.onLoop(ctx, func() {
+		sp, _, p, ok := a.State.Pane(pane)
+		if !ok || p.JoinedFrom == "" {
+			return
+		}
+		text, fields := argsInFull(call.Input)
+		ask = core.MCPAsk{Caller: pane, SpaceID: sp.ID, Server: call.Server, Tool: call.Tool, Args: text, Fields: fields,
+			Asks: remenv.MacOwn(p.JoinedFrom, "rules") + " ask for it", Mark: core.MarkUnknown}
+	}); err != nil || ask.Caller == "" {
+		return nil
+	}
+	allow, answered := a.askOnJoinedBar(ctx, pane, ask)
+	switch {
+	case !answered:
+		return nil
+	case allow:
+		return agent.AskAllow()
+	}
+	return agent.AskDeny("The user denied this call in bento: it did not run. Ask them before trying it again.")
+}
+
+func (a *App) askOnJoinedBar(ctx context.Context, pane core.ID, ask core.MCPAsk) (allow, answered bool) {
+	ch := make(chan core.MCPAskAnswered, 1)
+	var id core.ID
+	if err := a.onLoop(context.WithoutCancel(ctx), func() {
+		if ctx.Err() != nil {
+			return
+		}
+		now := a.now()
+		ask.At = now
+		a.apply(now, core.AskMCPCall{Ask: ask})
+		asks := a.State.MCPAsksOf(pane)
+		if len(asks) == 0 {
+			return
+		}
+		id = asks[len(asks)-1].ID
+		r := a.mcpRT()
+		if r.asks == nil {
+			r.asks = map[core.ID]chan core.MCPAskAnswered{}
+		}
+		r.asks[id] = ch
+	}); err != nil || id == "" {
+		return false, false
+	}
+	select {
+	case ans := <-ch:
+		return ans.Allow, !ans.Ended
+	case <-ctx.Done():
+		_ = a.onLoop(context.Background(), func() {
+			delete(a.mcpRT().asks, id)
+			a.apply(a.now(), core.EndMCPAsks{Caller: pane, ID: id})
+		})
+		return false, false
 	}
 }

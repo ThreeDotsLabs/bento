@@ -135,10 +135,10 @@ func (u *SettingsView) frozenToolRows(gtx layout.Context, spaceID core.ID, sb co
 		if !fr.asking[i] {
 			continue
 		}
-		ft := sb.Frozen[r.name]
-		sr := u.ToolsSrc.ToolSource(r.name, ft)
+		ft := sb.Frozen[r.id]
+		sr := u.ToolsSrc.ToolSource(r.id, ft)
 		if !sameRead(sr, fr.reads[i]) {
-			fr.rows[i], fr.reads[i] = u.frozenToolRow(spaceID, sb, r.name, ft, sr), sr
+			fr.rows[i], fr.reads[i] = u.frozenToolRow(spaceID, sb, r.id, ft, sr), sr
 		}
 		fr.asking[i] = sr.Pending
 		waiting = waiting || sr.Pending
@@ -151,9 +151,16 @@ func (u *SettingsView) frozenToolRows(gtx layout.Context, spaceID core.ID, sb co
 
 func (u *SettingsView) frozenToolRow(spaceID core.ID, sb core.Sandbox, name string, ft core.FrozenTool, sr SourceRead) *frozenRow {
 	w := &u.Settings.Win.Sp
-	r := &frozenRow{id: name, name: name, from: frozenFrom(name, ft), written: ft.For, version: ft.Version, badges: proofBadges(name, ft, sr)}
+	shown := name
+	if tools.IsGo(name) {
+		shown = tools.GoCommand(name)
+	}
+	r := &frozenRow{id: name, name: shown, from: frozenFrom(name, ft), written: ft.For, version: ft.Version, badges: proofBadges(name, ft, sr)}
 	if _, ok := sb.Toolchains[name]; !ok {
 		r.from += " · not under tools:"
+	}
+	if ft.GoMod != nil {
+		r.chips = append(r.chips, hashChip{platform: "module", sum: ft.GoMod.Sum, agrees: "Go's checksum database lists this hash"})
 	}
 	for _, pl := range tools.Platforms {
 		if fl, ok := ft.Files[string(pl)]; ok {
@@ -203,6 +210,8 @@ func frozenNames(sb core.Sandbox) []string {
 
 func frozenFrom(name string, ft core.FrozenTool) string {
 	switch {
+	case ft.GoMod != nil:
+		return "Go modules · " + ft.GoMod.Module
 	case ft.Own != nil && strings.HasPrefix(ft.Own.Source, "github:"):
 		repo := strings.TrimPrefix(ft.Own.Source, "github:")
 		owner, _, _ := strings.Cut(repo, "/")
@@ -267,6 +276,8 @@ func proofBadges(name string, ft core.FrozenTool, sr SourceRead) []badge {
 		}
 	}
 	switch {
+	case ft.GoMod != nil:
+		add(badge{text: "Go's checksum database", good: true})
 	case ft.Own != nil:
 		add(badge{text: "your hash only"})
 	case strings.HasPrefix(ft.Backend, "aqua:"):
@@ -573,7 +584,7 @@ func (u *SettingsView) toolBadge(gtx layout.Context, id, text string, ink kit.Co
 	m2 := gtx.Dp(2)
 	defer clip.Rect{Min: image.Pt(-m2, -m2), Max: size.Add(image.Pt(m2, m2))}.Push(gtx.Ops).Pop()
 	semantic.LabelOp(id).Add(gtx.Ops)
-	u.StrokeRoundRect(gtx, size, ink, gtx.Dp(9))
+	kit.TagFace(gtx, size, ink)
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size, Baseline: d.Baseline + pt}
 }
@@ -626,7 +637,7 @@ func (c *hashChip) faceBody(u *SettingsView, gtx layout.Context) layout.Dimensio
 		}
 		call := m.Stop()
 		size := image.Pt(x+pl, h+2*pt)
-		u.StrokeRoundRect(gtx, size, theme.BorderLight, gtx.Dp(4))
+		kit.TagFace(gtx, size, theme.TextDim)
 		call.Add(gtx.Ops)
 		return layout.Dimensions{Size: size, Baseline: base + pt}
 	}

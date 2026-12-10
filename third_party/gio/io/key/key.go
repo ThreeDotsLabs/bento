@@ -50,6 +50,11 @@ type SelectionCmd struct {
 	// CompositionBounds is the visible bounds of the composing text, relative to
 	// the input handler. It is empty when there is no visible composing text.
 	CompositionBounds image.Rectangle
+	// Preedit says the handler keeps no text an input method could edit
+	// (a terminal): what the method composes comes as [PreeditEvent], to
+	// draw at Caret, and only what it commits as [EditEvent]. bento, on
+	// Linux (BENTO.md, Input methods on Linux).
+	Preedit bool
 }
 
 // SnippetCmd updates the content snippet for an input handler.
@@ -92,6 +97,17 @@ type CompositionEvent Range
 // input method.
 type SnippetEvent Range
 
+// PreeditEvent says the text an input method composes now, for a
+// handler that asked with [SelectionCmd].Preedit: the handler draws it
+// at its caret and types nothing; an empty Text ends it. What the
+// method commits follows as an [EditEvent]. bento, on Linux.
+type PreeditEvent struct {
+	Text string
+	// Cursor is the method's caret in Text, in runes; Start is -1
+	// when the method hides it.
+	Cursor Range
+}
+
 // A FocusEvent is generated when a handler gains or loses
 // focus.
 type FocusEvent struct {
@@ -121,7 +137,7 @@ type EditEvent struct {
 }
 
 // FocusFilter matches any [FocusEvent], [EditEvent], [SnippetEvent],
-// or [SelectionEvent] with the specified target.
+// [SelectionEvent] or [PreeditEvent] with the specified target.
 type FocusFilter struct {
 	// Target is a tag specified in a previous event.Op.
 	Target event.Tag
@@ -223,6 +239,9 @@ const (
 	NameF11            Name = "F11"
 	NameF12            Name = "F12"
 	NameBack           Name = "Back"
+	// NameMenu is a PC keyboard's Menu (context menu) key. bento: upstream
+	// had no name for it and dropped it on Linux (BENTO.md, The Menu key).
+	NameMenu Name = "Menu"
 )
 
 type FocusDirection int
@@ -263,6 +282,7 @@ func (Event) ImplementsEvent()            {}
 func (FocusEvent) ImplementsEvent()       {}
 func (CompositionEvent) ImplementsEvent() {}
 func (SnippetEvent) ImplementsEvent()     {}
+func (PreeditEvent) ImplementsEvent()     {}
 func (SelectionEvent) ImplementsEvent()   {}
 
 func (FocusCmd) ImplementsCommand()        {}

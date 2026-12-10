@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -60,13 +61,20 @@ func (v *PullsView) layoutMergedList(u *ShipView, gtx layout.Context, wt core.Wo
 	if len(rows) == 0 {
 		switch {
 		case !loaded:
-			return u.LoadingHint(gtx, "Reading what merged in the last 30 days…")
+			return u.LoadingHint(gtx, "Reading what merged in the last 30 days…", kit.Load{What: u.WordsOf(wt.ID).Site + " is listing what merged in the last 30 days", Op: "load/merged"})
 		case errText != "":
-			return u.EmptyHint(gtx, "The merged pull requests could not be read: "+errText)
+			return u.EmptyHint(gtx, errText)
 		case q != "":
 			return u.EmptyHint(gtx, "No merged pull requests match.")
 		}
 		return u.EmptyHint(gtx, "Nothing merged in the last 30 days.")
+	}
+	v.keys.reset(len(rows))
+	for i, r := range rows {
+		if r.header == "" {
+			id := fmt.Sprintf("pr-merged:%d", r.pr.Number)
+			v.keys.add(id, i, &v.state(id).click)
+		}
 	}
 	return kit.LayoutList(gtx, &v.List.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
@@ -97,11 +105,11 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 	items := []menus.MenuItem{{Id: "pr-open", Label: "Open in PR Tab", Action: open}}
 	if m.url != "" && u.Pulls() != nil {
 		url := m.url
-		items = append(items, menus.MenuItem{Id: "pr-open-on-github", Label: "Open on GitHub", Action: func() { u.Pulls().OpenURL(url) }},
+		items = append(items, menus.MenuItem{Id: "pr-open-on-github", Label: "Open on GitHub", Of: keymap.OpenOnGitHub, Local: true, Action: func() { u.Pulls().OpenURL(url) }},
 			menus.MenuItem{Id: "pr-copy-url", Label: "Copy URL", Action: func() { u.SetPendingCopy(url) }})
 	}
 	if backed {
-		items = append(items, menus.Separator(), menus.MenuItem{Id: "pr-remove-worktree", Label: "Remove Worktree…", Action: func() {
+		items = append(items, menus.Separator(), menus.MenuItem{Id: "pr-remove-worktree", Label: "Remove Worktree…", Of: keymap.RemoveWorktree, Local: true, Action: func() {
 			u.RemoveWorktree(u.SpaceOfWorktree(backing.ID), backing)
 		}})
 	}
@@ -110,7 +118,7 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 		by = "you"
 	}
 	return st.menu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRowInAt(gtx, &st.click, id, false, u.FocusArea() == uiview.AreaPulls, 46, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, &st.click, id, v.keys.lights(id), u.FocusArea() == uiview.AreaPulls, 46, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -120,7 +128,7 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(theme.FontUI, theme.TextSize, theme.Text, m.title)
+								l := u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, theme.Text), m.title)
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							}),
@@ -135,7 +143,7 @@ func (v *PullsView) layoutMergedRow(u *ShipView, gtx layout.Context, active core
 								if backed && backing.ID != active.ID {
 									meta += " · " + backing.Branch
 								}
-								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, meta)
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), meta)
 								l.MaxLines = 1
 								return u.Area(id+":meta", l.Layout)(gtx)
 							}),

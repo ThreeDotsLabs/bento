@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,14 +16,35 @@ type Hit struct {
 	Kind   core.BlockKind
 	Detail string
 	Denied bool
+	Line   string
 }
 
 const maxLine = 1024
 
 type Scanner struct {
 	tail []byte
+	seen []string
 	mu   sync.Mutex
 	hits []Hit
+}
+
+const maxSeen = 256
+
+func Lines(out string) []Hit {
+	var hits []Hit
+	seen := map[string]bool{}
+	for _, raw := range strings.FieldsFunc(out, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		line := stripEscapes([]byte(raw))
+		if seen[line] {
+			continue
+		}
+		if h, ok := match(line); ok {
+			seen[line] = true
+			h.Line = strings.TrimSpace(line)
+			hits = append(hits, h)
+		}
+	}
+	return hits
 }
 
 var needles = [][]byte{[]byte("fused"), []byte("FUSED"), []byte("found"), []byte("permitted"), []byte("such file"), []byte("to connect")}
@@ -104,6 +126,15 @@ func (s *Scanner) line(raw []byte) {
 	}
 	line := stripEscapes(raw)
 	if h, ok := match(line); ok {
+		key := strings.TrimSpace(line)
+		if slices.Contains(s.seen, key) {
+			return
+		}
+		if len(s.seen) == maxSeen {
+			s.seen = s.seen[1:]
+		}
+		s.seen = append(s.seen, key)
+		h.Line = key
 		s.mu.Lock()
 		s.hits = append(s.hits, h)
 		s.mu.Unlock()

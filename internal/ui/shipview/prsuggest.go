@@ -2,7 +2,6 @@ package shipview
 
 import (
 	"fmt"
-	"image"
 	"net/url"
 	"strings"
 
@@ -34,31 +33,34 @@ func (u *ShipView) prSuggestMark(gtx layout.Context, spaceName string, wt core.W
 	}
 	id := fmt.Sprintf("pr-suggest:%s/%s", spaceName, wt.Branch)
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return click.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-			m := layout.Inset{Left: 3, Right: 3, Top: 1, Bottom: 1}
-			dims := m.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.Icons().Pr, 12, theme.Accent)
-					}),
-					layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Accent, "+").Layout),
-				)
-			})
-			border := theme.BorderLight
-			if click.Hovered() {
-				border = theme.Accent
-			}
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius), 1, border)
-			if wt.PR.Draft != nil {
-				r := float32(gtx.Dp(3))
-				kit.LabelledBox(id+":written", func(gtx layout.Context) layout.Dimensions {
-					circle(gtx, f32.Pt(float32(dims.Size.X)-r/2, r/2), r, theme.PROpen)
-					return layout.Dimensions{}
-				})(gtx)
-			}
-			return dims
-		}))
+		return u.Ringed(gtx, click, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions { return u.prSuggestFace(gtx, id, wt, click) })
 	})
+}
+
+func (u *ShipView) prSuggestFace(gtx layout.Context, id string, wt core.Worktree, click *widget.Clickable) layout.Dimensions {
+	return click.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+		m := layout.Inset{Left: 3, Right: 3, Top: 1, Bottom: 1}
+		rec := op.Record(gtx.Ops)
+		dims := m.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, u.Icons().Pr, 12, theme.Accent)
+				}),
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Accent, "+").Layout),
+			)
+		})
+		call := rec.Stop()
+		kit.PlainFace(gtx, dims.Size, click.Hovered(), u.Held(click, id))
+		call.Add(gtx.Ops)
+		if wt.PR.Draft != nil {
+			r := float32(gtx.Dp(3))
+			kit.LabelledBox(id+":written", func(gtx layout.Context) layout.Dimensions {
+				circle(gtx, f32.Pt(float32(dims.Size.X)-r/2, r/2), r, theme.PROpen)
+				return layout.Dimensions{}
+			})(gtx)
+		}
+		return dims
+	}))
 }
 
 func (u *ShipView) PrWantTooltip(gtx layout.Context, w core.PRWant, written *core.PRDraft) layout.Dimensions {
@@ -127,6 +129,9 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 	case core.OpenGitLabSettings:
 		u.OpenSettingsAt(uiview.PageGitLab)
 		return
+	case core.OpenRemEnvsSettings:
+		u.OpenSettingsAt(uiview.PageRemEnvs)
+		return
 	case core.OpenSettingsHistory:
 		u.OpenSettingsHistory(string(c.Space), c.Change)
 		return
@@ -162,6 +167,9 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 	case core.OpenPermissions:
 		u.OpenPermissions(c)
 		return
+	case core.AskRemoveRemEnvServer:
+		u.AskRemoveRemEnvServer(c.ID)
+		return
 	}
 	if c, ok := cmd.(core.OpenCreatePR); ok {
 		wt, found := u.WorktreeByID(c.WorktreeID)
@@ -173,12 +181,10 @@ func (u *ShipView) RunCommand(cmd core.Command) {
 		return
 	}
 	if c, ok := cmd.(core.AskRemoveWorktree); ok {
-		if sp, found := u.State().Space(c.SpaceID); found {
-			for _, wt := range sp.Worktrees {
-				if wt.Branch == c.Branch || wt.Name == c.Branch {
-					u.RemoveWorktree(sp, wt)
-					return
-				}
+		if wt, found := u.WorktreeByID(c.WorktreeID); found {
+			if sp, ok := u.State().SpaceOfWorktree(wt.ID); ok {
+				u.RemoveWorktree(sp, wt)
+				return
 			}
 		}
 		u.Sink().Push(cmd)
@@ -252,9 +258,7 @@ func (v *PullsView) layoutWantBanner(u *ShipView, gtx layout.Context, w core.PRW
 			)
 		})
 		call := m.Stop()
-		rect := image.Rectangle{Max: dims.Size}
-		kit.FillRoundRectAt(gtx, rect, theme.SurfaceRaised, gtx.Dp(6))
-		u.Strokes.Rrect(gtx, rect, gtx.Dp(6), 1, theme.StatusColor(core.Working))
+		kit.NoticeFace(gtx, dims.Size, theme.StatusColor(core.Working))
 		call.Add(gtx.Ops)
 		return dims
 	}))

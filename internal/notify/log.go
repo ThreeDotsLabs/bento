@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
 )
@@ -45,10 +46,12 @@ type Detail struct {
 }
 
 type Log struct {
-	fsys files.FS
-	mu   sync.Mutex
-	path string
-	err  error
+	fsys  files.FS
+	mu    sync.Mutex
+	path  string
+	err   error
+	queue []byte
+	idle  chan struct{}
 }
 
 const MaxLogBytes = 4 << 20
@@ -85,12 +88,41 @@ func (l *Log) Record(e Entry) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.err = l.append(append(b, '\n'))
+	l.queue = append(append(l.queue, b...), '\n')
+	if l.idle == nil {
+		l.idle = make(chan struct{})
+		crash.Go("writing the notifications log", l.write)
+	}
+}
+
+func (l *Log) write() {
+	for {
+		l.mu.Lock()
+		lines := l.queue
+		l.queue = nil
+		if len(lines) == 0 {
+			close(l.idle)
+			l.idle = nil
+			l.mu.Unlock()
+			return
+		}
+		l.mu.Unlock()
+		err := l.append(lines)
+		l.mu.Lock()
+		l.err = err
+		l.mu.Unlock()
+	}
 }
 
 func (l *Log) Err() error {
 	if l == nil {
 		return nil
+	}
+	l.mu.Lock()
+	idle := l.idle
+	l.mu.Unlock()
+	if idle != nil {
+		<-idle
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

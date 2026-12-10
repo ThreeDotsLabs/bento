@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]string, done rowDone) {
@@ -71,10 +72,14 @@ func (a *App) executeShip(now time.Time, it core.ApprovalItem, in map[string]str
 			return
 		}
 		opts.ended = func(now time.Time, res gitdiff.PushResult, incoming []gitdiff.OutCommit, sha string) {
+			if pf := (pullFailed{}); errors.As(res.Err, &pf) && !pf.conflicts {
+				done.fail(stepError{err: res.Err, output: pf.output}, pushFailed(res))
+				return
+			}
 			if errors.Is(res.Err, errPullFailed) {
 				dir := expandHome(a.Files, wt.Path)
 				a.background(func() {
-					e := pullStopped(a.gitAt(dir), target)
+					e := pullStopped(a.gitAt(dir), target, res.Err)
 					a.post(func() { done.fail(e, pushFailed(res)) })
 				})
 				return
@@ -341,14 +346,16 @@ func rewordFrom(g git.Repo, head string, rewords map[string]string) error {
 	ctx := context.Background()
 	now, err := gitdiff.Head(ctx, g)
 	if err != nil {
-		return err
+		return gitRowFailed("Could not read the branch's head", err)
 	}
 	if head != "" && now != head {
 		return stepError{err: errors.New("the branch moved since the proposal: Read Again before rewording"), noRetry: true,
 			retryWhy: "the rewords are of the commits the card read", stageAgain: "the push, read on the branch as it is now"}
 	}
-	_, err = gitdiff.Reword(ctx, g, now, rewords)
-	return err
+	if _, err = gitdiff.Reword(ctx, g, now, rewords); err != nil {
+		return gitRowFailed("Could not reword the commit", err)
+	}
+	return nil
 }
 
 func shipUnlisted(g git.Repo, sel gitdiff.Selection) ([]string, error) {
@@ -419,6 +426,10 @@ func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitd
 	if errors.As(res.Err, &elsewhere) {
 		return rowResult{Err: elsewhere}
 	}
+	var stopped pushStoppedError
+	if errors.As(res.Err, &stopped) {
+		return rowResult{Err: stopped}
+	}
 	if res.Secret != nil {
 		p := *res.Secret
 		r := stepError{err: errors.New(p.Words()), noRetry: true, retryWhy: "the secret is in commit " + p.Commit + ", and the push sends it again",
@@ -438,13 +449,17 @@ func shipPushResult(res gitdiff.PushResult, incoming []gitdiff.OutCommit, t gitd
 			noRetry: true, retryWhy: t.Remote + " moved; Retry would fail the same way",
 			stageAgain: "the push with pull_first: true (bento rebases onto " + t.String() + " first), or rebase or merge onto " + t.String() + " in your worktree; then the push and the steps after it"}.result()
 	case res.Stopped == gitdiff.PushHook:
-		return stepError{err: fmt.Errorf("pre-push refused the push: %s", lastGitLine(res.Output)), output: res.Output}.result()
+		_, code, _ := hookOf(res.Err)
+		return stepError{err: errors.New(hookSentence("pre-push", "the push", code, res.Output)), output: res.Output}.result()
 	case res.ProtectedBranch:
-		return stepError{err: fmt.Errorf("could not push to %s: %s", t.Remote, pushFailure(res.Output)), output: res.Output,
+		return stepError{err: errors.New(gitSentence("Could not push to "+t.Remote, res.Output, res.Err)), output: res.Output,
 			noRetry: true, retryWhy: t.String() + " is protected: the same push is refused again",
 			stageAgain: "the push to another branch, with a pull request into " + t.Branch}.result()
+	case refusedAgain(res, t) != "":
+		return stepError{err: errors.New(gitSentence(t.Remote+" refused the push", res.Output, res.Err)), output: res.Output,
+			noRetry: true, retryWhy: t.Remote + "'s own check refuses the same push again until what it said is fixed"}.result()
 	}
-	return stepError{err: fmt.Errorf("could not push to %s: %s", t.Remote, pushFailure(res.Output)), output: res.Output}.result()
+	return stepError{err: errors.New(gitSentence("Could not push to "+t.Remote, res.Output, res.Err)), output: res.Output}.result()
 }
 
 func incomingFacts(t gitdiff.Target, incoming []gitdiff.OutCommit) string {
@@ -466,14 +481,19 @@ func incomingFacts(t gitdiff.Target, incoming []gitdiff.OutCommit) string {
 func (a *App) shipPull(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone) {
 	target := gitdiff.Target{Remote: it.Step.Target.Remote, Branch: it.Step.Target.Branch}
 	dir := expandHome(a.Files, wt.Path)
-	cmd := "git rebase " + shellQuoteApp(target.String())
-	a.openTaskOr(now, wt.ID, cmd, cmd, func(time.Time) {
+	u := typedUpdate{dir: dir, how: git.Rebase, ref: target.String()}
+	a.lookThenType(u, func(now time.Time, title, cmd string) { a.shipPullTyped(now, wt, it, done, target, dir, title, cmd) },
+		func(_ time.Time, err error) { done(a.typedRefusedRow(wt.ID, u, err)) })
+}
+
+func (a *App) shipPullTyped(now time.Time, wt core.Worktree, it core.ApprovalItem, done rowDone, target gitdiff.Target, dir, title, cmd string) {
+	a.openTaskOr(now, wt.ID, title, cmd, func(time.Time) {
 		a.background(func() {
 			head, err := gitdiff.Head(context.Background(), a.gitAt(dir))
 			a.post(func() {
 				a.readOutgoing(wt.ID)
 				if err != nil {
-					done.onErr(fmt.Errorf("reading HEAD after the pull: %w", err))
+					done.onErr(gitRowFailed("Could not read the branch's head after the pull", err))
 					return
 				}
 				done(rowResult{Out: map[string]string{"commit": head}, Note: "pulled " + plural(len(it.Step.Overwrites), "commit", "commits") + " from " + target.String()})
@@ -482,7 +502,7 @@ func (a *App) shipPull(now time.Time, wt core.Worktree, it core.ApprovalItem, do
 	}, func(time.Time) {
 		a.readOutgoing(wt.ID)
 		a.background(func() {
-			e := pullStopped(a.gitAt(dir), target)
+			e := pullStopped(a.gitAt(dir), target, errPullFailed)
 			a.post(func() { done.onErr(e) })
 		})
 	})
@@ -494,7 +514,7 @@ func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree
 		return
 	}
 	cardID := card.ID
-	a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: core.PullCheck{Verdict: core.PullChecking, DuringRun: true}})
+	a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: core.PullCheck{Verdict: core.PullChecking, DuringRun: true, Since: now}})
 	dir := expandHome(a.Files, wt.Path)
 	a.background(func() {
 		ctx := context.Background()
@@ -518,7 +538,7 @@ func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree
 				a.apply(now, core.ShipRunMoved{CardID: cardID, ItemID: push.ID, Check: *r.pull})
 				if ag, ok := a.State.AgentForPane(card.Caller); ok {
 					row := pullRow(wt, r, true, false, card.CallerName)
-					a.apply(now, core.QueuePrompt{AgentID: ag.ID, Text: pullConflictsNext(row), At: now})
+					a.apply(now, core.QueuePrompt{AgentID: ag.ID, Text: pullConflictsNext(row, a.agentWord(wt.ID)), At: now, ByOthers: true})
 				}
 				return
 			}
@@ -539,18 +559,100 @@ func (a *App) recheckRun(now time.Time, push core.ApprovalItem, wt core.Worktree
 }
 
 func (a *App) pullInTerminal(now time.Time, ev core.PullInTerminalRequested) {
-	t := gitdiff.Target{Remote: ev.Target.Remote, Branch: ev.Target.Branch}
-	cmd := "git rebase --autostash " + shellQuoteApp(t.String())
 	if a.pullTabs == nil {
 		a.pullTabs = map[core.ID]bool{}
 	}
 	a.pullTabs[ev.CardID] = true
+	t := gitdiff.Target{Remote: ev.Target.Remote, Branch: ev.Target.Branch}
+	_, wt, ok := a.worktreeOf(ev.WorktreeID)
+	if !ok {
+		a.openPullTab(now, ev, "", typedUpdate{how: git.Rebase, ref: t.String(), autostash: true}.line())
+		return
+	}
+	dir := expandHome(a.Files, wt.Path)
+	u := typedUpdate{dir: dir, how: git.Rebase, ref: t.String(), autostash: true}
+	a.background(func() {
+		ctx := context.Background()
+		start, serr := gitdiff.StartOfPull(ctx, a.gitAt(dir))
+		err := a.lookBefore(ctx, a.gitAt(dir), u.ref, u.how)
+		a.post(func() {
+			now := a.now()
+			if err != nil {
+				delete(a.pullTabs, ev.CardID)
+				a.apply(now, core.AddNotice{Notice: a.typedRefusedNotice(ev.WorktreeID, u, err)})
+				a.pullTabCheck(ev.CardID, ev.WorktreeID)
+				return
+			}
+			if serr == nil {
+				if a.pullStarts == nil {
+					a.pullStarts = map[core.ID]pullStart{}
+				}
+				a.pullStarts[ev.CardID] = pullStart{dir: dir, start: start}
+			}
+			a.openPullTab(now, ev, dir, u.line())
+		})
+	})
+}
+
+type pullStart struct {
+	dir   string
+	start gitdiff.PullStart
+}
+
+func (a *App) openPullTab(now time.Time, ev core.PullInTerminalRequested, dir, cmd string) {
 	ended := func(now time.Time) {
 		delete(a.pullTabs, ev.CardID)
 		a.readOutgoing(ev.WorktreeID)
 		a.pullTabCheck(ev.CardID, ev.WorktreeID)
 	}
-	a.openTaskOr(now, ev.WorktreeID, cmd, cmd, ended, ended)
+	a.openTaskHeld(now, ev.WorktreeID, cmp.Or(ev.Command, cmd), cmd, func(now time.Time, closeTab func()) {
+		a.lookForKeptStash(ev.CardID, ev.WorktreeID, false, func(found bool) {
+			ended(a.now())
+			if !found {
+				closeTab()
+			}
+		})
+	}, func(now time.Time) {
+		a.lookForKeptStash(ev.CardID, ev.WorktreeID, false, func(bool) { ended(a.now()) })
+	})
+}
+
+func (a *App) lookForKeptStash(cardID, wtID core.ID, last bool, then func(found bool)) {
+	ps, ok := a.pullStarts[cardID]
+	if !ok {
+		then(false)
+		return
+	}
+	a.background(func() {
+		kept, found, _ := gitdiff.KeptAutostash(context.Background(), a.gitAt(ps.dir), ps.start)
+		a.post(func() {
+			if _, still := a.pullStarts[cardID]; still && (found || last) {
+				delete(a.pullStarts, cardID)
+				if found {
+					a.apply(a.now(), core.AddNotice{Notice: keptStashNotice(wtID, kept)})
+				}
+			}
+			then(found)
+		})
+	})
+}
+
+func keptStashNotice(wtID core.ID, k gitdiff.KeptStash) core.Notice {
+	short := string(k.Oid)
+	if len(short) > 7 {
+		short = short[:7]
+	}
+	n := core.Notice{Title: "git kept your uncommitted changes in a stash (" + short + ")", WorktreeID: wtID}
+	keeps := "your changes as they were: git stash apply " + string(k.Oid) + " brings them back."
+	switch c := len(k.Conflicts); {
+	case c == 1:
+		n.Body = "1 file has conflicts: " + k.Conflicts[0] + ". Resolve it in the tab; the stash keeps " + keeps
+	case c > 1:
+		n.Body = fmt.Sprintf("%d files have conflicts: %s. Resolve them in the tab; the stash keeps ", c, conflictNames(k.Conflicts)) + keeps
+	default:
+		n.Body = "They didn't go back on cleanly: the tab says what git did. The stash keeps " + keeps
+	}
+	return n
 }
 
 func (a *App) pullTabCheck(cardID, wtID core.ID) {
@@ -569,6 +671,7 @@ func (a *App) pullTabCheck(cardID, wtID core.ID) {
 			if open {
 				return
 			}
+			a.lookForKeptStash(cardID, wtID, true, func(bool) {})
 			now := a.now()
 			a.apply(now, core.ShipPullTabEnded{CardID: cardID})
 			a.readShipAgain(now, cardID)
@@ -576,8 +679,8 @@ func (a *App) pullTabCheck(cardID, wtID core.ID) {
 	})
 }
 
-func pullStopped(g git.Repo, t gitdiff.Target) stepError {
-	e := stepError{err: errPullFailed, noRetry: true, retryWhy: "the rebase onto " + t.String() + " stops at the same conflicts",
+func pullStopped(g git.Repo, t gitdiff.Target, err error) stepError {
+	e := stepError{err: err, noRetry: true, retryWhy: "the rebase onto " + t.String() + " stops at the same conflicts",
 		stageAgain: "resolve the conflicts in your worktree (or abort the rebase), then the push and the steps after it"}
 	var facts []string
 	ch, err := gitdiff.Status(context.Background(), g)
@@ -689,7 +792,7 @@ func (a *App) describeShipEdited(now time.Time, card core.ApprovalCard, it core.
 			d.Problem = "history was rewritten here: only a forced push sends it"
 		}
 		if it.Param("pull_first") == "true" && !it.Step.Force && !hasPull(card) {
-			d.Detail = "pulls " + t + " first (a rebase in a terminal tab), then pushes"
+			d.Detail = "updates from " + t + " first (your commits go on top of its new ones), then pushes"
 		}
 	case core.KindOpenPR:
 		w := it.PRWords()
@@ -791,7 +894,7 @@ func (a *App) readShipAgain(now time.Time, cardID core.ID) {
 				return
 			}
 			if err != nil {
-				a.apply(a.now(), core.MarkCardStale{CardID: cardID, Why: err.Error()})
+				a.apply(a.now(), core.MarkCardStale{CardID: cardID, Why: failWords(err)})
 				return
 			}
 			var rows []core.ApprovalItem
@@ -879,7 +982,13 @@ func (a *App) pinNow(ev core.PinRequested) {
 		a.post(func() {
 			now := a.now()
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not read the files", Body: err.Error(), WorktreeID: ev.WorktreeID}})
+				n := core.Notice{Title: "Could not read the files", WorktreeID: ev.WorktreeID}
+				if isGits(err) {
+					gitFailed(&n, n.Title, "", err)
+				} else {
+					n.Body = sentenceCase(said.Of(err))
+				}
+				a.apply(now, core.AddNotice{Notice: n})
 				return
 			}
 			var files []core.PinnedFile
@@ -1082,7 +1191,13 @@ func (a *App) undoCommitThen(ev core.UndoCommitRequested, then func(error)) {
 			defer a.refreshChanges(wt.ID)
 			defer a.readFreshness(wt.ID)
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not undo the commit", Body: err.Error(), WorktreeID: wt.ID}})
+				n := core.Notice{Title: "Could not undo the commit", WorktreeID: wt.ID}
+				if isGits(err) {
+					gitFailed(&n, n.Title, "", err)
+				} else {
+					n.Body = errSentence(err)
+				}
+				a.apply(now, core.AddNotice{Notice: n})
 				err := counted(err, func(u *reportpb.Usage) { u.Shipping.CommitsRewritten.Failed++ })
 				if hand {
 					a.Analytics.Error(a.actorCtx(), err)

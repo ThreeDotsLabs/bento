@@ -325,9 +325,11 @@ func (u *UI) batchBalloon(gtx layout.Context, y int) {
 	u.Area("batch-balloon", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(8))
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, gtx.Dp(8))
-				return layout.Dimensions{Size: gtx.Constraints.Min}
+				sz := gtx.Constraints.Min
+				rad := min(gtx.Dp(theme.RadiusWindow), min(sz.X, sz.Y)/2)
+				kit.FillRoundRect(gtx, sz, theme.Popup, rad)
+				u.Strokes.Rrect(gtx, image.Rectangle{Max: sz}, rad, 1, kit.SurfaceEdge())
+				return layout.Dimensions{Size: sz}
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.UniformInset(theme.Pad+2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -617,7 +619,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return sh.toMenu.Layout(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
 							return sh.to.Layout(gtx, kit.Labelled("sheet:to", func(gtx layout.Context) layout.Dimensions {
-								return u.InputBox(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+								return u.InputBox(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											if target.NewAgent {
@@ -669,6 +671,7 @@ func (u *UI) layoutBatchPopup(gtx layout.Context) {
 		}
 		if showWhen {
 			children = append(children, formRow("When", func(gtx layout.Context) layout.Dimensions {
+				u.Choices(gtx, []*widget.Clickable{&sh.whenDone, &sh.whenNow}, kit.ChosenOf(!sh.now, sh.now), kit.ArrowChooses)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.RadioButton(gtx, &sh.whenDone, "sheet:when-done", "When its turn ends", "", !sh.now)
@@ -889,27 +892,18 @@ func (u *UI) sheetRow(gtx layout.Context, sh *sendSheet, t core.Thread, number i
 }
 
 func (u *UI) RadioDot(gtx layout.Context, on bool) layout.Dimensions {
-	size := gtx.Dp(14)
-	ring := theme.TextFaint
-	if on {
-		ring = theme.Accent
-	}
-	u.StrokeRoundRect(gtx, image.Pt(size, size), ring, size/2)
-	if on {
-		inner := gtx.Dp(6)
-		o := (size - inner) / 2
-		st := op.Offset(image.Pt(o, o)).Push(gtx.Ops)
-		kit.FillRoundRect(gtx, image.Pt(inner, inner), theme.Accent, inner/2)
-		st.Pop()
-	}
-	return layout.Dimensions{Size: image.Pt(size, size)}
+	return u.RadioFace(gtx, on, false)
+}
+
+func (u *UI) RingedDot(gtx layout.Context, c *widget.Clickable, on bool) layout.Dimensions {
+	return u.Ringed(gtx, c, kit.RingPill, func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) })
 }
 
 func (u *UI) RadioButton(gtx layout.Context, c *widget.Clickable, id, label, note string, on bool) layout.Dimensions {
 	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) }),
-			kit.Hspace(6),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.RingedDot(gtx, c, on) }),
+			kit.Hspace(kit.RingBesideGap),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.Text, label).Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if note == "" {
@@ -948,25 +942,70 @@ func (u *UI) SendHereShown(ag core.Agent) bool {
 }
 
 func (u *UI) OutboxBar(ag core.Agent, now time.Time) uiview.SlotView {
-	if u.AgentExited(ag) {
+	if _, wt, p, ok := u.State().Pane(ag.PaneID); ok {
+		if _, waits := u.State().PaneNotReached(p); waits {
+			name := "its remote environment"
+			if h, ok := u.State().RemEnv(wt.RemEnv); ok {
+				name = h.Name
+			}
+			return uiview.SlotView{
+				Strip: "outbox:" + string(ag.ID), Accent: theme.TextDim, Icon: u.icons.History, IconInk: theme.TextDim,
+				TextID: "outbox-bar", Text: core.ReachOutboxWords(len(ag.Outbox), name), Ink: theme.Text,
+				Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
+			}
+		}
+	}
+	if u.AgentExited(ag) || u.startStopped(ag) {
 		return u.outboxExitedBar(ag)
 	}
 	if silent := ag.StartedAt.Add(codeview.SilentAfter); !ag.Ready && !ag.StartedAt.IsZero() && now.Before(silent) {
 		u.WakeAt(silent)
 	}
 	working := theme.StatusColor(core.Working)
+	sendNow := uiview.StripAction{Id: "outbox-bar-send-now", Label: "Send Now", Do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }}
+	if ag.StartAsks != "" {
+		sendNow.Off, sendNow.Do = "It would type into "+core.AgentKindOfName(ag.Name).Display()+"'s question", nil
+	}
 	return uiview.SlotView{
 		Strip: "outbox:" + string(ag.ID), Accent: working, Icon: u.icons.History, IconInk: working,
 		TextID: "outbox-bar", Text: u.OutboxText(ag, now), Ink: theme.Text,
 		Actions: []uiview.StripAction{
 			{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup},
-			{Id: "outbox-bar-send-now", Label: "Send Now", Do: func() { u.sink.Push(core.SendOutboxNow{AgentID: ag.ID}) }},
+			sendNow,
 		},
 	}
 }
 
+func (u *UI) startStopped(ag core.Agent) bool {
+	_, _, p, ok := u.State().Pane(ag.PaneID)
+	return ok && uiview.NotTyped(p)
+}
+
 func (u *UI) outboxExitedBar(ag core.Agent) uiview.SlotView {
 	one, many := core.OutboxNoun(ag.Outbox)
+	if _, _, p, ok := u.State().Pane(ag.PaneID); ok && (p.StartError != "" || p.Sandbox.Phase == core.PhaseBlocked) {
+		them := "them"
+		if len(ag.Outbox) == 1 {
+			them = "it"
+		}
+		const again = "Try Again"
+		if uiview.JoinEnded(p) {
+			return uiview.SlotView{
+				Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
+				TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + p.StartError, Ink: theme.Text,
+				Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
+			}
+		}
+		why := " didn't start"
+		if uiview.NotAttached(p) {
+			why = " isn't attached"
+		}
+		return uiview.SlotView{
+			Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
+			TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + ag.Name + why + " · " + again + " types " + them, Ink: theme.Text,
+			Actions: []uiview.StripAction{{Id: "outbox-bar-show", Label: "Show", Do: u.OpenOutboxPopup}},
+		}
+	}
 	v := uiview.SlotView{
 		Strip: "outbox:" + string(ag.ID), Accent: uiview.SbAmber(), Icon: u.icons.History, IconInk: uiview.SbAmber(),
 		TextID: "outbox-bar", Text: kit.Plural(len(ag.Outbox), one, many) + " not typed: " + ag.Name + " exited", Ink: theme.Text,
@@ -1029,7 +1068,7 @@ func (u *UI) SendHereBar(gtx layout.Context, ag core.Agent) uiview.SlotView {
 		v.Tag, v.TagID = "with your instruction", "here-instruction"
 	}
 	v.Actions = []uiview.StripAction{
-		{Id: "here-review", Label: "Send Batch to Agent…", Do: func() { u.OpenBatchSheet(wt, uiview.ReviewTarget{Agent: ag.ID}) }},
+		{Id: "here-review", Label: "Send Batch to Agent…", Of: keymap.SendBatch, Do: func() { u.OpenBatchSheet(wt, uiview.ReviewTarget{Agent: ag.ID}) }},
 		{Id: "btn:here-send", Label: label, Primary: primary, Do: func() {
 			if len(batch) == 0 {
 				return

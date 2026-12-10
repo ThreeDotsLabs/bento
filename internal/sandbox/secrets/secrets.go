@@ -4,11 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"path"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -124,15 +129,12 @@ func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s cor
 			r.mu.Unlock()
 			return value, st
 		}
-		if err == nil {
-			err = errors.New("empty")
-		}
-		errs = append(errs, describe(src)+": "+firstLine(err.Error()))
+		errs = append(errs, reason(src, err))
 	}
 	if len(errs) == 0 {
-		errs = append(errs, "no source")
+		errs = append(errs, "It has no source.")
 	}
-	st := sandbox.SecretStatus{At: now(), Err: strings.Join(errs, "; ")}
+	st := sandbox.SecretStatus{At: now(), Err: strings.Join(errs, " ")}
 	r.mu.Lock()
 	r.set(k, entry{key: key, status: st})
 	r.mu.Unlock()
@@ -147,7 +149,11 @@ func (r *Resolver) one(ctx context.Context, dir string, src core.SecretSource, a
 		if approved == nil || !approved(src.Value) {
 			return "", ErrNotApproved
 		}
-		return r.Sources.Command(ctx, dir, src.Value)
+		v, err := r.Sources.Command(ctx, dir, src.Value)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", waitedOut{limit: timeout}
+		}
+		return v, err
 	case core.SourceEnv:
 		return r.Sources.Env(ctx, src.Value)
 	case core.SourceKeychain:
@@ -174,13 +180,96 @@ func describe(src core.SecretSource) string {
 	return src.Value
 }
 
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
+func reason(src core.SecretSource, err error) string {
+	var waited waitedOut
+	switch {
+	case errors.Is(err, ErrNotApproved):
+		return describe(src) + " is " + ErrNotApproved.Error() + "."
+	case errors.As(err, &waited):
+		return program(src) + " didn't finish in " + limitWords(waited.limit) + ". It may be waiting for you (Touch ID, a sign-in)."
+	case err == nil && src.Kind == core.SourceCommand:
+		return program(src) + " printed nothing."
+	case err == nil:
+		return describe(src) + " is empty."
 	}
-	if len(s) > 200 {
-		s = s[:200] + "…"
+	switch src.Kind {
+	case core.SourceCommand:
+		return programWords(program(src), err)
+	case core.SourceEnv:
+		return programWords(shellOf(err), err)
 	}
-	return s
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return describe(src) + " couldn't be read (" + said.Of(pe.Err) + ")."
+	}
+	return fullStop(upperFirst(said.Of(err)))
+}
+
+func programWords(name string, err error) string {
+	out := err.Error()
+	var k interface{ KeptOutput() string }
+	if errors.As(err, &k) {
+		out = k.KeptOutput()
+	}
+	if why := said.Why(out); why != "" {
+		return name + " said: " + cut(why)
+	}
+	return said.Nothing(name, err)
+}
+
+func program(src core.SecretSource) string {
+	fields := strings.Fields(src.Value)
+	if len(fields) == 0 {
+		return "the command"
+	}
+	return strings.ToLower(path.Base(fields[0]))
+}
+
+func shellOf(err error) string {
+	var p interface{ Program() string }
+	if errors.As(err, &p) && p.Program() != "" {
+		return p.Program()
+	}
+	return "the login shell"
+}
+
+type waitedOut struct{ limit time.Duration }
+
+func (e waitedOut) Error() string { return "it didn't finish in " + limitWords(e.limit) }
+
+const maxLine = 200
+
+func cut(l string) string {
+	if len(l) <= maxLine {
+		return l
+	}
+	n := maxLine
+	for n > 0 && !utf8.RuneStart(l[n]) {
+		n--
+	}
+	return l[:n] + "…"
+}
+
+func upperFirst(s string) string {
+	r, n := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+func fullStop(s string) string {
+	if s == "" || strings.HasSuffix(s, ".") {
+		return s
+	}
+	return s + "."
+}
+
+func limitWords(d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return "a minute"
+	case d >= time.Minute && d%time.Minute == 0:
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	case d >= time.Second:
+		return fmt.Sprintf("%d seconds", d/time.Second)
+	}
+	return fmt.Sprintf("%d milliseconds", d/time.Millisecond)
 }

@@ -3,6 +3,7 @@ package uiview
 import (
 	"strings"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -48,9 +49,9 @@ func TabOfKey(key string) SpaceTab {
 	case strings.HasPrefix(key, "agent."), key == "run", key == "account", strings.HasPrefix(key, "accounts."), key == "mac.agent-tools",
 		strings.HasPrefix(key, "sandbox.env."), key == "sandbox.agent":
 		return SpaceTabAgent
-	case strings.HasPrefix(key, "sandbox.image."), strings.HasPrefix(key, "tools."), key == "packages":
+	case strings.HasPrefix(key, "sandbox.image."), strings.HasPrefix(key, "tools."), strings.HasPrefix(key, "tool-updates."), key == "packages":
 		return SpaceTabImage
-	case strings.HasPrefix(key, "sandbox."):
+	case strings.HasPrefix(key, "sandbox."), key == core.ForwardRulesKey:
 		return SpaceTabSandbox
 	case strings.HasPrefix(key, "mcp."), key == "mac.server-reviews", key == "mac.github-reads":
 		return SpaceTabMCP

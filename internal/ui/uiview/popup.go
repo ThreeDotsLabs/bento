@@ -4,6 +4,7 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 )
 
 type PopupKind int
@@ -34,6 +35,8 @@ const (
 	PopupOverviewNew
 	PopupInfo
 	PopupBudget
+	PopupKeys
+	PopupForwards
 )
 
 type PopupList struct {
@@ -44,6 +47,7 @@ type PopupList struct {
 	Hovered  string
 	Focused  bool
 	Clicks   []widget.Clickable
+	RowMenus map[string]*menus.Menu
 	Query    widget.Editor
 	Scroll   int
 	PickNow  bool
@@ -79,4 +83,6 @@ var PopupIDs = map[PopupKind]string{
 	PopupOverviewNew:  "popup:ovnew",
 	PopupInfo:         "popup:info",
 	PopupBudget:       "popup:budget",
+	PopupKeys:         "popup:keys",
+	PopupForwards:     "popup:forwarding",
 }

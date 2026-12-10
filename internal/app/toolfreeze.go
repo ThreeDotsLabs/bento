@@ -61,6 +61,12 @@ func (f realFreezer) resolve(ctx context.Context, r FreezeRequest) (Frozen, erro
 	if !ok {
 		t = tools.Tool{Name: r.Name, Title: r.Name}
 	}
+	if tools.IsNpm(r.Name) {
+		t = tools.NpmTool(r.Name, tools.Entry{})
+	}
+	if tools.IsGo(r.Name) {
+		t = tools.GoTool(r.Name, tools.Entry{}, "")
+	}
 	src, err := f.a.toolSource(ctx)
 	if err != nil {
 		return Frozen{}, err

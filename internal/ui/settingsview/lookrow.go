@@ -3,6 +3,8 @@ package settingsview
 import (
 	"image"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"gioui.org/font"
 	"gioui.org/layout"
@@ -16,7 +18,7 @@ import (
 
 const LookLabelColumn unit.Dp = 200
 
-const LookLine unit.Dp = 24
+var LookLine unit.Dp = kit.ControlSmall.Height()
 
 func inMiddle(gtx layout.Context, h int, w layout.Widget) layout.Dimensions {
 	return InMiddle(gtx, h, w)
@@ -67,7 +69,6 @@ const (
 	lookRowPadY unit.Dp = 9
 	lookRowPadX unit.Dp = 14
 	lookRowGap  unit.Dp = 14
-	lookWellR   unit.Dp = 9
 )
 
 type LookRow struct {
@@ -101,7 +102,7 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 		name := func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(font, size, ink, r.Label)
 			l.MaxLines = 4
-			return l.Layout(gtx)
+			return kit.LabelledBox("setting-label:"+r.ID, l.Layout)(gtx)
 		}
 		if r.Caution {
 			plain := name
@@ -147,6 +148,11 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 		return layout.Inset{Top: lookRowPadY, Bottom: lookRowPadY, Left: lookRowPadX, Right: lookRowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			inner := gtx.Constraints.Max.X
 			col := min(gtx.Dp(LookLabelColumn), inner*2/5)
+			in := unit.Dp(0)
+			if r.Indent {
+				in = 14
+			}
+			across := u.wordWiderThan(gtx, font, size, r, col-gtx.Dp(in)-gtx.Dp(6))
 			valueW := max(inner-col-gtx.Dp(lookRowGap), 0)
 			var word layout.Dimensions
 			var wordCall op.CallOp
@@ -157,10 +163,6 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 				g.Constraints.Max.X = valueW
 				word = layout.Inset{Left: 8}.Layout(g, r.Word)
 				wordCall = m.Stop()
-			}
-			in := unit.Dp(0)
-			if r.Indent {
-				in = 14
 			}
 			labelIn := func(width int) layout.FlexChild {
 				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -189,11 +191,14 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 				return out
 			}
 			if r.Says != "" {
+				if across {
+					col = 0
+				}
 				return u.saysValue(gtx, r, ink, col, inner, labelIn, below(true))
 			}
 			ctrl, ctrlCall, fit := u.fitControl(gtx, r.Control, inner, valueW, word.Size.X)
-			controlLine := func(wordBeside bool) layout.FlexChild {
-				return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			controlLineW := func(wordBeside bool) layout.Widget {
+				return func(gtx layout.Context) layout.Dimensions {
 					return inMiddle(gtx, gtx.Dp(LookLine), func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -209,20 +214,32 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 							}),
 						)
 					})
-				})
+				}
+			}
+			controlLine := func(wordBeside bool) layout.FlexChild {
+				return layout.Rigid(controlLineW(wordBeside))
 			}
 			if fit == fitUnder {
 				beside := ctrl.Size.X+word.Size.X <= inner
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{
 					labelIn(inner),
 					kit.Vspace(6),
-					controlLine(beside),
+					layout.Rigid(u.Area("setting-under:"+r.ID, controlLineW(beside))),
 				}, below(!beside)...)...)
 			}
 			value := func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{
 					controlLine(fit == fitBeside),
 				}, below(fit == fitWordUnder)...)...)
+			}
+			if across {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					labelIn(inner),
+					kit.Vspace(4),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(float32(col)/gtx.Metric.PxPerDp) + lookRowGap}.Layout(gtx, value)
+					}),
+				)
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				labelIn(col),
@@ -231,6 +248,32 @@ func (u *SettingsView) LookRowView(gtx layout.Context, r LookRow) layout.Dimensi
 			)
 		})
 	})(gtx)
+}
+
+func (u *SettingsView) wordWiderThan(gtx layout.Context, f font.Font, size unit.Sp, r LookRow, room int) bool {
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	em, mark := gtx.Sp(size), 0
+	if r.Caution {
+		mark = gtx.Dp(kit.CautionSizeSmall)*9/8 + gtx.Dp(5)
+	}
+	for i, w := range strings.Fields(r.Label) {
+		if utf8.RuneCountInString(w)*em+mark <= room {
+			continue
+		}
+		m := op.Record(gtx.Ops)
+		l := u.Label(f, size, theme.Text, w)
+		l.MaxLines = 1
+		width := l.Layout(g).Size.X
+		m.Stop()
+		if i == 0 {
+			width += mark
+		}
+		if width > room {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *SettingsView) saysValue(gtx layout.Context, r LookRow, ink kit.Colour, col, inner int, labelIn func(width int) layout.FlexChild, below []layout.FlexChild) layout.Dimensions {
@@ -322,8 +365,10 @@ func (u *SettingsView) fitControl(gtx layout.Context, control layout.Widget, inn
 	d, call := lay(room)
 	switch {
 	case d.Size.X == room:
-		d, call = lay(beside)
-		return d, call, fitBeside
+		if d2, call2 := lay(beside); d2.Size.X <= beside {
+			return d2, call2, fitBeside
+		}
+		return d, call, fitUnder
 	case d.Size.X <= beside:
 		return d, call, fitBeside
 	case d.Size.X <= valueW:
@@ -371,7 +416,7 @@ func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimension
 	dims := w(gtx)
 	call := m.Stop()
 	size := image.Pt(max(dims.Size.X, gtx.Constraints.Min.X), dims.Size.Y)
-	r := gtx.Dp(lookWellR)
+	r := gtx.Dp(theme.RadiusGroup)
 	rr := clip.RRect{Rect: image.Rectangle{Max: size}}
 	if part == wellAlone || part == wellFirst {
 		rr.NW, rr.NE = r, r
@@ -379,10 +424,11 @@ func InWell(gtx layout.Context, part wellPart, w layout.Widget) layout.Dimension
 	if part == wellAlone || part == wellLast {
 		rr.SW, rr.SE = r, r
 	}
-	paint.FillShape(gtx.Ops, theme.Well, rr.Op(gtx.Ops))
+	wellFill, hair, hairEnd := kit.GroupFill(), kit.GroupHair(), size.X-gtx.Dp(lookRowPadX)
+	paint.FillShape(gtx.Ops, wellFill, rr.Op(gtx.Ops))
 	if part == wellMiddle || part == wellLast {
 		x := gtx.Dp(lookRowPadX)
-		kit.FillRectAt(gtx, image.Rect(x, 0, size.X, max(gtx.Dp(1), 1)), theme.Hair)
+		kit.FillRectAt(gtx, image.Rect(x, 0, hairEnd, max(gtx.Dp(1), 1)), hair)
 	}
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size, Baseline: dims.Baseline}

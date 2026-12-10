@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"image"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -50,6 +49,7 @@ func (u *UI) continueWords(card core.ApprovalCard, it core.ApprovalItem) uiview.
 	if goesTo != "" {
 		w.WhoRest = " with this conversation · " + agent + " goes on in " + goesTo
 	}
+	w.WhoRest += u.continueOriginWords(card.Caller, it.Param("place"))
 	w.Files = continueFilesWords(agent, from, goes || goesTo != "", core.ContinueUncommitted(it), core.ContinueFiles(it))
 	w.FilesWhy = callerSaid(agent, it.Param(core.ParamFilesWhy))
 	w.Open = it.Param(core.ParamOpen) == "true"
@@ -310,20 +310,16 @@ func (u *UI) continueOpen(gtx layout.Context, x *uiview.RowView) layout.Dimensio
 
 func (u *UI) rowTickLine(gtx layout.Context, x *uiview.RowView, sec string, on bool, words, why string) layout.Dimensions {
 	open := x.Card.Open() && x.R != nil
-	ic, ink := u.icons.Unchecked, theme.TextDim
-	if on {
-		ic, ink = u.icons.Checked, theme.Accent
-	}
 	size := theme.IconInline
 	tick := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				over := false
 				if open {
-					if held := u.Held(&x.R.OpenTick, x.Id+":"+sec); held || x.R.OpenTick.Hovered() {
-						kit.FillRoundRect(gtx, image.Pt(gtx.Dp(size), gtx.Dp(size)), kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), gtx.Dp(theme.Radius))
-					}
+					held := u.Held(&x.R.OpenTick, x.Id+":"+sec)
+					over = held || x.R.OpenTick.Hovered()
 				}
-				return kit.SmallIconColour(gtx, ic, size, ink)
+				return u.CheckFace(gtx, u.icons.Tick, on, over, !open)
 			}),
 			kit.Hspace(theme.PadSmall),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, words).Layout),
@@ -378,4 +374,20 @@ func (u *UI) continueLive(card core.ApprovalCard, it core.ApprovalItem, r *uivie
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.continueOpen(gtx, x) }),
 		)
 	}
+}
+
+func (u *UI) continueOriginWords(caller core.ID, place string) string {
+	_, own, _, ok := u.state.Pane(caller)
+	if !ok || own.RemEnv == "" {
+		return ""
+	}
+	from := "its remote environment"
+	if h, ok := u.state.RemEnv(own.RemEnv); ok {
+		from = h.Name
+	}
+	to := strings.TrimSpace(place)
+	if to == "" {
+		to = "This Mac"
+	}
+	return " · its conversation and files were written on " + from + "; it runs on " + to + " now"
 }

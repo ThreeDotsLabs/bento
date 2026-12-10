@@ -95,6 +95,30 @@ func PRPingID(k PRKey) ID {
 	return ID("pr:" + string(k.SpaceID) + ":" + itoa(k.Number))
 }
 
+const notificationsClick = "notifications:"
+
+func NotificationsClick(stacks []ID) string {
+	ids := make([]string, len(stacks))
+	for i, s := range stacks {
+		ids[i] = string(s)
+	}
+	return notificationsClick + strings.Join(ids, "\n")
+}
+
+func ParseNotificationsClick(click string) ([]ID, bool) {
+	rest, ok := strings.CutPrefix(click, notificationsClick)
+	if !ok {
+		return nil, false
+	}
+	var stacks []ID
+	for s := range strings.SplitSeq(rest, "\n") {
+		if s != "" {
+			stacks = append(stacks, ID(s))
+		}
+	}
+	return stacks, true
+}
+
 func itoa(n int) string {
 	if n == 0 {
 		return "0"
@@ -161,7 +185,8 @@ func (s *State) PlaceOf(e HistoryEntry) HistoryPlace {
 	}
 	if ag, ok := s.Agent(e.AgentID); ok && e.AgentID != "" {
 		sp, _ := s.Space(ag.SpaceID)
-		for _, wt := range sp.Worktrees {
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
 			if wt.ID == ag.WorktreeID {
 				return HistoryPlace{Space: sp.Name, Worktree: wt.DisplayName()}
 			}
@@ -178,8 +203,9 @@ func (s *State) PlaceOf(e HistoryEntry) HistoryPlace {
 	if branch == "" {
 		return HistoryPlace{Space: sp.Name}
 	}
-	for _, wt := range sp.Worktrees {
-		if wt.Branch == branch || wt.DisplayName() == branch {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		if wt.Branch == branch || wt.GoesBy(branch) {
 			return HistoryPlace{Space: sp.Name, Worktree: wt.DisplayName()}
 		}
 	}
@@ -656,7 +682,8 @@ func (s *State) PROfTab(tabID ID) PRKey {
 	if tab == nil {
 		return PRKey{}
 	}
-	for _, p := range tab.Panes {
+	for i := range tab.Panes {
+		p := &tab.Panes[i]
 		if p.Kind == PanePR && p.PR > 0 {
 			return PRKey{SpaceID: sp.ID, Number: p.PR}
 		}

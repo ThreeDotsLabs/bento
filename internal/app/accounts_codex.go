@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -16,7 +17,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
+	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 var codexShared = []string{"config.toml", "AGENTS.md", "sessions", "archived_sessions", "prompts", "skills", "rules"}
@@ -120,6 +124,8 @@ func askCodexAppServer(fsys files.FS, ctx context.Context, progs Programs, codex
 	return askCodexAccount(fsys, ctx, progs, codex, home, false)
 }
 
+const codexSilent = "Codex didn't answer"
+
 func askCodexAccount(fsys files.FS, ctx context.Context, progs Programs, codex, home string, refresh bool, fileStore ...bool) (codexInfo, error) {
 	args := []string{"app-server"}
 	if len(fileStore) > 0 && fileStore[0] {
@@ -135,14 +141,43 @@ func askCodexAccount(fsys files.FS, ctx context.Context, progs Programs, codex, 
 	if err != nil {
 		return codexInfo{}, err
 	}
+	var stderr keptWriter
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
-		return codexInfo{}, fmt.Errorf("starting codex app-server: %w", err)
+		if term.IsMissingProgram(err) {
+			return codexInfo{}, errors.New(oswords.Say("Codex isn't installed on this Mac.") + " Install it with " + core.AgentInstallLine(string(core.AgentCodex)))
+		}
+		return codexInfo{}, fmt.Errorf("Codex didn't start: %s", said.Of(err))
 	}
+	waited := false
 	defer func() {
 		_ = in.Close()
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		if !waited {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
 	}()
+	kept := func(text string) error { return outputErr{text: text, out: stderr.String()} }
+	ended := func(err error) error {
+		if !waited {
+			_ = in.Close()
+			if err != nil {
+				_ = cmd.Process.Kill()
+			}
+			waitErr := cmd.Wait()
+			waited = true
+			if err == nil {
+				err = waitErr
+			}
+		}
+		if why := said.Why(stderr.String()); why != "" {
+			return kept(codexSilent + ". codex said: " + why)
+		}
+		if err == nil {
+			return kept(codexSilent + " and said nothing.")
+		}
+		return kept(codexSilent + ". " + agent.EndedWords("codex", err))
+	}
 	enc := json.NewEncoder(in)
 	lines := bufio.NewScanner(out)
 	lines.Buffer(make([]byte, 0, 64*1024), 4<<20)
@@ -152,7 +187,7 @@ func askCodexAccount(fsys files.FS, ctx context.Context, progs Programs, codex, 
 			msg["params"] = params
 		}
 		if err := enc.Encode(msg); err != nil {
-			return nil, err
+			return nil, ended(nil)
 		}
 		for lines.Scan() {
 			var m struct {
@@ -166,14 +201,11 @@ func askCodexAccount(fsys files.FS, ctx context.Context, progs Programs, codex, 
 				continue
 			}
 			if m.Error != nil {
-				return nil, fmt.Errorf("codex app-server: %s", m.Error.Message)
+				return nil, kept(codexSilent + ". codex said: " + m.Error.Message)
 			}
 			return m.Result, nil
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return nil, errors.New("codex app-server ended without an answer")
+		return nil, ended(ctx.Err())
 	}
 	if _, err := call(0, "initialize", map[string]any{"clientInfo": map[string]string{"name": "bento", "title": "bento", "version": "0"}}); err != nil {
 		return codexInfo{}, err
@@ -303,6 +335,8 @@ func (a *App) codexHomeFor(acc core.Account) (string, error) {
 	return a.codexHomeOf(acc.ID)
 }
 
+const codexAnswerMax = 1 << 20
+
 func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value) (AccountTest, error) {
 	if acc.Kind == core.AccountPlan {
 		home, err := a.codexHomeFor(acc)
@@ -312,7 +346,9 @@ func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value
 		info, err := askCodexAccount(a.Files, ctx, a.programs(), agent.ResolveCodex(a.Files), home, false, acc.Way != core.WayTerminal)
 		switch {
 		case err != nil:
-			return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+			t, failed := testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+			t.Output = testOutput(errOutput(err), secrets.Value{})
+			return t, failed
 		case !info.SignedIn:
 			return testFailed("Codex is not signed in there", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
 		}
@@ -330,7 +366,7 @@ func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value
 	req.Header.Set("Authorization", "Bearer "+key.Reveal())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return testFailed(err.Error(), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ })
+		return testFailed(unreached(req.URL.Host, err)+".", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ })
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -339,12 +375,15 @@ func (a *App) testCodex(ctx context.Context, acc core.Account, key secrets.Value
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&e)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, codexAnswerMax))
+		_ = json.Unmarshal(body, &e)
 		refused := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderRefused++ }
 		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
 			refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ }
 		}
-		return testFailed(firstNonEmpty(e.Error.Message, resp.Status), refused)
+		t, failed := testFailed(firstNonEmpty(e.Error.Message, resp.Status), refused)
+		t.Output = testOutput(textBody(body), key)
+		return t, failed
 	}
 	return AccountTest{OK: true, Line: "The key works at " + strings.TrimPrefix(agent.CodexBaseURL(acc.Gateway.URL), "https://")}, nil
 }

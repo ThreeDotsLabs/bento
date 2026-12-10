@@ -115,16 +115,16 @@ func (a *App) startRead(ctx context.Context, seen intakeSeen, l forge.Link, link
 		r.unread = a.notSignedIn(l.Repo.Host)
 		return r
 	}
-	c := a.hostClient(l.Repo, token)
+	c := a.remEnvClient(l.Repo, token)
 	r.issue, r.issueErr = c.Issue(ctx, l.Repo, l.Number)
 	r.guardRef = r.found.DefaultBranch
 	text, ok, err := c.File(ctx, l.Repo, spacefile.Project.Rel(), r.guardRef)
 	switch {
 	case err != nil:
-		r.unread = "GitHub didn't answer: " + err.Error()
+		r.unread = hostRefused("the read", err).Error()
 	case ok:
 		if cfg, perr := spacefile.Parse(spacefile.Project.Rel(), []byte(text)); perr != nil {
-			r.unread = "its " + spacefile.Project.Rel() + " doesn't read: " + perr.Error()
+			r.unread = spacefile.ProblemOf(perr).Detail()
 		} else if cmd := strings.TrimSpace(cfg.Agent.Command); cmd != "" && !core.BuiltInAgentWord(cmd) {
 			r.guard = cmd
 		}
@@ -164,15 +164,17 @@ func (a *App) startRows(r startRead) []core.ApprovalItem {
 	if o, ok := pickedOf(options, pick); ok {
 		up[core.UseParamReason] = o.Reason
 	}
+	putWords(up, a.repoWords(r.link.Repo))
 	if r.guard != "" {
 		up[core.UseParamGuard], up[core.UseParamGuardRef] = r.guard, r.guardRef
 		up[core.UseParamGuardFiles] = strings.Join(core.CommandFiles(r.guard), ",")
+		up[core.UseParamGuardAt] = a.providerFor(r.link.Repo.Host).FilesURL(r.link.Repo, cmp.Or(r.guardRef, "HEAD"))
 	} else if r.unread != "" {
 		up[core.UseParamGuardUnread] = r.unread
 	}
 	use, err := a.useRow(up)
 	if err != nil {
-		use.Problem = err.Error()
+		use.Problem = errLine(err)
 	}
 
 	n := r.link.Number
@@ -506,6 +508,9 @@ func (a *App) startWorkTool(ctx context.Context, caller concierge.Caller, t conc
 		out, err = a.stageBuilt(a.now(), caller, t, items)
 		if err != nil {
 			return
+		}
+		if text, ok := out.(string); ok && use.Params[core.UseParamPick] == "clone" && use.Params[core.UseParamGuardUnread] != "" {
+			out = text + "\n" + core.GuardUnreadWords(use.Params[core.UseParamGuardUnread]) + " " + core.GuardUnreadAsks
 		}
 		if card, ok := a.State.ProposalOf(caller.ID); ok && card.Open() {
 			if card.Revising() {

@@ -80,6 +80,9 @@ func (a *applier) applyDeleteFiles(cmd Command) error {
 				return ValidationError{"delete: path outside the worktree: " + p}
 			}
 		}
+		if why := a.s.RemEnvFileWhy(FileOpDelete, c.WorktreeID, c.WorktreeID); why != "" {
+			return ValidationError{CantOnRemEnv(FileOpDelete, why)}
+		}
 		a.emit(TreeDeleteRequested{WorktreeID: c.WorktreeID, Paths: c.Paths})
 		return nil
 	case TreeFilesDeleted:
@@ -198,13 +201,14 @@ func (a *applier) treeFilesDeleted(c TreeFilesDeleted) error {
 		return false
 	}
 	var reopen []string
-	for _, t := range wt.Tabs {
-		if gone(t) {
+	for i := range wt.Tabs {
+		t := &wt.Tabs[i]
+		if gone(*t) {
 			reopen = append(reopen, t.Panes[0].Path)
 		}
 	}
 	if len(reopen) > 0 {
-		if err := a.closeTabsOf(wt, gone, true); err != nil {
+		if err := a.closeTabsOf(a.s.homeOf(wt), gone, true); err != nil {
 			return err
 		}
 	}
@@ -217,7 +221,7 @@ func (a *applier) treeFilesDeleted(c TreeFilesDeleted) error {
 		Kind:       DeleteNoticeKind,
 		WorktreeID: wt.ID,
 		Title:      title,
-		Body:       wt.DisplayName() + " · in the Trash",
+		Body:       wt.DisplayName() + " · in " + a.s.WorktreePlace(*wt).Trash(),
 		Info:       true,
 		Until:      a.now.Add(DeleteUndoFor),
 		Actions:    []NoticeAction{{Label: "Undo", Cmd: RestoreDeleted{WorktreeID: wt.ID, Files: c.Files, Reopen: reopen}}},

@@ -27,6 +27,7 @@ type PullSource interface {
 	RepoChoices(repo string) (forge.RepoChoices, string)
 	PRDetailRead(worktreeID core.ID, number int) forge.DetailRead
 	PRChanges(worktreeID core.ID, number int) (gitdiff.Changes, bool)
+	PRChangesError(worktreeID core.ID, number int) string
 	PRDiff(worktreeID core.ID, number int, path string) (gitdiff.FileDiff, bool)
 	PRInsights(worktreeID core.ID, number int) (review.Insights, bool)
 	CreatePRDefaults(worktreeID core.ID) (forge.CreatePRInfo, bool)

@@ -239,12 +239,7 @@ func (u *FindView) LayoutFindBar(gtx layout.Context, f *FindBar, id, placeholder
 				return c.Layout(gtx, kit.Labelled(fmt.Sprintf("%s:%s:%t", id, tid, on), func(gtx layout.Context) layout.Dimensions {
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
-							switch {
-							case on:
-								kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(3))
-							case c.Hovered():
-								kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(3))
-							}
+							kit.ChipFace(gtx, gtx.Constraints.Min, on, c.Hovered(), u.Held(c, fmt.Sprintf("%s:%s:%t", id, tid, on)))
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
 						func(gtx layout.Context) layout.Dimensions {
@@ -252,7 +247,10 @@ func (u *FindView) LayoutFindBar(gtx layout.Context, f *FindBar, id, placeholder
 							if on {
 								colour = theme.Accent
 							}
-							return layout.Inset{Left: 5, Right: 5, Top: 2, Bottom: 2}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, colour, glyph).Layout)
+							gtx.Constraints.Min.Y = gtx.Dp(kit.ControlBar.Height())
+							return layout.Inset{Left: 5, Right: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Center.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, colour, glyph).Layout)
+							})
 						},
 					)
 				}))

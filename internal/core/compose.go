@@ -191,7 +191,7 @@ func (a *applier) applyCompose(cmd Command) error {
 			a.setSelection(sp.ID, wt.ID, t.ID)
 			return nil
 		}
-		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: ComposeLogsTitle(file, service)}, PaneLogs, "", "")
+		a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: ComposeLogsTitle(file, service)}, PaneLogs, "", "")
 		t := &wt.Tabs[len(wt.Tabs)-1]
 		p := t.only()
 		p.Compose, p.Service, p.Pinned = file, service, c.Pin

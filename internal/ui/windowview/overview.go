@@ -17,7 +17,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -28,7 +27,7 @@ import (
 )
 
 const (
-	OvBarH       unit.Dp = theme.TitleBarHeight
+	OvBarH       unit.Dp = theme.HeadHeight
 	OvHintH      unit.Dp = 34
 	ovSide       unit.Dp = 36
 	ovCardTop    unit.Dp = 76
@@ -40,47 +39,46 @@ const (
 )
 
 type OverviewView struct {
-	Opening, wasOpen                                      bool
-	Board                                                 OvBoard
-	Deck                                                  ovDeckView
-	Arrival                                               uiview.OvArrival
-	Look                                                  ovLook
-	stack                                                 ovStack
-	Balloons                                              ovBalloons
-	Undo                                                  ovUndo
-	menuUndo                                              bool
-	Motion                                                ovMotion
-	area                                                  image.Rectangle
-	heldBack                                              map[core.ID]bool
-	noticesShown                                          bool
-	noticesBtn                                            widget.Clickable
-	noticeWords                                           ovNoticeWords
-	Cur                                                   ovFront
-	CurID                                                 core.ID
-	newer                                                 core.ApprovalCard
-	Drawing                                               core.ID
-	prW                                                   ovPRWidgets
-	files                                                 ovFilesW
-	Cards                                                 ovCardState
-	expect                                                ovExpect
-	spaceBtn, allSpacesBtn, clockBtn, closeBtn, shellsBtn widget.Clickable
-	spaceMenu                                             menus.Menu
-	spaceTip                                              kit.Tooltip
-	match                                                 agentMatcher
-	sizeFit, sizeLess, sizeMore                           widget.Clickable
-	barEnd                                                int
-	barFit                                                OvFit
-	BarPx, barWords                                       int
-	barLead                                               int
-	ShellsChip                                            image.Rectangle
-	deckNow                                               []core.DeckCard
-	putBackNow                                            []core.DeckCard
-	labels                                                ovLabels
-	Hints                                                 []ovHint
-	HintRoom                                              []int
-	hintBtns                                              map[string]*widget.Clickable
-	fromPanel                                             core.ID
-	tree                                                  ovTree
+	Opening, wasOpen                  bool
+	Board                             OvBoard
+	Deck                              ovDeckView
+	Arrival                           uiview.OvArrival
+	Look                              ovLook
+	stack                             ovStack
+	Balloons                          ovBalloons
+	Undo                              ovUndo
+	menuUndo                          bool
+	area                              image.Rectangle
+	heldBack                          map[core.ID]bool
+	noticesShown                      bool
+	noticesBtn                        widget.Clickable
+	noticeWords                       ovNoticeWords
+	Cur                               ovFront
+	CurID                             core.ID
+	newer                             core.ApprovalCard
+	Drawing                           core.ID
+	prW                               ovPRWidgets
+	files                             ovFilesW
+	Cards                             ovCardState
+	expect                            ovExpect
+	spaceBtn, allSpacesBtn, shellsBtn widget.Clickable
+	clockBtn, closeBtn                kit.ActionClick
+	spaceMenu                         menus.Menu
+	spaceTip                          kit.Tooltip
+	match                             agentMatcher
+	sizeFit                           widget.Clickable
+	sizeLess, sizeMore                kit.ActionClick
+	barEnd, closeKeyPx                int
+	barFit                            OvFit
+	BarPx, barWords                   int
+	deckNow                           []core.DeckCard
+	putBackNow                        []core.DeckCard
+	labels                            ovLabels
+	Hints                             []ovHint
+	HintRoom                          []int
+	hintBtns                          map[string]*widget.Clickable
+	fromPanel                         core.ID
+	tree                              ovTree
 }
 
 type OvItem struct {
@@ -102,7 +100,6 @@ type OvShown struct {
 	marks  agentMarks
 	row    int
 	Rect   image.Rectangle
-	Gap    bool
 	rested bool
 	Scan   string
 }
@@ -180,19 +177,18 @@ func (v *OverviewView) leftBehind(u *WindowView) {
 	v.tree = ovTree{}
 	v.Board.wantWorktree = ""
 	v.Balloons.left(u)
-	v.Motion.left()
 }
 
 func LeavesOverview(cmd core.Command) bool {
 	switch c := cmd.(type) {
 	case core.NewTab:
-		return !c.Background
+		return !c.Background && c.Home != core.TerminalHome
 	case core.SelectChange:
 		return c.Open
 	case core.SelectTab, core.FocusAgent, core.OpenWorktree, core.SelectSpace, core.ReopenTab, core.OpenInSystemEditor, core.OpenInBento,
 		core.OpenFile, core.ShowPast,
 		core.OpenPR, core.OpenBranchReview, core.OpenPerformance, core.OpenUsageTab, core.OpenSandboxes, core.OpenComposeLogs, core.OpenShip,
-		core.OpenRecent:
+		core.OpenRecent, core.OpenRemEnv:
 		return true
 	case core.OpenLink:
 		return linkOpensInWindow(c)
@@ -372,7 +368,7 @@ func (v *OverviewView) ShownOf(id core.ID) (*OvShown, bool) {
 		return nil, false
 	}
 	for i := range v.Board.Shown {
-		if v.Board.Shown[i].It.PaneID == id && !v.Board.Shown[i].Gap {
+		if v.Board.Shown[i].It.PaneID == id {
 			return &v.Board.Shown[i], true
 		}
 	}
@@ -388,7 +384,7 @@ func (v *OverviewView) Layout(u *WindowView) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Constraints.Max
 		gtx.Constraints = layout.Exact(size)
-		kit.FillRect(gtx, size, theme.Bg)
+		kit.FillRect(gtx, size, OvGround())
 		v.followMenuUndo(u)
 		v.deckNow = u.State().DeckNow(v.deckNow)
 		v.putBackNow = u.State().PutBackCards(v.putBackNow)
@@ -408,7 +404,6 @@ func (v *OverviewView) Layout(u *WindowView) layout.Widget {
 		barH, hintH := v.BarPx, u.ovHintPx(gtx)
 		area := image.Rect(0, barH, size.X, size.Y-hintH)
 		v.area = area
-		dt := v.Motion.tick(gtx.Now)
 		func() {
 			defer op.Offset(area.Min).Push(gtx.Ops).Pop()
 			bgtx := gtx
@@ -419,15 +414,16 @@ func (v *OverviewView) Layout(u *WindowView) layout.Widget {
 			v.Board.layout(u, bgtx, v)
 			v.stack.layout(u, bgtx, v)
 		}()
-		v.Deck.layout(u, gtx, v, area, dt)
+		v.Deck.layout(u, gtx, v, area)
+		balloons := op.Record(gtx.Ops)
 		v.Balloons.layout(u, gtx, v, area)
+		kit.Defer(gtx, balloons.Stop())
 		v.Look.layout(u, gtx, v, area)
-		v.Motion.flyersLayout(u, gtx, v, dt)
 		v.notices(u, gtx, area)
 		func() {
 			gtx := gtx
 			gtx.Constraints = layout.Exact(image.Pt(size.X, barH))
-			v.bar(u, gtx)
+			u.TabRegion(gtx, OverviewBarRegion, func(gtx layout.Context) layout.Dimensions { return v.bar(u, gtx) })
 			v.barFit.Done()
 		}()
 		func() {
@@ -520,14 +516,16 @@ func (l *ovLabels) waitInk() kit.Colour {
 	return theme.TextDim
 }
 
+const OverviewBarRegion = "overview-bar"
+
 func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions {
 	f, fit := u.OverviewFilter(), &v.barFit
 	if v.clockBtn.Clicked(gtx) {
-		u.CountAction(keymap.OverviewRecent, analytics.Click)
+		u.ShareClick(keymap.OverviewRecent)
 		u.OpenOverviewRecent()
 	}
 	if v.closeBtn.Clicked(gtx) {
-		u.CountAction(keymap.ToggleOverview, analytics.Click)
+		u.ShareClick(keymap.ToggleOverview)
 		u.CloseOverview()
 	}
 	v.spaceBtn.Clicked(gtx)
@@ -536,49 +534,54 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 		v.showSpace(u, "", "Show All Spaces")
 	}
 	lead, space := u.spaceWords()
-	spaceWords := lead + space + " ▾"
+	spaceWords := lead + space
 	if fit.Compact {
-		spaceWords = space + " ▾"
+		spaceWords = space
+	}
+	word := theme.TextDim
+	if u.OverviewHasKeyboard() {
+		word = theme.Text
 	}
 	row := func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 16, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			v.barLead = gtx.Dp(16)
+		h := gtx.Dp(ovPillH)
+		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
-					dims := u.Area("toolwindow:overview", u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, "Overview").Layout)(gtx)
-					v.barLead += dims.Size.X + gtx.Dp(14)
-					return dims
+					title := u.Label(theme.FontUIBold, theme.TextSizeTitle, word, "Overview")
+					return kit.OnXMiddleOf(gtx, title, h, u.Area("toolwindow:overview", title.Layout))
 				}),
-				fit.space(14),
+				fit.space(kit.BarGap),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
 					dims := v.spaceMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 						dims := u.HoverArea(gtx, &v.spaceTip, func(gtx layout.Context) layout.Dimensions {
-							return u.QuietControl(gtx, &v.spaceBtn, "overview:space", u.Label(theme.FontUI, theme.TextSize, theme.TextDim, spaceWords).Layout)
+							return u.barPopUp(gtx, &v.spaceBtn, &v.spaceMenu, "overview:space", spaceWords)
 						})
 						if tip := u.spaceTip(); tip != "" && v.spaceTip.Showing(gtx.Now) && !v.spaceMenu.Area.Active() && u.Modal() == "" {
 							u.TooltipBox(gtx, "tooltip:overview:space", dims.Size, kit.TipBelow, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip).Layout)
 						}
 						return dims
 					}, func() []menus.MenuItem { return v.SpacesMenu(u) })
-					v.barLead += dims.Size.X
 					return dims
 				}),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
 					if len(u.State().Overview.HiddenSpaces) == 0 {
 						return layout.Dimensions{}
 					}
-					dims := layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &v.allSpacesBtn, "overview:all-spaces", "All Spaces")
+					return ovGapBefore(gtx, func(gtx layout.Context) layout.Dimensions {
+						link := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, "All Spaces")
+						return kit.OnXMiddleOf(gtx, link, h, func(gtx layout.Context) layout.Dimensions {
+							return u.Link(gtx, &v.allSpacesBtn, "overview:all-spaces", "All Spaces")
+						})
 					})
-					v.barLead += dims.Size.X
-					return dims
 				}),
-				fit.rigid(func(gtx layout.Context) layout.Dimensions { return v.shellsToggle(u, gtx, space) }),
+				fit.rigid(func(gtx layout.Context) layout.Dimensions {
+					return ovGapBefore(gtx, func(gtx layout.Context) layout.Dimensions { return v.shellsToggle(u, gtx, space) })
+				}),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
 					if len(v.Board.hidden) == 0 {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return v.Board.hiddenMenuOf(u, gtx) })
+					return ovGapBefore(gtx, func(gtx layout.Context) layout.Dimensions { return v.Board.hiddenMenuOf(u, gtx) })
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					if !f.Open {
@@ -591,27 +594,34 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 						if f.Active() {
 							count = uiview.FilterCount(v.Board.Found, v.Board.tiles(), "tiles")
 						}
-						return u.LayoutTreeFilter(gtx, f, "overview", uiview.AreaOverview, count, f.Active() && v.Board.Found == 0)
+						return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.LayoutTreeFilter(gtx, f, "overview", uiview.AreaOverview, count, f.Active() && v.Board.Found == 0)
+						})
 					})
 				}),
-				fit.rigid(func(gtx layout.Context) layout.Dimensions { return v.noticesBell(u, gtx) }),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "overview:recent", "Recent", keymap.OverviewRecent, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.clockBtn, "overview:recent", u.Icons().History, u.OverviewRecentOpen(), 28)
-					})
+					dims := v.noticesBell(u, gtx)
+					if dims.Size.X > 0 {
+						dims.Size.X += gtx.Dp(kit.BarGap)
+					}
+					return dims
 				}),
-				fit.space(10),
+				fit.rigid(func(gtx layout.Context) layout.Dimensions { return v.recentButton(u, gtx) }),
+				fit.space(kit.BarGap),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if fit.Two {
 						return layout.Dimensions{}
 					}
-					return v.counts(u, gtx, gtx.Constraints.Max.X-v.endRoom(gtx))
+					l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "")
+					return kit.OnXMiddleOf(gtx, l, h, func(gtx layout.Context) layout.Dimensions {
+						return v.counts(u, gtx, gtx.Constraints.Max.X-v.endRoom(gtx))
+					})
 				}),
-				fit.space(14),
+				fit.space(kit.BarGap),
 				fit.rigid(func(gtx layout.Context) layout.Dimensions {
 					dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.sizeControl(u, gtx, !fit.Compact) }),
-						kit.Hspace(10),
+						kit.Hspace(kit.BarGap),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.closeButton(u, gtx, !fit.Compact) }),
 					)
 					v.barEnd = dims.Size.X
@@ -622,28 +632,33 @@ func (v *OverviewView) bar(u *WindowView, gtx layout.Context) layout.Dimensions 
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return kit.Hbar(gtx, OvBarH-1, theme.Surface, row)
+			return kit.Hbar(gtx, OvBarH, OvGround(), row)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !fit.Two {
 				return layout.Dimensions{}
 			}
-			return kit.Hbar(gtx, ovRow2, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+			return kit.Hbar(gtx, ovRow2, OvGround(), func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 16, Right: 12, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return v.counts(u, gtx, gtx.Constraints.Max.X)
 				})
 			})
 		}),
-		layout.Rigid(kit.Hline(theme.Border)),
 	)
 }
 
 func (v *OverviewView) fitBar(u *WindowView, gtx layout.Context, width int) {
 	lead, space := u.spaceWords()
 	note := func(f font.Font, size unit.Sp, text string) int { return v.Board.widthIn(u, gtx, f, size, text) }
-	drop := note(theme.FontUI, theme.TextSize, lead+space+" ▾") - note(theme.FontUI, theme.TextSize, space+" ▾") +
-		gtx.Dp(6+4) + note(theme.FontUIMedium, theme.TextSizeNote, "Size") +
-		gtx.Dp(7+12) + note(theme.FontUI, theme.TextSizeSmall, "esc")
+	key := v.closeKeyPx
+	if key == 0 {
+		key = gtx.Dp(22-12) + note(theme.FontUIMedium, theme.TextSizeSmall, "Esc")
+	}
+	if u.OverviewInside() {
+		key = 0
+	}
+	drop := note(theme.FontUI, theme.TextSize, lead+space) - note(theme.FontUI, theme.TextSize, space) +
+		gtx.Dp(ovSizeWordGap) + note(theme.FontUIMedium, theme.TextSizeNote, "Size") + key
 	v.barWords = v.countsWidth(u, gtx)
 	first := v.barFit.Fixed == 0
 	if v.barFit.Decide(width-gtx.Dp(16+12), v.barWords, drop) || first {
@@ -664,9 +679,9 @@ func (v *OverviewView) countsWidth(u *WindowView, gtx layout.Context) int {
 func (v *OverviewView) endRoom(gtx layout.Context) int {
 	end := v.barEnd
 	if end == 0 {
-		end = gtx.Dp(280)
+		end = gtx.Dp(268)
 	}
-	return end + gtx.Dp(14)
+	return end + gtx.Dp(kit.BarGap)
 }
 
 func (v *OverviewView) counts(u *WindowView, gtx layout.Context, room int) layout.Dimensions {
@@ -709,11 +724,11 @@ func (v *OverviewView) sizeControl(u *WindowView, gtx layout.Context, word bool)
 		b.setSize(u, sizePct(o), !o.Fit)
 	}
 	if v.sizeLess.Clicked(gtx) {
-		u.CountAction(keymap.OverviewZoomOut, analytics.Click)
+		u.ShareClick(keymap.OverviewZoomOut)
 		b.zoomBy(u, -1)
 	}
 	if v.sizeMore.Clicked(gtx) {
-		u.CountAction(keymap.OverviewZoomIn, analytics.Click)
+		u.ShareClick(keymap.OverviewZoomIn)
 		b.zoomBy(u, 1)
 	}
 	if pct := sizePct(o); l.size == "" || l.sizePct != pct {
@@ -723,66 +738,59 @@ func (v *OverviewView) sizeControl(u *WindowView, gtx layout.Context, word bool)
 	if o.Fit {
 		ink = theme.TextFaint
 	}
-	m := op.Record(gtx.Ops)
-	dims := u.Area("overview:size", func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	capsule := func(gtx layout.Context) layout.Dimensions {
+		pad := gtx.Dp(ovPillPad)
+		return kit.CapsuleAt(gtx, ovPillH, ovPillPad, pad, pad, kit.BarCapsuleFill(), func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min = image.Point{}
+			h, step := gtx.Dp(ovInnerH), gtx.Dp(ovStepW)
+			sign := func(word string) layout.Widget {
+				l := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, word)
+				return func(gtx layout.Context) layout.Dimensions { return ovInkCentred(gtx, l, step, h, l.Layout) }
+			}
+			fit := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, "Fit")
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !word {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: 6, Right: 4}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, "Size").Layout)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.TipWith(gtx, "overview:size:fit", "Tiles fill the board", "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						return v.sizeButton(u, gtx, &v.sizeFit, "overview:size:fit", "Fit", o.Fit)
+						return v.sizeButton(u, gtx, &v.sizeFit, "overview:size:fit", o.Fit, func(gtx layout.Context) layout.Dimensions {
+							return ovInkMiddled(gtx, fit, ovInkWide(gtx, fit, gtx.Dp(ovInnerRoom)), h, fit.Layout)
+						})
 					})
 				}),
+				kit.Hspace(ovPillPad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 4, Right: 4}.Layout(gtx, uiview.Vrule(theme.BorderLight, 14))
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "overview:size:smaller", "Smaller tiles and text", keymap.OverviewZoomOut, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						return v.sizeButton(u, gtx, &v.sizeLess, "overview:size:smaller", "−", false)
+					return u.ButtonTip(gtx, "overview:size:smaller", "Smaller tiles and text", &v.sizeLess, keymap.OverviewZoomOut, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+						return v.sizeButton(u, gtx, &v.sizeLess.Clickable, "overview:size:smaller", false, sign("−"))
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.ActionTip(gtx, "overview:size:pct", "A tile and its text: 100% is a quarter of the board, 200% all of it", keymap.OverviewZoomReset, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Dp(38)
-						return layout.Center.Layout(gtx, u.Area("overview:size:"+l.size, u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, l.size).Layout))
+						pct := u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, l.size)
+						slot := v.Board.widthIn(u, gtx, theme.FontUIMedium, theme.TextSizeNote, "000%") + gtx.Dp(ovInnerRoom)
+						return ovInkCentred(gtx, pct, slot, h, u.Area("overview:size:"+l.size, pct.Layout))
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "overview:size:larger", "Larger tiles and text", keymap.OverviewZoomIn, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						return v.sizeButton(u, gtx, &v.sizeMore, "overview:size:larger", "+", false)
+					return u.ButtonTip(gtx, "overview:size:larger", "Larger tiles and text", &v.sizeMore, keymap.OverviewZoomIn, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+						return v.sizeButton(u, gtx, &v.sizeMore.Clickable, "overview:size:larger", false, sign("+"))
 					})
 				}),
 			)
 		})
+	}
+	return u.Area("overview:size", func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !word {
+					return layout.Dimensions{}
+				}
+				l := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.TextDim, "Size")
+				return layout.Inset{Right: ovSizeWordGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return kit.OnXMiddle(gtx, l, gtx.Dp(ovPillH))
+				})
+			}),
+			layout.Rigid(capsule),
+		)
 	})(gtx)
-	call := m.Stop()
-	u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(6), 1, theme.BorderLight)
-	call.Add(gtx.Ops)
-	return dims
-}
-
-func (v *OverviewView) sizeButton(u *WindowView, gtx layout.Context, c *widget.Clickable, id, word string, on bool) layout.Dimensions {
-	return u.Ringed(gtx, c, gtx.Dp(4), func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-			semantic.SelectedOp(on).Add(gtx.Ops)
-			m := op.Record(gtx.Ops)
-			dims := layout.Inset{Left: 8, Right: 8, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Dp(10)
-				return layout.Center.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, word).Layout)
-			})
-			call := m.Stop()
-			if held, over := u.Held(c, id), c.Hovered(); on || held || over {
-				kit.FillRoundRectAt(gtx, image.Rectangle{Max: dims.Size}, kit.ToolFill(on, held), gtx.Dp(4))
-			}
-			call.Add(gtx.Ops)
-			return dims
-		}))
-	})
 }
 
 func (v *OverviewView) shellsToggle(u *WindowView, gtx layout.Context, space string) layout.Dimensions {
@@ -796,7 +804,6 @@ func (v *OverviewView) shellsToggle(u *WindowView, gtx layout.Context, space str
 		u.Sink().Push(core.SetOverviewShells{Show: !o.Shells})
 		o.Shells = !o.Shells
 	}
-	v.ShellsChip = image.Rectangle{}
 	if b.shells == 0 {
 		return layout.Dimensions{}
 	}
@@ -822,66 +829,48 @@ func (v *OverviewView) shellsToggle(u *WindowView, gtx layout.Context, space str
 		}
 	}
 	on := o.Shells
-	return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		dims := u.TipWith(gtx, "overview:shells", l.shellsTip, "", kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-			c := &v.shellsBtn
-			return u.Ringed(gtx, c, gtx.Dp(6), func(gtx layout.Context) layout.Dimensions {
-				return c.Layout(gtx, kit.Labelled(l.shellsID, func(gtx layout.Context) layout.Dimensions {
-					semantic.SelectedOp(on).Add(gtx.Ops)
-					ink := theme.TextDim
-					if on {
-						ink = theme.Accent
-					}
-					m := op.Record(gtx.Ops)
-					dims := layout.Inset{Left: 8, Right: 9, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return promptGlyph(u, gtx, 12, ink) }),
-							kit.Hspace(5),
-							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, ink, "Shells").Layout),
-							kit.Hspace(5),
-							layout.Rigid(u.Area(l.shellsCountID, u.Label(theme.FontUI, theme.TextSizeNote, ink, l.shellsN).Layout)),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if l.shellsFailN == "" {
-									return layout.Dimensions{}
-								}
+	return u.TipWith(gtx, "overview:shells", l.shellsTip, "", kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+		c := &v.shellsBtn
+		return u.Ringed(gtx, c, kit.RingPill, func(gtx layout.Context) layout.Dimensions {
+			return c.Layout(gtx, kit.Labelled(l.shellsID, func(gtx layout.Context) layout.Dimensions {
+				semantic.SelectedOp(on).Add(gtx.Ops)
+				ink, fill := theme.TextDim, ovPillFill(c.Hovered(), u.Held(c, l.shellsID), false)
+				if on {
+					ink, fill = theme.Accent, kit.ChipOnFill()
+				}
+				h := gtx.Dp(ovPillH)
+				word := u.Label(theme.FontUIMedium, theme.TextSize, ink, "Shells")
+				count := u.Label(theme.FontUI, theme.TextSize, ink, l.shellsN)
+				last := count
+				if l.shellsFailN != "" {
+					last = u.Label(theme.FontUIMedium, theme.TextSize, theme.PRClosed, l.shellsFailN)
+				}
+				end := kit.InkOf(gtx, last)
+				left, right := kit.InkPads(gtx.Dp(kit.CapsuleInkRoom), promptInkLeft(gtx, 12), end.Width-end.End)
+				return ovPill(gtx, left, right, fill, func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min = image.Point{}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return promptGlyph(u, gtx, 12, ink) }),
+						kit.Hspace(5),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return kit.OnXMiddle(gtx, word, h) }),
+						kit.Hspace(5),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return kit.OnXMiddleOf(gtx, count, h, u.Area(l.shellsCountID, count.Layout))
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if l.shellsFailN == "" {
+								return layout.Dimensions{}
+							}
+							return kit.OnXMiddleOf(gtx, last, h, func(gtx layout.Context) layout.Dimensions {
 								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, ink, " · ").Layout),
-									layout.Rigid(u.Area("overview:shells-failed:"+l.shellsFailN, u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.PRClosed, l.shellsFailN).Layout)),
+									layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, " · ").Layout),
+									layout.Rigid(u.Area("overview:shells-failed:"+l.shellsFailN, last.Layout)),
 								)
-							}),
-						)
-					})
-					call := m.Stop()
-					r := image.Rectangle{Max: dims.Size}
-					if held, over := u.Held(c, l.shellsID), c.Hovered(); on || held || over {
-						kit.FillRoundRectAt(gtx, r, kit.ToolFill(on, held), gtx.Dp(6))
-					}
-					u.Strokes.Rrect(gtx, r, gtx.Dp(6), 1, theme.BorderLight)
-					call.Add(gtx.Ops)
-					return dims
-				}))
-			})
-		})
-		at := image.Pt(v.barLead+gtx.Dp(10), (gtx.Dp(OvBarH-1)-dims.Size.Y)/2)
-		v.ShellsChip = image.Rectangle{Min: at, Max: at.Add(dims.Size)}
-		return dims
-	})
-}
-
-func (v *OverviewView) closeButton(u *WindowView, gtx layout.Context, key bool) layout.Dimensions {
-	return u.ActionTip(gtx, "overview:close", "Close the Overview", keymap.ToggleOverview, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-		return u.ButtonWith(gtx, &v.closeBtn, "overview:close", kit.ButtonPlain, kit.ButtonSmall, func(ink kit.Colour) layout.Widget {
-			return func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), ink, "Close").Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !key || u.OverviewInside() {
-							return layout.Dimensions{}
-						}
-						return layout.Inset{Left: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, "esc") })
-					}),
-				)
-			}
+							})
+						}),
+					)
+				})
+			}))
 		})
 	})
 }
@@ -916,8 +905,8 @@ func (v *OverviewView) hintLine(u *WindowView, gtx layout.Context) {
 		v.Hints = v.Board.panelHints(u, v.Hints)
 	case v.Look.open():
 		v.Hints = append(v.Hints,
-			ovHint{keys: "space", Does: "Close", Id: "look-close", run: func() { v.Look.close() }},
-			ovHint{keys: "return", Does: "Open the card", Id: "look-open", run: func() { v.Look.openCard(u, v) }})
+			ovHint{keys: "Space", Does: "Close", Id: "look-close", run: func() { v.Look.close() }},
+			ovHint{keys: keymap.KeyWord(key.NameReturn), Does: "Open the card", Id: "look-open", run: func() { v.Look.openCard(u, v) }})
 	default:
 		v.Hints = v.Board.hints(u, v, v.Hints)
 	}
@@ -1029,9 +1018,11 @@ func (v *OverviewView) hintRooms(u *WindowView, gtx layout.Context) {
 	}
 }
 
-func keyWord(chord string) string { return ovKeyWords.Replace(chord) }
+func keyWord(chord string) string {
+	return strings.ReplaceAll(chord, keymap.Spell("↩"), keymap.KeyWord(key.NameReturn))
+}
 
-var ovKeyWords = strings.NewReplacer("Esc", "esc", "↩", "return", "Tab", "tab", "Space", "space")
+func returnKey() string { return strings.ToLower(keymap.KeyWord(key.NameReturn)) }
 
 func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 	v := &u.Overview
@@ -1039,6 +1030,8 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 	case keymap.OverviewStepIn:
 		if !u.OverviewInside() {
 			v.Board.openSelected(u, v)
+		} else if front := u.State().InFront(); v.Deck.pausing(front) {
+			v.Deck.returnInPause(u, v)
 		} else {
 			u.ReplyTakesReturn()
 		}
@@ -1112,10 +1105,11 @@ func (u *WindowView) RunOverviewAction(a keymap.Action) bool {
 func OverviewKeeps(a keymap.Action) bool {
 	switch a {
 	case keymap.ToggleOverview, keymap.ToggleSpaces, keymap.ToggleAgents, keymap.ToggleCommit, keymap.TogglePullRequests,
-		keymap.ToggleFiles, keymap.ToggleCompose, keymap.ToggleConcierge, keymap.HideActiveTool, keymap.FindAction, keymap.SearchEverywhere, keymap.NewTab, keymap.NewWorktree, keymap.Settings,
+		keymap.ToggleFiles, keymap.ToggleCompose, keymap.ToggleConcierge, keymap.ToggleTerminalWindow, keymap.ToggleFind, keymap.HideActiveTool, keymap.FindAction, keymap.KeyboardShortcuts, keymap.KeyboardShortcutsKey, keymap.SearchEverywhere, keymap.NewTab, keymap.NewWorktree, keymap.Settings,
 		keymap.NotificationHistory, keymap.MuteNotifications, keymap.DismissAllNotifications, keymap.ZoomInterfaceIn, keymap.ZoomInterfaceOut, keymap.ZoomInterfaceReset,
 		keymap.OverviewUndo, keymap.NavigateBack, keymap.NavigateForward,
-		keymap.RecentTabs:
+		keymap.RecentTabs,
+		keymap.HideChangedLines, keymap.ShowChangedLines:
 		return true
 	}
 	for _, info := range keymap.Actions {
@@ -1156,14 +1150,6 @@ func (v *OverviewView) Open(u *WindowView, id core.ID) {
 		v.Undo.push(u, name, core.RestoreDeck{Deck: u.State().Overview.Deck})
 	}
 	v.Deck.moved(u, v, id, ovByHand)
-	from := v.cardPlace(u, id)
-	if r, ok := v.Balloons.rectOf(id); ok {
-		from = r
-	}
-	if front := u.State().InFront(); front != "" && front != id {
-		v.Motion.fly(front, v.Deck.CardR, v.pileRect(), OvStepFor, false, u.Now())
-	}
-	v.Motion.ComeFrom(from, OvArriveFor, 0)
 	u.Sink().Push(core.DeckOpen{PaneID: id})
 }
 
@@ -1175,15 +1161,6 @@ func (v *OverviewView) TileRectOf(id core.ID) image.Rectangle {
 	return v.Board.Shown[i].Rect.Sub(v.Board.scroll).Add(v.area.Min)
 }
 
-func (v *OverviewView) pileRect() image.Rectangle { return v.Deck.pileR }
-
-func (v *OverviewView) stackRect() image.Rectangle {
-	if v.stack.rect.Empty() {
-		return image.Rectangle{}
-	}
-	return v.stack.rect.Add(v.area.Min)
-}
-
 func (v *OverviewView) fold(u *WindowView) {
 	front := u.State().InFront()
 	v.Arrival.Touch(u.Now())
@@ -1193,15 +1170,9 @@ func (v *OverviewView) fold(u *WindowView) {
 	v.Undo.push(u, "Put the Cards Down", core.RestoreDeck{Deck: u.State().Overview.Deck})
 	v.toBoard(u, front)
 	if _, waits := deckCard(v.deckNow, front); !waits && front != core.CallerConcierge {
-		v.Motion.fly(front, v.Deck.CardR, v.TileRectOf(front), OvStepFor, false, u.Now())
 		u.Sink().Push(core.DeckFold{})
 		return
 	}
-	to := v.stackRect()
-	if to.Empty() {
-		to = v.Deck.stackR
-	}
-	v.Motion.fly(front, v.Deck.CardR, to, OvStepFor, false, u.Now())
 	u.Sink().Push(core.DeckFold{})
 	v.Board.selectStack(u)
 }
@@ -1243,11 +1214,6 @@ func (v *OverviewView) putBack(u *WindowView) {
 	}
 	v.Undo.push(u, fmt.Sprintf("Back to Board on %q", name), core.RestoreDeck{Deck: u.State().Overview.Deck})
 	u.notePlaceDid(front, "you put it back with Back to Board")
-	to := v.TileRectOf(front)
-	if to.Empty() {
-		to = v.Deck.CardR.Inset(v.Deck.CardR.Dx() / 16)
-	}
-	v.Motion.fly(front, v.Deck.CardR, to, OvLeaveFor, false, u.Now())
 	if !v.Deck.expectNext(u, v, front) {
 		v.toBoard(u, front)
 		if front != core.CallerConcierge {
@@ -1366,9 +1332,7 @@ func (u *WindowView) chipFace(gtx layout.Context, content layout.Widget) layout.
 	m := op.Record(gtx.Ops)
 	dims := layout.Inset{Left: 9, Right: 9, Top: 3, Bottom: 3}.Layout(gtx, content)
 	call := m.Stop()
-	r := image.Rectangle{Max: dims.Size}
-	kit.FillRoundRectAt(gtx, r, theme.SurfaceRaised, gtx.Dp(6))
-	u.Strokes.Rrect(gtx, r, gtx.Dp(6), 1, theme.BorderLight)
+	kit.TagFace(gtx, dims.Size, theme.Text)
 	call.Add(gtx.Ops)
 	return dims
 }

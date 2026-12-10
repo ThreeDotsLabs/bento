@@ -42,13 +42,18 @@ func (a *App) carryThenStart(now time.Time, paneID core.ID, c core.ConversationC
 	a.carries++
 	n := a.carries
 	a.carrying[paneID] = n
+	held, hold := a.carryHeld(paneID, c.Move)
 	a.background(func() {
+		defer held.panics()
+		held.join(hold)
 		gone()
 		err := plan.run(a.Files)
 		a.post(func() {
 			if a.carrying[paneID] != n {
+				held.leaveNow("")
 				return
 			}
+			held.leaveErr(err)
 			delete(a.carrying, paneID)
 			now := a.now()
 			if _, _, _, ok := a.State.Pane(paneID); !ok {
@@ -65,7 +70,7 @@ func (a *App) carryThenStart(now time.Time, paneID core.ID, c core.ConversationC
 
 func (a *App) carryOpencodeThenStart(now time.Time, paneID core.ID, c core.ConversationCarry, resume bool) {
 	var exp agent.ConversationExporter
-	if s, ok := a.sessions[paneID]; ok {
+	if s, ok := a.sessions.lookup(paneID); ok {
 		exp, _ = s.codex.(agent.ConversationExporter)
 	}
 	if exp == nil {
@@ -78,28 +83,36 @@ func (a *App) carryOpencodeThenStart(now time.Time, paneID core.ID, c core.Conve
 	a.carries++
 	n := a.carries
 	a.carrying[paneID] = n
+	held, hold := a.carryHeld(paneID, c.Move)
 	a.background(func() {
+		defer held.panics()
+		held.join(hold)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		data, err := exp.ExportConversation(ctx)
 		cancel()
 		a.post(func() {
 			if a.carrying[paneID] != n {
+				held.leaveNow("")
 				return
 			}
 			now := a.now()
 			if _, _, _, ok := a.State.Pane(paneID); !ok {
+				held.leaveNow("")
 				delete(a.carrying, paneID)
 				return
 			}
 			if err != nil {
+				held.leaveErr(err)
 				delete(a.carrying, paneID)
 				a.apply(now, carryFailed(paneID, c, err))
 				return
 			}
 			gone := a.stopAgentProcess(paneID)
 			a.background(func() {
+				defer held.panics()
 				gone()
 				a.post(func() {
+					held.leaveNow("")
 					if a.carrying[paneID] != n {
 						return
 					}
@@ -116,6 +129,29 @@ func (a *App) carryOpencodeThenStart(now time.Time, paneID core.ID, c core.Conve
 			})
 		})
 	})
+}
+
+func (a *App) carryHeld(paneID core.ID, move core.RestartSandbox) (*quitHeld, core.QuitHold) {
+	ag, _ := a.State.AgentForPane(paneID)
+	who := a.State.PaneAgentName(paneID)
+	return a.quitHold(core.ID("carry:" + string(paneID))), carryHold(ag.ID, who, move)
+}
+
+func carryHold(agent core.ID, who string, move core.RestartSandbox) core.QuitHold {
+	to, stays := "for its restart", "the conversation it had stays as it was"
+	switch move {
+	case core.RestartWithoutSandbox:
+		to, stays = "out of its sandbox, for its restart without one", "the conversation in its sandbox stays as it was"
+	case core.RestartInItsSandbox:
+		to, stays = "into its sandbox, for its restart in it", "the conversation outside its sandbox stays as it was"
+	}
+	return core.QuitHold{
+		Agent: agent, Name: who, What: "copying its conversation",
+		Sentence: possessive(who) + " conversation is being copied " + to,
+		Of:       "the copy of " + possessive(who) + " conversation",
+		NowLine:  "the copy can be missing: " + possessive(who) + " tab then says so and offers New Conversation; " + stays,
+		Tier:     core.TierQuiet,
+	}
 }
 
 func carryFailed(paneID core.ID, c core.ConversationCarry, err error) core.CarryFailed {

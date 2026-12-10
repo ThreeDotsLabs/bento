@@ -3,7 +3,10 @@ package core
 import (
 	"fmt"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"time"
+	"unsafe"
 )
 
 type OverviewColumn struct {
@@ -35,8 +38,16 @@ func (o Overview) GridOf(shape string) (OverviewGrid, bool) {
 	return OverviewGrid{}, false
 }
 
-func (s *State) BoardLive(p *Pane) bool {
-	if ag := s.agentByPane(p.ID); ag != nil {
+func (s *State) BoardLive(p *Pane) bool { return boardLive(s, p, s.agentByPane(p.ID)) }
+
+func boardLive(s *State, p *Pane, ag *Agent) bool {
+	if p.JoinedFrom != "" {
+		return false
+	}
+	if p.MovingFrom != "" && s.pane(p.MovingFrom) != nil {
+		return false
+	}
+	if ag != nil {
 		return works(ag) || s.TurnOf(ag).Kind != TurnNone
 	}
 	return !p.Running.None() || p.Ended.Mark()
@@ -269,6 +280,13 @@ func (a *applier) applyBoard(cmd Command) error {
 }
 
 func (a *applier) settleBoard() {
+	if a.boardStill {
+		boardSkips.Add(1)
+		return
+	}
+	a.s.boardOwed = false
+	a.board = newBoardIndex(a.s)
+	defer func() { a.board = nil }()
 	a.settleColumns()
 	a.settleTiles()
 	a.settleDigits()
@@ -276,16 +294,79 @@ func (a *applier) settleBoard() {
 	if len(o.Balloons) > 0 {
 		front := a.s.InFront()
 		back := func(b OverviewBalloon) bool {
-			ag := a.s.agentByPane(b.PaneID)
-			return a.s.pane(b.PaneID) == nil || b.PaneID == front || ag != nil && a.s.TurnOf(ag).Kind != TurnNone
+			ag := a.agentByPane(b.PaneID)
+			return a.pane(b.PaneID) == nil || b.PaneID == front || ag != nil && a.s.TurnOf(ag).Kind != TurnNone
 		}
 		if slices.ContainsFunc(o.Balloons, back) {
 			o.Balloons = slices.DeleteFunc(slices.Clone(o.Balloons), back)
 		}
 	}
-	if o.Selected != "" && a.s.pane(o.Selected) == nil {
+	if o.Selected != "" && a.pane(o.Selected) == nil {
 		o.Selected = ""
 	}
+}
+
+type boardIndex struct {
+	panes  []*Pane
+	agents []*Agent
+}
+
+func newBoardIndex(s *State) *boardIndex {
+	n := 0
+	for i := range s.Spaces {
+		for j := range s.Spaces[i].Worktrees {
+			for k := range s.Spaces[i].Worktrees[j].Tabs {
+				n += len(s.Spaces[i].Worktrees[j].Tabs[k].Panes)
+			}
+		}
+	}
+	ix := &boardIndex{panes: make([]*Pane, 0, n), agents: make([]*Agent, 0, len(s.Agents))}
+	for i := range s.Spaces {
+		for j := range s.Spaces[i].Worktrees {
+			for k := range s.Spaces[i].Worktrees[j].Tabs {
+				panes := s.Spaces[i].Worktrees[j].Tabs[k].Panes
+				for l := range panes {
+					ix.panes = append(ix.panes, &panes[l])
+				}
+			}
+		}
+	}
+	for i := range s.Agents {
+		ix.agents = append(ix.agents, &s.Agents[i])
+	}
+	slices.SortStableFunc(ix.panes, func(x, y *Pane) int { return strings.Compare(string(x.ID), string(y.ID)) })
+	slices.SortStableFunc(ix.agents, func(x, y *Agent) int { return strings.Compare(string(x.PaneID), string(y.PaneID)) })
+	return ix
+}
+
+func (ix *boardIndex) pane(id ID) *Pane {
+	i, ok := slices.BinarySearchFunc(ix.panes, id, func(p *Pane, id ID) int { return strings.Compare(string(p.ID), string(id)) })
+	if !ok {
+		return nil
+	}
+	return ix.panes[i]
+}
+
+func (ix *boardIndex) agentByPane(id ID) *Agent {
+	i, ok := slices.BinarySearchFunc(ix.agents, id, func(ag *Agent, id ID) int { return strings.Compare(string(ag.PaneID), string(id)) })
+	if !ok {
+		return nil
+	}
+	return ix.agents[i]
+}
+
+func (a *applier) pane(id ID) *Pane {
+	if a.board != nil {
+		return a.board.pane(id)
+	}
+	return a.s.pane(id)
+}
+
+func (a *applier) agentByPane(paneID ID) *Agent {
+	if a.board != nil {
+		return a.board.agentByPane(paneID)
+	}
+	return a.s.agentByPane(paneID)
 }
 
 func boardPane(p *Pane) bool { return p.Kind == PaneAgent || p.Kind == PaneShell }
@@ -307,7 +388,7 @@ func (a *applier) settleColumns() {
 				}
 			}
 		}
-		if col != nil && closing && slices.ContainsFunc(col.Panes, func(id ID) bool { return a.s.pane(id) == nil }) {
+		if col != nil && closing && slices.ContainsFunc(col.Panes, func(id ID) bool { return a.pane(id) == nil }) {
 			stale = true
 		}
 	}
@@ -325,7 +406,7 @@ func (a *applier) settleColumns() {
 		var panes []ID
 		if old := o.ColumnOf(sp.ID); old != nil {
 			for _, id := range old.Panes {
-				if !closing || a.s.pane(id) != nil {
+				if !closing || a.pane(id) != nil {
 					panes = append(panes, id)
 				}
 			}
@@ -389,15 +470,15 @@ func (a *applier) settleTiles() {
 }
 
 func (a *applier) liveIn(id ID) bool {
-	p := a.s.pane(id)
-	return p != nil && a.s.BoardLive(p)
+	p := a.pane(id)
+	return p != nil && boardLive(a.s, p, a.agentByPane(p.ID))
 }
 
 func (a *applier) keepsTile(col *OverviewColumn, id ID, watched bool) bool {
 	if !slices.Contains(col.Panes, id) {
 		return false
 	}
-	if a.s.pane(id) == nil {
+	if a.pane(id) == nil {
 		return true
 	}
 	return watched || a.liveIn(id)
@@ -449,8 +530,8 @@ func (a *applier) tilesOf(col *OverviewColumn, watched bool) []ID {
 
 func (a *applier) settleDigits() {
 	o := &a.s.Overview
-	if slices.ContainsFunc(o.Digits, func(d OverviewDigit) bool { return a.s.pane(d.PaneID) == nil }) {
-		o.Digits = slices.DeleteFunc(slices.Clone(o.Digits), func(d OverviewDigit) bool { return a.s.pane(d.PaneID) == nil })
+	if slices.ContainsFunc(o.Digits, func(d OverviewDigit) bool { return a.pane(d.PaneID) == nil }) {
+		o.Digits = slices.DeleteFunc(slices.Clone(o.Digits), func(d OverviewDigit) bool { return a.pane(d.PaneID) == nil })
 	}
 	for {
 		ag := a.newestWorkingWithoutDigit(true)
@@ -481,7 +562,7 @@ func (a *applier) newestWorkingWithoutDigit(oldest bool) *Agent {
 	var pick *Agent
 	for i := range a.s.Agents {
 		ag := &a.s.Agents[i]
-		if !works(ag) || a.s.pane(ag.PaneID) == nil {
+		if !works(ag) || a.pane(ag.PaneID) == nil {
 			continue
 		}
 		if _, ok := a.s.Overview.DigitOf(ag.PaneID); ok {
@@ -510,7 +591,7 @@ func (a *applier) longestResting() int {
 		if d.Pinned {
 			continue
 		}
-		ag := a.s.agentByPane(d.PaneID)
+		ag := a.agentByPane(d.PaneID)
 		if ag == nil || works(ag) || a.s.TurnOf(ag).Kind != TurnNone {
 			continue
 		}
@@ -519,4 +600,113 @@ func (a *applier) longestResting() int {
 		}
 	}
 	return at
+}
+
+var boardSkips atomic.Int64
+
+var boardAlwaysSettles bool
+
+type boardKey struct {
+	found, works, live bool
+	status             Status
+	turn               TurnKind
+	wait               WaitKind
+}
+
+func (a *applier) agentBoardKey(id ID) boardKey {
+	ag := a.s.agent(id)
+	if ag == nil {
+		return boardKey{}
+	}
+	t := a.s.TurnOf(ag)
+	k := boardKey{found: true, works: works(ag), status: ag.Status, turn: t.Kind, wait: t.For}
+	if p := a.s.pane(ag.PaneID); p != nil {
+		k.live = boardLive(a.s, p, ag)
+	}
+	return k
+}
+
+func boardAgentOf(cmd Command) (ID, bool) {
+	switch c := cmd.(type) {
+	case AgentHeard:
+		return c.AgentID, true
+	case AgentSetActivity:
+		return c.AgentID, true
+	case AgentSetWaiting:
+		return c.AgentID, true
+	case AgentSetStatus:
+		return c.AgentID, true
+	}
+	return "", false
+}
+
+func (s *State) boardInputs() uint64 {
+	h := uint64(14695981039346656037)
+	mix := func(v uint64) { h = (h ^ v) * 1099511628211 }
+	str := func(v string) {
+		mix(uint64(len(v)))
+		mix(uint64(uintptr(unsafe.Pointer(unsafe.StringData(v)))))
+	}
+	flag := func(b bool) {
+		if b {
+			mix(1)
+		} else {
+			mix(2)
+		}
+	}
+	tm := func(t time.Time) { mix(uint64(t.UnixNano())) }
+	o := &s.Overview
+	flag(o.Open)
+	flag(o.Deck.Up)
+	flag(s.WindowAway)
+	str(string(o.Deck.Front))
+	str(string(o.Selected))
+	mix(uint64(len(o.Columns)))
+	mix(uint64(len(o.Digits)))
+	mix(uint64(len(o.Balloons)))
+	mix(uint64(len(o.Joined)))
+	mix(uint64(len(s.Approvals)))
+	for i := range s.Approvals {
+		flag(s.Approvals[i].Waiting)
+	}
+	mix(uint64(len(s.MCP.Asks)))
+	mix(uint64(len(s.MCP.Requests)))
+	mix(uint64(len(s.MCP.GitHubReads)))
+	mix(uint64(len(s.PRWaits)))
+	mix(uint64(len(s.Spaces)))
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		str(string(sp.ID))
+		for j := range sp.Worktrees {
+			for k := range sp.Worktrees[j].Tabs {
+				panes := sp.Worktrees[j].Tabs[k].Panes
+				mix(uint64(len(panes)))
+				for l := range panes {
+					p := &panes[l]
+					str(string(p.ID))
+					str(string(p.Kind))
+					str(string(p.JoinedFrom))
+					flag(p.Running.None())
+					flag(p.Ended.Mark())
+				}
+			}
+		}
+	}
+	mix(uint64(len(s.Agents)))
+	for i := range s.Agents {
+		ag := &s.Agents[i]
+		str(string(ag.PaneID))
+		mix(uint64(ag.Status))
+		str(ag.Verdict)
+		mix(uint64(ag.Waiting.Kind))
+		tm(ag.TurnAt)
+		tm(ag.ResultAt)
+		tm(ag.DoneAt)
+		flag(ag.TurnStopped)
+		flag(ag.Prompting)
+		flag(ag.StartHeld)
+		flag(ag.Asleep)
+		flag(ag.Hold != nil)
+	}
+	return h
 }

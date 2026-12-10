@@ -29,19 +29,21 @@ const (
 	KindMCPCall        ApprovalKind = "mcp_call"
 	KindRestartAgent   ApprovalKind = "restart_agent"
 	KindMoveAccount    ApprovalKind = "move_account"
+	KindMoveAgent      ApprovalKind = "move_agent"
 	KindPermission     ApprovalKind = "permission"
 	KindTool           ApprovalKind = "tool"
 )
 
 func (k ApprovalKind) AlwaysAsks() bool {
 	return k == KindRemoveWorktree || k == KindKillAgent || k == KindMergePR || k == KindSpaceFile || k == KindCommit || k == KindPull || k == KindPush || k == KindOpenPR || k == KindUseSpace ||
-		k == KindRestartAgent || k == KindMoveAccount || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack ||
+		k == KindRestartAgent || k == KindMoveAccount || k == KindMoveAgent || k == KindPermission || k == KindChangeSetting || k == KindTool || k == KindTakeBack ||
 		k == KindSetBudget || k == KindRollback || k == KindRewriteCommits || k == KindCloseSpace ||
-		k == KindRunOnMac || k == KindFolderRead
+		k == KindRunOnMac || k == KindFolderRead || k == KindAddRemEnv || k == KindRemoveRemEnv || k == KindUpdateRemEnv || k == KindSetRemEnvFolder || k == KindRemoveRemEnvServer ||
+		k == KindShareFeedback
 }
 
 func (k ApprovalKind) LeavesMac() bool {
-	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR || k == KindRunCI || k == KindUpdateIssue || k == KindOpenIssue
+	return k == KindReply || k == KindComment || k == KindReview || k == KindPush || k == KindOpenPR || k == KindMergeOn || k == KindShipReply || k == KindMCPCall || k == KindRequestReview || k == KindUpdatePR || k == KindRunCI || k == KindUpdateIssue || k == KindOpenIssue || k == KindStarBento
 }
 
 func (k ApprovalKind) Skippable() bool { return !k.AlwaysAsks() && !k.LeavesMac() }
@@ -50,7 +52,7 @@ func (k ApprovalKind) LeavesApp() string {
 	switch k {
 	case KindSendPrompt:
 		return "leaves the app"
-	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR, KindRunCI, KindUpdateIssue, KindOpenIssue:
+	case KindReply, KindComment, KindReview, KindOpenPR, KindMergeOn, KindShipReply, KindRequestReview, KindUpdatePR, KindRunCI, KindUpdateIssue, KindOpenIssue, KindStarBento:
 		return "posts to GitHub"
 	case KindPush:
 		return "leaves the Mac"
@@ -122,6 +124,8 @@ func (k ApprovalKind) Label() string {
 		return "restart agent"
 	case KindMoveAccount:
 		return "move to another account"
+	case KindMoveAgent:
+		return "move to another place"
 	case KindSetBudget:
 		return "loosen a budget or a rule on pace"
 	case KindPermission:
@@ -131,7 +135,7 @@ func (k ApprovalKind) Label() string {
 	case KindTool:
 		return "tool of a space"
 	case KindTakeBack:
-		return "take back a grant"
+		return "revoke a grant"
 	case KindFolderRead:
 		return "read a folder"
 	case KindRollback:
@@ -150,6 +154,8 @@ func (k ApprovalKind) Label() string {
 		return "change an issue"
 	case KindOpenIssue:
 		return "open an issue"
+	case KindStarBento:
+		return "star bento on GitHub"
 	case KindOpenTab:
 		return "open a tab"
 	case KindInterrupt:
@@ -159,9 +165,19 @@ func (k ApprovalKind) Label() string {
 	case KindMark:
 		return "mark as read, muted or done"
 	case KindRunOnMac:
-		return "run a named command on the Mac"
+		return "run a named command, or one the Concierge writes, on the Mac"
 	case KindRestore:
 		return "restore what an Undo would"
+	case KindAddRemEnv:
+		return "add a remote environment to bento"
+	case KindRemoveRemEnv:
+		return "remove a remote environment from bento"
+	case KindUpdateRemEnv:
+		return "update bento's server in a remote environment"
+	case KindSetRemEnvFolder:
+		return "change the folder a remote environment keeps source code in"
+	case KindRemoveRemEnvServer:
+		return "remove bento's server from a remote environment"
 	}
 	return string(k)
 }
@@ -205,6 +221,7 @@ type ApprovalItem struct {
 	RetryWhy   string            `json:"retryWhy,omitempty"`
 	StageAgain string            `json:"stageAgain,omitempty"`
 	Progress   *RowProgress      `json:"-"`
+	Began      time.Time         `json:"-"`
 	Out        map[string]string `json:"out,omitempty"`
 	Posted     []string          `json:"posted,omitempty"`
 	Proposed   map[string]string `json:"proposed,omitempty"`
@@ -383,6 +400,9 @@ func (s *State) ApplyingWords(c ApprovalCard, now time.Time) (string, bool) {
 		if !p.Started.IsZero() {
 			words += ", " + StepTime(max(now.Sub(p.Started), 0))
 		}
+		if said := p.Said(now); said != "" {
+			words += ", " + said
+		}
 	}
 	return words, true
 }
@@ -515,16 +535,17 @@ type SetAgentAccess struct{ Access AgentAccess }
 type OpenConciergeSettings struct{}
 
 type ConciergeSettings struct {
-	Provider  AgentKind             `json:"provider,omitempty"`
-	Account   ID                    `json:"account,omitempty"`
-	Command   string                `json:"command,omitempty"`
-	Files     FilesAccess           `json:"files,omitempty"`
-	Tools     []string              `json:"tools,omitempty"`
-	Args      string                `json:"args,omitempty"`
-	Allow     map[ApprovalKind]bool `json:"allow,omitempty"`
-	Agents    AgentAccess           `json:"agents,omitempty"`
-	Terminals AgentTerminals        `json:"terminals,omitempty"`
-	AtOnce    bool                  `json:"atOnce,omitempty"`
+	Provider    AgentKind             `json:"provider,omitempty"`
+	Account     ID                    `json:"account,omitempty"`
+	Command     string                `json:"command,omitempty"`
+	Files       FilesAccess           `json:"files,omitempty"`
+	Tools       []string              `json:"tools,omitempty"`
+	Args        string                `json:"args,omitempty"`
+	Allow       map[ApprovalKind]bool `json:"allow,omitempty"`
+	Agents      AgentAccess           `json:"agents,omitempty"`
+	Terminals   AgentTerminals        `json:"terminals,omitempty"`
+	AtOnce      bool                  `json:"atOnce,omitempty"`
+	CommandsOff bool                  `json:"commandsOff,omitempty"`
 }
 
 func (c ConciergeSettings) AskFirst() bool { return !c.AtOnce }
@@ -606,12 +627,13 @@ type ConciergePrompted struct{}
 type CloseConciergeHints struct{}
 
 type QueuePrompt struct {
-	AgentID ID
-	Text    string
-	Images  []PromptImage
-	At      time.Time
-	Now     bool
-	PR      int
+	AgentID  ID
+	Text     string
+	Images   []PromptImage
+	At       time.Time
+	Now      bool
+	PR       int
+	ByOthers bool
 }
 
 type RestartConcierge struct{ Fresh bool }
@@ -855,7 +877,7 @@ func (a *applier) applyConcierge(cmd Command) error {
 		if text == "" {
 			return ValidationError{"the prompt is empty"}
 		}
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Images: ImagesIn(text, c.Images), Now: c.Now, PR: c.PR, Created: c.At})
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: text, Images: ImagesIn(text, c.Images), Now: c.Now, PR: c.PR, ByOthers: c.ByOthers, Created: c.At})
 		a.emit(OutboxChanged{ag.ID})
 		return nil
 	}

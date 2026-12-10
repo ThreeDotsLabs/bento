@@ -154,9 +154,17 @@ func (u *SettingsView) SegmentedSmall(gtx layout.Context, id string, btns []*wid
 	return u.SegmentedTips(gtx, kit.ButtonSmall, id, btns, labels, ids, nil, on)
 }
 
+func (u *SettingsView) SegmentedBar(gtx layout.Context, id string, btns []*widget.Clickable, labels, ids []string, on int) layout.Dimensions {
+	return u.segmentedOf(gtx, uiview.SegBar, id, btns, labels, ids, nil, on)
+}
+
 func (u *SettingsView) SegmentedTips(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels, ids, tips []string, on int) layout.Dimensions {
-	look := uiview.SegLookOf(size)
+	return u.segmentedOf(gtx, uiview.SegLookOf(size), id, btns, labels, ids, tips, on)
+}
+
+func (u *SettingsView) segmentedOf(gtx layout.Context, look uiview.SegLook, id string, btns []*widget.Clickable, labels, ids, tips []string, on int) layout.Dimensions {
 	segH := u.SegHeight(gtx, look)
+	u.Choices(gtx, btns, on, kit.ArrowChooses)
 	children := make([]layout.FlexChild, len(btns))
 	for i := range btns {
 		i := i
@@ -177,6 +185,7 @@ func (u *SettingsView) SegmentedTips(gtx layout.Context, size kit.ButtonSize, id
 func (u *SettingsView) SegmentedOff(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels, ids, offs []string, on int) layout.Dimensions {
 	look := uiview.SegLookOf(size)
 	segH := u.SegHeight(gtx, look)
+	u.Choices(gtx, btns, on, kit.ArrowChooses)
 	children := make([]layout.FlexChild, len(btns))
 	for i := range btns {
 		children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -214,9 +223,7 @@ func (u *SettingsView) segTrackBox(gtx layout.Context, look uiview.SegLook, id s
 	return kit.LabelledBox("segmented:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := gtx.Dp(look.TrackR)
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, SegTrack(), r)
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Border, r)
+				kit.WellFace(gtx, gtx.Constraints.Min)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -235,42 +242,18 @@ func (u *SettingsView) SegHeight(gtx layout.Context, look uiview.SegLook) int {
 }
 
 func (u *SettingsView) SegFace(gtx layout.Context, look uiview.SegLook, on, held, over bool) layout.Dimensions {
-	r := gtx.Dp(look.SegR)
-	switch {
-	case on:
-		kit.FillRoundRect(gtx, gtx.Constraints.Min, SegmentOn(), r)
-		if theme.Current() == theme.Light {
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, r)
-		}
-	case held || over:
-		kit.FillRoundRect(gtx, gtx.Constraints.Min, SegOver(held), r)
-	}
+	trackH := u.SegHeight(gtx, look) + 2*gtx.Dp(look.Inset)
+	kit.SegThumbFace(gtx, gtx.Constraints.Min, trackH, on, over, held)
 	return layout.Dimensions{Size: gtx.Constraints.Min}
 }
 
-func SegTrack() color.NRGBA {
-	if theme.Current() == theme.Light {
-		return theme.SurfaceRaised
-	}
-	return theme.Bg
-}
-
-func SegOver(held bool) color.NRGBA {
-	t := float32(0.06)
-	if held {
-		t = 0.10
-	}
-	return theme.Mix(SegTrack(), theme.Text, t)
-}
-
-func SegmentOn() color.NRGBA {
-	if theme.Current() == theme.Light {
-		return theme.Popup
-	}
-	return theme.Mix(theme.SurfaceRaised, theme.Text, 0.14)
-}
-
 func (u *SettingsView) Segment(gtx layout.Context, look uiview.SegLook, height int, id string, btns []*widget.Clickable, labels, ids []string, i, on int) layout.Dimensions {
+	return u.RingedInside(gtx, btns[i], gtx.Dp(look.SegR), func(gtx layout.Context) layout.Dimensions {
+		return u.segmentLaid(gtx, look, height, id, btns, labels, ids, i, on)
+	})
+}
+
+func (u *SettingsView) segmentLaid(gtx layout.Context, look uiview.SegLook, height int, id string, btns []*widget.Clickable, labels, ids []string, i, on int) layout.Dimensions {
 	return btns[i].Layout(gtx, kit.LabelledBox(id+":"+ids[i], func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(i == on).Add(gtx.Ops)
 		ink := theme.TextDim
@@ -288,9 +271,6 @@ func (u *SettingsView) segmentFace(gtx layout.Context, look uiview.SegLook, heig
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			font := theme.FontUIMedium
-			if look.Text == theme.TextSizeSmall {
-				font = theme.FontUI
-			}
 			if on {
 				font = theme.FontUIBold
 			}
@@ -340,7 +320,7 @@ func (u *SettingsView) reviewRows(b *PageRows) {
 			}
 		}
 		track := func(gtx layout.Context) layout.Dimensions {
-			return u.LookTrack(gtx, "settings:review-group", []string{"never", "above", "always"}, []string{"Never", "Above", "Always"}, on, func(i int) { s.group = reviewGroups[i].group })
+			return u.LookTrack(gtx, "settings:review-group", []string{"never", "above", "always"}, []string{"Never", "Above", "Always"}, on, kit.ArrowChooses, func(i int) { s.group = reviewGroups[i].group })
 		}
 		if s.group != core.GroupAbove {
 			return track(gtx)
@@ -410,7 +390,7 @@ func (u *SettingsView) reviewRuleView(gtx layout.Context, rule review.Rule) layo
 	}
 	control := func(gtx layout.Context) layout.Dimensions {
 		track := func(gtx layout.Context) layout.Dimensions {
-			return u.LookTrack(gtx, "settings:review-rule:"+string(rule), []string{"off", "lower", "fold"}, []string{"Off", "Lower", "Fold"}, on, func(i int) {
+			return u.LookTrack(gtx, "settings:review-rule:"+string(rule), []string{"off", "lower", "fold"}, []string{"Off", "Lower", "Fold"}, on, kit.ArrowChooses, func(i int) {
 				set := s.rules[rule]
 				set.Effect = order[i]
 				s.rules[rule] = set

@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"io"
 	"time"
 
@@ -28,6 +29,7 @@ type Engine interface {
 	Remove(ctx context.Context, id string) error
 	List(ctx context.Context, labels map[string]string) ([]Container, error)
 	Exec(ctx context.Context, id, user string, cmd []string) (exit int, output string, err error)
+	ExecPipe(ctx context.Context, id, user string, cmd []string) (io.ReadWriteCloser, error)
 	DiskUsage(ctx context.Context) (Disk, error)
 	RemoveImage(ctx context.Context, ref string) error
 	RemoveVolume(ctx context.Context, name string) error
@@ -37,6 +39,8 @@ type Engine interface {
 	Wait(ctx context.Context, id string) (int, error)
 	Logs(ctx context.Context, id string) (string, error)
 }
+
+var ErrNoContainer = errors.New("no such container")
 
 const VolumeArchiveDir = "bento-volume"
 
@@ -148,20 +152,24 @@ type BootHome struct {
 	StripHooks string `json:"stripHooks,omitempty"`
 }
 
+const CommandAgent = "command"
+
 type BootAgent struct {
-	Kind       string   `json:"kind,omitempty"`
-	Controlled bool     `json:"controlled,omitempty"`
-	Mode       string   `json:"mode,omitempty"`
-	MCPConfig  string   `json:"mcpConfig,omitempty"`
-	ToolsURL   string   `json:"toolsUrl,omitempty"`
-	AskMCP     []string `json:"askMcp,omitempty"`
-	DenyMCP    []string `json:"denyMcp,omitempty"`
-	Argv       []string `json:"argv"`
-	Flags      []string `json:"flags,omitempty"`
-	SessionID  string   `json:"sessionId"`
-	Resume     bool     `json:"resume,omitempty"`
-	MustResume bool     `json:"mustResume,omitempty"`
-	ForkFrom   string   `json:"forkFrom,omitempty"`
+	Kind           string   `json:"kind,omitempty"`
+	Controlled     bool     `json:"controlled,omitempty"`
+	KeepControl    bool     `json:"keepControl,omitempty"`
+	Mode           string   `json:"mode,omitempty"`
+	MCPConfig      string   `json:"mcpConfig,omitempty"`
+	ToolsURL       string   `json:"toolsUrl,omitempty"`
+	AskMCP         []string `json:"askMcp,omitempty"`
+	DenyMCP        []string `json:"denyMcp,omitempty"`
+	Argv           []string `json:"argv"`
+	Flags          []string `json:"flags,omitempty"`
+	SessionID      string   `json:"sessionId"`
+	Resume         bool     `json:"resume,omitempty"`
+	MustResume     bool     `json:"mustResume,omitempty"`
+	ForkFrom       string   `json:"forkFrom,omitempty"`
+	FormerProjects string   `json:"formerProjects,omitempty"`
 }
 
 type Whoami struct {
@@ -179,5 +187,6 @@ type ServiceStatus struct {
 	Running bool
 	Up      bool
 	Code    int
+	NoCode  bool
 	Log     string
 }

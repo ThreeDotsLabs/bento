@@ -22,9 +22,21 @@ func (a *App) openLink(ev core.OpenLinkRequested) {
 	if a.OpenTarget == nil {
 		return
 	}
+	if ev.Kind == core.LinkImage {
+		a.openTokenImage(ev.PaneID, ev.Target, ev.System)
+		return
+	}
+	a.afterReads(func(l *pathLook) { a.openLinkBy(l, ev) })
+}
+
+func (a *App) openLinkBy(l *pathLook, ev core.OpenLinkRequested) {
 	if ev.System {
-		if file, isFile := a.linkedFile(ev); isFile {
-			a.openInSystem(file)
+		file, isFile := a.linkedFile(l, ev)
+		if l.reading() {
+			return
+		}
+		if isFile {
+			a.openInSystemNoted(l, ev, file)
 			return
 		}
 	}
@@ -33,41 +45,62 @@ func (a *App) openLink(ev core.OpenLinkRequested) {
 	switch ev.Kind {
 	case core.LinkURL:
 		if file, isFile := fileURLPath(ev.Target); isFile {
-			if !a.openInEditor(ev.PaneID, file, "") {
-				a.openInSystem(file)
-			}
+			a.openFileNoted(l, ev, file, "")
 			return
 		}
 		target, ok = ev.Target, true
 	case core.LinkPath:
-		found := a.linkTargetsBy(a.patientLook(), ev.PaneID, ev.Target)
-		if len(found.Targets) != 1 {
+		found := a.linkTargetsBy(l, ev.PaneID, ev.Target)
+		if l.reading() {
 			return
 		}
-		if full := found.Targets[0].Full; !a.openInEditor(ev.PaneID, full, found.Text) {
-			a.openInSystem(full)
+		if n := len(found.Targets); n != 1 {
+			a.noteOpen(ev, "opened nothing: "+strconv.Itoa(n)+" files found", ev.Target)
+			return
 		}
+		a.openFileNoted(l, ev, found.Targets[0].Full, found.Text)
 		return
-	case core.LinkHost:
-		if file, isFile := a.linkFile(ev.PaneID, ev.Target); isFile {
-			if !a.openInEditor(ev.PaneID, file, ev.Target) {
-				a.openInSystem(file)
-			}
+	case core.LinkRemEnv:
+		if file, isFile := a.linkFile(l, ev.PaneID, ev.Target); isFile {
+			a.openFileNoted(l, ev, file, ev.Target)
 			return
 		}
 		target, ok = term.HostURL(ev.Target), true
 	case core.LinkOSC8:
-		if file, isFile := fileURLPath(ev.Target); isFile && a.openInEditor(ev.PaneID, file, "") {
+		if file, isFile := fileURLPath(ev.Target); isFile && a.openInEditor(l, ev.PaneID, file, "") {
+			if !l.reading() {
+				a.noteOpen(ev, "opened in the editor", file)
+			}
 			return
 		}
-		target, ok = osc8Target(a.Files, ev.Target)
+		target, ok = osc8TargetBy(ev.Target, l.safeFile)
 	}
-	if ok {
-		_ = a.OpenTarget(target)
+	switch {
+	case l.reading():
+	case !ok:
+		a.noteOpen(ev, "refused", ev.Target)
+	default:
+		a.openTargetNoted(ev, target)
 	}
 }
 
-func (a *App) linkedFile(ev core.OpenLinkRequested) (string, bool) {
+func (a *App) openFileNoted(l *pathLook, ev core.OpenLinkRequested, file, text string) {
+	if a.openInEditor(l, ev.PaneID, file, text) {
+		if !l.reading() {
+			a.noteOpen(ev, "opened in the editor", file)
+		}
+		return
+	}
+	a.openInSystemNoted(l, ev, file)
+}
+
+func (a *App) openInSystemNoted(l *pathLook, ev core.OpenLinkRequested, full string) {
+	if step := a.openInSystem(l, full); step != "" {
+		a.noteOpen(ev, step, full)
+	}
+}
+
+func (a *App) linkedFile(l *pathLook, ev core.OpenLinkRequested) (string, bool) {
 	switch ev.Kind {
 	case core.LinkURL, core.LinkOSC8:
 		if strings.ContainsFunc(ev.Target, unsafeRune) {
@@ -75,31 +108,40 @@ func (a *App) linkedFile(ev core.OpenLinkRequested) (string, bool) {
 		}
 		return fileURLPath(ev.Target)
 	case core.LinkPath:
-		found := a.linkTargetsBy(a.patientLook(), ev.PaneID, ev.Target)
+		found := a.linkTargetsBy(l, ev.PaneID, ev.Target)
 		if len(found.Targets) != 1 {
 			return "", false
 		}
 		return found.Targets[0].Full, true
-	case core.LinkHost:
-		return a.linkFile(ev.PaneID, ev.Target)
+	case core.LinkRemEnv:
+		return a.linkFile(l, ev.PaneID, ev.Target)
 	}
 	return "", false
 }
 
-func (a *App) openInSystem(full string) {
-	if real, ok := safeFile(a.Files, full); ok {
-		_ = a.OpenTarget(real)
-		return
+func (a *App) openInSystem(l *pathLook, full string) string {
+	real, safe := l.safeFile(full)
+	there := l.fact(full).exists
+	if l.reading() {
+		return ""
 	}
-	if _, err := a.Files.Stat(full); err == nil && a.ShowInFinder != nil {
+	if safe {
+		if err := a.OpenTarget(real); err != nil {
+			return "open failed: " + err.Error()
+		}
+		return "opened"
+	}
+	if there && a.ShowInFinder != nil {
 		a.ShowInFinder(full)
+		return "shown in Finder"
 	}
+	return "opened nothing: no such file"
 }
 
 const sentenceEnd = ".!?;"
 
-func (a *App) linkFile(paneID core.ID, text string) (string, bool) {
-	if target, ok := a.patientLook().resolve(text, a.linkDir(paneID)); ok {
+func (a *App) linkFile(l *pathLook, paneID core.ID, text string) (string, bool) {
+	if target, ok := l.resolve(text, a.linkDir(paneID)); ok {
 		return target, true
 	}
 	return a.findInWorktree(paneID, text)
@@ -336,11 +378,16 @@ func (a *App) worktreeOfFile(l *pathLook, full string) (core.Worktree, string, b
 	full = l.fact(full).real
 	var best core.Worktree
 	bestRoot := ""
-	for _, sp := range a.State.Spaces {
-		for _, wt := range sp.Worktrees {
-			root := l.fact(filepath.Clean(expandPath(a.Files, wt.Path))).real
+	for i := range a.State.Spaces {
+		sp := &a.State.Spaces[i]
+		for j := range sp.Worktrees {
+			wt := &sp.Worktrees[j]
+			root := filepath.Clean(expandPath(a.Files, wt.Path))
+			if _, _, onRemEnv := remEnvSplit(root); !onRemEnv && a.State.WorktreePlace(*wt).FoldersOnThisMac() {
+				root = l.fact(root).real
+			}
 			if (full == root || strings.HasPrefix(full, root+string(filepath.Separator))) && len(root) > len(bestRoot) {
-				best, bestRoot = wt, root
+				best, bestRoot = *wt, root
 			}
 		}
 	}
@@ -350,9 +397,13 @@ func (a *App) worktreeOfFile(l *pathLook, full string) (core.Worktree, string, b
 	return best, filepath.ToSlash(strings.TrimPrefix(strings.TrimPrefix(full, bestRoot), string(filepath.Separator))), true
 }
 
-func (a *App) openInEditor(paneID core.ID, full, text string) bool {
-	st, err := a.Files.Stat(full)
-	if err != nil || st.IsDir() {
+func (a *App) openInEditor(l *pathLook, paneID core.ID, full, text string) bool {
+	f := l.fact(full)
+	best, rel, inWorktree := a.worktreeOfFile(l, full)
+	if l.reading() {
+		return true
+	}
+	if !f.exists || f.dir {
 		return false
 	}
 	if core.RunsWhenOpened(full) {
@@ -366,11 +417,14 @@ func (a *App) openInEditor(paneID core.ID, full, text string) bool {
 			col = max(col-1, 0)
 		}
 	}
-	if best, rel, ok := a.worktreeOfFile(a.patientLook(), full); ok {
+	if inWorktree {
 		a.apply(a.now(), core.OpenFile{WorktreeID: best.ID, Path: rel, Line: line, Col: col})
 		return true
 	}
 	_, wt, _, ok := a.State.Pane(paneID)
+	if !ok && a.State.InTerminalWindow(paneID) {
+		wt, ok = a.State.ActiveWorktree()
+	}
 	if !ok {
 		return false
 	}
@@ -379,13 +433,19 @@ func (a *App) openInEditor(paneID core.ID, full, text string) bool {
 }
 
 func (a *App) linkDir(paneID core.ID) string {
-	if s, ok := a.sessions[paneID]; ok && s.term != nil {
-		if dir, ok := s.term.Cwd(); ok {
+	if s, ok := a.sessions.lookup(paneID); ok && s.term != nil {
+		if dir, ok := s.dir(); ok {
 			return dir
 		}
 	}
 	_, wt, pane, ok := a.State.Pane(paneID)
 	if !ok {
+		if p, in := a.anyPane(paneID); in && a.State.InTerminalWindow(paneID) {
+			if p.Cwd != "" {
+				return p.Cwd
+			}
+			return a.homeFolder()
+		}
 		return ""
 	}
 	if pane.Cwd != "" {
@@ -463,6 +523,10 @@ func resolveLinkPathBy(fsys files.FS, text, dir string, exists func(string) bool
 }
 
 func osc8Target(fsys files.FS, s string) (string, bool) {
+	return osc8TargetBy(s, func(p string) (string, bool) { return safeFile(fsys, p) })
+}
+
+func osc8TargetBy(s string, safe func(string) (string, bool)) (string, bool) {
 	if s == "" || strings.ContainsFunc(s, unsafeRune) {
 		return "", false
 	}
@@ -486,7 +550,7 @@ func osc8Target(fsys files.FS, s string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return safeFile(fsys, p)
+		return safe(p)
 	}
 	return "", false
 }
@@ -522,6 +586,23 @@ func safeFile(fsys files.FS, p string) (string, bool) {
 		return real, true
 	case st.Mode().IsRegular() && st.Mode().Perm()&0o111 == 0:
 		return real, true
+	}
+	return "", false
+}
+
+func (l *pathLook) safeFile(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	f := l.fact(p)
+	if !f.exists || core.RunsWhenOpened(f.real) {
+		return "", false
+	}
+	switch {
+	case f.dir:
+		return f.real, true
+	case f.mode.IsRegular() && f.mode.Perm()&0o111 == 0:
+		return f.real, true
 	}
 	return "", false
 }

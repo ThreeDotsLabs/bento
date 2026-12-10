@@ -7,7 +7,7 @@ import (
 	"gioui.org/unit"
 )
 
-const ButtonsInset unit.Dp = 76
+const ButtonsInset unit.Dp = 72
 
 var regions struct {
 	sync.Mutex

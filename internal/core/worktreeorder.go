@@ -113,17 +113,19 @@ func (a *applier) placeWorktrees(c PlaceWorktrees) error {
 	var block []Worktree
 	for _, id := range c.IDs {
 		fam := worktreeFamily(sp, id)
-		for _, w := range sp.Worktrees {
+		for i := range sp.Worktrees {
+			w := &sp.Worktrees[i]
 			if fam[w.ID] && !carried[w.ID] {
 				carried[w.ID] = true
-				block = append(block, w)
+				block = append(block, *w)
 			}
 		}
 	}
 	rest := make([]Worktree, 0, len(sp.Worktrees))
-	for _, w := range sp.Worktrees {
+	for i := range sp.Worktrees {
+		w := &sp.Worktrees[i]
 		if !carried[w.ID] {
-			rest = append(rest, w)
+			rest = append(rest, *w)
 		}
 	}
 	at := len(rest)
@@ -132,8 +134,8 @@ func (a *applier) placeWorktrees(c PlaceWorktrees) error {
 	} else if parent := treeParent(sp, first); parent != "" {
 		fam := worktreeFamily(sp, parent)
 		at = slices.IndexFunc(rest, func(w Worktree) bool { return w.ID == parent }) + 1
-		for i, w := range rest {
-			if fam[w.ID] {
+		for i := range rest {
+			if fam[rest[i].ID] {
 				at = max(at, i+1)
 			}
 		}
@@ -158,13 +160,14 @@ func (a *applier) orderWorktrees(c OrderWorktrees) error {
 	}
 	keys := make(map[ID]float64, len(sp.Worktrees))
 	last := -1.0
-	for i, w := range sp.Worktrees {
-		if r, ok := rank[w.ID]; ok {
-			keys[w.ID] = float64(r)
+	for i := range sp.Worktrees {
+		id := sp.Worktrees[i].ID
+		if r, ok := rank[id]; ok {
+			keys[id] = float64(r)
 			last = float64(r)
 			continue
 		}
-		keys[w.ID] = last + 0.5 + float64(i)*1e-6
+		keys[id] = last + 0.5 + float64(i)*1e-6
 	}
 	next := slices.Clone(sp.Worktrees)
 	slices.SortStableFunc(next, func(x, y Worktree) int {

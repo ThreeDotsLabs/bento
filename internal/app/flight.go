@@ -1,8 +1,11 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"sync"
+
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 )
 
 type flight struct {
@@ -15,6 +18,8 @@ type flightCall struct {
 	val     any
 	err     error
 	waiters int
+	stay    int
+	cancel  context.CancelFunc
 }
 
 func (f *flight) do(key string, fn func() (any, error)) (val any, err error) {
@@ -43,6 +48,13 @@ func (f *flight) do(key string, fn func() (any, error)) (val any, err error) {
 	return fn()
 }
 
+func (f *flight) busy(key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, ok := f.calls[key]
+	return ok
+}
+
 func (f *flight) end(key string, c *flightCall) {
 	f.mu.Lock()
 	if f.calls[key] == c {
@@ -61,8 +73,61 @@ func (f *flight) waiting(key string) int {
 	return 0
 }
 
+func (f *flight) doCtx(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error) {
+	f.mu.Lock()
+	c, ok := f.calls[key]
+	if ok {
+		c.waiters++
+		c.stay++
+	} else {
+		c = &flightCall{done: make(chan struct{}), stay: 1}
+		var work context.Context
+		work, c.cancel = context.WithCancel(context.WithoutCancel(ctx))
+		if f.calls == nil {
+			f.calls = map[string]*flightCall{}
+		}
+		f.calls[key] = c
+		crash.Go("doing "+key, func() {
+			defer c.cancel()
+			var val any
+			var err error
+			if !crash.Guard("doing "+key, func() { val, err = fn(work) }) {
+				err = fmt.Errorf("bento panicked doing %s", key)
+			}
+			c.val, c.err = val, err
+			f.end(key, c)
+		})
+	}
+	f.mu.Unlock()
+	select {
+	case <-c.done:
+		return c.val, c.err
+	case <-ctx.Done():
+		f.mu.Lock()
+		c.stay--
+		if c.stay == 0 {
+			c.cancel()
+			if f.calls[key] == c {
+				delete(f.calls, key)
+			}
+		}
+		f.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func onceCtx[T any](ctx context.Context, f *flight, key string, fn func(context.Context) (T, error)) (T, error) {
+	v, err := f.doCtx(ctx, key, func(ctx context.Context) (any, error) { return fn(ctx) })
+	t, _ := v.(T)
+	return t, err
+}
+
 func once[T any](f *flight, key string, fn func() (T, error)) (T, error) {
 	v, err := f.do(key, func() (any, error) { return fn() })
 	t, _ := v.(T)
 	return t, err
+}
+
+func engineKey(eng interface{ Endpoint() string }, key string) string {
+	return eng.Endpoint() + "|" + key
 }

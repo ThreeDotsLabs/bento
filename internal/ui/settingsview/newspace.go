@@ -151,7 +151,7 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 	*d.Repo() = worktree.Repo{}
 	d.SetRepoErr("")
 	dr := d.Draft()
-	dr.link, dr.dest = "", ""
+	dr.link, dr.dest, dr.makeFolder = "", "", false
 	u.ForgetSpaceRead(core.DraftSpaceID)
 	if isGitLink(path) {
 		dest, _, ok := u.cloneDest(path)
@@ -180,6 +180,13 @@ func (u *SettingsView) checkPath(d SettingsDialog) {
 		return
 	}
 	repo, err := u.InspectRepoAt(uiview.ExpandHomeUI(u.Home(), folder))
+	if errors.Is(err, worktree.ErrMissing) && !typing {
+		*d.Repo() = worktree.Repo{Root: uiview.ExpandHomeUI(u.Home(), folder)}
+		dr.makeFolder = true
+		u.followRepo(d)
+		u.followDraftFiles(d, sandbox.RepoFile{}, nil)
+		return
+	}
 	if err != nil {
 		if !typing {
 			d.SetRepoErr(folderProblem(folder, err))
@@ -304,6 +311,7 @@ func (u *SettingsView) newSpaceItems(gtx layout.Context, p *SpacePage) {
 	case dr.link != "":
 		p.Heading("repo-check", "For "+name+", from its files", "read once it is cloned")
 		p.Text("new-space:check-after-clone", "Create clones it first; then Sandbox › For "+name+" says what "+uiview.PresetName(d.Sandbox().Sb.Type)+" does with its compose file, .env addresses, lockfiles and tools.")
+	case dr.makeFolder:
 	case d.Repo().Root != "" || !u.ReposKnown() && p.Sp.Path != "":
 		u.RepoCheckSection(gtx, p)
 	}
@@ -352,6 +360,8 @@ func (u *SettingsView) newSpaceStatus(d SettingsDialog) layout.Widget {
 	switch {
 	case d.RepoErr() != "":
 		status, colour, id = d.RepoErr(), theme.Danger, "repo:invalid"
+	case d.Draft().makeFolder:
+		status, id = core.FolderToCreate(strings.TrimRight(strings.TrimSpace(d.PathField().Text()), "/")), "repo:create"
 	case d.Draft().link != "":
 		status, id = "A git link: cloned into "+d.Draft().dest+" on Create, not before · Settings › GitHub says where clones go", "repo:link"
 	case !u.ReposKnown():

@@ -62,7 +62,7 @@ func NpmInstall(ctx context.Context, env server.Env, dir, spec string, progress 
 	}
 	tail, err := RunStreaming(NpmInstallCommand(ctx, env, npm, dir, spec), progress)
 	if err != nil {
-		return fmt.Errorf("npm install %s: %w\n%s", spec, err, tail)
+		return &InstallFailed{Program: "npm", Err: err, Output: tail}
 	}
 	return nil
 }

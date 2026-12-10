@@ -20,7 +20,6 @@ type agentTypeRow struct {
 func (u *SettingsView) openAgentTypes() {
 	p := &u.Settings.acc
 	p.sheet, p.types, p.adding, p.err = "types", false, false, ""
-	u.cancelSignIn()
 	p.typeRows = nil
 	for _, t := range u.State().Settings.AgentTypes {
 		p.typeRows = append(p.typeRows, newTypeRow(t))
@@ -188,12 +187,10 @@ func (u *SettingsView) agentTypesSheet(gtx layout.Context) layout.Dimensions {
 							layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, command).Layout),
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								what := "bento's suggestions · meter"
-								switch {
-								case core.AgentRunsInSandbox(command):
-								case core.AgentRunsIn(command, core.SandboxMac):
-									what += " · the Mac sandbox; Docker and the VM planned"
-								default:
-									what += " · no sandbox yet (planned)"
+								for _, t := range core.SandboxTypes {
+									if why := core.SandboxGap(command, t); why != "" {
+										what += " · not in " + t.Name() + ": " + why
+									}
 								}
 								return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what).Layout)
 							}),

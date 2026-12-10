@@ -136,9 +136,10 @@ type Emulator interface {
 }
 
 type Modes struct {
-	AltScreen   bool
-	MouseReport bool
-	MouseSGR    bool
+	AltScreen      bool
+	MouseReport    bool
+	MouseSGR       bool
+	BracketedPaste bool
 }
 
 func WheelBytes(m Modes, encode func(key.Event) []byte, col, row, lines int) (out []byte, scroll bool) {

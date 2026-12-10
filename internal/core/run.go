@@ -87,7 +87,7 @@ func (a *applier) applyRun(cmd Command) error {
 			a.emit(RunRequested{WorktreeID: wt.ID, PaneID: p.ID})
 			return nil
 		}
-		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: sp.Run, Renamed: true}, PaneRun, sp.Run, "")
+		a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: sp.Run, Renamed: true}, PaneRun, sp.Run, "")
 		return nil
 	case StopRun:
 		_, wt := a.s.worktree(c.WorktreeID)

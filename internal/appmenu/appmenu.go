@@ -50,6 +50,29 @@ func quitChosen() {
 	}
 }
 
+const QuitAndStopTitle = "Quit and Stop All Agents"
+
+var quitAndEnd struct {
+	sync.Mutex
+	fn func()
+}
+
+func AddQuitAndStop(fn func()) {
+	quitAndEnd.Lock()
+	quitAndEnd.fn = fn
+	quitAndEnd.Unlock()
+	addQuitAndEnd(QuitAndStopTitle)
+}
+
+func quitAndEndChosen() {
+	quitAndEnd.Lock()
+	fn := quitAndEnd.fn
+	quitAndEnd.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
 var rebuild struct {
 	sync.Mutex
 	build, update func()
@@ -145,24 +168,24 @@ func undoChosen() {
 
 var settings struct {
 	sync.Mutex
-	fn func()
+	fn func(byKey bool)
 }
 
 const SettingsTitle = "Settings…"
 
-func AddSettings(fn func()) {
+func AddSettings(fn func(byKey bool)) {
 	settings.Lock()
 	settings.fn = fn
 	settings.Unlock()
 	addSettings()
 }
 
-func settingsChosen() {
+func settingsChosen(byKey bool) {
 	settings.Lock()
 	fn := settings.fn
 	settings.Unlock()
 	if fn != nil {
-		crash.Go("running a menu action", fn)
+		crash.Go("running a menu action", func() { fn(byKey) })
 	}
 }
 
@@ -232,6 +255,124 @@ func setUpChosen() {
 	setUp.Lock()
 	fn := setUp.fn
 	setUp.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var star struct {
+	sync.Mutex
+	fn func()
+}
+
+const StarTitle = "Star bento on GitHub…"
+
+func AddStar(fn func()) {
+	star.Lock()
+	star.fn = fn
+	star.Unlock()
+	addStar()
+}
+
+func starChosen() {
+	star.Lock()
+	fn := star.fn
+	star.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var keys struct {
+	sync.Mutex
+	fn func()
+}
+
+const KeyboardShortcutsTitle = "Keyboard Shortcuts"
+
+func AddKeyboardShortcuts(fn func()) {
+	keys.Lock()
+	keys.fn = fn
+	keys.Unlock()
+	addKeyboardShortcuts()
+}
+
+func keysChosen() {
+	keys.Lock()
+	fn := keys.fn
+	keys.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var feedback struct {
+	sync.Mutex
+	fn    func()
+	title string
+}
+
+const (
+	ShareFeedbackTitle      = "Share Feedback…"
+	ShareFeedbackDraftTitle = "Share Feedback… (Draft)"
+)
+
+func AddShareFeedback(fn func()) {
+	feedback.Lock()
+	feedback.fn = fn
+	feedback.Unlock()
+	addShareFeedback()
+}
+
+func SetShareFeedbackDraft(draft bool) {
+	title := ShareFeedbackTitle
+	if draft {
+		title = ShareFeedbackDraftTitle
+	}
+	feedback.Lock()
+	same := feedback.title == title
+	feedback.title = title
+	feedback.Unlock()
+	if !same {
+		setShareFeedback(title)
+	}
+}
+
+func feedbackChosen() {
+	feedback.Lock()
+	fn := feedback.fn
+	feedback.Unlock()
+	if fn != nil {
+		crash.Go("running a menu action", fn)
+	}
+}
+
+var secure struct {
+	sync.Mutex
+	toggle, off func()
+}
+
+const (
+	SecureEntryTitle   = "Secure Keyboard Entry"
+	TurnOffSecureTitle = "Turn Off Secure Input Now"
+)
+
+func AddSecureInput(toggle, off func()) {
+	secure.Lock()
+	secure.toggle, secure.off = toggle, off
+	secure.Unlock()
+	addSecure()
+}
+
+func SetSecureInput(ticked, held bool, why string) { setSecure(ticked, held, why) }
+
+func secureChosen(off bool) {
+	secure.Lock()
+	fn := secure.toggle
+	if off {
+		fn = secure.off
+	}
+	secure.Unlock()
 	if fn != nil {
 		crash.Go("running a menu action", fn)
 	}

@@ -5,6 +5,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type gitError struct {
@@ -133,19 +136,54 @@ func nothingToCommit(out string) bool {
 		strings.Contains(out, "nothing added to commit")
 }
 
-func lastLine(out string) string {
-	ls := strings.Split(strings.TrimSpace(out), "\n")
-	for i := len(ls) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(ls[i]); l != "" && !strings.HasPrefix(l, "hint:") {
-			return l
-		}
-	}
-	return ""
+type Failure struct {
+	Output string
+	Err    error
 }
 
-func failure(what string, err error, out string) error {
-	if l := lastLine(out); l != "" {
-		return classified(out, errors.New(what+": "+l))
+func (e *Failure) Error() string {
+	line := said.Why(e.Output)
+	if host, words, ok := said.HostsLine(line); ok {
+		return host + " said: " + words
 	}
-	return classified(out, errors.Join(errors.New(what+" failed"), err))
+	if host, words, ok := said.HostsReason(e.Output, line); ok {
+		return host + " said: " + words
+	}
+	return said.GitSaid(e.Output, e.Err)
+}
+func (e *Failure) Unwrap() error { return e.Err }
+
+func failure(err error, out string) error {
+	return classified(out, &Failure{Output: out, Err: err})
+}
+
+func OutputOf(err error) string {
+	var (
+		f        *Failure
+		c        *gitcmd.Error
+		rejected *RejectedError
+		hook     *HookError
+		signing  *SigningError
+		apply    *ApplyError
+		conflict *ConflictError
+	)
+	switch {
+	case err == nil:
+		return ""
+	case errors.As(err, &f):
+		return f.Output
+	case errors.As(err, &c):
+		return c.Stderr
+	case errors.As(err, &rejected):
+		return rejected.Output
+	case errors.As(err, &hook):
+		return hook.Output
+	case errors.As(err, &signing):
+		return signing.Output
+	case errors.As(err, &apply):
+		return apply.Output
+	case errors.As(err, &conflict):
+		return conflict.Output
+	}
+	return ""
 }

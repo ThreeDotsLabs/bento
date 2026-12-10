@@ -36,7 +36,7 @@ var startItems = map[string]func(had, now core.Sandbox) []ChangeItem{
 	},
 	"Caches": func(had, now core.Sandbox) []ChangeItem {
 		return itemsOf(had.Caches, now.Caches, func(c core.CacheChoice) string { return c.Name + " cache" },
-			func(c core.CacheChoice) string { return c.Name + " cache, " + cacheWords(c.Strategy) })
+			func(c core.CacheChoice) string { return c.Name + " cache, " + cacheWords(now.Type, c.Strategy) })
 	},
 	"GPU and extras": func(had, now core.Sandbox) []ChangeItem {
 		return itemsOf(had.Extras, now.Extras, extraWords, extraWords)
@@ -114,7 +114,10 @@ func folderWords(m core.SandboxMount) string {
 	return w + ", writable"
 }
 
-func cacheWords(s core.CacheStrategy) string {
+func cacheWords(t core.SandboxType, s core.CacheStrategy) string {
+	if t == core.SandboxVM && s == core.CacheShared {
+		return "shared by this space's agents, in its own Private VM"
+	}
 	switch s {
 	case core.CacheGoMac:
 		return "per space, with your Mac's Go downloads"

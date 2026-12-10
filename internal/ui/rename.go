@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"strings"
 
 	"gioui.org/io/event"
@@ -9,6 +10,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -34,7 +36,7 @@ type renameState struct {
 
 func (u *UI) endRename() {
 	u.rename = renameState{}
-	u.refocus = true
+	u.askRefocus()
 }
 
 func (u *UI) StartRename(kind uiview.RenameKind, id core.ID, current string) {
@@ -123,6 +125,11 @@ func (r *renameState) commit(u *UI, changed bool) bool {
 			return false
 		}
 		u.commitFileRename(r.id, text)
+	case uiview.RenameWorktree:
+		if u.worktreeRenameError(r.id, text) != "" {
+			return false
+		}
+		u.sink.Push(core.RenameWorktree{ID: r.id, Name: text})
 	case uiview.RenameProfile:
 		u.commitComposeProfile(r.id, text)
 	}
@@ -143,17 +150,23 @@ func (r *renameState) editor(u *UI, gtx layout.Context, id string) layout.Dimens
 		r.ed.SetCaret(end, 0)
 	}
 	r.drawn = true
-	h := gtx.Dp(22)
+	h, lead := gtx.Dp(theme.ControlBarH), gtx.Dp(fieldLead)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-lead, 0)
 	gtx.Constraints.Min.X = min(gtx.Constraints.Max.X, gtx.Dp(180))
 	border, wrong := theme.Accent, ""
-	if r.kind == uiview.RenameFile {
-		if wrong = u.fileRenameError(r.id, strings.TrimSpace(r.ed.Text())); wrong != "" {
-			border = theme.Danger
-		}
+	switch r.kind {
+	case uiview.RenameFile:
+		wrong = u.fileRenameError(r.id, strings.TrimSpace(r.ed.Text()))
+	case uiview.RenameWorktree:
+		wrong = u.worktreeRenameError(r.id, strings.TrimSpace(r.ed.Text()))
+	}
+	if wrong != "" {
+		border = theme.Danger
 	}
 	m := op.Record(gtx.Ops)
-	dims := u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+	words := layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.Y = 0
 		es := u.Editor(&r.ed, "")
 		es.Font = theme.FontUI
 		es.TextSize = theme.TextSize
@@ -161,12 +174,36 @@ func (r *renameState) editor(u *UI, gtx layout.Context, id string) layout.Dimens
 		es.SelectionColor = theme.TextSelection
 		return u.Area(id, es.Layout)(gtx)
 	})
-	box := m.Stop()
+	text := m.Stop()
+	dims := layout.Dimensions{Size: image.Pt(words.Size.X+lead, h), Baseline: words.Baseline}
+	face := image.Rect(-lead, 0, words.Size.X+lead, h)
+	{
+		t := op.Offset(face.Min).Push(gtx.Ops)
+		u.FieldFace(gtx, face.Size(), border)
+		t.Pop()
+	}
 	if wrong != "" {
 		u.TooltipBox(gtx, "rename:error", dims.Size, kit.TipBelow, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, wrong).Layout)
 	}
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	defer clip.Rect(face).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &r.inside)
-	box.Add(gtx.Ops)
+	text.Add(gtx.Ops)
 	return dims
+}
+
+const fieldLead unit.Dp = 6
+
+func (u *UI) StartWorktreeRename(sp core.Space, wt core.Worktree) {
+	if wt.Removing || wt.Gone || core.RenameWorktreeOff(sp, wt) != "" {
+		return
+	}
+	u.StartRename(uiview.RenameWorktree, wt.ID, wt.DisplayName())
+}
+
+func (u *UI) worktreeRenameError(id core.ID, name string) string {
+	sp, ok := u.state.SpaceOfWorktree(id)
+	if !ok {
+		return ""
+	}
+	return core.WorktreeNameTaken(sp, id, name)
 }

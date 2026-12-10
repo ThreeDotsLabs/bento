@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
-	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
@@ -21,17 +19,30 @@ func (a *App) outboxWaits(pane core.ID) bool {
 
 func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 	ag, ok := a.State.Agent(agentID)
-	if !ok || len(ag.Outbox) == 0 {
+	if !ok || !ag.Waits() {
 		return
 	}
-	s := a.sessions[ag.PaneID]
+	s := a.sessions.get(ag.PaneID)
 	if s == nil || s.exited || s.ending {
+		return
+	}
+	if a.atPassword(ag.PaneID) {
+		return
+	}
+	if s.run == nil && s.codex == nil && !(s.remEnvCodex && a.typesOnRemEnv(ag.PaneID, "")) {
+		a.handWakeDraft(now, s, ag, ag.Status == core.Idle || ag.Status == core.Done || ag.Status == core.Interrupted)
+		return
+	}
+	if _, wt, p, ok := a.State.Pane(ag.PaneID); ok && wt.RemEnv != "" && p.RemEnvTerm == "" {
+		return
+	}
+	if _, _, p, ok := a.State.Pane(ag.PaneID); ok && p.RemEnvLinkDown {
 		return
 	}
 	if _, holds := a.State.ContinueHolds(ag.PaneID); holds {
 		return
 	}
-	if s.codexSending || s.typingImages {
+	if s.codexSending || s.typing || s.remEnvTyping != "" {
 		return
 	}
 	if s.codexFailed != "" {
@@ -46,7 +57,16 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 	if ag.Held() && !channel {
 		return
 	}
-	idle := ag.Status == core.Idle || ag.Status == core.Done || ag.Status == core.Interrupted
+	idle := atPrompt(ag)
+	if !a.handWakeDraft(now, s, ag, idle) {
+		return
+	}
+	if s.codexSending || s.typing || s.remEnvTyping != "" {
+		return
+	}
+	if ag, ok = a.State.Agent(agentID); !ok {
+		return
+	}
 	var delivered []core.ID
 	for _, item := range ag.Outbox {
 		if !ag.Ready && !channel && !item.Forced {
@@ -68,8 +88,8 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 			continue
 		}
 		if len(item.Images) > 0 {
-			if !a.deliverCodexOutbox(s, ag, item, msg) && !ag.Held() {
-				a.typeWithImages(s, ag, item, msg)
+			if !a.deliverCodexOutbox(s, ag, item, msg) && !ag.Held() && s.run != nil {
+				a.typeItem(s, ag, item, msg)
 			}
 			break
 		}
@@ -85,12 +105,14 @@ func (a *App) deliverOutbox(now time.Time, agentID core.ID) {
 		if ag.Held() {
 			break
 		}
-		if _, err := s.run.Prompt(context.Background(), agents.Prompt{Text: msg}); err != nil {
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to " + agentName(ag), Body: err.Error()}})
-			return
+		if a.typesOnRemEnv(ag.PaneID, msg) {
+			a.typeOnRemEnv(s, ag, item, msg)
+			break
 		}
-		a.Notify.Hurry(now, ag.ID)
-		delivered = append(delivered, item.ID)
+		if s.run != nil {
+			a.typeItem(s, ag, item, msg)
+		}
+		break
 	}
 	for _, item := range ag.Outbox {
 		if e := a.outboxTexts[item.ID]; e != nil && !e.loading {
@@ -208,4 +230,8 @@ func basenames(paths []string) []string {
 		out[i] = path.Base(p)
 	}
 	return out
+}
+
+func atPrompt(ag core.Agent) bool {
+	return ag.Status == core.Idle || ag.Status == core.Done || ag.Status == core.Interrupted
 }

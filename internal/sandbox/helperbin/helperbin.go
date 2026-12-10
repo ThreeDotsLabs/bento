@@ -15,7 +15,7 @@ import (
 //go:embed bin
 var bins embed.FS
 
-var ErrMissing = errors.New("this build of bento has no sandbox helper: build it with `make helper` (make install and make run do)")
+var ErrMissing = errors.New("This build of bento has no sandbox helper. Build it with `make helper` (make install and make run do).")
 
 var Shims = []string{"xclip", "xsel", "wl-paste", "wl-copy"}
 

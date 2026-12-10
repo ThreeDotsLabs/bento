@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type pushFacts struct {
@@ -23,6 +24,7 @@ type pushFacts struct {
 	host           string
 	ssh            bool
 	what, upstream string
+	from           string
 }
 
 func (f pushFacts) remoteName() string {
@@ -38,6 +40,16 @@ func pushStepName(kind string, state core.StepState, f pushFacts) string {
 		host = f.remoteName()
 	}
 	switch kind {
+	case core.PushStepBring:
+		switch state {
+		case core.StepNow:
+			return "Bringing " + f.what + " from " + f.from
+		case core.StepDone:
+			return "Brought " + f.what + " from " + f.from
+		case core.StepFailed:
+			return "Could not bring " + f.what + " from " + f.from
+		}
+		return "Bring " + f.what + " from " + f.from
 	case core.PushStepConnect:
 		switch state {
 		case core.StepNow:
@@ -80,6 +92,9 @@ func pushStepName(kind string, state core.StepState, f pushFacts) string {
 func newPushStep(kind string, plan gitdiff.PushPlan, f pushFacts, wtID core.ID, force bool) core.ProgressStep {
 	s := core.ProgressStep{Kind: kind, Name: pushStepName(kind, core.StepTodo, f)}
 	switch kind {
+	case core.PushStepBring:
+		s.QuietAfter = core.PushBringQuiet
+		s.QuietText = "Nothing has come from " + f.from + " over ssh for a while: its git may still be packing the commits."
 	case core.PushStepConnect:
 		host := f.host
 		if host == "" {
@@ -101,6 +116,20 @@ func newPushStep(kind string, plan gitdiff.PushPlan, f pushFacts, wtID core.ID, 
 	return s
 }
 
+const usualBring = "push/bring"
+
+func (a *App) remoteOf(wt core.Worktree) core.RemEnv {
+	if wt.RemEnv == "" {
+		return core.RemEnv{}
+	}
+	h, ok := a.State.RemEnv(wt.RemEnv)
+	if !ok {
+		h = core.RemEnv{ID: wt.RemEnv}
+	}
+	h.Name = cmp.Or(h.Name, "the remote environment")
+	return h
+}
+
 const gitConnectTimeout = 10
 
 func plannedPushSteps(plan gitdiff.PushPlan, f pushFacts, wtID core.ID, force bool, now time.Time) []core.ProgressStep {
@@ -108,13 +137,53 @@ func plannedPushSteps(plan gitdiff.PushPlan, f pushFacts, wtID core.ID, force bo
 	if plan.Hook {
 		kinds = slices.Insert(kinds, 1, core.PushStepHook)
 	}
+	if f.from != "" {
+		kinds = slices.Insert(kinds, 0, core.PushStepBring)
+	}
 	steps := make([]core.ProgressStep, 0, len(kinds))
 	for _, k := range kinds {
 		steps = append(steps, newPushStep(k, plan, f, wtID, force))
 	}
 	steps[0].State, steps[0].Start = core.StepNow, now
-	steps[0].Name = pushStepName(core.PushStepConnect, core.StepNow, f)
+	steps[0].Name = pushStepName(kinds[0], core.StepNow, f)
 	return steps
+}
+
+func (e *pushEntry) bringMoved(b bringSeen, at time.Time) {
+	i := e.stepIndex(core.PushStepBring)
+	if i < 0 || e.steps[i].State != core.StepNow {
+		return
+	}
+	s := &e.steps[i]
+	s.Spoke = at
+	if b.packing {
+		s.Line, s.LineSince, s.Percent, s.QuietAfter = e.facts.from+" is packing "+e.facts.what, at, 0, 0
+		return
+	}
+	s.Line, s.LineSince, s.Percent = b.count(at, e.facts.from), time.Time{}, b.percent()
+	s.QuietAfter = core.PushBringQuiet
+	if b.size > 0 {
+		s.QuietText = "Nothing has come from " + e.facts.from + " over ssh for a while."
+		e.stepRate.Count(&s.Count, b.done, b.size, core.WaitBytes, at)
+	}
+}
+
+func (e *pushEntry) bringEnded(at time.Time, err error) {
+	i := e.stepIndex(core.PushStepBring)
+	if i < 0 || e.steps[i].State != core.StepNow {
+		return
+	}
+	s := &e.steps[i]
+	s.End, s.Line, s.LineSince, s.Percent, s.QuietAction = at, "", time.Time{}, 0, nil
+	if err != nil {
+		s.State, s.Name = core.StepFailed, pushStepName(core.PushStepBring, core.StepFailed, e.facts)
+		return
+	}
+	s.State, s.Name = core.StepDone, pushStepName(core.PushStepBring, core.StepDone, e.facts)
+	if j := e.stepIndex(core.PushStepConnect); j >= 0 && e.steps[j].State == core.StepTodo {
+		e.steps[j].State, e.steps[j].Start = core.StepNow, at
+		e.steps[j].Name = pushStepName(core.PushStepConnect, core.StepNow, e.facts)
+	}
 }
 
 func (e *pushEntry) replan() {
@@ -203,6 +272,17 @@ func (e *pushEntry) lineArrived(line string, at time.Time) {
 func endedPushSteps(steps []core.ProgressStep, res gitdiff.PushResult, f pushFacts) []core.ProgressStep {
 	out := make([]core.ProgressStep, 0, len(steps))
 	for _, s := range steps {
+		if s.Kind == core.PushStepBring {
+			if s.State == core.StepNow {
+				continue
+			}
+			s.Percent, s.Line = 0, ""
+			if s.State == core.StepFailed && res.Cancelled {
+				s.Name = "Cancelled while bringing " + f.what
+			}
+			out = append(out, s)
+			continue
+		}
 		i := slices.IndexFunc(res.Steps, func(t gitdiff.StepTime) bool { return string(t.Step) == s.Kind })
 		if i < 0 {
 			if res.Err == nil {
@@ -249,11 +329,7 @@ func pushFailedName(kind string, res gitdiff.PushResult, f pushFacts) string {
 const hookPromptLines = 60
 
 func hookPrompt(branch, output string) string {
-	lines := strings.Split(strings.TrimRight(output, "\n"), "\n")
-	if len(lines) > hookPromptLines {
-		lines = lines[len(lines)-hookPromptLines:]
-	}
-	return fmt.Sprintf("The pre-push hook refused my push of %s. Fix what it reports:\n\n%s", branch, strings.Join(lines, "\n"))
+	return fmt.Sprintf("The pre-push hook refused my push of %s. Fix what it reports:\n\n%s", branch, said.Tail(output, hookPromptLines))
 }
 
 func (a *App) worktreeAgentName(wtID core.ID) string {
@@ -378,9 +454,36 @@ func pushLogEntry(worktree string, commits int, res gitdiff.PushResult) PushLogE
 }
 
 type LineLog struct {
-	mu   sync.Mutex
-	path string
-	fsys files.FS
+	mu       sync.Mutex
+	path     string
+	fsys     files.FS
+	perm     os.FileMode
+	rotate   bool
+	queuedMu sync.Mutex
+	queued   []any
+	flushing sync.Mutex
+}
+
+func (l *LineLog) Next(e any) func() {
+	if l == nil {
+		return func() {}
+	}
+	l.queuedMu.Lock()
+	l.queued = append(l.queued, e)
+	l.queuedMu.Unlock()
+	return l.flush
+}
+
+func (l *LineLog) flush() {
+	l.flushing.Lock()
+	defer l.flushing.Unlock()
+	l.queuedMu.Lock()
+	q := l.queued
+	l.queued = nil
+	l.queuedMu.Unlock()
+	for _, e := range q {
+		l.Record(e)
+	}
 }
 
 type PushLog = LineLog
@@ -393,7 +496,15 @@ func NewLineLog(fsys files.FS, path string) *LineLog {
 	if path == "" {
 		return nil
 	}
-	return &LineLog{path: path, fsys: fsys}
+	return &LineLog{path: path, fsys: fsys, perm: 0o644}
+}
+
+func NewRemoveLog(fsys files.FS, path string) *LineLog {
+	l := NewLineLog(fsys, path)
+	if l != nil {
+		l.perm, l.rotate = 0o600, true
+	}
+	return l
 }
 
 func DefaultPushLogPath(fsys files.FS) string {
@@ -417,18 +528,34 @@ func (l *LineLog) Record(e any) {
 	if l.fsys.MkdirAll(filepath.Dir(l.path), 0o755) != nil {
 		return
 	}
-	if st, err := l.fsys.Stat(l.path); err == nil && st.Size() > maxPushLogBytes {
+	if st, err := l.fsys.Stat(l.path); err == nil && st.Size() > maxPushLogBytes && l.rotate {
+		ext := filepath.Ext(l.path)
+		_ = l.fsys.Rename(l.path, strings.TrimSuffix(l.path, ext)+".1"+ext)
+	} else if err == nil && st.Size() > maxPushLogBytes {
 		if old, err := l.fsys.ReadFile(l.path); err == nil {
 			half := old[len(old)/2:]
 			if i := slices.Index(half, '\n'); i >= 0 {
-				_ = l.fsys.WriteFile(l.path, half[i+1:], 0o644)
+				_ = l.fsys.WriteFile(l.path, half[i+1:], l.perm)
 			}
 		}
 	}
-	f, err := l.fsys.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := l.fsys.OpenFile(l.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, l.perm)
 	if err != nil {
 		return
 	}
+	if st, err := l.fsys.Stat(l.path); err == nil && st.Mode().Perm() != l.perm {
+		_ = l.fsys.Chmod(l.path, l.perm)
+	}
 	defer f.Close()
 	_, _ = f.Write(append(line, '\n'))
+}
+
+func dialogBring(w core.StepWait, rate *core.CountRate, b bringSeen, from string, now time.Time) core.StepWait {
+	if b.packing {
+		w.What, w.Who, w.Unit, w.Done, w.Total = from+" is packing what would go out", from, "", 0, 0
+		return w
+	}
+	w.What, w.Who, w.Down, w.NextTry, w.Machine = "Bringing what would go out from "+from, "ssh", b.down, b.next, from
+	rate.Count(&w, b.done, b.size, core.WaitBytes, now)
+	return w
 }

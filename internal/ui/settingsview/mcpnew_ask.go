@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -22,12 +23,12 @@ func (u *SettingsView) McpNewAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, b
 	a := asksheet.Ask{ID: "mcp-new:" + x.Name, Caution: true,
 		Title: "The repository wants agents in " + sp.Name + " to use " + x.Name,
 		No:    asksheet.Button{Label: "Don't Allow"},
-		Yes:   asksheet.Button{Label: "Allow in " + sp.Name, Chord: "⌘↩", Kind: kit.ButtonPrimary},
+		Yes:   asksheet.Button{Label: "Allow in " + sp.Name, Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary},
 		More: []asksheet.Item{
 			{ID: "task", Label: "Allow in " + wt.DisplayName() + " Only",
 				Line: "Agents in " + wt.DisplayName() + ", from their next start, until the worktree is removed. Other worktrees of " + sp.Name + " don't get it."},
 			{ID: mcpNewAll, Label: "Always Allow All of " + x.Name + "'s Tools in " + sp.Name, Caution: true,
-				Line: "Every agent in " + sp.Name + ", now and later, calls any " + x.Name + " tool without a prompt: " + allToolsWords(facts, known) + ", and tools " + x.Name + " adds later. Until you take it back in " + core.PermissionsPage(sp.Name) + "."},
+				Line: "Every agent in " + sp.Name + ", now and later, calls any " + x.Name + " tool without a prompt: " + allToolsWords(facts, known) + ", and tools " + x.Name + " adds later. Until you revoke it in " + core.PermissionsPage(sp.Name) + "."},
 		},
 		Dots: []asksheet.Item{
 			{ID: "off", Label: "Turn " + x.Name + " Off in " + sp.Name, Line: "It stays off, and nothing asks about this definition again, until you change it in Settings › " + sp.Name + " › Tools and permissions."},
@@ -37,7 +38,7 @@ func (u *SettingsView) McpNewAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, b
 	switch {
 	case written:
 		a.Title = by + " wrote " + x.Name + " into .mcp.json: it wants agents in " + wt.DisplayName() + " to use it"
-		a.Yes = asksheet.Button{Label: "Allow in " + wt.DisplayName() + " Only", Chord: "⌘↩", Kind: kit.ButtonPrimary}
+		a.Yes = asksheet.Button{Label: "Allow in " + wt.DisplayName() + " Only", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary}
 		a.More = nil
 	case known && facts.Commit != "":
 		a.Reason, a.By = "added "+x.Name+" to .mcp.json", facts.Author+", "+facts.Commit

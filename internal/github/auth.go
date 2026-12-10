@@ -9,9 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -133,7 +133,7 @@ func (k Keychain) Set(host, token string) error {
 		cmd := exec.Command("security", "add-generic-password", "-U", "-s", k.service(), "-a", host, "-w", token)
 		cmd.Env = k.Files.Environ()
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("security: %s", strings.TrimSpace(string(out)))
+			return &KeychainRefused{Out: string(out), Err: err}
 		}
 		return nil
 	}
@@ -143,6 +143,20 @@ func (k Keychain) Set(host, token string) error {
 	return k.Files.WriteFile(k.file(host), []byte(token+"\n"), 0o600)
 }
 
+type KeychainRefused struct {
+	Out string
+	Err error
+}
+
+func (e *KeychainRefused) Error() string {
+	return "security: " + strings.TrimPrefix(strings.TrimSpace(e.Out), "security: ")
+}
+func (e *KeychainRefused) Unwrap() error { return e.Err }
+
+func (e *KeychainRefused) Program() string { return "security" }
+
+func (e *KeychainRefused) KeptOutput() string { return e.Out }
+
 func (k Keychain) Delete(host string) error {
 	if runtime.GOOS == "darwin" && k.Dir == "" {
 		cmd := exec.Command("security", "delete-generic-password", "-s", k.service(), "-a", host)
@@ -151,7 +165,7 @@ func (k Keychain) Delete(host string) error {
 		return nil
 	}
 	err := k.Files.Remove(k.file(host))
-	if os.IsNotExist(err) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	return err

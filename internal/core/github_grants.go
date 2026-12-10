@@ -418,7 +418,7 @@ func (a *applier) applyGitHubGrants(cmd Command) error {
 		var answered []GitHubRead
 		a.s.MCP.GitHubReads = slices.DeleteFunc(a.s.MCP.GitHubReads, func(x GitHubRead) bool {
 			answer, _ := a.s.GitHubGrantOf(x.Caller, x.Repo, x.Area, x.Number)
-			done := x.ID == r.ID || c.Allow != DontAllow && c.Allow != AllowOnce && x.Caller == r.Caller && answer == GrantYes
+			done := x.ID == r.ID || c.Allow != DontAllow && c.Allow != AllowOnce && answer == GrantYes && (x.Caller == r.Caller || !a.s.joined(x.Caller))
 			if done {
 				answered = append(answered, x)
 			}

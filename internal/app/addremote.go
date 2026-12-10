@@ -81,9 +81,9 @@ func (a *App) addRemoteByHand(ev core.AddRemoteRequested) {
 	}
 	actor := cmp.Or(a.actor, analytics.Bento)
 	failed := func(err error, facts string) {
-		body := err.Error()
+		body := errSentence(err)
 		if facts != "" {
-			body += ". " + facts
+			body += " " + fullStop(facts)
 		}
 		a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Remote " + ev.Name + " not added", Body: body, SpaceID: sp.ID}})
 		a.Analytics.Error(analytics.WithActor(context.Background(), actor), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Spaces.GitRemote.AddFailed++ }))

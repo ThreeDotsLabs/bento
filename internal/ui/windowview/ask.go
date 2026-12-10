@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"gioui.org/gesture"
 	"gioui.org/io/event"
@@ -81,42 +82,54 @@ func askPlace(r askRoom, want, gap int) askSpot {
 }
 
 type PaneAsks struct {
-	Items, next          []askItem
-	sorted               []askItem
-	seenAt               map[string]time.Time
-	front                string
-	Folded               bool
-	head                 uiview.AskHeadParts
-	foldFn               func()
-	pickFn               func(string)
-	sheet                asksheet.Sheet
-	shown                string
-	landed               time.Time
-	Frame                uint64
-	onScreen             bool
-	spot                 askSpot
-	spotFor              string
-	spotPane             image.Point
-	grown                time.Time
-	cmdReturn            time.Time
-	walked, swapped      bool
-	fold, unfold, walk   widget.Clickable
-	unfoldBtn            widget.Clickable
-	drawn                image.Rectangle
-	spotFind             bool
-	pane                 core.ID
-	home                 uiview.PromptHome
-	sig                  string
-	squeezed, overCursor bool
-	keysTag              int
-	sel                  int
-	selSet               bool
-	byHand, judgeable    bool
-	byUser               bool
-	ghost                askItem
-	ghostAt              time.Time
-	hover                gesture.Hover
-	hovered              bool
+	Items, next              []askItem
+	sorted                   []askItem
+	seenAt                   map[string]time.Time
+	front                    string
+	edge                     askEdge
+	Folded                   bool
+	small                    string
+	head                     uiview.AskHeadParts
+	foldFn, shrinkFn, growFn func()
+	pickFn                   func(string)
+	sheet                    asksheet.Sheet
+	shown                    string
+	landed                   time.Time
+	Frame                    uint64
+	onScreen                 bool
+	termTop                  int
+	spot                     askSpot
+	spotFor                  string
+	spotPane                 image.Point
+	grown, leaving           time.Time
+	cmdReturn                time.Time
+	walked, swapped          bool
+	fold, unfold, walk       widget.Clickable
+	unfoldBtn                widget.Clickable
+	drawn                    image.Rectangle
+	spotFind                 bool
+	pane                     core.ID
+	home                     uiview.PromptHome
+	sig                      string
+	squeezed, overCursor     bool
+	tight                    bool
+	keysTag                  int
+	sel                      int
+	selSet                   bool
+	tab                      kit.RegionWalk
+	tabOn                    bool
+	carry                    []string
+	carryAt                  time.Time
+	moved                    string
+	handed                   []key.Event
+	digitFrame               uint64
+	away                     bool
+	byHand, judgeable        bool
+	byUser                   bool
+	ghost                    askItem
+	ghostAt                  time.Time
+	hover                    gesture.Hover
+	hovered                  bool
 }
 
 func (u *WindowView) PaneAsksOf(caller core.ID, home uiview.PromptHome) *PaneAsks {
@@ -212,6 +225,9 @@ func (u *WindowView) WalkAsks(gtx layout.Context, pane core.Pane, ag core.Agent,
 	if len(sorted) == 0 {
 		w.Items = w.Items[:0]
 		w.front, w.shown, w.Folded, w.spotFor, w.squeezed, w.overCursor = "", "", false, "", false, false
+		w.small, w.leaving = "", time.Time{}
+		w.ringNext("", gtx.Now)
+		w.away = false
 		return w
 	}
 	has := func(key string) bool {
@@ -254,9 +270,16 @@ func (u *WindowView) WalkAsks(gtx layout.Context, pane core.Pane, ag core.Agent,
 	switch {
 	case item.key != w.shown:
 		arm = true
+		if w.shown != "" && gtx.Focused(&w.keysTag) {
+			u.PromptGiveKeysBack(pane.ID)
+		}
+		w.ringNext(item.key, gtx.Now)
 		w.shown, w.spotFor, w.byUser, w.byHand = item.key, "", false, false
 	case sig != w.sig:
 		arm = true
+	}
+	if arm {
+		w.small = ""
 	}
 	w.sig = sig
 	if arm {
@@ -266,6 +289,7 @@ func (u *WindowView) WalkAsks(gtx layout.Context, pane core.Pane, ag core.Agent,
 	if item.Kind == uiview.SlotPrompt {
 		u.PromptStateOf(pane.ID, home).Front = item.ref
 	}
+	u.askWindowFocus(gtx, pane.ID, w, item)
 	return w
 }
 
@@ -308,25 +332,37 @@ func (w *PaneAsks) frontItem() askItem {
 }
 
 func (w *PaneAsks) Deaf(u *WindowView, now time.Time) bool {
+	if !w.leaving.IsZero() {
+		return true
+	}
 	if w.home == uiview.PromptOverview {
 		if g, until := u.Overview.Arrival.Guarding(w.pane, now); g {
 			u.WakeAt(until)
 			return true
 		}
 	}
-	if w.landed.IsZero() {
-		return false
+	held, until := uiview.JustCame(w.landed, now)
+	if held {
+		u.WakeAt(until)
 	}
-	left := uiview.PromptGuard - now.Sub(w.landed)
-	if left <= 0 {
-		return false
-	}
-	u.WakeAt(now.Add(left))
-	return true
+	return held
 }
 
-func (w *PaneAsks) pressDeaf(u *WindowView, now time.Time) bool {
-	return w.Deaf(u, now)
+func (w *PaneAsks) PressDeaf(u *WindowView, now time.Time) bool {
+	if !w.leaving.IsZero() {
+		return true
+	}
+	if w.home == uiview.PromptOverview {
+		if g, until := u.Overview.Arrival.Guarding(w.pane, now); g {
+			u.WakeAt(until)
+			return true
+		}
+	}
+	held, until := uiview.JustCameForPress(w.landed, now)
+	if held {
+		u.WakeAt(until)
+	}
+	return held
 }
 
 func (u *WindowView) readingElsewhere(pane core.ID) bool {
@@ -360,6 +396,7 @@ func (u *WindowView) AskShown(pane core.ID, home uiview.PromptHome) bool {
 
 func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Point, top int, home uiview.PromptHome) {
 	w := u.PaneAsksOf(pane.ID, home)
+	w.termTop = top
 	if len(w.Items) == 0 {
 		w.drawn = image.Rectangle{}
 		return
@@ -372,8 +409,12 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 		w.walkOn()
 		u.WakeAt(gtx.Now)
 	}
+	if !w.leaving.IsZero() && (w.Folded || gtx.Now.Sub(w.leaving) >= askGrow) {
+		w.Folded, w.leaving = true, time.Time{}
+	}
 	if w.Folded || u.askInSheet(pane.ID, w.frontItem()) {
 		w.drawn = image.Rectangle{}
+		u.askTabGone(gtx, pane.ID, w)
 		return
 	}
 	front := w.frontItem()
@@ -388,7 +429,14 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 		r.guardTop = top + inset + max(row-askCursorRows, 0)*cell
 		r.guardBottom = top + inset + (row+1)*cell
 	}
-	width := min(gtx.Dp(uiview.AskMaxWidth), size.X-2*gtx.Dp(uiview.AskSide))
+	diff := false
+	if front.Kind == uiview.SlotApproval {
+		if card, ok := u.itemCard(front); ok {
+			diff = u.AskDiffOpen(card)
+		}
+	}
+	w.edge.update(u, gtx, diff, size.X)
+	width := u.askWidth(gtx, diff, size.X)
 	if width <= 0 || r.bottom <= r.top {
 		w.drawn = image.Rectangle{}
 		return
@@ -398,6 +446,9 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 		m := op.Record(gtx.Ops)
 		cg := gtx
 		cg.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, max(maxH, 0))}
+		if w.tight {
+			cg = asksheet.Tight(cg)
+		}
 		u.AskShrink = 0
 		dims := u.askCard(cg, pane, w, front, home)
 		least = dims.Size.Y - u.AskShrink
@@ -408,7 +459,12 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 	findOpen := st.Find.Open && !st.Scroll.find.Empty()
 	if w.spotFor != front.key || w.spotPane != size || w.spotFind != findOpen {
 		w.spotFind = findOpen
+		w.tight = false
 		call, dims = measure(r.bottom - r.top)
+		if least > r.bottom-r.top {
+			w.tight = true
+			call, dims = measure(r.bottom - r.top)
+		}
 		w.spot = askPlace(r, dims.Size.Y, gap)
 		if w.overCursor {
 			w.spot = askSpot{lo: r.top, hi: r.bottom}
@@ -436,11 +492,25 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 	}
 	x := gtx.Dp(uiview.AskSide)
 	rect := image.Rectangle{Min: image.Pt(x, y), Max: image.Pt(x+dims.Size.X, y+dims.Size.Y)}
+	if rect != w.drawn {
+		u.WakeAt(gtx.Now)
+	}
 	w.drawn = rect
 	at := rect.Min
 	alpha := float32(1)
 	if since := gtx.Now.Sub(w.grown); !u.ReduceMotion() && !uiview.StillFrames && since >= 0 && since < askGrow {
 		f := easeOutCubic(float32(since) / float32(askGrow))
+		travel := int(float32(gtx.Dp(askTravel)) * (1 - f))
+		if w.spot.foot {
+			at.Y += travel
+		} else {
+			at.Y -= travel
+		}
+		alpha = 0.25 + 0.75*f
+		u.WakeAt(gtx.Now)
+	}
+	if !w.leaving.IsZero() {
+		f := easeOutCubic(1 - float32(gtx.Now.Sub(w.leaving))/float32(askGrow))
 		travel := int(float32(gtx.Dp(askTravel)) * (1 - f))
 		if w.spot.foot {
 			at.Y += travel
@@ -457,21 +527,35 @@ func (u *WindowView) LayoutAsk(gtx layout.Context, pane core.Pane, size image.Po
 			u.PingsBottom = rect.Min.Y
 		}
 	}
-	defer op.Offset(at).Push(gtx.Ops).Pop()
-	if alpha < 1 {
-		defer paint.PushOpacity(gtx.Ops, alpha).Pop()
-	}
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: w, Kinds: pointer.Press | pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}}); !ok {
-			break
+	func() {
+		defer op.Offset(at).Push(gtx.Ops).Pop()
+		if alpha < 1 {
+			defer paint.PushOpacity(gtx.Ops, alpha).Pop()
 		}
+		for {
+			if _, ok := gtx.Event(pointer.Filter{Target: w, Kinds: pointer.Press | pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1 << 20, Max: 1 << 20}}); !ok {
+				break
+			}
+		}
+		area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+		event.Op(gtx.Ops, w)
+		w.hovered = w.hover.Update(gtx.Source)
+		w.hover.Add(gtx.Ops)
+		area.Pop()
+		call.Add(gtx.Ops)
+	}()
+	w.edge.layout(gtx, pane.ID, rect.Max.X, rect.Min.Y, rect.Dy())
+}
+
+func (u *WindowView) askAtTop(pane core.ID) (image.Rectangle, bool) {
+	for _, home := range []uiview.PromptHome{uiview.PromptPane, uiview.PromptOverview} {
+		w := u.Asks[uiview.PromptKey{Caller: pane, Home: home}]
+		if w == nil || w.Frame != u.FrameN() || w.drawn.Empty() || w.spot.foot {
+			continue
+		}
+		return w.drawn.Sub(image.Pt(0, w.termTop)), true
 	}
-	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
-	event.Op(gtx.Ops, w)
-	w.hovered = w.hover.Update(gtx.Source)
-	w.hover.Add(gtx.Ops)
-	area.Pop()
-	call.Add(gtx.Ops)
+	return image.Rectangle{}, false
 }
 
 func (u *WindowView) AskAtFoot(pane core.ID, home uiview.PromptHome) (image.Rectangle, bool) {
@@ -516,6 +600,37 @@ func (u *WindowView) askCard(gtx layout.Context, pane core.Pane, w *PaneAsks, fr
 	keys := clip.Rect{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &w.keysTag)
 	keys.Pop()
+	u.askTab(gtx, pane.ID, w, front, home, id)
+	return u.TabPart(gtx, id, func(gtx layout.Context) layout.Dimensions {
+		return u.askCardSheet(gtx, pane, w, front, home, id)
+	})
+}
+
+func (u *WindowView) askTab(gtx layout.Context, pane core.ID, w *PaneAsks, front askItem, home uiview.PromptHome, id string) {
+	var answers event.Tag = &w.keysTag
+	if front.Kind == uiview.SlotPrompt {
+		answers = &u.PromptStateOf(pane, home).Tag
+	}
+	on := u.WalkPart(gtx, &w.tab, id, answers)
+	if w.tabOn && !on && !gtx.Focused(answers) && u.KeyboardNowhere(gtx) {
+		u.PromptGiveKeysBack(pane)
+	}
+	w.tabOn = on
+}
+
+func (u *WindowView) askTabGone(gtx layout.Context, pane core.ID, w *PaneAsks) {
+	if !w.tabOn {
+		return
+	}
+	if u.KeyboardNowhere(gtx) {
+		u.PromptGiveKeysBack(pane)
+		w.tabOn = false
+		return
+	}
+	w.tabOn = slices.ContainsFunc(w.tab.Stops(), func(t event.Tag) bool { return gtx.Focused(t) })
+}
+
+func (u *WindowView) askCardSheet(gtx layout.Context, pane core.Pane, w *PaneAsks, front askItem, home uiview.PromptHome, id string) layout.Dimensions {
 	return u.Surface(gtx, gtx.Dp(asksheet.Radius), u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -535,7 +650,7 @@ func (u *WindowView) askCard(gtx layout.Context, pane core.Pane, w *PaneAsks, fr
 			}
 			if front.Kind == uiview.SlotRestart && strings.HasPrefix(front.key, mcpRestartKey) {
 				if a, ok := u.McpRestartAsk(pane, ag); ok {
-					return u.askHostSheet(gtx, pane, w, a, func(p asksheet.Press) { u.McpRestartAnswer(pane, p) })
+					return u.askRemEnvSheet(gtx, pane, w, a, func(p asksheet.Press) { u.McpRestartAnswer(pane, p) })
 				}
 			}
 			if front.Kind == uiview.SlotRestart {
@@ -560,15 +675,9 @@ func (u *WindowView) askCard(gtx layout.Context, pane core.Pane, w *PaneAsks, fr
 
 func (u *WindowView) askFoldControl(w *PaneAsks, id string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.QuietControl(gtx, &w.fold, id+":fold", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Fold").Layout),
-					kit.Hspace(2),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, u.Icons().Up, 12, theme.TextDim)
-					}),
-				)
+		return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.Tipped(gtx, "tooltip:"+id+":fold", "Fold", func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &w.fold, id+":fold", u.Icons().Hide, false, 22)
 			})
 		})
 	}
@@ -579,7 +688,20 @@ func (u *WindowView) askHeadParts(pane core.ID, w *PaneAsks) *uiview.AskHeadPart
 	h.Fold = w.foldFn
 	if h.Fold == nil {
 		w.foldFn = func() {
-			w.Folded, w.byHand = true, true
+			w.byHand = true
+			if w.home != uiview.PromptColumn && !u.ReduceMotion() && !uiview.StillFrames {
+				w.leaving = u.Now()
+			} else {
+				w.Folded = true
+			}
+			u.WakeAt(u.Now())
+		}
+		w.shrinkFn = func() {
+			w.small, w.spotFor = w.frontItem().key, ""
+			u.WakeAt(u.Now())
+		}
+		w.growFn = func() {
+			w.small, w.spotFor = "", ""
 			u.WakeAt(u.Now())
 		}
 		w.pickFn = func(key string) {
@@ -588,7 +710,8 @@ func (u *WindowView) askHeadParts(pane core.ID, w *PaneAsks) *uiview.AskHeadPart
 		}
 		h.Fold = w.foldFn
 	}
-	h.Pick = w.pickFn
+	h.Shrink, h.Grow, h.Pick = w.shrinkFn, w.growFn, w.pickFn
+	h.Small = w.small != "" && w.small == w.frontItem().key
 	h.Then = h.Then[:0]
 	front := w.frontItem()
 	for _, it := range w.Items {
@@ -679,6 +802,9 @@ func (u *WindowView) AskPrimary(pane core.ID, home uiview.PromptHome) bool {
 	if !held {
 		u.SetKeyAnswered(key.NameReturn)
 	}
+	if w.ringMoved() && !held && !w.Deaf(u, now) {
+		defer w.answeredOnKeys(now)
+	}
 	if w.Folded && !w.judgeable {
 		if !held {
 			u.askUnfoldPressed(layout.Context{Now: now}, w)
@@ -698,10 +824,13 @@ func (u *WindowView) AskPrimary(pane core.ID, home uiview.PromptHome) bool {
 		return u.PromptAllowOnce(pane, home)
 	case uiview.SlotApproval:
 		if card, ok := u.itemCard(front); ok && u.ApprovesOnAsk(card) {
+			row, handFoot := uiview.HandInFoot(card)
 			switch {
 			case held:
 			case card.IsShip():
 				u.reviewOnAsk(card, home == uiview.PromptOverview)
+			case handFoot:
+				u.handOpenOnAsk(card, row)
 			default:
 				u.approveOnAsk(card)
 			}
@@ -720,6 +849,14 @@ func (u *WindowView) AskPrimary(pane core.ID, home uiview.PromptHome) bool {
 			u.answerScript(w, ask, asksheet.Press{Kind: asksheet.PressYes})
 		}
 		return true
+	case uiview.SlotRestart:
+		if !w.Folded && !strings.HasPrefix(front.key, mcpRestartKey) && !u.Term.State(pane).KeepsRun() {
+			if _, _, p, ok := u.State().Pane(pane); ok && !held && !w.Deaf(u, now) {
+				u.RestartAnswer(p, asksheet.Press{Kind: asksheet.PressYes})
+				u.askAnswered(w, uiview.StripAction{})
+			}
+			return true
+		}
 	}
 	_, _, p, ok := u.State().Pane(pane)
 	if !ok {
@@ -752,7 +889,7 @@ func (u *WindowView) askTakesReturn(pane core.ID, home uiview.PromptHome) bool {
 			return true
 		}
 	case uiview.SlotScript, uiview.SlotMCPNew:
-		return !u.Term.State(pane).LineTyped
+		return !u.Term.State(pane).KeepsRun()
 	}
 	_, _, p, ok := u.State().Pane(pane)
 	if !ok {
@@ -805,7 +942,7 @@ func (u *WindowView) AskRowView(gtx layout.Context, pane core.Pane, w *PaneAsks,
 				main.Off = uiview.UpperFirst(why)
 			}
 		}
-		if !u.Term.State(pane.ID).LineTyped && main.Off == "" {
+		if !u.Term.State(pane.ID).KeepsRun() && main.Off == "" {
 			main.Chord = u.BarChord()
 		}
 		v.Actions = []uiview.StripAction{main}
@@ -837,6 +974,12 @@ func (u *WindowView) AskRowView(gtx layout.Context, pane core.Pane, w *PaneAsks,
 		if front.Kind == uiview.SlotApproval {
 			if card, ok := u.itemCard(front); ok && u.ApprovesOnAsk(card) {
 				x.Actions = []uiview.StripAction{u.approveOnAskAction(card)}
+				if _, only := card.HandRows(); only {
+					x.Actions = nil
+					if row, ok := uiview.HandInFoot(card); ok {
+						x.Actions = []uiview.StripAction{u.handOpenOnAskAction(card, row)}
+					}
+				}
 				if card.IsShip() {
 					x.Actions[0] = u.reviewOnAskAction(card, home == uiview.PromptOverview)
 				}
@@ -855,7 +998,7 @@ func (u *WindowView) AskRowView(gtx layout.Context, pane core.Pane, w *PaneAsks,
 	}
 	if !w.judgeable {
 		un := uiview.StripAction{Id: id + ":unfold", Label: "Unfold", Primary: true, Do: func() { u.askUnfoldPressed(gtx, w) }}
-		if !u.Term.State(pane.ID).LineTyped {
+		if !u.Term.State(pane.ID).KeepsRun() {
 			un.Chord = u.BarChord()
 		}
 		v.Actions, v.Unfold = []uiview.StripAction{un}, nil
@@ -869,9 +1012,22 @@ func (u *WindowView) askUnfoldPressed(gtx layout.Context, w *PaneAsks) {
 }
 
 func (u *WindowView) approveOnAskAction(card core.ApprovalCard) uiview.StripAction {
-	return uiview.StripAction{Id: "card:" + string(card.Caller) + ":approve", Label: card.ActionLabel(), Primary: true, Chord: u.BarChord(), Do: func() {
+	return uiview.StripAction{Id: "card:" + string(card.Caller) + ":approve", Label: u.LiveCard(card).ActionLabel(), Primary: true, Chord: u.BarChord(), Do: func() {
 		u.approveOnAsk(card)
 	}}
+}
+
+func (u *WindowView) handOpenOnAskAction(card core.ApprovalCard, row core.ApprovalItem) uiview.StripAction {
+	return uiview.StripAction{Id: "card:" + string(card.Caller) + ":" + uiview.HandOpenName, Label: uiview.HandOpenLabel, Primary: true, Chord: u.BarChord(), Do: func() {
+		u.handOpenOnAsk(card, row)
+	}}
+}
+
+func (u *WindowView) handOpenOnAsk(card core.ApprovalCard, row core.ApprovalItem) {
+	if u.AskDeafFor(card.Caller, u.Now()) || u.CardDeaf(card, u.Now()) {
+		return
+	}
+	u.OpenAskedWorktree(card, row)
 }
 
 func (u *WindowView) reviewOnAskAction(card core.ApprovalCard, inCard bool) uiview.StripAction {
@@ -949,6 +1105,62 @@ func (u *WindowView) RestingView(gtx layout.Context, pane core.Pane) uiview.Slot
 	v := uiview.SlotView{Strip: s.RestingID, Accent: theme.BorderLight, Icon: u.SbIcons().Types[core.SandboxNone], IconInk: theme.TextDim,
 		TextID: s.ChipID, Text: "No sandbox", Ink: theme.Text, Note: "runs as you on this Mac and asks before it acts",
 		Press: &st.Chip, Opened: u.InfoShownFor(pane.ID)}
+	if _, wt, _, ok := u.State().Pane(pane.ID); ok && wt.RemEnv != "" {
+		name := "a remote environment"
+		if h, ok := u.State().RemEnv(wt.RemEnv); ok {
+			name = h.Name
+		}
+		if pane.Kind == core.PaneShell {
+			v.Icon, v.Text, v.Note, v.Press = u.Icons().Server, name, "", nil
+			if pane.RemEnvLinkDown {
+				v.Note = u.reachNote(pane)
+			}
+			return v
+		}
+		v.Icon, v.Text, v.Note = u.Icons().Server, "Docker on "+name, "runs there, in a container"
+		if sp, _, _, ok := u.State().Pane(pane.ID); ok && sp.Sandbox.NoNetworkOnRemEnv() {
+			v.Note = "runs there, in a container with no network: bento can't keep it off " + name + "'s local network"
+			if h, ok := u.State().RemEnv(wt.RemEnv); ok && h.Revision >= core.RemEnvNetworkSince {
+				v.Note = "runs there, in a container; its network goes through bento's server there"
+			}
+		}
+		state := u.PaneNotRunning(pane)
+		if state != "" {
+			v.Note = state
+		}
+		withState := func(words string) string {
+			if state == "" {
+				return words
+			}
+			return state + " · " + words
+		}
+		if pane.JoinedFrom != "" {
+			from := "started from " + pane.JoinedFrom
+			waits := slices.ContainsFunc(u.State().MCPAsksOf(pane.ID), func(x core.MCPAsk) bool {
+				return u.State().WaitsFor(core.AskRef{Kind: core.AskClaude, ID: x.ID}) != ""
+			})
+			switch ag, ok := u.State().AgentForPane(pane.ID); {
+			case waits:
+				from += " · waits for " + pane.JoinedFrom
+			case len(u.State().MCPAsksOf(pane.ID)) > 0:
+				from += " · to allow"
+			case ok && u.State().AgentStatus(&ag) == core.Blocked:
+				from += " · to allow"
+			}
+			v.Note = withState(from)
+		}
+		if pane.RemEnvAnswered != "" {
+			v.Note, v.NoteInk = withState(pane.RemEnvAnswered), theme.Text
+		}
+		if w, ok := u.RemEnvCopy(pane.ID); ok && !w.Fresh {
+			v.Note, v.NoteInk = "claude copied "+kit.Plural(utf8.RuneCountInString(w.Text), "character", "characters"), theme.Text
+			v.Actions = append([]uiview.StripAction{u.remEnvCopyAction(pane, w.Text)}, v.Actions...)
+		}
+		if pane.RemEnvLinkDown {
+			v.Note, v.NoteInk = u.reachNote(pane), theme.TextDim
+		}
+		return v
+	}
 	typ := pane.Sandbox.Type
 	if typ == "" && run.Sb.On() {
 		typ = run.Sb.Type
@@ -964,15 +1176,70 @@ func (u *WindowView) RestingView(gtx layout.Context, pane core.Pane) uiview.Slot
 	return v
 }
 
+const (
+	DidntStart     = "didn't start"
+	NotAttached    = "not attached"
+	WaitsForSignIn = "waits for you"
+)
+
+func neverRanWord(pane *core.Pane) string {
+	if pane == nil {
+		return ""
+	}
+	switch {
+	case pane.StopLeft != nil:
+		return StopLeftWord(*pane)
+	case uiview.NotAttached(*pane):
+		return NotAttached
+	case uiview.StartStopped(*pane):
+		return DidntStart
+	case pane.Sandbox.Phase == core.PhasePreparing, pane.Sandbox.Phase == core.PhaseBuilding, pane.Sandbox.Phase == core.PhaseNeedsGrant:
+		return ""
+	case pane.StartErrorStopped:
+		return "stopped for a move"
+	case pane.StartError != "":
+		return DidntStart
+	}
+	return ""
+}
+
+func StopLeftWord(pane core.Pane) string {
+	left := pane.StopLeft
+	if left == nil {
+		return ""
+	}
+	place := kit.CmpOr(left.Place, core.ThisMac)
+	if left.TakenUp {
+		return "running " + core.RunsOn(place) + ", not heard from since the Stop"
+	}
+	if left.Silent {
+		return "may still run " + core.RunsOn(place)
+	}
+	return "being ended " + core.RunsOn(place)
+}
+
 func (u *WindowView) PaneNotRunning(pane core.Pane) string {
+	if f, waits := EngineWaits(u.State(), pane); waits {
+		if f.Phase == core.EnginePhaseBack && pane.Kind == core.PaneAgent {
+			return "starting"
+		}
+		return "not running"
+	}
+	if pane.RemEnvLinkDown {
+		return u.reachNote(pane)
+	}
+	if pane.RemEnvEnded {
+		return "ended there"
+	}
+	if why := neverRanWord(&pane); why != "" {
+		return why
+	}
+	if pane.Starting.SignIn != nil {
+		return WaitsForSignIn
+	}
 	switch pane.Sandbox.Phase {
-	case core.PhaseBlocked:
-		return "didn't start"
 	case core.PhasePreparing, core.PhaseBuilding, core.PhaseNeedsGrant:
 		return "starting"
-	}
-	if pane.StartError != "" {
-		return "didn't start"
 	}
 	var t uiview.Terminal
 	if u.Shells() != nil {
@@ -987,6 +1254,9 @@ func (u *WindowView) PaneNotRunning(pane core.Pane) string {
 		}
 	}
 	if t == nil {
+		if pane.RemEnvTerm != "" && !pane.RemEnvEnded {
+			return ""
+		}
 		return "not running"
 	}
 	if _, exited := t.ExitCode(); exited {
@@ -1006,6 +1276,7 @@ func (u *WindowView) AskInPlace(gtx layout.Context, pane core.Pane, home uiview.
 		u.WakeAt(gtx.Now)
 	}
 	if len(w.Items) == 0 || w.Folded {
+		u.askTabGone(gtx, pane.ID, w)
 		return layout.Dimensions{}
 	}
 	gtx.Constraints.Min = image.Point{}
@@ -1028,6 +1299,7 @@ func (u *WindowView) askTakeKeys(gtx layout.Context, pane core.ID) bool {
 	if w == nil || len(w.Items) == 0 {
 		return false
 	}
+	w.ringEnd()
 	if w.Folded {
 		u.askUnfold(gtx, w)
 		if w.frontItem().Kind == uiview.SlotPrompt {
@@ -1045,17 +1317,51 @@ func (u *WindowView) askTakeKeys(gtx layout.Context, pane core.ID) bool {
 	return u.PromptTakeKeys(gtx, pane)
 }
 
-func (u *WindowView) KeyRing(gtx layout.Context, dims layout.Dimensions) {
-	u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}.Inset(-2), gtx.Dp(theme.Radius)+2, 2, theme.Accent)
+func (u *WindowView) KeyRing(gtx layout.Context, key event.Tag, dims layout.Dimensions) {
+	u.RingHere(gtx, key, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius))
 }
 
 func (u *WindowView) askKeys(gtx layout.Context, pane core.ID, w *PaneAsks, n, main int) (pressed, lit int) {
-	pressed = -1
-	focused := gtx.Focused(&w.keysTag) && n > 0
+	pressed, lit, _ = u.askKeysDigits(gtx, pane, w, n, main, 0)
+	return pressed, lit
+}
+
+var askDigits = [...]key.Name{"1", "2", "3", "4"}
+
+func (u *WindowView) askKeysDigits(gtx layout.Context, pane core.ID, w *PaneAsks, n, main, more int) (pressed, lit, digit int) {
+	pressed, digit = -1, -1
+	real := gtx.Focused(&w.keysTag)
+	focused := (real || w.ringMoved()) && n > 0
 	if !focused {
 		w.selSet = false
 	} else if !w.selSet || w.sel >= n {
 		w.sel, w.selSet = max(main, 0), true
+	}
+	gone := false
+	read := func(e key.Event) {
+		switch e.Name {
+		case askDigits[0], askDigits[1], askDigits[2], askDigits[3]:
+			i := int(e.Name[0] - '1')
+			if i >= more || e.Repeat || w.Deaf(u, gtx.Now) {
+				return
+			}
+			u.SetKeyAnswered(e.Name)
+			digit = i
+		case key.NameLeftArrow:
+			w.sel = max(w.sel-1, 0)
+		case key.NameRightArrow:
+			w.sel = min(w.sel+1, n-1)
+		case key.NameReturn, key.NameEnter:
+			if e.Repeat || w.Deaf(u, gtx.Now) {
+				return
+			}
+			u.SetKeyAnswered(e.Name)
+			pressed = w.sel
+		case key.NameEscape:
+			w.selSet = false
+			u.PromptGiveKeysBack(pane)
+			gone = true
+		}
 	}
 	for {
 		ev, ok := gtx.Event(
@@ -1065,57 +1371,85 @@ func (u *WindowView) askKeys(gtx layout.Context, pane core.ID, w *PaneAsks, n, m
 			key.Filter{Focus: &w.keysTag, Name: key.NameReturn},
 			key.Filter{Focus: &w.keysTag, Name: key.NameEnter},
 			key.Filter{Focus: &w.keysTag, Name: key.NameEscape},
+			key.Filter{Focus: &w.keysTag, Name: askDigits[0]},
+			key.Filter{Focus: &w.keysTag, Name: askDigits[1]},
+			key.Filter{Focus: &w.keysTag, Name: askDigits[2]},
+			key.Filter{Focus: &w.keysTag, Name: askDigits[3]},
 		)
 		if !ok {
 			break
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press || !focused {
+		if !ok || e.State != key.Press || !real || n == 0 || gone {
 			continue
 		}
-		switch e.Name {
-		case key.NameLeftArrow:
-			w.sel = (w.sel - 1 + n) % n
-		case key.NameRightArrow:
-			w.sel = (w.sel + 1) % n
-		case key.NameReturn, key.NameEnter:
-			if e.Repeat || w.Deaf(u, gtx.Now) {
-				continue
+		read(e)
+	}
+	if gone {
+		return -1, -1, -1
+	}
+	if n > 0 {
+		for _, e := range w.ringKeys() {
+			if pressed >= 0 || digit >= 0 {
+				break
 			}
-			u.SetKeyAnswered(e.Name)
-			pressed = w.sel
-		case key.NameEscape:
-			w.selSet = false
-			u.PromptGiveKeysBack(pane)
-			return -1, -1
+			read(e)
 		}
 	}
 	if !focused {
-		return -1, -1
+		return -1, -1, -1
 	}
-	return pressed, w.sel
+	if pressed >= 0 || digit >= 0 {
+		lit := w.sel
+		w.answeredOnKeys(gtx.Now)
+		if real {
+			u.PromptGiveKeysBack(pane)
+		}
+		return pressed, lit, digit
+	}
+	return pressed, w.sel, digit
 }
 
 func (u *WindowView) askKeysHint(gtx layout.Context, pane core.ID, id string, keys bool) layout.Dimensions {
 	if u.OverviewInside() && u.State().InFront() == pane {
 		return layout.Dimensions{}
 	}
-	text := keymap.Spell("⇧⌘↩ to choose with the keyboard")
+	chord := u.Hint(keymap.PromptKeys)
+	text := chord + " to choose with the keyboard"
 	switch {
+	case keys && u.AskRing(uiview.PromptKey{Caller: pane, Home: uiview.PromptHomeOf(pane)}):
+		text = "← → and " + keymap.KeyWord(key.NameReturn) + " · any other key goes to the terminal"
 	case keys:
-		text = "← → and Return · Esc gives the keyboard back"
-	case u.Term.State(pane).LineTyped:
-		text = keymap.Spell("⇧⌘↩ to answer")
+		text = "← → and " + keymap.KeyWord(key.NameReturn) + " · Tab the rest · Esc gives the keyboard back"
+	case chord == "":
+		return layout.Dimensions{}
+	case u.Term.State(pane).KeepsRun():
+		text = chord + " to answer"
 	}
 	return layout.Inset{Top: theme.PadSmall, Left: uiview.PromptIndent}.Layout(gtx, u.Area(id+":keys", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, text).Layout))
 }
 
 func (u *WindowView) askUnfold(gtx layout.Context, w *PaneAsks) {
-	w.Folded, w.grown, w.spotFor = false, gtx.Now, ""
+	w.Folded, w.grown, w.spotFor, w.small, w.leaving = false, gtx.Now, "", "", time.Time{}
 	w.overCursor, w.byUser = w.squeezed, true
 	if w.home != uiview.PromptColumn {
 		s := &u.Term.State(w.pane).Slot
 		s.Opened, s.Details = false, ""
 	}
 	u.WakeAt(gtx.Now)
+}
+
+func (u *WindowView) remEnvCopyAction(pane core.Pane, text string) uiview.StripAction {
+	return uiview.StripAction{Id: "btn:remenv-copy:" + string(pane.ID), Label: "Copy",
+		Tip: "Puts what claude copied on this Mac's clipboard", Do: func() {
+			u.SetPendingCopy(text)
+			u.DropRemEnvCopy(pane.ID)
+		}}
+}
+
+func (u *WindowView) reachNote(pane core.Pane) string {
+	if f, ok := u.State().PaneNotReached(pane); ok {
+		return core.ReachBarNote(f)
+	}
+	return "not reached"
 }

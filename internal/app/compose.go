@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -11,19 +11,20 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 )
 
 const (
-	ComposePoll        = 2 * time.Second
-	ComposeBusyPoll    = 700 * time.Millisecond
-	ComposeFind        = 5 * time.Second
-	ComposeLooked      = 3 * time.Second
-	composeNoticeLines = 6
+	ComposePoll     = 2 * time.Second
+	ComposeBusyPoll = 700 * time.Millisecond
+	ComposeFind     = 5 * time.Second
+	ComposeLooked   = 3 * time.Second
 )
 
 type composeOp struct {
 	op       compose.Op
+	since    time.Time
 	mu       sync.Mutex
 	progress string
 	woke     time.Time
@@ -96,12 +97,12 @@ func (a *App) Compose(wtID core.ID) compose.View {
 			switch {
 			case file != f.Path:
 			case service == "":
-				st.Op, st.Progress = op.op, op.line()
+				st.Op, st.Progress, st.OpSince = op.op, op.line(), op.since
 			default:
 				if st.ServiceOps == nil {
-					st.ServiceOps = map[string]compose.Op{}
+					st.ServiceOps, st.ServiceOpsSince = map[string]compose.Op{}, map[string]time.Time{}
 				}
-				st.ServiceOps[service] = op.op
+				st.ServiceOps[service], st.ServiceOpsSince[service] = op.op, op.since
 			}
 		}
 		v.Stacks = append(v.Stacks, st)
@@ -130,12 +131,13 @@ func (a *App) readCompose(wtID core.ID) {
 	find := search || e.find || now.Sub(e.foundAt) >= ComposeFind
 	candidates, files := e.candidates, e.files
 	config := expandPath(a.Files, sp.Path)
-	docker := a.Docker
+	var environ []string
 	if env, ok := a.shellEnv.known(); ok {
-		docker.Environ = env
+		environ = env
 	} else {
 		a.warmShellEnv(a.refreshLookedCompose)
 	}
+	docker := a.composeDockerOf(root, func() []string { return environ })
 	e.reading, e.find = true, false
 	a.background(func() {
 		if search {
@@ -180,7 +182,7 @@ func (a *App) readCompose(wtID core.ID) {
 			case down:
 				e.err, e.listed, e.containers = msg, true, nil
 			default:
-				e.err = firstLine(listErr.Error())
+				e.err = said.WhyOr(listErr.Error(), listErr)
 			}
 			if e.again {
 				e.again = false
@@ -263,12 +265,11 @@ func (a *App) composeAction(now time.Time, ev core.ComposeRequested) {
 	if running, ok := e.ops[key]; ok && (op != compose.OpKill || running.op == compose.OpKill) {
 		return
 	}
-	run := &composeOp{op: op}
+	run := &composeOp{op: op, since: now}
 	e.ops[key] = run
 	config := expandPath(a.Files, sp.Path)
-	docker := a.Docker
+	docker := a.composeDockerOf(root, a.userShellEnv)
 	a.background(func() {
-		docker.Environ = a.userShellEnv()
 		var profiles []string
 		if op == compose.OpUp {
 			if cfg, err := spaceconfig.Load(a.Files, config); err == nil {
@@ -307,31 +308,48 @@ func (a *App) composeAction(now time.Time, ev core.ComposeRequested) {
 }
 
 func composeFailure(ev core.ComposeRequested, file compose.File, err error) core.Notice {
-	what := file.Path
+	what := "The services of " + file.Path
 	if ev.Service != "" {
-		what = ev.Service + " · " + file.Path
+		what = ev.Service + " of " + file.Path
 	}
-	lines := strings.Split(strings.TrimSpace(err.Error()), "\n")
-	if len(lines) > composeNoticeLines {
-		lines = lines[len(lines)-composeNoticeLines:]
+	var out string
+	var failed compose.Failed
+	if errors.As(err, &failed) {
+		out, err = failed.Output, failed.Err
 	}
-	for i, l := range lines {
-		if len(l) > 200 {
-			lines[i] = l[:197] + "…"
-		}
-	}
-	return core.Notice{
-		Title:      fmt.Sprintf("docker compose %s failed", ev.Op),
-		Body:       what + "\n" + strings.Join(lines, "\n"),
+	n := core.Notice{
+		Title:      what + " " + composeDidnt(compose.Op(ev.Op)),
 		WorktreeID: ev.WorktreeID,
 		Retry:      core.ComposeAction{WorktreeID: ev.WorktreeID, File: ev.File, Service: ev.Service, Op: ev.Op},
 	}
+	if why := said.Why(out); why != "" {
+		n.Reason, n.ReasonBy = programLine("docker", why), "docker"
+	} else {
+		n.Body = programEnded("docker", err)
+	}
+	if out != "" {
+		n.Progress = &core.NoticeProgress{Output: out}
+	}
+	return n
+}
+
+func composeDidnt(op compose.Op) string {
+	switch op {
+	case compose.OpUp:
+		return "didn't come up"
+	case compose.OpStart:
+		return "didn't start"
+	case compose.OpRestart:
+		return "didn't restart"
+	case compose.OpDown:
+		return "didn't go down"
+	}
+	return "didn't stop"
 }
 
 func (a *App) restartLogs(paneID core.ID) {
-	if s, ok := a.sessions[paneID]; ok {
-		_ = s.close()
-		delete(a.sessions, paneID)
+	if _, ok := a.sessions.lookup(paneID); ok {
+		a.closeSession(paneID)
 		if a.OnOutput != nil {
 			a.OnOutput()
 		}
@@ -348,9 +366,8 @@ func (a *App) followLogsAgain(wtID core.ID, file, service string) {
 			if p.Kind != core.PaneLogs || p.Compose != file || service != "" && p.Service != "" && p.Service != service {
 				continue
 			}
-			if s, ok := a.sessions[p.ID]; ok && s.exited {
-				_ = s.close()
-				delete(a.sessions, p.ID)
+			if s, ok := a.sessions.lookup(p.ID); ok && s.exited {
+				a.closeSession(p.ID)
 				if a.OnOutput != nil {
 					a.OnOutput()
 				}
@@ -376,7 +393,7 @@ func (a *App) setComposeProfiles(now time.Time, ev core.ComposeProfilesRequested
 		err := spaceconfig.SetComposeProfiles(a.Files, config, ev.File, ev.Profiles)
 		a.post(func() {
 			if err != nil {
-				a.apply(a.compose.clock(), core.AddNotice{Notice: core.Notice{Title: "Could not save the compose profiles", Body: err.Error(), SpacePath: ev.Path}})
+				a.apply(a.compose.clock(), core.AddNotice{Notice: core.Notice{Title: "Could not save the compose profiles", Body: spaceWriteWords(a.State.PlaceNameOfPath(config), config, err) + ".", SpacePath: ev.Path}})
 			}
 			a.readCompose(ev.WorktreeID)
 		})
@@ -399,7 +416,7 @@ func (a *App) setComposeHidden(now time.Time, ev core.ComposeHiddenRequested) {
 		err := spaceconfig.SetComposeHidden(a.Files, config, ev.File, ev.Hidden)
 		a.post(func() {
 			if err != nil {
-				a.apply(a.compose.clock(), core.AddNotice{Notice: core.Notice{Title: "Could not save the hidden compose files", Body: err.Error(), SpacePath: ev.Path}})
+				a.apply(a.compose.clock(), core.AddNotice{Notice: core.Notice{Title: "Could not save the hidden compose files", Body: spaceWriteWords(a.State.PlaceNameOfPath(config), config, err) + ".", SpacePath: ev.Path}})
 			}
 			a.readCompose(ev.WorktreeID)
 		})
@@ -415,7 +432,7 @@ func cloneProfiles(m map[string][]string) map[string][]string {
 }
 
 func (a *App) logsCommand(root string, p core.Pane) string {
-	return a.Docker.ShellLine(compose.LogsArgs(root, compose.File{Path: p.Compose, Override: a.composeOverride(p)}, p.Service))
+	return a.composeDockerOf(root, nil).ShellLine(compose.LogsArgs(root, compose.File{Path: p.Compose, Override: a.composeOverride(p)}, p.Service))
 }
 
 func (a *App) composeOverride(p core.Pane) string {

@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -73,6 +74,8 @@ func (u *UI) rowRankOf(pane core.Pane, ag core.Agent, k uiview.SlotKind) int {
 		return 6
 	case uiview.SlotAccountMove:
 		return 3
+	case uiview.SlotRolling:
+		return 6
 	case uiview.SlotMCPAsk, uiview.SlotPR:
 		return 4
 	case uiview.SlotOutbox:
@@ -184,8 +187,14 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 	case len(order) > 0:
 		front, named = order[0], order[1:]
 		v = u.SlotViewOf(gtx, pane, ag, s, front)
+		if w := ag.WaitedWords(); w != "" && front == uiview.SlotSandbox {
+			v.Note = uiview.JoinNonEmpty(" · ", v.Note, w)
+		}
 	default:
 		v = u.RestingView(gtx, pane)
+		if w := ag.WaitedWords(); w != "" {
+			v.Note = uiview.JoinNonEmpty(" · ", v.Note, w)
+		}
 	}
 	for i := range v.Actions {
 		if u.StripButton(v.Strip, v.Actions[i].Id).Clicked(gtx) && v.Actions[i].Off == "" {
@@ -210,13 +219,16 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 		return u.Area("slot:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
 			size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(windowview.SlotHeight))
 			defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-			kit.FillRect(gtx, size, theme.SurfaceRaised)
-			kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Dp(3), size.Y), v.Accent)
+			kit.FillRect(gtx, size, theme.Bg)
+			if v.Accent != theme.BorderLight {
+				kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Dp(3), size.Y), v.Accent)
+			}
 			gtx.Constraints = layout.Exact(size)
 			layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return layout.Inset{Left: theme.Pad + 4, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.rowContent(gtx, pane, ag, s, v, named)
+				left, right := theme.TabLead+12.5, unit.Dp(16)
+				return layout.Inset{Left: left, Right: right}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.rowContent(gtx, pane, ag, s, v, named, home == uiview.PromptPane)
 				})
 			})
 			return layout.Dimensions{Size: size}
@@ -224,15 +236,24 @@ func (u *UI) LayoutSlotIn(gtx layout.Context, pane core.Pane, ag core.Agent, urg
 	}
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(row),
-		layout.Rigid(kit.Hline(theme.Border)),
+		layout.Rigid(kit.Hline(theme.BorderLight)),
 	)
 	s.PanelFrame = u.frameN
 	u.rowPanels(gtx, pane, ag, s, dims.Size.X)
 	return dims
 }
 
-func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiview.PaneSlot, v uiview.SlotView, named []uiview.SlotKind) layout.Dimensions {
-	maxW := gtx.Constraints.Max.X
+func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *uiview.PaneSlot, v uiview.SlotView, named []uiview.SlotKind, bar bool) layout.Dimensions {
+	full := gtx.Constraints.Max.X
+	var fwd op.CallOp
+	var fwdSize image.Point
+	if bar {
+		fwd, fwdSize = u.forwardsItem(gtx, pane, full)
+	}
+	maxW := full
+	if fwdSize.X > 0 {
+		maxW -= fwdSize.X + gtx.Dp(theme.Pad)
+	}
 	type part struct {
 		call op.CallOp
 		size image.Point
@@ -250,7 +271,7 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 		var out []part
 		for i := range v.Actions {
 			a := v.Actions[i]
-			btn := u.StripButton(v.Strip, a.Id)
+			btn := u.For(u.StripButton(v.Strip, a.Id), a.Of)
 			chorded = chorded || a.Chord != "" && a.Off == ""
 			out = append(out, record(maxW, func(gtx layout.Context) layout.Dimensions {
 				label := a.Label
@@ -258,10 +279,19 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 					label += "  " + a.Chord
 				}
 				if a.Off != "" {
-					return u.DisabledButton(gtx, a.Id, a.Label, a.Off)
+					return u.Tipped(gtx, "tooltip:"+a.Id, a.Off, func(gtx layout.Context) layout.Dimensions {
+						return u.GreyedStop(gtx, a.Id, u.Area(a.Id+":disabled", func(gtx layout.Context) layout.Dimensions {
+							return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+								return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), a.Label).Layout)
+							})
+						}))
+					})
 				}
 				draw := func(gtx layout.Context) layout.Dimensions {
-					return u.BusyButton(gtx, btn, a.Id, label, a.Primary, a.Busy)
+					if a.Busy {
+						return u.busyFace(gtx, btn, a.Id, label, a.Primary, kit.ButtonSmall)
+					}
+					return u.SmallButton(gtx, btn, a.Id, label, a.Primary)
 				}
 				if a.Tip == "" || a.Busy {
 					return draw(gtx)
@@ -321,7 +351,7 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 		case v.Loading:
 			return layout.Inset{Right: theme.PadSmall + 2}.Layout(gtx, u.Loader(theme.TextDim, uiview.LoaderRegular))
 		case v.Icon != nil:
-			return layout.Inset{Right: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: 5.5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return kit.SmallIconColour(gtx, v.Icon, theme.IconInline, v.IconInk)
 			})
 		case v.Mark != "":
@@ -465,7 +495,10 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 		}
 		at = place(at, r) + gap
 	}
-	return layout.Dimensions{Size: image.Pt(maxW, h)}
+	if fwdSize.X > 0 {
+		place(full-fwdSize.X, part{fwd, fwdSize})
+	}
+	return layout.Dimensions{Size: image.Pt(full, h)}
 }
 
 func (u *UI) rowPress(gtx layout.Context, v uiview.SlotView, text layout.Widget) layout.Dimensions {
@@ -473,7 +506,7 @@ func (u *UI) rowPress(gtx layout.Context, v uiview.SlotView, text layout.Widget)
 	if v.Opened {
 		chevron = u.icons.Expanded
 	}
-	return v.Press.Layout(gtx, kit.LabelledBox(v.TextID, func(gtx layout.Context) layout.Dimensions {
+	dims := v.Press.Layout(gtx, kit.LabelledBox(v.TextID, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				if held, over := u.Held(v.Press, v.TextID), v.Press.Hovered(); held || over {
@@ -494,6 +527,8 @@ func (u *UI) rowPress(gtx layout.Context, v uiview.SlotView, text layout.Widget)
 			},
 		)
 	}))
+	u.RingAround(gtx, v.Press, dims.Size, gtx.Dp(theme.Radius))
+	return dims
 }
 
 func (u *UI) barMenuButton(gtx layout.Context, s *uiview.PaneSlot, v uiview.SlotView) layout.Dimensions {
@@ -513,7 +548,7 @@ func (u *UI) slotName(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uivie
 			one, many = core.OutboxNoun(u.state.Concierge.Outbox)
 			return kit.Plural(len(u.state.Concierge.Outbox), one+" queued", many+" queued"), false
 		}
-		if u.AgentExited(ag) {
+		if u.AgentExited(ag) || uiview.NotTyped(pane) {
 			return kit.Plural(len(ag.Outbox), one+" not typed", many+" not typed"), true
 		}
 		return kit.Plural(len(ag.Outbox), one+" queued", many+" queued"), false
@@ -525,6 +560,11 @@ func (u *UI) slotName(pane core.Pane, ag core.Agent, s *uiview.PaneSlot, k uivie
 		}
 		return "Restarts when its turn ends", false
 	case uiview.SlotSandbox:
+		if _, wt, _, ok := u.state.Pane(pane.ID); ok && wt.RemEnv != "" {
+			if h, ok := u.state.RemEnv(wt.RemEnv); ok {
+				return core.RemEnvAgentWords(h), false
+			}
+		}
 		name, amber, _ := uiview.SandboxName(pane, &s.Run)
 		first, _, _ := strings.Cut(name, " · ")
 		return first, amber
@@ -715,7 +755,7 @@ func (u *UI) rowPanelBody(gtx layout.Context, v uiview.SlotView) layout.Dimensio
 		children = append(children, kit.Vspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			items := make([]uiview.FlowItem, 0, len(buttons))
 			for _, a := range buttons {
-				btn := u.StripButton(v.Strip, a.Id)
+				btn := u.For(u.StripButton(v.Strip, a.Id), a.Of)
 				items = append(items, uiview.FlowItem{End: true, W: func(gtx layout.Context) layout.Dimensions {
 					draw := func(gtx layout.Context) layout.Dimensions {
 						return u.BusyButton(gtx, btn, a.Id, a.Label, a.Primary, a.Busy)

@@ -77,7 +77,7 @@ func Revert(fsys files.FS, ctx context.Context, r git.Repo, dir, path string, bl
 	}
 	patch := revertPatch(d, chosen)
 	full := filepath.Join(dir, d.Path)
-	if _, err := fsys.Stat(full); os.IsNotExist(err) {
+	if _, err := fsys.Stat(full); errors.Is(err, fs.ErrNotExist) {
 		if err := fsys.WriteFile(full, nil, 0o644); err != nil {
 			return err
 		}
@@ -87,7 +87,7 @@ func Revert(fsys files.FS, ctx context.Context, r git.Repo, dir, path string, bl
 		if errors.As(err, &stale) {
 			return ErrStale
 		}
-		return fmt.Errorf("git apply -R %s: %w", path, err)
+		return err
 	}
 	return nil
 }
@@ -298,7 +298,10 @@ func headLacks(ctx context.Context, r git.Changes, path string) bool {
 }
 
 func (s FileSnap) putBackIfGone(fsys files.FS, dir string) error {
-	full := filepath.Join(dir, filepath.FromSlash(s.Path))
+	full, err := git.JoinInside(dir, s.Path)
+	if err != nil {
+		return err
+	}
 	if _, err := fsys.Lstat(full); !s.Existed || !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -338,7 +341,10 @@ func UndoRollback(fsys files.FS, ctx context.Context, r git.Repo, dir string, rb
 }
 
 func (s FileSnap) Restore(fsys files.FS, dir string) (changed bool, err error) {
-	full := filepath.Join(dir, filepath.FromSlash(s.Path))
+	full, err := git.JoinInside(dir, s.Path)
+	if err != nil {
+		return false, err
+	}
 	cur, _, link, ok := onDisk(fsys, full)
 	if !ok || !s.asLeft(cur, link) {
 		return true, nil

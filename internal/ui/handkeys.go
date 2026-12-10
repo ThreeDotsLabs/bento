@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"cmp"
+
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -44,9 +46,12 @@ func (u *UI) commitGitKey(a keymap.Action, wt core.Worktree) {
 
 func (u *UI) MoveToAccountItem(ag core.Agent) menus.MenuItem {
 	item := menus.MenuItem{Id: "agent-move-account", Label: "Move to Account…", Hint: u.Hint(keymap.MoveToAccount), Of: keymap.MoveToAccount}
-	if len(u.state.SwitchAccounts(ag.PaneID)) < 2 {
+	if !u.state.CanMoveAccount(ag.PaneID) {
 		kind := u.state.AgentTypeName(core.AgentKindOfName(ag.Name))
 		item.Disabled, item.Line = true, "No other "+kind+" account: add one in Settings › Accounts"
+		if u.state.OpencodePane(ag.PaneID) {
+			item.Line = "No other key for its models: add one in Settings › Accounts"
+		}
 		return item
 	}
 	item.Action = func() {
@@ -76,35 +81,41 @@ func (u *UI) removeWhenMergedKey(sp core.Space, wt core.Worktree) {
 }
 
 func (u *UI) updateKey(a keymap.Action, sp core.Space, wt core.Worktree) {
-	byKey := map[keymap.Action]struct{ id, sel, name, why string }{
-		keymap.UpdatePull:   {"fresh-pull", "selection-pull", "Pull (fast-forward only)", wt.DisplayName() + " is not the base's own checkout: Rebase or Merge bring the base into it"},
-		keymap.UpdateRebase: {"fresh-rebase", "selection-rebase", "Rebase", wt.DisplayName() + " is the base's own checkout: Pull updates it"},
-		keymap.UpdateMerge:  {"fresh-merge", "selection-merge", "Merge", wt.DisplayName() + " is the base's own checkout: Pull updates it"},
-		keymap.PullBranch:   {"fresh-pull-branch", "", "Pull origin/" + wt.Branch, wt.DisplayName() + " has no branch of its own to pull: Update from Main › Pull updates the base's checkout"},
-		keymap.FetchMain:    {"fresh-fetch", "", "Fetch", "bento reads no freshness for this window"},
-	}[a]
-	if sel := u.SelectedWorktrees(); len(sel) > 0 && byKey.sel != "" {
-		item, ok := u.SelectionUpdateItem(sel)
-		if !ok {
-			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: byKey.name, Body: "bento reads no freshness for this window"}})
-			return
-		}
-		why := "None of the selected worktrees takes it"
-		if item.Disabled && item.Hint != "" {
-			why = "Nothing to update: " + item.Hint
-		}
-		u.pressEntry(item.Sub, byKey.sel, byKey.name, why)
+	if a == keymap.Update {
+		u.updateRowKey(sp, wt)
 		return
 	}
+	fb, _ := u.FreshnessOf(wt.ID)
+	byKey := map[keymap.Action]struct{ id, name, why string }{
+		keymap.PullBranch:    {"fresh-pull-branch", "Pull origin/" + wt.Branch, wt.DisplayName() + " has no branch of its own to pull: " + u.UpdateRow(sp, wt).Label + " updates the base's checkout"},
+		keymap.MergeIntoBase: {"fresh-ff-base", "Merge into " + cmp.Or(fb.Base, "main"), wt.DisplayName() + " is the base's own checkout: there is no other branch to merge into it"},
+		keymap.FetchMain:     {"fresh-fetch", "Fetch", "bento reads no freshness for this window"},
+	}[a]
 	items := u.freshMenuItems(sp, wt)
 	if it, ok := menus.Find(items, byKey.id); ok && it.Disabled {
-		switch {
-		case u.AgentWorking(wt.ID):
-			byKey.why = "An agent is working in " + wt.DisplayName() + ": the files would change under it"
-		case it.Line != "":
-			word, _ := u.SpaceAgent(sp)
-			byKey.why = it.Line + ". " + labelMergeAgent(word) + " or " + labelRebaseAgent(word) + " in the same menu can"
+		remEnvWhy := ""
+		if a == keymap.MergeIntoBase {
+			_, remEnvWhy, _ = u.state.BaseCheckoutFor(sp, wt, cmp.Or(fb.Base, "main"))
 		}
+		byKey.why = cmp.Or(remEnvWhy, it.Line, byKey.why)
 	}
 	u.pressEntry(items, byKey.id, byKey.name, byKey.why)
+}
+
+func (u *UI) updateRowKey(sp core.Space, wt core.Worktree) {
+	if sel := u.SelectedWorktrees(); len(sel) > 0 {
+		item, ok := u.SelectionUpdateItem(sel)
+		if !ok {
+			u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Update from Main", Body: "bento reads no freshness for this window"}})
+			return
+		}
+		u.pressEntry([]menus.MenuItem{item}, item.Id, item.Label, "Nothing to update: "+item.Hint)
+		return
+	}
+	if u.fresh == nil {
+		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "Update from Main", Body: "bento reads no freshness for this window"}})
+		return
+	}
+	item := u.updateItem(sp, wt)
+	u.pressEntry([]menus.MenuItem{item}, item.Id, item.Label, item.Line)
 }

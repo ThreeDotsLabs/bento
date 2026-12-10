@@ -1,7 +1,6 @@
 package core
 
 import (
-	"slices"
 	"strings"
 	"time"
 )
@@ -120,34 +119,6 @@ func (s *State) agentUsed(account ID, lim UsageLimit, agentID ID, percent float6
 		return
 	}
 	series.Slots = append(series.Slots, UsageSlot{Slot: slot, Percent: percent})
-}
-
-func (s *State) agentGaveBack(account ID, lim UsageLimit, agentID ID, percent float64) {
-	if agentID == "" || percent <= 0 || !lim.Weekly() {
-		return
-	}
-	series := s.latelyOf(agentID, account, lim.Key())
-	if series == nil {
-		return
-	}
-	var counted float64
-	w := s.While
-	for i := len(series.Slots) - 1; i >= 0 && percent > 0; i-- {
-		sl := &series.Slots[i]
-		took := min(sl.Percent, percent)
-		sl.Percent -= took
-		percent -= took
-		if w != nil && sl.Slot >= slotOf(w.Started) && slotTime(sl.Slot).Before(w.Until) {
-			counted += took
-		}
-	}
-	series.Slots = slices.DeleteFunc(series.Slots, func(sl UsageSlot) bool { return sl.Percent <= 0 })
-	if counted <= 0 || s.Unlimited(agentID) {
-		return
-	}
-	if c := w.count(account, lim.Key()); c != nil {
-		c.Used = max(0, c.Used-counted)
-	}
 }
 
 func (s *State) latelyOf(agentID, account ID, limitKey string) *UsageLately {
@@ -315,20 +286,18 @@ func (s *State) CanBudget(agentID ID) (ok bool, why string) {
 	return s.canBudgetOn(ag, acc, has)
 }
 
-func (s *State) CanBudgetNew(spaceID ID, kind AgentKind) (ok bool, why string) {
-	sp, found := s.Space(spaceID)
-	if !found {
+func (s *State) CanBudgetNew(spaceID ID, kind AgentKind, remEnv ID) (ok bool, why string) {
+	if _, found := s.Space(spaceID); !found {
 		return false, ""
+	}
+	if why := s.PlaceIn(remEnv).CountsUseWhy(); why != "" {
+		return false, why
 	}
 	acc, _, has := s.SpaceAccount(spaceID, kind)
 	if !has {
 		acc, has = s.DefaultAccount(kind)
 	}
 	if !has {
-		return false, BudgetWhyOwnSignIn
-	}
-	own := acc.Way == WayTerminal && acc.OwnSignIn && kind.Name() == AgentClaude.Name()
-	if own && !sp.Sandbox.On() {
 		return false, BudgetWhyOwnSignIn
 	}
 	if acc.Kind != AccountPlan {
@@ -352,7 +321,4 @@ func (s *State) canHold(ag *Agent) bool {
 	return ok && s.canHoldOn(ag, acc)
 }
 
-func (s *State) canHoldOn(ag *Agent, acc Account) bool {
-	own := acc.Way == WayTerminal && acc.OwnSignIn && AgentKindOfName(ag.Name) == AgentClaude
-	return !own || s.RunsSandboxed(ag.PaneID)
-}
+func (s *State) canHoldOn(ag *Agent, acc Account) bool { return true }

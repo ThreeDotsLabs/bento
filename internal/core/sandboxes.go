@@ -30,7 +30,7 @@ func (a *applier) openSandboxes(c OpenSandboxes) error {
 	}
 	t := sandboxesTabOf(wt)
 	if t == nil {
-		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: SandboxesTabTitle}, PaneSandboxes, "", "")
+		a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: SandboxesTabTitle}, PaneSandboxes, "", "")
 		t = sandboxesTabOf(wt)
 		if c.SpaceID == "" {
 			c.SpaceID = sp.ID

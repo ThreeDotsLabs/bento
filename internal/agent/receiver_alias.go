@@ -16,6 +16,22 @@ func (r *Receiver) SetMCPConfig(handler func(core.ID, http.ResponseWriter, *http
 	r.mcpConfig = handler
 }
 
+const MCPSandboxPath = "/mcp-sandbox"
+
+type SandboxServers struct {
+	Servers map[string]json.RawMessage `json:"servers"`
+}
+
+type SandboxProxied struct {
+	Servers map[string]any `json:"servers"`
+}
+
+func (r *Receiver) SetMCPSandbox(handler func(core.ID, http.ResponseWriter, *http.Request)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.mcpSandbox = handler
+}
+
 func (r *Receiver) CurrentHook(pane core.ID, hookURL string) bool {
 	u, err := url.Parse(hookURL)
 	if err != nil {
@@ -49,6 +65,12 @@ func (r *Receiver) SetMCPAliases(pane core.ID, aliases map[string]string) {
 		r.aliases = map[core.ID]map[string]string{}
 	}
 	r.aliases[pane] = maps.Clone(aliases)
+}
+
+func (r *Receiver) MCPAliasesOf(pane core.ID) map[string]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.aliases[pane])
 }
 
 func (r *Receiver) originalMCPPayload(pane core.ID, payload []byte) []byte {

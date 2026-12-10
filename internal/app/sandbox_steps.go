@@ -27,59 +27,118 @@ const (
 	stepGit       = "Git"
 )
 
+const (
+	stepMacFacts       = "Mac facts"
+	stepGitIdentity    = "Git identity"
+	stepMCPPlan        = "MCP plan"
+	stepAgentHome      = "Agent home"
+	stepSandboxFolders = "Sandbox folders"
+	stepCacheFacts     = "Caches"
+	stepPlantedLinks   = "Planted links"
+)
+
+func (s *sandboxStart) linuxProgram() string {
+	return linuxProgramStep(s.sb, s.kind, s.agentKind())
+}
+
+func linuxProgramStep(sb core.Sandbox, kind string, agentKind core.AgentKind) string {
+	if kind == sandbox.KindAgent {
+		switch k := agentKind; {
+		case k == core.AgentCodex:
+			return stepCodex
+		case k == core.AgentOpencode:
+			return stepOpencode
+		case !sandbox.ClaudeAgent(k):
+			return ""
+		}
+	}
+	if sb.Image.OwnClaude {
+		return ""
+	}
+	return stepClaude
+}
+
 func (a *App) stepsFor(s *sandboxStart) []core.StartStep {
-	var names []string
-	if s.sb.Type == core.SandboxVM {
-		names = append(names, stepVM)
-	}
-	if s.sb.Type != core.SandboxMac {
-		names = append(names, stepGit)
-	}
-	if len(sandbox.Ungranted(s.sb, s.sp, "", core.SandboxSettings{})) > 0 {
-		names = append(names, stepApprovals)
-	}
-	services := s.kind == sandbox.KindAgent && len(s.sb.Services) > 0
-	if s.sb.Type == core.SandboxMac {
-		if services {
-			names = append(names, stepServices)
-		}
-		if len(s.sb.Toolchains) > 0 {
-			names = append(names, stepTools)
-		}
-		names = append(names, stepProfile)
-	} else {
-		names = append(names, stepImage)
-		if len(s.sb.Toolchains) > 0 {
-			names = append(names, stepTools)
-		}
-		if services {
-			names = append(names, stepServices)
-		}
-		if s.kind == sandbox.KindAgent && s.agentKind() == core.AgentCodex {
-			names = append(names, stepCodex)
-		} else if !s.sb.Image.OwnClaude {
-			names = append(names, stepClaude)
-		}
-		names = append(names, stepVolumes, stepContainer)
-	}
+	ungranted := len(sandbox.Ungranted(s.sb, s.sp, "", core.SandboxSettings{})) > 0
+	names := startStepNames(s.sb, s.kind, s.agentKind(), ungranted)
 	var starts []perf.StartTrace
 	if st := a.perfStore(); st != nil {
 		starts = st.Starts()
 	}
-	typical := typicalSteps(starts, s.sp.Name, s.kind, names)
+	times := typicalSteps(startsIn(starts, ""), s.sp.Name, s.kind, names, a.now())
 	steps := make([]core.StartStep, len(names))
 	for i, n := range names {
-		steps[i] = core.StartStep{Name: n, Typical: typical[n]}
+		steps[i] = core.StartStep{Name: n, Typical: times[n].usual, Forecast: times[n].forecast}
 	}
 	return steps
 }
 
-func typicalSteps(starts []perf.StartTrace, space, kind string, names []string) map[string]time.Duration {
-	const keep = 5
-	took := map[string][]time.Duration{}
+func startStepNames(sb core.Sandbox, kind string, agentKind core.AgentKind, ungranted bool) []string {
+	var names []string
+	if sb.Type == core.SandboxVM {
+		names = append(names, stepVM)
+	}
+	if sb.Type != core.SandboxMac {
+		names = append(names, stepGit)
+	}
+	if ungranted {
+		names = append(names, stepApprovals)
+	}
+	services := kind == sandbox.KindAgent && len(sb.Services) > 0
+	if sb.Type == core.SandboxMac {
+		if services {
+			names = append(names, stepServices)
+		}
+		if len(sb.Toolchains) > 0 {
+			names = append(names, stepTools)
+		}
+		return append(names, stepProfile)
+	}
+	names = append(names, stepImage)
+	if len(sb.Toolchains) > 0 {
+		names = append(names, stepTools)
+	}
+	if services {
+		names = append(names, stepServices)
+	}
+	if step := linuxProgramStep(sb, kind, agentKind); step != "" {
+		names = append(names, step)
+	}
+	return append(names, stepVolumes, stepContainer)
+}
+
+type stepTime struct{ usual, forecast time.Duration }
+
+type stepRun struct {
+	took time.Duration
+	end  time.Time
+}
+
+func timesOf(runs []stepRun, now time.Time) stepTime {
+	runs = runs[:min(len(runs), waitsKept)]
+	took := func(rs []stepRun) []time.Duration {
+		out := make([]time.Duration, len(rs))
+		for i, r := range rs {
+			out[i] = r.took
+		}
+		return out
+	}
+	t := stepTime{usual: middle(took(runs))}
+	t.forecast = t.usual
+	if len(runs) >= perf.ForecastRuns {
+		recent := runs[:perf.ForecastRuns]
+		if !slices.ContainsFunc(recent, func(r stepRun) bool { return now.Sub(r.end) > perf.ForecastWithin }) {
+			t.forecast = middle(took(recent))
+		}
+	}
+	return t
+}
+
+func typicalSteps(starts []perf.StartTrace, space, kind string, names []string, now time.Time) map[string]stepTime {
+	took := map[string][]stepRun{}
 	seen := 0
 	for _, t := range starts {
-		if seen == keep {
+		if seen == waitsKept {
 			break
 		}
 		if t.Space != space || t.Kind != kind || t.End.IsZero() || t.Err != "" {
@@ -103,13 +162,12 @@ func typicalSteps(starts []perf.StartTrace, space, kind string, names []string) 
 			}
 		}
 		for n, d := range sums {
-			took[n] = append(took[n], d)
+			took[n] = append(took[n], stepRun{took: d, end: t.End})
 		}
 	}
-	out := map[string]time.Duration{}
-	for n, ds := range took {
-		slices.Sort(ds)
-		out[n] = ds[len(ds)/2]
+	out := map[string]stepTime{}
+	for n, runs := range took {
+		out[n] = timesOf(runs, now)
 	}
 	return out
 }
@@ -205,7 +263,7 @@ func (a *App) startContext(pane core.ID) context.Context {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.sbx.cancels[pane] = cancel
-	return ctx
+	return perf.WithCallBy(ctx, perf.CallBy{Start: true})
 }
 
 func (a *App) endStartContext(pane core.ID) {
@@ -221,6 +279,10 @@ func (a *App) cancelStart(now time.Time, pane core.ID) {
 	}
 	a.sbx.gen[pane]++
 	a.endStartContext(pane)
+	a.endSignInWait(pane)
+	if run := a.RemEnvs.run; run != nil {
+		run.waits.cancel(pane)
+	}
 	delete(a.sbx.starting, pane)
 	a.abandonStart(pane, "cancelled")
 	a.giveBackTask(pane, "start it again: its start was cancelled")
@@ -229,5 +291,13 @@ func (a *App) cancelStart(now time.Time, pane core.ID) {
 		ps.Steps = slices.Clone(ps.Steps)
 		endStep(&ps, now, core.StepFailed)
 		a.apply(now, core.SetPaneSandbox{PaneID: pane, Sandbox: ps})
+	}
+}
+
+func stepDetail(p *core.PaneSandbox, name, detail string) {
+	for i := range p.Steps {
+		if p.Steps[i].Name == name {
+			p.Steps[i].Detail = detail
+		}
 	}
 }

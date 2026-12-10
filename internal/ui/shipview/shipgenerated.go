@@ -18,6 +18,7 @@ type shipGenWidgets struct {
 	regen, stop, keep, keepNo, keepYes widget.Clickable
 	asking                             bool
 	keepSheet                          asksheet.Sheet
+	out                                uiview.OutputState
 }
 
 func (st *ShipState) gen(i int) *shipGenWidgets {
@@ -53,7 +54,7 @@ func regenSentence(command string, r core.RegenResult) string {
 		if r.Where != "" {
 			s += " " + r.Where
 		}
-		return s + ": " + r.Err
+		return s + ". " + r.Err
 	}
 	var parts []string
 	if len(r.Differ) > 0 {
@@ -176,15 +177,15 @@ func (u *ShipView) shipGeneratedBlock(gtx layout.Context, c *ShipCtx, i int, l c
 			ink = theme.Batch
 		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lb := u.Label(theme.FontUI, theme.TextSizeSmall, ink, sentence)
-			lb.MaxLines = 3
-			return layout.Inset{Top: 2}.Layout(gtx, u.Area(id+":regen", lb.Layout))
+			return layout.Inset{Top: 2}.Layout(gtx, u.Area(id+":regen", u.Said(theme.TextSizeSmall, ink, sentence, id+":regen-said", 3)))
 		}))
 		if run.Err != "" && run.Output != "" {
+			o := uiview.Output{Text: run.Output, Failed: true, Ended: true,
+				Open: &core.OpenOutputTab{Name: "Regenerate with " + l.Command, Text: run.Output}}
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				lb := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, run.Output)
-				lb.MaxLines = 4
-				return layout.Inset{Top: 2}.Layout(gtx, u.Area(id+":output", lb.Layout))
+				return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.OutputBox(gtx, id+":output", o, &w.out)
+				})
 			}))
 		}
 	}
@@ -222,6 +223,12 @@ func (u *ShipView) shipGeneratedBlock(gtx layout.Context, c *ShipCtx, i int, l c
 					}),
 				)
 			})
+		}))
+	}
+	if run.Running && !run.Asking && !w.asking {
+		load := kit.Load{What: "bento is running " + l.Command + " in a copy of the worktree", Op: "generated/" + l.Command}
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.LoadLine(gtx, id+":wait", load)
 		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)

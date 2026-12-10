@@ -2,20 +2,31 @@ package app
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 )
 
+const maxSearchRuns = 4
+
 type searchRun struct {
-	id      int
-	cancel  context.CancelFunc
-	matches []grep.Match
-	stats   grep.Stats
-	running bool
-	err     string
+	id       int
+	ctx      context.Context
+	cancel   context.CancelFunc
+	q        grep.Query
+	overlays map[core.ID]map[string]string
+	matches  []grep.Match
+	stats    grep.Stats
+	err      string
+	notes    []grep.Note
+	jobs     int
+	waiting  []core.ID
 }
+
+func (r *searchRun) running() bool { return r.err == "" && (r.jobs > 0 || len(r.waiting) > 0) }
 
 type searches struct {
 	mu   sync.Mutex
@@ -23,114 +34,203 @@ type searches struct {
 	last int
 }
 
-func (a *App) StartSearch(wts []core.ID, q grep.Query, overlay map[string]string) int {
+func (a *App) StartSearch(wts []core.ID, q grep.Query, overlays map[core.ID]map[string]string) int {
 	a.searches.mu.Lock()
-	for _, r := range a.searches.runs {
-		if r.running {
-			r.cancel()
-		}
-	}
 	a.searches.last++
 	id := a.searches.last
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &searchRun{id: id, cancel: cancel, running: true}
+	run := &searchRun{id: id, ctx: ctx, cancel: cancel, q: q, overlays: overlays}
 	if a.searches.runs == nil {
 		a.searches.runs = map[int]*searchRun{}
 	}
-	for k := range a.searches.runs {
-		delete(a.searches.runs, k)
-	}
 	a.searches.runs[id] = run
+	a.dropOldSearches()
 	a.searches.mu.Unlock()
 
-	type target struct {
-		wt    core.ID
-		root  string
-		paths []string
-		name  string
-	}
-	var targets []target
 	for _, wt := range wts {
+		note := grep.Note{Worktree: string(wt), Name: string(wt)}
+		if _, w, ok := a.worktreeOf(wt); ok {
+			note.Name = w.DisplayName()
+		}
 		root, ok := a.worktreeDir(wt)
 		if !ok {
+			note.Failed = "it was removed"
+			a.searches.mu.Lock()
+			run.notes = append(run.notes, note)
+			a.searches.mu.Unlock()
 			continue
 		}
 		paths, _, listed := a.FileList(wt)
-		if !listed {
+		listErr := a.FileListError(wt)
+		a.searches.mu.Lock()
+		switch {
+		case listed:
+			run.notes = append(run.notes, note)
+			a.searches.mu.Unlock()
+			a.searchWorktree(run, wt, root, paths)
+			continue
+		case listErr != "":
+			note.Failed = listErr
+		default:
+			note.Waiting = true
+			run.waiting = append(run.waiting, wt)
+		}
+		run.notes = append(run.notes, note)
+		a.searches.mu.Unlock()
+	}
+	return id
+}
+
+func (a *App) dropOldSearches() {
+	for len(a.searches.runs) > maxSearchRuns {
+		oldest := -1
+		for k := range a.searches.runs {
+			if oldest < 0 || k < oldest {
+				oldest = k
+			}
+		}
+		a.searches.runs[oldest].cancel()
+		delete(a.searches.runs, oldest)
+	}
+}
+
+func (a *App) listedForSearch(wt core.ID, err error) {
+	type start struct {
+		run   *searchRun
+		root  string
+		paths []string
+	}
+	var starts []start
+	a.searches.mu.Lock()
+	for _, r := range a.searches.runs {
+		i := slices.Index(r.waiting, wt)
+		if i < 0 {
 			continue
 		}
-		name := ""
-		if len(wts) > 1 {
-			if _, w, ok := a.worktreeOf(wt); ok {
-				name = w.DisplayName()
-			}
+		r.waiting = slices.Delete(r.waiting, i, i+1)
+		n := r.noteOf(wt)
+		n.Waiting = false
+		if err != nil {
+			n.Failed = err.Error()
+			continue
 		}
-		targets = append(targets, target{wt, root, paths, name})
+		root, ok := a.worktreeDir(wt)
+		if !ok {
+			n.Failed = "it was removed"
+			continue
+		}
+		starts = append(starts, start{run: r, root: root})
 	}
+	a.searches.mu.Unlock()
+	if len(starts) == 0 {
+		return
+	}
+	paths, _, listed := a.FileList(wt)
+	for _, s := range starts {
+		if !listed {
+			a.searches.mu.Lock()
+			s.run.noteOf(wt).Failed = "its files could not be listed"
+			a.searches.mu.Unlock()
+			continue
+		}
+		a.searchWorktree(s.run, wt, s.root, paths)
+	}
+}
+
+func (r *searchRun) noteOf(wt core.ID) *grep.Note {
+	for i := range r.notes {
+		if r.notes[i].Worktree == string(wt) {
+			return &r.notes[i]
+		}
+	}
+	r.notes = append(r.notes, grep.Note{Worktree: string(wt), Name: string(wt)})
+	return &r.notes[len(r.notes)-1]
+}
+
+func (a *App) searchWorktree(run *searchRun, wt core.ID, root string, paths []string) {
+	ignored := a.IgnoredFiles(wt)
+	a.searches.mu.Lock()
+	run.jobs++
+	ov := grep.Overlay{}
+	for p, text := range run.overlays[wt] {
+		ov[p] = text
+	}
+	q, ctx := run.q, run.ctx
+	a.searches.mu.Unlock()
 	a.background(func() {
-		var total grep.Stats
-		errMsg := ""
-		for _, t := range targets {
-			if ctx.Err() != nil {
-				break
-			}
-			ov := grep.Overlay{}
-			for p, text := range overlay {
-				ov[p] = text
-			}
-			prefix := ""
-			if t.name != "" {
-				prefix = t.name + "/"
-			}
-			stats, err := grep.Search(a.Files, ctx, t.root, t.paths, q, ov, func(batch []grep.Match, _ grep.Stats) {
+		missing, ignoredDirs := foldersAbsent(paths, ignored, q.Dirs)
+		var stats grep.Stats
+		var err error
+		if len(q.Dirs) == 0 || len(missing)+len(ignoredDirs) < len(q.Dirs) {
+			stats, err = grep.Search(a.Files, ctx, root, paths, q, ov, func(batch []grep.Match, _ grep.Stats) {
 				out := make([]grep.Match, len(batch))
 				for i, m := range batch {
-					m.Path = prefix + m.Path
+					m.Worktree = string(wt)
 					out[i] = m
 				}
 				a.post(func() {
 					a.searches.mu.Lock()
-					if r, ok := a.searches.runs[id]; ok {
-						r.matches = append(r.matches, out...)
-					}
+					run.matches = append(run.matches, out...)
 					a.searches.mu.Unlock()
 				})
 			})
-			if err != nil && ctx.Err() == nil {
-				errMsg = err.Error()
-				break
-			}
-			total.Files += stats.Files
-			total.Matches += stats.Matches
-			total.Scanned += stats.Scanned
-			total.TooLarge += stats.TooLarge
-			total.Truncated = total.Truncated || stats.Truncated
 		}
 		a.post(func() {
 			a.searches.mu.Lock()
-			if r, ok := a.searches.runs[id]; ok {
-				r.running, r.stats, r.err = false, total, errMsg
+			defer a.searches.mu.Unlock()
+			run.jobs--
+			if err != nil && ctx.Err() == nil && run.err == "" {
+				run.err = err.Error()
 			}
-			a.searches.mu.Unlock()
+			n := run.noteOf(wt)
+			n.Missing, n.Ignored, n.TooLarge = missing, ignoredDirs, stats.TooLarge
+			run.stats.Files += stats.Files
+			run.stats.Matches += stats.Matches
+			run.stats.Scanned += stats.Scanned
+			run.stats.TooLarge += stats.TooLarge
+			run.stats.Truncated = run.stats.Truncated || stats.Truncated
 		})
 	})
-	return id
 }
 
-func (a *App) SearchResults(id int) (matches []grep.Match, stats grep.Stats, running bool, errMsg string) {
+func foldersAbsent(paths, ignored, dirs []string) (missing, ignoredDirs []string) {
+	for _, d := range dirs {
+		d = strings.Trim(d, "/")
+		if d == "" || d == "." {
+			continue
+		}
+		prefix := d + "/"
+		i, _ := slices.BinarySearch(paths, prefix)
+		if i < len(paths) && strings.HasPrefix(paths[i], prefix) {
+			continue
+		}
+		if slices.ContainsFunc(ignored, func(ig string) bool {
+			ig = strings.TrimSuffix(ig, "/")
+			return ig == d || strings.HasPrefix(d, ig+"/")
+		}) {
+			ignoredDirs = append(ignoredDirs, d)
+			continue
+		}
+		missing = append(missing, d)
+	}
+	return missing, ignoredDirs
+}
+
+func (a *App) SearchRun(id int) grep.Run {
 	a.searches.mu.Lock()
 	defer a.searches.mu.Unlock()
 	r, ok := a.searches.runs[id]
 	if !ok {
-		return nil, grep.Stats{}, false, ""
+		return grep.Run{}
 	}
-	return r.matches, r.stats, r.running, r.err
+	return grep.Run{Matches: r.matches, Stats: r.stats, Running: r.running(), Err: r.err, Notes: slices.Clone(r.notes)}
 }
 
 func (a *App) CancelSearch(id int) {
 	a.searches.mu.Lock()
 	defer a.searches.mu.Unlock()
-	if r, ok := a.searches.runs[id]; ok && r.running {
+	if r, ok := a.searches.runs[id]; ok {
 		r.cancel()
+		delete(a.searches.runs, id)
 	}
 }

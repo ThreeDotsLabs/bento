@@ -2,9 +2,11 @@ package app
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
@@ -13,11 +15,12 @@ const ShellTitleMax = 20
 
 func (a *App) tickShellTitles(now time.Time) {
 	fixed := a.State.Settings.FixedShellTitles
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.agent {
 			continue
 		}
 		if s.exited {
+			s.frontAgent = ""
 			a.followShellRun(now, id, s, nil)
 			continue
 		}
@@ -39,6 +42,8 @@ func (a *App) tickShellTitles(now time.Time) {
 		a.followTypedOpencode(now, id, s, argv)
 		a.tickShellPushes(now, id, s, argv)
 		a.followShellRun(now, id, s, argv)
+		a.tellShellFront(now, id, s, argv)
+		s.frontAgent = typedAgentOf(argv)
 		if ag, attached := a.State.AgentForPane(id); attached && (ag.Name == core.AgentCodex.Name() || ag.Name == core.AgentOpencode.Name()) {
 			continue
 		}
@@ -90,6 +95,16 @@ func shellTitle(argv []string) string {
 		return string(title)
 	}
 	return strings.TrimRight(string(title[:ShellTitleMax-1]), " ") + "…"
+}
+
+func typedAgentOf(argv []string) core.AgentKind {
+	if typedHelperInFront(argv) {
+		argv = argv[2:]
+	}
+	if len(argv) == 0 || !slices.Contains(agent.TypedAgents, filepath.Base(argv[0])) {
+		return ""
+	}
+	return core.AgentKindOfName(filepath.Base(argv[0]))
 }
 
 func shellName(fsys files.FS) string {

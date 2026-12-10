@@ -2,7 +2,6 @@ package app
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strconv"
@@ -29,7 +28,9 @@ func (t tempTrash) Trash(p string) (string, error) {
 	return to, fsys.Rename(p, to)
 }
 
-func (a *App) trasher() Trasher {
+func (a *App) trasher() Trasher { return a.placeTrasher() }
+
+func (a *App) macTrasher() Trasher {
 	if a.Trash != nil {
 		return a.Trash
 	}
@@ -49,10 +50,11 @@ func (a *App) deleteTreeFiles(ev core.TreeDeleteRequested) {
 		}
 		var done []core.TrashedFile
 		var err error
+		var failed string
 		for _, p := range ev.Paths {
 			var to string
 			if to, err = tr.Trash(filepath.Join(root, filepath.FromSlash(p))); err != nil {
-				err = fmt.Errorf("%s: %w", p, err)
+				failed = p
 				break
 			}
 			done = append(done, core.TrashedFile{Path: p, Trashed: to})
@@ -60,7 +62,7 @@ func (a *App) deleteTreeFiles(ev core.TreeDeleteRequested) {
 		a.post(func() {
 			now := a.now()
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Delete failed", Body: err.Error()}})
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not move " + failed + " to the Trash", Body: errWords(pathless(err))}})
 			}
 			a.apply(now, core.TreeFilesDeleted{WorktreeID: ev.WorktreeID, Files: done})
 			a.refreshFileList(wt.ID)
@@ -81,15 +83,15 @@ func (a *App) restoreDeleted(ev core.RestoreRequested) {
 		for _, f := range ev.Files {
 			to := filepath.Join(root, filepath.FromSlash(f.Path))
 			if _, err := a.Files.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
-				errs = append(errs, fmt.Errorf("%s: the name is taken again; it stays in the Trash", f.Path))
+				errs = append(errs, errors.New(f.Path+"'s name is taken again: it stays in the Trash."))
 				continue
 			}
 			if err := a.Files.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-				errs = append(errs, err)
+				errs = append(errs, errors.New(f.Path+" could not come back from the Trash. "+errWords(pathless(err))))
 				continue
 			}
-			if err := a.Files.Rename(f.Trashed, to); err != nil {
-				errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
+			if err := a.placeTrasher().Restore(f.Trashed, to); err != nil {
+				errs = append(errs, errors.New(f.Path+" could not come back from the Trash. "+errWords(pathless(err))))
 				continue
 			}
 			back = append(back, f.Path)
@@ -107,7 +109,11 @@ func (a *App) restoreDeleted(ev core.RestoreRequested) {
 		a.post(func() {
 			now := a.now()
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Undo delete failed", Body: err.Error()}})
+				var lines []string
+				for _, e := range errs {
+					lines = append(lines, errSentence(e))
+				}
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Undo delete failed", Body: strings.Join(lines, "\n")}})
 			}
 			a.apply(now, core.FilesRestored{WorktreeID: ev.WorktreeID, Back: back, Reopen: reopen})
 			a.refreshFileList(wt.ID)

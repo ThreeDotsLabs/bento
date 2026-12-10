@@ -20,6 +20,7 @@ import (
 )
 
 type NewSpaceDraft struct {
+	makeFolder                  bool
 	base                        core.Sandbox
 	team                        bool
 	teamBy                      string
@@ -117,7 +118,7 @@ func (u *SettingsView) CreateDraft(d SettingsDialog) {
 	} else {
 		ns.Path = dr.dest
 	}
-	c := core.CreateSpace{Space: ns, Clone: dr.link}
+	c := core.CreateSpace{Space: ns, Clone: dr.link, MakeFolder: dr.link == "" && dr.makeFolder}
 	if dr.like != nil {
 		c.Files = dr.like.files()
 	}
@@ -248,7 +249,7 @@ func (u *SettingsView) draftNav(gtx layout.Context) layout.Dimensions {
 	return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, len(rows)+2)
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 14, Right: 12, Bottom: 3}.Layout(gtx, u.Area("settings-group:new-space", func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: navLeft, Right: 12, Bottom: 3}.Layout(gtx, u.Area("settings-group:new-space", func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextFaint, "New space · "+where)
 				l.MaxLines = 2
 				return l.Layout(gtx)
@@ -256,7 +257,7 @@ func (u *SettingsView) draftNav(gtx layout.Context) layout.Dimensions {
 		}))
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ClickRow(gtx, &widget.Clickable{}, "settings-space:"+kit.CmpOr(sp.Name, "new space"), false, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 14, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: navLeft, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Dp(16)
@@ -272,7 +273,7 @@ func (u *SettingsView) draftNav(gtx layout.Context) layout.Dimensions {
 			on := d.SpaceTab() == r.tab
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.ClickRow(gtx, &w.pageBtns[r.idx], "space-tab:"+uiview.SpaceTabID(r.tab), on, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 38, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.SpaceTabName(r.tab)).Layout)
+					return layout.Inset{Left: navSubLeft, Right: 12}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.Text, uiview.SpaceTabName(r.tab)).Layout)
 				})
 			}))
 		}

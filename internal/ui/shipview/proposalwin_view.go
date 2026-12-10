@@ -176,9 +176,9 @@ const (
 
 func (u *ShipView) ProposalAsk(card core.ApprovalCard) asksheet.Ask {
 	pv := u.ShipProposalWin()
-	a := asksheet.Ask{ID: "proposal", TitleID: "proposal-band", Title: u.CardTitle(card), Caution: u.Live().CardWidens(card), Reason: card.CallerSaid,
+	a := asksheet.Ask{ID: "proposal", TitleID: "proposal-band", Title: u.CardTitle(card), Caution: u.Live().TitleWidens(card), Notices: u.CardNotices(card), Reason: card.CallerSaid,
 		No:  asksheet.Button{ID: "btn:proposal-discard", Label: "Discard", Click: &pv.Discard},
-		Yes: asksheet.Button{ID: "btn:proposal-approve", Label: card.ActionLabel(), Chord: "⌘↩", Kind: kit.ButtonPrimary, Click: &pv.Approve}}
+		Yes: asksheet.Button{ID: "btn:proposal-approve", Label: u.LiveCard(card).ActionLabel(), Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary, Click: &pv.Approve}}
 	blocked := card.Blocked()
 	readAgain := false
 	switch {

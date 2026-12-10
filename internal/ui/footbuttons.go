@@ -42,18 +42,38 @@ func (u *UI) CardFootButtons(card core.ApprovalCard, w *shipview.CardWidgets, ba
 	approveWhy := uiview.UpperFirst(cmp.Or(shipview.BlockerWords(card), u.GitHubRefusesWhy(card)))
 	if behind {
 		approveWhy = held
+	} else if card.HasFeedbackRow() && u.state.FeedbackWaits() {
+		approveWhy = core.FeedbackReviewOff
+	}
+	_, handOnly := card.HandRows()
+	row, handFoot := uiview.HandInFoot(card)
+	open := func(primary bool) uiview.FootButton {
+		return uiview.FootButton{Name: uiview.HandOpenName, Label: uiview.HandOpenLabel, Why: held, Primary: primary, Chord: primary, Click: &w.HandOpen, Do: func() {
+			u.OpenAskedWorktree(card, row)
+		}}
 	}
 	if batch > 0 {
 		threads, _ := u.CardBatch(card)
+		if !handOnly {
+			out = append(out, uiview.FootButton{Name: "approve", Label: "Approve As It Is", Why: approveWhy, Approves: true, Click: &w.Approve})
+		}
+		out = append(out, discard)
+		if handFoot {
+			out = append(out, open(false))
+		}
 		out = append(out,
-			uiview.FootButton{Name: "approve", Label: "Approve As It Is", Why: approveWhy, Approves: true, Click: &w.Approve},
-			discard,
 			uiview.FootButton{Name: "send", Label: uiview.SendLabelOf(batch, u.CardCallee(card)), Why: held, Primary: !noting, Chord: !behind, Click: &w.Send, Do: func() {
 				u.sink.Push(core.ReviseCard{CardID: card.ID, Threads: threads, At: now})
 			}})
 		return out
 	}
-	return append(out, discard, uiview.FootButton{Name: "approve", Label: card.ActionLabel(), Why: approveWhy, Primary: !noting, Approves: true, Chord: true, Click: &w.Approve})
+	switch {
+	case handFoot:
+		return append(out, discard, open(!noting))
+	case handOnly:
+		return append(out, discard)
+	}
+	return append(out, discard, uiview.FootButton{Name: "approve", Label: u.LiveCard(card).ActionLabel(), Why: approveWhy, Primary: !noting, Approves: true, Chord: true, Click: &w.Approve})
 }
 
 func (u *UI) ShipFootButtons(c *shipview.ShipCtx, why string) []uiview.FootButton {
@@ -78,7 +98,7 @@ func (u *UI) ShipFootButtons(c *shipview.ShipCtx, why string) []uiview.FootButto
 	if c.Batch > 0 {
 		return append(out, uiview.FootButton{Name: "send", Label: uiview.SendLabelOf(c.Batch, c.Callee), Primary: primary, Chord: true, Click: &w.Send, Do: func() { u.ShipSendBack(c) }})
 	}
-	return append(out, uiview.FootButton{Name: "approve", Label: card.ActionLabel(), Why: why, Primary: primary, Approves: true, Chord: true, Click: &w.Approve})
+	return append(out, uiview.FootButton{Name: "approve", Label: u.LiveCard(card).ActionLabel(), Why: why, Primary: primary, Approves: true, Chord: true, Click: &w.Approve})
 }
 
 func (u *UI) askFootActions(card core.ApprovalCard, foot []uiview.FootButton, review uiview.StripAction) []uiview.StripAction {

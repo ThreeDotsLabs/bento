@@ -25,11 +25,20 @@ const (
 	SetByConciergeAtOnce SetBy = "concierge-at-once"
 	SetByAgent           SetBy = "agent"
 	SetByTeam            SetBy = "team"
+	SetByItself          SetBy = "itself"
 	SetByUndo            SetBy = "undo"
 	SetByYouInProposal   SetBy = "you-in-proposal"
 	SetByUpdate          SetBy = "update"
 	SetByYou             SetBy = "you"
+	SetByAgentAsked      SetBy = "agent-asked"
+	SetByAgentTool       SetBy = "agent-tool"
 )
+
+const remEnvServerKey = "remenv.server."
+
+func RemEnvServerKey(id ID) string { return remEnvServerKey + string(id) }
+
+func IsRemEnvServerKey(key string) bool { return strings.HasPrefix(key, remEnvServerKey) }
 
 type ChangeSide string
 
@@ -93,6 +102,8 @@ func (c SettingsChange) UndoWhy() string {
 	switch {
 	case c.Grant != nil || c.Shell != nil:
 		return ""
+	case IsForwardKey(c.Key):
+		return ""
 	case c.Kind == ChangeOfSpace && c.Key == SpaceKeyName:
 		return ""
 	case c.Kind == ChangeOfSpace && c.Before == "":
@@ -105,6 +116,8 @@ func (c SettingsChange) UndoWhy() string {
 		return "Settings › Concierge is changed there, by hand"
 	case c.Key == AgentToolsKey:
 		return "it is the switch on the space's Agent page"
+	case c.Key == NewWorktreesOnKey:
+		return "it is New worktrees on, on the space's Overview page"
 	case c.Key == SandboxGrantKey(GrantCommand) || c.Key == SandboxGrantKey(GrantMount):
 		return "Allow on This Mac's answer is taken back on the space's Runs on your Mac page, and given where it asks"
 	case strings.HasPrefix(c.Key, "mac.sandbox-grants."):
@@ -115,6 +128,12 @@ func (c SettingsChange) UndoWhy() string {
 		return "Keep Mine is taken back with the team bar's Undo, or by Allow"
 	case strings.HasPrefix(c.Key, "github.grants."):
 		return "it is changed in the space's Tools and permissions › github"
+	case IsAgentSettingsKey(c.Key):
+		return "it is the agent program's own file: set it back there, or with its /model or /config"
+	case IsRemEnvServerKey(c.Key):
+		return "bento doesn't put an older server back: an update of its server isn't undone"
+	case c.By == SetByItself:
+		return ""
 	case c.Side == SideMac:
 		return "it is changed on the space's Tools and permissions page"
 	}
@@ -334,7 +353,8 @@ func teamChanges(sp Space, changes []TeamChange) []SettingsChange {
 }
 
 const (
-	AgentToolsKey = "mac.agent-tools"
+	AgentToolsKey     = "mac.agent-tools"
+	NewWorktreesOnKey = "mac.new-worktrees-on"
 )
 
 func SandboxGrantKey(k GrantKind) string { return "mac.sandbox-grants." + string(k) }
@@ -370,7 +390,8 @@ const (
 )
 
 func (a *applier) scriptChange(repo string, kind ScriptKind, name, before, after string) {
-	for _, sp := range a.s.Spaces {
+	for i := range a.s.Spaces {
+		sp := &a.s.Spaces[i]
 		if sp.Repo() != repo {
 			continue
 		}
@@ -378,7 +399,7 @@ func (a *applier) scriptChange(repo string, kind ScriptKind, name, before, after
 		if name != "" {
 			label += " " + name
 		}
-		a.made(macChange(sp, ScriptKey(kind, name), label, before, after))
+		a.made(macChange(*sp, ScriptKey(kind, name), label, before, after))
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
@@ -178,7 +179,7 @@ var Journey = []Keyframe{
 		Spec:  Spec{Read: []Read{{Target: scene.Label("field:task"), Px: 60}}},
 		Seeds: jOpen,
 		Terms: twoTerms(claudeJ52Work, claudeJ39),
-		UI:    []scene.Step{scene.Key{Chord: "⌘N"}, scene.Type{Text: TaskJ}},
+		UI:    []scene.Step{scene.Key{Action: keymap.NewWorktree}, scene.Type{Text: TaskJ}},
 		Look:  ui.Hidden,
 		Camera: Camera{Subject: []scene.Target{scene.Label("field:task")}, Context: []scene.Target{scene.Label("field:task"), scene.Label("overview:board")},
 			Land: []scene.Target{scene.Label("field:task")}},
@@ -378,7 +379,7 @@ var Journey = []Keyframe{
 		Spec:  Spec{Words: []string{"Reading mail/order.go…"}, Absent: []scene.Target{scene.Label("overview:done-all")}},
 		Seeds: jEight(windows("concierge"), overviewDown),
 		Terms: append(boardTerms(claudeJ52SandboxWork, claudeJ39Done, 0, 0, 0, 0, 0), Term{Of: "concierge", Lines: conciergeJCreated, Box: true}),
-		UI: []scene.Step{scene.Wait{For: 600 * time.Millisecond}, scene.Click{Target: scene.Label("term-input:concierge")}, scene.Key{Chord: "⌥⌘C"},
+		UI: []scene.Step{scene.Wait{For: 600 * time.Millisecond}, scene.Click{Target: scene.Label("term-input:concierge")}, scene.Key{Action: keymap.ToggleConcierge},
 			scene.Wait{For: 900 * time.Millisecond}},
 		Rest:   true,
 		Look:   ui.Hidden,

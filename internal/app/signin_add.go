@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -12,10 +13,9 @@ import (
 
 type addDraft struct {
 	account core.Account
-	email   string
 }
 
-func (a *App) AddAccountSignIn(now time.Time, acc core.Account, email string) error {
+func (a *App) AddAccountSignIn(now time.Time, acc core.Account) error {
 	acc.Name = strings.TrimSpace(acc.Name)
 	acc.ID = ""
 	for id, d := range a.addDrafts {
@@ -32,7 +32,7 @@ func (a *App) AddAccountSignIn(now time.Time, acc core.Account, email string) er
 		if a.addDrafts == nil {
 			a.addDrafts = map[core.ID]addDraft{}
 		}
-		a.addDrafts[acc.ID] = addDraft{account: acc, email: strings.TrimSpace(email)}
+		a.addDrafts[acc.ID] = addDraft{account: acc}
 	}
 	if err := a.Dispatch(now, core.SignInToAdd{Account: acc, From: core.SignInFromAccounts}); err != nil {
 		if fresh {
@@ -77,4 +77,12 @@ func (a *App) adoptCodexDraft(draft string, id core.ID) error {
 		return fmt.Errorf("bento couldn't keep Codex's sign-in: %w", err)
 	}
 	return a.linkCodexHome(home)
+}
+
+func signInNotKept(err error) string {
+	var refused *storeRefused
+	if errors.As(err, &refused) {
+		return secretFailed("bento couldn't keep the sign-in in the Keychain", err)
+	}
+	return errLine(err) + " · nothing kept"
 }

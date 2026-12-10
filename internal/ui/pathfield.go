@@ -18,6 +18,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/filepick"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -126,13 +127,16 @@ func (u *UI) PathAround(id string, ed *widget.Editor, o uiview.PathOpts, field l
 					h = gtx.Dp(settingsview.LookLine) - 2*gtx.Dp(kit.ButtonSmallPadY)
 				}
 				if why := u.pickerWhy(); why != "" {
-					return u.Tipped(gtx, "tooltip:path-choose:"+id, why, u.Area("path-choose:"+id+":disabled", func(gtx layout.Context) layout.Dimensions {
+					face := u.Area("path-choose:"+id+":disabled", func(gtx layout.Context) layout.Dimensions {
 						return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-							return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, asTallAs(h, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), theme.TextFaint, "Choose…").Layout))
+							return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, asTallAs(h, u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), kit.GreyedInk(), "Choose…").Layout))
 						})
-					}))
+					})
+					return u.Tipped(gtx, "tooltip:path-choose:"+id, why, func(gtx layout.Context) layout.Dimensions {
+						return u.GreyedStop(gtx, "path-choose:"+id, face)
+					})
 				}
-				content := u.ChordContent("Choose…", "⌘O", kit.ButtonPlain, kit.ButtonSmall)
+				content := u.ChordContent("Choose…", keymap.Spell("⌘O"), kit.ButtonPlain, kit.ButtonSmall)
 				return u.ButtonWith(gtx, &st.choose, "path-choose:"+id, kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
 					return asTallAs(h, content(ink))
 				})
@@ -443,7 +447,7 @@ func (u *UI) pathList(gtx layout.Context, id string, ed *widget.Editor, st *path
 	gtx.Constraints.Min = image.Point{}
 	gtx.Constraints.Max = image.Pt(field.X, len(st.shown)*rowH+2*gtx.Dp(theme.PadSmall))
 	gtx.Constraints.Min.X = field.X
-	u.Surface(gtx, 6, u.Area("path-list:"+id, func(gtx layout.Context) layout.Dimensions {
+	u.Surface(gtx, surfaceList(), u.Area("path-list:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, len(st.shown))
 			for i, s := range st.shown {

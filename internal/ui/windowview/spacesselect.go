@@ -72,7 +72,7 @@ func (u *WindowView) SelectedWorktrees() []uiview.Selected {
 func (u *WindowView) selectableWorktrees(space core.ID) []string {
 	var ids []string
 	for _, r := range u.Spaces.Rows(u) {
-		if r.Worktree == nil || r.File != nil || r.Worktree.Removing {
+		if r.Worktree == nil || r.File != nil || r.Said || r.Worktree.Removing {
 			continue
 		}
 		if space != "" && r.Space.ID != space {
@@ -214,7 +214,7 @@ func (u *WindowView) selectionMenu() []menus.MenuItem {
 	remove, _ := removable(sel)
 	removeItem := menus.MenuItem{
 		Id: "selection-remove", Label: fmt.Sprintf("Remove %s…", kit.Plural(len(remove), "Worktree", "Worktrees")),
-		Hint: uiview.Some(len(remove), n, u.Hint(keymap.DeleteSelected), "worktrees"), Danger: true,
+		Hint: uiview.Some(len(remove), n, u.Hint(keymap.DeleteSelected), "worktrees"), Of: keymap.DeleteSelected, Local: true, Danger: true,
 		Action: func() { u.ConfirmRemoveWorktrees("", sel) },
 	}
 	if len(remove) == 0 {
@@ -245,7 +245,7 @@ func (u *WindowView) selectionMenu() []menus.MenuItem {
 			closing = append(closing, s.Wt.Tabs...)
 		}
 	}
-	closeTabs := menus.MenuItem{Id: "selection-close-tabs", Label: "Close All Tabs", Hint: kit.Plural(tabs, "tab", "tabs"), Action: func() {
+	closeTabs := menus.MenuItem{Id: "selection-close-tabs", Label: "Close All Tabs", Of: keymap.CloseAllTabs, Local: true, Hint: kit.Plural(tabs, "tab", "tabs"), Action: func() {
 		u.CloseTabs(closing, core.CloseTabsIn{WorktreeIDs: withTabs})
 	}}
 	if tabs == 0 {
@@ -279,28 +279,27 @@ func (u *WindowView) SelectionUpdateItem(sel []uiview.Selected) (menus.MenuItem,
 		return menus.MenuItem{}, false
 	}
 	n := len(sel)
-	var update, ask, pull []uiview.Selected
-	var agents []core.Agent
+	var update []uiview.Selected
 	refs := map[string]bool{}
-	merged := 0
+	merged, conflicts := 0, 0
+	agent := ""
 	for _, s := range sel {
 		f, _ := u.FreshnessOf(s.Wt.ID)
-		busy := u.AgentWorking(s.Wt.ID)
-		switch {
-		case f.IsBase && !busy:
-			pull = append(pull, s)
-		case f.IsBase:
-		case f.State() == core.FreshMerged:
+		if f.State() == core.FreshMerged {
 			merged++
-		default:
-			refs[refOf(f)] = true
-			if !busy {
-				update = append(update, s)
+			continue
+		}
+		refs[core.UpdateRef(f)] = true
+		r := u.UpdateRow(s.Sp, s.Wt)
+		switch {
+		case f.Open != "":
+		case r.Act == core.UpdateActAgent:
+			conflicts++
+			if agent == "" {
+				agent, _ = u.SpaceAgent(s.Sp)
 			}
-			if ag, ok := u.WorktreeAgent(s.Wt.ID); ok {
-				ask = append(ask, s)
-				agents = append(agents, ag)
-			}
+		case !r.Greyed && r.Act != core.UpdateActNone:
+			update = append(update, s)
 		}
 	}
 	ref := "main"
@@ -309,70 +308,64 @@ func (u *WindowView) SelectionUpdateItem(sel []uiview.Selected) (menus.MenuItem,
 			ref = r
 		}
 	}
-	item := menus.MenuItem{Id: "selection-update", Label: LabelUpdateFrom(ref)}
-	if len(update)+len(ask)+len(pull) == 0 {
-		item.Disabled, item.Hint = true, "agents are working"
-		if merged == n {
-			item.Hint = "all are merged"
+	item := menus.MenuItem{Id: "selection-update", Label: LabelUpdateFrom(ref), Hint: u.Hint(keymap.Update), Of: keymap.Update}
+	var hint []string
+	if len(update) > 0 && len(update) < n {
+		hint = append(hint, uiview.Some(len(update), n, "", "worktrees"))
+	}
+	if conflicts > 0 {
+		need := "need"
+		if conflicts == 1 {
+			need = "needs"
 		}
+		hint = append(hint, fmt.Sprintf("%d %s %s", conflicts, need, agent))
+	}
+	if len(update) == 0 {
+		item.Disabled = true
+		switch {
+		case merged == n:
+			hint = []string{"all are merged"}
+		case conflicts == 0:
+			hint = []string{"none has anything to take"}
+		}
+	}
+	if len(hint) > 0 {
+		item.Hint = strings.Join(hint, " · ")
+	}
+	if item.Disabled {
 		return item, true
 	}
-	run := func(what string, how core.UpdateHow, on []uiview.Selected) func() {
-		return func() {
-			for _, s := range on {
-				u.Sink().Push(core.UpdateFromMain{WorktreeID: s.Wt.ID, How: how, Background: true})
-			}
-			u.Sink().Push(core.AddNotice{Notice: updateNotice(what, sel, on, u.Now())})
+	if working := u.workingLine(update); working != "" {
+		item.Line, item.Caution = working, true
+	}
+	item.Action = func() {
+		for _, s := range update {
+			u.Sink().Push(core.UpdateFromMain{WorktreeID: s.Wt.ID, How: core.UpdateAuto, Background: true})
 		}
-	}
-	askLabel := "Ask the Agents to Rebase…"
-	if len(ask) == 1 {
-		askLabel = LabelAskRebase(agents[0].Name)
-	}
-	item.Sub = []menus.MenuItem{
-		{Id: "selection-rebase", Label: LabelRebase, Hint: uiview.Some(len(update), n, "", "worktrees"), Disabled: len(update) == 0, Action: run("Rebasing", core.UpdateRebase, update)},
-		{Id: "selection-merge", Label: LabelMerge, Hint: uiview.Some(len(update), n, "", "worktrees"), Disabled: len(update) == 0, Action: run("Merging "+ref+" into", core.UpdateMerge, update)},
-		menus.Separator(),
-		{Id: "selection-ask", Label: askLabel, Hint: uiview.Some(len(ask), n, "", "worktrees"), Disabled: len(ask) == 0, Action: func() {
-			u.askAllToRebase(ask, agents, askLabel)
-		}},
-	}
-	if len(pull) > 0 {
-		item.Sub = append(item.Sub, menus.Separator(),
-			menus.MenuItem{Id: "selection-pull", Label: "Pull (fast-forward only)", Hint: uiview.Some(len(pull), n, "", "worktrees"), Action: run("Pulling", core.UpdatePull, pull)})
+		u.Sink().Push(core.AddNotice{Notice: updateNotice("Updating", sel, update, u.Now())})
 	}
 	return item, true
 }
 
-func (u *WindowView) askAllToRebase(on []uiview.Selected, agents []core.Agent, title string) {
-	if len(on) == 1 {
-		f, _ := u.FreshnessOf(on[0].Wt.ID)
-		u.AskRebase(agents[0], on[0].Wt, refOf(f))
-		return
+func (u *WindowView) workingLine(on []uiview.Selected) string {
+	var first core.WorkingAgent
+	var where string
+	n := 0
+	for _, s := range on {
+		if w, ok := u.State().WorkingIn(s.Wt.ID, ""); ok {
+			if n == 0 {
+				first, where = w, s.Wt.DisplayName()
+			}
+			n++
+		}
 	}
-	var cmds []core.Command
-	for i, s := range on {
-		f, _ := u.FreshnessOf(s.Wt.ID)
-		cmds = append(cmds, core.QueuePrompt{AgentID: agents[i].ID, Text: RebasePrompt(refOf(f)), At: u.Now()})
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return first.In(where, 0)
 	}
-	f, _ := u.FreshnessOf(on[0].Wt.ID)
-	u.OpenConfirm(uiview.ConfirmSpec{
-		Title:   title,
-		Message: fmt.Sprintf("bento types this into the tab of each of the %d agents, with its own worktree's base.", len(on)),
-		Quote:   "The task each agent gets",
-		Quoted:  RebasePrompt(refOf(f)),
-		Action:  "Send to " + kit.Plural(len(on), "Agent", "Agents"),
-		Safe:    true,
-		Cmd:     cmds[0],
-		Also:    cmds[1:],
-	})
-}
-
-func refOf(f core.Freshness) string {
-	if f.Ref == "" {
-		return "origin/main"
-	}
-	return f.Ref
+	return fmt.Sprintf("agents are working in %d of them: files change under them", n)
 }
 
 func updateNotice(what string, sel, on []uiview.Selected, now time.Time) core.Notice {
@@ -407,7 +400,7 @@ func (u *WindowView) removeRows(sel []uiview.Selected, stays map[core.ID]bool) [
 			rows = append(rows, uiview.ConfirmRow{Id: "more", Name: fmt.Sprintf("and %d more", len(sel)-i), Prose: true})
 			break
 		}
-		name := s.Wt.DisplayName()
+		name := u.State().OnPlace(s.Wt)
 		if len(spaces) > 1 {
 			name = s.Sp.Name + " › " + name
 		}
@@ -417,11 +410,15 @@ func (u *WindowView) removeRows(sel []uiview.Selected, stays map[core.ID]bool) [
 			row.Stays, row.Name = true, "the main checkout stays"
 		case stays[s.Wt.ID]:
 			row.Stays, row.Name = true, "stays: a space keeps one worktree"
+		case u.State().MoveHolds(s.Wt.ID) != "":
+			row.Stays, row.Name = true, "stays: "+u.State().MoveHolds(s.Wt.ID)
+		case u.State().PlaceSilentWhy(s.Wt.ID) != "":
+			row.Stays, row.Name = true, "stays: "+u.State().PlaceSilentWhy(s.Wt.ID)
 		default:
-			var loses bool
-			row.Name, loses = u.goesWith(s.Wt)
-			row.Tick, row.On, row.Lost = true, !loses, loses
-			row.Cmd = core.RemoveWorktree{ID: s.Wt.ID, Force: loses, KeepDefaults: true}
+			var loses, unread bool
+			row.Name, loses, unread = u.goesWith(s.Wt)
+			row.Tick, row.On, row.Lost = true, !loses && !unread, loses
+			row.Cmd = core.RemoveWorktree{ID: s.Wt.ID, KeepDefaults: true, Undoable: true}
 		}
 		row.Prose = true
 		rows = append(rows, row)
@@ -429,7 +426,7 @@ func (u *WindowView) removeRows(sel []uiview.Selected, stays map[core.ID]bool) [
 	return rows
 }
 
-func (u *WindowView) goesWith(wt core.Worktree) (what string, warn bool) {
+func (u *WindowView) goesWith(wt core.Worktree) (what string, warn, unread bool) {
 	agents, shells := 0, 0
 	for _, t := range wt.Tabs {
 		for _, p := range t.Panes {
@@ -454,7 +451,11 @@ func (u *WindowView) goesWith(wt core.Worktree) (what string, warn bool) {
 	} else if len(wt.Tabs) > 0 {
 		parts = []string{kit.Plural(len(wt.Tabs), "tab", "tabs")}
 	}
-	if d, ok := u.DirtyOf(wt.ID); ok && d.Files > 0 {
+	switch d, ok := u.DirtyRead(wt.ID); {
+	case !ok:
+		parts = append(parts, "bento hasn't read its files yet")
+		unread = true
+	case d.Files > 0:
 		parts = append(parts, kit.Plural(d.Files, "uncommitted file", "uncommitted files"))
 		warn = true
 	}
@@ -466,7 +467,7 @@ func (u *WindowView) goesWith(wt core.Worktree) (what string, warn bool) {
 			parts = append(parts, kit.Plural(f.Ahead, "commit not in main", "commits not in main"))
 		}
 	}
-	return strings.Join(parts, " · "), warn
+	return strings.Join(parts, " · "), warn, unread
 }
 
 func (u *WindowView) ConfirmRemoveWorktrees(title string, sel []uiview.Selected) {

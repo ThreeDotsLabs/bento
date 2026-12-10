@@ -330,12 +330,12 @@ func (s *Sampler) Sample() (Sample, bool) {
 
 func (s *Sampler) engineSample(cur *snapshot, elapsed time.Duration, terms []TerminalSample) EngineSample {
 	s.engine.mu.Lock()
-	name, names, latency := s.engine.name, s.engine.names, s.engine.latency
+	name, names, latency, silent := s.engine.name, s.engine.names, s.engine.latency, s.engine.silent
 	s.engine.mu.Unlock()
 	if name == "" {
 		return EngineSample{}
 	}
-	e := EngineSample{Known: true, Name: name, Latency: latency}
+	e := EngineSample{Known: true, Name: name, Latency: latency, Silent: silent}
 	for _, t := range terms {
 		if t.Sandboxed {
 			e.Bento += t.CPU

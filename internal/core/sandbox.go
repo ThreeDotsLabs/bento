@@ -80,25 +80,6 @@ func (m *WorktreesMode) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-type MainCheckoutMode string
-
-const (
-	MainCheckoutAsks    MainCheckoutMode = ""
-	MainCheckoutAllowed MainCheckoutMode = "allowed"
-)
-
-func (m *MainCheckoutMode) UnmarshalJSON(b []byte) error {
-	var s string
-	if err := json.Unmarshal(b, &s); err != nil {
-		return err
-	}
-	if s == "asks" {
-		s = ""
-	}
-	*m = MainCheckoutMode(s)
-	return nil
-}
-
 type SkillsMode string
 
 const (
@@ -383,7 +364,6 @@ type Sandbox struct {
 	Type           SandboxType           `json:"type,omitempty"`
 	Preset         string                `json:"preset,omitempty"`
 	Git            GitLevel              `json:"git,omitempty"`
-	MainCheckout   MainCheckoutMode      `json:"mainCheckout,omitempty"`
 	Worktrees      WorktreesMode         `json:"worktrees,omitempty"`
 	Home           HomeMode              `json:"home,omitempty"`
 	Skills         SkillsMode            `json:"skills,omitempty"`
@@ -407,6 +387,7 @@ type Sandbox struct {
 	VM             SandboxVMSettings     `json:"vm,omitzero"`
 	Extras         []string              `json:"extras,omitempty"`
 	Toolchains     map[string]string     `json:"toolchains,omitempty"`
+	ToolUpdates    map[string]string     `json:"toolUpdates,omitempty"`
 	Packages       []string              `json:"packages,omitempty"`
 	Frozen         map[string]FrozenTool `json:"frozen,omitempty"`
 	FrozenPackages *FrozenPackages       `json:"frozenPackages,omitempty"`
@@ -428,6 +409,30 @@ type FrozenTool struct {
 	Backend string                `json:"backend,omitempty"`
 	Files   map[string]FrozenFile `json:"files,omitempty"`
 	Own     *OwnTool              `json:"own,omitempty"`
+	Graph   *FrozenGraph          `json:"graph,omitempty"`
+	GoMod   *FrozenGoMod          `json:"goMod,omitempty"`
+}
+
+type FrozenGoMod struct {
+	Module string `json:"module"`
+	Sum    string `json:"sum"`
+	ModSum string `json:"modSum"`
+	GoSum  string `json:"goSum,omitempty"`
+	Go     string `json:"go,omitempty"`
+}
+
+type FrozenGraph struct {
+	Digest   string       `json:"digest"`
+	Manifest string       `json:"manifest"`
+	Lock     string       `json:"lock"`
+	Needs    []FrozenNeed `json:"needs,omitempty"`
+	Script   string       `json:"script,omitempty"`
+}
+
+type FrozenNeed struct {
+	Command string `json:"command"`
+	Range   string `json:"range,omitempty"`
+	For     string `json:"for,omitempty"`
 }
 
 type OwnTool struct {
@@ -472,10 +477,8 @@ func (sb Sandbox) Conversations(kind AgentKind) ConversationPlace {
 		return ConversationsShared
 	case kind == AgentCodex:
 		return ConversationsCarried
-	case kind == AgentOpencode && sb.Type == SandboxMac:
-		return ConversationsCarried
 	case kind == AgentOpencode:
-		return ConversationsApart
+		return ConversationsCarried
 	case sb.Type == SandboxMac && sb.Home == HomeNone:
 		return ConversationsCarried
 	case sb.Type == SandboxMac || sb.Home == HomeLive || sb.Home == HomeShared:
@@ -527,17 +530,16 @@ type Recipe struct {
 type GrantKind string
 
 const (
-	GrantSocket       GrantKind = "socket"
-	GrantHostNetwork  GrantKind = "host-network"
-	GrantMount        GrantKind = "mount"
-	GrantCommand      GrantKind = "command"
-	GrantImage        GrantKind = "image"
-	GrantCacheMac     GrantKind = "cache-mac"
-	GrantToolsAll     GrantKind = "tools-all"
-	GrantWorktrees    GrantKind = "worktrees"
-	GrantSkills       GrantKind = "skills"
-	GrantMainCheckout GrantKind = "main-checkout"
-	GrantExtra        GrantKind = "extra"
+	GrantSocket      GrantKind = "socket"
+	GrantHostNetwork GrantKind = "host-network"
+	GrantMount       GrantKind = "mount"
+	GrantCommand     GrantKind = "command"
+	GrantImage       GrantKind = "image"
+	GrantCacheMac    GrantKind = "cache-mac"
+	GrantToolsAll    GrantKind = "tools-all"
+	GrantWorktrees   GrantKind = "worktrees"
+	GrantSkills      GrantKind = "skills"
+	GrantExtra       GrantKind = "extra"
 )
 
 type Grant struct {
@@ -568,6 +570,17 @@ type SandboxSettings struct {
 	Engine       string              `json:"engine,omitempty"`
 	Measured     *SandboxMeasurement `json:"measured,omitempty"`
 	Dismissed    map[string][]string `json:"dismissed,omitempty"`
+	KeptServices []KeptService       `json:"keptServices,omitempty"`
+}
+
+type KeptService struct {
+	SpaceID ID        `json:"spaceId"`
+	Name    string    `json:"name"`
+	Command string    `json:"command"`
+	PID     int       `json:"pid"`
+	Stamp   int64     `json:"stamp"`
+	Began   time.Time `json:"began"`
+	Log     string    `json:"log,omitempty"`
 }
 
 func (s SandboxSettings) DismissedIn(repo string) []string { return s.Dismissed[RepoKey(repo)] }
@@ -683,6 +696,7 @@ const (
 
 type BlockedAttempt struct {
 	Addr  string `json:"addr"`
+	Asked string `json:"asked,omitempty"`
 	Count int    `json:"count"`
 }
 
@@ -709,10 +723,14 @@ type MeasureSummary struct {
 	First    float64     `json:"first"`
 	Median   float64     `json:"median"`
 	Skipped  string      `json:"skipped,omitempty"`
+	Failed   string      `json:"failed,omitempty"`
+	Output   string      `json:"output,omitempty"`
 	Check    float64     `json:"check,omitempty"`
 	Programs int         `json:"programs,omitempty"`
 	Spread   float64     `json:"spread,omitempty"`
 }
+
+func (s MeasureSummary) Ran() bool { return s.Skipped == "" && s.Failed == "" }
 
 func (m SandboxMeasurement) Busy() bool {
 	return m.CPUs > 0 && (m.LoadBefore > float64(m.CPUs) || m.LoadAfter > float64(m.CPUs))
@@ -727,26 +745,26 @@ func (m SandboxMeasurement) Of(step string, t SandboxType) (MeasureSummary, bool
 	return MeasureSummary{}, false
 }
 
-type MappedPort struct {
-	Port    int    `json:"port"`
-	Name    string `json:"name,omitempty"`
-	HostURL string `json:"hostUrl,omitempty"`
-}
-
 type PaneSandbox struct {
 	Type                    SandboxType
 	Phase                   SandboxPhase
-	EngineDown              string `json:"-"`
-	VMDiskFull, VMDiskEarly bool   `json:"-"`
+	EngineDown              string     `json:"-"`
+	VMDiskFull, VMDiskEarly bool       `json:"-"`
+	VMRestart               *VMRestart `json:"-"`
+	DiskFull                bool       `json:"-"`
+	VMWithout               []string   `json:"-"`
 	Progress                string
 	Log                     string
 	Problem                 string
+	ServerOlder             string     `json:"-"`
+	Unattached              bool       `json:"-"`
+	Env                     AgentEnv   `json:"-"`
+	Stop                    *StartStop `json:"-"`
 	Pending                 []GrantItem
 	Steps                   []StartStep
 	Began                   time.Time
 	Facts                   []string
 	Amber                   []string
-	Ports                   []MappedPort
 	Image                   string
 	MemoryMB                int
 	ClaudeVersion           string
@@ -759,29 +777,142 @@ type PaneSandbox struct {
 }
 
 type GrantItem struct {
-	Kind  GrantKind
-	Value string
-	Line  string
+	Kind          GrantKind
+	Value         string
+	Line          string
+	Where, Bounds string
 }
 
 type StepState string
 
 const (
-	StepTodo   StepState = ""
-	StepNow    StepState = "now"
-	StepDone   StepState = "done"
-	StepFailed StepState = "failed"
+	StepTodo        StepState = ""
+	StepNow         StepState = "now"
+	StepDone        StepState = "done"
+	StepFailed      StepState = "failed"
+	StepNotHere     StepState = "not here"
+	StepWaitsForYou StepState = "waits for you"
 )
 
 type StartStep struct {
-	Name        string
-	State       StepState
-	Began       time.Time
-	Took        time.Duration
-	Typical     time.Duration
-	Detail      string
-	Done, Total int
-	Output      string
+	Name              string
+	State             StepState
+	Began             time.Time
+	Took              time.Duration
+	Typical, Forecast time.Duration
+	Detail            string
+	Done, Total       int
+	Output            string
+	Sent, Size        int64
+	Waits             []StepWait
+	SignIn            bool
+}
+
+type StepWait struct {
+	What          string
+	Since         time.Time
+	Ended         time.Time
+	Typical       time.Duration
+	Slow          string
+	Done, Total   int64
+	Unit          WaitUnit
+	Down, NextTry time.Time
+	Machine       string
+	Who           string
+	Forecast      time.Duration
+	Rare          bool
+	LastTook      time.Duration
+	Rate          float64
+	Moved         time.Time
+}
+
+type WaitUnit string
+
+const (
+	WaitBytes   WaitUnit = "bytes"
+	WaitFiles   WaitUnit = "files"
+	WaitItems   WaitUnit = "items"
+	WaitFolders WaitUnit = "folders"
+)
+
+const WaitShownAfter = 3 * time.Second
+
+const waitKeptFor = time.Second
+
+func ShownWaits(waits []StepWait, now time.Time) []StepWait {
+	var out []StepWait
+	for _, w := range waits {
+		if w.Ended.IsZero() {
+			if now.Sub(w.Since) >= WaitShownAfter {
+				out = append(out, w)
+			}
+			continue
+		}
+		if w.Ended.Sub(w.Since) >= WaitShownAfter && now.Before(w.Ended.Add(waitKeptFor)) {
+			out = append(out, w)
+		}
+	}
+	slices.SortStableFunc(out, func(x, y StepWait) int { return x.Since.Compare(y.Since) })
+	return out
+}
+
+func WaitSaid(w StepWait, now time.Time) string {
+	if w.Since.IsZero() || w.What == "" {
+		return ""
+	}
+	shown := ShownWaits([]StepWait{w}, now)
+	if len(shown) == 0 {
+		return ""
+	}
+	what, clock := WaitWords(shown[0], now)
+	return what + " · " + clock
+}
+
+func waitClock(d time.Duration) string {
+	d = max(d, 0).Truncate(time.Second)
+	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+}
+
+func waitCount(w StepWait) string {
+	switch w.Unit {
+	case WaitBytes:
+		if w.Total > 0 {
+			m, t := float64(w.Done)/(1<<20), float64(w.Total)/(1<<20)
+			if t < 10 {
+				return fmt.Sprintf("%.1f of %.1f MB", m, t)
+			}
+			return fmt.Sprintf("%d of %d MB", int64(m+0.5), int64(t+0.5))
+		}
+		m := float64(w.Done) / (1 << 20)
+		if m < 10 {
+			return fmt.Sprintf("%.1f MB", m)
+		}
+		return fmt.Sprintf("%d MB", int64(m+0.5))
+	case WaitFiles:
+		if w.Total > 0 {
+			return thousands(int(w.Done)) + " of " + thousands(int(w.Total)) + " files"
+		}
+		return thousands(int(w.Done)) + " files"
+	case WaitFolders:
+		if w.Total > 0 {
+			return thousands(int(w.Done)) + " of " + thousands(int(w.Total)) + " folders"
+		}
+		return thousands(int(w.Done)) + " folders"
+	case WaitItems:
+		if w.Total > 0 {
+			return thousands(int(w.Done)) + " of " + thousands(int(w.Total))
+		}
+		return thousands(int(w.Done))
+	}
+	return ""
+}
+
+func typicalWords(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%.1f s", d.Seconds())
+	}
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
 }
 
 type SetSpaceSandbox struct {
@@ -841,6 +972,8 @@ type CancelSandboxStart struct{ PaneID ID }
 
 type SaveSandboxMeasurement struct{ Measurement SandboxMeasurement }
 
+type SetKeptServices struct{ Services []KeptService }
+
 type RestartSandboxService struct {
 	SpaceID ID
 	Name    string
@@ -883,6 +1016,7 @@ func (StartUnsandboxedOnce) isCommand()   {}
 func (CancelSandboxStart) isCommand()     {}
 func (RestartSandboxService) isCommand()  {}
 func (SaveSandboxMeasurement) isCommand() {}
+func (SetKeptServices) isCommand()        {}
 func (DismissRepoFinding) isCommand()     {}
 
 func (SpaceSandboxChanged) isEvent()            {}
@@ -1036,9 +1170,17 @@ func (a *applier) applySandbox(cmd Command) error {
 		if p == nil {
 			return NotFoundError{"pane", c.PaneID}
 		}
+		prev := p.Sandbox
 		p.Sandbox = c.Sandbox
+		var goesOn Event
+		if c.Sandbox.Phase == PhaseNeedsGrant && (prev.Phase != PhaseNeedsGrant || !prev.Began.Equal(c.Sandbox.Began)) {
+			goesOn = a.arriveAtApprovals(p)
+		}
 		a.emit(PaneSandboxChanged{c.PaneID})
 		a.keepWhileWaiting(c.PaneID)
+		if goesOn != nil {
+			a.emit(goesOn)
+		}
 		return nil
 	case StartUnsandboxedOnce:
 		p := a.s.pane(c.PaneID)
@@ -1047,6 +1189,9 @@ func (a *applier) applySandbox(cmd Command) error {
 		}
 		if p.Kind != PaneAgent {
 			return ValidationError{"only an agent tab starts without its sandbox"}
+		}
+		if why, kind := a.s.entryRefused(c.PaneID, a.now, ""); why != "" && kind != refusesWaits {
+			return a.s.refusedWith(c.PaneID, a.now, "", why)
 		}
 		a.emit(UnsandboxedStartRequested{c.PaneID})
 		return nil
@@ -1061,12 +1206,19 @@ func (a *applier) applySandbox(cmd Command) error {
 			return ValidationError{"no sandbox is starting in this pane"}
 		}
 		p.Sandbox.Phase, p.Sandbox.Problem, p.Sandbox.Pending = PhaseBlocked, "You cancelled the start.", nil
+		if ag := a.s.agentByPane(c.PaneID); ag != nil && ag.WakeDraft.Send {
+			ag.WakeDraft.Send = false
+		}
 		a.emit(PaneSandboxChanged{c.PaneID})
 		a.emit(SandboxStartCancelled{c.PaneID})
 		return nil
 	case SaveSandboxMeasurement:
 		m := c.Measurement
 		a.s.Sandboxing.Measured = &m
+		a.emit(SandboxSettingsChanged{})
+		return nil
+	case SetKeptServices:
+		a.s.Sandboxing.KeptServices = slices.Clone(c.Services)
 		a.emit(SandboxSettingsChanged{})
 		return nil
 	case RestartSandboxedPanes:
@@ -1111,11 +1263,6 @@ func checkSandbox(sb Sandbox) error {
 	case HomeLive, HomeShared, HomeNone:
 	default:
 		return ValidationError{"unknown home config " + string(sb.Home)}
-	}
-	switch sb.MainCheckout {
-	case MainCheckoutAsks, MainCheckoutAllowed:
-	default:
-		return ValidationError{"unknown setting for git in the main checkout " + string(sb.MainCheckout)}
 	}
 	switch sb.Skills {
 	case SkillsRead, SkillsOff, SkillsWrite:
@@ -1193,4 +1340,8 @@ func underHome(p, home string) string {
 		return p
 	}
 	return home + strings.TrimPrefix(p, "~")
+}
+
+func (sb Sandbox) NoNetworkOnRemEnv() bool {
+	return sb.Network == NetNoLocal || sb.Network == NetListed
 }

@@ -3,6 +3,8 @@ package codeview
 import (
 	"cmp"
 	"fmt"
+	"gioui.org/op/clip"
+	"image"
 	"path"
 	"slices"
 	"sort"
@@ -10,7 +12,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
@@ -24,11 +28,8 @@ import (
 )
 
 func (u *CodeView) SpacesFileHost(inGroup bool, depth int8) uiview.FileHost {
-	indent := theme.PadSmall + theme.Indent*2 + unit.Dp(depth)*theme.Indent
-	if inGroup {
-		indent += theme.Indent
-	}
-	return uiview.FileHost{Area: uiview.AreaSpaces, Sel: u.SpacesSelFileRef(), Indent: indent}
+	indent := uiview.TreeNameLeft + uiview.TreeShift(depth, inGroup)
+	return uiview.FileHost{Area: uiview.AreaSpaces, Sel: u.SpacesSelFileRef(), Indent: indent, ChevronEnd: true}
 }
 
 func (u *CodeView) WindowFileHost() uiview.FileHost {
@@ -315,9 +316,12 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 		return u.LayoutSpacesFilterRow(gtx, r, h)
 	}
 	if f.Loading {
-		return layout.Inset{Left: indent + theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.Y = gtx.Dp(theme.RowHeight)
-			return layout.W.Layout(gtx, kit.Labelled(h.Key+"files-loading:"+r.Space.Name+"/"+wt.DisplayName(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "listing files…").Layout))
+		key := h.Key + "files-loading:" + r.Space.Name + "/" + wt.DisplayName()
+		return u.UnderLoad(gtx, key+":wait", u.readLoad(wt.ID, "git is listing", "the files", "load/tree"), layout.Inset{Left: indent + theme.Pad, Right: theme.Pad, Bottom: 4}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: indent + theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = gtx.Dp(theme.RowHeight)
+				return layout.W.Layout(gtx, kit.Labelled(key, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "listing files…").Layout))
+			})
 		})
 	}
 	kind := "file"
@@ -327,8 +331,16 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 	id := fmt.Sprintf("%s%s:%s/%s/%s", h.Key, kind, r.Space.Name, wt.DisplayName(), f.Path)
 	click, menu := u.RowWidgets(core.ID(h.Key + uiview.DirKey(wt.ID, f.Path)))
 	clicked := click.Clicked(gtx)
-	_, pressed := u.PressedNow(gtx, click)
-	if pressed || (clicked && !uiview.EndedPress(gtx, click)) {
+	mods, pressed := u.PressedNow(gtx, click)
+	sel, owner := u.FileSel(h.Key), string(wt.ID)
+	chosen := pressed || (clicked && !uiview.EndedPress(gtx, click))
+	if chosen && pressed && (mods.Contain(keymap.Shortcut()) || mods.Contain(key.ModShift)) {
+		u.extendFileSel(h, wt.ID, f.Path, mods)
+		u.FocusToolWindowOf(gtx, h.Area)
+		chosen = false
+	}
+	if chosen {
+		sel.Reset(owner, f.Path)
 		presses := 1
 		if pressed {
 			presses = u.PressCount(gtx, id)
@@ -363,6 +375,11 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 	} else if u.EditorSrc() != nil && u.EditorSrc().Untracked(wt.ID, f.Path) {
 		nameColour = theme.TreeAdded
 	}
+	held, ring, under := u.FileDragRow(h.Key, wt.ID, f.Path)
+	cut := u.State().IsCut(wt.ID, f.Path) || held
+	if cut {
+		nameColour = theme.TextFaint
+	}
 	open := false
 	for _, t := range u.State().EditorTabs(wt.ID) {
 		if t.Active().Path == f.Path {
@@ -370,21 +387,37 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 		}
 	}
 	return menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRowInAt(gtx, click, id, selected, u.FocusArea() == h.Area, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+		row := u.ClickRowInAt
+		if multi := sel.Has(owner, f.Path); multi {
+			row = func(gtx layout.Context, c *widget.Clickable, id string, lead, focused bool, height unit.Dp, content layout.Widget) layout.Dimensions {
+				return u.TreeRowFillAt(gtx, c, id, lead, true, focused, height, content)
+			}
+		}
+		dims := row(gtx, click, id, selected, u.FocusArea() == h.Area, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				chevron := func(gtx layout.Context) layout.Dimensions {
+					if !f.Dir {
+						return layout.Spacer{Width: theme.IconChevron}.Layout(gtx)
+					}
+					ic := u.Icons().Collapsed
+					if u.DirOpen.Is(uiview.DirKey(wt.ID, f.Path)) || f.ForcedOpen {
+						ic = u.Icons().Expanded
+					}
+					return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
+				}
+				lead, end := chevron, func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
+				leadGap, endGap := theme.PadSmall, unit.Dp(0)
+				if h.ChevronEnd {
+					lead, end = end, chevron
+					leadGap, endGap = 0, theme.PadSmall
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(lead),
+					kit.Hspace(leadGap),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if !f.Dir {
-							return layout.Spacer{Width: theme.IconChevron}.Layout(gtx)
+						if cut {
+							defer paint.PushOpacity(gtx.Ops, cutOpacity).Pop()
 						}
-						ic := u.Icons().Collapsed
-						if u.DirOpen.Is(uiview.DirKey(wt.ID, f.Path)) || f.ForcedOpen {
-							ic = u.Icons().Expanded
-						}
-						return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if f.Dir {
 							return kit.SmallIconColour(gtx, u.Icons().Folder, theme.IconInline, theme.TextDim)
 						}
@@ -395,13 +428,13 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 						if u.RenamingFile(h.Key, core.ID(uiview.DirKey(wt.ID, f.Path))) {
 							return u.LayoutRenameEditor(gtx, "rename:"+id)
 						}
-						return uiview.DrawMarked(gtx, u.Label(theme.FontUI, theme.TextSize, nameColour, f.Name), f.Marks)
+						return uiview.DrawMarked(gtx, u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, nameColour), f.Name), f.Marks)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if badge == "" {
 							return layout.Dimensions{}
 						}
-						return u.Label(theme.FontUI, theme.TextSizeSmall, nameColour, badge).Layout(gtx)
+						return u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, nameColour), badge).Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if f.Dir {
@@ -413,13 +446,76 @@ func (u *CodeView) LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.
 						if !open {
 							return layout.Dimensions{}
 						}
-						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "open").Layout)
+						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), "open").Layout)
 					}),
+					kit.Hspace(endGap),
+					layout.Rigid(end),
 				)
 			})
 		})
+		dropMark(gtx, dims.Size, ring, under)
+		return dims
 	}, func() []menus.MenuItem { return u.FileRowMenu(h.Key, *wt, *f) })
 }
+
+func (u *CodeView) FileSel(host string) *uiview.TreeSelection {
+	if u.FileSels == nil {
+		u.FileSels = map[string]*uiview.TreeSelection{}
+	}
+	s, ok := u.FileSels[host]
+	if !ok {
+		s = &uiview.TreeSelection{}
+		u.FileSels[host] = s
+	}
+	return s
+}
+
+func (u *CodeView) extendFileSel(h uiview.FileHost, wt core.ID, p string, mods key.Modifiers) {
+	sel, owner := u.FileSel(h.Key), string(wt)
+	lead := ""
+	if w, lp, ok := strings.Cut(*h.Sel, "\x00"); ok && core.ID(w) == wt {
+		lead = lp
+	}
+	if lead == "" {
+		sel.Reset(owner, p)
+		*h.Sel = uiview.DirKey(wt, p)
+		return
+	}
+	if mods.Contain(key.ModShift) {
+		sel.Extend(owner, lead, u.TreePaths(h.Key, wt), p)
+		return
+	}
+	sel.Toggle(owner, lead, p)
+	switch {
+	case sel.Rows[p]:
+		*h.Sel = uiview.DirKey(wt, p)
+	case lead == p:
+		for _, q := range u.TreePaths(h.Key, wt) {
+			if sel.Rows[q] {
+				*h.Sel = uiview.DirKey(wt, q)
+				break
+			}
+		}
+	}
+}
+
+func dropMark(gtx layout.Context, size image.Point, ring, under bool) {
+	if !ring && !under {
+		return
+	}
+	r := image.Rectangle{Max: size}
+	tint := theme.Accent
+	tint.A = 0x14
+	if ring {
+		tint.A = 0x24
+	}
+	paint.FillShape(gtx.Ops, tint, clip.Rect(r).Op())
+	if ring {
+		paint.FillShape(gtx.Ops, theme.Accent, clip.Stroke{Path: clip.Rect(r).Path(), Width: float32(gtx.Dp(1))}.Op())
+	}
+}
+
+const cutOpacity = 0.45
 
 func (u *CodeView) FoldFileRow(r uiview.TreeRow, expand bool, sel *string) bool {
 	wt, f := r.Worktree.ID, r.File
@@ -468,41 +564,53 @@ func (u *CodeView) OpenFileRow(r uiview.TreeRow) bool {
 }
 
 func (u *CodeView) FileRowMenu(host string, wt core.Worktree, f uiview.FileRow) []menus.MenuItem {
-	rename := menus.MenuItem{Id: "tree-rename", Label: "Rename", Hint: u.Hint(keymap.RenameFile), Of: keymap.RenameFile, Action: func() { u.StartFileRename(host, wt.ID, f.Path) }}
-	del := menus.MenuItem{Id: "tree-delete", Label: "Delete", Hint: u.Hint(keymap.DeleteTreeFiles), Of: keymap.DeleteTreeFiles, Danger: true, Action: func() { u.DeleteTreeRow(host, wt.ID, f.Path) }}
-	paste := menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt.ID, u.PasteDir(wt.ID, f.Path)) }}
-	create := u.NewMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
-	folder := u.NewFolderMenuItem(areaOfHost(host), wt.ID, u.PasteDir(wt.ID, f.Path))
-	refresh := u.RefreshFilesItem(wt.ID)
-	if f.Dir {
-		return []menus.MenuItem{
-			create,
-			folder,
-			menus.Separator(),
-			u.ShellHereItem(wt, f.Path),
-			u.FinderItem(wt, f.Path),
-			{Id: "dir-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
-			rename,
-			paste,
-			refresh,
-			menus.Separator(),
-			del,
+	u.SelectForMenu(host, wt.ID, f.Path)
+	edit, paths, show := u.FileOpsItems(host, wt, f.Path, u.PasteDir(wt.ID, f.Path))
+	many := u.SelectedCount(host, wt.ID, f.Path) > 1
+	one := func(it menus.MenuItem, _ string) menus.MenuItem {
+		if many {
+			it.Disabled = true
 		}
+		return it
 	}
-	return []menus.MenuItem{
-		create,
-		folder,
-		menus.Separator(),
-		{Id: "file-open", Label: "Open", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }},
-		{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }},
-		{Id: "file-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(f.Path) }},
-		rename,
-		{Id: "file-system-editor", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, f.Path)}) }},
-		paste,
-		refresh,
-		menus.Separator(),
-		del,
+	rename := one(menus.MenuItem{Id: "tree-rename", Label: "Rename", Hint: u.Hint(keymap.RenameFile), Of: keymap.RenameFile, Action: func() { u.StartFileRename(host, wt.ID, f.Path) }}, "Rename takes one row")
+	del := u.DeleteSelectionItem(host, wt.ID, f.Path)
+	create := u.NewMenuItem(areaOfRemEnv(host), wt.ID, u.PasteDir(wt.ID, f.Path))
+	folder := u.NewFolderMenuItem(areaOfRemEnv(host), wt.ID, u.PasteDir(wt.ID, f.Path))
+	refresh := u.RefreshFilesItem(wt.ID)
+	items := []menus.MenuItem{create, folder, menus.Separator()}
+	if !f.Dir {
+		open := menus.MenuItem{Id: "file-open", Label: "Open", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path}) }}
+		if many {
+			open = u.OpenSelectionItem(host, wt.ID, f.Path)
+		}
+		items = append(items,
+			open,
+			one(menus.MenuItem{Id: "file-open-tab", Label: "Open in New Tab", Action: func() { u.openFromTree(core.OpenFile{WorktreeID: wt.ID, Path: f.Path, Pin: true}) }}, "Open in New Tab takes one row"),
+			one(onMac(menus.MenuItem{Id: "file-system-editor", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, f.Path)}) }}, u.State().OnRemEnvWhy(wt.Path)), "Open in System Editor takes one row"),
+			menus.Separator())
 	}
+	items = append(items, edit...)
+	items = append(items, menus.Separator())
+	items = append(items, paths...)
+	items = append(items, menus.Separator())
+	items = append(items, show...)
+	if f.Dir {
+		find := menus.MenuItem{Id: "find-in-folder", Label: "Find in Folder…", Hint: u.Hint(keymap.FindInFiles), Of: keymap.FindInFiles, Action: func() { u.FindInFolder(host, wt.ID, f.Path) }}
+		items = append(items, one(u.FinderItem(wt, f.Path), "Open in Finder takes one row"), find)
+	}
+	items = append(items, one(u.ShellHereItem(wt, shellDir(f)), "New Shell Tab Here takes one row"), menus.Separator(), rename, refresh, menus.Separator(), del)
+	return menus.OneWhy(items)
+}
+
+func shellDir(f uiview.FileRow) string {
+	if f.Dir {
+		return f.Path
+	}
+	if d := path.Dir(f.Path); d != "." {
+		return d
+	}
+	return ""
 }
 
 func (u *CodeView) FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree) layout.Dimensions {
@@ -513,7 +621,7 @@ func (u *CodeView) FilesChevron(gtx layout.Context, c *widget.Clickable, sp core
 	if u.FilesOpen()[wt.ID] {
 		ic = u.Icons().Expanded
 	}
-	return c.Layout(gtx, kit.Labelled("worktree-files:"+sp.Name+"/"+wt.DisplayName(), func(gtx layout.Context) layout.Dimensions {
+	return u.RingedFold(gtx, c, kit.Labelled("worktree-files:"+sp.Name+"/"+wt.DisplayName(), func(gtx layout.Context) layout.Dimensions {
 		return kit.SmallIconColour(gtx, ic, theme.IconChevron, theme.TextFaint)
 	}))
 }

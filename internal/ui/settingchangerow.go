@@ -145,6 +145,7 @@ func (u *UI) changeValueControl(gtx layout.Context, card core.ApprovalCard, it c
 			return u.Area(w.At(id, ":value"), u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, words.Now).Layout)(gtx)
 		}
 		if words.Choices {
+			w.ValueMenu.Corner = 6
 			w.ValueMenu.Area.Activation = pointer.ButtonPrimary
 			w.ValueBtn.Clicked(gtx)
 			now := it.Param(core.ChangeParamValue)
@@ -174,7 +175,7 @@ func (u *UI) changeValueControl(gtx layout.Context, card core.ApprovalCard, it c
 		u.TextField(ed, uiview.AreaConcierge)
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
 		gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-		return u.InputBox(gtx, fieldBorder(gtx, ed), theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return u.InputBox(gtx, fieldBorder(gtx, ed), func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			es := u.Editor(ed, "")
 			es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextSelection
@@ -213,7 +214,7 @@ func (u *UI) secretField(gtx layout.Context, card core.ApprovalCard, it core.App
 	}
 	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(320))
 	gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-	return u.InputBox(gtx, fieldBorder(gtx, ed), theme.Bg, func(gtx layout.Context) layout.Dimensions {
+	return u.InputBox(gtx, fieldBorder(gtx, ed), func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		es := u.Editor(ed, "Paste the value")
 		es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection

@@ -129,7 +129,7 @@ func (a *App) SignInWithToken(address, token string) {
 				h.auth = AuthState{Checked: true, LoggedIn: true, Login: login, Source: forge.SourceKeychain}
 				h.token = token
 				if saveErr != nil {
-					h.auth.Err = "Signed in, but the token could not be saved in the Keychain: " + saveErr.Error()
+					h.auth.Err = secretFailed("Signed in, but the token could not be saved in the Keychain", saveErr)
 				}
 			}
 			signedIn := h.auth.LoggedIn

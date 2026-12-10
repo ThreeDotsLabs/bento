@@ -80,14 +80,18 @@ func (u *SettingsView) smallButton(c *widget.Clickable, id, label string) layout
 
 func (u *SettingsView) rowButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
 	return u.ButtonWith(gtx, c, id, kit.ButtonPlain, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
-		return rowButtonWord(u.ButtonLabel(kit.ButtonSmall, label)(ink))
+		return rowButtonWord(u.rowButtonLabel(label, ink))
 	})
+}
+
+func (u *SettingsView) rowButtonLabel(label string, ink color.NRGBA) layout.Widget {
+	return u.Label(theme.FontUIMedium, kit.ControlSmall.Words(), ink, label).Layout
 }
 
 func (u *SettingsView) disabledRowButton(gtx layout.Context, id, label string) layout.Dimensions {
 	return u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, u.DisabledButtonFace, func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, rowButtonWord(u.Label(theme.FontUIMedium, kit.ButtonText(kit.ButtonSmall), theme.TextFaint, label).Layout))
+			return kit.ButtonInset(kit.ButtonSmall).Layout(gtx, rowButtonWord(u.rowButtonLabel(label, theme.TextFaint)))
 		})
 	})(gtx)
 }
@@ -139,7 +143,7 @@ func (u *SettingsView) labelTrack(gtx layout.Context, key string, labels, words 
 			on = i
 		}
 	}
-	return u.LevelTrack(gtx, segs, nil, labels, words, on, "", nil)
+	return u.LevelTrack(gtx, segs, nil, labels, words, on, kit.ArrowChooses, "", nil)
 }
 
 func (u *SettingsView) sharedEditor(id, problemID string, ed *widget.Editor, width unit.Dp) layout.Widget {
@@ -150,13 +154,11 @@ func (u *SettingsView) sharedEditor(id, problemID string, ed *widget.Editor, wid
 		if border != theme.Danger && gtx.Source.Focused(ed) {
 			border = theme.Accent
 		}
-		h := gtx.Dp(24)
+		h := gtx.Dp(LookLine)
 		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := gtx.Dp(6)
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, r)
+				u.FieldFace(gtx, gtx.Constraints.Min, border)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -177,4 +179,21 @@ func (u *SettingsView) sharedEditor(id, problemID string, ed *widget.Editor, wid
 
 func InWellAt(gtx layout.Context, wells []int, i int, w layout.Widget) layout.Dimensions {
 	return InWell(gtx, wellOf(wells, i), w)
+}
+
+func (u *SettingsView) RowButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+	return u.rowButton(gtx, c, id, label)
+}
+
+func (u *SettingsView) RowDangerButton(gtx layout.Context, c *widget.Clickable, id, label string) layout.Dimensions {
+	u.AddDangerID(id)
+	return u.ButtonWith(gtx, c, id, kit.ButtonDanger, kit.ButtonSmall, func(ink color.NRGBA) layout.Widget {
+		return rowButtonWord(u.rowButtonLabel(label, ink))
+	})
+}
+
+func (u *SettingsView) DisabledRowButton(gtx layout.Context, id, label, why string) layout.Dimensions {
+	return u.TextTip(gtx, id+":why", why, func(gtx layout.Context) layout.Dimensions {
+		return u.GreyedStop(gtx, id, func(gtx layout.Context) layout.Dimensions { return u.disabledRowButton(gtx, id, label) })
+	})
 }

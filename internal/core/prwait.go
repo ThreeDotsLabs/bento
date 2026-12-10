@@ -60,7 +60,7 @@ func (n PRNeed) checksWords() string {
 	names := strings.Join(n.Failed, ", ")
 	switch {
 	case len(n.Failed) > 0 && names == "" && n.ChecksUnread != "":
-		return "checks failed; which block the merge is unknown (" + n.ChecksUnread + ")"
+		return "checks failed; which block the merge is unknown"
 	case len(n.Failed) > 0 && names == "":
 		return "checks failed"
 	case len(n.Failed)+len(n.Weak) == 0:
@@ -268,8 +268,10 @@ func (s *State) prPane(wt ID) ID {
 		return ""
 	}
 	first := ID("")
-	for _, tab := range w.Tabs {
-		for _, p := range tab.Panes {
+	for i := range w.Tabs {
+		tab := &w.Tabs[i]
+		for i := range tab.Panes {
+			p := &tab.Panes[i]
 			if p.Kind != PaneAgent {
 				continue
 			}

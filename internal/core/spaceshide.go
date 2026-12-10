@@ -9,7 +9,8 @@ const (
 )
 
 func (s *State) WorktreeKind(id ID, merged bool) WorktreeKind {
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		if len(sp.Worktrees) > 0 && sp.Worktrees[0].ID == id {
 			return WorktreeKept
 		}

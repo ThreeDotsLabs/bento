@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
@@ -80,6 +81,9 @@ func (u *UI) LayoutPerf(gtx layout.Context, v *settingsview.PerfView) layout.Dim
 		})
 	}
 	gap := func(dp unit.Dp) layout.FlexChild { return measured(layout.Spacer{Height: dp}.Layout) }
+	if v == &u.perfTab {
+		u.perfRead.Laid(gtx, 1)
+	}
 	dims := u.MaterialList(gtx, &v.List, 1, func(gtx layout.Context, _ int) layout.Dimensions {
 		y = 0
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -99,6 +103,7 @@ func (u *UI) LayoutPerf(gtx layout.Context, v *settingsview.PerfView) layout.Dim
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfTerminals(gtx, v, samples) }),
 			kit.Vspace(16),
+			layout.Rigid(u.perfRemEnvs),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfSandboxSpeed(gtx, v) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfStarts(gtx, v, store) }),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.perfRecords(gtx, v, store) }),
@@ -401,7 +406,7 @@ func (u *UI) perfGearPanel(gtx layout.Context, v *settingsview.PerfView) layout.
 	rows := []settingsview.LookRow{
 		{ID: "perf:keep", Label: "Keep", Line: "Recording runs from launch, so the charts already have the last hour; in memory only, gone when bento quits.",
 			Control: func(gtx layout.Context) layout.Dimensions {
-				return u.LevelTrack(gtx, v.KeepBtns[:], nil, keepIDs, names, keepIdx, "", nil)
+				return u.LevelTrack(gtx, v.KeepBtns[:], nil, keepIDs, names, keepIdx, kit.ArrowChooses, "", nil)
 			}},
 		{ID: "perf:meter-row", Label: "Show a meter in the status bar", Line: "Left of Claude usage.",
 			Control: func(gtx layout.Context) layout.Dimensions { return u.Switch(gtx, "perf:meter", &v.Meter) }},
@@ -426,7 +431,7 @@ func (u *UI) perfGearPanel(gtx layout.Context, v *settingsview.PerfView) layout.
 				layout.Rigid(sw),
 				kit.Hspace(10),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LevelTrack(gtx, v.HeatBtns[:], nil, heatIDs, heatNames, heatAt, "", nil)
+					return u.LevelTrack(gtx, v.HeatBtns[:], nil, heatIDs, heatNames, heatAt, kit.ArrowChooses, "", nil)
 				}),
 				kit.Hspace(8),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "of the Mac").Layout),
@@ -455,3 +460,5 @@ func (u *UI) perfGearPanel(gtx layout.Context, v *settingsview.PerfView) layout.
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
+
+func (u *UI) readPerf(e key.Event) bool { return u.perfRead.Key(&u.perfTab.List.List, e) }

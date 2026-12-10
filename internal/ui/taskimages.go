@@ -91,13 +91,17 @@ func (t *taskImages) tokens(text string) []tokenSpan {
 }
 
 func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
-	ti := &f.images
+	u.promptPasteKeys(gtx, &f.text, &f.images, f.kind, func() bool { return u.popup.task == f })
+}
+
+func (u *UI) promptPasteKeys(gtx layout.Context, ed *widget.Editor, ti *taskImages, kind core.AgentKind, alive func() bool) {
 	for {
 		ev, ok := gtx.Event(
-			key.Filter{Focus: &f.text, Name: "V", Required: keymap.Shortcut()},
-			key.Filter{Focus: &f.text, Name: "V", Required: key.ModCtrl},
-			key.Filter{Focus: &f.text, Name: key.NameDeleteBackward},
-			key.Filter{Focus: &f.text, Name: key.NameDeleteForward},
+			key.Filter{Focus: ed, Name: "V", Required: keymap.Shortcut()},
+			key.Filter{Focus: ed, Name: "V", Required: key.ModCtrl},
+			key.Filter{Focus: ed, Name: keymap.NameInsert, Required: key.ModShift},
+			key.Filter{Focus: ed, Name: key.NameDeleteBackward},
+			key.Filter{Focus: ed, Name: key.NameDeleteForward},
 		)
 		if !ok {
 			break
@@ -106,14 +110,17 @@ func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
 		if !ok || e.State != key.Press {
 			continue
 		}
+		if e.Name == keymap.NameInsert && keymap.InsertEdit(e) != keymap.InsertPaste {
+			continue
+		}
 		switch e.Name {
-		case "V":
+		case "V", keymap.NameInsert:
 			ti.pasting = true
 			gtx.Execute(clipboard.ReadCmd{Tag: &ti.pasteTag})
 		case key.NameDeleteBackward:
-			f.deleteBeside(-1)
+			deleteBesideIn(ed, ti, -1)
 		case key.NameDeleteForward:
-			f.deleteBeside(+1)
+			deleteBesideIn(ed, ti, +1)
 		}
 	}
 	for {
@@ -134,17 +141,17 @@ func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
 		case err != nil:
 		case u.promptImages != nil && (text == "" || core.NamesPictures(text)):
 			typeText := func() {
-				if u.popup.task == f {
-					f.text.Insert(text)
+				if alive() {
+					ed.Insert(text)
 				}
 			}
 			ask := func(a core.PictureAsk, choose func(int)) {
-				if u.popup.task == f {
+				if alive() {
 					ti.ask, ti.pick, ti.asked = &a, choose, false
 				}
 			}
-			u.promptImages.PastePromptPicturesWith(f.kind, text, ask, typeText, func(pictures []string, words, problem string) {
-				if u.popup.task != f {
+			u.promptImages.PastePromptPicturesWith(kind, text, ask, typeText, func(pictures []string, words, problem string) {
+				if !alive() {
 					return
 				}
 				ti.problem = problem
@@ -156,27 +163,29 @@ func (u *UI) taskPasteKeys(gtx layout.Context, f *taskField) {
 					toks = append(toks, words)
 				}
 				if len(toks) > 0 {
-					f.text.Insert(strings.Join(toks, " "))
+					ed.Insert(strings.Join(toks, " "))
 				}
 			})
 		default:
-			f.text.Insert(text)
+			ed.Insert(text)
 		}
 	}
 }
 
-func (f *taskField) deleteBeside(dir int) {
-	start, end := f.text.Selection()
+func (f *taskField) deleteBeside(dir int) { deleteBesideIn(&f.text, &f.images, dir) }
+
+func deleteBesideIn(ed *widget.Editor, ti *taskImages, dir int) {
+	start, end := ed.Selection()
 	if start == end {
-		for _, t := range f.images.tokens(f.text.Text()) {
+		for _, t := range ti.tokens(ed.Text()) {
 			if dir < 0 && t.to == start || dir > 0 && t.from == start {
-				f.text.SetCaret(t.from, t.to)
-				f.text.Delete(1)
+				ed.SetCaret(t.from, t.to)
+				ed.Delete(1)
 				return
 			}
 		}
 	}
-	f.text.Delete(dir)
+	ed.Delete(dir)
 }
 
 func (u *UI) promptFont(gtx layout.Context) font.Font {
@@ -185,7 +194,10 @@ func (u *UI) promptFont(gtx layout.Context) font.Font {
 }
 
 func (u *UI) taskWords(gtx layout.Context, f *taskField, words layout.Widget) layout.Dimensions {
-	ti := &f.images
+	return u.promptWords(gtx, &f.text, &f.images, words)
+}
+
+func (u *UI) promptWords(gtx layout.Context, ed *widget.Editor, ti *taskImages, words layout.Widget) layout.Dimensions {
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &ti.hoverTag, Kinds: pointer.Move | pointer.Enter | pointer.Leave | pointer.Cancel})
 		if !ok {
@@ -197,7 +209,7 @@ func (u *UI) taskWords(gtx layout.Context, f *taskField, words layout.Widget) la
 	}
 	event.Op(gtx.Ops, &ti.pasteTag)
 	dims := words(gtx)
-	u.taskPictureAsk(gtx, f)
+	u.taskPictureAsk(gtx, ed, ti)
 	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &ti.hoverTag)
@@ -207,8 +219,8 @@ func (u *UI) taskWords(gtx layout.Context, f *taskField, words layout.Widget) la
 		return dims
 	}
 	var regions []widget.Region
-	for _, t := range ti.tokens(f.text.Text()) {
-		regions = f.text.Regions(t.from, t.to, regions[:0])
+	for _, t := range ti.tokens(ed.Text()) {
+		regions = ed.Regions(t.from, t.to, regions[:0])
 		for _, r := range regions {
 			if !image.Pt(int(ti.at.X), int(ti.at.Y)).In(r.Bounds) {
 				continue
@@ -274,26 +286,25 @@ func (u *UI) taskImagePicture(ti *taskImages, im core.PromptImage, pic diffimage
 	}
 }
 
-func (u *UI) taskPictureAsk(gtx layout.Context, f *taskField) {
-	ti := &f.images
+func (u *UI) taskPictureAsk(gtx layout.Context, ed *widget.Editor, ti *taskImages) {
 	if ti.ask == nil {
 		return
 	}
 	m := &ti.menu
 	m.Numbered, m.Area.AbsolutePosition, m.Width = true, true, taskPictureMenuWidth
-	caret := f.text.CaretCoords()
+	caret := ed.CaretCoords()
 	defer op.Offset(image.Pt(int(caret.X), int(caret.Y))).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(image.Pt(1, 1))
 	if !ti.asked {
 		ti.asked = true
-		m.OpenByKey(gtx, &u.Menus, &f.text)
+		m.OpenByKey(gtx, &u.Menus, ed)
 	}
 	ask, pick := *ti.ask, ti.pick
 	m.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: gtx.Constraints.Max}
 	}, func() []menus.MenuItem { return menus.PictureRows(ask, pick) })
 	if !m.Area.Active() {
-		gtx.Execute(key.FocusCmd{Tag: &f.text})
+		gtx.Execute(key.FocusCmd{Tag: ed})
 		ti.ask, ti.pick = nil, nil
 	}
 }

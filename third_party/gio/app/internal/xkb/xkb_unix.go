@@ -212,6 +212,43 @@ func (x *Context) DispatchKey(keyCode uint32, state key.State) (events []event.E
 	return
 }
 
+// DispatchRepeat is DispatchKey for a press the system repeats while
+// the key is held: its key.Event carries Repeat, as macOS's do. bento:
+// a key held from one answer never answers the next (BENTO.md, Held
+// keys on Linux).
+func (x *Context) DispatchRepeat(keyCode uint32) []event.Event {
+	events := x.DispatchKey(keyCode, key.Press)
+	for i, e := range events {
+		if ke, ok := e.(key.Event); ok {
+			ke.Repeat = true
+			events[i] = ke
+		}
+	}
+	return events
+}
+
+// LoadKeymapNames compiles the keymap of an xkb layout ("us", "pl")
+// from the system's xkeyboard-config, with evdev keycodes, as a
+// desktop's would be. bento: for tests, which have no display to ask.
+func (x *Context) LoadKeymapNames(layout string) error {
+	x.DestroyKeymapState()
+	clayout := C.CString(layout)
+	defer C.free(unsafe.Pointer(clayout))
+	names := C.struct_xkb_rule_names{layout: clayout}
+	keyMap := C.xkb_keymap_new_from_names(x.Ctx, &names, C.XKB_KEYMAP_COMPILE_NO_FLAGS)
+	if keyMap == nil {
+		return fmt.Errorf("xkb: no keymap for layout %q", layout)
+	}
+	state := C.xkb_state_new(keyMap)
+	if state == nil {
+		C.xkb_keymap_unref(keyMap)
+		return errors.New("xkb: xkb_state_new failed")
+	}
+	x.keyMap = keyMap
+	x.state = state
+	return nil
+}
+
 func (x *Context) charsForKeycode(keyCode C.xkb_keycode_t) []byte {
 	size := C.xkb_state_key_get_utf8(x.state, keyCode, (*C.char)(unsafe.Pointer(unsafe.SliceData(x.utf8Buf))), C.size_t(len(x.utf8Buf)))
 	if int(size) >= len(x.utf8Buf) {
@@ -271,6 +308,8 @@ func convertKeysym(s C.xkb_keysym_t) (key.Name, bool) {
 		n = key.NameDeleteForward
 	case C.XKB_KEY_Insert:
 		n = "Insert" // bento: JetBrains' Alt+Insert (New…)
+	case C.XKB_KEY_Menu:
+		n = key.NameMenu // bento: the PC's context-menu key
 	case C.XKB_KEY_Page_Up:
 		n = key.NamePageUp
 	case C.XKB_KEY_Page_Down:

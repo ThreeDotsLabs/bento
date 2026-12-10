@@ -229,24 +229,12 @@ func IsMarkdownPath(p string) bool {
 	return false
 }
 
-func IsHTMLPath(p string) bool {
-	switch strings.ToLower(path.Ext(p)) {
-	case ".html", ".htm":
-		return true
-	}
-	return false
-}
-
-func RendersPath(p string) bool { return IsMarkdownPath(p) || IsHTMLPath(p) }
-
 func (p Pane) MDViewIn(s EditorSettings) string {
 	switch {
-	case !RendersPath(p.Path):
+	case !IsMarkdownPath(p.Path):
 		return MDSource
 	case p.MDView != "":
 		return p.MDView
-	case IsHTMLPath(p.Path):
-		return MDSource
 	}
 	return s.MarkdownOpensIn()
 }
@@ -272,6 +260,12 @@ type OpenFile struct {
 	Pin        bool
 	Scratch    bool
 	Source     bool
+	Preview    bool
+	Browse     bool
+	Step       bool
+	End        int
+	Title      string
+	ReadOnly   bool
 }
 
 func (OpenFile) isCommand() {}
@@ -335,6 +329,24 @@ func (NavJump) isCommand() {}
 
 const MarkdownSmartNoticeKind = "md-smart"
 
+const LangServerNoticeKind = "lang-server"
+
+const LookingNoticeKind = "lang-looking"
+
+type LangServerAction struct {
+	Op         string
+	LangID     string
+	WorktreeID ID
+	Path       string
+}
+
+func (LangServerAction) isCommand() {}
+
+const (
+	LangServerInstall = "install"
+	LangServerRestart = "restart"
+)
+
 type SetEditorSettings struct{ Editor EditorSettings }
 
 func (SetEditorSettings) isCommand() {}
@@ -382,6 +394,8 @@ func (a *applier) applyEditor(cmd Command) error {
 	switch c := cmd.(type) {
 	case OpenFile:
 		return a.openFile(c)
+	case SetFindWindowSearch:
+		return a.setFindWindowSearch(c)
 	case ShowPast:
 		return a.showPast(c)
 	case PinEditorTab:
@@ -464,7 +478,7 @@ func (a *applier) gotoPos(pane *Pane, line, col int) {
 	if line <= 0 {
 		return
 	}
-	pane.Line, pane.Col = line, max(col, 0)
+	pane.Line, pane.Col, pane.GotoEnd = line, max(col, 0), 0
 	pane.Goto++
 }
 
@@ -512,9 +526,10 @@ func (s *State) EditorTabs(worktreeID ID) []Tab {
 		return nil
 	}
 	var out []Tab
-	for _, t := range wt.Tabs {
+	for i := range wt.Tabs {
+		t := &wt.Tabs[i]
 		if t.Kind() == PaneEditor {
-			out = append(out, t)
+			out = append(out, *t)
 		}
 	}
 	return out

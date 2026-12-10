@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"path"
 	"strconv"
 	"strings"
 
@@ -144,7 +143,7 @@ func (u *UI) layoutGotoFile(gtx layout.Context) {
 		u.CountUse(func(c *reportpb.Usage) { c.Editor.FileOpenedFrom.GoToFile++ })
 		u.sink.Push(core.OpenFile{WorktreeID: wt.ID, Path: e.path, Line: e.line, Col: max(e.col-1, 0), Pin: pin || e.scratch, Scratch: e.scratch})
 		u.focusArea = uiview.AreaPane
-		u.refocus = true
+		u.askRefocus()
 	}
 	if p.PickNow {
 		p.PickNow = false
@@ -283,7 +282,6 @@ func (u *UI) gotoFileRow(entries []gotoFileEntry, i int) layout.Widget {
 				kit.LabelledBox("gotofile:head:"+e.head, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, e.head).Layout))
 		}
 	}
-	dir, base := path.Split(e.path)
 	return func(gtx layout.Context) layout.Dimensions {
 		return u.ClickRow(gtx, &p.Clicks[i], "gotofile:"+e.path, i == p.Selected, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -292,9 +290,7 @@ func (u *UI) gotoFileRow(entries []gotoFileEntry, i int) layout.Widget {
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.FileIcon("gotofile:"+e.path, e.path, theme.IconInline))
 					}),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, base).Layout),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, dir).Layout),
+					layout.Rigid(u.fileName("gotofile:"+e.path, e.path, nil)),
 					layout.Flexed(1, layout.Spacer{}.Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						d := e.detail

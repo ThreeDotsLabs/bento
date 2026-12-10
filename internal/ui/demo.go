@@ -19,6 +19,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -103,7 +104,7 @@ func (u *UI) LayoutDemoBar(gtx layout.Context, f DemoFrame) DemoAction {
 	case DemoPaused:
 		words += " · paused"
 	case DemoDriving:
-		words += " · You're driving · Return plays on"
+		words += " · You're driving · " + keymap.KeyWord(key.NameReturn) + " plays on"
 	}
 	if f.Scenes > 0 && f.Mode != DemoDriving {
 		words += fmt.Sprintf(" · scene %d of %d", f.Scene, f.Scenes)
@@ -290,7 +291,7 @@ func (u *UI) layoutDemoOverIn(gtx layout.Context, f DemoFrame, reduce bool, box 
 	defer inBox.Pop()
 	if f.Mode == DemoPaused {
 		u.demoCard(boxed, size, theme.Overlay, "Paused", []demoChoice{
-			{&u.demo.goOn, "btn:demo-go-on", "Go On  Return", true, ""},
+			{&u.demo.goOn, "btn:demo-go-on", "Go On  " + keymap.KeyWord(key.NameReturn), true, ""},
 			{&u.demo.takeOver, "btn:demo-take-over", "Take Over", false, ""},
 			{&u.demo.exitCard, "btn:demo-exit", "Exit Demo  Esc", false, ""},
 		}, "Take Over to click around the sample.")

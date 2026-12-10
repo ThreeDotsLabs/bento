@@ -22,7 +22,7 @@ const (
 )
 
 func (c *CaptureState) Handle(e key.Event) CaptureOutcome {
-	if e.State != key.Press {
+	if e.State != key.Press || e.Repeat {
 		return CaptureContinue
 	}
 	ch, isKey := keymap.FromEvent(e)
@@ -38,10 +38,7 @@ func (c *CaptureState) Handle(e key.Event) CaptureOutcome {
 	case isKey && c.Action != keymap.Prefix && !c.Prefix.IsZero() && ch == c.Prefix:
 		c.Chord, c.Cleared, c.Awaiting = keymap.Chord{}, false, true
 		return CaptureContinue
-	case (e.Name == key.NameReturn || e.Name == key.NameEnter) && e.Modifiers == 0:
-		if c.Chord.IsZero() && !c.Cleared {
-			return CaptureContinue
-		}
+	case (e.Name == key.NameReturn || e.Name == key.NameEnter) && e.Modifiers == 0 && (!c.Chord.IsZero() || c.Cleared):
 		return CaptureAssign
 	case e.Name == key.NameDeleteBackward && e.Modifiers == 0 && c.Chord.IsZero():
 		c.Cleared = true

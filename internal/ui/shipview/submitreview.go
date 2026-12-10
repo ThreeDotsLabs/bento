@@ -150,6 +150,13 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 			r.Kind = reviewKinds[i].kind
 		}
 	}
+	chosen := -1
+	for i, k := range reviewKinds {
+		if k.kind == r.Kind {
+			chosen = i
+		}
+	}
+	u.ChoicesIn(gtx, r.kinds[:], chosen, kit.ArrowChooses)
 	if r.cancel.Clicked(gtx) && !running {
 		u.ClosePopup()
 		return
@@ -206,22 +213,28 @@ func (u *ShipView) LayoutSubmitReview(gtx layout.Context) {
 					return u.radioRow(gtx, &r.kinds[i], "review-kind:"+k.id, k.label, desc, r.Kind == k.kind)
 				}))
 			}
+			var load kit.Load
+			if running {
+				load = kit.Load{What: w.Site + " is submitting your review of " + w.Ref(r.number), Op: "pr/review", Since: r.Run.Since()}
+			}
 			children = append(children,
 				kit.Vspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &r.cancel, "btn:submit-review-cancel", "Cancel", false)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if r.disabled {
-								return u.DisabledButton(gtx, "btn:submit-review-ok", "Submit review ⌘↩", "Write a summary first: "+w.Site+" takes Comment and Request changes only with words or pending comments")
-							}
-							return u.BusyButton(gtx, &r.submit, "btn:submit-review-ok", "Submit review ⌘↩", true, running)
-						}),
-					)
+					return u.UnderLoad(gtx, "submit-review-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, u.FootRoom("submit-review")),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return u.Button(gtx, &r.cancel, "btn:submit-review-cancel", "Cancel", false)
+							}),
+							kit.Hspace(theme.Pad),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								if r.disabled {
+									return u.DisabledButton(gtx, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), "Write a summary first: "+w.Site+" takes Comment and Request changes only with words or pending comments")
+								}
+								return u.BusyButton(gtx, &r.submit, "btn:submit-review-ok", keymap.Spell("Submit review ⌘↩"), true, running)
+							}),
+						)
+					})
 				}),
 			)
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -236,7 +249,7 @@ func (u *ShipView) radioRow(gtx layout.Context, c *widget.Clickable, id, label, 
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: 2, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.RadioDot(gtx, on)
+						return u.Ringed(gtx, c, kit.RingPill, func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) })
 					})
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
@@ -19,6 +21,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
@@ -155,14 +159,27 @@ func (a *App) findWorktreeIn(in func(core.ID) bool, ref string) (core.Space, cor
 			}
 		}
 		if sp, err := findSpaceIn(spaces, space); err == nil {
+			var twins []core.Worktree
 			for _, wt := range sp.Worktrees {
 				if wt.Branch == branch {
-					return sp, wt, nil
+					twins = append(twins, wt)
+				}
+			}
+			if len(twins) > 1 {
+				return core.Space{}, core.Worktree{}, a.twinsRefused(branch, twins)
+			}
+			if len(twins) == 1 {
+				return sp, twins[0], nil
+			}
+			for i := range sp.Worktrees {
+				if wt := &sp.Worktrees[i]; wt.Name != "" && wt.DisplayName() == branch {
+					return sp, *wt, nil
 				}
 			}
 		}
 	}
 	var found [][2]int
+	spaces := map[core.ID]bool{}
 	for i, sp := range a.State.Spaces {
 		if !in(sp.ID) {
 			continue
@@ -170,6 +187,7 @@ func (a *App) findWorktreeIn(in func(core.ID) bool, ref string) (core.Space, cor
 		for j, wt := range sp.Worktrees {
 			if wt.Branch == ref {
 				found = append(found, [2]int{i, j})
+				spaces[sp.ID] = true
 			}
 		}
 	}
@@ -177,10 +195,51 @@ func (a *App) findWorktreeIn(in func(core.ID) bool, ref string) (core.Space, cor
 		sp := a.State.Spaces[found[0][0]]
 		return sp, sp.Worktrees[found[0][1]], nil
 	}
+	if len(found) > 1 && len(spaces) == 1 {
+		var twins []core.Worktree
+		for _, f := range found {
+			twins = append(twins, a.State.Spaces[f[0]].Worktrees[f[1]])
+		}
+		return core.Space{}, core.Worktree{}, a.twinsRefused(ref, twins)
+	}
 	if len(found) > 1 {
-		return core.Space{}, core.Worktree{}, fmt.Errorf("branch %q is in %d spaces; pass space/branch", ref, len(found))
+		return core.Space{}, core.Worktree{}, fmt.Errorf("branch %q is in %d spaces; pass space/branch", ref, len(spaces))
+	}
+	var named [][2]int
+	for i := range a.State.Spaces {
+		sp := &a.State.Spaces[i]
+		if !in(sp.ID) {
+			continue
+		}
+		for j := range sp.Worktrees {
+			if wt := &sp.Worktrees[j]; wt.Name != "" && wt.DisplayName() == ref {
+				named = append(named, [2]int{i, j})
+			}
+		}
+	}
+	if len(named) == 1 {
+		sp := a.State.Spaces[named[0][0]]
+		return sp, sp.Worktrees[named[0][1]], nil
+	}
+	if len(named) > 1 {
+		return core.Space{}, core.Worktree{}, fmt.Errorf("worktree %q is in %d spaces; pass space/name", ref, len(named))
 	}
 	return core.Space{}, core.Worktree{}, fmt.Errorf("no worktree %q (see list_worktrees)", ref)
+}
+
+func (a *App) twinsRefused(branch string, twins []core.Worktree) error {
+	var each []string
+	for _, wt := range twins {
+		each = append(each, string(wt.ID)+" on "+a.State.PlaceName(wt.RemEnv))
+	}
+	return fmt.Errorf("%s is in %s places: %s. Name it by its id.", branch, countWord(len(twins)), strings.Join(each, ", "))
+}
+
+func countWord(n int) string {
+	if words := []string{"no", "one", "two", "three", "four", "five"}; n < len(words) {
+		return words[n]
+	}
+	return fmt.Sprint(n)
 }
 
 func (a *App) findAgent(sc toolScope, ref string) (core.Agent, error) {
@@ -259,35 +318,123 @@ type spaceOut struct {
 	Worktrees     int          `json:"worktrees"`
 	Remotes       []remoteFact `json:"remotes"`
 	YouCan        string       `json:"you_can,omitempty"`
+	FetchFailed   string       `json:"fetch_failed,omitempty"`
 }
 
 type agentOut struct {
 	ID core.ID `json:"id"`
 	core.AgentRow
-	Worktree   core.ID    `json:"worktree"`
-	Activity   string     `json:"activity,omitempty"`
-	Waiting    bool       `json:"question_on_screen,omitempty"`
-	APITrouble string     `json:"api_trouble,omitempty"`
-	Parent     *parentOut `json:"parent,omitempty"`
+	Worktree         core.ID    `json:"worktree"`
+	Activity         string     `json:"activity,omitempty"`
+	Waiting          bool       `json:"question_on_screen,omitempty"`
+	SubagentsRunning []string   `json:"subagents_running,omitempty"`
+	ShellsRunning    []string   `json:"shells_running,omitempty"`
+	APITrouble       string     `json:"api_trouble,omitempty"`
+	Parent           *parentOut `json:"parent,omitempty"`
+	Stayed           string     `json:"stayed,omitempty"`
+	StartStopped     string     `json:"start_stopped,omitempty"`
+	StartWaitsOn     []string   `json:"start_waits_on,omitempty"`
+	StartWhen        string     `json:"start_when,omitempty"`
+	StartHeld        []string   `json:"start_held,omitempty"`
+	Moving           []string   `json:"moving,omitempty"`
+	LinkDown         string     `json:"link_down,omitempty"`
+	StoppedWith      string     `json:"stopped_with,omitempty"`
+	Engine           string     `json:"engine,omitempty"`
+	Rolling          string     `json:"rolling_restart,omitempty"`
+	Reminds          string     `json:"interrupted_reminds,omitempty"`
+	MayBeDone        string     `json:"may_be_done,omitempty"`
+}
+
+func (a *App) stoppedWith(out *agentOut, ag core.Agent) {
+	f, ok := a.State.StoppedWith(&ag)
+	if !ok {
+		return
+	}
+	out.StoppedWith = core.EngineHover(f)
+	if l, ok := a.State.EngineLineOf(f.Key, a.clock()); ok {
+		out.Engine = strings.Join(append([]string{l.Title}, append(l.Lines, l.Error)...), " · ")
+		out.Engine = strings.TrimSuffix(out.Engine, " · ")
+	}
 }
 
 type worktreeOut struct {
-	ID     core.ID    `json:"id"`
-	Space  string     `json:"space"`
-	Branch string     `json:"branch"`
-	Path   string     `json:"path"`
-	Main   bool       `json:"main,omitempty"`
-	PR     int        `json:"pull_request,omitempty"`
-	Access string     `json:"access,omitempty"`
-	Parent *parentOut `json:"parent,omitempty"`
-	Agents []agentOut `json:"agents"`
-	Shells []shellOut `json:"shells,omitempty"`
-	Gone   string     `json:"gone,omitempty"`
+	ID            core.ID     `json:"id"`
+	Space         string      `json:"space"`
+	Name          string      `json:"name"`
+	Branch        string      `json:"branch"`
+	Path          string      `json:"path"`
+	Main          bool        `json:"main,omitempty"`
+	PR            int         `json:"pull_request,omitempty"`
+	Access        string      `json:"access,omitempty"`
+	Parent        *parentOut  `json:"parent,omitempty"`
+	Agents        []agentOut  `json:"agents"`
+	Shells        []shellOut  `json:"shells,omitempty"`
+	Gone          string      `json:"gone,omitempty"`
+	CountFailed   string      `json:"uncommitted_count_failed,omitempty"`
+	Place         string      `json:"place"`
+	PlaceGone     string      `json:"place_gone,omitempty"`
+	MadeForMoveOf core.ID     `json:"made_for_move_of,omitempty"`
+	Removed       *removedOut `json:"removed,omitempty"`
+	MainDiffers   string      `json:"main_differs,omitempty"`
+}
+
+type removedOut struct {
+	By             string    `json:"by"`
+	At             time.Time `json:"at"`
+	Waits          string    `json:"waits"`
+	Trash          string    `json:"trash,omitempty"`
+	Size           string    `json:"size,omitempty"`
+	DaysLeft       string    `json:"days_left,omitempty"`
+	Undeleted      string    `json:"undeleted,omitempty"`
+	RestoreRefused string    `json:"restore_refused,omitempty"`
+	SpaceClosed    bool      `json:"space_closed,omitempty"`
+	Restore        string    `json:"restore_item,omitempty"`
+}
+
+func (a *App) removedWorktreesOut(sc toolScope, spaces []core.Space, all bool) []worktreeOut {
+	a.readKeptSizes()
+	listed := map[core.ID]bool{}
+	for _, sp := range spaces {
+		listed[sp.ID] = true
+	}
+	var out []worktreeOut
+	now := a.now()
+	for _, r := range a.State.RemovedList() {
+		if r.Closed && !(all && sc.space == "") || !r.Closed && !listed[r.SpaceID] {
+			continue
+		}
+		place := a.State.WorktreePlace(r.Worktree)
+		ro := &removedOut{By: strings.TrimPrefix(core.RemovedByWords(r.By), "by "), At: r.At, Waits: "comes back from its branch",
+			SpaceClosed: r.Closed, Restore: "worktree:" + string(r.Worktree.ID)}
+		if r.Waits() {
+			ro.Waits, ro.Trash, ro.Size = "in bento's trash", place.FolderThere(r.LeftIn()), a.State.RemovedSizeWords(r.RemovedWorktree)
+		}
+		if until, ok := r.WaitsUntil(); ok && r.Undeleted == "" {
+			ro.DaysLeft = core.DaysLeftWords(until, now)
+		}
+		ro.Undeleted = r.Undeleted
+		if why := r.RestoreRefused(); why != "" {
+			ro.RestoreRefused, ro.Restore = why, ""
+		}
+		out = append(out, worktreeOut{ID: r.Worktree.ID, Space: r.Space, Name: r.Worktree.DisplayName(), Branch: r.Worktree.Branch, Path: r.Worktree.Path, Place: a.State.PlaceName(r.Worktree.RemEnv), Agents: []agentOut{}, Removed: ro})
+	}
+	for _, f := range a.State.SetAsideNow(now) {
+		sp, ok := a.State.Space(f.SpaceID)
+		if !ok || !f.Ended || !listed[f.SpaceID] {
+			continue
+		}
+		place := a.State.PlaceIn(f.RemEnv)
+		ro := &removedOut{By: "the move of " + cmpOr(f.Agent, string(core.AgentClaude)) + " to " + a.State.PlaceName(f.To), At: f.At, Waits: "in bento's trash",
+			Trash: place.FolderThere(f.Trash), DaysLeft: core.DaysLeftWords(f.At.Add(core.SetAsideFor), now), Restore: setAsideItem(f.ID)}
+		out = append(out, worktreeOut{ID: f.ID, Space: sp.Name, Branch: f.Branch, Path: f.Path, Place: a.State.PlaceName(f.RemEnv), Agents: []agentOut{}, Removed: ro})
+	}
+	return out
 }
 
 type shellOut struct {
-	Shell core.ID `json:"shell"`
-	Title string  `json:"title"`
+	Shell   core.ID `json:"shell"`
+	Title   string  `json:"title"`
+	Rolling string  `json:"rolling_restart,omitempty"`
 }
 
 func (a *App) agentOut(ag core.Agent) agentOut {
@@ -296,7 +443,67 @@ func (a *App) agentOut(ag core.Agent) agentOut {
 	if ag.Status == core.Working {
 		out.APITrouble = ag.API.Words(a.clock())
 	}
+	if out.Subagents > 0 {
+		out.SubagentsRunning = core.SubagentLines(ag.SubagentList, a.clock())
+	}
+	if out.Shells > 0 {
+		out.ShellsRunning = core.ShellLines(ag.ShellCommands)
+	}
+	if st, ok := a.State.Stayed(ag.PaneID); ok {
+		out.Stayed = st.Hover() + " · move_agent with place " + strconv.Quote(st.To) + " moves it into " + st.Name + " there"
+		if _, own, _, ok := a.State.Pane(ag.PaneID); ok {
+			if line, _ := a.MoveFacts(ag.PaneID, st.ToRemEnv).StayedCommitsLine(st, own.Branch); line != "" {
+				out.Stayed += " · " + line
+			}
+		}
+	}
+	out.StartStopped = a.paneStartFailed(ag.PaneID)
+	out.StartWaitsOn = a.startWaitsOn(ag.PaneID)
+	out.StartWhen, out.StartHeld = a.startWhenWords(ag.PaneID)
+	if pc, ok := a.State.MoveUnderway(ag.PaneID); ok && (pc.Starting || a.State.MoveOnToast(ag.PaneID) && len(pc.Steps) > 0) {
+		out.Moving = moveStepsWords(pc.Steps, a.clock())
+	}
+	if to, from, ok := a.State.MoveLeft(ag.PaneID); ok {
+		out.Moving = []string{core.MoveLeftWords(agentName(ag), to) + " · " + core.MoveLeftNote(agentName(ag), to, from) + " · Finish the Move on its tab's bar (move_agent with this agent finishes it)"}
+	} else if to, since, ok := a.State.MoveWaits(ag.PaneID); ok {
+		when, buttons, _ := a.State.MoveWaitSays(ag.PaneID, a.now())
+		out.Moving = []string{"moves to " + to + " " + when + " · asked " + since.Local().Format("15:04") + " · " + buttons + " on its tab's bar"}
+	}
+	if _, wt, p, ok := a.State.Pane(ag.PaneID); ok && p.RemEnvLinkDown {
+		name := string(wt.RemEnv)
+		if h, ok := a.State.RemEnv(wt.RemEnv); ok {
+			name = h.Name
+		}
+		since, next := p.RemEnvLinkSince, p.RemEnvLinkNextTry
+		if f, ok := a.State.PaneNotReached(p); ok {
+			since, next = f.Since, f.NextTry
+		}
+		out.LinkDown = core.CantReachWords(name, since, next, a.now())
+	}
+	if st, ok := a.startOf(ag.PaneID); ok && st.Waits != "" && !st.Down.IsZero() {
+		out.LinkDown = core.CantReachWords(st.Waits, st.Down, st.NextTry, a.now())
+	}
+	a.stoppedWith(&out, ag)
+	if a.State.MayBeDone(&ag) {
+		out.MayBeDone = core.MayBeDoneWords(ag.Name, ag.StillSince, a.now())
+	}
+	out.Rolling = a.paneRollingWords(ag.PaneID)
+	if r, ok := a.State.ReminderOf(core.RemindInterrupted, ag.ID); ok && ag.Status == core.Interrupted {
+		out.Reminds = core.RemindsWords(r.Due, a.now())
+	}
 	return out
+}
+
+func (a *App) paneRollingWords(pane core.ID) string {
+	p, v, ok := a.State.PaneRolling(pane)
+	if !ok {
+		return ""
+	}
+	return a.rollingWords(v).Tool(p)
+}
+
+func (a *App) rollingWords(v core.RollingView) core.RollingWords {
+	return core.RollingWords{S: a.State, View: v, App: a.AppVersion, Home: a.State.MacHome, Now: a.now()}
 }
 
 func (a *App) agentOutFor(sc toolScope, ag core.Agent) agentOut {
@@ -304,7 +511,9 @@ func (a *App) agentOutFor(sc toolScope, ag core.Agent) agentOut {
 		return a.agentOut(ag)
 	}
 	_, wt := a.whereIs(ag)
-	return agentOut{ID: ag.ID, AgentRow: a.State.AgentRowOf(&ag, a.clock()), Worktree: wt.ID, Parent: a.parentOf(wt)}
+	out := agentOut{ID: ag.ID, AgentRow: a.State.AgentRowOf(&ag, a.clock()), Worktree: wt.ID, Parent: a.parentOf(wt)}
+	a.stoppedWith(&out, ag)
+	return out
 }
 
 func decode(raw json.RawMessage, v any) error {
@@ -325,6 +534,9 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 	case "read_shell_output":
 		return a.readShellOutput(caller, raw)
 	case "get_usage":
+		if words, on := a.ownSignInWords(caller); on {
+			return words, nil
+		}
 		return a.getUsage(caller, raw)
 	case "get_cpu_use":
 		return a.getCPUUse(caller)
@@ -352,10 +564,19 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 	}
 	switch tool {
 	case "list_accounts":
+		if words, on := a.ownSignInWords(caller); on {
+			return words, nil
+		}
 		return a.listAccounts(sc, args.Agent)
 	case "notify":
 		return a.notifyTool(a.now(), caller, args.Title, args.Message)
 	case "list_worktrees":
+		if isTerminalHome(args.Space) || strings.EqualFold(strings.TrimSpace(args.Space), core.TerminalName) {
+			if err := a.windowRefused(sc); err != nil {
+				return nil, err
+			}
+			return []worktreeOut{a.terminalWindowOut()}, nil
+		}
 		var spaces []core.Space
 		for _, sp := range a.knownSpaces(sc) {
 			if sc.sees(sp.ID) {
@@ -375,15 +596,28 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		out := []worktreeOut{}
 		home, own, _, _ := a.State.Pane(caller.ID)
 		for _, sp := range spaces {
+			seen := a.State.SeenWorktrees(sp, a.prNumber)
 			for i, wt := range sp.Worktrees {
-				seen := a.State.SeenWorktrees(sp, a.prNumber)
-				w := worktreeOut{ID: wt.ID, Space: sp.Name, Branch: seen[i].Branch, Path: wt.Path, Main: i == 0, Parent: a.parentOf(wt), Agents: []agentOut{}}
+				w := worktreeOut{ID: wt.ID, Space: sp.Name, Name: wt.DisplayName(), Branch: seen[i].Branch, Path: wt.Path, Main: i == 0, Parent: a.parentOf(wt), Agents: []agentOut{}}
 				if w.Access = sc.access(wt.ID == own.ID); w.Access != "" && sp.ID != home.ID {
 					w.Access = otherAccess(sc, sp.ID)
 				}
 				w.PR = seen[i].PR
 				if wt.Gone {
 					w.Gone = goneWords
+				}
+				w.CountFailed = a.countFailedIn(wt.ID)
+				w.Place = a.State.PlaceName(wt.RemEnv)
+				if a.State.RemEnvGone(wt) {
+					w.Place = a.State.RemEnvLeftName(wt)
+					w.PlaceGone = core.RemEnvGoneLine(w.Place) + ": nothing can reach it; remove_worktrees with from_bento_only takes it out of the list, its folder left there"
+				}
+				w.MainDiffers = a.mainDiffersWords(wt)
+				if wt.MadeFor != nil {
+					w.MadeForMoveOf = wt.MadeFor.Pane
+					if ag, ok := a.State.AgentForPane(wt.MadeFor.Pane); ok {
+						w.MadeForMoveOf = ag.ID
+					}
 				}
 				for _, ag := range a.State.Agents {
 					if ag.WorktreeID == wt.ID {
@@ -393,12 +627,16 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 				for _, tab := range wt.Tabs {
 					for _, p := range tab.Panes {
 						if p.Kind == core.PaneShell {
-							w.Shells = append(w.Shells, shellOut{Shell: p.ID, Title: tab.Title})
+							w.Shells = append(w.Shells, shellOut{Shell: p.ID, Title: tab.Title, Rolling: a.paneRollingWords(p.ID)})
 						}
 					}
 				}
 				out = append(out, w)
 			}
+		}
+		out = append(out, a.removedWorktreesOut(sc, spaces, args.Space == "")...)
+		if args.Space == "" && a.windowRefused(sc) == nil {
+			out = append(out, a.terminalWindowOut())
 		}
 		return out, nil
 	case "list_agents":
@@ -439,11 +677,13 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		}
 		return struct {
 			agentOut
-			Model       string   `json:"model,omitempty"`
-			ContextUsed int      `json:"context_used_percent,omitempty"`
-			Edited      []string `json:"edited_files,omitempty"`
-			Outbox      []string `json:"messages_waiting,omitempty"`
-		}{a.agentOut(ag), ag.Model, ag.ContextUsed, ag.Edited, waiting}, nil
+			Model       string         `json:"model,omitempty"`
+			Effort      string         `json:"effort,omitempty"`
+			ContextUsed int            `json:"context_used_percent,omitempty"`
+			Edited      []string       `json:"edited_files,omitempty"`
+			Outbox      []string       `json:"messages_waiting,omitempty"`
+			RemEnvLoad  *remEnvLoadOut `json:"remote_environment_load,omitempty"`
+		}{a.agentOut(ag), ag.Model, ag.Effort, ag.ContextUsed, ag.Edited, waiting, a.agentRemEnvLoad(ag)}, nil
 	case "get_changes":
 		_, wt, err := a.findSeenWorktree(sc, args.Worktree)
 		if err != nil {
@@ -515,7 +755,8 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 			return "Still loading the " + a.spaceWords(sp.ID).PR + "; call get_pull_request again in a few seconds.", nil
 		}
 		list, _ := a.PullRequests(sp.Worktrees[0].ID)
-		return prDetailOf(d, list.Info.ViewerPermission), nil
+		lines, why := a.prChangedLines(sp.Worktrees[0].ID, args.Number, d)
+		return prDetailOf(d, list.Info.ViewerPermission, lines, why), nil
 	case "get_space_file":
 		if err := a.settingsNotRead(sc, args.Space); err != nil {
 			return nil, err
@@ -569,7 +810,106 @@ func prOutOf(pr forge.PR) prOut {
 	return out
 }
 
-func prDetailOf(d forge.Detail, basePermission string) any {
+type changedLinesOut struct {
+	Code              int              `json:"code"`
+	Tests             int              `json:"tests"`
+	Generated         int              `json:"generated"`
+	Files             int              `json:"files"`
+	FilesWithoutLines int              `json:"files_without_lines,omitempty"`
+	Start             string           `json:"start,omitempty"`
+	Directories       []changedDirOut  `json:"directories"`
+	Rest              *changedRestOut  `json:"rest,omitempty"`
+	Languages         []changedLangOut `json:"languages"`
+}
+
+type changedDirOut struct {
+	Path      string `json:"path"`
+	OwnFiles  bool   `json:"own_files,omitempty"`
+	Files     int    `json:"files"`
+	Added     int    `json:"added"`
+	Deleted   int    `json:"deleted"`
+	Generated int    `json:"generated"`
+}
+
+type changedRestOut struct {
+	Directories int `json:"directories"`
+	Files       int `json:"files"`
+	Added       int `json:"added"`
+	Deleted     int `json:"deleted"`
+	Generated   int `json:"generated"`
+}
+
+type changedLangOut struct {
+	Name      string `json:"name"`
+	Written   int    `json:"written"`
+	Generated int    `json:"generated"`
+}
+
+func changedLinesOf(s review.Summary) *changedLinesOut {
+	out := &changedLinesOut{Code: s.Code, Tests: s.Tests, Generated: s.Generated, Files: s.Files, FilesWithoutLines: s.NoLines, Start: s.Start,
+		Directories: []changedDirOut{}, Languages: []changedLangOut{}}
+	for _, r := range s.Rows {
+		out.Directories = append(out.Directories, changedDirOut{Path: r.Name(s.Start), OwnFiles: r.Own, Files: r.Files, Added: r.Added, Deleted: r.Deleted, Generated: r.Generated})
+	}
+	if len(s.Rest) > 0 {
+		r := s.RestRow()
+		out.Rest = &changedRestOut{Directories: len(s.Rest), Files: r.Files, Added: r.Added, Deleted: r.Deleted, Generated: r.Generated}
+	}
+	for _, l := range s.Languages {
+		out.Languages = append(out.Languages, changedLangOut{Name: l.Name, Written: l.Written, Generated: l.Generated})
+	}
+	if s.Other.Written > 0 || s.Other.Generated > 0 {
+		out.Languages = append(out.Languages, changedLangOut{Name: "Other", Written: s.Other.Written, Generated: s.Other.Generated})
+	}
+	return out
+}
+
+func (a *App) prChangedLines(wt core.ID, number int, d forge.Detail) (lines *changedLinesOut, why string) {
+	ch, read := a.PRChanges(wt, number)
+	ins, ranked := a.PRInsights(wt, number)
+	if !read {
+		if why = a.PRChangesError(wt, number); why != "" {
+			a.readPRChanges(wt, number, d.PR.BaseRef, d.PR.HeadOID)
+		}
+		return nil, why
+	}
+	if !ranked {
+		return nil, ""
+	}
+	if a.prLines == nil {
+		a.prLines = map[prLinesKey]prLinesKept{}
+	}
+	return prLinesCounted(a.prLines, prLinesKey{wt: wt, number: number}, ch.Files, ins.Scores), ""
+}
+
+func prLinesCounted(kept map[prLinesKey]prLinesKept, k prLinesKey, files []gitdiff.File, scores map[string]review.Score) *changedLinesOut {
+	from := prLinesFrom{files: unsafe.SliceData(files), n: len(files), scores: reflect.ValueOf(scores).UnsafePointer(), ranks: len(scores)}
+	if was, ok := kept[k]; ok && was.from == from {
+		return was.out
+	}
+	out := changedLinesOf(review.Summarize(files, scores, lang.CountedAs, nil))
+	kept[k] = prLinesKept{from: from, out: out}
+	return out
+}
+
+type prLinesKey struct {
+	wt     core.ID
+	number int
+}
+
+type prLinesFrom struct {
+	files  *gitdiff.File
+	n      int
+	scores unsafe.Pointer
+	ranks  int
+}
+
+type prLinesKept struct {
+	from prLinesFrom
+	out  *changedLinesOut
+}
+
+func prDetailOf(d forge.Detail, basePermission string, lines *changedLinesOut, linesErr string) any {
 	type commentOut struct {
 		Author string `json:"author"`
 		Body   string `json:"body"`
@@ -613,7 +953,9 @@ func prDetailOf(d forge.Detail, basePermission string) any {
 		MaintainerCanModify bool              `json:"maintainer_can_modify"`
 		YouCanPush          bool              `json:"you_can_push"`
 		YourFork            bool              `json:"your_fork"`
-	}{prOut: prOutOf(d.PR), Body: d.Body, Threads: []threadOut{}, Checks: []checkOut{}, Reviews: []reviewOut{}, Reviewers: d.Reviewers,
+		ChangedLines        *changedLinesOut  `json:"changed_lines,omitempty"`
+		ChangedLinesError   string            `json:"changed_lines_error,omitempty"`
+	}{prOut: prOutOf(d.PR), ChangedLines: lines, ChangedLinesError: linesErr, Body: d.Body, Threads: []threadOut{}, Checks: []checkOut{}, Reviews: []reviewOut{}, Reviewers: d.Reviewers,
 		HeadRepo: d.HeadRepo, MaintainerCanModify: d.MaintainerCanModify,
 		YouCanPush: headPush || d.CrossRepo && d.MaintainerCanModify && basePush,
 		YourFork:   d.CrossRepo && d.HeadOwner != "" && d.HeadOwner == d.Viewer}
@@ -732,6 +1074,11 @@ func (a *App) writeToolWith(now time.Time, caller concierge.Caller, t concierge.
 		return nil, err
 	}
 	sc := a.scopeOf(caller.ID)
+	if t.Kind == core.KindMoveAgent {
+		if items, err = a.moveAgentItems(sc, items); err != nil {
+			return nil, err
+		}
+	}
 	var rows []core.ApprovalItem
 	for i, m := range items {
 		ref := arg(m, "ref")
@@ -942,6 +1289,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if start != "" && (!sc.sees(sp.ID) || p[core.ParamAskedFor] != "") {
 			return row, fmt.Errorf("start %s works in a space whose worktrees you see: for work in %s, leave start out and its agent does it", start, sp.Name)
 		}
+		if p["branch"] == "" && p["prompt"] != "" && start != core.StartNone {
+			p["branch"] = branchFromPrompt(sp, p["prompt"])
+		}
 		if p["branch"] == "" || start != core.StartNone && p["prompt"] == "" && p[core.ParamLink] == "" {
 			return row, errors.New("branch and prompt are required")
 		}
@@ -965,10 +1315,19 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if err := core.CheckEffort(p["effort"]); err != nil {
 			return row, err
 		}
+		if err := a.defaultPlaceRow(sp, row, continues); err != nil {
+			return row, err
+		}
 		if err := a.startPicks(sp, p); err != nil {
 			return row, err
 		}
 		if err := a.startBudget(sp, p); err != nil {
+			return row, err
+		}
+		if err := a.startSandbox(sp, p); err != nil {
+			return row, err
+		}
+		if err := a.startAccount(sp, p); err != nil {
 			return row, err
 		}
 		images, err := a.rowImages(sc, p[core.ParamImages])
@@ -1006,6 +1365,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if err := a.noWriteUp(sc, a.rankOf(ag.PaneID), a.tabTitle(ag.TabID)); err != nil {
 			return row, err
 		}
+		if err := a.notAtPassword(ag.PaneID); err != nil && p[core.PromptParamCancel] == "" {
+			return row, err
+		}
 		if p[core.PromptParamCancel] != "" {
 			return a.cancelPromptRow(row, ag, p)
 		}
@@ -1037,6 +1399,13 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		}
 		row.Editable = []string{"text"}
 	case core.KindChangeSetting:
+		if p[changeParamTeamAllow] == "true" {
+			sp, ok := a.State.Space(core.ID(p[core.ChangeParamSpace]))
+			if !ok {
+				return row, errors.New("the space is gone")
+			}
+			return a.teamAllowRow(sp, p[core.ChangeParamKey], p[core.ChangeParamWhy])
+		}
 		ch, err := a.judgeSetting(sc, settingItem{Key: p[core.ChangeParamKey], Value: p[core.ChangeParamValue], Space: p[core.ChangeParamSpace],
 			Side: p[core.ChangeParamSide], Why: p[core.ChangeParamWhy]}, true)
 		if err != nil {
@@ -1073,6 +1442,9 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		if err != nil {
 			return row, err
 		}
+		if err := toolsCantStart(sp, c.Sandbox.Toolchains, c.Sandbox.Frozen); err != nil {
+			return row, err
+		}
 		p["space"] = string(sp.ID)
 		delete(p, core.ParamReach)
 		if a.outsideItsSpace(sc, sp.ID) {
@@ -1082,7 +1454,7 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		p[core.SpaceFileParamOld] = string(old)
 		added, removed := lineChanges(string(old), p["content"])
 		row.Title = "Rewrite " + layer.Rel() + " of " + sp.Name
-		row.Detail = fmt.Sprintf("+%d −%d lines · its scripts run on your Mac", added, removed)
+		row.Detail = "+" + core.Thousands(added) + " −" + core.Thousands(removed) + " lines · its scripts run on your Mac"
 		if n := len(c.Unknown); n > 0 {
 			var keys []string
 			for _, u := range c.Unknown {
@@ -1102,6 +1474,25 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			}
 			p["tab"] = string(tabID)
 			row.Title = fmt.Sprintf("Rename tab “%s” → “%s”", old, p["name"])
+			if _, ok := a.windowTab(tabID); ok {
+				row.Detail = terminalWindowWords
+				if agentCaller(sc) {
+					p[core.ParamReach] = core.ReachOutside
+				}
+			}
+		case p["worktree"] != "":
+			sp, wt, err := a.findWorktree(sc, p["worktree"])
+			if err != nil {
+				return row, err
+			}
+			if why := core.RenameWorktreeOff(sp, wt); why != "" {
+				return row, errors.New(why)
+			}
+			if why := core.WorktreeNameTaken(sp, wt.ID, p["name"]); why != "" {
+				return row, errors.New(why)
+			}
+			p["worktree"] = string(wt.ID)
+			row.Title = core.RenameWorktreeTitle(wt.DisplayName(), p["name"])
 		case p["space"] != "":
 			sp, err := a.findSpace(sc, p["space"])
 			if err != nil {
@@ -1110,7 +1501,7 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			p["space"] = string(sp.ID)
 			row.Title = fmt.Sprintf("Rename space “%s” → “%s”", sp.Name, p["name"])
 		default:
-			return row, errors.New("pass agent, tab or space")
+			return row, errors.New("pass agent, tab, worktree or space")
 		}
 		row.Editable = []string{"name"}
 	case core.KindCloseTab:
@@ -1125,6 +1516,11 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		row.Title = "Close tab “" + title + "”"
 		if sp, wt, _, ok := a.tabWhere(sc, tabID); ok {
 			row.Detail = sp.Name + " / " + wt.DisplayName()
+		} else if _, ok := a.windowTab(tabID); ok {
+			row.Detail = terminalWindowWords
+			if agentCaller(sc) {
+				p[core.ParamReach] = core.ReachOutside
+			}
 		}
 	case core.KindMoveChanges:
 		sp, wt, err := a.findWorktree(sc, p["worktree"])
@@ -1194,6 +1590,22 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 					dirty = append(dirty, f.Path)
 				}
 			}
+			if p["start_from"] == "true" {
+				own, read := ownWorkOfRow(p)
+				if !read {
+					return row, errors.New("start_from: bento couldn't read " + into.DisplayName() + "'s own work; call move_changes again")
+				}
+				if err := moveClash(into.DisplayName(), paths, own.Untracked); err != nil {
+					return row, err
+				}
+				p["into"], p["base"] = string(into.ID), ""
+				delete(p, core.MoveParamAgent)
+				row.Title = fmt.Sprintf("Start %s from %s and move %s into it", into.DisplayName(), wt.DisplayName(), plural(len(paths), "file", "files"))
+				row.Detail = strings.Join(append([]string{sp.Name + " / " + wt.DisplayName() + " → " + into.DisplayName() + " · " + strings.Join(paths, ", ")}, startFromLines(own, into.DisplayName(), wt.DisplayName())...), "\n")
+				break
+			}
+			delete(p, "start_from")
+			delete(p, paramOwnWork)
 			if err := moveClash(into.DisplayName(), paths, dirty); err != nil {
 				return row, err
 			}
@@ -1203,6 +1615,8 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 			row.Detail = sp.Name + " / " + wt.DisplayName() + " → " + into.DisplayName() + " · " + strings.Join(paths, ", ")
 			break
 		}
+		delete(p, "start_from")
+		delete(p, paramOwnWork)
 		row.Title = fmt.Sprintf("Move %s to new worktree %s", plural(len(paths), "file", "files"), p["branch"])
 		row.Detail = sp.Name + " / " + wt.DisplayName() + " · " + strings.Join(paths, ", ")
 		if p[core.MoveParamAgent] != "false" {
@@ -1239,6 +1653,8 @@ func (a *App) stageRow(sc toolScope, kind core.ApprovalKind, m map[string]any) (
 		return a.toolRowAgain(sc, row, p)
 	case core.KindMoveAccount:
 		return a.moveRow(sc, row, p)
+	case core.KindMoveAgent:
+		return a.moveAgentRow(sc, row, p)
 	case core.KindSetBudget:
 		return a.budgetRowAgain(row, p)
 	case core.KindUseSpace:
@@ -1438,6 +1854,9 @@ func worktreeEditable(p map[string]string) []string {
 }
 
 func (a *App) stagedWorktreeRow(row core.ApprovalItem, p map[string]string, use core.ApprovalItem) (core.ApprovalItem, error) {
+	if p["branch"] == "" && p["prompt"] != "" {
+		p["branch"] = branchFromPrompt(core.Space{}, p["prompt"])
+	}
 	if p["branch"] == "" {
 		return row, errors.New("branch is required")
 	}
@@ -1517,7 +1936,7 @@ func worktreeStart(p map[string]string, continues bool) (string, error) {
 	}
 	if start == core.StartNone {
 		var given []string
-		for _, k := range []string{"prompt", core.ParamImages, "mode", "effort", "agent", "model", "budget", "title"} {
+		for _, k := range []string{"prompt", core.ParamImages, "mode", "effort", "agent", "model", "budget", "sandbox", "title"} {
 			if strings.TrimSpace(p[k]) != "" {
 				given = append(given, k)
 			}
@@ -1649,6 +2068,12 @@ func (a *App) tabRef(sc toolScope, agentRef, tabRef string) (core.ID, string, er
 	if _, _, t, ok := a.tabWhere(sc, core.ID(tabRef)); ok {
 		return t.ID, t.Title, nil
 	}
+	if t, ok := a.windowTab(core.ID(tabRef)); ok {
+		if err := a.windowRefused(sc); err != nil {
+			return "", "", err
+		}
+		return t.ID, t.Title, nil
+	}
 	return "", "", fmt.Errorf("no tab %q", tabRef)
 }
 
@@ -1681,7 +2106,7 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		return
 	}
 	if core.GitToolKind(it.Kind) {
-		a.executeGitTool(now, it, done)
+		a.executeGitTool(now, it, sc.pane, done)
 		return
 	}
 	if core.HandToolKind(it.Kind) {
@@ -1739,8 +2164,12 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			a.sendNotes(now, it, done)
 			return
 		}
-		run(core.QueuePrompt{AgentID: core.ID(p["agent"]), Text: p["text"], At: now, Now: p["when"] == "now"})
+		run(core.QueuePrompt{AgentID: core.ID(p["agent"]), Text: p["text"], At: now, Now: p["when"] == "now", ByOthers: true})
 	case core.KindChangeSetting:
+		if p[changeParamTeamAllow] == "true" {
+			a.executeTeamAllow(it, done, run)
+			return
+		}
 		a.executeChangeSetting(now, it, done)
 	case core.KindFolderRead:
 		run(core.GrantFolderRead{Path: p[core.FolderReadParamPath], Shown: p[core.FolderReadParamShown], At: now})
@@ -1801,6 +2230,10 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			run(core.RenameTab{ID: core.ID(p["tab"]), Title: p["name"]})
 			return
 		}
+		if p["worktree"] != "" {
+			run(core.RenameWorktree{ID: core.ID(p["worktree"]), Name: p["name"]})
+			return
+		}
 		run(core.RenameSpace{ID: core.ID(p["space"]), Name: p["name"]})
 	case core.KindCloseTab:
 		if err := a.closableByTool(core.ID(p["tab"])); err != nil {
@@ -1828,7 +2261,8 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			}
 		}
 		agentTab := into == "" && p[core.MoveParamAgent] == "true"
-		if err := a.Dispatch(now, core.MoveChanges{WorktreeID: id, Paths: paths, Branch: p["branch"], Base: p["base"], Into: into, Stay: true, OpenAgent: agentTab}); err != nil {
+		start := into != "" && p["start_from"] == "true"
+		if err := a.Dispatch(now, core.MoveChanges{WorktreeID: id, Paths: paths, Branch: p["branch"], Base: p["base"], Into: into, Stay: true, OpenAgent: agentTab, FromSource: start, KeepOwn: start}); err != nil {
 			done.onErr(err)
 			return
 		}
@@ -1844,11 +2278,19 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			if _, target, ok := a.worktreeOf(into); ok {
 				out["branch"], out["into"] = target.Branch, string(target.ID)
 			}
+			if ref := a.moves.keptOf[id]; ref != "" {
+				out["kept"] = ref
+				delete(a.moves.keptOf, id)
+			}
 			done(rowResult{Out: out})
 		}) {
 			done.onErr(errors.New("the move did not start; its balloon says why"))
 		}
 	case core.KindKillAgent:
+		if ag, ok := a.State.Agent(core.ID(p["agent"])); ok && a.startOut(ag.PaneID) {
+			done(a.killStart(now, ag))
+			return
+		}
 		run(core.KillAgent{ID: core.ID(p["agent"])})
 	case core.KindRestartAgent:
 		ag, _ := a.State.Agent(core.ID(p["agent"]))
@@ -1863,7 +2305,13 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 			run(core.SetPaneAccount{PaneID: ag.PaneID, ID: core.ID(p["account"]), Provider: core.Provider(p["provider"])})
 			return
 		}
-		run(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: core.ID(p["account"]), From: core.ChoiceFromTool})
+		cmd := core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: core.ID(p["account"]), From: core.ChoiceFromTool}
+		if p["when"] == "now" {
+			cmd.Now = cmd.PaneIDs
+		}
+		run(cmd)
+	case core.KindMoveAgent:
+		a.executeMoveAgent(it, done)
 	case core.KindSetBudget:
 		cmds, err := budgetRowCommands(it)
 		if err != nil {
@@ -1879,6 +2327,10 @@ func (a *App) execute(sc toolScope, now time.Time, it core.ApprovalItem, in map[
 		a.executeUpdateIssue(it, done)
 	case core.KindOpenIssue:
 		a.executeOpenIssue(it, done)
+	case core.KindShareFeedback:
+		a.executeShareFeedback(it, done)
+	case core.KindStarBento:
+		a.executeStar(it, done)
 	case core.KindReview:
 		a.executeReview(it, done)
 	case core.KindReply:
@@ -1953,9 +2405,21 @@ func (a *App) createRowWorktree(now time.Time, sp core.Space, p map[string]strin
 		tab = core.PaneShell
 	}
 	budget, unlimited := core.StartBudgetOf(p["budget"])
+	remEnv, err := a.placeOf(p["place"])
+	if err != nil {
+		delete(a.conc.worktrees, key)
+		done.onErr(err)
+		return
+	}
+	if err := a.startBudget(sp, p); err != nil {
+		delete(a.conc.worktrees, key)
+		done.onErr(err)
+		return
+	}
+	parent := a.liveParent(sp, p)
 	if err := a.Dispatch(now, core.NewWorktree{SpaceID: sp.ID, Branch: p["branch"], Base: p["base"], PullRequest: pr, Remote: p["remote"], Repo: p["repo"],
 		Head: p[core.ParamPRHead], HeadRepo: p[core.ParamPRHeadRepo], Issue: issue, Existing: p[core.ParamExisting] != "",
-		Parent: a.liveParent(sp, p), Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited, Tab: tab}); err != nil {
+		Parent: parent, Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited, Tab: tab, RemEnv: remEnv, Sandbox: rowSandbox(p), Account: a.rowAccountID(sp, p)}); err != nil {
 		delete(a.conc.worktrees, key)
 		a.worktreeFailFacts(sp, strings.TrimSpace(p["branch"]), err, done)
 	}
@@ -2041,7 +2505,7 @@ func (a *App) pendWorktree(now time.Time, sp core.Space, p map[string]string, do
 			finish(cmp.Or(p[core.ParamAgentName], string(core.AgentClaude))+" waits in its tab for you to "+waits, pane, nil)
 		}}
 	if p[core.ParamStart] == core.StartNone {
-		pw.made = func(core.ID) { finish(core.NoAgentNote(branch), "", nil) }
+		pw.made = func(core.ID, bool) { finish(core.NoAgentNote(branch), "", nil) }
 	}
 	a.conc.worktrees[key] = pw
 }
@@ -2081,7 +2545,7 @@ func (a *App) startInWorktree(now time.Time, sp core.Space, p map[string]string,
 	}
 	a.pendWorktree(now, sp, p, done)
 	budget, unlimited := core.StartBudgetOf(p["budget"])
-	if err := a.Dispatch(now, core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Background: true, Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited}); err != nil {
+	if err := a.Dispatch(now, core.NewTab{WorktreeID: wt.ID, Kind: core.PaneAgent, Background: true, Effort: p["effort"], Agent: p["agent"], Model: p["model"], Budget: budget, Unlimited: unlimited, Sandbox: rowSandbox(p)}); err != nil {
 		a.createFailedFor(sp.ID, branch, err)
 	}
 }
@@ -2099,6 +2563,13 @@ func (a *App) pendingWorktreeFor(sp core.Space, wt core.Worktree, paneID core.ID
 			a.apply(a.now(), core.GrantGitHubToTask{WorktreeID: wt.ID, Grants: pw.grants})
 			restore()
 		}
+		if pw.prompt != "" {
+			a.apply(a.now(), core.KeepFirstPrompt{PaneID: paneID, Prompt: core.FirstPrompt{Text: pw.prompt, Images: pw.images}})
+		}
+		return pw, ok
+	}
+	if _, _, p, found := a.State.Pane(paneID); found && p.FirstPrompt != nil {
+		return pendingWorktree{prompt: p.FirstPrompt.Text, images: p.FirstPrompt.Images, done: func(error) {}}, true
 	}
 	return pw, ok
 }
@@ -2132,28 +2603,35 @@ func (a *App) keepTask(s *sandboxStart, waits string) {
 	if !s.concierge {
 		return
 	}
-	pw := s.pending
-	if _, _, _, alive := a.State.Pane(s.paneID); !alive {
+	a.keepTaskFor(s.paneID, s.sp.ID, s.wt.Branch, s.pending, waits)
+}
+
+func (a *App) keepTaskFor(pane, space core.ID, branch string, pw pendingWorktree, waits string) {
+	if _, _, _, alive := a.State.Pane(pane); !alive {
 		pw.done(errors.New("the agent's tab closed before it started"))
 		return
 	}
-	key := string(s.sp.ID) + "\x00" + s.wt.Branch
+	key := string(space) + "\x00" + branch
 	if _, taken := a.conc.worktrees[key]; taken {
-		pw.done(fmt.Errorf("another change creates %s already", s.wt.Branch))
+		pw.done(fmt.Errorf("another change creates %s already", branch))
 		return
 	}
-	pw.grants, pw.pane = nil, s.paneID
+	pw.grants, pw.pane = nil, pane
 	if pw.held != nil {
 		held := pw.held
 		pw.held, pw.done = nil, func(error) {}
-		defer held(s.paneID, waits)
+		defer held(pane, waits)
 	}
 	a.conc.worktrees[key] = pw
 }
 
 func (a *App) keptFor(sp core.Space, wt core.Worktree, paneID core.ID) bool {
 	pw, ok := a.conc.worktrees[string(sp.ID)+"\x00"+wt.Branch]
-	return ok && pw.pane == paneID
+	if ok && pw.pane == paneID {
+		return true
+	}
+	_, _, p, found := a.State.Pane(paneID)
+	return !ok && found && p.FirstPrompt != nil
 }
 
 func readGrants(read string, at time.Time) []core.GitHubGrant {

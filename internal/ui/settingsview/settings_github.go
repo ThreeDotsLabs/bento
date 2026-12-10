@@ -26,12 +26,14 @@ type githubSettings struct {
 	clonePick       [3]widget.Clickable
 	reads           widget.Clickable
 	viewed          widget.Bool
+	star, openStar  widget.Clickable
+	starAsk         widget.Bool
 }
 
 type GitHubChecker interface {
 	GitHubChecks(space core.ID) (facts []core.RowFact, at time.Time, ok bool)
 	CheckGitHub(space core.ID)
-	GitHubChecking(space core.ID) bool
+	GitHubChecking(space core.ID) (since time.Time, ok bool)
 }
 
 func (u *SettingsView) SetGitHubChecker(c GitHubChecker) { u.GhChecker = c }
@@ -46,6 +48,7 @@ func (s *githubSettings) seed(st *core.State) {
 	s.cloneFolder.SetText(st.Settings.Clone.FolderOrDefault())
 	s.cloneName = st.Settings.Clone.Name
 	s.viewed.Value = st.Settings.ViewedSyncOn()
+	s.starAsk.Value = !st.Settings.StarAsk.Off
 }
 
 func (s *githubSettings) cloneSettings() core.CloneSettings {
@@ -66,6 +69,9 @@ func (s *githubSettings) commands(st *core.State) []core.Command {
 	}
 	if s.viewed.Value != st.Settings.ViewedSyncOn() {
 		cmds = append(cmds, core.SetViewedSync{On: s.viewed.Value})
+	}
+	if s.starAsk.Value == st.Settings.StarAsk.Off {
+		cmds = append(cmds, core.SetStarAskOff{Off: !s.starAsk.Value})
 	}
 	return cmds
 }
@@ -96,6 +102,16 @@ func (u *SettingsView) githubPage(gtx layout.Context) layout.Dimensions {
 	if s.signOut.Clicked(gtx) {
 		u.Sink().Push(core.GitHubLogout{})
 	}
+	if s.star.Clicked(gtx) {
+		if u.starLogin() != "" {
+			u.Sink().Push(core.StarBento{})
+		} else {
+			u.Sink().Push(core.OpenStarPage{})
+		}
+	}
+	if s.openStar.Clicked(gtx) {
+		u.Sink().Push(core.OpenStarPage{})
+	}
 	for i, n := range core.CloneNames {
 		if s.clonePick[i].Clicked(gtx) {
 			s.cloneName = n
@@ -118,6 +134,7 @@ func (u *SettingsView) githubRows(b *PageRows) {
 	u.githubAccountRows(b)
 	u.githubViewedRows(b)
 	u.githubCloneRows(b, "")
+	u.githubStarRows(b)
 	b.Group("github-reads", "What agents may read", nil)
 	sp, ok := u.State().Space(u.State().ActiveSpaceID)
 	var link layout.Widget
@@ -185,7 +202,7 @@ func (u *SettingsView) githubField(gtx layout.Context, id string, ed *widget.Edi
 		border = theme.Accent
 	}
 	u.TextField(ed, uiview.AreaPane)
-	return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+	return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		es := material.Editor(u.Th.Theme, ed, hint)
 		es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
@@ -241,7 +258,7 @@ func (u *SettingsView) githubCloneRows(b *PageRows, own string) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "btn:github-clone-name", ids, ids, on, func(i int) { s.cloneName = core.CloneNames[i] })
+		return u.LookTrack(gtx, "btn:github-clone-name", ids, ids, on, kit.ArrowChooses, func(i int) { s.cloneName = core.CloneNames[i] })
 	}
 	b.Row(u.macRow("github.clone_name", LookRow{ID: "btn:github-clone-name", Label: "Name", Control: track,
 		Line: folder.PathFor(s.cloneName, owner, name) + ", for " + owner + "/" + name}),
@@ -282,3 +299,45 @@ const viewedSyncWords = "Your ✓ (Reviewed) on a file of a pull request bento s
 	"and a box you tick or untick there does the same to your ✓ here; GitHub's \"changed since viewed\" brings the file's dot back. " +
 	"Only your ✓ goes there, never what you only read. The box is your own on github.com: nobody else sees it, " +
 	"and bento never comments, reviews or changes anything others see through it. Until you turn this off."
+
+func (u *SettingsView) starLogin() string {
+	if u.Pulls() == nil {
+		return ""
+	}
+	if auth := u.Pulls().GitHubAuth(); auth.LoggedIn {
+		return auth.Login
+	}
+	return ""
+}
+
+var starAnswerWords = map[core.StarAnswer]string{
+	core.StarAnswerStarred: "Star",
+	core.StarAnswerOpened:  "Open on GitHub",
+	core.StarAnswerAlready: "Already Starred",
+	core.StarAnswerLater:   "Not Now",
+	core.StarAnswerNo:      "No Thanks",
+}
+
+func (u *SettingsView) githubStarRows(b *PageRows) {
+	s := &u.Settings.github
+	b.Group("github-star", "bento on GitHub", nil)
+	login := u.starLogin()
+	label, line := "★ Star on GitHub ↗", "Opens github.com/"+core.StarRepo+" in your browser. Stars are public."
+	if login != "" {
+		label = "★ Star as @" + login
+		line = "Stars " + core.StarRepo + " from @" + login + " at once, with Undo. Stars are public."
+	}
+	control := besides(u.smallButton(&s.star, "btn:github-star", label), u.smallButton(&s.openStar, "btn:github-star-open", "Open on GitHub ↗"))
+	if login == "" {
+		control = u.smallButton(&s.star, "btn:github-star", label)
+	}
+	b.Row(LookRow{ID: "btn:github-star", Label: "bento's repository", Named: "Star bento on GitHub", Control: control, Line: line},
+		"A star on ThreeDotsLabs/bento helps other people find bento. bento never reads whether you starred it.")
+	ask := u.State().Settings.StarAsk
+	askLine := "Once you've used bento for two weeks, after work lands; at most twice."
+	if w, ok := starAnswerWords[ask.Answer]; ok {
+		askLine = "You answered " + w + " on " + ask.AnsweredAt.Format("Jan 2") + "."
+	}
+	b.Row(u.macRow("github.star_ask", LookRow{ID: "check:github-star-ask", Label: "Ask about a star", Control: u.boolSwitch("check:github-star-ask", &s.starAsk), Line: askLine}),
+		"Off, bento never asks by itself; on again, a No Thanks is forgotten. Help › Star bento on GitHub… stays either way.")
+}

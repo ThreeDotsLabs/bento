@@ -20,6 +20,7 @@ type Menus struct {
 
 type Host interface {
 	ChoseAction(a keymap.Action)
+	CountByHand(a keymap.Action)
 	DotWidget(s core.Status, none bool) layout.Widget
 	MenuFilterField(gtx layout.Context, ed *widget.Editor, hint string) layout.Dimensions
 	FileIcon(label string, p string, size unit.Dp) layout.Widget

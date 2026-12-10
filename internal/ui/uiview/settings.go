@@ -25,8 +25,10 @@ const (
 	PagePermissions
 	PageHistory
 	PageGitLab
+	PageRemEnvs
 	PageAgents
 	PageAnalytics
+	PageRemovedWorktrees
 )
 
 var SettingsPages = []struct {
@@ -38,6 +40,7 @@ var SettingsPages = []struct {
 	{PageAgents, "agents", "Agents", GroupAgents},
 	{PagePermissions, "permissions", "Permissions", GroupAgents},
 	{PageSandboxing, "sandboxing", "Sandboxing", GroupAgents},
+	{PageRemEnvs, "remote-environments", "Remote Environments", GroupAgents},
 	{PageMCP, "mcp", "MCP Sign-ins", GroupAgents},
 	{PageUsage, "usage", "Usage", GroupAgents},
 	{PageHistory, "history", "History", GroupAgents},
@@ -68,7 +71,28 @@ const (
 	GroupSpaces   = "Spaces"
 )
 
+var SubPages = []struct {
+	Page, Parent      SettingsPage
+	ID, Name, Crumbed string
+}{
+	{PageRemovedWorktrees, PageWorktrees, "removed-worktrees", "Removed Worktrees", "Removed"},
+}
+
+func ParentPage(p SettingsPage) SettingsPage {
+	for _, sp := range SubPages {
+		if sp.Page == p {
+			return sp.Parent
+		}
+	}
+	return p
+}
+
 func PageName(p SettingsPage) string {
+	for _, sp := range SubPages {
+		if sp.Page == p {
+			return sp.Name
+		}
+	}
 	for _, sp := range SettingsPages {
 		if sp.Page == p {
 			return sp.Name

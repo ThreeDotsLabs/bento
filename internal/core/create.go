@@ -13,8 +13,9 @@ const (
 )
 
 type CancelCreate struct {
-	SpaceID ID
-	Branch  string
+	SpaceID  ID
+	Branch   string
+	Reopened bool
 }
 
 type CreateInTerminal struct {
@@ -25,15 +26,19 @@ type CreateInTerminal struct {
 type OpenOutputTab struct {
 	WorktreeID ID
 	Name, Text string
+	Terminal   bool
 }
+
+func OutputTabTitle(name string) string { return "Output: " + name }
 
 func (CancelCreate) isCommand()     {}
 func (CreateInTerminal) isCommand() {}
 func (OpenOutputTab) isCommand()    {}
 
 type CreateCancelRequested struct {
-	SpaceID ID
-	Branch  string
+	SpaceID  ID
+	Branch   string
+	Reopened bool
 }
 
 type CreateInTerminalRequested struct {
@@ -44,6 +49,7 @@ type CreateInTerminalRequested struct {
 type OutputTabRequested struct {
 	WorktreeID ID
 	Name, Text string
+	Terminal   bool
 }
 
 func (CreateCancelRequested) isEvent()     {}
@@ -79,7 +85,12 @@ func (a *applier) applyCreate(cmd Command) error {
 		if _, ok := a.s.RunningCreate(c.SpaceID, c.Branch); !ok {
 			return ValidationError{"no such worktree is being created"}
 		}
+		if f := a.s.CreateFront; f != nil && f.SpaceID == c.SpaceID && f.Branch == c.Branch {
+			a.leaveCreate()
+		}
 		a.emit(CreateCancelRequested(c))
+		return nil
+	case EditNewWorktree:
 		return nil
 	case CreateInTerminal:
 		sp := a.s.space(c.SpaceID)
@@ -96,6 +107,12 @@ func (a *applier) applyCreate(cmd Command) error {
 		a.emit(CreateInTerminalRequested{SpaceID: sp.ID, MainID: sp.Worktrees[0].ID, Branch: branch, Base: strings.TrimSpace(c.Base)})
 		return nil
 	case OpenOutputTab:
+		if c.WorktreeID == "" {
+			c.WorktreeID = a.s.ActiveWorktreeID
+			if c.WorktreeID == "" {
+				return ValidationError{"no worktree is open to show the output in"}
+			}
+		}
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}

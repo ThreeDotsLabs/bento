@@ -8,14 +8,23 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-var appDefaults = sync.OnceValue(func() map[string]string {
-	return appsettings.Values(core.NewState())
-})
+var defaultsOf sync.Map
+
+func appDefaults() map[string]string {
+	p := keymap.Current()
+	if m, ok := defaultsOf.Load(p); ok {
+		return m.(map[string]string)
+	}
+	m := appsettings.Values(core.NewState())
+	defaultsOf.Store(p, m)
+	return m
+}
 
 func (u *SettingsView) macRow(key string, r LookRow) LookRow {
 	row, ok := appsettings.Find(key)

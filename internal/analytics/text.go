@@ -216,10 +216,14 @@ type rounding struct {
 }
 
 var rounded = map[protoreflect.FullName]rounding{
-	"bento.reports.v1.Machine.memory_gb":    {"GB", nextPowerOfTwo},
-	"bento.reports.v1.Machine.cores":        {"", nextPowerOfTwo},
-	"bento.reports.v1.Machine.cpu_speed_ms": {"ms for one core to search 1 MB", nextSpeedStep},
-	"bento.reports.v1.Setup.spaces":         {"", nextPowerOfTwo},
+	"bento.reports.v1.Machine.memory_gb":                 {"GB", nextPowerOfTwo},
+	"bento.reports.v1.Machine.cores":                     {"", nextPowerOfTwo},
+	"bento.reports.v1.Machine.cpu_speed_ms":              {"ms for one core to search 1 MB", nextSpeedStep},
+	"bento.reports.v1.Setup.spaces":                      {"", nextPowerOfTwo},
+	"bento.reports.v1.Setup.remote_environments":         {"", nextPowerOfTwo},
+	"bento.reports.v1.RemoteEnvironmentClasses.weaker":   {"", nextPowerOfTwo},
+	"bento.reports.v1.RemoteEnvironmentClasses.alike":    {"", nextPowerOfTwo},
+	"bento.reports.v1.RemoteEnvironmentClasses.stronger": {"", nextPowerOfTwo},
 }
 
 func isRounded(fd protoreflect.FieldDescriptor) bool {

@@ -1,16 +1,22 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -18,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 	"github.com/ThreeDotsLabs/bento/internal/noio"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -30,15 +37,21 @@ type Event struct {
 	SessionID       string
 	Hook            string
 	AgentID         string
+	AgentType       string
 	Notification    string
 	Prompt          string
+	Source          string
 	Reason          string
 	Cwd             string
 	ToolName        string
+	ToolUseID       string
 	ToolPath        string
 	ToolCommand     string
 	ToolDescription string
 	ToolOutput      string
+	Failed          bool
+	StopFailed      bool
+	ToolResponse    json.RawMessage
 	Questions       []string
 	Plan            string
 	Message         string
@@ -47,6 +60,7 @@ type Event struct {
 	SessionName     string
 	Model           string
 	ContextUsed     int
+	Effort          string
 	Cost            float64
 	CostKnown       bool
 	APIDuration     time.Duration
@@ -56,28 +70,33 @@ type Event struct {
 }
 
 type Receiver struct {
-	ln         net.Listener
-	also       map[string]net.Listener
-	socket     string
-	inAddr     string
-	srv        *http.Server
-	onEvent    func()
-	now        func() time.Time
-	OnActivate func()
-	mcp        func(paneID core.ID, w http.ResponseWriter, req *http.Request)
-	key        func(ctx context.Context, paneID core.ID) (string, error)
-	anthropic  func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
-	responses  func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
-	typed      func(ctx context.Context, paneID core.ID, req TypedRequest) (TypedLaunch, error)
-	connect    func(paneID core.ID, w http.ResponseWriter, req *http.Request)
-	ships      func(paneID core.ID) bool
-	turnNotes  func(paneID core.ID) string
-	gitHold    func(ev Event) string
-	promptNote func(paneID core.ID) string
-	loginTyped func(paneID core.ID)
-	ask        func(ctx context.Context, paneID core.ID, payload []byte) []byte
-	proxy      func(paneID core.ID, server string, w http.ResponseWriter, req *http.Request)
-	mcpConfig  func(core.ID, http.ResponseWriter, *http.Request)
+	ln             net.Listener
+	also           map[string]net.Listener
+	socket         string
+	socketLn       net.Listener
+	ended          bool
+	inAddr         string
+	srv            *http.Server
+	onEvent        func()
+	now            func() time.Time
+	OnActivate     func()
+	mcp            func(paneID core.ID, w http.ResponseWriter, req *http.Request)
+	key            func(ctx context.Context, paneID core.ID) (string, error)
+	anthropic      func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
+	responses      func(paneID core.ID, path string, w http.ResponseWriter, req *http.Request)
+	typed          func(ctx context.Context, paneID core.ID, req TypedRequest) (TypedLaunch, error)
+	connect        func(paneID core.ID, w http.ResponseWriter, req *http.Request)
+	ships          func(paneID core.ID) bool
+	turnNotes      func(paneID core.ID) string
+	rewake         func(paneID core.ID) string
+	promptNote     func(paneID core.ID) string
+	sessionContext func(paneID core.ID) string
+	refusal        func(ev Event) string
+	ask            func(ctx context.Context, paneID core.ID, payload []byte) []byte
+	proxy          func(paneID core.ID, server string, w http.ResponseWriter, req *http.Request)
+	proxyAuth      func(paneID core.ID, server string, at ProxyAuthAt, w http.ResponseWriter, req *http.Request)
+	mcpConfig      func(core.ID, http.ResponseWriter, *http.Request)
+	mcpSandbox     func(core.ID, http.ResponseWriter, *http.Request)
 
 	counter Counter
 	closed  context.Context
@@ -101,9 +120,69 @@ func Listen(onEvent func()) (*Receiver, error) {
 		return nil, fmt.Errorf("listening for agent hooks: %w", err)
 	}
 	r := &Receiver{ln: ln, onEvent: onEvent, now: time.Now, hooks: map[string]core.ID{}, tools: map[string]core.ID{}, panes: map[core.ID]Tokens{}, boots: map[string]boot{}}
-	r.srv = &http.Server{Handler: http.HandlerFunc(r.serve), ReadHeaderTimeout: 5 * time.Second}
-	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
+	r.srv = &http.Server{Handler: crash.Handler("answering an agent", http.HandlerFunc(r.serve)), ReadHeaderTimeout: 5 * time.Second}
+	r.serveOn(ln)
 	return r, nil
+}
+
+const (
+	relistenWait = 100 * time.Millisecond
+	relistenMax  = 30 * time.Second
+)
+
+func (r *Receiver) serveOn(ln net.Listener) {
+	crash.Go("receiving agent hooks", func() {
+		network, addr := ln.Addr().Network(), ln.Addr().String()
+		wait := relistenWait
+		for {
+			began := time.Now()
+			err := r.srv.Serve(ln)
+			if errors.Is(err, http.ErrServerClosed) {
+				return
+			}
+			if time.Since(began) > relistenMax {
+				wait = relistenWait
+			}
+			slog.Warn("agent hooks: the listener failed; listening again", "address", addr, "error", err)
+			for {
+				time.Sleep(wait)
+				wait = min(2*wait, relistenMax)
+				r.mu.Lock()
+				ended := r.ended
+				r.mu.Unlock()
+				if ended {
+					return
+				}
+				next, err := relisten(network, addr)
+				if err == nil {
+					ln = next
+					break
+				}
+			}
+			r.mu.Lock()
+			if network == "unix" {
+				r.socketLn = ln
+			}
+			r.mu.Unlock()
+		}
+	})
+}
+
+func relisten(network, addr string) (net.Listener, error) {
+	noio.Check("net")
+	if network != "unix" {
+		return net.Listen(network, addr)
+	}
+	_ = os.Remove(addr)
+	ln, err := net.Listen(network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(addr, 0o666); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
 
 func (r *Receiver) AlsoOn(ip string) error {
@@ -124,7 +203,7 @@ func (r *Receiver) AlsoOn(ip string) error {
 		return fmt.Errorf("listening for agent hooks on %s: %w", ip, err)
 	}
 	r.also[ip] = ln
-	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
+	r.serveOn(ln)
 	return nil
 }
 
@@ -134,10 +213,23 @@ func (r *Receiver) AlsoServe(ln net.Listener) {
 	}
 	r.mu.Lock()
 	if ln.Addr().Network() == "unix" {
-		r.socket = ln.Addr().String()
+		r.socket, r.socketLn = ln.Addr().String(), ln
 	}
 	r.mu.Unlock()
-	crash.Go("receiving agent hooks", func() { _ = r.srv.Serve(ln) })
+	r.serveOn(ln)
+}
+
+func (r *Receiver) KeepSocket() {
+	r.mu.Lock()
+	path, ln := r.socket, r.socketLn
+	r.mu.Unlock()
+	if ln == nil {
+		return
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	_ = ln.Close()
 }
 
 func (r *Receiver) Socket() string {
@@ -194,6 +286,31 @@ func (r *Receiver) Issue(paneID core.ID, tools bool) Tokens {
 	return t
 }
 
+func (r *Receiver) Adopt(paneID core.ID, t Tokens) {
+	if t.Hook == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if had, ok := r.panes[paneID]; ok && had.Hook == t.Hook {
+		delete(r.tools, had.Tools)
+	} else {
+		r.forget(paneID)
+	}
+	r.hooks[t.Hook] = paneID
+	if t.Tools != "" {
+		r.tools[t.Tools] = paneID
+	}
+	r.panes[paneID] = t
+}
+
+func (r *Receiver) TokensOf(paneID core.ID) (Tokens, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.panes[paneID]
+	return t, ok
+}
+
 func (r *Receiver) IssuedTokens() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -229,6 +346,21 @@ func (r *Receiver) SetTyped(h func(ctx context.Context, paneID core.ID, req Type
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.typed = h
+}
+
+func (r *Receiver) Deliver(t Tokens, event string, body []byte) []byte {
+	return r.DeliverCtx(context.Background(), t, event, body)
+}
+
+func (r *Receiver) DeliverCtx(ctx context.Context, t Tokens, event string, body []byte) []byte {
+	if !hookevent.Sent(event) && event != HookBlocked {
+		return nil
+	}
+	req := httptest.NewRequest(http.MethodPost, "/hook/"+t.Hook+"/"+event, bytes.NewReader(body)).WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	r.serve(rec, req)
+	return rec.Body.Bytes()
 }
 
 func (r *Receiver) Register(paneID core.ID) string {
@@ -274,6 +406,45 @@ func (r *Receiver) SetProxy(h func(paneID core.ID, server string, w http.Respons
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.proxy = h
+}
+
+type ProxyAuthAt struct {
+	Sub, Resource, Path string
+}
+
+func (r *Receiver) SetProxyAuth(h func(paneID core.ID, server string, at ProxyAuthAt, w http.ResponseWriter, req *http.Request)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.proxyAuth = h
+}
+
+type agentPathKey struct{}
+
+func (r *Receiver) serveProxyAuth(w http.ResponseWriter, req *http.Request, parts []string) bool {
+	var tok, server, sub string
+	switch {
+	case len(parts) == 6 && parts[0] == ".well-known" && parts[2] == "hook" && "/"+parts[4]+"/" == MCPProxyPath:
+		tok, server, sub = parts[3], parts[5], "/.well-known/"+parts[1]
+	case len(parts) >= 5 && parts[0] == "hook" && "/"+parts[2]+"/" == MCPProxyPath:
+		tok, server, sub = parts[1], parts[3], "/"+strings.Join(parts[4:], "/")
+	default:
+		return false
+	}
+	r.mu.Lock()
+	paneID, ok := r.hooks[tok]
+	handler := r.proxyAuth
+	r.mu.Unlock()
+	if !ok || handler == nil {
+		http.NotFound(w, req)
+		return true
+	}
+	path := "/hook/" + tok + MCPProxyPath + server
+	agentPath := path
+	if p, ok := req.Context().Value(agentPathKey{}).(string); ok {
+		agentPath = p
+	}
+	handler(paneID, server, ProxyAuthAt{Sub: sub, Resource: "http://" + req.Host + agentPath, Path: path}, w, req)
+	return true
 }
 
 func (r *Receiver) SetKey(h func(ctx context.Context, paneID core.ID) (string, error)) {
@@ -361,6 +532,18 @@ func (r *Receiver) SetBoot(payload []byte, before func() error) string {
 	return tok
 }
 
+func (r *Receiver) ReplaceBoot(token string, payload []byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.boots[token]
+	if !ok {
+		return false
+	}
+	b.payload = payload
+	r.boots[token] = b
+	return true
+}
+
 func (r *Receiver) DropBoot(token string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -399,14 +582,7 @@ func (r *Receiver) Publish(ev Event) bool {
 }
 
 func (r *Receiver) Close() error {
-	r.mu.Lock()
-	for _, control := range r.codexControls {
-		_ = control.Close()
-	}
-	if r.close != nil {
-		r.close()
-	}
-	r.mu.Unlock()
+	r.end()
 	if r.srv == nil {
 		return nil
 	}
@@ -415,13 +591,36 @@ func (r *Receiver) Close() error {
 	return r.srv.Shutdown(ctx)
 }
 
+func (r *Receiver) CloseNow() error {
+	r.end()
+	if r.srv == nil {
+		return nil
+	}
+	return r.srv.Close()
+}
+
+func (r *Receiver) end() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ended = true
+	for _, control := range r.codexControls {
+		_ = control.Close()
+	}
+	if r.close != nil {
+		r.close()
+	}
+}
+
 func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 	if req.Method == http.MethodPost {
 		parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
-		if len(parts) == 3 && parts[0] == "hook" && parts[2] == "mcp-config" {
+		if len(parts) == 3 && parts[0] == "hook" && (parts[2] == "mcp-config" || "/"+parts[2] == MCPSandboxPath) {
 			r.mu.Lock()
 			pane, known := r.hooks[parts[1]]
 			handler := r.mcpConfig
+			if "/"+parts[2] == MCPSandboxPath {
+				handler = r.mcpSandbox
+			}
 			r.mu.Unlock()
 			if !known || handler == nil {
 				http.NotFound(w, req)
@@ -436,10 +635,10 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if req.Method == http.MethodPost && req.URL.Path == "/activate" {
-		if r.OnActivate != nil {
-			r.OnActivate()
-		}
 		w.WriteHeader(http.StatusOK)
+		if r.OnActivate != nil {
+			crash.Go("raising the window", r.OnActivate)
+		}
 		return
 	}
 	parts := strings.Split(strings.Trim(req.URL.Path, "/"), "/")
@@ -465,6 +664,9 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		handler(paneID, "/"+strings.Join(parts[3:], "/"), w, req)
+		return
+	}
+	if r.serveProxyAuth(w, req, parts) {
 		return
 	}
 	if len(parts) == 4 && parts[0] == "hook" && "/"+parts[2]+"/" == MCPProxyPath {
@@ -515,12 +717,18 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		paneID, ok := r.hooks[parts[1]]
 		handler := r.key
 		r.mu.Unlock()
+		if !ok {
+			MarkRefused(w, RefusedUnknownTab)
+		}
 		if !ok || handler == nil {
 			http.NotFound(w, req)
 			return
 		}
 		key, err := handler(req.Context(), paneID)
 		if err != nil {
+			if errors.Is(err, ErrNotRegistered) {
+				MarkRefused(w, RefusedNotRegistered)
+			}
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 			return
 		}
@@ -541,11 +749,28 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		}
 		l, err := handler(req.Context(), paneID, tr)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			http.Error(w, typedRefusal(err), http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(l)
+		return
+	}
+	if req.Method == http.MethodPost && len(parts) == 3 && parts[0] == "hook" && parts[2] == HookRewake {
+		r.mu.Lock()
+		paneID, ok := r.hooks[parts[1]]
+		take := r.rewake
+		r.mu.Unlock()
+		if !ok {
+			http.NotFound(w, req)
+			return
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(req.Body, 1<<20))
+		words := ""
+		if take != nil {
+			words = take(paneID)
+		}
+		writeRewake(w, words)
 		return
 	}
 	if req.Method == http.MethodGet && len(parts) == 3 && parts[0] == "hook" && parts[2] == "channel" {
@@ -593,82 +818,119 @@ func (r *Receiver) serve(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ev.PaneID, ev.At = paneID, r.now()
-	if ev.Hook == HookUserPromptSubmit && ev.Agent != core.AgentCodex && IsLoginCommand(ev.Prompt) {
-		r.mu.Lock()
-		typed := r.loginTyped
-		r.mu.Unlock()
-		if typed != nil {
-			typed(paneID)
-		}
+	if answer := r.decide(req.Context(), ev, body, false); answer != nil {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"decision": "block", "reason": LoginBlocked})
-		return
-	}
-	if deny := r.pushDenial(ev); deny != nil {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(deny)
+		_, _ = w.Write(answer)
 		return
 	}
 	r.mu.Lock()
 	r.queue = append(r.queue, ev)
-	ask := r.ask
 	r.mu.Unlock()
 	if r.onEvent != nil {
 		r.onEvent()
 	}
-	if ev.Hook == HookPreToolUse && ev.Agent != core.AgentCodex && ev.ToolName == "Bash" {
-		if reason := r.gitHeld(ev); reason != "" {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-				"hookEventName":            HookPreToolUse,
-				"permissionDecision":       "deny",
-				"permissionDecisionReason": reason,
-			}})
-			return
-		}
+	if answer := r.decide(req.Context(), ev, body, true); answer != nil {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(answer)
+		return
 	}
-	preToolDecision := ev.Agent == core.AgentCodex && ev.Hook == HookPreToolUse
-	if _, _, mcpTool := SplitMCPTool(ev.ToolName); (ev.Hook == HookPermissionRequest || preToolDecision) && mcpTool && ask != nil {
-		if answer := ask(req.Context(), paneID, body); answer != nil {
-			if preToolDecision {
-				answer = codexPreToolDecision(answer)
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write(answer)
-			return
-		}
-	}
-	if ev.Hook == HookPostToolUse && ev.Agent != core.AgentCodex {
-		r.mu.Lock()
-		notes := r.turnNotes
-		r.mu.Unlock()
+	if ev.Hook == HookPostToolUse {
 		var said []string
-		if text := r.gitHeld(ev); text != "" {
-			said = append(said, text)
+		r.mu.Lock()
+		refusal := r.refusal
+		r.mu.Unlock()
+		if refusal != nil {
+			if text := refusal(ev); text != "" {
+				said = append(said, text)
+			}
 		}
-		if notes != nil {
-			if text := notes(paneID); text != "" {
+		if ev.Agent != core.AgentCodex {
+			if text := r.takeNotes(paneID); text != "" {
 				said = append(said, text)
 			}
 		}
 		if len(said) > 0 {
-			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-				"hookEventName":     HookPostToolUse,
-				"additionalContext": strings.Join(said, "\n\n"),
-			}})
+			writeContext(w, parts[2], strings.Join(said, "\n\n"))
 			return
 		}
 	}
 	if ev.Hook == HookUserPromptSubmit {
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
-			"hookEventName":     HookUserPromptSubmit,
-			"additionalContext": r.PromptContext(paneID),
-		}})
+		writeContext(w, HookUserPromptSubmit, joinContext(r.PromptContext(paneID), r.takeNotes(paneID)))
+		return
+	}
+	if ev.Hook == HookSessionStart {
+		writeContext(w, HookSessionStart, joinContext(r.SessionContext(paneID), r.takeNotes(paneID)))
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+func (r *Receiver) takeNotes(paneID core.ID) string {
+	r.mu.Lock()
+	notes := r.turnNotes
+	r.mu.Unlock()
+	if notes == nil {
+		return ""
+	}
+	return notes(paneID)
+}
+
+func joinContext(parts ...string) string {
+	var said []string
+	for _, p := range parts {
+		if p != "" {
+			said = append(said, p)
+		}
+	}
+	return strings.Join(said, "\n\n")
+}
+
+func writeContext(w http.ResponseWriter, event, text string) {
+	if text == "" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName":     event,
+		"additionalContext": text,
+	}})
+}
+
+const HookRewake = hookevent.Rewake
+
+const RewakeMark = "bento-rewake: "
+
+func writeRewake(w http.ResponseWriter, words string) {
+	if words == "" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = io.WriteString(w, RewakeMark+words)
+}
+
+func (r *Receiver) SessionContext(paneID core.ID) string {
+	r.mu.Lock()
+	f := r.sessionContext
+	r.mu.Unlock()
+	if f == nil {
+		return ""
+	}
+	return f(paneID)
+}
+
+func (r *Receiver) SetSessionContext(f func(paneID core.ID) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.sessionContext = f
+}
+
+func (r *Receiver) SetRefusal(f func(ev Event) string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusal = f
 }
 
 func (r *Receiver) PromptContext(paneID core.ID) string {
@@ -689,10 +951,13 @@ type PermissionAnswer struct {
 	Message string
 }
 
-func (r *Receiver) DecidePermission(ctx context.Context, ev Event, input json.RawMessage) (PermissionAnswer, bool) {
+func (r *Receiver) DecidePermission(ctx context.Context, ev Event, input json.RawMessage, mayWait bool) (PermissionAnswer, bool) {
 	ev.Hook = HookPermissionRequest
 	if r.pushDenial(ev) != nil {
 		return PermissionAnswer{Message: PushToShip}, true
+	}
+	if !mayWait {
+		return PermissionAnswer{}, false
 	}
 	if _, _, mcpTool := SplitMCPTool(ev.ToolName); !mcpTool {
 		return PermissionAnswer{}, false
@@ -708,7 +973,7 @@ func (r *Receiver) DecidePermission(ctx context.Context, ev Event, input json.Ra
 	}
 	payload, _ := json.Marshal(map[string]any{"hook_event_name": HookPermissionRequest, "session_id": ev.SessionID, "tool_name": ev.ToolName, "tool_input": input})
 	answer := ask(ctx, ev.PaneID, payload)
-	if answer == nil {
+	if answer == nil || unanswered(answer) {
 		return PermissionAnswer{}, false
 	}
 	var response struct {
@@ -732,26 +997,10 @@ func (r *Receiver) SetTurnNotes(f func(paneID core.ID) string) {
 	r.turnNotes = f
 }
 
-func (r *Receiver) SetGitHold(f func(ev Event) string) {
+func (r *Receiver) SetRewake(f func(paneID core.ID) string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.gitHold = f
-}
-
-func (r *Receiver) gitHeld(ev Event) string {
-	r.mu.Lock()
-	f := r.gitHold
-	r.mu.Unlock()
-	if f == nil {
-		return ""
-	}
-	return f(ev)
-}
-
-func (r *Receiver) SetLoginTyped(f func(paneID core.ID)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.loginTyped = f
+	r.rewake = f
 }
 
 func (r *Receiver) SetPromptNote(f func(paneID core.ID) string) {
@@ -769,7 +1018,7 @@ func (r *Receiver) SetShips(f func(paneID core.ID) bool) {
 const PushToShip = "bento: don't push with git here. Stage the push with bento's push tool (below your commit steps, with open_pr and the replies after it if they belong to it), then call request_approval: the user approves the list on one card, and bento pushes what they approved."
 
 func (r *Receiver) pushDenial(ev Event) []byte {
-	if ev.Hook != HookPreToolUse && ev.Hook != HookPermissionRequest || ev.ToolName != "Bash" || !IsGitPush(ev.ToolCommand) {
+	if !isPushHook(ev) {
 		return nil
 	}
 	r.mu.Lock()
@@ -778,22 +1027,18 @@ func (r *Receiver) pushDenial(ev Event) []byte {
 	if !hasTools || ships == nil || !ships(ev.PaneID) {
 		return nil
 	}
-	out := map[string]any{"hookEventName": HookPermissionRequest, "decision": map[string]any{"behavior": "deny", "message": PushToShip}}
-	if ev.Hook == HookPreToolUse {
-		out = map[string]any{"hookEventName": HookPreToolUse, "permissionDecision": "deny", "permissionDecisionReason": PushToShip}
-	}
-	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": out})
-	return b
+	return denial(ev.Hook, PushToShip)
 }
 
 const (
-	HookClipboard = "clipboard"
+	HookClipboard = hookevent.Clipboard
 	HookBlocked   = "blocked"
+	HookPassword  = hookevent.Password
 )
 
 func parse(event string, body []byte) (Event, error) {
 	ev := Event{Hook: event, ContextUsed: -1}
-	if event == HookClipboard || event == HookBlocked {
+	if event == HookClipboard || event == HookBlocked || event == HookPassword {
 		ev.Prompt = string(body)
 		return ev, nil
 	}
@@ -810,6 +1055,9 @@ func parse(event string, body []byte) (Event, error) {
 			Context struct {
 				UsedPercentage *float64 `json:"used_percentage"`
 			} `json:"context_window"`
+			Effort struct {
+				Level string `json:"level"`
+			} `json:"effort"`
 			Cost struct {
 				TotalUSD *float64 `json:"total_cost_usd"`
 				APIms    float64  `json:"total_api_duration_ms"`
@@ -819,7 +1067,7 @@ func parse(event string, body []byte) (Event, error) {
 		if err := json.Unmarshal(body, &p); err != nil {
 			return ev, fmt.Errorf("status line payload: %w", err)
 		}
-		ev.SessionID, ev.SessionName, ev.Model = p.SessionID, p.SessionName, p.Model.DisplayName
+		ev.SessionID, ev.SessionName, ev.Model, ev.Effort = p.SessionID, p.SessionName, p.Model.DisplayName, p.Effort.Level
 		if p.Context.UsedPercentage != nil {
 			ev.ContextUsed = int(*p.Context.UsedPercentage)
 		}
@@ -835,9 +1083,11 @@ func parse(event string, body []byte) (Event, error) {
 		HookEventName    string `json:"hook_event_name"`
 		Cwd              string `json:"cwd"`
 		AgentID          string `json:"agent_id"`
+		AgentType        string `json:"agent_type"`
 		NotificationType string `json:"notification_type"`
 		Prompt           string `json:"prompt"`
 		Reason           string `json:"reason"`
+		Source           string `json:"source"`
 		Message          string `json:"message"`
 		Reply            string `json:"last_assistant_message"`
 		BackgroundTasks  []struct {
@@ -846,7 +1096,9 @@ func parse(event string, body []byte) (Event, error) {
 			Command     string `json:"command"`
 		} `json:"background_tasks"`
 		ToolName     string          `json:"tool_name"`
+		ToolUseID    string          `json:"tool_use_id"`
 		ToolResponse json.RawMessage `json:"tool_response"`
+		Error        json.RawMessage `json:"error"`
 		Model        json.RawMessage `json:"model"`
 		ToolInput    struct {
 			FilePath     string `json:"file_path"`
@@ -865,14 +1117,25 @@ func parse(event string, body []byte) (Event, error) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		return ev, fmt.Errorf("hook payload: %w", err)
 	}
-	if p.HookEventName != "" {
+	if p.HookEventName != "" && event != HookPromptLate {
 		ev.Hook = p.HookEventName
 	}
+	if ev.Hook == HookPostToolUseFailure {
+		ev.Hook, ev.Failed = HookPostToolUse, true
+	}
+	if ev.Hook == HookStopFailure {
+		ev.Hook, ev.StopFailed = HookStop, true
+	}
 	ev.SessionID, ev.AgentID, ev.Notification, ev.Prompt, ev.Cwd = p.SessionID, p.AgentID, p.NotificationType, p.Prompt, p.Cwd
+	ev.AgentType = p.AgentType
 	if p.HookEventName == HookSessionEnd {
 		ev.Reason = p.Reason
 	}
+	if p.HookEventName == HookSessionStart {
+		ev.Source = p.Source
+	}
 	ev.ToolName, ev.ToolCommand, ev.ToolDescription = p.ToolName, p.ToolInput.Command, p.ToolInput.Description
+	ev.ToolUseID = p.ToolUseID
 	if ev.ToolCommand == "" {
 		ev.ToolCommand = p.ToolInput.Cmd
 	}
@@ -881,6 +1144,12 @@ func parse(event string, body []byte) (Event, error) {
 	}
 	ev.Message, ev.Reply, ev.Plan = p.Message, p.Reply, p.ToolInput.Plan
 	ev.ToolOutput = toolOutput(p.ToolResponse)
+	if ev.Failed && ev.ToolOutput == "" {
+		ev.ToolOutput = toolOutput(p.Error)
+	}
+	if Schedules(p.ToolName) {
+		ev.ToolResponse = p.ToolResponse
+	}
 	for _, bt := range p.BackgroundTasks {
 		if bt.Status != "running" {
 			continue
@@ -914,6 +1183,10 @@ func parse(event string, body []byte) (Event, error) {
 		ev.Model, ev.Agent = model, core.AgentCodex
 	}
 	return NormalizeCodexEvent(ev), nil
+}
+
+func (e Event) MayHaveFailed() bool {
+	return e.Hook == HookPostToolUse && (e.Failed || e.Agent == core.AgentCodex)
 }
 
 const ToolOutputMax = 16 << 10

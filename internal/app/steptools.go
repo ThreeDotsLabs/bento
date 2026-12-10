@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
@@ -156,7 +157,7 @@ func (a *App) stepRowsOf(caller core.ID, args shipArgs, rows []core.ApprovalItem
 func (a *App) checkLeftOut(ctx context.Context, caller concierge.Caller, leave map[string]string) (string, error) {
 	var card core.ApprovalCard
 	var wt core.Worktree
-	var userEdited []string
+	var userEdited, edited []string
 	ok := false
 	if err := a.onLoop(ctx, func() {
 		c, has := a.State.ProposalOf(caller.ID)
@@ -165,6 +166,11 @@ func (a *App) checkLeftOut(ctx context.Context, caller concierge.Caller, leave m
 		}
 		_, w, has := a.worktreeOf(c.ShipFor())
 		card, wt, ok, userEdited = c, w, has, w.UserEdited
+		if _, own, _, found := a.State.Pane(caller.ID); found && own.ID == w.ID {
+			if ag, isAgent := a.State.AgentForPane(caller.ID); isAgent {
+				edited = slices.Clone(ag.Edited)
+			}
+		}
 	}); err != nil || !ok {
 		return "", err
 	}
@@ -194,22 +200,31 @@ func (a *App) checkLeftOut(ctx context.Context, caller concierge.Caller, leave m
 	for p, why := range leave {
 		whys[p] = why
 	}
+	dir := expandHome(a.Files, wt.Path)
+	wrote := func(p string) bool { return wroteIt(edited, dir, p) }
 	var files []core.LeftOutFile
-	var unsaid []string
 	for _, f := range status.Files {
 		if committed[f.Path] {
 			continue
 		}
-		l := core.LeftOutFile{Path: f.Path, By: core.ChangedByOf(wt, func(string) bool { return false }, f.Path)}
+		l := core.LeftOutFile{Path: f.Path, By: core.ChangedByOf(wt, wrote, f.Path)}
 		switch why, said := whys[f.Path]; {
 		case said:
 			l.Why = why
 		case slices.Contains(userEdited, f.Path):
 			l.Why, l.Bento = core.LeftOutYours, true
-		default:
-			unsaid = append(unsaid, f.Path)
 		}
 		files = append(files, l)
+	}
+	named, rest := cutLeftOut(files)
+	var unsaid []string
+	for _, l := range named {
+		if l.Why == "" {
+			unsaid = append(unsaid, l.Path)
+		}
+	}
+	if more := unexplained(rest); more > 0 {
+		unsaid = append(unsaid, "and "+strconv.Itoa(more)+" more you didn't change")
 	}
 	if err := a.onLoop(ctx, func() { _ = a.Dispatch(a.now(), core.SetShipLeftOut{CardID: card.ID, Files: files}) }); err != nil {
 		return "", err

@@ -28,6 +28,16 @@ func (f FreshnessSettings) RebaseAgentPromptText() string {
 	return DefaultRebaseAgentPrompt
 }
 
+const OtherAgentWorksSentence = "Another agent is working in this checkout: leave its uncommitted changes as they are, and if git refuses because of them, stop and tell me."
+
+func (f FreshnessSettings) AgentTaskFor(rebase bool, ref, branch string, otherWorks bool) string {
+	text := f.AgentPromptFor(rebase, ref, branch)
+	if otherWorks {
+		text += " " + OtherAgentWorksSentence
+	}
+	return text
+}
+
 func (f FreshnessSettings) AgentPromptFor(rebase bool, ref, branch string) string {
 	text := f.MergeAgentPromptText()
 	if rebase {

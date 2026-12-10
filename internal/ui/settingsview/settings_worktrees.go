@@ -4,11 +4,15 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -82,7 +86,12 @@ func (s *freshSettings) staged(cur core.FreshnessSettings) core.FreshnessSetting
 	return out
 }
 
+const RemovedWorktreesLabel = "Removed Worktrees…"
+
 func (u *SettingsView) worktreesPage(gtx layout.Context) layout.Dimensions {
+	if u.Settings.removedOpen.Clicked(gtx) {
+		u.OpenRemovedWorktrees()
+	}
 	b := u.NewRows(uiview.PageWorktrees)
 	u.worktreesRows(b)
 	return u.LayoutRows(gtx, b)
@@ -94,6 +103,13 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	sw := func(key, id string, v *widget.Bool, label, line, help string) {
 		b.Row(u.macRow(key, LookRow{ID: id, Label: label, Line: line, Control: u.boolSwitch(id, v)}), help)
 	}
+	b.Group("new-worktrees", "New worktrees", nil)
+	last := LookRow{ID: "settings:last-place", Label: core.LastPlaceLabel, Line: "Off: the space's New worktrees on, every time.", Control: u.boolSwitch("settings:last-place", &st.lastPlace)}
+	if len(u.State().Settings.RemEnvs) == 0 {
+		last.Grey, last.Control = "Off until a remote environment is added in Settings › Remote Environments: the new worktree sheet has This Mac alone to pick.", disabled(last.Control)
+	}
+	b.Row(u.macRow("worktrees.last_place", last), "The new worktree sheet's place starts where the space's last start from the sheet went. Agents' create_worktrees reads the space's New worktrees on either way.")
+
 	b.Group("fresh", "Up to date with main", nil)
 	behind := func(gtx layout.Context) layout.Dimensions {
 		on := 1
@@ -103,7 +119,7 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 			}
 		}
 		track := func(gtx layout.Context) layout.Dimensions {
-			return u.LookTrack(gtx, "settings:fresh-behind", []string{"never", "above", "always"}, []string{"Never", "From", "Always"}, on, func(i int) { s.behind = behindModes[i] })
+			return u.LookTrack(gtx, "settings:fresh-behind", []string{"never", "above", "always"}, []string{"Never", "From", "Always"}, on, kit.ArrowChooses, func(i int) { s.behind = behindModes[i] })
 		}
 		if s.behind != core.BehindAbove {
 			return track(gtx)
@@ -117,9 +133,9 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 		Control: u.enumTrack("settings:fresh-merged", &s.merged, []string{"dim", "leave"}, []string{"Dim, with the merged icon", "Leave as they are"})}),
 		"The Spaces tree marks merged worktrees.")
 	sw("worktrees.fetch_main", "settings:fresh-fetch", &s.fetch, "Fetch the default branch in the background", "Every 10 minutes while the window has focus: one branch, no tags, never a password.",
-		"Off: the counts are as old as your last fetch; the row's menu still has Fetch Main Now.")
+		"Off: the counts are as old as your last fetch; the row's menu still has Fetch origin/main.")
 
-	b.Group("merge-agent", "Merge with an agent", nil)
+	b.Group("merge-agent", appsettings.GroupFixConflictsPushed, nil)
 	b.Row(u.macRow("worktrees.merge_prompt", LookRow{ID: "settings:merge-agent-prompt", Label: "Prompt",
 		Control: func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
@@ -127,17 +143,17 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 			return u.textAreaField("settings:merge-agent-prompt", "", &s.mergePrompt, core.DefaultMergeAgentPrompt)(gtx)
 		},
 		Line: "{ref} is what is merged (origin/main), {branch} the worktree's branch."}),
-		"The task Update from origin/main › Merge with claude… gives the agent it opens, after bento has fetched; you see it before anything starts. Sent as typed: one message, Return at the end. Empty is the default.")
+		"The task Fix Conflicts with claude… gives the agent it opens, after bento has fetched, when the branch is on origin already: it merges, so nothing pushed is rewritten. You see it before anything starts. Sent as typed: one message, "+keymap.KeyWord(key.NameReturn)+" at the end. Empty is the default.")
 
-	b.Group("rebase-agent", "Rebase with an agent", nil)
+	b.Group("rebase-agent", appsettings.GroupFixConflictsNotPushed, nil)
 	b.Row(u.macRow("worktrees.rebase_prompt", LookRow{ID: "settings:rebase-agent-prompt", Label: "Prompt",
 		Control: func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return u.textAreaField("settings:rebase-agent-prompt", "", &s.rebasePrompt, core.DefaultRebaseAgentPrompt)(gtx)
 		},
-		Line: "{ref} is what the branch goes onto (origin/main), {branch} the main checkout's branch."}),
-		"The task Update from origin/main › Rebase with claude… gives the agent it opens on the main checkout when it has commits of its own and origin has new ones. Sent as typed: one message, Return at the end. Empty is the default.")
+		Line: "{ref} is what the branch goes onto (origin/main), {branch} the checkout's branch."}),
+		"The task Fix Conflicts with claude… gives the agent it opens, after bento has fetched, when the branch's commits were never pushed: they go on top of the new ones. You see it before anything starts. Sent as typed: one message, "+keymap.KeyWord(key.NameReturn)+" at the end. Empty is the default.")
 
 	b.Group("dirty", "Uncommitted changes", nil)
 	sw("worktrees.uncommitted_count", "settings:dirty-show", &s.dirty, "Show the number of uncommitted files", "", "The Spaces tree counts each worktree's files not committed, untracked included.")
@@ -151,6 +167,17 @@ func (u *SettingsView) worktreesRows(b *PageRows) {
 	sw("worktrees.remove_in_background", "settings:remove-background", &st.removeBackground, "Delete its files in the background",
 		"The checkout is moved aside first: removing takes the same time whatever its size.",
 		"A removed worktree's files. Removing a worktree shows its steps with their times in a balloon. Every removal's times are kept in "+osdirs.LogShown("removals.jsonl")+".")
+	removed := len(u.State().RemovedList())
+	says := "None waiting"
+	if removed > 0 {
+		says = strconv.Itoa(removed) + " waiting"
+	}
+	b.Row(LookRow{ID: "settings:removed-worktrees", Label: "Removed worktrees", Says: says,
+		Control: func(gtx layout.Context) layout.Dimensions {
+			return u.rowButton(gtx, &st.removedOpen, "btn:removed-worktrees", RemovedWorktreesLabel)
+		},
+		Line: "A removed worktree's files stay 7 days in bento's trash: the list has Restore and Delete Now…."},
+		"Removed Worktrees: every removed worktree that can still come back, in every space and place, with its size and days left.")
 
 	b.Group("push", "Push", nil)
 	pushes := "A push shows its steps with their times in a balloon. Every push's times are kept in " + osdirs.LogShown("pushes.jsonl") + ". What follows a push (the suggestion to open a pull request) is on the Pull Requests page."
@@ -183,7 +210,7 @@ func silencedCount(s *core.State) int {
 func (u *SettingsView) numberField(id string, ed *widget.Editor, width int) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(unit.Dp(width)), gtx.Dp(unit.Dp(width))
-		return u.InputBox(gtx, u.fieldBorder(gtx, id, ed), theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return u.InputBox(gtx, u.fieldBorder(gtx, id, ed), func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			es := u.Editor(ed, "")
 			es.Font = theme.FontMono

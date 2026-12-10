@@ -1329,25 +1329,26 @@ func (UsageRulesDayActionSetting) EnumDescriptor() ([]byte, []int) {
 }
 
 type SettingsInUse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	General       *GeneralSettings       `protobuf:"bytes,1,opt,name=general,proto3" json:"general,omitempty"`
-	Agents        *AgentsSettings        `protobuf:"bytes,16,opt,name=agents,proto3" json:"agents,omitempty"`
-	Notifications *NotificationsSettings `protobuf:"bytes,2,opt,name=notifications,proto3" json:"notifications,omitempty"`
-	Keymap        *KeymapSettings        `protobuf:"bytes,3,opt,name=keymap,proto3" json:"keymap,omitempty"`
-	Terminal      *TerminalSettings      `protobuf:"bytes,4,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	Editor        *EditorSettings        `protobuf:"bytes,5,opt,name=editor,proto3" json:"editor,omitempty"`
-	Diff          *DiffSettings          `protobuf:"bytes,6,opt,name=diff,proto3" json:"diff,omitempty"`
-	Review        *ReviewSettings        `protobuf:"bytes,7,opt,name=review,proto3" json:"review,omitempty"`
-	PullRequests  *PullRequestsSettings  `protobuf:"bytes,8,opt,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
-	Worktrees     *WorktreesSettings     `protobuf:"bytes,9,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
-	Accounts      *AccountsSettings      `protobuf:"bytes,10,opt,name=accounts,proto3" json:"accounts,omitempty"`
-	Sandboxing    *SandboxingSettings    `protobuf:"bytes,11,opt,name=sandboxing,proto3" json:"sandboxing,omitempty"`
-	Github        *GitHubSettings        `protobuf:"bytes,12,opt,name=github,proto3" json:"github,omitempty"`
-	Search        *SearchSettings        `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
-	Usage         *UsageSettings         `protobuf:"bytes,14,opt,name=usage,proto3" json:"usage,omitempty"`
-	Beta          *BetaSettings          `protobuf:"bytes,15,opt,name=beta,proto3" json:"beta,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState      `protogen:"open.v1"`
+	General            *GeneralSettings            `protobuf:"bytes,1,opt,name=general,proto3" json:"general,omitempty"`
+	Agents             *AgentsSettings             `protobuf:"bytes,16,opt,name=agents,proto3" json:"agents,omitempty"`
+	Notifications      *NotificationsSettings      `protobuf:"bytes,2,opt,name=notifications,proto3" json:"notifications,omitempty"`
+	Keymap             *KeymapSettings             `protobuf:"bytes,3,opt,name=keymap,proto3" json:"keymap,omitempty"`
+	Terminal           *TerminalSettings           `protobuf:"bytes,4,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	Editor             *EditorSettings             `protobuf:"bytes,5,opt,name=editor,proto3" json:"editor,omitempty"`
+	Diff               *DiffSettings               `protobuf:"bytes,6,opt,name=diff,proto3" json:"diff,omitempty"`
+	Review             *ReviewSettings             `protobuf:"bytes,7,opt,name=review,proto3" json:"review,omitempty"`
+	PullRequests       *PullRequestsSettings       `protobuf:"bytes,8,opt,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
+	Worktrees          *WorktreesSettings          `protobuf:"bytes,9,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
+	Accounts           *AccountsSettings           `protobuf:"bytes,10,opt,name=accounts,proto3" json:"accounts,omitempty"`
+	RemoteEnvironments *RemoteEnvironmentsSettings `protobuf:"bytes,17,opt,name=remote_environments,json=remoteEnvironments,proto3" json:"remote_environments,omitempty"`
+	Sandboxing         *SandboxingSettings         `protobuf:"bytes,11,opt,name=sandboxing,proto3" json:"sandboxing,omitempty"`
+	Github             *GitHubSettings             `protobuf:"bytes,12,opt,name=github,proto3" json:"github,omitempty"`
+	Search             *SearchSettings             `protobuf:"bytes,13,opt,name=search,proto3" json:"search,omitempty"`
+	Usage              *UsageSettings              `protobuf:"bytes,14,opt,name=usage,proto3" json:"usage,omitempty"`
+	Beta               *BetaSettings               `protobuf:"bytes,15,opt,name=beta,proto3" json:"beta,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *SettingsInUse) Reset() {
@@ -1452,6 +1453,13 @@ func (x *SettingsInUse) GetWorktrees() *WorktreesSettings {
 func (x *SettingsInUse) GetAccounts() *AccountsSettings {
 	if x != nil {
 		return x.Accounts
+	}
+	return nil
+}
+
+func (x *SettingsInUse) GetRemoteEnvironments() *RemoteEnvironmentsSettings {
+	if x != nil {
+		return x.RemoteEnvironments
 	}
 	return nil
 }
@@ -1679,6 +1687,7 @@ func (x *NotificationsSettings) GetNotificationsToast() bool {
 type KeymapSettings struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	KeymapPreset  KeymapPresetSetting    `protobuf:"varint,1,opt,name=keymap_preset,json=keymapPreset,proto3,enum=bento.reports.v1.KeymapPresetSetting" json:"keymap_preset,omitempty"`
+	KeymapKeyTips *bool                  `protobuf:"varint,2,opt,name=keymap_key_tips,json=keymapKeyTips,proto3,oneof" json:"keymap_key_tips,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1719,14 +1728,23 @@ func (x *KeymapSettings) GetKeymapPreset() KeymapPresetSetting {
 	return KeymapPresetSetting_KEYMAP_PRESET_SETTING_UNSPECIFIED
 }
 
+func (x *KeymapSettings) GetKeymapKeyTips() bool {
+	if x != nil && x.KeymapKeyTips != nil {
+		return *x.KeymapKeyTips
+	}
+	return false
+}
+
 type TerminalSettings struct {
-	state                    protoimpl.MessageState     `protogen:"open.v1"`
-	TerminalBlockAgentEscape *bool                      `protobuf:"varint,1,opt,name=terminal_block_agent_escape,json=terminalBlockAgentEscape,proto3,oneof" json:"terminal_block_agent_escape,omitempty"`
-	TerminalShellIntegration *bool                      `protobuf:"varint,2,opt,name=terminal_shell_integration,json=terminalShellIntegration,proto3,oneof" json:"terminal_shell_integration,omitempty"`
-	TerminalTypedAgents      TerminalTypedAgentsSetting `protobuf:"varint,3,opt,name=terminal_typed_agents,json=terminalTypedAgents,proto3,enum=bento.reports.v1.TerminalTypedAgentsSetting" json:"terminal_typed_agents,omitempty"`
-	TerminalOfferRerun       *bool                      `protobuf:"varint,4,opt,name=terminal_offer_rerun,json=terminalOfferRerun,proto3,oneof" json:"terminal_offer_rerun,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	state                       protoimpl.MessageState     `protogen:"open.v1"`
+	TerminalBlockAgentEscape    *bool                      `protobuf:"varint,1,opt,name=terminal_block_agent_escape,json=terminalBlockAgentEscape,proto3,oneof" json:"terminal_block_agent_escape,omitempty"`
+	TerminalSecurePrompts       *bool                      `protobuf:"varint,5,opt,name=terminal_secure_prompts,json=terminalSecurePrompts,proto3,oneof" json:"terminal_secure_prompts,omitempty"`
+	TerminalSecureKeyboardEntry *bool                      `protobuf:"varint,6,opt,name=terminal_secure_keyboard_entry,json=terminalSecureKeyboardEntry,proto3,oneof" json:"terminal_secure_keyboard_entry,omitempty"`
+	TerminalShellIntegration    *bool                      `protobuf:"varint,2,opt,name=terminal_shell_integration,json=terminalShellIntegration,proto3,oneof" json:"terminal_shell_integration,omitempty"`
+	TerminalTypedAgents         TerminalTypedAgentsSetting `protobuf:"varint,3,opt,name=terminal_typed_agents,json=terminalTypedAgents,proto3,enum=bento.reports.v1.TerminalTypedAgentsSetting" json:"terminal_typed_agents,omitempty"`
+	TerminalOfferRerun          *bool                      `protobuf:"varint,4,opt,name=terminal_offer_rerun,json=terminalOfferRerun,proto3,oneof" json:"terminal_offer_rerun,omitempty"`
+	unknownFields               protoimpl.UnknownFields
+	sizeCache                   protoimpl.SizeCache
 }
 
 func (x *TerminalSettings) Reset() {
@@ -1761,6 +1779,20 @@ func (*TerminalSettings) Descriptor() ([]byte, []int) {
 func (x *TerminalSettings) GetTerminalBlockAgentEscape() bool {
 	if x != nil && x.TerminalBlockAgentEscape != nil {
 		return *x.TerminalBlockAgentEscape
+	}
+	return false
+}
+
+func (x *TerminalSettings) GetTerminalSecurePrompts() bool {
+	if x != nil && x.TerminalSecurePrompts != nil {
+		return *x.TerminalSecurePrompts
+	}
+	return false
+}
+
+func (x *TerminalSettings) GetTerminalSecureKeyboardEntry() bool {
+	if x != nil && x.TerminalSecureKeyboardEntry != nil {
+		return *x.TerminalSecureKeyboardEntry
 	}
 	return false
 }
@@ -2272,6 +2304,7 @@ func (x *PullRequestsSettings) GetPullRequestsSuggest() PullRequestsSuggestSetti
 
 type WorktreesSettings struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
+	WorktreesLastPlace *bool                  `protobuf:"varint,2,opt,name=worktrees_last_place,json=worktreesLastPlace,proto3,oneof" json:"worktrees_last_place,omitempty"`
 	WorktreesFetchMain *bool                  `protobuf:"varint,1,opt,name=worktrees_fetch_main,json=worktreesFetchMain,proto3,oneof" json:"worktrees_fetch_main,omitempty"`
 	unknownFields      protoimpl.UnknownFields
 	sizeCache          protoimpl.SizeCache
@@ -2304,6 +2337,13 @@ func (x *WorktreesSettings) ProtoReflect() protoreflect.Message {
 
 func (*WorktreesSettings) Descriptor() ([]byte, []int) {
 	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *WorktreesSettings) GetWorktreesLastPlace() bool {
+	if x != nil && x.WorktreesLastPlace != nil {
+		return *x.WorktreesLastPlace
+	}
+	return false
 }
 
 func (x *WorktreesSettings) GetWorktreesFetchMain() bool {
@@ -2356,28 +2396,27 @@ func (x *AccountsSettings) GetNewSpaceAgent() NewSpaceAgentSetting {
 	return NewSpaceAgentSetting_NEW_SPACE_AGENT_SETTING_UNSPECIFIED
 }
 
-type SandboxingSettings struct {
-	state                    protoimpl.MessageState          `protogen:"open.v1"`
-	SandboxingNewSpacesRunIn SandboxingNewSpacesRunInSetting `protobuf:"varint,1,opt,name=sandboxing_new_spaces_run_in,json=sandboxingNewSpacesRunIn,proto3,enum=bento.reports.v1.SandboxingNewSpacesRunInSetting" json:"sandboxing_new_spaces_run_in,omitempty"`
-	SandboxingUsualNetwork   SandboxingUsualNetworkSetting   `protobuf:"varint,2,opt,name=sandboxing_usual_network,json=sandboxingUsualNetwork,proto3,enum=bento.reports.v1.SandboxingUsualNetworkSetting" json:"sandboxing_usual_network,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+type RemoteEnvironmentsSettings struct {
+	state                           protoimpl.MessageState `protogen:"open.v1"`
+	RemoteEnvironmentsNeverSendKeys *bool                  `protobuf:"varint,1,opt,name=remote_environments_never_send_keys,json=remoteEnvironmentsNeverSendKeys,proto3,oneof" json:"remote_environments_never_send_keys,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
-func (x *SandboxingSettings) Reset() {
-	*x = SandboxingSettings{}
+func (x *RemoteEnvironmentsSettings) Reset() {
+	*x = RemoteEnvironmentsSettings{}
 	mi := &file_bento_reports_v1_settings_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *SandboxingSettings) String() string {
+func (x *RemoteEnvironmentsSettings) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*SandboxingSettings) ProtoMessage() {}
+func (*RemoteEnvironmentsSettings) ProtoMessage() {}
 
-func (x *SandboxingSettings) ProtoReflect() protoreflect.Message {
+func (x *RemoteEnvironmentsSettings) ProtoReflect() protoreflect.Message {
 	mi := &file_bento_reports_v1_settings_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2389,8 +2428,52 @@ func (x *SandboxingSettings) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (*SandboxingSettings) Descriptor() ([]byte, []int) {
+func (*RemoteEnvironmentsSettings) Descriptor() ([]byte, []int) {
 	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *RemoteEnvironmentsSettings) GetRemoteEnvironmentsNeverSendKeys() bool {
+	if x != nil && x.RemoteEnvironmentsNeverSendKeys != nil {
+		return *x.RemoteEnvironmentsNeverSendKeys
+	}
+	return false
+}
+
+type SandboxingSettings struct {
+	state                    protoimpl.MessageState          `protogen:"open.v1"`
+	SandboxingNewSpacesRunIn SandboxingNewSpacesRunInSetting `protobuf:"varint,1,opt,name=sandboxing_new_spaces_run_in,json=sandboxingNewSpacesRunIn,proto3,enum=bento.reports.v1.SandboxingNewSpacesRunInSetting" json:"sandboxing_new_spaces_run_in,omitempty"`
+	SandboxingUsualNetwork   SandboxingUsualNetworkSetting   `protobuf:"varint,2,opt,name=sandboxing_usual_network,json=sandboxingUsualNetwork,proto3,enum=bento.reports.v1.SandboxingUsualNetworkSetting" json:"sandboxing_usual_network,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *SandboxingSettings) Reset() {
+	*x = SandboxingSettings{}
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SandboxingSettings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SandboxingSettings) ProtoMessage() {}
+
+func (x *SandboxingSettings) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*SandboxingSettings) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SandboxingSettings) GetSandboxingNewSpacesRunIn() SandboxingNewSpacesRunInSetting {
@@ -2416,7 +2499,7 @@ type GitHubSettings struct {
 
 func (x *GitHubSettings) Reset() {
 	*x = GitHubSettings{}
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2428,7 +2511,7 @@ func (x *GitHubSettings) String() string {
 func (*GitHubSettings) ProtoMessage() {}
 
 func (x *GitHubSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2440,7 +2523,7 @@ func (x *GitHubSettings) ProtoReflect() protoreflect.Message {
 }
 
 func (*GitHubSettings) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{13}
+	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GitHubSettings) GetGithubViewedSync() bool {
@@ -2459,7 +2542,7 @@ type SearchSettings struct {
 
 func (x *SearchSettings) Reset() {
 	*x = SearchSettings{}
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2471,7 +2554,7 @@ func (x *SearchSettings) String() string {
 func (*SearchSettings) ProtoMessage() {}
 
 func (x *SearchSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2483,7 +2566,7 @@ func (x *SearchSettings) ProtoReflect() protoreflect.Message {
 }
 
 func (*SearchSettings) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{14}
+	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *SearchSettings) GetSearchReadSentences() bool {
@@ -2508,7 +2591,7 @@ type UsageSettings struct {
 
 func (x *UsageSettings) Reset() {
 	*x = UsageSettings{}
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2520,7 +2603,7 @@ func (x *UsageSettings) String() string {
 func (*UsageSettings) ProtoMessage() {}
 
 func (x *UsageSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2532,7 +2615,7 @@ func (x *UsageSettings) ProtoReflect() protoreflect.Message {
 }
 
 func (*UsageSettings) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{15}
+	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *UsageSettings) GetUsageRulesBurstAction() UsageRulesBurstActionSetting {
@@ -2593,7 +2676,7 @@ type BetaSettings struct {
 
 func (x *BetaSettings) Reset() {
 	*x = BetaSettings{}
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2605,7 +2688,7 @@ func (x *BetaSettings) String() string {
 func (*BetaSettings) ProtoMessage() {}
 
 func (x *BetaSettings) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_settings_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_settings_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2617,7 +2700,7 @@ func (x *BetaSettings) ProtoReflect() protoreflect.Message {
 }
 
 func (*BetaSettings) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{16}
+	return file_bento_reports_v1_settings_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BetaSettings) GetBetaPrivateVm() bool {
@@ -2631,7 +2714,7 @@ var File_bento_reports_v1_settings_proto protoreflect.FileDescriptor
 
 const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\n" +
-	"\x1fbento/reports/v1/settings.proto\x12\x10bento.reports.v1\"\xec\a\n" +
+	"\x1fbento/reports/v1/settings.proto\x12\x10bento.reports.v1\"\xcb\b\n" +
 	"\rSettingsInUse\x12;\n" +
 	"\ageneral\x18\x01 \x01(\v2!.bento.reports.v1.GeneralSettingsR\ageneral\x128\n" +
 	"\x06agents\x18\x10 \x01(\v2 .bento.reports.v1.AgentsSettingsR\x06agents\x12M\n" +
@@ -2644,7 +2727,8 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\rpull_requests\x18\b \x01(\v2&.bento.reports.v1.PullRequestsSettingsR\fpullRequests\x12A\n" +
 	"\tworktrees\x18\t \x01(\v2#.bento.reports.v1.WorktreesSettingsR\tworktrees\x12>\n" +
 	"\baccounts\x18\n" +
-	" \x01(\v2\".bento.reports.v1.AccountsSettingsR\baccounts\x12D\n" +
+	" \x01(\v2\".bento.reports.v1.AccountsSettingsR\baccounts\x12]\n" +
+	"\x13remote_environments\x18\x11 \x01(\v2,.bento.reports.v1.RemoteEnvironmentsSettingsR\x12remoteEnvironments\x12D\n" +
 	"\n" +
 	"sandboxing\x18\v \x01(\v2$.bento.reports.v1.SandboxingSettingsR\n" +
 	"sandboxing\x128\n" +
@@ -2671,15 +2755,21 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\x19_notifications_dock_badgeB\x17\n" +
 	"\x15_notifications_noticeB\x16\n" +
 	"\x14_notifications_pulseB\x16\n" +
-	"\x14_notifications_toast\"\\\n" +
+	"\x14_notifications_toast\"\x9d\x01\n" +
 	"\x0eKeymapSettings\x12J\n" +
-	"\rkeymap_preset\x18\x01 \x01(\x0e2%.bento.reports.v1.KeymapPresetSettingR\fkeymapPreset\"\x8a\x03\n" +
+	"\rkeymap_preset\x18\x01 \x01(\x0e2%.bento.reports.v1.KeymapPresetSettingR\fkeymapPreset\x12+\n" +
+	"\x0fkeymap_key_tips\x18\x02 \x01(\bH\x00R\rkeymapKeyTips\x88\x01\x01B\x12\n" +
+	"\x10_keymap_key_tips\"\xd0\x04\n" +
 	"\x10TerminalSettings\x12B\n" +
-	"\x1bterminal_block_agent_escape\x18\x01 \x01(\bH\x00R\x18terminalBlockAgentEscape\x88\x01\x01\x12A\n" +
-	"\x1aterminal_shell_integration\x18\x02 \x01(\bH\x01R\x18terminalShellIntegration\x88\x01\x01\x12`\n" +
+	"\x1bterminal_block_agent_escape\x18\x01 \x01(\bH\x00R\x18terminalBlockAgentEscape\x88\x01\x01\x12;\n" +
+	"\x17terminal_secure_prompts\x18\x05 \x01(\bH\x01R\x15terminalSecurePrompts\x88\x01\x01\x12H\n" +
+	"\x1eterminal_secure_keyboard_entry\x18\x06 \x01(\bH\x02R\x1bterminalSecureKeyboardEntry\x88\x01\x01\x12A\n" +
+	"\x1aterminal_shell_integration\x18\x02 \x01(\bH\x03R\x18terminalShellIntegration\x88\x01\x01\x12`\n" +
 	"\x15terminal_typed_agents\x18\x03 \x01(\x0e2,.bento.reports.v1.TerminalTypedAgentsSettingR\x13terminalTypedAgents\x125\n" +
-	"\x14terminal_offer_rerun\x18\x04 \x01(\bH\x02R\x12terminalOfferRerun\x88\x01\x01B\x1e\n" +
-	"\x1c_terminal_block_agent_escapeB\x1d\n" +
+	"\x14terminal_offer_rerun\x18\x04 \x01(\bH\x04R\x12terminalOfferRerun\x88\x01\x01B\x1e\n" +
+	"\x1c_terminal_block_agent_escapeB\x1a\n" +
+	"\x18_terminal_secure_promptsB!\n" +
+	"\x1f_terminal_secure_keyboard_entryB\x1d\n" +
 	"\x1b_terminal_shell_integrationB\x17\n" +
 	"\x15_terminal_offer_rerun\"\x89\r\n" +
 	"\x0eEditorSettings\x12K\n" +
@@ -2760,12 +2850,17 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"%_notifications_pull_requests_commentsB&\n" +
 	"$_notifications_pull_requests_reviewsB%\n" +
 	"#_notifications_pull_requests_checksB.\n" +
-	",_notifications_pull_requests_review_requests\"c\n" +
+	",_notifications_pull_requests_review_requests\"\xb3\x01\n" +
 	"\x11WorktreesSettings\x125\n" +
-	"\x14worktrees_fetch_main\x18\x01 \x01(\bH\x00R\x12worktreesFetchMain\x88\x01\x01B\x17\n" +
+	"\x14worktrees_last_place\x18\x02 \x01(\bH\x00R\x12worktreesLastPlace\x88\x01\x01\x125\n" +
+	"\x14worktrees_fetch_main\x18\x01 \x01(\bH\x01R\x12worktreesFetchMain\x88\x01\x01B\x17\n" +
+	"\x15_worktrees_last_placeB\x17\n" +
 	"\x15_worktrees_fetch_main\"b\n" +
 	"\x10AccountsSettings\x12N\n" +
-	"\x0fnew_space_agent\x18\x01 \x01(\x0e2&.bento.reports.v1.NewSpaceAgentSettingR\rnewSpaceAgent\"\xf2\x01\n" +
+	"\x0fnew_space_agent\x18\x01 \x01(\x0e2&.bento.reports.v1.NewSpaceAgentSettingR\rnewSpaceAgent\"\x97\x01\n" +
+	"\x1aRemoteEnvironmentsSettings\x12Q\n" +
+	"#remote_environments_never_send_keys\x18\x01 \x01(\bH\x00R\x1fremoteEnvironmentsNeverSendKeys\x88\x01\x01B&\n" +
+	"$_remote_environments_never_send_keys\"\xf2\x01\n" +
 	"\x12SandboxingSettings\x12q\n" +
 	"\x1csandboxing_new_spaces_run_in\x18\x01 \x01(\x0e21.bento.reports.v1.SandboxingNewSpacesRunInSettingR\x18sandboxingNewSpacesRunIn\x12i\n" +
 	"\x18sandboxing_usual_network\x18\x02 \x01(\x0e2/.bento.reports.v1.SandboxingUsualNetworkSettingR\x16sandboxingUsualNetwork\"Z\n" +
@@ -2790,10 +2885,10 @@ const file_bento_reports_v1_settings_proto_rawDesc = "" +
 	"\r_usage_alertsB\r\n" +
 	"\v_usage_paceB\x0e\n" +
 	"\f_usage_resetB\x0f\n" +
-	"\r_usage_shares\"O\n" +
+	"\r_usage_shares\"\x88\x01\n" +
 	"\fBetaSettings\x12+\n" +
 	"\x0fbeta_private_vm\x18\x01 \x01(\bH\x00R\rbetaPrivateVm\x88\x01\x01B\x12\n" +
-	"\x10_beta_private_vm*\xdb\x01\n" +
+	"\x10_beta_private_vmJ\x04\b\x02\x10\x03J\x04\b\x03\x10\x04R\x11beta_keep_runningR\x18beta_remote_environments*\xdb\x01\n" +
 	"\x15TabsCloseGraceSetting\x12(\n" +
 	"$TABS_CLOSE_GRACE_SETTING_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cTABS_CLOSE_GRACE_SETTING_OFF\x10\x01\x12'\n" +
@@ -2943,7 +3038,7 @@ func file_bento_reports_v1_settings_proto_rawDescGZIP() []byte {
 }
 
 var file_bento_reports_v1_settings_proto_enumTypes = make([]protoimpl.EnumInfo, 26)
-var file_bento_reports_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_bento_reports_v1_settings_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_bento_reports_v1_settings_proto_goTypes = []any{
 	(TabsCloseGraceSetting)(0),
 	(AgentsSleepAfterSetting)(0),
@@ -2983,6 +3078,7 @@ var file_bento_reports_v1_settings_proto_goTypes = []any{
 	(*PullRequestsSettings)(nil),
 	(*WorktreesSettings)(nil),
 	(*AccountsSettings)(nil),
+	(*RemoteEnvironmentsSettings)(nil),
 	(*SandboxingSettings)(nil),
 	(*GitHubSettings)(nil),
 	(*SearchSettings)(nil),
@@ -3006,6 +3102,7 @@ var file_bento_reports_v1_settings_proto_depIdxs = []int32{
 	40,
 	41,
 	42,
+	43,
 	0,
 	1,
 	2,
@@ -3032,10 +3129,10 @@ var file_bento_reports_v1_settings_proto_depIdxs = []int32{
 	23,
 	24,
 	25,
-	42,
-	42,
-	42,
-	42,
+	43,
+	43,
+	43,
+	43,
 	0,
 }
 
@@ -3047,22 +3144,24 @@ func file_bento_reports_v1_settings_proto_init() {
 	file_bento_reports_v1_settings_proto_msgTypes[1].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[2].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[3].OneofWrappers = []any{}
+	file_bento_reports_v1_settings_proto_msgTypes[4].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[5].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[6].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[8].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[9].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[10].OneofWrappers = []any{}
-	file_bento_reports_v1_settings_proto_msgTypes[13].OneofWrappers = []any{}
+	file_bento_reports_v1_settings_proto_msgTypes[12].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[14].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[15].OneofWrappers = []any{}
 	file_bento_reports_v1_settings_proto_msgTypes[16].OneofWrappers = []any{}
+	file_bento_reports_v1_settings_proto_msgTypes[17].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bento_reports_v1_settings_proto_rawDesc), len(file_bento_reports_v1_settings_proto_rawDesc)),
 			NumEnums:      26,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

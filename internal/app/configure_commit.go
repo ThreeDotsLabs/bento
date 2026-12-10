@@ -183,7 +183,7 @@ func (a *App) stageTeamCommits(ev core.TeamCommitWanted) {
 			a.post(func() {
 				if err != nil {
 					a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "No commit of " + sp.Name + "'s " + core.TeamFile + " staged",
-						Body: err.Error() + "\nThe settings stay on the team's side of the card: For Only You Instead in its ⋯ takes them back.", SpaceID: sp.ID}})
+						Body: errSentence(err) + "\nThe settings stay on the team's side of the card: For Only You Instead in its ⋯ takes them back.", SpaceID: sp.ID}})
 					return
 				}
 				a.apply(a.now(), core.AddTeamCommit{CardID: ev.CardID, Item: row})

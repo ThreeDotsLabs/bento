@@ -63,11 +63,11 @@ func Items(f Facts) []Item {
 	pr := fmt.Sprintf("PR #%d: ", f.Number)
 	items := checkItems(f, pr)
 	if f.Unnamed {
-		line := pr + "checks failed"
+		line, note := pr+"checks failed", "blocks the merge"
 		if f.Unread != "" {
-			line = pr + "checks failed; which block the merge is unknown (" + f.Unread + ")"
+			line, note = pr+"checks failed; which block the merge is unknown. "+f.Unread, ""
 		}
-		items = append(items, Item{Key: "unnamed", Kind: ItemUnnamed, Label: "Checks failed", Note: "blocks the merge", Lines: line, Lead: pr + "checks failed"})
+		items = append(items, Item{Key: "unnamed", Kind: ItemUnnamed, Label: "Checks failed", Note: note, Lines: line, Lead: pr + "checks failed"})
 	}
 	if f.Conflict != "" {
 		items = append(items, Item{Key: "conflict", Kind: ItemConflict, Label: "Conflicts with " + f.Conflict, Note: "blocks the merge", Lines: pr + "conflicts with " + f.Conflict, Lead: pr + "conflicts with " + f.Conflict})

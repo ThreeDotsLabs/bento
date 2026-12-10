@@ -25,7 +25,7 @@ func WordsOf(t core.SandboxType) Words {
 			Line:     "Same speed. Blocks writes outside the worktree and reads of your secrets. Can't run Docker or Chromium inside.",
 			Works:    []string{"Building and testing macOS and iOS code", "The GPU (Metal), when allowed", "Your toolchains, exactly as installed", "File watching, hot reload"},
 			WontWork: []string{"Docker can't run inside it", "Chromium won't start inside it", "Keychain tools (gh, gcloud login): use a token", "brew install, global npm installs", "Swift and Xcode tools that ignore TMPDIR"},
-			Protects: []Point{{"Files outside the worktree", Works}, {"~/.ssh, cloud credentials, Keychain", Works}, {"Your clipboard: an image goes in only when you paste it", Works}, {"Not a second wall: the same macOS kernel", SafeByDefault}, {"Your other programs' environment variables stay readable (macOS gives them to any program of yours)", NotAvailable}, {"A live worktree can still carry traps", NotAvailable}},
+			Protects: []Point{{"Files outside the worktree", Works}, {"~/.ssh, cloud credentials, Keychain", Works}, {"Your clipboard: an image goes in only when you paste it", Works}, {"Not a second wall: the same macOS kernel", SafeByDefault}, {"Your Mac's localhost and your network: reachable while the network is Open", NotAvailable}, {"Your other programs' environment variables stay readable (macOS gives them to any program of yours)", NotAvailable}, {"A live worktree can still carry traps", NotAvailable}},
 		}
 	case core.SandboxDocker:
 		return Words{
@@ -103,4 +103,8 @@ type SecretStatus struct {
 	At       time.Time
 	From     string
 	Err      string
+}
+
+func NetworkWordsOf(t core.SandboxType, m core.NetworkMode) NetWords {
+	return netWords(t, m)
 }

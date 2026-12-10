@@ -3,7 +3,6 @@ package mcp
 import (
 	"context"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,10 +13,10 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type SignInRun struct {
@@ -29,6 +28,8 @@ type SignInRun struct {
 	Err                    string
 	Wait                   time.Duration
 }
+
+const SignInFindOp = "mcp/sign-in/find"
 
 type SignInStep uint8
 
@@ -51,7 +52,10 @@ type Pending struct {
 	name      string
 	md        Metadata
 	ln        net.Listener
+	ln6       net.Listener
 	srv       *http.Server
+	Port      int
+	App       *App
 	codes     chan callback
 	ended     chan struct{}
 	endOnce   sync.Once
@@ -69,29 +73,57 @@ type callback struct {
 	reply                  chan string
 }
 
-func (o *OAuth) Begin(ctx context.Context, serverURL, name string) (*Pending, error) {
+func (o *OAuth) Begin(ctx context.Context, serverURL, name string, app *App) (*Pending, error) {
 	ask, cancel := context.WithTimeout(ctx, o.askWithin())
 	defer cancel()
 	md, err := o.Discover(ask, serverURL)
 	if err != nil {
 		return nil, o.failure(FailNoAnswer, err, serverURL)
 	}
-	listen := o.Listen
-	if listen == nil {
-		listen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+	google := o.isGoogle(md)
+	if app.Usable() {
+		if why := CheckClientID(app.ClientID, google); why != "" {
+			return nil, &SignInFailure{Kind: FailBadClientID, Detail: why}
+		}
+		if google && strings.TrimSpace(app.Secret) == "" {
+			return nil, &SignInFailure{Kind: FailNeedsSecret}
+		}
 	}
-	ln, err := listen()
-	if err != nil {
-		return nil, &SignInFailure{Kind: FailLocal, Detail: "bento couldn't listen for the browser's way back: " + err.Error()}
+	var ln, ln6 net.Listener
+	var redirect string
+	port := 0
+	switch {
+	case app.Usable():
+		ln, ln6, err = listenBack(app.Port)
+		if err != nil {
+			return nil, err
+		}
+		port = ln.Addr().(*net.TCPAddr).Port
+		redirect = RedirectURL(port)
+	default:
+		listen := o.Listen
+		if listen == nil {
+			listen = func() (net.Listener, error) { return net.Listen("tcp", "127.0.0.1:0") }
+		}
+		if ln, err = listen(); err != nil {
+			return nil, &SignInFailure{Kind: FailLocal, Detail: "bento couldn't listen for the browser's way back: " + err.Error()}
+		}
+		redirect = "http://" + ln.Addr().String() + "/callback"
 	}
-	redirect := "http://" + ln.Addr().String() + "/callback"
-	clientID, secret, err := o.register(ask, md, redirect)
-	if err != nil {
-		ln.Close()
+	clientID, secret := "", ""
+	if app.Usable() {
+		clientID, secret = strings.TrimSpace(app.ClientID), strings.TrimSpace(app.Secret)
+	} else if clientID, secret, err = o.register(ask, md, redirect); err != nil {
+		closeAll(ln, ln6)
 		return nil, o.failure(FailNoAnswer, err, cmpOr(md.Register, serverURL))
 	}
-	p := &Pending{o: o, name: cmpOr(name, hostOfURL(serverURL)), md: md, ln: ln, codes: make(chan callback), ended: make(chan struct{}),
+	p := &Pending{o: o, name: cmpOr(name, hostOfURL(serverURL)), md: md, ln: ln, ln6: ln6, Port: port, codes: make(chan callback), ended: make(chan struct{}),
 		redirect: redirect, clientID: clientID, secret: secret, verifier: randomText(32), state: randomText(16)}
+	if app.Usable() {
+		kept := *app
+		kept.ClientID, kept.Secret, kept.Port = clientID, secret, port
+		p.App = &kept
+	}
 	challenge := sha256.Sum256([]byte(p.verifier))
 	q := url.Values{
 		"response_type":         {"code"},
@@ -105,6 +137,9 @@ func (o *OAuth) Begin(ctx context.Context, serverURL, name string) (*Pending, er
 	if len(md.ScopesOffered) > 0 {
 		q.Set("scope", strings.Join(md.ScopesOffered, " "))
 	}
+	if google {
+		withGoogleOffline(q)
+	}
 	p.Link = md.Authorize
 	if strings.Contains(p.Link, "?") {
 		p.Link += "&" + q.Encode()
@@ -114,6 +149,9 @@ func (o *OAuth) Begin(ctx context.Context, serverURL, name string) (*Pending, er
 	p.Host = hostOfURL(md.Authorize)
 	p.srv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(p.serve)}
 	crash.Go("an MCP sign-in's callback", func() { _ = p.srv.Serve(ln) })
+	if ln6 != nil {
+		crash.Go("an MCP sign-in's callback on ::1", func() { _ = p.srv.Serve(ln6) })
+	}
 	return p, nil
 }
 
@@ -140,6 +178,14 @@ func (p *Pending) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>bento</title><body style=\"font: 15px -apple-system, sans-serif; margin: 3em\"><p>%s</p>", html.EscapeString(words))
+}
+
+func closeAll(lns ...net.Listener) {
+	for _, l := range lns {
+		if l != nil {
+			_ = l.Close()
+		}
+	}
 }
 
 func (p *Pending) after() string {
@@ -199,7 +245,7 @@ func (p *Pending) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = p.srv.Shutdown(ctx)
-		_ = p.ln.Close()
+		closeAll(p.ln, p.ln6)
 	})
 }
 
@@ -227,6 +273,9 @@ func (p *Pending) finish(ctx context.Context, cb callback) (Token, error) {
 	defer cancel()
 	tok, err := o.token(exchange, md.TokenURL, form, p.clientID, p.secret)
 	if err != nil {
+		if p.App != nil && refusedApp(err) {
+			return Token{}, &SignInFailure{Kind: FailBadSecret, Host: hostOfURL(md.TokenURL), Detail: err.Error()}
+		}
 		return Token{}, o.failure(FailNoToken, err, md.TokenURL)
 	}
 	tok.ClientID, tok.ClientSecret, tok.TokenURL, tok.Resource = p.clientID, p.secret, md.TokenURL, md.Resource
@@ -239,18 +288,39 @@ const (
 	FailDenied FailKind = iota + 1
 	FailRefused
 	FailStale
-	FailNoRegistration
+	FailNeedsApp
 	FailNoAnswer
 	FailNoToken
 	FailTimedOut
 	FailCancelled
 	FailLocal
+	FailServer
+	FailBadClientID
+	FailBadSecret
+	FailPortTaken
+	FailNeedsSecret
 )
+
+func (f *SignInFailure) AppField() string {
+	switch f.Kind {
+	case FailBadClientID:
+		return "id"
+	case FailBadSecret, FailNeedsSecret:
+		return "secret"
+	case FailPortTaken:
+		return "port"
+	}
+	return ""
+}
+
+func (f *SignInFailure) NeedsApp() bool { return f.Kind == FailNeedsApp || f.AppField() != "" }
 
 type SignInFailure struct {
 	Kind         FailKind
 	Host, Detail string
+	Code         int
 	Wait         time.Duration
+	Port         int
 }
 
 func (f *SignInFailure) Error() string { return f.Words("the server") }
@@ -263,8 +333,16 @@ func (f *SignInFailure) Words(name string) string {
 		return name + " said " + strings.TrimRight(f.Detail, ".") + "."
 	case FailStale:
 		return "The answer was for an older sign-in."
-	case FailNoRegistration:
-		return name + " doesn't let apps sign in this way: paste a key instead."
+	case FailNeedsApp:
+		return name + " signs in with your own app: its Client ID and Client Secret."
+	case FailBadClientID:
+		return strings.TrimRight(f.Detail, ".") + "."
+	case FailBadSecret:
+		return name + " refused the app: copy the Client Secret again from where you made the app."
+	case FailNeedsSecret:
+		return "Type the app's Client Secret: bento has only its Client ID."
+	case FailPortTaken:
+		return fmt.Sprintf("Port %d is taken on this Mac: close what uses it, or use another port here and where you made the app.", f.Port)
 	case FailNoAnswer:
 		host := cmpOr(f.Host, name)
 		if strings.HasPrefix(f.Detail, "within ") {
@@ -285,14 +363,19 @@ func (f *SignInFailure) Words(name string) string {
 		return "That sign-in was cancelled."
 	case FailLocal:
 		return strings.TrimRight(f.Detail, ".") + "."
+	case FailServer:
+		return statusWords(name, f.Code, f.Detail)
 	}
 	return "The sign-in didn't finish."
 }
 
 func (f *SignInFailure) Told(name string) string {
 	what := sentence(lowerFirst(f.Words(name)))
-	if f.Kind == FailDenied {
+	switch f.Kind {
+	case FailDenied:
 		what = "the user said no on " + name + "'s page."
+	case FailNeedsApp, FailBadClientID, FailBadSecret, FailPortTaken, FailNeedsSecret:
+		return name + " signs in with the user's own app: the ask shows them the steps. Wait, or go on without " + name + "."
 	}
 	return name + "'s sign-in didn't finish: " + what + " The user sees it in bento and can sign in again. Go on without " + name + ", or ask the user."
 }
@@ -305,6 +388,46 @@ func Minutes(d time.Duration) string {
 		return fmt.Sprintf("%d s", int(d.Round(time.Second)/time.Second))
 	}
 	return d.String()
+}
+
+func statusWords(name string, code int, line string) string {
+	s := fmt.Sprintf("%s refused bento's request (%d).", name, code)
+	if code/100 == 5 {
+		s = fmt.Sprintf("%s has a problem on its side (%d).", name, code)
+	}
+	if line != "" {
+		s += " It said: " + line
+	}
+	return s
+}
+
+func bodyLine(b []byte) string {
+	t := strings.TrimSpace(string(b))
+	if t == "" || strings.HasPrefix(t, "<") {
+		return ""
+	}
+	var j struct {
+		Desc    string          `json:"error_description"`
+		Message string          `json:"message"`
+		Error   json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal([]byte(t), &j) != nil {
+		return said.Why(t)
+	}
+	var s string
+	var inner struct {
+		Message string `json:"message"`
+	}
+	switch {
+	case j.Desc != "":
+		s = j.Desc
+	case j.Message != "":
+		s = j.Message
+	case json.Unmarshal(j.Error, &s) == nil:
+	case json.Unmarshal(j.Error, &inner) == nil:
+		s = inner.Message
+	}
+	return said.Scrub(strings.TrimSpace(s))
 }
 
 func failureOf(err error) *SignInFailure {
@@ -333,24 +456,13 @@ func (o *OAuth) failure(kind FailKind, err error, at string) *SignInFailure {
 }
 
 func shortReason(err error) string {
-	var dns *net.DNSError
-	var unknown x509.UnknownAuthorityError
-	var invalid x509.CertificateInvalidError
-	var hostname x509.HostnameError
-	switch {
-	case errors.As(err, &dns):
-		return "its name didn't resolve (no such host, or no network)"
-	case errors.Is(err, syscall.ECONNREFUSED):
-		return "nothing listens there"
-	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH):
-		return "the network is down"
-	case errors.As(err, &unknown), errors.As(err, &invalid), errors.As(err, &hostname):
-		return "its certificate isn't trusted"
+	if w := said.Of(err); w != err.Error() {
+		return w
 	}
 	for {
 		next := errors.Unwrap(err)
 		if next == nil {
-			return err.Error()
+			return said.Of(err)
 		}
 		err = next
 	}

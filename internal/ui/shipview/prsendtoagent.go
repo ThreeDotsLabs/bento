@@ -204,11 +204,15 @@ func (u *ShipView) PrNoticeActions(gtx layout.Context, b *PingButtons, id, send 
 	return layout.Inset{Left: 22, Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &b.Show, "ping-show-pr:"+id, "Show Pull Request", theme.TextSizeNote)
+				return b.Link(gtx, &b.Show, "show", "Show Pull Request", func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &b.Show, "ping-show-pr:"+id, "Show Pull Request", theme.TextSizeNote)
+				})
 			}),
 			kit.Hspace(14),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &b.Send, "ping-send:"+id, send, theme.TextSizeNote)
+				return b.Link(gtx, &b.Send, "send", send, func(gtx layout.Context) layout.Dimensions {
+					return u.LinkSized(gtx, &b.Send, "ping-send:"+id, send, theme.TextSizeNote)
+				})
 			}),
 		)
 	})

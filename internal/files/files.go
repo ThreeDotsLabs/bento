@@ -26,6 +26,7 @@ type FS interface {
 	RemoveAll(name string) error
 	Rename(from, to string) error
 	Symlink(target, link string) error
+	Link(oldname, newname string) error
 	Readlink(name string) (string, error)
 	Chmod(name string, mode fs.FileMode) error
 	Chtimes(name string, atime, mtime time.Time) error
@@ -154,6 +155,10 @@ func (OS) Symlink(target, link string) error {
 	noio.Check("files")
 	return os.Symlink(target, link)
 }
+func (OS) Link(oldname, newname string) error {
+	noio.Check("files")
+	return os.Link(oldname, newname)
+}
 func (OS) Readlink(name string) (string, error) {
 	noio.Check("files")
 	return os.Readlink(name)
@@ -232,4 +237,16 @@ func Abs(fsys FS, path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(wd, path), nil
+}
+
+type ManyReader interface {
+	ReadMany(names []string, maxSize int64) (reads []Read, ok bool)
+}
+
+type Read struct {
+	Name     string
+	Data     []byte
+	Info     fs.FileInfo
+	Err      error
+	TooLarge bool
 }

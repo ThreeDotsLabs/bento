@@ -12,14 +12,15 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 )
 
 const (
-	HookSessionStart = "SessionStart"
-	HookInterrupt    = "Interrupt"
+	HookSessionStart = hookevent.SessionStart
+	HookInterrupt    = hookevent.Interrupt
 )
 
-var CodexHookEvents = []string{HookSessionStart, HookUserPromptSubmit, HookPreToolUse, HookPostToolUse, HookPermissionRequest, HookStop, HookSessionEnd, HookSubagentStart, HookSubagentStop, HookInterrupt}
+var CodexHookEvents = hookevent.Codex
 
 var codexHookKeys = map[string]string{
 	HookSessionStart:      "session_start",
@@ -52,9 +53,10 @@ func codexPostCommand(event string) string {
 	if event != HookPreToolUse {
 		return postCommand(event)
 	}
-	deny := `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"bento could not confirm permission; reconnect or restart the agent before trying again"}}`
-	return `curl -sf -m ` + itoa(int(AskWait.Seconds())) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/PreToolUse" 2>/dev/null || printf '%s\n' ` + shellQuote(deny)
+	return `curl -sf -m ` + itoa(int(AskWait.Seconds())) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/PreToolUse" 2>/dev/null || printf '%s\n' ` + shellQuote(codexUnconfirmed)
 }
+
+const codexUnconfirmed = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"bento could not confirm permission; reconnect or restart the agent before trying again"}}`
 
 func CodexOverrides(toolsURL string, post func(event string) string) []string {
 	var out, state []string

@@ -8,7 +8,9 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/phosphor"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spaceicon"
 )
 
 type Choice struct {
@@ -20,7 +22,6 @@ var choices = map[string][]Choice{
 	"sandbox.network":           {{"listed", "HTTPS and listed ports"}, {"no-local", "Internet"}, {"open", "Internet and your Mac's ports"}, {"host", "Host"}},
 	"sandbox.docker":            {{"none", "None"}, {"socket", "Your Docker's socket"}},
 	"sandbox.git":               {{"hidden", "Hidden"}, {"read-only", "Read-only"}, {"commit", "Commit"}},
-	"sandbox.main-checkout":     {{"asks", "Asks"}, {"allowed", "Allowed"}},
 	"sandbox.worktrees":         {{"hidden", "Hidden"}, {"read", "Read-only"}, {"write", "Read and write"}},
 	"sandbox.home":              {{"none", "Nothing"}, {"shared", "Copy of ~/.claude"}, {"live", "~/.claude, live"}},
 	"sandbox.skills":            {{"off", "Off"}, {"read", "Read-only"}, {"write", "Read and write"}},
@@ -36,6 +37,7 @@ var choices = map[string][]Choice{
 	"mcp.servers.*.not-marked":  ruleChoices,
 	"mcp.servers.*.destructive": ruleChoices,
 	"mcp.servers.*.tools.*":     ruleChoices,
+	"colour":                    {{"auto", "Auto"}, {"blue", "Blue"}, {"indigo", "Indigo"}, {"purple", "Purple"}, {"magenta", "Magenta"}, {"pink", "Pink"}, {"orange", "Orange"}, {"brown", "Brown"}, {"teal", "Teal"}, {"mint", "Mint"}, {"forest", "Forest"}},
 	"agent.effort":              {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"xhigh", "Extra high"}, {"max", "Max"}},
 	"mac.agent-tools":           {{"false", "Off"}, {"true", "On"}},
 	"mac.scripts.*":             scriptChoices,
@@ -110,6 +112,9 @@ func (r Row) Takes(text string) string {
 	if _, err := spacefile.ParseValue(text); err != nil {
 		return err.Error()
 	}
+	if r.Key == "icon" {
+		return iconTakes(text)
+	}
 	if vals := r.Values(); vals != nil && strings.TrimSpace(text) != "" && !slices.Contains(vals, word(r, text)) {
 		return strings.TrimSpace(text) + " isn't one of its values: " + strings.Join(vals, ", ")
 	}
@@ -121,13 +126,17 @@ func (r Row) Page() string {
 	switch {
 	case k == "mac.github-reads":
 		return "Tools and permissions"
+	case k == core.NewWorktreesOnKey, k == "icon", k == "colour":
+		return "Overview"
+	case k == core.ForwardRulesKey:
+		return "Sandbox"
 	case k == "mac.script-consent", strings.HasPrefix(k, ScriptKeyPrefix):
 		return "Runs on your Mac"
 	case k == "mac.agent-tools", k == "mcp.through", strings.HasPrefix(k, "agent."), k == "run", k == "account", strings.HasPrefix(k, "accounts."):
 		return "Agent"
 	case strings.HasPrefix(k, "mcp."), k == "mac.server-reviews":
 		return "Tools and permissions"
-	case strings.HasPrefix(k, "sandbox.image."), strings.HasPrefix(k, "tools."), k == "packages":
+	case strings.HasPrefix(k, "sandbox.image."), strings.HasPrefix(k, "tools."), strings.HasPrefix(k, "tool-updates."), k == "packages":
 		return "Image and tools"
 	case strings.HasPrefix(k, "worktree."):
 		return "Worktrees"
@@ -190,4 +199,19 @@ func (s *Space) DirectionWith(key, old, new string, runsIn []RunsIn) Direction {
 		return d
 	}
 	return Neutral
+}
+
+func iconTakes(text string) string {
+	v := strings.TrimSpace(scriptText(text))
+	if v == "" || v == spaceicon.Auto || v == spaceicon.Letters {
+		return ""
+	}
+	if _, ok := phosphor.Lookup(v); ok {
+		return ""
+	}
+	why := "Phosphor has no icon " + v + "; icon is auto, letters or a name from phosphoricons.com"
+	if c := spaceicon.Closest(v); c != "" {
+		why += ". Did you mean " + c + "?"
+	}
+	return why
 }

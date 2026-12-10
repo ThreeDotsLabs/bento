@@ -1,6 +1,7 @@
 package windowview
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/f32"
 	"gioui.org/font"
@@ -20,6 +23,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -36,6 +40,8 @@ import (
 )
 
 type TermPane struct {
+	typedIn   map[core.ID]string
+	keysPane  core.ID
 	sc        theme.TerminalScheme
 	scheme    *theme.TerminalScheme
 	run       strings.Builder
@@ -58,10 +64,12 @@ type TermPane struct {
 
 type TermTag struct {
 	Tag                  int
+	secure               secureTag
 	grantSince           time.Time
 	Slot                 uiview.PaneSlot
 	wake                 widget.Clickable
 	asleepTip            kit.Tooltip
+	asleepRowH           int
 	Drawn                TermRows
 	found                TermMarks
 	findLines            int
@@ -87,8 +95,12 @@ type TermTag struct {
 	linkAlt              bool
 	Hover                term.Link
 	HoverOn              bool
+	drawnAt              uint64
 	hoverTarget          string
 	hoverFound           core.LinkTargets
+	hoverImage           core.TokenImage
+	imageOp              paint.ImageOp
+	imageOpKey           string
 	hoverAlt             bool
 	hintKey              string
 	hintSince            time.Time
@@ -103,13 +115,19 @@ type TermTag struct {
 	lastPosOK            bool
 	shiftHeld            bool
 	pasteWait            bool
+	kept                 bool
+	wakeBoxH             int
 	touched              time.Time
 	restart              widget.Clickable
 	closeTab             widget.Clickable
+	reachTry             widget.Clickable
+	reachTyped           bool
 	fix                  widget.Clickable
 	heldBar              heldState
 	Rerun                rerunState
+	PasteAsk             pasteAsk
 	PastBento            pastBentoState
+	MayBeDone            mayBeDoneState
 	Find                 findview.FindBar
 	menu                 menus.Menu
 	pictures             *pictureAsk
@@ -123,6 +141,7 @@ type TermTag struct {
 	scrollback, scrolled int
 	altScreen            bool
 	blinkFrom            time.Time
+	ime                  kit.IME
 }
 
 func (v *TermPane) paneOf(st *TermTag) core.ID {
@@ -183,15 +202,24 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 	}
 	kit.Fill(gtx, v.sc.BG)
 	st := v.State(pane.ID)
+	st.drawnAt = u.FrameN()
 	tag := &st.Tag
 	size := gtx.Constraints.Max
+	held := u.State().StoppedWordsWait(pane.ID)
+	if t != nil && pane.Creation != nil {
+		if typed := u.TakeCreateTyped(pane.ID); typed != "" {
+			_ = t.Write([]byte(typed))
+		}
+	}
 	waking := wakeShown(t, pane)
 	starting := !waking && startShown(t, pane, gtx.Now)
+	box := v.wakeBoxState(u, gtx, st, pane, t)
 	if quiet := pane.Starting.Began.Add(uiview.StartQuietFor); !starting && uiview.StartActive(pane) && gtx.Now.Before(quiet) {
 		u.WakeAt(quiet)
 	}
 	var typing uiview.Terminal
-	if t != nil && !waking && (starting || stillGivesWay(t, pane)) {
+	if t != nil && !waking && (starting || stillGivesWay(t, pane) || stoppedGivesWay(t, pane) || shellStartShown(t, pane)) {
+		v.sizeGrid(u, gtx, st, t, pane.ID, size)
 		if starting {
 			typing = t
 		}
@@ -218,20 +246,54 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 			}
 			v.grantKeys(u, gtx, st, pane)
 		}
-		if pane.StartError != "" {
+		if pane.StartError != "" && !held {
 			v.startErrorInput(u, gtx, st, pane)
+		}
+		engine, engineWaits := EngineWaits(u.State(), pane)
+		if engineWaits {
+			v.engineBarInput(u, gtx, st, pane, engine, true)
+		}
+		reach, reachWaits := ReachWaits(u.State(), pane)
+		if reachWaits && !engineWaits {
+			v.reachBarInput(u, gtx, st, pane, reach, true)
 		}
 		defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 		event.Op(gtx.Ops, tag)
 		kit.SemanticArea(gtx, "term:"+string(pane.ID))
 		gtx.Constraints = layout.Exact(size)
+		if pane.DidntStart() {
+			return u.DidntStartCard(gtx, pane, uiview.DidntStartCard{Retry: &st.restart, Fix: &st.fix, Close: &st.closeTab, FixLabel: startFixLabel(pane),
+				Feedback: func(gtx layout.Context) layout.Dimensions {
+					return u.FeedbackAbout(gtx, "start:"+string(pane.ID), didntStartFailure(u.State(), pane))
+				}})
+		}
+		if held {
+			if moveToastShown(u.State(), pane) {
+				above, _ := u.askAtTop(pane.ID)
+				u.moveToast(gtx, size, pane, above)
+			}
+			return layout.Dimensions{Size: size}
+		}
 		if pane.StartError != "" {
-			return layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			dims := layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return v.startErrorBar(u, gtx, st, pane)
 			})
+			if moveToastShown(u.State(), pane) {
+				above, _ := u.askAtTop(pane.ID)
+				u.moveToast(gtx, size, pane, above)
+			}
+			return dims
 		}
 		if pane.HeldCommand != "" {
 			return v.heldCommand(u, gtx, st, pane)
+		}
+		if engineWaits {
+			return layout.S.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return v.engineBar(u, gtx, st, pane, engine)
+			})
+		}
+		if reachWaits {
+			return v.reachEmpty(u, gtx, st, pane, reach)
 		}
 		if uiview.SandboxStateShown(pane) || starting {
 			return u.SandboxState(gtx, pane)
@@ -240,46 +302,71 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 	}
 	full := size
 	exitCode, exited := t.ExitCode()
-	size.Y = max(size.Y-ExitBarHeight(gtx, t), 0)
-	v.Measure(u, gtx)
-	inset := gtx.Dp(theme.Pad)
-	cols := max((size.X-2*inset)/v.CellW, 2)
-	rows := max((size.Y-2*inset)/v.CellH, 1)
-	if st.last != t {
-		st.last, st.cols, st.rows, st.metricsSet = t, 0, 0, false
+	silent, silentWaits := EngineSilentWaits(u.State(), pane)
+	switch {
+	case exited && held:
+	case silentWaits:
+		size.Y = max(size.Y-gtx.Dp(theme.TabHeight), 0)
+	case exited && pane.StartError != "":
+		size.Y = max(size.Y-v.StartErrorBarHeight(u, gtx, st, pane, full.X), 0)
+	default:
+		size.Y = max(size.Y-ExitBarHeight(gtx, t), 0)
 	}
-	if cols != st.cols || rows != st.rows {
-		if next := st.resizedAt.Add(resizeEvery); u.SplitDragging() && st.cols > 0 && gtx.Now.Before(next) {
-			u.WakeAt(next)
-		} else {
-			st.cols, st.rows, st.resizedAt = cols, rows, gtx.Now
-			_ = t.Resize(cols, rows)
-		}
+	waits := !exited && HelperWaits(u.State(), pane)
+	if waits {
+		size.Y = max(size.Y-gtx.Dp(theme.TabHeight), 0)
 	}
-	if !st.metricsSet {
-		st.metricsSet = true
-		t.SetMetrics(v.CellW, v.CellH, inset)
+	engine, engineWaits := EngineWaits(u.State(), pane)
+	if engineWaits && !exited {
+		size.Y = max(size.Y-gtx.Dp(theme.TabHeight), 0)
 	}
+	reach, reachWaits := ReachWaits(u.State(), pane)
+	reachWaits = reachWaits && !exited && !engineWaits && !waits
+	if reachWaits {
+		size.Y = max(size.Y-gtx.Dp(theme.TabHeight), 0)
+	} else {
+		st.reachTyped = false
+	}
+	size.Y = max(size.Y-box.room(gtx, v.CellH), 0)
+	sleeper, _ := u.State().AgentForPane(pane.ID)
+	asleepRow := asleepRowShown(sleeper, pane) && !box.open
+	rowRoom := 0
+	if asleepRow {
+		rowRoom = asleepRowRoom(st.asleepRowH, v.CellH)
+	} else {
+		st.asleepRowH = 0
+	}
+	size.Y = max(size.Y-rowRoom, 0)
+	inset := v.sizeGrid(u, gtx, st, t, pane.ID, size)
 
 	if v.Refocus == pane.ID {
 		v.Refocus = ""
 		gtx.Execute(key.FocusCmd{Tag: tag})
 	}
 	u.TermWatch.Drew(t)
-	if waking {
-		for {
-			if _, ok := gtx.Event(key.FocusFilter{Target: tag}); !ok {
-				break
-			}
-		}
+	if box.kept {
+		v.handleInput(u, gtx, st, keptTyping{Terminal: t, typed: func(s string) { u.WakeBoxType(pane.ID, s) }}, inset, false)
+	} else if reachWaits {
+		v.handleInput(u, gtx, st, v.reachTypingOf(u, st, t, reach), inset, false)
 	} else {
 		v.handleInput(u, gtx, st, t, inset, false)
 	}
+	v.imeTell(gtx, st, inset)
 	v.scrollInput(gtx, st, t, size, inset)
 	v.takeCopy(gtx, st, t)
+	v.takeRemEnvCopy(u, gtx, st, pane.ID)
 	v.autoscroll(gtx, st, t, inset)
 	v.findInput(u, gtx, st, t)
-	if exited {
+	switch {
+	case engineWaits:
+		v.engineBarInput(u, gtx, st, pane, engine, false)
+	case silentWaits:
+	case reachWaits:
+		v.reachBarInput(u, gtx, st, pane, reach, false)
+	case exited && held:
+	case exited && pane.StartError != "":
+		v.startErrorInput(u, gtx, st, pane)
+	case exited:
 		v.exitInput(u, gtx, st, pane)
 	}
 
@@ -335,9 +422,26 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		if st.Find.Open {
 			v.findTicks(gtx, st, size)
 		}
+		v.secureMarks(u, gtx, st, pane, snap, size, inset, focused)
 		v.drawScroll(u, gtx, st, pane, snap, size, inset)
+		if box.open {
+			WakeBoxDim(gtx, size)
+		}
+		if moveLeaves(pane) {
+			veil := theme.Bg
+			veil.A = 0xa0
+			kit.FillRect(gtx, size, veil)
+		}
+		if pane.RemEnvLinkDown {
+			veil := theme.Bg
+			veil.A = 0xa0
+			kit.FillRect(gtx, size, veil)
+			kit.SemanticArea(gtx, "term-veil:"+string(pane.ID))
+		}
 		if st.HoverOn {
-			v.drawLinkPreview(u, gtx, st, size)
+			if st.Hover.Kind != term.LinkImage {
+				v.drawLinkPreview(u, gtx, st, size)
+			}
 			v.drawLinkHint(u, gtx, st, size, inset)
 		} else if !st.pressed {
 			st.hintKey = ""
@@ -348,11 +452,16 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 			})
 		}
 		if !st.Find.Open {
-			switch ag, _ := u.State().AgentForPane(pane.ID); {
+			above, _ := u.askAtTop(pane.ID)
+			var toast image.Rectangle
+			switch {
+			case moveToastShown(u.State(), pane):
+				toast = u.moveToast(gtx, size, pane, above)
 			case startToastShown(t, pane, gtx.Now):
-				u.startToast(gtx, size, pane)
-			case asleepToastShown(ag, pane):
-				u.asleepToast(gtx, size, st, ag)
+				toast = u.startToast(gtx, size, pane, above)
+			}
+			if !toast.Empty() && pane.ID == u.CornerPane() {
+				u.PingsUnder = max(u.PingsUnder, u.TermTop+toast.Max.Y)
 			}
 		}
 		var found image.Rectangle
@@ -372,11 +481,43 @@ func (v *TermPane) Layout(u *WindowView, gtx layout.Context, pane core.Pane, t u
 		return layout.Dimensions{Size: size}
 	}, func() []menus.MenuItem { return u.TermMenu(gtx, st, t, pane) })
 	v.layoutPictureAsk(u, gtx, st, tag, inset)
-	if !exited {
+	v.layoutWakeBox(u, gtx, st, pane, box, size, full)
+	if asleepRow {
+		u.asleepRow(gtx, st, pane, sleeper, full.X, size.Y+rowRoom)
+	}
+	if waits {
+		defer op.Offset(image.Pt(0, full.Y-gtx.Dp(theme.TabHeight))).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(full.X, gtx.Dp(theme.TabHeight)))
+		v.helperWaitBar(u, gtx, pane)
+		return layout.Dimensions{Size: full}
+	}
+	if engineWaits {
+		defer op.Offset(image.Pt(0, full.Y-gtx.Dp(theme.TabHeight))).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(full.X, gtx.Dp(theme.TabHeight)))
+		v.engineBar(u, gtx, st, pane, engine)
+		return layout.Dimensions{Size: full}
+	}
+	if reachWaits {
+		defer op.Offset(image.Pt(0, full.Y-gtx.Dp(theme.TabHeight))).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(full.X, gtx.Dp(theme.TabHeight)))
+		v.reachBar(u, gtx, st, pane, reach)
+		return layout.Dimensions{Size: full}
+	}
+	if silentWaits {
+		defer op.Offset(image.Pt(0, full.Y-gtx.Dp(theme.TabHeight))).Push(gtx.Ops).Pop()
+		gtx.Constraints = layout.Exact(image.Pt(full.X, gtx.Dp(theme.TabHeight)))
+		v.engineSilentBar(u, gtx, pane, silent)
+		return layout.Dimensions{Size: full}
+	}
+	if !exited || held {
 		return dims
 	}
 	defer op.Offset(image.Pt(0, size.Y)).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Exact(image.Pt(full.X, full.Y-size.Y))
+	if pane.StartError != "" {
+		v.startErrorBar(u, gtx, st, pane)
+		return layout.Dimensions{Size: full}
+	}
 	v.exitBar(u, gtx, st, pane, exitCode)
 	return layout.Dimensions{Size: full}
 }
@@ -410,6 +551,11 @@ func ExitSays(pane core.Pane, code int) (what string, failed bool) {
 	switch {
 	case pane.Kind == core.PaneLogs:
 		return "The logs ended: nothing of it is running", false
+	case code == term.NeverRan:
+		if why := shortWhy(cmp.Or(pane.Sandbox.Problem, pane.StartError)); why != "" {
+			return prog + " didn't start: " + why, true
+		}
+		return prog + " didn't start", true
 	case code == -1 && pane.Kind == core.PaneRun:
 		return prog + " stopped", false
 	case code == -1:
@@ -418,6 +564,22 @@ func ExitSays(pane core.Pane, code int) (what string, failed bool) {
 		return fmt.Sprintf("%s exited with code %d", prog, code), true
 	}
 	return prog + " exited", false
+}
+
+func shortWhy(problem string) string {
+	why := strings.TrimSpace(problem)
+	if i := strings.IndexAny(why, ":\n"); i > 0 {
+		why = why[:i]
+	}
+	if i := strings.Index(why, ". "); i > 0 {
+		why = why[:i]
+	}
+	why = strings.TrimSuffix(why, ".")
+	first, _, _ := strings.Cut(why, " ")
+	if r := []rune(first); len(r) > 1 && unicode.IsUpper(r[0]) && strings.ToLower(string(r[1:])) == string(r[1:]) {
+		why = string(unicode.ToLower(r[0])) + why[len(string(r[0])):]
+	}
+	return why
 }
 
 func (v *TermPane) exitInput(u *WindowView, gtx layout.Context, st *TermTag, pane core.Pane) {
@@ -451,6 +613,20 @@ func (v *TermPane) exitBar(u *WindowView, gtx layout.Context, st *TermTag, pane 
 		})
 	}
 	what, failed := ExitSays(pane, code)
+	restartLabel := keymap.Spell("Restart  ↩")
+	if pane.Kind == core.PaneAgent && pane.Saved {
+		restartLabel = keymap.Spell("Resume  ↩")
+	}
+	if pane.RemEnvEnded {
+		name := "its remote environment"
+		if _, wt, _, ok := u.State().Pane(pane.ID); ok {
+			if h, ok := u.State().RemEnv(wt.RemEnv); ok {
+				name = h.Name
+			}
+		}
+		what, failed = reachProgram(pane)+" ended on "+name, false
+		restartLabel = keymap.Spell("Start Again  ↩")
+	}
 	ink := theme.TextDim
 	if failed {
 		ink = theme.Danger
@@ -465,7 +641,7 @@ func (v *TermPane) exitBar(u *WindowView, gtx layout.Context, st *TermTag, pane 
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &st.restart, restartID, "Restart  ↩", true)
+				return u.Button(gtx, &st.restart, restartID, restartLabel, true)
 			}),
 			kit.Hspace(theme.Pad),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -486,8 +662,9 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 			retry = true
 		}
 	}
-	if retry {
-		u.Sink().Push(core.RestartPane{PaneID: pane.ID})
+	ending := pane.StopLeft != nil && !pane.StopLeft.Silent
+	if retry && !HelperWaits(u.State(), pane) && !uiview.JoinEnded(pane) && !ending {
+		u.Sink().Push(core.RestartPane{PaneID: pane.ID, Stopped: pane.StartErrorStopped || pane.StopLeft != nil})
 	}
 	if st.closeTab.Clicked(gtx) {
 		u.Sink().Push(u.ClosePaneCmd(pane.ID))
@@ -500,6 +677,11 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 			u.Sink().Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Fresh: true})
 		case pane.StartErrorFile != "":
 			u.OpenInBento(filepath.Join(sp.Path, pane.StartErrorFile), 0)
+		case pane.StartErrorTools:
+			u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
+		case pane.StartCause == core.LauncherKey || pane.StartCause == core.LauncherSignIn:
+			u.Sink().Push(core.OpenAccountsSettings{})
+		case startFixLabel(pane) == "":
 		default:
 			u.OpenSpaceSettings(sp)
 		}
@@ -507,36 +689,124 @@ func (v *TermPane) startErrorInput(u *WindowView, gtx layout.Context, st *TermTa
 }
 
 func (v *TermPane) startErrorBar(u *WindowView, gtx layout.Context, st *TermTag, pane core.Pane) layout.Dimensions {
-	fixLabel := "Space Settings…"
-	switch {
-	case pane.StartErrorConversation:
-		fixLabel = "New Conversation"
-	case pane.StartErrorFile != "":
-		fixLabel = "Open in Editor"
+	if HelperWaits(u.State(), pane) {
+		return v.helperWaitBar(u, gtx, pane)
 	}
-	return kit.Hbar(gtx, theme.TabHeight, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
+	fixLabel := startFixLabel(pane)
+	said, retry := startErrorWords(pane.StartError), keymap.Spell("Retry  ↩")
+	if pane.DidntStart() {
+		retry = keymap.Spell("Try Again  ↩")
+	}
+	if pane.StartErrorAttach {
+		said, retry = pane.StartError, keymap.Spell("Try Again  ↩")
+	}
+	if pane.StartErrorStopped || pane.StopLeft != nil {
+		retry = keymap.Spell("Start It Again  ↩")
+	}
+	ending := pane.StopLeft != nil && !pane.StopLeft.Silent
+	if pane.StopLeft != nil || pane.StartErrorStopped {
+		said = pane.StartError
+	}
+	why := u.Said(theme.TextSize, theme.TextDim, said, "start-error-said:"+string(pane.ID), startErrorLines)
+	row := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.WarningTriangle(gtx, gtx.Dp(14))
+					if ending {
+						return layout.Dimensions{}
+					}
+					d := u.WarningTriangle(gtx, gtx.Dp(14))
+					d.Size.X += gtx.Dp(theme.Pad)
+					return d
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return u.Tipped(gtx, "tooltip:start-error:"+string(pane.ID), said, u.Area("start-error:"+string(pane.ID), why))
 				}),
 				kit.Hspace(theme.Pad),
-				layout.Flexed(1, u.Area("start-error:"+string(pane.ID), u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "Agent not started: "+pane.StartError).Layout)),
-				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if pane.StartErrorAttach || pane.StartErrorStopped || pane.StopLeft != nil || fixLabel == "" {
+						return layout.Dimensions{}
+					}
 					return u.Button(gtx, &st.fix, "btn:start-fix:"+string(pane.ID), fixLabel, false)
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &st.restart, "btn:retry:"+string(pane.ID), "Retry  ↩", true)
+					if pane.StartErrorAttach || uiview.JoinEnded(pane) || ending {
+						return layout.Dimensions{}
+					}
+					d := u.MoveOutButton(gtx, pane.ID)
+					if d.Size.X > 0 {
+						d.Size.X += gtx.Dp(theme.Pad)
+					}
+					return d
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if uiview.JoinEnded(pane) || ending {
+						return layout.Dimensions{}
+					}
+					return u.Button(gtx, &st.restart, "btn:retry:"+string(pane.ID), retry, true)
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if ending {
+						return layout.Dimensions{}
+					}
 					return u.Button(gtx, &st.closeTab, "btn:close-pane:"+string(pane.ID), "Close", false)
 				}),
 			)
 		})
+	}
+	size := image.Pt(gtx.Constraints.Max.X, startErrorBarHeight(gtx, row))
+	gtx.Constraints = layout.Exact(size)
+	kit.FillRect(gtx, size, theme.SurfaceRaised)
+	layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return row(gtx)
 	})
+	return layout.Dimensions{Size: size}
+}
+
+func startFixLabel(pane core.Pane) string {
+	switch {
+	case pane.StartErrorConversation:
+		return "New Conversation"
+	case pane.StartErrorFile != "":
+		return "Open in Editor"
+	case pane.StartErrorTools:
+		return "Open Image and Tools"
+	case pane.StartCause == core.LauncherKey || pane.StartCause == core.LauncherSignIn:
+		return "Open Accounts…"
+	case pane.StartCause != "" && pane.StartCause != core.LauncherSetup:
+		return ""
+	}
+	return "Space Settings…"
+}
+
+func startErrorWords(why string) string {
+	if r, _ := utf8.DecodeRuneInString(why); unicode.IsUpper(r) || strings.HasPrefix(why, "bento ") {
+		return why
+	}
+	return "Agent not started: " + why
+}
+
+const startErrorLines = 6
+
+func startErrorBarHeight(gtx layout.Context, row layout.Widget) int {
+	gtx = gtx.Disabled()
+	m := op.Record(gtx.Ops)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Constraints.Max.X, 1<<20)}
+	dims := row(gtx)
+	m.Stop()
+	return max(gtx.Dp(theme.TabHeight), dims.Size.Y+2*gtx.Dp(theme.PadSmall))
+}
+
+func (v *TermPane) StartErrorBarHeight(u *WindowView, gtx layout.Context, st *TermTag, pane core.Pane, width int) int {
+	gtx = gtx.Disabled()
+	m := op.Record(gtx.Ops)
+	gtx.Constraints = layout.Exact(image.Pt(width, gtx.Constraints.Max.Y))
+	dims := v.startErrorBar(u, gtx, st, pane)
+	m.Stop()
+	return dims.Size.Y
 }
 
 func (u *WindowView) TermMenu(gtx layout.Context, st *TermTag, t uiview.Terminal, pane core.Pane) []menus.MenuItem {
@@ -554,6 +824,14 @@ func (u *WindowView) TermMenu(gtx layout.Context, st *TermTag, t uiview.Terminal
 		{Id: "term-zoom-out", Label: "Decrease Font Size", Hint: u.Hint(keymap.TerminalZoomOut), Of: keymap.TerminalZoomOut, Action: func() { u.ZoomTerminal(-1) }},
 		{Id: "term-zoom-reset", Label: "Reset Font Size", Hint: u.Hint(keymap.TerminalZoomReset), Of: keymap.TerminalZoomReset, Disabled: u.State().Settings.TerminalFontSize == 0, Action: func() { u.ZoomTerminal(0) }},
 		menus.Separator(),
+	}
+	if words := SecureWords(u.State(), pane, !u.NoSecureInput); words != "" {
+		secure := []menus.MenuItem{{Id: "term-secure", Label: words, Disabled: true}}
+		if u.State().SecureInput.Held {
+			secure = append(secure, menus.MenuItem{Id: "term-secure-off", Label: "Turn Off Secure Input Now", Hint: u.Hint(keymap.TurnOffSecureInput), Of: keymap.TurnOffSecureInput,
+				Action: func() { u.Sink().Push(core.TurnOffSecureInput{}) }})
+		}
+		items = append(append(secure, menus.Separator()), items...)
 	}
 	items = append(u.Term.linkMenu(u, gtx, st, pane), items...)
 	if ag, ok := u.State().AgentForPane(pane.ID); ok && pane.Kind == core.PaneAgent {
@@ -614,8 +892,13 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 				extra = []menus.MenuItem{u.ShellHereItem(wt, t.Path), finder}
 			}
 		}
-	case core.LinkHost:
+	case core.LinkRemEnv:
 		copyLabel = "Copy Address"
+	case core.LinkImage:
+		open, copyLabel = "Open Image", ""
+		extra = []menus.MenuItem{{Id: "term-link-system", Label: "Open in Default App", Hint: keymap.Spell("⌥⌘Click"), Action: func() {
+			u.Sink().Push(core.OpenLink{PaneID: pane.ID, Target: link, Kind: core.LinkImage, System: true})
+		}}}
 	}
 	items := []menus.MenuItem{{Id: "term-link-open", Label: open, Hint: keymap.Spell("⌘Click"), Action: run}}
 	if ref, ok := core.IssueRefOf(link); ok && kind != core.LinkPath {
@@ -626,10 +909,10 @@ func (v *TermPane) linkMenu(u *WindowView, gtx layout.Context, st *TermTag, pane
 		}, items...)
 	}
 	items = append(items, extra...)
-	return append(items,
-		menus.MenuItem{Id: "term-link-copy", Label: copyLabel, Action: func() { uiview.CopyText(gtx, copied) }},
-		menus.Separator(),
-	)
+	if copyLabel != "" {
+		items = append(items, menus.MenuItem{Id: "term-link-copy", Label: copyLabel, Action: func() { uiview.CopyText(gtx, copied) }})
+	}
+	return append(items, menus.Separator())
 }
 
 func (v *TermPane) copySelection(gtx layout.Context, t uiview.Terminal) bool {
@@ -680,11 +963,17 @@ func (v *TermPane) runAction(u *WindowView, gtx layout.Context, st *TermTag, t u
 			u.Overview.Deck.done(u, &u.Overview)
 		}
 	case keymap.PromptKeys:
-		if u.OverviewInside() {
+		if u.OverviewInside() && !u.State().InTerminalWindow(v.paneOf(st)) {
 			u.RunAction(gtx, keymap.OverviewOpenTab, analytics.Shortcut)
 			break
 		}
-		u.askTakeKeys(gtx, v.paneOf(st))
+		if st.PasteAsk.shown() {
+			st.PasteAsk.takeKeys(gtx)
+			break
+		}
+		if !u.askTakeKeys(gtx, v.paneOf(st)) {
+			u.RunAction(gtx, keymap.BalloonKeys, analytics.Shortcut)
+		}
 	case keymap.TerminalPageUp, keymap.TerminalPageDown, keymap.TerminalToTop, keymap.TerminalToBottom:
 		v.scrollAction(st, t, a)
 	case keymap.TerminalZoomIn:
@@ -697,6 +986,11 @@ func (v *TermPane) runAction(u *WindowView, gtx layout.Context, st *TermTag, t u
 		uiview.SendPrefixTo(u.Km(), t)
 	case keymap.Prefix:
 		return false
+	case keymap.SplitPane:
+		if id := v.paneOf(st); id != core.CallerConcierge && (!u.OverviewInside() || u.State().InTerminalWindow(id)) {
+			u.SplitAlong(id)
+			u.CountAction(a, analytics.Shortcut)
+		}
 	default:
 		u.RunAction(gtx, a, analytics.Shortcut)
 	}
@@ -711,7 +1005,7 @@ func (v *TermPane) prefixScopes(u *WindowView, st *TermTag) []keymap.Scope {
 }
 
 func (v *TermPane) keyScopes(u *WindowView, st *TermTag) []keymap.Scope {
-	if v.paneOf(st) == core.CallerConcierge || u.OverviewInside() {
+	if v.paneOf(st) == core.CallerConcierge || u.OverviewInside() && !u.State().InTerminalWindow(v.paneOf(st)) {
 		return []keymap.Scope{keymap.Terminal}
 	}
 	if view, _, card, ok := u.ShipTabView(); ok && view == core.ShipViewTerminal && card.Caller == v.paneOf(st) {
@@ -728,8 +1022,10 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			t.ClearSelection()
 			_ = t.Write([]byte(st.held))
 			st.held = ""
-			v.typedAtPrompt(u, st)
-			v.inputLine(u, st, true)
+			if !keptTo(t) {
+				v.typedAtPrompt(u, st)
+				v.inputLine(u, st, true)
+			}
 		}
 	}
 	defer func() {
@@ -752,6 +1048,36 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 	if !keysOnly {
 		filters = append(filters, pointer.Filter{Target: tag, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Move | pointer.Leave | pointer.Scroll, ScrollY: pointer.ScrollRange{Min: -1000, Max: 1000}})
 	}
+	typed := func(text string) {
+		if st.PasteAsk.shown() {
+			return
+		}
+		st.touched = gtx.Now
+		st.hintGone = true
+		if u.EatPrefixText() {
+			return
+		}
+		if u.ContinueHolds(v.paneOf(st)) && !keptTo(t) {
+			return
+		}
+		if u.RingText(gtx, v.paneOf(st), text) {
+			return
+		}
+		if !u.Overview.textPasses(u, v.paneOf(st), text) {
+			return
+		}
+		st.blinkFrom = gtx.Now
+		st.ime.Typed()
+		u.SetHandsAt(gtx.Now)
+		st.held, st.heldAt = text, gtx.Now
+		if isASCII(text) {
+			flush()
+		}
+		u.Overview.sentToPane(u, v.paneOf(st), key.Event{}, text)
+	}
+	if text := u.takeTypedIn(v.paneOf(st)); text != "" {
+		typed(text)
+	}
 	for {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
@@ -769,16 +1095,22 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			flush()
 		}
 		switch e := ev.(type) {
+		case key.PreeditEvent:
+			st.ime.Composed(e)
+			st.blinkFrom = gtx.Now
 		case key.FocusEvent:
+			st.ime.Takes(gtx, e.Focus, true)
 			if e.Focus {
 				u.PaneTookFocus(v.paneOf(st))
+			} else {
+				u.RingGone(v.paneOf(st))
 			}
 		case transfer.DataEvent:
 			if !st.pasteWait {
 				continue
 			}
 			st.pasteWait = false
-			if u.ContinueHolds(v.paneOf(st)) {
+			if u.ContinueHolds(v.paneOf(st)) && !keptTo(t) {
 				continue
 			}
 			r := e.Open()
@@ -790,46 +1122,41 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			text := string(b)
 			typeText := func() {
 				_ = t.Paste(text)
+				if keptTo(t) {
+					return
+				}
 				v.typedAtPrompt(u, st)
 				v.inputLine(u, st, true)
 				u.Overview.sentToPane(u, v.paneOf(st), key.Event{}, text)
 			}
 			switch {
+			case keptTo(t):
+				typeText()
 			case !u.HasSandboxSource():
 				if text != "" {
-					typeText()
+					v.pasteOrAsk(u, gtx, st, t, text, typeText)
 				}
 			case text == "" || core.NamesPictures(text):
 				u.SandboxPaste(v.paneOf(st), text, false, v.askPictures(st), typeText)
 			default:
-				typeText()
+				v.pasteOrAsk(u, gtx, st, t, text, typeText)
 			}
 		case key.EditEvent:
-			st.touched = gtx.Now
-			st.hintGone = true
-			if u.EatPrefixText() {
-				continue
-			}
-			if u.ContinueHolds(v.paneOf(st)) {
-				continue
-			}
-			if !u.Overview.textPasses(u, v.paneOf(st), e.Text) {
-				continue
-			}
-			st.blinkFrom = gtx.Now
-			u.SetHandsAt(gtx.Now)
-			st.held, st.heldAt = e.Text, gtx.Now
-			if isASCII(e.Text) {
-				flush()
-			}
-			u.Overview.sentToPane(u, v.paneOf(st), key.Event{}, e.Text)
+			typed(e.Text)
 		case key.Event:
+			u.SeenKey(e)
+			if v.pasteAskKey(u, gtx, st, t, e) {
+				continue
+			}
 			u.SetHandsAt(gtx.Now)
 			u.SetKeyRepeat(e.Repeat)
 			if e.State == key.Press && !e.Repeat {
 				u.SetKeyAnswered("")
 			}
 			if e.Repeat && u.KeyAnswered() != "" && e.Name == u.KeyAnswered() {
+				continue
+			}
+			if u.RingKey(gtx, v.paneOf(st), e) {
 				continue
 			}
 			if e.Name == key.NameCommand {
@@ -855,7 +1182,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			}) {
 				continue
 			}
-			if u.ArmPrefix(gtx, e) {
+			if u.ArmPrefix(gtx, e, v.prefixScopes(u, st)) {
 				continue
 			}
 			if code, exited := t.ExitCode(); exited && e.State == key.Press && e.Name == key.NameReturn && e.Modifiers == 0 {
@@ -863,7 +1190,19 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					u.Sink().Push(core.RestartConcierge{})
 					continue
 				}
-				if _, _, pane, ok := u.State().Pane(v.paneOf(st)); ok && !taskDone(pane, code) {
+				if _, _, pane, ok := u.State().PaneHome(v.paneOf(st)); ok && !taskDone(*pane, code) {
+					if u.State().StoppedWordsWait(pane.ID) {
+						continue
+					}
+					if f, waits := EngineWaits(u.State(), *pane); waits {
+						if _, cmd, _ := engineBarPrimary(*pane, f); cmd != nil {
+							u.Sink().Push(cmd)
+						}
+						continue
+					}
+					if _, waits := EngineSilentWaits(u.State(), *pane); waits {
+						continue
+					}
 					u.Sink().Push(core.RestartPane{PaneID: pane.ID})
 				}
 				continue
@@ -891,9 +1230,19 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				}
 			}
 			held := u.ContinueHolds(v.paneOf(st))
-			if a, ok := u.PaneMatch(e, v.keyScopes(u, st)...); ok && !u.Km().LeftToTerminal(a) {
+			if a, ok := insertAction(e); ok {
 				if !v.runAction(u, gtx, st, t, a) && !held {
-					_, _ = t.SendKey(e, "")
+					if sent, _ := t.SendKey(e, ""); sent && e.State == key.Press {
+						u.ProgramGotKey()
+					}
+				}
+				continue
+			}
+			if a, ok := u.PaneMatch(e, v.keyScopes(u, st)...); ok && !u.Km().LeftToTerminal(a) && !(u.Km().LeftToFullScreen(a) && v.takesWholeTerminal(u, st)) {
+				if !v.runAction(u, gtx, st, t, a) && !held {
+					if sent, _ := t.SendKey(e, ""); sent && e.State == key.Press {
+						u.ProgramGotKey()
+					}
 				}
 				continue
 			}
@@ -903,6 +1252,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			if b := editingChord(e); b != nil {
 				t.ClearSelection()
 				_ = t.Write(b)
+				u.ProgramGotKey()
 				v.typedAtPrompt(u, st)
 				continue
 			}
@@ -917,6 +1267,9 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				t.ClearSelection()
 			}
 			if sent, _ := t.SendKey(e, ""); sent && typed {
+				if e.State == key.Press {
+					u.ProgramGotKey()
+				}
 				v.typedAtPrompt(u, st)
 				if e.State == key.Press && (e.Name == key.NameReturn && e.Modifiers == 0 || isInterrupt(e)) {
 					if e.Name == key.NameReturn && st.LineTyped {
@@ -937,6 +1290,10 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 			}
 		case pointer.Event:
 			if u.Modal() != "" {
+				if v.commandPress(e) {
+					m := v.mouseEvent(st, term.MousePress, e, inset)
+					v.noteClick(u, core.TermClick{Pane: v.paneOf(st), Step: "press under " + u.Modal(), Col: m.Col, Row: m.Row})
+				}
 				continue
 			}
 			onBar := e.Kind != pointer.Scroll && !st.pressed && !st.reporting && st.Scroll.holds(e.Position)
@@ -951,6 +1308,9 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				v.refreshHover(u, st, t, e.Modifiers.Contain(keymap.Shortcut()), inset)
 			}
 			if onBar && e.Kind == pointer.Press {
+				if v.commandPress(e) {
+					v.noteClick(u, core.TermClick{Pane: v.paneOf(st), Step: "press on the scrollbar"})
+				}
 				continue
 			}
 			switch e.Kind {
@@ -965,8 +1325,12 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					u.SetFocusArea(uiview.AreaConcierge)
 					u.SetLastToolWindow(uiview.TwConcierge)
 				}
+				if u.State().InTerminalWindow(v.paneOf(st)) {
+					u.SetFocusArea(uiview.AreaTerminal)
+					u.SetLastToolWindow(uiview.TwTerminal)
+				}
 				if !e.Buttons.Contain(pointer.ButtonPrimary) {
-					m := v.mouseEvent(term.MousePress, e, inset)
+					m := v.mouseEvent(st, term.MousePress, e, inset)
 					st.menuLink, st.menuKind, st.menuCells, _ = v.linkAt(u, st, t, m.Col, m.Row)
 					st.menuFound = core.LinkTargets{}
 					if st.menuKind == core.LinkPath {
@@ -975,8 +1339,14 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					break
 				}
 				if e.Modifiers.Contain(keymap.Shortcut()) {
-					m := v.mouseEvent(term.MousePress, e, inset)
-					if target, kind, cells, ok := v.linkAt(u, st, t, m.Col, m.Row); ok {
+					m := v.mouseEvent(st, term.MousePress, e, inset)
+					target, kind, cells, ok := v.linkAt(u, st, t, m.Col, m.Row)
+					click := core.TermClick{Pane: v.paneOf(st), Step: "press", Col: m.Col, Row: m.Row, Link: target, Kind: kind}
+					if !ok {
+						click.Around = around(t.Snapshot().Line(m.Row), m.Col)
+					}
+					v.noteClick(u, click)
+					if ok {
 						st.link, st.linkKind, st.linkAlt = target, kind, e.Modifiers.Contain(key.ModAlt)
 						st.linkCells, st.linkCell = cells, image.Pt(m.Col, m.Row)
 						break
@@ -988,7 +1358,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					break
 				}
 				st.pressed = true
-				m := v.mouseEvent(term.MousePress, e, inset)
+				m := v.mouseEvent(st, term.MousePress, e, inset)
 				m.Extend = e.Modifiers.Contain(key.ModShift) && !t.Modes().MouseReport
 				t.Mouse(m)
 			case pointer.Move:
@@ -1012,14 +1382,23 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 					default:
 						st.auto = 0
 					}
-					t.Mouse(v.mouseEvent(term.MouseDrag, e, inset))
+					t.Mouse(v.mouseEvent(st, term.MouseDrag, e, inset))
 				}
 			case pointer.Release, pointer.Cancel:
 				if e.Kind == pointer.Release {
 					st.touched = gtx.Now
 				}
 				if st.link != "" {
-					if e.Kind == pointer.Release && v.onPressedLink(st, e, inset) {
+					step := "released"
+					switch {
+					case e.Kind == pointer.Cancel:
+						step = "cancelled"
+					case !v.onPressedLink(st, e, inset):
+						step = "released off the link"
+					}
+					col, row := v.cellAt(st, e.Position, inset)
+					v.noteClick(u, core.TermClick{Pane: v.paneOf(st), Step: step, Col: col, Row: row, Link: st.link, Kind: st.linkKind})
+					if step == "released" {
 						pane := v.paneOf(st)
 						wt, pull := u.PullNewWorktree(pane, st.link)
 						switch {
@@ -1041,7 +1420,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				if st.pressed {
 					st.pressed = false
 					st.auto = 0
-					t.Mouse(v.mouseEvent(term.MouseRelease, e, inset))
+					t.Mouse(v.mouseEvent(st, term.MouseRelease, e, inset))
 					if !u.State().Settings.NoCopyOnSelect {
 						v.copySelection(gtx, t)
 					}
@@ -1050,7 +1429,7 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				if term.WheelScrolls(t.Modes()) {
 					v.scrollBy(st, t, e.Scroll.Y)
 					if st.pressed {
-						t.Mouse(v.mouseEvent(term.MouseDrag, st.dragEv, inset))
+						t.Mouse(v.mouseEvent(st, term.MouseDrag, st.dragEv, inset))
 					}
 					break
 				}
@@ -1062,15 +1441,36 @@ func (v *TermPane) handleInput(u *WindowView, gtx layout.Context, st *TermTag, t
 				if lines != 0 {
 					st.hoverLooked = false
 					st.scrollAcc -= float32(lines * v.CellH)
-					m := v.mouseEvent(term.MouseDrag, e, inset)
+					m := v.mouseEvent(st, term.MouseDrag, e, inset)
 					t.Wheel(m.Col, m.Row, lines)
 					if st.pressed {
-						t.Mouse(v.mouseEvent(term.MouseDrag, st.dragEv, inset))
+						t.Mouse(v.mouseEvent(st, term.MouseDrag, st.dragEv, inset))
 					}
 				}
 			}
 		}
 	}
+}
+
+func (v *TermPane) commandPress(e pointer.Event) bool {
+	return e.Kind == pointer.Press && e.Buttons.Contain(pointer.ButtonPrimary) && e.Modifiers.Contain(keymap.Shortcut())
+}
+
+func (v *TermPane) noteClick(u *WindowView, c core.TermClick) {
+	if u.Clicks != nil {
+		u.Clicks.TermClicked(c)
+	}
+}
+
+const aroundCells = 40
+
+func around(line string, col int) string {
+	r := []rune(line)
+	from, to := max(col-aroundCells, 0), min(col+aroundCells, len(r))
+	if from >= to {
+		return ""
+	}
+	return strings.TrimSpace(string(r[from:to]))
 }
 
 func (v *TermPane) onPressedLink(st *TermTag, e pointer.Event, inset int) bool {
@@ -1085,6 +1485,39 @@ func (v *TermPane) onPressedLink(st *TermTag, e pointer.Event, inset int) bool {
 	return st.linkCells.Contains(col, row)
 }
 
+func (v *TermPane) sizeGrid(u *WindowView, gtx layout.Context, st *TermTag, t uiview.Terminal, pane core.ID, size image.Point) int {
+	v.Measure(u, gtx)
+	inset := gtx.Dp(theme.Pad)
+	cols := max((size.X-2*inset)/v.CellW, 2)
+	rows := max((size.Y-2*inset)/v.CellH, 1)
+	if st.last != t {
+		st.last, st.cols, st.rows, st.metricsSet = t, 0, 0, false
+	}
+	if cols != st.cols || rows != st.rows {
+		if next := st.resizedAt.Add(resizeEvery); u.SplitDragging() && st.cols > 0 && gtx.Now.Before(next) {
+			u.WakeAt(next)
+		} else {
+			st.cols, st.rows, st.resizedAt = cols, rows, gtx.Now
+			_ = t.Resize(cols, rows)
+			if u.Sizes != nil {
+				u.Sizes.PaneSized(pane, cols, rows)
+			}
+		}
+	}
+	if !st.metricsSet {
+		st.metricsSet = true
+		t.SetMetrics(v.CellW, v.CellH, inset)
+	}
+	return inset
+}
+
+func (v *TermPane) GridOf(pane core.ID) (cols, rows int) {
+	if st, ok := v.Tags[pane]; ok {
+		return st.cols, st.rows
+	}
+	return 0, 0
+}
+
 const resizeEvery = 50 * time.Millisecond
 
 const copyGrace = 2 * time.Second
@@ -1095,6 +1528,19 @@ func (v *TermPane) takeCopy(gtx layout.Context, st *TermTag, t uiview.Terminal) 
 		return
 	}
 	uiview.CopyText(gtx, text)
+}
+
+func (v *TermPane) takeRemEnvCopy(u *WindowView, gtx layout.Context, st *TermTag, pane core.ID) {
+	w, ok := u.RemEnvCopy(pane)
+	if !ok || !w.Fresh {
+		return
+	}
+	if since := w.At.Sub(st.touched); !st.touched.IsZero() && since >= 0 && since <= copyGrace {
+		uiview.CopyText(gtx, w.Text)
+		u.DropRemEnvCopy(pane)
+		return
+	}
+	u.HoldRemEnvCopy(pane)
 }
 
 func (v *TermPane) autoscroll(gtx layout.Context, st *TermTag, t uiview.Terminal, inset int) {
@@ -1114,7 +1560,7 @@ func (v *TermPane) autoscroll(gtx layout.Context, st *TermTag, t uiview.Terminal
 		step := 1 + min(int(dist)/max(v.CellH, 1), 7)
 		st.sub = 0
 		t.Scroll(st.auto * step)
-		t.Mouse(v.mouseEvent(term.MouseDrag, st.dragEv, inset))
+		t.Mouse(v.mouseEvent(st, term.MouseDrag, st.dragEv, inset))
 	}
 	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(tick)})
 }
@@ -1137,6 +1583,9 @@ func (v *TermPane) linkAt(u *WindowView, st *TermTag, t uiview.Terminal, col, ro
 		return uri, core.LinkOSC8, cells, true
 	}
 	snap := t.Snapshot()
+	if l, img, ok := v.imageToken(u, st, snap, col, row); ok {
+		return img.Key, core.LinkImage, l, true
+	}
 	l, ok, cut, cutOK := term.FindLinks(snap, col, row)
 	if cutOK {
 		if l, _, ok := v.cutPathLink(u, st, cut); ok && l.Contains(col, row) {
@@ -1156,7 +1605,7 @@ func (v *TermPane) linkAt(u *WindowView, st *TermTag, t uiview.Terminal, col, ro
 		}
 		return target, core.LinkPath, l, true
 	case term.LinkHost:
-		kind = core.LinkHost
+		kind = core.LinkRemEnv
 	}
 	return l.Text, kind, l, true
 }
@@ -1174,6 +1623,24 @@ func (v *TermPane) word(u *WindowView, snap term.Snapshot, col, row int) (term.L
 		return term.Link{}, false
 	}
 	return term.FindWord(snap, col, row)
+}
+
+func (v *TermPane) imageToken(u *WindowView, st *TermTag, snap term.Snapshot, col, row int) (term.Link, core.TokenImage, bool) {
+	l, n, line, ok := term.FindImageToken(snap, col, row)
+	if !ok {
+		return term.Link{}, core.TokenImage{}, false
+	}
+	img, ok := u.TokenImage(v.paneOf(st), n, line)
+	return l, img, ok
+}
+
+func (v *TermPane) OverLink(frame uint64) bool {
+	for _, st := range v.Tags {
+		if st.HoverOn && st.drawnAt+1 >= frame {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *TermPane) refreshHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd bool, inset int) {
@@ -1207,6 +1674,12 @@ func (v *TermPane) findHover(u *WindowView, st *TermTag, t uiview.Terminal, cmd 
 		return
 	}
 	snap := t.Snapshot()
+	if l, img, ok := v.imageToken(u, st, snap, col, row); ok {
+		st.Hover, st.HoverOn = l, true
+		st.hoverText, st.hoverTarget, st.hoverImage = "", img.Key, img
+		st.hoverFound = core.LinkTargets{}
+		return
+	}
 	l, ok, cut, cutOK := term.FindLinks(snap, col, row)
 	if cutOK {
 		if same && st.hoverText == cut.Text {
@@ -1296,8 +1769,9 @@ func (v *TermPane) drawLinkPreview(u *WindowView, gtx layout.Context, st *TermTa
 	dims := layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := image.Rectangle{Max: gtx.Constraints.Min}
-			kit.FillRoundRectAt(gtx, r, theme.Popup, gtx.Dp(theme.Radius))
-			u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, theme.Border)
+			rad := min(gtx.Dp(theme.RadiusTip), r.Dy()/2)
+			kit.FillRoundRectAt(gtx, r, theme.Popup, rad)
+			u.Strokes.Rrect(gtx, r, rad, 1, kit.SurfaceEdge())
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -1341,21 +1815,15 @@ func (v *TermPane) mouseReport(kind term.MouseKind, button term.MouseButton, e p
 	}
 }
 
-func (v *TermPane) mouseEvent(kind term.MouseKind, e pointer.Event, inset int) term.MouseEvent {
-	st := v.stateOfEvent(e)
+func (v *TermPane) mouseEvent(st *TermTag, kind term.MouseKind, e pointer.Event, inset int) term.MouseEvent {
 	x := float64(e.Position.X) - float64(inset)
-	y := float64(e.Position.Y) - float64(inset)
-	if st != nil {
-		y += float64(st.SubPx())
-	}
+	y := float64(e.Position.Y) - float64(inset) + float64(st.SubPx())
 	col, row := max(int(x)/v.CellW, 0), max(int(y)/v.CellH, 0)
-	if st != nil {
-		if st.cols > 0 {
-			col = min(col, st.cols-1)
-		}
-		if st.rows > 0 {
-			row = min(row, st.rows-1)
-		}
+	if st.cols > 0 {
+		col = min(col, st.cols-1)
+	}
+	if st.rows > 0 {
+		row = min(row, st.rows-1)
 	}
 	return term.MouseEvent{
 		Kind:      kind,
@@ -1366,20 +1834,6 @@ func (v *TermPane) mouseEvent(kind term.MouseKind, e pointer.Event, inset int) t
 		Time:      e.Time,
 		Rectangle: e.Modifiers.Contain(key.ModAlt),
 	}
-}
-
-func (v *TermPane) stateOfEvent(e pointer.Event) *TermTag {
-	for _, st := range v.Tags {
-		if st.pressed {
-			return st
-		}
-	}
-	for _, st := range v.Tags {
-		if st.last != nil {
-			return st
-		}
-	}
-	return nil
 }
 
 func isInterrupt(e key.Event) bool {
@@ -1450,7 +1904,14 @@ func (v *TermPane) drawGrid(u *WindowView, gtx layout.Context, snap term.Snapsho
 		find = st.Find.Finder
 	}
 	v.drawRows(u, gtx, snap, &st.Drawn, find, &st.found, st.SubPx() > 0)
+	composing := focused && st.ime.Preedit != "" && snap.CursorRow >= 0
+	if composing {
+		snap.CursorVisible = false
+	}
 	v.drawOverRows(u, gtx, snap, focused, blinkFrom, hover)
+	if composing {
+		v.drawPreedit(u, gtx, snap, st)
+	}
 }
 
 func (v *TermPane) drawRow(u *WindowView, gtx layout.Context, cells []term.Cell, y int, marks []TermMark) {
@@ -1741,9 +2202,10 @@ func (v *TermPane) grantKeys(u *WindowView, gtx layout.Context, st *TermTag, pan
 			return
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press || e.Repeat || gtx.Now.Sub(st.grantSince) < uiview.PromptGuard || len(pane.Sandbox.Pending) == 0 {
+		if held, _ := uiview.JustCame(st.grantSince, gtx.Now); !ok || e.State != key.Press || e.Repeat || held || len(pane.Sandbox.Pending) == 0 {
 			continue
 		}
+		u.SetKeyAnswered(e.Name)
 		u.Sink().Push(core.AnswerPaneScripts{PaneID: pane.ID, Answer: core.RunOnce})
 	}
 }
@@ -1808,10 +2270,15 @@ func (v *TermPane) heldCommand(u *WindowView, gtx layout.Context, st *TermTag, p
 	})
 }
 
+const RerunWaitsWords = "Waits for the password prompt to end"
+
 func (v *TermPane) rerun(u *WindowView, gtx layout.Context, st *TermTag, t uiview.Terminal) bool {
-	_, _, pane, ok := u.State().Pane(v.paneOf(st))
-	if !ok || !rerunShown(pane, t) || st.Rerun.line != pane.Rerun.Line {
+	_, _, p, ok := u.State().PaneHome(v.paneOf(st))
+	if !ok || !rerunShown(*p, t) || st.Rerun.line != p.Rerun.Line {
 		return false
+	}
+	if p.PasswordPrompt {
+		return true
 	}
 	line := st.Rerun.Box.Text()
 	if strings.TrimSpace(line) == "" {
@@ -1819,13 +2286,13 @@ func (v *TermPane) rerun(u *WindowView, gtx layout.Context, st *TermTag, t uivie
 	}
 	t.ClearSelection()
 	_ = t.Write([]byte(line + "\r"))
-	u.Sink().Push(core.DismissRerun{PaneID: pane.ID})
+	u.Sink().Push(core.DismissRerun{PaneID: p.ID})
 	gtx.Execute(key.FocusCmd{Tag: &st.Tag})
 	return true
 }
 
 func (v *TermPane) typedAtPrompt(u *WindowView, st *TermTag) {
-	if _, _, pane, ok := u.State().Pane(v.paneOf(st)); ok && !pane.Rerun.None() {
+	if _, _, pane, ok := u.State().PaneHome(v.paneOf(st)); ok && !pane.Rerun.None() {
 		u.Sink().Push(core.DismissRerun{PaneID: pane.ID})
 	}
 }
@@ -1904,6 +2371,9 @@ func (v *TermPane) rerunInput(u *WindowView, gtx layout.Context, st *TermTag, pa
 }
 
 func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t uiview.Terminal) layout.Dimensions {
+	if dims, ok := v.pasteAskBar(u, gtx, pane); ok {
+		return dims
+	}
 	if !rerunShown(pane, t) {
 		return layout.Dimensions{}
 	}
@@ -1918,7 +2388,7 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 				return kit.SmallIconColour(gtx, u.Icons().Restart, theme.IconInline, theme.Accent)
 			}),
 			kit.Hspace(6),
-			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, "This was running here before bento restarted").Layout),
+			layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, RerunHead(pane.Rerun)).Layout),
 			kit.Hspace(6),
 			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "· started "+ClockTime(pane.Rerun.At, gtx.Now)+" · runs in").Layout),
 			kit.Hspace(6),
@@ -1934,6 +2404,12 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 				}),
 			)
 		}
+		if pane.PasswordPrompt {
+			children = append(children,
+				kit.Hspace(theme.Pad),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, RerunWaitsWords).Layout),
+			)
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
 	box := func(gtx layout.Context) layout.Dimensions {
@@ -1943,8 +2419,7 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, gtx.Dp(theme.Radius))
-				u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(theme.Radius), 1, border)
+				u.AreaFace(gtx, gtx.Constraints.Min, border)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -1970,8 +2445,7 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 	return u.Area("rerun:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRect(gtx, gtx.Constraints.Min, theme.Surface)
-				kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Constraints.Min.X, 1), theme.BorderLight)
+				kit.GroupFace(gtx, gtx.Constraints.Min)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -1989,7 +2463,11 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 								}),
 								kit.Hspace(theme.Pad),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.Button(gtx, &r.run, "btn:rerun:"+id, "Run  "+u.Km().Hint(keymap.TerminalRerun), true)
+									label := "Run  " + u.Km().Hint(keymap.TerminalRerun)
+									if pane.PasswordPrompt {
+										return u.DisabledButton(gtx, "btn:rerun:"+id, label, RerunWaitsWords)
+									}
+									return u.Button(gtx, &r.run, "btn:rerun:"+id, label, true)
 								}),
 							)
 						}),
@@ -1998,4 +2476,17 @@ func (v *TermPane) RerunBar(u *WindowView, gtx layout.Context, pane core.Pane, t
 			},
 		)
 	})(gtx)
+}
+
+func didntStartFailure(s *core.State, pane core.Pane) core.FeedbackFailure {
+	words, _ := s.DidntStart(pane.ID)
+	kind := core.FailureAgentStart
+	if pane.Sandbox.Type != core.SandboxNone && core.LauncherInContainer(pane.StartCause) {
+		kind = core.FailureSandbox
+	}
+	sentence := words.Head
+	if words.Why != "" {
+		sentence += ". " + words.Why
+	}
+	return core.FeedbackFailure{Kind: kind, Sentence: sentence, Said: words.Said, Output: pane.StartErrorOutput}
 }

@@ -33,11 +33,20 @@ type UndoTyped struct {
 type TypedWorktree struct {
 	SpaceID ID
 	Branch  string
+	RemEnv  ID
 }
 
 type AskRemoveWorktree struct {
-	SpaceID ID
-	Branch  string
+	WorktreeID ID
+	Called     string
+}
+
+func (s *State) AskRemove(wt Worktree) AskRemoveWorktree {
+	return AskRemoveWorktree{WorktreeID: wt.ID, Called: s.OnPlace(wt)}
+}
+
+func (s *State) OnPlace(wt Worktree) string {
+	return wt.DisplayName() + " on " + s.placeName(wt.RemEnv)
 }
 
 type MarkMisread struct{ Sentence string }
@@ -93,7 +102,16 @@ func (a *applier) applyTyped(cmd Command) error {
 		a.emit(NoticesChanged{})
 		return errors.Join(errs...)
 	case AskRemoveWorktree:
-		return ValidationError{fmt.Sprintf("the worktree %s is not there: it is still being created, or its creation failed", c.Branch)}
+		if _, wt := a.s.worktree(c.WorktreeID); wt != nil {
+			return ValidationError{"the view asks about a removal"}
+		}
+		called := c.Called
+		if called == "" {
+			called = "The worktree"
+		}
+		a.s.Notices = append(a.s.Notices, Notice{ID: a.s.newID("notice"), Info: true, Until: a.now.Add(typedUndoFor), Title: called + " is gone already"})
+		a.emit(NoticesChanged{})
+		return nil
 	case MarkMisread:
 		if strings.TrimSpace(c.Sentence) == "" {
 			return ValidationError{"no sentence"}
@@ -122,14 +140,32 @@ func (a *applier) misread(sentence, title string, stays []TypedWorktree) {
 		n.Until = a.now.Add(typedUndoFor)
 		n.Title += " · " + a.staysText(stays)
 		for _, w := range stays {
+			wt, made := a.s.madeBy(w)
+			if !made {
+				continue
+			}
 			label := "Remove Worktree"
 			if len(stays) > 1 {
 				label = "Remove " + w.Branch
 			}
-			n.Actions = append(n.Actions, NoticeAction{Label: label, Plain: true, Cmd: AskRemoveWorktree(w)})
+			n.Actions = append(n.Actions, NoticeAction{Label: label, Plain: true, Cmd: a.s.AskRemove(wt)})
 		}
 	}
 	a.s.Notices = append(a.s.Notices, n)
+}
+
+func (s *State) madeBy(w TypedWorktree) (Worktree, bool) {
+	sp := s.space(w.SpaceID)
+	if sp == nil {
+		return Worktree{}, false
+	}
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		if wt.Branch == w.Branch && wt.RemEnv == w.RemEnv {
+			return *wt, true
+		}
+	}
+	return Worktree{}, false
 }
 
 func (a *applier) staysText(stays []TypedWorktree) string {
@@ -181,7 +217,7 @@ func (a *applier) runTyped(c RunTyped) error {
 				}
 			}
 		case NewWorktree:
-			stays = append(stays, TypedWorktree{SpaceID: cmd.SpaceID, Branch: strings.TrimSpace(cmd.Branch)})
+			stays = append(stays, TypedWorktree{SpaceID: cmd.SpaceID, Branch: strings.TrimSpace(cmd.Branch), RemEnv: cmd.RemEnv})
 		}
 		line := st.Label
 		if st.Where != "" {

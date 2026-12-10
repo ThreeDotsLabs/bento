@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,9 +14,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/codexbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
+	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -28,7 +32,7 @@ func (s *sandboxStart) agentKind() core.AgentKind {
 func (a *App) macCodexControlDir(s *sandboxStart) (string, error) {
 	sum := sha256.Sum256([]byte(a.sandboxCache() + "\x00" + string(s.sp.ID)))
 	dir := filepath.Join("/tmp", fmt.Sprintf("bento-control-%x", sum[:8]))
-	if err := a.Files.Mkdir(dir, 0o700); err != nil && !os.IsExist(err) {
+	if err := a.Files.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
 	st, err := a.Files.Lstat(dir)
@@ -63,7 +67,7 @@ func codexConfig(fsys files.FS, home, dir string, mode core.HomeMode, swapped ma
 			if err := toml.Unmarshal(b, &settings); err != nil {
 				return nil, fmt.Errorf("reading Codex configuration: %w", err)
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		profiles, err := fsys.Glob(filepath.Join(home, "*.config.toml"))
@@ -129,26 +133,57 @@ func stripCodexModelAuth(settings map[string]any) {
 	}
 }
 
-func (a *App) codexForSandbox(ctx context.Context, who sandbox.Whoami, update func(func(*core.PaneSandbox))) (dir, version string, err error) {
+func (a *App) codexRelease(ctx context.Context, who sandbox.Whoami) (version, platform string, store codexbin.Store, err error) {
 	version = a.Sandbox.CodexVersion
 	if version == "" {
-		out, e := a.programs().Command(ctx, agent.ResolveCodex(a.Files), "--version").Output()
-		if e != nil {
-			return "", "", fmt.Errorf("asking your Mac's Codex version: %w", e)
+		cmd := a.programs().Command(ctx, agent.ResolveCodex(a.Files), "--version")
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		out, e := cmd.Output()
+		switch {
+		case term.IsMissingProgram(e):
+			return "", "", store, errors.New(oswords.Say("Codex isn't installed on this Mac, so bento doesn't know which version to run: install it, or pick another agent for this space."))
+		case e != nil:
+			return "", "", store, errors.New(sandboxSaid(oswords.Say("bento couldn't ask this Mac's codex which version it is."), "codex", stderr.String(), e))
 		}
 		version = codexbin.ParseVersion(string(out))
 	}
-	platform, err := codexbin.Platform(who.Arch)
+	platform, err = codexbin.Platform(who.Arch)
 	if err != nil {
-		return "", version, err
+		return "", version, store, err
 	}
-	store := a.Sandbox.Codex
+	store = a.Sandbox.Codex
 	store.Files = a.Files
 	if store.Dir == "" {
 		store.Dir = filepath.Join(a.sandboxCache(), "codex")
 	}
+	return version, platform, store, nil
+}
+
+func (a *App) codexHeld(ctx context.Context, who sandbox.Whoami) string {
+	version, platform, store, err := a.codexRelease(ctx, who)
+	if err != nil {
+		return ""
+	}
+	if dir, ok := store.Held(version, platform); ok {
+		return dir
+	}
+	a.background(func() {
+		_, _, _ = a.codexForSandbox(context.Background(), who, func(func(*core.PaneSandbox)) {})
+	})
+	return ""
+}
+
+func (a *App) codexForSandbox(ctx context.Context, who sandbox.Whoami, update func(func(*core.PaneSandbox))) (dir, version string, err error) {
+	version, platform, store, err := a.codexRelease(ctx, who)
+	if err != nil {
+		return "", version, err
+	}
+	dl := &downloadLine{board: boardIn(ctx), what: "This Mac is downloading Codex " + version + " for Linux"}
+	defer dl.close()
 	dir, err = once(&a.sbx.flight, "codex:"+version+":"+platform, func() (string, error) {
 		return store.Ensure(ctx, version, platform, func(done, total int64) {
+			dl.count(done, total)
 			if total > 0 {
 				update(func(p *core.PaneSandbox) {
 					p.Progress = fmt.Sprintf("Downloading Codex %s for Linux · %d%%", version, done*100/total)

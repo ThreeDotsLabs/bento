@@ -30,7 +30,7 @@ func (a *App) WriteSpaceAccount(now time.Time, was, acc core.Account, team bool)
 	root := expandPath(a.Files, sp.Path)
 	f, err := spacefile.Read(a.Files, root)
 	if err != nil {
-		return nil, errors.New("Couldn't read " + sp.Name + "'s files: " + err.Error() + ". Nothing was written; your text stays here.")
+		return nil, errors.New("Couldn't read " + sp.Name + "'s files. " + spaceReadWords(err) + " Nothing was written; your text stays here.")
 	}
 	layer := spacefile.Mine
 	if team {
@@ -38,34 +38,20 @@ func (a *App) WriteSpaceAccount(now time.Time, was, acc core.Account, team bool)
 	}
 	var writes []spaceWrite
 	var scripts []core.Script
-	sameFile := was.FromSecret != "" && was.Mine == !team
-	if sameFile && core.SameAccountName(was.Name, acc.Name) && acc.Kind == core.AccountPlan && acc.Agent.Name() == string(core.AgentClaude) {
-		sec, ok := secretOf(f, was.FromSecret, team)
-		if !ok {
-			return nil, errors.New(was.FromSecret + " isn't in " + layer.Rel() + " any more: nothing was written")
-		}
-		sec.Sources = accountSources(acc)
-		key := spacefile.JoinPath("sandbox", "secrets", sec.Name)
-		writes = append(writes, spaceWrite{key: key, text: spacefile.SecretText(sec)})
-		for _, src := range sec.Sources {
-			if src.Kind == core.SourceCommand {
-				scripts = append(scripts, core.Script{Kind: core.ScriptSandbox, Name: sec.Name, Key: key, Text: src.Value})
-			}
-		}
-	} else {
-		key := spacefile.JoinPath("accounts", acc.Name)
-		entry := acc
-		if len(entry.Sources) > 0 && entry.Value == "" {
-			first := entry.Sources[0]
-			entry.Way, entry.Value = sourceWay(first.Kind), first.Value
-		}
-		writes = append(writes, spaceWrite{key: key, text: spacefile.AccountText(entry)})
-		if entry.Way == core.WayScript {
-			scripts = append(scripts, core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: key, Text: entry.Value})
-		}
-		if was.Name != "" && !core.SameAccountName(was.Name, acc.Name) && was.FromSecret == "" && was.Mine == !team {
-			writes = append(writes, spaceWrite{key: spacefile.JoinPath("accounts", was.Name)})
-		}
+	key := spacefile.JoinPath("accounts", acc.Name)
+	entry := acc
+	if len(entry.Sources) > 0 && entry.Value == "" {
+		first := entry.Sources[0]
+		entry.Way, entry.Value = sourceWay(first.Kind), first.Value
+	}
+	writes = append(writes, spaceWrite{key: key, text: spacefile.AccountText(entry)})
+	if entry.Way == core.WayScript {
+		scripts = append(scripts, core.Script{Kind: core.ScriptAccountKey, Name: acc.Name, Key: key, Text: entry.Value})
+	}
+	if was.FromSecret != "" && was.Mine == !team {
+		writes = append(writes, spaceWrite{key: spacefile.JoinPath("sandbox", "secrets", was.FromSecret)})
+	} else if was.Name != "" && !core.SameAccountName(was.Name, acc.Name) && was.Mine == !team {
+		writes = append(writes, spaceWrite{key: spacefile.JoinPath("accounts", was.Name)})
 	}
 	undo, err := a.writeSpaceKeys(sp, root, layer, team, writes)
 	if err != nil {
@@ -127,7 +113,7 @@ func (a *App) writeSpaceKeys(sp core.Space, root string, layer spacefile.Layer, 
 			for i := len(undo) - 1; i >= 0; i-- {
 				a.putBack(root, side, undo[i])
 			}
-			return nil, errors.New("Couldn't write " + layer.Rel() + ": " + strings.TrimPrefix(err.Error(), layer.Rel()+": ") + ". Nothing was written; your text stays here.")
+			return nil, errors.New("Couldn't write " + layer.Rel() + ": " + strings.TrimSuffix(strings.TrimPrefix(saveWords(err), layer.Rel()+": "), ".") + ". Nothing was written; your text stays here.")
 		}
 		undo = append(undo, back)
 	}
@@ -148,7 +134,7 @@ func (a *App) reloadSpaceAfterWrite(now time.Time, sp core.Space) {
 		a.spaceFiles[sp.ID] = f.Hash
 	}
 	if err := a.loadSpaceFile(now, sp.ID); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't read the space's files", Body: err.Error() + ".", SpacePath: sp.Path}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't read the space's files", Body: spaceReadWords(err), SpacePath: sp.Path}})
 	}
 }
 
@@ -172,27 +158,6 @@ func teamAccountText(f spacefile.File, spaceName, name string) string {
 		}
 	}
 	return ""
-}
-
-func secretOf(f spacefile.File, name string, team bool) (core.Secret, bool) {
-	secrets := f.Sandbox.Secrets
-	if team {
-		secrets = f.Project.Sandbox.Secrets
-	}
-	for _, s := range secrets {
-		if s.Name == name {
-			return s, true
-		}
-	}
-	return core.Secret{}, false
-}
-
-func accountSources(acc core.Account) []core.SecretSource {
-	if len(acc.Sources) > 0 {
-		return acc.Sources
-	}
-	kind := map[core.AccountWay]core.SecretSourceKind{core.WayScript: core.SourceCommand, core.WayEnv: core.SourceEnv, core.WayFile: core.SourceFile}[acc.Way]
-	return []core.SecretSource{{Kind: kind, Value: acc.Value}}
 }
 
 func sourceWay(k core.SecretSourceKind) core.AccountWay {

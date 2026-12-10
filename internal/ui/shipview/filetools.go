@@ -1,9 +1,11 @@
 package shipview
 
 import (
+	"image"
 	"strings"
 
 	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -16,7 +18,7 @@ import (
 )
 
 type FileTools struct {
-	refresh, rollback, expandAll, collapseAll, search widget.Clickable
+	refresh, rollback, expandAll, collapseAll, search kit.ActionClick
 	sortPath, sortImportance                          widget.Clickable
 	more                                              widget.Clickable
 	moreMenu                                          menus.Menu
@@ -41,6 +43,7 @@ type fileToolsAt struct {
 	hidden uiview.HiddenFiles
 	byImp  bool
 	fold   func(fold bool)
+	order  string
 }
 
 func (v *CommitView) windowTools(u *ShipView, wt core.Worktree, ok bool) fileToolsAt {
@@ -59,30 +62,23 @@ func (v *CommitView) toolIcons(u *ShipView, gtx layout.Context, ft *FileTools, a
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.ActionTip(gtx, id+":refresh", "", keymap.RefreshChanges, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-					return u.RefreshButton(gtx, &ft.refresh, id+":refresh", at.ok && u.changesLoading(at.wt.ID))
+					return u.RefreshButton(gtx, u.For(&ft.refresh, keymap.RefreshChanges), id+":refresh", at.ok && u.changesLoading(at.wt.ID))
 				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.ActionTip(gtx, id+":rollback", "", keymap.RollbackSelected, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-					return u.IconButton(gtx, &ft.rollback, id+":rollback", u.Icons().Undo, false, 22)
+					return u.IconButton(gtx, u.For(&ft.rollback, keymap.RollbackSelected), id+":rollback", u.Icons().Undo, false, 22)
 				})
 			}))
 	}
 	children = append(children,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, id+":expand-all", "", keymap.ExpandAll, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &ft.expandAll, id+":expand-all", u.Icons().ExpandAll, false, 22)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, id+":collapse-all", "", keymap.CollapseAll, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &ft.collapseAll, id+":collapse-all", u.Icons().CollapseAll, false, 22)
-			})
+			return u.FoldAllButtons(gtx, u.Icons(), id, &ft.expandAll, &ft.collapseAll, 22)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			on := at.ok && at.filter != nil && at.filter.Open
 			return u.ActionTip(gtx, id+":filter", "Filter Files", keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &ft.search, id+":filter", u.Icons().Search, on, 22)
+				return u.IconButton(gtx, u.For(&ft.search, keymap.FilterFiles), id+":filter", u.Icons().Search, on, 22)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -108,7 +104,7 @@ func (v *CommitView) viewOptions(u *ShipView, gtx layout.Context, ft *FileTools,
 			menus.Separator(),
 			{Id: "commit-preview", Label: "Open the Diff on a Click", Ticked: preview, Action: func() { u.Sink().Push(core.SetChangesPreview{On: !preview}) }},
 			menus.Separator(),
-			{Id: "commit-locate", Label: "Select Opened File", Disabled: !at.ok, Action: func() { v.selectOpened(u, gtx, at.wt) }},
+			{Id: "commit-locate", Label: "Select Opened File", Of: keymap.SelectOpenedFile, Local: true, Disabled: !at.ok, Action: func() { v.selectOpened(u, gtx, at.wt) }},
 		}
 		if at.step {
 			why := []string{"A step commits its own files, never the index", "A step commits its own files, never the index", "",
@@ -121,6 +117,49 @@ func (v *CommitView) viewOptions(u *ShipView, gtx layout.Context, ft *FileTools,
 		}
 		return items
 	})
+}
+
+func (u *ShipView) sortSegments(gtx layout.Context, a, b *widget.Clickable, aID, bID, aLabel, bLabel string, aOn bool) layout.Dimensions {
+	h, in := gtx.Dp(kit.ControlBar.Height()), gtx.Dp(kit.ControlInset)
+	segment := func(c *widget.Clickable, id, label string, on bool) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.RingedInside(gtx, c, kit.ControlPartCorner(gtx, h), func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+					semantic.SelectedOp(on).Add(gtx.Ops)
+					ink, font := theme.TextDim, theme.FontUIMedium
+					if on {
+						ink, font = theme.Text, theme.FontUIBold
+					}
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							kit.SegThumbFace(gtx, gtx.Constraints.Min, h, on, c.Hovered(), u.Held(c, id))
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: 8, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								gtx.Constraints.Min = image.Pt(0, h-2*in)
+								return layout.Center.Layout(gtx, u.Label(font, theme.TextSizeSmall, ink, label).Layout)
+							})
+						},
+					)
+				}))
+			})
+		})
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			kit.WellFace(gtx, gtx.Constraints.Min)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(kit.ControlInset).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					segment(a, aID, aLabel, aOn),
+					segment(b, bID, bLabel, !aOn),
+				)
+			})
+		},
+	)
 }
 
 func (v *CommitView) sortRow(u *ShipView, ft *FileTools, at fileToolsAt, trailing layout.Widget) layout.Widget {
@@ -137,13 +176,9 @@ func (v *CommitView) sortRow(u *ShipView, ft *FileTools, at fileToolsAt, trailin
 						return layout.Inset{Right: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Sort:").Layout)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Chip(gtx, &ft.sortPath, at.id+":sort-path", "Path", !importance)
+						return u.sortSegments(gtx, &ft.sortPath, &ft.sortImportance, at.id+":sort-path", at.id+":sort-importance", "Path", "Importance", !importance)
 					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Chip(gtx, &ft.sortImportance, at.id+":sort-importance", "Importance", importance)
-					}),
-					kit.Hspace(theme.PadSmall),
+					kit.Hspace(2*theme.PadSmall),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -158,6 +193,9 @@ func (v *CommitView) sortRow(u *ShipView, ft *FileTools, at fileToolsAt, trailin
 					}),
 				)
 			})}
+			if at.order != "" && importance {
+				rows = append(rows, kit.Vspace(2), layout.Rigid(kit.LabelledBox(at.id+":order", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, at.order).Layout)))
+			}
 			if u.State().Settings.ChangesStaged && !at.step {
 				rows = append(rows, kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
@@ -257,6 +295,7 @@ func (v *CommitView) stepHiddenRows(u *ShipView, wt core.Worktree, g changeGroup
 func (v *CommitView) stepFilesHead(u *ShipView, gtx layout.Context, wt core.Worktree, gid string, title layout.Widget, count string) layout.Dimensions {
 	ft := v.stepToolsOf(u, wt.ID, v.Ship.card.ID, gid)
 	at := v.stepToolsAt(wt, ft)
+	at.order = ShipOrderWords(v.Ship.card, u.CardCallee(v.Ship.card))
 	v.fileToolsInput(u, gtx, ft, at)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

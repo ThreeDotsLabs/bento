@@ -21,6 +21,7 @@ type Status struct {
 	Program                        string
 	Account                        string
 	Model                          string
+	Effort                         string
 	ContextUsed                    int
 	Cost                           float64
 	CostKnown                      bool

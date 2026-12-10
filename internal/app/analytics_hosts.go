@@ -50,7 +50,7 @@ func hostWhy(err error) func(*reportpb.Usage) {
 	var fe *forge.Error
 	if !errors.As(err, &fe) {
 		if unreachableHost(err) {
-			return func(u *reportpb.Usage) { u.CodeHost.Errors.HostUnreachable++ }
+			return func(u *reportpb.Usage) { u.CodeHost.Errors.RemoteEnvironmentUnreachable++ }
 		}
 		return nil
 	}
@@ -129,9 +129,10 @@ func ciWrite(k core.CIActionKind) (ok, failed func(*reportpb.Usage)) {
 	return nil, nil
 }
 
-func (a *App) commentRefused(ctx context.Context, c forge.API, repo forge.Repo, err error) error {
+func (a *App) commentRefused(ctx context.Context, c forge.API, repo forge.Repo, what string, err error) error {
 	why := hostWhy(err)
 	if err = a.whyRefused(ctx, c, repo, err); err != nil {
+		err = hostRefused(what, err)
 		err = counted(err, hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, why))
 	}
 	return err

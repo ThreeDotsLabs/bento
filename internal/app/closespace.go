@@ -44,7 +44,7 @@ func (a *App) resumePanes(now time.Time, wt core.Worktree) {
 		for _, p := range t.Panes {
 			if s, ok := a.parked[p.ID]; ok {
 				delete(a.parked, p.ID)
-				a.sessions[p.ID] = s
+				a.sessions.put(p.ID, s)
 				a.Notify.Log.Record(notify.Entry{At: now, Event: "undo", Key: string(p.ID)})
 				if news := s.parkedNews; news != nil {
 					s.parkedNews = nil

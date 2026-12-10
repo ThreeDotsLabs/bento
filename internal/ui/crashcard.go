@@ -120,6 +120,12 @@ func (u *UI) layoutCrashCard(gtx layout.Context, name string, c *crashCard) layo
 					return u.Button(gtx, &c.show, "crash-show:"+name, "Show crash.log", false)
 				}))
 			}
+			if name != partFeedback {
+				fl := core.FeedbackFailure{Kind: core.FailurePart, Sentence: title, Crash: u.reportText(c.rep), Crashed: uiview.UpperFirst(name)}
+				buttons = append(buttons, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.FeedbackAbout(gtx, "crash:"+name, fl)
+				}))
+			}
 			if !narrow && name == partTab {
 				buttons = append(buttons,
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -228,10 +234,12 @@ func (u *UI) recoveredNotice(name string, rep crash.Report) core.AddNotice {
 	if rep.Origin != "" {
 		body += " It started in " + rep.Origin + "."
 	}
+	report := u.reportText(rep)
 	return core.AddNotice{Notice: core.Notice{
 		Title:   "bento recovered from an error",
 		Body:    body,
-		Actions: CrashActions(u.reportText(rep)),
+		Actions: CrashActions(report),
+		Failure: &core.FeedbackFailure{Kind: core.FailureRecovered, Sentence: "bento recovered from an error", Crash: report, Crashed: uiview.UpperFirst(name)},
 	}}
 }
 

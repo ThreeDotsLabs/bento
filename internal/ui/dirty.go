@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -22,6 +24,7 @@ import (
 
 type DirtySource interface {
 	Dirty(wt core.ID) (core.Dirty, bool)
+	DirtyKnown(wt core.ID) (core.Dirty, bool)
 }
 
 func (u *UI) SetDirtySource(s DirtySource) { u.dirty = s }
@@ -40,7 +43,18 @@ func (u *UI) DirtyOf(wt core.ID) (core.Dirty, bool) {
 	return u.dirty.Dirty(wt)
 }
 
+func (u *UI) DirtyRead(wt core.ID) (core.Dirty, bool) {
+	if u.dirty == nil {
+		return core.Dirty{}, false
+	}
+	d, ok := u.dirty.Dirty(wt)
+	return d, ok && d.Known && d.Err == ""
+}
+
 func (u *UI) DirtyLabel(wt core.ID) string {
+	if _, down := u.state.RowNotReachedID(wt); down {
+		return ""
+	}
 	d, ok := u.DirtyOf(wt)
 	if !ok {
 		return ""
@@ -80,9 +94,87 @@ func plusMinus(gtx layout.Context, size unit.Dp) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(arm, s)}
 }
 
+func (u *UI) CountFailed(wt core.ID) (line, whole string) {
+	d, failed := u.countFailed(wt)
+	if !failed {
+		return "", ""
+	}
+	return d.Line, d.Said()
+}
+
+func (u *UI) countFailed(wt core.ID) (core.Dirty, bool) {
+	if w, ok := u.state.Worktree(wt); ok && u.onRemEnvRow(w) {
+		return core.Dirty{}, false
+	}
+	return u.countFailedAny(wt)
+}
+
+func (u *UI) countFailedAny(wt core.ID) (core.Dirty, bool) {
+	if u.dirty == nil || !u.state.Settings.Freshness.ShowsDirty() {
+		return core.Dirty{}, false
+	}
+	if _, down := u.state.RowNotReachedID(wt); down {
+		return core.Dirty{}, false
+	}
+	d, ok := u.dirty.DirtyKnown(wt)
+	if !ok || d.Err == "" {
+		return core.Dirty{}, false
+	}
+	if u.state.Settings.Freshness.DirtyHideWorking && u.AgentWorking(wt) {
+		return core.Dirty{}, false
+	}
+	return d, true
+}
+
+const cantCount = "can't count"
+
+const cantCountLeaves unit.Dp = 80
+
+func (u *UI) dirtyFailed(gtx layout.Context, id string) layout.Dimensions {
+	m := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Area(id, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, cantCount).Layout))
+	call := m.Stop()
+	if gtx.Constraints.Max.X-dims.Size.X < gtx.Dp(cantCountLeaves) {
+		return layout.Dimensions{}
+	}
+	call.Add(gtx.Ops)
+	return dims
+}
+
+func (u *UI) onRemEnvRow(wt core.Worktree) bool {
+	if wt.RemEnv == "" || u.state.RemEnvGone(wt) {
+		return false
+	}
+	_, ok := u.state.RemEnv(wt.RemEnv)
+	return ok
+}
+
+func (u *UI) RemEnvRowFailed(wt core.Worktree) string {
+	if !u.onRemEnvRow(wt) {
+		return ""
+	}
+	if _, down := u.state.RowNotReached(wt); down {
+		return ""
+	}
+	if d, bad := u.countFailedAny(wt.ID); bad {
+		return sentenceLines(d.Said())
+	}
+	if f, ok := u.FreshnessOf(wt.ID); ok && f.Known && f.Err != "" {
+		return sentenceLines("Couldn't read how far it is from its base. " + f.Err)
+	}
+	return ""
+}
+
+func sentenceLines(s string) string {
+	return strings.ReplaceAll(s, ". ", ".\n")
+}
+
 func (u *UI) DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions {
 	text := u.DirtyLabel(wt.ID)
 	if text == "" {
+		if _, failed := u.countFailed(wt.ID); failed {
+			return u.dirtyFailed(gtx, "dirty-failed:"+spaceName+"/"+wt.Branch)
+		}
 		return layout.Dimensions{}
 	}
 	dims := u.dirtyCount(gtx, "dirty:"+spaceName+"/"+wt.Branch, text)
@@ -92,18 +184,65 @@ func (u *UI) DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) 
 }
 
 func (u *UI) DirtyRollup(gtx layout.Context, sp core.Space) layout.Dimensions {
-	n := 0
-	for _, wt := range sp.Worktrees {
+	n, failed := 0, 0
+	var first *core.Worktree
+	var why string
+	away := map[core.ID]int{}
+	var awayOrder []core.ID
+	var failedRemote []string
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		if _, down := u.state.RowNotReached(*wt); down {
+			if away[wt.RemEnv] == 0 {
+				awayOrder = append(awayOrder, wt.RemEnv)
+			}
+			away[wt.RemEnv]++
+			continue
+		}
+		if u.DirtyLabel(wt.ID) == "" && u.RemEnvRowFailed(*wt) != "" {
+			failedRemote = append(failedRemote, wt.DisplayName())
+			continue
+		}
 		if u.DirtyLabel(wt.ID) == "" {
+			if d, bad := u.countFailed(wt.ID); bad {
+				if failed == 0 {
+					first, why = wt, d.Err
+				}
+				failed++
+			}
 			continue
 		}
 		d, _ := u.DirtyOf(wt.ID)
 		n += d.Files
 	}
-	if n == 0 {
-		return layout.Dimensions{}
+	sum := func(gtx layout.Context) layout.Dimensions {
+		if n == 0 {
+			return layout.Dimensions{}
+		}
+		tip := kit.Plural(n, "file", "files") + " not committed in " + sp.Name + "'s worktrees"
+		for _, id := range awayOrder {
+			h, _ := u.state.RemEnv(id)
+			tip += "\n" + core.NotCountedOnWords(away[id], h.Name)
+		}
+		if len(failedRemote) > 0 {
+			tip += "\nNot counted: " + strings.Join(failedRemote, ", ") + ": the mark on its row says why"
+		}
+		return u.DirtyCountTip(gtx, "dirty-rollup:"+sp.Name, core.Dirty{Known: true, Files: n}.Label(), tip)
 	}
-	return u.DirtyCountTip(gtx, "dirty-rollup:"+sp.Name, core.Dirty{Known: true, Files: n}.Label(), kit.Plural(n, "file", "files")+" not committed in "+sp.Name+"'s worktrees")
+	if failed == 0 {
+		return sum(gtx)
+	}
+	tip := "Couldn't count uncommitted files in " + first.DisplayName() + ". " + why
+	if failed > 1 {
+		tip = fmt.Sprintf("Couldn't count uncommitted files in %d of %s's worktrees: the line under each one's row says why.", failed, sp.Name)
+	}
+	id := "dirty-rollup-failed:" + sp.Name
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+		layout.Rigid(sum),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.TextTip(gtx, id, tip, func(gtx layout.Context) layout.Dimensions { return u.dirtyFailed(gtx, id) })
+		}),
+	)
 }
 
 func (u *UI) layoutDirtyHint(gtx layout.Context, anchor image.Point, wt core.Worktree, d core.Dirty) {
@@ -173,7 +312,7 @@ func (u *UI) DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d co
 		}
 	}
 	if d.Err != "" {
-		return u.TooltipLines(gtx, []kit.TipLine{{Text: "Can't count uncommitted files", C: theme.Text}, {Text: uiview.FirstLineOf(d.Err), C: theme.TextDim}})
+		return u.TooltipLines(gtx, []kit.TipLine{{Text: "Can't count uncommitted files", C: theme.Text}, {Text: kit.CmpOr(said.Why(d.Err), d.Err), C: theme.TextDim}})
 	}
 	added, deleted := 0, 0
 	for _, f := range files {
@@ -206,7 +345,7 @@ func (u *UI) DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d co
 					if !loaded || added+deleted == 0 {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("+%d −%d", added, deleted)).Layout)
+					return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, "+"+core.Thousands(added)+" −"+core.Thousands(deleted)).Layout)
 				}),
 			)
 		}),
@@ -266,9 +405,9 @@ func (u *UI) dirtyFileLine(gtx layout.Context, f gitdiff.File) layout.Dimensions
 			}
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), fmt.Sprintf("+%d", f.Added)).Layout),
+				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+core.Thousands(f.Added)).Layout),
 				kit.Hspace(4),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, fmt.Sprintf("−%d", max(f.Deleted, 0))).Layout),
+				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+core.Thousands(max(f.Deleted, 0))).Layout),
 			)
 		}),
 	)

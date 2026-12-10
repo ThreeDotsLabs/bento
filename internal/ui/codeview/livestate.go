@@ -234,12 +234,13 @@ func (v *DiffPane) layoutLiveChips(u *CodeView, gtx layout.Context, size image.P
 		dims := c.Layout(cgtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					fill := kit.StateFill(theme.Accent, theme.AccentHover, theme.AccentPressed, u.Held(c, id), c.Hovered())
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, gtx.Constraints.Min.Y/2)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
+					size := gtx.Constraints.Min
+					kit.FillRoundRect(gtx, size, theme.Popup, kit.ControlCorner(gtx, size.Y))
+					kit.ChipFace(gtx, size, false, c.Hovered(), u.Held(c, id))
+					return layout.Dimensions{Size: size}
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 10, Right: 10, Top: 3, Bottom: 3}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextOnAccent, text).Layout)
+					return layout.Inset{Left: 10, Right: 10, Top: 3, Bottom: 3}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Accent, text).Layout)
 				},
 			)
 		}))

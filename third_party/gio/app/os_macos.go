@@ -402,6 +402,7 @@ func (w *window) contextView() C.CFTypeRef {
 }
 
 func (w *window) ReadClipboard() {
+	pasteboardWrites.Wait() // what was just copied, not what was there before
 	cstr := C.readClipboard()
 	if cstr != 0 {
 		defer C.CFRelease(cstr)
@@ -415,10 +416,18 @@ func (w *window) ReadClipboard() {
 	})
 }
 
-func (w *window) WriteClipboard(mime string, s []byte) {
-	cstr := stringToNSString(string(s))
+// pasteboardWrites write the pasteboard off the main thread: the
+// pasteboard's server keeps a write waiting on a busy Mac (1.9 s on
+// 2026-12-08), and the main thread takes the keys and draws. bento
+// writes it off the main thread elsewhere too (its files' copy).
+var pasteboardWrites = newLatestWriter(func(s string) {
+	cstr := stringToNSString(s)
 	defer C.CFRelease(cstr)
 	C.writeClipboard(cstr)
+})
+
+func (w *window) WriteClipboard(mime string, s []byte) {
+	pasteboardWrites.Write(string(s))
 }
 
 func (w *window) updateWindowMode() {
@@ -767,6 +776,22 @@ func gio_onMouse(h C.uintptr_t, evt C.CFTypeRef, cdir C.int, cbtn C.NSInteger, x
 		Scroll:    f32.Point{X: dxf, Y: dyf},
 		Modifiers: convertMods(mods),
 	})
+}
+
+//export gio_onFileDrag
+func gio_onFileDrag(h C.uintptr_t, kind C.int, x, y C.CGFloat, paths *C.char, mods C.NSUInteger) C.int {
+	w := windowFor(h)
+	ev := FileDragEvent{Kind: FileDragKind(kind), Position: f32.Point{X: float32(x) * w.scale, Y: float32(y) * w.scale}, Modifiers: convertMods(mods)}
+	if paths != nil {
+		ev.Paths = strings.Split(C.GoString(paths), "\n")
+	}
+	if ev.Kind != FileDragLeave {
+		w.ProcessEvent(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: ev.Position, Modifiers: ev.Modifiers})
+	}
+	if FileDrag == nil {
+		return 0
+	}
+	return C.int(FileDrag(ev))
 }
 
 //export gio_onDraw

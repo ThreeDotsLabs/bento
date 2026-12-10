@@ -18,6 +18,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Args struct {
@@ -53,8 +54,84 @@ func ReadResult(out string) (Result, error) {
 			return r, json.Unmarshal([]byte(rest), &r)
 		}
 	}
-	return Result{}, fmt.Errorf("the step didn't report: %s", strings.TrimSpace(out))
+	return Result{}, errors.New(noReport(out, nil))
 }
+
+func StepFailed(out string, ended error) Result {
+	return Result{Failed: noReport(out, ended), Output: keepEnd(out)}
+}
+
+func Failed(err error) Result {
+	var ran ranFailed
+	if errors.As(err, &ran) {
+		return Result{Failed: ran.Error(), Output: keepEnd(ran.out)}
+	}
+	return Result{Failed: sentence(said.Of(err))}
+}
+
+func ProgramFailed(program, out string, err error) Result {
+	return Failed(ranFailed{program: program, out: out, err: err})
+}
+
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func noReport(out string, ended error) string {
+	why := said.Why(out)
+	switch {
+	case strings.HasPrefix(why, "panic: ") || strings.HasPrefix(why, "fatal error: "):
+		return "The step crashed. It said: " + why
+	case why != "":
+		return "The step didn't report. It said: " + why
+	case ended != nil:
+		return "The step didn't report. " + ended1(said.Of(ended))
+	}
+	return "The step didn't report and said nothing."
+}
+
+func ended1(how string) string {
+	if rest, ok := strings.CutPrefix(how, "it "); ok {
+		return "It " + rest + " and said nothing."
+	}
+	return strings.ToUpper(how[:1]) + how[1:] + "."
+}
+
+const MaxOutput = 16 << 10
+
+func keepEnd(s string) string {
+	if len(s) > MaxOutput {
+		return s[len(s)-MaxOutput:]
+	}
+	return s
+}
+
+type ranFailed struct {
+	program string
+	out     string
+	err     error
+}
+
+func (e ranFailed) Error() string {
+	if why := said.Why(e.out); why != "" {
+		return e.program + " said: " + why
+	}
+	if how := said.Of(e.err); strings.HasPrefix(how, "it ") {
+		return e.program + strings.TrimPrefix(how, "it") + " and said nothing."
+	} else if how != "" {
+		return sentence(how)
+	}
+	return e.program + " said nothing."
+}
+
+func (e ranFailed) Unwrap() error { return e.err }
 
 func RunStep(ctx context.Context, a Args) Result {
 	var d time.Duration
@@ -90,7 +167,7 @@ func RunStep(ctx context.Context, a Args) Result {
 		return Result{Skipped: string(skip)}
 	}
 	if err != nil {
-		return Result{Skipped: "failed: " + firstLine(err.Error())}
+		return Failed(err)
 	}
 	return Result{Value: d.Seconds(), Check: min(check.time, d).Seconds(), Programs: check.programs}
 }
@@ -125,7 +202,7 @@ func runProgram(ctx context.Context, dir string, args ...string) func(bin string
 		cmd.Dir = dir
 		t := time.Now()
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return 0, fmt.Errorf("%s: %v: %s", filepath.Base(bin), err, firstLine(string(out)))
+			return 0, ranFailed{program: filepath.Base(bin), out: string(out), err: err}
 		}
 		return time.Since(t), nil
 	}
@@ -138,10 +215,11 @@ func testsCheck(ctx context.Context, a Args) (checked, error) {
 	}
 	defer os.RemoveAll(dir)
 	list := exec.CommandContext(ctx, "go", "list", "-f", "{{if or .TestGoFiles .XTestGoFiles}}{{.ImportPath}}{{end}}", "./...")
-	list.Dir, list.Env = a.Work, goEnv(a)
+	var stderr bytes.Buffer
+	list.Dir, list.Env, list.Stderr = a.Work, goEnv(a), &stderr
 	out, err := list.Output()
 	if err != nil {
-		return checked{}, fmt.Errorf("go list: %v", err)
+		return checked{}, ranFailed{program: "go", out: stderr.String(), err: err}
 	}
 	var bins []string
 	for i, pkg := range strings.Fields(string(out)) {
@@ -149,7 +227,7 @@ func testsCheck(ctx context.Context, a Args) (checked, error) {
 		cmd := exec.CommandContext(ctx, "go", "test", "-c", "-o", bin, "-ldflags=-X=main.bentoMeasure="+randomSuffix(), pkg)
 		cmd.Dir, cmd.Env = a.Work, goEnv(a)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return checked{}, fmt.Errorf("go test -c %s: %v: %s", pkg, err, firstLine(string(out)))
+			return checked{}, ranFailed{program: "go", out: string(out), err: err}
 		}
 		bins = append(bins, bin)
 	}
@@ -180,7 +258,7 @@ func goRun(ctx context.Context, a Args, dir string, args ...string) (time.Durati
 	err := cmd.Run()
 	d := time.Since(t)
 	if err != nil {
-		return d, fmt.Errorf("go %s: %v: %s", args[0], err, firstLine(out.String()))
+		return d, ranFailed{program: "go", out: out.String(), err: err}
 	}
 	return d, nil
 }
@@ -206,7 +284,7 @@ func newPrograms(ctx context.Context, a Args) (time.Duration, checked, error) {
 		cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "-ldflags=-X=main.v="+randomSuffix(), ".")
 		cmd.Dir, cmd.Env = dir, goEnv(a)
 		if out, err := cmd.CombinedOutput(); err != nil {
-			return 0, checked{}, fmt.Errorf("go build: %v: %s", err, firstLine(string(out)))
+			return 0, checked{}, ranFailed{program: "go", out: string(out), err: err}
 		}
 		bins = append(bins, bin)
 	}
@@ -319,14 +397,14 @@ func copyFile(from, to string) error {
 func Versions(ctx context.Context) string {
 	var out []string
 	if v, err := gitcmd.Run(files.OS{}, "", "--version"); err == nil {
-		out = append(out, firstLine(v))
+		out = append(out, versionLine(v))
 	}
 	for _, c := range [][]string{{"go", "version"}, {"rg", "--version"}} {
 		b, err := exec.CommandContext(ctx, c[0], c[1:]...).Output()
 		if err != nil {
 			continue
 		}
-		out = append(out, firstLine(string(b)))
+		out = append(out, versionLine(string(b)))
 	}
 	return strings.Join(out, "; ")
 }
@@ -341,15 +419,18 @@ func randomSuffix() string {
 	return fmt.Sprintf("%x", b)
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(lines[len(lines)-1])
-}
-
-func firstLine(s string) string {
+func versionLine(s string) string {
 	s = strings.TrimSpace(s)
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		return s[:i]
 	}
 	return s
+}
+
+func answerLine(out string) string {
+	lines := said.Lines(out)
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }

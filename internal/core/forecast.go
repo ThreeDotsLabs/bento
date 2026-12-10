@@ -47,11 +47,13 @@ type Forecast struct {
 }
 
 const (
-	forecastWeeks              = 4
-	forecastMinWeeks           = 2
-	forecastFirstDay           = 24 * time.Hour
-	forecastSlow, forecastFast = 0.6, 1.5
-	forecastJustLasts          = 2 * time.Hour
+	forecastWeeks                      = 4
+	forecastMinWeeks                   = 2
+	forecastFirstDay                   = 24 * time.Hour
+	forecastSlow, forecastFast         = 0.6, 1.5
+	forecastRoundsFull                 = 99.5
+	forecastCarryMin, forecastCarryMax = 1.0 / 3, 3.0
+	forecastJustLasts                  = 2 * time.Hour
 )
 
 func ForecastOf(in ForecastInput) Forecast {
@@ -77,11 +79,12 @@ func ForecastOf(in ForecastInput) Forecast {
 		usual, after := usualRest(past, first, ahead)
 		rest, usualSum := 0.0, 0.0
 		low, high = even, even
-		for _, a := range after {
-			rest += (in.Used + a) / float64(len(after))
-			low, high = min(low, in.Used+a), max(high, in.Used+a)
+		for w, a := range after {
+			r := pastRest(past[w], in.Used, a, even)
+			rest += r / float64(len(after))
+			low, high = min(low, r), max(high, r)
 		}
-		total = t*even + (1-t)*rest
+		total = rest
 		for _, u := range usual {
 			usualSum += u
 		}
@@ -90,12 +93,33 @@ func ForecastOf(in ForecastInput) Forecast {
 		}
 	}
 	total = min(max(total, low), high)
+	if total >= forecastRoundsFull {
+		total, high = max(total, 100), max(high, 100)
+	}
 
 	if total < 100 {
 		return Forecast{Kind: ForecastEnough, AtReset: total, Low: low, High: min(high, 100)}
 	}
 	spread := forecastSpread{start: in.ResetsAt.Add(-in.Length), now: in.Now, used: in.Used, first: first, weights: weights}
 	return Forecast{Kind: ForecastLikely, FullAt: spread.fullAt(total), Earliest: spread.fullAt(high), Latest: spread.fullAt(low)}
+}
+
+func pastRest(week ForecastWeek, used, after, even float64) float64 {
+	total := 0.0
+	for _, g := range week {
+		total += max(g, 0)
+	}
+	soFar := total - after
+	k := forecastCarryMax
+	switch {
+	case soFar >= forecastRoundsFull:
+		return max(even, 100)
+	case total >= forecastRoundsFull:
+		k = (100 - used) / (100 - soFar)
+	case soFar > 0:
+		k = used / soFar
+	}
+	return used + min(max(k, forecastCarryMin), forecastCarryMax)*after
 }
 
 func (in ForecastInput) pastWeeks() []ForecastWeek {

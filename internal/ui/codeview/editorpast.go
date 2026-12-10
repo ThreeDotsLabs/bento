@@ -35,6 +35,8 @@ func pastBlocks(a keymap.Action) bool {
 	return false
 }
 
+func (st *EditorState) locked() bool { return st.rev != "" || st.readOnly }
+
 func (st *EditorState) rootState() *EditorState {
 	if st.root != nil {
 		return st.root
@@ -175,7 +177,7 @@ func (v *EditorPane) layoutPast(u *CodeView, gtx layout.Context, p *EditorState,
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(strip),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.LoadingHint(gtx, "Reading "+path.Base(p.Path)+"…")
+					return u.LoadingHint(gtx, "Reading "+path.Base(p.Path)+"…", u.readLoad(p.Wt, "git is reading", path.Base(p.Path)+" as it was", "load/file-past"))
 				}),
 			)
 		}

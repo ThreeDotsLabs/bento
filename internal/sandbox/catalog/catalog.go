@@ -17,6 +17,7 @@ const (
 	FromPicks Source = iota
 	FromRegistry
 	FromDebian
+	FromGo
 )
 
 func (s Source) Title() string {
@@ -25,12 +26,15 @@ func (s Source) Title() string {
 		return "bento's picks"
 	case FromRegistry:
 		return "mise's registry"
+	case FromGo:
+		return "Go modules"
 	}
 	return "Debian 13 packages"
 }
 
 type Result struct {
 	Name    string
+	Title   string
 	Source  Source
 	Backend string
 	About   string
@@ -40,6 +44,8 @@ type Result struct {
 	Trap    string
 	Recipe  string
 	Package *DebianPackage
+	Spec    string
+	Needs   []string
 }
 
 type Group struct {
@@ -54,6 +60,7 @@ type Catalog struct {
 	Registry []RegistryTool
 	Recipes  Recipes
 	Debian   *DebianIndex
+	Go       *tools.GoProxy
 }
 
 const PerGroup = 20
@@ -120,8 +127,22 @@ func best(src Source, rs []ranked) Group {
 
 func (c Catalog) Search(ctx context.Context, query string) []Group {
 	q := strings.ToLower(strings.TrimSpace(query))
-	return []Group{c.searchPicks(q), c.searchRegistry(ctx, q), c.searchDebian(q)}
+	groups := []Group{c.searchPicks(q), c.searchRegistry(ctx, q), c.searchGo(ctx, query), c.searchDebian(q)}
+	if r, ok := npmResult(query); ok {
+		groups[1].Results = append([]Result{r}, groups[1].Results...)
+	}
+	return groups
 }
+
+func npmResult(name string) (Result, bool) {
+	name = strings.TrimSpace(name)
+	if !tools.IsNpm(name) {
+		return Result{}, false
+	}
+	return Result{Name: name, Source: FromRegistry, Backend: name, About: "the npm package " + strings.TrimPrefix(name, "npm:"), Proof: ProofChecksum, Checks: NpmChecks}, true
+}
+
+var NpmChecks = []string{"npm's sha512 of every package, frozen as one graph", "its build's provenance, where the package publishes one"}
 
 func (c Catalog) searchPicks(q string) Group {
 	var rs []ranked
@@ -138,6 +159,13 @@ func (c Catalog) searchPicks(q string) Group {
 			checks = "the checksum in bento's lock"
 		}
 		rs = append(rs, ranked{rank: n, r: Result{Name: t.Name, Source: FromPicks, About: t.About, Proof: ProofChecksum, Checks: []string{checks}}})
+	}
+	if q != "" {
+		for _, lp := range tools.LangPicks {
+			if n, ok := rank(q, lp.Server, []string{lp.Language}); ok {
+				rs = append(rs, ranked{rank: n, r: langResult(lp)})
+			}
+		}
 	}
 	if q == "" {
 		g := Group{Source: FromPicks}
@@ -196,6 +224,8 @@ func (c Catalog) readProofs(ctx context.Context, rs []Result) {
 		switch {
 		case r.Backend == "":
 			r.Greyed = PluginsOnly
+		case kind == "npm":
+			r.Proof, r.Checks = ProofChecksum, NpmChecks
 		case kind != "aqua":
 			r.Greyed = "who checks its file isn't known: bento reads that from aqua's recipes, and mise gets it with " + kind + ":"
 		case answers[pkg].err != nil:
@@ -241,6 +271,9 @@ func (c Catalog) searchDebian(q string) Group {
 		}
 		if t, ok := trapOf(name); ok {
 			r.Trap = t.Note
+		}
+		if older := olderThanPick(name, version); older != "" {
+			r.Trap = older
 		}
 		rs = append(rs, ranked{rank: n, r: r})
 	}

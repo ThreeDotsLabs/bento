@@ -36,6 +36,7 @@ type SettingsView struct {
 	Concierge    ConciergeView
 	ConciergeSrc ConciergeSource
 	SbTabs       map[core.ID]*uiview.SandboxTab
+	CreateListSt CreateListState
 	McpSrc       MCPSource
 	Mcpv         McpViews
 	PermSearch   PermSearchCache
@@ -48,9 +49,17 @@ type SettingsView struct {
 	ReviewSrc    ReviewSource
 	SbxPage      SandboxesView
 	Sheets       AskSheets
+	localNet     map[string]*widget.Clickable
 }
 
 type Host interface {
+	RollingRowWords(place core.ID) (string, bool)
+	AskForceRolling(place, pane core.ID)
+	HelperWaitsWords() string
+	SecureInputHere() bool
+	HasModelMark(model string) bool
+	ModelMark(gtx layout.Context, model string, size unit.Dp, c kit.Colour) layout.Dimensions
+	WakeBoxOpen(pane core.ID, auto bool) bool
 	BudgetPlaceName(owner core.BudgetOwner) string
 	BudgetRows(owner core.BudgetOwner) []menus.MenuItem
 	HoldBarPrimary(pane core.Pane, ag core.Agent) bool
@@ -69,15 +78,28 @@ type Host interface {
 	ConciergeAtOnce(gtx layout.Context) layout.Dimensions
 	ApprovalCard(gtx layout.Context, card core.ApprovalCard, large bool) layout.Dimensions
 	AskDeafFor(pane core.ID, now time.Time) bool
+	AskPressDeafFor(pane core.ID, now time.Time) bool
 	AskInPlace(gtx layout.Context, pane core.Pane, home uiview.PromptHome) layout.Dimensions
 	AskPrimary(pane core.ID, home uiview.PromptHome) bool
 	AskShown(pane core.ID, home uiview.PromptHome) bool
 	BarCard(caller core.ID) (core.ApprovalCard, bool)
 	Beta(f core.BetaFeature) bool
 	BetaMark(gtx layout.Context, f core.BetaFeature) layout.Dimensions
+	BetaMarkPlain(gtx layout.Context, f core.BetaFeature, ink color.NRGBA) layout.Dimensions
 	BetaMarkWidth(gtx layout.Context) int
 	BetaPage(gtx layout.Context) layout.Dimensions
 	BetaRows(b *PageRows)
+	RemEnvsPage(gtx layout.Context) layout.Dimensions
+	RemovedWorktreesPage(gtx layout.Context) layout.Dimensions
+	OpenRemovedWorktrees()
+	OutputBox(gtx layout.Context, label string, o uiview.Output, st *uiview.OutputState) layout.Dimensions
+	SbRemEnvPlaces(gtx layout.Context, sp core.Space) []SbPlace
+	SbRemEnvRows(gtx layout.Context) []layout.Widget
+	RemEnvsRows(b *PageRows)
+	RemEnvsFound(b *PageRows)
+	RemEnvsCrumbs() []CrumbPart
+	RemEnvsToList()
+	RemEnvTabRunning(id core.ID) string
 	BlockShut(pane core.ID, k core.BlockKind) (*widget.Clickable, string)
 	BusyButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool, busy bool) layout.Dimensions
 	ButtonHeight(gtx layout.Context, size kit.ButtonSize) int
@@ -110,6 +132,10 @@ type Host interface {
 	CopyLinkWords(c *uiview.SignInControls, now time.Time) string
 	DangerButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	MoveOutButton(gtx layout.Context, pane core.ID) layout.Dimensions
+	StartOutShown(pane core.ID) bool
+	CancelStartSheet(pane core.ID)
+	RemEnvBusySince(id core.ID) string
 	DisabledButtonFace(gtx layout.Context) layout.Dimensions
 	Dot(gtx layout.Context, s core.Status, none bool) layout.Dimensions
 	DotSized(gtx layout.Context, s core.Status, none bool, size unit.Dp) layout.Dimensions
@@ -169,6 +195,8 @@ type Host interface {
 	NotifyState() func() NotifyState
 	Now() time.Time
 	OpenAgentInfo(pane core.ID)
+	AskRestartUnsandboxed(pane core.ID)
+	AskUpdateRemEnv(id core.ID)
 	OpenCommandSetting(sp core.Space, setting string)
 	OpenCommitWindow(wt core.Worktree)
 	OpenPermissions(c core.OpenPermissions)
@@ -213,7 +241,7 @@ type Host interface {
 	ProposalWaitsPressed(card core.ApprovalCard, press asksheet.ResultPress)
 	ProposedSpaceHead(gtx layout.Context, sp core.Space) layout.Dimensions
 	Pulls() uiview.PullSource
-	Radio(id string, e *widget.Enum, key string, label string) layout.Widget
+	Radio(id string, g *kit.RadioGroup, key string, label string) layout.Widget
 	RadioButton(gtx layout.Context, c *widget.Clickable, id string, label string, note string, on bool) layout.Dimensions
 	RadioDot(gtx layout.Context, on bool) layout.Dimensions
 	ReduceMotion() bool
@@ -242,6 +270,7 @@ type Host interface {
 	SetUpSpaceWithConcierge(space string)
 	SetUpNewSpaceWithConcierge(words string)
 	SetUpWhy() string
+	ShowKeyboardShortcuts()
 	SetFocusArea(a uiview.FocusArea)
 	SetLastToolWindow(w uiview.ToolWindowID)
 	SetPendingCopy(text string)
@@ -257,15 +286,14 @@ type Host interface {
 	SignInMain(gtx layout.Context, b *widget.Clickable, c *uiview.SignInControls, id string, v uiview.SignInView, look uiview.SignInLook) layout.Dimensions
 	SignInPress(c *uiview.SignInControls, v uiview.SignInView, now time.Time)
 	SignInState(gtx layout.Context, id string, v uiview.SignInView) layout.Dimensions
-	SignInsSet() bool
 	SignInProblem(id core.ID) string
-	SignInLast(id core.ID) (core.SignInLast, bool)
-	ClaudeAuth() (core.ClaudeAuth, bool)
 	SignInViewOf(url string, name string, now time.Time) uiview.SignInView
 	Sink() *uiview.Sink
+	RunCommand(cmd core.Command)
 	SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasAgent bool) (urg [uiview.SlotKinds]int8, n int)
 	SmallBusyButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
 	SmallButton(gtx layout.Context, c *widget.Clickable, id string, label string, primary bool) layout.Dimensions
+	SmallDangerButton(gtx layout.Context, c *widget.Clickable, id string, label string) layout.Dimensions
 	SpaceAgent(sp core.Space) (word string, name string)
 	SpaceCfgReads() func(read func())
 	SpaceConfig() SpaceConfigSource
@@ -274,17 +302,16 @@ type Host interface {
 	SpaceSettings() uiview.SpaceSettingsSource
 	SpaceTeamWaitLine(gtx layout.Context, d SettingsDialog, sp core.Space) layout.Dimensions
 	SpaceWaiting(sp core.Space) []uiview.WaitingUse
-	SpeedCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions
+	SpeedSection(gtx layout.Context, v *SandboxesView, sp core.Space) (head layout.Widget, rows []layout.Widget)
 	SpeedSummary() string
-	SpeedTableCard(gtx layout.Context, v *SandboxesView, sp core.Space) layout.Dimensions
 	Spinner(c kit.Colour) layout.Widget
 	StackDialog(open func())
 	StartLogin()
 	Startup() *telemetry.Recorder
 	State() *core.State
+	PlaceItems(id string, sp core.Space, ticked core.ID, pick func(core.ID)) []menus.MenuItem
 	StemTable(gtx layout.Context, f font.Font, size unit.Sp) *theme.StemTable
-	StripButton(strip string, id string) *widget.Clickable
-	StrokeRoundRect(gtx layout.Context, size image.Point, c color.NRGBA, radius int)
+	StripButton(strip string, id string) *kit.ActionClick
 	SyncProposal(gtx layout.Context)
 	TeamAnswered(gtx layout.Context, sp core.Space) layout.Dimensions
 	TeamAnsweredShown(sp core.Space) bool
@@ -295,7 +322,6 @@ type Host interface {
 	TextWidth(gtx layout.Context, f font.Font, size unit.Sp, text string) int
 	ToolWindow(gtx layout.Context, title string, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
 	ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
-	UiFontRadios(gtx layout.Context) layout.Dimensions
 	WaitingProposal() (core.ApprovalCard, bool)
 	WalkConciergeAsks(gtx layout.Context) (asked int, folded bool)
 	WarningTriangle(gtx layout.Context, size int) layout.Dimensions

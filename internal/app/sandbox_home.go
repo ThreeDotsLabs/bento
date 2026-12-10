@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,8 +14,10 @@ import (
 var safeSettingKeys = []string{
 	"model", "effortLevel", "alwaysThinkingEnabled", "outputStyle", "language",
 	"enabledPlugins", "includeCoAuthoredBy", "cleanupPeriodDays", "spinnerTipsEnabled",
-	"autoCompactEnabled", "skipDangerousModePermissionPrompt", "skipAutoPermissionPrompt",
+	"autoCompactEnabled", "autoCompactWindow", "skipDangerousModePermissionPrompt", "skipAutoPermissionPrompt",
 	"skipWorkflowUsageWarning", "teammateMode", "tui", "theme", "verbose", "forceLoginMethod",
+	"attribution", "spinnerVerbs", "showTurnDuration", "prefersReducedMotion",
+	"terminalProgressBarEnabled", "respectGitignore", "fileSuggestion",
 }
 
 func safeSettings(settings []byte) string {
@@ -32,6 +35,12 @@ func safeSettings(settings []byte) string {
 	return string(b)
 }
 
+func macClaudeJSON(fsys files.FS, macDir, remote string) string {
+	macHome, _ := fsys.UserHomeDir()
+	mine, _ := readWholeJSON(fsys, filepath.Join(macHome, ".claude.json"))
+	return remEnvClaudeJSON(mine, macDir, remote)
+}
+
 func readWholeJSON(fsys files.FS, path string) ([]byte, error) {
 	var b []byte
 	var err error
@@ -45,7 +54,7 @@ func readWholeJSON(fsys files.FS, path string) ([]byte, error) {
 	return nil, fmt.Errorf("%s isn't whole JSON", path)
 }
 
-func claudeJSONKeys(claudeJSON []byte, startDir string) string {
+func claudeJSONKeys(claudeJSON []byte, startDir, mainDir string) string {
 	var in map[string]json.RawMessage
 	_ = json.Unmarshal(claudeJSON, &in)
 	out := map[string]any{"hasCompletedOnboarding": true, "autoUpdates": false}
@@ -56,14 +65,38 @@ func claudeJSONKeys(claudeJSON []byte, startDir string) string {
 	}
 	var projects map[string]map[string]json.RawMessage
 	if raw, ok := in["projects"]; ok && json.Unmarshal(raw, &projects) == nil {
-		if p, ok := projects[startDir]; ok {
-			if v, ok := p["hasTrustDialogAccepted"]; ok {
-				out["projects"] = map[string]any{startDir: map[string]json.RawMessage{"hasTrustDialogAccepted": v}}
+		entry := map[string]json.RawMessage{}
+		if trustedAbove(projects, startDir) {
+			entry["hasTrustDialogAccepted"] = json.RawMessage("true")
+		} else if v, ok := projects[startDir]["hasTrustDialogAccepted"]; ok {
+			entry["hasTrustDialogAccepted"] = v
+		}
+		for _, k := range []string{"hasClaudeMdExternalIncludesApproved", "hasClaudeMdExternalIncludesWarningShown"} {
+			for _, dir := range []string{startDir, mainDir} {
+				if v := projects[dir][k]; dir != "" && string(v) == "true" {
+					entry[k] = v
+				}
 			}
+		}
+		if len(entry) > 0 {
+			out["projects"] = map[string]any{startDir: entry}
 		}
 	}
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+func trustedAbove(projects map[string]map[string]json.RawMessage, dir string) bool {
+	for {
+		if string(projects[dir]["hasTrustDialogAccepted"]) == "true" {
+			return true
+		}
+		up := filepath.Dir(dir)
+		if up == dir {
+			return false
+		}
+		dir = up
+	}
 }
 
 func splitArgs(line string) ([]string, error) {

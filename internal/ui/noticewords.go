@@ -21,7 +21,25 @@ import (
 
 const copiedFor = 2 * time.Second
 
+func (u *UI) copiedWords(at, now time.Time) string {
+	if !at.IsZero() && now.Sub(at) < copiedFor {
+		u.WakeAt(at.Add(copiedFor))
+		return "Copied"
+	}
+	return "Copy"
+}
+
 func (u *UI) noticeWords(n core.Notice, label, shown, all string, face font.Font, size unit.Sp) layout.Widget {
+	return u.noticeWordsBy(n, label, "", shown, all, face, size, windowview.NoticeBodyLines)
+}
+
+const noticeSaidLines = 6
+
+func (u *UI) noticeSaid(n core.Notice, label, by, line string) layout.Widget {
+	return u.noticeWordsBy(n, label, by, line, line, theme.FontMono, theme.TextSizeMono, noticeSaidLines)
+}
+
+func (u *UI) noticeWordsBy(n core.Notice, label, by, shown, all string, face font.Font, size unit.Sp, lines int) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		b := u.noticeButtons(n.ID)
 		id := string(n.ID)
@@ -43,13 +61,19 @@ func (u *UI) noticeWords(n core.Notice, label, shown, all string, face font.Font
 		}
 		if !b.WordsOpen {
 			l := u.Label(face, size, theme.TextDim, shown)
-			l.MaxLines = windowview.NoticeBodyLines
+			l.MaxLines = lines
+			if by != "" {
+				l = u.SaidLine(shown, lines)
+			}
 			var cut bool
 			words := kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 				dims, c := labelCut(gtx, l)
 				cut = c
 				return dims
 			})
+			if by != "" {
+				words = u.SaidBy(by, words)
+			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(words),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -61,6 +85,12 @@ func (u *UI) noticeWords(n core.Notice, label, shown, all string, face font.Font
 			)
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if by == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Bottom: 4}.Layout(gtx, u.SaidLabel(by).Layout)
+			}),
 			layout.Rigid(kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 				return u.noticeWordsBox(gtx, n, b, shown, face, size)
 			})),

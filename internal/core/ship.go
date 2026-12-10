@@ -43,12 +43,14 @@ type PullCheck struct {
 	Verdict   PullVerdict `json:"verdict"`
 	Files     []string    `json:"files,omitempty"`
 	Why       string      `json:"why,omitempty"`
+	Git       string      `json:"git,omitempty"`
 	Onto      string      `json:"onto,omitempty"`
 	ByBento   bool        `json:"by_bento,omitempty"`
 	InTab     string      `json:"in_tab,omitempty"`
 	DuringRun bool        `json:"during_run,omitempty"`
 	Told      bool        `json:"told,omitempty"`
 	Heard     bool        `json:"heard,omitempty"`
+	Since     time.Time   `json:"since,omitzero"`
 }
 
 func (a *applier) pullAfterRun(c ShipPullAfterRun) error {
@@ -294,7 +296,7 @@ const (
 	FactMoved      FactKind = "moved"
 	FactOverwrite  FactKind = "overwrite"
 	FactOthersPR   FactKind = "someone_elses_pr"
-	FactHost       FactKind = "host"
+	FactRemEnv     FactKind = "host"
 	FactPRForHead  FactKind = "pr_for_head"
 	FactBypass     FactKind = "bypass"
 	FactDraftPR    FactKind = "draft"
@@ -602,7 +604,7 @@ func PullMyselfCommand(t PushTarget) string {
 
 type ShipPullTabEnded struct{ CardID ID }
 
-func PullResolvePrompt(it ApprovalItem) string {
+func PullResolvePrompt(it ApprovalItem, word string) string {
 	if it.Step == nil || it.Step.Pull == nil {
 		return ""
 	}
@@ -612,8 +614,9 @@ func PullResolvePrompt(it ApprovalItem) string {
 		n += 1 + len(c.Brings)
 	}
 	return fmt.Sprintf("%s has %d %s this branch lacks, and git expects conflicts with the work here in %s. "+
-		"Rebase onto %s (commit the uncommitted changes first, or git rebase --autostash), resolve the conflicts, run what checks the change, then propose it again on your card.",
-		t, n, plural(n, "commit"), strings.Join(it.Step.Pull.Files, ", "), t)
+		"Rebase onto %s here and resolve them yourself: update_worktree won't do this rebase (its update brings the base, and where that conflicts it stages %q, a new %s tab). "+
+		"git rebase %s doesn't stop before a file git ignores would be written over: read git status --ignored first. Commit the uncommitted changes first. Resolve the conflicts, run what checks the change, then propose it again on your card.",
+		t, n, plural(n, "commit"), strings.Join(it.Step.Pull.Files, ", "), t, "Fix conflicts in "+it.Step.Target.Branch+" with "+word, word, t)
 }
 
 type ShipRunMoved struct {
@@ -1078,7 +1081,7 @@ func (a *applier) applyShip(cmd Command) error {
 		}
 		if j := card.itemByRef(RefPull); j >= 0 && card.Items[j].Step != nil {
 			pst := *card.Items[j].Step
-			pc := PullCheck{Verdict: PullChecking}
+			pc := PullCheck{Verdict: PullChecking, Since: a.now}
 			if pst.Pull != nil {
 				pc.ByBento = pst.Pull.ByBento
 			}

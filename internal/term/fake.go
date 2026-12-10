@@ -301,7 +301,11 @@ func (f *Fake) privateMode(nums string, on bool) {
 	}
 }
 
-func (f *Fake) Modes() Modes { return f.modes }
+func (f *Fake) Modes() Modes {
+	m := f.modes
+	m.BracketedPaste = f.bracketedPaste
+	return m
+}
 
 func (f *Fake) kittyFlags(push bool, n int) {
 	if push {
@@ -626,6 +630,12 @@ func (f *Fake) Paste(text string) error {
 
 func (f *Fake) Close() error { return nil }
 
+var functionKeys = map[key.Name]string{
+	key.NameF1: "\x1bOP", key.NameF2: "\x1bOQ", key.NameF3: "\x1bOR", key.NameF4: "\x1bOS",
+	key.NameF5: "\x1b[15~", key.NameF6: "\x1b[17~", key.NameF7: "\x1b[18~", key.NameF8: "\x1b[19~",
+	key.NameF9: "\x1b[20~", key.NameF10: "\x1b[21~", key.NameF11: "\x1b[23~", key.NameF12: "\x1b[24~",
+}
+
 func LegacyEncode(ev key.Event, text string) []byte {
 	if ev.State != key.Press {
 		return nil
@@ -661,6 +671,9 @@ func LegacyEncode(ev key.Event, text string) []byte {
 	case key.NameSpace:
 		seq = " "
 	default:
+		if f, ok := functionKeys[ev.Name]; ok && ev.Modifiers == 0 {
+			return []byte(f)
+		}
 		if ev.Modifiers.Contain(key.ModSuper) || ev.Modifiers.Contain(key.ModCommand) {
 			return nil
 		}

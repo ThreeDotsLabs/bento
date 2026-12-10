@@ -14,6 +14,9 @@ const (
 	RunParamLanguage = "language"
 	RunParamPath     = "path"
 	RunParamWhen     = "when"
+	RunParamIn       = "in"
+	RunParamAlso     = "also"
+	RunParamDanger   = "danger"
 )
 
 const (
@@ -24,13 +27,18 @@ const (
 	RunWhatGit     = "git"
 	RunWhatServer  = "language_server"
 	RunWhatBento   = "bento"
+	RunWhatCommand = "command"
 )
 
-var RunWhats = []string{RunWhatRun, RunWhatStop, RunWhatCompose, RunWhatAgain, RunWhatGit, RunWhatServer, RunWhatBento}
+var RunWhats = []string{RunWhatRun, RunWhatStop, RunWhatCompose, RunWhatAgain, RunWhatGit, RunWhatServer, RunWhatBento, RunWhatCommand}
 
 const (
 	RunAfterTurns = "turn_end"
 	RunNow        = "now"
 )
+
+func IsCommand(it ApprovalItem) bool {
+	return it.Kind == KindRunOnMac && it.Param(RunParamWhat) == RunWhatCommand
+}
 
 const AsYouOnTheMac = "on your Mac, as you, outside every sandbox"

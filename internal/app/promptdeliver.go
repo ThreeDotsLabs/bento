@@ -43,28 +43,50 @@ func (a *App) asTheAgentReads(s *session, images []core.PromptImage) []core.Prom
 	return out
 }
 
-func (a *App) typeWithImages(s *session, ag core.Agent, item core.OutboxItem, text string) {
-	s.typingImages = true
+func (a *App) typeItem(s *session, ag core.Agent, item core.OutboxItem, text string) {
+	s.typing = true
+	wait := a.awaitPromptHook(s, ag, text, atPrompt(ag))
+	run := s.run
 	a.background(func() {
 		images := a.asTheAgentReads(s, item.Images)
-		got, err := s.run.Prompt(context.Background(), agents.Prompt{Text: text, Images: images})
-		missed := got.MissedImages
-		a.post(func() {
-			s.typingImages = false
-			if a.sessions[ag.PaneID] != s {
+		got, err := run.Prompt(context.Background(), agents.Prompt{Text: text, Images: images})
+		typed := a.now()
+		settle := func() {
+			s.typing = false
+			if a.sessions.get(ag.PaneID) != s {
 				return
 			}
 			now := a.now()
 			if err != nil {
-				s.codexFailed = item.ID
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to " + agentName(ag), Body: err.Error() + ". The message remains in the outbox; check the tab before sending it again."}})
+				a.promptNotTyped(s, wait)
+				if len(item.Images) > 0 {
+					s.codexFailed = item.ID
+				}
+				a.apply(now, core.AddNotice{Notice: sendFailedNotice("Could not send to "+agentName(ag), ag, err, sendFailedThen(item))})
 				return
 			}
-			a.imagesUnsure(now, s, ag, missed, images)
+			a.imagesUnsure(now, s, ag, got.MissedImages, images)
+			a.promptTyped(s, wait, typed)
 			a.Notify.Hurry(now, ag.ID)
 			a.apply(now, core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
-		})
+			a.deliverOutbox(now, ag.ID)
+		}
+		s.typedResult.Store(&settle)
+		a.post(func() { a.settleTyped(s) })
 	})
+}
+
+func (a *App) settleTyped(s *session) {
+	if f := s.typedResult.Swap(nil); f != nil {
+		(*f)()
+	}
+}
+
+func sendFailedThen(item core.OutboxItem) string {
+	if len(item.Images) > 0 {
+		return "The message remains in the outbox; check the tab before sending it again."
+	}
+	return "The message remains in the outbox."
 }
 
 func imagesNamed(ns []int) string {
@@ -102,7 +124,7 @@ func (a *App) imagesUnsure(now time.Time, s *session, ag core.Agent, missed []in
 }
 
 func (a *App) checkImagesTaken(now time.Time, ev agent.Event) {
-	s := a.sessions[ev.PaneID]
+	s := a.sessions.get(ev.PaneID)
 	if s == nil || s.imagesUnsure == nil || ev.Hook != agent.HookUserPromptSubmit || ev.AgentID != "" {
 		return
 	}
@@ -119,7 +141,7 @@ func (a *App) checkImagesTaken(now time.Time, ev agent.Event) {
 }
 
 func (a *App) tickImagesUnsure(now time.Time) {
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		u := s.imagesUnsure
 		if u == nil || now.Before(u.until) {
 			continue

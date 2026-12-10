@@ -28,12 +28,8 @@ func (s *State) UsageForecast(account ID, limitKey string) (Forecast, bool) {
 }
 
 func (s *State) forecastUsage(at time.Time) {
-	terminal := TerminalAccountID(AgentClaude)
-	s.UsageRecord.forecast(terminal, s.Usage.Snapshot.Limits, at)
 	for id, m := range s.AccountUsage {
-		if id != terminal {
-			s.UsageRecord.forecast(id, m.Limits, at)
-		}
+		s.UsageRecord.forecast(id, m.Limits, at)
 	}
 }
 
@@ -68,7 +64,7 @@ func (r *UsageRecord) outlookOf(account ID, lim UsageLimit) usageOutlook {
 	}
 	var before []window
 	take := func(row UsageRecordRow) {
-		if row.Kind != UsageReadingRow || row.Account != string(account) || row.LimitKey != lim.Key() || row.ResetsAt.IsZero() {
+		if row.Kind != UsageReadingRow || row.Account != string(account) || !sameLimitKey(row.LimitKey, lim.Key()) || row.ResetsAt.IsZero() {
 			return
 		}
 		if sameCycle(row.ResetsAt, lim.ResetsAt) {
@@ -104,6 +100,18 @@ func (r *UsageRecord) outlookOf(account ID, lim UsageLimit) usageOutlook {
 	return o
 }
 
+func sameLimitKey(a, b string) bool {
+	canon := func(k string) string {
+		if k == "weekly_scoped:"+fableWeek {
+			return "weekly_scoped"
+		}
+		return k
+	}
+	return canon(a) == canon(b)
+}
+
+const usageRecordDropSlack = 2
+
 func recordedWeek(readings []UsageRecordRow, resetsAt time.Time, length time.Duration) (ForecastWeek, bool) {
 	var week ForecastWeek
 	if len(readings) == 0 {
@@ -117,6 +125,9 @@ func recordedWeek(readings []UsageRecordRow, resetsAt time.Time, length time.Dur
 	}
 	used := 0.0
 	for _, row := range readings {
+		if row.Percent < used-usageRecordDropSlack {
+			return week, false
+		}
 		if row.Percent <= used {
 			continue
 		}

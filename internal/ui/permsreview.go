@@ -78,6 +78,11 @@ func (u *UI) PermsReviewBlock(gtx layout.Context, f *settingsview.SpaceMCPForm, 
 	if at := strings.Index(id, "@"); at >= 0 {
 		prefix += id[at:]
 	}
+	if written {
+		u.RadioChoices(gtx, &r.Scope, kit.ArrowMoves, string(core.MCPForTask), string(core.MCPNever))
+	} else {
+		u.RadioChoices(gtx, &r.Scope, kit.ArrowMoves, string(core.MCPForSpace), string(core.MCPForTask), string(core.MCPNever))
+	}
 	children := []layout.FlexChild{
 		kit.Vspace(theme.PadSmall),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

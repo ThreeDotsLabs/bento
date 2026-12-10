@@ -2,12 +2,14 @@ package ui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -25,7 +27,49 @@ type updateView struct {
 	source         UpdateSource
 	button, cancel widget.Clickable
 	lastError      string
+	recovered      selfupdate.Note
 	restart        func()
+	readyVersion   func() (core.MacVersionSaid, error)
+	ready          *readyAnswer
+	checking       bool
+}
+
+type readyAnswer struct {
+	done chan struct{}
+	said core.MacVersionSaid
+	err  error
+}
+
+func (u *UI) SetUpdateReadyVersion(read func() (core.MacVersionSaid, error)) {
+	u.updates.readyVersion = read
+}
+
+func (u *UI) askReadyVersion() {
+	v := &u.updates
+	if v.readyVersion == nil || v.ready != nil {
+		return
+	}
+	r := &readyAnswer{done: make(chan struct{})}
+	v.ready = r
+	read := v.readyVersion
+	crash.Go("reading the ready build's version", func() {
+		defer close(r.done)
+		r.said, r.err = read()
+	})
+}
+
+func (u *UI) readyMacVersion() (said core.MacVersionSaid, ok, in bool) {
+	v := &u.updates
+	u.askReadyVersion()
+	if v.ready == nil {
+		return core.MacVersionSaid{}, false, true
+	}
+	select {
+	case <-v.ready.done:
+		return v.ready.said, v.ready.err == nil, true
+	default:
+		return core.MacVersionSaid{}, false, false
+	}
 }
 
 func (u *UI) SetUpdates(source UpdateSource) { u.updates.source = source }
@@ -38,15 +82,37 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	s := v.source.Snapshot()
+	if !s.Ready {
+		v.ready, v.checking = nil, false
+	}
 	if s.Error != "" && s.Error != v.lastError {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "App update failed", Body: s.Error}})
+		u.sink.Push(core.AddNotice{Notice: updateFailed(s)})
 	}
 	v.lastError = s.Error
+	if s.Recovered != (selfupdate.Note{}) && s.Recovered != v.recovered {
+		v.recovered = s.Recovered
+		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: s.Recovered.Title, Body: s.Recovered.Body}})
+	}
 	var w layout.Widget
 	switch {
 	case s.Busy:
 		w = func(gtx layout.Context) layout.Dimensions { return u.updateProgress(gtx, s) }
+	case s.Ready && v.checking:
+		if _, _, in := u.readyMacVersion(); in {
+			v.checking = false
+			u.RestartToUpdate()
+		}
+		w = func(gtx layout.Context) layout.Dimensions {
+			return u.Area("btn:app-update", func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(u.Spinner(theme.TextDim)),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.TextDim, "Checking the update…").Layout),
+				)
+			})(gtx)
+		}
 	case s.Ready:
+		u.askReadyVersion()
 		if v.button.Clicked(gtx) {
 			u.RestartToUpdate()
 		}
@@ -74,7 +140,18 @@ func (u *UI) updateButton(gtx layout.Context) layout.Dimensions {
 	default:
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Right: theme.PadSmall}.Layout(gtx, w)
+	pad := capsulePad
+	if s.Busy || s.Ready && v.checking {
+		pad = 12
+	}
+	return layout.Inset{Right: barGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return capsuleGround(gtx, pad, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(layout.Spacer{Height: capsuleHeight - 2*capsulePad}.Layout),
+				layout.Rigid(w),
+			)
+		})
+	})
 }
 
 func (u *UI) updateProgress(gtx layout.Context, s selfupdate.Status) layout.Dimensions {
@@ -126,22 +203,87 @@ func (u *UI) RestartToUpdate() {
 	}
 	var rows []uiview.ConfirmRow
 	now := time.Now()
-	for _, ag := range u.state.Agents {
-		if ag.Status != core.Working {
-			continue
-		}
+	for _, ag := range u.state.CutByRestart() {
 		rows = append(rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: u.brokenAgentName(ag), Name: u.brokenAgentPlace(ag), What: u.ActivityText(ag, now), Prose: true})
 	}
-	if len(rows) == 0 {
+	cut := len(rows)
+	said, known, in := u.readyMacVersion()
+	if !in {
+		v.checking = true
+		return
+	}
+	var e core.UpdateEffect
+	if known {
+		e = u.state.UpdateEffectOf("", core.MacVersion, said.Version, said.Changes, true)
+	}
+	if cut == 0 && len(e.Panes) == 0 {
 		v.restart()
 		return
 	}
-	u.OpenConfirm(uiview.ConfirmSpec{
+	spec := uiview.ConfirmSpec{
 		Title:   "Restart to update?",
-		Message: restartCost(len(rows)),
+		Message: restartCost(cut, u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs()),
 		Rows:    rows,
 		Action:  "Restart",
 		Safe:    true,
 		Do:      v.restart,
-	})
+	}
+	if len(e.Panes) > 0 {
+		spec.Message, spec.Action = restartsAfterWords(said.App, cut, u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs(), e), "Restart to Update"
+		w := u.rollingWords(core.RollingView{Waiting: e.Panes})
+		if e.AtOnce {
+			spec.Safe, spec.Plain = false, true
+			spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "restart-at-once", Kind: "Restart at once", Name: strings.Join(w.WhoAll(), " · "), Prose: true})
+		} else {
+			keep := w.WhoAll()
+			spec.Rows = append(spec.Rows,
+				uiview.ConfirmRow{Id: "keep-working", Kind: "Keep working", Name: strings.Join(keep, " · "), Prose: true},
+				uiview.ConfirmRow{Id: "then-restart", Kind: "Then restart", Name: w.ThenRestart(), Prose: true})
+		}
+	}
+	u.OpenConfirm(spec)
+}
+
+func restartsAfterWords(app string, cut, kept, remote int, e core.UpdateEffect) string {
+	name := "The new bento"
+	if app != "" {
+		name = "bento " + app
+	}
+	head := name + " is ready."
+	if cut > 0 {
+		head += " " + restartCost(cut, kept, remote)
+	}
+	if e.AtOnce {
+		return head + " " + core.RestartAllWords("bento's helper keeps", e.Agents(), e.Shells(), e.Ends())
+	}
+	then := e.Sentence("Restarting", "on this Mac")
+	if cut > 0 {
+		then = "Then" + strings.TrimPrefix(then, "Restarting keeps everything working; then")
+	}
+	return head + " " + then
+}
+
+func updateFailed(s selfupdate.Status) core.Notice {
+	head, rest, _ := strings.Cut(strings.TrimSpace(s.Error), "\n")
+	again := "Retry Update"
+	if s.Build {
+		again = "Retry Build"
+	}
+	again += " in the title bar tries again."
+	body := strings.TrimSuffix(head, ".") + ". " + again
+	if i := strings.Index(head, " said: "); i >= 0 {
+		if j := strings.LastIndex(head[:i], ". "); j >= 0 {
+			body = head[:j+1] + " " + again + " " + head[j+2:]
+		}
+	}
+	n := core.Notice{Title: "App update failed", Body: body}
+	out := s.Output
+	if rest = strings.TrimLeft(rest, "\n"); out == "" && rest != "" {
+		out = rest + "\n"
+	}
+	n.Failure = &core.FeedbackFailure{Kind: core.FailureUpdate, Sentence: head, Output: out}
+	if out != "" {
+		n.Progress = &core.NoticeProgress{Output: out, Opened: true}
+	}
+	return n
 }

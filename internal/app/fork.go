@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) forkRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
-	for _, k := range []string{core.TabParamDir, core.TabParamCommand, core.TabParamAgent, core.TabParamSandbox} {
+	for _, k := range []string{core.TabParamDir, core.TabParamCommand, core.TabParamAgent, core.TabParamSandbox, core.TabParamInSandbox} {
 		if p[k] != "" {
 			return row, fmt.Errorf("%s is for a new agent or a shell, not a fork: a fork runs the agent it copies", k)
 		}
@@ -24,7 +24,7 @@ func (a *App) forkRow(sc toolScope, row core.ApprovalItem, p map[string]string) 
 	if w := strings.TrimSpace(p[core.TabParamWorktree]); w != "" && w != string(wt.ID) && w != wt.Branch && w != wt.DisplayName() {
 		return row, fmt.Errorf("a fork opens in its agent's worktree, %s: leave worktree out", wt.DisplayName())
 	}
-	if why := a.State.ForkRefused(ag.PaneID); why != "" {
+	if why := a.State.ForkRefused(ag.PaneID, a.now()); why != "" {
 		return row, errors.New(why)
 	}
 	kind := cmp.Or(pane.AgentRan, core.AgentKindOfName(ag.Name))
@@ -68,7 +68,7 @@ func (a *App) executeFork(now time.Time, it core.ApprovalItem, done rowDone) {
 		return
 	}
 	if _, waits := a.continues[pane]; waits {
-		done.onErr(errors.New(cmp.Or(a.State.ForkRefusedFor(pane, card.ID, it.ID), "one already waits for this turn")))
+		done.onErr(errors.New(cmp.Or(a.State.ForkRefusedFor(pane, card.ID, it.ID, a.now()), "one already waits for this turn")))
 		return
 	}
 	pc := core.PendingContinue{Fork: true, Open: it.Param("open") == "true", CardID: card.ID, RowID: it.ID}

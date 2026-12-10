@@ -9,6 +9,7 @@ import (
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/claudesignin"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/defaultapp"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
@@ -26,7 +27,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/trash"
-	"github.com/ThreeDotsLabs/bento/internal/usage"
 	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
 
@@ -34,7 +34,6 @@ var macFiles files.FS = files.OS{}
 
 func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.World {
 	root := filepath.Dir(statePath)
-	claudeUsage := usage.New(macFiles, agent.ResolveClaude(macFiles))
 	wd := app.World{
 		Root:     root,
 		Git:      git.New(macFiles),
@@ -47,32 +46,43 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 			}
 			return term.Start(emu, opts)
 		},
-		NewEmulator:         newEmulator,
-		MemoryPressure:      perf.MemoryPressure,
-		KeepAwake:           core.KeepAwakeFor(perf.TotalMemory()),
-		StartCodex:          agent.StartCodexBackend,
-		StartController:     agent.StartProviderController,
-		ListOpencodeModels:  agent.ListOpencodeModels,
-		OldHookFiles:        oldHookFiles(),
-		TypedHelper:         typedHelper(),
-		Player:              notify.NewSystemPlayer(macFiles),
-		Toaster:             notify.NewSystemToaster(),
-		NotifyLog:           notify.NewLog(macFiles, notify.DefaultLogPath(macFiles)),
-		PushLog:             app.NewPushLog(macFiles, app.DefaultPushLogPath(macFiles)),
-		RemoveLog:           app.NewLineLog(macFiles, app.DefaultRemoveLogPath(macFiles)),
-		OutputDir:           app.DefaultOutputDir(macFiles),
-		CommandLog:          app.NewLineLog(macFiles, app.DefaultCommandLogPath(macFiles)),
-		ReuseDir:            gitcmd.ReuseDir(),
-		DockBadge:           appicon.Badge,
-		DockBounce:          appicon.Bounce,
-		Usage:               claudeUsage,
-		AccountUsage:        claudeUsage,
-		HistoryDir:          filepath.Join(root, "history"),
-		ShellIntegrationDir: filepath.Join(root, "shell-integration"),
-		ScratchDir:          filepath.Join(root, "scratches"),
-		LSPDir:              filepath.Join(root, "lsp"),
-		BuildsFile:          filepath.Join(root, "image-builds.json"),
-		GoodFilesDir:        filepath.Join(root, "space-files"),
+		NewEmulator:               newEmulator,
+		MemoryPressure:            perf.MemoryPressure,
+		KeepAwake:                 core.KeepAwakeFor(perf.TotalMemory()),
+		StartCodex:                agent.StartCodexBackend,
+		StartController:           agent.StartProviderController,
+		ListOpencodeModels:        agent.ListOpencodeModels,
+		ExportOpencodeCredentials: agent.ExportOpencodeCredentials,
+		OldHookFiles:              oldHookFiles(),
+		TypedHelper:               typedHelper(),
+		Player:                    notify.NewSystemPlayer(macFiles),
+		Toaster:                   notify.NewSystemToaster(macFiles),
+		NotifyLog:                 notify.NewLog(macFiles, notify.DefaultLogPath(macFiles)),
+		PushLog:                   app.NewPushLog(macFiles, app.DefaultPushLogPath(macFiles)),
+		RemoveLog:                 app.NewRemoveLog(macFiles, app.DefaultRemoveLogPath(macFiles)),
+		MoveLog:                   app.NewLineLog(macFiles, app.DefaultMoveLogPath(macFiles)),
+		DeliveryLog:               app.NewLineLog(macFiles, app.DefaultDeliveryLogPath(macFiles)),
+		LauncherLog:               app.NewLineLog(macFiles, app.DefaultLauncherLogPath(macFiles)),
+		BlockLog:                  app.NewLineLog(macFiles, app.DefaultBlockLogPath(macFiles)),
+		LinkLog:                   app.NewLineLog(macFiles, app.DefaultLinkLogPath(macFiles)),
+		ClickLog:                  app.NewLineLog(macFiles, app.DefaultClickLogPath(macFiles)),
+		OutputDir:                 app.DefaultOutputDir(macFiles),
+		CommandLog:                app.NewLineLog(macFiles, app.DefaultCommandLogPath(macFiles)),
+		StateLog:                  app.NewLineLog(macFiles, app.DefaultStateLogPath(macFiles)),
+		ReuseDir:                  gitcmd.ReuseDir(),
+		DockBadge:                 appicon.Badge,
+		DockBounce:                appicon.Bounce,
+		ClaudeSignIns: claudesignin.Reader{
+			Program: func() string { return agent.ResolveClaude(macFiles) },
+			Environ: macFiles.Environ,
+		},
+		HistoryDir:             filepath.Join(root, "history"),
+		ShellIntegrationDir:    filepath.Join(root, "shell-integration"),
+		ScratchDir:             filepath.Join(root, "scratches"),
+		LSPDir:                 filepath.Join(root, "lsp"),
+		RemEnvConversationsDir: filepath.Join(root, "remote-environment-conversations"),
+		BuildsFile:             filepath.Join(root, "image-builds.json"),
+		GoodFilesDir:           filepath.Join(root, "space-files"),
 		NewWatcher: func(roots []string) (fswatch.Source, error) {
 			return fswatch.New(macFiles, roots, fswatch.Options{})
 		},
@@ -82,16 +92,18 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		FileManager:          desktop.fileManager(),
 		ShowInFinder:         showInFinder,
 		NotificationSettings: openNotificationSettings,
+		LocalNetworkSettings: openLocalNetworkSettings,
 		Trash:                trash.System{},
 		DrawDiagram: func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error) {
 			return mermaid.Render(ctx, src, mermaid.Options{Dark: dark, Scale: scale})
 		},
 		ConciergeDir:   filepath.Join(root, "concierge"),
-		PluginDir:      filepath.Join(root, "claude-plugin"),
 		ManagedMCPPath: agent.ManagedMCPPath,
 		AdoptEnv:       adoptShellEnv,
+		TaskShell:      app.MacTaskShell,
+		Helper:         helperLink(root, statePath),
 	}
-	native, ok := notify.NewNativeToaster(wd.Toaster, func(id string) {
+	native, ok := notify.NewNativeToaster(macFiles, wd.Toaster, func(id string) {
 		select {
 		case clicks <- id:
 		default:
@@ -102,10 +114,20 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 	if ok {
 		wd.Toaster = native
 	}
+	wd.OpenAgent = func(id string) {
+		select {
+		case clicks <- id:
+		default:
+		}
+		w.Perform(system.ActionRaise)
+		w.Invalidate()
+	}
 	wd.UsageRecord = usagerec.NewLog(macFiles, filepath.Join(root, usagerec.FileName))
 	wd.Accounts.CodexHomes = filepath.Join(root, "codex-homes")
 	wd.Accounts.CADir = filepath.Join(root, "agents-ca")
 	wd.Accounts.SignInDir = filepath.Join(root, "sign-in")
+	wd.Accounts.ClaudeHomes = filepath.Join(root, "claude-homes")
+	wd.Accounts.ClaudeSessions = filepath.Join(root, "claude-sessions")
 	wd.Accounts.ForgetKeychain = func(service string) error { return app.ForgetKeychainItem(wd.Programs, service) }
 	wd.Accounts.APILog = app.NewLineLog(macFiles, app.DefaultAPILogPath(macFiles))
 	passed := outside.NewIDLog(macFiles, filepath.Join(root, outside.IDsFileName))

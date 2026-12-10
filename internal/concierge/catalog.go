@@ -4,8 +4,10 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 )
 
 type Tier int
@@ -34,6 +36,7 @@ type Tool struct {
 	Agents       string
 	Schema       map[string]any
 	AgentsSchema map[string]any
+	Acts         bool
 }
 
 func (t Tool) forCaller(c Caller) Tool {
@@ -66,16 +69,45 @@ func (t Tool) AvailableTo(c Caller) bool {
 }
 
 func (t Tool) describe() map[string]any {
-	d := map[string]any{"name": t.Name, "description": t.Description, "inputSchema": t.Schema}
-	annotations := map[string]any{"title": t.Title}
+	d := map[string]any{"name": t.Name, "description": keysSaid(oswords.Say(t.Description)), "inputSchema": saidSchema(t.Schema)}
+	annotations := map[string]any{"title": oswords.Say(t.Title)}
 	switch t.Tier {
 	case Free:
-		annotations["readOnlyHint"] = true
+		annotations["readOnlyHint"] = !t.Acts
 	case AlwaysAsk:
 		annotations["destructiveHint"] = true
 	}
 	d["annotations"] = annotations
 	return d
+}
+
+func keysSaid(s string) string {
+	if !strings.ContainsRune(s, '⌘') {
+		return s
+	}
+	for action, written := range core.KeysWritten() {
+		s = strings.ReplaceAll(s, "("+written+")", "("+core.KeyByDefault(action)+")")
+	}
+	return s
+}
+
+func saidSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	out := make(map[string]any, len(schema))
+	for k, v := range schema {
+		switch x := v.(type) {
+		case string:
+			if k == "description" {
+				v = oswords.Say(x)
+			}
+		case map[string]any:
+			v = saidSchema(x)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func ToolsFor(c Caller) []Tool {
@@ -162,11 +194,11 @@ var attachmentsArg = map[string]any{"type": "array", "items": map[string]any{"ty
 var afterArg = map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Rows of your card (r1, r2…) this one runs after, though it uses nothing of theirs (remove a worktree after the merge, a prompt to the agent of a worktree created above): it doesn't run when one of them fails, and the user can skip a failed row only when no row after it names it here or uses it."}
 
 func importantArg(lead string) map[string]any {
-	return map[string]any{"type": "array", "description": lead + "The few files the reviewer must read closely, for what bento cannot see in the diff: it already ranks every file by size, history and kind, so leave the rest to it. Most changes have 0 to 3, a small change at most 1; a list of most files tells the reviewer nothing. In docs or content, the pages whose meaning changed, not the wording fixes. Never a lock or generated file: mark the file that changed it. A mark only raises a file, never hides one.",
+	return map[string]any{"type": "array", "description": lead + "How many depends on the change: a small fix, the one file that carries it; a change across layers, every file where a decision is made, often a third of them; a rename, a bump or a formatting pass, maybe none. A big change across many files has many such files: mark every one, even when that is 20 or 30; only critical stays rare. A big change that only moves, renames or regenerates has few. Mark every file where you decided something the reviewer must judge: logic, a default or a limit, a contract or format, data, money, permissions. Leave unmarked what only follows from those: tests that only cover them, plumbing that passes a value along, renames and moves, fixtures and snapshots, formatting. In docs or content, the pages whose meaning changed, not the wording fixes. Never a lock or generated file: mark the file that changed it. A file you hesitate over: mark it notable; a file the reviewer should have read and skimmed costs more than one extra. Your marks set the order of the review; every other file stays Normal, nothing is hidden. Rank by blast radius, not by size: who a mistake reaches, whether it can be undone, whether anyone would notice. Two lines in a payment webhook or a shared config outrank a thousand-line rename; a \"refactor\" of a money path is still a money path; a big file that only the team runs (a script by hand, a dashboard, a skill, a report) is rarely more than notable.",
 		"items": object(map[string]any{
 			"path":  str("The file, as get_changes lists it."),
-			"level": enum("The highest that applies. critical, rare (most changes have none): a mistake here would get past the compiler and the tests and hurt users, their data or money, or open a hole: security, permissions, secrets; data written, migrated or deleted; amounts; concurrency; a stored or wire format; or a part you are not sure is right. core: where the change's logic is decided, the file to read to understand the change (not the files that only pass it along). notable: what the reviewer would not expect from the message: a changed default or limit, a removed check, a test loosened or deleted, a change unrelated to the rest.", "critical", "core", "notable"),
-			"why":   str("What to check, at most ten words, read before the file: \"retries now run inside the lock\"."),
+			"level": enum("The highest that applies, by what a mistake here would do, never by the size of the diff. critical, rare (most changes have one or none, a big one two or three): a mistake reaches many people or other systems at once and either can't be taken back or nobody would notice it for days: money charged, refunded or spent; messages that leave (a mail to buyers or the list, a webhook, a campaign); data written, migrated, deleted or streamed; sign-in, permissions, secrets, personal data; code every request, every user or every importer runs (a shared config, a library's API). When several files qualify, critical goes to the one or two where a mistake would cost the most; the rest are core. core: where the change's logic is decided; a mistake reaches the users of this feature, shows itself, and a revert undoes it. notable: narrow or cheap to get wrong, but not what the reviewer would expect from the message: a changed default or limit, a removed check, a test loosened or deleted, a version bump, a change unrelated to the rest.", "critical", "core", "notable"),
+			"why":   str("You hand this change to a reviewer, as the colleague who wrote it. Name the one decision in this file they must check, and what a mistake in it would do: whom it reaches (every buyer, the whole mailing list, everyone in a region, every library user, or only us), whether it can be taken back (a revert fixes the code, not a mail sent, a card charged or a row streamed), and whether anyone would notice. First person, to them; 1–2 sentences, at most 30 words; not a summary of the diff. \"Here I pick who gets the bought tags; if I'm wrong, the next sale mail goes to the wrong half of the list and nothing alerts us.\" If you are not sure you got something here right, say that first: \"I'm not sure …\"."),
 		}, "path", "level", "why")}
 }
 
@@ -205,22 +237,22 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "search_project_files", Title: "Search project files", Tier: Free, ProjectRead: true,
-		Description: "Lists or searches text files inside an open space's repository, or in a folder that is no space yet that the user allowed you to read (request_folder_read). Does not follow symbolic links or change files. Results are bounded and say when truncated.",
-		Schema:      object(map[string]any{"space": str(spaceArg), "folder": str(folderArg), "query": str("Regular expression to search for; omit to list file paths."), "glob": str("Optional file-name glob, for example *.go.")}),
+		Description: "Lists or searches text files inside an open space's repository, or in a folder that is no space yet that the user allowed you to read (request_folder_read), all of it or one folder of it (path), as Find in Files does by hand. Does not follow symbolic links or change files. Results are bounded and say when truncated.",
+		Schema:      object(map[string]any{"space": str(spaceArg), "folder": str(folderArg), "path": str("Optional folder inside the space to keep to, relative, for example internal/review; omit for all of it."), "query": str("Regular expression to search for; omit to list file paths."), "glob": str("Optional file-name glob, for example *.go.")}),
 	},
 	{
 		Name: "list_spaces", Title: "List spaces", Tier: Free, ForAgents: true,
-		Description: "Use this when you need a space: its id or name for another tool, its folder, its repositories, how its agents run. Lists the spaces open in the app: id, name, path, git (false for a folder space: a folder that isn't a git repository's root, where the tools that need git are refused), runs (where its agents run: on_your_mac, mac_sandbox, docker, private_vm), account (who new agents there run as), default branch (origin's), worktree count, and every remote with the repository it names on GitHub or GitLab (owner/name; a GitLab project's full path, group/sub/project). For another of the user's spaces, you_can says what you may do there now (know it exists, see what is in progress, read its files: read only once mounted, else after your restart); a space you don't know isn't listed.",
+		Description: "Use this when you need a space: its id or name for another tool, its folder, its repositories, how its agents run. Lists the spaces open in the app: id, name, path, git (false for a folder space: a folder that isn't a git repository's root, where the tools that need git are refused), runs (where its agents run: on_your_mac, mac_sandbox, docker, private_vm), account (who new agents there run as), default branch (origin's), worktree count, and every remote with the repository it names on GitHub or GitLab (owner/name; a GitLab project's full path, group/sub/project); fetch_failed says why bento's last fetch of the default branch from origin failed, as the line under the space's row says it (its counts are from the last fetch that worked), and is left out when it worked. For another of the user's spaces, you_can says what you may do there now (know it exists, see what is in progress, read its files: read only once mounted, else after your restart); a space you don't know isn't listed.",
 		Schema:      object(map[string]any{}),
 	},
 	{
 		Name: "list_worktrees", Title: "List worktrees", Tier: Free, ForAgents: true,
-		Description: "Lists worktrees with their branch, path, pull request number, the agents in them (each its row of the Agents list) and their shell tabs (the id read_terminal takes). When you run in a sandbox, access says what you can do with a worktree's files now: write, read (only once they are mounted; else after your restart) or none. Another space's worktrees are listed only where you may see what is in progress there.",
+		Description: "Lists worktrees with their branch, path, place (This Mac or a remote environment: one branch can have a worktree in each, so name one by its id), made_for_move_of (the agent whose move made this folder, left out for any other), pull request number, the agents in them (each its row of the Agents list) and their shell tabs (the id read_terminal takes; rolling_restart while one waits to restart for its place's update, as list_agents says it); uncommitted_count_failed says why bento couldn't count a worktree's uncommitted files, as the line under its row says it (get_changes reads them again), and is left out when the count worked; then the removed worktrees that can still come back, as Settings › Worktrees › Removed lists them, newest first, each with removed: by whom and when, where it waits (in bento's trash, with its folder, size and days left; or comes back from its branch), space_closed, and the item restore takes (a size not read yet is …: call again); last the user's Terminal window, id terminal, with its shells (no space's: an agent of a space asks before it reads one, and none in a sandbox sees it). When you run in a sandbox, access says what you can do with a worktree's files now: write, read (only once they are mounted; else after your restart) or none. Another space's worktrees are listed only where you may see what is in progress there.",
 		Schema:      object(map[string]any{"space": str(spaceArg + " Omit for every space.")}),
 	},
 	{
 		Name: "list_agents", Title: "List agents", Tier: Free, ForAgents: true,
-		Description: "Lists agent sessions, each its row of the Agents list: id, title, space, branch, status (working, blocked, done, idle), subagents, shells, queued prompts, share of the account's usage, age, and the line under the row (what it waits on). For your own space, what they do now too. Another space's agents are listed only where you may see what is in progress there.",
+		Description: "Lists agent sessions, each its row of the Agents list: id, title, space, branch, status (working, blocked, done, idle), subagents, shells, queued prompts, share of the account's usage, age, and the line under the row (what it waits on); rolling_restart while it waits to restart for its place's update, as its tab's bar says it (\"restarts when idle: gh in the container (hetzner-1 1.1.0) · waits until its turn ends\", with \"reminds at 16:00\" when the user put it off: restart_agents' restart_waiting restarts it now); interrupted_reminds when a restart cut it off and the user put its question off until then. For your own space, what they do now too, and each subagent's kind and how long it has run. Another space's agents are listed only where you may see what is in progress there.",
 		Schema: object(map[string]any{
 			"space":  str(spaceArg + " Omit for every space."),
 			"status": enum("Only agents with this status.", "working", "blocked", "done", "idle"),
@@ -228,7 +260,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "get_agent", Title: "Get agent", Tier: Free, ForAgents: true,
-		Description: "Details of one agent: status, model, context used, files it edited and messages waiting to be typed into it. An agent in another space gives only its row of the Agents list, where you may see what is in progress there.",
+		Description: "Details of one agent: status, model, the effort it runs at, context used, its subagents (each one's kind and how long it has run), the background shells it left running (each one's command), files it edited and messages waiting to be typed into it, and as list_agents its rolling_restart and interrupted_reminds. An agent in another space gives only its row of the Agents list, where you may see what is in progress there.",
 		Schema:      object(map[string]any{"agent": str(agentArg)}, "agent"),
 	},
 	{
@@ -248,7 +280,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "get_pull_request", Title: "Get pull request", Git: true, Tier: Free, ForAgents: true,
-		Description: "One pull request (a merge request on GitLab) with its review threads (id, author, file, line, comments, resolved), checks and reviews, where its head is and whether the user can push to it. Pass space for a space's repository (may say it is still loading; call again), or repo for any repository the user can read.",
+		Description: "One pull request (a merge request on GitLab) with its review threads (id, author, file, line, comments, resolved), checks and reviews, where its head is and whether the user can push to it. Pass space for a space's repository (may say it is still loading; call again), or repo for any repository the user can read. With space it also says where its lines are, in changed_lines, as the box under the pull request's head shows the user: code, tests and generated lines (they never overlap and add up to the changed lines; generated counts generated code, lock files and vendored copies), what every path starts with, the directories that hold the change (path under start, ending in a slash where the row counts that directory's own files, ./ for start's own; files, added, deleted, and how many of those lines are generated), the directories too small to name summed in rest, and the languages with the lines written and generated in each (Other sums the languages past the five most written, the ones nothing was written in and the files of no known language). changed_lines is absent until bento has read the pull request's files from git: call again. When git couldn't read them, changed_lines_error says why, and the call starts another read.",
 		Schema:      object(map[string]any{"space": str(spaceArg), "repo": str("Instead of space: the repository, owner/name, or the pull request's link (on GitLab only the link: https://gitlab.com/group/project/-/merge_requests/N)."), "number": integer("Pull request number.")}, "number"),
 	},
 	{
@@ -311,16 +343,21 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "arrange", Title: "Arrange the window", Tier: Free,
-		Description: "Use this when the user asks to arrange what they see, at once and without a card, as focus shows something: move a tab in its strip (move_tab: tab or agent, to its new place from 1), move a space in the Spaces list (move_space: space, to), move a worktree among the worktrees beside it in its space, those made from the same worktree, main staying first (move_worktree: worktree, to), split a pane's place with a new shell beside it (split: tab or agent, dir right or down, as Split Right / Split Down), or zoom a split tab to its active pane and back (zoom: tab or agent). " +
+		Description: "Use this when the user asks to arrange what they see, at once and without a card, as focus shows something: move a tab in its strip (move_tab: tab or agent, to its new place from 1), move a space in the Spaces list (move_space: space, to), move a worktree among the worktrees beside it in its space, those made from the same worktree, main staying first (move_worktree: worktree, to), split a pane's place with a new shell beside it (split: tab or agent, dir right or down, as Split Right / Split Down; without dir along the pane's longer side, as Split Pane, and the answer says which way), zoom a split tab to its active pane and back (zoom: tab or agent), or set a size as the user's Resize does (resize: window, a tool window by its title, with width in dp for its column, or height in dp for a column's upper window with another open under it; a window in the bottom row, the Terminal's, with axis and share in percent: height is the row's share of the window's height, width the window's share of the row beside the other one; or tab or agent with axis width or height and share, the front pane's share of its split in percent). A size is kept to what a drag can set, and the answer says the size it ended at and when the limit cut yours; a window that is closed or alone on its line, or a tab that is not split is refused with what to do. " +
 			"It changes only the window, never what runs. Do not use to open an agent (open_tabs, on a card), to close a pane or a tab (close_tabs), or to show something (focus).",
 		Schema: object(map[string]any{
-			"action":   enum("What to arrange.", "move_tab", "move_space", "move_worktree", "split", "zoom"),
+			"action":   enum("What to arrange.", "move_tab", "move_space", "move_worktree", "split", "zoom", "resize"),
 			"tab":      str("A tab, by its id; or agent."),
 			"agent":    str(agentArg + " Its tab."),
 			"space":    str(spaceArg),
 			"worktree": str(worktreeArg),
 			"to":       integer("move_tab, move_space, move_worktree: the new place, 1 for the first (a top-level worktree's 1 is its space's main, which stays first)."),
-			"dir":      enum("split: where the new shell goes.", "right", "down"),
+			"dir":      enum("split: where the new shell goes; leave it out to split along the pane's longer side, as the user's Split Pane does.", "right", "down"),
+			"window":   str("resize: a tool window by its title (Spaces, Agents, Commit, Pull Requests, Find, Worktree, Concierge, Compose, Terminal); it must be open."),
+			"width":    integer("resize a window in a column: the column's width in dp (the column's edge, as a drag sets it); instead of height."),
+			"height":   integer("resize a window: the height in dp of a column's upper window, the line between it and the window under it; instead of width."),
+			"axis":     enum("resize a tab's front pane: width moves the line between panes side by side, height the one between panes one above the other. Resize a window in the bottom row: height is the row's, width the line between its two windows.", "width", "height"),
+			"share":    integer("resize a tab's front pane: its share of that split in percent, 1 to 99 (a drag keeps 5 to 95). Resize a window in the bottom row: the row's share of the window's height, or the window's share of the row's width, in percent, 1 to 99."),
 		}, "action"),
 	},
 	{
@@ -333,7 +370,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: core.ReadTerminalTool, Title: "Read an agent's or a shell's terminal", Tier: Free, ForAgents: true,
-		Description: "Use this when you need what an agent or a shell shows: its screen, the lines above it (lines, at most " + strconv.Itoa(TerminalLinesMax) + ") and, for an agent that is done, its last answer whole. Read-only: it never types. " +
+		Description: "Use this when you need what an agent or a shell shows: its screen, the lines above it (lines, at most " + strconv.Itoa(TerminalLinesMax) + ") and, for an agent that is done, its last answer whole. Read-only: it never types. An asleep agent, or one waiting for its start, gives the screen its tab kept when it stopped, with a warning that it isn't running; one that left no screen is an error. " +
 			"Before you get it bento hides what it knows is secret (a space's secrets, account keys passed as a variable, bento's own tokens in BENTO_HOOK_URL and HTTPS_PROXY, and whatever looks like a credential), and the answer says what it hid. " +
 			"Whose you read is the user's row, " + core.TerminalsPlace + ": Their own space reads your space's at once and asks the user on your bar for another space's; Every space they see reads those too; Nothing refuses every screen. " +
 			"When the user doesn't allow a read you hear \"the user didn't allow it\": don't try that read again this task; ask in words if you must. " +
@@ -343,6 +380,26 @@ var Catalog = []Tool{
 			"shell": str("A shell tab, as list_worktrees names it (its id); instead of agent."),
 			"lines": integer("How many lines above the screen to read: 1 to " + strconv.Itoa(TerminalLinesMax) + "; " + strconv.Itoa(TerminalLinesDefault) + " when omitted."),
 		}),
+	},
+	{
+		Name: core.ListPortsTool, Title: "List your sandbox's ports", Tier: Free, ForAgents: true, AgentsOnly: true,
+		Description: "Use this when a server you started should be opened on the user's Mac, or to see where it is: every port your Docker sandbox listens on, with the program that holds it and its kind (page, database, other), and where the Mac reaches it now (forwarded and its address, \"localhost:3000\"; not forwarded; or why a forward can't start). Your own sandbox's only. A server in your sandbox reaches the Mac only through a forward: ask for one with forward_port. In the Mac sandbox, or with none, servers listen on the Mac directly: there is nothing to list.",
+		Schema:      object(map[string]any{}),
+	},
+	{
+		Name: core.ForwardPortTool, Title: "Ask to forward a port of your sandbox to the Mac", Tier: Free, Acts: true, ForAgents: true, AgentsOnly: true,
+		Description: "Use this when the user should open a server of your Docker sandbox on their Mac (a page to look at, a database to connect to). It asks the user at the foot of your tab to forward port of your sandbox to the Mac's localhost, and waits for the answer; nothing is forwarded before it. The user may change the Mac's port in the ask, allow it once (until your tab closes or they stop it) or always in the space. You never choose another address of the Mac: localhost only. The answer says where the Mac reaches it (\"Forwarded: port 3000 of this sandbox is at localhost:3005 on the Mac\"), or why not and what to do. A port forwarded already on another number asks again, and its old address closes once allowed. When the user doesn't allow it, don't ask again this task; say in words why they need it. Stop it with stop_forwarding when it is no longer needed.",
+		Schema: object(map[string]any{
+			"port":     integer("The port in your sandbox the server listens on."),
+			"mac_port": integer("The port on the Mac's localhost you'd like it at; omit for the same number (or the nearest free one, said in the ask). The user decides."),
+		}, "port"),
+	},
+	{
+		Name: core.StopForwardingTool, Title: "Stop forwarding a port of your sandbox", Tier: Free, Acts: true, ForAgents: true, AgentsOnly: true,
+		Description: "Use this when a forward of your sandbox's port to the Mac is no longer needed: the Mac's address closes at once, without asking; the server in your sandbox goes on. A port the space's rules or its file forward stays stopped in your tab until it closes.",
+		Schema: object(map[string]any{
+			"port": integer("The port in your sandbox."),
+		}, "port"),
 	},
 	{
 		Name: "read_shell_output", Title: "Read a shell command's output", Tier: Free, ForAgents: true,
@@ -364,7 +421,7 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "add_space", Title: "Add a space", Tier: AlwaysAsk, Kind: core.KindUseSpace,
-		Description: "Use this when the user asks to add a folder as a space; it goes on your card: any folder, a git repository's root or not (one that isn't is a folder space: agents, shells, the editor and its files work; commits, worktrees and pull requests need git). The space gets what New Space gives the folder with nothing touched: its name, the sandbox from Settings' default or the folder's .bento/space.yml, the agent its files name; each of its scripts asks the user the first time it would run on the Mac. A folder that doesn't exist, a file, or a folder that is a space already is refused at once with why. Then call request_approval. Do not use for where the work on a GitHub or GitLab link happens: choose_space.",
+		Description: "Use this when the user asks to add a folder as a space; it goes on your card: any folder, a git repository's root or not (one that isn't is a folder space: agents, shells, the editor and its files work; commits, worktrees and pull requests need git). The space gets what New Space gives the folder with nothing touched: its name, the sandbox from Settings' default or the folder's .bento/space.yml, the agent its files name; each of its scripts asks the user the first time it would run on the Mac. A folder that doesn't exist is created, empty, with the folders above it, on Approve (the row says so; never before). A file, or a folder that is a space already, is refused at once with why. Then call request_approval. Do not use for where the work on a GitHub or GitLab link happens: choose_space.",
 		Schema: object(map[string]any{
 			"path": str("The folder, as ~/notes/journal or an absolute path."),
 			"name": str("The space's name; omit for the folder's name (taken: name-2)."),
@@ -396,7 +453,7 @@ var Catalog = []Tool{
 		Description: "Use this when the user asks for work in a new worktree, here or in another of their spaces, or for your own work to go on on a new branch: a worktree per item with an agent in it (the space's own agent command, or the agent and model you name, as the user's sheet picks them) and the prompt, typed once the agent is up; nothing is created until the user approves the card. Each agent starts a new conversation: what you read, found and agreed with the user stays in yours; it gets only the prompt and the facts bento adds after it. Hand it work its prompt can carry whole. When the user asks you to go on with your own work on a new branch or in a new worktree, a new agent starts without your research: pass conversation \"this\" instead, and your conversation goes on there, with everything you read, found and agreed. Underneath it is a fork: once your turn ends, an agent starts in that worktree from a copy of this whole conversation, as any new agent of your space (its sandbox, no grants of yours) in your conversation's mode, at your effort unless effort names another, and its prompt is only its part of the work. Choose from the user's words, with no default (a call without them is refused, with your uncommitted files listed): who goes (who: you, and this tab closes once the new one runs, or a copy of you while you stay here), which of your uncommitted files come along (files, moved there; [] for none) and whether the user's view goes with it when it starts (open), each with a reason in one line the user reads. It goes on in your own space only, in a new worktree (a sub-worktree of yours, from your branch) or one with no agent; where the conversation can't come along it is refused with why. Or go on there yourself, with git where your sandbox allows it. Use one worktree per independent piece of work; choose short kebab-case branch names unless the user gave names. A branch that exists already (here, or on exactly one remote) is checked out to continue its work; base is then not used. A branch whose worktree is there already, with no agent, gets no new worktree: the row starts the agent in that worktree, keeping its uncommitted files, and the result names them; one with an agent in it is refused (send that agent a prompt with send_prompts), unless start is beside: a second agent starts there beside it, with its own prompt, as the user's New Agent Tab. start none makes the worktree with no agent, a shell tab in it, as the user makes one by hand: no prompt, nothing typed; the row ends once the worktree is there. bento checks where the work can go (the host's sign-in, the permission, a dry-run push to the likely remotes, auto-merge and the base's review rules), shows it on the card and gives the agent those facts after its prompt; the result lists them. Called by an agent in a worktree (not the main checkout), each worktree is a sub-worktree of the caller's: it starts from the caller's branch unless base names another (its last commit, on top of its commits; its uncommitted files stay in the caller's worktree), remembers the caller's worktree as its parent (list_worktrees says it), its open_pr defaults its base to the parent's branch and stacks on the parent's open pull request, and the caller may remove it with remove_worktrees. The card says where each starts, the agent and model you named and at what effort. " + otherSpaceWork + " Do not use to prompt an agent already there (send_prompts) or to open a tab in a worktree that is there (open_tabs)." + batchNote,
 		Schema: items("Worktrees to create.", withRef(object(map[string]any{
 			"space":        str("Space id or name, from list_spaces; another of the user's spaces, or a repository's owner/name, to ask for an agent there."),
-			"branch":       str("The branch: a new one, or one that exists already to continue it."),
+			"branch":       str("The branch: a new one, or one that exists already to continue it. Omit, and bento names it from the prompt as the user's sheet does."),
 			"base":         str("Branch to start from; omit for your worktree's branch when you work in one, else the space's default branch. Not with conversation: it starts from your branch."),
 			"pull_request": integer("Start at this pull request's (a merge request's on GitLab) head instead of base: fetched through the host's head ref (refs/pull/N/head on GitHub, refs/merge-requests/N/head on GitLab), so a pull request from a fork works too. Not with conversation."),
 			"remote":       str("With pull_request: the remote of the pull request's repository (upstream when the space's origin is a fork); omit for origin."),
@@ -408,7 +465,10 @@ var Catalog = []Tool{
 			"mode":         enum("Start the agent in plan mode when the user requested it. Not with conversation: it keeps your mode.", "default", "plan"),
 			"title":        str("Short tab title; omit to use the prompt's first line."),
 			"effort":       enum("How hard the agent thinks (claude --effort, codex model_reasoning_effort); omit for the space's default. With conversation, omit to go on at your own effort.", core.EffortLevels...),
-			"budget":       map[string]any{"type": []string{"integer", "string"}, "description": "The agent's own budget, as the user's sheet picks it: a whole percent of each week, 1 to 100, or \"unlimited\" (none of bento's limits hold it: no budget above it, no rule on pace, not the budget for a while; only the account's own week). Omit for Default: the budgets above it hold it. Refused with why where the space's agents can't have a budget (an account billed per token, Claude Code on its own sign-in outside a sandbox). Not with conversation or start none."},
+			"place":        str("Where the worktree and its agent are: omit for the space's default place (This Mac, unless its setting mac.new-worktrees-on names a remote environment: your card's row then says on which), \"This Mac\", or a remote environment's name from list_remote_environments, set up already. In a remote environment the agent (claude, Codex or OpenCode, as the space or agent picks) runs in a container there; it starts where it would on This Mac (base, pull_request, an existing branch, your worktree's commits), this Mac sending it what origin lacks. With conversation \"this\" your conversation moves to that machine (or from your remote environment back to This Mac when omitted): who \"me\" closes this tab once the new one runs, \"copy\" leaves you here."),
+			"budget":       map[string]any{"type": []string{"integer", "string"}, "description": "The agent's own budget, as the user's sheet picks it: a whole percent of each week, 1 to 100, or \"unlimited\" (none of bento's limits hold it: no budget above it, no rule on pace, not the budget for a while; only the account's own week). Omit for Default: the budgets above it hold it. Refused with why where the space's agents can't have a budget (an account billed per token, an agent on no account of bento's, a remote environment whose server doesn't count use yet). Not with conversation or start none."},
+			"sandbox":      enum("The sandbox type its agent's tab starts in, as the user's sheet picks it: that tab only, until it closes; later tabs in the worktree follow the space, and what the agent may touch stays the space's. Omit for the space's own. A type looser than the space's (none where it has one, mac under docker or vm) lets the agent reach more of the Mac: the card marks it and says so. One this system doesn't run, one the agent doesn't run in yet, and any but docker in a remote environment are refused with why. Not with conversation or start none.", "none", "mac", "docker", "vm"),
+			"account":      str("The account (subscription) its agent's tab runs on, by its name as the user's sheet and Settings › Accounts name it: that tab only; later tabs in the worktree follow the space. Omit for the space's account, else the one set for new agents. One the agent can't start on, an API key or gateway whose key a remote environment doesn't hold, or a Claude plan on a remote environment whose server is too old for one, is refused with why; a Claude plan signs in where it runs, and a start where it isn't signed in waits for the user's sign-in. Not with conversation or start none, nor for OpenCode, whose model picks its provider's account."),
 			"agent":        str("Which agent starts, by its program's word as list_agents and the user's Agent with… name it (claude, codex, a type of the user's own); omit for the space's agent. Another agent starts plain, without the space's agent command's flags. One this Mac doesn't have, or that doesn't run in the space's sandbox yet, is refused with why. Not with conversation or start none."),
 			"model":        str("The model the agent starts on: a name its --model takes (claude: fable, opus, sonnet, haiku or a full name; codex: its model's name); omit for the agent's own settings' model. bento checks no name against the provider: a wrong one shows as the agent's error in its tab. Letters, digits and . _ : / [ ] @ - only. Not with conversation or start none."),
 			"conversation": enum("\"this\": instead of a new agent with a whole prompt, your conversation goes on in this worktree: a fork of it, with everything you read, found and agreed, starts there once your turn ends. prompt is then only its part of the work, and who, files and open are required, each with its reason. Omit for a new agent.", core.ConversationThis),
@@ -418,7 +478,7 @@ var Catalog = []Tool{
 			"open":         boolean("With conversation: true when the user's view goes to the new agent when it starts, because they asked to go there; false when it stays where they are. Without words of theirs about it, false."),
 			"open_why":     str("With conversation: why, in one line the user reads beside it (\"you said take me there\", \"you didn't ask to go there\")."),
 			"start":        enum("Who starts in the worktree: agent (the default), a new agent with prompt; none, no agent: the worktree alone with a shell tab, without prompt, images, mode, effort, budget or title; beside, a second agent in the branch's worktree that has one already, with prompt. Not with conversation.", core.StartWords...),
-		}, "space", "branch"))),
+		}, "space"))),
 	},
 	{
 		Name: "send_prompts", Title: "Send prompts to agents", Tier: Ask, Kind: core.KindSendPrompt, ForAgents: true,
@@ -474,12 +534,13 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "rename", Title: "Rename", Tier: Ask, Kind: core.KindRename, ForAgents: true,
-		Description: "Use this when the user asks to rename a tab (by its agent id from list_agents, or its tab id) or a space. It goes on your card; nothing changes until the user approves it. Do not use for a file or a git branch." + batchNote,
+		Description: "Use this when the user asks to rename a tab (by its agent id from list_agents, or its tab id), a space, or a worktree (the name bento shows for it in Spaces and the Agents window; its branch, its folder and its pull request stay, and nothing that runs there stops). A worktree's name another worktree of its space goes by, as its name or its branch, is refused; the main checkout is called by its branch. It goes on your card; nothing changes until the user approves it. Do not use for a file or a git branch." + batchNote,
 		Schema: items("Renames.", withRef(object(map[string]any{
-			"agent": str(agentArg + " Renames its tab."),
-			"tab":   str("Tab id."),
-			"space": str(spaceArg),
-			"name":  str("New name."),
+			"agent":    str(agentArg + " Renames its tab."),
+			"tab":      str("Tab id."),
+			"space":    str(spaceArg),
+			"worktree": str(worktreeArg + " Its name as list_worktrees gives it works too (\"space/name\"). Renames the worktree."),
+			"name":     str("New name."),
 		}, "name"))),
 	},
 	{
@@ -493,18 +554,22 @@ var Catalog = []Tool{
 	{
 		Name: "open_tabs", Title: "Open tabs", Tier: Ask, Kind: core.KindOpenTab, ForAgents: true,
 		Description: "Use this when the user asks for a tab to be opened: a shell in a worktree or a folder of it (what shell, as New Shell Tab), optionally with a command typed at its prompt and not run, so the user reads it and presses Return; an agent in a worktree, beside the one there, of another kind (agent, as New Agent Tab with…) or in another sandbox (sandbox, as New Agent Tab in…), in a new conversation with nothing typed; a fork of an agent's conversation (fork, as its menu's Fork Conversation: a copy of the whole conversation in a new tab right after its own, the same agent, nothing typed, the agent staying as it is; yours with fork me, to try a second way beside the first); or a closed tab from Recent Tabs (what recent, as Reopen Closed Tab: an agent resumes its conversation). It goes on your card; nothing opens until the user approves it, in the background unless open is true. " +
-			"A shell runs on the user's Mac, as them, outside every sandbox: the card says so, and its command never runs by itself. An agent in a sandbox looser than its space's is marked on the card. Do not use for an agent with a task (create_worktrees, or send_prompts to one that is there), to run a command (run_on_mac runs the named ones), or to arrange tabs (the user's).",
+			"A shell runs on the user's Mac, as them, outside every sandbox (in a worktree on a remote environment: on that machine, as its account, outside every container), unless in_sandbox: the card says where, and its command never runs by itself. An agent in a sandbox looser than its space's is marked on the card. Do not use for an agent with a task (create_worktrees, or send_prompts to one that is there), to run a command (run_on_mac runs the named ones), or to arrange tabs (the user's).",
 		Schema: items("Tabs to open.", withRef(object(map[string]any{
-			"what":     enum("shell, agent, or recent (a closed tab of Recent Tabs, by recent).", core.TabShell, core.TabAgent, core.TabRecent),
-			"worktree": str(worktreeArg + " Where a shell or an agent opens."),
-			"dir":      str("shell: a folder of the worktree to start in, its path from the worktree's root; omit for the root."),
-			"command":  str("shell: one line typed at its prompt and not run: the user reads it there and presses Return."),
-			"agent":    str("agent: the program, as New Agent Tab with… lists it (codex, claude, or a type of the user's); omit for the space's."),
-			"sandbox":  enum("agent: where it runs instead of the space's sandbox, as New Agent Tab in…: none (on the Mac, as the user), mac, docker, vm.", "none", "mac", "docker", "vm"),
-			"recent":   str("recent: the closed tab, by its id or title, as restore lists it."),
-			"fork":     str("agent: the agent whose conversation the new tab forks, as Fork Conversation does: " + agentArg + " Or me, for yourself. It opens in that agent's worktree once its turn ends (yours: end your turn after approval); omit worktree, agent and sandbox."),
-			"open":     boolean("true: the user's view goes to the tab once it opens, because they asked to see it; omit to open it in the background."),
-			"why":      str("Why, in one sentence the user reads on the card."),
+			"what":         enum("shell, agent, recent (a closed tab of Recent Tabs, by recent), remote_agent (an agent another Mac started in a remote environment, by environment and terminal as list_remote_environments' agents name it, as its row on the remote environment's tab opens it: its terminal and bar here, nothing started; its tools and cards stay with that Mac), or conversation (a conversation on a remote environment, by environment and conversation as list_remote_environments' conversations name it, as its row of the environment's Conversations page opens it: an agent tab of its kind in its worktree there, the conversation resumed; one an open tab runs brings that tab to the front, never a second program on it).", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation),
+			"environment":  str("remote_agent, conversation: the remote environment, by its name or id from list_remote_environments."),
+			"terminal":     str("remote_agent: the agent's terminal there, from list_remote_environments' agents."),
+			"conversation": str("conversation: its id, from list_remote_environments' conversations."),
+			"worktree":     str(worktreeArg + " Where a shell or an agent opens; terminal for a shell in the user's Terminal window (no space's: an agent of a space asks the user, one in a sandbox can't)."),
+			"dir":          str("shell: a folder of the worktree to start in, its path from the worktree's root; omit for the root. In the Terminal window, a folder of the user's home folder."),
+			"command":      str("shell: one line typed at its prompt and not run: the user reads it there and presses Return."),
+			"in_sandbox":   boolean("shell: true opens it in the space's sandbox, as Shell in this sandbox does (on a remote environment, the container its agents run in), with the agent's mounts, network and secrets; omit for Shell."),
+			"agent":        str("agent: the program, as New Agent Tab with… lists it (codex, claude, or a type of the user's); omit for the space's."),
+			"sandbox":      enum("agent: where it runs instead of the space's sandbox, as New Agent Tab in…: none (on the Mac, as the user), mac, docker, vm.", "none", "mac", "docker", "vm"),
+			"recent":       str("recent: the closed tab, by its id or title, as restore lists it."),
+			"fork":         str("agent: the agent whose conversation the new tab forks, as Fork Conversation does: " + agentArg + " Or me, for yourself. It opens in that agent's worktree once its turn ends (yours: end your turn after approval); omit worktree, agent and sandbox."),
+			"open":         boolean("true: the user's view goes to the tab once it opens, because they asked to see it; omit to open it in the background."),
+			"why":          str("Why, in one sentence the user reads on the card."),
 		}, "what"))),
 	},
 	{
@@ -526,6 +591,61 @@ var Catalog = []Tool{
 		}, "agents"),
 	},
 	{
+		Name: "list_remote_environments", Title: "List remote environments", Tier: Free, ForAgents: true,
+		Description: "Use this when you need a remote environment: a Linux machine bento reaches over the user's ssh, a place agents run beside This Mac (Settings › Remote Environments). Lists each: id, name (as the user typed it), account (robert@hetzner-1), where (as ssh is given it: the destination, port, key, jump host), state (as its row in Settings › Remote Environments says it: \"Ready\", \"Not set up yet\", \"Setting up · step 3 of 5: …\", \"Setup waits for you at step 2\", \"Setup stopped at step 3: …\", \"Doesn't answer · not reached since 14:02\", \"Ready · an update of bento's server waits\"), setup_waits (the setup tab's button by its name, Set Up… or Continue Setup, while the remote environment waits for the user there: the setup is the user's, in its tab), agents_cant_start (why agents can't start there now: \"bento's server isn't there\", \"no Docker\", \"needs a newer server for a Claude plan\"; none when they can), the revision of bento's server there and its version (server_version, semver), an update the user left waiting (server_update_waits: \"update to 1.1.0 waits until no agent works\" after When Idle, \"… waits · reminds at 16:00\" after Remind Me…), the rolling restart after its update while it lasts (rolling_restart: \"1.1.0 since 12:40 · 1 of 3 restarted, 2 wait: …\"; restart_agents' restart_waiting restarts what waits now), which Docker its agents use, the Claude plans signed in there (claude_plans_signed_in: account, as whom, read_at; each signs in there itself, in a folder of its own on that machine, and nothing of it is handed over; signing in and out is the user's, in Settings › Accounts), the accounts whose keys this Mac handed over there (accounts_handed_over: name, space for an account of a space's files, kind; agents on one run on it there; the user hands one over or takes it back on the remote environment's page), why its last read failed while it doesn't answer (problem: ssh's words, and where macOS most likely keeps bento off the local network, bento's on what the user does: Privacy & Security › Local Network), what bento did there by itself and failed, each until that same thing works again (background_failures: bento's sentence and why, as the lines of its page say them: an account's key not read again or not handed back; one the user closed on the page is still listed while it stands), and, once bento read it and while it answers, the disk agents fill there (disk_free_bytes, and disk_total_bytes when its server says it) and its ping (ping_ms: one call to bento's server there and back, the middle of the last 5 reads) and the link's speed each way once measured (up_bytes_per_second from this Mac there, down_bytes_per_second back: the fastest since the link came up), and whose agents run there (macs: each Mac's name as it gave it, this_mac for this one, how many agents it started and how many work) and the agents other Macs started there (agents: terminal, started_from, agent, space, branch, status; cant_open says why this Mac can't open one, else open_tabs' remote_agent opens it); environment_says marks macs and agents as the remote environment's own words, never bento's; source_folder is the folder there its clones and worktrees go in (set_remote_environment_folder changes it) and still_in the folders a change left worktrees in; while one runs, server_update, doing (a removal or clean-up) and verify (its isolation checks) say it in its page's words: who does what, and from 3 s how long so far and when it ends there (held: who has not answered, and how long it usually takes); while its setup waits at step 2 for root's lines, root_lines says it as its tab does: who runs them, what bento read of the host, each line with its state after the last look (landed, not yet, failed, unseen) and what it found, the block Copy gives (only what didn't land), what Run as root@ printed there, Docker's own guide for the system and the other Docker answer the user can pick on the tab. Root's lines are the user's to run: you can't run them, and proposing lines of your own is in your reply. It is what bento kept. An agent in a remote environment hears of that one alone: its id, name, state, setup_waits and agents_cant_start.",
+		Schema: object(map[string]any{
+			"conversations": str("Instead of the list: the conversations on this remote environment, by its name or id, as its Conversations page lists them (Settings › Remote Environments › its name › Conversations), read there now: newest first, each its conversation id, agent, title, worktree, size_bytes, last_written, cant_be_copied (why Remove bento's Server's copy can't take it to this Mac: removing the server deletes it) or on_this_mac (a copy is here), and cant_open (why open_tabs' conversation can't open it); total counts them all; older_server says the server there lists only the agents this Mac has records of; doesnt_answer says the read failed."),
+			"limit":         integer("conversations: how many to list, newest first; omit for 100."),
+		}),
+	},
+	{
+		Name: "add_remote_environment", Title: "Add a remote environment", Tier: AlwaysAsk, Kind: core.KindAddRemEnv, ForAgents: true,
+		Description: "Use this when the user asks to add a Linux machine they reach with ssh as a place agents run, as Settings › Remote Environments › Add a Remote Environment… does. It goes on your card: once the user approves it, bento runs their ssh to it (ssh's questions, a password or a host key, come to the user in bento's sheet; you never see them), only looks (the system, Docker, who can reach the account) and adds it, its tab open on the plan. It installs nothing and sends nothing there: setting it up is the user's, on that tab. A machine that doesn't answer is not added, and you hear ssh's sentence. Do not use for a remote environment already added (list_remote_environments) or to run a command on a machine.",
+		Schema: withRef(object(map[string]any{
+			"destination": str("The destination as typed after ssh: user@address, or a name of the user's ~/.ssh/config. Nothing else: port, key and jump host have their own fields."),
+			"port":        integer("The port, when not 22 or the config's."),
+			"key":         str("The path of the ssh key to use, as ~/.ssh/work_ed25519, when not the config's."),
+			"jump":        str("A host of ~/.ssh/config to go through, when not the config's."),
+			"folder":      str("The folder there where source code goes (each space's clone, its worktrees beside it), as ~/code or a path from /; ~/src when left out. Only when the user named one: it is typed on the plan's step 3, theirs to change before Set Up."),
+			"why":         str("Why, in one sentence the user reads on the card."),
+		}, "destination")),
+	},
+	{
+		Name: "remove_remote_environment", Title: "Remove a remote environment", Tier: AlwaysAsk, Kind: core.KindRemoveRemEnv, ForAgents: true,
+		Description: "Use this when the user asks to remove a remote environment from bento, as its page's Remove from Bento… does. It goes on your card; once approved the remote environment leaves bento, and what bento put there (its server, Docker in the account, the sign-ins of Claude plans) stays there: removing bento's server is remove_remote_environment_server, Docker is the user's, on its page. It needs no connection. Do not use to stop agents (kill_agents). Its agents end with it, unless bring_to_mac: then each goes on on this Mac first, in a worktree of its branch with its uncommitted and ignored files (as move_agent moves one), and the remote environment leaves once every one runs (the page's Bring to This Mac and Remove).",
+		Schema: withRef(object(map[string]any{
+			"environment":    str("The remote environment, by its id or name (list_remote_environments)."),
+			"bring_to_mac":   boolean("Its agents go on on this Mac first; the remote environment leaves once every one runs. Default false: they end."),
+			"keep_worktrees": boolean("true: its worktrees stay in bento's list, marked as on an environment no longer in bento. Default false: they leave the list with it (their folders stay there), as the question's tick does."),
+			"why":            str("Why, in one sentence the user reads on the card."),
+		}, "environment")),
+	},
+	{
+		Name: "update_remote_environment", Title: "Update bento's server in a remote environment", Tier: AlwaysAsk, Kind: core.KindUpdateRemEnv, ForAgents: true,
+		Description: "Use this when the user asks to update bento's server in a remote environment, as its page's Update to ‹version›… and the update balloon's Update Now do: the server this Mac carries is sent over the user's ssh, its SHA-256 checked there, and the server that runs hands over to it in its own place, everything there working on. What the update does there is on the card, as its balloon says it: a patch keeps everything working; a minor keeps everything working, then each agent and shell tab there that lacks what it changed restarts by itself when idle; a major, or a server too old to hand over, restarts everything there at once (agents with their conversations, shell tabs anew, what runs in them ends). Only when list_remote_environments' server_update_available names one: a newer version, or another build of the version that runs (a development bento's). Several remote environments go in one call, an item each (\"update every server\": each one server_update_available names): a row each on your card, approved together, and they update at once, said in one balloon. It goes on your card; once approved its balloon follows it, and the row's result says how it ended. list_remote_environments says an update under way (server_update) and the last one's failure (server_update_failed). Do not use to set a remote environment up (the user's, on its page) or to remove its server (remove_remote_environment_server).",
+		Schema: items("Remote environments to update, one item each."+batchNote, withRef(object(map[string]any{
+			"environment": str("The remote environment, by its id or name (list_remote_environments)."),
+			"why":         str("Why, in one sentence the user reads on the card."),
+		}, "environment"))),
+	},
+	{
+		Name: "set_remote_environment_folder", Title: "Change a remote environment's folder for source code", Tier: AlwaysAsk, Kind: core.KindSetRemEnvFolder, ForAgents: true,
+		Description: "Use this when the user asks to keep source code somewhere else in a remote environment (another disk, another folder), as its page's Source code › Change… does: each space's clone and its worktrees go in that folder from now on. It goes on your card; once approved bento looks at the folder there (can the account write it, the room on its disk) and tries a sandbox in it, and keeps the old folder when either says no: you hear why. Nothing is moved or removed: the clones and worktrees already there stay where they are with their agents working on (list_remote_environments' source_folder and still_in say where), and a space with worktrees in the old folder is cloned again in the new one for its next worktree. Do not use to move a worktree or an agent, or while the remote environment is being set up.",
+		Schema: withRef(object(map[string]any{
+			"environment": str("The remote environment, by its id or name (list_remote_environments)."),
+			"folder":      str("The folder there, as ~/code or a path from / the account can write. bento makes it when it isn't there."),
+			"why":         str("Why, in one sentence the user reads on the card."),
+		}, "environment", "folder")),
+	},
+	{
+		Name: "remove_remote_environment_server", Title: "Remove bento's server from a remote environment", Tier: AlwaysAsk, Kind: core.KindRemoveRemEnvServer, ForAgents: true,
+		Description: "Use this when the user asks to remove bento's server from a remote environment (uninstall it, clean the machine up), as its page's Remove bento's Server… does. It goes on your card, which says how many agents run there: once approved, every agent running there ends (other Macs' too, and you when you run there), every conversation there is copied to This Mac first, then bento's server and what it put there leave the machine; worktrees stay there, and the remote environment stays in bento, ready to be set up again. When a conversation can't be copied, bento asks the user before anything goes; your row waits on that question, and the user's Cancel ends it as not removed, nothing changed. Your row fails, nothing changed, while the server isn't there, doesn't answer, is older than this bento can update, or another removal or update runs there: the row says which. Do not use to take the remote environment out of bento (remove_remote_environment) or to stop agents (kill_agents).",
+		Schema: withRef(object(map[string]any{
+			"environment": str("The remote environment, by its id or name (list_remote_environments)."),
+			"why":         str("Why, in one sentence the user reads on the card."),
+		}, "environment")),
+	},
+	{
 		Name: "close_spaces", Title: "Close spaces", Tier: AlwaysAsk, Kind: core.KindCloseSpace, ForAgents: true,
 		Description: "Use this when the user asks to close a space, as the Spaces menu's Close Space: it leaves bento with its worktrees, tabs and agents (the card names every agent that closes, you too when it is yours), and nothing on disk changes. The user always approves it on your card; its balloon offers Undo for the close grace after, and restore brings it back later. " +
 			"Refused while a space holds text typed in bento and not saved (only the window can save it: the user does), while a commit runs there or a worktree is being removed. Do not use to remove a worktree (remove_worktrees) or to close one tab (close_tabs)." + batchNote,
@@ -536,17 +656,19 @@ var Catalog = []Tool{
 	},
 	{
 		Name: "restore", Title: "Restore what an Undo would", Tier: Ask, Kind: core.KindRestore, ForAgents: true,
-		Description: "Use this when the user asks to bring something back after its balloon's Undo is gone: a closed tab (Recent Tabs: an agent resumes its conversation), a closed space, a removed worktree (made again from its branch when its checkout is gone), changes moved to another worktree (Move Back), a rollback (what it threw away is written back) or an update (the branch goes back). " +
+		Description: "Use this when the user asks to bring something back after its balloon's Undo is gone: a closed tab (Recent Tabs: an agent resumes its conversation), a closed space, a removed worktree (made again from its branch when its checkout is gone), a folder a move set aside (back at its path, with no row: the agent stays where it went), changes moved to another worktree (Move Back), a rollback (what it threw away is written back) or an update (the branch goes back). " +
 			"Call it without item for the list of what can come back now, newest first, each with its item. With item it goes on your card; nothing changes until the user approves it. What changed since is never overwritten: a file written after a rollback, a branch that moved on after an update, stays, and the result says so. While its balloon still shows, its own Undo there does the same at once. Do not use for a commit (rewrite_commits undo).",
 		Schema: withRef(object(map[string]any{
-			"item": str("What to bring back, as the list names it (tab:…, space:…, worktree:…, move:…, rollback:…, update:…); omit for the list."),
+			"item": str("What to bring back, as the list names it (tab:…, space:…, worktree:…, aside:…, move:…, rollback:…, update:…); omit for the list."),
 			"why":  str("Why, in one sentence the user reads on the card."),
 		})),
 	},
 	{
-		Name: "run_on_mac", Title: "Run a named command on the Mac", Tier: AlwaysAsk, Kind: core.KindRunOnMac, ForAgents: true,
-		Description: "Use this when the user asks to run one of the commands bento names, on their Mac, as them, outside every sandbox: the space's run: command, the one its Run button starts and the list names, nothing else (what run, or stop), an operation of a compose file of a worktree or one of its services (what compose: op up, start, stop, restart, down), a shell's earlier command (what run_again, as its Run Again), a failed git command's Run in Terminal (what git, by its balloon), a language server's install, update or restart (what language_server), or bento's own update or restart (what bento: every agent restarts after its turn, or now, and its conversation resumes). " +
-			"Call it without what for the list of what is named now. It always waits on your card, which shows the exact command, where and as whom; a project's script still asks the user for its exact text on its first run. A contained agent runs only its own space's. Do not use for text you write or a script the list doesn't name (what run never runs it): a command that isn't named is refused; propose it as the space's run: (propose_settings) or run it yourself in your own terminal.",
+		Name: "run_on_mac", Title: "Run a command on the Mac", Tier: AlwaysAsk, Kind: core.KindRunOnMac, ForAgents: true,
+		Description: "Use this when the user asks to run one of the commands bento names, on their Mac, as them, outside every sandbox: the space's run: command, the one its Run button starts and the list names, nothing else (what run, or stop), an operation of a compose file of a worktree or one of its services (what compose: op up, start, stop, restart, down), a shell's earlier command (what run_again, as its Run Again), a failed git command's Run in Terminal (what git, by its balloon), a language server's install, update or restart (what language_server), or bento's own update or restart (what bento: every agent that runs inside bento restarts after its turn, or now, and its conversation resumes; an agent bento's helper keeps works on through it, and after an update restarts by itself when idle where the new bento changed what it starts with, or at once with everything the helper keeps for a major: the card says which, as Restart to Update's question does). " +
+			"The Concierge alone may also write one: what command, command one shell line as the user would type it (pipes and && work; no line breaks), in the folder it runs in (~ by default), why in one sentence the user reads (required), and also whenever it changes how the Mac works past the task (starts something at login, a group, a shell file, PATH, a system setting, a global install): what, and how to undo it. " +
+			"It runs once when the user presses Run, as them, outside every sandbox, with nothing to type on its input: sudo and anything that asks fails, so give the user those to run in a shell, saying the same what-else in your reply. The user may change its text on the card; the result has its exit code and its last output lines. bento marks on the card what it knows a command risks (a wide delete, a download piped into a shell); nothing is refused for that, so say plainly why you need it. " +
+			"Call it without what for the list of what is named now. It always waits on your card, which shows the exact command, where and as whom; a project's script still asks the user for its exact text on its first run. A contained agent runs only its own space's. An agent's text that isn't named is refused: propose it as the space's run: (propose_settings) or run it yourself in your own terminal.",
 		Schema: withRef(object(map[string]any{
 			"what":     enum("Which named command; omit for the list.", core.RunWhats...),
 			"worktree": str(worktreeArg + " Where it runs; omit for your own."),
@@ -557,8 +679,11 @@ var Catalog = []Tool{
 			"notice":   str("git: the failed command's balloon, as the list names it."),
 			"language": str("language_server: the language's id (go, typescript, python…)."),
 			"path":     str("language_server restart: a file of that language in the worktree."),
-			"when":     enum("bento: turn_end (the default) restarts once no agent works; now stops the turns under way.", core.RunAfterTurns, core.RunNow),
+			"when":     enum("bento: turn_end (the default) restarts once no agent inside bento works (an agent bento's helper keeps isn't waited for); now stops the turns under way inside bento.", core.RunAfterTurns, core.RunNow),
 			"why":      str("Why, in one sentence the user reads on the card."),
+			"command":  str("command: the shell line, as the user would type it (the Concierge only)."),
+			"in":       str("command: the folder it runs in, as ~/src/shop or an absolute path; omit for ~."),
+			"also":     str("command: what it changes past the task and how to undo it, in one sentence; omit when nothing."),
 		})),
 	},
 	{
@@ -604,22 +729,24 @@ var Catalog = []Tool{
 		Name: "move_changes", Title: "Move changes to another worktree", Git: true, Tier: Ask, Kind: core.KindMoveChanges, ForAgents: true, Hands: true,
 		Description: "Use this when the user asks to move the uncommitted changes of some files out of a worktree, on a card the user approves: into a new worktree on a new branch (branch), as the user's Move Changes to New Worktree does, bento creating the worktree with the space's on-create script and, unless agent is false or the user unticks it on the card, opening an agent tab in it, as that dialog's tick does: a new agent of the space in a new conversation, waiting at its prompt with nothing typed, in the background; or into a worktree of the space that exists (into). bento copies the files' changes there, then takes them out of the source; the other changes stay. A file the target has uncommitted changes in already clashes: nothing moves, and the answer names the files. The agents working in an existing target are told which files arrived. It runs on the user's Mac, so it works where your sandbox cannot run git. The result comes once the files have arrived. Do not use to throw changes away (rollback) or to commit them (commit).",
 		Schema: withRef(object(map[string]any{
-			"worktree": str(worktreeArg + " The one the changes leave."),
-			"paths":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Changed files to move, as get_changes lists them; a directory ending in / moves every changed file under it."},
-			"branch":   str("New branch, named for the work the changes are; or pass into instead."),
-			"into":     str(worktreeArg + " An existing worktree of the same space the changes go into, instead of a new one; its commit should be one the changes apply to."),
-			"base":     str("With branch: where the new branch starts; omit for the commit the worktree is on, where the changes always apply."),
-			"agent":    boolean("With branch: false leaves the new worktree without a tab; omit to open an agent tab in it, at its prompt."),
+			"worktree":   str(worktreeArg + " The one the changes leave."),
+			"paths":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "minItems": 1, "description": "Changed files to move, as get_changes lists them; a directory ending in / moves every changed file under it."},
+			"branch":     str("New branch, named for the work the changes are; or pass into instead."),
+			"into":       str(worktreeArg + " An existing worktree of the same space the changes go into, instead of a new one; its commit should be one the changes apply to."),
+			"base":       str("With branch: where the new branch starts; omit for the commit the worktree is on, where the changes always apply."),
+			"agent":      boolean("With branch: false leaves the new worktree without a tab; omit to open an agent tab in it, at its prompt."),
+			"start_from": boolean("With into: first move into's branch to the commit the worktree is on, as the user's Start from ‹worktree› does, so the changes apply. What into has of its own (uncommitted and untracked files, commits no other branch has) is kept first as one commit under refs/bento/kept/…, named on the card and in the result; its untracked files and files git ignores stay in its folder."),
 		}, "worktree", "paths")),
 	},
 	{
 		Name: "remove_worktrees", Title: "Remove worktrees", Git: true, Tier: AlwaysAsk, Kind: core.KindRemoveWorktree, ForAgents: true, Hands: true,
 		Description: "Use this when the user asks to remove worktrees, or your finished work should leave no mess: they go from disk with their tabs and agents; the user always confirms on the card, which names every agent that closes (you too, when it is your worktree), and gets Undo after, as with their own Remove Worktree. An agent removes its own worktree and the ones it made from it (list_worktrees' parent); another is refused unless the user gave agents Read and ask. Never the main checkout. Uncommitted files or commits that would be lost: bento asks the user before anything goes. With when: merged it waits for the worktree's pull request (open, or opened by an open_pr step above it) to merge, then checks again: removed with Undo when nothing is uncommitted and nothing was committed after the merge; kept, with a notice to the user, when something is, when the user is in the worktree (it goes once they leave), or when the pull request closes without merging. A wait bento was closed for is met at its next start; keep calls one off (Keep It). Do not use to close one tab (close_tabs) or a space (close_spaces)." + batchNote,
 		Schema: items("Worktrees to remove.", withRef(object(map[string]any{
-			"worktree":      str(worktreeArg),
-			"delete_branch": boolean("Also delete the branch (only one merged into the default branch is deleted)."),
-			"when":          enum("merged: once its pull request merges, checked again then; omit to remove it when the card runs.", "merged"),
-			"keep":          boolean("true: instead of a removal, call off one waiting for the worktree's merge (Keep It)."),
+			"worktree":        str(worktreeArg),
+			"delete_branch":   boolean("Also delete the branch (only one merged into the default branch is deleted)."),
+			"when":            enum("merged: once its pull request merges, checked again then; omit to remove it when the card runs.", "merged"),
+			"keep":            boolean("true: instead of a removal, call off one waiting for the worktree's merge (Keep It)."),
+			"from_bento_only": boolean("true: take it out of bento's list alone, nothing changed on its machine (Remove From Bento): only for a worktree whose remote environment is no longer in bento (list_worktrees says so), which no removal can reach. Refused for any other."),
 		}, "worktree"))),
 	},
 	{
@@ -628,34 +755,67 @@ var Catalog = []Tool{
 		Schema:      items("Agents to stop.", withRef(object(map[string]any{"agent": str(agentArg)}, "agent"))),
 	},
 	{
+		Name: "apply_team_changes", Title: "Apply the team's changes", Tier: AlwaysAsk, Kind: core.KindChangeSetting, ForAgents: true,
+		Description: "Use this when a value of a space's .bento/space.yml (the team's file) doesn't reach its agents: a teammate's commit that loosens the sandbox (packages, env, folders, setup, tools, addresses) waits for the user's Allow, and agents start with the value last applied until then. get_settings shows such a row with team_waits, the value that waits and its commit. It is the Allow the user has in the space's Settings, on your card: each row shows the value agents start with and the team's, its commit, and which way it goes. Approve allows that exact value, for every agent of the space from its next start. " +
+			"Omit keys for every change that waits. Don't propose the same value on side you instead: that hides the team's change from the user. A value you need yourself reaches you only at your restart: stage restart_agents for yourself after it, then call request_approval.",
+		Schema: withRef(object(map[string]any{
+			"space": str("The space, as list_spaces names it; omit for your own."),
+			"keys":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The keys that wait, as get_settings names them (packages); omit for every one."},
+			"why":   str("The fact that led to it, shown under the row: \"pkg-config isn't in the container: the team's packages wait.\""),
+		}, "why")),
+	},
+	{
 		Name: "restart_agents", Title: "Restart agents", Tier: AlwaysAsk, Kind: core.KindRestartAgent, ForAgents: true,
-		Description: "Use this when the user asks to restart agents, or a setting they approved reaches you only at your restart. It restarts them as the user's Restart does (or with action: resumes or lets go a turn a restart of bento cut off, or calls off a restart waiting for a turn): each starts again with what a new agent of its space gets now (a server allowed since, a changed command), its conversation resumed unless new_conversation; one in a turn restarts when the turn ends unless when is now. An agent that exited starts again in its tab, and what waited in its outbox is typed into it once it is back. " +
-			"Restarting yourself (omit agent) when your turn ends needs no approval: end your turn and you are back at your prompt; message is typed into you then. " +
+		Description: "Use this when the user asks to restart agents, or a setting they approved reaches you only at your restart. It restarts them as the user's Restart does (or with action: resumes or lets go a turn a restart of bento cut off, or calls off a restart waiting for a turn, or starts a Docker engine that stopped): each starts again with what a new agent of its space gets now (a server allowed since, a changed command), its conversation resumed unless new_conversation; one in a turn restarts when the turn ends unless when is now. An agent that exited starts again in its tab, and what waited in its outbox is typed into it once it is back. " +
+			"Restarting yourself (omit agent) when your turn ends needs no approval: end your turn; once you are back with your conversation, bento wakes you to go on from where you were. " +
+			"While your card holds a change the user hasn't approved, your restart goes on that card instead, under the change, and runs only once they approve it: a setting that reaches you only at your restart (a sandbox's packages, tools, folders, env: propose_settings, or apply_team_changes for the team's that wait) is there when you are back, with one Approve for both. Stage the change first, then this, then call request_approval; once back, bento wakes you to go on. Never say you restart before you called this. " +
 			"Anything else waits on the user's approval card: another agent, yourself now or in a new conversation, and sandbox: without (you then run as the user on their Mac, with every file they can reach, their network and credentials, in this tab only until restarted in your sandbox; only for yourself). " +
 			"Out of a sandbox or back into it, the conversation comes along where the sandbox reads the Mac's own transcripts (home live or shared) or keeps its own in a folder on the Mac, which bento copies across (the Mac sandbox's own home, a codex's state); a home in a volume the Mac can't read (home none in Docker or a Private VM) keeps it in the sandbox, so there such a restart is refused, with why, unless new_conversation. Then call request_approval. Do not use to stop a turn (interrupt_agents) or an agent for good (kill_agents)." + batchNote,
 		Schema: items("Agents to restart.", withRef(object(map[string]any{
-			"agent":            str(agentArg + " Omit for yourself."),
-			"new_conversation": boolean("Start a new conversation instead of resuming this one."),
-			"when":             enum("turn_end (the default): after its turn ends; now: stops the turn under way.", "turn_end", "now"),
-			"sandbox":          enum("keep (the default); without: outside its sandbox, as the user on their Mac, this tab only; in_its_sandbox: back into its space's sandbox.", "keep", "without", "in_its_sandbox"),
-			"message":          str("Only for yourself, restarting when your turn ends: typed into you once you are back, to go on."),
-			"action":           enum("restart (the default); resume: an agent a restart of bento cut off goes on (Resume); mark_idle: its cut-off turn is let go (Mark as Idle); cancel: a restart waiting for its turn is called off (the restart bar's Cancel).", "restart", "resume", "mark_idle", "cancel"),
+			"agent":              str(agentArg + " Omit for yourself."),
+			"new_conversation":   boolean("Start a new conversation instead of resuming this one."),
+			"when":               enum("turn_end (the default): after its turn ends; now: stops the turn under way.", "turn_end", "now"),
+			"sandbox":            enum("keep (the default); without: outside its sandbox, as the user on their Mac, this tab only; in_its_sandbox: back into its space's sandbox.", "keep", "without", "in_its_sandbox"),
+			"action":             enum("restart (the default); resume: an agent a restart of bento cut off goes on (Resume); mark_idle: its cut-off turn is let go (Mark as Idle), or a working agent that may be done (list_agents says may_be_done) is taken as idle, its next hook setting what it says; cancel: a restart waiting for its turn is called off (the restart bar's Cancel). Only while bento's helper, which keeps agents running when bento quits, doesn't answer (refused otherwise), with no agent named: try_helper: bento asks it again now, for every tab it keeps (Try Again); end_helper: the helper and everything it keeps end, turns in progress with them, and its agents are interrupted with their conversations kept (End Helper…). Only while a Docker engine bento's agents ran in has stopped (list_agents says stopped_with; refused otherwise), with no agent named: start_engine: bento starts it as Start ‹Engine› does, or asks it again where it can't start it (Colima, a plain engine, a remote environment's Docker: Try Again); dont_start: bento leaves it stopped for this stop (Don't Start). Its agents come back by themselves once it runs; one cut mid-turn gets the Resume prompt. Only while a Docker engine bento's agents run in doesn't answer (its checks time out and something has waited on it a minute: the Agents window's line says \"‹Engine› doesn't answer\"; refused otherwise), with no agent named: start_engine: bento asks it again now (Try Again); restart_engine: bento quits it and starts it again, and its agents and shell tabs come back with their conversations as after a stop, a command they ran not run again (Restart ‹Engine›…); refused where bento can't restart it (Docker Engine on Linux, a remote environment's Docker): the error says the command to run by hand. Only while a remote environment's machine isn't reached (list_agents says not_reached; refused otherwise), with no agent named: try_remote_environment: bento tries the machine again now, for every tab of it (Try Again), at once with no approval; its tabs attach by themselves when it answers, nothing restarted. Only for an agent whose start stopped because its space's Private VM, busy with other agents, would have to restart for it (list_agents says why; refused otherwise): restart_vm stops the VM and those agents and starts every one again with its conversation (Restart the VM and N Agents); start_vm_as_is starts it in the VM as it runs, without the folders the VM doesn't see yet, this once (Start Without ‹folder›), refused where its own worktree is one of them. Only while a rolling restart after an update waits (list_agents' and list_worktrees' rolling_restart, list_remote_environments' rolling_restart): restart_waiting restarts now what waits, as Restart Now… on its tab's bar or the server's Version row does: with agent or shell that tab alone, else every tab waiting in remote_environment (This Mac for this Mac; omit when one place waits); a turn stops and gets the Resume prompt at once, a shell's program ends and its tab opens a new shell; one waiting for the user's answer or its start is left to restart then.", "restart", "resume", "mark_idle", "cancel", "try_helper", "end_helper", "start_engine", "dont_start", "restart_engine", "try_remote_environment", "restart_waiting", "restart_vm", "start_vm_as_is"),
+			"engine":             str("With start_engine, dont_start or restart_engine, when more than one engine stopped or doesn't answer: its name, as stopped_with says it (\"OrbStack\", \"Docker on hetzner-1\")."),
+			"remote_environment": str("With try_remote_environment, when more than one isn't reached: its name, as not_reached's row says it (\"hetzner-1\"). With restart_waiting: the place whose waiting tabs restart, by name, This Mac for this Mac."),
+			"shell":              str("With restart_waiting: a shell tab, by the id list_worktrees gives it, instead of an agent."),
 		}))),
 	},
 	{
 		Name: "list_accounts", Title: "List accounts", Tier: Free, ForAgents: true, AgentsOnly: true,
-		Description: "The accounts an agent can run on (you by default): each one's kind (plan, API key, gateway), its usage windows and when they reset, which agents run on it, and what a move there does to the agent (runs here, moves without a restart, restarts with the conversation resumed). No keys. A move is move_to_account.",
+		Description: "The accounts an agent can run on (you by default): each one's kind (plan, API key, gateway), its usage windows and when they reset, which agents run on it, and what a move there does to the agent (runs here, moves without a restart, restarts with the conversation resumed), and for a Claude plan, which signs in with claude where it runs, where it is signed in (signed_in: this Mac, the sandboxes on it, each remote environment), as whom, and where it is needed (agents that wait for that sign-in or run on it). Signing in and out is the user's alone, in Settings › Accounts. No keys. A move is move_to_account.",
 		Schema:      object(map[string]any{"agent": str(agentArg + " Omit for yourself.")}),
 	},
 	{
 		Name: "move_to_account", Title: "Move agents to another account", Tier: AlwaysAsk, Kind: core.KindMoveAccount, ForAgents: true,
-		Description: "Use this when the user asks to move agents to another account, as one click in their usage popup does: at once when no restart is needed (plan to plan, API key to API key), else it restarts with its conversation resumed, after its turn. The account decides who pays, so it always waits on the user's approval card; with cancel, a move waiting for a turn is called off. Then call request_approval. Do not use for the account new agents start with: that is a setting, a space's account or bento's default for new agents, default_account.<agent> (get_settings)." + batchNote,
+		Description: "Use this when the user asks to move agents to another account, as one click in their usage popup does: at once when no restart is needed (between API keys and gateways, Codex to Codex), else it restarts with its conversation resumed, after its turn (an agent the provider stopped at its plan's limit has no turn left, and restarts at once): a move to or from a Claude plan always does. With when now its turn under way stops and it restarts on the account at once, as the usage popup's Now; on an agent whose move waits already, now makes that move go now, as Move Now. The account decides who pays, so it always waits on the user's approval card; with cancel, a move waiting for a turn is called off. Then call request_approval. Do not use for the account new agents start with: that is a setting, a space's account or bento's default for new agents, default_account.<agent> (get_settings)." + batchNote,
 		Schema: items("Moves.", withRef(object(map[string]any{
 			"agent":    str(agentArg + " Omit for yourself."),
 			"account":  str("The account's name or id, from list_accounts. An OpenCode agent runs each provider's models on an account of its own: the account says which provider's move; terminal-opencode is OpenCode's own sign-in, with provider."),
 			"provider": enum("For an OpenCode agent moving to its own sign-in (terminal-opencode): whose models.", "anthropic", "openai"),
-			"cancel":   boolean("true: call off a move waiting for the agent's turn instead (a click on the account it moves to, in the usage popup); account is then not used."),
+			"when":     enum("turn_end (the default): after its turn ends; now: stops the turn under way.", "turn_end", "now"),
+			"cancel":   boolean("true: call off a move waiting for the agent's turn instead (the row's Cancel, or a click on the account it still runs on, in the usage popup); account is then not used."),
 		}))),
+	},
+	{
+		Name: "move_agent", Title: "Move an agent to another place", Tier: AlwaysAsk, Kind: core.KindMoveAgent, ForAgents: true,
+		Description: "Use this when the user asks to move you (or another agent) to another machine, This Mac or a remote environment from list_remote_environments, as its menu's Move to ‹place›… does: the agent finishes its turn (or with when now its turn under way stops, as Move Now does, and it goes on there from where it stopped: a hook wakes a Claude Code agent with nothing typed, Codex and OpenCode are typed one line), stops where it runs and goes on there with its conversation (an agent with none yet starts fresh there, what was typed for it going along), in a worktree of its own branch, with every uncommitted file and the files git ignores that ignored says (left out, as the sheet's Files git ignores was last set for the space on that place: All, None, or Choose with the ticks left then; never caches tools rebuild), and its tab stays where it was; the answer names those that stayed. A remote environment whose Never send files that hold keys or tokens here is on (get_settings) gets none of them, whatever ignored says. A branch of that name there behind it moves up; one with commits the agent's lacks stops the move with why: pass branch to go on on a new branch beside it (such as ‹branch›-2), or replace: true to put the agent's branch in its place, its old tip kept there as refs/bento/replaced/‹branch›/‹date› (the end balloon has Undo). On its own branch the worktree itself moves, with every tab: the folder it leaves is set aside in bento's trash there for 7 days once the agent runs there (Restore brings it back), unless remove_there is false, which leaves it there with no branch, or something stays in it (remove_there); under another branch name the worktree it leaves is removed, unless remove_there is false. A move is its worktree's: every other agent in it goes too, each with its conversation, the move waiting for every one's turn; agents lists several at once, each worktree once, a row of the card each. A move waits while a commit or push runs in the worktree. An agent that waits for the user (its question, permission prompt or plan) moves at once, with when turn_end too, and is asked again there; its card that waits for the user is withdrawn, and it stages it again there. A rebase, merge or cherry-pick in progress in its worktree refuses the move, when it is asked and again when it starts. A worktree no agent works in moves with worktree in place of agent: its branch, files and shell tabs go, and no agent starts there. An agent whose move waits for its turn already (its tab's bar says so): when now makes it go now, as the bar's Move Now (on a move now whose agent hasn't stopped 10 s after its interrupt, its program ends, as its toast's Stop ‹agent› and Move; at once when the Esc couldn't be sent); cancel calls it off, as the bar's Cancel. An agent whose program may still run where it was (a Stop for a move its owner didn't answer; its tab says \"may still run on ‹place›\") has one way, as its sheet: the move ends that program there first and goes now, whatever when says. An agent whose move a quit cut once its tab there opened, which bento couldn't settle (its balloon says bento can't tell whether it already works there): no cancel finishes it, as the balloon's Finish the Move; cancel undoes it, its program there ended first, as Undo It. An agent that stayed when its worktree moved (list_agents and get_agent say stayed): to the place its worktree is, with no branch or its own, it joins that worktree there, as its menu's Move to ‹place› with ‹worktree› does, with its conversation and the uncommitted files the folder there lacks (no ignored files; files changed on both sides are named, the folder there keeps its own); remove_there sets the folder it leaves aside once the last agent in it moved, unless a file git ignores stays in it (left out, it is kept then; true sets it aside with them); a branch such as ‹branch›-2 moves it on a new branch beside that worktree instead. Then call request_approval. Do not use to go on in a new worktree on this machine (create_worktrees with conversation \"this\").",
+		Schema: withRef(object(map[string]any{
+			"agent":        str(agentArg + " Omit for yourself."),
+			"agents":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Several agents to move at once, in place of agent: ids or names from list_agents. Each worktree moves once, with every agent in it (named here or not); a row of the card each."},
+			"place":        str("Where it goes: \"This Mac\" or a remote environment's name from list_remote_environments."),
+			"branch":       str("The branch it goes on on there; omit for its own."),
+			"remove_there": boolean("true sets the folder it leaves aside in bento's trash there for 7 days once the agent runs there (or removes it, under another branch name), with the files git ignores that stay in it; false leaves it where it is, with no branch. Omitted, it is set aside unless a file git ignores stays in it (ignored), then it is left. Files with keys or tokens a remote environment never takes keep it there whatever this says: they are the only copies. Its branch stays in the repository there either way."),
+			"ignored":      str("Which files git ignores go: \"all\" (also those over 200 MB), \"none\", or their paths, comma-separated (\"notes/,local.cfg\"). Omit for the choice remembered for the space on that place, as the move's sheet starts."),
+			"replace":      boolean("true puts the agent's branch in place of the branch there when that one has commits the agent's lacks, keeping its old tip as refs/bento/replaced/‹branch›/‹date› there; default false stops the move instead."),
+			"with_shells":  boolean("true moves the worktree whole, as its menu's Move Worktree to ‹place›… does: its shell tabs open again there in the same folder (what runs in them ends, offered there to run again or started again with start_again, but a claude typed in one, which starts again there with its conversation; naming that claude as agent moves its worktree so), and every other agent in it goes along, each going on there with its conversation."),
+			"end_typed":    boolean("true ends the turn of a codex or opencode typed in one of the worktree's shell tabs when the move ends that tab (with_shells, or a move on its own branch), as the sheet's End it does; without it, such a turn under way refuses the move: such an agent can't be started again there, so its shell tab's program ends with the move and its conversation stays where it ran. It does nothing for a claude typed in a shell tab: that one moves with its tab, with its conversation, and bento starts it again there; its turn is waited for as an agent's, or stopped with when now."),
+			"start_again":  map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Shell tabs of the worktree, by tab id, whose program bento starts again there, as the sheet's Start it again on ‹place› ticks: once the tab that opens again there has its shell up, bento types the program's line and Return, without what was set by hand where it ran (variables, secrets). A shell tab left out opens there with the line offered, run by nobody until the user presses Run. The card's row names each shell tab with its id and line. Only with a move that takes the tabs (with_shells, a move on its own branch, a worktree's move); a program in a pipe, one whose line bento doesn't know, an agent typed there or a tab where nothing runs is refused with why. A program that ended or changed before the move stops is not started."},
+			"when":         enum("turn_end (the default): after its turn ends (and every turn of the agents going along); now: stops the turns under way, as the sheet's Move Now; each goes on there. On an agent whose move waits already, now makes that move go now.", "turn_end", "now"),
+			"worktree":     str(worktreeArg + " A worktree no agent works in, moved in place of agent: nothing starts there."),
+			"cancel":       boolean("true: call off the agent's move that waits for its turn instead, as its bar's Cancel; with worktree, that worktree's move until its files leave, as its menu's Cancel the Move to ‹place›; place is then not used. A worktree's move a quit cut after its files left is finished by asking it again with worktree, as its menu's Finish the Move to ‹place›."),
+		})),
 	},
 	{
 		Name: "merge_pull_request", Title: "Merge a pull request", Git: true, Tier: AlwaysAsk, Kind: core.KindMergePR, ForAgents: true, Hands: true,
@@ -714,7 +874,7 @@ var Catalog = []Tool{
 			"remote":           str("Remote to push to; omit for where the branch went last, else origin."),
 			"branch":           str("Branch name there; omit for the worktree's branch."),
 			"force_with_lease": str("Only to overwrite the remote's branch: the commit it must be at now (from git). The user ticks a forced push themselves."),
-			"pull_first":       boolean("Rebase onto the remote's branch first, then push: for a remote that moved."),
+			"pull_first":       boolean("For a remote that moved: bento's update first (your commits go on top of the remote's new ones), then the push. Conflicts stop it before the push, nothing changed."),
 			"important":        importantArg("For the commits this push sends that you made with git yourself; a commit step carries its own. "),
 			"after":            afterArg,
 			"worktree":         str(gitWorktreeArg),
@@ -761,12 +921,12 @@ var Catalog = []Tool{
 		}, "action", "paths")),
 	},
 	{
-		Name: "update_worktree", Title: "Update a worktree from its base", Git: true, Tier: Ask, Kind: core.KindUpdateWorktree, ForAgents: true,
-		Description: "Use this when the user asks to bring a worktree up to date, as the worktree menu's Update from origin/main does: rebase or merge (a branch onto or with its base), pull (the base's own checkout, fast-forward only), pull_branch (Pull origin/‹branch›: what someone else pushed to the worktree's branch), fetch (Fetch origin/main for the space), merge_with_agent or rebase_with_agent (Merge with claude… / Rebase with claude…: bento fetches, then a new agent tab does it and resolves the conflicts; merge_with_agent on a worktree's branch, both on the base's own checkout when it has commits of its own and origin has new ones, where pull can't fast-forward). It goes on your card; nothing changes until the user approves it. After it runs, its balloon offers Undo (the branch goes back), or on conflicts leaves the rebase or merge open with Abort; the result says the conflicted files. " +
-			"Do not use to resolve conflicts (that is your work, or the worktree's agent's: send_prompts), or to push (push with pull_first rebases before pushing).",
+		Name: "update_worktree", Title: "Update a worktree from its base, or merge it into main", Git: true, Tier: Ask, Kind: core.KindUpdateWorktree, ForAgents: true,
+		Description: "Use this when the user asks to bring a worktree up to date, as the worktree menu's Update from ‹ref› does: update (bento reads how it stands and checks in memory, then runs what that calls for: a fast-forward when only the base moved; your commits on top of the new ones (a rebase) when they were never pushed; a merge when the branch is on origin already, so nothing pushed is rewritten; the base's own checkout fetches origin's copy first. When the check finds conflicts the row is Fix conflicts with claude instead: a new agent tab resolves them, its task on the row. Nothing new: nothing is staged and the answer says so. A rebase over uncommitted changes to tracked files is refused, naming them). pull, rebase, merge, merge_with_agent and rebase_with_agent are accepted and do what update does. pull_branch (Pull origin/‹branch›: what someone else pushed to the worktree's branch), fetch (Fetch origin/main for the space), merge_into_base (Merge into main: the other way, your finished branch onto local main on your card: the space's own checkout of main takes the worktree's branch. Where your sandbox lets git write the main checkout, land with git there unless the user asks for a card. When main moved meanwhile and git says it goes without a conflict, bento first puts your branch on top of main's new commits in your worktree (merges them into it when it is on origin already), then moves main; the row says so. Conflicts change nothing: the stage is refused, or the row fails when main moved after it was staged, naming the files: resolve them in your worktree (rebase onto main), then stage merge_into_base again. main with every commit of the branch already: nothing is staged, the answer says it is merged. bento runs it on the Mac, so it works where your sandbox keeps the main checkout read-only, where a git merge you type fails. Refused when the main checkout has uncommitted changes the commits touch, or your worktree has uncommitted changes to tracked files when the branch must go on top; a commit step above it is counted in. Two landings run one after the other. fast_forward_base is its old word and does the same). bring_main_here and use_mac_main_there act on main on a remote environment that differs from this Mac's main (list_worktrees' main_differs says it, on a worktree there): bring_main_here (Bring Them to This Mac: only where main there is only ahead; its commits come to this Mac and this Mac's main moves forward to them as an update does, refused, nothing written, over a file in the way or uncommitted changes the commits touch), use_mac_main_there (Use This Mac's main There: main there moves to this Mac's main; its tip stays there as refs/bento/replaced/main/‹commit›, so nothing of it is lost; refused where main is checked out there with uncommitted changes). It goes on your card; nothing changes until the user approves it. After an update runs, its balloon offers Undo (the branch goes back), or, on conflicts git met anyway, leaves the rebase or merge open with Abort; the result names the conflicted files. After merge_into_base, Undo puts main back; a conflict git met anyway is taken back, nothing changed. " +
+			"Do not use to resolve conflicts (that is your work, or the worktree's agent's: send_prompts), or to push (push's pull_first updates the branch from the remote's, as update does, then pushes).",
 		Schema: withRef(object(map[string]any{
 			"worktree": str(gitWorktreeArg),
-			"action":   enum("How to update it.", core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordPull, core.UpdateWordBranch, core.UpdateFetch, core.UpdateWordMergeAgent, core.UpdateWordRebaseAgent),
+			"action":   enum("What to do: update first; pull, rebase, merge, merge_with_agent and rebase_with_agent are update's old words, fast_forward_base merge_into_base's; bring_main_here and use_mac_main_there act on main on the worktree's remote environment.", core.UpdateWordUpdate, core.UpdateWordMergeIntoBase, core.UpdateWordBranch, core.UpdateFetch, core.UpdateWordFastForwardBase, core.UpdateWordPull, core.UpdateWordRebase, core.UpdateWordMerge, core.UpdateWordMergeAgent, core.UpdateWordRebaseAgent, core.UpdateWordBringMain, core.UpdateWordUseMacMain),
 			"why":      str("Why, in one sentence the user reads on the card."),
 		}, "action")),
 	},
@@ -819,6 +979,22 @@ var Catalog = []Tool{
 			"milestone":    str("milestone: an open milestone's title or number; \"\" takes it off its milestone."),
 			"why":          str("Why, in one sentence the user reads on the card."),
 		}, "action")),
+	},
+	{
+		Name: "share_feedback", Title: "Share feedback with bento's makers", Tier: AlwaysAsk, Kind: core.KindShareFeedback, ForAgents: true, Hands: true,
+		Description: "Use this when bento itself got in your way or the user's (a tool of bento's that failed or said too little, something bento does wrong or lacks) and its makers should hear it: a report for an issue on bento's own repository, ThreeDotsLabs/bento on GitHub. It is a row on your card; the user reads it there and takes it to Review in Share Feedback…, where they edit it and post it themselves, or discard it. Nothing is posted from your card or without the user's press on Post. Write what happened and what you expected, in bento's terms; never the names of the user's spaces, repositories, branches or files, their code, prompts or terminals: the report may be public. One report per call. Do not use for the user's own project's issues (open_issue).",
+		Schema: object(map[string]any{
+			"title": str("The issue's title: one line, at most 256 characters."),
+			"text":  str("The report (Markdown): what happened, what you expected, how often."),
+			"why":   str("Why its makers should know, in one sentence the user reads on the card."),
+		}, "title", "text", "why"),
+	},
+	{
+		Name: "star_bento", Title: "Star bento on GitHub", Git: true, Tier: Ask, Kind: core.KindStarBento, ForAgents: true,
+		Description: "Use this only when the user asks you to star bento's own repository, ThreeDotsLabs/bento, on GitHub. Never offer it or suggest it unasked. It goes on your card as a step: the user approves, and the star is written from their own GitHub account (stars are public). It stars no other repository.",
+		Schema: withRef(object(map[string]any{
+			"why": str("Why, in one sentence the user reads on the card."),
+		})),
 	},
 	{
 		Name: "open_issue", Title: "Open an issue", Git: true, Tier: Ask, Kind: core.KindOpenIssue, ForAgents: true,

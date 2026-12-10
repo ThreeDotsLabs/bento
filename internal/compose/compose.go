@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"go.yaml.in/yaml/v3"
@@ -278,12 +279,14 @@ func (o Op) Doing() string {
 }
 
 type Stack struct {
-	File       File
-	Profiles   []string
-	Containers []Container
-	Op         Op
-	Progress   string
-	ServiceOps map[string]Op
+	File            File
+	Profiles        []string
+	Containers      []Container
+	Op              Op
+	Progress        string
+	OpSince         time.Time
+	ServiceOps      map[string]Op
+	ServiceOpsSince map[string]time.Time
 }
 
 func (s Stack) Up() bool {

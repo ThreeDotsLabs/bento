@@ -15,6 +15,7 @@ type DiskFix struct {
 	Size                                widget.Editor
 	Sized, Asking                       bool
 	Err                                 string
+	Open, Copy                          widget.Clickable
 }
 
 func HairlineW(gtx layout.Context) layout.Dimensions {

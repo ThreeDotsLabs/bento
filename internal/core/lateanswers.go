@@ -140,10 +140,10 @@ func (s *State) GitHubReadLateAt(r GitHubRead, scope GrantScope, g GitHubGrant) 
 		}
 	case ScopeSpace:
 		if sp := s.space(r.SpaceID); sp != nil {
-			how = ", as every agent of " + sp.Name + " may, until the user takes it back in its Space Settings"
+			how = ", as every agent of " + sp.Name + " may, until the user revokes it in its Space Settings"
 		}
 	case ScopeEverywhere:
-		how = ", as every agent in every space may, until the user takes it back in Settings › Permissions"
+		how = ", as every agent in every space may, until the user revokes it in Settings › Permissions"
 	}
 	return "bento: the user allowed you to read " + g.Words() + how + ". " + call + " had ended before they answered: " + again + ", it goes through now."
 }
@@ -157,7 +157,7 @@ func (s *State) grantWords(r GitHubRead, allow GitHubAllow) string {
 		what = "everything readable in " + r.Repo
 	case AllowInSpace:
 		if sp := s.space(r.SpaceID); sp != nil {
-			return what + ", as every agent of " + sp.Name + " may, until the user takes it back in its Space Settings"
+			return what + ", as every agent of " + sp.Name + " may, until the user revokes it in its Space Settings"
 		}
 	}
 	if _, wt := s.worktree(r.WorktreeID); wt != nil {

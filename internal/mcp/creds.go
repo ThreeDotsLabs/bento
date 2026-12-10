@@ -20,18 +20,25 @@ type Credential struct {
 	Key    string `json:"key,omitempty"`
 	Header string `json:"header,omitempty"`
 	OAuth  *Token `json:"oauth,omitempty"`
+	App    *App   `json:"app,omitempty"`
 }
 
-func (c Credential) Zero() bool { return c.Key == "" && c.OAuth == nil }
+func (c Credential) Zero() bool { return c.Key == "" && c.OAuth == nil && c.App == nil }
+
+func (c Credential) SignedOut() Credential { return Credential{App: c.App} }
 
 func (c Credential) Info() CredentialInfo {
+	var info CredentialInfo
 	switch {
 	case c.OAuth != nil:
-		return CredentialInfo{Kind: KeptSignIn, Account: c.OAuth.Account, At: c.OAuth.At}
+		info = CredentialInfo{Kind: KeptSignIn, Account: c.OAuth.Account, At: c.OAuth.At}
 	case c.Key != "":
-		return CredentialInfo{Kind: KeptKey}
+		info = CredentialInfo{Kind: KeptKey}
 	}
-	return CredentialInfo{}
+	if c.App.Usable() {
+		info.AppID, info.AppFrom, info.AppPort, info.AppSecret = c.App.ClientID, c.App.From, c.App.Port, c.App.Secret != ""
+	}
+	return info
 }
 
 type Kept string
@@ -43,11 +50,15 @@ const (
 )
 
 type CredentialInfo struct {
-	Kind    Kept
-	Account string
-	At      time.Time
-	Unread  string
-	Again   bool
+	Kind      Kept
+	Account   string
+	At        time.Time
+	Unread    string
+	Again     bool
+	AppID     string
+	AppFrom   AppFrom
+	AppPort   int
+	AppSecret bool
 }
 
 type Token struct {
@@ -170,6 +181,9 @@ func (c *Credentials) now() time.Time {
 var variable = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(:-([^}]*))?\}`)
 
 func (c *Credentials) ExpandText(ctx context.Context, t Target, s string) (string, error) {
+	if t.Server.Source == FromSandbox {
+		return Shown(s), nil
+	}
 	var failed error
 	out := variable.ReplaceAllStringFunc(s, func(m string) string {
 		parts := variable.FindStringSubmatch(m)
@@ -316,6 +330,10 @@ func (c *Credentials) Refused(ctx context.Context, t Target) (retry bool, err er
 		}
 		return true, nil
 	}
+	if ok && cred.Key != "" && t.Server.SignsInWithOwnApp() {
+		c.unusable(url)
+		return false, ErrSignIn
+	}
 	c.mu.Lock()
 	again := c.commanded[url] > 1
 	c.mu.Unlock()
@@ -342,7 +360,7 @@ func (c *Credentials) SignedIn(url string) bool {
 		return false
 	}
 	cred, ok, _ := c.get(url)
-	return ok && !cred.Zero()
+	return ok && (cred.Key != "" || cred.OAuth != nil)
 }
 
 type OldSignIn struct {

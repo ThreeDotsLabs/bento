@@ -171,9 +171,13 @@ func (a *App) redraw() {
 	}
 }
 
-func uploadingName(name string, i, n int) string {
-	if n == 1 {
-		return "Uploading " + name
+func uploadingName(name, site string, i, n int) string {
+	to := ""
+	if site != "" {
+		to = " to " + site
 	}
-	return fmt.Sprintf("Uploading %s, %d of %d", name, i, n)
+	if n == 1 {
+		return "Uploading " + name + to
+	}
+	return fmt.Sprintf("Uploading %s%s, %d of %d", name, to, i, n)
 }

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"time"
+
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 
@@ -12,7 +14,7 @@ import (
 
 func (u *UI) navFilters() []event.Filter {
 	if u.focusArea == uiview.AreaPane {
-		return nil
+		return u.readingFilters()
 	}
 	filters := []event.Filter{
 		key.Filter{Focus: &u.rootTag, Name: key.NameUpArrow},
@@ -21,13 +23,27 @@ func (u *UI) navFilters() []event.Filter {
 		key.Filter{Focus: &u.rootTag, Name: key.NameRightArrow},
 		key.Filter{Focus: &u.rootTag, Name: key.NameReturn},
 	}
+	if u.pullsListKeys() {
+		filters = append(filters,
+			key.Filter{Focus: &u.rootTag, Name: key.NameHome},
+			key.Filter{Focus: &u.rootTag, Name: key.NameEnd},
+		)
+	}
+	if u.focusArea == uiview.AreaFind {
+		filters = append(filters,
+			key.Filter{Focus: &u.rootTag, Name: key.NamePageUp},
+			key.Filter{Focus: &u.rootTag, Name: key.NamePageDown},
+			key.Filter{Focus: &u.rootTag, Name: key.NameHome},
+			key.Filter{Focus: &u.rootTag, Name: key.NameEnd},
+		)
+	}
 	if u.focusArea == uiview.AreaOverview {
 		filters = append(filters,
 			key.Filter{Focus: &u.rootTag, Name: key.NameLeftArrow, Required: key.ModShift},
 			key.Filter{Focus: &u.rootTag, Name: key.NameRightArrow, Required: key.ModShift},
 		)
 	}
-	if u.focusArea == uiview.AreaCommit || u.focusArea == uiview.AreaPulls || u.focusArea == uiview.AreaSpaces || u.focusArea == uiview.AreaAgents || u.focusArea == uiview.AreaOverview {
+	if u.focusArea == uiview.AreaCommit || u.focusArea == uiview.AreaPulls || u.focusArea == uiview.AreaSpaces || u.focusArea == uiview.AreaAgents || u.focusArea == uiview.AreaOverview || u.focusArea == uiview.AreaFiles {
 		filters = append(filters,
 			key.Filter{Focus: &u.rootTag, Name: key.NameUpArrow, Required: key.ModShift},
 			key.Filter{Focus: &u.rootTag, Name: key.NameDownArrow, Required: key.ModShift},
@@ -38,20 +54,28 @@ func (u *UI) navFilters() []event.Filter {
 }
 
 func (u *UI) navigate(e key.Event) bool {
-	if u.focusArea == uiview.AreaPane || u.Modal() != "" {
+	if u.focusArea == uiview.AreaPane {
+		return u.readKey(e)
+	}
+	if u.Modal() != "" {
 		return false
 	}
 	switch u.focusArea {
 	case uiview.AreaCommit:
-		return u.NavigateCommit(e)
+		return u.NavigateCommit(e, !u.vimKey)
 	case uiview.AreaPulls:
-		return u.NavigatePulls(e)
+		return u.NavigatePulls(e, !u.vimKey)
 	case uiview.AreaFiles:
 		return u.navigateFiles(e)
 	case uiview.AreaCompose:
 		return u.navigateCompose(e)
+	case uiview.AreaFind:
+		return u.NavigateFind(u.now, e)
 	case uiview.AreaOverview:
 		return u.Overview.Navigate(&u.WindowView, e)
+	}
+	if u.focusArea == uiview.AreaSpaces && u.SpacesSelFile != "" && e.Modifiers != 0 && u.treeSelKey(u.SpacesFileHost(false, 0).Key, e) {
+		return true
 	}
 	if u.focusArea == uiview.AreaSpaces && u.SpacesSelKey(e) {
 		return true
@@ -72,11 +96,24 @@ func (u *UI) navigate(e key.Event) bool {
 			step = -1
 		}
 		if u.focusArea == uiview.AreaSpaces {
+			u.clearTreeMulti(u.SpacesFileHost(false, 0).Key)
 			u.moveSpacesSelection(step)
 		} else {
 			u.MoveAgentsSelection(step)
 		}
 	case key.NameLeftArrow, key.NameRightArrow:
+		if u.focusArea == uiview.AreaAgents {
+			if u.Agents.FoldAgents(&u.WindowView, e.Name == key.NameRightArrow, !u.vimKey) {
+				return true
+			}
+			if e.Name == key.NameRightArrow && !u.vimKey {
+				if _, ok := u.Agents.TypingGoesIn(&u.WindowView); ok {
+					u.listIntoPane()
+					return true
+				}
+			}
+			return false
+		}
 		if u.focusArea != uiview.AreaSpaces {
 			return false
 		}
@@ -92,8 +129,7 @@ func (u *UI) navigate(e key.Event) bool {
 			}
 			return true
 		}
-		u.focusArea = uiview.AreaPane
-		u.focusedTab = ""
+		u.listIntoPane()
 	default:
 		return false
 	}
@@ -108,6 +144,9 @@ func (u *UI) spacesCursor(rows []uiview.TreeRow) int {
 	}
 	space, worktree := u.SpacesAt()
 	for i, r := range rows {
+		if r.Said {
+			continue
+		}
 		if windowview.IsHiddenSel(u.SpacesSelFile) {
 			if r.Hidden && windowview.HiddenSel(r.Space.ID) == u.SpacesSelFile {
 				return i
@@ -143,16 +182,25 @@ func (u *UI) moveSpacesSelection(step int) {
 	if i < 0 {
 		next = 0
 	}
+	dir := 1
+	if step < 0 {
+		dir = -1
+	}
 	skip := func(r uiview.TreeRow) bool {
-		return r.File != nil && (r.File.Filter || r.File.Foot) || r.Worktree != nil && r.Worktree.Removing || r.Coming || r.Reason != core.WorktreeKept
+		return r.Said || r.File != nil && (r.File.Filter || r.File.Foot) || r.Worktree != nil && r.Worktree.Removing || r.Coming || r.Reason != core.WorktreeKept
 	}
 	for next > 0 && next < len(rows)-1 && skip(rows[next]) {
-		next += step
+		next += dir
+	}
+	for next != i && next-dir >= 0 && next-dir < len(rows) && skip(rows[next]) {
+		next -= dir
 	}
 	if next == i || skip(rows[next]) {
 		return
 	}
+	u.spacesArrow = true
 	u.SelectTreeRow(rows[next])
+	u.spacesArrow = false
 }
 
 func (u *UI) moveSpacesCursorRow(delta int) {
@@ -202,10 +250,28 @@ func (u *UI) spacesOpen(sp *core.Space, wt *core.Worktree) {
 	case u.OverviewOpen():
 		u.Overview.FromSpaces(&u.WindowView, sp, wt)
 	case wt != nil:
-		u.sink.Push(core.OpenWorktree{ID: wt.ID})
+		u.sink.Push(core.OpenWorktree{ID: wt.ID, Browse: u.spacesBrowse(sp.ID, wt.ID)})
 	default:
-		u.sink.Push(core.SelectSpace{ID: sp.ID})
+		u.sink.Push(core.SelectSpace{ID: sp.ID, Browse: u.spacesBrowse(sp.ID, "")})
 	}
+}
+
+type spacesArrowRun struct {
+	on        bool
+	space, wt core.ID
+	at        time.Time
+}
+
+func (u *UI) spacesBrowse(space, wt core.ID) bool {
+	if !u.spacesArrow {
+		u.spacesRun = spacesArrowRun{}
+		return false
+	}
+	run := u.spacesRun
+	still := run.on && u.state.ActiveSpaceID == run.space && (run.wt == "" || u.state.ActiveWorktreeID == run.wt)
+	browse := still && u.now.Sub(run.at) < core.SeenDelay
+	u.spacesRun = spacesArrowRun{on: true, space: space, wt: wt, at: u.now}
+	return browse
 }
 
 func (u *UI) openTreeFile() bool {
@@ -215,7 +281,7 @@ func (u *UI) openTreeFile() bool {
 		if wt, ok := u.state.ActiveWorktree(); ok {
 			u.sink.Push(core.OpenFile{WorktreeID: wt.ID, Path: rows[i].Scratch, Scratch: true, Pin: true})
 			u.focusArea = uiview.AreaPane
-			u.refocus = true
+			u.askRefocus()
 			return true
 		}
 	}
@@ -249,6 +315,7 @@ func (u *UI) foldSpacesSelection(expand bool) {
 		}
 	case r.Worktree != nil && expand && !u.filesOpen[r.Worktree.ID]:
 		u.ToggleFiles(r.Worktree.ID)
+	case r.Worktree != nil && expand && !u.vimKey && u.EnterRowButtons(windowview.SpacesList):
 	case r.Worktree != nil && expand:
 		if t, ok := u.FileTreeOf(r.Worktree.ID); ok && len(t.Children[""]) > 0 {
 			u.SelectTreeRow(uiview.TreeRow{Space: r.Space, Worktree: r.Worktree, File: &uiview.FileRow{Path: t.Children[""][0].Path, Dir: t.Children[""][0].Dir}})
@@ -269,39 +336,5 @@ func (u *UI) foldSpacesSelection(expand bool) {
 }
 
 func (u *UI) MoveAgentsSelection(step int) {
-	rows := u.Agents.Rows(&u.WindowView)
-	var agents []*core.Agent
-	for _, r := range rows {
-		if r.Agent != nil {
-			agents = append(agents, r.Agent)
-		}
-	}
-	if len(agents) == 0 {
-		return
-	}
-	cur := -1
-	tab, ok := u.state.ActiveTab()
-	if ok && len(tab.Panes) > 0 {
-		for i, ag := range agents {
-			if ag.PaneID == tab.Active().ID {
-				cur = i
-			}
-		}
-	}
-	if cur < 0 && tab.ID != "" {
-		if beside, known := u.Agents.BesideFolded(&u.WindowView, func(a *core.Agent) bool { return a.TabID == tab.ID }, step); known {
-			if beside != nil {
-				u.sink.Push(core.FocusAgent{ID: beside.ID})
-			}
-			return
-		}
-	}
-	next := min(max(cur+step, 0), len(agents)-1)
-	if cur < 0 {
-		next = 0
-	}
-	if next == cur {
-		return
-	}
-	u.sink.Push(core.FocusAgent{ID: agents[next].ID})
+	u.Agents.StepAgents(&u.WindowView, step)
 }

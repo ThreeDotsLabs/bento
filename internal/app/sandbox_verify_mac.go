@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net"
 	"path/filepath"
-	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -15,11 +13,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
 
-func (a *App) runVerifyMac(s *sandboxStart, self string, tools verifyTools) (probe.Result, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
+func (a *App) runVerifyMac(ctx context.Context, s *sandboxStart, self string, tools verifyTools, on func(probe.Attempt)) (probe.Result, error) {
 	if self == "" {
-		return probe.Result{}, errors.New("bento's own program isn't known here")
+		return probe.Result{}, errors.New("bento couldn't find its own program, which makes the checks.")
 	}
 	m, err := a.macBase(ctx, s, false)
 	if err != nil {
@@ -38,7 +34,7 @@ func (a *App) runVerifyMac(s *sandboxStart, self string, tools verifyTools) (pro
 	}
 	local, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return probe.Result{}, err
+		return probe.Result{}, failedThen(noVerifyPort, err)
 	}
 	defer local.Close()
 	crash.Go("checking the sandbox network", func() { acceptAll(local) })
@@ -87,12 +83,10 @@ func (a *App) runVerifyMac(s *sandboxStart, self string, tools verifyTools) (pro
 	cmd := a.programs().Command(ctx, SandboxExec, "-f", profile, self, "verify-run", string(b))
 	cmd.Dir, cmd.Env = s.worktree, m.env
 	out, err := cmd.CombinedOutput()
-	attempts, rerr := readAttempts(string(out))
-	if rerr != nil {
-		if err != nil {
-			return probe.Result{}, fmt.Errorf("the attempts didn't run: %v: %s", err, lastLine(string(out)))
-		}
-		return probe.Result{}, rerr
+	probe.NewFeed(on).Read(string(out))
+	attempts, err := readAttempts(string(out), programExit(err))
+	if err != nil {
+		return probe.Result{}, err
 	}
 	reached := ""
 	for _, mk := range req.Markers {
@@ -111,8 +105,7 @@ func (a *App) runVerifyMac(s *sandboxStart, self string, tools verifyTools) (pro
 			attempts[i] = probe.Attempt{Name: at.Name, Blocked: true, Why: "nothing reached your Mac"}
 		}
 	}
-	probe.Choose(attempts, s.sb.Worktrees != core.WorktreesHidden, s.sb.Worktrees == core.WorktreesWrite)
-	return probe.Sum(attempts, false), nil
+	return verifyResult(s, attempts, false), nil
 }
 
 func (a *App) macStart(sp core.Space, kind string) *sandboxStart {

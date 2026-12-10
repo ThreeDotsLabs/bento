@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"path/filepath"
 	"strings"
 
@@ -201,6 +202,17 @@ func (u *UI) worktreeAgentLine(card core.ApprovalCard, it core.ApprovalItem) uiv
 		mode = m + " · " + mode
 	}
 	name := uiview.FirstMessageAgent(card, it)
+	if place := core.RowPlace(it); place != "" {
+		where := "Docker on " + place
+		if sp, ok := u.state.Space(core.ID(it.Param("space"))); ok {
+			where += remEnvRuleWords(sp.Sandbox)
+		}
+		line := uiview.FactLine("agent", "Agent", name+" · "+mode+" · "+where)
+		if it.Param("budget") == core.BudgetParamUnlimited {
+			line = uiview.WarnLine("agent", "Agent", line.Text)
+		}
+		return line
+	}
 	sb := core.Sandbox{Type: u.state.Sandboxing.DefaultType}
 	cmd := name
 	if use, ok := card.UseRow(); ok {
@@ -215,6 +227,16 @@ func (u *UI) worktreeAgentLine(card core.ApprovalCard, it core.ApprovalItem) uiv
 		sb = sp.Sandbox
 		if it.Param("agent") == "" {
 			cmd = kit.CmpOr(u.SpaceConfigOf(sp, u.now).Agent.Command, name)
+		}
+		if t, picked := core.SandboxTypeByKey(it.Param("sandbox")); picked && it.Param("sandbox") != "" {
+			if sandbox.LooserPick(sp.Sandbox, t) && it.Param(core.ParamLooserThan) != "" {
+				return uiview.FactLine("agent", "Agent", name+" · "+mode+" · later tabs in this worktree run in "+sp.Sandbox.Type.Name())
+			}
+			if sandbox.LooserPick(sp.Sandbox, t) {
+				return uiview.WarnLine("agent", "Agent", name+" · "+mode+" · "+uiview.SandboxPickWords(name, sp.Name, sp.Sandbox.Type, t))
+			}
+			sb = sandbox.Pick(sp.Sandbox, t, core.NetOpen)
+			mode += " · its tab in " + t.Name()
 		}
 	}
 	words, amber := shipview.RunsInWords(sb, agent.SkipsPermissions(cmd))
@@ -236,4 +258,14 @@ func (u *UI) worktreeOnCard(gtx layout.Context, card core.ApprovalCard, it core.
 		return u.worktreeOnCardLook(gtx, card, it, large)
 	}
 	return u.ApprovalRow(gtx, card, it, large)
+}
+
+func remEnvRuleWords(sb core.Sandbox) string {
+	switch sb.Network {
+	case core.NetUnset:
+		return ""
+	case core.NetOpen, core.NetHost:
+		return " · Docker's own network"
+	}
+	return " · " + sandbox.NetworkName(sb.Network)
 }

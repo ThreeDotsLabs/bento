@@ -123,7 +123,7 @@ func (u *ShipView) shipTreeInOf(c *ShipCtx, sc *ShipChanges) shipTreeIn {
 		branch, _ = u.Branches().BranchInsights(c.Wt.ID)
 	}
 	in.hashes = ins.Hashes
-	in.scores = sc.scores.Of(ins.Scores, branch.Scores, c.Card, u.State().Regen[c.Card.ID])
+	in.scores = sc.scores.Of(ins.Scores, branch.Scores, c.Card, u.State().Regen[c.Card.ID], u.CardCallee(c.Card))
 	return in
 }
 
@@ -180,7 +180,7 @@ func (u *ShipView) shipChangesBody(gtx layout.Context, c *ShipCtx) layout.Dimens
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(treeW, size.Y))
-			kit.FillRect(gtx, gtx.Constraints.Max, theme.Surface)
+			kit.FillRect(gtx, gtx.Constraints.Max, kit.PaneColumnFill())
 			return u.Area(uiview.StepSecID(core.RefCommit, "files"), u.Area("ship-tree", func(gtx layout.Context) layout.Dimensions {
 				return sc.layoutTree(u, gtx, c, in)
 			}))(gtx)

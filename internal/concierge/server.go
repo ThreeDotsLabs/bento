@@ -12,6 +12,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 )
 
 const ServerName = "bento"
@@ -21,15 +22,23 @@ const ProtocolVersion = "2025-06-18"
 var knownVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 type Caller struct {
-	ProjectReader bool
-	ID            core.ID
-	Access        core.AgentAccess
-	Terminals     core.AgentTerminals
-	SpaceToolsOff bool
-	Kind          core.AgentKind
-	Sandbox       core.SandboxType
-	Home          core.HomeMode
-	Skills        core.SkillsMode
+	ProjectReader       bool
+	ID                  core.ID
+	Access              core.AgentAccess
+	Terminals           core.AgentTerminals
+	SpaceToolsOff       bool
+	Kind                core.AgentKind
+	Sandbox             core.SandboxType
+	Home                core.HomeMode
+	Skills              core.SkillsMode
+	RemEnv              string
+	RemEnvTools         bool
+	RemEnvMachineDocker bool
+	Place               core.Place
+	ToolsOff            bool
+	Places              bool
+	Kept                bool
+	Env                 core.AgentEnv
 }
 
 func (c Caller) Agent() bool { return c.ID != core.CallerConcierge }
@@ -155,6 +164,14 @@ func errorResponse(id json.RawMessage, code int, msg string) response {
 	return response{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: msg}}
 }
 
+func (s *Server) InstructionsSaid(caller Caller) string {
+	instructions := s.Instructions
+	if s.InstructionsFor != nil {
+		instructions = s.InstructionsFor(caller)
+	}
+	return oswords.Say(instructions)
+}
+
 func (s *Server) one(ctx context.Context, caller Caller, msg json.RawMessage) (response, bool) {
 	var r request
 	if err := json.Unmarshal(msg, &r); err != nil {
@@ -186,11 +203,7 @@ func (s *Server) one(ctx context.Context, caller Caller, msg json.RawMessage) (r
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": ServerName, "title": "bento", "version": "1"},
 		}
-		instructions := s.Instructions
-		if s.InstructionsFor != nil {
-			instructions = s.InstructionsFor(caller)
-		}
-		if instructions != "" {
+		if instructions := s.InstructionsSaid(caller); instructions != "" {
 			result["instructions"] = instructions
 		}
 		return ok(result)

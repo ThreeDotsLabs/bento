@@ -1,8 +1,13 @@
 package settingsview
 
 import (
+	"image/color"
+	"slices"
+
+	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -32,11 +37,22 @@ func (s *SettingsState) betaChanged(st core.Settings) bool {
 }
 
 func (s *SettingsState) betaCommand() core.SetBetaFeatures {
-	var c core.SetBetaFeatures
-	for i, f := range core.BetaFeatures {
-		if !s.BetaOn[i].Value {
-			c.Off = append(c.Off, f)
-		}
+	return core.BetaSwitches(func(f core.BetaFeature) bool {
+		i := slices.Index(core.BetaFeatures, f)
+		return i < len(s.BetaOn) && s.BetaOn[i].Value
+	})
+}
+
+func pageBeta(p uiview.SettingsPage) (core.BetaFeature, bool) {
+	if p == uiview.PageRemEnvs {
+		return core.BetaRemoteEnvs, true
 	}
-	return c
+	return "", false
+}
+
+func (u *SettingsView) navBetaMark(gtx layout.Context, f core.BetaFeature, on bool, ink color.NRGBA) layout.Dimensions {
+	if !on {
+		ink = theme.BetaInk
+	}
+	return u.BetaMarkPlain(gtx, f, ink)
 }

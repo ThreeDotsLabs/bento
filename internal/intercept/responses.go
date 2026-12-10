@@ -104,6 +104,7 @@ type responsesResponse struct {
 		InputDetails struct {
 			Cached int64 `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
+		Cost *float64 `json:"cost"`
 	} `json:"usage"`
 	Error *struct {
 		Code    string `json:"code"`
@@ -119,6 +120,7 @@ func (w *responsesWatch) response(r responsesResponse) {
 		w.r.Model = r.Model
 	}
 	w.r.Usage = Usage{Input: max(0, r.Usage.Input-r.Usage.InputDetails.Cached), Output: max(0, r.Usage.Output), CacheRead: max(0, r.Usage.InputDetails.Cached)}
+	w.r.Usage.Cost, _ = price(r.Usage.Cost)
 	switch r.Status {
 	case "completed":
 		w.finished, w.r.Complete = true, true

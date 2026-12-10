@@ -97,6 +97,13 @@ func (u *SettingsView) folderRows(gtx layout.Context, p *SpacePage) {
 		if ok {
 			state = "Allowed" + sinceWords(g.At, gtx.Now) + " · asks again if it changes"
 		}
+		if why := sandbox.VMTooWide(uiview.ExpandHomeUI(u.Home(), m.Source)); sp.Sandbox.Type == core.SandboxVM && why != "" {
+			state += " · " + why
+		}
+		if sp.Sandbox.Type == core.SandboxMac && m.Target != "" && target != m.Source {
+			state += " · at its path on your Mac: " + sandbox.MacNoMountPoints
+			target = m.Source
+		}
 		word, head, file := spacesettings.You.Pill(), "Yours, in "+spacefile.LocalName, spacefile.Mine
 		if slices.Contains(p.S.File.Project.Sandbox.Mounts, m) {
 			word, head, file = spacesettings.Team.Pill(), "The team's, in "+spacefile.SharedName, spacefile.Project

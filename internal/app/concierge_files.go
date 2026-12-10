@@ -128,7 +128,7 @@ func (a *App) conciergeProjectRead(ctx context.Context, caller concierge.Caller,
 		}
 		return map[string]any{"path": in.Path, "lines": lines, "truncated": false}, scan.Err()
 	}
-	return searchProjectText(a.Files, ctx, resolved, in.Query, in.Glob)
+	return searchProjectText(a.Files, ctx, resolved, in.Path, in.Query, in.Glob)
 }
 
 func openProjectFile(fsys files.FS, root, name string) (files.File, error) {
@@ -143,9 +143,20 @@ func openProjectFile(fsys files.FS, root, name string) (files.File, error) {
 	return dir.Open(name)
 }
 
-func searchProjectText(fsys files.FS, ctx context.Context, root, query, glob string) (any, error) {
+func searchProjectText(fsys files.FS, ctx context.Context, root, folder, query, glob string) (any, error) {
 	var re *regexp.Regexp
 	var err error
+	start := "."
+	if folder = filepath.ToSlash(folder); folder != "" && folder != "." {
+		if filepath.IsAbs(folder) || strings.HasPrefix(folder, "/") {
+			return nil, errors.New("path is a folder inside the space, relative to it: use a relative path within the repository")
+		}
+		folder = strings.TrimRight(folder, "/")
+		if folder == ".." || strings.HasPrefix(folder, "../") || strings.Contains(folder, "/../") || strings.HasSuffix(folder, "/..") {
+			return nil, errors.New("path is a folder inside the space: use a relative path within the repository")
+		}
+		start = filepath.ToSlash(filepath.Clean(folder))
+	}
 	if query != "" {
 		re, err = regexp.Compile(query)
 		if err != nil {
@@ -164,7 +175,13 @@ func searchProjectText(fsys files.FS, ctx context.Context, root, query, glob str
 		return nil, err
 	}
 	defer dir.Close()
-	err = fs.WalkDir(dir.FS(), ".", func(path string, entry fs.DirEntry, walkErr error) error {
+	if start != "." {
+		info, err := fs.Stat(dir.FS(), start)
+		if err != nil || !info.IsDir() {
+			return nil, fmt.Errorf("%s is no folder of the space", start)
+		}
+	}
+	err = fs.WalkDir(dir.FS(), start, func(path string, entry fs.DirEntry, walkErr error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

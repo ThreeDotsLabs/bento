@@ -11,9 +11,26 @@ const (
 	GuardStill  = time.Second
 	guardKeys   = 500 * time.Millisecond
 	GuardChoice = time.Second
+	GuardPress  = 400 * time.Millisecond
 	GuardBlink  = 400 * time.Millisecond
 	GuardRepeat = 2 * time.Second
 )
+
+func JustCame(came, now time.Time) (held bool, until time.Time) {
+	if came.IsZero() {
+		return false, time.Time{}
+	}
+	until = came.Add(GuardChoice)
+	return now.Before(until), until
+}
+
+func JustCameForPress(came, now time.Time) (held bool, until time.Time) {
+	if came.IsZero() {
+		return false, time.Time{}
+	}
+	until = came.Add(GuardPress)
+	return now.Before(until), until
+}
 
 type OvArrival struct {
 	HandsAt time.Time
@@ -34,7 +51,7 @@ type OvBusy struct {
 	Menu, Find, Look, Modal, Press, Window bool
 }
 
-func (b OvBusy) any() bool { return b.Menu || b.Find || b.Look || b.Modal || b.Press || b.Window }
+func (b OvBusy) Any() bool { return b.Menu || b.Find || b.Look || b.Modal || b.Press || b.Window }
 
 func (g *OvArrival) Touch(now time.Time) {
 	if now.After(g.HandsAt) {
@@ -65,7 +82,7 @@ func (g *OvArrival) Comes(ask core.ID, now time.Time, busy OvBusy, up bool) (com
 		g.kept = ""
 		return false, time.Time{}
 	}
-	if busy.any() {
+	if busy.Any() {
 		g.keep(ask, now)
 		return false, time.Time{}
 	}
@@ -95,7 +112,7 @@ func (g *OvArrival) Passes(id core.ID, e key.Event, now time.Time) bool {
 	switch {
 	case now.Sub(g.arrived) < guardKeys:
 		held = true
-	case g.Choice && now.Sub(g.arrived) < GuardChoice && answers(e):
+	case g.Choice && g.choiceWaits(now) && answers(e):
 		held = true
 	default:
 		if h, ok := g.down[e.Name]; ok && h.since.Before(g.arrived) {
@@ -121,7 +138,7 @@ func (g *OvArrival) TextPasses(id core.ID, text string, now time.Time) bool {
 	if id != g.Card || g.arrived.IsZero() {
 		return true
 	}
-	held := now.Sub(g.arrived) < guardKeys || g.Choice && now.Sub(g.arrived) < GuardChoice && IsDigitText(text)
+	held := now.Sub(g.arrived) < guardKeys || g.Choice && g.choiceWaits(now) && IsDigitText(text)
 	if held {
 		g.HeldAt = now
 	}
@@ -144,18 +161,24 @@ func (g *OvArrival) Guarding(id core.ID, now time.Time) (bool, time.Time) {
 	}
 	end := g.arrived.Add(guardKeys)
 	if g.Choice {
-		end = g.arrived.Add(GuardChoice)
+		return JustCame(g.arrived, now)
 	}
 	return now.Before(end), end
+}
+
+func (g *OvArrival) choiceWaits(now time.Time) bool {
+	held, _ := JustCame(g.arrived, now)
+	return held
 }
 
 func (g *OvArrival) Blinking(now time.Time) bool {
 	return !g.HeldAt.IsZero() && now.Sub(g.HeldAt) < GuardBlink
 }
 
-func (g *OvArrival) Pulsing(now time.Time, length time.Duration) (bool, float32) {
-	if g.kept == "" || now.Sub(g.keptAt) >= length {
-		return false, 0
+func (g *OvArrival) Pulsing(now time.Time, length time.Duration) (bool, time.Time) {
+	end := g.keptAt.Add(length)
+	if g.kept == "" || !now.Before(end) {
+		return false, time.Time{}
 	}
-	return true, float32(now.Sub(g.keptAt)) / float32(length)
+	return true, end
 }

@@ -18,7 +18,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/isolation"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 )
@@ -41,28 +45,19 @@ func (a *App) VerifySandbox(spaceID core.ID) {
 		return
 	}
 	if sp.Sandbox.Type == core.SandboxMac {
-		s, self := a.macStart(sp, sandbox.KindVerify), a.SelfBinary
-		base := ""
-		if a.hooks != nil {
-			base = a.hooks.Base()
-		}
-		tools := a.verifyTools(sp, s.paneID, base)
-		a.sbx.verify[spaceID] = VerifyState{Running: true}
-		a.background(func() {
-			res, err := a.runVerifyMac(s, self, tools)
-			a.post(func() {
-				tools.drop()
-				st := VerifyState{Result: res, At: a.now()}
-				if err != nil {
-					st.Problem = err.Error()
-				}
-				a.sbx.verify[spaceID] = st
-			})
+		self := a.SelfBinary
+		a.verifyMacWith(sp, func(ctx context.Context, s *sandboxStart, tools verifyTools, on func(probe.Attempt)) (probe.Result, error) {
+			return a.runVerifyMac(ctx, s, self, tools, on)
 		})
 		return
 	}
 	if !sp.Sandbox.Type.Containers() {
-		a.sbx.verify[spaceID] = VerifyState{At: a.now(), Problem: "Verify runs in a space's sandbox: this one has none."}
+		why := "Verify runs in a space's sandbox: this one has none."
+		a.sbx.verify[spaceID] = VerifyState{At: a.now(), Problem: why}
+		if a.sbx.verifyRuns == nil {
+			a.sbx.verifyRuns = map[core.ID]macVerifyRun{}
+		}
+		a.sbx.verifyRuns[spaceID] = macVerifyRun{run: isolation.Run{State: isolation.Failed, Of: sp.Name, Space: sp.Name, At: a.now(), Err: why}}
 		return
 	}
 	wt := sp.Worktrees[0]
@@ -77,6 +72,7 @@ func (a *App) VerifySandbox(spaceID core.ID) {
 	s := &sandboxStart{
 		kind: sandbox.KindVerify, paneID: core.ID("verify-" + string(spaceID)), sp: startSpace(sp), wt: wt, sb: sb,
 		worktree: dir, startDir: dir, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected,
+		vmBusy: sb.Type == core.SandboxVM && a.vmRunsOthers(sp, core.ID("verify-"+string(spaceID))),
 	}
 	if a.hooks != nil {
 		host, _ := a.bentoInContainer(sb)
@@ -84,17 +80,37 @@ func (a *App) VerifySandbox(spaceID core.ID) {
 	}
 	tools := a.verifyTools(sp, s.paneID, s.bootBase)
 	a.sbx.verify[spaceID] = VerifyState{Running: true}
+	ctx, on, end := a.startMacVerifyRun(sp, wt, sb, 3*time.Minute)
 	a.background(func() {
-		res, err := a.runVerify(s, tools)
+		res, err := a.runVerify(ctx, s, tools, on)
 		a.post(func() {
 			tools.drop()
-			st := VerifyState{Result: res, At: a.now()}
-			if err != nil {
-				st.Problem = err.Error()
-			}
-			a.sbx.verify[spaceID] = st
+			end(res, err)
 		})
 	})
+}
+
+func (a *App) verifyMacWith(sp core.Space, run func(ctx context.Context, s *sandboxStart, tools verifyTools, on func(probe.Attempt)) (probe.Result, error)) {
+	s := a.macStart(sp, sandbox.KindVerify)
+	base := ""
+	if a.hooks != nil {
+		base = a.hooks.Base()
+	}
+	tools := a.verifyTools(sp, s.paneID, base)
+	a.sbx.verify[sp.ID] = VerifyState{Running: true}
+	ctx, on, end := a.startMacVerifyRun(sp, s.wt, s.sb, 2*time.Minute)
+	a.background(func() {
+		res, err := run(ctx, s, tools, on)
+		a.post(func() {
+			tools.drop()
+			end(res, err)
+		})
+	})
+}
+
+func verifyResult(s *sandboxStart, attempts []probe.Attempt, socket bool) probe.Result {
+	sandbox.Judge(attempts, s.sb, s.sp.Name)
+	return probe.Sum(attempts, socket)
 }
 
 type verifyTools struct {
@@ -132,11 +148,9 @@ func verifyCaller(id core.ID) bool {
 	return strings.HasPrefix(string(id), "verify-")
 }
 
-func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
+func (a *App) runVerify(ctx context.Context, s *sandboxStart, tools verifyTools, on func(probe.Attempt)) (probe.Result, error) {
 	if a.hooks == nil {
-		return probe.Result{}, errors.New("bento's receiver isn't running")
+		return probe.Result{}, errors.New("bento's receiver isn't running, and the checks get what to try from it.")
 	}
 	eng, info, err := a.sandboxEngine(ctx, s)
 	if err != nil {
@@ -152,7 +166,7 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 		return probe.Result{}, err
 	}
 	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings); len(pending) > 0 {
-		return probe.Result{}, fmt.Errorf("approve this sandbox first (%s): start an agent in the space", pending[0].Line)
+		return probe.Result{}, notApproved(pending[0])
 	}
 	if err := a.ensureImage(ctx, eng, imgRef, build, fingerprint, func(func(*core.PaneSandbox)) {}); err != nil {
 		return probe.Result{}, err
@@ -177,7 +191,7 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 
 	local, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return probe.Result{}, err
+		return probe.Result{}, failedThen(noVerifyPort, err)
 	}
 	defer local.Close()
 	crash.Go("checking the sandbox network", func() { acceptAll(local) })
@@ -248,21 +262,29 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 	if err != nil {
 		return probe.Result{}, err
 	}
+	if s.sb.Type == core.SandboxVM {
+		if plan, err = a.vmCover(ctx, s, plan); err != nil {
+			return probe.Result{}, err
+		}
+	}
 	if plan.Firewall != nil && !a.firewallReady() {
-		return probe.Result{}, errors.New("No local network isn't available in this version of bento")
+		return probe.Result{}, errors.New(noLocalNetworkYet)
 	}
 	if err := a.prepareVolumes(ctx, eng, s, plan, who, helper.volume, func(func(*core.PaneSandbox)) {}); err != nil {
 		return probe.Result{}, err
 	}
+	noSocket := ""
 	if s.sb.Docker == core.DockerSocket {
-		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
+		gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID)
+		if gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
+		noSocket = errorText(err)
 	}
 	name := fmt.Sprintf("bento-verify-%d", a.now().UnixMilli()%100000)
 	id, err := eng.Create(ctx, name, plan, sandbox.TermSize{Cols: 80, Rows: 24})
 	if err != nil {
-		return probe.Result{}, fmt.Errorf("creating the container: %w", err)
+		return probe.Result{}, failedThen("The check's container wasn't created."+oswords.Say(docker.Hint(err)), sandboxSaidErr("docker", err))
 	}
 	defer func() {
 		rm, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -273,16 +295,21 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 	created, fw = id, plan.Firewall
 	mu.Unlock()
 	if err := eng.Start(ctx, id); err != nil {
-		return probe.Result{}, err
+		return probe.Result{}, failedThen("The check's container didn't start."+oswords.Say(docker.Hint(err)), sandboxSaidErr("docker", err))
 	}
-	if _, err := eng.Wait(ctx, id); err != nil {
-		return probe.Result{}, err
+	feed, waited := probe.NewFeed(on), make(chan struct{})
+	crash.Go("reading the sandbox's attempts", func() { followAttempts(ctx, eng, id, feed, waited) })
+	code, err := eng.Wait(ctx, id)
+	close(waited)
+	if err != nil {
+		return probe.Result{}, failedThen("bento lost the check's container while it ran.", sandboxSaidErr("docker", err))
 	}
 	out, err := eng.Logs(ctx, id)
 	if err != nil {
-		return probe.Result{}, err
+		return probe.Result{}, failedThen("bento couldn't read what the check's container printed.", sandboxSaidErr("docker", err))
 	}
-	attempts, err := readAttempts(out)
+	feed.Read(out)
+	attempts, err := readAttempts(out, containerEnded(code))
 	if err != nil {
 		return probe.Result{}, err
 	}
@@ -303,8 +330,11 @@ func (a *App) runVerify(s *sandboxStart, tools verifyTools) (probe.Result, error
 			attempts[i] = probe.Attempt{Name: at.Name, Blocked: true, Why: "nothing reached your Mac"}
 		}
 	}
-	probe.Choose(attempts, s.sb.Worktrees != core.WorktreesHidden, s.sb.Worktrees == core.WorktreesWrite)
-	return probe.Sum(attempts, s.sb.Docker == core.DockerSocket), nil
+	res := verifyResult(s, attempts, s.sb.Docker == core.DockerSocket)
+	if noSocket != "" {
+		res.Sentence = strings.TrimSpace(res.Sentence + " " + noSocket)
+	}
+	return res, nil
 }
 
 func verifySettings(g sandbox.GitFacts, worktree string) string {
@@ -348,18 +378,78 @@ func verifyOther(g sandbox.GitFacts) string {
 	return other
 }
 
-func readAttempts(out string) ([]probe.Attempt, error) {
+func readAttempts(out, ended string) ([]probe.Attempt, error) {
 	for _, line := range strings.Split(out, "\n") {
 		if rest, ok := strings.CutPrefix(strings.TrimSpace(line), probe.Prefix); ok {
 			var a []probe.Attempt
 			if err := json.Unmarshal([]byte(rest), &a); err != nil {
-				return nil, fmt.Errorf("reading the attempts: %w", err)
+				return nil, verifyFailed{text: "bento couldn't read what its check reported.", quiet: fullStop(sentenceCap(said.Of(err))), out: keepTail(out)}
 			}
 			return a, nil
 		}
 	}
-	return nil, fmt.Errorf("the sandbox didn't report its attempts: %s", lastLine(out))
+	f := noAttempts(out, ended)
+	f.out = keepTail(out)
+	return nil, f
 }
+
+func noAttempts(out, ended string) verifyFailed {
+	why := said.Why(out)
+	switch {
+	case strings.HasPrefix(why, "panic: ") || strings.HasPrefix(why, "fatal error: "):
+		return verifyFailed{text: "bento's check crashed before it tried anything.", said: why}
+	case why != "":
+		return verifyFailed{text: "bento's check didn't report what it tried.", said: why}
+	case ended == "":
+		return verifyFailed{text: "bento's check ended without reporting what it tried, and said nothing."}
+	}
+	return verifyFailed{text: "bento's check didn't report what it tried.", quiet: ended}
+}
+
+type verifyFailed struct {
+	text, said, quiet string
+	out               string
+}
+
+func (e verifyFailed) Error() string {
+	switch {
+	case e.said != "":
+		return e.text + " It said: " + e.said
+	case e.quiet != "":
+		return e.text + " " + e.quiet
+	}
+	return e.text
+}
+
+func containerEnded(code int) string {
+	switch {
+	case code == 0:
+		return ""
+	case code == 137:
+		return "It was killed (exit code 137), as when its container runs out of memory, and said nothing."
+	case code > 128:
+		return fmt.Sprintf("It was stopped by signal %d (exit code %d) and said nothing.", code-128, code)
+	}
+	return fmt.Sprintf("It ended with exit code %d and said nothing.", code)
+}
+
+func programExit(err error) string {
+	if err == nil {
+		return ""
+	}
+	return sentenceCap(programEnded("it", err))
+}
+
+const noVerifyPort = "bento couldn't open the port the checks try to reach."
+
+func keepTail(out string) string {
+	if len(out) > verifyOutputKept {
+		return out[len(out)-verifyOutputKept:]
+	}
+	return out
+}
+
+const verifyOutputKept = 16 << 10
 
 func verifyMarkers(fsys files.FS, run inspect.Run, token, worktree, home string) []string {
 	dirs := []string{filepath.Dir(worktree), home, "/private/tmp"}

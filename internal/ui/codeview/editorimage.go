@@ -8,6 +8,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -37,7 +38,7 @@ func (v *EditorPane) svgSwitch(u *CodeView, gtx layout.Context, st *EditorState)
 	if st.svgSource {
 		on = 1
 	}
-	return u.SegmentedSmall(gtx, "svg-view", []*widget.Clickable{&st.svgBtns[0], &st.svgBtns[1]}, []string{"Image", "Source"}, []string{"image", "source"}, on)
+	return u.SegmentedBar(kit.OnPane(gtx), "svg-view", []*widget.Clickable{&st.svgBtns[0], &st.svgBtns[1]}, []string{"Image", "Source"}, []string{"image", "source"}, on)
 }
 
 func (v *EditorPane) layoutSVGBar(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
@@ -58,7 +59,7 @@ func (v *EditorPane) layoutImage(u *CodeView, gtx layout.Context, st *EditorStat
 		_, version, state, msg = u.EditorSrc().ReadFile(st.Wt, st.Path)
 		switch state {
 		case core.FileLoading:
-			return u.LoadingHint(gtx, "Reading "+name+"…")
+			return u.LoadingHint(gtx, "Reading "+name+"…", u.readLoad(st.Wt, "bento is reading", name, "load/image"))
 		case core.FileError:
 			return u.EmptyHint(gtx, "Cannot read "+st.Path+": "+msg)
 		case core.FileMissing:
@@ -67,7 +68,7 @@ func (v *EditorPane) layoutImage(u *CodeView, gtx layout.Context, st *EditorStat
 	}
 	pic, ok := u.Images.FileImage(st.Wt, st.Path, version)
 	if !ok {
-		return u.LoadingHint(gtx, "Reading "+name+"…")
+		return u.LoadingHint(gtx, "Reading "+name+"…", u.readLoad(st.Wt, "bento is reading", name, "load/image"))
 	}
 	iv := &st.img
 	if iv.panes[0].Clicked(gtx) {

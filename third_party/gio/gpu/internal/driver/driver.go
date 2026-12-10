@@ -14,6 +14,12 @@ import (
 // Device represents the abstraction of underlying GPU
 // APIs such as OpenGL, Direct3D useful for rendering Gio
 // operations.
+// GPUTimed is a device that tells how long its last finished frame ran
+// on the GPU (bento): Metal reads it from the frame's command buffer.
+type GPUTimed interface {
+	LastGPUTime() time.Duration
+}
+
 type Device interface {
 	BeginFrame(target RenderTarget, clear bool, viewport image.Point) Texture
 	EndFrame()

@@ -22,6 +22,7 @@ const RestartUndoFor = 10 * time.Second
 type PendingRestart struct {
 	Fresh   bool
 	Sandbox RestartSandbox
+	Wake    bool
 }
 
 type RestartAgents struct {
@@ -29,7 +30,12 @@ type RestartAgents struct {
 	Fresh   bool
 	Sandbox RestartSandbox
 	Later   bool
+	Wake    bool
 }
+
+const SelfRestartWakeWords = "You are back after the restart you asked for with restart_agents: go on from where you were."
+
+const SelfRestartLine = "bento: you are back after the restart you asked for. Go on from where you were."
 
 type CancelRestart struct{ PaneID ID }
 
@@ -120,8 +126,8 @@ func (p Pane) StartUnderway() bool {
 }
 
 func (s *State) RunsUnsandboxed(paneID ID) bool {
-	sp, _, p, ok := s.Pane(paneID)
-	if !ok || !sp.Sandbox.On() {
+	sp, wt, p, ok := s.Pane(paneID)
+	if !ok || !sp.Sandbox.On() || s.WorktreePlace(wt).SandboxFixedWhy() != "" {
 		return false
 	}
 	return p.SandboxPick != nil && *p.SandboxPick == SandboxNone || p.Sandbox.Unsandboxed
@@ -136,6 +142,11 @@ func (s *State) RunsSandboxed(paneID ID) bool {
 		return *p.SandboxPick != SandboxNone
 	}
 	return sp.Sandbox.On()
+}
+
+func (s *State) CanRestartWithoutSandbox(paneID ID) bool {
+	pl, ok := s.PlaceOfPane(paneID)
+	return ok && pl.SandboxFixedWhy() == "" && s.RunsSandboxed(paneID)
 }
 
 func (a *applier) applyAgentRestart(cmd Command) error {
@@ -157,6 +168,9 @@ func (a *applier) applyAgentRestart(cmd Command) error {
 		ag := a.s.agentByPane(c.PaneID)
 		if p == nil || ag == nil {
 			return NotFoundError{"agent", c.PaneID}
+		}
+		if why := a.s.MoveRefusesRestart(c.PaneID, a.now); why != "" {
+			return a.s.refusedWith(c.PaneID, a.now, "", why)
 		}
 		p.SessionID, p.Saved = c.SessionID, c.Saved
 		if c.Repick {
@@ -198,18 +212,37 @@ func (a *applier) restartAgents(c RestartAgents) error {
 		if p.StartUnderway() {
 			return ValidationError{a.s.agentTitle(ag) + " is starting: there is nothing to restart yet"}
 		}
+		who := ""
+		if len(c.PaneIDs) > 1 {
+			who = a.s.agentTitle(ag)
+		}
+		if why := a.s.moveRefusesRestartAs(id, a.now, who); why != "" {
+			return a.s.refusedWith(id, a.now, who, why)
+		}
+		pl, _ := a.s.PlaceOfPane(id)
+		fixed := pl.SandboxFixedWhy()
 		switch {
+		case c.Sandbox == RestartWithoutSandbox && fixed != "":
+			return ValidationError{a.s.agentTitle(ag) + " " + strings.TrimPrefix(fixed, "it ") + ", which a restart can't leave"}
 		case c.Sandbox == RestartWithoutSandbox && !a.s.RunsSandboxed(id):
 			return ValidationError{a.s.agentTitle(ag) + " runs without a sandbox already"}
+		case c.Sandbox == RestartInItsSandbox && fixed != "":
+			return ValidationError{a.s.agentTitle(ag) + " " + strings.TrimPrefix(fixed, "it ") + " already"}
 		case c.Sandbox == RestartInItsSandbox && !a.s.RunsUnsandboxed(id):
 			return ValidationError{a.s.agentTitle(ag) + " has no sandbox to go back to"}
 		}
 	}
-	how := PendingRestart{Fresh: c.Fresh, Sandbox: c.Sandbox}
+	how := PendingRestart{Fresh: c.Fresh, Sandbox: c.Sandbox, Wake: c.Wake}
 	var done []restarted
 	for _, id := range c.PaneIDs {
 		p := a.s.pane(id)
 		ag := a.s.agentByPane(id)
+		if p.EngineWait != "" {
+			if f, ok := a.s.Engine(p.EngineWait); ok && (f.Down() || f.Phase == EnginePhaseBack) && !c.Fresh && c.Sandbox == RestartKeepsSandbox {
+				continue
+			}
+			p.EngineWait = ""
+		}
 		if c.Later && ag.InTurn() {
 			p.RestartNext = &how
 			a.emit(PaneChanged{id})
@@ -272,8 +305,16 @@ func (a *applier) restartNow(p *Pane, ag *Agent, how PendingRestart) restarted {
 		p.SessionID, p.Saved = NewSessionID(), false
 	}
 	ag.Ready = false
-	ag.Asleep, ag.AsleepAt = false, time.Time{}
+	if r.out == newConversation {
+		ag.Schedule = AgentSchedule{}
+	}
+	ag.Asleep, ag.AsleepAt, ag.SleptByHelper = false, time.Time{}, false
 	a.setStatus(ag, Idle)
+	p.stopLeftGone()
+	a.stoppedRunsAgain(p)
+	if how.Wake && r.out != newConversation {
+		a.rewakeAgent(ag, a.s.paneKind(p.ID), SelfRestartWakeWords, SelfRestartLine)
+	}
 	a.emit(PaneRestartRequested{PaneID: p.ID, Fresh: r.out == newConversation, Carry: carry})
 	return r
 }
@@ -288,6 +329,24 @@ func (a *applier) restartTurnEnded(ag *Agent, from, to Status) {
 	}
 	how := *p.RestartNext
 	a.restartedNotice([]restarted{a.restartNow(p, ag, how)}, how)
+}
+
+func (a *applier) restartFoundNoConversation(paneID ID) {
+	n := len(a.s.Notices)
+	a.s.Notices = slices.DeleteFunc(a.s.Notices, func(o Notice) bool {
+		if o.Kind != RestartNoticeKind {
+			return false
+		}
+		for _, act := range o.Actions {
+			if info, ok := act.Cmd.(OpenAgentInfo); ok && info.PaneID == paneID {
+				return true
+			}
+		}
+		return false
+	})
+	if len(a.s.Notices) != n {
+		a.emit(NoticesChanged{})
+	}
 }
 
 func (a *applier) restartedNotice(done []restarted, how PendingRestart) {

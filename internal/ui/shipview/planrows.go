@@ -115,13 +115,13 @@ func (u *ShipView) PlanRow(gtx layout.Context, card core.ApprovalCard, it core.A
 					if !card.Open() {
 						return layout.Dimensions{}
 					}
-					ic, c := u.Icons().Checked, theme.Accent
-					if it.Off {
-						ic, c = u.Icons().Unchecked, theme.TextFaint
-					}
-					return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, 16, c)
-					}))
+					return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+						return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+							return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+							})
+						}))
+					})
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -132,9 +132,9 @@ func (u *ShipView) PlanRow(gtx layout.Context, card core.ApprovalCard, it core.A
 							return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								switch {
 								case u.Held(&r.Line, id+":line"):
-									kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Pressed, gtx.Dp(theme.Radius))
+									kit.RowFace(gtx, gtx.Constraints.Min, theme.Pressed)
 								case r.Line.Hovered():
-									kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(theme.Radius))
+									kit.RowFace(gtx, gtx.Constraints.Min, theme.Hover)
 								}
 								return layout.Dimensions{Size: gtx.Constraints.Min}
 							}, func(gtx layout.Context) layout.Dimensions {

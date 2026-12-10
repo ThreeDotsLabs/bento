@@ -85,6 +85,10 @@ func (v *SpacesView) Dragging() bool { return v.drag.moving }
 
 func rowKey(r uiview.TreeRow) string {
 	switch {
+	case r.Said && r.Worktree != nil:
+		return "said:w:" + string(r.Worktree.ID)
+	case r.Said:
+		return "said:sp:" + string(r.Space.ID)
 	case r.File != nil && r.Worktree != nil:
 		return "f:" + string(r.Worktree.ID) + ":" + r.File.Path
 	case r.Hidden:
@@ -109,7 +113,7 @@ func rowKey(r uiview.TreeRow) string {
 
 func draggable(u *WindowView, r uiview.TreeRow) spacesDragKind {
 	switch {
-	case r.File != nil || r.Hidden || r.InGroup || r.Coming || r.Scratch != "" || r.ScratchHead || r.Reason != core.WorktreeKept || r.Space == nil:
+	case r.Said || r.File != nil || r.Hidden || r.InGroup || r.Coming || r.Scratch != "" || r.ScratchHead || r.Reason != core.WorktreeKept || r.Space == nil:
 		return dragNone
 	case r.Worktree != nil:
 		if r.Worktree.Removing || len(core.WorktreeSiblings(r.Space, r.Worktree.ID)) < 2 {
@@ -293,7 +297,7 @@ func (v *SpacesView) plan(u *WindowView, rows []uiview.TreeRow) (dragPlan, bool)
 	if d.kind == dragSpace {
 		order := u.State().Spaces
 		for i, r := range p.others {
-			if r.Worktree == nil && r.File == nil && !r.Hidden && !r.Coming && r.Scratch == "" && !r.ScratchHead && r.Reason == core.WorktreeKept && r.Space != nil {
+			if r.Worktree == nil && r.File == nil && !r.Said && !r.Hidden && !r.Coming && r.Scratch == "" && !r.ScratchHead && r.Reason == core.WorktreeKept && r.Space != nil {
 				p.at, p.before = append(p.at, i), append(p.before, r.Space.ID)
 			}
 		}
@@ -326,7 +330,7 @@ func (v *SpacesView) plan(u *WindowView, rows []uiview.TreeRow) (dragPlan, bool)
 	rest := slices.DeleteFunc(slices.Clone(all), func(id core.ID) bool { return slices.Contains(d.ids, id) })
 	var shown []core.ID
 	for i, r := range p.others {
-		if r.Worktree != nil && r.File == nil && !r.InGroup && r.Space.ID == d.space && slices.Contains(rest, r.Worktree.ID) {
+		if r.Worktree != nil && r.File == nil && !r.Said && !r.InGroup && r.Space.ID == d.space && slices.Contains(rest, r.Worktree.ID) {
 			shown = append(shown, r.Worktree.ID)
 			p.at, p.before = append(p.at, i), append(p.before, r.Worktree.ID)
 		}
@@ -535,7 +539,8 @@ func (v *SpacesView) layoutDragging(u *WindowView, gtx layout.Context, rows []ui
 func (v *SpacesView) layoutHeldAt(top int) { v.drag.heldY = top }
 
 func (v *SpacesView) layoutList(u *WindowView, gtx layout.Context, rows []uiview.TreeRow) layout.Dimensions {
-	u.HoldSpacesTop(gtx, &v.List.List, rows)
+	held := u.HoldSpacesTop(gtx, &v.List.List, rows)
+	v.follow(u, gtx, rows, held)
 	dims := kit.LayoutList(gtx, &v.List.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		return v.layoutRow(u, gtx, rows[i])
 	})
@@ -544,6 +549,40 @@ func (v *SpacesView) layoutList(u *WindowView, gtx layout.Context, rows []uiview
 		v.drag.shown = nil
 	}
 	return dims
+}
+
+func (v *SpacesView) follow(u *WindowView, gtx layout.Context, rows []uiview.TreeRow, held bool) {
+	i := u.SpacesCursor(rows)
+	var key followRow
+	if i >= 0 {
+		key = spacesFollowRow(rows[i])
+	}
+	if v.followed.moved(key, gtx.Now, u.KeyAt()) && i >= 0 && !held {
+		kit.ShowRow(&v.List.List, i, gtx.Constraints.Max.Y)
+	}
+}
+
+func (v *SpacesView) FollowAgain() { v.followed.again() }
+
+func spacesFollowRow(r uiview.TreeRow) followRow {
+	var k followRow
+	if r.Space != nil {
+		k.space = r.Space.ID
+	}
+	if r.Worktree != nil {
+		k.row = r.Worktree.ID
+	}
+	switch {
+	case r.File != nil:
+		k.path, k.kind = r.File.Path, 'f'
+	case r.Scratch != "":
+		k.path, k.kind = r.Scratch, 's'
+	case r.ScratchHead:
+		k.kind = 'S'
+	case r.Hidden:
+		k.kind = 'H'
+	}
+	return k
 }
 
 func (v *SpacesView) noteGeometry(gtx layout.Context, dims layout.Dimensions) {

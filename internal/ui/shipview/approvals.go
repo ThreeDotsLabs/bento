@@ -9,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -27,6 +30,7 @@ import (
 )
 
 type CardWidgets struct {
+	RunSteps                                    NoticeButtons
 	AskReview                                   widget.Clickable
 	Under                                       bool
 	Order                                       []string
@@ -50,11 +54,13 @@ type CardWidgets struct {
 	Cont, Retry, Skip, Dismiss                  widget.Clickable
 	Rows                                        map[core.ID]*uiview.ApprovalRow
 	Open                                        bool
+	Folding                                     bool
 	Homes                                       [uiview.HomeKinds]uiview.CardHome
 	Moments                                     uiview.MomentsOf
 	CancelRow                                   widget.Clickable
 	Proposal                                    proposalWidgets
 	OpenTool                                    widget.Clickable
+	HandOpen                                    widget.Clickable
 }
 
 func (u *ShipView) CardShown(card core.ApprovalCard, now time.Time) bool {
@@ -205,6 +211,22 @@ func (u *ShipView) ApprovalCard(gtx layout.Context, card core.ApprovalCard, larg
 	return u.ApprovalCardIn(gtx, card, large, false)
 }
 
+const cardPressPrimary = "primary"
+
+func (u *ShipView) SheetChord(send bool) bool {
+	card, ok := u.LargeCard()
+	if !ok {
+		return false
+	}
+	w := u.CardWidgets(card.ID)
+	w.Press = cardPressPrimary
+	if send {
+		w.Press = "send"
+	}
+	u.WakeAt(u.Now())
+	return true
+}
+
 func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, large, ask bool) layout.Dimensions {
 	w := u.CardWidgets(card.ID)
 	kind := uiview.HomeColumn
@@ -224,7 +246,7 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	}
 	now := gtx.Now
 	threads, batch := u.CardBatch(card)
-	deaf := ask && u.AskDeafFor(card.Caller, now)
+	deaf := ask && u.AskPressDeafFor(card.Caller, now)
 	approve := func() {
 		if deaf {
 			return
@@ -251,6 +273,18 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	}
 	press := w.Press
 	w.Press = ""
+	hand, handFoot := uiview.HandInFoot(card)
+	switch {
+	case press == cardPressPrimary && batch > 0:
+		press = "send"
+	case press == cardPressPrimary && handFoot:
+		press = uiview.HandOpenName
+	case press == cardPressPrimary:
+		press = "approve"
+	}
+	if (w.HandOpen.Clicked(gtx) || press == uiview.HandOpenName) && !deaf && !behind && handFoot {
+		u.OpenAskedWorktree(card, hand)
+	}
 	if w.Approve.Clicked(gtx) || press == "approve" {
 		approve()
 	}
@@ -377,15 +411,15 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	frame := u.CardFrame
 	switch {
 	case ask:
-		frame = func(gtx layout.Context, _ color.NRGBA, content layout.Widget) layout.Dimensions { return content(gtx) }
+		frame = func(gtx layout.Context, content layout.Widget) layout.Dimensions { return content(gtx) }
 	case look:
-		frame = func(gtx layout.Context, _ color.NRGBA, content layout.Widget) layout.Dimensions {
+		frame = func(gtx layout.Context, content layout.Widget) layout.Dimensions {
 			return asksheet.Frame(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.CardSheet(gtx, card, newer, CardSheetOpts{ID: id, Home: kind}, content)
 			})
 		}
 	}
-	return frame(gtx, border, func(gtx layout.Context) layout.Dimensions {
+	return frame(gtx, func(gtx layout.Context) layout.Dimensions {
 		header := func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 12, Right: 8, Top: 7, Bottom: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				icon, colour := u.Icons().Lock, border
@@ -583,12 +617,10 @@ func (u *ShipView) ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, la
 	})
 }
 
-func (u *ShipView) CardFrame(gtx layout.Context, border color.NRGBA, content layout.Widget) layout.Dimensions {
+func (u *ShipView) CardFrame(gtx layout.Context, content layout.Widget) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: gtx.Dp(6), SW: gtx.Dp(6), NE: gtx.Dp(6), NW: gtx.Dp(6)}
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Surface, gtx.Dp(6))
-			u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(6), float32(gtx.Dp(1)), border)
+			kit.GroupFace(gtx, gtx.Constraints.Min)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -616,7 +648,7 @@ func (u *ShipView) CardFooter(gtx layout.Context, card core.ApprovalCard, w *Car
 			return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				dims := u.Button(gtx, c, id+":"+name, label, primary)
 				if ask && w.Lit == name {
-					u.KeyRing(gtx, dims)
+					u.KeyRing(gtx, c, dims)
 				}
 				return dims
 			})
@@ -673,6 +705,14 @@ func (u *ShipView) CardFooter(gtx layout.Context, card core.ApprovalCard, w *Car
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
+			if !ask {
+				sz := gtx.Constraints.Min
+				r := max(gtx.Dp(theme.RadiusGroup)-gtx.Dp(1), 0)
+				r = min(r, sz.Y/2)
+				defer clip.RRect{Rect: image.Rectangle{Max: sz}, SE: r, SW: r}.Push(gtx.Ops).Pop()
+				kit.FillRect(gtx, sz, theme.SurfaceRaised)
+				return layout.Dimensions{Size: sz}
+			}
 			kit.FillRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
@@ -717,7 +757,7 @@ func BlockerWords(card core.ApprovalCard) string {
 
 func (u *ShipView) CheckboxSmall(id string, b *widget.Bool, label string) layout.Widget {
 	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-		cb := material.CheckBox(u.Th.Theme, b, label)
+		cb := u.MaterialCheckBox(u.Th.Theme, b, label)
 		cb.Color = theme.TextDim
 		cb.IconColor = theme.Accent
 		cb.TextSize = theme.TextSizeSmall
@@ -768,7 +808,7 @@ func (u *ShipView) FieldOf(card core.ApprovalCard, it core.ApprovalItem, r *uivi
 }
 
 func (u *ShipView) RowInput(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow) {
-	if r.Retry.Clicked(gtx) && card.State == core.CardDone {
+	if r.Retry.Clicked(gtx) && card.State == core.CardDone && !it.NoRetry {
 		u.Sink().Push(core.RetryCardFrom{CardID: card.ID, ItemID: it.ID, At: gtx.Now})
 	}
 	if card.Open() {
@@ -847,6 +887,9 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 	if it.Kind == core.KindCreateWorktree {
 		title, detail = u.WorktreeHead(card, it)
 	}
+	if it.Kind == core.KindRename {
+		title = u.State().ItemTitleNow(card, it)
+	}
 	switch {
 	case it.Result == core.ResultFailed || it.Result == core.ResultNotRun:
 		detail = it.Error
@@ -887,14 +930,15 @@ func (u *ShipView) ApprovalRow(gtx layout.Context, card core.ApprovalCard, it co
 		if !card.Open() {
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		ic := u.Icons().Checked
-		c := theme.Accent
-		if it.Off {
-			ic, c = u.Icons().Unchecked, theme.TextFaint
-		}
-		return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-			return kit.SmallIconColour(gtx, ic, size, c)
-		}))
+		return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+			return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+				room := gtx.Dp(size)
+				gtx.Constraints = layout.Exact(image.Pt(room, room))
+				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+				})
+			}))
+		})
 	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 12, Right: 8, Top: 5, Bottom: 5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -1104,11 +1148,24 @@ func (u *ShipView) WorktreeHead(card core.ApprovalCard, it core.ApprovalItem) (t
 	case it.Param(core.ParamFromWords) != "":
 		from = it.Param(core.ParamFromWords)
 	}
+	if place := core.RowPlace(it); place != "" {
+		if it.Param("base") == "" && it.Param("pull_request") == "" && it.Param(core.ParamExisting) == "" && it.Param(core.ParamFromWords) == "" {
+			from = "from origin's default branch"
+		}
+		from = "on " + place + ", " + from
+	}
 	if e := it.Param("effort"); e != "" {
 		mode += " · effort " + e
 	}
 	if b := core.StartBudgetWords(it.Param("budget")); b != "" {
 		mode += " · " + b
+	}
+	if t, ok := core.SandboxTypeByKey(it.Param("sandbox")); ok && it.Param("sandbox") != "" {
+		if t == core.SandboxNone {
+			mode += " · its tab with no sandbox"
+		} else {
+			mode += " · its tab in " + t.Name()
+		}
 	}
 	if m := it.Param("model"); m != "" {
 		mode = m + " · " + mode
@@ -1228,7 +1285,7 @@ func (u *ShipView) paramRowSized(gtx layout.Context, id string, f uiview.ParamFi
 				fillC = theme.Surface
 			}
 			if !f.Multi {
-				return u.InputBox(gtx, border, fillC, func(gtx layout.Context) layout.Dimensions {
+				return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					es := material.Editor(u.Th.Theme, ed, "")
 					es.Font, es.TextSize, es.Color, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextSelection
@@ -1255,8 +1312,7 @@ func (u *ShipView) CardTag(gtx layout.Context, text string, c color.NRGBA) layou
 	return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: gtx.Dp(3), SW: gtx.Dp(3), NE: gtx.Dp(3), NW: gtx.Dp(3)}
-				u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(3), 1, c)
+				kit.TagFace(gtx, gtx.Constraints.Min, c)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -1267,15 +1323,19 @@ func (u *ShipView) CardTag(gtx layout.Context, text string, c color.NRGBA) layou
 }
 
 func (u *ShipView) LargeCard() (core.ApprovalCard, bool) {
-	for _, c := range u.State().Approvals {
-		if c.IsShip() || c.Caller == core.CallerStart {
+	cards := u.State().Approvals
+	for i := range cards {
+		c := &cards[i]
+		if c.Caller == core.CallerStart {
 			continue
 		}
-		if c.Large && c.Open() && !uiview.HeldAsk(&c) {
-			return c, true
+		shown := c.Large && c.Open() && !uiview.HeldAsk(c) && !u.folding(c.ID)
+		if !shown && !c.Open() && c.Caller != core.CallerConcierge {
+			w := u.Cards()[c.ID]
+			shown = w != nil && w.Open
 		}
-		if w := u.Cards()[c.ID]; w != nil && w.Open && !c.Open() && c.Caller != core.CallerConcierge {
-			return c, true
+		if shown && !c.IsShip() {
+			return *c, true
 		}
 	}
 	return core.ApprovalCard{}, false
@@ -1284,10 +1344,37 @@ func (u *ShipView) LargeCard() (core.ApprovalCard, bool) {
 func (u *ShipView) CloseSheet() bool {
 	card, ok := u.LargeCard()
 	if ok {
-		u.CardWidgets(card.ID).Open = false
+		w := u.CardWidgets(card.ID)
+		w.Open, w.Folding = false, card.Large
 		u.Sink().Push(core.SetCardLarge{CardID: card.ID, Large: false})
 	}
 	return ok
+}
+
+func (u *ShipView) folding(id core.ID) bool {
+	w := u.Cards()[id]
+	return w != nil && w.Folding
+}
+
+const sheetOutside = "sheet:approval:outside"
+
+func (u *ShipView) FoldSheetOnPressOutside(gtx layout.Context) {
+	for _, w := range u.Cards() {
+		w.Folding = false
+	}
+	pressed := false
+	for {
+		ev, ok := gtx.Event(pointer.Filter{Target: u.Tag(sheetOutside), Kinds: pointer.Press})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
+			pressed = true
+		}
+	}
+	if pressed {
+		u.CloseSheet()
+	}
 }
 
 func preparingWords(card core.ApprovalCard) string { return core.PreparingWords(card) }
@@ -1371,19 +1458,12 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		v.Accent, v.Loading = theme.Accent, true
 		v.Text, v.Note, v.Tag = u.RowSentenceOf(card)
 		v.TagID = id + ":time"
-		if pane, ok := u.paneOfCaller(card.Caller); ok && u.ContinueIsTheCards(pane) {
-			agent := "the agent"
-			if ag, ok := u.State().AgentForPane(card.Caller); ok && ag.Name != "" {
-				agent = ag.Name
-			}
-			v.Note = uiview.JoinNonEmpty(" · ", v.Note, "this tab takes no keys: it closes once "+agent+" runs there")
-		}
 		if waits, ok := u.ContinueWaitsSaid(card, u.Now(), false); ok {
 			v.Text, v.Note = waits, ""
 		}
 		v.Actions = []uiview.StripAction{details}
 		if row, p, ok := u.CancelOf(card, u.Now()); ok && !(p.EndsFirst && u.AskApprovedOn(card.ID)) {
-			v.Actions = append(v.Actions, uiview.StripAction{Id: id + ":cancel", Label: "Cancel", Tip: cancelWords(row, p, len(card.Items) == 1), Busy: p.Cancelling, Do: func() {
+			v.Actions = append(v.Actions, uiview.StripAction{Id: id + ":cancel", Label: "Cancel", Tip: cancelWords(row, p, len(card.Items) == 1), Busy: p.Cancelling, Off: uiview.Sentence(p.NoCancel), Do: func() {
 				u.Sink().Push(p.Cancel)
 			}})
 		}
@@ -1399,7 +1479,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		v.Note = DiscardedWords(card, u.CardCallee(card))
 		if card.RejectUndoable(u.Now()) {
 			u.UndoWake(card, u.Now())
-			v.Actions = []uiview.StripAction{{Id: id + ":undo", Label: "Undo", Chord: asksheet.UndoChord(), Do: func() {
+			v.Actions = []uiview.StripAction{{Id: id + ":undo", Label: "Undo", Chord: u.KeyHere(keymap.UndoClose), Do: func() {
 				u.Sink().Push(core.UndoReject{CardID: card.ID, At: u.Now()})
 			}}}
 			v.After, v.AfterID = asksheet.UndoFor, id+":undo-for"
@@ -1411,7 +1491,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 			if _, _, ok := u.ContinueOpenOf(it); ok {
 				u.CardDrawn(card.ID)
 				v.Note = it.Note
-				v.Actions = append([]uiview.StripAction{{Id: id + ":open-it", Label: "Open Its Tab", Tip: "Shows the tab it went on in", Do: func() { u.OpenContinued(it) }}}, v.Actions...)
+				v.Actions = append([]uiview.StripAction{{Id: id + ":open-it", Label: "Show Tab", Tip: "Shows the tab it went on in", Do: func() { u.OpenContinued(it) }}}, v.Actions...)
 				break
 			}
 		}
@@ -1452,7 +1532,12 @@ func (u *ShipView) LayoutApprovalSheet(gtx layout.Context) {
 	macro := op.Record(gtx.Ops)
 	stack := clip.Rect{Max: win}.Push(gtx.Ops)
 	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: win}.Op())
-	u.Area("sheet:approval:scrim", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: win} })(gtx)
+	pass := pointer.PassOp{}.Push(gtx.Ops)
+	scrim := clip.Rect{Max: win}.Push(gtx.Ops)
+	event.Op(gtx.Ops, u.Tag(sheetOutside))
+	semantic.LabelOp("sheet:approval:scrim").Add(gtx.Ops)
+	scrim.Pop()
+	pass.Pop()
 	func() {
 		defer op.Offset(image.Pt((win.X-width)/2, top)).Push(gtx.Ops).Pop()
 		g := gtx
@@ -1462,7 +1547,7 @@ func (u *ShipView) LayoutApprovalSheet(gtx layout.Context) {
 			inner := sheet
 			sheet = func(gtx layout.Context) layout.Dimensions { return u.Surface(gtx, 6, inner) }
 		}
-		u.Area("sheet:approval", sheet)(g)
+		u.TabScoped(g, "sheet:approval", u.Area("sheet:approval", sheet))
 	}()
 	stack.Pop()
 	kit.Defer(gtx, macro.Stop())
@@ -1507,6 +1592,10 @@ func (u *ShipView) GoToCard(c core.ApprovalCard) {
 }
 
 func (u *ShipView) OpenNotification(click string) {
+	if stacks, ok := core.ParseNotificationsClick(click); ok {
+		u.OpenHistoryOn(stacks)
+		return
+	}
 	id, action := notify.CutAction(click)
 	u.Sink().Push(u.seenByClick(id))
 	if k, _, ok := core.ParsePRPingID(core.ID(id)); ok && (action == "send" || action == "start") {

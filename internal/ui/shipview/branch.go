@@ -106,7 +106,7 @@ func (v *PullsView) branchHeader(u *ShipView, gtx layout.Context, wt core.Worktr
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				base := func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(baseFieldWidth))
-					return u.ComboBox("branch-base", &v.Base, "Branch to compare with")(gtx)
+					return u.ComboBar("branch-base", &v.Base, "Branch to compare with")(gtx)
 				}
 				stacked := func(gtx layout.Context) layout.Dimensions {
 					if u.Pulls() == nil {

@@ -7,6 +7,7 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
@@ -46,12 +47,32 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 		{id: "idle", words: "Comes back idle"},
 	}
 	b.Row(u.macRow("restart.working_agent", LookRow{ID: "settings:after-restart", Label: "A working agent", Control: u.enumPopUp("settings:after-restart", &s.afterRestart, after)}),
-		"An agent that was working when bento quit. Quitting bento ends every agent's process. Each session is resumed at the next start and waits at its prompt, but a turn that was running is gone. Is marked Interrupted and waits for Resume, is resumed at once (types the prompt below without asking), or comes back idle, with no mark.")
+		"An agent that was working when bento quit. Quitting bento ends the process of every agent that runs inside bento; the ones bento's helper keeps (Beta: Keep agents running when bento quits) work on, and this doesn't touch them. Each session is resumed at the next start and waits at its prompt, but a turn that was running is gone. Is marked Interrupted and waits for Resume, is resumed at once (types the prompt below without asking), or comes back idle, with no mark.")
 	prompt := LookRow{ID: "settings:resume-prompt", Label: "Resume prompt", Control: u.resumePromptField, Problem: s.bad["settings:resume-prompt"]}
 	if s.afterRestart.Value != "resume" {
 		prompt.Grey = "Used when a working agent is resumed at once."
 	}
 	b.Row(u.macRow("restart.resume_prompt", prompt), "Typed into the session as you would type it.")
+	if rolling, ok := u.RollingRowWords(""); ok {
+		b.Row(LookRow{ID: "settings:mac-rolling", Label: "Version", Control: func(gtx layout.Context) layout.Dimensions {
+			if s.macRollingNow.Clicked(gtx) {
+				u.AskForceRolling("", "")
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, u.Area("settings:mac-rolling-words", u.Label(theme.FontUI, theme.TextSize, theme.Text, rolling).Layout)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Left: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.rowButton(gtx, &s.macRollingNow, "btn:mac-rolling-now", "Restart Now…")
+					})
+				}),
+			)
+		}}, "What bento's helper kept running through bento's update restarts, each when it is idle, to get what the update gives a start.")
+	}
+
+	if waits := u.HelperWaitsWords(); waits != "" {
+		b.Row(LookRow{ID: "settings:helper-waits", Label: "Helper update", Control: u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)},
+			"bento's helper of an older bento can't hand what it keeps to this one: replacing it restarts every agent and shell tab it keeps, so When Idle waits until none of them works.")
+	}
 
 	b.Group("agent-tabs", "Agent tabs", nil)
 	stop := LookRow{ID: "settings:close-interrupt", Label: "Stop a working agent when its tab closes", Control: u.boolSwitch("settings:close-interrupt", &s.closeInterrupt)}

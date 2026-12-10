@@ -680,7 +680,7 @@ func (u *UI) markChoiceRow(gtx layout.Context, f *markForm, i int) layout.Dimens
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				if on {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(5))
+					kit.RowFace(gtx, gtx.Constraints.Min, theme.Hover)
 				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
@@ -827,10 +827,8 @@ func (u *UI) markPreviewBox(gtx layout.Context, f *markForm) layout.Dimensions {
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := image.Rectangle{Max: gtx.Constraints.Min}
-			kit.FillRoundRect(gtx, r.Max, theme.Bg, gtx.Dp(6))
-			u.Strokes.Rrect(gtx, r, gtx.Dp(6), 1, theme.BorderLight)
-			return layout.Dimensions{Size: r.Max}
+			kit.GroupFace(gtx, gtx.Constraints.Min)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		kit.LabelledBox("mark-preview", func(gtx layout.Context) layout.Dimensions {
 			defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(6)).Push(gtx.Ops).Pop()

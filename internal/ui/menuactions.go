@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -59,7 +60,23 @@ func (u *UI) menuActions(gtx layout.Context) []search.SearchItem {
 		}
 		add("commit", "commit", u.Commit.TreeMenu(&u.ShipView, wt))
 	}
+	add("terminal-window", "Terminal window", u.terminalMoreMenu())
+	if tab, ok := u.state.TerminalTabActive(); ok {
+		idx := slices.IndexFunc(u.state.Terminal.Tabs, func(t core.Tab) bool { return t.ID == tab.ID })
+		add("terminal-tab", "Terminal tab "+tab.Title, u.terminalTabMenu(tab, idx))
+	}
 	add("overview", "overview", u.Overview.SpacesMenu(&u.WindowView))
+	if items, n := u.SelectionMenus(); n.Agents > 0 || n.Worktrees > 0 {
+		if n.Agents > 0 {
+			add("agents-selection", kit.Plural(n.Agents, "agent", "agents")+" selected", items.Agents)
+		}
+		if n.Worktrees > 0 {
+			add("worktrees-selection", kit.Plural(n.Worktrees, "worktree", "worktrees")+" selected", items.Worktrees)
+		}
+	}
+	for _, l := range append(u.state.EngineLines(gtx.Now), u.state.ReachLines(gtx.Now)...) {
+		add("engine:"+l.Key, l.Title, windowview.EngineLineMenu(u.WindowView.RunLineCommand, l))
+	}
 	for _, sp := range u.state.Spaces {
 		for _, ag := range u.state.Agents {
 			if ag.SpaceID != sp.ID {
@@ -119,5 +136,7 @@ func flattenMenu(items []menus.MenuItem, parent string) []menus.MenuItem {
 var spaceSettingsRows = map[string]bool{"space-settings": true, "worktree-space-settings": true, "agent-space-settings": true, "title-space-settings": true}
 
 func withoutAgentGroup(items []menus.MenuItem) []menus.MenuItem {
-	return slices.DeleteFunc(items, func(it menus.MenuItem) bool { return windowview.AgentGroupRows[it.Id] })
+	return slices.DeleteFunc(items, func(it menus.MenuItem) bool {
+		return windowview.AgentGroupRows[it.Id] || strings.HasPrefix(it.Id, "agent-move-place:")
+	})
 }

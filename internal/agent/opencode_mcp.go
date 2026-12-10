@@ -46,13 +46,22 @@ func (opencodeMCP) Servers(_, config []byte, _ string) []mcp.Server {
 			Headers     map[string]string `json:"headers"`
 			Disabled    bool              `json:"disabled"`
 			Enabled     *bool             `json:"enabled"`
+			OAuth       json.RawMessage   `json:"oauth"`
 		}
 		if json.Unmarshal(entries[name], &s) != nil || s.Disabled || s.Enabled != nil && !*s.Enabled {
 			continue
 		}
 		switch {
 		case s.Type == "remote" || s.URL != "":
-			claude[name] = map[string]any{"type": "http", "url": s.URL, "headers": s.Headers}
+			entry := map[string]any{"type": "http", "url": s.URL, "headers": s.Headers}
+			var app struct {
+				ClientID     string `json:"clientId"`
+				ClientSecret string `json:"clientSecret"`
+			}
+			if json.Unmarshal(s.OAuth, &app) == nil && app.ClientID != "" {
+				entry["oauth"] = map[string]any{"clientId": app.ClientID, "clientSecret": app.ClientSecret}
+			}
+			claude[name] = entry
 		case len(s.Command) > 0:
 			claude[name] = map[string]any{"command": s.Command[0], "args": s.Command[1:], "env": s.Environment}
 		}

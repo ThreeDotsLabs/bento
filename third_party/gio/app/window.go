@@ -58,6 +58,10 @@ type Window struct {
 
 	ctx context
 	gpu gpu.GPU
+	// times are the last frame's parts (FrameTimes), set on the thread
+	// that draws and read from the frame's caller (bento).
+	timesMu sync.Mutex
+	times   FrameTimes
 	// timer tracks the delayed invalidate goroutine.
 	timer struct {
 		// quit is shuts down the goroutine.
@@ -219,18 +223,24 @@ func (w *Window) validateAndProcess(size image.Point, sync bool, frame *op.Ops, 
 				return err
 			}
 		}
+		routed := time.Now()
 		if w.catchFrame(func() { w.queue.Frame(frame) }) {
 			if w.gpu != nil {
 				w.ctx.Unlock()
 			}
 			return nil
 		}
+		took := time.Since(routed)
+		w.timed(func(t *FrameTimes) { t.Router = took })
 		// Let the client continue as soon as possible, in particular before
 		// a potentially blocking Present.
 		signal()
 		var err error
 		if w.gpu != nil {
+			presented := time.Now()
 			err = w.ctx.Present()
+			took := time.Since(presented)
+			w.timed(func(t *FrameTimes) { t.Present = took })
 			w.ctx.Unlock()
 		}
 		return err
@@ -268,6 +278,30 @@ func catchOn(to func(v any, stack []byte), f func()) (dropped bool) {
 	return false
 }
 
+// FrameTimes are the parts of the last frame the window drew (bento):
+// waiting for a drawable (Target), the GPU's frame (gpu.FrameTimes), the
+// input router's pass over it (Router), and presenting it. The present
+// runs after the frame's caller went on, so while a frame is in flight
+// Present is the one before's.
+type FrameTimes struct {
+	gpu.FrameTimes
+	Target, Router, Present time.Duration
+}
+
+// FrameTimes are the parts of the last frame the window drew.
+func (w *Window) FrameTimes() FrameTimes {
+	w.timesMu.Lock()
+	defer w.timesMu.Unlock()
+	return w.times
+}
+
+// timed sets what of the frame's times f changes.
+func (w *Window) timed(f func(t *FrameTimes)) {
+	w.timesMu.Lock()
+	f(&w.times)
+	w.timesMu.Unlock()
+}
+
 func (w *Window) frame(frame *op.Ops, viewport image.Point) error {
 	if runtime.GOOS == "js" {
 		// Use transparent black when Gio is embedded, to allow mixing of Gio and
@@ -276,11 +310,19 @@ func (w *Window) frame(frame *op.Ops, viewport image.Point) error {
 	} else {
 		w.gpu.Clear(color.NRGBA{A: 0xff, R: 0xff, G: 0xff, B: 0xff})
 	}
+	start := time.Now()
 	target, err := w.ctx.RenderTarget()
+	took := time.Since(start)
+	w.timed(func(t *FrameTimes) { t.Target = took })
 	if err != nil {
 		return err
 	}
-	return w.gpu.Frame(frame, target, viewport)
+	err = w.gpu.Frame(frame, target, viewport)
+	if g, ok := w.gpu.(gpu.Timed); ok {
+		times := g.Times()
+		w.timed(func(t *FrameTimes) { t.FrameTimes = times })
+	}
+	return err
 }
 
 func (w *Window) processFrame(frame *op.Ops, ack chan<- struct{}) {
@@ -344,10 +386,15 @@ func (w *Window) updateState() {
 // Invalidate is safe for concurrent use.
 func (w *Window) Invalidate() {
 	w.invMu.Lock()
-	defer w.invMu.Unlock()
-	if w.mayInvalidate {
-		w.mayInvalidate = false
-		w.driver.Invalidate()
+	d := w.driver
+	may := w.mayInvalidate
+	w.mayInvalidate = false
+	w.invMu.Unlock()
+	// The driver is called with invMu let go: on macOS, from the main
+	// thread, it delivers events at once and nextEvent takes invMu
+	// (BENTO.md, Invalidate on the main thread).
+	if may {
+		d.Invalidate()
 	}
 }
 

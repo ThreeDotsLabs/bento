@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -19,6 +20,9 @@ type prefixState struct {
 	release   key.Name
 	editEaten bool
 	eatEdit   bool
+	scopes    []keymap.Scope
+	miss      string
+	missUntil time.Time
 }
 
 func (u *UI) EatPrefixText() bool {
@@ -35,11 +39,11 @@ func (u *UI) EatPrefixText() bool {
 	return false
 }
 
-func (u *UI) ArmPrefix(gtx layout.Context, e key.Event) bool {
+func (u *UI) ArmPrefix(gtx layout.Context, e key.Event, scopes []keymap.Scope) bool {
 	if u.prefix.armed || e.State != key.Press || u.Modal() != "" || !u.Km().PrefixChord().Matches(e) {
 		return false
 	}
-	u.prefix = prefixState{armed: true, tab: u.activeTabID(), area: u.focusArea, release: e.Name}
+	u.prefix = prefixState{armed: true, tab: u.keyTabID(), area: u.focusArea, release: e.Name, scopes: scopes}
 	gtx.Execute(op.InvalidateCmd{})
 	return true
 }
@@ -61,9 +65,16 @@ func (u *UI) PrefixKey(gtx layout.Context, e key.Event, scopes []keymap.Scope, r
 	}
 	if a, ok := u.Km().MatchPrefixed(e, scopes...); ok {
 		run(a)
+		return true
+	}
+	if c, ok := keymap.FromEvent(e); ok {
+		c.Prefix = true
+		u.prefix.miss, u.prefix.missUntil = u.Km().Format(c), gtx.Now.Add(prefixMissFor)
 	}
 	return true
 }
+
+const prefixMissFor = 2 * time.Second
 
 func (u *UI) PrefixRelease(e key.Event) bool {
 	if e.State == key.Press && e.Name != key.NameShift {
@@ -78,12 +89,16 @@ func (u *UI) PrefixRelease(e key.Event) bool {
 
 func (u *UI) checkPrefix(inField bool) {
 	p := &u.prefix
-	if p.armed && (inField || u.Modal() != "" || p.tab != u.activeTabID() || p.area != u.focusArea) {
+	if p.armed && (inField || u.Modal() != "" || p.tab != u.keyTabID() || p.area != u.focusArea) {
 		p.armed = false
 	}
 }
 
 func (u *UI) shellHasKeys() bool {
+	if u.focusArea == uiview.AreaTerminal {
+		tab, ok := u.state.TerminalTabActive()
+		return ok && len(tab.Panes) > 0 && u.shells(tab.Active().ID) != nil
+	}
 	if u.focusArea != uiview.AreaPane || !u.terminalFocused() {
 		return false
 	}
@@ -108,6 +123,9 @@ func (u *UI) lastPane() {
 
 func (u *UI) sendPrefix() {
 	tab, ok := u.state.ActiveTab()
+	if u.focusArea == uiview.AreaTerminal {
+		tab, ok = u.state.TerminalTabActive()
+	}
 	if !ok || len(tab.Panes) == 0 {
 		return
 	}

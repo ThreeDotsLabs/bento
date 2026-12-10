@@ -50,8 +50,8 @@ func periodWords(p BudgetPeriod) string {
 }
 
 func scopeOfKey(limitKey string) string {
-	_, scope, _ := strings.Cut(limitKey, ":")
-	return scope
+	kind, scope, _ := strings.Cut(limitKey, ":")
+	return UsageLimit{Kind: kind, Scope: scope}.ScopeName()
 }
 
 func (s *State) likelyFull(account ID, lim UsageLimit, now time.Time) (string, bool) {
@@ -60,8 +60,8 @@ func (s *State) likelyFull(account ID, lim UsageLimit, now time.Time) (string, b
 		return "", false
 	}
 	name := "the weekly limit"
-	if lim.Scope != "" {
-		name = "the " + lim.Scope + " limit"
+	if scope := lim.ScopeName(); scope != "" {
+		name = "the " + scope + " limit"
 	}
 	return name + " is likely full " + dayWord(f.FullAt, now), true
 }

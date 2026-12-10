@@ -75,7 +75,6 @@ func (s *State) withdrawMoved(card *ApprovalCard) {
 	card.State, card.Decided, card.Until, card.Note = CardWithdrawn, at, at.Add(CardRejectedFor), ShipMovedWhy
 	card.Delivered, card.Away = true, true
 	if ag := s.agentByPane(card.Caller); ag != nil {
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: s.newID("ob"), WorktreeID: ag.WorktreeID, CardID: card.ID, Created: at,
-			Text: "Your approval card was withdrawn: " + ShipMovedWhy + "."})
+		s.addNote(ag, "Your approval card was withdrawn: "+ShipMovedWhy+".", card.ID, at)
 	}
 }

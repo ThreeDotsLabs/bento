@@ -19,7 +19,6 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
@@ -100,8 +99,8 @@ type DiffPane struct {
 	key          string
 	Rows         []DiffRow
 	words        map[*gitdiff.Line][]gitdiff.Span
-	expandAllBtn widget.Clickable
-	wrapBtn      widget.Clickable
+	expandAllBtn kit.ActionClick
+	wrapBtn      kit.ActionClick
 	img          ImageView
 	Md           mdDiff
 	outline      mdOutline
@@ -114,6 +113,9 @@ type DiffPane struct {
 	caret        readCaret
 	caretKeys    int
 	caretSaid    string
+	readH        int
+	typedOn      bool
+	caretF, mdF  keyFilters
 	fresh        []bool
 	freshCount   int
 	onlyNew      bool
@@ -138,10 +140,11 @@ type DiffPane struct {
 	edge, edgeDir           int
 	edgeUntil               time.Time
 	viewLoaded              bool
-	prev, next, side, unify widget.Clickable
-	openEditor, besideBtn   widget.Clickable
+	prev, next, side, unify kit.ActionClick
+	openEditor              widget.Clickable
+	besideBtn               kit.ActionClick
 	kind                    diffKindMemo
-	markReviewed            widget.Clickable
+	markReviewed            kit.ActionClick
 	hunkTicks               []widget.Clickable
 	CellH, CellW            int
 	textH, ascent           int
@@ -230,8 +233,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	if !v.viewLoaded {
 		v.viewLoaded = true
 		v.Unified = u.State().Settings.DiffUnified
-		v.Md.picks = [2]bool{u.State().Settings.DiffRendered, u.State().Settings.DiffRenderedHTML}
-		v.pickRendered(v.Path)
+		v.Md.On = u.State().Settings.DiffRendered
 	}
 	if v.Wrap {
 		v.ScrollX = 0
@@ -255,7 +257,6 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		}
 		return u.EmptyHint(gtx, "Select a file in the Commit tool window.")
 	}
-	v.pickRendered(sel)
 	v.HighlightFor(sel)
 	v.Styled = v.isMD && !u.State().Settings.Editor.MarkdownPlainSource
 	v.Lines.NewFrame(uiview.DiffLinesStamp{Size: v.FontSize, Family: v.FontFamily, Weight: v.FontWeight, Metric: v.Metric, Palette: theme.Current(), Styled: v.Styled, Shaper: u.Th.Shaper})
@@ -278,6 +279,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		d, loaded = v.Diff, true
 	}
 	v.Md.Shown = v.Md.On && v.canRender(u, sel)
+	v.readingView(u, gtx)
 	v.editSession(u, gtx, wt.ID, sel, v.editable(u))
 	v.editInput(u, gtx, wt)
 	if v.Md.Shown && v.doc == nil {
@@ -288,43 +290,43 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 	v.navSession(u, gtx, wt, sel)
 	d, loaded = v.ed().current(u, d, loaded)
 	if v.prev.Clicked(gtx) {
-		u.CountAction(keymap.PreviousChange, analytics.Click)
+		u.ShareClick(keymap.PreviousChange)
 		v.StepHunk(-1)
 	}
 	if v.next.Clicked(gtx) {
-		u.CountAction(keymap.NextChange, analytics.Click)
+		u.ShareClick(keymap.NextChange)
 		v.StepHunk(1)
 	}
 	if v.side.Clicked(gtx) {
-		u.CountAction(keymap.ToggleUnified, analytics.Click)
+		u.ShareClick(keymap.ToggleUnified)
 		v.SetUnified(u, false)
 	}
 	if v.expandAllBtn.Clicked(gtx) {
-		u.CountAction(keymap.DiffExpandAll, analytics.Click)
+		u.ShareClick(keymap.DiffExpandAll)
 		v.ToggleExpandAll(u)
 	}
 	if v.wrapBtn.Clicked(gtx) {
-		u.CountAction(keymap.DiffSoftWrap, analytics.Click)
+		u.ShareClick(keymap.DiffSoftWrap)
 		u.ToggleDiffWrap()
 	}
 	if v.unify.Clicked(gtx) {
-		u.CountAction(keymap.ToggleUnified, analytics.Click)
+		u.ShareClick(keymap.ToggleUnified)
 		v.SetUnified(u, true)
 	}
 	if v.Md.chip.Clicked(gtx) {
 		v.SetRendered(u, !v.Md.On)
-		u.Sink().Push(core.SetDiffRendered{On: v.Md.On, HTML: isHTMLPath(sel)})
+		u.Sink().Push(core.SetDiffRendered{On: v.Md.On})
 	}
 	if v.openEditor.Clicked(gtx) {
 		line, col := v.sourcePlace()
 		u.OpenSource(wt.ID, sel, line, col)
 	}
 	if v.besideBtn.Clicked(gtx) {
-		u.CountAction(keymap.AgentBeside, analytics.Click)
+		u.ShareClick(keymap.AgentBeside)
 		u.ToggleBeside(v, wt)
 	}
 	if v.markReviewed.Clicked(gtx) {
-		u.CountAction(keymap.MarkReviewed, analytics.Click)
+		u.ShareClick(keymap.MarkReviewed)
 		u.toggleReviewed(v, wt)
 	}
 	if loaded {
@@ -403,6 +405,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 		}
 		v.scrollToThread(u, sel)
 		v.scrollBack(sel)
+		v.arriveCaret(u, gtx)
 		v.followCaret()
 		v.findInput(u, gtx)
 	}
@@ -420,7 +423,7 @@ func (v *DiffPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, src
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				switch {
 				case !loaded:
-					return u.LoadingHint(gtx, "Reading diff…")
+					return u.LoadingHint(gtx, "Reading diff…", u.readLoad(wt.ID, "git is reading", "the diff", "load/diff"))
 				case v.drawsSVG(u, sel):
 					v.readWhole(u, gtx, wt)
 					return v.layoutImages(u, gtx, wt, sel, v.fileHash(u, wt, sel))
@@ -704,12 +707,12 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:prev", "", keymap.PreviousChange, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.prev, "diff:prev", u.Icons().Up, false, 22)
+							return u.IconButton(gtx, u.For(&v.prev, keymap.PreviousChange), "diff:prev", u.Icons().Up, false, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:next", "", keymap.NextChange, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.next, "diff:next", u.Icons().Down, false, 22)
+							return u.IconButton(gtx, u.For(&v.next, keymap.NextChange), "diff:next", u.Icons().Down, false, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -722,12 +725,12 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:side-by-side", "", keymap.ToggleUnified, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.side, "diff:side-by-side", u.Icons().SideBySide, !v.Unified, 22)
+							return u.IconButton(gtx, u.For(&v.side, keymap.ToggleUnified), "diff:side-by-side", u.Icons().SideBySide, !v.Unified, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:unified", "", keymap.ToggleUnified, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.unify, "diff:unified", u.Icons().Unified, v.Unified, 22)
+							return u.IconButton(gtx, u.For(&v.unify, keymap.ToggleUnified), "diff:unified", u.Icons().Unified, v.Unified, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -736,12 +739,12 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 							if v.Md.On && v.canRender(u, sel) {
 								lit = v.Md.whole
 							}
-							return u.IconButton(gtx, &v.expandAllBtn, "diff:expand-all", u.Icons().ExpandAll, lit, 22)
+							return u.IconButton(gtx, u.For(&v.expandAllBtn, keymap.DiffExpandAll), "diff:expand-all", u.Icons().ExpandAll, lit, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:wrap", "", keymap.DiffSoftWrap, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.wrapBtn, "diff:wrap", u.Icons().Wrap, v.Wrap, 22)
+							return u.IconButton(gtx, u.For(&v.wrapBtn, keymap.DiffSoftWrap), "diff:wrap", u.Icons().Wrap, v.Wrap, 22)
 						})
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -837,7 +840,7 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return u.ActionTip(gtx, "diff:mark-reviewed", "Mark Reviewed", keymap.MarkReviewed, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-									return u.reviewedBox(gtx, &v.markReviewed, "diff:mark-reviewed", mark, v.staleLabel())
+									return u.reviewedBox(gtx, u.For(&v.markReviewed, keymap.MarkReviewed), "diff:mark-reviewed", mark, v.staleLabel())
 								})
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -853,7 +856,7 @@ func (v *DiffPane) toolbar(u *CodeView, wt core.Worktree, sel string, d gitdiff.
 					kit.Hspace(theme.Pad),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.ActionTip(gtx, "diff:beside", "", keymap.AgentBeside, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-							return u.IconButton(gtx, &v.besideBtn, "diff:beside", u.Icons().Beside, v.beside != "", 22)
+							return u.IconButton(gtx, u.For(&v.besideBtn, keymap.AgentBeside), "diff:beside", u.Icons().Beside, v.beside != "", 22)
 						})
 					}),
 				)
@@ -1023,22 +1026,22 @@ func (v *DiffPane) LineMenuItems(u *CodeView, wt core.Worktree, sel string) []me
 			}
 			u.OpenSource(wt.ID, sel, line, 0)
 		}},
-		menus.MenuItem{Id: "diff-open-system-editor", Label: "Open in System Editor", Action: func() {
+		onMac(menus.MenuItem{Id: "diff-open-system-editor", Label: "Open in System Editor", Action: func() {
 			u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, sel)})
-		}},
+		}}, u.State().OnRemEnvWhy(wt.Path)),
 		menus.MenuItem{Id: "diff-mark-reviewed", Label: "Mark Reviewed", Hint: u.Hint(keymap.MarkReviewed), Of: keymap.MarkReviewed, Action: func() { u.toggleReviewed(v, wt) }},
 	)
-	items = append(items, menus.MenuItem{Id: "diff-annotate", Label: "Annotate with Git Blame", Ticked: v.blame.on,
+	items = append(items, menus.MenuItem{Id: "diff-annotate", Label: "Annotate with Git Blame", Of: keymap.EditorAnnotate, Local: true, Ticked: v.blame.on,
 		Disabled: !v.canBlame(u, wt, sel), Action: func() { v.toggleBlame(u) }})
 	switch {
 	case v.Pr == 0 && !v.Branch:
-		items = append(items, menus.Separator(), u.MoveFilesItem("diff-move-to-worktree", wt, []string{sel}), u.MoveIntoFilesItem("diff-move-into-worktree", wt, []string{sel}), menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
+		items = append(items, menus.Separator(), u.MoveFilesItem("diff-move-to-worktree", wt, []string{sel}), u.MoveIntoFilesItem("diff-move-into-worktree", wt, []string{sel}), onMac(menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
 			u.DeleteCommitFiles(wt, []gitdiff.File{{Path: sel}})
-		}})
+		}}, u.State().RemEnvFileWhy(core.FileOpDelete, wt.ID, wt.ID)))
 	case v.src.Ship == nil && u.BranchFilesDeletable():
-		items = append(items, menus.Separator(), menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
+		items = append(items, menus.Separator(), onMac(menus.MenuItem{Id: "diff-delete-file", Label: "Delete File", Danger: true, Action: func() {
 			u.DeleteTreeFiles(wt, []uiview.PrFileRow{{Path: sel}})
-		}})
+		}}, u.State().RemEnvFileWhy(core.FileOpDelete, wt.ID, wt.ID)))
 	}
 	return items
 }
@@ -1055,19 +1058,25 @@ func (u *CodeView) reviewedBoxHint(gtx layout.Context, c *widget.Clickable, id s
 	case core.Stale:
 		colour, label = theme.StatusColor(core.Working), staleLabel
 	}
+	return u.Ringed(gtx, c, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions { return u.reviewedFace(gtx, c, id, ic, colour, label, hint) })
+}
+
+func (u *CodeView) reviewedFace(gtx layout.Context, c *widget.Clickable, id string, ic *widget.Icon, colour color.NRGBA, label, hint string) layout.Dimensions {
 	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				if c.Hovered() {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(theme.Radius))
-				}
+				kit.PlainFace(gtx, gtx.Constraints.Min, c.Hovered(), u.Held(c, id))
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 4, Right: 6, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, ic, 16, colour)
+							room := gtx.Dp(16)
+							gtx.Constraints = layout.Exact(image.Pt(room, room))
+							return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.CheckFace(gtx, u.Icons().Tick, ic == u.Icons().Checked, c.Hovered(), false)
+							})
 						}),
 						kit.Hspace(theme.PadSmall),
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, colour, label).Layout),
@@ -1784,7 +1793,9 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 				ic, colour = u.Icons().Checked, theme.Accent
 			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return kit.SmallIconColour(gtx, ic, theme.HunkCheckbox+2, colour)
+				return u.Ringed(gtx, c, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+					return kit.SmallIconColour(gtx, ic, theme.HunkCheckbox+2, colour)
+				})
 			})
 		}))
 		st.Pop()
@@ -1822,6 +1833,7 @@ func (v *DiffPane) drawSide(u *CodeView, gtx layout.Context, wt core.Worktree, s
 	v.drawText(u, tgtx, l.Text, v.ScrollX)
 	v.drawCurrentHit(u, gtx, i, side, l, rect.Dy())
 	v.drawCarets(gtx, side, l, rect.Dy(), 0)
+	v.drawPreedit(u, gtx, side, l, rect.Dy(), 0, -1)
 	v.drawReadCaret(gtx, side, l, rect.Dy(), 0)
 	st.Pop()
 }
@@ -1875,6 +1887,11 @@ func (v *DiffPane) drawWrapped(u *CodeView, gtx layout.Context, i int, side core
 			end = x0 + w
 		}
 		v.drawCarets(gtx, side, l, h, end)
+		to := -1
+		if k+1 < len(starts) {
+			to = starts[k+1]
+		}
+		v.drawPreedit(u, gtx, side, l, h, start, to)
 		v.drawReadCaret(gtx, side, l, h, end)
 		st.Pop()
 		clipSt.Pop()

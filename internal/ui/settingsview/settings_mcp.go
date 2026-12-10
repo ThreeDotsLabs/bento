@@ -7,7 +7,6 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -28,6 +27,7 @@ type mcpSettings struct {
 
 type mcpSignInRow struct {
 	signIn, signOut, change, keep widget.Clickable
+	keySignIn                     widget.Clickable
 	pasting                       bool
 	key, cmd                      widget.Editor
 	cmdSeen                       string
@@ -202,7 +202,11 @@ func (u *SettingsView) mcpPage(gtx layout.Context) layout.Dimensions {
 		run := u.SignInViewOf(url, "", gtx.Now)
 		ctl := u.SignInControlsOf("settings:" + url)
 		if r.signIn.Clicked(gtx) {
-			u.SignInPress(ctl, run, gtx.Now)
+			if ask := u.appAsk(url); ask.Needed {
+				u.signInWithApp(ctl, run, url, u.ownAppOf(ownAppSettingsKey+url, ask))
+			} else {
+				u.SignInPress(ctl, run, gtx.Now)
+			}
 		}
 		u.SignInExtras(gtx, ctl, run)
 		if r.signOut.Clicked(gtx) {
@@ -288,6 +292,7 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 		}
 	}
 	host := HostOf(k.url)
+	ask := u.appAsk(k.url)
 	run := u.SignInViewOf(k.url, mcpKeptName(k), gtx.Now)
 	ctl := u.SignInControlsOf("settings:" + k.url)
 	words, dim := "", false
@@ -305,7 +310,7 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 			words += " · " + uiview.Ago(gtx.Now, run.Run.Ended)
 		}
 		action = u.smallButton(&r.signOut, "btn:mcp-sign-out:"+host, "Sign Out")
-	case kept == mcp.KeptKey || s.keyCmds[k.url] != "":
+	case kept == mcp.KeptKey && !again || s.keyCmds[k.url] != "":
 		words = "Key in Keychain"
 		if kept != mcp.KeptKey {
 			words = "Key from a command · " + s.keyCmds[k.url]
@@ -313,7 +318,7 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 		action = func(gtx layout.Context) layout.Dimensions {
 			label := "Change Key…"
 			if r.pasting {
-				label = "Hide Key"
+				label = "Cancel"
 			}
 			return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, label)
 		}
@@ -347,7 +352,7 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 				children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.dimLink(gtx, &ctl.Cancel, "btn:mcp-cancel-sign-in:"+host, uiview.CancelSignInLabel)
 				}))
-			case !run.Waits:
+			case !run.Waits && !ask.Needed:
 				children = append(children, kit.Hspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.dimLink(gtx, &r.change, "btn:mcp-change-key:"+host, "Paste a Key…")
 				}))
@@ -373,6 +378,22 @@ func (u *SettingsView) mcpKeptRow(gtx layout.Context, k mcpKept, r *mcpSignInRow
 	}
 	if r.pasting {
 		more = func(gtx layout.Context) layout.Dimensions { return u.mcpKeyFields(gtx, k, r) }
+	}
+	if ask.Needed {
+		below := more
+		more = func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if below == nil {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Bottom: 8}.Layout(gtx, below)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.OwnAppBlock(gtx, ownAppSettingsKey, k.url, kit.CmpOr(mcpKeptName(k), host), ask)
+				}),
+			)
+		}
 	}
 	used := func(gtx layout.Context) layout.Dimensions {
 		if len(k.uses) == 0 {
@@ -464,44 +485,45 @@ func connectorUses(names []string) []mcp.Use {
 	return out
 }
 
+const ownAppSettingsKey = "settings:"
+
 func (u *SettingsView) mcpKeyFields(gtx layout.Context, k mcpKept, r *mcpSignInRow) layout.Dimensions {
-	field := func(id string, ed *widget.Editor, hint string, mono bool) layout.Widget {
-		return func(gtx layout.Context) layout.Dimensions {
-			border := theme.BorderLight
-			if gtx.Source.Focused(ed) {
-				border = theme.Accent
-			}
-			u.TextField(ed, uiview.AreaPane)
-			return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				es := material.Editor(u.Th.Theme, ed, hint)
-				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
-				if mono {
-					es.Font = theme.FontMono
-				}
-				return u.Area(id, es.Layout)(gtx)
-			})
-		}
-	}
 	host := HostOf(k.url)
-	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(520))
-	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, field("field:mcp-key:"+host, &r.key, "Paste the key: it goes to the Keychain, never to a file", false)),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.SmallButton(gtx, &r.keep, "btn:mcp-keep-key:"+host, "Keep Key", false)
-					}),
-				)
-			}),
-			kit.Vspace(6),
-			layout.Rigid(field("field:mcp-key-command:"+host, &r.cmd, "Or a command that prints it: op read op://dev/linear/key", true)),
-			kit.Vspace(2),
-			layout.Rigid(u.NoteColour("It runs on your Mac when the proxy needs the key; kept when you stop typing.", theme.TextDim)),
-		)
-	}(gtx)
+	name := kit.CmpOr(mcpKeptName(k), host)
+	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(560))
+	line := func(label string, w layout.Widget) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					px := gtx.Dp(ownAppKindW)
+					gtx.Constraints.Min.X, gtx.Constraints.Max.X = px, px
+					return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, label).Layout(gtx)
+				}),
+				layout.Flexed(1, w),
+			)
+		})
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		line("Key", func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return u.LineField(gtx, &r.key, "field:mcp-key:"+host, u.secretsKept("Paste it: it goes to the Keychain, never to a file"), false, false, false)
+				}),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.SmallButton(gtx, &r.keep, "btn:mcp-keep-key:"+host, "Keep Key", false)
+				}),
+			)
+		}),
+		line("", func(gtx layout.Context) layout.Dimensions {
+			return u.GoogleKeyLine(gtx, r.key.Text(), ownAppSettingsKey, k.url, &r.keySignIn)
+		}),
+		kit.Vspace(6),
+		line("Or a command", func(gtx layout.Context) layout.Dimensions {
+			return u.LineField(gtx, &r.cmd, "field:mcp-key-command:"+host, `op read "op://Private/`+name+`/key"`, true, true, false)
+		}),
+		line("", u.ownAppNote("mcp-key-command-note:"+host, "Runs on your Mac each time "+name+" needs the key; kept when you stop typing.", theme.TextDim)),
+	)
 }
 
 func (u *SettingsView) mcpHasOldSignIns() bool {

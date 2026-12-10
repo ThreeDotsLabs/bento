@@ -53,6 +53,7 @@ type Client struct {
 	Web     string
 	Uploads string
 	HTTP    *http.Client
+	Machine string
 }
 
 func (c *Client) api() string {
@@ -88,9 +89,10 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 	req.Header.Set("Authorization", "bearer "+c.Token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
+	start := time.Now()
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return err
+		return unreached(ctx, c.Machine, err, start)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -98,7 +100,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 		return forge.ErrUnauthorized
 	}
 	if resp.StatusCode != http.StatusOK {
-		return &forge.Error{Status: resp.StatusCode, Message: strings.TrimSpace(string(raw))}
+		return (&forge.Error{Status: resp.StatusCode, Message: restWords(raw, resp.StatusCode)}).Limited(resp.Header.Get, time.Now())
 	}
 	var envelope struct {
 		Data   json.RawMessage `json:"data"`
@@ -114,7 +116,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any,
 		return fmt.Errorf("GitHub: %w", err)
 	}
 	if len(envelope.Errors) > 0 {
-		e := &forge.Error{Message: envelope.Errors[0].Message}
+		e := &forge.Error{Message: envelope.Errors[0].Message, Said: true}
 		for _, ge := range envelope.Errors {
 			if ge.Extensions.SAML {
 				e.SAML = true
@@ -153,9 +155,10 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	start := time.Now()
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return 0, err
+		return 0, unreached(ctx, c.Machine, err, start)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -170,14 +173,7 @@ func (c *Client) REST(ctx context.Context, method, path string, body any, out an
 		return resp.StatusCode, e
 	}
 	if resp.StatusCode >= 400 {
-		var ge struct {
-			Message string `json:"message"`
-		}
-		_ = json.Unmarshal(raw, &ge)
-		if ge.Message == "" {
-			ge.Message = strings.TrimSpace(string(raw))
-		}
-		return resp.StatusCode, &forge.Error{Status: resp.StatusCode, Message: ge.Message, Asked: method + " " + path}
+		return resp.StatusCode, (&forge.Error{Status: resp.StatusCode, Message: restWords(raw, resp.StatusCode), Asked: method + " " + path}).Limited(resp.Header.Get, time.Now())
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {

@@ -1,7 +1,8 @@
 package ui
 
 import (
-	"fmt"
+	"time"
+
 	"image"
 	"image/color"
 	"slices"
@@ -14,8 +15,8 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"gioui.org/widget/material"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
@@ -30,10 +31,12 @@ import (
 type titleBarView struct {
 	newSpace                    widget.Clickable
 	plus                        menus.Menu
-	overview                    widget.Clickable
-	settings                    widget.Clickable
-	bell                        widget.Clickable
+	settings, overview          kit.ActionClick
+	bell                        kit.ActionClick
 	bellMenu                    menus.Menu
+	feedback                    kit.ActionClick
+	feedbackMenu                menus.Menu
+	keys                        widget.Clickable
 	switcher                    menus.Menu
 	title                       widget.Clickable
 	navBack, navForward         widget.Clickable
@@ -41,7 +44,7 @@ type titleBarView struct {
 	navBackMenu, navForwardMenu menus.Menu
 
 	gapStart, gapEnd     int
-	search               widget.Clickable
+	search               kit.ActionClick
 	fieldStart, fieldEnd int
 }
 
@@ -58,29 +61,35 @@ func (v *titleBarView) layout(u *UI) layout.Widget {
 			title = sp.Name
 			if wt, ok := u.state.ActiveWorktree(); ok && !sp.NoGit {
 				branch = wt.Branch
+			} else if f, _, ok := u.state.CreationInFront(); ok && f.SpaceID == sp.ID {
+				branch = f.Branch
 			}
 		}
 		v.newSpace.Clicked(gtx)
 		if v.settings.Clicked(gtx) {
-			u.CountAction(keymap.Settings, analytics.Click)
+			u.ShareClick(keymap.Settings)
 			u.OpenSettingsWhereItWas()
 		}
 		if v.overview.Clicked(gtx) {
-			u.CountAction(keymap.ToggleOverview, analytics.Click)
+			u.ShareClick(keymap.ToggleOverview)
 			u.ToggleOverview()
 		}
 		if v.bell.Clicked(gtx) {
 			u.toggleHistory()
 		}
-		left := theme.Pad + theme.PadSmall + unit.Dp(float32(u.titleInset)*100/float32(u.InterfaceZoom()))
-		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return kit.Hbar(gtx, theme.TitleBarHeight-1, theme.Surface, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: left, Right: theme.Pad}.Layout(gtx, v.row(u, title, branch, gtx.Dp(left)))
-				})
-			}),
-			layout.Rigid(kit.Hline(theme.Border)),
-		)
+		if v.keys.Clicked(gtx) {
+			u.clickKeyboardShortcuts()
+		}
+		if v.feedback.Clicked(gtx) {
+			u.toggleShareFeedback()
+		}
+		left, right := (theme.StripWidth-theme.RailGround)/2, barGap
+		if u.titleInset > 0 {
+			left = unit.Dp(float32(u.titleInset)*100/float32(u.InterfaceZoom())) + barGap
+		}
+		dims := kit.Hbar(gtx, theme.TitleBarHeight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: left, Right: right}.Layout(gtx, v.row(u, title, branch, gtx.Dp(left)))
+		})
 		u.dragRegions = u.dragRegions[:0]
 		if u.titleInset > 0 && u.Modal() == "" {
 			h := dims.Size.Y
@@ -117,24 +126,13 @@ func (v *titleBarView) row(u *UI, title, branch string, offset int) layout.Widge
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(v.navButtons(u)),
-					kit.Hspace(theme.Pad),
+					kit.Hspace(barGap),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return v.switcher.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-							return v.title.Layout(gtx, kit.Labelled("title:space", func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeTitle, theme.Text, title).Layout),
-									kit.Hspace(theme.PadSmall),
-									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										if len(u.state.Spaces) == 0 {
-											return layout.Dimensions{}
-										}
-										return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconChevron)
-									}),
-								)
-							}))
+							return u.Ringed(gtx, &v.title, kit.ButtonRadius(gtx), v.titleFace(u, title))
 						}, u.spaceSwitcherMenu)
 					}),
-					kit.Hspace(theme.Pad),
+					kit.Hspace(barGap),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if branch == "" {
 							return layout.Dimensions{}
@@ -158,42 +156,69 @@ func (v *titleBarView) row(u *UI, title, branch string, offset int) layout.Widge
 			}),
 			layout.Rigid(u.updateButton),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "btn:overview", "", keymap.ToggleOverview, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						dims := u.IconButton(gtx, &v.overview, "btn:overview", u.icons.Overview, u.OverviewOpen(), 28)
-						if u.OverviewOpen() {
-							kit.LabelledBox("btn:overview:pressed", menus.Nothing)(gtx)
-						}
-						return dims
-					})
-				})
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				v.plus.Area.Activation = pointer.ButtonPrimary
-				v.plus.Area.AbsolutePosition = true
-				return v.plus.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.TipWith(gtx, "btn:new-space", "New Space, Worktree or Tab", "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.newSpace, "btn:new-space", u.icons.Add, false, 28)
-					})
-				}, u.plusMenu)
-			}),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return v.bellMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions { return u.notifBell(gtx, &v.bell) },
-					func() []menus.MenuItem { return u.bellMenu(gtx.Now) })
-			}),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ActionTip(gtx, "btn:settings", "", keymap.Settings, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-					return u.IconButton(gtx, &v.settings, "btn:settings", u.icons.Settings, false, 28)
-				})
+				group := func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.ButtonTip(gtx, "btn:overview", "", &v.overview, keymap.ToggleOverview, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+									dims := u.IconButton(gtx, &v.overview.Clickable, "btn:overview", u.icons.Overview, u.OverviewOpen(), 28)
+									u.KeyDigit(gtx, "btn:overview", keymap.ToggleOverview, u.OverviewOpen(), dims.Size)
+									if u.OverviewOpen() {
+										kit.LabelledBox("btn:overview:pressed", menus.Nothing)(gtx)
+									}
+									return dims
+								})
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							v.plus.Area.Activation = pointer.ButtonPrimary
+							v.plus.Area.AbsolutePosition = true
+							return v.plus.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+								dims := u.TipWith(gtx, "btn:new-space", "New Space, Worktree or Tab", "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+									return u.IconButton(gtx, &v.newSpace, "btn:new-space", u.icons.Add, false, 28)
+								})
+								if u.KeysHeld {
+									u.HeldKey(gtx, "btn:new-space", keymap.NewWorktree, dims.Size, kit.KeyOnCorner)
+								}
+								return dims
+							}, u.plusMenu)
+						}),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.keysButton(gtx, &v.keys) }),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return v.bellMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.notifBell(gtx, u.For(&v.bell, keymap.NotificationHistory))
+							},
+								func() []menus.MenuItem { return u.bellMenu(gtx.Now) })
+						}),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if u.state.Settings.FeedbackIconOff {
+								return layout.Dimensions{}
+							}
+							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return v.feedbackMenu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+									return u.feedbackButton(gtx, &v.feedback)
+								}, u.feedbackIconMenu)
+							})
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.ButtonTip(gtx, "btn:settings", "", &v.settings, keymap.Settings, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+								return u.IconButton(gtx, &v.settings.Clickable, "btn:settings", u.icons.Settings, false, 28)
+							})
+						}),
+					)
+				}
+				left, right := iconGroupPads(gtx, u.icons.Overview, u.icons.Settings)
+				return capsuleGroundAt(gtx, left, right, kit.BarCapsuleFill(), group)
 			}),
 		)
 	}
 }
 
 type stripView struct {
-	btns    [uiview.TwCount]widget.Clickable
+	btns    [uiview.TwCount]kit.ActionClick
 	menus   [uiview.TwCount]menus.Menu
 	presses [uiview.TwCount]bool
 }
@@ -211,16 +236,15 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 		kit.FillRect(gtx, size, theme.Surface)
 		for id := range v.btns {
 			if v.btns[id].Clicked(gtx) {
-				u.CountAction(toolWindows[id].action, analytics.Click)
+				u.ShareClick(toolWindows[id].action)
 				u.railButton(uiview.ToolWindowID(id))
 			}
 		}
 		s.stripAt = image.Rectangle{Min: s.origin, Max: s.origin.Add(size)}
-		iconsX, borderX := 0, size.X-1
+		iconsX := 0
 		if s.right {
-			iconsX, borderX = 1, 0
+			iconsX = 1
 		}
-		kit.FillRectAt(gtx, image.Rect(borderX, 0, borderX+1, size.Y), theme.Border)
 		width, pad := size.X-1, gtx.Dp(theme.PadSmall)
 		dragging := u.drag.active
 		var icons [3][]strippedIcon
@@ -247,19 +271,25 @@ func (v *stripView) layout(u *UI, s *side) layout.Widget {
 			}
 			return y
 		}
-		y := place(0, pad)
+		y := place(0, gtx.Dp(2))
 		s.lineY = -1
 		if dragging || len(icons[0]) > 0 && len(icons[1]) > 0 {
 			s.lineY = y + pad
 			lw := gtx.Dp(stripLineWidth)
 			line := image.Rect(iconsX+(width-lw)/2, s.lineY, iconsX+(width-lw)/2+lw, s.lineY+1)
-			kit.FillRectAt(gtx, line, theme.BorderLight)
 			name := "strip-line:left"
 			if s.right {
 				name = "strip-line:right"
 			}
 			labelRect(gtx, line, name)
 			y = s.lineY + 1 + 2*pad
+			if !dragging {
+				y = s.lineY - pad
+				gap, lw := gtx.Dp(12), gtx.Dp(16)
+				ly := y - pad + gap/2
+				kit.FillRectAt(gtx, image.Rect(iconsX+(width-lw)/2, ly, iconsX+(width-lw)/2+lw, ly+max(gtx.Dp(1)/2, 1)), theme.BorderLight)
+				y += gap - pad
+			}
 		}
 		place(1, y)
 		h := 0
@@ -300,14 +330,17 @@ func (v *stripView) buttons(u *UI, s *side, gtx layout.Context, d dock) []stripp
 			title = spec.title + " · folded away, the window is too narrow for it beside the board: click to show it over the board"
 		}
 		button := func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, spec.strip, title, spec.action, tip, func(gtx layout.Context) layout.Dimensions {
+			return u.ButtonTip(gtx, spec.strip, title, &v.btns[id], spec.action, tip, func(gtx layout.Context) layout.Dimensions {
 				draw := func(gtx layout.Context, c color.NRGBA) layout.Dimensions {
 					if u.drag.dragging(id) {
 						c = theme.TextFaint
 					}
 					return spec.icon(&u.icons, gtx, c)
 				}
-				return u.GlyphButton(gtx, &v.btns[id], spec.strip, draw, u.railLit(id), 32)
+				lit := u.railLit(id)
+				dims := u.RailButton(gtx, &v.btns[id].Clickable, spec.strip, draw, lit)
+				u.KeyDigit(gtx, spec.strip, spec.action, lit, dims.Size)
+				return dims
 			})
 		}
 		var badge layout.Widget
@@ -338,20 +371,24 @@ func (u *UI) ToolWindow(gtx layout.Context, title string, area uiview.FocusArea,
 
 func (u *UI) ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions {
 	focused := u.focusArea == area
-	headerFill, titleColour := color.NRGBA{}, theme.TextDim
+	titleColour, titleFont := theme.TextDim, theme.FontUIMedium
 	if focused {
-		headerFill, titleColour = theme.Hover, theme.Text
+		titleColour = theme.Text
 	}
 	id := windowOfArea(area)
 	h := &u.headers[id]
 	if h.hide.Clicked(gtx) {
-		u.CountAction(keymap.HideActiveTool, analytics.Click)
+		u.ShareClick(keymap.HideActiveTool)
 		u.HideToolWindow(id)
 	}
-	name := u.Area("toolwindow:"+strings.ToLower(title)+focusSuffix(focused), u.Label(theme.FontUIBold, theme.TextSizeNote, titleColour, title).Layout)
+	named := title
+	if l := toolWindows[id].label; l != "" {
+		named = l
+	}
+	name := u.Area("toolwindow:"+strings.ToLower(named)+focusSuffix(focused), u.Label(titleFont, theme.TextSizeNote, titleColour, title).Layout)
 	header := func(gtx layout.Context) layout.Dimensions {
-		return kit.Hbar(gtx, theme.ToolHeaderHeight, headerFill, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return kit.Hbar(gtx, theme.HeadHeight, color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(name),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -371,16 +408,31 @@ func (u *UI) ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, 
 			})
 		})
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return h.menu.LayoutLazy(&u.Menus, gtx, header, func() []menus.MenuItem { return u.toolWindowMenu(id) })
-		}),
-		layout.Flexed(1, content),
-	)
+	return u.TabToolRegion(gtx, toolTabRegion(id), func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return h.menu.LayoutLazy(&u.Menus, gtx, header, func() []menus.MenuItem { return u.toolWindowMenu(id) })
+			}),
+			layout.Flexed(1, content),
+		)
+	})
+}
+
+func toolTabRegion(id uiview.ToolWindowID) string { return "tool:" + toolWindows[id].key() }
+
+func (u *UI) toolWindowTab(gtx layout.Context) bool {
+	if u.focusArea == uiview.AreaOverview && u.Modal() == "" && !u.OverviewInside() {
+		return u.WalkRegion(gtx, &u.twTab, windowview.OverviewBarRegion, &u.rootTag)
+	}
+	id := windowOfArea(u.focusArea)
+	if id == uiview.TwNone || u.focusArea == uiview.AreaConcierge || u.focusArea == uiview.AreaTerminal || u.Modal() != "" || u.OverviewInside() {
+		return false
+	}
+	return u.WalkRegion(gtx, &u.twTab, toolTabRegion(id), &u.rootTag)
 }
 
 type toolHeader struct {
-	hide widget.Clickable
+	hide kit.ActionClick
 	menu menus.Menu
 }
 
@@ -389,8 +441,8 @@ const hideGap unit.Dp = 6
 func (u *UI) hideButton(gtx layout.Context, id uiview.ToolWindowID) layout.Dimensions {
 	label := "hide:" + toolWindows[id].key()
 	return layout.Inset{Left: hideGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ActionTip(gtx, label, "Hide", keymap.HideActiveTool, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-			return u.IconButton(gtx, &u.headers[id].hide, label, u.icons.Hide, false, 22)
+		return u.ButtonTip(gtx, label, "Hide", &u.headers[id].hide, keymap.HideActiveTool, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+			return u.IconButton(gtx, &u.headers[id].hide.Clickable, label, u.icons.Hide, false, 22)
 		})
 	})
 }
@@ -468,7 +520,7 @@ func (u *UI) moveStatus(gtx layout.Context, c *widget.Clickable) layout.Dimensio
 
 func (u *UI) createStatus(gtx layout.Context, c *widget.Clickable) layout.Dimensions {
 	for i := range u.state.Notices {
-		if n := &u.state.Notices[i]; n.Kind == core.CreateKind && n.Creating() && !u.followsCardRow(*n) {
+		if n := &u.state.Notices[i]; n.Kind == core.CreateKind && n.Creating() && n.MoveOf == "" && !u.followsCardRow(*n) && !u.creationInFront(*n) {
 			return u.operationStatus(gtx, c, *n, "status:create")
 		}
 	}
@@ -496,18 +548,42 @@ func (u *UI) operationStatus(gtx layout.Context, c *widget.Clickable, n core.Not
 	})
 }
 
+func (u *UI) statusPane() (core.Pane, bool) {
+	if u.state.Overview.Open {
+		id := u.state.InFront()
+		if id == "" {
+			id = u.state.Overview.Selected
+		}
+		if id == "" {
+			return core.Pane{}, false
+		}
+		_, _, pane, ok := u.state.Pane(id)
+		return pane, ok
+	}
+	tab, ok := u.state.ActiveTab()
+	if !ok || len(tab.Panes) == 0 {
+		return core.Pane{}, false
+	}
+	return tab.Active(), true
+}
+
 func (v *statusBarView) layout(u *UI) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		left, name := "no agent", ""
+		left, name, model := "no agent", "", ""
 		var status core.Status
 		hasStatus := false
 		var agent core.Agent
-		if tab, ok := u.state.ActiveTab(); ok && len(tab.Panes) > 0 {
-			switch pane := tab.Active(); pane.Kind {
+		var secure string
+		if pane, ok := u.statusPane(); ok {
+			secure = windowview.SecureWords(u.state, pane, !u.NoSecureInput)
+			switch pane.Kind {
 			case core.PaneTask:
 				name, left = "task", "· "+pane.Command
 			case core.PaneRun:
 				name, left = "run", "· "+pane.Command
+				if pane.RunStopping {
+					left += " · Stopping…"
+				}
 			case core.PaneLogs:
 				name, left = "logs", "· docker compose logs · "+pane.Compose
 				if pane.Service != "" {
@@ -533,8 +609,14 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 						pos += " · " + words
 					}
 					left = "· " + pos + " · " + codeview.LanguageName(pane.Path) + " · " + saved
-					if lt := codeview.LangText(u.LangStatus(st)); lt != "" {
-						left += " · " + lt
+					if ls := u.LangStatus(st); codeview.LangText(ls) != "" {
+						left += " · " + codeview.LangText(ls)
+						if c := codeview.LangClock(ls, gtx.Now); c != "" {
+							left += " · " + c
+						}
+						if !ls.Since.IsZero() {
+							u.WakeAt(gtx.Now.Add(time.Second - gtx.Now.Sub(ls.Since)%time.Second))
+						}
 					}
 					if nt := st.NavText(); nt != "" {
 						left += " · " + nt
@@ -551,14 +633,17 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 				if ag, ok := u.state.AgentForPane(pane.ID); ok {
 					name = ag.Name
 					parts := []string{}
-					if ag.Model != "" {
-						parts = append(parts, ag.Model)
-						if ag.ContextUsed >= 0 {
-							parts = append(parts, fmt.Sprintf("%d%% context", ag.ContextUsed))
-						}
+					if words := uiview.AgentModelWords(ag); words != "" {
+						parts = append(parts, words)
 					}
 					shown := u.state.AgentStatus(&ag)
-					parts = append(parts, uiview.AgentState(shown))
+					if why := u.PaneNotRunning(pane); why == windowview.DidntStart || why == windowview.NotAttached || why == windowview.WaitsForSignIn || pane.StopLeft != nil && why != "" {
+						parts = append(parts, why)
+					} else if u.state.MayBeDone(&ag) {
+						parts = append(parts, windowview.MayBeDoneWord)
+					} else {
+						parts = append(parts, uiview.AgentState(shown))
+					}
 					if ag.Asleep {
 						parts = append(parts, "asleep")
 					}
@@ -566,6 +651,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 						parts = append(parts, "fake terminal (no libghostty-vt for this platform)")
 					}
 					left = "· " + strings.Join(parts, " · ")
+					model = ag.Model
 					status, hasStatus = shown, true
 					agent = ag
 				}
@@ -605,7 +691,22 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 									return u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, name).Layout(gtx)
 								}),
 								kit.Hspace(theme.PadSmall),
-								layout.Rigid(kit.Labelled("status:mode", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, left).Layout)),
+								layout.Rigid(kit.Labelled("status:mode", func(gtx layout.Context) layout.Dimensions {
+									words, ok := strings.CutPrefix(left, "· ")
+									if model == "" || !ok || !u.HasModelMark(model) {
+										return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, left).Layout(gtx)
+									}
+									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
+										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+											return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+												return u.ModelMark(gtx, model, theme.IconStatus, theme.TextDim)
+											})
+										}),
+										layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, words).Layout),
+									)
+								})),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.secureStatus(gtx, secure) }),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if !hasStatus {
 										return layout.Dimensions{}
@@ -622,9 +723,9 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 										return layout.Dimensions{}
 									}
 									return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+										return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 											layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "· ").Layout),
-											layout.Rigid(u.ShareLabel("usage:agent-share", share)),
+											layout.Rigid(u.ShareLabelAt("usage:agent-share", share, theme.TextSizeSmall, kit.BadgeGlyphSmall)),
 											layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " wk").Layout),
 										)
 									})
@@ -633,14 +734,6 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 						}
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if !u.prefix.armed {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Right: theme.PadSmall}.Layout(gtx, kit.LabelledBox("status:prefix", func(gtx layout.Context) layout.Dimensions {
-									return u.Keycap(gtx, u.Km().PrefixChord().String()+" …")
-								}))
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if !hasStatus {
 									return segment(gtx)
 								}
@@ -648,7 +741,7 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 									return v.agentSegment(u, gtx, segment, share, agent)
 								}, func() []menus.MenuItem { return u.AgentGroup(agent, windowview.AgentAt{}) })
 							}),
-							layout.Flexed(1, layout.Spacer{}.Layout),
+							layout.Flexed(1, u.layoutKeysLine),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								dims := u.SandboxesStatus(gtx, &u.sbxStatus)
 								if dims.Size.X > 0 {
@@ -679,4 +772,42 @@ func (v *statusBarView) layout(u *UI) layout.Widget {
 			}),
 		)
 	}
+}
+
+func (v *titleBarView) titleFace(u *UI, title string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		v.switcher.TriggerLit, v.switcher.Drop = true, gtx.Dp(theme.PadSmall)
+		fill := kit.BarCapsuleFill()
+		if v.switcher.IsOpen() {
+			fill = theme.Selected
+		}
+		return v.title.Layout(gtx, kit.Labelled("title:space", func(gtx layout.Context) layout.Dimensions {
+			words := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title)
+			chevron := len(u.state.Spaces) > 0
+			left, right := titleInkPads(gtx, words, u.icons.Dropdown, chevron)
+			row := gtx.Dp(capsuleHeight - 2*capsulePad)
+			return capsuleGroundAt(gtx, left, right, fill, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return kit.OnXMiddle(gtx, words, row) }),
+					kit.Hspace(theme.PadSmall),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if !chevron {
+							return layout.Dimensions{}
+						}
+						return inkMiddleIcon(gtx, u.icons.Dropdown, theme.IconChevron, theme.TextDim)
+					}),
+				)
+			})
+		}))
+	}
+}
+
+func titleInkPads(gtx layout.Context, words material.LabelStyle, chevron *widget.Icon, hasChevron bool) (left, right int) {
+	ink := kit.InkOf(gtx, words)
+	end := ink.Width - ink.End
+	if hasChevron {
+		_, end = iconInkInset(chevron, gtx.Dp(theme.IconChevron))
+	}
+	return kit.InkPads(gtx.Dp(kit.CapsuleInkRoom), ink.Left, end)
 }

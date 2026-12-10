@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 func ClaudeWithArgs(command string) (program string, own []string, ok bool) {
@@ -130,7 +132,13 @@ func mergeSettings(own string, ours map[string]any) (map[string]any, error) {
 		hooks[ev] = append(mine, toAnySlice(entries)...)
 	}
 	out["hooks"] = hooks
+	ownLine := statusLineOf(own)
 	out["statusLine"] = ours["statusLine"]
+	if sl, ok := ours["statusLine"].(map[string]any); ok && ownLine != "" {
+		if cmd, ok := statusline.WithUser(fmt.Sprint(sl["command"]), ownLine); ok {
+			out["statusLine"] = map[string]any{"type": "command", "command": cmd}
+		}
+	}
 	if perms, ok := ours["permissions"].(map[string]any); ok {
 		mine, _ := out["permissions"].(map[string]any)
 		if mine == nil {
@@ -151,6 +159,21 @@ func mergeSettings(own string, ours map[string]any) (map[string]any, error) {
 	}
 	if helper, ok := ours["apiKeyHelper"]; ok {
 		out["apiKeyHelper"] = helper
+	}
+	for _, key := range []string{"env", "modelSettings"} {
+		theirs, _ := ours[key].(map[string]any)
+		if len(theirs) == 0 {
+			continue
+		}
+		mine, _ := out[key].(map[string]any)
+		if mine == nil {
+			mine = map[string]any{}
+		}
+		maps.Copy(mine, theirs)
+		out[key] = mine
+	}
+	if picker, ok := ours["modelPicker"]; ok {
+		out["modelPicker"] = picker
 	}
 	if _, has := out["theme"]; !has {
 		if theme, ok := ours["theme"]; ok {
@@ -209,6 +232,19 @@ func takeFlag(args []string, flag string) (value string, rest []string, found bo
 		}
 	}
 	return value, rest, found
+}
+
+func MergeSettings(own, ours string) (string, error) {
+	var o map[string]any
+	if json.Unmarshal([]byte(ours), &o) != nil || o == nil {
+		return "", errors.New("bento's settings aren't a JSON object")
+	}
+	merged, err := mergeSettings(own, o)
+	if err != nil {
+		return "", err
+	}
+	b, _ := json.Marshal(merged)
+	return string(b), nil
 }
 
 func MergeSettingsArgs(fsys files.FS, dir string, argv []string) (out []string, problem string) {

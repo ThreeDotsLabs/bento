@@ -251,6 +251,7 @@ func (a *applier) applyMCP(cmd Command) error {
 			return NotFoundError{"pane", c.PaneID}
 		}
 		p.MCP = slices.Clone(c.Uses)
+		a.setPaneMCPPlan(p, c.Uses, c.Kept)
 		a.emit(PaneChanged{p.ID})
 		return nil
 	case SetPaneCommand:
@@ -473,6 +474,7 @@ type DismissMCPSignIn struct {
 type SetPaneMCP struct {
 	PaneID ID
 	Uses   []MCPServerUse
+	Kept   bool
 }
 
 type SetMCPKeyCommand struct {
@@ -533,7 +535,7 @@ func (a *applier) allowAllTools(sp *Space, server, where string, at time.Time) {
 	page := PermissionsPage(sp.Name)
 	_ = a.apply(AddNotice{Notice: Notice{
 		Title: MCPServerWords(server) + "'s tools run without asking in " + sp.Name,
-		Body:  "every agent there, now and later, until you take it back in " + page,
+		Body:  "every agent there, now and later, until you revoke it in " + page,
 		Info:  true, Until: at.Add(AnswerUndoFor),
 		Open: OpenPermissions{SpaceID: sp.ID, Server: server}, OpenLabel: page, OpenInBody: true,
 		Actions: []NoticeAction{{Label: "Undo", Cmd: SaveSpaceRules{SpaceID: sp.ID, Rules: was, Where: where, At: at}, Plain: true}},

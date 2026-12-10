@@ -131,13 +131,26 @@ func (v *OverviewView) SpacesMenu(u *WindowView) []menus.MenuItem {
 		}
 		return items
 	}
-	items := []menus.MenuItem{{Id: "overview-space-all", Label: "All Spaces", TickSlot: true, Ticked: len(o.HiddenSpaces) == 0, Stays: true, Action: func() {
-		v.showSpace(u, "", "Show All Spaces")
+	all := len(o.HiddenSpaces) == 0
+	items := []menus.MenuItem{{Id: "overview-space-all", Label: "All Spaces", TickSlot: true, Ticked: all, Stays: true, Action: func() {
+		v.toggleAllSpaces(u, all)
 	}}, menus.Separator()}
 	for i := range spaces {
 		items = append(items, row(&spaces[i]))
 	}
 	return items
+}
+
+func (v *OverviewView) toggleAllSpaces(u *WindowView, all bool) {
+	if !all || len(u.State().Spaces) < 2 {
+		v.showSpace(u, "", "Show All Spaces")
+		return
+	}
+	keep := u.State().ActiveSpaceID
+	if _, ok := u.State().Space(keep); !ok {
+		keep = u.State().Spaces[0].ID
+	}
+	v.showSpace(u, keep, "Hide All Spaces")
 }
 
 func (v *OverviewView) tickSpace(u *WindowView, sp *core.Space, show bool) {

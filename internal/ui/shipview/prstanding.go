@@ -245,7 +245,7 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 				u.Sink().Push(update)
 			}
 			right = func(gtx layout.Context) layout.Dimensions {
-				return v.updateLink(u, gtx, h, u.CommandBusy(update))
+				return v.updateLink(u, gtx, h, u.CommandBusy(update), u.CommandSince(update))
 			}
 		case conflicts:
 			to := u.prCheckSendOf(wt, d)
@@ -278,7 +278,7 @@ func (v *mergeBox) standingLines(u *ShipView, gtx layout.Context, wt core.Worktr
 	return children
 }
 
-func (v *mergeBox) updateLink(u *ShipView, gtx layout.Context, h forge.HostView, busy bool) layout.Dimensions {
+func (v *mergeBox) updateLink(u *ShipView, gtx layout.Context, h forge.HostView, busy bool, since time.Time) layout.Dimensions {
 	label, doing := "Update branch", "Updating…"
 	if !uiview.OnGitHub(h.Words) {
 		label, doing = h.Words.Update, h.Words.Update+"…"
@@ -287,7 +287,11 @@ func (v *mergeBox) updateLink(u *ShipView, gtx layout.Context, h forge.HostView,
 		}
 	}
 	if busy {
-		return kit.LabelledBox("pr-update-branch:busy", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, doing).Layout)(gtx)
+		what := h.Words.Site + " is updating the branch from its base"
+		if doing == "Rebasing…" {
+			what = h.Words.Site + " is rebasing the branch onto its base"
+		}
+		return u.UnderLoad(gtx, "pr-update-branch-wait", kit.Load{What: what, Op: "pr/update-branch", Since: since}, layout.Inset{}, kit.LabelledBox("pr-update-branch:busy", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, doing).Layout))
 	}
 	link := func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, &v.update, "pr-update-branch", label) }
 	if ok, why := h.Can(forge.CanUpdateByMerge); !ok {
@@ -376,6 +380,24 @@ func (v *mergeBox) mergeRow(u *ShipView, gtx layout.Context, wt core.Worktree, d
 			return u.Pill(gtx, theme.SurfaceRaised, theme.TextFaint, mergeLabel(h.Words))
 		})
 	}
+	var load kit.Load
+	ref := h.Words.Ref(d.PR.Number)
+	switch {
+	case u.CommandBusy(act(core.PRReady)):
+		load = kit.Load{What: h.Words.Site + " is marking " + ref + " ready for review", Op: "pr/ready", Since: u.CommandSince(act(core.PRReady))}
+	case u.CommandBusy(act(core.PRMerge)):
+		load = kit.Load{What: h.Words.Site + " is merging " + ref, Op: "pr/merge", Since: u.CommandSince(act(core.PRMerge))}
+	case u.CommandBusy(autoOff):
+		load = kit.Load{What: h.Words.Site + " is turning auto-merge off for " + ref, Op: "pr/auto-merge-off", Since: u.CommandSince(autoOff)}
+	case u.CommandBusy(autoOn):
+		load = kit.Load{What: h.Words.Site + " is turning auto-merge on for " + ref, Op: "pr/auto-merge-on", Since: u.CommandSince(autoOn)}
+	}
+	return u.UnderLoad(gtx, "pr-merge-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+		return v.mergeLine(u, gtx, button, showMethod, picks, info, method, note)
+	})
+}
+
+func (v *mergeBox) mergeLine(u *ShipView, gtx layout.Context, button layout.Widget, showMethod, picks bool, info forge.RepoInfo, method string, note string) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(button),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

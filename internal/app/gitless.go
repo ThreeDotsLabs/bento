@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -112,7 +111,8 @@ func (a *App) gitFactsOf(sp core.Space, dir string) (sandbox.GitFacts, error) {
 	}
 	r, err := a.gitRepo(dir)
 	if err != nil {
-		return sandbox.GitFacts{}, fmt.Errorf("%s is not a git worktree: %w", dir, err)
+		return sandbox.GitFacts{}, notAWorktree(dir, err)
 	}
-	return inspect.GitOf(context.Background(), a.Files, dir, r)
+	g, err := inspect.GitOf(context.Background(), a.Files, dir, r)
+	return g, notAWorktree(dir, err)
 }

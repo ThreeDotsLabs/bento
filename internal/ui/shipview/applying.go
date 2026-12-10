@@ -1,6 +1,9 @@
 package shipview
 
-import "github.com/ThreeDotsLabs/bento/internal/core"
+import (
+	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
 
 func LiveWords(p core.RowProgress) string {
 	w := p.Words()
@@ -16,6 +19,8 @@ func cancelWords(it core.ApprovalItem, p core.RowProgress, single bool) string {
 		after = "."
 	}
 	switch {
+	case p.NoCancel != "":
+		return uiview.Sentence(p.NoCancel)
 	case p.Cancelling && p.EndsFirst:
 		if single {
 			return "Cancelled: " + core.RowNoun(it) + " ends."
@@ -28,7 +33,7 @@ func cancelWords(it core.ApprovalItem, p core.RowProgress, single bool) string {
 	case it.Kind == core.KindCreateWorktree && core.InWorktree(it):
 		return "Cancel stops " + core.RowNoun(it) + "; the worktree and its files stay" + after
 	case it.Kind == core.KindCreateWorktree:
-		return "Cancel stops the worktree's creation and removes what it made" + after
+		return "Cancel stops the worktree's creation; what it made stays" + after
 	case it.Kind == core.KindMoveChanges:
 		return "Cancel stops the move before anything is taken out: nothing moves, and a worktree it made is removed again" + after
 	}

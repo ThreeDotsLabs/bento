@@ -1,11 +1,15 @@
 package app
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -20,6 +24,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -28,7 +34,6 @@ const DraftAccount core.ID = "draft"
 
 type (
 	AccountTest   = core.AccountTest
-	SignInStatus  = core.SignInStatus
 	GatewayModel  = core.GatewayModel
 	GatewayModels = core.GatewayModels
 )
@@ -36,19 +41,23 @@ type (
 var LongContextName = core.LongContextName
 
 type accountsUI struct {
-	mu          sync.Mutex
-	tests       map[core.ID]AccountTest
-	signIn      *signInRun
-	models      map[string]GatewayModels
-	codexAsked  time.Time
-	codexAsking bool
-	testRuns    int
+	mu             sync.Mutex
+	tests          map[core.ID]AccountTest
+	models         map[string]GatewayModels
+	codexAsked     time.Time
+	codexAsking    bool
+	opencodeAsked  time.Time
+	opencodeAsking bool
+	testRuns       int
 }
 
 func (a *App) AddAccount(now time.Time, acc core.Account, token string) error {
 	defer a.acting(analytics.You)()
 	if acc.Way == core.WayBrowser {
 		return errors.New("a browser sign-in adds its account once it signed in: Add Account opens its tab")
+	}
+	if err := acc.TokenWayRefused(); err != nil {
+		return err
 	}
 	if acc.Way == core.WayPaste && strings.TrimSpace(token) == "" {
 		return errors.New("there is no token yet: paste it")
@@ -71,7 +80,7 @@ func (a *App) AddAccount(now time.Time, acc core.Account, token string) error {
 	}
 	if err := a.accountTokens().Set(added.ID, strings.TrimSpace(token)); err != nil {
 		_ = a.Dispatch(now, core.RemoveAccount{ID: added.ID})
-		return err
+		return secretFailedErr("bento couldn't keep the token in the Keychain", err)
 	}
 	a.copyTest(DraftAccount, added.ID)
 	return nil
@@ -79,7 +88,7 @@ func (a *App) AddAccount(now time.Time, acc core.Account, token string) error {
 
 func (a *App) SetAccountToken(id core.ID, token string) error {
 	if err := a.accountTokens().Set(id, strings.TrimSpace(token)); err != nil {
-		return err
+		return secretFailedErr("bento couldn't keep the token in the Keychain", err)
 	}
 	a.forgetKey(id)
 	return nil
@@ -136,11 +145,10 @@ func (a *App) TestAccount(acc core.Account, token string) {
 		}
 	}
 	var claudeKey agent.AccountKey
-	var proxied bool
 	if acc.Agent.Name() == string(core.AgentClaude) {
-		claudeKey, _, proxied = a.claudeKeyFor(acc, acc.Agent, true)
+		claudeKey, _, _ = a.claudeKeyFor(acc, acc.Agent, true, a.State.PlaceIn(""))
 	}
-	a.setTest(id, AccountTest{Running: true})
+	a.setTest(id, AccountTest{Running: true, At: a.now()})
 	run := a.Background
 	if run == nil {
 		run = func(f func()) { crash.Go("testing an account", f) }
@@ -148,17 +156,40 @@ func (a *App) TestAccount(acc core.Account, token string) {
 	run(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), a.testFor())
 		defer cancel()
-		t, err := a.runTest(ctx, acc, b, token, testCmd, claudeKey, proxied)
+		t, err := a.runTest(ctx, acc, b, token, testCmd, claudeKey)
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t, err = a.testRanOut(acc, testCmd, t, err)
+		}
+		if t.OK {
+			t.Output = ""
+		}
 		t.At = a.clock()
 		a.setTest(id, t)
 		a.countCheck(err)
 	})
 }
 
-func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string, claudeKey agent.AccountKey, proxied bool) (AccountTest, error) {
+func (a *App) testRanOut(acc core.Account, testCmd string, t AccountTest, err error) (AccountTest, error) {
+	var script *keyScriptFailed
+	if errors.As(err, &script) || strings.HasPrefix(t.Line, "The script didn't finish") {
+		return t, err
+	}
+	who := acc.Agent.Name()
+	if testCmd != "" && who != string(core.AgentClaude) && who != string(core.AgentCodex) {
+		who = "The test command"
+	}
+	ran, err := testFailed(who+" took more than "+minutesWords(a.testFor())+" and was stopped.", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+	ran.Output = t.Output
+	return ran, err
+}
+
+func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token, testCmd string, claudeKey agent.AccountKey) (AccountTest, error) {
 	codex := acc.Agent.Name() == string(core.AgentCodex)
 	if codex && acc.Kind == core.AccountPlan && a.Accounts.Ask == nil {
 		return a.testCodex(ctx, acc, secrets.Value{})
+	}
+	if claudeKey.SignsInItself {
+		return a.testSignIn(acc)
 	}
 	var key secrets.Value
 	if token != "" {
@@ -167,11 +198,19 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 		var err error
 		if key, err = a.accountKey(ctx, b, true); err != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) && acc.Way == core.WayScript {
-				return testFailed("The script didn't finish in "+minutesWords(a.testFor())+". It said: "+lastLine(err.Error()), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ScriptWaitsForInput++ })
+				line := "The script didn't finish in " + minutesWords(a.testFor()) + "."
+				var script *keyScriptFailed
+				if errors.As(err, &script) && script.said != "" {
+					line += " It said: " + script.said
+				}
+				t, waits := testFailed(line, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ScriptWaitsForInput++ })
+				t.Output = testOutput(errOutput(err), secrets.Value{})
+				return t, waits
 			}
 			return testFailedWith(err)
 		}
 	}
+	a.testedModels(acc, token, key)
 	if a.Accounts.Ask != nil {
 		t := a.Accounts.Ask(ctx, acc, key)
 		if !t.OK {
@@ -181,7 +220,7 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 	}
 	switch acc.Agent.Name() {
 	case string(core.AgentClaude):
-		return a.askClaudeAsAgent(ctx, acc, b, key, claudeKey, proxied)
+		return a.askClaudeAsAgent(ctx, acc, b, key, claudeKey)
 	case string(core.AgentCodex):
 		return a.testCodex(ctx, acc, key)
 	}
@@ -191,6 +230,29 @@ func (a *App) runTest(ctx context.Context, acc core.Account, b keyBinding, token
 	return askOwnAgent(a.Files, ctx, a.programs(), acc, key, testCmd, a.Shell)
 }
 
+func (a *App) testSignIn(acc core.Account) (AccountTest, error) {
+	if a.ClaudeSignIns == nil {
+		return testFailed("this build reads no Claude sign-in", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+	}
+	got := a.readSignInNow(acc, core.SignInThisMac, nil, false)
+	if got.err != nil {
+		return testFailedWith(got.err)
+	}
+	r := got.reading
+	a.post(func() {
+		r.At = a.now()
+		a.apply(a.now(), core.ReportSignIn{AccountID: acc.ID, Place: core.SignInThisMac, Reading: r})
+	})
+	if !r.SignedIn {
+		return testFailed(acc.Name+" isn't signed in on this Mac", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+	}
+	who := r.Email
+	if who == "" {
+		who = "an account claude doesn't name"
+	}
+	return AccountTest{OK: true, Line: "Signed in as " + who + " on this Mac"}, nil
+}
+
 func (a *App) testProgram(kind core.AgentKind) string {
 	if a.Accounts.TestProgram != nil {
 		return a.Accounts.TestProgram(kind)
@@ -198,11 +260,8 @@ func (a *App) testProgram(kind core.AgentKind) string {
 	return agent.ResolveClaude(a.Files)
 }
 
-func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBinding, key secrets.Value, k agent.AccountKey, proxied bool) (AccountTest, error) {
+func (a *App) askClaudeAsAgent(ctx context.Context, acc core.Account, b keyBinding, key secrets.Value, k agent.AccountKey) (AccountTest, error) {
 	claude := a.testProgram(acc.Agent)
-	if !proxied {
-		return askClaude(a.Files, ctx, a.programs(), claude, acc, directRoute(acc, key), key, a.clock())
-	}
 	if a.hooks == nil || k.CAPath == "" {
 		return testFailed("bento's HTTPS proxy is off in this build: no agent on this account gets its key", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
@@ -238,17 +297,6 @@ func agentRoute(k agent.AccountKey, hook string) claudeRoute {
 		settings, _ := json.Marshal(map[string]string{"apiKeyHelper": agent.KeyHelper})
 		r.settings = string(settings)
 	}
-	return r
-}
-
-func directRoute(acc core.Account, key secrets.Value) claudeRoute {
-	r := claudeRoute{env: accountEnv(acc)}
-	if !acc.KeyAsked() {
-		r.env = append(r.env, acc.KeyVariable()+"="+key.Reveal())
-		return r
-	}
-	r.env = append(r.env, "BENTO_TEST_KEY="+key.Reveal())
-	r.settings = `{"apiKeyHelper":"printf %s \"$BENTO_TEST_KEY\""}`
 	return r
 }
 
@@ -290,7 +338,8 @@ type claudeLimit struct {
 
 func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secrets.Value, now time.Time) (AccountTest, error) {
 	var limit *claudeLimit
-	answered, said, status := false, "", 0
+	answered, told, status := false, "", 0
+	var plain strings.Builder
 	for _, line := range strings.Split(out, "\n") {
 		var m struct {
 			Type    string      `json:"type"`
@@ -300,9 +349,7 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 			Status  int         `json:"api_error_status"`
 		}
 		if json.Unmarshal([]byte(line), &m) != nil {
-			if said == "" {
-				said = firstLine(line)
-			}
+			plain.WriteString(line + "\n")
 			continue
 		}
 		switch m.Type {
@@ -314,7 +361,7 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 		case "result":
 			answered, status = !m.IsError, m.Status
 			if m.IsError && m.Result != "" {
-				said = firstLine(m.Result)
+				told = said.Why(m.Result)
 			}
 		}
 	}
@@ -324,41 +371,60 @@ func readClaudeTest(out, errOut string, runErr error, acc core.Account, key secr
 	if runErr == nil && answered {
 		return AccountTest{OK: true, Line: "Claude Code answered with it"}, nil
 	}
-	why := firstNonEmpty(said, firstLine(errOut))
-	if why == "" && runErr != nil {
-		why = runErr.Error()
+	if notFound(runErr) {
+		why := oswords.Say("Claude Code isn't installed on this Mac.")
+		if line := core.AgentInstallLine(string(core.AgentClaude)); line != "" {
+			why += " Install it with " + line + ", then Test again."
+		}
+		return testFailed(why, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
 	}
-	why = scrub(why, key)
+	why := scrub(cmp.Or(told, said.Why(plain.String()+errOut)), key)
 	if status == 429 {
-		return AccountTest{OK: true, Limited: true, Line: "Signed in · " + why}, nil
+		return AccountTest{OK: true, Limited: true, Line: "Signed in · " + cmp.Or(why, "reached its limit")}, nil
 	}
-	line := "Claude Code refused it: " + why
+	saidLine := func(line string) string {
+		if why == "" {
+			return line + " " + agent.EndedWords("claude", runErr)
+		}
+		return line + " claude said: " + why
+	}
+	var line string
 	refused := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderRefused++ }
 	switch status {
 	case 0:
+		line = "Claude Code didn't finish the test."
 		refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ }
 	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		line = fmt.Sprintf("Claude Code couldn't reach Anthropic (%d).", status)
 		refused = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ProviderUnreachable++ }
+	default:
+		line = fmt.Sprintf("Anthropic refused it (%d).", status)
 	}
+	printed := out
+	if printed != "" && !strings.HasSuffix(printed, "\n") {
+		printed += "\n"
+	}
+	printed = testOutput(printed+errOut, key)
 	if hint, kind := kindHint(acc, key); status == 401 && hint != "" {
-		if !strings.HasSuffix(line, ".") {
-			line += "."
-		}
-		return AccountTest{Line: line + " " + hint, Kind: kind}, analytics.NewFailure(line, refused)
+		line = saidLine(line + " " + hint)
+		return AccountTest{Line: line, Kind: kind, Output: printed}, analytics.NewFailure(line, refused)
 	}
-	return testFailed(line, refused)
+	t, err := testFailed(saidLine(line), refused)
+	t.Output = printed
+	return t, err
+}
+
+func notFound(err error) bool {
+	var exit interface{ ExitCode() int }
+	return err != nil && (term.IsMissingProgram(err) || errors.As(err, &exit) && exit.ExitCode() == 127)
 }
 
 func kindHint(acc core.Account, key secrets.Value) (string, core.AccountKind) {
-	if acc.Agent.Name() != string(core.AgentClaude) {
+	if acc.Agent.Name() != string(core.AgentClaude) || acc.Kind != core.AccountAPIKey {
 		return "", ""
 	}
-	k := key.Reveal()
-	switch {
-	case acc.Kind == core.AccountAPIKey && strings.HasPrefix(k, "sk-ant-oat"):
-		return "This is a Claude plan's token (from claude setup-token): add it as A Claude plan.", core.AccountPlan
-	case acc.Kind == core.AccountPlan && strings.HasPrefix(k, "sk-ant-api"):
-		return "This is an API key: add it as An API key.", core.AccountAPIKey
+	if strings.HasPrefix(key.Reveal(), "sk-ant-oat") {
+		return "This is a Claude plan's token (from claude setup-token), which bento doesn't use: a Claude plan signs in with claude. Edit… makes this account one.", core.AccountPlan
 	}
 	return "", ""
 }
@@ -394,7 +460,13 @@ func askOwnAgent(fsys files.FS, ctx context.Context, progs Programs, acc core.Ac
 	cmd.WaitDelay = 2 * time.Second
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return testFailed(scrub(firstLine(string(out)), key), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		line := "The test command failed. It said: " + scrub(said.Why(string(out)), key)
+		if said.Why(string(out)) == "" {
+			line = "The test command failed. " + upperFirst(said.Of(err)) + " and said nothing."
+		}
+		t, failed := testFailed(line, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.Other++ })
+		t.Output = testOutput(string(out), key)
+		return t, failed
 	}
 	return AccountTest{OK: true, Line: testCmd + " answered"}, nil
 }
@@ -421,81 +493,7 @@ func withoutVars(env []string, names ...string) []string {
 	return out
 }
 
-type signInRun struct {
-	session *term.Session
-	token   secrets.Value
-	status  SignInStatus
-	cancel  context.CancelFunc
-}
-
 var tokenPattern = regexp.MustCompile(`sk-ant-oat01-[A-Za-z0-9_\-]{20,}`)
-
-func (a *App) StartSignIn(kind core.AgentKind) {
-	a.CancelSignIn()
-	if kind.Name() != string(core.AgentClaude) {
-		a.setSignIn(&signInRun{status: SignInStatus{Err: "bento finds a setup token of Claude Code only: Codex signs in in its tab"}})
-		return
-	}
-	start := a.Accounts.SignInTerminal
-	if start == nil {
-		start = func(opts term.Options) (*term.Session, error) {
-			emu, err := term.NewEmulator(opts.Cols, opts.Rows)
-			if err != nil {
-				return nil, err
-			}
-			return term.Start(emu, opts)
-		}
-	}
-	opts := term.Options{Command: agent.ResolveClaude(a.Files), Args: []string{"setup-token"}, Cols: 400, Rows: 40, Env: a.Files.Environ()}
-	s, err := start(opts)
-	if err != nil {
-		a.setSignIn(&signInRun{status: SignInStatus{Err: err.Error()}})
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	run := &signInRun{session: s, cancel: cancel, status: SignInStatus{Running: true, Line: "Opening the browser…", Started: a.now()}}
-	a.setSignIn(run)
-	crash.Go("signing in with the browser", func() {
-		defer cancel()
-		tick := time.NewTicker(300 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				s.Kill()
-				a.updateSignIn(run, func(st *SignInStatus) {
-					st.Running = false
-					st.Err = firstNonEmpty(st.Err, "the sign-in took too long")
-				})
-				return
-			case <-tick.C:
-			}
-			text := s.Text(false)
-			if m := tokenPattern.FindString(text); m != "" {
-				run.token = secrets.NewValue(m)
-				a.updateSignIn(run, func(st *SignInStatus) { st.Found, st.Running, st.Line = true, false, "" })
-				s.Kill()
-				return
-			}
-			line, link := lastScreenLine(text), linkOnScreen(text, opts.Cols)
-			if exited, _ := s.Exited(); exited {
-				a.updateSignIn(run, func(st *SignInStatus) {
-					st.Running = false
-					if !st.Found {
-						st.Err = firstNonEmpty(line, "the sign-in ended without signing in")
-					}
-				})
-				return
-			}
-			a.updateSignIn(run, func(st *SignInStatus) {
-				st.Line = line
-				if link != "" {
-					st.Link = link
-				}
-			})
-		}
-	})
-}
 
 var screenURL = regexp.MustCompile(`https://[^\s]+`)
 
@@ -535,97 +533,158 @@ func lastScreenLine(text string) string {
 	return ""
 }
 
-func (a *App) setSignIn(r *signInRun) {
-	a.accts.mu.Lock()
-	a.accts.signIn = r
-	a.accts.mu.Unlock()
-	if a.OnOutput != nil {
-		a.OnOutput()
+func (a *App) ModelsOf(q core.ModelsAsk) GatewayModels {
+	url := strings.TrimRight(strings.TrimSpace(q.URL), "/")
+	if url == "" {
+		return GatewayModels{}
 	}
-}
-
-func (a *App) updateSignIn(r *signInRun, f func(*SignInStatus)) {
+	keyed := modelsKey(url, q)
 	a.accts.mu.Lock()
-	if a.accts.signIn == r {
-		f(&r.status)
+	if q.Account.Way == core.WayScript {
+		if got, ok := a.accts.models[keyed]; ok && a.clock().Sub(got.At) <= 10*time.Minute {
+			a.accts.mu.Unlock()
+			return got
+		}
+		keyed = url
 	}
-	a.accts.mu.Unlock()
-	if a.OnOutput != nil {
-		a.OnOutput()
+	got, ok := a.accts.models[keyed]
+	keep := 10 * time.Minute
+	if got.Err != "" {
+		keep = 30 * time.Second
 	}
-}
-
-func (a *App) SignIn() SignInStatus {
-	a.accts.mu.Lock()
-	defer a.accts.mu.Unlock()
-	if a.accts.signIn == nil {
-		return SignInStatus{}
-	}
-	return a.accts.signIn.status
-}
-
-func (a *App) SignInToken() string {
-	a.accts.mu.Lock()
-	defer a.accts.mu.Unlock()
-	if a.accts.signIn == nil {
-		return ""
-	}
-	return a.accts.signIn.token.Reveal()
-}
-
-func (a *App) CancelSignIn() {
-	a.accts.mu.Lock()
-	r := a.accts.signIn
-	a.accts.signIn = nil
-	a.accts.mu.Unlock()
-	if r != nil && r.cancel != nil {
-		r.cancel()
-	}
-}
-
-func (a *App) ModelsOf(url string) GatewayModels {
-	url = strings.TrimRight(strings.TrimSpace(url), "/")
-	a.accts.mu.Lock()
-	got, ok := a.accts.models[url]
-	stale := !ok || !got.Loading && a.clock().Sub(got.At) > 10*time.Minute
-	if stale && url != "" {
+	stale := !ok || !got.Loading && (q.Again || a.clock().Sub(got.At) > keep)
+	if stale {
 		got.Loading = true
 		if a.accts.models == nil {
 			a.accts.models = map[string]GatewayModels{}
 		}
-		a.accts.models[url] = got
+		a.accts.models[keyed] = got
 	}
 	a.accts.mu.Unlock()
-	if stale && url != "" {
-		crash.Go("asking a gateway for its models", func() { a.fetchModels(url) })
+	if stale {
+		withKey := keyed != url
+		crash.Go("asking a gateway for its models", func() {
+			var key secrets.Value
+			if withKey {
+				var err error
+				if key, err = a.modelsAskKey(q); err != nil {
+					a.keepModels(keyed, GatewayModels{Err: said.Of(err), At: a.clock()})
+					return
+				}
+			}
+			a.fetchModels(keyed, url, key)
+		})
 	}
 	return got
 }
 
-func (a *App) fetchModels(base string) {
+func modelsKey(url string, q core.ModelsAsk) string {
+	acc := q.Account
+	switch acc.Way {
+	case core.WayPaste:
+		if t := strings.TrimSpace(q.Token); t != "" {
+			sum := sha256.Sum256([]byte(t))
+			return url + "\x00paste\x00" + hex.EncodeToString(sum[:8])
+		}
+		if acc.ID != "" {
+			return url + "\x00kept\x00" + string(acc.ID)
+		}
+	case core.WayEnv, core.WayFile, core.WayScript:
+		if v := strings.TrimSpace(acc.Value); v != "" {
+			return url + "\x00" + string(acc.Way) + "\x00" + v
+		}
+	}
+	return url
+}
+
+func (a *App) modelsAskKey(q core.ModelsAsk) (secrets.Value, error) {
+	if t := strings.TrimSpace(q.Token); t != "" && q.Account.Way == core.WayPaste {
+		return secrets.NewValue(t), nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return a.fetchKey(ctx, keyBinding{account: q.Account, allowed: true})
+}
+
+func (a *App) testedModels(acc core.Account, token string, key secrets.Value) {
+	url := strings.TrimRight(strings.TrimSpace(acc.Gateway.URL), "/")
+	if acc.Kind != core.AccountGateway || url == "" || key.Empty() {
+		return
+	}
+	keyed := modelsKey(url, core.ModelsAsk{URL: url, Account: acc, Token: token})
+	if keyed == url {
+		return
+	}
+	a.accts.mu.Lock()
+	if a.accts.models == nil {
+		a.accts.models = map[string]GatewayModels{}
+	}
+	a.accts.models[keyed] = GatewayModels{Loading: true, At: a.clock()}
+	a.accts.mu.Unlock()
+	crash.Go("asking a gateway for its models", func() { a.fetchModels(keyed, url, key) })
+}
+
+func (a *App) keepModels(keyed string, got GatewayModels) {
+	a.accts.mu.Lock()
+	if a.accts.models == nil {
+		a.accts.models = map[string]GatewayModels{}
+	}
+	a.accts.models[keyed] = got
+	a.accts.mu.Unlock()
+	if a.OnOutput != nil {
+		a.OnOutput()
+	}
+}
+
+func (a *App) fetchModels(keyed, base string, key secrets.Value) {
 	fetch := a.Accounts.Models
 	if fetch == nil {
 		fetch = fetchGatewayModels
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	models, err := fetch(ctx, base)
-	got := GatewayModels{Models: models, At: a.clock()}
-	if err != nil {
-		got.Err = firstLine(err.Error())
+	models, err := fetch(ctx, base, key)
+	got := GatewayModels{Models: models, At: a.clock(), WithKey: !key.Empty()}
+	var status *gatewayStatus
+	switch {
+	case errors.As(err, &status) && (status.code == http.StatusUnauthorized || status.code == http.StatusForbidden):
+		got.NeedsKey = true
+		got.Err = "it wants the key to list its models"
+		if !key.Empty() {
+			got.Err = "it refused the key for its list (" + status.text + ")"
+		}
+	case errors.As(err, &status) && status.code == http.StatusNotFound:
+		got.NoList = true
+		got.Err = "it doesn't list its models: type a name"
+	case err != nil:
+		got.Err = gatewayModelsWords(err)
 	}
-	a.accts.mu.Lock()
-	a.accts.models[base] = got
-	a.accts.mu.Unlock()
-	if a.OnOutput != nil {
-		a.OnOutput()
-	}
+	a.keepModels(keyed, got)
 }
 
-func fetchGatewayModels(ctx context.Context, base string) ([]GatewayModel, error) {
+type gatewayStatus struct {
+	code int
+	text string
+}
+
+func (e *gatewayStatus) Error() string { return "the gateway answered " + e.text }
+
+func gatewayModelsWords(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return "the gateway didn't answer: " + said.Of(ue.Err)
+	}
+	return said.Of(err)
+}
+
+func fetchGatewayModels(ctx context.Context, base string, key secrets.Value) ([]GatewayModel, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/models", nil)
 	if err != nil {
 		return nil, err
+	}
+	if !key.Empty() {
+		req.Header.Set("Authorization", "Bearer "+key.Reveal())
+		req.Header.Set("x-api-key", key.Reveal())
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -633,15 +692,16 @@ func fetchGatewayModels(ctx context.Context, base string) ([]GatewayModel, error
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the gateway answered %s", resp.Status)
+		return nil, &gatewayStatus{code: resp.StatusCode, text: resp.Status}
 	}
 	var body struct {
 		Data []struct {
-			ID            string  `json:"id"`
-			Name          string  `json:"name"`
-			Created       float64 `json:"created"`
-			ContextLength int     `json:"context_length"`
-			Pricing       struct {
+			ID                  string   `json:"id"`
+			Name                string   `json:"name"`
+			Created             float64  `json:"created"`
+			ContextLength       int      `json:"context_length"`
+			SupportedParameters []string `json:"supported_parameters"`
+			Pricing             struct {
 				Prompt     string `json:"prompt"`
 				Completion string `json:"completion"`
 			} `json:"pricing"`
@@ -668,7 +728,8 @@ func fetchGatewayModels(ctx context.Context, base string) ([]GatewayModel, error
 			return f * 1e6
 		}
 		out = append(out, GatewayModel{ID: m.ID, Name: m.Name, Context: m.ContextLength, In: price(m.Pricing.Prompt), Out: price(m.Pricing.Completion),
-			Created: time.Unix(int64(m.Created), 0), Score: m.Benchmarks.AA.Intelligence})
+			Created: time.Unix(int64(m.Created), 0), Score: m.Benchmarks.AA.Intelligence,
+			NoTools: m.SupportedParameters != nil && !slices.Contains(m.SupportedParameters, "tools")})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out, nil

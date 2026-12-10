@@ -450,11 +450,12 @@ func (u *UI) McpRestartAnswer(pane core.Pane, p asksheet.Press) {
 }
 
 func (u *UI) RestartAnswer(pane core.Pane, p asksheet.Press) {
-	switch {
-	case p.Kind == asksheet.PressYes, p.Kind == asksheet.PressMore && p.ID == restartLaterItem:
+	switch p.Kind {
+	case asksheet.PressYes:
+		ag, ok := u.state.AgentForPane(pane.ID)
+		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: !ok || !ag.InTurn()})
+	case asksheet.PressOther:
 		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}, Later: true})
-	case p.Kind == asksheet.PressMore && p.ID == restartNowItem:
-		u.sink.Push(core.RestartAgents{PaneIDs: []core.ID{pane.ID}})
 	}
 }
 

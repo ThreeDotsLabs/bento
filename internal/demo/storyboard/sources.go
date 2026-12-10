@@ -49,6 +49,8 @@ func (p pulls) PRDetail(_ core.ID, n int) (forge.Detail, bool) {
 }
 
 func (pulls) PRDetailError(core.ID, int) string { return "" }
+
+func (pulls) PRChangesError(core.ID, int) string { return "" }
 func (pulls) BaseCompare(core.ID, int, string) (forge.Comparison, string) {
 	return forge.Comparison{Ahead: 14}, ""
 }

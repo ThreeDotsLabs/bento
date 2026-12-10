@@ -43,8 +43,6 @@ func (u *UI) pasteTarget() (core.ID, string, bool) {
 }
 
 func (u *UI) PasteFiles(wt core.ID, dir string) {
-	u.sink.Push(core.PasteFiles{WorktreeID: wt, Dir: dir})
-	if dir != "" && !u.DirOpen.Is(uiview.DirKey(wt, dir)) {
-		u.ToggleDir(wt, dir)
-	}
+	u.sendPaste(core.PasteFiles{WorktreeID: wt, Dir: dir})
+	u.openPasteDir(wt, dir)
 }

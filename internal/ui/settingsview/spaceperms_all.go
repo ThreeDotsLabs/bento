@@ -183,7 +183,7 @@ func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 		line = "Each connects with /mcp and " + who + " asks before each call; from its next start."
 	}
 	col := func(gtx layout.Context) int {
-		c := min(gtx.Dp(permNameColumn), gtx.Constraints.Max.X/2)
+		c := min(permNameCol(gtx), gtx.Constraints.Max.X/2)
 		if room := gtx.Constraints.Max.X - gtx.Dp(theme.PadSmall) - p.WhoW; p.WhoW > 0 && room < c {
 			c = max(room, gtx.Dp(permNameMin))
 		}
@@ -200,7 +200,7 @@ func (u *SettingsView) permsWho(gtx layout.Context, f *SpaceMCPForm, sp core.Spa
 					}),
 					kit.Hspace(theme.PadSmall),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						d := u.LookTrack(gtx, "perms-who", ids, []string{"bento, on this Mac", "each agent itself"}, on, func(i int) {
+						d := u.LookTrack(gtx, "perms-who", ids, []string{"bento, on this Mac", "each agent itself"}, on, kit.ArrowChooses, func(i int) {
 							p.Who.Value, f.staged.Through = ids[i], ""
 							if i == 1 {
 								f.staged.Through = core.ThroughAgent
@@ -233,8 +233,10 @@ func (u *SettingsView) permsGets(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 
 func (u *SettingsView) permsListLine(gtx layout.Context, f *SpaceMCPForm, e *uiview.PermElem) layout.Dimensions {
 	w := f.Perms.Widget(e.Id)
-	return u.ClickRow(gtx, &w.Row, e.Id, false, 26, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	h, in := unit.Dp(26), unit.Dp(4)
+	h, in = 40, lookRowPadX-4
+	return u.ClickRow(gtx, &w.Row, e.Id, false, h, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: in, Right: in}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, e.Text).Layout),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " · ").Layout),

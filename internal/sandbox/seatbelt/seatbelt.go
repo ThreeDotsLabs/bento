@@ -13,24 +13,26 @@ import (
 )
 
 type Policy struct {
-	Worktree   string
-	Git        sandbox.GitFacts
-	Level      core.GitLevel
-	Worktrees  core.WorktreesMode
-	Home       string
-	Reads      []string
-	Writes     []string
-	ReadFiles  []string
-	WriteFiles []string
-	Deny       []string
-	ReadOnly   []string
-	Network    core.NetworkMode
-	BentoPort  int
-	Ports      []int
-	GPU        bool
-	WebKit     bool
-	Terminals  bool
-	UserTemp   string
+	Worktree       string
+	Git            sandbox.GitFacts
+	Level          core.GitLevel
+	Worktrees      core.WorktreesMode
+	Home           string
+	Reads          []string
+	Writes         []string
+	ReadFiles      []string
+	WriteFiles     []string
+	Deny           []string
+	BentoReadFiles []string
+	BentoWrites    []string
+	ReadOnly       []string
+	Network        core.NetworkMode
+	BentoPort      int
+	Ports          []int
+	GPU            bool
+	WebKit         bool
+	Terminals      bool
+	UserTemp       string
 }
 
 var systemReads = []string{
@@ -170,17 +172,38 @@ func Profile(p Policy) string {
 	}
 	deny = append(deny, p.Deny...)
 	line("(deny file-read* file-write*%s)", paths("subpath", deny))
+	bento := path.Join(p.Home, ".config", "bento")
+	inBento := func(list []string) []string {
+		var in []string
+		for _, f := range list {
+			if strings.HasPrefix(f, bento+"/") {
+				in = append(in, f)
+			}
+		}
+		return in
+	}
+	if files := inBento(p.BentoReadFiles); len(files) > 0 {
+		line(";; bento's own, given to this start, whatever denies the rest of its folder.")
+		line("(allow file-read*%s)", paths("literal", files))
+	}
+	if folders := inBento(p.BentoWrites); len(folders) > 0 {
+		if len(inBento(p.BentoReadFiles)) == 0 {
+			line(";; bento's own, given to this start, whatever denies the rest of its folder.")
+		}
+		line("(allow file-read* file-write*%s)", paths("subpath", folders))
+	}
 	return b.String()
 }
 
 var MainCheckoutNames = []string{
 	"index", "HEAD", "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "MERGE_MSG", "MERGE_MODE", "MERGE_RR",
 	"AUTO_MERGE", "SQUASH_MSG", "COMMIT_EDITMSG", "packed-refs", "REBASE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
+	"MERGE_AUTOSTASH", "shallow", "gc.pid", "gc.log",
 }
 
 var MainCheckoutPatterns = []string{`index\.stash\.[0-9]+`, `next-index-[0-9]+`, `BISECT_[A-Z_]+`}
 
-var MainCheckoutFolders = []string{"objects", "refs", "logs", "rebase-merge", "rebase-apply", "sequencer"}
+var MainCheckoutFolders = []string{"objects", "refs", "logs", "rebase-merge", "rebase-apply", "sequencer", "rr-cache", "lfs"}
 
 func mainCheckoutWrites(common string) string {
 	var names, folders []string
@@ -217,6 +240,10 @@ func gitRules(p Policy) string {
 		b.WriteString(mainCheckoutWrites(g.Common))
 	case level == core.GitCommit:
 		fmt.Fprintf(&b, "(allow file-read*%s)\n", paths("subpath", []string{g.Common}))
+		if p.Worktrees == core.WorktreesWrite {
+			fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("subpath", []string{g.Common}))
+			b.WriteString(mainCheckoutWrites(g.Common))
+		}
 		fmt.Fprintf(&b, "(allow file-read* file-write*%s)\n", paths("subpath", []string{g.Common + "/objects", g.Common + "/refs", g.Common + "/logs", g.Admin}))
 		pins := []string{g.DotGit, g.Admin + "/commondir", g.Admin + "/gitdir", g.Admin + "/config.worktree", g.Common + "/config", g.Common + "/hooks", g.Common + "/info", g.Common + "/worktrees"}
 		fmt.Fprintf(&b, "(deny file-write*%s)\n", paths("literal", pins))

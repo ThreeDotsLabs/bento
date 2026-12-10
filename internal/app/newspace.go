@@ -33,6 +33,20 @@ type spaceClone struct {
 }
 
 func (a *App) createSpace(now time.Time, c core.CreateSpace) {
+	if c.MakeFolder {
+		dir := expandPath(a.Files, c.Space.Path)
+		a.background(func() {
+			err := a.Files.MkdirAll(dir, 0o755)
+			a.post(func() {
+				if err != nil {
+					a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: "Couldn't create " + c.Space.Path + ". " + errWords(pathless(err))}})
+					return
+				}
+				a.addCreatedSpace(a.now(), c, "")
+			})
+		})
+		return
+	}
 	if strings.TrimSpace(c.Clone) == "" {
 		a.addCreatedSpace(now, c, "")
 		return
@@ -72,8 +86,7 @@ func (a *App) cloneNewSpace(now time.Time, c core.CreateSpace) {
 		} else {
 			w := &linesOf{line: func(line string, rewrite bool) { a.spaceCloneTold(run, line, rewrite) }}
 			res = gitdiff.RunClone(a.Files, ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w, Lenders: a.cloneLenders(c.Clone, mains)})
-			if res.Err != nil && !res.Cancelled && len(res.Lent) > 0 && ctx.Err() == nil {
-				_ = a.Files.RemoveAll(dir)
+			if res.Err != nil && !res.Cancelled && len(res.Lent) > 0 && ctx.Err() == nil && !res.Left && nothingAt(a.Files, dir) {
 				res = gitdiff.RunClone(a.Files, ctx, gitdiff.CloneRun{URL: c.Clone, Dir: dir, Out: w})
 			}
 		}
@@ -179,7 +192,7 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 	}
 	said = append(said, writeStartLike(a.Files, root, c.Files)...)
 	if err := a.Dispatch(now, c.Space); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: strings.Join(append(said, err.Error()), "\n")}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't add " + c.Space.Name, Body: strings.Join(append(said, errSentence(err)), "\n")}})
 		a.Analytics.Error(a.actorCtx(), analytics.WrapFailure(err, func(u *reportpb.Usage) { u.NewSpace.AddFailed.Other++ }))
 		return
 	}
@@ -189,7 +202,7 @@ func (a *App) addCreatedSpace(now time.Time, c core.CreateSpace, note string) {
 	}
 	for _, cmd := range c.Then {
 		if err := a.Dispatch(now, core.ForSpace(cmd, sp.ID)); err != nil {
-			said = append(said, "Not set: "+err.Error())
+			said = append(said, "Not set: "+errSentence(err))
 		}
 	}
 	if sp, ok := a.State.Space(sp.ID); ok {
@@ -248,7 +261,7 @@ func writeStartLike(fsys files.FS, root string, f core.SpaceTexts) []string {
 			err = spacefile.WriteAtomic(fsys, path, text)
 		}
 		if err != nil {
-			said = append(said, "Couldn't write "+l.Rel()+": "+err.Error())
+			said = append(said, "Couldn't write "+l.Rel()+": "+strings.TrimSuffix(saveWords(err), ".")+".")
 		}
 	}
 	return said
@@ -285,4 +298,9 @@ func (a *App) DraftConfig(team, mine []byte) (spaceconfig.Config, error) {
 		fileConfig(&cfg, f)
 	}
 	return cfg, nil
+}
+
+func nothingAt(fsys files.FS, p string) bool {
+	_, err := fsys.Lstat(p)
+	return errors.Is(err, os.ErrNotExist)
 }

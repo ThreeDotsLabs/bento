@@ -66,7 +66,7 @@ func (b *OvBoard) pickWorktree(u *WindowView, v *OverviewView) {
 	}
 	b.wantWorktree = ""
 	for i := range b.Shown {
-		if s := &b.Shown[i]; !s.Gap && s.It.WorktreeID == id {
+		if s := &b.Shown[i]; s.It.WorktreeID == id {
 			b.SelectTile(u, s.It.PaneID)
 			v.tree.sel = s.It.PaneID
 			return

@@ -80,7 +80,8 @@ func oneWordAt(runes []rune) string {
 }
 
 func ActionGroup(group string) (field, message string) {
-	if group == "Pane" {
+	switch group {
+	case "Pane":
 		group = "Panes"
 	}
 	return Snake(group), Camel(group) + "Actions"
@@ -119,18 +120,22 @@ func ActionField(label string) string {
 }
 
 var actionNames = map[string]string{
-	"space.settingsInSpaces":  "space_settings_from_spaces_window",
-	"commit.commit":           "go_to_commit_message",
-	"overview.nextPrefix":     "next_card_with_prefix_key",
-	"overview.previousPrefix": "previous_card_with_prefix_key",
-	"pr.openOnGitHub":         "open_on_github_or_gitlab",
-	"commit.delete":           "delete_files",
-	"branch.delete":           "delete_files",
-	"tree.paste":              "paste_files",
-	"tree.new":                "new_file",
-	"overview.close":          "close_agent",
-	"page.find":               "find_in_pane",
-	"nav.mute-notifications":  "mute_or_unmute_notifications",
+	"space.settingsInSpaces":   "space_settings_from_spaces_window",
+	"commit.commit":            "go_to_commit_message",
+	"overview.nextPrefix":      "next_card_with_prefix_key",
+	"overview.previousPrefix":  "previous_card_with_prefix_key",
+	"nav.context-menu-key":     "show_context_menu_with_the_menu_key",
+	"nav.keyboardShortcutsKey": "keyboard_shortcuts_with_the_second_key",
+	"pr.openOnGitHub":          "open_on_github_or_gitlab",
+	"commit.delete":            "delete_files",
+	"branch.delete":            "delete_files",
+	"tree.paste":               "paste_files",
+	"tree.new":                 "new_file",
+	"tree.trash":               "move_to_trash",
+	"overview.close":           "close_agent",
+	"page.find":                "find_in_pane",
+	"nav.mute-notifications":   "mute_or_unmute_notifications",
+	"tw.terminal":              "terminal",
 }
 
 var NotCounted = map[string]string{

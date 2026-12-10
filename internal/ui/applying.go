@@ -50,6 +50,9 @@ func (u *UI) endFrameCards(gtx layout.Context) {
 }
 
 func rowStatusWords(p core.RowProgress, now time.Time) string {
+	if said := p.Said(now); said != "" {
+		return p.Doing + " · " + said
+	}
 	parts := []string{p.Doing}
 	if w := p.Words(); w != "" {
 		parts = append(parts, w)
@@ -66,7 +69,7 @@ func (u *UI) CancelOf(card core.ApprovalCard, now time.Time) (core.ApprovalItem,
 		return core.ApprovalItem{}, core.RowProgress{}, false
 	}
 	p, _ := u.state.RowNow(card, row)
-	if p.Cancel == nil {
+	if p.Cancel == nil && p.NoCancel == "" {
 		p.Cancel, p.Cancelling = core.CancelRow{CardID: card.ID, ItemID: row.ID}, card.StopAfter == row.ID
 		p.EndsFirst = true
 	}
@@ -107,6 +110,9 @@ func (u *UI) pulsed(gtx layout.Context, level float32, w layout.Widget) layout.D
 }
 
 func (u *UI) CancelButton(gtx layout.Context, card core.ApprovalCard, c *widget.Clickable, id string, p core.RowProgress) layout.Dimensions {
+	if p.NoCancel != "" {
+		return u.DisabledButton(gtx, id, "Cancel", uiview.Sentence(p.NoCancel))
+	}
 	if c.Clicked(gtx) && !p.Cancelling {
 		u.sink.Push(p.Cancel)
 	}
@@ -164,6 +170,9 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	switch it.Result {
 	case core.ResultRunning:
 		detail = kit.CmpOr(shipview.LiveWords(p), p.Doing)
+		if detail == title {
+			detail = ""
+		}
 		if holds {
 			detail = waitWords
 		}
@@ -226,7 +235,8 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		u.Restart([]core.ID{card.Caller}, core.PendingRestart{})
 	}
 	_, _, opens := u.ContinueOpenOf(it)
-	retry := card.State == core.CardDone && (it.Result == core.ResultFailed || it.Result == core.ResultCancelled)
+	stopped := card.State == core.CardDone && (it.Result == core.ResultFailed || it.Result == core.ResultCancelled)
+	retry := stopped && !it.NoRetry
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -278,7 +288,7 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	} else if opens {
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkedText(gtx, id+":detail", detail+" · Open Its Tab", "Open Its Tab", &r.OpenIt, id+":open-it", theme.TextSizeSmall, detailInk)
+				return u.LinkedText(gtx, id+":detail", detail+" · Show Tab", "Show Tab", &r.OpenIt, id+":open-it", theme.TextSizeSmall, detailInk)
 			})
 		}))
 	} else {
@@ -313,18 +323,27 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 			})
 		}))
 	}
-	if retry {
+	if stopped && it.NoRetry {
+		line(id+":retry-why", kit.CmpOr(it.RetryWhy, "Retry would fail the same way."), theme.TextDim, 3)
+	}
+	openOutput := it.Result == core.ResultFailed && output != "" && !live
+	if retry || openOutput {
 		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				links := []layout.FlexChild{}
-				if it.TeamCommit() && it.Result == core.ResultFailed && output != "" {
+				if openOutput {
 					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.TeamOutputLink(gtx, it, r, id, output)
-					}), kit.Hspace(theme.Pad))
+						return u.RowOutputLink(gtx, it, r, id, output)
+					}))
 				}
-				links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.LinkSized(gtx, &r.Retry, id+":retry", "Retry From Here", theme.TextSizeSmall)
-				}))
+				if retry {
+					if len(links) > 0 {
+						links = append(links, kit.Hspace(theme.Pad))
+					}
+					links = append(links, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.LinkSized(gtx, &r.Retry, id+":retry", "Retry From Here", theme.TextSizeSmall)
+					}))
+				}
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx, links...)
 			})
 		}))
@@ -338,6 +357,11 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 	}
 	if live {
 		line(id+":note", p.Note, theme.TextDim, 2)
+	}
+	if live && !holds && u.RowLineShows(gtx, p) {
+		under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.RowLineUnder(gtx, card, it, p, 0)
+		}))
 	}
 	if it.Kind == core.KindUseSpace && it.Result == core.ResultDone && it.Out["space"] != "" {
 		if pick, _ := core.ParseUsePick(it.Param(core.UseParamPick)); pick.Clone {
@@ -358,7 +382,7 @@ func (u *UI) outcomeRow(gtx layout.Context, card core.ApprovalCard, it core.Appr
 		if open {
 			under = append(under, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.OutputBox(gtx, id+":output-text", output, &r.OutputSel)
+					return u.OutputBox(gtx, id+":output-text", uiview.Output{Text: output, Failed: it.Result == core.ResultFailed, Ended: !live}, &r.Out)
 				})
 			}))
 		}
@@ -390,11 +414,8 @@ func (u *UI) tabWaitWords(it core.ApprovalItem) string {
 	who := kit.CmpOr(it.Param(core.ParamAgentName), string(core.AgentClaude))
 	switch p.Sandbox.Phase {
 	case core.PhaseBlocked:
-		problem := strings.TrimSuffix(p.Sandbox.Problem, ".")
-		if rest, ok := strings.CutPrefix(problem, "You "); ok {
-			problem = "you " + rest
-		}
-		return who + " waits in its tab: " + kit.CmpOr(problem, "its start stopped")
+		problem := strings.TrimSuffix(kit.CmpOr(p.Sandbox.Problem, "Its start stopped"), ".")
+		return who + " waits in its tab. " + problem + "."
 	case core.PhasePreparing, core.PhaseBuilding:
 		return who + " is starting in its tab"
 	case core.PhaseRunning:

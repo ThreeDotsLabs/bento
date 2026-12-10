@@ -50,7 +50,12 @@ func (l MarkLevel) Cells() int {
 	return 0
 }
 
-func (s Score) Order() int { return s.Mark.Level.Rank()*1000 + s.Points }
+func (s Score) Order() int {
+	if r := s.Mark.Level.Rank(); r > 0 {
+		return r * 1000
+	}
+	return s.Points
+}
 
 func NormalWords(by string) string {
 	return by + " marked the files to read first, not this one: Normal, in bento's order"
@@ -70,7 +75,7 @@ func WithMarks(scores map[string]Score, marks map[string]Mark, by string) map[st
 	}
 	for p, sc := range out {
 		sc.RankedBy = by
-		if sc.Fold == "" && sc.Tier != TierNoReview {
+		if sc.Fold == "" && sc.Tier != TierNoReview && sc.Always == "" {
 			sc.Tier = TierNormal
 		}
 		out[p] = sc

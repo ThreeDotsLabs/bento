@@ -25,7 +25,7 @@ func checkImportantArgs(tool string, marks []importantArg) error {
 			return fmt.Errorf("%s.important %d: level is critical, core or notable, not %q", tool, i+1, m.Level)
 		}
 		if strings.TrimSpace(m.Why) == "" {
-			return fmt.Errorf("%s.important %d: say what to check in why, in a few words the reviewer reads first", tool, i+1)
+			return fmt.Errorf("%s.important %d: say in why why the reviewer should read this file, in a sentence or two", tool, i+1)
 		}
 	}
 	return nil
@@ -95,4 +95,21 @@ func unmarkedPushWords(card core.ApprovalCard) string {
 			plural(len(sent), "commit", "commits"), someOf(sent))
 	}
 	return ""
+}
+
+func markedShareWords(marked, files int) string {
+	if files == 0 {
+		return ""
+	}
+	pct := marked * 100 / files
+	switch {
+	case marked == 0:
+	case marked*100 > files*70:
+		return fmt.Sprintf("You marked %d of %d files important: Review first holds only your marks, so with most files in it the order tells the reviewer nothing (%d%%). Keep the files where you decided something they must judge, or leave it as it is.",
+			marked, files, pct)
+	default:
+		return ""
+	}
+	return fmt.Sprintf("You marked %d of %d files important: Review first holds only your marks, so every file waits in Normal. If any carries a decision the reviewer must judge, stage it again with important for it, or leave it as it is.",
+		marked, files)
 }

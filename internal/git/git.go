@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -95,10 +96,17 @@ type Facts interface {
 }
 
 type Head struct {
-	Branch string
-	Oid    Oid
-	Open   Operation
+	Branch                string
+	Oid                   Oid
+	Open                  Operation
+	Stash                 Oid
+	Done, Of              int
+	RebaseFrom            Oid
+	MergeHead, RebaseOnto Oid
+	StackNote             string
 }
+
+const StackRecordsDir = "bento-rebase-stacks"
 
 type Operation uint8
 
@@ -108,7 +116,27 @@ const (
 	Rebasing
 	CherryPicking
 	Reverting
+	Bisecting
+	Applying
 )
+
+func (op Operation) Name() string {
+	switch op {
+	case Merging:
+		return "merge"
+	case Rebasing:
+		return "rebase"
+	case CherryPicking:
+		return "cherry-pick"
+	case Reverting:
+		return "revert"
+	case Bisecting:
+		return "bisect"
+	case Applying:
+		return "am"
+	}
+	return ""
+}
 
 type RefInfo struct {
 	Name     Ref
@@ -150,6 +178,7 @@ type Config struct {
 	Identity            string
 	SignsCommits        bool
 	HooksPath           string
+	NoFastForward       bool
 	Remotes             []Remote
 	Branches            map[string]BranchConfig
 }
@@ -176,6 +205,11 @@ type Changes interface {
 	Read(ctx context.Context, limit int, oids ...Oid) (map[Oid][]byte, error)
 	Contents(ctx context.Context, at Rev, paths ...string) (map[string][]byte, error)
 	Tracked(ctx context.Context, pathspecs ...string) ([]string, error)
+	HiddenFromStatus(ctx context.Context) ([]string, error)
+	Names(ctx context.Context, from, to Oid, filter string) ([]string, error)
+	AddedIn(ctx context.Context, base, head Oid) ([]string, error)
+	IgnoredAt(ctx context.Context, at Oid, paths ...string) ([]string, error)
+	InTheWay(ctx context.Context, head, incoming Oid, how MergeHow) ([]WayFile, error)
 	Attributes(ctx context.Context, names []string, paths ...string) (map[string]map[string]string, error)
 }
 
@@ -266,16 +300,17 @@ type History interface {
 }
 
 type LogQuery struct {
-	Include     []Oid
-	Exclude     []Oid
-	ExcludeRefs []string
-	FirstParent bool
-	NoMerges    bool
-	Paths       []string
-	Since       time.Time
-	Limit       int
-	Reverse     bool
-	Files       bool
+	Include        []Oid
+	Exclude        []Oid
+	ExcludeRefs    []string
+	CherryPickFrom Oid
+	FirstParent    bool
+	NoMerges       bool
+	Paths          []string
+	Since          time.Time
+	Limit          int
+	Reverse        bool
+	Files          bool
 }
 
 type CommitInfo struct {
@@ -314,6 +349,7 @@ type Staging interface {
 	Reset(ctx context.Context, to Oid, mode ResetMode) error
 	UpdateRef(ctx context.Context, ref Ref, to, from Oid, reason string) error
 	Checkout(ctx context.Context, paths ...string) error
+	KeepFolder(ctx context.Context, message string) (commit, tree Oid, err error)
 }
 
 type Staged struct {
@@ -408,14 +444,36 @@ type Surgery interface {
 	ApplyHunks(ctx context.Context, patch []byte, opt ApplyOptions) error
 	Patch(ctx context.Context, from, to Rev, paths ...string) ([]byte, error)
 	Unresolve(ctx context.Context, paths ...string) error
-	Merge(ctx context.Context, ref Ref, how MergeHow) Op[Event, struct{}]
+	Merge(ctx context.Context, ref Ref, at Oid, how MergeHow) Op[Event, struct{}]
 	Abort(ctx context.Context) error
 	MergeTree(ctx context.Context, ours, theirs Oid) (tree Oid, conflicts []string, err error)
 	RebaseCheck(ctx context.Context, c RebaseCheck) (RebaseVerdict, error)
 	RemergeFiles(ctx context.Context, merge Oid) (files []FileChange, conflicts []string, err error)
 	RemergeDiff(ctx context.Context, merge Oid, path string) (FileDiff, error)
+	IndexSide(ctx context.Context, from, to Oid) (StackSide, error)
+	WrittenOnDisk(ctx context.Context, from, to Oid) (bool, error)
 	NameRev(ctx context.Context, oid Oid, refs string) (string, error)
 	Blame(ctx context.Context, at Oid, path string) (Blame, error)
+	Bundle(ctx context.Context, w io.Writer, revs ...string) error
+	BundleFile(ctx context.Context, file string, revs ...string) error
+	FetchBundle(ctx context.Context, file string, refspecs ...string) error
+	Unbundle(ctx context.Context, bundle io.Reader) error
+}
+
+var ErrBundleBase = errors.New("the repository lacks the commits the bundle starts from")
+
+type WayFile struct {
+	Path       string
+	By         Oid
+	Need, Have string
+}
+
+func WayPaths(files []WayFile) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, f.Path)
+	}
+	return out
 }
 
 type MergeHow uint8

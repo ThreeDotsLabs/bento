@@ -6,6 +6,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/usage"
 )
 
 func (u *UI) BudgetMenuItem(ag core.Agent) menus.MenuItem {
@@ -118,10 +119,10 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 		var parts []string
 		if p, lim, account, ok := s.AgentPart(owner.ID, u.now); ok {
 			label = fmt.Sprintf("Has used %s of %s", core.UsedPercent(p), core.WeekWords(lim))
-			parts = append(parts, "On "+s.AccountName(account)+".")
+			parts = append(parts, "On "+s.AccountName(account)+usage.AgentPartMark(s, owner.ID)+".")
 		}
 		if own, ok := s.BudgetFor(owner); ok && own.Period == core.BudgetInTotal {
-			parts = append(parts, "In total it has used "+core.UsedPercent(s.AgentUsedInTotal(owner.ID))+".")
+			parts = append(parts, "In total it has used "+core.UsedPercent(s.AgentUsedInTotal(owner.ID))+usage.AgentPartMark(s, owner.ID)+".")
 		}
 		switch above, name, ok := u.budgetAbove(owner.ID); {
 		case ok && above.Owner.Kind == core.BudgetOfEverything:
@@ -145,7 +146,7 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 	} else {
 		parts = append(parts, "In "+u.BudgetPlaceName(owner)+", on the account it runs on.")
 	}
-	n, most := 0, 0.0
+	n, most, mostMark := 0, 0.0, ""
 	var keep []string
 	nearer := map[core.BudgetOwnerKind]bool{core.BudgetOfAgent: true}
 	switch owner.Kind {
@@ -160,8 +161,8 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 			continue
 		}
 		n++
-		if p, _, _, ok := s.AgentPart(ag.ID, u.now); ok {
-			most = max(most, p)
+		if p, _, _, ok := s.AgentPart(ag.ID, u.now); ok && p > most {
+			most, mostMark = p, usage.AgentPartMark(s, ag.ID)
 		}
 		if b, _, ok := s.BudgetOf(ag.ID); ok && nearer[b.Owner.Kind] {
 			own := fmt.Sprintf("%d%%", b.Percent)
@@ -175,9 +176,9 @@ func (u *UI) budgetUsedLine(owner core.BudgetOwner) (label, line string) {
 	case 0:
 		parts = append(parts, "No agents there now.")
 	case 1:
-		parts = append(parts, fmt.Sprintf("1 agent this week; it has used %s.", core.UsedPercent(most)))
+		parts = append(parts, fmt.Sprintf("1 agent this week; it has used %s%s.", core.UsedPercent(most), mostMark))
 	default:
-		parts = append(parts, fmt.Sprintf("%d agents this week; the largest has used %s.", n, core.UsedPercent(most)))
+		parts = append(parts, fmt.Sprintf("%d agents this week; the largest has used %s%s.", n, core.UsedPercent(most), mostMark))
 	}
 	if len(keep) > 2 {
 		keep = []string{fmt.Sprintf("%d agents keep their own.", len(keep))}

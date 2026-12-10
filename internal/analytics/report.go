@@ -47,13 +47,20 @@ func (r *Recorder) take(trigger reportpb.Trigger) *reportpb.Report {
 }
 
 func (r *Recorder) addFacts(ctx context.Context, rep *reportpb.Report) {
+	r.addFactsFrom(ctx, rep, r.environment)
+}
+
+func (r *Recorder) addFactsFrom(ctx context.Context, rep *reportpb.Report, env func(context.Context) *reportpb.Environment) {
 	r.mu.Lock()
 	first := !r.factsGiven
 	r.factsGiven = true
 	r.mu.Unlock()
 	daily := rep.GetTrigger() == reportpb.Trigger_TRIGGER_DAILY
 	if first || daily {
-		rep.Environment = r.environment(ctx)
+		rep.Environment = env(ctx)
+		if rep.Environment == nil {
+			rep.Environment = &reportpb.Environment{}
+		}
 	}
 	if daily && r.cfg.Settings != nil {
 		rep.SettingsInUse = r.cfg.Settings(ctx)

@@ -594,7 +594,7 @@ func (a *applier) warnNearBudget(j *agentJudge, b Budget, used, mayUse float64, 
 	}
 	n.Actions = append(n.Actions,
 		NoticeAction{Label: "Set Its Budget…", Cmd: OpenBudgetSheet{AgentID: j.ag.ID}, Plain: true},
-		NoticeAction{Label: "Open Its Tab", Cmd: FocusAgent{ID: j.ag.ID}, Plain: true},
+		NoticeAction{Label: "Show Tab", Cmd: FocusAgent{ID: j.ag.ID}, Plain: true},
 		NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true},
 	)
 	a.tell(UsageToldNearBudget, account, []ID{j.ag.ID}, n)

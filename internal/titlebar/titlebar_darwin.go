@@ -178,7 +178,7 @@ func bentoButtonsLeft() C.double {
 const buttonsLeft = 12
 
 func buttonsTop(bar unit.Dp, button float64) float64 {
-	return math.Floor((float64(bar) - 1 - button) / 2)
+	return math.Floor((float64(bar) - button) / 2)
 }
 
 func inDragRegion(p image.Point) bool {

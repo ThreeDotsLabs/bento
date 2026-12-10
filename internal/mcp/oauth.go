@@ -16,10 +16,11 @@ import (
 )
 
 type OAuth struct {
-	HTTP      *http.Client
-	Listen    func() (net.Listener, error)
-	Now       func() time.Time
-	AskWithin time.Duration
+	HTTP       *http.Client
+	Listen     func() (net.Listener, error)
+	Now        func() time.Time
+	GoogleHost string
+	AskWithin  time.Duration
 }
 
 func (o *OAuth) client() *http.Client {
@@ -138,7 +139,7 @@ func (o *OAuth) getJSON(ctx context.Context, at string, v any) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s answered %s", at, resp.Status)
+		return fmt.Errorf("%s answered %s", hostOfURL(at), resp.Status)
 	}
 	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
 }
@@ -152,7 +153,7 @@ func cmpOr(a, b string) string {
 
 func (o *OAuth) register(ctx context.Context, md Metadata, redirect string) (id, secret string, err error) {
 	if md.Register == "" {
-		return "", "", &SignInFailure{Kind: FailNoRegistration}
+		return "", "", &SignInFailure{Kind: FailNeedsApp}
 	}
 	body, _ := json.Marshal(map[string]any{
 		"client_name":                "bento",
@@ -173,7 +174,10 @@ func (o *OAuth) register(ctx context.Context, md Metadata, redirect string) (id,
 	defer resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusNotImplemented:
-		return "", "", &SignInFailure{Kind: FailNoRegistration, Host: hostOfURL(md.Register)}
+		return "", "", &SignInFailure{Kind: FailNeedsApp, Host: hostOfURL(md.Register)}
+	case resp.StatusCode/100 == 5:
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		return "", "", &SignInFailure{Kind: FailServer, Host: hostOfURL(md.Register), Code: resp.StatusCode, Detail: bodyLine(body)}
 	case resp.StatusCode/100 != 2:
 		return "", "", &SignInFailure{Kind: FailRefused, Host: hostOfURL(md.Register), Detail: resp.Status + " to bento's registration"}
 	}
@@ -228,16 +232,17 @@ func (o *OAuth) token(ctx context.Context, at string, form url.Values, id, secre
 		Refresh string `json:"refresh_token"`
 		Expires int    `json:"expires_in"`
 		Error   string `json:"error"`
+		Desc    string `json:"error_description"`
 		IDToken string `json:"id_token"`
 		Email   string `json:"email"`
 	}
-	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r)
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = json.Unmarshal(raw, &r)
+	if resp.StatusCode/100 == 5 && r.Desc == "" && r.Error == "" {
+		return Token{}, &SignInFailure{Kind: FailServer, Host: hostOfURL(at), Code: resp.StatusCode, Detail: bodyLine(raw)}
+	}
 	if resp.StatusCode != http.StatusOK || r.Access == "" {
-		why := r.Error
-		if why == "" {
-			why = resp.Status
-		}
-		return Token{}, errors.New(why)
+		return Token{}, &tokenError{Code: r.Error, Desc: r.Desc, Status: resp.Status}
 	}
 	t := Token{Access: r.Access, Refresh: r.Refresh, At: o.now(), Account: accountOf(r.IDToken, r.Email)}
 	if r.Expires > 0 {

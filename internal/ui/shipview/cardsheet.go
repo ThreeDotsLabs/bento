@@ -16,13 +16,14 @@ import (
 )
 
 type CardSheetOpts struct {
-	ID     string
-	Home   uiview.HomeKind
-	Head   *uiview.AskHeadParts
-	Deaf   bool
-	Lit    string
-	InCard bool
-	Keys   func(gtx layout.Context)
+	ID        string
+	Home      uiview.HomeKind
+	Head      *uiview.AskHeadParts
+	Deaf      bool
+	OwnGroups bool
+	Lit       string
+	InCard    bool
+	Keys      func(gtx layout.Context)
 }
 
 const (
@@ -35,7 +36,7 @@ const (
 
 func (u *ShipView) SheetTitle(card core.ApprovalCard, overview bool) (string, bool) {
 	if !u.sentenced(card) {
-		return u.CardTitle(card), u.State().CardWidens(card)
+		return u.CardTitle(card), u.State().TitleWidens(card)
 	}
 	who := u.cardWho(card)
 	if overview {
@@ -69,6 +70,13 @@ func (u *ShipView) cardWho(card core.ApprovalCard) string {
 func (u *ShipView) cardLogin(card core.ApprovalCard) string {
 	login, site := "", ""
 	for _, it := range card.Items {
+		if !it.Off && it.Kind == core.KindShareFeedback && u.Pulls() != nil {
+			if site != "" && site != "GitHub" {
+				return ""
+			}
+			site, login = "GitHub", u.Pulls().GitHubAuth().Login
+			continue
+		}
 		if it.Off || it.Kind.LeavesApp() == "" {
 			continue
 		}
@@ -91,8 +99,14 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 	if o.Home == uiview.HomeAsk {
 		titleID = cid + ":title"
 	}
-	a := asksheet.Ask{ID: o.ID, TitleID: titleID, Title: title, Caution: caution, Reason: card.Reason(), Deaf: o.Deaf, Lit: o.Lit, Well: well,
+	a := asksheet.Ask{ID: o.ID, TitleID: titleID, Title: title, Caution: caution, Reason: card.Reason(), Deaf: o.Deaf, Lit: o.Lit, Well: well, OwnGroups: o.OwnGroups,
 		Dots: w.dots[:0], More: w.more[:0]}
+	if o.Home == uiview.HomeSheet {
+		a.FootKeys = "ask"
+	}
+	if card.Open() {
+		a.Notices = u.CardNotices(card)
+	}
 	behind := newer.ID != ""
 	if len(card.ChangedAfter) > 0 && card.Open() {
 		a.Warn = ChangedAfterLine(card)
@@ -105,7 +119,9 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 			no = b.Label
 		case b.Name == "approve" && batch > 0:
 			a.More = append(a.More, asksheet.Item{ID: cid + ":approve", Label: b.Label, Line: b.Why, Off: b.Why != ""})
-		case b.Name == "send" || b.Name == "approve" && batch == 0:
+		case b.Name == uiview.HandOpenName && !b.Primary:
+			a.Other = asksheet.Button{ID: cid + ":" + b.Name, Label: b.Label, Kind: kit.ButtonPlain, Off: b.Why, Click: b.Click}
+		case b.Name == "send" || b.Name == "approve" && batch == 0 || b.Name == uiview.HandOpenName:
 			kind := kit.ButtonPlain
 			if b.Primary {
 				kind = kit.ButtonPrimary
@@ -126,13 +142,19 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		a.Yes.Off = uiview.UpperFirst(u.CardCallee(card)) + " is " + core.PreparingWords(card) + " this card: it asks when it is done"
 	}
 	wt := card.ShipFor()
-	if a.Yes.Label != "" && batch == 0 {
-		avail := gtx.Constraints.Max.X - gtx.Dp(26+2*theme.Pad+26) - u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, "⌘↩")
+	if _, ok := uiview.HandInFoot(card); !ok {
+		if rows, only := card.HandRows(); only && len(rows) > 1 && a.Waits == "" {
+			a.Waits = uiview.HandEachWords
+		}
+	}
+	if a.Yes.Label != "" && batch == 0 && a.Yes.ID != cid+":"+uiview.HandOpenName {
+		avail := gtx.Constraints.Max.X - gtx.Dp(26+2*theme.Pad+26) - u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, keymap.Spell("⌘↩"))
 		before := []string{no}
 		if wt != "" {
 			before = append(before, uiview.ShipReviewLabel)
 		}
-		a.Yes.Label, _ = u.shipFit(gtx, avail, before, card.ActionLabel(), card.ShortActionLabel(), "")
+		live := u.LiveCard(card)
+		a.Yes.Label, _ = u.shipFit(gtx, avail, before, live.ActionLabel(), live.ShortActionLabel(), "")
 		if offer, ok := u.State().SessionAllowOffer(card); ok && card.Blocked() == "" && !behind {
 			a.More = append(a.More, asksheet.Item{ID: cardMoreSession, Label: offer.Label,
 				Line: offer.Words.Line() + " " + uiview.UpperFirst(offer.Words.Not) + ".", Caution: true})
@@ -178,14 +200,11 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 		a.Dots = append(a.Dots, asksheet.Item{ID: o.ID + ":" + cardDotClose, Label: "Close"})
 	}
 	if o.Keys != nil {
-		a.Dots = append(a.Dots, asksheet.Item{ID: cardDotKeyboard, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+		a.Dots = append(a.Dots, asksheet.Item{ID: cardDotKeyboard, Label: "Choose with the Keyboard", Hint: u.Hint(keymap.PromptKeys)})
 	}
-	if o.Head != nil {
-		a.Then = o.Head.Then
-		a.Fold = o.Head.Fold != nil
-	}
+	o.Head.Apply(&a)
 	for _, b := range foot {
-		if (b.Name == "approve" || b.Name == "reject" || b.Name == "send") && b.Click != nil && b.Click.Clicked(gtx) {
+		if (b.Name == "approve" || b.Name == "reject" || b.Name == "send" || b.Name == uiview.HandOpenName) && b.Click != nil && b.Click.Clicked(gtx) {
 			w.Press = b.Name
 		}
 	}
@@ -202,15 +221,10 @@ func (u *ShipView) CardSheet(gtx layout.Context, card, newer core.ApprovalCard, 
 func (u *ShipView) cardSheetPress(gtx layout.Context, card core.ApprovalCard, o CardSheetOpts, press asksheet.Press, foot []uiview.FootButton) {
 	w := u.CardWidgets(card.ID)
 	cid := "card:" + string(card.Caller)
+	if o.Head.Answer(press) {
+		return
+	}
 	switch press.Kind {
-	case asksheet.PressThen:
-		if o.Head != nil && o.Head.Pick != nil {
-			o.Head.Pick(press.ID)
-		}
-	case asksheet.PressFold:
-		if o.Head != nil && o.Head.Fold != nil {
-			o.Head.Fold()
-		}
 	case asksheet.PressMore:
 		switch press.ID {
 		case cid + ":approve":
@@ -331,4 +345,12 @@ func firstSetting(card core.ApprovalCard) (core.SettingChange, bool) {
 		}
 	}
 	return core.SettingChange{}, false
+}
+
+func (u *ShipView) CardNotices(card core.ApprovalCard) []asksheet.Notice {
+	var out []asksheet.Notice
+	for _, n := range u.State().CardNotices(card) {
+		out = append(out, asksheet.Notice{ID: string(n.Item), Lead: n.Lead, Text: n.Text})
+	}
+	return out
 }

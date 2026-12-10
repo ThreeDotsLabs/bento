@@ -93,7 +93,7 @@ func (a *App) startCodexConcierge(now time.Time, restricted agent.ConciergeLaunc
 			terminal, err := a.StartTerminal(opts)
 			if err != nil {
 				a.background(run.close)
-				a.conc.state, a.conc.detail = concierge.Failed, err.Error()
+				a.conc.state, a.conc.detail = concierge.Failed, conciergeStartWords(core.AgentCodex, err)
 				return
 			}
 			a.apply(a.now(), core.SetConciergeSession{SessionID: snapshot.ThreadID})
@@ -147,5 +147,5 @@ func (a *App) codexConciergeFailed(run *codexStart, err error) {
 	}
 	delete(a.codexStarts, core.CallerConcierge)
 	a.conc.checking = false
-	a.conc.state, a.conc.detail = concierge.Failed, fmt.Sprintf("starting Codex's restricted Concierge: %v", err)
+	a.conc.state, a.conc.detail = concierge.Failed, controlledStartWords("Codex", err).Error()
 }

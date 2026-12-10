@@ -75,6 +75,43 @@ static void handleMouse(GioView *view, NSEvent *event, int typ, CGFloat dx, CGFl
 }
 
 @implementation GioView
+// Files dragged from Finder (bento): each move over the view is a
+// pointer move, so the window's handlers learn where, and the files go
+// to gio_onFileDrag, whose answer is the operation shown (0 none, 1 copy,
+// 2 move).
+- (NSDragOperation)gioDrag:(id<NSDraggingInfo>)sender kind:(int)kind {
+	NSPoint p = [self convertPoint:[sender draggingLocation] fromView:nil];
+	CGFloat height = self.bounds.size.height;
+	NSArray<NSURL *> *urls = [[sender draggingPasteboard] readObjectsForClasses:@[[NSURL class]]
+		options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
+	if (urls.count == 0) {
+		return NSDragOperationNone;
+	}
+	NSMutableArray<NSString *> *paths = [NSMutableArray arrayWithCapacity:urls.count];
+	for (NSURL *u in urls) {
+		[paths addObject:u.path];
+	}
+	int op = gio_onFileDrag(self.handle, kind, p.x, height - p.y, (char *)[[paths componentsJoinedByString:@"\n"] UTF8String], [NSEvent modifierFlags]);
+	switch (op) {
+	case 1:
+		return NSDragOperationCopy;
+	case 2:
+		return NSDragOperationMove;
+	}
+	return NSDragOperationNone;
+}
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+	return [self gioDrag:sender kind:1];
+}
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+	return [self gioDrag:sender kind:1];
+}
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+	gio_onFileDrag(self.handle, 0, 0, 0, NULL, 0);
+}
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+	return [self gioDrag:sender kind:2] != NSDragOperationNone;
+}
 - (void)setFrameSize:(NSSize)newSize {
 	[super setFrameSize:newSize];
 	[self setNeedsDisplay:YES];
@@ -393,6 +430,7 @@ CFTypeRef gio_createView(int presentWithTrans) {
 	@autoreleasepool {
 		NSRect frame = NSMakeRect(0, 0, 0, 0);
 		GioView* view = [[GioView alloc] initWithFrame:frame];
+		[view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
 		view.presentWithTrans = presentWithTrans ? YES : NO;
 		view.wantsLayer = YES;
 		view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;

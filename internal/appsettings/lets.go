@@ -61,6 +61,16 @@ func LetsOf(key, old, new string, d Direction) Lets {
 			return say("bento", "starts new shells without its startup file", "")
 		}
 		return say("bento", "starts new zsh, bash and fish shells with its startup file, which reports each command's end and exit code", "")
+	case r.Key == "terminal.secure_prompts":
+		if !looser {
+			return say("bento", "turns on secure input while a terminal with your keys asks for a password", "")
+		}
+		return say("other apps on this Mac", "can read the keys you type at a password prompt in bento, as at any other line", "")
+	case r.Key == "terminal.secure_keyboard_entry":
+		if !looser {
+			return say("bento", "keeps secure input on while it is in front: other apps can't read anything you type in it", "")
+		}
+		return say("other apps on this Mac", "can read what you type in bento again, but at a password prompt", "")
 	case r.Key == "terminal.typed_agents":
 		if !looser {
 			return say("bento", "runs a claude or codex you type in a shell tab exactly as typed", "")
@@ -98,6 +108,17 @@ func LetsOf(key, old, new string, d Direction) Lets {
 		return accountNameLets(old, new)
 	case r.Key == macAccountKey:
 		return macAccountLets(key, new)
+	case r.Key == remEnvNoKeysKey:
+		at := strings.TrimPrefix(key, "remote_environments.never_send_keys.")
+		if !looser {
+			return say("bento", "leaves files with keys or tokens where they are on a move to "+at+", and says so on its sheet", "files committed to git and the agent's sign-in still go")
+		}
+		return say("bento", "sends files with keys or tokens (.env, credentials, private keys) to "+at+" with a move, as their ticks say", "")
+	case r.Key == "opencode.sign_in_in_sandboxes":
+		if !looser {
+			return say("new OpenCode tabs in sandboxes and on remote environments", "no longer get a copy of OpenCode's sign-ins on this Mac", "copies already made stay there until you remove them")
+		}
+		return say("every OpenCode tab started in a sandbox or on a remote environment, in every space", "gets a copy of the sign-ins OpenCode keeps on this Mac, kept there until you remove it", "Anthropic's and OpenAI's models still run on bento's accounts")
 	case r.Key == "github.viewed_sync":
 		if !looser {
 			return say("bento", "no longer ticks GitHub's Viewed box with your ✓", "")

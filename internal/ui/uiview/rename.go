@@ -9,4 +9,5 @@ const (
 	RenamePane
 	RenameFile
 	RenameProfile
+	RenameWorktree
 )

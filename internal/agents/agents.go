@@ -7,7 +7,6 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
-	"github.com/ThreeDotsLabs/bento/internal/blocks"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -44,7 +43,6 @@ type Session interface {
 	Shown() bool
 	Still() bool
 	Processes(ctx context.Context) ([]Proc, error)
-	Blocks() []blocks.Hit
 	Cost() Cost
 	Close() error
 }
@@ -76,8 +74,10 @@ type Terminal interface {
 	Paste(text string) error
 	Title() string
 	Screen() term.Screen
+	KeptScreen() term.Screen
 	SetColours(c term.Colours)
 	ReadText() (text string, above int)
+	LauncherNotes() []string
 }
 
 type Proc struct {
@@ -97,6 +97,7 @@ type Cost struct {
 type Prompt struct {
 	Text   string
 	Images []core.PromptImage
+	Unsent bool
 }
 
 type Delivered struct {

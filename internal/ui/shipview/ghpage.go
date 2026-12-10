@@ -10,7 +10,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -22,7 +21,8 @@ import (
 type GitHubPageView struct {
 	mergeBox
 	List                                                widget.List
-	web, reread, start                                  widget.Clickable
+	reread, start                                       widget.Clickable
+	web                                                 kit.ActionClick
 	conversation, commitsTab, checksTab, filesTab, side widget.Clickable
 	scroll                                              int
 	ref                                                 string
@@ -43,6 +43,7 @@ func noSpaceWhy(repo string) string {
 
 func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktree, p core.Pane) layout.Dimensions {
 	kit.Fill(gtx, theme.Bg)
+	gtx = kit.OnPane(gtx)
 	if v.ref != p.Link {
 		v.ref, v.scroll = p.Link, -1
 		v.List.List = layout.List{Axis: layout.Vertical}
@@ -56,7 +57,7 @@ func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktre
 		src.ReadGitHubPage(p.Link, pull)
 	}
 	if v.web.Clicked(gtx) {
-		u.CountAction(keymap.OpenOnGitHub, analytics.Click)
+		u.ShareClick(keymap.OpenOnGitHub)
 		u.OpenPage(p.GitHubURL())
 	}
 	if v.start.Clicked(gtx) {
@@ -65,7 +66,7 @@ func (v *GitHubPageView) Layout(u *ShipView, gtx layout.Context, wt core.Worktre
 	page, ok := src.GitHubPage(p.Link, pull)
 	switch {
 	case !ok:
-		return u.LoadingHint(gtx, "Reading "+p.Link+" from GitHub…")
+		return u.LoadingHint(gtx, "Reading "+p.Link+" from GitHub…", kit.Load{What: "GitHub is reading " + p.Link, Op: "load/github-page"})
 	case page.PR != nil:
 		return v.pullRequest(u, gtx, p, page)
 	case page.Issue != nil:
@@ -93,19 +94,29 @@ func (v *GitHubPageView) unread(u *ShipView, gtx layout.Context, p core.Pane, pa
 				}),
 				kit.Vspace(theme.Pad),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.BusyButton(gtx, &v.reread, "gh-page:retry", "Retry", true, page.Read.Reading)
-						}),
-						kit.Hspace(theme.Pad),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &v.web, "gh-page:open-on-github", "Open on GitHub", false)
-						}),
-					)
+					var load kit.Load
+					if page.Read.Reading {
+						load = kit.Load{What: "GitHub is reading " + p.Link, Op: "load/github-page"}
+					}
+					return u.UnderLoad(gtx, "gh-page:retry-wait", load, layout.Inset{}, v.unreadButtons(u, page))
 				}),
 			)
 		})(gtx)
 	})
+}
+
+func (v *GitHubPageView) unreadButtons(u *ShipView, page forge.Page) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.BusyButton(gtx, &v.reread, "gh-page:retry", "Retry", true, page.Read.Reading)
+			}),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, u.For(&v.web, keymap.OpenOnGitHub), "gh-page:open-on-github", "Open on GitHub", false)
+			}),
+		)
+	}
 }
 
 func (v *GitHubPageView) openLink(u *ShipView, repo string) func(string) {
@@ -177,7 +188,7 @@ func (v *GitHubPageView) head(u *ShipView, gtx layout.Context, title string, num
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ActionTip(gtx, "gh-page:open-on-github", "", keymap.OpenOnGitHub, kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &v.web, "gh-page:open-on-github", u.Icons().OpenExternal, false, 26)
+				return u.IconButton(gtx, u.For(&v.web, keymap.OpenOnGitHub), "gh-page:open-on-github", u.Icons().OpenExternal, false, 26)
 			})
 		}),
 	)
@@ -315,7 +326,7 @@ func (v *GitHubPageView) prHead(u *ShipView, gtx layout.Context, d forge.Detail,
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, " from ").Layout),
 					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, pr.HeadRef).Layout),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("+%d −%d · %s", pr.Additions, pr.Deletions, kit.Plural(pr.ChangedFiles, "file", "files"))).Layout)
+						return layout.Inset{Left: theme.Pad}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "+"+Thousands(pr.Additions)+" −"+Thousands(pr.Deletions)+" · "+kit.Plural(pr.ChangedFiles, "file", "files")).Layout)
 					}),
 				)
 			}),
@@ -566,8 +577,8 @@ func (v *GitHubPageView) fileRow(u *ShipView, gtx layout.Context, f forge.PRFile
 						return l.Layout(gtx)
 					}),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, f.Status+" · ").Layout),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PROpen, fmt.Sprintf("+%d ", f.Additions)).Layout),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRClosed, fmt.Sprintf("−%d", f.Deletions)).Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PROpen, "+"+Thousands(f.Additions)+" ").Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRClosed, "−"+Thousands(f.Deletions)).Layout),
 				)
 			})
 		}))

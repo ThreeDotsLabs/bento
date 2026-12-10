@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -16,11 +17,11 @@ const (
 	BackgroundSettle   = 1500 * time.Millisecond
 	BackgroundQuiet    = 1500 * time.Millisecond
 	ShellScan          = 3 * time.Second
-	BackgroundActivity = "Waiting for background agents"
+	BackgroundActivity = core.BackgroundActivity
 )
 
 func (a *App) followBackground(now time.Time, ev agent.Event, st core.Status) bool {
-	s := a.sessions[ev.PaneID]
+	s := a.sessions.get(ev.PaneID)
 	if s == nil || !s.live() {
 		return true
 	}
@@ -39,7 +40,7 @@ func (a *App) followBackground(now time.Time, ev agent.Event, st core.Status) bo
 }
 
 func (a *App) tickBackground(now time.Time) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.exited || !s.live() {
 			continue
 		}
@@ -47,13 +48,13 @@ func (a *App) tickBackground(now time.Time) {
 		if !ok {
 			continue
 		}
-		for id, seen := range s.subagents {
-			if !now.Before(seen.Add(SubagentQuiet)) {
+		for id, sub := range s.subagents {
+			if !now.Before(sub.seen.Add(SubagentQuiet)) {
 				delete(s.subagents, id)
 			}
 		}
 		if n := len(s.subagents); n != ag.Subagents {
-			a.apply(now, core.AgentSetSubagents{AgentID: ag.ID, Subagents: n})
+			a.apply(now, core.AgentSetSubagents{AgentID: ag.ID, Subagents: n, List: s.subagentList()})
 		}
 		if !s.stopHeld.IsZero() {
 			quiet := (s.run == nil || !s.run.Busy()) && len(s.subagents) == 0
@@ -82,17 +83,23 @@ func (a *App) tickBackground(now time.Time) {
 
 func (a *App) countShells(id core.ID, s *session) {
 	s.shellsDue, s.shellsBusy = time.Time{}, true
+	inContainer := a.containerProcs(id)
 	if s.codex != nil {
 		controller := s.codex
 		a.background(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			cmds, err := controller.BackgroundCommands(ctx)
+			if err == nil && inContainer != nil {
+				var procs []sandbox.RunningProc
+				procs, err = inContainer(ctx)
+				cmds = append(cmds, leftRunning(procs)...)
+			}
 			a.post(func() {
-				if a.sessions[id] == s {
+				if a.sessions.get(id) == s {
 					if err != nil && !s.codexShellProblem {
 						s.codexShellProblem = true
-						a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Background process information is unavailable", Body: err.Error() + ". The last known count is retained."}})
+						a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Background process information is unavailable", Body: errThen(err, "The last known count is retained.")}})
 					} else if err == nil {
 						s.codexShellProblem = false
 					}
@@ -102,7 +109,25 @@ func (a *App) countShells(id core.ID, s *session) {
 		})
 		return
 	}
-	list := a.shellProcs(id, s)
+	left := leftRunning
+	if inContainer == nil {
+		inContainer, left = a.remEnvProcs(id), func([]sandbox.RunningProc) []string { return nil }
+	}
+	if inContainer != nil {
+		a.background(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			procs, err := inContainer(ctx)
+			argv := make([][]string, 0, len(procs))
+			for _, p := range procs {
+				argv = append(argv, containerArgv(p.Args))
+			}
+			cmds := append(agent.BackgroundShellCommands(argv), left(procs)...)
+			a.post(func() { a.shellsCounted(a.now(), id, cmds, err == nil) })
+		})
+		return
+	}
+	list := a.shellProcs(s)
 	a.background(func() {
 		procs, err := list()
 		cmds := agent.BackgroundShellCommands(procs)
@@ -110,22 +135,53 @@ func (a *App) countShells(id core.ID, s *session) {
 	})
 }
 
-func (a *App) shellProcs(id core.ID, s *session) func() ([][]string, error) {
-	if c, ok := a.sbx.containers[id]; ok {
-		if lister, ok := sandbox.ListerOf(c.engine); ok {
-			cid := c.id
-			return func() ([][]string, error) {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				procs, err := lister.Running(ctx, cid)
-				out := make([][]string, 0, len(procs))
-				for _, p := range procs {
-					out = append(out, containerArgv(p.Args))
-				}
-				return out, err
-			}
-		}
+func (a *App) containerProcs(id core.ID) func(context.Context) ([]sandbox.RunningProc, error) {
+	c, ok := a.sbx.containers[id]
+	if !ok {
+		return nil
 	}
+	lister, ok := sandbox.ListerOf(c.engine)
+	if !ok {
+		return nil
+	}
+	cid := c.id
+	return func(ctx context.Context) ([]sandbox.RunningProc, error) { return lister.Running(ctx, cid) }
+}
+
+func (a *App) remEnvProcs(id core.ID) func(context.Context) ([]sandbox.RunningProc, error) {
+	_, wt, p, ok := a.State.Pane(id)
+	if !ok || wt.RemEnv == "" || !inRemEnvContainer(p) {
+		return nil
+	}
+	h, known := a.State.RemEnv(wt.RemEnv)
+	if !known {
+		return nil
+	}
+	term := p.RemEnvTerm
+	return func(ctx context.Context) ([]sandbox.RunningProc, error) {
+		api, release, err := a.remEnvAPI(h)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+		procs, err := api.AgentProcesses(ctx, term)
+		out := make([]sandbox.RunningProc, 0, len(procs))
+		for _, p := range procs {
+			out = append(out, sandbox.RunningProc{Pid: p.Pid, Parent: p.Parent, Started: p.Started, Args: p.Args})
+		}
+		return out, err
+	}
+}
+
+func leftRunning(procs []sandbox.RunningProc) []string {
+	var out []string
+	for _, p := range sandbox.LeftRunning(procs) {
+		out = append(out, p.Args)
+	}
+	return out
+}
+
+func (a *App) shellProcs(s *session) func() ([][]string, error) {
 	if s.run != nil {
 		run := s.run
 		return func() ([][]string, error) {
@@ -152,7 +208,7 @@ func containerArgv(args string) []string {
 }
 
 func (a *App) shellsCounted(now time.Time, id core.ID, cmds []string, ok bool) {
-	s := a.sessions[id]
+	s := a.sessions.get(id)
 	if s == nil {
 		return
 	}
@@ -173,7 +229,7 @@ func (a *App) shellsCounted(now time.Time, id core.ID, cmds []string, ok bool) {
 }
 
 func (a *App) nextBackgroundWake() (t time.Time, ok bool) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.exited {
 			continue
 		}
@@ -192,8 +248,8 @@ func (a *App) nextBackgroundWake() (t time.Time, ok bool) {
 		if !s.shellsDue.IsZero() && !s.shellsBusy && (!ok || s.shellsDue.Before(t)) {
 			t, ok = s.shellsDue, true
 		}
-		for _, seen := range s.subagents {
-			if w := seen.Add(SubagentQuiet); !ok || w.Before(t) {
+		for _, sub := range s.subagents {
+			if w := sub.seen.Add(SubagentQuiet); !ok || w.Before(t) {
 				t, ok = w, true
 			}
 		}
@@ -205,23 +261,53 @@ func (a *App) followSubagent(ev agent.Event, ag core.Agent) (cmds []core.Command
 	if ev.AgentID == "" {
 		return nil, false
 	}
-	s := a.sessions[ev.PaneID]
+	s := a.sessions.get(ev.PaneID)
 	if s == nil {
 		return nil, true
 	}
 	if ev.Hook == agent.HookSubagentStop {
 		delete(s.subagents, ev.AgentID)
 	} else {
-		if s.subagents == nil {
-			s.subagents = map[string]time.Time{}
-		}
-		s.subagents[ev.AgentID] = ev.At
+		s.seeSubagent(ev)
 	}
 	cmds = a.subagentStatus(ev, ag, s)
-	if n := len(s.subagents); n != ag.Subagents {
-		cmds = append(cmds, core.AgentSetSubagents{AgentID: ag.ID, Subagents: n})
+	if list := s.subagentList(); len(list) != ag.Subagents || !slices.Equal(list, ag.SubagentList) {
+		cmds = append(cmds, core.AgentSetSubagents{AgentID: ag.ID, Subagents: len(list), List: list})
 	}
 	return cmds, true
+}
+
+type runningSubagent struct {
+	seen time.Time
+	core.Subagent
+}
+
+func (s *session) seeSubagent(ev agent.Event) {
+	if s.subagents == nil {
+		s.subagents = map[string]runningSubagent{}
+	}
+	sub, ok := s.subagents[ev.AgentID]
+	if !ok {
+		sub.Since, sub.StartMissed = ev.At, ev.Hook != agent.HookSubagentStart
+	}
+	if sub.Type == "" {
+		sub.Type = ev.AgentType
+	}
+	sub.seen = ev.At
+	s.subagents[ev.AgentID] = sub
+}
+
+func (s *session) subagentList() []core.Subagent {
+	if len(s.subagents) == 0 {
+		return nil
+	}
+	ids := slices.Sorted(maps.Keys(s.subagents))
+	slices.SortStableFunc(ids, func(a, b string) int { return s.subagents[a].Since.Compare(s.subagents[b].Since) })
+	list := make([]core.Subagent, 0, len(ids))
+	for _, id := range ids {
+		list = append(list, s.subagents[id].Subagent)
+	}
+	return list
 }
 
 func (a *App) subagentStatus(ev agent.Event, ag core.Agent, s *session) []core.Command {
@@ -231,10 +317,11 @@ func (a *App) subagentStatus(ev agent.Event, ag core.Agent, s *session) []core.C
 		s.asked = ev.AgentID
 		a.logHook(ev.At, ev, ag, core.Blocked, "applied")
 		w, _ := agent.Waiting(ev)
+		w.Subagent = true
 		text, _, _ := agent.Activity(ev)
 		return []core.Command{
-			core.AgentSetStatus{AgentID: ag.ID, Status: core.Blocked},
 			core.AgentSetWaiting{AgentID: ag.ID, Waiting: w},
+			core.AgentSetStatus{AgentID: ag.ID, Status: core.Blocked},
 			core.AgentSetActivity{AgentID: ag.ID, Activity: text},
 		}
 	case answered && ag.Status == core.Blocked:

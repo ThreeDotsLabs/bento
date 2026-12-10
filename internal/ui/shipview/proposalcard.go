@@ -295,6 +295,10 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 		source = "cloned into " + folder + " on Approve, not before"
 	} else if f, ok := it.NewSpaceFactsOf(filepath.Clean(uiview.ExpandHomeUI(u.Home(), pick.Folder))); ok {
 		source = core.FolderLine
+		if f.Create {
+			title = "Create " + folder + " and add it as a space"
+			source = core.FolderCreatedLine
+		}
 		if f.Git {
 			source = "Git repository"
 			if f.Branch != "" {
@@ -406,13 +410,13 @@ func (u *ShipView) proposedSpaceOnCard(gtx layout.Context, card core.ApprovalCar
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						ic, c := u.Icons().Checked, theme.Accent
-						if it.Off {
-							ic, c = u.Icons().Unchecked, theme.TextFaint
-						}
-						return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, ic, 16, c)
-						}))
+						return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+							return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+								return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+									return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+								})
+							}))
+						})
 					}),
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {

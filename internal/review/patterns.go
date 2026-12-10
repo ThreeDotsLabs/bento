@@ -191,7 +191,15 @@ func NewPatternSet(patterns []Pattern, disabled []string) PatternSet {
 }
 
 func (s PatternSet) Match(p string) (Pattern, bool) {
-	for _, list := range [][]compiled{s.always, s.own, s.attrs, s.builtins} {
+	return firstMatch(p, s.always, s.own, s.attrs, s.builtins)
+}
+
+func (s PatternSet) Beneath(p string) (Pattern, bool) {
+	return firstMatch(p, s.own, s.attrs, s.builtins)
+}
+
+func firstMatch(p string, lists ...[]compiled) (Pattern, bool) {
+	for _, list := range lists {
 		for _, c := range list {
 			if c.glob.Match(p) {
 				return c.Pattern, true

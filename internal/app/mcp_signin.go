@@ -9,6 +9,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 )
 
 const DefaultSignInWait = 10 * time.Minute
@@ -25,6 +26,8 @@ type mcpSignInRun struct {
 	cancel context.CancelFunc
 	again  chan struct{}
 	view   mcp.SignInRun
+	fail   *mcp.SignInFailure
+	google bool
 }
 
 func (a *App) MCPSignIn(url string) mcp.SignInRun {
@@ -53,7 +56,12 @@ func (a *App) SignInMCP(url string) {
 	run := &mcpSignInRun{gen: gen, cancel: cancel, again: make(chan struct{}, 1),
 		view: mcp.SignInRun{Step: mcp.SignInFinding, Name: a.mcpServerName(url), Started: a.now(), Wait: a.signInWait()}}
 	r.signing[url] = run
-	a.runSignIn(ctx, url, run)
+	var typed *mcp.App
+	if t, ok := r.typed[url]; ok {
+		typed = &t
+		delete(r.typed, url)
+	}
+	a.runSignIn(ctx, url, run, typed, a.mcpConfigApp(url))
 }
 
 func (a *App) stopSignIns() {
@@ -71,7 +79,7 @@ func (a *App) CancelMCPSignIn(url string) {
 	run.view = mcp.SignInRun{Name: run.view.Name, Wait: run.view.Wait}
 }
 
-func (a *App) runSignIn(ctx context.Context, url string, run *mcpSignInRun) {
+func (a *App) runSignIn(ctx context.Context, url string, run *mcpSignInRun, typed, config *mcp.App) {
 	gen, name, wait, again := run.gen, run.view.Name, run.view.Wait, run.again
 	oauth, hook, named, open := a.mcpRT().oauth, a.MCPServers.SignIn, a.MCPServers.Browser, a.GitHub.OpenURL
 	a.background(func() {
@@ -86,16 +94,22 @@ func (a *App) runSignIn(ctx context.Context, url string, run *mcpSignInRun) {
 				})
 			})
 			tok, err := hook(ctx, url)
-			a.signInEnded(ctx, url, gen, name, tok, err)
+			a.signInEnded(ctx, url, gen, name, tok, nil, err)
 			return
 		}
-		p, err := oauth.Begin(ctx, url, name)
+		app, err := a.signInApp(url, typed, config)
 		if err != nil {
-			a.signInEnded(ctx, url, gen, name, mcp.Token{}, err)
+			a.signInEnded(ctx, url, gen, name, mcp.Token{}, nil, err)
+			return
+		}
+		p, err := oauth.Begin(ctx, url, name, app)
+		if err != nil {
+			a.signInEnded(ctx, url, gen, name, mcp.Token{}, nil, err)
 			return
 		}
 		a.post(func() {
 			a.signInStep(url, gen, func(v *mcp.SignInRun) {
+				a.usual().Add(perf.ThisMac, mcp.SignInFindOp, a.now().Sub(v.Started), a.now())
 				v.Step, v.Link, v.Host, v.Browser = mcp.SignInWaiting, p.Link, p.Host, browser
 			})
 		})
@@ -117,7 +131,7 @@ func (a *App) runSignIn(ctx context.Context, url string, run *mcpSignInRun) {
 			return
 		}
 		p.Close()
-		a.signInEnded(ctx, url, gen, name, tok, err)
+		a.signInEnded(ctx, url, gen, name, tok, p.App, err)
 	})
 }
 
@@ -167,10 +181,10 @@ func (a *App) signInStep(url string, gen int, change func(*mcp.SignInRun)) {
 	}
 }
 
-func (a *App) signInEnded(ctx context.Context, url string, gen int, name string, tok mcp.Token, err error) {
+func (a *App) signInEnded(ctx context.Context, url string, gen int, name string, tok mcp.Token, app *mcp.App, err error) {
 	if err == nil && ctx.Err() == nil {
-		if serr := a.mcpRT().creds.Store.Set(url, mcp.Credential{OAuth: &tok}); serr != nil {
-			err = &mcp.SignInFailure{Kind: mcp.FailLocal, Detail: "bento couldn't keep the sign-in in the Keychain: " + serr.Error()}
+		if serr := a.keepSignIn(url, tok, app); serr != nil {
+			err = &mcp.SignInFailure{Kind: mcp.FailLocal, Detail: secretFailed("bento couldn't keep the sign-in in the Keychain", serr)}
 		}
 	}
 	a.post(func() {
@@ -186,6 +200,10 @@ func (a *App) signInEnded(ctx context.Context, url string, gen int, name string,
 				f = &mcp.SignInFailure{Kind: mcp.FailLocal, Detail: err.Error()}
 			}
 			run.view.Step, run.view.Err = mcp.SignInFailed, f.Words(name)
+			run.fail = f
+			if f.NeedsApp() {
+				a.forgetMCPCredential(url)
+			}
 			if f.Kind == mcp.FailTimedOut {
 				run.view.Step = mcp.SignInTimedOut
 			}

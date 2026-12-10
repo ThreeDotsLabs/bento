@@ -124,7 +124,7 @@ func (u *WindowView) holdBar(pane core.Pane, ag core.Agent) uiview.SlotView {
 		act := uiview.StripAction{Id: id + ":" + HoldSlug(btn.Label), Label: btn.Label, Tip: btn.Line, Do: func() { u.holdAnswer(ag, *btn) }}
 		if b.Kind == core.BarByYou || b.Kind == core.BarFree {
 			act.Primary = true
-			if !u.Term.State(pane.ID).LineTyped {
+			if !u.Term.State(pane.ID).KeepsRun() {
 				act.Chord = u.BarChord()
 			}
 		}
@@ -156,7 +156,7 @@ func (u *WindowView) holdAskView(pane core.Pane, ag core.Agent) uiview.SlotView 
 		act := uiview.StripAction{Id: id + ":" + HoldSlug(ans.Label), Label: ans.Label, Tip: ans.Line, Do: func() { u.holdAnswer(ag, ans) }}
 		if i == 0 {
 			act.Primary = true
-			if !u.Term.State(pane.ID).LineTyped {
+			if !u.Term.State(pane.ID).KeepsRun() {
 				act.Chord = u.BarChord()
 			}
 		}
@@ -197,7 +197,7 @@ func (u *WindowView) holdAskCard(gtx layout.Context, pane core.Pane, ag core.Age
 	keep := a.Keep
 	n := len(a.Answers)
 	pressed, lit := u.askKeys(gtx, pane.ID, w, n+1, 0)
-	deaf := w.pressDeaf(u, gtx.Now)
+	deaf := w.PressDeaf(u, gtx.Now)
 	answer := func(ans core.HoldAnswer, keeps bool) {
 		u.holdAnswer(ag, ans)
 		u.askAnswered(w, uiview.StripAction{Keeps: keeps})
@@ -333,11 +333,16 @@ func (u *WindowView) holdRows(gtx layout.Context, id string, rows []core.HoldRow
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
+type holdLit struct {
+	ask string
+	at  int
+}
+
 func (u *WindowView) holdButtons(gtx layout.Context, pane core.Pane, ag core.Agent, w *PaneAsks, id string, a core.HoldAsk, hw *holdAskWidgets, lit int) layout.Dimensions {
 	items := make([]uiview.FlowItem, 0, len(a.Answers)+1)
 	ring := func(gtx layout.Context, i int, dims layout.Dimensions) {
 		if i == lit {
-			u.KeyRing(gtx, dims)
+			u.KeyRing(gtx, holdLit{id, i}, dims)
 		}
 	}
 	for i, ans := range a.Answers {
@@ -346,7 +351,7 @@ func (u *WindowView) holdButtons(gtx layout.Context, pane core.Pane, ag core.Age
 		}
 		bid := id + ":" + HoldSlug(ans.Label)
 		label := ans.Label
-		if i == 0 && !u.Term.State(pane.ID).LineTyped {
+		if i == 0 && !u.Term.State(pane.ID).KeepsRun() {
 			label += "  " + u.BarChord()
 		}
 		items = append(items, uiview.FlowItem{W: func(gtx layout.Context) layout.Dimensions {

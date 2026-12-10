@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -22,7 +23,8 @@ func taskBudgetPicks() []string {
 }
 
 func (u *UI) taskBudgetWhy(f *taskField) string {
-	_, why := u.state.CanBudgetNew(f.space, f.kind)
+	h, _ := u.taskPickedRemEnv(f)
+	_, why := u.state.CanBudgetNew(f.space, f.kind, h.ID)
 	return why
 }
 
@@ -33,26 +35,9 @@ func (u *UI) taskBudget(f *taskField) string {
 	return f.budget
 }
 
-func (u *UI) taskBudgetLabel(f *taskField) string {
-	switch f.budget {
-	case "":
-		if l := u.budgetLimitsOf(f.space); l.hasAbove {
-			fig, _ := budgetFigure(l.above)
-			return "Default (" + fig + ")"
-		}
-		return "Default"
-	case core.BudgetParamUnlimited:
-		return "Unlimited"
-	}
-	return f.budget + "%"
-}
-
 func (u *UI) taskSpaceAccount(f *taskField) string {
-	if acc, _, ok := u.state.SpaceAccount(f.space, f.kind); ok {
-		return acc.Name
-	}
-	if acc, ok := u.state.DefaultAccount(f.kind); ok {
-		return acc.Name
+	if acc, ok := u.taskAccount(f); ok {
+		return u.taskAccountName(f, acc)
 	}
 	return ""
 }
@@ -64,8 +49,16 @@ func (u *UI) taskBudgetItems(f *taskField) []menus.MenuItem {
 			f.focus, f.focusNow = taskFocusBudget, true
 		}
 	}
-	items := []menus.MenuItem{{Id: "task-budget:default", Label: "Default", HintRuns: u.budgetRuns(u.budgetLimitsOf(f.space)),
-		Radio: true, TickSlot: true, Ticked: f.budget == "", Action: pick("")}}
+	usual := f.budget
+	f.budget = ""
+	words, _ := u.taskBudgetWords(f)
+	f.budget = usual
+	def := menus.MenuItem{Id: "task-budget:default", Label: words, HintRuns: u.budgetRuns(u.budgetLimitsOf(f.space)),
+		Radio: true, TickSlot: true, Ticked: f.budget == "", Action: pick("")}
+	if f.budget != "" {
+		def.Hint, def.HintRuns = "usual", nil
+	}
+	items := []menus.MenuItem{def}
 	for _, p := range core.BudgetRows {
 		v := strconv.Itoa(p)
 		items = append(items, menus.MenuItem{Id: "task-budget:" + v, Label: budgetRowLabel(p, core.BudgetEachWeek),
@@ -76,38 +69,28 @@ func (u *UI) taskBudgetItems(f *taskField) []menus.MenuItem {
 			Radio: true, TickSlot: true, Ticked: f.budget == core.BudgetParamUnlimited, Action: pick(core.BudgetParamUnlimited)})
 }
 
-func (u *UI) taskBudgetPick(gtx layout.Context, f *taskField) layout.Dimensions {
-	if u.taskBudgetWhy(f) != "" {
-		return u.taskChipView(gtx, &f.budgetChip, "task-budget:off", true, false, "Budget:", "Default")
-	}
-	id := "task-budget:" + kit.CmpOr(f.budget, "default")
-	return f.budgetChip.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.taskChipView(gtx, &f.budgetChip, id, false, f.budget == core.BudgetParamUnlimited, "Budget:", u.taskBudgetLabel(f))
-	}, func() []menus.MenuItem { return u.taskBudgetItems(f) })
-}
-
 func (u *UI) taskBudgetWhyLine(f *taskField) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		why := u.taskBudgetWhy(f)
 		if why == "" || f.cont != nil {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: 4}.Layout(gtx, kit.LabelledBox("task-budget-why",
-			u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Budget: "+strings.TrimSuffix(why, ".")+".").Layout))
+		return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, kit.LabelledBox("task-budget-why",
+			u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Budget: "+budgetWhyEnd(why)).Layout))
 	}
+}
+
+func budgetWhyEnd(why string) string {
+	if strings.HasSuffix(why, "…") {
+		return why
+	}
+	return strings.TrimSuffix(why, ".") + "."
 }
 
 func (f *taskField) stepBudget(delta int) {
 	if next, ok := stepIn(taskBudgetPicks(), f.budget, delta); ok {
 		f.budget = next
 	}
-}
-
-func (u *UI) taskAccount(f *taskField) (core.Account, bool) {
-	if acc, _, ok := u.state.SpaceAccount(f.space, f.kind); ok {
-		return acc, true
-	}
-	return u.state.DefaultAccount(f.kind)
 }
 
 func (u *UI) taskSignInProblem(f *taskField) (core.Account, string) {
@@ -127,7 +110,7 @@ func (u *UI) taskAccountLine(f *taskField) layout.Widget {
 		if why == "" {
 			return layout.Dimensions{}
 		}
-		return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: asksheet.Gap / 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(kit.LabelledBox("task-account", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Account · "+acc.Name).Layout)),
 				kit.Hspace(theme.Pad),

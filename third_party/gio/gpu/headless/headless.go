@@ -135,6 +135,15 @@ func (w *Window) Frame(frame *op.Ops) error {
 	})
 }
 
+// Times are the parts of the last Frame as its GPU tells them, zero
+// where it doesn't (bento).
+func (w *Window) Times() gpu.FrameTimes {
+	if t, ok := w.gpu.(gpu.Timed); ok {
+		return t.Times()
+	}
+	return gpu.FrameTimes{}
+}
+
 // Screenshot transfers the Window content at origin img.Rect.Min to img.
 func (w *Window) Screenshot(img *image.RGBA) error {
 	return contextDo(w.ctx, func() error {

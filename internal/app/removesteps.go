@@ -79,7 +79,9 @@ func (it *removeItem) newStep(kind string) core.ProgressStep {
 	case core.RemoveStepHook:
 		s.QuietAfter = core.RemoveHookQuiet
 		s.QuietText = "Nothing printed for 30 s. A hook that asks a question needs a terminal."
-		s.QuietAction = &core.NoticeAction{Label: "Run in Terminal", Cmd: core.RemoveInTerminal{ID: it.wt, Force: it.force, DeleteBranch: it.deleteBranch}, Quiet: true}
+		if !it.force {
+			s.QuietAction = &core.NoticeAction{Label: "Run in Terminal", Cmd: core.RemoveInTerminal{ID: it.wt, DeleteBranch: it.deleteBranch, HandOver: true}, Quiet: true, Off: it.noTerminal}
+		}
 	case core.RemoveStepRemove:
 		if it.foreground {
 			s.QuietAfter = core.RemoveDeleteQuiet
@@ -184,13 +186,17 @@ func (it *removeItem) failure() error {
 		}
 		return counted(e, func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	case worktree.StopUnread:
-		return counted(fmt.Errorf("the worktree could not be checked for uncommitted files (%s); nothing was removed", lastGitLine(it.res.Err.Error())), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
+		return counted(stepError{err: errors.New(gitSentence("Could not check the worktree for uncommitted files: nothing was removed", "", it.res.Err)), output: keptOutput(it.res.Err)}, func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	case worktree.StopCancelled:
 		return errors.New("the removal was cancelled; the checkout is still there")
 	case worktree.StopHook:
-		return counted(fmt.Errorf("the on-remove script failed (%s); the checkout is still there", lastGitLine(it.res.Output)), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
+		return counted(stepError{err: errors.New("The worktree is still there: " + scriptFailed("its on-remove script", it.res.Err, it.res.Output)), output: it.res.Output}, func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 	}
-	return counted(fmt.Errorf("removing the worktree failed: %s", lastGitLine(it.res.Output)), func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
+	e := stepError{err: errors.New(gitSentence("Could not remove the worktree", it.res.Output, it.res.Err)), output: it.res.Output}
+	if it.again {
+		e.facts = "the same failure as its last removal; git's own removal (git worktree remove, Run in Terminal on bento's balloon): files git ignores are deleted at once, no trash, no Undo"
+	}
+	return counted(e, func(u *reportpb.Usage) { u.Worktrees.Removed.Failed++ })
 }
 
 func (it *removeItem) summary() string {
@@ -292,7 +298,7 @@ func (r *removeRun) runningNotice(n core.Notice) core.Notice {
 
 func (r *removeRun) ended() []*removeRun {
 	part := func(items ...*removeItem) *removeRun {
-		return &removeRun{space: r.space, words: r.words, name: r.name, main: r.main, started: r.started, items: items}
+		return &removeRun{space: r.space, words: r.words, name: r.name, started: r.started, items: items}
 	}
 	var kept []*removeRun
 	rest := part()
@@ -329,7 +335,7 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 		}
 	}
 	if len(unmerged) == 1 {
-		done.Actions = append(done.Actions, core.NoticeAction{Label: "Delete Branch", Cmd: core.DeleteBranch{SpaceID: r.space, Branch: unmerged[0].branch}, Danger: true})
+		done.Actions = append(done.Actions, core.NoticeAction{Label: deleteBranchLabel("Delete Branch", unmerged[0].onlyHere), Cmd: core.DeleteBranch{SpaceID: r.space, Branch: unmerged[0].branch, Repo: unmerged[0].repo, WorktreeID: unmerged[0].wt, RemEnv: unmerged[0].remEnv, From: core.FromButton}, Danger: true})
 	}
 	ids := func(items []*removeItem) []core.ID {
 		out := make([]core.ID, 0, len(items))
@@ -342,14 +348,15 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 	case len(failed) == 0:
 		done.Title, done.Info = r.title("Removed"), true
 		done.Body = r.removedBody()
-		if len(unmerged) == 0 {
-			done.Until = now.Add(DoneRemovalFor)
-		}
+		done.Until = now.Add(DoneRemovalFor)
 		if len(r.items) == 1 && r.items[0].res.Kept != "" {
 			it := r.items[0]
 			done.Body = fmt.Sprintf("Merged into %s, nothing uncommitted. The branch is kept.", it.base)
 			if it.confirmed && !it.merged {
 				done.Body = "Nothing uncommitted. Its commits stay on the branch " + it.branch + "."
+				if it.keepRef != "" {
+					done.Body = "Nothing uncommitted. Its commits stay as " + it.keepRef + "."
+				}
 			}
 			if it.merged {
 				done.Body = "Its " + r.words.PR + " merged, nothing uncommitted. The branch is kept."
@@ -358,6 +365,35 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 				}
 			}
 			done.Actions = []core.NoticeAction{{Label: "Undo", Cmd: core.UndoRemove{ID: it.wt}}}
+			if it.aside {
+				done.Body = "Its files wait 7 days in bento's trash on " + it.place + ": Undo brings them back, and Settings › Worktrees › Removed once this is gone."
+				switch {
+				case it.res.Branch == worktree.BranchDeleted:
+					done.Body += " Branch " + it.branch + " deleted."
+				case it.head.HeldBy != "":
+					done.Body += " " + cmp.Or(it.head.Branch, it.branch) + " stays held by the " + it.head.HeldBy + " that was under way in it while its files wait."
+				case it.res.Branch == worktree.BranchUnmerged:
+					done.Actions = append(done.Actions, core.NoticeAction{Label: deleteBranchLabel("Delete the Branch Too", it.onlyHere), Cmd: core.DeleteBranch{SpaceID: r.space, Branch: it.branch, Repo: it.repo, WorktreeID: it.wt, RemEnv: it.remEnv, From: core.FromBalloon}, Quiet: true})
+				}
+				break
+			}
+			if it.keepDays && (len(it.subs) > 0 || it.modules) && len(it.others) == 0 {
+				done.Title = "Removed " + it.name + " on " + it.place
+				what := "submodules " + listedFew(slashed(it.subs)) + " wait"
+				switch {
+				case len(it.subs) == 0:
+					what = "submodules' repositories wait"
+				case len(it.subs) == 1:
+					what = "submodule " + it.subs[0] + "/ waits"
+				}
+				done.Body = "Its " + what + " 7 days in bento's trash there with it. Undo brings it back, and Settings › Worktrees › Removed once this is gone."
+			}
+			if it.keepDays && len(it.others) > 0 {
+				done.Title = "Removed " + it.name + " on " + it.place
+				one := it.otherFiles == 1
+				done.Body = fmt.Sprintf("%s git ignores %s in it (%s): %s 7 days in bento's trash there. Undo brings it back, and Settings › Worktrees › Removed once this is gone.",
+					plural(it.otherFiles, "file", "files"), map[bool]string{true: "was", false: "were"}[one], listedFew(it.others), map[bool]string{true: "it waits", false: "they wait"}[one])
+			}
 			if it.orClose != "" {
 				agent := cmp.Or(it.agent, "claude")
 				done.Title = fmt.Sprintf("Closed %s with its worktree %s", agent, it.name)
@@ -366,8 +402,15 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 			}
 			if it.branch == it.base {
 				done.Body = "Nothing uncommitted. The branch is kept."
-			} else if it.branch != "" && it.branch != "HEAD" {
-				done.Actions = append(done.Actions, core.NoticeAction{Label: "Delete the Branch Too", Cmd: core.DeleteBranch{SpaceID: r.space, Branch: it.branch}, Quiet: true})
+			} else if it.head.HeldBy != "" || it.branch != "" && it.branch != "HEAD" {
+				switch {
+				case it.res.Branch == worktree.BranchDeleted:
+					done.Body = strings.Replace(done.Body, "The branch is kept.", "Branch "+it.branch+" deleted.", 1)
+				case it.head.HeldBy != "":
+					done.Body += " " + cmp.Or(it.head.Branch, it.branch) + " stays held by the " + it.head.HeldBy + " that was under way in it while its files wait."
+				default:
+					done.Actions = append(done.Actions, core.NoticeAction{Label: deleteBranchLabel("Delete the Branch Too", it.onlyHere), Cmd: core.DeleteBranch{SpaceID: r.space, Branch: it.branch, Repo: it.repo, WorktreeID: it.wt, RemEnv: it.remEnv, From: core.FromBalloon}, Quiet: true})
+				}
 			}
 		}
 	case len(r.items) == 1:
@@ -379,9 +422,11 @@ func (r *removeRun) endedNotice(n core.Notice, now time.Time) core.Notice {
 		}
 		first := failed[0]
 		if len(dirty) > 0 {
-			done.Actions = append(done.Actions, core.NoticeAction{Label: "Remove Anyway", Cmd: core.RemoveWorktrees{IDs: ids(dirty), Force: true, DeleteBranch: dirty[0].deleteBranch}, Danger: true})
+			d := dirty[0]
+			done.Actions = append(done.Actions, core.NoticeAction{Label: "Remove " + d.name + " Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: d.wt, Files: slices.Clone(d.dirty), Path: d.path, NoUndo: d.found.NoUndo,
+				DeleteBranch: d.deleteBranch, BranchSet: true}}})
 		}
-		done.Retry = core.RemoveWorktrees{IDs: ids(failed), Force: first.force, DeleteBranch: first.deleteBranch}
+		done.Retry = core.RemoveWorktrees{IDs: ids(failed), DeleteBranch: first.deleteBranch, Undoable: first.undoable || first.shown != nil}
 	}
 	return done
 }
@@ -442,17 +487,17 @@ func dirtyRows(files []string) []core.NoticeRow {
 }
 
 func (r *removeRun) failedNotice(done *core.Notice, it *removeItem) {
-	again := core.RemoveWorktrees{IDs: []core.ID{it.wt}, Force: it.force, DeleteBranch: it.deleteBranch, NoHooks: it.noHooks}
-	terminal := core.RemoveInTerminal{ID: it.wt, Force: it.force, DeleteBranch: it.deleteBranch}
+	again := core.RemoveWorktrees{IDs: []core.ID{it.wt}, DeleteBranch: it.deleteBranch, NoHooks: it.noHooks, Undoable: it.undoable || it.shown != nil}
+	terminal := []core.NoticeAction{{Label: "Run in Terminal", Cmd: core.RemoveInTerminal{ID: it.wt, DeleteBranch: it.deleteBranch}, Plain: true, Off: it.noTerminal}}
+	if it.force {
+		terminal = nil
+	}
 	noHooks := again
 	noHooks.NoHooks = true
 	left := "The checkout is still there."
-	switch {
-	case it.tabs == 0 || it.checked:
-	case it.undoable:
+	back := it.tabs > 0 && !it.checked
+	if back {
 		left += " Its tabs are back: agents resume their sessions."
-	default:
-		left += " Its " + plural(it.tabs, "tab was", "tabs were") + " closed."
 	}
 	done.Title, done.Body = "Could not remove worktree "+it.name, left
 	done.Progress.Opened = true
@@ -468,29 +513,100 @@ func (r *removeRun) failedNotice(done *core.Notice, it *removeItem) {
 			done.Body = "Nothing was closed or removed."
 			done.Actions = append(done.Actions, core.NoticeAction{Label: "Show Changes", Cmd: core.ShowChanges{WorktreeID: it.wt}, Plain: true})
 		}
-		done.Actions = append(done.Actions, core.NoticeAction{Label: "Remove Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: it.wt, Files: slices.Clone(it.dirty),
+		done.Actions = append(done.Actions, core.NoticeAction{Label: "Remove Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: it.wt, Files: slices.Clone(it.dirty), Path: it.path, NoUndo: it.found.NoUndo,
 			DeleteBranch: it.deleteBranch, BranchSet: true}}})
 	case worktree.StopUnread:
-		done.Title = "Could not check " + it.name + " for uncommitted files"
+		done.Title = "Could not check " + it.name + " on " + it.place + " for uncommitted files"
 		if it.checked {
 			done.Body = "Nothing was closed or removed."
 		}
-		force := again
-		force.Force = true
-		done.Actions = []core.NoticeAction{{Label: "Remove Anyway", Cmd: force, Danger: true}}
+		done.Actions = []core.NoticeAction{{Label: "Remove Anyway…", Cmd: core.AskRemove{Ask: core.RemoveAsk{WorktreeID: it.wt, Unread: gitSaid(it.res.Output, it.res.Err), Path: it.path, NoUndo: it.found.NoUndo,
+			DeleteBranch: it.deleteBranch, BranchSet: true}}}}
 		done.Retry = again
 	case worktree.StopHook:
-		done.Actions = []core.NoticeAction{{Label: "Run in Terminal", Cmd: terminal}, {Label: "Skip Hooks", Cmd: noHooks, Plain: true}}
+		done.Actions = append(withoutPlain(terminal), core.NoticeAction{Label: "Skip Hooks", Cmd: noHooks, Plain: true})
 		done.Retry = again
+	case worktree.StopAway:
+		done.Title = it.place + " doesn't answer: " + it.name + " wasn't removed"
+		done.Body = "bento can't look at it from here. Try again when " + it.place + " is back."
+		if it.remEnv == "" {
+			done.Title = it.path + " can't be reached: " + it.name + " wasn't removed"
+			done.Body = "bento can't look at it from here. Try again when its disk is back."
+		}
+		done.Progress.Opened = false
+		done.Actions = []core.NoticeAction{{Label: "Try Again", Cmd: again}}
+		if it.remEnv != "" {
+			done.Body += " To take it out of Bento for good, remove " + it.place + " from Bento first: its worktrees can leave with it."
+		}
 	case worktree.StopCancelled:
 		done.Title = "Removal cancelled"
 		done.Progress.Opened = false
 		done.Retry = again
 	default:
-		if it.res.Removing {
-			done.Body = strings.Replace(left, "The checkout is still there.", "Part of the checkout may be gone.", 1)
+		if it.partly {
+			done.Title = "Couldn't remove all of " + it.name + " on " + it.place
+			done.Body = it.partlyWords()
+			done.Actions = []core.NoticeAction{{Label: "Try Again", Cmd: again}}
+			break
 		}
-		done.Actions = []core.NoticeAction{{Label: "Run in Terminal", Cmd: terminal, Plain: true}}
-		done.Retry = again
+		done.Body = endedLine(gitSaid(it.res.Output, it.res.Err))
+		if back {
+			done.Title = "Couldn't remove " + it.name + " on " + it.place + ": its tabs are back"
+		}
+		if it.res.Removing && !gitRefusedSubmodules(it.res.Output) {
+			done.Body += " Part of " + it.path + " may be gone."
+		} else if !back {
+			done.Body += " The checkout is still there."
+		}
+		done.Actions = []core.NoticeAction{{Label: "Try Again", Cmd: again}}
+		if it.again && !it.force {
+			done.Actions = append(done.Actions, core.NoticeAction{Label: "Run in Terminal",
+				Cmd:    core.RemoveInTerminal{ID: it.wt, DeleteBranch: it.deleteBranch, NoHooks: it.noHooks},
+				Beside: true, Off: it.noTerminal, Line: gitsOwnRemoval})
+		}
 	}
+}
+
+const gitsOwnRemoval = "git's own removal: files git ignores are deleted at once, no trash, no Undo"
+
+func (it *removeItem) plainFailure() bool {
+	switch it.stop {
+	case worktree.StopDirty, worktree.StopUnread, worktree.StopHook, worktree.StopAway, worktree.StopCancelled, worktree.StopAside, worktree.StopKeepRef:
+		return false
+	}
+	return it.res.Err != nil && !it.partly
+}
+
+func withoutPlain(actions []core.NoticeAction) []core.NoticeAction {
+	out := slices.Clone(actions)
+	for i := range out {
+		out[i].Plain = false
+	}
+	return out
+}
+
+func deleteBranchLabel(label string, only int) string {
+	if only == 0 {
+		return label
+	}
+	return fmt.Sprintf("%s (%s only here)", label, plural(only, "commit", "commits"))
+}
+
+func slashed(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = n + "/"
+	}
+	return out
+}
+
+func listedFew(names []string) string {
+	if len(names) <= 3 {
+		return strings.Join(names, ", ")
+	}
+	return strings.Join(names[:3], ", ") + fmt.Sprintf(" and %d more", len(names)-3)
+}
+
+func gitRefusedSubmodules(output string) bool {
+	return strings.Contains(output, "containing submodules cannot be moved or removed")
 }

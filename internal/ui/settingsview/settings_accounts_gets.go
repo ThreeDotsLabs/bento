@@ -55,6 +55,15 @@ func newGetsRow(kv core.KeyValue) agentGetsRow {
 	return r
 }
 
+func planGetsNote(a core.Account) string {
+	noSandbox := a.Name + "'s sign-in on this Mac"
+	if a.ID == core.TerminalAccountID(a.Agent) {
+		noSandbox = "claude's own sign-in on this Mac, as in your terminal"
+	}
+	return "claude is signed in where the agent runs, and bento adds nothing to its requests. With No sandbox it is " + noSandbox +
+		". In a Docker, VM or Mac sandbox it is a sign-in of its own, kept in a folder those sandboxes read: an agent there can read it."
+}
+
 func (g *agentGetsSheet) getsInSheet() []core.KeyValue {
 	var out []core.KeyValue
 	for i := range g.rows {
@@ -74,7 +83,7 @@ func (g *agentGetsSheet) sheetAccount() core.Account {
 	if g.key == 1 {
 		a.Handover = core.HandoverVariable
 	}
-	if a.Way != core.WayTerminal && g.keep != g.acc.KeepMinutes() {
+	if !a.SignsInItself() && g.keep != g.acc.KeepMinutes() {
 		a.Keep = g.keep
 	}
 	return a
@@ -83,7 +92,10 @@ func (g *agentGetsSheet) sheetAccount() core.Account {
 func (u *SettingsView) CloseAccountSheet() bool {
 	p := &u.Settings.acc
 	if p.sheet == "" {
-		return false
+		return p.page.closeLists()
+	}
+	if p.sheet == "add" && u.closeModelLists() {
+		return true
 	}
 	p.sheet = ""
 	return true
@@ -113,7 +125,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 	p := &u.Settings.acc
 	g := &p.gets
 	a := g.acc
-	plan := a.Agent.Name() == string(core.AgentClaude) && a.Kind == core.AccountPlan
+	plan := a.SignsInItself()
 	own := a.Agent.Name() != string(core.AgentClaude) && a.Agent.Name() != string(core.AgentCodex)
 	for i := range g.seg {
 		if g.seg[i].Clicked(gtx) && !(plan && i == 0) && !a.Project() {
@@ -154,16 +166,13 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 		}
 	}
 
-	claudeKey := a.Agent.Name() == string(core.AgentClaude)
-	macSignIn := claudeKey && a.Way == core.WayTerminal
+	claudeKey := a.Agent.Name() == string(core.AgentClaude) && !plan
 	keyNote := ""
 	switch {
-	case macSignIn:
-		keyNote = "No agent gets this sign-in, sandbox or not: its requests to Anthropic pass through bento, which adds it on the way out. An agent can't read it or use it for anything but its work, and this Mac renewing it stops nothing. With its way out taken (on the account's page), an agent with No sandbox uses claude's own sign-in instead."
+	case plan:
+		keyNote = planGetsNote(a)
 	case claudeKey:
 		keyNote = "No agent gets it, sandbox or not: bento adds it to each request on the way out; the agent, and everything it runs, holds a stand-in that works only through bento."
-	case plan:
-		keyNote = "A Claude plan's token is set as " + a.KeyVariable() + " when the agent starts: Claude Code counts only that as a plan. A token it asked for would be taken as an API key, under API limits."
 	case own && g.key == 1:
 		keyNote = "bento knows no command of " + a.Agent.Name() + "'s for its key: it gets " + a.KeyVariable() + " when it starts."
 	case g.key == 0:
@@ -188,7 +197,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 	}
 	body := []layout.FlexChild{}
 	switch {
-	case macSignIn:
+	case plan:
 		body = append(body, frow("The sign-in", func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 3}.Layout(gtx, u.Area("account-key-note", u.detailNote(keyNote)))
 		}))
@@ -208,7 +217,7 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 			)
 		}))
 	}
-	if a.Way != core.WayTerminal {
+	if !plan {
 		body = append(body, kit.Vspace(10), frow("Keep a key", func(gtx layout.Context) layout.Dimensions {
 			var row []layout.FlexChild
 			for i, k := range accountKeeps {
@@ -290,8 +299,14 @@ func (u *SettingsView) agentGetsSheet(gtx layout.Context) layout.Dimensions {
 				return u.Button(gtx, &g.test, "btn:gets-test", "Test", false)
 			}),
 			kit.Hspace(10),
-			layout.Flexed(1, u.accountState(a)),
+			layout.Flexed(1, u.sheetAccountState(a)),
 		)
+	}), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		t, shown := u.stateTest(a)
+		if !shown {
+			return layout.Dimensions{}
+		}
+		return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t, false)
 	}))
 
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,

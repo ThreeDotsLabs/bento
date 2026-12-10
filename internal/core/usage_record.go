@@ -150,7 +150,7 @@ func (a *applier) recordOutsideTokens(sp UsageSpend, model string, t Tokens, at 
 
 func (r *UsageRecord) addTokens(sp UsageSpend, model string, t Tokens, hour time.Time) {
 	add := UsageRecordRow{Kind: UsageAgentRow, Account: string(sp.AccountID), Hour: hour, Model: model,
-		Agent: string(sp.AgentID), Worktree: string(sp.WorktreeID), Space: string(sp.SpaceID), Title: sp.Title, Source: sp.Source, Program: sp.Program}
+		Agent: string(sp.AgentID), Worktree: string(sp.WorktreeID), Space: string(sp.SpaceID), Title: sp.Title, Source: sp.Source, Program: sp.Program, RemEnv: string(sp.RemEnv)}
 	i := slices.IndexFunc(r.Open.Rows, func(x UsageRecordRow) bool {
 		return x.Kind == UsageAgentRow && x.Hour.Equal(add.Hour) && x.Account == add.Account && x.Agent == add.Agent && x.Source == add.Source && x.Program == add.Program && x.Model == add.Model
 	})
@@ -167,19 +167,19 @@ func (r *UsageRecord) addTokens(sp UsageSpend, model string, t Tokens, hour time
 	row.CacheWrite += t.CacheWrite
 }
 
-func (a *applier) usageRead(account ID, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
-	a.recordUsageReading(account, prev, cur, split, at)
+func (a *applier) usageRead(account ID, prev, cur []UsageLimit, at time.Time) {
+	a.recordUsageReading(account, prev, cur, at)
 	a.s.UsageRecord.forecast(account, cur, at)
 	a.alertUsage(account, cur, at)
 }
 
-func (a *applier) accountUsageRead(c ReportAccountUsage, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
+func (a *applier) accountUsageRead(c ReportAccountUsage, prev, cur []UsageLimit, at time.Time) {
 	if len(c.Limits) > 0 {
-		a.usageRead(c.AccountID, prev, cur, split, at)
+		a.usageRead(c.AccountID, prev, cur, at)
 	}
 }
 
-func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, split usageSurfaces, at time.Time) {
+func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, at time.Time) {
 	a.closeUsageHours(at)
 	r := &a.s.UsageRecord
 	for _, lim := range cur {
@@ -189,9 +189,6 @@ func (a *applier) recordUsageReading(account ID, prev, cur []UsageLimit, split u
 		}
 		i := r.openReading(account, lim, r.Open.Hour)
 		r.Open.Rows[i].Percent, r.Open.Rows[i].ResetsAt, r.Open.Rows[i].Sources = lim.Percent, lim.ResetsAt, true
-		if p := split.percents(lim); p != nil {
-			r.Open.Rows[i].Surfaces = p
-		}
 	}
 }
 

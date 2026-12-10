@@ -4,17 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 )
 
@@ -27,6 +28,7 @@ type measureRuntime struct {
 	idleSince time.Time
 	nextCheck time.Time
 	retryAt   time.Time
+	mac       macReading
 }
 
 const (
@@ -137,16 +139,19 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 	cache := filepath.Join(a.sandboxCache(), "measure")
 	work, gomod, err := prepare(ctx, cache)
 	if err != nil {
-		return m, fmt.Errorf("preparing the workload: %w", err)
+		if errors.As(err, new(saidErr)) {
+			return m, err
+		}
+		return m, failedThen("bento couldn't get the workload (watermill "+measure.WatermillTag+").", err)
 	}
 	scratch := filepath.Join(filepath.Dir(expandPath(a.Files, s.sp.Path)), ".bento-measure-"+newProbeToken()+".noindex")
 	defer a.Files.RemoveAll(scratch)
 	if err := copyTree(a.Files, work, filepath.Join(scratch, "work")); err != nil {
-		return m, err
+		return m, fileFailed(measureNotCopied, err)
 	}
 	for _, t := range types {
 		if err := a.Files.MkdirAll(filepath.Join(scratch, t.Key()), 0o755); err != nil {
-			return m, err
+			return m, fileFailed(measureNotCopied, err)
 		}
 	}
 
@@ -166,6 +171,9 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 		}
 		if err != nil {
 			return m, err
+		}
+		if s.noSocket != "" {
+			m.Notes = append(m.Notes, s.noSocket)
 		}
 		m.Image = plan.Image
 		for _, e := range s.det.Engines {
@@ -188,14 +196,14 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 		vmScratch = filepath.Join(a.vmShare(s.sp.ID), "measure-"+newProbeToken())
 		defer a.Files.RemoveAll(vmScratch)
 		if err := a.Files.MkdirAll(filepath.Join(vmScratch, "vm"), 0o755); err != nil {
-			return m, err
+			return m, fileFailed(measureNotCopiedVM, err)
 		}
 		stage("Copying the workload and its modules where the VM sees them")
 		if err := copyTree(a.Files, work, filepath.Join(vmScratch, "work")); err != nil {
-			return m, err
+			return m, fileFailed(measureNotCopiedVM, err)
 		}
 		if err := copyTree(a.Files, gomod, filepath.Join(vmScratch, "gomod")); err != nil {
-			return m, err
+			return m, fileFailed(measureNotCopiedVM, err)
 		}
 		var cleanupVM func()
 		vmEng, vmPlan, vmID, _, cleanupVM, err = a.measureContainer(ctx, &vs, vmScratch, filepath.Join(vmScratch, "gomod"))
@@ -207,7 +215,10 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 			defer a.post(func() { a.stopVM(spaceID) })
 		}
 		if err != nil {
-			return m, fmt.Errorf("the Private VM: %w", err)
+			return m, failedThen("The Private VM wasn't ready to measure.", err)
+		}
+		if vs.noSocket != "" {
+			m.Notes = append(m.Notes, vs.noSocket)
 		}
 	}
 	macProfile := ""
@@ -220,7 +231,7 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 		ms := a.macStart(s.sp, sandbox.KindMeasure)
 		mb, err := a.macBase(ctx, ms, false)
 		if err != nil {
-			return m, err
+			return m, failedThen(measureNoMac, err)
 		}
 		mb.writes = append(mb.writes, scratch)
 		mb.reads = append(mb.reads, gomod)
@@ -228,7 +239,7 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 			mb.reads = append(mb.reads, filepath.Dir(real))
 		}
 		if macProfile, err = a.macProfile(ctx, ms, mb, 0, "measure"); err != nil {
-			return m, err
+			return m, failedThen(measureNoMac, err)
 		}
 		macEnv = mb.env
 	}
@@ -252,7 +263,7 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 				defer cleanup()
 			}
 			if err != nil {
-				return m, err
+				return m, failedThen("bento's image wasn't ready for build and tests.", err)
 			}
 			goID = gid
 			m.Notes = append(m.Notes, "Build and tests ran in bento's image: this space's has no Go.")
@@ -265,10 +276,10 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 		stage("Getting Go's image for Docker-in-Docker into the VM")
 		for _, p := range []struct{ platform, name string }{{measure.IntelPlatform, measure.IntelImage}, {"", measure.NativeImage}} {
 			if err := vmEng.Pull(ctx, measure.GoImage, p.platform, nil); err != nil {
-				return m, fmt.Errorf("pulling %s into the VM: %w", measure.GoImage, err)
+				return m, failedThen("Go's image for Docker-in-Docker didn't download into the VM.", sandboxSaidErr("docker", err))
 			}
 			if err := vmEng.Tag(ctx, measure.GoImage, p.name); err != nil {
-				return m, err
+				return m, failedThen(noMeasureImage, sandboxSaidErr("docker", err))
 			}
 		}
 	}
@@ -279,10 +290,10 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 				break
 			}
 			if err := eng.Pull(ctx, measure.GoImage, p.platform, nil); err != nil {
-				return m, fmt.Errorf("pulling %s for Docker-in-Docker: %w", measure.GoImage, err)
+				return m, failedThen("Go's image for Docker-in-Docker didn't download.", sandboxSaidErr("docker", err))
 			}
 			if err := eng.Tag(ctx, measure.GoImage, p.name); err != nil {
-				return m, err
+				return m, failedThen(noMeasureImage, sandboxSaidErr("docker", err))
 			}
 		}
 		stage("Vendoring watermill's modules for Docker-in-Docker")
@@ -293,11 +304,11 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 			}
 		}
 		if err := copyTree(a.Files, vendored, dindDir); err != nil {
-			return m, err
+			return m, fileFailed(measureNotCopiedDinD, err)
 		}
 		if vmScratch != "" {
 			if err := copyTree(a.Files, vendored, filepath.Join(vmScratch, "dind")); err != nil {
-				return m, err
+				return m, fileFailed(measureNotCopiedDinD+" where the VM sees them", err)
 			}
 		}
 	}
@@ -310,7 +321,7 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 	var samples []measure.Sample
 	for i, r := range runs {
 		if ctx.Err() != nil {
-			return m, ctx.Err()
+			return m, errMeasureStopped
 		}
 		update(func(st *measure.State) {
 			st.Current = fmt.Sprintf("%s · %s · round %d of %d", measure.Labels[r.Step], r.Type.Name(), r.Round+1, measure.Rounds)
@@ -338,10 +349,9 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 			}
 			step := a.programs().Command(ctx, SandboxExec, "-f", macProfile, self, "measure-step", args.Encode())
 			step.Env = macEnv
-			out, err := step.CombinedOutput()
-			res, err = measure.ReadResult(string(out))
-			if err != nil {
-				res = measure.Result{Skipped: "failed: " + err.Error()}
+			out, runErr := step.CombinedOutput()
+			if res, err = measure.ReadResult(string(out)); err != nil {
+				res = measure.StepFailed(string(out), runErr)
 			}
 		case r.Type == core.SandboxDocker:
 			args.Scratch, args.GoCache, args.GoMod = filepath.Join(scratch, "docker"), measureGoCache, measureGoMod
@@ -352,12 +362,14 @@ func (a *App) runMeasure(ctx context.Context, s *sandboxStart, types []core.Sand
 			if r.Step == measure.Build || r.Step == measure.Tests {
 				in = goID
 			}
-			_, out, err := eng.Exec(ctx, in, "", []string{sandbox.Helper, "measure", args.Encode()})
-			if err == nil {
-				res, err = measure.ReadResult(out)
-			}
-			if err != nil {
-				res = measure.Result{Skipped: "failed: " + err.Error()}
+			code, out, err := eng.Exec(ctx, in, "", []string{sandbox.Helper, "measure", args.Encode()})
+			switch {
+			case err != nil:
+				res = measureEngineFailed("bento couldn't run the step in its container.", err)
+			default:
+				if res, err = measure.ReadResult(out); err != nil {
+					res = measure.StepFailed(out, exitStatus(code))
+				}
 			}
 		default:
 			args.Scratch, args.GoCache, args.GoMod = filepath.Join(scratch, r.Type.Key()), filepath.Join(scratch, r.Type.Key()+"-gocache"), gomod
@@ -386,10 +398,7 @@ func measureOnMac(ctx context.Context, progs Programs, self string, a measure.Ar
 	out, err := progs.Command(ctx, self, "measure-step", a.Encode()).CombinedOutput()
 	r, rerr := measure.ReadResult(string(out))
 	if rerr != nil {
-		if err == nil {
-			err = rerr
-		}
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measure.StepFailed(string(out), err)
 	}
 	return r
 }
@@ -429,7 +438,7 @@ func measureMemory(ctx context.Context, t core.SandboxType, eng sandbox.Engine, 
 	}
 	b, err := eng.Memory(ctx, id)
 	if err != nil {
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measureEngineFailed("The engine didn't say what the container uses.", err)
 	}
 	return measure.Result{Value: float64(b) / 1e6}
 }
@@ -441,8 +450,8 @@ func (a *App) measureStart(ctx context.Context, t core.SandboxType, eng sandbox.
 			argv = []string{SandboxExec, "-f", macProfile, "/usr/bin/true"}
 		}
 		start := a.now()
-		if err := a.programs().Command(ctx, argv[0], argv[1:]...).Run(); err != nil {
-			return measure.Result{Skipped: "failed: " + err.Error()}
+		if out, err := a.programs().Command(ctx, argv[0], argv[1:]...).CombinedOutput(); err != nil {
+			return measure.ProgramFailed(filepath.Base(argv[0]), string(out), err)
 		}
 		return measure.Result{Value: a.now().Sub(start).Seconds()}
 	}
@@ -456,17 +465,28 @@ func (a *App) measureStart(ctx context.Context, t core.SandboxType, eng sandbox.
 	start := a.now()
 	id, err := eng.Create(ctx, fmt.Sprintf("bento-measure-start-%d", a.now().UnixNano()%1000000), p, sandbox.TermSize{Cols: 80, Rows: 24})
 	if err != nil {
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measureEngineFailed("The container wasn't created.", err)
 	}
 	defer func() { _ = eng.Remove(context.WithoutCancel(ctx), id) }()
 	if err := eng.Start(ctx, id); err != nil {
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measureEngineFailed("The container didn't start.", err)
 	}
 	if _, err := eng.Wait(ctx, id); err != nil {
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measureEngineFailed("bento lost the container while it ran.", err)
 	}
 	return measure.Result{Value: a.now().Sub(start).Seconds()}
 }
+
+const (
+	measureNotCopied     = "The files to measure with weren't copied"
+	measureNotCopiedVM   = measureNotCopied + " where the VM sees them"
+	measureNotCopiedDinD = "The files for Docker-in-Docker weren't copied"
+	measureNoMac         = "The Mac sandbox wasn't ready to measure."
+)
+
+var errMeasureStopped = errors.New("Measure was stopped.")
+
+const noMeasureImage = "The image to measure with wasn't made."
 
 func (a *App) measureContainer(ctx context.Context, s *sandboxStart, scratch, gomod string) (eng sandbox.Engine, plan sandbox.Plan, id, volume string, cleanup func(), err error) {
 	return a.scratchContainer(ctx, s, scratch, gomod, "measure", false)
@@ -487,7 +507,7 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 		return nil, plan, "", "", nil, err
 	}
 	if pending := sandbox.Ungranted(s.sb, s.sp, fingerprint, s.settings); len(pending) > 0 {
-		return nil, plan, "", "", nil, fmt.Errorf("approve this sandbox first (%s): start an agent in the space", pending[0].Line)
+		return nil, plan, "", "", nil, notApproved(pending[0])
 	}
 	if err := a.ensureImage(ctx, eng, imgRef, build, fingerprint, func(func(*core.PaneSandbox)) {}); err != nil {
 		return nil, plan, "", "", nil, err
@@ -524,9 +544,11 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 		}
 	}
 	if sb.Docker == core.DockerSocket {
-		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
+		gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID)
+		if gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
+		s.noSocket = errorText(err)
 	}
 	if !keepFirewall {
 		plan.Firewall = nil
@@ -550,10 +572,10 @@ func (a *App) scratchContainer(ctx context.Context, s *sandboxStart, scratch, go
 	}
 	id, err = eng.Create(ctx, "bento-"+name+"-"+newProbeToken(), plan, sandbox.TermSize{Cols: 80, Rows: 24})
 	if err != nil {
-		return nil, plan, "", volume, cleanup, err
+		return nil, plan, "", volume, cleanup, failedThen("The container wasn't created."+docker.Hint(err), sandboxSaidErr("docker", err))
 	}
 	if err := eng.Start(ctx, id); err != nil {
-		return nil, plan, id, volume, cleanup, err
+		return nil, plan, id, volume, cleanup, failedThen("The container didn't start."+docker.Hint(err), sandboxSaidErr("docker", err))
 	}
 	return eng, plan, id, volume, cleanup, nil
 }
@@ -566,20 +588,30 @@ func prepareWatermill(fsys files.FS, ctx context.Context, progs Programs, dir st
 		return work, gomod, nil
 	}
 	if err := fsys.MkdirAll(dir, 0o755); err != nil {
-		return "", "", err
+		return "", "", saidErr{fileFailed(workloadNotKept, err)}
 	}
 	_ = fsys.RemoveAll(work)
 	if _, err := gitcmd.Run(fsys, dir, "clone", "--quiet", "--depth", "1", "--branch", measure.WatermillTag, measure.WatermillURL, work); err != nil {
-		return "", "", err
+		var ge *gitcmd.Error
+		out, how := "", err
+		if errors.As(err, &ge) {
+			out, how = ge.Stderr, ge.Err
+		}
+		return "", "", saidErr{errors.New(sandboxSaid("bento couldn't download watermill.", "git", out, how))}
 	}
 	cmd := progs.Command(ctx, "go", "mod", "download")
 	cmd.Dir = work
 	cmd.Env = append(fsys.Environ(), "GOMODCACHE="+gomod, "GOFLAGS=-mod=mod -modcacherw", "GOTOOLCHAIN=local", "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", "", fmt.Errorf("go mod download: %v: %s", err, lastLine(string(out)))
+		return "", "", saidErr{errors.New(sandboxSaid("bento couldn't download the workload's modules.", "go", string(out), err))}
 	}
-	return work, gomod, fsys.WriteFile(ready, nil, 0o644)
+	if err := fsys.WriteFile(ready, nil, 0o644); err != nil {
+		return "", "", saidErr{fileFailed(workloadNotKept, err)}
+	}
+	return work, gomod, nil
 }
+
+const workloadNotKept = "bento couldn't keep the workload to measure with in its cache"
 
 func prepareVendored(fsys files.FS, ctx context.Context, progs Programs, dir, work, gomod string) (string, error) {
 	vendored := filepath.Join(dir, "watermill-vendored-"+measure.WatermillTag)
@@ -589,15 +621,18 @@ func prepareVendored(fsys files.FS, ctx context.Context, progs Programs, dir, wo
 	}
 	_ = fsys.RemoveAll(vendored)
 	if err := copyTree(fsys, work, vendored); err != nil {
-		return "", err
+		return "", fileFailed(workloadNotKept, err)
 	}
 	cmd := progs.Command(ctx, "go", "mod", "vendor")
 	cmd.Dir = vendored
 	cmd.Env = append(fsys.Environ(), "GOMODCACHE="+gomod, "GOFLAGS=-mod=mod", "GOPROXY=off", "GOTOOLCHAIN=local", "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("go mod vendor: %v: %s", err, lastLine(string(out)))
+		return "", errors.New(sandboxSaid("bento couldn't vendor the workload's modules.", "go", string(out), err))
 	}
-	return vendored, fsys.WriteFile(ready, nil, 0o644)
+	if err := fsys.WriteFile(ready, nil, 0o644); err != nil {
+		return "", fileFailed(workloadNotKept, err)
+	}
+	return vendored, nil
 }
 
 func copyTree(fsys files.FS, from, to string) error {
@@ -664,13 +699,34 @@ func (a *App) measureVMStep(ctx context.Context, r measure.Run, v vmRun) measure
 	case measure.SmallFilesCache:
 		args.Scratch = measureGoCache + "/small-files"
 	}
-	_, out, err := v.eng.Exec(ctx, v.id, "", []string{sandbox.Helper, "measure", args.Encode()})
-	res, rerr := measure.ReadResult(out)
-	if err == nil {
-		err = rerr
-	}
+	code, out, err := v.eng.Exec(ctx, v.id, "", []string{sandbox.Helper, "measure", args.Encode()})
 	if err != nil {
-		return measure.Result{Skipped: "failed: " + err.Error()}
+		return measureEngineFailed("bento couldn't run the step in the VM's container.", err)
+	}
+	res, err := measure.ReadResult(out)
+	if err != nil {
+		return measure.StepFailed(out, exitStatus(code))
 	}
 	return res
+}
+
+func measureEngineFailed(sentence string, err error) measure.Result {
+	said := sandboxSaidErr("docker", err)
+	var answer programSaid
+	if errors.As(said, &answer) {
+		if first, _, more := strings.Cut(answer.text, "\n"); more {
+			return measure.Result{
+				Failed: sentenceThen(sentence, programSaid{text: first, err: err}),
+				Output: strings.TrimPrefix(answer.text, "docker said: "),
+			}
+		}
+	}
+	return measure.Result{Failed: sentenceThen(sentence, said)}
+}
+
+func exitStatus(code int) error {
+	if code == 0 {
+		return nil
+	}
+	return fmt.Errorf("exit status %d", code)
 }

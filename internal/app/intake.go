@@ -82,13 +82,14 @@ type intakeSpace struct {
 	noGit         bool
 	youCan        string
 	runs, account string
+	fetchFailed   string
 }
 
 func (a *App) intakeSpaces(spaces []core.Space) []intakeSpace {
 	out := make([]intakeSpace, 0, len(spaces))
 	for _, sp := range spaces {
 		s := intakeSpace{id: sp.ID, name: sp.Name, path: sp.Path, dir: expandPath(a.Files, sp.Path), worktrees: len(sp.Worktrees), noGit: sp.NoGit,
-			runs: runsWord(sp.Sandbox.Type), account: a.spaceAccountWords(sp)}
+			runs: runsWord(sp.Sandbox.Type), account: a.spaceAccountWords(sp), fetchFailed: a.fetchFailedIn(sp.ID)}
 		if len(sp.Worktrees) > 0 {
 			s.main = sp.Worktrees[0].Branch
 			if list, ok := a.PullRequests(sp.Worktrees[0].ID); ok {
@@ -131,7 +132,7 @@ func (a *App) listSpaces(ctx context.Context, caller concierge.Caller) (any, err
 				r := sc.reach[spaces[i].id]
 				spaces[i].youCan = reachWords(r, sc.mounted[spaces[i].id], spaces[i].path)
 				if !r.See {
-					spaces[i].worktrees = 0
+					spaces[i].worktrees, spaces[i].fetchFailed = 0, ""
 				}
 			}
 		}
@@ -143,7 +144,7 @@ func (a *App) listSpaces(ctx context.Context, caller concierge.Caller) (any, err
 	}
 	out := []spaceOut{}
 	for _, s := range spaces {
-		o := spaceOut{ID: s.id, Name: s.name, Path: s.path, Git: !s.noGit, Runs: s.runs, Account: s.account, Worktrees: s.worktrees, Remotes: []remoteFact{}, YouCan: s.youCan}
+		o := spaceOut{ID: s.id, Name: s.name, Path: s.path, Git: !s.noGit, Runs: s.runs, Account: s.account, Worktrees: s.worktrees, Remotes: []remoteFact{}, YouCan: s.youCan, FetchFailed: s.fetchFailed}
 		if !s.noGit {
 			o.DefaultBranch = cmp.Or(a.defaultBranchOf(s.dir), s.listed, s.main)
 			o.Remotes = append(o.Remotes, a.remotesOf(s.dir)...)
@@ -241,7 +242,7 @@ func (a *App) getIssue(ctx context.Context, raw json.RawMessage) (any, error) {
 	if tok == "" {
 		return a.signedOutOff(l.Repo.Host, "the issue"), nil
 	}
-	d, err := a.hostClient(l.Repo, tok).Issue(ctx, l.Repo, l.Number)
+	d, err := a.remEnvClient(l.Repo, tok).Issue(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +294,7 @@ func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, rep
 	if tok == "" {
 		return a.signedOutOff(l.Repo.Host, "the "+a.repoWords(l.Repo).PR), nil
 	}
-	c := a.hostClient(l.Repo, tok)
+	c := a.remEnvClient(l.Repo, tok)
 	d, err := c.PRDetail(ctx, l.Repo, l.Number)
 	if err != nil {
 		return nil, err
@@ -302,7 +303,7 @@ func (a *App) getPullRequestOf(ctx context.Context, caller concierge.Caller, rep
 	if f, err := c.Repository(ctx, l.Repo); err == nil && f.CanPush {
 		perm = "WRITE"
 	}
-	return prDetailOf(d, perm), nil
+	return prDetailOf(d, perm, nil, ""), nil
 }
 
 type candidateOut struct {
@@ -419,7 +420,7 @@ func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge
 	out := findOut{Repo: target.String(), Host: target.Host, Site: a.repoWords(target).Site, Supported: a.readsPulls(target.Host), SignedIn: tok != "", Viewer: seen.viewer, Candidates: []candidateOut{}}
 	facts := &repoFacts{reads: a.readsPulls}
 	if out.Supported && tok != "" {
-		facts.c = a.hostClient(target, tok)
+		facts.c = a.remEnvClient(target, tok)
 	}
 	if !out.Supported {
 		out.Facts = append(out.Facts, notSupported(target.Host).Fact)
@@ -430,7 +431,7 @@ func (a *App) matchRepository(ctx context.Context, seen intakeSeen, target forge
 	if f, err := facts.of(ctx, target); err == nil {
 		out.IsFork, out.Parent, out.DefaultBranch, out.YouCanPush = f.IsFork, f.Parent, f.DefaultBranch, f.CanPush
 	} else if facts.c != nil {
-		out.Facts = append(out.Facts, a.repoWords(target).Site+" did not answer for "+target.String()+": "+err.Error())
+		out.Facts = append(out.Facts, hostSentence("Could not read "+target.String()+" on "+a.repoWords(target).Site, err))
 	}
 	var same, forks, alike []candidateOut
 	match := func(dir string, c candidateOut, prefix, suffix string) bool {

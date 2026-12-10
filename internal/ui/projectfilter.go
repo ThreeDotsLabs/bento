@@ -7,7 +7,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -109,9 +108,8 @@ func (u *UI) projectFilterFoot(gtx layout.Context, f *uiview.TreeFilter, id stri
 		u.openGotoFileWith(wt, f.Query())
 	}
 	if f.Contents.Clicked(gtx) {
-		u.CountAction(keymap.FindInFiles, analytics.Click)
-		kit.SetEditorText(&u.Find.Query, f.Query())
-		u.OpenFindInFiles()
+		u.ShareClick(keymap.FindInFiles)
+		u.OpenFindInFilesFor(f.Query())
 	}
 	return layout.Inset{Left: indent, Right: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -122,13 +120,13 @@ func (u *UI) projectFilterFoot(gtx layout.Context, f *uiview.TreeFilter, id stri
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(kit.LabelledBox(fmt.Sprintf("tree-filter-more:%s:%d", id, m.Total-len(m.Paths)), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, fmt.Sprintf("%d more · ", m.Total-len(m.Paths))).Layout)),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &f.GotoFile, "tree-filter-goto:"+id, "Go to File "+u.Hint(keymap.GotoFile))
+						return u.Link(gtx, u.For(&f.GotoFile, keymap.GotoFile), "tree-filter-goto:"+id, "Go to File "+u.Hint(keymap.GotoFile))
 					}),
 				)
 			}),
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &f.Contents, "tree-filter-contents:"+id, "Search contents "+u.Hint(keymap.FindInFiles))
+				return u.Link(gtx, u.For(&f.Contents, keymap.FindInFiles), "tree-filter-contents:"+id, "Search contents "+u.Hint(keymap.FindInFiles))
 			}),
 		)
 	})

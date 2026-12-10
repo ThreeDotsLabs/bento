@@ -70,7 +70,7 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 	const countsOnly = "Counts only: how many times since the report before, never in what order."
 	b.OnPage(0, func(gtx layout.Context) layout.Dimensions {
 		return flowMiddle(gtx, 12, 6, u.NoteColour(countsOnly, theme.TextDim), func(gtx layout.Context) layout.Dimensions {
-			return u.LookTrack(gtx, "settings:analytics-show", []string{"counted", "last"}, []string{"Counted so far", "The last report sent"}, v.showing,
+			return u.LookTrack(gtx, "settings:analytics-show", []string{"counted", "last"}, []string{"Counted so far", "The last report sent"}, v.showing, kit.ArrowChooses,
 				func(i int) { v.showing, v.read, v.list.Position = i, time.Time{}, layout.Position{} })
 		})
 	})
@@ -82,7 +82,7 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 		Says: oswords.Say("Nothing in a report can identify you: no names, paths or text, and what lasts (the Mac's sizes, versions) is rounded. The rows below say how, field by field.")}, "")
 	openFormat := func() { u.Sink().Push(core.OpenURL{URL: reportFormatURL}) }
 	b.Row(LookRow{ID: "settings:analytics-format", Label: "The format", Control: clickTo(&v.format, openFormat, u.smallButton(&v.format, "settings:analytics-format", "Open the Report Format…")),
-		Says: oswords.Say("Counts in 22 areas (agents, sign-in, sandboxes, shipping…), the facts about this Mac (its environment), how long a new install took to its first working agent, bento's own crashes and how long things take to start: these fields and no others.")}, "")
+		Says: oswords.Say("Counts in 26 areas (agents, sign-in, sandboxes, shipping…), the facts about this Mac (its environment), how long a new install took to its first working agent, bento's own crashes and how long things take to start: these fields and no others.")}, "")
 	b.Row(LookRow{ID: "settings:analytics-numbers", Label: "Only numbers",
 		Says: "Every value is a number: a count, a size, a time, a version, or a number standing for a name in bento's public list (2 is Linux). No field can hold text; a test in bento fails if one is added."}, "")
 	b.Row(LookRow{ID: "settings:analytics-actions", Label: "How you reach things",
@@ -93,6 +93,8 @@ func (u *SettingsView) analyticsRows(b *PageRows) {
 		Says: oswords.Say("Nothing that makes your Mac recognisable on its own: memory, cores, the CPU's speed and how many spaces you have go rounded down, the system's and the agents' versions without the patch, and of your settings only the ones that change how bento works, never fonts, sizes, colours, paths or names.")}, "")
 	b.Row(LookRow{ID: "settings:analytics-code", Label: "bento's own code",
 		Says: "When bento itself crashes or fails in a way it has no name for, it says where in its own source code: a file number and a line. The number is made from the file's path in bento's public repository (internal/app/sandbox_start.go is 2727410017), so you can check it; it can never point to a file of yours."}, "")
+	b.Row(LookRow{ID: "settings:analytics-star", Label: "The star ask",
+		Says: "How the ask for a star on bento's repository was answered: shown, Star, Already Starred, Not Now, No Thanks, the page opened, Undo, as counts. Never which GitHub account; bento never reads whether you starred."}, "")
 	b.Row(LookRow{ID: "settings:analytics-never", Label: "Never counted",
 		Says: "What you type, copy, paste or scroll; names, paths, prompts and code."}, "")
 

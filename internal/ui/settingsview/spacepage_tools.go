@@ -25,6 +25,7 @@ type toolsState struct {
 	search     widget.Editor
 	jobs       map[string]toolJob
 	pkgJob     []string
+	pkgJobAt   time.Time
 	failed     map[string]string
 	pkgFailed  string
 	typedAt    map[string]time.Time
@@ -63,6 +64,7 @@ func (u *SettingsView) packageControls(list []string) []pkgControls {
 type toolJob struct {
 	name, backend, spec, title string
 	changed                    bool
+	at                         time.Time
 }
 
 func (u *SettingsView) toolsOn() bool { return u.ToolsSrc != nil }
@@ -103,6 +105,9 @@ func (u *SettingsView) toolsJobs(gtx layout.Context, p *SpacePage) {
 			what = j.title + " " + j.spec
 		}
 		words := what + ", frozen at " + ft.Version + " with " + filesWord(len(ft.Files))
+		if ft.GoMod != nil {
+			words = what + ", frozen at " + ft.Version + " with its module's sums"
+		}
 		u.Settings.Win.nextWhat = words + ", for " + whoOf(p.D.SaveFor().Project)
 		st.added[p.Sp.ID] = append(st.added[p.Sp.ID], j.title+" "+ft.Version+" "+map[bool]string{true: "changed", false: "added"}[j.changed])
 	}
@@ -162,6 +167,9 @@ func snapshotDay(s string) string {
 func toolTitle(name string) string {
 	if t, ok := tools.Find(name); ok {
 		return t.Title
+	}
+	if tools.IsGo(name) {
+		return tools.GoCommand(name)
 	}
 	return name
 }
@@ -271,7 +279,7 @@ func (u *SettingsView) toolsSearch(gtx layout.Context, p *SpacePage, mac, own bo
 			}),
 		)
 	}}
-	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) }, "tools.search")
+	p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.LookRowView(gtx, row) }, "tools.search", "tool-updates.*")
 }
 
 func ownRepoOf(backend string) string {
@@ -380,12 +388,16 @@ func (u *SettingsView) searchResult(gtx layout.Context, p *SpacePage, r catalog.
 				children := []layout.FlexChild{
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, nameInk, r.Name).Layout),
+							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, nameInk, resultTitle(r)).Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if r.Backend == "" {
+								sub := r.Backend
+								if r.Title != "" {
+									sub = r.Name
+								}
+								if sub == "" {
 									return layout.Dimensions{}
 								}
-								return layout.Inset{Left: 8}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, r.Backend).Layout)
+								return layout.Inset{Left: 8}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, sub).Layout)
 							}),
 						)
 					}),
@@ -400,6 +412,13 @@ func (u *SettingsView) searchResult(gtx layout.Context, p *SpacePage, r catalog.
 				}
 				if why := st.failed[r.Name]; why != "" {
 					children = append(children, layout.Rigid(u.Area("tools-failed:"+r.Name, u.NoteColour("Couldn't add it: "+why, theme.Text))))
+				}
+				if busy {
+					load := kit.Load{What: "bento is freezing " + r.Name + ": its version and each platform's file and hash", Op: "tools/freeze", Since: st.jobs[r.Name].at}
+					if r.Source == catalog.FromDebian {
+						load = kit.Load{What: "Debian's snapshot archive is freezing " + r.Name + " with the others", Op: "tools/freeze-packages", Since: st.pkgJobAt}
+					}
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.LoadLine(gtx, "tools-adding-wait:"+r.Name, load) }))
 				}
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 			}),
@@ -421,15 +440,49 @@ func (u *SettingsView) searchResult(gtx layout.Context, p *SpacePage, r catalog.
 				case greyed != "":
 					return u.SmallButton(gtx, w.Click("btn:tools-add-own:"+r.Name), "btn:tools-add-own:"+r.Name, "Add as Your Own…", false)
 				}
-				return u.SmallButton(gtx, w.Click("btn:tools-add:"+r.Name), "btn:tools-add:"+r.Name, "Add", false)
+				return u.SmallButton(gtx, w.Click("btn:tools-add:"+r.Name), "btn:tools-add:"+r.Name, addLabel(r, f.Sb), false)
 			}),
 		)
 	})(gtx)
 }
 
+func resultTitle(r catalog.Result) string {
+	if r.Title != "" {
+		return r.Title
+	}
+	return r.Name
+}
+
+func broughtWith(r catalog.Result, sb core.Sandbox) []string {
+	var out []string
+	for _, n := range r.Needs {
+		if _, has := sb.Toolchains[n]; !has {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func addLabel(r catalog.Result, sb core.Sandbox) string {
+	var titles []string
+	for _, n := range broughtWith(r, sb) {
+		titles = append(titles, toolTitle(n))
+	}
+	if len(titles) == 0 {
+		return "Add"
+	}
+	return "Add with " + strings.Join(titles, " and ")
+}
+
 func greyedWords(r catalog.Result, why string) string {
 	if r.Source == catalog.FromDebian {
 		return why
+	}
+	if r.Source == catalog.FromGo {
+		if why == catalog.PrivateGo {
+			return uiview.Capitalise(why) + " · add its releases with Add Your Own Tool…"
+		}
+		return uiview.Capitalise(why)
 	}
 	if r.Proof == catalog.ProofNone {
 		return "No checksum from its author: only a hash mise recorded. Add it as your own tool and bento checks it another way. (" + why + ")"
@@ -447,12 +500,15 @@ func (u *SettingsView) addSuggestion(p *SpacePage, x repocheck.Finding) {
 			spec = "latest"
 		}
 		delete(st.failed, x.Fix.Tool)
-		st.jobs[x.Fix.Tool] = toolJob{name: x.Fix.Tool, backend: x.Fix.Backend, spec: spec, title: toolTitle(x.Fix.Tool)}
+		st.jobs[x.Fix.Tool] = toolJob{name: x.Fix.Tool, backend: x.Fix.Backend, spec: spec, title: toolTitle(x.Fix.Tool), at: u.Now()}
 	case repocheck.FixAddPackage:
 		if !slices.Contains(f.Sb.Packages, x.Fix.Tool) {
 			base := f.Sb.Packages
 			if len(st.pkgJob) > 0 {
 				base = st.pkgJob
+			}
+			if len(st.pkgJob) == 0 {
+				st.pkgJobAt = u.Now()
 			}
 			st.pkgFailed, st.pkgJob = "", append(slices.Clone(base), x.Fix.Tool)
 		}
@@ -524,7 +580,7 @@ func (u *SettingsView) addFromSearch(p *SpacePage, r catalog.Result, mac, own bo
 		if mac || own || slices.Contains(f.Sb.Packages, r.Name) {
 			return
 		}
-		st.pkgFailed = ""
+		st.pkgFailed, st.pkgJobAt = "", u.Now()
 		st.pkgJob = append(slices.Clone(f.Sb.Packages), r.Name)
 		return
 	}
@@ -532,12 +588,26 @@ func (u *SettingsView) addFromSearch(p *SpacePage, r catalog.Result, mac, own bo
 	if t, ok := tools.Find(r.Name); ok && t.LTS != tools.NoLTS {
 		spec = "lts"
 	}
+	if r.Spec != "" {
+		spec = r.Spec
+	}
 	backend := r.Backend
-	if r.Source == catalog.FromPicks {
+	if r.Source == catalog.FromPicks && r.Title == "" {
 		backend = ""
 	}
 	delete(st.failed, r.Name)
-	st.jobs[r.Name] = toolJob{name: r.Name, backend: backend, spec: spec, title: toolTitle(r.Name)}
+	st.jobs[r.Name] = toolJob{name: r.Name, backend: backend, spec: spec, title: resultTitle(r), at: u.Now()}
+	for _, n := range broughtWith(r, f.Sb) {
+		if _, busy := st.jobs[n]; busy {
+			continue
+		}
+		need := "latest"
+		if t, ok := tools.Find(n); ok && t.LTS != tools.NoLTS {
+			need = "lts"
+		}
+		delete(st.failed, n)
+		st.jobs[n] = toolJob{name: n, spec: need, title: toolTitle(n), at: u.Now()}
+	}
 }
 
 func (u *SettingsView) betaTools(gtx layout.Context, p *SpacePage, ts tools.State, mac, own bool) {
@@ -595,7 +665,7 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		} else {
 			delete(st.bad, name)
 			if j, ok := tst.jobs[name]; (!ok || j.spec != typed) && !ownTool && gtx.Now.Sub(tst.typedAt[name+"\x00"+typed]) >= 700*time.Millisecond {
-				tst.jobs[name] = toolJob{name: name, backend: backend, spec: typed, title: title, changed: true}
+				tst.jobs[name] = toolJob{name: name, backend: backend, spec: typed, title: title, changed: true, at: u.Now()}
 			}
 		}
 	}
@@ -621,12 +691,12 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		if w.Click("btn:tool-chip:" + name + ":" + c.Spec).Clicked(gtx) {
 			ed.SetText(c.Spec)
 			tst.typedAt = map[string]time.Time{name + "\x00" + c.Spec: gtx.Now.Add(-time.Second)}
-			tst.jobs[name] = toolJob{name: name, backend: backend, spec: c.Spec, title: title, changed: true}
+			tst.jobs[name] = toolJob{name: name, backend: backend, spec: c.Spec, title: title, changed: true, at: u.Now()}
 		}
 	}
 	if use.Clicked(gtx) && reading.Use != "" {
 		ed.SetText(reading.Use)
-		tst.jobs[name] = toolJob{name: name, backend: backend, spec: reading.Use, title: title, changed: true}
+		tst.jobs[name] = toolJob{name: name, backend: backend, spec: reading.Use, title: title, changed: true, at: u.Now()}
 	}
 	if source.Clicked(gtx) && frozen {
 		u.openSourcePanel(p, name, ft)
@@ -650,6 +720,25 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 	}
 	_, resolving := tst.jobs[name]
 	typing := typed != spec
+	stop, stopped := ts.Stops[name]
+	stopped = stopped && !typing && !resolving
+	var stopFix *core.StopFix
+	if stopped {
+		for i, fx := range stop.Fixes {
+			if fx.Kind == core.FixFreeze || fx.Kind == core.FixSet && fx.Value != "" {
+				stopFix = &stop.Fixes[i]
+				break
+			}
+		}
+	}
+	fixStop := w.Click("btn:tool-stop-fix:" + name)
+	if stopFix != nil && fixStop.Clicked(gtx) {
+		fixed := strings.TrimPrefix(stopFix.Key, "tools.")
+		tst.jobs[fixed] = toolJob{name: fixed, backend: stopFix.Backend, spec: stopFix.Value, title: toolTitle(fixed), changed: fixed == name, at: u.Now()}
+	}
+	if f.Sb.ToolUpdates[name] != "" && locked && e.Spec == spec && e.Version != "" && frozen && e.Version != ft.Version {
+		frozen, reading.Today = false, e.Version
+	}
 	more := func(gtx layout.Context) layout.Dimensions {
 		text, ink := todayWords(st.bad[name], tst.failed[name], resolving, frozen, ft, reading, typing)
 		problem := ink != theme.TextDim && ink != theme.Text
@@ -659,6 +748,10 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		switch {
 		case problem:
 			line, lineInk = text, theme.Danger
+		case stopped:
+			line, lineInk = stop.Title+": agents of "+p.Sp.Name+" can't start", theme.Danger
+		case f.Sb.ToolUpdates[name] != "":
+			line, lineInk = toolUpdatesLine(title, f.Sb.ToolUpdates[name]), uiview.SbAmber()
 		case ownTool:
 			line = lowerAfterYour(ownWords(ft))
 		case reading.Missing != "":
@@ -671,7 +764,15 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 					layout.Rigid(u.Area("tool-line:"+name, u.NoteColour(line, lineInk))),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if problem || ownTool || reading.Use == "" {
+						if problem || !stopped || stopFix == nil {
+							return layout.Dimensions{}
+						}
+						return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.moreLink(gtx, fixStop, "btn:tool-stop-fix:"+name, stopFix.Label)
+						})
+					}),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						if problem || stopped || ownTool || reading.Use == "" {
 							return layout.Dimensions{}
 						}
 						return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -710,7 +811,7 @@ func (u *SettingsView) betaToolRow(gtx layout.Context, p *SpacePage, name string
 		Tag: u.betaToolWord(p, key, name, title, frozen, here, ft),
 		Control: func(gtx layout.Context) layout.Dimensions {
 			text, ink := todayWords(st.bad[name], tst.failed[name], resolving, frozen, ft, reading, typing)
-			if ink != theme.TextDim && ink != theme.Text {
+			if ink != theme.TextDim && ink != theme.Text || stopped {
 				text = ""
 			}
 			return u.toolControlToday(gtx, name, id, ed, text, newer, update, ownTool, spec)
@@ -733,6 +834,7 @@ func (u *SettingsView) betaToolWord(p *SpacePage, key, name, title string, froze
 		default:
 			out = append(out, menus.MenuItem{Id: "tool-source-line:" + name, Label: toolSourceLine(name, frozen, ft), Disabled: true})
 		}
+		out = append(out, u.toolUpdateItems(p, name, title, f.Sb.Toolchains[name], f.Sb.ToolUpdates[name], frozen && ft.Own != nil)...)
 		return append(out, menus.MenuItem{Id: "btn:tool-remove:" + name, Label: "Remove", Line: "take " + title + " and its frozen files out of " + p.Sp.Name, Action: func() {
 			f.Sb.Toolchains = withTool(f.Sb.Toolchains, name, "")
 			f.Sb.Frozen = withFrozen(f.Sb.Frozen, name, nil)
@@ -882,16 +984,22 @@ func (u *SettingsView) betaPackages(gtx layout.Context, p *SpacePage, mac, own b
 	p.Row(uiview.SetRow{Key: "packages", Keys: []string{"frozen-packages"}, Label: "Packages", Grey: grey, Help: line,
 		Tag: u.toolWord(p, "packages", extra),
 		Control: func(gtx layout.Context) layout.Dimensions {
-			if len(f.Sb.Packages) == 0 {
-				return u.PlainValue("None: add one with Add a tool", true)(gtx)
+			var load kit.Load
+			if grey == "" && len(st.pkgJob) > 0 {
+				load = kit.Load{What: "Debian's snapshot archive is freezing " + st.pkgJob[len(st.pkgJob)-1] + " with the others", Op: "tools/freeze-packages", Since: st.pkgJobAt}
 			}
-			for _, c := range controls {
-				press(gtx, c)
-			}
-			if grey != "" {
-				gtx = gtx.Disabled()
-			}
-			return u.packageChips(gtx, controls)
+			return u.UnderLoad(gtx, "packages-freezing-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+				if len(f.Sb.Packages) == 0 {
+					return u.PlainValue("None: add one with Add a tool", true)(gtx)
+				}
+				for _, c := range controls {
+					press(gtx, c)
+				}
+				if grey != "" {
+					gtx = gtx.Disabled()
+				}
+				return u.packageChips(gtx, controls)
+			})
 		}})
 }
 
@@ -967,4 +1075,73 @@ func (u *SettingsView) showSpaceFileChange(sp core.Space) {
 		}
 	}
 	u.OpenInBento(teamFilePath(sp), 0)
+}
+
+func toolUpdatesLine(title, mode string) string {
+	when := "3 days after each comes out"
+	if mode == core.ToolUpdatesAtOnce {
+		when = "the day each comes out"
+	}
+	return "Updates by itself: bento installs new releases of " + title + " without asking, " + when
+}
+
+func (u *SettingsView) toolUpdateItems(p *SpacePage, name, title, spec, mode string, own bool) []menus.MenuItem {
+	team := p.D.SaveFor().Project
+	key := "tool-updates." + name
+	why := ""
+	parsed, _ := tools.ParseSpec(spec)
+	_, pick := tools.Find(name)
+	switch {
+	case parsed.Kind == tools.Exact:
+		why = "its version is " + spec + " exactly: write latest or " + major(spec) + " to let it move"
+	case own:
+		why = "its files come from a source of your own: Update on its row takes a newer one"
+	}
+	set := func(m string) func() {
+		return func() {
+			if m == "" {
+				u.Sink().Push(core.RemoveSpaceSetting{SpaceID: p.Sp.ID, Key: key, Team: team})
+				u.Settings.Win.nextWhat = title + " asks before each update again, for " + whoOf(team)
+				return
+			}
+			if pick || tools.IsNpm(name) {
+				f := p.D.Sandbox()
+				f.Sb.Frozen = withFrozen(f.Sb.Frozen, name, nil)
+			}
+			u.Sink().Push(core.WriteSpaceSetting{SpaceID: p.Sp.ID, Key: key, Text: m, Team: team})
+			u.Settings.Win.nextWhat = title + " updates by itself in " + p.Sp.Name + ", for " + whoOf(team)
+		}
+	}
+	scope := "Every agent of " + p.Sp.Name + ", from its next start, until you choose Ask Before Each Update here. "
+	items := []menus.MenuItem{
+		{Id: "btn:tool-updates-ask:" + name, Label: "Ask Before Each Update", Radio: true, Ticked: mode == "",
+			Line: "a newer release is offered on this row 3 days after it comes out; its files are frozen in space.yml", Action: set("")},
+		{Id: "btn:tool-updates-wait:" + name, Label: "Update by Itself, 3 Days After a Release", Radio: true, Ticked: mode == core.ToolUpdatesAfterWait, Caution: true,
+			Line: scope + "Only releases from where its files come today; each Mac keeps its own hashes, and every move is in Settings › History.", Action: set(core.ToolUpdatesAfterWait)},
+		{Id: "btn:tool-updates-now:" + name, Label: "Update by Itself, at Once", Radio: true, Ticked: mode == core.ToolUpdatesAtOnce, Caution: true,
+			Line: scope + "The same, the day a release comes out: a bad release reaches the agents before anyone pulls it.", Action: set(core.ToolUpdatesAtOnce)},
+	}
+	if why != "" {
+		for i := 1; i < len(items); i++ {
+			items[i].Disabled, items[i].Line = true, why
+		}
+	}
+	return items
+}
+
+func major(version string) string {
+	m, _, _ := strings.Cut(version, ".")
+	return m
+}
+
+func (u *SettingsView) OpenSpaceToolSearch(spaceID core.ID, query string) {
+	sp, ok := u.State().Space(spaceID)
+	if !ok {
+		return
+	}
+	u.OpenSpaceSettingsOn(sp, uiview.SpaceTabImage)
+	if d := u.ShownDialog(); d.Kind() != uiview.DialogSpaceSettings || d.Target() != spaceID {
+		return
+	}
+	u.Settings.Win.Sp.tools.search.SetText(query)
 }

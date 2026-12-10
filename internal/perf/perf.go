@@ -28,6 +28,7 @@ type EngineSample struct {
 	Mem     uint64
 	Bento   float64
 	Latency time.Duration
+	Silent  time.Duration
 }
 
 type CPUSplit struct {
@@ -87,8 +88,10 @@ type Store struct {
 	events   []Event
 	starts   []*Tracer
 	startLog string
+	calls    engineCalls
 	ooms     []OOM
 	heat     heat
+	usual    Usual
 }
 
 type Event struct {

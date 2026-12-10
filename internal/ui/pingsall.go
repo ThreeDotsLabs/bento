@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -39,12 +40,12 @@ func (u *UI) pingHead(gtx layout.Context, n int, live bool) layout.Dimensions {
 	}
 	return kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 		sz := image.Pt(gtx.Constraints.Min.X, gtx.Dp(pingHeadHeight))
-		r := gtx.Dp(8)
+		r := gtx.Dp(asksheet.Radius)
 		kit.FillRoundRect(gtx, sz, theme.Surface, r)
 		u.Strokes.Rrect(gtx, image.Rectangle{Max: sz}, r, 1, theme.BorderLight)
 		cgtx := gtx
 		cgtx.Constraints = layout.Exact(sz)
-		layout.Inset{Left: 12, Right: 12}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
+		layout.Inset{Left: asksheet.ResultInset.Left, Right: asksheet.ResultInset.Right}.Layout(cgtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
@@ -53,7 +54,9 @@ func (u *UI) pingHead(gtx layout.Context, n int, live bool) layout.Dimensions {
 						if !live {
 							return u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, "Dismiss All").Layout(gtx)
 						}
-						return u.LinkSized(gtx, &u.pingDismissAll, "pings:dismiss-all", "Dismiss All", theme.TextSizeNote)
+						return u.BalloonLink(gtx, &u.pingDismissAll, "dismiss-all", "Dismiss All", func(gtx layout.Context) layout.Dimensions {
+							return u.LinkSized(gtx, &u.pingDismissAll, "pings:dismiss-all", "Dismiss All", theme.TextSizeNote)
+						})
 					}),
 				)
 			})

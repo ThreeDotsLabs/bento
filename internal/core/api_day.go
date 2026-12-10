@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -13,6 +14,8 @@ type APIDay struct {
 	Output     int64     `json:"output,omitempty"`
 	CacheRead  int64     `json:"cacheRead,omitempty"`
 	CacheWrite int64     `json:"cacheWrite,omitempty"`
+	Cost       float64   `json:"cost,omitempty"`
+	RemEnvs    []ID      `json:"remoteEnvironments,omitempty"`
 }
 
 func midnight(t time.Time) time.Time {
@@ -108,7 +111,21 @@ func (a *applier) applyAPIDay(cmd Command) error {
 	d.Output += c.Add.Output
 	d.CacheRead += c.Add.CacheRead
 	d.CacheWrite += c.Add.CacheWrite
+	d.Cost += c.Add.Cost
+	d.RemEnvs = addRemEnvs(d.RemEnvs, c.Add.RemEnvs)
 	m.Today = d
+	if c.Add.Cost > 0 {
+		m = m.addBilled(c.Add.Cost, at)
+	}
 	a.setMeter(c.AccountID, m)
 	return nil
+}
+
+func addRemEnvs(remEnvs, more []ID) []ID {
+	for _, h := range more {
+		if !slices.Contains(remEnvs, h) {
+			remEnvs = append(slices.Clip(remEnvs), h)
+		}
+	}
+	return remEnvs
 }

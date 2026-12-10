@@ -1,12 +1,15 @@
 package gitdiff
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Move struct {
@@ -25,15 +29,18 @@ type Move struct {
 	src, dst  git.Real
 	Conflicts []string
 
-	patch     string
-	old       []string
-	untracked []string
-	sums      map[string]string
+	patch       string
+	old         []string
+	renamedFrom map[string]string
+	untracked   []string
+	sums        map[string]string
+	found       map[string]string
+	id          string
 }
 
 type ApplyError struct{ Output string }
 
-func (e ApplyError) Error() string { return "the changes do not apply: " + lastLine(e.Output) }
+func (e ApplyError) Error() string { return "the changes do not apply: " + said.Why(e.Output) }
 
 type ChangedError struct {
 	Path string
@@ -43,7 +50,24 @@ type ChangedError struct {
 func (e ChangedError) Error() string { return e.Path + " changed since the move" }
 
 func CopyChanges(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, src, dst string, paths []string, threeWay bool) (Move, error) {
-	m := Move{fsys: fsys, Src: src, Dst: dst, Paths: slices.Clone(paths), src: srcRepo, dst: dstRepo, sums: map[string]string{}}
+	return CopyChangesAs(fsys, ctx, srcRepo, dstRepo, src, dst, paths, threeWay, newCopyID())
+}
+
+func CopyChangesAs(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, src, dst string, paths []string, threeWay bool, id string) (Move, error) {
+	return CopyChangesMarked(fsys, ctx, srcRepo, dstRepo, src, dst, paths, threeWay, id, nil)
+}
+
+type OwnChangesError struct{ Paths []string }
+
+func (e OwnChangesError) Error() string {
+	return strings.Join(e.Paths, ", ") + " in the target hold changes of its own"
+}
+
+func CopyChangesMarked(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, src, dst string, paths []string, threeWay bool, id string, placed func(Wrote) error) (Move, error) {
+	m := Move{fsys: fsys, Src: src, Dst: dst, Paths: slices.Clone(paths), src: srcRepo, dst: dstRepo, sums: map[string]string{}, found: map[string]string{}, renamedFrom: map[string]string{}, id: id}
+	if placed == nil {
+		placed = func(Wrote) error { return nil }
+	}
 	ch, err := Status(ctx, srcRepo)
 	if err != nil {
 		return m, err
@@ -52,19 +76,21 @@ func CopyChanges(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, 
 	for _, p := range paths {
 		asked[p] = true
 	}
-	var tracked []string
+	var tracked, untracked []string
 	for _, f := range ch.Files {
 		if !asked[f.Path] {
 			continue
 		}
 		delete(asked, f.Path)
 		if f.Kind == Untracked {
-			m.untracked = append(m.untracked, f.Path)
+			untracked = append(untracked, f.Path)
 			continue
 		}
 		tracked = append(tracked, f.Path)
 		if f.OldPath != "" {
+			tracked = append(tracked, f.OldPath)
 			m.old = append(m.old, f.OldPath)
+			m.renamedFrom[f.Path] = f.OldPath
 		}
 	}
 	if len(asked) > 0 {
@@ -75,18 +101,58 @@ func CopyChanges(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, 
 		sort.Strings(gone)
 		return m, fmt.Errorf("no uncommitted change in %s", strings.Join(gone, ", "))
 	}
-	for _, p := range m.untracked {
-		if _, err := fsys.Lstat(filepath.Join(dst, p)); err == nil {
-			return m, fmt.Errorf("%s exists in the target already", p)
+	var own []string
+	for _, p := range untracked {
+		if link, err := behindLink(fsys, dst, p); err != nil {
+			return m, err
+		} else if link != "" {
+			return m, BehindLinkError{Path: link}
+		}
+		here, err := fingerprint(fsys, filepath.Join(src, p))
+		if err != nil {
+			return m, err
+		}
+		there, err := fingerprint(fsys, filepath.Join(dst, p))
+		if err != nil {
+			return m, err
+		}
+		switch {
+		case there == "gone":
+			m.untracked = append(m.untracked, p)
+		case here == there && there != "dir":
+			m.found[p] = there
+		default:
+			own = append(own, p)
 		}
 	}
+	apply := tracked
+	if !threeWay && len(tracked) > 0 {
+		var mine []string
+		if apply, mine, err = m.trackedThere(ctx, tracked); err != nil {
+			return m, err
+		}
+		own = append(own, mine...)
+	}
+	if len(own) > 0 {
+		sort.Strings(own)
+		return m, OwnChangesError{Paths: own}
+	}
 	for _, p := range paths {
+		if sum, ok := m.found[p]; ok {
+			m.sums[p] = sum
+			continue
+		}
 		if m.sums[p], err = fingerprint(fsys, filepath.Join(src, p)); err != nil {
 			return m, err
 		}
 	}
-	if len(tracked) > 0 {
-		patch, err := srcRepo.Patch(ctx, git.AtHead, git.Worktree, append(tracked, m.old...)...)
+	for _, p := range slices.Sorted(maps.Keys(m.found)) {
+		if err := placed(Wrote{Path: p, Sum: m.found[p], Tracked: !slices.Contains(untracked, p), Found: true}); err != nil {
+			return m, err
+		}
+	}
+	if len(apply) > 0 {
+		patch, err := srcRepo.Patch(ctx, git.AtHead, git.Worktree, apply...)
 		if err != nil {
 			return m, err
 		}
@@ -94,16 +160,33 @@ func CopyChanges(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, 
 	}
 	if m.patch != "" {
 		if threeWay {
-			if err := stageOwn(ctx, dstRepo, append(tracked, m.old...)); err != nil {
+			if err := stageOwn(ctx, dstRepo, apply); err != nil {
 				return m, err
 			}
 		}
 		if m.Conflicts, err = applyPatch(ctx, dstRepo, m.patch, threeWay, false); err != nil {
 			return m, err
 		}
+		for _, p := range apply {
+			sum, err := fingerprint(fsys, filepath.Join(dst, p))
+			if err == nil {
+				err = placed(Wrote{Path: p, Sum: sum, Tracked: true, Written: true})
+			}
+			if err != nil {
+				m.takeBack(ctx, nil)
+				return m, err
+			}
+		}
 	}
 	for i, p := range m.untracked {
-		if err := copyFile(fsys, filepath.Join(src, p), filepath.Join(dst, p)); err != nil {
+		err := copyFile(fsys, filepath.Join(src, p), filepath.Join(dst, p), id)
+		if err == nil {
+			var w Wrote
+			if w, err = WrittenAs(fsys, dst, p); err == nil {
+				err = placed(w)
+			}
+		}
+		if err != nil {
 			m.takeBack(ctx, m.untracked[:i+1])
 			return m, err
 		}
@@ -111,12 +194,94 @@ func CopyChanges(fsys files.FS, ctx context.Context, srcRepo, dstRepo git.Real, 
 	return m, nil
 }
 
+func (m Move) trackedThere(ctx context.Context, paths []string) (apply, own []string, err error) {
+	var plain []string
+	for _, p := range paths {
+		if strings.ContainsAny(p, "\n\r") {
+			apply = append(apply, p)
+			continue
+		}
+		plain = append(plain, p)
+	}
+	if len(plain) == 0 {
+		return apply, nil, nil
+	}
+	want, err := m.src.Blobs(ctx, git.Worktree, plain...)
+	if err != nil {
+		return nil, nil, err
+	}
+	disk, err := m.dst.Blobs(ctx, git.Worktree, plain...)
+	if err != nil {
+		return nil, nil, err
+	}
+	index, err := m.dst.Blobs(ctx, git.Index, plain...)
+	if err != nil {
+		return nil, nil, err
+	}
+	head, err := Head(ctx, m.dst)
+	if err != nil {
+		return nil, nil, err
+	}
+	committed, err := m.dst.Blobs(ctx, git.Commit(git.Oid(head)), plain...)
+	if err != nil {
+		return nil, nil, err
+	}
+	same := func(a, b git.Blob) bool { return a.Oid == b.Oid && (a.Oid == "" || a.Mode == b.Mode) }
+	for _, p := range plain {
+		switch {
+		case same(disk[p], want[p]) && (same(index[p], want[p]) || same(index[p], committed[p])):
+			sum, err := fingerprint(m.fsys, filepath.Join(m.Dst, p))
+			if err != nil {
+				return nil, nil, err
+			}
+			m.found[p] = sum
+		case same(disk[p], committed[p]) && same(index[p], committed[p]):
+			apply = append(apply, p)
+		default:
+			own = append(own, p)
+		}
+	}
+	return apply, own, nil
+}
+
+func (m Move) Found() map[string]string { return maps.Clone(m.found) }
+
+func Identical(fsys files.FS, a, b string, paths []string) ([]string, error) {
+	var same []string
+	for _, p := range paths {
+		p = strings.TrimSuffix(p, "/")
+		la, err := behindLink(fsys, a, p)
+		if err != nil {
+			return nil, err
+		}
+		lb, err := behindLink(fsys, b, p)
+		if err != nil {
+			return nil, err
+		}
+		if la != "" || lb != "" {
+			continue
+		}
+		fa, err := fingerprint(fsys, filepath.Join(a, p))
+		if err != nil {
+			return nil, err
+		}
+		fb, err := fingerprint(fsys, filepath.Join(b, p))
+		if err != nil {
+			return nil, err
+		}
+		if fa == fb && fa != "dir" {
+			same = append(same, p)
+		}
+	}
+	return same, nil
+}
+
 func (m Move) takeBack(ctx context.Context, copied []string) {
 	if m.patch != "" {
 		_, _ = applyPatch(ctx, m.dst, m.patch, false, true)
 	}
 	for _, p := range copied {
-		_ = m.fsys.Remove(filepath.Join(m.Dst, p))
+		_ = removeInside(m.fsys, m.Dst, p)
 		removeEmptyDirs(m.fsys, m.Dst, filepath.Dir(p))
 	}
 }
@@ -142,6 +307,12 @@ func Clashes(ctx context.Context, dst git.Changes, paths []string) ([]string, er
 func (m Move) TakeOut(ctx context.Context) (kept []string, err error) {
 	var out []string
 	for _, p := range m.Paths {
+		if link, err := behindLink(m.fsys, m.Src, p); err != nil {
+			return nil, err
+		} else if link != "" {
+			kept = append(kept, p)
+			continue
+		}
 		now, err := fingerprint(m.fsys, filepath.Join(m.Src, p))
 		if err != nil {
 			return nil, err
@@ -161,7 +332,7 @@ func (m Move) TakeOut(ctx context.Context) (kept []string, err error) {
 		return kept, err
 	}
 	for _, p := range rb.Left {
-		if err := m.fsys.Remove(filepath.Join(m.Src, p)); err != nil && !os.IsNotExist(err) {
+		if err := removeInside(m.fsys, m.Src, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return kept, err
 		}
 	}
@@ -171,20 +342,52 @@ func (m Move) TakeOut(ctx context.Context) (kept []string, err error) {
 	return kept, nil
 }
 
-func (m Move) oldPathsOf(paths []string) []string {
-	if len(m.old) == 0 {
-		return nil
+func TakeOutCopied(fsys files.FS, ctx context.Context, srcRepo git.Real, src, dst string, paths []string) (kept []string, err error) {
+	m := Move{fsys: fsys, Src: src, Dst: dst, src: srcRepo, sums: map[string]string{}}
+	for _, p := range paths {
+		linkHere, err := behindLink(fsys, src, p)
+		if err != nil {
+			return nil, UnreadError{Dir: src, Err: err}
+		}
+		linkThere, err := behindLink(fsys, dst, p)
+		if err != nil {
+			return nil, UnreadError{Dir: dst, Err: err}
+		}
+		if linkHere != "" || linkThere != "" {
+			kept = append(kept, p)
+			continue
+		}
+		here, err := fingerprint(fsys, filepath.Join(src, p))
+		if err != nil {
+			return nil, UnreadError{Dir: src, Err: err}
+		}
+		there, err := fingerprint(fsys, filepath.Join(dst, p))
+		if err != nil {
+			return nil, UnreadError{Dir: dst, Err: err}
+		}
+		if here != there || here == "dir" {
+			kept = append(kept, p)
+			continue
+		}
+		m.Paths, m.sums[p] = append(m.Paths, p), here
 	}
+	more, err := m.TakeOut(ctx)
+	return append(kept, more...), err
+}
+
+type UnreadError struct {
+	Dir string
+	Err error
+}
+
+func (e UnreadError) Error() string { return e.Err.Error() }
+func (e UnreadError) Unwrap() error { return e.Err }
+
+func (m Move) oldPathsOf(paths []string) []string {
 	var olds []string
-	var from string
-	for _, l := range strings.Split(m.patch, "\n") {
-		switch {
-		case strings.HasPrefix(l, "rename from "):
-			from = unquote(strings.TrimPrefix(l, "rename from "))
-		case strings.HasPrefix(l, "rename to "):
-			if slices.Contains(paths, unquote(strings.TrimPrefix(l, "rename to "))) {
-				olds = append(olds, from)
-			}
+	for _, p := range paths {
+		if old, ok := m.renamedFrom[p]; ok {
+			olds = append(olds, old)
 		}
 	}
 	return olds
@@ -216,7 +419,7 @@ func (m Move) Back(ctx context.Context) error {
 		}
 	}
 	for _, p := range m.untracked {
-		if err := copyFile(m.fsys, filepath.Join(m.Dst, p), filepath.Join(m.Src, p)); err != nil {
+		if err := copyFile(m.fsys, filepath.Join(m.Dst, p), filepath.Join(m.Src, p), cmp.Or(m.id, newCopyID())); err != nil {
 			return err
 		}
 	}
@@ -226,7 +429,7 @@ func (m Move) Back(ctx context.Context) error {
 		}
 	}
 	for _, p := range m.untracked {
-		if err := m.fsys.Remove(filepath.Join(m.Dst, p)); err != nil && !os.IsNotExist(err) {
+		if err := removeInside(m.fsys, m.Dst, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		removeEmptyDirs(m.fsys, m.Dst, filepath.Dir(p))
@@ -249,7 +452,7 @@ func (m Move) Discard(ctx context.Context) (kept []string, err error) {
 			kept = append(kept, p)
 			continue
 		}
-		if err := m.fsys.Remove(filepath.Join(m.Dst, p)); err != nil && !os.IsNotExist(err) {
+		if err := removeInside(m.fsys, m.Dst, p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return kept, err
 		}
 		removeEmptyDirs(m.fsys, m.Dst, filepath.Dir(p))
@@ -329,7 +532,7 @@ func fingerprint(fsys files.FS, path string) (string, error) {
 	return exec + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func copyFile(fsys files.FS, from, to string) error {
+func copyFile(fsys files.FS, from, to, id string) error {
 	info, err := fsys.Lstat(from)
 	if err != nil {
 		return err
@@ -337,27 +540,39 @@ func copyFile(fsys files.FS, from, to string) error {
 	if err := fsys.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 		return err
 	}
+	if _, err := fsys.Lstat(to); err == nil {
+		return fmt.Errorf("%s: %w", to, fs.ErrExist)
+	}
+	half := besideOf(to, id)
 	if info.Mode()&os.ModeSymlink != 0 {
 		target, err := fsys.Readlink(from)
 		if err != nil {
 			return err
 		}
-		return fsys.Symlink(target, to)
+		if err := fsys.Symlink(target, half); err != nil {
+			return err
+		}
+		return renameWhole(fsys, half, to)
 	}
 	in, err := fsys.Open(from)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := fsys.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	out, err := fsys.OpenFile(half, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
+		_ = fsys.Remove(half)
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		_ = fsys.Remove(half)
+		return err
+	}
+	return renameWhole(fsys, half, to)
 }
 
 func removeEmptyDirs(fsys files.FS, root, rel string) {
@@ -365,7 +580,7 @@ func removeEmptyDirs(fsys files.FS, root, rel string) {
 		if info, err := fsys.Lstat(filepath.Join(root, rel)); err != nil || !info.IsDir() {
 			return
 		}
-		if fsys.Remove(filepath.Join(root, rel)) != nil {
+		if removeInside(fsys, root, rel) != nil {
 			return
 		}
 		rel = filepath.Dir(rel)
@@ -379,15 +594,152 @@ func unquote(s string) string {
 	return s
 }
 
-func lastLine(s string) string {
-	ls := strings.Split(strings.TrimSpace(s), "\n")
-	return strings.TrimSpace(ls[len(ls)-1])
+func StartFrom(ctx context.Context, fsys files.FS, dir string, dst, src git.Repo) error {
+	return StartFromTip(ctx, fsys, dir, dst, src, "")
 }
 
-func StartFrom(ctx context.Context, dst, src git.Repo) error {
+func StartFromTip(ctx context.Context, fsys files.FS, dir string, dst, src git.Repo, tip string) error {
 	head, err := Head(ctx, src)
 	if err != nil {
 		return err
 	}
-	return dst.Reset(ctx, git.Oid(head), git.Hard)
+	in, err := inTheWay(ctx, fsys, dir, dst, src, git.Oid(head))
+	if err != nil {
+		return err
+	}
+	if len(in) > 0 {
+		return OwnFilesError{Paths: in}
+	}
+	if tip != "" {
+		now, err := Head(ctx, dst)
+		if err != nil {
+			return err
+		}
+		if now != tip {
+			return TipMovedError{Was: tip, Now: now}
+		}
+	}
+	return dst.Reset(ctx, git.Oid(head), git.Keep)
+}
+
+type TipMovedError struct{ Was, Now string }
+
+func (e TipMovedError) Error() string {
+	return "the branch moved from " + e.Was + " to " + e.Now + " meanwhile"
+}
+
+type OwnFilesError struct{ Paths []string }
+
+func (e OwnFilesError) Error() string {
+	return strings.Join(e.Paths, ", ") + " in the folder would be written over by a file of that name on the branch"
+}
+
+func InTheWay(ctx context.Context, fsys files.FS, dir string, dst, src git.Repo) ([]string, error) {
+	head, err := Head(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	return inTheWay(ctx, fsys, dir, dst, src, git.Oid(head))
+}
+
+func inTheWay(ctx context.Context, fsys files.FS, dir string, dst, src git.Repo, head git.Oid) ([]string, error) {
+	lacks, err := indexLacks(ctx, dst, src, head)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var in []string
+	for _, p := range lacks {
+		name := standsAt(fsys, dir, p)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			in = append(in, name)
+		}
+	}
+	sort.Strings(in)
+	return in, nil
+}
+
+const emptyTree = git.Oid("4b825dc642cb6eb9a060e54bf8d69288fbee4904")
+
+func indexLacks(ctx context.Context, dst, src git.Repo, head git.Oid) ([]string, error) {
+	var lacks []string
+	diff, err := dst.Files(ctx, git.Commit(head), git.Index, git.DiffOptions{})
+	if err == nil {
+		for _, f := range diff {
+			if f.Kind == git.Deleted {
+				lacks = append(lacks, f.Path)
+			}
+		}
+		return lacks, nil
+	}
+	all, serr := src.Files(ctx, git.Commit(emptyTree), git.Commit(head), git.DiffOptions{})
+	if serr != nil {
+		return nil, err
+	}
+	tracked, terr := dst.Tracked(ctx)
+	if terr != nil {
+		return nil, terr
+	}
+	has := make(map[string]bool, len(tracked))
+	for _, p := range tracked {
+		has[p] = true
+	}
+	for _, f := range all {
+		if !has[f.Path] {
+			lacks = append(lacks, f.Path)
+		}
+	}
+	return lacks, nil
+}
+
+func standsAt(fsys files.FS, dir, rel string) string {
+	parts := strings.Split(filepath.Clean(rel), string(filepath.Separator))
+	var spelled []string
+	for i, part := range parts {
+		at := filepath.Join(append([]string{dir}, append(spelled, part)...)...)
+		info, err := fsys.Lstat(at)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return ""
+		case err != nil:
+			return rel
+		}
+		spelled = append(spelled, spellingOf(fsys, filepath.Join(append([]string{dir}, spelled...)...), part, info))
+		last := i == len(parts)-1
+		switch {
+		case last && info.IsDir():
+			return filepath.Join(spelled...) + "/"
+		case last:
+			return filepath.Join(spelled...)
+		case !info.IsDir():
+			return filepath.Join(spelled...)
+		}
+	}
+	return ""
+}
+
+func spellingOf(fsys files.FS, parent, name string, info fs.FileInfo) string {
+	ents, err := fsys.ReadDir(parent)
+	if err != nil {
+		return name
+	}
+	fold := ""
+	for _, e := range ents {
+		if e.Name() == name {
+			return name
+		}
+		if fold == "" && strings.EqualFold(e.Name(), name) {
+			fold = e.Name()
+		}
+	}
+	if fold != "" {
+		return fold
+	}
+	for _, e := range ents {
+		if other, err := fsys.Lstat(filepath.Join(parent, e.Name())); err == nil && os.SameFile(info, other) {
+			return e.Name()
+		}
+	}
+	return name
 }

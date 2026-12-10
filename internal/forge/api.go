@@ -63,6 +63,7 @@ type API interface {
 
 	Issues(ctx context.Context, repo Repo, state IssueState) (IssueList, error)
 	CreateIssue(ctx context.Context, repo Repo, n NewIssue) (number int, url string, err error)
+	SearchIssues(ctx context.Context, repo Repo, words string, n int) (IssueSearch, error)
 	CloseIssue(ctx context.Context, repo Repo, number int, reason CloseReason, duplicateOf int) error
 	ReopenIssue(ctx context.Context, repo Repo, number int) error
 	EditIssue(ctx context.Context, repo Repo, number int, title, body *string) error

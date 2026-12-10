@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -14,7 +15,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -129,7 +133,7 @@ func (a *App) runRegen(ctx context.Context, r regenRun) core.RegenResult {
 	scratch := filepath.Join(parent, ".bento-regen-"+newProbeToken()+".noindex")
 	defer a.Files.RemoveAll(scratch)
 	if err := copyKnownFiles(a.Files, a.gitAt(r.dir), r.dir, scratch); err != nil {
-		res.Err = "copying the worktree: " + err.Error()
+		res.Err = regenNoCopy(err)
 		return res
 	}
 	for _, f := range r.label.Files {
@@ -138,12 +142,50 @@ func (a *App) runRegen(ctx context.Context, r regenRun) core.RegenResult {
 	var out string
 	var err error
 	res.Where, out, err = a.regenRunCommand(ctx, r, scratch)
-	res.Output = tailLines(out, 12)
+	res.Output = endOf(out, remenv.MaxOutput)
 	if err != nil {
-		res.Err = err.Error()
+		res.Err = regenFailed(err, out, r.noSocket())
 		return res
 	}
 	return compareRegen(a.Files, a.gitAt(r.dir), r, scratch, res)
+}
+
+func regenNoCopy(err error) string {
+	return "bento's copy of the worktree couldn't be made. " + errWords(pathless(err))
+}
+
+func regenSaid(err error, out string) string {
+	var ex regenExit
+	if !errors.As(err, &ex) {
+		return errWords(err)
+	}
+	if line := said.Why(out); line != "" {
+		return ex.program + " said: " + line
+	}
+	return fmt.Sprintf("%s ended with exit code %d and said nothing.", ex.program, ex.code)
+}
+
+func regenFailed(err error, out, noSocket string) string {
+	if noSocket == "" {
+		return regenSaid(err, out)
+	}
+	return fullStop(regenSaid(err, out)) + " " + noSocket
+}
+
+func (r regenRun) noSocket() string {
+	if r.container == nil {
+		return ""
+	}
+	return r.container.noSocket
+}
+
+type regenExit struct {
+	program string
+	code    int
+}
+
+func (e regenExit) Error() string {
+	return fmt.Sprintf("%s ended with exit code %d", e.program, e.code)
 }
 
 func (a *App) regenRunCommand(ctx context.Context, r regenRun, scratch string) (string, string, error) {
@@ -175,11 +217,11 @@ func (a *App) regenRunCommand(ctx context.Context, r regenRun, scratch string) (
 		}
 		code, out, err := eng.Exec(ctx, id, "", []string{"/bin/sh", "-c", "cd " + shellQuote(scratch) + " && " + command})
 		if err == nil && code != 0 {
-			err = fmt.Errorf("%s exited with %d", firstWord(command), code)
+			err = regenExit{program: firstWord(command), code: code}
 		}
 		return where, out, err
 	}
-	where := "on your Mac: " + r.sp.Name + " has no sandbox"
+	where := oswords.Say("on your Mac") + " (" + r.sp.Name + " has no sandbox)"
 	cmd := a.programs().Command(ctx, "/bin/sh", "-c", command)
 	cmd.Dir, cmd.Env = scratch, a.commitEnv()
 	out, err := cmd.CombinedOutput()
@@ -297,7 +339,7 @@ func copyKnownFiles(fsys files.FS, r git.Repo, from, to string) error {
 
 func commandErr(command string, err error) error {
 	if exited(err) {
-		return fmt.Errorf("%s exited with %d", firstWord(command), exitCode(err))
+		return regenExit{program: firstWord(command), code: exitCode(err)}
 	}
 	return err
 }
@@ -311,12 +353,15 @@ func firstWord(s string) string {
 
 func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-func tailLines(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+func endOf(s string, max int) string {
+	if len(s) <= max {
+		return s
 	}
-	return strings.Join(lines, "\n")
+	s = s[len(s)-max:]
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	return s
 }
 
 func regenPins(card core.ApprovalCard) []core.PinnedFile {

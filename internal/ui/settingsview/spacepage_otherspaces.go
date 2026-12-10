@@ -96,7 +96,7 @@ func (u *SettingsView) otherSpacesSection(gtx layout.Context, p *SpacePage) {
 	if !f.Sb.Contains() {
 		p.InGroup(otherQuiet(u, "other-spaces:grey", otherSpacesGreyWhy(name, f.Sb)), otherSpacesKey)
 		for _, r := range u.otherRows(p) {
-			r.grey, r.own, r.reach = true, false, core.Reach{Know: true, See: true, Read: true}
+			r.grey, r.own, r.reach = true, false, greyedReach(f.Sb)
 			p.InGroup(func(gtx layout.Context) layout.Dimensions { return u.otherRowView(gtx, p, r) })
 		}
 		return
@@ -132,7 +132,18 @@ func otherSpacesGreyWhy(name string, sb core.Sandbox) string {
 	case sb.Docker == core.DockerSocket:
 		where = "With your Docker engine's socket they can reach any folder of your Mac"
 	}
-	return uiview.PossessiveOf(name) + " agents see every space and can ask you to start an agent in any of them. " + where + ", so bento can't hide a space from them. To choose space by space, run " + uiview.PossessiveOf(name) + " agents in Docker or a Private VM, above. Your choices here are kept for then."
+	where += ", so bento can't hide a space from them"
+	if sb.Type == core.SandboxMac {
+		where += "; they read none of their files"
+	}
+	return uiview.PossessiveOf(name) + " agents see every space and can ask you to start an agent in any of them. " + where + ". To choose space by space, run " + uiview.PossessiveOf(name) + " agents in Docker or a Private VM, above. Your choices here are kept for then."
+}
+
+func greyedReach(sb core.Sandbox) core.Reach {
+	if sb.Type == core.SandboxMac {
+		return core.Reach{Know: true, See: true}
+	}
+	return core.Reach{Know: true, See: true, Read: true}
 }
 
 type otherRow struct {
@@ -199,7 +210,7 @@ func (u *SettingsView) otherRowView(gtx layout.Context, p *SpacePage, r otherRow
 			gtx = gtx.Disabled()
 		}
 		id := "other-spaces:" + r.id
-		dims := u.LookTrack(gtx, id, otherLevelIDs, otherLevelWords, level, func(i int) {
+		dims := u.LookTrack(gtx, id, otherLevelIDs, otherLevelWords, level, kit.ArrowMoves, func(i int) {
 			if !r.grey {
 				u.otherPick(f, r, i)
 			}
@@ -411,6 +422,19 @@ func PeekWords(row core.AgentRow) map[string]string {
 	if row.Held {
 		out["Held"] = "held"
 	}
+	if row.RemoteEnvironment != "" {
+		out["RemoteEnvironment"] = "on " + row.RemoteEnvironment
+	}
+	if row.RemoteLinkDown {
+		out["RemoteLinkDown"] = "can't reach " + row.RemoteEnvironment
+	}
+	if row.NotReached != "" {
+		since, ok := strings.CutPrefix(row.NotReached, "not reached ")
+		if !ok {
+			since = ": " + row.NotReached
+		}
+		out["NotReached"] = since
+	}
 	if row.UsageShare > 0 {
 		out["UsageShare"] = fmt.Sprintf("%d%% of the week", row.UsageShare)
 	}
@@ -429,9 +453,16 @@ func (u *SettingsView) peekRow(gtx layout.Context, id string, row core.AgentRow)
 		}
 	}
 	signs := []string{}
-	for _, k := range []string{"Subagents", "Shells", "Queued", "Held", "UsageShare", "Working"} {
-		if words[k] != "" {
-			signs = append(signs, words[k])
+	for _, k := range []string{"Subagents", "Shells", "Queued", "Held", "RemoteEnvironment", "RemoteLinkDown", "UsageShare", "Working"} {
+		w := words[k]
+		if k == "RemoteLinkDown" && w != "" && words["NotReached"] != "" {
+			if !strings.HasPrefix(words["NotReached"], ":") {
+				w += " "
+			}
+			w += words["NotReached"]
+		}
+		if w != "" {
+			signs = append(signs, w)
 		}
 	}
 	return u.Area("peek-row:"+id, func(gtx layout.Context) layout.Dimensions {
@@ -504,7 +535,7 @@ func (u *SettingsView) whoSeesRow(gtx layout.Context, p *SpacePage, s core.SeenB
 		Control: func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, u.Area("who-sees-what:"+string(s.Space), func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, seenWords(s, p.Sp.Name))
+					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, seenWords(s, other, p.Sp.Name))
 					l.MaxLines = 2
 					return l.Layout(gtx)
 				})),
@@ -524,14 +555,17 @@ func (u *SettingsView) whoSeesRow(gtx layout.Context, p *SpacePage, s core.SeenB
 }
 
 func whoSeesLine(other core.Space, s core.SeenBy, name string) string {
-	if s.Always {
+	switch {
+	case s.Always && other.Sandbox.Type == core.SandboxMac:
+		return "Runs in the Mac sandbox: it can't hide a space, and reads none of its files"
+	case s.Always:
 		return "No sandbox of its own: its agents run as you"
 	}
 	return "Runs " + core.RunsWords(other.Sandbox) + " · set in " + other.Name + " › Sandbox"
 }
 
-func seenWords(s core.SeenBy, name string) string {
-	if s.Always {
+func seenWords(s core.SeenBy, other core.Space, name string) string {
+	if s.Always && other.Sandbox.Type != core.SandboxMac {
 		return "sees everything"
 	}
 	parts := []string{"knows " + name + " exists"}

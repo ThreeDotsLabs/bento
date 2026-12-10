@@ -225,7 +225,8 @@ func (s *State) WhoSees(id ID) []SeenBy {
 		return nil
 	}
 	var out []SeenBy
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		if sp.ID == id {
 			continue
 		}
@@ -233,7 +234,7 @@ func (s *State) WhoSees(id ID) []SeenBy {
 			out = append(out, SeenBy{Space: sp.ID, Reach: Reach{Know: true, See: true}, Always: true})
 			continue
 		}
-		if r := s.ReachFrom(sp, target); !r.Hidden() {
+		if r := s.ReachFrom(*sp, target); !r.Hidden() {
 			out = append(out, SeenBy{Space: sp.ID, Reach: r})
 		}
 	}
@@ -266,8 +267,9 @@ func RunsWords(sb Sandbox) string {
 
 func (s *State) NewSpaceSeenBy(name string) string {
 	var parts []string
-	for _, sp := range s.Spaces {
-		r := s.ReachSandbox(sp).EveryOther()
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		r := s.ReachSandbox(*sp).EveryOther()
 		if !sp.Sandbox.Contains() || r.Hidden() {
 			continue
 		}

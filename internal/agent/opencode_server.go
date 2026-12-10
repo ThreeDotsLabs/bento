@@ -93,6 +93,10 @@ type OpencodeServer struct {
 	listening     chan struct{}
 	listeningOnce sync.Once
 
+	remote *OpencodeRemote
+	life   context.Context
+	end    context.CancelFunc
+
 	mu        sync.Mutex
 	snapshot  SessionSnapshot
 	models    map[string]opencodeModelInfo
@@ -220,9 +224,9 @@ func (s *OpencodeServer) listen(ctx context.Context) error {
 		return nil
 	case err := <-s.wait:
 		s.wait <- err
-		return fmt.Errorf("OpenCode's server ended before its events could be read: %s", s.problem(err))
+		return s.problem(err)
 	case <-ctx.Done():
-		return fmt.Errorf("OpenCode's event stream didn't connect within 15 s: %s", s.problem(ctx.Err()))
+		return s.problem(ctx.Err())
 	}
 }
 
@@ -279,21 +283,17 @@ func (s *OpencodeServer) address(ctx context.Context, stdout io.Reader) (string,
 		return strings.TrimRight(u, "/"), nil
 	case err := <-s.wait:
 		s.wait <- err
-		return "", fmt.Errorf("OpenCode's server ended before it was up: %s", s.problem(err))
+		if notFoundExit(err) {
+			return "", fmt.Errorf("%w: %v", ErrNotInstalled, err)
+		}
+		return "", s.problem(err)
 	case <-ctx.Done():
-		return "", fmt.Errorf("OpenCode's server didn't say where it listens within 30 s: %s", s.problem(ctx.Err()))
+		return "", s.problem(ctx.Err())
 	}
 }
 
-func (s *OpencodeServer) problem(err error) string {
-	why := ""
-	if err != nil {
-		why = err.Error()
-	}
-	if text := strings.TrimSpace(s.diagnostics.summary(append(s.diagnosticEnv, "OPENCODE_PASSWORD="+s.password))); text != "" {
-		why = strings.TrimSpace(why + ": " + lastLines(text, 6))
-	}
-	return why
+func (s *OpencodeServer) problem(err error) *StartFailed {
+	return s.diagnostics.failed("OpenCode", "opencode", err, append(s.diagnosticEnv, "OPENCODE_PASSWORD="+s.password))
 }
 
 func clip(s string, n int) string {
@@ -301,14 +301,6 @@ func clip(s string, n int) string {
 		return string(r[:n-1]) + "…"
 	}
 	return s
-}
-
-func lastLines(s string, n int) string {
-	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (s *OpencodeServer) openSession(ctx context.Context) error {
@@ -323,6 +315,13 @@ func (s *OpencodeServer) openSession(ctx context.Context) error {
 		crash.Go("reading OpenCode's models", func() {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
+			crash.Go("ending OpenCode's models' read", func() {
+				select {
+				case <-s.done:
+					cancel()
+				case <-ctx.Done():
+				}
+			})
 			s.awaitModels(ctx, "", time.Minute)
 		})
 	}
@@ -720,6 +719,10 @@ func (s *OpencodeServer) call(ctx context.Context, method, path string, body, ou
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
+	if s.remote != nil {
+		stop := context.AfterFunc(s.life, cancel)
+		defer stop()
+	}
 	req, err := http.NewRequestWithContext(ctx, method, s.base+path, rd)
 	if err != nil {
 		return err
@@ -734,9 +737,13 @@ func (s *OpencodeServer) call(ctx context.Context, method, path string, body, ou
 		return err
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, 256<<20))
+	limit := s.responseLimit(path)
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
 		return err
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("OpenCode's answer to %s is over %d MB", strings.SplitN(path, "?", 2)[0], limit>>20)
 	}
 	if res.StatusCode/100 != 2 {
 		e := &opencodeError{Status: res.StatusCode}
@@ -822,6 +829,10 @@ func (s *OpencodeServer) Close() error {
 	s.close.Do(func() {
 		s.interruptRunning()
 		close(s.done)
+		if s.remote != nil {
+			s.end()
+			s.client.CloseIdleConnections()
+		}
 		if s.stdin != nil {
 			_ = s.stdin.Close()
 		}
@@ -892,6 +903,10 @@ func (s *OpencodeServer) publish(ev Event) {
 	if ev.At.IsZero() {
 		ev.At = time.Now()
 	}
+	if s.remote != nil && s.remote.FromRemEnv != nil {
+		ev = s.remote.FromRemEnv(ev)
+		ev.PaneID, ev.Agent = s.launch.PaneID, core.AgentOpencode
+	}
 	s.onEvent(ev)
 }
 
@@ -949,26 +964,31 @@ func (s *OpencodeServer) readEvents() error {
 	s.mu.Unlock()
 	r := bufio.NewReaderSize(res.Body, 64<<10)
 	var data []byte
+	limit, over := s.eventLimit(), false
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
 			line = bytes.TrimRight(line, "\r\n")
 			switch {
 			case len(line) == 0:
-				if len(data) > 0 {
+				if len(data) > 0 && !over {
 					s.handle(data)
-					data = data[:0]
 				}
+				data, over = data[:0], false
+			case over:
 			case bytes.HasPrefix(line, []byte("data:")):
 				chunk := bytes.TrimPrefix(bytes.TrimPrefix(line, []byte("data:")), []byte(" "))
 				if len(data) > 0 {
 					data = append(data, '\n')
 				}
 				data = append(data, chunk...)
+				if limit > 0 && len(data) > limit {
+					data, over = data[:0], true
+				}
 			}
 		}
 		if err != nil {
-			if len(data) > 0 {
+			if len(data) > 0 && !over {
 				s.handle(data)
 			}
 			return err
@@ -992,9 +1012,16 @@ func (s *OpencodeServer) handle(data []byte) {
 	s.mu.Lock()
 	evs, changed := s.events.feed(raw, &s.snapshot)
 	asks := s.events.takeAsks()
+	replied := s.events.takeReplied()
 	s.mu.Unlock()
+	evs, asks = s.answerAtOnce(evs, asks)
 	for _, ev := range evs {
 		s.publish(ev)
+	}
+	if s.remote != nil && s.remote.Replied != nil {
+		for _, id := range replied {
+			s.remote.Replied(id)
+		}
 	}
 	if changed && len(evs) == 0 {
 		s.publish(Event{Hook: HookSessionControl})
@@ -1005,7 +1032,9 @@ func (s *OpencodeServer) handle(data []byte) {
 func (s *OpencodeServer) decide(asks []opencodeAsk) {
 	decideFn := s.launch.DecidePermission
 	if decideFn == nil {
-		return
+		decideFn = func(context.Context, Event, json.RawMessage, bool) (PermissionAnswer, bool) {
+			return PermissionAnswer{}, false
+		}
 	}
 	for _, ask := range asks {
 		crash.Go("asking bento about OpenCode's permission", func() {
@@ -1018,22 +1047,84 @@ func (s *OpencodeServer) decide(asks []opencodeAsk) {
 				case <-ctx.Done():
 				}
 			})
-			ev := ask.event
-			ev.PaneID, ev.Agent = s.launch.PaneID, core.AgentOpencode
-			answer, ok := decideFn(ctx, ev, ask.input)
+			ev, ok := s.askEvent(ask)
+			if !ok {
+				return
+			}
+			answer, ok := decideFn(ctx, ev, ask.input, true)
+			if !ok && !s.closed() && s.remote != nil && s.remote.Asked != nil {
+				s.remote.Asked(OpencodeAsk{ID: ask.id, Session: ask.session, Event: ev})
+			}
 			if !ok || s.closed() {
 				return
 			}
-			body := map[string]any{"decision": "once"}
-			if !answer.Allow {
-				body = map[string]any{"decision": "reject"}
-				if answer.Message != "" {
-					body["message"] = answer.Message
-				}
-			}
-			_ = s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(ask.session)+"/permission/"+url.PathEscape(ask.id)+"/reply", body, nil)
+			s.reply(ctx, ask, answer)
 		})
 	}
+}
+
+func (s *OpencodeServer) askEvent(ask opencodeAsk) (Event, bool) {
+	if s.remote != nil && len(ask.input) > remoteAskInput {
+		return Event{}, false
+	}
+	ev := ask.event
+	if s.remote != nil && s.remote.FromRemEnv != nil {
+		ev = s.remote.FromRemEnv(ev)
+	}
+	ev.PaneID, ev.Agent = s.launch.PaneID, core.AgentOpencode
+	return ev, true
+}
+
+func (s *OpencodeServer) reply(ctx context.Context, ask opencodeAsk, answer PermissionAnswer) {
+	body := map[string]any{"decision": "once"}
+	if !answer.Allow {
+		body = map[string]any{"decision": "reject"}
+		if answer.Message != "" {
+			body["message"] = answer.Message
+		}
+	}
+	_ = s.call(ctx, http.MethodPost, "/api/session/"+url.PathEscape(ask.session)+"/permission/"+url.PathEscape(ask.id)+"/reply", body, nil)
+}
+
+func (s *OpencodeServer) answerAtOnce(evs []Event, asks []opencodeAsk) ([]Event, []opencodeAsk) {
+	decideFn := s.launch.DecidePermission
+	if decideFn == nil || len(asks) == 0 || s.closed() {
+		return evs, asks
+	}
+	answered := map[int]bool{}
+	var left []opencodeAsk
+	for i, ask := range asks {
+		ev, ok := s.askEvent(ask)
+		if !ok {
+			left = append(left, ask)
+			continue
+		}
+		answer, ok := decideFn(context.Background(), ev, ask.input, false)
+		if !ok {
+			left = append(left, ask)
+			continue
+		}
+		answered[i] = true
+		crash.Go("answering OpenCode's permission", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s.reply(ctx, ask, answer)
+		})
+	}
+	if len(answered) == 0 {
+		return evs, asks
+	}
+	kept, n := make([]Event, 0, len(evs)), 0
+	for _, ev := range evs {
+		if ev.Hook == HookPermissionRequest {
+			n++
+			if answered[n-1] {
+				continue
+			}
+		}
+		kept = append(kept, ev)
+	}
+	return kept, left
 }
 
 func (s *OpencodeServer) resync() {
@@ -1067,6 +1158,7 @@ func (s *OpencodeServer) resync() {
 	evs := s.events.resynced(id, isRunning, pending, &s.snapshot)
 	asks := s.events.takeAsks()
 	s.mu.Unlock()
+	evs, asks = s.answerAtOnce(evs, asks)
 	for _, ev := range evs {
 		s.publish(ev)
 	}

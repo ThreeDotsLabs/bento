@@ -167,14 +167,36 @@ func (u *ShipView) ShipPRBody(gtx layout.Context, c *ShipCtx, it core.ApprovalIt
 	if push, ok := c.Card.ItemByRef(core.RefPush); ok && !push.Off {
 		note = "pushed first to " + shipTarget(c.Card)
 	}
+	live := gtx.Source
 	if !editable {
 		gtx = gtx.Disabled()
 	}
-	dims := u.shipPRPage(gtx, f, c, it, editable, note)
 	if editable {
+		dims := u.shipPRPage(gtx, live, f, c, it, editable, note)
 		u.prShipWrite(f, c.Card, it)
+		return dims
 	}
-	return dims
+	why := u.prPageWhy(c)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Bottom: 8}.Layout(gtx, u.Area("ship:pr:why", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, why).Layout))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.shipPRPage(gtx, live, f, c, it, editable, note)
+		}),
+	)
+}
+
+func (u *ShipView) prPageWhy(c *ShipCtx) string {
+	switch {
+	case c.Behind && c.newer.ID != "":
+		return uiview.ShowFirst(c.newer)
+	case c.Behind:
+		return "A newer proposal arrived: show it first"
+	case c.Card.State == core.CardRevising:
+		return "Waiting for " + u.CardCallee(c.Card) + "'s next proposal: this one can't be changed"
+	}
+	return "This proposal is closed: it can't be changed"
 }
 
 func (u *ShipView) prShipClicks(gtx layout.Context, f *PrForm, c *ShipCtx, it core.ApprovalItem) {

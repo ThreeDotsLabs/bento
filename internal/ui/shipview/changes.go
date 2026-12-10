@@ -17,7 +17,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -155,8 +154,10 @@ type changeRowState struct {
 	fold   widget.Clickable
 	eye    widget.Clickable
 	dirEye widget.Clickable
+	cursor bool
 	menu   menus.Menu
 	tip    kit.Tooltip
+	keyTip kit.Tooltip
 	seen   int
 }
 
@@ -167,43 +168,43 @@ type CommitView struct {
 	Frame  int
 	folded map[core.ID]map[string]bool
 
-	tools               FileTools
-	stepTools           map[string]*FileTools
-	reveal              string
-	locating            string
-	Insights            review.Insights
-	hasInsight          bool
-	amend               widget.Bool
-	history             widget.Clickable
-	historyMenu         menus.Menu
-	Message             widget.Editor
-	commit, commitPush  widget.Clickable
-	Run                 commitRunView
-	formFold            widget.Clickable
-	emptyMenu           menus.Menu
-	messageWT           core.ID
-	messageText         string
-	amendWT             core.ID
-	amendValue          bool
-	Sel                 uiview.TreeSelection
-	FocusMessage        bool
-	guard               uiview.HideGuard
-	byImp               bool
-	inPlace             bool
-	plan                uiview.FoldPlan
-	files               map[string]gitdiff.File
-	buf                 commitBuild
-	filter              *uiview.TreeFilter
-	shown, total        int
-	hiddenKind          map[string]uiview.HideKind
-	under               uiview.HiddenUnder
-	hidden, hiddenMatch uiview.HiddenFiles
-	hideOf              uiview.HiddenFiles
-	hiddenTicked        int
-	search              widget.Clickable
-	Ship                *ShipTree
-	gid                 string
-	foldsGen, shipGen   int
+	tools                    FileTools
+	stepTools                map[string]*FileTools
+	reveal                   string
+	locating                 string
+	Insights                 review.Insights
+	hasInsight               bool
+	amend                    widget.Bool
+	history                  widget.Clickable
+	historyMenu              menus.Menu
+	Message                  widget.Editor
+	commit, commitPush, push kit.ActionClick
+	Run                      commitRunView
+	formFold                 widget.Clickable
+	emptyMenu                menus.Menu
+	messageWT                core.ID
+	messageText              string
+	amendWT                  core.ID
+	amendValue               bool
+	Sel                      uiview.TreeSelection
+	FocusMessage             bool
+	guard                    uiview.HideGuard
+	byImp                    bool
+	inPlace                  bool
+	plan                     uiview.FoldPlan
+	files                    map[string]gitdiff.File
+	buf                      commitBuild
+	filter                   *uiview.TreeFilter
+	shown, total             int
+	hiddenKind               map[string]uiview.HideKind
+	under                    uiview.HiddenUnder
+	hidden, hiddenMatch      uiview.HiddenFiles
+	hideOf                   uiview.HiddenFiles
+	hiddenTicked             int
+	search                   widget.Clickable
+	Ship                     *ShipTree
+	gid                      string
+	foldsGen, shipGen        int
 }
 
 func (v *CommitView) state(id string) *changeRowState {
@@ -848,7 +849,7 @@ func (v *CommitView) Layout(u *ShipView) layout.Widget {
 				layout.Flexed(1, kit.LabelledBox("commit:tree-area", func(gtx layout.Context) layout.Dimensions {
 					switch {
 					case !loaded:
-						return u.LoadingHint(gtx, "Reading changes…")
+						return u.LoadingHint(gtx, "Reading changes…", u.readLoad(wt.ID, "git is reading", "the changes", "load/changes"))
 					case len(ch.Files) == 0:
 						return v.emptyMenu.Layout(u.MenusOf(), gtx, u.Area("commit:tree", func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min = gtx.Constraints.Max
@@ -1027,6 +1028,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 		selected = r.Id == v.Ship.litID
 	}
 	multi := v.Sel.Has(owner, r.Id)
+	st.cursor = selected && !v.Sel.Active(owner) && u.FocusArea() == uiview.AreaCommit
 	id := r.Id
 	hot := selected || st.click.Hovered() || st.eye.Hovered() || st.dirEye.Hovered()
 	bars := v.RoomForBars(u, gtx)
@@ -1049,25 +1051,33 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 					if r.folded {
 						ic = u.Icons().Collapsed
 					}
-					return st.fold.Layout(gtx, kit.Labelled("change-fold:"+id, func(gtx layout.Context) layout.Dimensions {
-						return uiview.SmallIcon(gtx, ic, theme.IconChevron)
-					}))
+					if v.Ship == nil {
+						u.RowFold(&st.fold)
+					}
+					return u.Ringed(gtx, &st.fold, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+						return st.fold.Layout(gtx, kit.Labelled("change-fold:"+id, func(gtx layout.Context) layout.Dimensions {
+							return uiview.SmallIcon(gtx, ic, theme.IconChevron)
+						}))
+					})
 				}
 				children = append(children, layout.Rigid(chevron), kit.Hspace(theme.PadSmall))
 				if r.Kind != rowMore && (v.Ship == nil && !u.State().Settings.ChangesStaged || v.Ship != nil && !v.shipOf(&r).noTick) {
 					children = append(children,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							ic := u.Icons().Unchecked
-							colour := theme.TextFaint
-							switch {
-							case r.partial:
-								ic, colour = u.Icons().Mixed, theme.Accent
-							case r.ticked:
-								ic, colour = u.Icons().Checked, theme.Accent
-							}
-							return st.tick.Layout(gtx, kit.Labelled("change-tick:"+id, func(gtx layout.Context) layout.Dimensions {
-								return kit.SmallIconColour(gtx, ic, 16, colour)
-							}))
+							v.rowButton(u, st, &st.tick, "Include in Commit")
+							return u.Ringed(gtx, &st.tick, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+								return st.tick.Layout(gtx, kit.Labelled("change-tick:"+id, func(gtx layout.Context) layout.Dimensions {
+									tick := u.Icons().Tick
+									if r.partial {
+										tick = u.Icons().Minus
+									}
+									room := gtx.Dp(16)
+									gtx.Constraints = layout.Exact(image.Pt(room, room))
+									return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+										return u.CheckFace(gtx, tick, r.partial || r.ticked, st.tick.Hovered(), false)
+									})
+								}))
+							})
 						}),
 						kit.Hspace(theme.PadSmall),
 					)
@@ -1151,7 +1161,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								name := func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(labelFont, labelSize, labelColour, r.label)
+									l := u.Label(labelFont, labelSize, kit.RowInk(gtx, labelColour), r.label)
 									l.MaxLines = 1
 									return uiview.DrawMarked(gtx, l, v.nameMarks(r))
 								}
@@ -1159,7 +1169,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 									text := r.label
 									name = func(gtx layout.Context) layout.Dimensions {
 										return u.titleTip(gtx, "change-title:"+id, info.tip, u.Area("change-title:"+id, func(gtx layout.Context) layout.Dimensions {
-											l := u.Label(labelFont, labelSize, labelColour, u.keepEnd(gtx, labelFont, labelSize, text, info.short, info.lead))
+											l := u.Label(labelFont, labelSize, kit.RowInk(gtx, labelColour), u.keepEnd(gtx, labelFont, labelSize, text, info.short, info.lead))
 											l.MaxLines = 1
 											return l.Layout(gtx)
 										}))
@@ -1172,7 +1182,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 										if labelColour == theme.TextFaint {
 											dirColour = theme.TextFaint
 										}
-										return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, dirColour, path.Dir(r.Path)).Layout)
+										return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, dirColour), path.Dir(r.Path)).Layout)
 									case r.Kind == RowFile, r.Kind == rowMore, r.copiesOf != "":
 										return layout.Dimensions{}
 									case r.count != "":
@@ -1180,9 +1190,9 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 										if v.Ship != nil && v.shipOf(&r).warn {
 											ink = theme.Batch
 										}
-										return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, ink, r.count).Layout)
+										return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, ink), r.count).Layout)
 									}
-									return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kit.Plural(len(r.Files), "file", "files")).Layout)
+									return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), kit.Plural(len(r.Files), "file", "files")).Layout)
 								}
 								tagged := func(gtx layout.Context) layout.Dimensions {
 									return u.TreeTag(gtx, "change-tag:"+id+":"+r.tag, tag, r.tagAccent)
@@ -1204,7 +1214,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 										ink = theme.Batch
 									}
 									note := v.shipOf(&r).note
-									l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, note)
+									l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, ink), note)
 									l.MaxLines = 1
 									return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 										return u.TextTip(gtx, "change-note:"+id, note, u.Area("change-note:"+id, l.Layout))
@@ -1216,7 +1226,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 									return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 								}
 								return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.madeOf)
+									l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), r.madeOf)
 									l.MaxLines = 1
 									return layout.Inset{Left: theme.PadSmall}.Layout(gtx, l.Layout)
 								})
@@ -1247,6 +1257,7 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 					if !spare || marks != uiview.MarksNone {
 						children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Inset{Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								v.rowButton(u, st, &st.dirEye, "Reviewed")
 								return u.HeaderEye(gtx, &st.dirEye, "change-reviewed-dir:"+id, marks, st.click.Hovered() || st.dirEye.Hovered())
 							})
 						}))
@@ -1258,6 +1269,12 @@ func (v *CommitView) layoutRow(u *ShipView, gtx layout.Context, wt core.Worktree
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 			})
 		})
+	}
+	if st.cursor && r.Kind == RowFile && r.hasScore {
+		row := content
+		content = func(gtx layout.Context) layout.Dimensions {
+			return u.scoreUnderKeys(gtx, &st.keyTip, &st.tip, r.Path, r.score, r.mark, row)
+		}
 	}
 	switch {
 	case v.Ship != nil && (v.shipOf(&r).noTick || v.shipOf(&r).commit != ""):
@@ -1476,6 +1493,9 @@ func (v *CommitView) rowMarks(u *ShipView, wt core.Worktree, st *changeRowState,
 					if !r.hasScore || r.score.Fold != "" || !v.byImp || !bars {
 						return layout.Dimensions{}
 					}
+					if _, show := BarCells(r.score); !show {
+						return layout.Dimensions{}
+					}
 					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return u.importanceBar(gtx, r.score)
 					})
@@ -1500,9 +1520,12 @@ func (v *CommitView) rowMarks(u *ShipView, wt core.Worktree, st *changeRowState,
 				}
 				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					eye := func(gtx layout.Context) layout.Dimensions {
-						return st.eye.Layout(gtx, kit.Labelled("change-reviewed:"+r.Path, func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.Icons().Eye, theme.IconInline, u.markColour(r.mark, st.click.Hovered() || st.eye.Hovered()))
-						}))
+						v.rowButton(u, st, &st.eye, "Reviewed")
+						return u.Ringed(gtx, &st.eye, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+							return st.eye.Layout(gtx, kit.Labelled("change-reviewed:"+r.Path, func(gtx layout.Context) layout.Dimensions {
+								return kit.SmallIconColour(gtx, u.Icons().Eye, theme.IconInline, u.markColour(r.mark, st.click.Hovered() || st.eye.Hovered()))
+							}))
+						})
 					}
 					if r.mark != core.Stale {
 						return eye(gtx)
@@ -1579,6 +1602,17 @@ type hoverLinks struct {
 	always, rules, notGenerated widget.Clickable
 }
 
+func (u *ShipView) scoreUnderKeys(gtx layout.Context, tip, pointer *kit.Tooltip, path string, sc review.Score, mark core.MarkState, row layout.Widget) layout.Dimensions {
+	dims := u.KeyRowArea(gtx, tip, u.Modal() == "", row)
+	if !tip.RingShowing(gtx.Now) || pointer.Showing(gtx.Now) || u.Modal() != "" {
+		return dims
+	}
+	u.TooltipBox(gtx, "tooltip:score:"+path, dims.Size, kit.TipRight, 320, func(gtx layout.Context) layout.Dimensions {
+		return u.scoreTooltip(gtx, path, sc, mark)
+	})
+	return dims
+}
+
 func (u *ShipView) scoreHover(gtx layout.Context, tip *kit.Tooltip, links *hoverLinks, path string, sc review.Score, mark core.MarkState, change func() uiview.MarkChange, w layout.Widget) layout.Dimensions {
 	if links.always.Clicked(gtx) {
 		u.AlwaysReview(path)
@@ -1624,7 +1658,10 @@ func (u *ShipView) scoreHover(gtx layout.Context, tip *kit.Tooltip, links *hover
 }
 
 func (u *ShipView) importanceBar(gtx layout.Context, sc review.Score) layout.Dimensions {
-	lit := max(min(5, (sc.Points+1)/2), sc.Mark.Level.Cells())
+	lit, show := BarCells(sc)
+	if !show {
+		return layout.Dimensions{}
+	}
 	colour := theme.TextDim
 	if sc.Tier == review.TierFirst {
 		colour = theme.Accent
@@ -1640,7 +1677,53 @@ func (u *ShipView) importanceBar(gtx layout.Context, sc review.Score) layout.Dim
 	return layout.Dimensions{Size: image.Pt(5*w+4*gap, h)}
 }
 
+func (u *ShipView) rankedTooltip(gtx layout.Context, title string, sc review.Score, lines []string, mark core.MarkState) layout.Dimensions {
+	small := func(c kit.Colour, text string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, c, text)
+			l.MaxLines = 0
+			return l.Layout(gtx)
+		})
+	}
+	children := []layout.FlexChild{
+		layout.Rigid(u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout),
+		kit.Vspace(2),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					px := gtx.Dp(theme.DotSmall)
+					kit.FillRoundRect(gtx, image.Pt(px, px), kindColour(sc.Kind), px/2)
+					return layout.Dimensions{Size: image.Pt(px, px)}
+				}),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, kindText(sc.Kind)).Layout),
+			)
+		}),
+		kit.Vspace(theme.PadSmall),
+	}
+	for i, l := range lines {
+		c := theme.TextDim
+		if i == 0 && sc.Mark.Level.Known() {
+			c = theme.Text
+		}
+		if i > 0 {
+			children = append(children, kit.Vspace(theme.PadSmall))
+		}
+		children = append(children, small(c, l))
+	}
+	switch mark {
+	case core.Reviewed:
+		children = append(children, kit.Vspace(theme.PadSmall), small(theme.StatusColor(core.Done), "Reviewed"))
+	case core.Stale:
+		children = append(children, kit.Vspace(theme.PadSmall), small(theme.StatusColor(core.Working), "Changed since you reviewed it"))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
 func (u *ShipView) scoreTooltip(gtx layout.Context, p string, sc review.Score, mark core.MarkState) layout.Dimensions {
+	if title, lines, ok := RankedTip(p, sc); ok {
+		return u.rankedTooltip(gtx, title, sc, lines, mark)
+	}
 	title := fmt.Sprintf("%s · score %d · %s", path.Base(p), sc.Points, sc.Tier)
 	if sc.Fold != "" {
 		title = path.Base(p) + " · " + review.TierNoReview.String()
@@ -1694,9 +1777,6 @@ func (u *ShipView) scoreTooltip(gtx layout.Context, p string, sc review.Score, m
 		}
 		if len(sc.Lowered) > 0 && sc.Why != "" {
 			children = append(children, kit.Vspace(theme.PadSmall), small(theme.TextDim, sc.Why))
-		}
-		if sc.RankedBy != "" && sc.Mark.Level == "" && sc.Tier == review.TierNormal {
-			children = append(children, kit.Vspace(theme.PadSmall), small(theme.TextDim, review.NormalWords(sc.RankedBy)))
 		}
 	}
 	switch mark {
@@ -1806,13 +1886,13 @@ func (u *ShipView) Stats(added, deleted int) layout.Widget {
 				if added == 0 {
 					return layout.Dimensions{}
 				}
-				return u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Done), fmt.Sprintf("+%d", added)).Layout(gtx)
+				return u.Label(theme.FontUI, theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+Thousands(added)).Layout(gtx)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if deleted == 0 {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, fmt.Sprintf("−%d", deleted)).Layout)
+				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, "−"+Thousands(deleted)).Layout)
 			}),
 		)
 	}
@@ -1825,6 +1905,12 @@ func (u *ShipView) Chip(gtx layout.Context, c *widget.Clickable, id, label strin
 }
 
 func (u *ShipView) ChipBox(gtx layout.Context, c *widget.Clickable, id string, on bool, content func(layout.Context, color.NRGBA) layout.Dimensions) layout.Dimensions {
+	return u.Ringed(gtx, c, kit.RingPill, func(gtx layout.Context) layout.Dimensions {
+		return u.chipFace(gtx, c, id, on, content)
+	})
+}
+
+func (u *ShipView) chipFace(gtx layout.Context, c *widget.Clickable, id string, on bool, content func(layout.Context, color.NRGBA) layout.Dimensions) layout.Dimensions {
 	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(on).Add(gtx.Ops)
 		colour := theme.TextDim
@@ -1833,15 +1919,7 @@ func (u *ShipView) ChipBox(gtx layout.Context, c *widget.Clickable, id string, o
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				switch held := u.Held(c, id); {
-				case on:
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(10))
-				default:
-					if held || c.Hovered() {
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), gtx.Dp(10))
-					}
-					u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, gtx.Dp(10))
-				}
+				kit.ChipFace(gtx, gtx.Constraints.Min, on, c.Hovered(), u.Held(c, id))
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -1885,16 +1963,41 @@ func (u *ShipView) tickStepRow(card core.ApprovalCard, r changeRow, on bool) {
 	u.Sink().Push(cmd)
 }
 
+func (v *CommitView) messageBox(u *ShipView, gtx layout.Context, content layout.Widget) layout.Dimensions {
+	edge := theme.BorderLight
+	if gtx.Source.Focused(&v.Message) {
+		edge = theme.Accent
+	}
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			u.AreaFace(gtx, gtx.Constraints.Min, edge)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(theme.Pad).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				return content(gtx)
+			})
+		},
+	)
+}
+
 func (v *CommitView) form(u *ShipView, wt core.Worktree, ch gitdiff.Changes) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		committing := wt.Changes.Committing()
 		if v.commit.Clicked(gtx) {
-			u.CountAction(keymap.CommitNow, analytics.Click)
+			u.ShareClick(keymap.CommitNow)
 			v.request(u, wt, ch, false)
 		}
 		if v.commitPush.Clicked(gtx) {
-			u.CountAction(keymap.CommitAndPush, analytics.Click)
+			u.ShareClick(keymap.CommitAndPush)
 			v.request(u, wt, ch, true)
+		}
+		if v.push.Clicked(gtx) {
+			if why, _, _ := v.pushState(u, wt, ch); why == "" {
+				u.ShareClick(keymap.Push)
+				u.Sink().Push(core.RequestPush{WorktreeID: wt.ID})
+			}
 		}
 		v.handleRun(u, gtx, wt)
 		v.Message.ReadOnly = committing
@@ -1971,7 +2074,7 @@ func (v *CommitView) form(u *ShipView, wt core.Worktree, ch gitdiff.Changes) lay
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.Y = gtx.Dp(120)
 					gtx.Constraints.Max.Y = gtx.Dp(120)
-					return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					return v.messageBox(u, gtx, func(gtx layout.Context) layout.Dimensions {
 						return layout.UniformInset(theme.PadSmall+2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min = gtx.Constraints.Max
 							if v.FocusMessage {
@@ -2307,14 +2410,73 @@ func (v *CommitView) selectedRow(wt core.Worktree) (int, bool) {
 	return 0, false
 }
 
-func (u *ShipView) NavigateCommit(e key.Event) bool {
+const CommitList = "commit"
+
+func (v *CommitView) rowButton(u *ShipView, st *changeRowState, c *widget.Clickable, name string) {
+	if v.Ship != nil {
+		return
+	}
+	u.ListRowButton(CommitList, c, name, st.cursor)
+}
+
+func (v *CommitView) parentRow(i int) (int, bool) {
+	for j := i - 1; j >= 0; j-- {
+		if v.Rows[j].depth < v.Rows[i].depth {
+			return j, true
+		}
+	}
+	return 0, false
+}
+
+func (v *CommitView) goFrom(u *ShipView, wt core.Worktree, cur int, has bool, step int, shift bool) {
+	owner := string(wt.ID)
+	next := cur + step
+	if !has {
+		next = 0
+		if step < 0 {
+			next = len(v.Rows) - 1
+		}
+	}
+	next = min(max(next, 0), len(v.Rows)-1)
+	r := v.Rows[next]
+	if shift {
+		lead := ""
+		if has {
+			lead = v.Rows[cur].Id
+		}
+		v.Sel.Extend(owner, lead, v.rowIDs(), r.Id)
+	} else {
+		v.Sel.Reset(owner, r.Id)
+	}
+	if r.Kind == RowFile {
+		u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: r.Path, Open: !u.State().Settings.ChangesPreviewOff, Browse: true})
+	} else {
+		u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: r.Id})
+	}
+	v.List.List.ScrollTo(next)
+}
+
+func (u *ShipView) StepCommit(step int) bool {
 	wt, ok := u.DockWorktree()
 	if !ok || len(u.Commit.Rows) == 0 {
 		return false
 	}
 	v := &u.Commit
 	cur, has := v.selectedRow(wt)
-	preview := !u.State().Settings.ChangesPreviewOff
+	if has && (step < 0 && cur == 0 || step > 0 && cur == len(v.Rows)-1) {
+		return true
+	}
+	v.goFrom(u, wt, cur, has, step, false)
+	return true
+}
+
+func (u *ShipView) NavigateCommit(e key.Event, buttons bool) bool {
+	wt, ok := u.DockWorktree()
+	if !ok || len(u.Commit.Rows) == 0 {
+		return false
+	}
+	v := &u.Commit
+	cur, has := v.selectedRow(wt)
 	owner := string(wt.ID)
 	if e.Name == "A" && e.Modifiers.Contain(keymap.Shortcut()) {
 		v.Sel.All(owner, v.rowIDs())
@@ -2324,42 +2486,33 @@ func (u *ShipView) NavigateCommit(e key.Event) bool {
 	if !shift && e.Modifiers != 0 {
 		return false
 	}
-	move := func(step int) {
-		next := cur + step
-		if !has {
-			next = 0
-			if step < 0 {
-				next = len(v.Rows) - 1
-			}
-		}
-		next = min(max(next, 0), len(v.Rows)-1)
-		r := v.Rows[next]
-		if shift {
-			lead := ""
-			if has {
-				lead = v.Rows[cur].Id
-			}
-			v.Sel.Extend(owner, lead, v.rowIDs(), r.Id)
-		} else {
-			v.Sel.Reset(owner, r.Id)
-		}
-		if r.Kind == RowFile {
-			u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: r.Path, Open: preview, Browse: true})
-		} else {
-			u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: r.Id})
-		}
-		v.List.List.ScrollTo(next)
-	}
+	move := func(step int) { v.goFrom(u, wt, cur, has, step, shift) }
 	switch e.Name {
 	case key.NameUpArrow:
 		move(-1)
 	case key.NameDownArrow:
 		move(1)
 	case key.NameLeftArrow, key.NameRightArrow:
-		if shift || !has || v.Rows[cur].Kind == RowFile {
+		if shift || !has {
 			return false
 		}
-		v.foldRow(wt.ID, v.Rows[cur], e.Name == key.NameLeftArrow)
+		r := v.Rows[cur]
+		group := r.Kind != RowFile && r.Kind != rowMore
+		switch {
+		case e.Name == key.NameRightArrow && group && r.folded, e.Name == key.NameRightArrow && r.Kind == rowMore:
+			v.foldRow(wt.ID, r, false)
+		case e.Name == key.NameRightArrow:
+			return buttons && u.EnterRowButtons(CommitList)
+		case group && !r.folded:
+			v.foldRow(wt.ID, r, true)
+		default:
+			up, ok := v.parentRow(cur)
+			if !ok {
+				return false
+			}
+			cur = up - 1
+			move(1)
+		}
 	case key.NameReturn:
 		if !has {
 			return false
@@ -2480,23 +2633,23 @@ func (u *ShipView) StepFile(step int) {
 
 func (v *CommitView) fileToolsInput(u *ShipView, gtx layout.Context, ft *FileTools, at fileToolsAt) {
 	if ft.refresh.Clicked(gtx) && at.ok && !at.step {
-		u.CountAction(keymap.RefreshChanges, analytics.Click)
+		u.ShareClick(keymap.RefreshChanges)
 		u.Sink().Push(core.RefreshChanges{WorktreeID: at.wt.ID})
 	}
 	if ft.rollback.Clicked(gtx) && at.ok && !at.step {
-		u.CountAction(keymap.RollbackSelected, analytics.Click)
+		u.ShareClick(keymap.RollbackSelected)
 		u.RollbackSelected(at.wt)
 	}
 	if ft.expandAll.Clicked(gtx) && at.ok {
-		u.CountAction(keymap.ExpandAll, analytics.Click)
+		u.ShareClick(keymap.ExpandAll)
 		at.fold(false)
 	}
 	if ft.collapseAll.Clicked(gtx) && at.ok {
-		u.CountAction(keymap.CollapseAll, analytics.Click)
+		u.ShareClick(keymap.CollapseAll)
 		at.fold(true)
 	}
 	if ft.search.Clicked(gtx) && at.ok && at.filter != nil {
-		u.CountAction(keymap.FilterFiles, analytics.Click)
+		u.ShareClick(keymap.FilterFiles)
 		if !at.step {
 			u.SetFocusArea(uiview.AreaCommit)
 			u.SetLastToolWindow(uiview.TwCommit)

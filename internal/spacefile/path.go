@@ -163,7 +163,7 @@ func SetValue(fsys files.FS, root string, l Layer, path, text string) error {
 	file := filepath.Join(root, rel)
 	b, err := fsys.ReadFile(file)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return &Error{Path: rel, Msg: err.Error()}
+		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	exists := err == nil
 	src := string(b)
@@ -185,13 +185,13 @@ func SetValue(fsys files.FS, root string, l Layer, path, text string) error {
 		return &Error{Path: rel, Msg: "can't edit " + path + " automatically; change it in the file"}
 	}
 	if err := fsys.MkdirAll(filepath.Join(root, Dir), 0o755); err != nil {
-		return &Error{Path: Dir, Msg: err.Error()}
+		return &Error{Path: Dir, Msg: err.Error(), Err: err}
 	}
 	if err := EnsureGitignore(fsys, root); err != nil {
 		return err
 	}
 	if err := WriteAtomic(fsys, file, []byte(out)); err != nil {
-		return &Error{Path: rel, Msg: err.Error()}
+		return &Error{Path: rel, Msg: err.Error(), Err: err}
 	}
 	return nil
 }
@@ -293,8 +293,9 @@ func keyText(key string) string {
 
 var KeyPaths = []string{
 	"agent.command", "agent.dir", "agent.effort", "run", "account", "accounts.*",
+	"icon", "colour",
 	"sandbox.runs-in", "sandbox.network", "sandbox.except", "sandbox.ports",
-	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.main-checkout", "sandbox.worktrees",
+	"sandbox.docker", "sandbox.allow-sudo", "sandbox.git", "sandbox.worktrees",
 	"sandbox.home", "sandbox.skills", "sandbox.tools", "sandbox.other-spaces.*",
 	"sandbox.image.dockerfile", "sandbox.image.context", "sandbox.image.tag",
 	"sandbox.image.user", "sandbox.image.own-claude", "sandbox.image.args.*",
@@ -309,7 +310,7 @@ var KeyPaths = []string{
 	"mcp.servers.*.not-marked", "mcp.servers.*.destructive", "mcp.servers.*.tools.*",
 	"worktree.path", "worktree.on-create", "worktree.on-remove",
 	"review.disabled", "review.patterns", "review.rules.*",
-	"tools.*", "packages",
+	"tools.*", "tool-updates.*", "packages",
 }
 
 func MatchPath(pattern, path string) bool {

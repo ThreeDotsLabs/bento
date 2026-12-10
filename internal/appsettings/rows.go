@@ -64,6 +64,7 @@ var everySpace = []string{
 	"review.rules.", "review.signals.", "review.channels",
 	"worktrees.fetch_main", "worktrees.merge_prompt", "worktrees.rebase_prompt",
 	"sandboxing.",
+	"remote_environments.never_send_keys.",
 	"github.viewed_sync",
 	"usage.budget", "usage.rules.", "usage.while",
 	"analytics.ask_not_to_track",

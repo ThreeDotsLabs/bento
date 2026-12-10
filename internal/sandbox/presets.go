@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 )
 
 const (
@@ -32,7 +33,10 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 		return nil
 	}
 	var out []Loosening
-	if sb.Docker == core.DockerSocket && sb.Type != core.SandboxVM {
+	switch {
+	case sb.Docker == core.DockerSocket && sb.Type == core.SandboxVM:
+		out = append(out, Loosening{Line: "VM's Docker: everything the VM holds, past the git and .bento rules", Short: "VM's Docker", Opt: OptDocker, Grant: core.GrantSocket, Value: "vm"})
+	case sb.Docker == core.DockerSocket:
 		out = append(out, Loosening{Line: "Docker socket: any folder on your Mac", Short: "Docker socket", Opt: OptDocker, Grant: core.GrantSocket, Value: "socket"})
 	}
 	if sb.Type == core.SandboxDocker && sb.AllowSudo {
@@ -45,9 +49,6 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	}
 	if sb.Git == core.GitCommit {
 		out = append(out, Loosening{Line: "Git: can commit", Short: "Git can commit", Opt: OptGit})
-		if sb.Type.Containers() && sb.MainCheckout == core.MainCheckoutAllowed {
-			out = append(out, Loosening{Line: "Git: writes in the main checkout without asking", Short: "Main checkout git writable", Opt: OptGit, Grant: core.GrantMainCheckout, Value: string(core.MainCheckoutAllowed)})
-		}
 	}
 	switch sb.Worktrees {
 	case core.WorktreesRead:
@@ -90,6 +91,9 @@ func Loosenings(sb core.Sandbox, image string) []Loosening {
 	}
 	for _, cmd := range Commands(sb) {
 		out = append(out, Loosening{Line: "Runs on your Mac: " + firstLine(cmd), Short: "Commands on your Mac", Opt: commandOpt(sb, cmd), Grant: core.GrantCommand, Value: cmd})
+	}
+	for i := range out {
+		out[i].Line, out[i].Short = oswords.Say(out[i].Line), oswords.Say(out[i].Short)
 	}
 	return out
 }

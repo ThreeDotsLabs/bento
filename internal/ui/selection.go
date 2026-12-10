@@ -110,7 +110,9 @@ func (u *UI) HeaderEye(gtx layout.Context, c *widget.Clickable, id string, state
 	case state == uiview.MarksSome || hovered:
 		colour = theme.TextDim
 	}
-	return c.Layout(gtx, kit.Labelled(id+state.Suffix(), func(gtx layout.Context) layout.Dimensions {
-		return kit.SmallIconColour(gtx, u.icons.Eye, theme.IconInline, colour)
-	}))
+	return u.Ringed(gtx, c, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, kit.Labelled(id+state.Suffix(), func(gtx layout.Context) layout.Dimensions {
+			return kit.SmallIconColour(gtx, u.icons.Eye, theme.IconInline, colour)
+		}))
+	})
 }

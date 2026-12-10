@@ -1,8 +1,12 @@
 package ui
 
 import (
+	"image/color"
+	"time"
+
 	"gioui.org/layout"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -21,8 +25,43 @@ func (u *UI) ActionOn(act keymap.Action) bool {
 		return u.state.While != nil
 	case keymap.DismissAllNotifications:
 		return len(u.ShownPings()) > 0
+	case keymap.HideChangedLines:
+		return u.state.Settings.ChangedLinesShown
+	case keymap.ShowChangedLines:
+		return !u.state.Settings.ChangedLinesShown
+	case keymap.EngineStart, keymap.EngineDontStart, keymap.EngineOpen, keymap.EngineInterruptAll, keymap.EngineRestart, keymap.RemEnvTryAgain:
+		_, ok := engineActionCmd(u.state, act, time.Now())
+		return ok
+	case keymap.RemoveRemEnv:
+		_, ok := u.activeRemEnv()
+		return ok
+	case keymap.ChangeRemEnvFolder:
+		h, ok := u.activeRemEnv()
+		return ok && (remEnvFolderGrey(h) == "" || u.remEnvAwayWhy(h) != "")
+	case keymap.UpdateRemEnv:
+		h, ok := u.activeRemEnv()
+		return ok && u.remEnvUpdateDue(h)
+	case keymap.UpdateRemEnvs:
+		return len(u.remEnvsDue()) > 0
+	case keymap.RemoveRemEnvServer, keymap.ShowRemEnvConversations:
+		h, ok := u.activeRemEnv()
+		return ok && h.Revision != 0
 	}
 	return true
+}
+
+func (u *UI) ActionWhy(act keymap.Action) string {
+	switch act {
+	case keymap.RemoveRemEnvServer:
+		if h, ok := u.activeRemEnv(); ok {
+			return u.remEnvServerWhy(h)
+		}
+	case keymap.UpdateRemEnv, keymap.ChangeRemEnvFolder:
+		if h, ok := u.activeRemEnv(); ok {
+			return u.remEnvAwayWhy(h)
+		}
+	}
+	return ""
 }
 
 func (u *UI) SandboxTypeOffered(t, keep core.SandboxType) bool {
@@ -49,34 +88,78 @@ func sandboxBetaWord(t core.SandboxType) string {
 
 func (u *UI) BetaMark(gtx layout.Context, f core.BetaFeature) layout.Dimensions {
 	id := betaLabel(f)
-	return kit.AreaWith(gtx, u.Tag(id), id, func(gtx layout.Context) layout.Dimensions {
-		h := gtx.Dp(betaMarkHeight)
-		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-		gtx.Constraints.Min.X = 0
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				r := gtx.Dp(theme.Radius)
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.BetaFill, r)
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BetaEdge, r)
-				return layout.Dimensions{Size: gtx.Constraints.Min}
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 4, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.Y = 0
-							return flaskGlyph.layout(gtx, gtx.Dp(10), theme.BetaInk)
-						}),
-						kit.Hspace(3),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.Y = 0
-							return u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.BetaInk, "Beta").Layout(gtx)
-						}),
-					)
-				})
-			},
-		)
+	t := u.Tip("tooltip:" + id)
+	mark, c := u.betaFeedback(f)
+	open := func() {
+		u.OpenShareFeedback(core.FeedbackPlace{From: core.FeedbackFromBeta}, func(facts *core.FeedbackFacts) { facts.Feature = f.Name() })
+	}
+	if mark.Clicked(gtx) {
+		open()
+	}
+	dims := u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
+		return u.Ringed(gtx, mark, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+			return mark.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.betaMarkFace(gtx, id) })
+		})
 	})
+	if t.Showing(gtx.Now) {
+		if c.Clicked(gtx) {
+			open()
+		}
+		u.StickyTooltipBox(gtx, t, "tooltip:"+id, dims.Size, kit.TipBelow, 320, func(gtx layout.Context) layout.Dimensions {
+			return uiview.FlowRow(gtx, 4, 2,
+				u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Beta. Tell us how it works for you:").Layout,
+				func(gtx layout.Context) layout.Dimensions { return u.Link(gtx, c, id+":feedback", "Share Feedback…") })
+		})
+	}
+	return dims
+}
+
+func (u *UI) betaFeedback(f core.BetaFeature) (mark, link *widget.Clickable) {
+	if u.fbBeta == nil {
+		u.fbBeta = map[core.BetaFeature]*[2]widget.Clickable{}
+	}
+	c := u.fbBeta[f]
+	if c == nil {
+		c = &[2]widget.Clickable{}
+		u.fbBeta[f] = c
+	}
+	return &c[0], &c[1]
+}
+
+func (u *UI) BetaMarkPlain(gtx layout.Context, f core.BetaFeature, ink color.NRGBA) layout.Dimensions {
+	id := betaLabel(f)
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions { return u.betaMarkPill(gtx, ink) })(gtx)
+}
+
+func (u *UI) betaMarkFace(gtx layout.Context, id string) layout.Dimensions {
+	return kit.AreaWith(gtx, u.Tag(id), id, func(gtx layout.Context) layout.Dimensions { return u.betaMarkPill(gtx, theme.BetaInk) })
+}
+
+func (u *UI) betaMarkPill(gtx layout.Context, ink color.NRGBA) layout.Dimensions {
+	h := gtx.Dp(betaMarkHeight)
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	gtx.Constraints.Min.X = 0
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			kit.TagFace(gtx, gtx.Constraints.Min, ink)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: 4, Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = 0
+						return flaskGlyph.layout(gtx, gtx.Dp(10), ink)
+					}),
+					kit.Hspace(3),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = 0
+						return u.Label(theme.FontUIBold, theme.TextSizeSmall, ink, "Beta").Layout(gtx)
+					}),
+				)
+			})
+		},
+	)
 }
 
 const betaMarkHeight unit.Dp = 16
@@ -98,7 +181,8 @@ func (u *UI) BetaMarkWidth(gtx layout.Context) int {
 }
 
 func betaAbout(f core.BetaFeature) string {
-	if f == core.BetaPrivateVM {
+	switch f {
+	case core.BetaPrivateVM:
 		return "A space's agents in a virtual machine of its own, with its own Docker. Off, new spaces and sandbox pickers no longer offer it; a space already in one keeps it."
 	}
 	return ""
@@ -123,7 +207,8 @@ func (u *UI) BetaRows(b *settingsview.PageRows) {
 }
 
 func betaLine(f core.BetaFeature) string {
-	if f == core.BetaPrivateVM {
+	switch f {
+	case core.BetaPrivateVM:
 		return "A space's agents in a virtual machine of its own, with its own Docker."
 	}
 	return ""

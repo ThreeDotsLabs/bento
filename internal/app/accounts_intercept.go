@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
 	"github.com/ThreeDotsLabs/bento/internal/osdirs"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const stallAfter = 90 * time.Second
@@ -24,6 +25,7 @@ type apiSaid struct {
 	counts map[core.ID]core.APIDay
 	tokens map[tokensOf]core.Tokens
 	unread map[tokensOf]int
+	billed map[tokensOf]bool
 	posted bool
 }
 
@@ -44,7 +46,19 @@ func (a *App) countRequest(acc, pane core.ID, model string, add core.APIDay, unr
 	c.Output += add.Output
 	c.CacheRead += add.CacheRead
 	c.CacheWrite += add.CacheWrite
+	c.Cost += add.Cost
+	for _, h := range add.RemEnvs {
+		if !slices.Contains(c.RemEnvs, h) {
+			c.RemEnvs = append(c.RemEnvs, h)
+		}
+	}
 	a.said.counts[acc] = c
+	if add.Cost > 0 {
+		if a.said.billed == nil {
+			a.said.billed = map[tokensOf]bool{}
+		}
+		a.said.billed[tokensOf{account: acc, pane: pane, model: model}] = true
+	}
 	if used := (core.Tokens{Input: add.Input, Output: add.Output, CacheRead: add.CacheRead, CacheWrite: add.CacheWrite}); used != (core.Tokens{}) {
 		if a.said.tokens == nil {
 			a.said.tokens = map[tokensOf]core.Tokens{}
@@ -72,8 +86,8 @@ func (a *App) countRequest(acc, pane core.ID, model string, add core.APIDay, unr
 
 func (a *App) takeCounts() {
 	a.said.mu.Lock()
-	counts, tokens, unread := a.said.counts, a.said.tokens, a.said.unread
-	a.said.counts, a.said.tokens, a.said.unread, a.said.posted = nil, nil, nil, false
+	counts, tokens, unread, billed := a.said.counts, a.said.tokens, a.said.unread, a.said.billed
+	a.said.counts, a.said.tokens, a.said.unread, a.said.billed, a.said.posted = nil, nil, nil, nil, false
 	a.said.mu.Unlock()
 	at := a.clock()
 	for acc, c := range counts {
@@ -88,11 +102,16 @@ func (a *App) takeCounts() {
 			whose = append(whose, of)
 		}
 	}
+	for of := range billed {
+		if _, counted := tokens[of]; !counted && unread[of] == 0 {
+			whose = append(whose, of)
+		}
+	}
 	slices.SortFunc(whose, func(x, y tokensOf) int {
 		return cmp.Or(cmp.Compare(x.account, y.account), cmp.Compare(x.pane, y.pane), cmp.Compare(x.model, y.model))
 	})
 	for _, of := range whose {
-		a.apply(at, core.CountAgentTokens{PaneID: of.pane, AccountID: of.account, Model: of.model, Tokens: tokens[of], Unread: unread[of], At: at})
+		a.apply(at, core.CountAgentTokens{PaneID: of.pane, AccountID: of.account, Model: of.model, Tokens: tokens[of], Unread: unread[of], Billed: billed[of], At: at})
 	}
 }
 
@@ -123,9 +142,25 @@ type answerWatch struct {
 	stalled     bool
 	ended       bool
 	passed      bool
+	limitsOnly  bool
+	org         string
 }
 
 func (a *App) watchAnswer(pane core.ID, acc core.Account, req *http.Request, path string) *answerWatch {
+	w := a.newWatch(pane, acc, req, path)
+	if modelAnswerPath(path) {
+		w.stall = time.AfterFunc(a.stallAfter(), w.stalledNow)
+	}
+	return w
+}
+
+func (a *App) watchLimits(pane core.ID, acc core.Account, req *http.Request, path string) *answerWatch {
+	w := a.newWatch(pane, acc, req, path)
+	w.limitsOnly = true
+	return w
+}
+
+func (a *App) newWatch(pane core.ID, acc core.Account, req *http.Request, path string) *answerWatch {
 	provider := intercept.For(acc.Agent)
 	if a.Accounts.Intercept != nil {
 		provider = a.Accounts.Intercept(acc.Agent)
@@ -134,9 +169,6 @@ func (a *App) watchAnswer(pane core.ID, acc core.Account, req *http.Request, pat
 		a: a, pane: pane, acc: acc, path: path, service: a.apiService(acc),
 		tap:  intercept.Start(provider, intercept.Request{Method: req.Method, Path: path, Header: req.Header}),
 		sent: a.now(),
-	}
-	if modelAnswerPath(path) {
-		w.stall = time.AfterFunc(a.stallAfter(), w.stalledNow)
 	}
 	return w
 }
@@ -157,6 +189,7 @@ func (a *App) apiService(acc core.Account) string {
 func (w *answerWatch) head(status int, h http.Header) {
 	w.first = time.Now()
 	w.moved()
+	w.org = h.Get("anthropic-organization-id")
 	w.tap.Head(status, h)
 }
 
@@ -212,21 +245,28 @@ func (w *answerWatch) stalledNow() {
 
 func (w *answerWatch) unreachable(err error) {
 	w.stop()
-	if modelAnswerPath(w.path) {
-		w.a.tellTrouble(w.pane, core.APITrouble{Kind: core.TroubleUnreachable, Service: w.service, Line: err.Error(), At: w.a.clock()})
+	if modelAnswerPath(w.path) && !w.limitsOnly {
+		w.a.tellTrouble(w.pane, core.APITrouble{Kind: core.TroubleUnreachable, Service: w.service, Line: said.Of(err), At: w.a.clock()})
 		w.a.countRequest(w.acc.ID, w.pane, "", core.APIDay{Requests: 1, Failed: 1}, false)
 	}
-	w.log(intercept.Report{Trouble: core.APITrouble{Kind: core.TroubleUnreachable, Line: err.Error()}}, false)
+	w.log(intercept.Report{Trouble: core.APITrouble{Kind: core.TroubleUnreachable, Line: said.Of(err)}}, false)
 }
 
 func (w *answerWatch) end(err error) {
 	w.stop()
 	r := w.tap.End(err)
 	w.passOn(r.ID)
-	if len(r.Limits) > 0 && w.acc.ID != core.TerminalAccountID(core.AgentClaude) {
+	if len(r.Limits) > 0 {
 		at := w.a.clock()
-		account, limits := w.acc.ID, r.Limits
-		w.a.postIfRoom(func() { w.a.apply(at, core.ReportAccountUsage{AccountID: account, Limits: limits, At: at}) })
+		account, limits, pane := w.acc.ID, r.Limits, w.pane
+		w.a.postIfRoom(func() {
+			if w.a.limitsCount(account, pane) {
+				w.a.apply(at, core.ReportAccountUsage{AccountID: account, Limits: limits, At: at})
+			}
+		})
+	}
+	if w.limitsOnly {
+		return
 	}
 	left := errors.Is(err, intercept.ErrAgentLeft)
 	switch {
@@ -242,14 +282,18 @@ func (w *answerWatch) end(err error) {
 		}
 		w.a.tellTrouble(w.pane, t)
 		if t.Kind == core.TroubleKey && w.pane != core.CallerConcierge {
-			w.a.accountKeyRefused(w.acc, w.pane)
+			w.a.planKeyRefused(w.acc, w.pane)
 		}
 	case r.Complete:
 		w.a.tellTrouble(w.pane, core.APITrouble{})
 		w.a.keyWorks(w.acc)
+		if w.org != "" {
+			pane, org := w.pane, w.org
+			w.a.postIfRoom(func() { w.a.planAnswered(pane, org) })
+		}
 	}
 	if modelAnswerPath(w.path) {
-		add := core.APIDay{Requests: 1, Input: r.Usage.Input, Output: r.Usage.Output, CacheRead: r.Usage.CacheRead, CacheWrite: r.Usage.CacheWrite}
+		add := core.APIDay{Requests: 1, Input: r.Usage.Input, Output: r.Usage.Output, CacheRead: r.Usage.CacheRead, CacheWrite: r.Usage.CacheWrite, Cost: r.Usage.Cost}
 		if !left && !r.Trouble.None() {
 			add.Failed = 1
 		}
@@ -267,7 +311,7 @@ func (w *answerWatch) end(err error) {
 					w.a.conc.metrics.APIDuration += elapsed
 					return
 				}
-				s := w.a.sessions[w.pane]
+				s := w.a.sessions.get(w.pane)
 				if s == nil || s.started.After(w.sent) {
 					return
 				}
@@ -279,7 +323,7 @@ func (w *answerWatch) end(err error) {
 				if r.Model != "" {
 					model = r.Model
 				}
-				w.a.apply(w.a.clock(), core.AgentSetInfo{AgentID: ag.ID, Model: model, ContextUsed: ag.ContextUsed, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration + elapsed})
+				w.a.apply(w.a.clock(), core.AgentSetInfo{AgentID: ag.ID, Model: model, Effort: ag.Effort, ContextUsed: ag.ContextUsed, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration + elapsed})
 			})
 		}
 	}

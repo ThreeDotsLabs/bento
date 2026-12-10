@@ -8,7 +8,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -18,9 +17,10 @@ import (
 )
 
 type PushedPage struct {
-	main, review, close widget.Clickable
-	rows                map[string]*widget.Clickable
-	list                widget.List
+	review      widget.Clickable
+	main, close kit.ActionClick
+	rows        map[string]*widget.Clickable
+	list        widget.List
 }
 
 const pushedListRows = 8
@@ -101,7 +101,7 @@ func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Workt
 		case pushedToPR:
 			u.Sink().Push(core.ShowPushedPR{TabID: tab.ID, Number: pr.Number, Title: pr.Title})
 		case pushedNoPR:
-			u.CountAction(keymap.CreatePullRequest, analytics.Click)
+			u.ShareClick(keymap.CreatePullRequest)
 			u.OpenCreatePR(wt)
 		case pushedToBase:
 			u.reviewPushed(wt.ID, pushed.Upstream, pushed.Scope())
@@ -111,7 +111,7 @@ func (u *ShipView) pushedClicks(gtx layout.Context, p *PushedPage, wt core.Workt
 		u.reviewPushed(wt.ID, "", core.CommitScope{})
 	}
 	if p.close.Clicked(gtx) {
-		u.CountAction(keymap.CloseTab, analytics.Click)
+		u.ShareClick(keymap.CloseTab)
 		u.Sink().Push(core.CloseTab{ID: tab.ID})
 	}
 	for _, c := range pushed.Commits {
@@ -275,7 +275,7 @@ func (u *ShipView) pushedActions(gtx layout.Context, p *PushedPage, next pushedN
 		label, id = "Show Pushed Changes", "btn:pushed-changes"
 	}
 	main := func(gtx layout.Context) layout.Dimensions {
-		return u.ButtonWith(gtx, &p.main, id, kit.ButtonPrimary, kit.ButtonRegular, u.ButtonLabel(kit.ButtonRegular, label))
+		return u.ButtonWith(gtx, u.For(&p.main, act), id, kit.ButtonPrimary, kit.ButtonRegular, u.ButtonLabel(kit.ButtonRegular, label))
 	}
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		if act == "" {
@@ -290,7 +290,7 @@ func (u *ShipView) pushedActions(gtx layout.Context, p *PushedPage, next pushedN
 	}
 	children = append(children, kit.Hspace(theme.Pad*2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.ActionTip(gtx, "pushed:close", "Close Tab", keymap.CloseTab, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-			return u.LinkSized(gtx, &p.close, "pushed:close", "Close Tab", theme.TextSize)
+			return u.LinkSized(gtx, u.For(&p.close, keymap.CloseTab), "pushed:close", "Close Tab", theme.TextSize)
 		})
 	}))
 	if hint := u.Hint(keymap.CloseTab); hint != "" {

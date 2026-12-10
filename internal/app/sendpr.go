@@ -18,7 +18,7 @@ import (
 const sendPRTool = "send_pull_request"
 
 func (a *App) agentExited(ag core.Agent) bool {
-	s, ok := a.sessions[ag.PaneID]
+	s, ok := a.sessions.lookup(ag.PaneID)
 	if ok && s.exited {
 		return true
 	}
@@ -299,7 +299,7 @@ func prSendWords(it core.ApprovalItem) string {
 
 func (a *App) prSendCommands(it core.ApprovalItem, now time.Time) []core.Command {
 	agent := core.ID(it.Param("agent"))
-	q := core.QueuePrompt{AgentID: agent, Text: it.Param("text"), At: now, Now: it.Param(core.ParamPRSendWhen) == "now"}
+	q := core.QueuePrompt{AgentID: agent, Text: it.Param("text"), At: now, Now: it.Param(core.ParamPRSendWhen) == "now", ByOthers: true}
 	wt := core.ID(it.Param(core.ParamPRSendWorktree))
 	need, ok := a.State.PRNeedAsIs(wt)
 	if !ok || strconv.Itoa(need.Number) != it.Param(core.ParamPRSendNumber) {

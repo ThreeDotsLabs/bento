@@ -132,16 +132,19 @@ func (u *ShipView) prAttachments(gtx layout.Context, f *PrForm, wt core.Worktree
 			c = &widget.Clickable{}
 			w.remove[p] = c
 		}
-		note, ink, border := sizes[p], theme.TextDim, theme.Border
+		note, ink := sizes[p], theme.TextDim
 		if errs[p] != "" {
-			note, ink, border = errs[p], theme.Danger, theme.Danger
+			note, ink = errs[p], theme.Danger
 		}
 		chips = append(chips, func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					r := image.Rectangle{Max: gtx.Constraints.Min}
-					kit.FillRoundRectAt(gtx, r, theme.Bg, gtx.Dp(theme.Radius))
-					u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, border)
+					tone := theme.Text
+					if errs[p] != "" {
+						tone = theme.Danger
+					}
+					kit.TagFace(gtx, r.Max, tone)
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
 				func(gtx layout.Context) layout.Dimensions {

@@ -72,6 +72,9 @@ func (a *App) chooseSpace(ctx context.Context, caller concierge.Caller, raw json
 		if err != nil {
 			return nil, err
 		}
+		if f.Create {
+			return nil, folderMissing(pick.Folder)
+		}
 		if !f.Git {
 			return nil, errors.New(core.NoGitWhy(pick.Folder))
 		}
@@ -317,6 +320,7 @@ func (a *App) executeUse(now time.Time, it core.ApprovalItem, done rowDone) {
 		card, _ := a.cardOfItem(it.ID)
 		a.cloneInto(now, cloneRequest{repo: it.Param(core.UseParamRepo), url: it.Param(core.UseParamURL), path: it.Param(core.UseParamPath),
 			guard: it.Param(core.UseParamGuard), pick: it.Param(core.UseParamGuardPick), unread: it.Param(core.UseParamGuardUnread),
+			site: it.PRWords().SiteName(),
 			card: card.ID, item: it.ID, lenders: it.Lenders()}, done)
 	}
 }
@@ -338,6 +342,7 @@ type cloneRun struct {
 type cloneRequest struct {
 	repo, url, path string
 	guard, pick     string
+	site            string
 	unread          string
 	card, item      core.ID
 	lenders         []string
@@ -428,13 +433,13 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 			id, aerr := a.addClonedSpace(now, path, repo, facts)
 			restore()
 			if aerr != nil {
-				a.cloneEnded(now, run, core.Notice{Title: "Cloned " + repo + ", but it is not a space", Body: aerr.Error()})
+				a.cloneEnded(now, run, core.Notice{Title: "Cloned " + repo + ", but it is not a space", Body: sentenceCap(fullStop(failWords(aerr)))})
 				done.onErr(aerr)
 				return
 			}
 			body := "Its scripts on your Mac ask the first time they would run, each with its text."
 			if factsErr != nil {
-				body += "\nNo sandbox: " + factsErr.Error()
+				body += "\n" + noSandboxWords(factsErr)
 			}
 			mine := ""
 			if read != nil && command == "" {
@@ -443,7 +448,7 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 			switch {
 			case mine != "":
 				if err := a.saveSpaceConfig(core.SpaceConfigSaveRequested{Path: path, Command: mine, CommandOnly: true}); err != nil {
-					body += "\n" + mine + " could not be written to its space.local.yml: " + err.Error()
+					body += "\n" + commandNotWritten(mine, a.State.PlaceNameOfPath(path), path, err)
 				}
 				body += "\nIts agents run " + a.State.AgentWordName(mine) + ", the " + core.NewSpaceAgentLabel + "."
 			case command == "":
@@ -452,24 +457,39 @@ func (a *App) startClone(now time.Time, req cloneRequest, done rowDone) {
 				body += "\nIts agents start with its command, as you picked: " + command
 			case command == req.guard && req.pick == core.GuardPlain:
 				if err := a.saveSpaceConfig(core.SpaceConfigSaveRequested{Path: path, Command: spaceconfig.DefaultCommand, CommandOnly: true}); err != nil {
-					body += "\nclaude could not be written to its space.local.yml: " + err.Error()
+					body += "\n" + commandNotWritten(spaceconfig.DefaultCommand, a.State.PlaceNameOfPath(path), path, err)
 				}
 				body += "\nIts agents start plain claude, as you picked."
 			default:
-				why := "bento couldn't read it before cloning"
-				switch {
-				case req.guard != "":
-					why = "its command changed since bento read it on GitHub"
-				case req.unread != "":
-					why += ": " + req.unread
-				}
-				a.apply(now, core.HoldAgentCommand{SpaceID: id, Command: command, Why: why})
+				a.apply(now, core.HoldAgentCommand{SpaceID: id, Command: command, Why: heldWhy(req)})
 				body += "\nIts files ask to start agents with: " + command + "\nIts agent waits in its tab for you to choose."
 			}
 			a.cloneEnded(now, run, core.Notice{Title: "Cloned " + repo + " to " + path, Body: body, Info: true, Until: now.Add(DoneCreateFor)})
 			done(rowResult{Out: map[string]string{"space": string(id)}, Note: clonedNote(a.Files, path, now.Sub(run.started), res)})
 		})
 	})
+}
+
+func heldWhy(req cloneRequest) string {
+	switch {
+	case req.guard != "":
+		return "its command changed since bento read it on " + cmp.Or(req.site, "GitHub")
+	case req.unread != "":
+		return core.HeldUnreadWhy(req.unread)
+	}
+	return "bento hadn't seen its command before cloning"
+}
+
+func noSandboxWords(err error) string {
+	why := failWords(err)
+	if !isGits(err) {
+		why = sentenceCap(fullStop(why))
+	}
+	return "It has no sandbox. " + why
+}
+
+func commandNotWritten(command, place, root string, err error) string {
+	return command + " could not be written to its space.local.yml. " + strings.TrimSuffix(spaceWriteWords(place, root, err), ".") + "."
 }
 
 func (a *App) cloneFailed(now time.Time, run *cloneRun, req cloneRequest, res gitdiff.CloneResult, step core.RowProgress, out string, done rowDone) {
@@ -686,43 +706,27 @@ func lowerFirstWord(s string) string {
 func cloneReason(out string, err error) (string, bool, func(*reportpb.Usage)) {
 	why, network, count := cloneReasonOf(out, err)
 	if f, ok := analytics.FailureOf(err); ok {
-		count = f.Count
+		why, count = err.Error(), f.Count
 	}
 	return why, network, count
 }
 
 func cloneReasonOf(out string, err error) (string, bool, func(*reportpb.Usage)) {
-	low := strings.ToLower(out + "\n" + err.Error())
-	switch {
-	case strings.Contains(low, "could not resolve host"):
-		return "this Mac can't reach " + hostOf(low), true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.HostNotFound++ }
-	case strings.Contains(low, "early eof"), strings.Contains(low, "hung up unexpectedly"), strings.Contains(low, "rpc failed"),
-		strings.Contains(low, "connection reset"), strings.Contains(low, "timed out"), strings.Contains(low, "ssl_read"),
-		strings.Contains(low, "unexpected disconnect"), strings.Contains(low, "network is unreachable"):
-		return "the network went away", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.Other++ }
-	case strings.Contains(low, "repository not found"), strings.Contains(low, "does not appear to be a git repository"),
-		strings.Contains(low, "not found"):
-		return "the repository isn't there, or this Mac's sign-in can't see it", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.RepositoryNotFound++ }
-	case strings.Contains(low, "permission denied"), strings.Contains(low, "authentication failed"),
-		strings.Contains(low, "could not read username"), strings.Contains(low, "could not read from remote repository"):
-		return "the remote refused this Mac's sign-in", true, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.SignInRefused++ }
-	case strings.Contains(low, "no space left on device"):
-		return "the disk is full", false, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.DiskFull++ }
+	why, kind := remoteReason(out + "\n" + err.Error())
+	count := func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.Other++ }
+	switch kind {
+	case remoteHostNotFound:
+		count = func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.HostNotFound++ }
+	case remoteRepositoryNotFound:
+		count = func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.RepositoryNotFound++ }
+	case remoteSignInRefused:
+		count = func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.SignInRefused++ }
+	case remoteDiskFull:
+		count = func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.DiskFull++ }
+	case remoteOther:
+		why = gitSaid(out, err)
 	}
-	return "git said: " + lastGitLine(out), false, func(u *reportpb.Usage) { u.NewSpace.Clone.Failed.Other++ }
-}
-
-func hostOf(low string) string {
-	_, rest, _ := strings.Cut(low, "could not resolve host")
-	rest = strings.TrimLeft(strings.TrimPrefix(rest, "name"), ": ")
-	f := strings.Fields(rest)
-	if len(f) == 0 {
-		return "the remote"
-	}
-	if host := strings.Trim(f[0], "':.,"); host != "" {
-		return host
-	}
-	return "the remote"
+	return why, kind.network(), count
 }
 
 func clonedNote(fsys files.FS, path string, took time.Duration, res gitdiff.CloneResult) string {

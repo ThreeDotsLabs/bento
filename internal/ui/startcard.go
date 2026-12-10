@@ -36,6 +36,13 @@ func (u *UI) usePicker(gtx layout.Context, card core.ApprovalCard, it core.Appro
 		}
 		u.sink.Push(core.EditApprovalItem{CardID: card.ID, ItemID: it.ID, Key: core.UseParamPick, Value: o.Pick})
 	}
+	chosen := -1
+	for i, o := range options {
+		if o.Pick == it.Param(core.UseParamPick) {
+			chosen = i
+		}
+	}
+	u.ChoicesIn(gtx, r.Picks[:len(options)], chosen, kit.ArrowChooses)
 	rows := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 4, Bottom: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Work in").Layout)
 	})}
@@ -47,9 +54,9 @@ func (u *UI) usePicker(gtx layout.Context, card core.ApprovalCard, it core.Appro
 				return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) })
+							return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.RingedDot(gtx, &r.Picks[i], on) })
 						}),
-						kit.Hspace(6),
+						kit.Hspace(kit.RingBesideGap),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							ink := theme.TextDim
 							if on {

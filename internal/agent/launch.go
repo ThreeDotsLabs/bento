@@ -14,6 +14,9 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
@@ -21,17 +24,19 @@ var ErrConversationGone = errors.New("its conversation isn't where it keeps it a
 
 type Launch struct {
 	Files              files.FS
-	PluginDir          string
+	ArgsDir            string
 	AgentKind          core.AgentKind
 	RemoteURL          string
 	RemoteEnv          []string
-	DecidePermission   func(ctx context.Context, ev Event, input json.RawMessage) (PermissionAnswer, bool)
+	DecidePermission   func(ctx context.Context, ev Event, input json.RawMessage, mayWait bool) (PermissionAnswer, bool)
 	Instructions       string
 	CodexPost          func(event string) string
 	ConfigureCodexMCP  func(context.Context, CodexEffectiveMCP) (CodexMCPSetup, error)
 	PrivateCodexHome   string
 	SourceConfigHome   string
+	SettingsTimes      string
 	ControlDir         string
+	KeepControl        bool
 	Profile            string
 	Command            string
 	SessionID          string
@@ -59,28 +64,33 @@ type Launch struct {
 	Key                AccountKey
 	AskMCP             []string
 	DenyMCP            []string
+	RepoMCP            mcp.Answers
 	CodexMCP           []string
 	CodexConfig        []string
 	CodexMCPOriginals  []string
 	UserSession        bool
 	OwnSettings        string
 	NoSettings         bool
+	MacSandbox         *MacSandboxLine
 	Restricted         bool
 	ProjectFiles       core.FilesAccess
 	NoTrack            bool
 }
 
 type AccountKey struct {
-	Ask         bool
-	KeepMinutes int
-	Variable    string
-	Proxy       bool
-	Gateway     bool
-	CAPath      string
-	Env         []string
-	Clear       []string
-	Codex       *CodexProvider
-	Opencode    []string
+	Ask            bool
+	KeepMinutes    int
+	Variable       string
+	Proxy          bool
+	SignsInItself  bool
+	Gateway        bool
+	CAPath         string
+	Env            []string
+	Clear          []string
+	Codex          *CodexProvider
+	Opencode       []string
+	OpencodeModels map[string][]string
+	Models         *core.Gateway
 }
 
 func (k AccountKey) On() bool {
@@ -88,6 +98,8 @@ func (k AccountKey) On() bool {
 }
 
 const KeyHelper = `curl -fsS -m 25 "$BENTO_HOOK_URL/key"`
+
+const preludeKey = `curl -fs -m 25 "$BENTO_HOOK_URL/key"`
 
 func (k AccountKey) TTLEnv() string {
 	ms := 0
@@ -147,7 +159,7 @@ func (k AccountKey) prelude() string {
 		b.WriteString("export " + name + "=" + shellQuote(value) + "; ")
 	}
 	if k.Variable != "" {
-		b.WriteString(k.Variable + `="$(` + KeyHelper + `)" || { echo "bento: no key for this account" >&2; exit 1; }; export ` + k.Variable + "; ")
+		b.WriteString(k.Variable + `="$(` + preludeKey + `)" || { c=$?; ` + launchnote.ShellFailed(launchnote.CauseKey, "", "c") + `; exit 1; }; export ` + k.Variable + "; ")
 	}
 	return b.String()
 }
@@ -217,7 +229,7 @@ func (l Launch) claudeArgs() []string {
 	if channel != "" && l.HookURL != "" {
 		args = append(args, ChannelArgs(channel, l.HookURL)...)
 	}
-	return append(args, PluginArgs(l.PluginDir)...)
+	return args
 }
 
 func (l Launch) Invocation(from Provenance) Invocation {
@@ -290,8 +302,7 @@ func SessionExists(fsys files.FS, sessionID string) bool {
 		}
 		dir = filepath.Join(home, ".claude")
 	}
-	matches, err := fsys.Glob(filepath.Join(dir, "projects", "*", sessionID+".jsonl"))
-	return err == nil && len(matches) > 0
+	return len(TranscriptFiles(fsys, dir, sessionID+".jsonl")) > 0
 }
 
 func ResolveClaude(fsys files.FS) string {
@@ -327,9 +338,13 @@ func (l Launch) Settings() string {
 			"hooks": []map[string]any{hookCommand(ev, postCommand(ev)+" || true")},
 		}}
 	}
+	withRewake(hooks, rewakeCommand(rewakePost))
 	report := postCommand(HookStatusLine)
 	cmd := report
 	user := l.userStatusLine()
+	if l.MacSandbox != nil {
+		user = l.MacSandbox.guard(user)
+	}
 	if own := statusLineOf(l.OwnSettings); own != "" {
 		user = own
 	}
@@ -341,8 +356,12 @@ func (l Launch) Settings() string {
 		"statusLine": map[string]any{"type": "command", "command": cmd},
 	}
 	mcpPermissions(settings, l.AskMCP, l.DenyMCP)
+	repoAnswers(settings, l.RepoMCP)
 	if l.Key.Ask {
 		settings["apiKeyHelper"] = KeyHelper
+	}
+	if l.Key.Models != nil {
+		gatewaySettings(settings, *l.Key.Models, l.Model)
 	}
 	if plainTheme(l.userTheme()) {
 		settings["theme"] = "auto"
@@ -356,19 +375,48 @@ func (l Launch) Settings() string {
 	return string(b)
 }
 
-func SandboxSettings(helper string, askKey bool, ask, deny []string) string {
+type MacSandboxLine struct {
+	Off     bool
+	Scripts []statusline.Script
+	Space   string
+}
+
+func (m MacSandboxLine) guard(cmd string) string {
+	if m.Off || cmd == "" {
+		return ""
+	}
+	if len(m.Scripts) == 0 {
+		return cmd
+	}
+	var b strings.Builder
+	b.WriteString("( ")
+	for i, s := range m.Scripts {
+		if i == 0 {
+			b.WriteString("if")
+		} else {
+			b.WriteString(" elif")
+		}
+		b.WriteString(" [ ! -r " + statusline.Quote(s.Path) + " ]; then printf '%s' " + statusline.Quote(statusline.ScriptMissing(s.Tilde, statusline.Line{Space: m.Space})) + ";")
+	}
+	b.WriteString(" else " + cmd + "\n fi )")
+	return b.String()
+}
+
+func SandboxSettings(helper string, askKey bool, ask, deny []string, repo mcp.Answers, line statusline.Line) string {
 	hooks := map[string]any{}
 	for _, ev := range HookEvents {
 		hooks[ev] = []map[string]any{{
 			"hooks": []map[string]any{hookCommand(ev, helper+" hook "+ev)},
 		}}
 	}
+	withRewake(hooks, rewakeCommand(helper+" hook "+HookRewake+" 2>/dev/null"))
 	settings := map[string]any{
 		"hooks":      hooks,
-		"statusLine": map[string]any{"type": "command", "command": helper + " statusline"},
+		"statusLine": map[string]any{"type": "command", "command": statusline.SandboxCommand(helper, line)},
 		"theme":      "auto",
 	}
 	mcpPermissions(settings, ask, deny)
+	repoAnswers(settings, repo)
 	if askKey {
 		settings["apiKeyHelper"] = helper + " key"
 	}
@@ -386,6 +434,23 @@ func hookCommand(event, command string) map[string]any {
 	return h
 }
 
+const RewakeWait = 30 * time.Second
+
+func withRewake(hooks map[string]any, command string) {
+	entry := map[string]any{"hooks": []map[string]any{{
+		"type": "command", "command": command,
+		"async": true, "asyncRewake": true, "timeout": int(RewakeWait / time.Second),
+	}}}
+	own, _ := hooks[HookSessionStart].([]map[string]any)
+	hooks[HookSessionStart] = append([]map[string]any{entry}, own...)
+}
+
+var rewakePost = `curl -sf -m 5 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + HookRewake + `" 2>/dev/null`
+
+func rewakeCommand(post string) string {
+	return `__bento_w=$(` + post + `); case "$__bento_w" in '` + RewakeMark + `'*) printf '%s\n' "${__bento_w#` + RewakeMark + `}" >&2; exit 2;; esac; exit 0`
+}
+
 func mcpPermissions(settings map[string]any, ask, deny []string) {
 	perms := map[string]any{}
 	if len(ask) > 0 {
@@ -399,21 +464,47 @@ func mcpPermissions(settings map[string]any, ask, deny []string) {
 	}
 }
 
+func repoAnswers(settings map[string]any, repo mcp.Answers) {
+	if len(repo.Enabled) > 0 {
+		settings["enabledMcpjsonServers"] = repo.Enabled
+	}
+	if len(repo.Disabled) > 0 {
+		settings["disabledMcpjsonServers"] = repo.Disabled
+	}
+}
+
 func postCommand(event string) string {
 	switch event {
 	case HookPermissionRequest:
 		return `curl -sf -m ` + strconv.Itoa(int(AskWait/time.Second)) + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null`
 	case HookUserPromptSubmit:
-		return decisionCommand(event, "decision")
+		return promptCommand()
 	case HookPreToolUse:
 		return decisionCommand(event, "permissionDecision")
+	case HookSessionStart, HookPostToolUse, HookPostToolUseFailure:
+		return decisionCommand(event, "additionalContext")
 	}
 	return `curl -s -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" >/dev/null 2>&1`
 }
 
-func decisionCommand(event, key string) string {
-	return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in *'"` + key + `"'*) printf '%s' "$__bento_out";; esac`
+func decisionCommand(event string, keys ...string) string {
+	var pattern []string
+	for _, k := range keys {
+		pattern = append(pattern, `*'"`+k+`"'*`)
+	}
+	return `__bento_out=$(curl -sf -m 2 -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `" 2>/dev/null); case "$__bento_out" in ` + strings.Join(pattern, "|") + `) printf '%s' "$__bento_out";; esac`
 }
+
+func promptCommand() string {
+	post := func(event, limit string) string {
+		return `curl -sf -m ` + limit + ` -X POST -H 'Content-Type: application/json' --data-binary @- "$BENTO_HOOK_URL/` + event + `"`
+	}
+	return `__bento_in=$(cat); __bento_out=$(printf '%s' "$__bento_in" | ` + post(HookUserPromptSubmit, "2") + ` 2>/dev/null); ` +
+		`case $? in 0|22) ;; *) (printf '%s' "$__bento_in" | ` + post(HookPromptLate, strconv.Itoa(int(lateWait/time.Second))) + ` >/dev/null 2>&1 &) </dev/null >/dev/null 2>&1;; esac; ` +
+		`case "$__bento_out" in *'"decision"'*|*'"additionalContext"'*) printf '%s' "$__bento_out";; esac`
+}
+
+const lateWait = 30 * time.Second
 
 func (l Launch) userStatusLine() string {
 	path := l.settingsPath()
@@ -539,4 +630,46 @@ func absIn(fsys files.FS, p string) string {
 		return p
 	}
 	return filepath.Join(wd, p)
+}
+
+const (
+	minCompactWindow = 100_000
+	unknownWindow    = 1_000_000
+)
+
+func gatewaySettings(settings map[string]any, g core.Gateway, start string) {
+	env := map[string]any{}
+	var options []map[string]any
+	windows := map[string]any{}
+	window := func(name string) {
+		if w := g.ContextOf(name); w >= minCompactWindow && w < unknownWindow {
+			windows[name] = map[string]any{"autoCompactWindow": w}
+		}
+	}
+	for _, s := range g.ClaudeSlots() {
+		if s.Model == "" {
+			continue
+		}
+		env[s.Var] = s.Model
+		options = append(options, map[string]any{"model": strings.ToLower(s.Name), "label": s.Name, "description": s.Model})
+		window(s.Model)
+	}
+	for _, m := range g.Models {
+		options = append(options, map[string]any{"model": m.ID, "label": m.ID})
+		window(m.ID)
+	}
+	if start != "" {
+		if w := g.ContextOf(g.Named(start)); w > 0 && w < unknownWindow {
+			env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = strconv.Itoa(w)
+		}
+	}
+	if len(env) > 0 {
+		settings["env"] = env
+	}
+	if len(options) > 0 {
+		settings["modelPicker"] = map[string]any{"options": options, "replaceBuiltInOptions": true}
+	}
+	if len(windows) > 0 {
+		settings["modelSettings"] = windows
+	}
 }

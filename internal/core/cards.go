@@ -34,8 +34,8 @@ func (s *State) CardOf(caller ID) (ApprovalCard, bool) {
 
 func (s *State) ProposalOf(caller ID) (ApprovalCard, bool) {
 	for i := len(s.Approvals) - 1; i >= 0; i-- {
-		if c := s.Approvals[i]; c.Caller == caller && !c.Apart() {
-			return c, true
+		if c := &s.Approvals[i]; c.Caller == caller && !c.Apart() {
+			return *c, true
 		}
 	}
 	return ApprovalCard{}, false
@@ -110,6 +110,9 @@ func (c ApprovalCard) Suggestions() int {
 func (c ApprovalCard) Blocked() string {
 	if c.Revising() {
 		return RevisingBlocked
+	}
+	if _, only := c.HandRows(); only {
+		return HandOnlyBlocked
 	}
 	if c.Ticked() == 0 {
 		return "nothing is ticked"
@@ -190,6 +193,8 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Restart Agent", "Restart %d Agents"
 	case KindMoveAccount:
 		one, many = "Move Agent", "Move %d Agents"
+	case KindMoveAgent:
+		one, many = "Move", "Move %d Agents"
 	case KindSetBudget:
 		one, many = "Change Budget", "Change %d Budgets"
 	case KindMergePR:
@@ -219,7 +224,7 @@ func (k ApprovalKind) Verb(n int) string {
 	case KindTool:
 		one, many = "Approve Tool", "Approve %d Tools"
 	case KindTakeBack:
-		one, many = "Take Back", "Take Back %d Grants"
+		one, many = "Revoke", "Revoke %d Grants"
 	case KindFolderRead:
 		one, many = "Allow Reading", "Allow Reading %d Folders"
 	case KindRollback:
@@ -238,6 +243,10 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Update Issue", "Update %d Issues"
 	case KindOpenIssue:
 		one, many = "Open Issue", "Open %d Issues"
+	case KindShareFeedback:
+		one, many = "Review in Share Feedback…", "Review %d in Share Feedback…"
+	case KindStarBento:
+		one, many = "Star bento", "Star bento"
 	case KindOpenTab:
 		one, many = "Open Tab", "Open %d Tabs"
 	case KindInterrupt:
@@ -250,6 +259,16 @@ func (k ApprovalKind) Verb(n int) string {
 		one, many = "Run", "Run %d Commands"
 	case KindRestore:
 		one, many = "Restore", "Restore %d"
+	case KindAddRemEnv:
+		one, many = "Add Remote Environment", "Add %d Remote Environments"
+	case KindRemoveRemEnv:
+		one, many = "Remove Remote Environment", "Remove %d Remote Environments"
+	case KindUpdateRemEnv:
+		one, many = "Update", "Update %d Remote Environments"
+	case KindSetRemEnvFolder:
+		one, many = "Change Folder", "Change %d Folders"
+	case KindRemoveRemEnvServer:
+		one, many = "Remove bento's Server", "Remove bento's Server from %d Remote Environments"
 	case kindNewSpace:
 		one, many = "Add 1 Space", "Add %d Spaces"
 	default:
@@ -381,6 +400,10 @@ func (c ApprovalCard) actionWords() []string {
 		case it.Kind == KindUseSpace:
 			if v := UseVerb(it.Param(UseParamPick)); v != "" && !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == v }) {
 				verbs = append(verbs, verb{text: v})
+			}
+		case IsCommand(it) && it.Param(RunParamDanger) != "":
+			if !slices.ContainsFunc(verbs, func(x verb) bool { return x.text == RunAnyway }) {
+				verbs = append(verbs, verb{text: RunAnyway})
 			}
 		case it.Verb != "":
 			verbs = append(verbs, verb{text: it.Verb})
@@ -860,6 +883,7 @@ func (a *applier) applyCards(cmd Command) error {
 		if card == nil {
 			return NotFoundError{"approval card", c.CardID}
 		}
+		a.s.Settings.StarAsk.Used(a.now)
 		if !card.Open() {
 			return ValidationError{"the card was already decided"}
 		}
@@ -987,7 +1011,7 @@ func (a *applier) applyCards(cmd Command) error {
 		}
 		it := &card.Items[i]
 		if c.Result == ResultRunning {
-			it.Result = ResultRunning
+			it.Result, it.Began = ResultRunning, c.At
 			a.emit(ApprovalsChanged{card.ID})
 			return nil
 		}
@@ -1000,8 +1024,8 @@ func (a *applier) applyCards(cmd Command) error {
 			fillOpenedNumber(card, *it)
 		}
 		it.FailFacts, it.NoRetry, it.RetryWhy, it.StageAgain = "", false, "", ""
-		if c.Result == ResultFailed || c.Result == ResultCancelled {
-			it.Output = strings.TrimSpace(c.Output)
+		if c.Result == ResultFailed || c.Result == ResultCancelled || IsCommand(*it) {
+			it.Output = KeepOutput(strings.TrimSpace(c.Output))
 		}
 		if c.Result == ResultFailed {
 			it.FailFacts = strings.TrimSpace(c.Facts)
@@ -1050,7 +1074,7 @@ func (a *applier) applyCards(cmd Command) error {
 		for i := range card.Items {
 			it := &card.Items[i]
 			if it.Result == ResultInterrupted {
-				it.Result = ResultRunning
+				it.Result, it.Began = ResultRunning, c.At
 				a.emit(RowStartRequested{CardID: card.ID, ItemID: it.ID, In: card.inputs(i), Reconcile: true})
 				return nil
 			}
@@ -1272,7 +1296,7 @@ func (a *applier) runNext(card *ApprovalCard, at time.Time) {
 			it.Result, it.Error = ResultNotRun, why
 			continue
 		}
-		it.Result = ResultRunning
+		it.Result, it.Began = ResultRunning, at
 		a.emit(ApprovalsChanged{card.ID})
 		a.emit(RowStartRequested{CardID: card.ID, ItemID: it.ID, In: card.inputs(i)})
 		return
@@ -1720,6 +1744,7 @@ func (a *applier) dropCardOutbox(card *ApprovalCard) {
 	if ag == nil {
 		return
 	}
+	a.dropCardNotes(ag, card.ID)
 	n := len(ag.Outbox)
 	ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool {
 		if it.CardID != card.ID {

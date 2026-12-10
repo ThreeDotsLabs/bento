@@ -8,6 +8,7 @@ import (
 	"gioui.org/io/key"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/forward"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -22,9 +23,9 @@ type AgentAt struct {
 
 var AgentGroupRows = map[string]bool{
 	"mark-agent-unread": true, "resume-agent": true, "mark-agent-idle": true,
-	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-fork": true, "agent-move-account": true, "agent-restart-unsandboxed": true,
+	"agent-restart": true, "agent-restart-fresh": true, "agent-continue": true, "agent-fork": true, "agent-move-account": true, "agent-move-place": true, "agent-restart-unsandboxed": true,
 	"agent-restart-sandboxed": true, "agent-interrupt": true, "agent-sleep": true, "agent-wake": true, "agent-rename": true,
-	"agent-info": true, "agent-budget": true, "agent-space-settings": true, "copy-agent-path": true, "kill-agent": true,
+	"agent-info": true, "agent-forwarding": true, "agent-budget": true, "agent-space-settings": true, "copy-agent-path": true, "kill-agent": true,
 }
 
 const RenameBringForward = 6
@@ -51,11 +52,13 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 	items := []menus.MenuItem{
 		{Id: "mark-agent-unread", Label: "Mark as Unread", Hint: u.Hint(keymap.MarkAgentUnread), Of: keymap.MarkAgentUnread, Disabled: ag.Status != core.Idle, Action: func() { u.MarkUnread([]core.Agent{ag}) }},
 	}
-	if uiview.Resumable(ag) {
+	if uiview.Resumable(u.State(), ag) {
 		items = append(items,
 			menus.MenuItem{Id: "resume-agent", Label: "Resume", Action: func() { u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
 			menus.MenuItem{Id: "mark-agent-idle", Label: "Mark as Idle", Action: func() { u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID}) }},
 		)
+	} else if u.State().MayBeDone(&ag) {
+		items = append(items, menus.MenuItem{Id: "mark-agent-idle", Label: "Mark as Idle", Action: func() { u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID}) }})
 	}
 	restart := menus.MenuItem{Id: "agent-restart", Label: "Restart", Hint: u.restartHint(sp, pane, ag, at.RestartChord), Action: func() { u.Restart(one, core.PendingRestart{}) }}
 	fresh := menus.MenuItem{Id: "agent-restart-fresh", Label: "Restart in a New Conversation", Hint: u.Hint(keymap.AgentRestartFresh), Of: keymap.AgentRestartFresh, Action: func() {
@@ -65,9 +68,11 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 		restart.Disabled, restart.Hint = true, "starting"
 		fresh.Disabled, fresh.Hint = true, "starting"
 	}
-	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.ForkMenuItem(pane.ID), u.MoveToAccountItem(ag))
-	if u.State().RunsSandboxed(pane.ID) {
-		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Disabled: starting, Action: func() { u.askRestartUnsandboxed(pane.ID) }})
+	items = append(items, menus.Separator(), restart, fresh, u.ContinueMenuItem(pane.ID), u.ForkMenuItem(pane.ID))
+	items = append(items, u.MoveItems(pane.ID)...)
+	items = append(items, u.MoveToAccountItem(ag))
+	if u.State().CanRestartWithoutSandbox(pane.ID) {
+		items = append(items, menus.MenuItem{Id: "agent-restart-unsandboxed", Label: "Restart Without a Sandbox…", Disabled: starting, Action: func() { u.AskRestartUnsandboxed(pane.ID) }})
 	}
 	if u.State().RunsUnsandboxed(pane.ID) {
 		items = append(items, menus.MenuItem{Id: "agent-restart-sandboxed", Label: "Restart in Its Sandbox", Disabled: starting, Action: func() {
@@ -78,10 +83,15 @@ func (u *WindowView) AgentGroup(ag core.Agent, at AgentAt) []menus.MenuItem {
 		items = append(items, menus.MenuItem{Id: "agent-interrupt", Label: "Interrupt", Hint: "Esc", Action: func() { u.interruptAgent(ag) }})
 	}
 	items = append(items, u.sleepItem(ag))
-	return append(items,
+	items = append(items,
 		menus.Separator(),
 		menus.MenuItem{Id: "agent-rename", Label: "Rename", Hint: u.Hint(keymap.RenamePane), Of: keymap.RenamePane, Action: at.Rename},
 		menus.MenuItem{Id: "agent-info", Label: "Get Info", Hint: u.Hint(keymap.AgentInfo), Of: keymap.AgentInfo, Action: at.info},
+	)
+	if u.ForwardsOff(pane.ID) != forward.NoDockerSandbox {
+		items = append(items, u.forwardingItem(ag))
+	}
+	return append(items,
 		u.BudgetMenuItem(ag),
 		menus.MenuItem{Id: "agent-space-settings", Label: "Space Settings…", Hint: u.Hint(keymap.SpaceSettings), Of: keymap.SpaceSettings, Action: func() { u.OpenSpaceSettings(sp) }},
 		menus.MenuItem{Id: "copy-agent-path", Label: "Copy Path", Hint: u.Hint(keymap.CopyAgentPath), Of: keymap.CopyAgentPath, Action: func() {
@@ -104,6 +114,8 @@ func (u *WindowView) restartHint(sp core.Space, pane core.Pane, ag core.Agent, c
 type turnInterrupter interface {
 	InterruptTurn() (bool, error)
 }
+
+func (u *WindowView) InterruptAgent(ag core.Agent) { u.interruptAgent(ag) }
 
 func (u *WindowView) interruptAgent(ag core.Agent) {
 	if u.Shells() == nil {
@@ -138,12 +150,12 @@ func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
 	}
 	later := cmd
 	later.Later = true
-	spec := uiview.ConfirmSpec{Safe: true, Wide: true, Cmd: later, Other: "Restart Now", OtherDo: func() { u.Sink().Push(cmd) }}
+	spec := uiview.ConfirmSpec{Plain: true, Wide: true, Cmd: cmd, Action: "Restart Now",
+		Other: RestartLaterLabel(len(panes)), OtherDo: func() { u.Sink().Push(later) }, OtherBeside: true}
 	result := "the conversation resumes."
 	if how.Fresh {
 		result = "a new conversation starts; Undo brings the old one back."
 	}
-	spec.OtherLine = "Stops the turn where it is; " + result
 	if len(panes) == 1 {
 		ag := busy[0]
 		spec.Title = u.busyLine(ag)
@@ -152,7 +164,6 @@ func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
 			spec.Message = "Restarting now drops the prompt; " + result
 		}
 		spec.Rows = []uiview.ConfirmRow{{Id: string(ag.ID), Kind: ag.Name, Name: u.agentWhere(ag), Prose: true, What: u.busyFor(ag)}}
-		spec.Action = RestartLaterLabel(1)
 		u.OpenConfirm(spec)
 		return
 	}
@@ -172,7 +183,6 @@ func (u *WindowView) Restart(panes []core.ID, how core.PendingRestart) {
 		}
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: string(ag.ID), Kind: ag.Name, Name: u.AgentWorktree(ag), What: what, Stays: !ag.InTurn()})
 	}
-	spec.Action = RestartLaterLabel(len(panes))
 	u.OpenConfirm(spec)
 }
 
@@ -183,7 +193,7 @@ func RestartLaterLabel(n int) string {
 	return "Restart When Their Turns End"
 }
 
-func (u *WindowView) askRestartUnsandboxed(paneID core.ID) {
+func (u *WindowView) AskRestartUnsandboxed(paneID core.ID) {
 	ag, ok := u.State().AgentForPane(paneID)
 	sp, wt, _, found := u.State().Pane(paneID)
 	if !ok || !found {
@@ -196,15 +206,19 @@ func (u *WindowView) askRestartUnsandboxed(paneID core.ID) {
 	if agent.SkipsPermissions(u.SpaceConfigOf(sp, u.Now()).Agent.Command) {
 		asks = "nothing: its command skips Claude Code's permission prompts"
 	}
+	verb := "Restart"
+	if _, _, p, ok := u.State().Pane(paneID); ok && p.Sandbox.Phase == core.PhaseBlocked {
+		verb = "Start"
+	}
 	spec := uiview.ConfirmSpec{
-		Title:   "Restart " + name + " without a sandbox?",
+		Title:   verb + " " + name + " without a sandbox?",
 		Message: fmt.Sprintf("%s in %s then runs as you on this Mac.", name, wt.DisplayName()),
 		Rows: []uiview.ConfirmRow{
 			{Id: "reaches", Kind: "Reaches", Prose: true, Name: "every file you can, as you; your network without the sandbox's rules; your credentials (SSH keys, tokens, the tools you are signed in to)"},
 			{Id: "until", Kind: "Until", Prose: true, Name: fmt.Sprintf("you restart it in its sandbox; this tab only. The other agents of %s stay in %s.", sp.Name, where)},
 			{Id: "asks", Kind: "Asks", Prose: true, Name: asks},
 		},
-		Action: "Restart Without a Sandbox",
+		Action: verb + " Without a Sandbox",
 		Cmd:    cmd,
 		Widens: true,
 		Wide:   true,
@@ -217,17 +231,17 @@ func (u *WindowView) askRestartUnsandboxed(paneID core.ID) {
 	case core.ConversationsApart:
 		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "starts", Kind: "Starts", Prose: true,
 			Name: "a new conversation. This one can't come along: " + sp.Name + "'s sandbox " + sb.ConversationsApartWhy() + ". It waits in the sandbox, and Undo or Restart in Its Sandbox brings it back."})
-		spec.Action = "Restart Without a Sandbox in a New Conversation"
+		spec.Action = verb + " Without a Sandbox in a New Conversation"
 		cmd.Fresh = true
 		spec.Cmd = cmd
 	}
 	if ag.InTurn() {
-		later := cmd
+		later := spec.Cmd.(core.RestartAgents)
 		later.Later = true
-		spec.Cmd = later
-		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "when", Kind: "When", Prose: true, Name: u.busyLine(ag) + " It restarts when the turn ends."})
-		spec.Other, spec.OtherDo = "Restart Now", func() { u.Sink().Push(cmd) }
-		spec.OtherLine = "Stops " + name + "'s turn where it is, and restarts it outside the sandbox at once."
+		spec.Rows = append(spec.Rows, uiview.ConfirmRow{Id: "when", Kind: "When", Prose: true, Name: u.busyLine(ag)})
+		spec.Action = "Restart Now"
+		spec.Other, spec.OtherDo, spec.OtherBeside = RestartLaterLabel(1), func() { u.Sink().Push(later) }, true
+		spec.OtherLine = "Restart Now stops " + name + "'s turn where it is, and restarts it outside the sandbox at once."
 	}
 	u.OpenConfirm(spec)
 }
@@ -306,6 +320,51 @@ func (u *WindowView) sleepItem(ag core.Agent) menus.MenuItem {
 	it := menus.MenuItem{Id: "agent-sleep", Label: "Put to Sleep", Hint: u.Hint(keymap.AgentSleep), Of: keymap.AgentSleep, Action: func() { u.Sink().Push(core.SleepAgents{PaneIDs: one}) }}
 	if why := u.State().SleepBlocker(ag.PaneID); why != "" {
 		it.Disabled, it.Line = true, "Can't now: "+why+"."
+	}
+	return it
+}
+
+func (u *WindowView) sleepItems(sel []core.Agent) []menus.MenuItem {
+	var asleep, sleepy []core.ID
+	awake, why := 0, ""
+	for _, ag := range sel {
+		if ag.Asleep {
+			asleep = append(asleep, ag.PaneID)
+			continue
+		}
+		awake++
+		if w := u.State().SleepBlocker(ag.PaneID); w == "" {
+			sleepy = append(sleepy, ag.PaneID)
+		} else if why == "" {
+			why = w
+		}
+	}
+	n := len(sel)
+	var items []menus.MenuItem
+	if len(asleep) > 0 {
+		items = append(items, menus.MenuItem{Id: "agents-wake", Label: "Wake Up", Hint: uiview.Some(len(asleep), n, u.Hint(keymap.AgentWake), "agents"), Of: keymap.AgentWake, Action: func() {
+			u.Sink().Push(core.WakeAgents{PaneIDs: asleep})
+		}})
+	}
+	if awake > 0 {
+		it := menus.MenuItem{Id: "agents-sleep", Label: "Put to Sleep", Hint: uiview.Some(len(sleepy), n, u.Hint(keymap.AgentSleep), "agents"), Of: keymap.AgentSleep, Action: func() {
+			u.Sink().Push(core.SleepAgents{PaneIDs: sleepy})
+		}}
+		if len(sleepy) == 0 {
+			it.Disabled, it.Hint, it.Line = true, "", "Can't now: "+why+"."
+		}
+		items = append(items, it)
+	}
+	return items
+}
+
+func (u *WindowView) forwardingItem(ag core.Agent) menus.MenuItem {
+	it := menus.MenuItem{Id: "agent-forwarding", Label: forward.PanelName, Hint: u.Hint(keymap.ForwardingPanel), Of: keymap.ForwardingPanel, Action: func() {
+		u.Sink().Push(core.FocusAgent{ID: ag.ID})
+		u.OpenForwards(ag.PaneID)
+	}}
+	if why := u.ForwardsOff(ag.PaneID); why != "" {
+		it.Disabled, it.Hint, it.Action, it.Of = true, why, nil, ""
 	}
 	return it
 }

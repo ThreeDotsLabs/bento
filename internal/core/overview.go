@@ -92,7 +92,8 @@ func (a *applier) applyOverview(cmd Command) error {
 			if _, ok := a.s.Space(c.SpaceID); !ok {
 				return NotFoundError{"space", c.SpaceID}
 			}
-			for _, sp := range a.s.Spaces {
+			for i := range a.s.Spaces {
+				sp := &a.s.Spaces[i]
 				if sp.ID != c.SpaceID {
 					hide = append(hide, sp.ID)
 				}
@@ -239,7 +240,8 @@ func (s *State) MigrateOverviewSpace() {
 	}
 	if s.spaceIndex(o.LegacySpace) >= 0 {
 		o.HiddenSpaces = nil
-		for _, sp := range s.Spaces {
+		for i := range s.Spaces {
+			sp := &s.Spaces[i]
 			if sp.ID != o.LegacySpace {
 				o.HiddenSpaces = append(o.HiddenSpaces, sp.ID)
 			}

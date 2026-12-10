@@ -9,6 +9,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
@@ -170,7 +171,11 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 	}
 	if sl, ok := s["statusLine"]; ok {
 		w := "bento's"
-		if strings.Contains(string(sl), "__bento_in") {
+		var line struct {
+			Command string `json:"command"`
+		}
+		_ = json.Unmarshal(sl, &line)
+		if _, l, ok := statusline.Parse(line.Command); strings.Contains(string(sl), "__bento_in") || ok && l.Command != "" {
 			w = "bento's, then yours"
 		}
 		out = append(out, core.CommandLine{Text: "statusLine", Why: w, Depth: 1})
@@ -198,13 +203,26 @@ func explainSettings(raw string, from Provenance) []core.CommandLine {
 			out = append(out, core.CommandLine{Text: r, Why: "off in Space Settings › Tools and permissions", Setting: core.CommandFromMCP, Depth: 2})
 		}
 	}
+	for _, k := range []struct{ key, why string }{
+		{"enabledMcpjsonServers", "of the repository's .mcp.json, claude uses these without asking: the space allowed them"},
+		{"disabledMcpjsonServers", "of the repository's .mcp.json, claude leaves these out without asking: bento serves them, or the space said never"},
+	} {
+		var names []string
+		if json.Unmarshal(s[k.key], &names) != nil || len(names) == 0 {
+			continue
+		}
+		out = append(out, core.CommandLine{Text: k.key, Why: k.why, Setting: core.CommandFromMCP, Depth: 1})
+		for _, n := range names {
+			out = append(out, core.CommandLine{Text: n, Setting: core.CommandFromMCP, Depth: 2})
+		}
+	}
 	if _, ok := s["apiKeyHelper"]; ok {
 		out = append(out, core.CommandLine{Text: "apiKeyHelper", Why: "the account's key, asked of bento", Setting: core.CommandFromAccounts, Depth: 1})
 	}
 	if _, ok := s["theme"]; ok {
 		out = append(out, core.CommandLine{Text: "theme", Why: "auto: follows bento's light or dark", Depth: 1})
 	}
-	known := []string{"hooks", "statusLine", "permissions", "apiKeyHelper", "theme"}
+	known := []string{"hooks", "statusLine", "permissions", "enabledMcpjsonServers", "disabledMcpjsonServers", "apiKeyHelper", "theme"}
 	var rest []string
 	for k := range s {
 		if !slices.Contains(known, k) {

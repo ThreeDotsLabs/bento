@@ -34,6 +34,7 @@ const (
 	TitleBlack  = 500 * time.Millisecond
 	HintAfter   = 4 * time.Second
 	EndOutBy    = 8 * time.Second
+	StallAfter  = 30 * time.Second
 	DimFor      = 200 * time.Millisecond
 	camOmega    = 11.0
 	handOmega   = 13.0
@@ -95,6 +96,7 @@ type Player struct {
 	keycapDrawn                                string
 	answered                                   core.ID
 	enteredAt, sceneAt                         time.Duration
+	calmAt                                     time.Duration
 	spans                                      []span
 	waitAt                                     time.Duration
 	goOn, nexted                               bool
@@ -606,7 +608,7 @@ func (p *Player) enter() error {
 		}
 		sc.lineAt = p.t
 	}
-	p.ph, p.phaseAt, p.restAt, p.enteredAt = phaseEnter, p.t, 0, p.t
+	p.ph, p.phaseAt, p.restAt, p.enteredAt, p.calmAt = phaseEnter, p.t, 0, p.t, p.t
 	if sp, _ := p.span(); p.i == sp.from {
 		p.sceneAt = p.t
 	}
@@ -696,6 +698,12 @@ func (p *Player) advance(dt time.Duration) {
 	}
 	p.t += dt
 	k := p.ks[p.i]
+	if p.Waiting() {
+		p.calmAt = p.t
+	} else if p.t-p.calmAt > StallAfter {
+		p.err = fmt.Errorf("keyframe %s stood %v without coming to rest", k.Name, StallAfter)
+		return
+	}
 	if k.Film() {
 		p.advanceFilm(k)
 		return
@@ -1094,8 +1102,9 @@ func (p *Player) doSteps(k Keyframe) bool {
 				p.err = err
 				return false
 			}
-			p.noteKeyed(st.Chord)
-			p.keycap, p.keycapAt, p.keycapOn = st.Chord, p.t, scene.Target{}
+			c, _ := chordOf(st)
+			p.noteKeyed(c.String())
+			p.keycap, p.keycapAt, p.keycapOn = c.String(), p.t, scene.Target{}
 			p.keyed()
 		default:
 			if err := act(p.s.pad, st, p.s.laid); err != nil {

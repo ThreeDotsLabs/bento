@@ -25,6 +25,8 @@ import (
 type ShipState struct {
 	List, OvList                 widget.List
 	rail                         widget.List
+	read                         kit.ReadingList
+	readL                        *layout.List
 	partKeys                     []core.ID
 	firstStep                    core.ID
 	readAgain, takeNewer         widget.Clickable
@@ -32,10 +34,13 @@ type ShipState struct {
 	pullAsk, pullMine            widget.Clickable
 	pullUndo                     widget.Clickable
 	others                       map[core.ID]*widget.Clickable
+	linesFilled                  string
+	linesSteps                   []string
 	openChanges                  widget.Clickable
 	facts                        map[string]*shipFactRow
 	target, otherBtn, readTarget widget.Clickable
 	targets                      []widget.Clickable
+	targetRadios                 []*widget.Clickable
 	targetOpen, otherTarget      bool
 	merge                        [3]widget.Clickable
 	methodBtn                    widget.Clickable
@@ -548,6 +553,7 @@ func (u *ShipView) shipStepsBody(gtx layout.Context, c *ShipCtx, view string) la
 	}
 	l := &c.St.stepsList[k]
 	l.Axis = layout.Vertical
+	c.readList(gtx, l, len(parts))
 	return u.MaterialList(gtx, l, len(parts), func(gtx layout.Context, i int) layout.Dimensions {
 		top := unit.Dp(0)
 		if i == 0 {
@@ -747,7 +753,7 @@ func (u *ShipView) ShipDecide(gtx layout.Context, wt core.Worktree, card core.Ap
 	case send || c.Batch > 0:
 		u.ShipSendBack(c)
 	case bypass:
-		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "⌘↩ doesn't merge past the rules", Body: "The merge bypasses " + shipBase(card) + "'s rules: ⌥⌘↩ or the red button approves it.",
+		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: u.Hint(keymap.ShipApprove) + " doesn't merge past the rules", Body: "The merge bypasses " + shipBase(card) + "'s rules: " + u.Hint(keymap.ShipSendBack) + " or the red button approves it.",
 			Info: true, Until: gtx.Now.Add(5 * time.Second)}})
 	default:
 		u.shipApprove(c)
@@ -913,6 +919,7 @@ func (u *ShipView) shipMain(gtx layout.Context, c *ShipCtx, narrow bool) layout.
 	parts = append(parts, func(gtx layout.Context) layout.Dimensions { return u.shipHead(gtx, c) })
 	if c.Card.Running() || c.Card.State == core.CardDone {
 		parts = append(parts, u.shipOutcome(gtx, c)...)
+		c.readList(gtx, c.list(), len(parts))
 		return u.MaterialList(gtx, c.list(), len(parts), func(gtx layout.Context, i int) layout.Dimensions {
 			return layout.Inset{Left: 28, Right: 28, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
 		})
@@ -977,6 +984,7 @@ func (u *ShipView) shipMain(gtx layout.Context, c *ShipCtx, narrow bool) layout.
 	if morph != nil {
 		anchorPart(l, keys, c.St.firstStep)
 	}
+	c.readList(gtx, l, len(parts))
 	dims := u.MaterialList(gtx, l, len(parts), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Left: 28, Right: 28, Top: shipTopPadOf(c, i), Bottom: shipBottomPad(i, len(parts))}.Layout(gtx, parts[i])
 	})
@@ -1103,6 +1111,30 @@ func (u *ShipView) shipScrollToChoice(card core.ApprovalCard) {
 		}
 	}
 	u.ShipOf(card.ID).OvList.ScrollTo(at)
+}
+
+func (c *ShipCtx) readList(gtx layout.Context, l *widget.List, n int) {
+	if c.Tab == "" {
+		return
+	}
+	c.St.read.Laid(gtx, n)
+	c.St.readL = &l.List
+}
+
+func (u *ShipView) ShipTabScrolled() (first, offset int, ok bool) {
+	st := u.tabCtx.St
+	if st == nil || st.readL == nil {
+		return 0, 0, false
+	}
+	return st.readL.Position.First, st.readL.Position.Offset, true
+}
+
+func (u *ShipView) ReadShipTab(e key.Event) bool {
+	st := u.tabCtx.St
+	if st == nil || st.readL == nil {
+		return false
+	}
+	return st.read.Key(st.readL, e)
 }
 
 func (c *ShipCtx) list() *widget.List {

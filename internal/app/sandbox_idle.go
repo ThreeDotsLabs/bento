@@ -27,7 +27,12 @@ func (a *App) busyReason(running bool) string {
 			return "an agent is working"
 		}
 	}
-	if !a.macOnPower() {
+	mac := a.sbx.measure.mac
+	a.readMac(a.now())
+	if mac.at.IsZero() {
+		return "bento hasn't read the Mac's load yet"
+	}
+	if !mac.onPower {
 		return "the Mac is on battery"
 	}
 	cpus := a.macCPUs()
@@ -35,7 +40,7 @@ func (a *App) busyReason(running bool) string {
 	if running {
 		limit = float64(cpus)
 	}
-	if load := a.macLoad(); load >= limit {
+	if load := mac.load; load >= limit {
 		return fmt.Sprintf("the Mac is busy (load %.0f on %d CPUs)", load, cpus)
 	}
 	return ""
@@ -145,7 +150,7 @@ func (a *App) macLoad() float64 {
 	if a.Sandbox.Load != nil {
 		return a.Sandbox.Load()
 	}
-	return a.hostFacts().loadAverage()
+	return a.remEnvFacts().loadAverage()
 }
 
 func (a *App) macCPUs() int {
@@ -155,9 +160,30 @@ func (a *App) macCPUs() int {
 	return runtime.NumCPU()
 }
 
+type macReading struct {
+	onPower bool
+	load    float64
+	at      time.Time
+	reading bool
+}
+
+func (a *App) readMac(now time.Time) {
+	m := &a.sbx.measure.mac
+	if m.reading || !m.at.IsZero() && now.Sub(m.at) < MeasureCheckEvery {
+		return
+	}
+	m.reading = true
+	a.background(func() {
+		onPower, load := a.macOnPower(), a.macLoad()
+		a.post(func() {
+			m.onPower, m.load, m.at, m.reading = onPower, load, a.now(), false
+		})
+	})
+}
+
 func (a *App) macOnPower() bool {
 	if a.Sandbox.OnPower != nil {
 		return a.Sandbox.OnPower()
 	}
-	return a.hostFacts().onPower()
+	return a.remEnvFacts().onPower()
 }

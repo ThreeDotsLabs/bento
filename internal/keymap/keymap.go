@@ -26,6 +26,8 @@ const (
 	Markdown
 	Overview
 	Ship
+	Worktrees
+	Outlines
 )
 
 func (s Scope) String() string {
@@ -56,6 +58,10 @@ func (s Scope) String() string {
 		return "Overview"
 	case Ship:
 		return "Ship"
+	case Worktrees:
+		return "Worktrees"
+	case Outlines:
+		return "Outlines"
 	}
 	return ""
 }
@@ -358,13 +364,44 @@ func Resolve(preset string, overrides map[string]string) Keymap {
 		km.bindings[a] = c
 	}
 	for a, s := range overrides {
+		if _, old := renamedTo(a); old {
+			continue
+		}
 		c, err := Parse(s)
 		if err != nil || Action(a) == Prefix && c.Prefix {
 			continue
 		}
 		km.bindings[Action(a)] = c
 	}
+	taken := map[Action]bool{}
+	for _, r := range Renamed {
+		s, ok := overrides[r.Old]
+		if _, own := overrides[string(r.Now)]; !ok || own || taken[r.Now] {
+			continue
+		}
+		if c, err := Parse(s); err == nil && !c.IsZero() {
+			km.bindings[r.Now], taken[r.Now] = c, true
+		}
+	}
 	return km
+}
+
+var Renamed = []struct {
+	Old string
+	Now Action
+}{
+	{"worktree.updatePull", Update},
+	{"worktree.updateRebase", Update},
+	{"worktree.updateMerge", Update},
+}
+
+func renamedTo(a string) (Action, bool) {
+	for _, r := range Renamed {
+		if r.Old == a {
+			return r.Now, true
+		}
+	}
+	return "", false
 }
 
 func (k Keymap) Chord(a Action) Chord { return k.bindings[a] }

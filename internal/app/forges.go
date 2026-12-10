@@ -15,6 +15,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type ForgeConfig struct {
@@ -132,7 +134,7 @@ func (a *App) readsPulls(host string) bool {
 	return host == "github.com" || a.otherHost(host)
 }
 
-func (a *App) hostClient(repo forge.Repo, token string) forge.API {
+func (a *App) remEnvClient(repo forge.Repo, token string) forge.API {
 	if !a.otherHost(repo.Host) {
 		return a.client(token)
 	}
@@ -143,7 +145,7 @@ func (a *App) connect(host, token string) forge.API {
 	if a.Forges.Client != nil {
 		return a.Forges.Client(host, token)
 	}
-	return a.providerFor(host).Connect(forge.Connection{Host: host, Token: token,
+	return a.providerFor(host).Connect(forge.Connection{Host: host, Token: token, Machine: oswords.Say("this Mac"),
 		Renew: func(context.Context) string { return a.renewHostToken(host, token) }})
 }
 
@@ -264,7 +266,7 @@ func (a *App) checkHostToken(host string) {
 				tok = ""
 			case err != nil:
 				st.LoggedIn = true
-				st.Err = err.Error()
+				st.Err = hostSentence("The sign-in to "+host+" couldn't be checked", err)
 			default:
 				st.LoggedIn = true
 			}
@@ -465,16 +467,8 @@ func failedLogs(ctx context.Context, c forge.API, repo forge.Repo, checks []forg
 		if err != nil {
 			continue
 		}
-		ch.Log = logTail(log, failedLogLines)
+		ch.Log = said.Tail(log, failedLogLines)
 	}
-}
-
-func logTail(log string, n int) string {
-	lines := strings.Split(strings.TrimRight(log, "\n "), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
 }
 
 func (a *App) callerOwnRepo(ctx context.Context, caller core.ID, repo forge.Repo) (bool, error) {

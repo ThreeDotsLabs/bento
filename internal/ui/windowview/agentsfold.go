@@ -1,12 +1,15 @@
 package windowview
 
 import (
+	"image/color"
 	"slices"
 	"strconv"
 
+	"gioui.org/font"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -19,7 +22,7 @@ func (v *AgentsView) foldsShown(u *WindowView) bool {
 }
 
 func foldAgentRows(rows []agentRow, folded []core.ID) []agentRow {
-	out := make([]agentRow, 0, len(rows))
+	out := rows[:0]
 	head := -1
 	for _, r := range rows {
 		switch {
@@ -108,6 +111,20 @@ func (v *AgentsView) BesideFolded(u *WindowView, cur func(*core.Agent) bool, ste
 	return nil, true
 }
 
+const (
+	groupTileLeft = theme.Pad + theme.Dot/2 - kit.SpaceTileSide/2
+	groupNameGap  = theme.Pad + theme.Dot + theme.Pad - groupTileLeft - kit.SpaceTileSide
+)
+
+const groupGap = theme.Pad
+
+func groupGapAbove(rows []agentRow, i int) bool {
+	r := rows[i]
+	return r.Agent == nil && !r.hiddenRow && i > 0 && rows[i-1].Agent != nil
+}
+
+func groupNameLook() (font.Font, color.NRGBA) { return theme.FontUIBold, theme.Text }
+
 func (v *AgentsView) agentGroupRow(u *WindowView, gtx layout.Context, r agentRow) layout.Dimensions {
 	sp := r.Space
 	st := u.Row("agents-group:" + sp.ID)
@@ -118,19 +135,19 @@ func (v *AgentsView) agentGroupRow(u *WindowView, gtx layout.Context, r agentRow
 	if r.folded {
 		chevron = u.Icons().Collapsed
 	}
-	lead := r.folded && u.foldedLead(sp.ID)
+	head := v.headOn(u)
+	lead := head == sp.ID || head == "" && r.folded && u.foldedLead(sp.ID)
 	return st.Menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.TreeRowFillAt(gtx, &st.Click, "agents-group:"+r.Header, lead, false, u.FocusArea() == uiview.AreaAgents, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: groupTileLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(kit.LabelledBox("agents-group-toggle:"+r.Header, func(gtx layout.Context) layout.Dimensions {
-						return uiview.SmallIcon(gtx, chevron, theme.IconChevron)
-					})),
-					kit.Hspace(theme.PadSmall),
+					layout.Rigid(kit.LabelledBox("agents-group-tile:"+r.Header, func(gtx layout.Context) layout.Dimensions { return u.SpaceTile(gtx, sp.Name) })),
+					kit.Hspace(groupNameGap),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						name := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.Header)
+						face, ink := groupNameLook()
+						name := u.Label(face, theme.TextSizeSmall, kit.RowInk(gtx, ink), r.Header)
 						name.MaxLines = 1
-						return uiview.MarkedLabel(name, r.marks.space)(gtx)
+						return uiview.MarkedLabel(name, r.marks.Space())(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						if !r.folded {
@@ -138,6 +155,10 @@ func (v *AgentsView) agentGroupRow(u *WindowView, gtx layout.Context, r agentRow
 						}
 						return v.foldedRollup(u, gtx, r)
 					}),
+					kit.Hspace(theme.PadSmall),
+					layout.Rigid(kit.LabelledBox("agents-group-toggle:"+r.Header, func(gtx layout.Context) layout.Dimensions {
+						return uiview.SmallIcon(gtx, chevron, theme.IconChevron)
+					})),
 				)
 			})
 		})
@@ -161,7 +182,7 @@ func (v *AgentsView) foldedRollup(u *WindowView, gtx layout.Context, r agentRow)
 		sentence += "; " + strconv.Itoa(needs) + " need you"
 	}
 	sentence += ". Click the header to show them."
-	count := kit.LabelledBox("agents-group-count:"+r.Header+":"+n, u.Label(face, theme.TextSizeSmall, ink, n).Layout)
+	count := kit.LabelledBox("agents-group-count:"+r.Header+":"+n, u.Label(face, theme.TextSizeSmall, kit.RowInk(gtx, ink), n).Layout)
 	if needs > 0 {
 		count = kit.LabelledBox("agents-group-news:"+r.Header+":"+strconv.Itoa(needs), count)
 	}
@@ -179,7 +200,12 @@ func agentNeedsYou(shown core.Status) bool {
 }
 
 func (v *AgentsView) groupMenu(u *WindowView, sp *core.Space) []menus.MenuItem {
-	return append([]menus.MenuItem{v.GroupFoldItem(u, sp), menus.Separator()}, v.AllGroupsItems(u)...)
+	items := append([]menus.MenuItem{v.GroupFoldItem(u, sp), menus.Separator()}, v.AllGroupsItems(u)...)
+	idx := slices.IndexFunc(u.State().Spaces, func(s core.Space) bool { return s.ID == sp.ID })
+	if idx < 0 {
+		return items
+	}
+	return append(append(items, menus.Separator()), u.SpaceMenu(u.State().Spaces[idx], idx)...)
 }
 
 func (v *AgentsView) GroupFoldItem(u *WindowView, sp *core.Space) menus.MenuItem {
@@ -200,11 +226,36 @@ func (v *AgentsView) AllGroupsItems(u *WindowView) []menus.MenuItem {
 		}
 	}
 	return []menus.MenuItem{
-		{Id: "agents-fold-all", Label: "Collapse All Groups", Disabled: allFolded, Action: func() { v.foldAll(u) }},
-		{Id: "agents-open-all", Label: "Expand All Groups", Disabled: len(sb.AgentsFolded) == 0, Action: func() {
+		{Id: "agents-fold-all", Label: "Collapse All Groups", Hint: u.Hint(keymap.CollapseAll), Of: keymap.CollapseAll, Disabled: allFolded, Action: func() { v.foldAll(u) }},
+		{Id: "agents-open-all", Label: "Expand All Groups", Hint: u.Hint(keymap.ExpandAll), Of: keymap.ExpandAll, Disabled: len(sb.AgentsFolded) == 0, Action: func() {
 			u.Sink().Push(core.SetAgentsFolded{})
 		}},
 	}
+}
+
+func (v *AgentsView) FoldAll(u *WindowView, fold bool) {
+	switch {
+	case !u.State().Sidebar.AgentsGrouped:
+	case fold:
+		v.foldAll(u)
+	case len(u.State().Sidebar.AgentsFolded) > 0:
+		u.Sink().Push(core.SetAgentsFolded{})
+	}
+}
+
+func (v *AgentsView) foldAllButtons(u *WindowView, gtx layout.Context) layout.Dimensions {
+	if v.expandAll.Clicked(gtx) {
+		u.ShareClick(keymap.ExpandAll)
+		v.FoldAll(u, false)
+	}
+	if v.collapseAll.Clicked(gtx) {
+		u.ShareClick(keymap.CollapseAll)
+		v.FoldAll(u, true)
+	}
+	if !u.State().Sidebar.AgentsGrouped {
+		return layout.Dimensions{}
+	}
+	return u.FoldAllButtons(gtx, u.Icons(), "agents", &v.expandAll, &v.collapseAll, 24)
 }
 
 func (v *AgentsView) foldAll(u *WindowView) {

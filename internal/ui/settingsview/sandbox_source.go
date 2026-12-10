@@ -53,7 +53,7 @@ func (u *SettingsView) fromRow(c *widget.Clickable, label, name, detail string, 
 			return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return sbRadio(gtx, on, disabled) })
+						return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.sbRadio(gtx, on, disabled) })
 					}),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

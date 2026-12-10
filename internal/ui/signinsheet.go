@@ -15,6 +15,8 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -29,15 +31,10 @@ type SignIns interface {
 	RetrySignIn()
 	OpenSignInLink()
 	SignInCode(code string)
-	SignInAlone()
-	SignInLast(id core.ID) (core.SignInLast, bool)
-	ClaudeAuth() (core.ClaudeAuth, bool)
 	SignInProblem(id core.ID) string
 }
 
 func (u *UI) SetSignIns(s SignIns) { u.signIns = s }
-
-func (u *UI) SignInsSet() bool { return u.signIns != nil }
 
 func (u *UI) SignInProblem(id core.ID) string {
 	if u.signIns == nil {
@@ -46,31 +43,19 @@ func (u *UI) SignInProblem(id core.ID) string {
 	return u.signIns.SignInProblem(id)
 }
 
-func (u *UI) SignInLast(id core.ID) (core.SignInLast, bool) {
-	if u.signIns == nil {
-		return core.SignInLast{}, false
-	}
-	return u.signIns.SignInLast(id)
-}
-
-func (u *UI) ClaudeAuth() (core.ClaudeAuth, bool) {
-	if u.signIns == nil {
-		return core.ClaudeAuth{}, false
-	}
-	return u.signIns.ClaudeAuth()
-}
-
 const SignInRefusedWhy = "Sign in first: the agent would be refused."
 
 type signInSheetState struct {
 	tag                         bool
 	copyLink, cancel, open, alt widget.Clickable
 	copied                      widget.Clickable
-	fold, link, alone           widget.Clickable
+	fold, link                  widget.Clickable
 	folded                      bool
 	code                        widget.Editor
 	shown                       core.ID
 	live                        bool
+	primary                     string
+	since                       time.Time
 }
 
 func (u *UI) SignInSheetOf() (core.SignInView, bool) {
@@ -131,7 +116,6 @@ type SignInBody struct {
 	Mark                     signInMark
 	Command, ClaudeLine      string
 	Screen, Live, Grey, Fold bool
-	Alone                    string
 	Buttons                  []signInButton
 }
 
@@ -151,9 +135,9 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 		page = "auth.openai.com"
 	}
 	cancel := signInButton{ID: "btn:sign-in-cancel", Label: "Cancel", Do: do(SignIns.CancelSignInSheet)}
-	retry := signInButton{ID: "btn:sign-in-retry", Label: "Try Again", Chord: "⌘↩", Primary: true, Do: do(SignIns.RetrySignIn)}
+	retry := signInButton{ID: "btn:sign-in-retry", Label: "Try Again", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.RetrySignIn)}
 	startLeft := signInButton{ID: "btn:sign-in-start-again", Label: "Start Again", Left: true, Do: do(SignIns.RetrySignIn)}
-	startPrimary := signInButton{ID: "btn:sign-in-start-again", Label: "Start Again", Chord: "⌘↩", Primary: true, Do: do(SignIns.RetrySignIn)}
+	startPrimary := signInButton{ID: "btn:sign-in-start-again", Label: "Start Again", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.RetrySignIn)}
 	copyText := func(id, label, text string) signInButton {
 		return signInButton{ID: id, Label: label, Left: true, Do: func() {
 			u.pendingCopy = text
@@ -162,37 +146,11 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 	}
 	var b SignInBody
 	switch v.State {
-	case core.SignInChecking:
-		b = SignInBody{Title: "Checking " + acc + "…", Line: "This takes 3 seconds at most.", Mark: markWait, Buttons: []signInButton{cancel}}
 	case core.SignInWaiting:
 		b = u.signInWaitingBody(v, acc, prog, cmd, page, cancel, startLeft)
-	case core.SignInVerifying:
-		line := cmd + " signed you in. bento makes one request with it, as agents will."
-		if prog == "Codex" {
-			line = "codex signed you in. bento reads its usage with it, as it does for agents."
-		}
-		b = SignInBody{Title: "Checking it works…", Line: line, Mark: markWait, Screen: true, Buttons: []signInButton{cancel}}
 	case core.SignInDone:
-		done := signInButton{ID: "btn:sign-in-done", Label: "Done", Chord: "⌘↩", Primary: true, Do: do(SignIns.CloseSignInSheet)}
-		b = SignInBody{Title: signedInAs(v), Mark: markOK, Line: signInDoneLine(v), Buttons: []signInButton{done}}
-		switch v.Checked {
-		case core.CheckCouldnt:
-			b.Mark, b.Title, b.Line = markWarn, signedInAs(v)+", but bento couldn't check it: no network.", "Agents will try."
-		case core.CheckAtLimit:
-			b.Title = signedInWho(v) + " · at its " + v.Limit + " limit"
-			if !v.LimitResets.IsZero() {
-				b.Title += ", resets " + core.ClockOf(v.LimitResets)
-			}
-			b.Line = "The sign-in works; agents on " + acc + " wait for the limit, or move to another account."
-		}
-	case core.SignInAlready:
-		line := acc + " works. Sign In Again signs it in afresh."
-		if v.Mac {
-			line = acc + " works. Sign In Again to use another account behind it: every agent on " + acc + " moves with it."
-		}
-		b = SignInBody{Title: signedInAs(v), Mark: markOK, Line: line, Buttons: []signInButton{
-			{ID: "btn:sign-in-close", Label: "Close", Do: do(SignIns.CloseSignInSheet)},
-			{ID: "btn:sign-in-again", Label: "Sign In Again", Chord: "⌘↩", Primary: true, Do: do(SignIns.RetrySignIn)}}}
+		done := signInButton{ID: "btn:sign-in-done", Label: "Done", Chord: keymap.Spell("⌘↩"), Primary: true, Do: do(SignIns.CloseSignInSheet)}
+		b = SignInBody{Title: signedInAs(v), Mark: markOK, Line: signInWorksLine(v), Buttons: []signInButton{done}}
 	case core.SignInTimedOut:
 		b = SignInBody{Title: "Nothing came in 10 minutes.", Mark: markBad, Fold: true,
 			Line: "The sign-in page may still be open in your browser; Start Again opens a new one.", Buttons: []signInButton{cancel, startPrimary}}
@@ -200,45 +158,11 @@ func (u *UI) SignInBodyOf(v core.SignInView) SignInBody {
 		b = SignInBody{Title: prog + " isn't installed on this Mac.", Mark: markBad,
 			Line: "bento signs in with " + cmd + "'s own login. Install it, then Try Again:", Command: installCommand(prog)}
 		b.Buttons = []signInButton{copyText("btn:sign-in-copy-command", "Copy Command", b.Command), cancel, retry}
-	case core.SignInKeychain:
-		b = signInKeychainBody(v, prog, cmd)
-		b.Buttons = []signInButton{cancel, retry}
-	case core.SignInOther:
-		who := kit.CmpOr(v.Email, "another account")
-		if v.Org != "" {
-			who += " (" + v.Org + ")"
-		}
-		b = SignInBody{Title: "You signed in as " + who + ", not " + acc, Mark: markBad, Fold: true,
-			Line: "Nothing was kept: " + acc + " still needs its own sign-in. Sign in with " + acc + "'s login, or add " + kit.CmpOr(v.Email, "that account") + " as an account of its own."}
-		add := signInButton{ID: "btn:sign-in-add", Label: "Add " + kit.CmpOr(v.Email, "Account") + "…", Left: true, Do: func() { u.OpenSettingsAt(uiview.PageAccounts) }}
-		if v.Email != "" {
-			email := v.Email
-			add.Do = func() { u.addEmailSignIn(email) }
-		}
-		b.Buttons = []signInButton{add, cancel, startPrimary}
-	case core.SignInUnread:
-		b = SignInBody{Title: prog + " signed in, but bento couldn't read the sign-in", Mark: markBad,
-			Line: uiview.UpperFirst(v.Why) + " · nothing kept: " + acc + " still needs a new sign-in."}
-		if v.Adding {
-			b.Line = uiview.UpperFirst(v.Why) + " · nothing kept: no account was added."
-		}
-		b.Buttons = []signInButton{copyText("btn:sign-in-details", "Copy Details", v.Details), cancel, startPrimary}
-	case core.SignInNotReached:
-		b = u.signInNotReachedBody(v, cmd)
-		b.Buttons = []signInButton{copyText("btn:sign-in-details", "Copy Details", v.Details), cancel,
-			{ID: "btn:sign-in-retry", Label: "Try Again", Primary: b.Alone == "", Chord: chordIf(b.Alone == ""), Do: do(SignIns.RetrySignIn)}}
 	default:
 		b = signInStoppedBody(v, acc, cmd)
 		b.Buttons = []signInButton{cancel, startPrimary}
 	}
 	return b
-}
-
-func chordIf(primary bool) string {
-	if primary {
-		return "⌘↩"
-	}
-	return ""
 }
 
 func (u *UI) signInWaitingBody(v core.SignInView, acc, prog, cmd, page string, cancel, start signInButton) SignInBody {
@@ -252,69 +176,15 @@ func (u *UI) signInWaitingBody(v core.SignInView, acc, prog, cmd, page string, c
 	case core.PhaseBadCode:
 		b.Mark, b.Title, b.ClaudeLine = markBad, cmd+" didn't take the code", v.ClaudeLine
 		b.Line = "Its own words are below. Copy the whole code from " + page + " and paste it again, or Start Again."
-	case core.PhaseKeychainWait:
-		b.Title, b.Line, b.Live = "Waiting for the Keychain", "macOS asks whether bento may read "+prog+"'s sign-in. Choose Always Allow, and it won't ask again.", false
-		b.Buttons = []signInButton{cancel}
 	case core.PhaseStopping:
 		b.Title, b.Line, b.Live, b.Grey = "Stopping the old "+cmd+" login…", cmd+" login listens on port 1455, so the old one ends before the new one starts. Its browser tab stops working.", false, true
 		b.Buttons[0].Off = "the old " + cmd + " login is stopping"
 	default:
 		b.Title = "Waiting for your sign-in in the browser"
 		b.Line = cmd + " opened " + page + " in your browser: finish there. Browser didn't open? Use " + cmd + "'s link below."
-		if v.Alone {
-			b.Line = cmd + " opened " + page + " in your browser: finish there. bento keeps this sign-in itself; " + cmd + " in your terminal keeps its own."
-		}
 	}
-	if v.Adding && !v.Alone && (v.Phase == core.PhaseOpened || v.Phase == core.PhaseStarting) {
+	if v.Adding && (v.Phase == core.PhaseOpened || v.Phase == core.PhaseStarting) {
 		b.Line += " " + acc + " is added to Settings › Accounts then."
-	}
-	return b
-}
-
-func signInKeychainBody(v core.SignInView, prog, cmd string) SignInBody {
-	b := SignInBody{Mark: markBad, Fold: !v.SignedAt.IsZero()}
-	switch v.Trouble.Keychain {
-	case core.KeychainLocked:
-		b.Title = "The login Keychain is locked"
-		b.Line = "bento couldn't read " + prog + "'s sign-in there. Unlock the login Keychain (Keychain Access, or log out and in again), then Try Again."
-		if !v.SignedAt.IsZero() {
-			b.Line = cmd + " couldn't keep a new sign-in there, and bento couldn't read it. Unlock the login Keychain (Keychain Access, or log out and in again), then Try Again."
-		}
-	case core.KeychainDenied:
-		b.Title = "The Keychain was told Deny"
-		b.Line = "The Keychain asked whether bento may read " + prog + "'s sign-in and was told Deny: Try Again and choose Always Allow."
-	default:
-		b.Title = "bento couldn't read " + prog + "'s sign-in from the Keychain"
-		b.Line = "The Keychain said: " + strings.TrimSuffix(kit.CmpOr(v.Trouble.Words, v.Why), ".") + ". Try Again reads it again."
-	}
-	return b
-}
-
-func (u *UI) signInNotReachedBody(v core.SignInView, cmd string) SignInBody {
-	b := SignInBody{Mark: markBad, Fold: true}
-	b.Title = cmd + " signed in, but bento's request with the sign-in it reads was refused"
-	if !v.Trouble.RanOut.IsZero() {
-		b.Title = cmd + " signed in, but bento still reads a sign-in that ran out on " + core.DayOf(v.Trouble.RanOut)
-	}
-	where := ""
-	if v.Email != "" {
-		where = " " + cmd + " says it signed in as " + v.Email
-		if v.ConfigDir != "" {
-			where += ", in " + v.ConfigDir
-		}
-		where += "."
-	}
-	if v.Trouble.Place == "" {
-		b.Line = cmd + ` said "Login successful", but nothing new reached bento.` + where
-	} else {
-		b.Line = "bento read " + v.Trouble.Place + "." + where
-	}
-	if v.Mac {
-		moves := "New agents move to it"
-		if len(v.Agents) > 0 {
-			moves = andList(v.Agents) + " and new agents move to it"
-		}
-		b.Alone = "A new sign-in in the browser that bento keeps itself, as Add Account… makes one. " + moves + "; " + cmd + " in your terminal keeps its own."
 	}
 	return b
 }
@@ -353,45 +223,15 @@ func andList(names []string) string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
-func signedInWho(v core.SignInView) string {
+func signedInAs(v core.SignInView) string {
 	if v.Email == "" {
 		return "Signed in to " + v.Account.Name
 	}
 	return "Signed in as " + v.Email
 }
 
-func signedInAs(v core.SignInView) string {
-	parts := []string{}
-	if v.Email != "" {
-		parts = append(parts, v.Email)
-	}
-	if v.Plan != "" {
-		parts = append(parts, v.Plan)
-	}
-	if len(parts) == 0 {
-		return "Signed in to " + v.Account.Name
-	}
-	return "Signed in as " + strings.Join(parts, " · ")
-}
-
-func signInDoneLine(v core.SignInView) string {
-	line := signInWorksLine(v)
-	if v.Checked == core.CheckWorks && !v.Outside && !v.Adding && !v.Alone {
-		return "bento's request with it went through: " + strings.ToLower(line[:1]) + line[1:]
-	}
-	return line
-}
-
 func signInWorksLine(v core.SignInView) string {
 	switch {
-	case v.Alone:
-		moved := "New agents use it."
-		if len(v.Agents) > 0 {
-			moved = andList(v.Agents) + " moved to it; new agents use it."
-		}
-		return "bento keeps this sign-in itself, as the account \"" + v.Account.Name + "\". " + moved
-	case v.Outside:
-		return "Signed in from your terminal: bento took it from there."
 	case v.Adding:
 		return v.Account.Name + " is in Settings › Accounts: pick it there for new agents."
 	case v.Concierge:
@@ -420,7 +260,7 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 		if st.shown != "" {
 			st.shown, st.folded = "", false
 			st.code.SetText("")
-			u.refocus = true
+			u.askRefocus()
 		}
 		return
 	}
@@ -429,6 +269,9 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 	body := u.SignInBodyOf(v)
 	focus := st.shown != v.Account.ID || st.live != body.Live
 	st.shown, st.live = v.Account.ID, body.Live
+	if id := signInPrimaryID(body); focus || id != st.primary {
+		st.primary, st.since = id, gtx.Now
+	}
 	u.signInSheetKeys(gtx, v, body)
 	win := gtx.Constraints.Max
 	paint.FillShape(gtx.Ops, theme.Overlay, clip.Rect{Max: win}.Op())
@@ -437,9 +280,10 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 	top := gtx.Dp(asksheet.SheetTop)
 	defer op.Offset(image.Pt((win.X-w)/2, top)).Push(gtx.Ops).Pop()
 	gtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, max(win.Y-top-gtx.Dp(20), gtx.Dp(160)))}
-	dims := asksheet.Frame(&u.Kit, gtx, kit.Labelled("sheet:sign-in", func(gtx layout.Context) layout.Dimensions {
+	content := kit.Labelled("sheet:sign-in", func(gtx layout.Context) layout.Dimensions {
 		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 		event.Op(gtx.Ops, &st.tag)
+		u.NoTabStop(&st.tag)
 		if focus {
 			if body.Live {
 				gtx.Execute(key.FocusCmd{Tag: &st.code})
@@ -463,25 +307,34 @@ func (u *UI) layoutSignInSheet(gtx layout.Context) {
 			kit.Vspace(10),
 			layout.Rigid(u.signInFoot(body)),
 		)
-	}))
+	})
+	dims := u.TabScoped(gtx, "sheet:sign-in", func(gtx layout.Context) layout.Dimensions {
+		return asksheet.Frame(&u.Kit, gtx, content)
+	})
 	if !v.FlashAt.IsZero() && u.now.Before(v.FlashAt.Add(signInFlashFor)) {
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(10), 2, theme.Accent)
+		r := min(gtx.Dp(theme.RadiusWindow), min(dims.Size.X, dims.Size.Y)/2)
+		u.Strokes.Band(gtx, image.Rectangle{Max: dims.Size}, r, max(1, gtx.Dp(kit.RingWidth)), theme.Accent)
 		u.WakeAt(v.FlashAt.Add(signInFlashFor))
 	}
+}
+
+func signInPrimaryID(body SignInBody) string {
+	for _, b := range body.Buttons {
+		if b.Primary && b.Off == "" && b.Do != nil {
+			return b.ID
+		}
+	}
+	return ""
 }
 
 func (u *UI) signInSheetKeys(gtx layout.Context, v core.SignInView, body SignInBody) {
 	st := &u.signInSheet
 	for {
-		ev, ok := gtx.Event(key.FocusFilter{Target: &st.tag}, key.Filter{Focus: &st.tag, Name: key.NameReturn, Required: key.ModShortcut}, key.Filter{Focus: &st.code, Name: key.NameReturn, Required: key.ModShortcut})
+		ev, ok := gtx.Event(key.FocusFilter{Target: &st.tag}, key.Filter{Name: key.NameReturn, Required: key.ModShortcut})
 		if !ok {
 			break
 		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			if body.Alone != "" && u.signIns != nil {
-				u.signIns.SignInAlone()
-				continue
-			}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press && !e.Repeat && gtx.Now.Sub(st.since) >= uiview.SwapGuard {
 			for _, b := range body.Buttons {
 				if b.Primary && b.Off == "" && b.Do != nil {
 					b.Do()
@@ -556,9 +409,7 @@ func (u *UI) signInStateBox(v core.SignInView, b SignInBody) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := image.Rectangle{Max: gtx.Constraints.Min}
-				kit.FillRoundRectAt(gtx, r, theme.Surface, gtx.Dp(8))
-				u.Strokes.Rrect(gtx, r, gtx.Dp(8), 1, theme.Border)
+				kit.GroupFace(gtx, gtx.Constraints.Min)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -604,12 +455,6 @@ func (u *UI) signInStateBox(v core.SignInView, b SignInBody) layout.Widget {
 									l.MaxLines = 0
 									return layout.Inset{Top: 6}.Layout(gtx, u.Area("sign-in:claude-line", l.Layout))
 								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if b.Alone == "" {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Top: 10}.Layout(gtx, u.signInAloneRow(b.Alone))
-								}),
 							)
 						}),
 					)
@@ -651,7 +496,7 @@ func (u *UI) signInScreenBox(v core.SignInView, b SignInBody) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		screen := ""
 		if u.signIns != nil {
-			screen = lastLines(u.signIns.SignInScreen(), 12)
+			screen = said.Tail(u.signIns.SignInScreen(), 12)
 		}
 		ink := theme.Text
 		if b.Grey {
@@ -659,9 +504,7 @@ func (u *UI) signInScreenBox(v core.SignInView, b SignInBody) layout.Widget {
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := image.Rectangle{Max: gtx.Constraints.Min}
-				kit.FillRoundRectAt(gtx, r, theme.Bg, gtx.Dp(6))
-				u.Strokes.Rrect(gtx, r, gtx.Dp(6), 1, theme.Border)
+				kit.GroupFace(gtx, gtx.Constraints.Min)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -689,7 +532,7 @@ func (u *UI) signInScreenBox(v core.SignInView, b SignInBody) layout.Widget {
 					if b.Live {
 						rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							u.signInCodeSubmitted(gtx)
-							return u.fieldEditor("sign-in:type", &st.code, "type or paste here, then Return", theme.TextSizeSmall)(gtx)
+							return u.fieldEditor("sign-in:type", &st.code, "type or paste here, then "+keymap.KeyWord(key.NameReturn), theme.TextSizeSmall)(gtx)
 						}))
 					}
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
@@ -749,9 +592,7 @@ func (u *UI) signInFoot(b SignInBody) layout.Widget {
 				children = append(children, layout.Rigid(button(btn)))
 			}
 		}
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
-		}))
+		children = append(children, layout.Flexed(1, u.FootRoom("sign-in")))
 		for _, btn := range b.Buttons {
 			if !btn.Left {
 				children = append(children, kit.Hspace(8), layout.Rigid(button(btn)))
@@ -768,34 +609,5 @@ func (u *UI) freeAccountName(email string) string {
 			return name
 		}
 		name = email + " " + uiview.Itoa(i)
-	}
-}
-
-func (u *UI) addEmailSignIn(email string) {
-	if u.accountsSrc == nil {
-		u.OpenSettingsAt(uiview.PageAccounts)
-		return
-	}
-	acc := core.Account{Name: u.freeAccountName(email), Agent: core.AgentClaude, Kind: core.AccountPlan, Way: core.WayBrowser}
-	if err := u.accountsSrc.AddAccountSignIn(u.now, acc, email); err != nil {
-		u.sink.Push(core.AddNotice{Notice: core.Notice{Title: "bento couldn't add " + email, Body: err.Error(), Info: true}})
-	}
-	u.WakeAt(u.now)
-}
-
-func (u *UI) signInAloneRow(line string) layout.Widget {
-	st := &u.signInSheet
-	return func(gtx layout.Context) layout.Dimensions {
-		if st.alone.Clicked(gtx) && u.signIns != nil {
-			u.signIns.SignInAlone()
-			u.WakeAt(u.now)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ButtonWith(gtx, &st.alone, "btn:sign-in-alone", kit.ButtonPrimary, kit.ButtonRegular, chordContent(u, "Sign In for bento Alone…", "⌘↩", kit.ButtonPrimary))
-			}),
-			kit.Vspace(4),
-			layout.Rigid(u.signInPara("sign-in:alone-line", line, theme.TextDim, theme.TextSizeNote)),
-		)
 	}
 }

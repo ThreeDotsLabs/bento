@@ -31,8 +31,11 @@ const (
 )
 
 const (
-	TitleBarHeight   unit.Dp = 40
-	StripWidth       unit.Dp = 40
+	TitleBarHeight   unit.Dp = 48
+	HeadHeight       unit.Dp = 44
+	StripWidth       unit.Dp = 48
+	RailGround       unit.Dp = 36
+	RailButton       unit.Dp = 40
 	ToolHeaderHeight unit.Dp = 32
 	RowHeight        unit.Dp = 24
 	TabHeight        unit.Dp = 36
@@ -43,13 +46,14 @@ const (
 	Indent           unit.Dp = 16
 	Dot              unit.Dp = 8
 	DotSmall         unit.Dp = 6
-	IconStrip        unit.Dp = 18
+	IconStrip        unit.Dp = 22
 	IconToolbar      unit.Dp = 16
 	IconInline       unit.Dp = 14
+	IconStatus       unit.Dp = 11
 	IconChevron      unit.Dp = 12
-	Radius           unit.Dp = 4
 	MenuWidth        unit.Dp = 220
 	MenuRowHeight    unit.Dp = 26
+	RoomyRowHeight   unit.Dp = 38
 	DialogWidth      unit.Dp = 420
 	DiffLineNoWidth  unit.Dp = 44
 	DiffGutterWidth  unit.Dp = 22

@@ -36,11 +36,11 @@ func (u *SettingsView) diskMeter(id string, used, size int64, width unit.Dp) lay
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					w, h := gtx.Dp(width), gtx.Dp(5)
-					kit.FillRoundRectAt(gtx, image.Rect(0, 0, w, h), theme.Border, h/2)
+					share := float32(0)
 					if size > 0 {
-						fw := int(int64(w) * min(used, size) / size)
-						kit.FillRoundRectAt(gtx, image.Rect(0, 0, fw, h), col, h/2)
+						share = float32(min(used, size)) / float32(size)
 					}
+					kit.MeterFace(gtx, image.Pt(w, h), share, col)
 					return layout.Dimensions{Size: image.Pt(w, h)}
 				}),
 				kit.Hspace(8),
@@ -205,7 +205,11 @@ func (u *SettingsView) vmDiskFix(gtx layout.Context, f *uiview.DiskFix, sp core.
 	})}
 }
 
-func (u *SettingsView) cleanupConfirm(id string, d sandbox.VMDisk, read bool, ok, no *widget.Clickable) layout.Widget {
+func (u *SettingsView) cleanupConfirm(id string, d sandbox.VMDisk, read bool, ok, no *widget.Clickable, small ...bool) layout.Widget {
+	size := theme.TextSizeSmall
+	if len(small) > 0 && small[0] {
+		size = theme.TextSizeNote
+	}
 	return func(gtx layout.Context) layout.Dimensions {
 		var rows []layout.FlexChild
 		line := func(what string, n int64) {
@@ -216,28 +220,28 @@ func (u *SettingsView) cleanupConfirm(id string, d sandbox.VMDisk, read bool, ok
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(260), gtx.Dp(260)
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what).Layout(gtx)
+						return u.Label(theme.FontUI, size, theme.TextDim, what).Layout(gtx)
 					}),
-					layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, gb(n)).Layout),
+					layout.Rigid(u.Label(theme.FontMono, size, theme.Text, gb(n)).Layout),
 				)
 			}), kit.Vspace(3))
 		}
 		switch {
 		case !read || !d.HasSummary:
-			rows = append(rows, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading what the VM holds…").Layout), kit.Vspace(6))
+			rows = append(rows, layout.Rigid(u.Label(theme.FontUI, size, theme.TextDim, "Reading what the VM holds…").Layout), kit.Vspace(6))
 		default:
 			s := d.Summary
 			line(fmt.Sprintf("%d stopped %s", s.Containers.Count-s.Containers.Active, kit.Plural(int(s.Containers.Count-s.Containers.Active), "container", "containers")), s.Containers.Reclaimable)
 			line("Images no container uses", s.Images.Reclaimable)
 			line("Volumes no container uses", s.Volumes.Reclaimable)
 			line("Build cache", s.BuildCache.Reclaimable)
-			rows = append(rows, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Frees about "+gb(s.Reclaimable())).Layout), kit.Vspace(4))
+			rows = append(rows, kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, size, theme.Text, "Frees about "+gb(s.Reclaimable())).Layout), kit.Vspace(4))
 			if s.Containers.Active > 0 {
 				rows = append(rows, u.Para(id+"-running", theme.TextDim, fmt.Sprintf("%d %s still run, with what they use: bento doesn't stop them, as it can't know whether one is still in use.", s.Containers.Active, kit.Plural(int(s.Containers.Active), "container", "containers"))), kit.Vspace(6))
 			}
 		}
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.confirmRow(gtx, no, "btn:"+id+"-cancel", ok, "btn:"+id+"-ok", "Clean Up", read && d.HasSummary)
+			return u.confirmRow(gtx, no, "btn:"+id+"-cancel", ok, "btn:"+id+"-ok", "Clean Up", read && d.HasSummary, small...)
 		}))
 		return kit.LabelledBox(id+"-ask", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)

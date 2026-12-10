@@ -144,14 +144,16 @@ type PasteFiles struct {
 	Dir        string
 	Sources    []string
 	Mode       PasteMode
+	Move       bool
 }
 
 type PasteMode string
 
 const (
-	PasteAsk      PasteMode = ""
-	PasteKeepBoth PasteMode = "keepBoth"
-	PasteReplace  PasteMode = "replace"
+	PasteAsk       PasteMode = ""
+	PasteKeepBoth  PasteMode = "keepBoth"
+	PasteReplace   PasteMode = "replace"
+	PasteDuplicate PasteMode = "duplicate"
 )
 
 type ChangesActionKind string
@@ -284,6 +286,7 @@ type PasteFilesRequested struct {
 	Dir        string
 	Sources    []string
 	Mode       PasteMode
+	Move       bool
 }
 
 type ChangesChanged struct{ WorktreeID ID }
@@ -351,7 +354,7 @@ func (a *applier) applyChanges(cmd Command) error {
 				return nil
 			}
 			t := Tab{ID: a.s.newID("tab"), Title: DiffTabPrefix + path.Base(p)}
-			a.addTab(wt, t, PaneDiff, "", "")
+			a.addTab(a.s.homeOf(wt), t, PaneDiff, "", "")
 			return nil
 		}
 		a.retitleDiffTab(wt)
@@ -545,13 +548,16 @@ func (a *applier) applyChanges(cmd Command) error {
 			return ValidationError{"directory outside the worktree: " + c.Dir}
 		}
 		switch c.Mode {
-		case PasteAsk, PasteKeepBoth, PasteReplace:
+		case PasteAsk, PasteKeepBoth, PasteReplace, PasteDuplicate:
 		default:
 			return ValidationError{"unknown paste mode " + string(c.Mode)}
 		}
+		if op, why := a.s.pasteOnRemEnvWhy(c); why != "" {
+			return ValidationError{CantOnRemEnv(op, why)}
+		}
 		a.emit(PasteFilesRequested(c))
 		return nil
-	case SetCommitRun, DismissCommitRun, CancelCommit, OpenCommitOutput:
+	case SetCommitRun, DismissCommitRun, CancelCommit:
 		return a.applyCommitRun(cmd)
 	case RevertChanges:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {

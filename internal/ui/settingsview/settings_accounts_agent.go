@@ -59,6 +59,7 @@ func (u *SettingsView) newSpaceAgentRow(gtx layout.Context) layout.Dimensions {
 	st := u.State()
 	pick := st.NewSpaceAgentNow()
 	control := func(gtx layout.Context) layout.Dimensions {
+		p.menu.Corner = lookFieldRadius
 		p.menu.Area.Activation = pointer.ButtonPrimary
 		p.menu.Area.AbsolutePosition = true
 		p.menu.Width = 320

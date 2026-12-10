@@ -53,7 +53,7 @@ func (u *ShipView) prSendWhyUnread(wt core.ID, number int) (why string, signedOu
 	case read.Reading:
 		return "reading " + w.Ref(number) + " from " + w.Site, false
 	case err != "":
-		return w.Site + " didn't answer: " + err, false
+		return err, false
 	}
 	return "", false
 }
@@ -415,7 +415,7 @@ func (u *ShipView) PrSendBody(gtx layout.Context, wt core.Worktree, ps *uiview.P
 	if line := u.prSendSince(gtx, wt.ID, ps); line != nil {
 		add(0, line)
 	}
-	if f.WhyUnread != "" {
+	if f.WhyUnread != "" || f.Unnamed && f.Unread != "" {
 		add(0, func(gtx layout.Context) layout.Dimensions { return u.prSendUnread(gtx, ps, f) })
 	}
 	headed, postsHeaded := false, false
@@ -521,10 +521,7 @@ func (u *ShipView) prSendItemRow(gtx layout.Context, wt core.Worktree, ps *uivie
 	words, id := it.Label, "pr-send:item:"+it.Key
 	switch it.Kind {
 	case prsend.ItemUnnamed:
-		words, id = "Checks failed; which block the merge is unknown", "pr-send:unread"
-		if ps.Facts.Unread != "" {
-			words += " (" + ps.Facts.Unread + ")"
-		}
+		words, id = "Checks failed; which block the merge is unknown.", "pr-send:unread"
 	case prsend.ItemNews:
 		words = "New on #" + strconv.Itoa(number) + " · " + it.Label
 	}
@@ -540,7 +537,8 @@ func (u *ShipView) prSendItemRow(gtx layout.Context, wt core.Worktree, ps *uivie
 	if it.Kind == prsend.ItemConflict {
 		mark = fail
 	}
-	return u.PrSendHead(ps, i, mark, name, true)(gtx)
+	withNote := it.Kind != prsend.ItemUnnamed || it.State != prsend.ItemAsRead
+	return u.PrSendHead(ps, i, mark, name, withNote)(gtx)
 }
 
 func (u *ShipView) PrSendHead(ps *uiview.PrSend, i int, mark, name layout.Widget, withNote bool) layout.Widget {
@@ -670,9 +668,13 @@ func (u *ShipView) prSendUnread(gtx layout.Context, ps *uiview.PrSend, f prsend.
 	if signIn.Clicked(gtx) {
 		u.StartLogin()
 	}
+	why := f.WhyUnread + " · names only"
+	if f.WhyUnread == "" {
+		why = f.Unread
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), "Why unread: "+f.WhyUnread+" · names only")
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), "Why unread: "+why)
 			l.MaxLines = 2
 			return u.Area("pr-send:why-unread", l.Layout)(gtx)
 		}),

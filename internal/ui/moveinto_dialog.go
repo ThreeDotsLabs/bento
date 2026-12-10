@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/widget"
 
@@ -112,6 +113,7 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 			f.target = t.ID
 		}
 	}
+	u.moveIntoKeys(gtx, f, targets)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(kit.LabelledBox("move:into-label", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Into").Layout)),
 		kit.Vspace(4),
@@ -138,6 +140,37 @@ func (u *UI) moveIntoForm(gtx layout.Context, d *dialogState, src core.Worktree,
 			return layout.Inset{Top: 6}.Layout(gtx, kit.LabelledBox("move:into-note", l.Layout))
 		}),
 	)
+}
+
+func (u *UI) moveIntoKeys(gtx layout.Context, f *moveForm, targets []core.Worktree) {
+	at := slices.IndexFunc(targets, func(wt core.Worktree) bool { return wt.ID == f.target })
+	if at < 0 {
+		return
+	}
+	tag := f.picks[f.target]
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Focus: tag, Name: key.NameUpArrow},
+			key.Filter{Focus: tag, Name: key.NameDownArrow},
+		)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		to := at + 1
+		if e.Name == key.NameUpArrow {
+			to = at - 1
+		}
+		if to < 0 || to >= len(targets) {
+			continue
+		}
+		f.target = targets[to].ID
+		gtx.Execute(key.FocusCmd{Tag: f.picks[f.target]})
+		return
+	}
 }
 
 func (u *UI) moveIntoNote(f *moveForm, src core.Worktree, files []gitdiff.File) (string, kit.Colour) {

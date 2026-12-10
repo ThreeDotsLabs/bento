@@ -26,6 +26,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/provenance"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/sigstore"
@@ -48,6 +49,27 @@ type catRead struct {
 	at   time.Time
 	val  any
 	err  string
+	wait core.StepWait
+}
+
+func (a *App) catDoing(key string, w core.StepWait) {
+	c := &a.sbx.cat
+	c.mu.Lock()
+	if r, ok := c.reads[key]; ok {
+		r.wait = w
+	}
+	c.mu.Unlock()
+	a.post(func() {})
+}
+
+func (a *App) catWait(key string) core.StepWait {
+	c := &a.sbx.cat
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if r, ok := c.reads[key]; ok && !r.done {
+		return r.wait
+	}
+	return core.StepWait{}
 }
 
 const catTTL = 10 * time.Minute
@@ -143,7 +165,7 @@ func (a *App) SearchTools(q string) toolread.ToolSearch {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		cat, err := a.catalogueFor(ctx)
-		var notes [3]string
+		var notes [4]string
 		if err != nil {
 			notes[1] = err.Error()
 		}
@@ -166,6 +188,12 @@ func (a *App) SearchTools(q string) toolread.ToolSearch {
 func toolFor(name string) tools.Tool {
 	if t, ok := tools.Find(name); ok {
 		return t
+	}
+	if tools.IsNpm(name) {
+		return tools.NpmTool(name, tools.Entry{})
+	}
+	if tools.IsGo(name) {
+		return tools.GoTool(name, tools.Entry{}, "")
 	}
 	return tools.RegistryTool(name)
 }
@@ -340,7 +368,7 @@ func (a *App) WriteFrozen(spaceID core.ID, tool string) {
 	a.background(func() {
 		if err := a.writeFrozenOf(sp, lock, []string{tool}); err != nil {
 			a.post(func() {
-				a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: "Couldn't write the hashes to space.yml", Body: err.Error(), SpacePath: sp.Path}})
+				a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: "Couldn't write the hashes to space.yml", Body: spaceWriteWords(a.State.PlaceNameOfPath(sp.Path), expandPath(a.Files, sp.Path), err) + ".", SpacePath: sp.Path}})
 			})
 		}
 	})
@@ -555,6 +583,30 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 		out.Sizes = tools.Sizes{}
 		l := a.lookup()
 		first := true
+		usual := a.usual()
+		var stepOp string
+		var stepSince time.Time
+		step := func(what, op string, done, total int) {
+			now := a.now()
+			if stepOp != "" {
+				usual.Add(perf.ThisMac, stepOp, now.Sub(stepSince), now)
+			}
+			stepOp, stepSince = op, now
+			w := core.StepWait{What: what, Since: now}
+			if op != "" {
+				w.Typical = usual.Typical(perf.ThisMac, op)
+				w.Forecast = usual.Forecast(perf.ThisMac, op, now)
+			}
+			if total > 1 {
+				w.Done, w.Total, w.Unit = int64(done), int64(total), core.WaitFiles
+			}
+			a.catDoing(key, w)
+		}
+		host := "the file's host"
+		if repoSource, ok := strings.CutPrefix(req.Own.Source, "github:"); ok && repoSource != "" {
+			host = "GitHub"
+		}
+		nth := 0
 		try := tryPlatform()
 		if _, ok := req.URLs[try]; !ok {
 			for _, p := range tools.Platforms {
@@ -575,6 +627,8 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 			if !ok {
 				continue
 			}
+			nth++
+			step(host+" is sending "+path.Base(u), "", nth, len(req.URLs))
 			f, err := a.Files.CreateTemp(dir, "dl-*")
 			if err != nil {
 				return nil, err
@@ -588,6 +642,7 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 			ft.Files[string(p)] = core.FrozenFile{URL: u, Checksum: "sha256:" + sum}
 			out.Sizes[p] = n
 			name := path.Base(u)
+			step("bento is checking where "+name+" comes from and its signature", "tools/own/verify", nth, len(req.URLs))
 			s, err := sourceOf(ctx, l, u, &provenance.Content{Name: name, R: f, Size: n})
 			if err == nil {
 				out.Sources[p] = s
@@ -605,12 +660,17 @@ func (a *App) OwnFiles(req toolread.OwnFilesRequest) toolread.OwnFilesRead {
 		}
 		out.Frozen = ft
 		if tried != "" {
+			step("Docker is trying "+triedName+" in a throwaway container", "tools/own/try", 0, 0)
 			a.tryTool(ctx, on, req, tried, triedName, &out)
 		}
+		step("", "", 0, 0)
 		return out, nil
 	})
 	r, _ := v.(toolread.OwnFilesRead)
 	r.Pending, r.Err = pending, err
+	if pending {
+		r.Wait = a.catWait(key)
+	}
 	return r
 }
 
@@ -757,7 +817,7 @@ func (a *App) KeepForMe(spaceID core.ID, tool string, was core.FrozenTool) {
 		}
 		a.post(func() {
 			if err != nil {
-				a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: "Couldn't keep " + tool + " " + was.Version + " in " + spacefile.LocalName, Body: err.Error(), SpacePath: sp.Path}})
+				a.apply(a.clock(), core.AddNotice{Notice: core.Notice{Title: "Couldn't keep " + tool + " " + was.Version + " in " + spacefile.LocalName, Body: fullStop(spaceWriteWords(a.State.PlaceNameOfPath(root), root, err)), SpacePath: sp.Path}})
 				return
 			}
 			a.TeamMovedOK(spaceID, tool)
@@ -900,20 +960,20 @@ func (a *App) signInHeader(ctx context.Context, req toolread.OwnFilesRequest, di
 	case core.SignInGitHub:
 		token = a.currentToken()
 		if token == "" {
-			return nil, errors.New("it signs in with your GitHub account, and bento isn't signed in to GitHub: sign in in Settings › GitHub")
+			return nil, saidErr{errors.New("It signs in with your GitHub account, and bento isn't signed in to GitHub. Sign in in Settings › GitHub.")}
 		}
 	default:
 		sec := req.Secret
 		if sec == nil || sec.Name != req.Own.SignIn {
-			return nil, fmt.Errorf("it signs in with the secret %s, which the sheet doesn't have", req.Own.SignIn)
+			return nil, saidErr{fmt.Errorf("It signs in with the secret %s, which the sheet doesn't have.", req.Own.SignIn)}
 		}
 		if sec.Delivery != core.DeliverTools {
-			return nil, fmt.Errorf("%s reaches the agents too: a download's sign-in takes a secret for bento's downloads only", sec.Name)
+			return nil, saidErr{fmt.Errorf("%s reaches the agents too. A download's sign-in takes a secret for bento's downloads only.", sec.Name)}
 		}
 		approved := func(cmd string) bool { return slices.Contains(req.Approved, cmd) }
 		v, st := a.resolver().Resolve(ctx, req.Space, dir, *sec, approved, true)
 		if v.Empty() {
-			return nil, fmt.Errorf("the secret %s has no value: %s", sec.Name, st.Err)
+			return nil, saidErr{fmt.Errorf("The secret %s has no value. %s", sec.Name, fullStop(st.Err))}
 		}
 		token = v.Reveal()
 	}
@@ -925,4 +985,50 @@ func (a *App) signInHeader(ctx context.Context, req toolread.OwnFilesRequest, di
 	h := http.Header{}
 	h.Set(name, value)
 	return h, nil
+}
+
+const npmTimeout = 2 * time.Minute
+
+func (a *App) npmRegistry() *tools.NpmRegistry {
+	client := &http.Client{Timeout: npmTimeout}
+	return &tools.NpmRegistry{Get: func(ctx context.Context, addr string) (io.ReadCloser, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("%s answered %s", req.URL.Host, resp.Status)
+		}
+		return resp.Body, nil
+	}}
+}
+
+const goProxyTimeout = 5 * time.Minute
+
+func (a *App) goProxy() *tools.GoProxy {
+	client := &http.Client{Timeout: goProxyTimeout}
+	return &tools.GoProxy{Get: func(ctx context.Context, addr string) (io.ReadCloser, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, addr, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("%s answered %s: %w", req.URL.Host, resp.Status, tools.ErrNotOnProxy)
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("%s answered %s", req.URL.Host, resp.Status)
+		}
+		return resp.Body, nil
+	}}
 }

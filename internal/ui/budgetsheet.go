@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/usage"
 )
 
 type budgetSheet struct {
@@ -73,7 +74,7 @@ func (u *UI) budgetSheetSays(sh *budgetSheet) string {
 	}
 	b.WriteString(" Counts this agent and the subagents it starts.")
 	if p, lim, _, ok := s.AgentPart(sh.owner.ID, u.now); ok {
-		fmt.Fprintf(&b, " It has used %s of %s so far", core.UsedPercent(p), core.WeekWords(lim))
+		fmt.Fprintf(&b, " It has used %s of %s so far%s", core.UsedPercent(p), core.WeekWords(lim), usage.AgentPartMark(s, sh.owner.ID))
 		if sh.period == core.BudgetInTotal {
 			b.WriteString(", and " + core.UsedPercent(s.AgentUsedInTotal(sh.owner.ID)) + " since it started")
 		}
@@ -203,7 +204,7 @@ func (u *UI) layoutBudgetSheet(gtx layout.Context) {
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(56), gtx.Dp(56)
-						return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+						return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							es := u.Editor(&p.Query, "")
 							es.Font = theme.FontMono
@@ -237,7 +238,7 @@ func (u *UI) layoutBudgetSheet(gtx layout.Context) {
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, layout.Spacer{}.Layout),
+					layout.Flexed(1, u.FootRoom("budget")),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return u.Button(gtx, &sh.above, "budget-sheet:above", u.budgetSheetAbove(sh.owner), false)
 					}),

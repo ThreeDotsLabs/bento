@@ -12,6 +12,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -81,6 +82,8 @@ type toolOut struct {
 	Trap       string   `json:"trap,omitempty"`
 	Version    string   `json:"version,omitempty"`
 	InSpace    string   `json:"in_space,omitempty"`
+	Command    string   `json:"command,omitempty"`
+	Needs      []string `json:"needs,omitempty"`
 	SourceHint string   `json:"source_hint,omitempty"`
 }
 
@@ -93,7 +96,12 @@ func sourceHint(greyed, backend string) string {
 }
 
 func resultOut(r catalog.Result, sp core.Space) toolOut {
-	o := toolOut{Name: r.Name, Source: r.Source.Title(), About: r.About, Backend: r.Backend, CheckedBy: r.Checks, OnePress: r.Greyed == "", WhyNot: r.Greyed, Trap: r.Trap, SourceHint: sourceHint(r.Greyed, r.Backend)}
+	o := toolOut{Name: r.Name, Source: r.Source.Title(), About: r.About, Backend: r.Backend, CheckedBy: r.Checks, OnePress: r.Greyed == "", WhyNot: r.Greyed, Trap: r.Trap, SourceHint: sourceHint(r.Greyed, r.Backend), Command: r.Title, Version: r.Spec}
+	for _, n := range r.Needs {
+		if _, has := sp.Sandbox.Toolchains[n]; !has {
+			o.Needs = append(o.Needs, n)
+		}
+	}
 	if r.Package != nil {
 		o.Version, _ = r.Package.Version()
 		if slices.Contains(sp.Sandbox.Packages, r.Name) {
@@ -196,7 +204,7 @@ func (a *App) getToolSource(ctx context.Context, caller concierge.Caller, raw js
 			return out, nil
 		}
 		if spec, ok := sp.Sandbox.Toolchains[name]; ok {
-			out := map[string]any{"name": name, "space": sp.Name, "spec": spec, "frozen_in": "frozen on this Mac only: this Mac's lock has its files, teammates may get others. propose_tools action freeze writes them to .bento/space.yml (by hand: the tool's menu on Image and tools › Write to space.yml)"}
+			out := map[string]any{"name": name, "space": sp.Name, "spec": spec, "frozen_in": oswords.Say("frozen on this Mac only: this Mac's lock has its files, teammates may get others. propose_tools action freeze writes them to .bento/space.yml (by hand: the tool's menu on Image and tools › Write to space.yml)")}
 			if e, ok := a.toolLocks().Of(string(sp.ID))[name]; ok && e.Version != "" {
 				out["version"] = e.Version
 			}
@@ -396,10 +404,24 @@ func (a *App) proposeTools(ctx context.Context, caller concierge.Caller, t conci
 		return nil, err
 	}
 	var rows []core.ApprovalItem
+	var brought []string
 	for i, it := range items {
-		row, err := a.toolRow(ctx, sp, it, why)
+		row, needs, err := a.toolRow(ctx, sp, it, why)
 		if err != nil {
 			return nil, fmt.Errorf("tools[%d] (%s): %w", i, it.Name, err)
+		}
+		rows = append(rows, row)
+		for _, n := range needs {
+			named := slices.ContainsFunc(items, func(o toolItem) bool { return o.Name == n })
+			if _, has := sp.Sandbox.Toolchains[n]; !has && !named && !slices.Contains(brought, n) {
+				brought = append(brought, n)
+			}
+		}
+	}
+	for _, n := range brought {
+		row, _, err := a.toolRow(ctx, sp, toolItem{Action: "add", Name: n}, why)
+		if err != nil {
+			return nil, fmt.Errorf("%s, which the tools need: %w", n, err)
 		}
 		rows = append(rows, row)
 	}
@@ -420,7 +442,22 @@ func (a *App) proposeTools(ctx context.Context, caller concierge.Caller, t conci
 	return words, nil
 }
 
-func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why string) (core.ApprovalItem, error) {
+func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why string) (row core.ApprovalItem, needs []string, err error) {
+	if it.Source == "" && it.Action == "add" {
+		if c, cerr := a.catalogueFor(ctx); cerr == nil {
+			if r, ok := c.Find(ctx, it.Name); ok && r.Source != catalog.FromDebian && (r.Name != it.Name && r.Title == it.Name || r.Name == it.Name && r.Source == catalog.FromPicks) {
+				it.Name = r.Name
+				if it.Version == "" {
+					it.Version = r.Spec
+				}
+			}
+		}
+	}
+	row, needs, err = a.toolRowOf(ctx, sp, it, why)
+	return row, needs, err
+}
+
+func (a *App) toolRowOf(ctx context.Context, sp core.Space, it toolItem, why string) (core.ApprovalItem, []string, error) {
 	spec := cmpOr(it.Version, "latest")
 	p := map[string]string{core.ToolParamSpace: string(sp.ID), core.ToolParamAction: it.Action, core.ToolParamName: it.Name, core.ToolParamWhy: why, core.ToolParamFile: spacefile.Project.Rel()}
 	row := core.ApprovalItem{Kind: core.KindTool, Ref: "tool:" + string(sp.ID) + ":" + it.Name, Params: p}
@@ -430,7 +467,7 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	switch it.Action {
 	case "remove":
 		if !hasTool && !isPackage {
-			return row, fmt.Errorf("%s has no tool or package %s", sp.Name, it.Name)
+			return row, nil, fmt.Errorf("%s has no tool or package %s", sp.Name, it.Name)
 		}
 		if isPackage && !hasTool {
 			p[core.ToolParamPackage] = "true"
@@ -438,18 +475,20 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 		p[core.ToolParamBefore] = has
 		row.Title = "Remove " + it.Name + " from " + sp.Name
 		row.Detail = "agents of " + sp.Name + " start without it from their next start"
-		return row, nil
+		return row, nil, nil
 	case "add":
 		if hasTool || isPackage {
-			return row, fmt.Errorf("%s has %s already (%s): to change its version, action update", sp.Name, it.Name, cmpOr(has, "a Debian package"))
+			return row, nil, fmt.Errorf("%s has %s already (%s): to change its version, action update", sp.Name, it.Name, cmpOr(has, "a Debian package"))
 		}
 	case "keep":
-		return a.keepRow(sp, row, it)
+		row, err := a.keepRow(sp, row, it)
+		return row, nil, err
 	case "freeze":
-		return a.freezeRow(sp, row, it)
+		row, err := a.freezeRow(sp, row, it)
+		return row, nil, err
 	case "update":
 		if !hasTool {
-			return row, fmt.Errorf("%s has no tool %s to update: action add", sp.Name, it.Name)
+			return row, nil, fmt.Errorf("%s has no tool %s to update: action add", sp.Name, it.Name)
 		}
 		p[core.ToolParamBefore] = has
 		if ft, ok := sp.Sandbox.Frozen[it.Name]; ok {
@@ -458,7 +497,7 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 		if it.Version == "" {
 			e := a.toolLocks().Of(string(sp.ID))[it.Name]
 			if e.Newer == "" {
-				return row, fmt.Errorf("no newer %s is offered in %s yet (get_tool_source says what waits): give version to move it anyway", it.Name, sp.Name)
+				return row, nil, fmt.Errorf("no newer %s is offered in %s yet (get_tool_source says what waits): give version to move it anyway", it.Name, sp.Name)
 			}
 			it.Version, offered = e.Newer, true
 		}
@@ -466,38 +505,43 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	}
 	req := FreezeRequest{Name: it.Name, Spec: spec, Source: it.Source}
 	var facts []core.ToolFact
+	var needs []string
 	if it.Source == "" {
 		c, err := a.catalogueFor(ctx)
 		if err != nil {
-			return row, err
+			return row, nil, err
 		}
 		r, ok := c.Find(ctx, it.Name)
 		switch {
 		case !ok:
-			return row, fmt.Errorf("%s isn't in bento's picks, mise's registry or Debian 13 (search_tools finds names). A tool of the user's own needs source: github:owner/repo or an https address of one platform's file; ask the user where it comes from", it.Name)
+			return row, nil, fmt.Errorf("%s isn't in bento's picks, mise's registry or Debian 13 (search_tools finds names). A tool of the user's own needs source: github:owner/repo or an https address of one platform's file; ask the user where it comes from", it.Name)
 		case r.Greyed != "":
-			return row, fmt.Errorf("%s can't be added in one press: %s. Give source: github:owner/repo or an https address of one platform's file, from the user or the project's files; never guess one", it.Name, r.Greyed)
+			return row, nil, fmt.Errorf("%s can't be added in one press: %s. Give source: github:owner/repo or an https address of one platform's file, from the user or the project's files; never guess one", it.Name, r.Greyed)
 		case r.Source == catalog.FromDebian:
-			return a.packageRow(sp, row, r)
+			row, err := a.packageRow(sp, row, r)
+			return row, nil, err
 		}
-		req.Backend = r.Backend
+		req.Backend, needs = r.Backend, r.Needs
 		from := "bento's picks"
-		if r.Source == catalog.FromRegistry {
+		switch r.Source {
+		case catalog.FromRegistry:
 			from = "mise's registry (" + r.Backend + ")"
+		case catalog.FromGo:
+			from = "Go modules: " + tools.GoPackage(r.Name) + ", built with " + sp.Name + "'s Go on each machine"
 		}
 		facts = append(facts, core.ToolFact{Name: "From", Text: from}, core.ToolFact{Name: "Checked by", Text: strings.Join(r.Checks, ", "), Mark: core.FactOK})
 	}
 	own, ownFacts, err := a.ownExtras(ctx, sp, it, &req)
 	if err != nil {
-		return row, err
+		return row, nil, err
 	}
 	fz, err := a.freezer().Freeze(ctx, req)
 	if se := asksSignIn(err); se != nil && it.SignIn == "" {
 		have := toolSecretsWords(sp)
-		return row, fmt.Errorf("%s answered %d: its download needs a sign-in. Give sign_in: the name of one of the space's secrets for bento's downloads (%s), and header if it isn't Authorization: Bearer", sourceHost(it.Source), se.Code, have)
+		return row, nil, fmt.Errorf("%s answered %d: its download needs a sign-in. Give sign_in: the name of one of the space's secrets for bento's downloads (%s), and header if it isn't Authorization: Bearer", sourceHost(it.Source), se.Code, have)
 	}
 	if err != nil {
-		return row, err
+		return row, nil, err
 	}
 	ft := fz.Tool
 	ft.For = specFor(it, ft)
@@ -530,7 +574,7 @@ func (a *App) toolRow(ctx context.Context, sp core.Space, it toolItem, why strin
 	}
 	row.Title = verb + it.Name + " " + ft.Version + " in " + sp.Name
 	row.Detail = "for every agent of " + sp.Name + " from their next start; frozen in " + spacefile.Project.Rel()
-	return row, nil
+	return row, needs, nil
 }
 
 func takes(spec, version string) bool {
@@ -735,7 +779,7 @@ func (a *App) teamChangeOf(spaceID core.ID, name string, out map[string]any) {
 	defer t.mu.Unlock()
 	for _, h := range t.held[spaceID] {
 		if h.Tool == name {
-			out["held"] = "the team's space.yml asks for " + h.To + " and bento holds it, because " + h.Why + ": this Mac's agents keep " + h.From + " until the user takes it"
+			out["held"] = oswords.Say("the team's space.yml asks for " + h.To + " and bento holds it, because " + h.Why + ": this Mac's agents keep " + h.From + " until the user takes it")
 			out["next"] = "To keep " + h.From + " for this user alone: propose_tools with action keep. Taking " + h.To + " is the user's, on Image and tools."
 		}
 	}

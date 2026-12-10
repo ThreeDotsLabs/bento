@@ -49,7 +49,7 @@ func Meaning(m Measurement) []Sentence {
 func sums(m Measurement, step Step) (base core.MeasureSummary, others []core.MeasureSummary, ok bool) {
 	for _, t := range m.Types {
 		s, found := m.Of(string(step), t)
-		if !found || s.Skipped != "" || s.Median <= 0 {
+		if !found || !s.Ran() || s.Median <= 0 {
 			continue
 		}
 		if t == core.SandboxNone {
@@ -116,7 +116,7 @@ func filesMeaning(m Measurement, t core.SandboxType) (Sentence, bool) {
 	for _, step := range []Step{Git, Search, SmallFiles} {
 		base, okB := m.Of(string(step), core.SandboxNone)
 		s, okS := m.Of(string(step), t)
-		if !okB || !okS || base.Median <= 0 || s.Median <= 0 || s.Skipped != "" {
+		if !okB || !okS || base.Median <= 0 || s.Median <= 0 || !base.Ran() || !s.Ran() {
 			continue
 		}
 		measured = true

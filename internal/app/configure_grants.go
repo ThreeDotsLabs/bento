@@ -24,6 +24,7 @@ type standingGrant struct {
 	shell   *core.ShellGrant
 	folder  *core.FolderRead
 	sandbox *core.RevokeSandboxGrant
+	remEnv  *core.RemEnvGrant
 }
 
 type grantOut struct {
@@ -93,11 +94,33 @@ func (a *App) standingGrants() []standingGrant {
 		id := grantID("shell\x00" + string(g.AgentID) + "\x00" + string(g.PaneID) + "\x00" + strconv.Itoa(g.Seq))
 		out = append(out, standingGrant{id: id, space: sp, words: w, shell: &g})
 	}
+	for _, h := range a.State.Settings.RemEnvs {
+		for _, which := range []string{core.RemEnvGrantTools, core.RemEnvGrantMCP} {
+			if (which == core.RemEnvGrantTools && !h.Tools) || (which == core.RemEnvGrantMCP && !h.MCP) {
+				continue
+			}
+			g := core.RemEnvGrant{RemEnv: h.ID, Which: which}
+			out = append(out, standingGrant{id: grantID("remote-environment\x00" + string(h.ID) + "\x00" + which), words: remEnvGrantWords(h, which), remEnv: &g})
+		}
+	}
 	for _, r := range a.State.FolderReadsStanding(a.expand) {
 		r := r
 		out = append(out, standingGrant{id: grantID("folder\x00" + r.Path + "\x00" + r.Session), words: folderReadWords(r, a.State.ConciergeKind().Display()), folder: &r})
 	}
 	return out
+}
+
+func remEnvGrantWords(h core.RemEnv, which string) core.PermWords {
+	w := core.PermWords{Who: "every agent on " + h.Name + ", now and later", Where: "on " + h.Name + ", through this Mac",
+		Until: "until you remove it on " + h.Name + "'s page, Settings › Remote Environments › " + h.Name, SetBy: "you, with Allow… on " + h.Name + "'s page or at its step 4"}
+	if which == core.RemEnvGrantMCP {
+		w.What = "uses your own MCP servers (those of your ~/.claude.json), what a server marks as reading without asking"
+		w.Not = "a write waits on your card; their keys stay on this Mac"
+		return w
+	}
+	w.What = "calls bento's tools, their repository's MCP servers you allowed, and GitHub"
+	w.Not = "nothing they stage changes before you approve their card"
+	return w
 }
 
 func folderReadWords(r core.FolderRead, program string) core.PermWords {
@@ -109,7 +132,7 @@ func folderReadWords(r core.FolderRead, program string) core.PermWords {
 
 func runGrantWords(sp core.Space, g sandbox.RunGrant) core.PermWords {
 	w := core.PermWords{Who: sp.Name + "'s sandbox", Where: "for every agent in " + sp.Name,
-		Until: "until its text changes, or you take it back in " + core.RunsOnMacPage(sp.Name),
+		Until: "until its text changes, or you revoke it in " + core.RunsOnMacPage(sp.Name),
 		SetBy: "you, with Allow on This Mac, " + g.At.Local().Format("2 Jan")}
 	if g.Kind == core.GrantMount {
 		w.What = "mounts " + g.Text + ", of your Mac for its agents"
@@ -136,6 +159,9 @@ func (a *App) holdsFor(pane core.ID, g standingGrant) bool {
 	if g.folder != nil {
 		return false
 	}
+	if g.remEnv != nil {
+		return wt.RemEnv == g.remEnv.RemEnv
+	}
 	r := g.grant
 	switch r.Scope {
 	case core.ScopeOnce, core.ScopeSession:
@@ -154,8 +180,11 @@ func (a *App) ownGrant(pane core.ID, g standingGrant) error {
 	if !a.holdsFor(pane, g) {
 		return fmt.Errorf("grant %q doesn't hold for you: list_grants lists yours. Another's is the user's to take back, with Revoke in its agent's Get Info › Allowed or Settings › Permissions", g.id)
 	}
+	if g.remEnv != nil {
+		return errors.New("a grant for every agent in a remote environment is out of your reach: only the user removes it, on its page in Settings › Remote Environments. Say so")
+	}
 	if g.grant != nil && g.grant.Scope == core.ScopeEverywhere {
-		return errors.New("a grant for every agent in every space is out of your reach: only the user takes it back, in Settings › Permissions. Say so")
+		return errors.New("a grant for every agent in every space is out of your reach: only the user revokes it, in Settings › Permissions. Say so")
 	}
 	return nil
 }
@@ -236,6 +265,9 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 		if g.sandbox != nil {
 			row = core.TakeBackSandboxRow(*g.sandbox, w, why)
 		}
+		if g.remEnv != nil {
+			row = core.TakeBackRemEnvRow(*g.remEnv, w, why)
+		}
 		if _, err := a.stageBuilt(now, caller, t, []core.ApprovalItem{row}); err != nil {
 			return nil, err
 		}
@@ -248,6 +280,8 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 		cmd = core.RevokeGrant{Grant: *g.grant, AtOnce: true, Why: why, At: now}
 	case g.sandbox != nil:
 		cmd = *g.sandbox
+	case g.remEnv != nil:
+		cmd = g.remEnv.Command()
 	default:
 		cmd = core.RevokeShellGrant{AgentID: g.shell.AgentID, PaneID: g.shell.PaneID, Seq: g.shell.Seq, AtOnce: true, Why: why}
 	}
@@ -256,6 +290,11 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 	restore()
 	if err != nil {
 		return nil, err
+	}
+	if g.remEnv != nil {
+		h, _ := a.State.RemEnv(g.remEnv.RemEnv)
+		return fmt.Sprintf("took back at once: %s (it held %s, %s). Agents there start without it from their next start; one running now keeps it until then. "+
+			"Giving it back is the user's, with Allow… on %s's page: tell them what you took back; nothing else to call.", took, w.Where, w.Until, h.Name), nil
 	}
 	if g.sandbox != nil {
 		return fmt.Sprintf("took back at once: %s (it held %s, %s). From now it asks the user again where it would run or be reached. "+
@@ -266,7 +305,7 @@ func (a *App) revokeGrantTool(now time.Time, caller concierge.Caller, t concierg
 }
 
 func infinitive(what string) string {
-	for _, v := range []string{"calls ", "reads ", "runs ", "mounts "} {
+	for _, v := range []string{"calls ", "reads ", "runs ", "mounts ", "uses "} {
 		if strings.HasPrefix(what, v) {
 			return strings.TrimSuffix(v, "s ") + " " + strings.TrimPrefix(what, v)
 		}

@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -40,22 +42,38 @@ func (a *App) SpaceWorktree(root string) (w spacefile.Worktree, mine bool, err e
 }
 
 func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
+	return a.loadSpaceFileFrom(now, spaceID, nil)
+}
+
+func (a *App) loadSpaceFileFrom(now time.Time, spaceID core.ID, ahead *spaceAhead) error {
 	sp, ok := a.State.Space(spaceID)
 	if !ok || sp.Path == "" {
 		return nil
 	}
 	if !sp.SandboxFiled {
 		a.fileSpace(now, sp)
+		ahead = nil
 		if sp, ok = a.State.Space(spaceID); !ok || !sp.SandboxFiled {
 			return nil
 		}
 	}
-	if repo := canonRepo(a.Files, sp.Path); repo != sp.RepoPath {
+	repo := ""
+	if ahead != nil {
+		repo = ahead.repo
+	} else {
+		repo = canonRepo(a.Files, sp.Path)
+	}
+	if repo != sp.RepoPath {
 		a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
 		sp, _ = a.State.Space(spaceID)
 	}
-	told := a.readTeam(now, sp)
-	f, err := spacefile.Read(a.Files, expandPath(a.Files, sp.Path))
+	var told bool
+	if ahead != nil {
+		told = a.settleTeam(now, sp, ahead.team)
+	} else {
+		told = a.readTeam(now, sp)
+	}
+	f, err := ahead.spaceFile(a.Files, expandPath(a.Files, sp.Path))
 	if err != nil {
 		return err
 	}
@@ -69,6 +87,7 @@ func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
 	a.loadSpaceAccounts(now, sp, f)
 	a.apply(now, core.SetSpaceMCP{SpaceID: sp.ID, MCP: f.MCP, Mine: mcpMine(f)})
 	a.apply(now, core.SetSpaceRun{SpaceID: sp.ID, Command: f.Run, Mine: f.RunMine(), FromFile: true})
+	a.loadSpaceLook(now, sp, f)
 	seen, known := a.spaceFiles[sp.ID]
 	a.spaceFiles[sp.ID] = f.Hash
 	if typo := f.SandboxTypo(); typo != nil {
@@ -95,6 +114,53 @@ func (a *App) loadSpaceFile(now time.Time, spaceID core.ID) error {
 	return nil
 }
 
+type spaceAhead struct {
+	repo     string
+	team     teamFiles
+	texts    spacefile.Texts
+	textsErr error
+	held     map[string]string
+	file     spacefile.File
+	err      error
+}
+
+func readSpaceAhead(fsys files.FS, sp core.Space) *spaceAhead {
+	root := expandPath(fsys, sp.Path)
+	r := &spaceAhead{repo: canonRepo(fsys, sp.Path), team: readTeamFiles(fsys, root, true)}
+	r.texts, r.textsErr = spacefile.ReadTexts(fsys, root)
+	if r.textsErr == nil {
+		r.held = spacefile.Held(root)
+		r.file, r.err = spacefile.FromTexts(root, r.texts)
+	}
+	return r
+}
+
+func readSpacesAhead(fsys files.FS, spaces []core.Space) map[core.ID]*spaceAhead {
+	read := make([]*spaceAhead, len(spaces))
+	sideBySide("reading the spaces' files", len(spaces), func(i int) {
+		if spaces[i].Path != "" {
+			read[i] = readSpaceAhead(fsys, spaces[i])
+		}
+	})
+	by := make(map[core.ID]*spaceAhead, len(spaces))
+	for i, sp := range spaces {
+		by[sp.ID] = read[i]
+	}
+	return by
+}
+
+func (r *spaceAhead) spaceFile(fsys files.FS, root string) (spacefile.File, error) {
+	switch {
+	case r == nil:
+		return spacefile.Read(fsys, root)
+	case r.textsErr != nil:
+		return spacefile.File{}, r.textsErr
+	case maps.Equal(spacefile.Held(root), r.held):
+		return r.file, r.err
+	}
+	return spacefile.FromTexts(root, r.texts)
+}
+
 func (a *App) excludeLocal(sp core.Space) {
 	if sp.NoGit || a.localChecked[sp.ID] {
 		return
@@ -114,7 +180,9 @@ func (a *App) excludeLocal(sp core.Space) {
 }
 
 func (a *App) fileGate(now time.Time, pane core.ID, sp core.Space) bool {
-	err := a.loadSpaceFile(now, sp.ID)
+	read := a.boot.read[pane]
+	delete(a.boot.read, pane)
+	err := a.loadSpaceFileFrom(now, sp.ID, read)
 	if err == nil {
 		delete(a.staleSaid, sp.ID)
 		return true
@@ -172,7 +240,7 @@ func (a *App) saveSpaceSandbox(now time.Time, ev core.SpaceSandboxChanged) {
 	}
 	err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, spacefile.ChangedKeys(ev.Was, sp.Sandbox))
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error() + "\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
 		return
 	}
 	if !sp.SandboxFiled {
@@ -190,8 +258,10 @@ func (a *App) fileSpaces(now time.Time) {
 			a.fileSpace(now, sp)
 		}
 	}
+	ahead := readSpacesAhead(a.Files, a.State.Spaces)
+	var read []string
 	for _, sp := range a.State.Spaces {
-		if err := a.loadSpaceFile(now, sp.ID); err != nil {
+		if err := a.loadSpaceFileFrom(now, sp.ID, ahead[sp.ID]); err != nil {
 			if p := spacefile.ProblemOf(err); a.startsStale(sp, p) {
 				a.sayStale(now, sp, p)
 				continue
@@ -199,8 +269,27 @@ func (a *App) fileSpaces(now time.Time) {
 			a.apply(now, unreadNotice(sp, err))
 			continue
 		}
-		_, _ = a.SpaceConfig(sp.Path)
+		read = append(read, sp.Path)
 	}
+	a.keepConfigs(read)
+}
+
+func (a *App) keepConfigs(roots []string) {
+	seen := map[string]bool{}
+	var wg sync.WaitGroup
+	for _, root := range roots {
+		dir := expandPath(a.Files, root)
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		wg.Add(1)
+		crash.Go("reading a space's config", func() {
+			defer wg.Done()
+			_, _ = a.SpaceConfig(root)
+		})
+	}
+	wg.Wait()
 }
 
 func (a *App) fileSpace(now time.Time, sp core.Space) {
@@ -396,7 +485,7 @@ func (a *App) spaceCreated(now time.Time, ev core.SpaceCreated) {
 			layer = spacefile.Project
 		}
 		if err := spacefile.SetSandbox(a.Files, root, layer, sp.Sandbox, keys); err != nil {
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error(), SpacePath: sp.Path}})
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".", SpacePath: sp.Path}})
 			return
 		}
 	}

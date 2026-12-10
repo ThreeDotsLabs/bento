@@ -59,8 +59,6 @@ var (
 	permSegWords = LevelWords
 )
 
-const permNameColumn unit.Dp = 230
-
 var permLegend = [3][2]string{{"Allow", "without asking"}, {"Ask", "a prompt each time"}, {"Off", "never"}}
 
 func segOf(r core.MCPRule) int {
@@ -681,7 +679,6 @@ func (u *SettingsView) permsIntro(gtx layout.Context, f *SpaceMCPForm, sp core.S
 
 func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *SpaceMCPForm, sp core.Space, plan mcp.SpacePlan, v *uiview.PermsView, statuses []uiview.McpStatus) layout.Dimensions {
 	size := gtx.Constraints.Max
-	kit.FillRoundRect(gtx, size, theme.Well, gtx.Dp(lookWellR))
 	pane := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = gtx.Constraints.Max
 		if f.Perms.Chosen == PermChosenGitHub {
@@ -689,36 +686,24 @@ func (u *SettingsView) permsPanes(gtx layout.Context, d SettingsDialog, f *Space
 		}
 		return u.permsPane(gtx, f, sp, plan, v, statuses)
 	}
-	if size.X < gtx.Dp(permsListWidth+permsPaneMin) {
-		h := min(gtx.Dp(permsListStacked), size.Y/3)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				gtx.Constraints = layout.Exact(image.Pt(size.X, h))
-				return u.permsList(gtx, f, sp, v, statuses)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				kit.FillRectAt(gtx, image.Rect(0, 0, size.X, gtx.Dp(1)), theme.Hair)
-				return layout.Dimensions{Size: image.Pt(size.X, gtx.Dp(1))}
-			}),
-			layout.Flexed(1, pane),
-		)
+	if size.X >= gtx.Dp(permsListWidth+permsPaneMin) {
+		return u.permsPanesGrouped(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.permsList(gtx, f, sp, v, statuses)
+		}, pane)
 	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+	kit.GroupFace(gtx, size)
+	h := min(gtx.Dp(permsListStacked), size.Y/3)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w := gtx.Dp(permsListWidth)
-			gtx.Constraints = layout.Exact(image.Pt(w, size.Y))
+			gtx.Constraints = layout.Exact(image.Pt(size.X, h))
 			return u.permsList(gtx, f, sp, v, statuses)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.vlineFull(gtx, size.Y)
+			kit.FillRectAt(gtx, image.Rect(0, 0, size.X, gtx.Dp(1)), theme.Hair)
+			return layout.Dimensions{Size: image.Pt(size.X, gtx.Dp(1))}
 		}),
 		layout.Flexed(1, pane),
 	)
-}
-
-func (u *SettingsView) vlineFull(gtx layout.Context, h int) layout.Dimensions {
-	kit.FillRectAt(gtx, image.Rect(0, 0, gtx.Dp(1), h), theme.Hair)
-	return layout.Dimensions{Size: image.Pt(gtx.Dp(1), h)}
 }
 
 func (u *SettingsView) permsLeft(v *uiview.PermsView, statuses []uiview.McpStatus) []uiview.PermLeft {
@@ -750,10 +735,17 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	focused := gtx.Source.Focused(&p.ListKeys)
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &p.ListKeys)
-	return u.MaterialList(gtx, &p.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	lit := false
+	defer func() {
+		if focused && !lit {
+			u.RingInside(gtx, &p.ListKeys, image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(theme.Radius))
+		}
+	}()
+	return u.OverlayList(gtx, &p.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		if r.Server == -2 {
-			return layout.Inset{Left: 12, Top: 10, Bottom: 2}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.Title).Layout)
+			left := unit.Dp(12) + unit.Dp(float32(kit.RowContentInset(gtx))/gtx.Metric.PxPerDp)
+			return layout.Inset{Left: left, Top: 12, Bottom: 4}.Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, r.Title).Layout)
 		}
 		key, id, name, line, amber := PermChosenAll, "perms-server-all", "All servers", "", false
 		switch r.Server {
@@ -783,8 +775,9 @@ func (u *SettingsView) permsList(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 				)
 			})
 		})
+		lit = lit || on
 		if on && focused {
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}.Inset(gtx.Dp(1)), gtx.Dp(theme.Radius), 2, theme.Accent)
+			u.RowFilled()
 		}
 		return dims
 	})
@@ -841,18 +834,30 @@ func (u *SettingsView) permsPane(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	}
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &p.PaneKeys)
-	return u.MaterialList(gtx, &p.Pane, head+len(v.Elems), func(gtx layout.Context, i int) layout.Dimensions {
-		return layout.Inset{Left: 14, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			switch {
-			case s != nil && i == 0:
-				return layout.Inset{Top: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerHead(gtx, f, sp, s, st) })
-			case s != nil && i == 1:
-				return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerState(gtx, f, sp, plan, s, st) })
-			}
-			e := &v.Elems[i-head]
-			return layout.Inset{Top: e.Top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.permsElem(gtx, f, sp, v, s, e, focused && p.Cursor == i-head)
-			})
+	rings := u.Strokes.Rings + u.Strokes.RowFills
+	defer func() {
+		if focused && u.Strokes.Rings+u.Strokes.RowFills == rings {
+			u.RingInside(gtx, &p.PaneKeys, image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(theme.Radius))
+		}
+	}()
+	wells := permWells(v.Elems)
+	return u.OverlayList(gtx, &p.Pane, head+len(v.Elems), func(gtx layout.Context, i int) layout.Dimensions {
+		gtx.Constraints.Max.X -= gtx.Dp(permsPaneGutter)
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		switch {
+		case s != nil && i == 0:
+			return layout.Inset{Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerHead(gtx, f, sp, s, st) })
+		case s != nil && i == 1:
+			return layout.Inset{Top: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.permsServerState(gtx, f, sp, plan, s, st) })
+		}
+		k := i - head
+		e := &v.Elems[k]
+		top := permTop(v.Elems, wells, k)
+		if k == 0 && head > 0 {
+			top = 12
+		}
+		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.permsElemIn(gtx, f, sp, v, s, e, focused && p.Cursor == k, wellOf(wells, k))
 		})
 	})
 }
@@ -909,7 +914,7 @@ func (u *SettingsView) permsServerHead(gtx layout.Context, f *SpaceMCPForm, sp c
 					return dims
 				})(gtx)
 				if p := &f.Perms; p.PaneFocused && p.Cursor == permCursorHead {
-					u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius), 2, theme.Accent)
+					u.RingInside(gtx, &r.more, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius))
 					kit.SemanticArea(gtx, "perms-cursor:more")
 				}
 				return dims
@@ -954,7 +959,7 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 				case action == "" && strings.Contains(st.Words, "refused the key"):
 					label := "Change Key…"
 					if r.pasting {
-						label = "Hide Key"
+						label = "Cancel"
 					}
 					return u.QuietLink(gtx, &r.action, "btn:space-mcp-action:"+x.Name, label)
 				case action == "" || action == "Review…" && waitsForWord(x):
@@ -971,6 +976,13 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 	if r.pasting {
 		children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.spaceMCPKeyField(gtx, x, r) }))
 	}
+	if mcp.Route(x.Route) == mcp.ThroughBento && x.Remote() {
+		if ask := u.appAsk(x.URL); ask.Needed {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.OwnAppBlock(gtx, ownAppSpaceKey, x.URL, x.Name, ask)
+			}))
+		}
+	}
 	if st.How != "" && !waitsForWord(x) {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area(id+":how", u.NoteColour(st.How, theme.TextDim))))
 	}
@@ -986,11 +998,13 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 	case x.Route == mcp.ThroughBento && x.Remote() && len(s.Tools) == 0 && u.McpSrc != nil:
 		children = append(children, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if u.McpSrc.MCPListing(x.URL) {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
-					kit.Hspace(8),
-					layout.Rigid(u.Area("space-mcp-listing:"+x.Name, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Listing its tools…").Layout)),
-				)
+				return u.UnderLoad(gtx, "space-mcp-listing-wait:"+x.Name, kit.Load{What: x.Name + " is listing its tools", Op: "mcp/list-tools", Since: u.McpSrc.MCPListingSince(x.URL)}, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
+						kit.Hspace(8),
+						layout.Rigid(u.Area("space-mcp-listing:"+x.Name, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Listing its tools…").Layout)),
+					)
+				})
 			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "bento learns its tools when it lists them.").Layout),
@@ -1009,7 +1023,25 @@ func (u *SettingsView) permsServerState(gtx layout.Context, f *SpaceMCPForm, sp 
 }
 
 func (u *SettingsView) permsElem(gtx layout.Context, f *SpaceMCPForm, sp core.Space, v *uiview.PermsView, s *uiview.PermServer, e *uiview.PermElem, cursor bool) layout.Dimensions {
+	return u.permsElemIn(gtx, f, sp, v, s, e, cursor, notInWell)
+}
+
+func (u *SettingsView) permsElemIn(gtx layout.Context, f *SpaceMCPForm, sp core.Space, v *uiview.PermsView, s *uiview.PermServer, e *uiview.PermElem, cursor bool, part wellPart) layout.Dimensions {
 	p := &f.Perms
+	if part != notInWell {
+		switch e.Kind {
+		case elemWho:
+			return InWell(gtx, part, func(gtx layout.Context) layout.Dimensions {
+				return permRowPad(gtx, 0, func(gtx layout.Context) layout.Dimensions { return u.permsWho(gtx, f, sp) })
+			})
+		case elemList:
+			return u.permInWell(gtx, part, cursor, func(gtx layout.Context) layout.Dimensions { return u.permsListLine(gtx, f, e) })
+		case elemGrant:
+			return u.permInWell(gtx, part, cursor, func(gtx layout.Context) layout.Dimensions {
+				return permRowPad(gtx, 0, func(gtx layout.Context) layout.Dimensions { return u.permsGrantRow(gtx, f, e) })
+			})
+		}
+	}
 	switch e.Kind {
 	case elemTitle:
 		if e.Sub == "" {
@@ -1036,16 +1068,12 @@ func (u *SettingsView) permsElem(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	case elemGets:
 		return u.permsGets(gtx, f, sp)
 	case elemList, elemGrant:
-		var dims layout.Dimensions
-		if e.Kind == elemList {
-			dims = u.permsListLine(gtx, f, e)
-		} else {
-			dims = u.permsGrantRow(gtx, f, e)
-		}
-		if cursor {
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius), 2, theme.Accent)
-		}
-		return dims
+		return u.KeyedRow(gtx, cursor, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+			if e.Kind == elemList {
+				return u.permsListLine(gtx, f, e)
+			}
+			return u.permsGrantRow(gtx, f, e)
+		})
 	}
 	w := p.Widget(e.Id)
 	marked := p.Land.Row == e.Id && (p.Land.Mark.Lit || p.Land.Mark.Bar)
@@ -1071,10 +1099,15 @@ func (u *SettingsView) permsElem(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 	m := op.Record(gtx.Ops)
 	dims := w.Row.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.Area(e.Id, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 3, Bottom: 3, Left: indent}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			pad := layout.Inset{Top: 3, Bottom: 3, Left: indent}
+			if part != notInWell {
+				gtx.Constraints.Min.X = gtx.Constraints.Max.X
+				pad = layout.Inset{Top: permRowPadY(e.Kind), Bottom: permRowPadY(e.Kind), Left: lookRowPadX + indent, Right: lookRowPadX}
+			}
+			return pad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				line := layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						col := max(gtx.Dp(permNameColumn)-gtx.Dp(indent), 0)
+						col := max(permNameCol(gtx)-gtx.Dp(indent), 0)
 						col = min(col, gtx.Constraints.Max.X/2)
 						gtx.Constraints.Min.X, gtx.Constraints.Max.X = col, col
 						l := u.Label(font, theme.TextSizeNote, ink, e.Text)
@@ -1126,27 +1159,43 @@ func (u *SettingsView) permsElem(gtx layout.Context, f *SpaceMCPForm, sp core.Sp
 		})(gtx)
 	})
 	call := m.Stop()
-	switch {
-	case marked:
-		a := u.AgeLit(gtx, &p.Land.Mark, true, uiview.CardLiveMode(u.ReduceMotion()))
-		if p.Land.Mark.Lit {
-			uiview.PaintLit(gtx, dims.Size.X, dims.Size.Y, a)
-			kit.SemanticArea(gtx, "perms-landed:"+e.Id)
-		}
-		if p.Land.Mark.Bar {
-			uiview.PaintLiveBar(gtx, dims.Size.Y)
-			kit.SemanticArea(gtx, "perms-landed:"+e.Id)
-		}
-	case selected:
-		kit.FillRoundRectAt(gtx, image.Rectangle{Max: dims.Size}, theme.SelectedInactive, gtx.Dp(theme.Radius))
-	case u.Held(&w.Row, e.Id) || w.Row.Hovered():
-		kit.FillRoundRectAt(gtx, image.Rectangle{Max: dims.Size}, theme.Hover, gtx.Dp(theme.Radius))
+	keyed := cursor || gtx.Source.Focused(&w.Row)
+	face := image.Rectangle{Max: dims.Size}
+	held := u.Held(&w.Row, e.Id)
+	keyedFill, chosenFill, overFill := kit.ChosenFill(theme.Bg, true), kit.ChosenFill(theme.Bg, false), theme.Hover
+	if part != notInWell {
+		face = kit.GroupRowRect(gtx, dims.Size)
+		keyedFill, chosenFill, overFill = kit.GroupChosenFill(true), kit.GroupChosenFill(false), kit.GroupRowOver(held)
 	}
-	call.Add(gtx.Ops)
-	if cursor {
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(theme.Radius), 2, theme.Accent)
+	draw := func(gtx layout.Context) layout.Dimensions {
+		if keyed {
+			kit.FillRoundRectAt(gtx, face, keyedFill, gtx.Dp(theme.Radius))
+			u.RowFilled()
+		}
+		switch {
+		case marked:
+			a := u.AgeLit(gtx, &p.Land.Mark, true, uiview.CardLiveMode(u.ReduceMotion()))
+			if p.Land.Mark.Lit {
+				uiview.PaintLit(gtx, dims.Size.X, dims.Size.Y, a)
+				kit.SemanticArea(gtx, "perms-landed:"+e.Id)
+			}
+			if p.Land.Mark.Bar {
+				uiview.PaintLiveBar(gtx, dims.Size.Y)
+				kit.SemanticArea(gtx, "perms-landed:"+e.Id)
+			}
+		case keyed:
+		case selected:
+			kit.FillRoundRectAt(gtx, face, chosenFill, gtx.Dp(theme.Radius))
+		case held || w.Row.Hovered():
+			kit.FillRoundRectAt(gtx, face, overFill, gtx.Dp(theme.Radius))
+		}
+		call.Add(gtx.Ops)
+		return dims
 	}
-	return dims
+	if part != notInWell {
+		return InWell(gtx, part, draw)
+	}
+	return draw(gtx)
 }
 
 func permWider(sp core.Space, s *uiview.PermServer, e *uiview.PermElem) string {
@@ -1212,7 +1261,7 @@ func (u *SettingsView) permSegs(gtx layout.Context, w *uiview.PermRowW, on int, 
 	if on >= 0 {
 		state = w.StateIDs[on]
 	}
-	return u.LevelTrack(gtx, w.Seg[:], w.Tip[:], w.SegIDs[:], permSegWords[:], on, state, words)
+	return u.LevelTrack(gtx, w.Seg[:], w.Tip[:], w.SegIDs[:], permSegWords[:], on, kit.ArrowMoves, state, words)
 }
 
 func (u *SettingsView) permSegWords(f *SpaceMCPForm, sp core.Space, e *uiview.PermElem, i int) string {
@@ -1357,6 +1406,8 @@ func (u *SettingsView) permsClicks(gtx layout.Context, d SettingsDialog, f *Spac
 			switch {
 			case st.Action == "" && strings.Contains(st.Words, "refused the key"):
 				r.pasting = !r.pasting
+			case st.SignIn != nil && u.appAsk(x.URL).Needed:
+				u.signInWithApp(ctl, *st.SignIn, x.URL, u.ownAppOf(ownAppSpaceKey+x.URL, u.appAsk(x.URL)))
 			default:
 				u.McpRowAct(st, ctl, x.URL, gtx.Now, func() {})
 			}

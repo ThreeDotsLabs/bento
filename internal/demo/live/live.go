@@ -1,7 +1,9 @@
 package live
 
 import (
+	"errors"
 	"image"
+	"log"
 	"time"
 
 	"gioui.org/layout"
@@ -27,6 +29,10 @@ type UserApp struct {
 
 type PlayOpener func(size image.Point, scale float32, user *ui.UI, muted bool) (*storyboard.Player, error)
 
+var ErrNotReady = errors.New("the demo is still loading")
+
+const notReadyAgain = 30 * time.Millisecond
+
 type Window struct {
 	User         *ui.UI
 	UserApp      UserApp
@@ -36,6 +42,7 @@ type Window struct {
 	since        time.Time
 	out          time.Duration
 	Play         PlayOpener
+	Prepare      func()
 	player       *storyboard.Player
 	wantPlay     bool
 	muted        bool
@@ -45,6 +52,8 @@ type Window struct {
 	watched   bool
 	furthest  int
 	exited    bool
+	broke     bool
+	now       time.Time
 }
 
 func New(user *ui.UI, userApp UserApp, play PlayOpener) *Window {
@@ -82,7 +91,29 @@ func (w *Window) Back() {
 	}
 }
 
-func (w *Window) Recover() { w.User.Recover() }
+func (w *Window) Recover() {
+	if w.player != nil {
+		log.Printf("demo: dropped after a panic while drawing, at %s", w.keyframe())
+		w.player.Close()
+		w.player = nil
+		w.backToStart(w.now)
+	}
+	w.wantPlay, w.broke, w.exited = false, false, false
+	w.User.Recover()
+}
+
+func (w *Window) keyframe() string {
+	if w.player == nil {
+		return "no keyframe"
+	}
+	_, k := w.player.Keyframe()
+	return k.Name
+}
+
+func (w *Window) backToStart(now time.Time) {
+	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
+	_ = w.UserApp.Dispatch(now, core.SetDemoPlaying{On: false, At: now})
+}
 
 func (w *Window) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimensions {
 	return w.User.LayoutBroken(gtx, rep)
@@ -94,6 +125,7 @@ func (w *Window) LayoutBrokenPlain(gtx layout.Context, path string) layout.Dimen
 
 func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 	now := gtx.Now
+	w.now = now
 	size := gtx.Constraints.Max
 	if w.wantPlay {
 		w.wantPlay = false
@@ -152,7 +184,6 @@ func (w *Window) Layout(gtx layout.Context) layout.Dimensions {
 func (w *Window) skipFirst(now time.Time) {
 	w.First, w.leaving = false, time.Time{}
 	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
-	w.User.StartScreenArrives(now)
 }
 
 func (w *Window) Close() {
@@ -226,6 +257,9 @@ func (w *Window) Trace() Trace {
 func (w *Window) GoOn(now time.Time) {
 	if w.First && w.leaving.IsZero() {
 		w.leaving = now
+		if w.Prepare != nil {
+			w.Prepare()
+		}
 	}
 }
 
@@ -233,8 +267,14 @@ func (w *Window) startPlay(gtx layout.Context) {
 	scale := gtx.Metric.PxPerDp
 	size := image.Pt(int(float32(gtx.Constraints.Max.X)/scale), int(float32(gtx.Constraints.Max.Y)/scale))
 	p, err := w.Play(size, scale, w.User, w.muted)
+	if errors.Is(err, ErrNotReady) {
+		w.wantPlay = true
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(notReadyAgain)})
+		return
+	}
 	if err != nil {
-		_ = w.UserApp.Dispatch(gtx.Now, core.AddNotice{Notice: core.Notice{Title: "The demo couldn't start", Body: err.Error()}})
+		log.Printf("demo: couldn't start: %v", err)
+		w.backToStart(gtx.Now)
 		return
 	}
 	w.player = p
@@ -270,22 +310,27 @@ func (w *Window) handlePlay(now time.Time, act ui.DemoAction) {
 			w.count(func(u *reportpb.Usage) { u.Demo.Sound.TurnedOn++ })
 		}
 	}
+	if err := p.Err(); err != nil && !w.broke {
+		log.Printf("demo: the run stopped: %v", err)
+		p.Leave()
+		w.broke = true
+	}
 	if !p.Gone() {
 		return
 	}
-	if w.exited {
+	switch {
+	case w.broke:
+	case w.exited:
 		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Exited++ })
-	} else {
+	default:
 		w.count(func(u *reportpb.Usage) { u.Demo.Ended.Finished++ })
 	}
 	w.countFurthest()
-	w.exited = false
+	w.exited, w.broke = false, false
 	w.ended(now)
 	p.Close()
 	w.player = nil
-	_ = w.UserApp.Dispatch(now, core.SetDemoUnfinished{On: false})
-	_ = w.UserApp.Dispatch(now, core.SetDemoPlaying{On: false, At: now})
-	w.User.StartScreenArrives(now)
+	w.backToStart(now)
 }
 
 func (w *Window) ended(now time.Time) {

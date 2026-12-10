@@ -12,7 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 )
 
-const PromptGuard = 400 * time.Millisecond
+const SwapGuard = 400 * time.Millisecond
 
 const PromptMaxWidth unit.Dp = 720
 
@@ -80,6 +80,8 @@ type PromptWidgets struct {
 	SentAs           string
 	Refused          string
 	Retry            widget.Clickable
+	MacPort          widget.Editor
+	MacPortSet       bool
 }
 
 func (w *PromptWidgets) ArgClick(name string) *widget.Clickable {
@@ -130,12 +132,21 @@ type PromptDraw struct {
 	Much      core.ReadMuch
 	Now       time.Time
 	Deaf      bool
+	PressDeaf bool
+	ByPress   bool
 	Keys      bool
 	Leaks     bool
 	Typed     bool
 	Blocked   string
 	Group     []PromptAsk
 	GroupMuch []core.ReadMuch
+}
+
+func (p *PromptDraw) Silent() bool {
+	if p.ByPress {
+		return p.PressDeaf
+	}
+	return p.Deaf
 }
 
 func (p *PromptDraw) Rung(scope core.GrantScope) (core.Rung, bool) {

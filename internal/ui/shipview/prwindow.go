@@ -346,7 +346,7 @@ func (u *ShipView) prTitleField(gtx layout.Context, f *PrForm) layout.Dimensions
 	if gtx.Source.Focused(&f.Title) {
 		border = theme.Accent
 	}
-	return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+	return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		if f.Ship != nil {
 			u.TextField(&f.Title, uiview.AreaPane)
@@ -366,6 +366,7 @@ func (u *ShipView) prDescription(gtx layout.Context, f *PrForm, wt core.Worktree
 	if wp.Tabs[1].Clicked(gtx) {
 		wp.Preview = true
 	}
+	u.ChoicesIn(gtx, wp.Tabs[:], kit.ChosenOf(!wp.Preview, wp.Preview), kit.ArrowChooses)
 	tab := func(i int, label string, on bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return wp.Tabs[i].Layout(gtx, kit.Labelled(fmt.Sprintf("%s:%s", id, strings.ToLower(label)), func(gtx layout.Context) layout.Dimensions {
@@ -373,7 +374,9 @@ func (u *ShipView) prDescription(gtx layout.Context, f *PrForm, wt core.Worktree
 				if on {
 					c, f = theme.Text, theme.FontUIMedium
 				}
-				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, u.Label(f, theme.TextSizeSmall, c, label).Layout)
+				dims := layout.Inset{Right: theme.Pad + theme.PadSmall, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.RingedLine(gtx, &wp.Tabs[i], u.Label(f, theme.TextSizeSmall, c, label).Layout)
+				})
 				if on {
 					kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X-gtx.Dp(theme.Pad+theme.PadSmall), dims.Size.Y), theme.Accent)
 				}
@@ -492,8 +495,7 @@ func (u *ShipView) FieldFrame(gtx layout.Context, border color.NRGBA, w layout.W
 	size := gtx.Constraints.Max
 	gtx.Constraints.Min = size
 	r := image.Rectangle{Max: size}
-	kit.FillRoundRectAt(gtx, r, theme.Bg, gtx.Dp(theme.Radius))
-	u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, border)
+	u.AreaFace(gtx, size, border)
 	defer clip.Rect(r.Inset(1)).Push(gtx.Ops).Pop()
 	return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min = gtx.Constraints.Max
@@ -640,6 +642,9 @@ func (u *ShipView) PrCreateChord(gtx layout.Context) bool {
 	for _, t := range append(u.ShipDialogFocusTargets(), u.ShipDialogTag()) {
 		filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: keymap.Shortcut()})
 	}
+	if t := u.FocusedTag(gtx); t != nil {
+		filters = append(filters, key.Filter{Focus: t, Name: key.NameReturn, Required: keymap.Shortcut()})
+	}
 	pressed := false
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -741,8 +746,13 @@ func (u *ShipView) prFooterNote(gtx layout.Context, wt core.Worktree) layout.Dim
 	if why := u.prBlocked(); why != "" {
 		return say("create-pr:why", theme.TextDim, why)
 	}
-	chord := keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}.String()
-	return u.Area("create-pr:keys", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, chord+" "+pr.CreateLabel()).Layout)(gtx)
+	return kit.LabelBox(gtx, "create-pr:keys", func(gtx layout.Context) layout.Dimensions {
+		return u.FootKeysOf(gtx, "create-pr", []kit.FootKey{
+			kit.FootKeyOf("tab", "Next", key.NameTab),
+			kit.FootChord("create", pr.CreateLabel(), keymap.Chord{Mods: keymap.Shortcut(), Name: key.NameReturn}),
+			kit.FootEsc("Cancel"),
+		})
+	})
 }
 
 func (u *ShipView) prFooter(gtx layout.Context, wt core.Worktree) layout.Dimensions {

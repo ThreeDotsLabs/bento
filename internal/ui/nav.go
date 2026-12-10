@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -46,12 +47,22 @@ func (u *UI) syncNav() {
 	if !moved {
 		return
 	}
+	if p.WorktreeID == core.TerminalHome {
+		if asked {
+			u.terminalWin.goTo = p.TabID
+		}
+		return
+	}
 	if !quiet {
 		u.navWindow(p)
 	}
+	if asked && u.focusArea == uiview.AreaTerminal {
+		u.focusArea = uiview.AreaPane
+		u.askRefocus()
+	}
 	if asked && navTakesKeyboard(p) {
 		u.focusArea = uiview.AreaPane
-		u.refocus = true
+		u.askRefocus()
 	}
 	switch p.Kind {
 	case core.PaneDiff:
@@ -130,6 +141,13 @@ func navTakesKeyboard(p core.NavPlace) bool { return p.Kind == core.PaneEditor }
 func (u *UI) NavLine(p core.NavPlace) (string, string) {
 	if p.Overview != nil {
 		return u.OverviewPlaceLine(*p.Overview)
+	}
+	if p.WorktreeID == core.TerminalHome {
+		detail := recentDetail(p.Kind, core.Space{}, core.Worktree{ID: core.TerminalHome}, false)
+		if _, _, open := u.state.TabHomeOf(p.TabID); !open {
+			detail = navReopens + " · " + detail
+		}
+		return p.Title, detail
 	}
 	sp, ok := u.state.Space(p.SpaceID)
 	if !ok {
@@ -211,7 +229,7 @@ const (
 )
 
 func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, m *menus.Menu, dir int, id string, ic *widget.Icon, enabled bool, act keymap.Action, place core.NavPlace) layout.Dimensions {
-	const size = 26
+	const size = 28
 	if !enabled {
 		px := gtx.Dp(size)
 		gtx.Constraints = layout.Exact(image.Pt(px, px))
@@ -226,7 +244,7 @@ func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, 
 	m.Area.AbsolutePosition = true
 	m.Width = navMenuWidth
 	chevron := func(gtx layout.Context) layout.Dimensions {
-		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+		dims := c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 			px := gtx.Dp(size)
 			gtx.Constraints = layout.Exact(image.Pt(px, px))
 			if c.Hovered() || m.Area.Active() {
@@ -234,7 +252,7 @@ func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, 
 				if m.Area.Active() {
 					bg = theme.Selected
 				}
-				kit.FillRoundRect(gtx, gtx.Constraints.Max, bg, gtx.Dp(theme.Radius))
+				kit.FillRoundRect(gtx, gtx.Constraints.Max, bg, kit.ButtonRadius(gtx))
 			}
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				s := gtx.Dp(theme.IconToolbar)
@@ -242,10 +260,15 @@ func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, 
 				return kit.DrawIcon(gtx, ic, theme.Text)
 			})
 		}))
+		u.RingAround(gtx, c, dims.Size, kit.ButtonRadius(gtx))
+		return dims
 	}
 	trigger := func(gtx layout.Context) layout.Dimensions {
 		return u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
 			dims := chevron(gtx)
+			if u.KeysHeld {
+				u.HeldKey(gtx, id, act, dims.Size, kit.KeyOnCorner)
+			}
 			if !t.Showing(gtx.Now) || m.Area.Active() {
 				return dims
 			}
@@ -283,20 +306,25 @@ func (u *UI) navButton(gtx layout.Context, c *widget.Clickable, t *kit.Tooltip, 
 func (v *titleBarView) navButtons(u *UI) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		if v.navBack.Clicked(gtx) {
+			u.CountByHand(keymap.NavigateBack)
 			u.NavGo(core.NavigateBack{})
 		}
 		if v.navForward.Clicked(gtx) {
+			u.CountByHand(keymap.NavigateForward)
 			u.NavGo(core.NavigateForward{})
 		}
 		back, forward := u.state.CanNavigate(-1), u.state.CanNavigate(1)
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.navButton(gtx, &v.navBack, &v.navBackTip, &v.navBackMenu, -1, "btn:nav-back", u.icons.NavBack, back, keymap.NavigateBack, u.navStep(-1))
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.navButton(gtx, &v.navForward, &v.navForwardTip, &v.navForwardMenu, 1, "btn:nav-forward", u.icons.NavForward, forward, keymap.NavigateForward, u.navStep(1))
-			}),
-		)
+		return capsuleGround(gtx, capsulePad, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.navButton(gtx, &v.navBack, &v.navBackTip, &v.navBackMenu, -1, "btn:nav-back", u.icons.NavBack, back, keymap.NavigateBack, u.navStep(-1))
+				}),
+				kit.Hspace(capsulePad),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.navButton(gtx, &v.navForward, &v.navForwardTip, &v.navForwardMenu, 1, "btn:nav-forward", u.icons.NavForward, forward, keymap.NavigateForward, u.navStep(1))
+				}),
+			)
+		})
 	}
 }
 
@@ -325,3 +353,21 @@ func (u *UI) navStep(dir int) core.NavPlace {
 	p, _ := u.state.NavNext(dir)
 	return p
 }
+
+func capsuleGround(gtx layout.Context, padX unit.Dp, content layout.Widget) layout.Dimensions {
+	return capsuleGroundFill(gtx, padX, kit.BarCapsuleFill(), content)
+}
+
+func capsuleGroundFill(gtx layout.Context, padX unit.Dp, fill color.NRGBA, content layout.Widget) layout.Dimensions {
+	return capsuleGroundAt(gtx, gtx.Dp(padX), gtx.Dp(padX), fill, content)
+}
+
+func capsuleGroundAt(gtx layout.Context, left, right int, fill color.NRGBA, content layout.Widget) layout.Dimensions {
+	return kit.CapsuleAt(gtx, capsuleHeight, capsulePad, left, right, fill, content)
+}
+
+const (
+	capsuleHeight unit.Dp = 36
+	capsulePad    unit.Dp = 4
+	barGap                = kit.BarGap
+)

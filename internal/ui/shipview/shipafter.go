@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -43,7 +44,7 @@ func (u *ShipView) PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) u
 		if p.Merged.Title != "" {
 			v.Note = p.Merged.Title
 		}
-		v.Actions = []uiview.StripAction{{Id: id + ":remove", Label: "Remove Worktree…", Do: func() {
+		v.Actions = []uiview.StripAction{{Id: id + ":remove", Label: "Remove Worktree…", Of: keymap.RemoveWorktree, Do: func() {
 			sp := u.SpaceOfWorktree(wt)
 			if w, ok := u.WorktreeByID(wt); ok {
 				u.RemoveWorktree(sp, w)

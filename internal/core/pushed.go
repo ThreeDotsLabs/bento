@@ -68,7 +68,7 @@ func (a *applier) applyPushed(cmd Command) error {
 		tab := pushedTabOf(wt)
 		if tab == nil {
 			id := a.s.newID("tab")
-			a.insertTab(wt, Tab{ID: id, Title: PushedTabTitle(pushed.Branch)}, PanePushed, "", "", "", -1, nil)
+			a.insertTab(a.s.homeOf(wt), Tab{ID: id, Title: PushedTabTitle(pushed.Branch)}, PanePushed, "", "", "", -1, nil)
 			pushedTabOf(wt).only().Pushed = &pushed
 			a.setSelectionIfActive(sp.ID, wt.ID, id)
 			return nil
@@ -110,7 +110,7 @@ func (a *applier) movePRTabTo(wt *Worktree, prID, pushedID ID) {
 	if from < at {
 		at--
 	}
-	_ = a.closeTabsOf(wt, func(t Tab) bool { return t.ID == pushedID }, true)
+	_ = a.closeTabsOf(a.s.homeOf(wt), func(t Tab) bool { return t.ID == pushedID }, true)
 	from = slices.IndexFunc(wt.Tabs, func(t Tab) bool { return t.ID == prID })
 	if moveTab(wt.Tabs, prID, at-from) {
 		a.emit(Reordered{prID})

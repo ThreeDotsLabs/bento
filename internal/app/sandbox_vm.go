@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -16,9 +18,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/vm"
 )
 
@@ -32,41 +35,52 @@ type vmRuntime struct {
 	listed, listing bool
 	again           bool
 	busy, problem   map[core.ID]string
+	busySince       map[core.ID]time.Time
 	disk            map[core.ID]sandbox.VMDisk
+	starts          vmStarts
+	startsSeen      map[core.ID]int
 }
 
 func (a *App) vmAction(spaceID core.ID, doing string, f func(ctx context.Context) error, then func()) {
 	r := &a.sbx.vm
 	if r.busy == nil {
-		r.busy, r.problem = map[core.ID]string{}, map[core.ID]string{}
+		r.busy, r.problem, r.busySince = map[core.ID]string{}, map[core.ID]string{}, map[core.ID]time.Time{}
 	}
-	r.busy[spaceID] = doing
+	r.busy[spaceID], r.busySince[spaceID] = doing, a.now()
 	delete(r.problem, spaceID)
 	a.background(func() {
+		var err error
+		finished := false
+		defer func() {
+			a.post(func() {
+				delete(r.busy, spaceID)
+				delete(r.busySince, spaceID)
+				if err != nil {
+					r.problem[spaceID] = err.Error()
+				}
+				a.RefreshVMs()
+				if finished && err == nil && then != nil {
+					then()
+				}
+			})
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		err := f(ctx)
-		a.post(func() {
-			delete(r.busy, spaceID)
-			if err != nil {
-				r.problem[spaceID] = err.Error()
-			}
-			a.RefreshVMs()
-			if err == nil && then != nil {
-				then()
-			}
-		})
+		err = f(ctx)
+		finished = true
 	})
 }
 
-var errNoLima = analytics.NewFailure("the Private VM needs Lima, which isn't installed: brew install lima", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.LimaNotInstalled++ })
+var errNoLima = analytics.NewFailure("The Private VM needs Lima, which isn't installed (brew install lima).", func(u *reportpb.Usage) { u.Sandboxes.StartFailed.LimaNotInstalled++ })
+
+func noLima() error { return saidOnThisOS(errNoLima) }
 
 func (a *App) lima(det detect.Detection) vm.Lima {
 	run := a.Sandbox.VM
 	if run == nil {
-		run = vm.Limactl{Path: det.Lima.Path}
+		run = vm.Limactl{Path: det.Lima.Path, Files: a.Files}
 	}
-	return vm.Lima{Run: run, Home: a.limaHome(), WorkDir: filepath.Join(a.sandboxCache(), "vm"), Files: a.Files}
+	return vm.Lima{Run: run, Home: a.limaHome(), WorkDir: filepath.Join(a.sandboxCache(), "vm"), Files: a.Files, MaxMounts: vm.MaxMountsLima}
 }
 
 func (a *App) limaHome() string {
@@ -93,11 +107,62 @@ func (a *App) vmSpec(sp core.Space, mounts []vm.Mount) vm.Spec {
 	return vm.Spec{Name: a.vmName(sp.ID), CPUs: sp.Sandbox.VM.CPUsOn(a.macCPUs()), MemoryGiB: v.MemoryGB, DiskGiB: v.DiskGB, Mounts: mounts}
 }
 
-func (a *App) ensureVM(ctx context.Context, l vm.Lima, s vm.Spec, say func(string)) (string, error) {
-	if l.Run == nil {
-		return "", errNoLima
+func vmFlight(name string) string { return "vm:" + name }
+
+type vmStarts struct {
+	mu  sync.Mutex
+	gen map[string]int
+}
+
+func (v *vmStarts) bump(name string) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.gen == nil {
+		v.gen = map[string]int{}
 	}
-	return l.Ensure(ctx, s, say)
+	v.gen[name]++
+}
+
+func (v *vmStarts) at(name string) int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.gen[name]
+}
+
+func (a *App) ensureVM(ctx context.Context, l vm.Lima, s vm.Spec, say func(string)) (string, error) {
+	return a.ensureVMHeld(ctx, l, s, say, nil)
+}
+
+func (a *App) ensureVMHeld(ctx context.Context, l vm.Lima, s vm.Spec, say func(string), hold func(vm.Change) (bool, error)) (string, error) {
+	if l.Run == nil {
+		return "", noLima()
+	}
+	a.sbx.vm.starts.bump(s.Name)
+	for {
+		var mine atomic.Bool
+		sock, err := onceCtx(ctx, &a.sbx.flight, vmFlight(s.Name), func(ctx context.Context) (string, error) {
+			mine.Store(true)
+			if hold != nil {
+				ch, err := l.Pending(ctx, s)
+				if err != nil {
+					return "", err
+				}
+				if ch.Any() {
+					asIs, err := hold(ch)
+					if err != nil {
+						return "", err
+					}
+					if asIs {
+						return l.Socket(s.Name), nil
+					}
+				}
+			}
+			return l.Ensure(ctx, s, say)
+		})
+		if ctx.Err() != nil || mine.Load() {
+			return sock, err
+		}
+	}
 }
 
 func vmBusy(sp core.Space) bool {
@@ -149,9 +214,14 @@ func (a *App) tickVMs(now time.Time) {
 			continue
 		}
 		_, known := r.used[sp.ID]
-		if vmBusy(sp) || (!r.seeded && !known) {
+		asked := r.starts.at(a.vmName(sp.ID))
+		if vmBusy(sp) || (!r.seeded && !known) || asked != r.startsSeen[sp.ID] {
 			r.used[sp.ID] = now
 		}
+		if r.startsSeen == nil {
+			r.startsSeen = map[core.ID]int{}
+		}
+		r.startsSeen[sp.ID] = asked
 	}
 	r.seeded = true
 	for id, at := range r.used {
@@ -197,22 +267,32 @@ func (a *App) stopVMThen(spaceID core.ID, doing string, then func()) {
 		return
 	}
 	l, name := a.lima(a.sbx.detection), a.vmName(spaceID)
+	gen := a.sbx.vm.starts.at(name)
 	a.vmAction(spaceID, doing, func(ctx context.Context) error {
-		all, err := l.List(ctx)
-		if err != nil {
-			return fmt.Errorf("listing the VMs: %w", err)
-		}
-		for _, i := range all {
-			if i.Name == name && i.Running() {
-				tctx, cancel := context.WithTimeout(ctx, trimTimeout)
-				_ = l.Trim(tctx, name)
-				cancel()
-				if err := l.Stop(ctx, name); err != nil {
-					return fmt.Errorf("stopping the VM: %w", err)
+		_, err := onceCtx(ctx, &a.sbx.flight, vmFlight(name), func(ctx context.Context) (string, error) {
+			if a.sbx.vm.starts.at(name) != gen {
+				return "", nil
+			}
+			all, err := l.List(ctx)
+			if err != nil {
+				return "", failedThen("bento couldn't list the VMs.", err)
+			}
+			for _, i := range all {
+				if i.Name == name && i.Running() {
+					tctx, cancel := context.WithTimeout(ctx, trimTimeout)
+					_ = l.Trim(tctx, name)
+					cancel()
+					if a.sbx.vm.starts.at(name) != gen {
+						return "", nil
+					}
+					if err := l.Stop(ctx, name); err != nil {
+						return "", failedThen("The VM didn't stop.", err)
+					}
 				}
 			}
-		}
-		return nil
+			return "", nil
+		})
+		return err
 	}, then)
 }
 
@@ -228,13 +308,15 @@ func (a *App) vmShare(spaceID core.ID) string {
 }
 
 func (a *App) vmRunsOthers(sp core.Space, paneID core.ID) bool {
-	return anyPane(sp, func(p core.Pane) bool {
-		return p.ID != paneID && p.Sandbox.Type == core.SandboxVM &&
-			p.Sandbox.Phase == core.PhaseRunning && !p.Sandbox.Unsandboxed
-	})
+	return anyPane(sp, func(p core.Pane) bool { return runsInVMBesides(p, paneID) })
 }
 
-func (a *App) vmBase(s *sandboxStart) []vm.Mount {
+func runsInVMBesides(p core.Pane, paneID core.ID) bool {
+	return p.ID != paneID && p.Sandbox.Type == core.SandboxVM &&
+		p.Sandbox.Phase == core.PhaseRunning && !p.Sandbox.Unsandboxed
+}
+
+func (a *App) vmBase(s *sandboxStart) (need, spare []vm.Mount) {
 	cache := a.sandboxCache()
 	helper := a.Sandbox.HelperDir
 	if helper == "" {
@@ -265,9 +347,7 @@ func (a *App) vmBase(s *sandboxStart) []vm.Mount {
 		}
 		out = vm.Cover(out, []vm.Mount{{Path: filepath.Clean(p), Writable: writable}})
 	}
-	for _, wt := range s.sp.Worktrees {
-		add(expandPath(a.Files, wt.Path), true)
-	}
+	add(expandPath(a.Files, s.worktree), true)
 	add(helper, false)
 	add(claude, false)
 	add(filepath.Join(cache, "empty"), false)
@@ -316,13 +396,49 @@ func (a *App) vmBase(s *sandboxStart) []vm.Mount {
 			add(p, false)
 		}
 	}
-	return out
+	return out, a.vmSpareWorktrees(s)
+}
+
+func (a *App) vmStillOurs(sp core.Space, had []vm.Mount) []vm.Mount {
+	removed := map[string]bool{}
+	for _, r := range a.State.Removed {
+		if r.SpaceID == sp.ID {
+			removed[filepath.Clean(expandPath(a.Files, r.Worktree.Path))] = true
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(had), func(m vm.Mount) bool {
+		_, _, remote := remenv.SplitRemEnvPath(m.Path)
+		return remote || removed[m.Path]
+	})
+}
+
+func (a *App) vmSpareWorktrees(s *sandboxStart) []vm.Mount {
+	var open, rest []vm.Mount
+	for i := len(s.sp.Worktrees) - 1; i >= 0; i-- {
+		wt := s.sp.Worktrees[i]
+		p := filepath.Clean(expandPath(a.Files, wt.Path))
+		if wt.RemEnv != "" || p == filepath.Clean(expandPath(a.Files, s.worktree)) {
+			continue
+		}
+		if _, err := a.Files.Stat(p); err != nil {
+			continue
+		}
+		if len(wt.Tabs) > 0 {
+			open = append(open, vm.Mount{Path: p, Writable: true})
+		} else {
+			rest = append(rest, vm.Mount{Path: p, Writable: true})
+		}
+	}
+	return append(open, rest...)
 }
 
 func (a *App) vmPorts(s *sandboxStart) []int {
 	var out []int
 	if a.hooks != nil {
 		out = append(out, a.hooks.Port())
+	}
+	if s.relayPort != 0 && !slices.Contains(out, s.relayPort) {
+		out = append(out, s.relayPort)
 	}
 	for _, svc := range s.sb.Services {
 		u, err := url.Parse(svc.Health)
@@ -341,17 +457,39 @@ func (a *App) vmEngine(ctx context.Context, s *sandboxStart) (sandbox.Engine, de
 		s.det, s.detected = a.sandboxDetect()(ctx), true
 	}
 	if !a.limaThere(s.det) {
-		return nil, detect.Engine{}, errNoLima
+		return nil, detect.Engine{}, noLima()
 	}
 	l := a.lima(s.det)
 	name := a.vmName(s.sp.ID)
-	mounts := vm.Cover(l.Remembered(name), a.vmBase(s))
-	sock, err := a.ensureVM(ctx, l, a.vmSpec(s.sp, mounts), s.say)
+	need, spare := a.vmBase(s)
+	had := l.Remembered(name)
+	if s.vmBusy {
+		spare = nil
+	} else {
+		had = a.vmStillOurs(s.sp, had)
+	}
+	mounts := vm.Fit(had, need, spare, l.MaxMounts, max(l.MaxMounts-vm.SpareRoom, 0))
+	spec := a.vmSpec(s.sp, mounts)
+	hold := func(ch vm.Change) (bool, error) {
+		switch {
+		case s.vmAnswer == vmAsIs:
+			s.sb.Mounts = seenMounts(s.sb.Mounts, l.Remembered(name), a.Files)
+			return true, nil
+		case s.vmBusy:
+			return false, vmRestartFor(ch, s.worktree, a.Files)
+		}
+		return false, nil
+	}
+	sock, err := a.ensureVMHeld(ctx, l, spec, s.say, hold)
+	var restart vmRestartNeeded
+	if errors.As(err, &restart) {
+		return nil, detect.Engine{}, err
+	}
 	if err != nil {
-		return nil, detect.Engine{}, fmt.Errorf("starting the space's VM: %w", err)
+		return nil, detect.Engine{}, failedThen("The space's VM didn't start.", err)
 	}
 	if err := l.Forward(ctx, name, a.vmPorts(s)); err != nil {
-		return nil, detect.Engine{}, fmt.Errorf("reaching your Mac from the VM: %w", err)
+		return nil, detect.Engine{}, failedThen(oswords.Say("The VM couldn't reach this Mac's ports."), err)
 	}
 	return a.vmDocker(ctx, sock)
 }
@@ -363,7 +501,7 @@ func (a *App) vmDocker(ctx context.Context, sock string) (sandbox.Engine, detect
 	endpoint := "unix://" + sock
 	info := detect.Probe(ctx, "Private VM", endpoint, 10*time.Second)
 	if !info.Running {
-		return nil, info, fmt.Errorf("the VM's Docker doesn't answer: %s", info.Err)
+		return nil, info, vmDockerDown(info)
 	}
 	a.sbx.mu.Lock()
 	defer a.sbx.mu.Unlock()
@@ -373,7 +511,7 @@ func (a *App) vmDocker(ctx context.Context, sock string) (sandbox.Engine, detect
 	if c, ok := a.sbx.clients[endpoint]; ok {
 		return c, info, nil
 	}
-	c, err := docker.Dial(endpoint)
+	c, err := a.dialEngine(endpoint, engineName(info))
 	if err != nil {
 		return nil, info, err
 	}
@@ -388,27 +526,47 @@ func (a *App) vmCover(ctx context.Context, s *sandboxStart, plan sandbox.Plan) (
 	need := vmNeeds(a.Files, plan)
 	all := vm.Cover(have, need)
 	if len(all) > len(have) && s.vmBusy {
-		plan = withoutUnseenSpares(a.Files, plan, have)
+		kept := withoutUnseenSpares(a.Files, plan, have)
+		s.vmWithout = droppedSources(plan, kept, a.Files)
+		if len(s.vmWithout) > 0 && s.say != nil {
+			s.say("Starting without " + foldersWords(s.vmWithout) + ": the VM doesn't see them yet, and other agents run in it")
+		}
+		plan = kept
 		need = vmNeeds(a.Files, plan)
 		all = vm.Cover(have, need)
 	}
-	if len(all) == len(have) {
+	if !s.vmBusy && l.MaxMounts > 0 && len(all) > l.MaxMounts {
+		kept := withoutUnseenSpares(a.Files, plan, have)
+		s.vmWithout = droppedSources(plan, kept, a.Files)
+		if len(s.vmWithout) > 0 && s.say != nil {
+			s.say(fmt.Sprintf("Starting without %s: lima gives a VM at most %d of this Mac's folders", foldersWords(s.vmWithout), l.MaxMounts))
+		}
+		plan = kept
+		need = vmNeeds(a.Files, plan)
+		all = vm.Fit(have, need, nil, l.MaxMounts, l.MaxMounts)
+	}
+	if slices.Equal(all, have) {
 		return plan, nil
 	}
 	var missing []string
-	for _, m := range all[len(have):] {
-		missing = append(missing, m.Path)
+	for _, m := range all {
+		if len(vm.Cover(have, []vm.Mount{m})) > len(have) {
+			missing = append(missing, m.Path)
+		}
 	}
 	if s.vmBusy {
-		return plan, fmt.Errorf("the space's VM doesn't see %s yet, and adding it restarts the VM, which would stop the space's other agents: start this tab again once they have stopped", strings.Join(missing, ", "))
+		return plan, vmWouldRestart(missing)
 	}
 	if s.say != nil {
 		s.say("Adding " + strings.Join(missing, ", ") + " to the VM")
 	}
 	if _, err := a.ensureVM(ctx, l, a.vmSpec(s.sp, all), s.say); err != nil {
-		return plan, fmt.Errorf("giving the VM %s: %w", strings.Join(missing, ", "), err)
+		return plan, vmNotGiven(missing, err)
 	}
-	return plan, l.Forward(ctx, name, a.vmPorts(s))
+	if err := l.Forward(ctx, name, a.vmPorts(s)); err != nil {
+		return plan, failedThen(oswords.Say("The VM couldn't reach this Mac's ports."), err)
+	}
+	return plan, nil
 }
 
 func vmNeeds(fsys files.FS, plan sandbox.Plan) []vm.Mount {
@@ -422,6 +580,11 @@ func vmNeeds(fsys files.FS, plan sandbox.Plan) []vm.Mount {
 			p = filepath.Dir(p)
 		}
 		need = append(need, vm.Mount{Path: p, Writable: !m.ReadOnly})
+	}
+	for _, v := range plan.Volumes {
+		if v.CopyFrom != "" {
+			need = append(need, vm.Mount{Path: v.CopyFrom})
+		}
 	}
 	return need
 }
@@ -437,7 +600,7 @@ func (a *App) SandboxVMs() ([]sandbox.VMInfo, bool) {
 	r := &a.sbx.vm
 	out := append([]sandbox.VMInfo(nil), r.list...)
 	for i := range out {
-		out[i].Busy, out[i].Problem = r.busy[out[i].SpaceID], r.problem[out[i].SpaceID]
+		out[i].Busy, out[i].Problem, out[i].BusySince = r.busy[out[i].SpaceID], r.problem[out[i].SpaceID], r.busySince[out[i].SpaceID]
 	}
 	return out, r.listed
 }
@@ -458,10 +621,22 @@ func (a *App) RefreshVMs() {
 	}
 	prefix := vm.Name(a.State.Sandboxing.InstallID, "")
 	a.background(func() {
+		var out []sandbox.VMInfo
+		err := errors.New("the list didn't end")
+		defer a.post(func() {
+			a.sbx.vm.listing = false
+			if err == nil {
+				a.sbx.vm.list, a.sbx.vm.listed = out, true
+			}
+			if a.sbx.vm.again {
+				a.sbx.vm.again = false
+				a.RefreshVMs()
+			}
+		})
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		all, err := l.List(ctx)
-		var out []sandbox.VMInfo
+		var all []vm.Instance
+		all, err = l.List(ctx)
 		for _, i := range all {
 			if !strings.HasPrefix(i.Name, prefix) {
 				continue
@@ -481,16 +656,6 @@ func (a *App) RefreshVMs() {
 			}
 			out = append(out, info)
 		}
-		a.post(func() {
-			a.sbx.vm.listing = false
-			if err == nil {
-				a.sbx.vm.list, a.sbx.vm.listed = out, true
-			}
-			if a.sbx.vm.again {
-				a.sbx.vm.again = false
-				a.RefreshVMs()
-			}
-		})
 	})
 }
 
@@ -507,7 +672,7 @@ func (a *App) DeleteVM(spaceID core.ID) {
 	a.vmAction(spaceID, "Deleting…", func(ctx context.Context) error {
 		all, err := l.List(ctx)
 		if err != nil {
-			return fmt.Errorf("listing the VMs: %w", err)
+			return failedThen("bento couldn't list the VMs.", err)
 		}
 		for _, i := range all {
 			if i.Name != name {
@@ -517,9 +682,22 @@ func (a *App) DeleteVM(spaceID core.ID) {
 				return errors.New("it runs again: stop it first")
 			}
 			if err := l.Delete(ctx, name); err != nil {
-				return fmt.Errorf("deleting the VM: %w", err)
+				return failedThen("The VM wasn't deleted.", err)
 			}
 		}
 		return nil
 	}, nil)
+}
+
+func vmDockerDown(info detect.Engine) error {
+	const didnt = "The VM's Docker didn't answer."
+	switch {
+	case info.Err == "doesn't answer":
+		return errors.New("The VM's Docker didn't answer in time.")
+	case info.Err == "not running", info.Err == "":
+		return errors.New("The VM's Docker isn't running.")
+	case info.Denied:
+		return errors.New(didnt + " " + sentenceCap(fullStop(info.Err)))
+	}
+	return failedThen(didnt, sandboxSaidErr("docker", errors.New(info.Err)))
 }

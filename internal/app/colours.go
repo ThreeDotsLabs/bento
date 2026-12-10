@@ -19,7 +19,7 @@ type terminalLook struct {
 
 func (a *App) SetTerminalColours(c term.Colours) {
 	a.look.light = !c.Dark
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		if t := s.terminal(); t != nil && !s.exited {
 			t.SetColours(c)
 		}
@@ -36,7 +36,7 @@ func (a *App) claudeThemeNotice(now time.Time) {
 		return
 	}
 	agentRuns := false
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		agentRuns = agentRuns || s.agent && !s.exited
 	}
 	if !agentRuns {

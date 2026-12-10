@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -24,12 +25,13 @@ func (u *UI) Recover() {
 	u.popup = popupState{}
 	u.openMenus = u.openMenus[:0]
 	u.rename = renameState{}
-	u.refocus = true
+	u.askRefocus()
 }
 
 type brokenScreen struct {
 	card                     crashCard
 	restart, confirm, cancel widget.Clickable
+	feedback                 widget.Clickable
 	asking                   bool
 	shown                    bool
 }
@@ -57,6 +59,9 @@ func (u *UI) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimension
 	if c.details.Clicked(gtx) {
 		c.open = !c.open
 	}
+	if b.feedback.Clicked(gtx) {
+		u.brokenFeedback(gtx, rep)
+	}
 	if b.restart.Clicked(gtx) {
 		b.asking = true
 	}
@@ -69,13 +74,8 @@ func (u *UI) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimension
 	}
 	paint.Fill(gtx.Ops, theme.Bg)
 	size := gtx.Constraints.Max
-	width := min(gtx.Dp(640), size.X-gtx.Dp(48))
-	working := 0
-	for _, ag := range u.state.Agents {
-		if ag.Status == core.Working {
-			working++
-		}
-	}
+	width := min(gtx.Dp(760), size.X-gtx.Dp(48))
+	cut, kept, remote := len(u.state.CutByRestart()), u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs()
 	body := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -98,7 +98,7 @@ func (u *UI) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimension
 				return u.brokenButtons(gtx, b)
 			}),
 			kit.Vspace(8),
-			layout.Rigid(u.wrapped(theme.TextDim, restartCost(working))),
+			layout.Rigid(u.wrapped(theme.TextDim, restartCost(cut, kept, remote))),
 		)
 	}
 	return kit.LabelledBox("broken:the window", func(gtx layout.Context) layout.Dimensions {
@@ -110,14 +110,48 @@ func (u *UI) LayoutBroken(gtx layout.Context, rep crash.Report) layout.Dimension
 	})(gtx)
 }
 
-func restartCost(working int) string {
-	switch working {
-	case 0:
-		return "No agent is working, so restarting interrupts nothing."
-	case 1:
-		return "Restarting interrupts the agent that is working. It comes back as Interrupted, with Resume."
+func restartCost(cut, kept, remote int) string {
+	goOn := goesOnWords(kept, remote)
+	if cut == 0 {
+		if goOn == "" {
+			return "No agent is working, so restarting interrupts nothing."
+		}
+		return "Restarting interrupts no agent: " + goOn
 	}
-	return fmt.Sprintf("Restarting interrupts the %d agents that are working. They come back as Interrupted, with Resume.", working)
+	where, tail := "", ""
+	if goOn != "" {
+		where, tail = " inside bento", " T"+goOn[1:]
+	}
+	if cut == 1 {
+		return "Restarting interrupts the agent that is working" + where + ". It comes back as Interrupted, with Resume." + tail
+	}
+	return fmt.Sprintf("Restarting interrupts the %d agents that are working%s. They come back as Interrupted, with Resume.%s", cut, where, tail)
+}
+
+func goesOnWords(kept, remote int) string {
+	the := func(n int) string {
+		if n == 1 {
+			return "the one"
+		}
+		return fmt.Sprintf("the %d", n)
+	}
+	verb := " go on."
+	if kept+remote == 1 {
+		verb = " goes on."
+	}
+	onRemote := " on a remote environment"
+	if remote > 1 {
+		onRemote = " on remote environments"
+	}
+	switch {
+	case kept > 0 && remote > 0:
+		return the(kept) + " working in bento's helper and " + the(remote) + onRemote + " go on."
+	case kept > 0:
+		return the(kept) + " working in bento's helper" + verb
+	case remote > 0:
+		return the(remote) + " working" + onRemote + verb
+	}
+	return ""
 }
 
 func (u *UI) brokenButtons(gtx layout.Context, b *brokenScreen) layout.Dimensions {
@@ -136,6 +170,19 @@ func (u *UI) brokenButtons(gtx layout.Context, b *brokenScreen) layout.Dimension
 			return u.Button(gtx, &c.show, "crash-show:the window", "Show crash.log", false)
 		}))
 	}
+	children = append(children, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return u.ButtonWith(gtx, &b.feedback, "crash-feedback:the window", kit.ButtonPlain, kit.ButtonRegular, func(ink color.NRGBA) layout.Widget {
+			return func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, u.icons.Megaphone, 16, ink)
+					}),
+					kit.Hspace(6),
+					layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, ink, "Share Feedback on GitHub ↗").Layout),
+				)
+			}
+		})
+	}))
 	children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 	}))
@@ -223,5 +270,28 @@ func quitThenOpen() string {
 	if keymap.Current() == keymap.PC {
 		return "close its window, then open it again"
 	}
-	return "⌘Q, then open it again"
+	return keymap.Spell("⌘Q, then open it again")
+}
+
+func (u *UI) brokenFeedback(gtx layout.Context, rep crash.Report) {
+	f := u.feedbackFacts()
+	f.Screen, f.Agent = core.FeedbackScreen{}, nil
+	f.WithFailure(core.FeedbackFailure{Kind: core.FailureWindow, Crash: u.reportText(rep), Crashed: "The window"})
+	var rows []core.FeedbackRow
+	for _, r := range core.FeedbackRows(f) {
+		if r.Kind == core.FeedbackRowSystem || r.Kind == core.FeedbackRowCrash {
+			rows = append(rows, r)
+		}
+	}
+	d := &core.FeedbackDraft{Title: "bento couldn't draw its window", Rows: rows, Version: f.Release, Place: core.FeedbackPlace{From: core.FeedbackFromWindow, Failure: core.FailureWindow}}
+	link := core.FeedbackLinkOf(core.FeedbackIssue(d, f.Release))
+	if link.Clipboard != "" {
+		u.lastCopy = link.Clipboard
+		uiview.CopyText(gtx, link.Clipboard)
+	}
+	if u.crash.OpenURL != nil {
+		u.crash.OpenURL(link.URL)
+		return
+	}
+	u.sink.Push(core.OpenURL{URL: link.URL})
 }

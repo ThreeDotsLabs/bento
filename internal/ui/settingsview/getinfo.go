@@ -9,6 +9,9 @@ import (
 )
 
 func CommandSummary(pane core.Pane) string {
+	if pane.StartErrorAttach {
+		return "not attached: " + pane.StartError
+	}
 	if pane.StartError != "" {
 		return "didn't start: " + pane.StartError
 	}

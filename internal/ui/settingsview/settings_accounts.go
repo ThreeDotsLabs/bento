@@ -37,10 +37,10 @@ type accountsPage struct {
 	err          string
 
 	testAllShown bool
+	outputLinks  map[string]*widget.Clickable
+	outputBoxes  map[string]*testOutputBoxState
 
 	joined, inPanel bool
-	joins           [][2]int
-	joinShown       bool
 
 	more         widget.Clickable
 	moreMenu     menus.Menu
@@ -52,13 +52,15 @@ type accountsPage struct {
 	renameCancel widget.Clickable
 	test         widget.Clickable
 	useNew       widget.Bool
-	ownSignIn    widget.Bool
+	signInBtns   map[core.SignInPlace]*widget.Clickable
+	elseBtn      widget.Clickable
+	elseMenu     menus.Menu
+	signInLooked core.ID
 	newToken     widget.Editor
 	replacing    bool
 	replace      widget.Clickable
 	saveToken    widget.Clickable
 	signInAgain  widget.Clickable
-	readAgain    widget.Clickable
 	whatGets     widget.Clickable
 
 	editOn     bool
@@ -87,6 +89,7 @@ type accountsPage struct {
 	ocOwn       widget.Clickable
 	ocUse       [2]widget.Bool
 	ocOwnUse    [2]widget.Bool
+	ocBoxed     widget.Bool
 	forOpencode bool
 	ocProv      core.Provider
 	ocProvs     [2]widget.Clickable
@@ -108,7 +111,10 @@ type accountsPage struct {
 	script      widget.Editor
 	token       widget.Editor
 	url         widget.Editor
-	models      [3]widget.Editor
+	form        modelForm
+	page        modelForm
+	pageFor     core.ID
+	pageErr     string
 	presets     [3]widget.Clickable
 	larger      widget.Clickable
 	tall        bool
@@ -117,15 +123,16 @@ type accountsPage struct {
 	back        widget.Clickable
 	cancel      widget.Clickable
 	addOK       widget.Clickable
-	pickFor     int
-	pick        [3]widget.Clickable
-	search      widget.Editor
-	sorts       [4]widget.Clickable
-	sortBy      int
-	picks       []widget.Clickable
-	pickList    widget.List
-	typed       widget.Clickable
-	pickClose   widget.Clickable
+}
+
+type modelForm struct {
+	rows   [4]kit.Combo
+	filled [4]bool
+	more   []core.GatewayPick
+	add    kit.Combo
+	del    []widget.Clickable
+	was    core.Gateway
+	again  widget.Clickable
 }
 
 var accountKeeps = []struct {
@@ -147,9 +154,12 @@ func (u *SettingsView) accountsPage(gtx layout.Context) layout.Dimensions {
 		p.rows = map[core.ID]*widget.Clickable{}
 		p.name.SingleLine, p.token.SingleLine, p.token.Mask = true, true, '•'
 		p.newToken.SingleLine, p.newToken.Mask = true, '•'
-		p.addName.SingleLine, p.value.SingleLine, p.url.SingleLine, p.search.SingleLine = true, true, true, true
-		for i := range p.models {
-			p.models[i].SingleLine = true
+		p.addName.SingleLine, p.value.SingleLine, p.url.SingleLine = true, true, true
+		for _, f := range []*modelForm{&p.form, &p.page} {
+			for i := range f.rows {
+				f.rows[i].Ed.SingleLine = true
+			}
+			f.add.Ed.SingleLine = true
 		}
 	}
 	if p.sel == "" {
@@ -220,6 +230,7 @@ func (u *SettingsView) accountsPageBody(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(accountListW), gtx.Dp(accountListW)
 				return u.accountList(gtx)
 			}),
+			kit.Hspace(8),
 			layout.Flexed(1, u.accountPanel(detail)),
 		)
 	}
@@ -239,9 +250,6 @@ func (u *SettingsView) accountPanel(w layout.Widget) layout.Widget {
 		gtx.Constraints.Min = gtx.Constraints.Max
 		r := gtx.Dp(accountPanelR)
 		rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Max}, NE: r, SE: r, SW: r, NW: r}
-		if a := &u.Settings.acc; a.joined && a.joinShown {
-			rr.NW = 0
-		}
 		paint.FillShape(gtx.Ops, AccountPanelFill(), rr.Op(gtx.Ops))
 		u.Settings.acc.inPanel = true
 		u.Area("account-panel", func(gtx layout.Context) layout.Dimensions {
@@ -278,77 +286,18 @@ func (u *SettingsView) dispatchNow(cmd core.Command) error {
 	return nil
 }
 
-func (u *SettingsView) cancelSignIn() {
-	if u.AccountsSrc() != nil {
-		u.AccountsSrc().CancelSignIn()
-	}
-}
-
-func (u *SettingsView) signInStatus(agent string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		if u.AccountsSrc() == nil {
-			return layout.Dimensions{}
-		}
-		st := u.AccountsSrc().SignIn()
-		text, c := "", theme.TextDim
-		switch {
-		case st.Found:
-			text, c = "Token found on its screen", uiview.SbGreen()
-		case st.Err != "":
-			text, c = st.Err+" · paste the token instead", uiview.SbAmber()
-		case st.Running:
-			return u.accountSignInWait(gtx, st, agent)
-		default:
-			return layout.Dimensions{}
-		}
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, c, text)
-		l.MaxLines = 2
-		return u.Area("account-sign-in", l.Layout)(gtx)
-	}
-}
-
-func (u *SettingsView) accountSignInWait(gtx layout.Context, st core.SignInStatus, agent string) layout.Dimensions {
-	v := uiview.SignInView{Name: agent, Words: "Waiting for the browser", Ink: theme.Text, DetailInk: theme.TextDim, Loading: true, Waits: true, Link: st.Link,
-		Detail: agent + "'s sign-in page opened in your browser"}
-	if !st.Started.IsZero() {
-		v.Words += " · " + Clock(gtx.Now.Sub(st.Started))
-		u.WakeAt(st.Started.Add(gtx.Now.Sub(st.Started).Truncate(time.Second) + time.Second))
-	}
-	c := u.SignInControlsOf("account:" + agent)
-	if c.Copy.Clicked(gtx) && v.Link != "" {
-		u.SetPendingCopy(v.Link)
-		c.Copied = gtx.Now
-		u.WakeAt(gtx.Now)
-	}
-	if c.Cancel.Clicked(gtx) {
-		u.cancelSignIn()
-		u.WakeAt(gtx.Now)
-	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.SignInState(gtx, "account-sign-in", v) }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.SignInLinks(gtx, c, "account-", agent, v, false)
-		}),
-	)
-}
-
 func (u *SettingsView) scriptBox(gtx layout.Context, id string, ed *widget.Editor, hint string, lines int, readOnly bool) layout.Dimensions {
 	h := gtx.Dp(8) + lines*gtx.Dp(18)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	border, fill := theme.BorderLight, theme.Bg
+	border := theme.BorderLight
 	if gtx.Source.Focused(ed) {
 		border = theme.Accent
-	}
-	if readOnly {
-		fill = theme.SurfaceRaised
 	}
 	ed.ReadOnly = readOnly
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, gtx.Dp(theme.Radius))
-			u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, border)
+			u.AreaFace(gtx, gtx.Constraints.Min, border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

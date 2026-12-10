@@ -6,9 +6,14 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"hash"
+	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +28,11 @@ func (r *repo) Status(ctx context.Context, opt StatusOptions) (Status, error) {
 	if opt.Untracked {
 		untracked = "--untracked-files=all"
 	}
-	out, err := r.read(ctx, "status", "--porcelain=v2", "--branch", "-z", untracked)
+	args := []string{"status", "--porcelain=v2", "--branch", "-z", untracked}
+	if ctx.Value(urgentKey{}) == nil {
+		args = append([]string{"-c", "core.preloadIndex=false"}, args...)
+	}
+	out, err := r.read(ctx, args...)
 	if err != nil {
 		return Status{}, err
 	}
@@ -32,6 +41,7 @@ func (r *repo) Status(ctx context.Context, opt StatusOptions) (Status, error) {
 		return Status{}, err
 	}
 	st.Head.Open = r.open()
+	st.Head.Done, st.Head.Of = r.rebaseCount(st.Head.Open)
 	if opt.Lines {
 		var stats map[string]numstat
 		if st.Head.Oid != "" {
@@ -41,6 +51,7 @@ func (r *repo) Status(ctx context.Context, opt StatusOptions) (Status, error) {
 			}
 			_, stats = parseRawNumstat(text)
 		}
+		var counts []int
 		for i := range st.Files {
 			f := &st.Files[i]
 			if s, ok := stats[f.Path]; ok {
@@ -48,12 +59,25 @@ func (r *repo) Status(ctx context.Context, opt StatusOptions) (Status, error) {
 				continue
 			}
 			if f.Kind == Untracked || st.Head.Oid == "" {
+				counts = append(counts, i)
+			}
+		}
+		done := r.readTogether(st.Files, counts)
+		for _, i := range counts {
+			if f := &st.Files[i]; !done[i] {
 				f.Added, f.Binary = countLines(r.fsys, r.abs(f.Path))
 			}
 		}
 	}
+	var news []int
 	for i := range st.Files {
-		if f := &st.Files[i]; f.Kind == Untracked {
+		if st.Files[i].Kind == Untracked {
+			news = append(news, i)
+		}
+	}
+	known := r.modesTogether(st.Files, news)
+	for _, i := range news {
+		if f := &st.Files[i]; !known[i] {
 			f.NewMode = diskMode(r.fsys, r.abs(f.Path))
 			if st, err := r.fsys.Lstat(r.abs(f.Path)); err == nil {
 				f.Size = st.Size()
@@ -103,12 +127,39 @@ func parseStatus(out string) (Status, error) {
 				f.OldPath = recs[i+1]
 				i++
 			}
+			if !InsidePath(f.Path) || f.OldPath != "" && !InsidePath(f.OldPath) {
+				return Status{}, outsideErr(f.Path, f.OldPath)
+			}
 			st.Files = append(st.Files, f)
 		case '?':
+			if p := rec[2:]; !InsidePath(p) && !InsidePath(strings.TrimSuffix(p, "/")) {
+				return Status{}, outsideErr(rec[2:])
+			}
 			st.Files = append(st.Files, FileChange{Path: rec[2:], Kind: Untracked, Unstaged: true})
 		}
 	}
 	return st, nil
+}
+
+func InsidePath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsRune(p, 0) {
+		return false
+	}
+	for seg := range strings.SplitSeq(p, "/") {
+		if seg == ".." || seg == "." || seg == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func outsideErr(paths ...string) error {
+	for _, p := range paths {
+		if p != "" && !InsidePath(p) {
+			return fmt.Errorf("git named %q, which is no path inside the worktree", p)
+		}
+	}
+	return errors.New("git named a path outside the worktree")
 }
 
 func statusKind(xy string) ChangeKind {
@@ -219,6 +270,9 @@ func parseRawNumstat(out string) ([]FileChange, map[string]numstat) {
 			} else if i+1 < len(fields) {
 				f.Path = fields[i+1]
 				i++
+			}
+			if !InsidePath(f.Path) || f.OldPath != "" && !InsidePath(f.OldPath) {
+				continue
 			}
 			files = append(files, f)
 			continue
@@ -490,6 +544,9 @@ func parseDiff(out string) (FileDiff, error) {
 			d.Hunks = append(d.Hunks, h)
 			cur = &d.Hunks[len(d.Hunks)-1]
 			oldNo, newNo = h.OldStart, h.NewStart
+			if err := diffNamesInside(d); err != nil {
+				return d, err
+			}
 		case cur != nil && strings.HasPrefix(l, `\ `):
 			if n := len(cur.Lines); n > 0 {
 				cur.Lines[n-1].NoNewline = true
@@ -509,7 +566,16 @@ func parseDiff(out string) (FileDiff, error) {
 			}
 		}
 	}
-	return d, nil
+	return d, diffNamesInside(d)
+}
+
+func diffNamesInside(d FileDiff) error {
+	for _, p := range []string{d.Path, d.OldPath} {
+		if p != "" && !InsidePath(p) {
+			return outsideErr(p)
+		}
+	}
+	return nil
 }
 
 func parseHunkHeader(l string) (Hunk, error) {
@@ -605,7 +671,7 @@ func (r *repo) diskBlobs(ctx context.Context, paths []string, write bool) (map[s
 	for _, p := range paths {
 		st, err := r.fsys.Lstat(r.abs(p))
 		switch {
-		case os.IsNotExist(err):
+		case errors.Is(err, fs.ErrNotExist):
 			blobs[p] = Blob{}
 		case err != nil:
 			return nil, err
@@ -768,13 +834,128 @@ func (r *repo) Tracked(ctx context.Context, pathspecs ...string) ([]string, erro
 	if err != nil {
 		return nil, err
 	}
+	return parseTracked(out), nil
+}
+
+func (r *repo) Names(ctx context.Context, from, to Oid, filter string) ([]string, error) {
+	out, err := r.read(ctx, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--diff-filter="+filter, string(from), string(to), "--")
+	if err != nil {
+		return nil, err
+	}
+	return parseTracked(out), nil
+}
+
+func (r *repo) AddedIn(ctx context.Context, base, head Oid) ([]string, error) {
+	out, err := r.read(ctx, "log", "--no-renames", "--no-ext-diff", "--diff-filter=A", "--name-only", "--format=", "-z", string(base)+".."+string(head), "--")
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
 	var paths []string
 	for _, p := range strings.Split(out, "\x00") {
-		if p != "" && (len(paths) == 0 || paths[len(paths)-1] != p) {
+		p = strings.TrimLeft(p, "\n")
+		if p != "" && InsidePath(p) && !seen[p] {
+			seen[p] = true
 			paths = append(paths, p)
 		}
 	}
+	sort.Strings(paths)
 	return paths, nil
+}
+
+const ignoredAtChunk = 500
+
+func (r *repo) IgnoredAt(ctx context.Context, at Oid, paths ...string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	exact := map[string]bool{}
+	for _, p := range paths {
+		exact[p] = true
+	}
+	var folders []string
+	seen := map[string]bool{}
+	for _, p := range paths {
+		for d := path.Dir(p); d != "." && d != "/" && !seen[d]; d = path.Dir(d) {
+			seen[d] = true
+			if !exact[d] {
+				folders = append(folders, d)
+			}
+		}
+	}
+	sort.Strings(folders)
+	var leading []string
+	trees := map[string]bool{}
+	for rest := folders; len(rest) > 0; {
+		n := min(len(rest), ignoredAtChunk)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-tree", "-z", "-d", "--name-only", string(at), "--"}, rest[:n]...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range strings.Split(out, "\x00") {
+			trees[d] = true
+		}
+		rest = rest[n:]
+	}
+	for _, d := range folders {
+		if !trees[d] {
+			leading = append(leading, d)
+		}
+	}
+	asked := append(append([]string{}, paths...), leading...)
+	isLeading := map[string]bool{}
+	for _, d := range leading {
+		isLeading[d] = true
+	}
+	found := map[string]bool{}
+	for len(asked) > 0 {
+		n := min(len(asked), ignoredAtChunk)
+		out, err := r.read(ctx, append([]string{"--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--"}, asked[:n]...)...)
+		if err != nil {
+			return nil, err
+		}
+		asked = asked[n:]
+		for _, f := range parseTracked(out) {
+			if inTheWayOf(f, exact, isLeading) {
+				found[f] = true
+			}
+		}
+	}
+	return sortedSet(found), nil
+}
+
+func inTheWayOf(f string, exact, leading map[string]bool) bool {
+	if exact[f] || leading[f] {
+		return true
+	}
+	for d := path.Dir(f); d != "." && d != "/"; d = path.Dir(d) {
+		if exact[d] {
+			return true
+		}
+	}
+	return false
+}
+
+func sortedSet(m map[string]bool) []string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func parseTracked(out string) []string {
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" && InsidePath(p) && (len(paths) == 0 || paths[len(paths)-1] != p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
 }
 
 func (r *repo) Attributes(ctx context.Context, names []string, paths ...string) (map[string]map[string]string, error) {
@@ -799,4 +980,136 @@ func (r *repo) Attributes(ctx context.Context, names []string, paths ...string) 
 		attrs[path][name] = value
 	}
 	return attrs, nil
+}
+
+const manyMost = 8 << 20
+
+func (r *repo) readTogether(fl []FileChange, idx []int) map[int]bool {
+	reads := r.many(fl, idx, manyMost)
+	done := map[int]bool{}
+	for k, rd := range reads {
+		if rd.Err != nil || rd.TooLarge || rd.Info == nil || !rd.Info.Mode().IsRegular() {
+			continue
+		}
+		f := &fl[idx[k]]
+		f.Added, f.Binary = countBytes(rd.Data)
+		if f.Kind == Untracked {
+			f.NewMode, f.Size = modeOf(rd.Info), rd.Info.Size()
+		}
+		done[idx[k]] = true
+	}
+	return done
+}
+
+func (r *repo) modesTogether(fl []FileChange, idx []int) map[int]bool {
+	var need []int
+	known := map[int]bool{}
+	for _, i := range idx {
+		if fl[i].NewMode != 0 {
+			known[i] = true
+			continue
+		}
+		need = append(need, i)
+	}
+	for k, rd := range r.many(fl, need, 1) {
+		if rd.Info == nil || rd.Err != nil && rd.Info.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		f := &fl[need[k]]
+		f.NewMode, f.Size = modeOf(rd.Info), rd.Info.Size()
+		known[need[k]] = true
+	}
+	return known
+}
+
+func (r *repo) many(fl []FileChange, idx []int, most int64) []files.Read {
+	mr, ok := r.fsys.(files.ManyReader)
+	if !ok || len(idx) == 0 {
+		return nil
+	}
+	names := make([]string, len(idx))
+	for k, i := range idx {
+		names[k] = r.abs(fl[i].Path)
+	}
+	reads, ok := mr.ReadMany(names, most)
+	if !ok {
+		return nil
+	}
+	return reads
+}
+
+func modeOf(fi os.FileInfo) Mode {
+	switch {
+	case fi.Mode()&os.ModeSymlink != 0:
+		return 0o120000
+	case fi.Mode()&0o111 != 0:
+		return 0o100755
+	}
+	return 0o100644
+}
+
+func countBytes(data []byte) (int, bool) {
+	if bytes.IndexByte(data[:min(len(data), 8192)], 0) >= 0 {
+		return 0, true
+	}
+	n := bytes.Count(data, []byte("\n"))
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		n++
+	}
+	return n, false
+}
+
+func (r *repo) HiddenFromStatus(ctx context.Context) ([]string, error) {
+	out, err := r.read(ctx, "ls-files", "-z", "-v")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, l := range strings.Split(out, "\x00") {
+		tag, p, ok := strings.Cut(l, " ")
+		if !ok || len(tag) != 1 || !InsidePath(p) {
+			continue
+		}
+		if c := tag[0]; c == 'S' || c >= 'a' && c <= 'z' {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+func JoinInside(dir, p string) (string, error) {
+	if !InsidePath(filepath.ToSlash(p)) {
+		return "", fmt.Errorf("%q is no path inside %s: %w", p, dir, fs.ErrPermission)
+	}
+	return filepath.Join(dir, filepath.FromSlash(p)), nil
+}
+
+func (r *repo) Ignored(ctx context.Context) ([]string, error) {
+	out, err := r.read(ctx, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, p := range strings.Split(out, "\x00") {
+		if p != "" && InsidePath(strings.TrimSuffix(p, "/")) {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
+func (r *repo) Submodules(ctx context.Context) ([]string, error) {
+	out, err := r.read(ctx, "ls-files", "-z", "--stage")
+	if err != nil {
+		return nil, err
+	}
+	var subs []string
+	for _, l := range strings.Split(out, "\x00") {
+		meta, p, ok := strings.Cut(l, "\t")
+		if !ok || !strings.HasPrefix(meta, "160000 ") || !InsidePath(p) || slices.Contains(subs, p) {
+			continue
+		}
+		subs = append(subs, p)
+	}
+	return subs, nil
 }

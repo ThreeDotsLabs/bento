@@ -3,6 +3,7 @@ package asksheet
 import (
 	"image"
 	"image/color"
+	"strconv"
 
 	"gioui.org/font"
 	"gioui.org/io/pointer"
@@ -20,35 +21,55 @@ import (
 )
 
 type Ask struct {
+	FootKeys         string
+	Lead             bool
 	ID, TitleID      string
 	Title            string
 	Caution          bool
+	Notices          []Notice
 	Reason, By, Fact string
+	Due              string
 	ReasonMono       bool
 	Words            layout.Widget
 	Rows             []Row
 	WellID           string
 	Well             layout.Widget
+	OwnGroups        bool
 	No, Other, Yes   Button
 	More             []Item
 	Dots             []Item
+	Megaphone        layout.Widget
+	Later            Button
+	LaterItems       []Item
 	Link             Button
 	Fold             bool
+	Small            bool
+	Close            bool
 	Then             []Then
 	Lit              string
+	LitOver          bool
 	Deaf             bool
 	Warn             string
+	Waits            string
+	Under            []Under
+}
+
+type Under struct {
+	Label, Line, Off string
 }
 
 type Button struct {
-	ID       string
-	Label    string
-	Chord    string
-	ChordOff bool
-	Kind     kit.ButtonKind
-	Off      string
-	Busy     bool
-	Click    *widget.Clickable
+	ID         string
+	Label      string
+	Chord      string
+	ChordOff   bool
+	ChordFaint bool
+	Kind       kit.ButtonKind
+	Count      string
+	Off        string
+	OffUnder   bool
+	Busy       bool
+	Click      *widget.Clickable
 }
 
 type Item struct {
@@ -59,6 +80,7 @@ type Item struct {
 	Off       bool
 	Danger    bool
 	Ticked    bool
+	Number    string
 }
 
 type Then struct {
@@ -77,16 +99,21 @@ type Row struct {
 	AsideClick    *widget.Clickable
 	Sub           string
 	SubClick      *widget.Clickable
+	SubCaution    bool
 	Tick          *widget.Bool
+	TickGreyed    string
+	Option        bool
 	Mark          Mark
 	Caution       bool
 	Any           bool
 	Click         *widget.Clickable
 	Field         layout.Widget
+	Radio         Check
 	Check         Check
 	Facts         []Fact
 	Below         layout.Widget
 	Faint         bool
+	Read          layout.Widget
 }
 
 type Check struct {
@@ -106,6 +133,7 @@ const (
 	MarkRan
 	MarkFailed
 	MarkSkipped
+	MarkWaits
 )
 
 type PressKind uint8
@@ -118,8 +146,12 @@ const (
 	PressMore
 	PressDots
 	PressLink
+	PressLater
 	PressThen
 	PressFold
+	PressShrink
+	PressGrow
+	PressClose
 )
 
 type Press struct {
@@ -128,48 +160,101 @@ type Press struct {
 }
 
 type Sheet struct {
-	no, other, yes, arrow, dots, fold, link widget.Clickable
-	moreMenu, dotsMenu                      menus.Menu
-	then                                    []widget.Clickable
-	picked                                  Press
-	list                                    widget.List
-	firstRow                                int
-	Shrink                                  int
-	col                                     Column
-	footY                                   int
+	no, other, yes, arrow, dots, fold, link, grow, later widget.Clickable
+	moreMenu, dotsMenu, laterMenu                        menus.Menu
+	then                                                 []widget.Clickable
+	picked                                               Press
+	list                                                 widget.List
+	firstRow                                             int
+	Shrink                                               int
+	col                                                  Column
+	footY                                                int
 }
 
 func (s *Sheet) MoreLit() string { return s.moreMenu.LitID() }
 
+func (s *Sheet) DotsMenu() *menus.Menu { return &s.dotsMenu }
+
+func (s *Sheet) Click(k PressKind) {
+	switch k {
+	case PressNo:
+		s.no.Click()
+	case PressYes:
+		s.yes.Click()
+	case PressOther:
+		s.other.Click()
+	case PressClose:
+		s.fold.Click()
+	}
+}
+
 const (
-	PadX      unit.Dp = 18
-	PadTop    unit.Dp = 16
-	PadBottom unit.Dp = 14
-	Gap       unit.Dp = 12
-	Radius    unit.Dp = 12
-	WellR     unit.Dp = 9
-	rowX      unit.Dp = 12
-	rowY      unit.Dp = 8
-	tickW     unit.Dp = 15
-	colGap    unit.Dp = 11
-	KindGap           = colGap
-	kindMin   unit.Dp = 62
-	kindMost  unit.Dp = 132
-	MaxWidth  unit.Dp = 600
-	SheetTop          = theme.TitleBarHeight + 24
+	PadTop           = sheetPadTop
+	Gap      unit.Dp = 12
+	Radius   unit.Dp = 12
+	tickW            = kit.MarkSize
+	tickGap          = 26 - tickW
+	colGap   unit.Dp = 11
+	KindGap          = colGap
+	kindMin  unit.Dp = 62
+	kindMost unit.Dp = 132
+	MaxWidth unit.Dp = 600
+	SheetTop         = theme.TitleBarHeight + 24
 )
 
+const tightKey = "asksheet.tight"
+
+const (
+	tightPadTop    unit.Dp = 8
+	tightPadBottom unit.Dp = 8
+	tightFootSide  unit.Dp = 6
+)
+
+func Tight(gtx layout.Context) layout.Context {
+	vals := make(map[string]any, len(gtx.Values)+1)
+	for k, v := range gtx.Values {
+		vals[k] = v
+	}
+	vals[tightKey] = true
+	gtx.Values = vals
+	return gtx
+}
+
+func IsTight(gtx layout.Context) bool {
+	on, _ := gtx.Values[tightKey].(bool)
+	return on
+}
+
 func Frame(k *kit.Kit, gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return k.Surface(gtx, gtx.Dp(Radius), func(gtx layout.Context) layout.Dimensions {
+	return k.Surface(gtx, gtx.Dp(theme.RadiusWindow), func(gtx layout.Context) layout.Dimensions {
 		return Pad(gtx, content)
 	})
 }
 
 func Pad(gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return layout.Inset{Top: PadTop, Bottom: PadBottom, Left: PadX, Right: PadX}.Layout(gtx, content)
+	padOpen++
+	footLineY = -1
+	top, bottom := sheetPadTop, sheetPadBottom
+	if IsTight(gtx) {
+		top, bottom = tightPadTop, tightPadBottom
+	}
+	d := layout.Inset{Top: top, Bottom: bottom, Left: sheetPadX, Right: sheetPadX}.Layout(gtx, content)
+	padOpen--
+	if y := footLineY; y >= 0 {
+		top := gtx.Dp(top) + y
+		kit.FillRectAt(gtx, image.Rect(0, top, d.Size.X, top+max(gtx.Dp(1), 1)), hairFill())
+	}
+	footLineY = -1
+	return d
 }
 
+var (
+	padOpen   int
+	footLineY = -1
+)
+
 func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimensions, Press) {
+	gtx = litOver(gtx, a.LitOver && a.Lit != "")
 	press := s.input(gtx, a)
 	gtx.Constraints.Min.Y = 0
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
@@ -181,7 +266,7 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 		return r.Stop(), d
 	}
 	headC, headD := rec(func(gtx layout.Context) layout.Dimensions { return s.head(m, gtx, a) })
-	foot := a.No.Label != "" || a.Other.Label != "" || a.Yes.Label != "" || len(a.Dots) > 0 || a.Link.Label != ""
+	foot := a.No.Label != "" || a.Other.Label != "" || a.Yes.Label != "" || a.Later.Label != "" || len(a.Dots) > 0 || a.Megaphone != nil || a.Link.Label != "" || a.Waits != "" || a.small()
 	var footC op.CallOp
 	var footD layout.Dimensions
 	if foot {
@@ -192,7 +277,12 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 	if len(a.Then) > 0 {
 		thenC, thenD = rec(func(gtx layout.Context) layout.Dimensions { return s.thens(m, gtx, a) })
 	}
-	gap := gtx.Dp(Gap)
+	gap := gtx.Dp(16)
+	side := gtx.Dp(16)
+	if IsTight(gtx) {
+		side = gtx.Dp(tightFootSide)
+	}
+	footGap := side + max(gtx.Dp(1), 1) + side
 	y := 0
 	place := func(c op.CallOp, d layout.Dimensions) {
 		st := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
@@ -202,11 +292,12 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 	}
 	place(headC, headD)
 	s.Shrink = 0
-	if a.Well != nil {
+	if a.small() {
+	} else if a.Well != nil {
 		y += gap
 		room := gtx.Constraints.Max.Y - y - thenD.Size.Y
 		if foot {
-			room -= gap + footD.Size.Y
+			room -= footGap + footD.Size.Y
 		}
 		g := gtx
 		g.Constraints.Min.Y = 0
@@ -220,7 +311,7 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 		y += gap
 		room := gtx.Constraints.Max.Y - y - thenD.Size.Y
 		if foot {
-			room -= gap + footD.Size.Y
+			room -= footGap + footD.Size.Y
 		}
 		g := gtx
 		g.Constraints.Max.Y = max(room, gtx.Dp(36))
@@ -231,14 +322,47 @@ func (s *Sheet) Layout(m *menus.Menus, gtx layout.Context, a *Ask) (layout.Dimen
 		s.Shrink = max(d.Size.Y-s.firstRow, 0)
 	}
 	if foot {
+		at := y + side
+		if padOpen > 0 {
+			footLineY = at
+		} else {
+			kit.FillRectAt(gtx, image.Rect(0, at, gtx.Constraints.Max.X, at+max(gtx.Dp(1), 1)), hairFill())
+		}
+		y += footGap - gap
+	}
+	if foot {
 		y += gap
 		s.footY = y
 		place(footC, footD)
+	}
+	if len(a.Under) > 0 {
+		underC, underD := rec(func(gtx layout.Context) layout.Dimensions { return s.under(m, gtx, a) })
+		place(underC, underD)
 	}
 	if len(a.Then) > 0 {
 		place(thenC, thenD)
 	}
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, y)}, press
+}
+
+func (s *Sheet) under(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
+	var rows []layout.FlexChild
+	for i, u := range a.Under {
+		id := a.ID + ":under:" + strconv.Itoa(i)
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: 8}.Layout(gtx, m.Area(id, func(gtx layout.Context) layout.Dimensions {
+				lines := []layout.FlexChild{
+					layout.Rigid(para(m, theme.FontUIBold, theme.TextSizeNote, theme.Text, u.Label)),
+					layout.Rigid(para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Line)),
+				}
+				if u.Off != "" {
+					lines = append(lines, layout.Rigid(m.Area(id+":why", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, u.Off))))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+			}))
+		}))
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
 func (s *Sheet) input(gtx layout.Context, a *Ask) Press {
@@ -264,122 +388,100 @@ func (s *Sheet) input(gtx layout.Context, a *Ask) Press {
 			press = Press{Kind: PressThen, ID: a.Then[i].ID}
 		}
 	}
-	if a.Fold && s.fold.Clicked(gtx) && press.Kind == PressNone {
-		press = Press{Kind: PressFold}
+	if (a.Fold || a.Close) && s.fold.Clicked(gtx) && press.Kind == PressNone {
+		switch {
+		case a.Close:
+			press = Press{Kind: PressClose}
+		case a.hasWell() && !a.Small:
+			press = Press{Kind: PressShrink}
+		default:
+			press = Press{Kind: PressFold}
+		}
 	}
-	if a.Deaf && press.Kind != PressDots && press.Kind != PressThen && press.Kind != PressFold {
+	if a.Small && s.grow.Clicked(gtx) && press.Kind == PressNone {
+		press = Press{Kind: PressGrow}
+	}
+	if a.Deaf && press.Kind != PressDots && press.Kind != PressThen && press.Kind != PressFold && press.Kind != PressShrink && press.Kind != PressGrow {
 		return Press{}
 	}
 	return press
 }
 
-func (s *Sheet) head(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
-	title := func(gtx layout.Context) layout.Dimensions {
-		return m.Area(kit.CmpOr(a.TitleID, a.ID+":title"), para(m, theme.FontUIBold, theme.TextSizeTitle, theme.Text, a.Title))(gtx)
-	}
-	reason := func(gtx layout.Context) layout.Dimensions {
-		switch {
-		case a.Words != nil && (a.Reason != "" || a.Fact != ""):
-			return a.Words(gtx)
-		case a.Reason != "":
-			text := "“" + a.Reason + "”"
-			if a.By != "" {
-				text += " · " + a.By
-			}
-			if a.ReasonMono {
-				return m.Area(a.ID+":reason", para(m, theme.FontMono, theme.TextSizeMono, theme.TextDim, text))(gtx)
-			}
-			return m.Area(a.ID+":reason", para(m, theme.FontUI, theme.TextSize, theme.TextDim, text))(gtx)
-		case a.Fact != "":
-			return m.Area(a.ID+":reason", para(m, theme.FontUI, theme.TextSize, theme.TextDim, a.Fact))(gtx)
-		}
-		return layout.Dimensions{}
-	}
-	words := func(gtx layout.Context) layout.Dimensions {
-		if a.Reason == "" && a.Fact == "" {
-			return title(gtx)
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(title),
-			kit.Vspace(3),
-			layout.Rigid(reason),
+type Notice struct {
+	ID, Lead, Text string
+}
+
+func notice(m *menus.Menus, gtx layout.Context, id string, n Notice) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	macro := op.Record(gtx.Ops)
+	dims := layout.Inset{Left: 10, Right: 10, Top: 7, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 1, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return m.Caution(gtx, id, kit.CautionSizeSmall)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(m.Area(id+":lead", para(m, theme.FontUIBold, theme.TextSize, theme.Caution, n.Lead))),
+					kit.Vspace(1),
+					layout.Rigid(m.Area(id+":text", para(m, theme.FontUI, theme.TextSize, theme.Text, n.Text))),
+				)
+			}),
 		)
+	})
+	call := macro.Stop()
+	kit.NoticeFace(gtx, dims.Size, theme.Caution)
+	call.Add(gtx.Ops)
+	return dims
+}
+
+func (s *Sheet) head(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
+	if len(a.Notices) == 0 {
+		return s.headTitle(m, gtx, a)
 	}
-	marked := words
-	if a.Caution {
-		marked = func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 2, Right: 7}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return m.Caution(gtx, a.ID, kit.CautionSize)
-					})
-				}),
-				layout.Flexed(1, words),
-			)
-		}
+	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.headTitle(m, gtx, a) })}
+	for _, n := range a.Notices {
+		children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return notice(m, gtx, a.ID+":notice:"+n.ID, n)
+		}))
 	}
-	if !a.Fold {
-		return marked(gtx)
-	}
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-		layout.Flexed(1, marked),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return m.IconButton(gtx, &s.fold, a.ID+":fold", m.Icons().Close, false, 22)
-			})
-		}),
-	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (s *Sheet) well(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
 	ticks := HasTicks(a.Rows)
 	kindW := s.col.Width(m, gtx, a.Rows)
-	r := gtx.Dp(WellR)
+	r := groupRadius(gtx)
 	rows := func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		children := make([]layout.FlexChild, 0, 2*len(a.Rows))
-		for i := range a.Rows {
-			row := &a.Rows[i]
-			if i > 0 {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return Hair(gtx, ticks)
-				}))
+		return RowGroups(gtx, len(a.Rows), ticks, kindsBreak(a.Rows), func(gtx layout.Context, i int) layout.Dimensions {
+			d := DrawRow(m, gtx, a.ID, &a.Rows[i], ticks, kindW)
+			if i == 0 {
+				s.firstRow = d.Size.Y
 			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				d := DrawRow(m, gtx, a.ID, row, ticks, kindW)
-				if i == 0 {
-					s.firstRow = d.Size.Y
-				}
-				return d
-			}))
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+			return d
+		})
 	}
 	s.list.Axis = layout.Vertical
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Well, r)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			list := func(gtx layout.Context) layout.Dimensions {
-				defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, r).Push(gtx.Ops).Pop()
-				return m.MaterialList(gtx, &s.list, 1, func(gtx layout.Context, _ int) layout.Dimensions { return rows(gtx) })
-			}
-			if a.WellID != "" {
-				return m.Area(a.WellID, list)(gtx)
-			}
-			return list(gtx)
-		},
-	)
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	list := func(gtx layout.Context) layout.Dimensions {
+		defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, r).Push(gtx.Ops).Pop()
+		return m.OverlayList(gtx, &s.list, 1, func(gtx layout.Context, _ int) layout.Dimensions { return rows(gtx) })
+	}
+	if a.WellID != "" {
+		return m.Area(a.WellID, list)(gtx)
+	}
+	return list(gtx)
 }
 
 func (s *Sheet) ownWell(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
-	r := gtx.Dp(WellR)
+	r := groupRadius(gtx)
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			WellBackground(gtx, gtx.Constraints.Min)
+			if !a.OwnGroups {
+				WellBackground(gtx, gtx.Constraints.Min)
+			}
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -437,7 +539,7 @@ func (c *Column) Width(m *menus.Menus, gtx layout.Context, rows []Row) int {
 
 func HasTicks(rows []Row) bool {
 	for i := range rows {
-		if rows[i].Tick != nil || rows[i].Check.Click != nil || rows[i].Mark != MarkNone {
+		if rows[i].Tick != nil || rows[i].TickGreyed != "" || rows[i].Check.Click != nil || rows[i].Radio.Click != nil || rows[i].Mark != MarkNone {
 			return true
 		}
 	}
@@ -445,17 +547,17 @@ func HasTicks(rows []Row) bool {
 }
 
 func Hair(gtx layout.Context, ticks bool) layout.Dimensions {
-	left := gtx.Dp(rowX)
+	left := gtx.Dp(rowPadX)
 	if ticks {
-		left += gtx.Dp(tickW) + gtx.Dp(colGap)
+		left += gtx.Dp(tickW) + gtx.Dp(tickGap)
 	}
 	h := max(gtx.Dp(1), 1)
-	kit.FillRectAt(gtx, image.Rect(left, 0, gtx.Constraints.Max.X, h), theme.Hair)
+	kit.FillRectAt(gtx, image.Rect(left, 0, gtx.Constraints.Max.X-gtx.Dp(rowPadX), h), hairFill())
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
 }
 
 func WellBackground(gtx layout.Context, size image.Point) {
-	kit.FillRoundRect(gtx, size, theme.Well, gtx.Dp(WellR))
+	kit.FillRoundRect(gtx, size, groupFill(), groupRadius(gtx))
 }
 
 func kindLabel(m *menus.Menus, r *Row) widgetLabel {
@@ -483,25 +585,42 @@ var fontMonoMedium = font.Font{Typeface: theme.FontMono.Typeface, Weight: font.M
 type widgetLabel struct{ Layout layout.Widget }
 
 func DrawRow(m *menus.Menus, gtx layout.Context, prefix string, r *Row, ticks bool, kindW int) layout.Dimensions {
-	off := r.Tick != nil && !r.Tick.Value || r.Check.Click != nil && !r.Check.On || r.Faint
+	off := r.Tick != nil && !r.Tick.Value && !r.Option || r.Check.Click != nil && !r.Check.On || r.Faint
 	id := prefix + ":row:" + r.ID
-	return layout.Inset{Top: rowY, Bottom: rowY, Left: rowX, Right: rowX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	if r.Radio.Click != nil {
+		return m.RingedRow(gtx, r.Radio.Click, false, func(gtx layout.Context) layout.Dimensions {
+			return r.Radio.Click.Layout(gtx, kit.Labelled(id+":radio", func(gtx layout.Context) layout.Dimensions {
+				pointer.CursorPointer.Add(gtx.Ops)
+				return drawRow(m, gtx, r, id, off, ticks, kindW)
+			}))
+		})
+	}
+	return drawRow(m, gtx, r, id, off, ticks, kindW)
+}
+
+func drawRow(m *menus.Menus, gtx layout.Context, r *Row, id string, off, ticks bool, kindW int) layout.Dimensions {
+	return layout.Inset{Top: rowPadY, Bottom: rowPadY, Left: rowPadX, Right: rowPadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, 5)
 		if ticks {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints = layout.Exact(image.Pt(gtx.Dp(tickW), gtx.Dp(tickW)+gtx.Dp(3)))
 				return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					switch {
+					case r.TickGreyed != "":
+						return greyedTick(m, gtx, id+":tick", r.TickGreyed)
 					case r.Tick != nil:
 						return tickBox(m, gtx, r.Tick, id+":tick")
 					case r.Check.Click != nil:
 						return checkBox(m, gtx, &r.Check, id+":tick")
+					case r.Radio.Click != nil:
+						semanticTick(gtx, id+":radio", r.Radio.On)
+						return m.RadioDot(gtx, r.Radio.On)
 					case r.Mark != MarkNone:
 						return markGlyph(m, gtx, r.Mark, id+":mark")
 					}
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				})
-			}), kit.Hspace(colGap))
+			}), kit.Hspace(tickGap))
 		}
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			if len(r.Facts) == 0 && r.Below == nil {
@@ -619,10 +738,12 @@ func value(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool) layo
 			)
 		}
 		if r.Click != nil {
-			return r.Click.Layout(gtx, kit.Labelled(id+":value", func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorText.Add(gtx.Ops)
-				return val(gtx)
-			}))
+			return m.RingedLine(gtx, r.Click, func(gtx layout.Context) layout.Dimensions {
+				return r.Click.Layout(gtx, kit.Labelled(id+":value", func(gtx layout.Context) layout.Dimensions {
+					pointer.CursorText.Add(gtx.Ops)
+					return val(gtx)
+				}))
+			})
 		}
 		return m.Area(id+":value", val)(gtx)
 	}
@@ -674,6 +795,16 @@ func value(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool) layo
 			}),
 		)
 	}
+	if r.Read != nil {
+		if r.Value == "" && r.Field == nil && r.Aside == "" && !r.Caution {
+			return r.Read(gtx)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(line),
+			kit.Vspace(2),
+			layout.Rigid(r.Read),
+		)
+	}
 	if r.Sub == "" {
 		return line(gtx)
 	}
@@ -681,6 +812,11 @@ func value(m *menus.Menus, gtx layout.Context, r *Row, id string, off bool) layo
 		layout.Rigid(line),
 		kit.Vspace(1),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if r.SubCaution {
+				return m.CautionBefore(gtx, id+":sub", func(gtx layout.Context) layout.Dimensions {
+					return aside(m, gtx, r.Sub, r.SubClick, id+":sub", dim)
+				})
+			}
 			return aside(m, gtx, r.Sub, r.SubClick, id+":sub", dim)
 		}),
 	)
@@ -690,19 +826,20 @@ func aside(m *menus.Menus, gtx layout.Context, text string, c *widget.Clickable,
 	if c == nil {
 		return m.Area(id, para(m, theme.FontUI, theme.TextSizeNote, dim, text))(gtx)
 	}
-	ink := dim
-	if c.Hovered() {
-		ink = theme.Text
-	}
-	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorPointer.Add(gtx.Ops)
-		return para(m, theme.FontUI, theme.TextSizeNote, ink, text)(gtx)
-	}))
+	ink := kit.StateFill(theme.Accent, theme.Accent, theme.AccentPressed, c.Pressed(), c.Hovered())
+	return m.Ringed(gtx, c, gtx.Dp(3), func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			pointer.CursorPointer.Add(gtx.Ops)
+			return para(m, theme.FontUI, theme.TextSizeNote, ink, text)(gtx)
+		}))
+	})
 }
 
 func tickBox(m *menus.Menus, gtx layout.Context, b *widget.Bool, id string) layout.Dimensions {
-	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return tickFace(m, gtx, b.Value, b.Hovered(), id)
+	return m.Ringed(gtx, b, gtx.Dp(3), func(gtx layout.Context) layout.Dimensions {
+		return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return tickFace(m, gtx, b.Value, b.Hovered(), id)
+		})
 	})
 }
 
@@ -712,46 +849,47 @@ func TickLine(m *menus.Menus, gtx layout.Context, b *widget.Bool, id, label stri
 		ink = theme.TextFaint
 	}
 	return m.Area(id, func(gtx layout.Context) layout.Dimensions {
-		return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			pointer.CursorPointer.Add(gtx.Ops)
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return tickFace(m, gtx, b.Value, b.Hovered(), id+":tick")
-				}),
-				kit.Hspace(8),
-				layout.Rigid(m.Label(theme.FontUI, theme.TextSizeNote, ink, label).Layout),
-			)
-		})
+		return tickLineFace(m, gtx, b, id, label, ink)
 	})(gtx)
 }
 
+func tickLineFace(m *menus.Menus, gtx layout.Context, b *widget.Bool, id, label string, ink color.NRGBA) layout.Dimensions {
+	return b.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		pointer.CursorPointer.Add(gtx.Ops)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return m.Ringed(gtx, b, gtx.Dp(3), func(gtx layout.Context) layout.Dimensions {
+					return tickFace(m, gtx, b.Value, b.Hovered(), id+":tick")
+				})
+			}),
+			kit.Hspace(8),
+			layout.Rigid(m.Label(theme.FontUI, theme.TextSizeNote, ink, label).Layout),
+		)
+	})
+}
+
 func tickFace(m *menus.Menus, gtx layout.Context, on, hovered bool, id string) layout.Dimensions {
-	size := gtx.Dp(14)
-	sz := image.Pt(size, size)
-	r := gtx.Dp(3)
 	semanticTick(gtx, id, on)
-	if on {
-		kit.FillRoundRect(gtx, sz, theme.TextDim, r)
-		func() {
-			defer op.Offset(image.Pt(gtx.Dp(1), gtx.Dp(1))).Push(gtx.Ops).Pop()
-			g := gtx
-			g.Constraints = layout.Exact(image.Pt(size-2*gtx.Dp(1), size-2*gtx.Dp(1)))
-			kit.DrawIcon(g, m.Icons().Tick, theme.Popup)
-		}()
-	} else {
-		if hovered {
-			kit.FillRoundRect(gtx, sz, theme.Hover, r)
-		}
-		m.Strokes.Rrect(gtx, image.Rectangle{Max: sz}, r, 1, theme.BorderLight)
-	}
-	return layout.Dimensions{Size: sz}
+	return m.CheckFace(gtx, m.Icons().Tick, on, hovered, false)
+}
+
+func greyedTick(m *menus.Menus, gtx layout.Context, id, why string) layout.Dimensions {
+	face := m.Area(id+":greyed", func(gtx layout.Context) layout.Dimensions {
+		semanticTick(gtx, id, false)
+		return m.CheckFace(gtx, m.Icons().Tick, false, false, true)
+	})
+	return m.Tipped(gtx, "tooltip:"+id+":greyed", why, func(gtx layout.Context) layout.Dimensions {
+		return m.GreyedStop(gtx, id, face)
+	})
 }
 
 func checkBox(m *menus.Menus, gtx layout.Context, c *Check, id string) layout.Dimensions {
-	return c.Click.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorPointer.Add(gtx.Ops)
-		return tickFace(m, gtx, c.On, c.Click.Hovered(), id)
-	}))
+	return m.Ringed(gtx, c.Click, gtx.Dp(3), func(gtx layout.Context) layout.Dimensions {
+		return c.Click.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			pointer.CursorPointer.Add(gtx.Ops)
+			return tickFace(m, gtx, c.On, c.Click.Hovered(), id)
+		}))
+	})
 }
 
 func semanticTick(gtx layout.Context, id string, on bool) {
@@ -759,7 +897,7 @@ func semanticTick(gtx layout.Context, id string, on bool) {
 	if on {
 		state = ":on"
 	}
-	defer clip.Rect{Max: image.Pt(gtx.Dp(14), gtx.Dp(14))}.Push(gtx.Ops).Pop()
+	defer clip.Rect{Max: image.Pt(gtx.Dp(kit.MarkSize), gtx.Dp(kit.MarkSize))}.Push(gtx.Ops).Pop()
 	kit.Labelled(id+state, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
 }
 
@@ -770,21 +908,77 @@ func markGlyph(m *menus.Menus, gtx layout.Context, mk Mark, id string) layout.Di
 		text, ink, name = "✕", theme.Text, "failed"
 	case MarkSkipped:
 		text, ink, name = "–", theme.TextFaint, "skipped"
+	case MarkWaits:
+		text, ink, name = "◌", theme.TextFaint, "waits"
 	}
 	gtx.Constraints.Min = image.Point{}
 	return kit.LabelledBox(id+":"+name, m.Label(theme.FontUIBold, theme.TextSizeNote, ink, text).Layout)(gtx)
 }
 
 func (s *Sheet) foot(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
+	why := kit.CmpOr(a.Yes.Off, a.Other.Off)
+	if a.Other.OffUnder {
+		why = a.Yes.Off
+	}
+	if a.Later.Label == "" || why == "" {
+		return s.footRow(m, gtx, a, true)
+	}
+	return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return layout.Inset{Bottom: 6}.Layout(gtx, m.Area(a.ID+":why", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, why)))
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.footRow(m, gtx, a, false) }))
+}
+
+func (s *Sheet) footRow(m *menus.Menus, gtx layout.Context, a *Ask, sayWhy bool) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(a.Dots) == 0 {
 				return layout.Dimensions{}
 			}
+			defer op.Offset(image.Pt(-gtx.Dp(8), 0)).Push(gtx.Ops).Pop()
+			h := kit.ControlRegular.Height()
+			s.dotsMenu.Corner = kit.ControlCornerDp(h)
 			return s.dotsMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
 				s.dotsMenu.Area.Activation = pointer.ButtonPrimary
-				return m.IconButton(gtx, &s.dots, a.ID+":dots", m.Icons().More, s.dotsMenu.Area.Active(), 26)
+				id := a.ID + ":dots"
+				px := gtx.Dp(h)
+				dims := m.Ringed(gtx, &s.dots, kit.ControlCorner(gtx, px), func(gtx layout.Context) layout.Dimensions {
+					return s.dots.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints = layout.Exact(image.Pt(px, px))
+						open := s.dotsMenu.Area.Active()
+						kit.ChipFace(gtx, gtx.Constraints.Max, false, s.dots.Hovered(), open || m.Held(&s.dots, id))
+						ink := theme.TextDim
+						if open {
+							ink = theme.Text
+						}
+						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							side := gtx.Dp(theme.IconToolbar)
+							gtx.Constraints = layout.Exact(image.Pt(side, side))
+							return kit.DrawIcon(gtx, m.Icons().More, ink)
+						})
+					}))
+				})
+				if a.Lit == "dots" {
+					litRing(m, gtx, id, dims.Size, dims.Size)
+				}
+				return dims
 			}, func() []menus.MenuItem { return s.sheetItems(a.Dots, PressDots) })
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if a.Megaphone == nil {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: 2}.Layout(gtx, a.Megaphone)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !a.small() {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.button(m, gtx, &s.grow, a.ID+":show-all", Button{Label: "Show All"}, false)
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if a.Link.Label == "" {
@@ -796,9 +990,22 @@ func (s *Sheet) foot(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensio
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			why, id, ink := kit.CmpOr(a.Yes.Off, a.Other.Off), a.ID+":why", theme.TextDim
+			otherOff := a.Other.Off
+			if a.Other.OffUnder {
+				otherOff = ""
+			}
+			why, id, ink := kit.CmpOr(a.Yes.Off, otherOff), a.ID+":why", theme.TextDim
+			if !sayWhy {
+				why = ""
+			}
 			if why == "" {
 				why, id, ink = a.Warn, a.ID+":warn", theme.Batch
+			}
+			if why == "" {
+				why, id, ink = a.Waits, a.ID+":waits", theme.TextDim
+			}
+			if why == "" && a.FootKeys != "" {
+				return layout.Inset{Left: theme.Pad}.Layout(gtx, m.FootRoom(a.FootKeys))
 			}
 			if why == "" {
 				return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
@@ -808,42 +1015,74 @@ func (s *Sheet) foot(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensio
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if a.No.Label == "" {
+			if a.Later.Label == "" || len(a.LaterItems) == 0 {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				c := &s.no
-				if a.No.Click != nil {
-					c = a.No.Click
-				}
-				return s.button(m, gtx, c, kit.CmpOr(a.No.ID, a.ID+":no"), a.No, a.Lit == "no")
+				return s.laterMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
+					s.laterMenu.Area.Activation = pointer.ButtonPrimary
+					return s.button(m, gtx, &s.later, kit.CmpOr(a.Later.ID, a.ID+":later"), a.Later, a.Lit == "later")
+				}, func() []menus.MenuItem { return s.sheetItems(a.LaterItems, PressLater) })
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if a.Other.Label == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return s.answer(m, gtx, a.ID, &s.other, kit.CmpOr(a.Other.ID, a.ID+":other"), a.Other, a.Lit == "other", a.More)
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if a.Yes.Label == "" {
-				return layout.Dimensions{}
-			}
-			more := a.More
-			if a.Other.Label != "" {
-				more = nil
-			}
-			return s.answer(m, gtx, a.ID, &s.yes, kit.CmpOr(a.Yes.ID, a.ID+":yes"), a.Yes, a.Lit == "yes", more)
+			return s.answers(m, gtx, a)
 		}),
 	)
+}
+
+func (s *Sheet) answers(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensions {
+	no := func(gtx layout.Context) layout.Dimensions {
+		c := &s.no
+		if a.No.Click != nil {
+			c = a.No.Click
+		}
+		m.PassOver(c)
+		return s.button(m, gtx, c, kit.CmpOr(a.No.ID, a.ID+":no"), a.No, a.Lit == "no")
+	}
+	other := func(gtx layout.Context) layout.Dimensions {
+		return s.answer(m, gtx, a.ID, &s.other, kit.CmpOr(a.Other.ID, a.ID+":other"), a.Other, a.Lit == "other", a.More)
+	}
+	yes := func(gtx layout.Context) layout.Dimensions {
+		more := a.More
+		if a.Other.Label != "" {
+			more = nil
+		}
+		return s.answer(m, gtx, a.ID, &s.yes, kit.CmpOr(a.Yes.ID, a.ID+":yes"), a.Yes, a.Lit == "yes", more)
+	}
+	type part struct {
+		label string
+		w     layout.Widget
+	}
+	parts := []part{{a.No.Label, no}, {a.Other.Label, other}, {a.Yes.Label, yes}}
+	if a.Lead {
+		parts[0], parts[2] = parts[2], parts[0]
+	}
+	children := make([]layout.FlexChild, 0, len(parts))
+	for _, p := range parts {
+		if p.label == "" {
+			continue
+		}
+		var left unit.Dp
+		if len(children) > 0 {
+			left = theme.Pad
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: left}.Layout(gtx, p.w)
+		}))
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
 func (s *Sheet) answer(m *menus.Menus, gtx layout.Context, sheet string, own *widget.Clickable, id string, b Button, lit bool, more []Item) layout.Dimensions {
 	c := own
 	if b.Click != nil {
 		c = b.Click
+	}
+	m.PassOver(c)
+	m.PassOver(&s.arrow)
+	if b.Count != "" && b.Off == "" {
+		return s.counted(m, gtx, c, id, b, lit)
 	}
 	if len(more) == 0 || b.Off != "" {
 		return s.button(m, gtx, c, id, b, lit)
@@ -860,7 +1099,7 @@ func menuItems(its []Item, pick func(id string)) []menus.MenuItem {
 	for _, it := range its {
 		id := it.ID
 		out = append(out, menus.MenuItem{Id: id, Label: it.Label, Line: it.Line, Hint: it.Hint, Caution: it.Caution,
-			Disabled: it.Off, Danger: it.Danger, Ticked: it.Ticked, Action: func() { pick(id) }})
+			Disabled: it.Off, Danger: it.Danger, Ticked: it.Ticked, Number: it.Number, Action: func() { pick(id) }})
 	}
 	return out
 }
@@ -869,32 +1108,53 @@ func (s *Sheet) button(m *menus.Menus, gtx layout.Context, c *widget.Clickable, 
 	var dims layout.Dimensions
 	switch {
 	case b.Off != "":
-		dims = m.Tipped(gtx, "tooltip:"+id, b.Off, m.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+		face := m.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					r := kit.ButtonRadius(gtx)
-					m.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, r, 1, theme.Border)
-					return layout.Dimensions{Size: gtx.Constraints.Min}
+					return kit.GreyedButtonFace(gtx)
 				},
 				func(gtx layout.Context) layout.Dimensions {
 					return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, m.Label(theme.FontUIMedium, theme.TextSize, theme.TextFaint, b.Label).Layout)
 				})
-		}))
+		})
+		dims = m.Tipped(gtx, "tooltip:"+id, b.Off, func(gtx layout.Context) layout.Dimensions { return m.GreyedStop(gtx, id, face) })
 	default:
 		dims = m.ButtonWith(gtx, c, id, b.Kind, kit.ButtonRegular, chordLabel(m, b))
 	}
 	if lit {
-		litRing(m, gtx, id, dims.Size)
+		litRing(m, gtx, id, dims.Size, dims.Size)
 	}
 	return dims
 }
 
-func litRing(m *menus.Menus, gtx layout.Context, id string, size image.Point) {
-	m.Strokes.Rrect(gtx, image.Rectangle{Max: size}.Inset(-2), kit.ButtonRadius(gtx)+2, 2, theme.Accent)
+const litOverKey = "asksheet.lit-over"
+
+func litOver(gtx layout.Context, over bool) layout.Context {
+	if !over {
+		return gtx
+	}
+	vals := make(map[string]any, len(gtx.Values)+1)
+	for k, v := range gtx.Values {
+		vals[k] = v
+	}
+	vals[litOverKey] = true
+	gtx.Values = vals
+	return gtx
+}
+
+func litRing(m *menus.Menus, gtx layout.Context, id string, size, whole image.Point) {
+	r := kit.ButtonCorner(gtx, whole.Y)
+	if over, _ := gtx.Values[litOverKey].(bool); over {
+		m.Ring(gtx, id, image.Rectangle{Max: whole}, r)
+	} else {
+		m.RingHere(gtx, id, image.Rectangle{Max: whole}, r)
+	}
 	g := gtx
 	g.Constraints = layout.Exact(size)
 	kit.LabelledBox(id+":lit", func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: size} })(g)
 }
+
+func ChordLabel(m *menus.Menus, b Button) func(color.NRGBA) layout.Widget { return chordLabel(m, b) }
 
 func chordLabel(m *menus.Menus, b Button) func(color.NRGBA) layout.Widget {
 	return func(ink color.NRGBA) layout.Widget {
@@ -914,7 +1174,24 @@ func chordLabel(m *menus.Menus, b Button) func(color.NRGBA) layout.Widget {
 		if b.Kind != kit.ButtonPlain {
 			chord = theme.Mix(ink, theme.Accent, 0.3)
 		}
+		if b.ChordFaint {
+			chord = faintChord(b.Kind, ink)
+		}
 		return func(gtx layout.Context) layout.Dimensions {
+			if b.ChordOff {
+				gtx.Constraints.Min = image.Point{}
+				rec := op.Record(gtx.Ops)
+				tip := m.Label(theme.FontUI, theme.TextSizeSmall, chord, b.Chord).Layout(gtx)
+				rec.Stop()
+				rec = op.Record(gtx.Ops)
+				word := m.Label(theme.FontUIMedium, theme.TextSize, ink, b.Label).Layout(gtx)
+				call := rec.Stop()
+				w := word.Size.X + gtx.Dp(7) + tip.Size.X
+				st := op.Offset(image.Pt((w-word.Size.X)/2, 0)).Push(gtx.Ops)
+				call.Add(gtx.Ops)
+				st.Pop()
+				return layout.Dimensions{Size: image.Pt(w, word.Size.Y), Baseline: word.Baseline}
+			}
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(m.Label(theme.FontUIMedium, theme.TextSize, ink, b.Label).Layout),
 				kit.Hspace(7),
@@ -933,6 +1210,15 @@ func chordLabel(m *menus.Menus, b Button) func(color.NRGBA) layout.Widget {
 	}
 }
 
+func faintChord(kind kit.ButtonKind, ink color.NRGBA) color.NRGBA {
+	if kind == kit.ButtonPlain {
+		return theme.TextFaint
+	}
+	c := ink
+	c.A = uint8(int(c.A) * 2 / 5)
+	return c
+}
+
 func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *widget.Clickable, id string, b Button, lit bool, more []Item) layout.Dimensions {
 	ink := kit.ButtonInk(b.Kind)
 	inset := kit.ButtonInset(kit.ButtonRegular)
@@ -942,10 +1228,21 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 	lcall := rec.Stop()
 	h := ld.Size.Y
 	aw := gtx.Dp(26)
-	r := kit.ButtonRadius(gtx)
+	r := kit.ButtonCorner(gtx, h)
 	plain := b.Kind == kit.ButtonPlain
 	fill := func(c *widget.Clickable, cid string) color.NRGBA {
 		held, over := m.Held(c, cid), c.Hovered()
+		if plain {
+			veil := theme.Text
+			veil.A = 0x0e
+			switch {
+			case held:
+				veil.A = 0x22
+			case over:
+				veil.A = 0x18
+			}
+			return veil
+		}
 		switch b.Kind {
 		case kit.ButtonDanger:
 			return kit.StateFill(theme.Danger, theme.DangerHover, theme.DangerPressed, held, over)
@@ -966,9 +1263,6 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 			return layout.Dimensions{Size: image.Pt(ld.Size.X, h), Baseline: ld.Baseline}
 		}))
 	})
-	if lit {
-		litRing(m, gtx, id, left.Size)
-	}
 	if b.Kind == kit.ButtonPrimary {
 		m.PrimaryIDs = append(m.PrimaryIDs, id)
 	}
@@ -977,7 +1271,7 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 		s.moreMenu.Area.Activation = pointer.ButtonPrimary
 		s.moreMenu.Leftward = true
 		s.moreMenu.Width = 420
-		s.moreMenu.Lift = s.footY + gtx.Dp(PadTop)
+		s.moreMenu.Lift = s.footY + gtx.Dp(sheetPadTop)
 		s.moreMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
 			return m.Ringed(gtx, &s.arrow, r, func(gtx layout.Context) layout.Dimensions {
 				return s.arrow.Layout(gtx, kit.Labelled(sheet+":more", func(gtx layout.Context) layout.Dimensions {
@@ -1000,10 +1294,49 @@ func (s *Sheet) split(m *menus.Menus, gtx layout.Context, sheet string, btn *wid
 			})
 		}, func() []menus.MenuItem { return s.sheetItems(more, PressMore) })
 	}()
-	if plain {
-		m.Strokes.Rrect(gtx, image.Rect(0, 0, ld.Size.X+aw, h), r, 1, theme.BorderLight)
+	if lit {
+		litRing(m, gtx, id, left.Size, image.Pt(left.Size.X+aw, left.Size.Y))
 	}
 	return layout.Dimensions{Size: image.Pt(ld.Size.X+aw, h), Baseline: ld.Baseline}
+}
+
+func (s *Sheet) counted(m *menus.Menus, gtx layout.Context, btn *widget.Clickable, id string, b Button, lit bool) layout.Dimensions {
+	ink := kit.ButtonInk(b.Kind)
+	inset := kit.ButtonInset(kit.ButtonRegular)
+	gtx.Constraints.Min = image.Point{}
+	rec := op.Record(gtx.Ops)
+	ld := inset.Layout(gtx, chordLabel(m, b)(ink))
+	lcall := rec.Stop()
+	rec = op.Record(gtx.Ops)
+	cd := m.Area(id+":count", func(gtx layout.Context) layout.Dimensions {
+		return inset.Layout(gtx, m.Label(theme.FontUIMedium, theme.TextSize, ink, b.Count).Layout)
+	})(gtx)
+	ccall := rec.Stop()
+	h := max(ld.Size.Y, cd.Size.Y)
+	r := kit.ButtonCorner(gtx, h)
+	size := image.Pt(ld.Size.X+cd.Size.X, h)
+	if b.Kind == kit.ButtonPrimary {
+		m.PrimaryIDs = append(m.PrimaryIDs, id)
+	}
+	dims := m.Ringed(gtx, btn, r, func(gtx layout.Context) layout.Dimensions {
+		return btn.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			fgtx := gtx
+			fgtx.Constraints.Min = size
+			m.ButtonFace(fgtx, btn, id, b.Kind)
+			lcall.Add(gtx.Ops)
+			line := ink
+			line.A = 70
+			kit.FillRectAt(gtx, image.Rect(ld.Size.X, gtx.Dp(5), ld.Size.X+max(gtx.Dp(1), 1), h-gtx.Dp(5)), line)
+			st := op.Offset(image.Pt(ld.Size.X, 0)).Push(gtx.Ops)
+			ccall.Add(gtx.Ops)
+			st.Pop()
+			return layout.Dimensions{Size: size, Baseline: ld.Baseline}
+		}))
+	})
+	if lit {
+		litRing(m, gtx, id, dims.Size, dims.Size)
+	}
+	return dims
 }
 
 func anyPart(m *menus.Menus, f font.Font, size unit.Sp, words string) layout.Widget {
@@ -1012,8 +1345,8 @@ func anyPart(m *menus.Menus, f font.Font, size unit.Sp, words string) layout.Wid
 		macro := op.Record(gtx.Ops)
 		dims := layout.Inset{Left: 6, Right: 6, Top: 1, Bottom: 2}.Layout(gtx, m.Label(f, size, theme.Caution, words).Layout)
 		call := macro.Stop()
+		kit.TagFace(gtx, dims.Size, theme.Caution)
 		call.Add(gtx.Ops)
-		m.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(4), 1, theme.Caution)
 		return dims
 	}
 }
@@ -1045,3 +1378,7 @@ func (s *Sheet) thens(m *menus.Menus, gtx layout.Context, a *Ask) layout.Dimensi
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
+
+func (a *Ask) hasWell() bool { return a.Well != nil || len(a.Rows) > 0 }
+
+func (a *Ask) small() bool { return a.Small && a.hasWell() }

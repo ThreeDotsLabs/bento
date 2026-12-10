@@ -398,7 +398,7 @@ func (t *Tab) forecast(gtx layout.Context, c *chartModel, g chartGeom, nx, ny fl
 		kit.FillRoundRectAt(gtx, image.Rect(int(x0), int(yy-h), int(max(x1, x0+h*2)), int(yy+h)), amber, int(h))
 		words := "likely full " + dayPartWords(f.FullAt, c.Now)
 		return []image.Rectangle{t.chartLabel(gtx, theme.FontUIBold, amber, words, func(d image.Point) image.Point {
-			cx := int((x0 + x1) / 2)
+			cx := int(mid.X)
 			return image.Pt(min(max(cx-d.X/2, g.left), g.left+g.width-d.X), int(yy)-d.Y-gtx.Dp(6))
 		})}
 	}
@@ -513,9 +513,7 @@ func (t *Tab) chartBox(gtx layout.Context, c *chartModel, g chartGeom, at time.T
 		x = int(g.x(at)) - dims.Size.X - gtx.Dp(12)
 	}
 	defer op.Offset(image.Pt(max(x, 0), g.top)).Push(gtx.Ops).Pop()
-	r := gtx.Dp(theme.Radius)
-	kit.FillRoundRect(gtx, dims.Size, theme.Popup, r)
-	t.Strokes.Rrect(gtx, image.Rectangle{Max: dims.Size}, r, 1, theme.BorderLight)
+	kit.GroupFace(gtx, dims.Size)
 	call.Add(gtx.Ops)
 	kit.LabelledBox("usage:chart-box", func(gtx layout.Context) layout.Dimensions { return dims })(gtx)
 }

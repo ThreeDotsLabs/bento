@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"image"
 	"math"
+	"slices"
 
 	"gioui.org/f32"
 	"gioui.org/internal/byteslice"
@@ -184,6 +185,12 @@ func Reset(o *Ops) {
 	o.stringRefs = o.stringRefs[:0]
 	o.nextStateID = 0
 	o.version++
+}
+
+// Grow makes room for n more bytes of ops: a writer that knows how much
+// it writes grows the buffer once, not by doubling it as it goes (bento).
+func Grow(o *Ops, n int) {
+	o.data = slices.Grow(o.data, n)
 }
 
 func Write(o *Ops, n int) []byte {

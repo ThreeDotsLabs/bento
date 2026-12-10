@@ -191,7 +191,10 @@ func (u *SettingsView) ownRelease(gtx layout.Context, p *SpacePage, pn *toolsPan
 		switch {
 		case !ok:
 		case rr.Pending && rr.Repo == "":
-			body = append(body, u.panelRow("found", "Found", u.loadingLine("own-reading", "Reading "+repo+"'s releases…")))
+			body = append(body, u.panelRow("found", "Found", u.loadingLine("own-reading", "Reading "+repo+"'s releases…")),
+				func(gtx layout.Context) layout.Dimensions {
+					return u.LoadLine(gtx, "own-reading-wait", kit.Load{What: "GitHub is listing " + repo + "'s releases", Op: "tools/own/releases"})
+				})
 		case rr.Status == 403:
 			body = append(body, u.Area("own-limit", u.says("GitHub answered 403: 60 lookups an hour without signing in, used up until "+rr.ResetsAt+".", SbRed())))
 			return body, "Signing in with the space's GitHub account gives 5,000 lookups an hour.", []layout.Widget{func(gtx layout.Context) layout.Dimensions {
@@ -595,6 +598,13 @@ func (u *SettingsView) candidateLines(ar OwnAddressRead, mac bool) []layout.Widg
 	return out
 }
 
+func downloadFailed(why string) string {
+	if strings.HasSuffix(why, ".") {
+		return "Couldn't download it. " + why
+	}
+	return "Couldn't download it: " + why
+}
+
 func (u *SettingsView) ownChecked(gtx layout.Context, p *SpacePage, pn *toolsPanel, body []layout.Widget, mac bool) ([]layout.Widget, string, []layout.Widget) {
 	o := pn.own
 	w := &u.Settings.Win.Sp
@@ -606,10 +616,12 @@ func (u *SettingsView) ownChecked(gtx layout.Context, p *SpacePage, pn *toolsPan
 	if r.Pending {
 		u.WakeAt(gtx.Now.Add(200 * time.Millisecond))
 		body = append(body, u.panelRow("files", "Files", u.loadingLine("own-downloading", "Downloading and checking "+filesWord(len(o.req.URLs))+"…")))
+		wait := r.Wait
+		body = append(body, func(gtx layout.Context) layout.Dimensions { return u.WaitLine(gtx, "own-wait", wait) })
 		return body, "", nil
 	}
 	if r.Err != "" {
-		body = append(body, u.Area("own-err", u.says("Couldn't download it: "+r.Err, SbRed())))
+		body = append(body, u.Area("own-err", u.says(downloadFailed(r.Err), SbRed())))
 		return body, "", nil
 	}
 	single := len(r.Inside) == 1 && !r.Inside[0].Dir

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
 var mdListRE = regexp.MustCompile(`^((?:[ \t]*>)*[ \t]*)([-*+]|(\d{1,9})([.)]))([ \t]+)(\[[ xX]\]([ \t]+|$))?`)
@@ -503,7 +504,7 @@ func (u *CodeView) mdSmartHint() {
 	u.Sink().Push(u.vimSetting(seen))
 	u.Sink().Push(core.AddNotice{Notice: core.Notice{
 		Title: "Smart typing in Markdown",
-		Body:  "Lists continue on ↩, brackets and quotes close, [ in a list item opens a task box. Each has its switch in Settings › Editor › Markdown.",
+		Body:  keymap.Spell("Lists continue on ↩, brackets and quotes close, [ in a list item opens a task box. Each has its switch in Settings › Editor › Markdown."),
 		Info:  true,
 		Kind:  core.MarkdownSmartNoticeKind,
 		Actions: []core.NoticeAction{{Label: "Turn Off", Plain: true, Cmd: u.vimSetting(func(s *core.EditorSettings) {

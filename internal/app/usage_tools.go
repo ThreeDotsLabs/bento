@@ -14,17 +14,20 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/keytally"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
 type usageWindowOut struct {
-	Name     string           `json:"name"`
-	Percent  float64          `json:"percent"`
-	ResetsAt time.Time        `json:"resets_at,omitzero"`
-	Forecast string           `json:"forecast,omitempty"`
-	Itself   float64          `json:"bento_itself,omitempty"`
-	Outside  *usageOutsideOut `json:"outside_bento,omitempty"`
-	Legacy   float64          `json:"other_before_told_apart,omitempty"`
+	Name       string           `json:"name"`
+	Percent    float64          `json:"percent"`
+	ResetsAt   time.Time        `json:"resets_at,omitzero"`
+	ResetSince bool             `json:"reset_since,omitempty"`
+	Forecast   string           `json:"forecast,omitempty"`
+	Itself     float64          `json:"bento_itself,omitempty"`
+	Outside    *usageOutsideOut `json:"outside_bento,omitempty"`
+	Legacy     float64          `json:"other_before_told_apart,omitempty"`
 }
 
 type usageOutsideOut struct {
@@ -44,6 +47,8 @@ type usageAccountOut struct {
 	Kind        string           `json:"kind"`
 	Windows     []usageWindowOut `json:"windows,omitempty"`
 	AsOf        time.Time        `json:"as_of,omitzero"`
+	Age         string           `json:"age,omitempty"`
+	Asking      bool             `json:"asking,omitempty"`
 	CantMeasure string           `json:"cant_measure,omitempty"`
 	PerToken    bool             `json:"billed_per_token,omitempty"`
 }
@@ -65,18 +70,19 @@ type heldOut struct {
 }
 
 type usageAgentOut struct {
-	ID        core.ID         `json:"id"`
-	Title     string          `json:"title"`
-	Account   string          `json:"account,omitempty"`
-	Week      string          `json:"week,omitempty"`
-	Part      float64         `json:"part_of_week"`
-	LastHour  float64         `json:"last_hour"`
-	InTotal   float64         `json:"in_total"`
-	Budget    *usageBudgetOut `json:"budget,omitempty"`
-	NoBudget  string          `json:"cant_have_budget,omitempty"`
-	HeldNow   string          `json:"held_now,omitempty"`
-	HeldSince *heldOut        `json:"held_since,omitempty"`
-	LastHeld  *heldOut        `json:"last_held,omitempty"`
+	ID         core.ID         `json:"id"`
+	Title      string          `json:"title"`
+	Account    string          `json:"account,omitempty"`
+	Week       string          `json:"week,omitempty"`
+	AsReported string          `json:"as_reported,omitempty"`
+	Part       float64         `json:"part_of_week"`
+	LastHour   float64         `json:"last_hour"`
+	InTotal    float64         `json:"in_total"`
+	Budget     *usageBudgetOut `json:"budget,omitempty"`
+	NoBudget   string          `json:"cant_have_budget,omitempty"`
+	HeldNow    string          `json:"held_now,omitempty"`
+	HeldSince  *heldOut        `json:"held_since,omitempty"`
+	LastHeld   *heldOut        `json:"last_held,omitempty"`
 }
 
 type usageRuleOut struct {
@@ -130,7 +136,49 @@ func (a *App) getUsage(caller concierge.Caller, raw json.RawMessage) (any, error
 	if w, ok := a.State.WhileStatus(now); ok {
 		out["budget_for_a_while"] = map[string]any{"words": w.Words, "percent": w.Percent, "started": w.Started, "until": w.Until}
 	}
+	if a.keyUses != nil {
+		out["keys"] = keyUsesOut(a.keyUses(), now)
+	}
 	return out, nil
+}
+
+func (a *App) SetKeyUses(f func() keytally.Tally) { a.keyUses = f }
+
+func keyUsesOut(t keytally.Tally, now time.Time) map[string]any {
+	type actionOut struct {
+		Action string `json:"action"`
+		Name   string `json:"name"`
+		ByKey  int    `json:"by_key"`
+		ByHand int    `json:"by_hand"`
+	}
+	var actions []actionOut
+	var all keytally.Split
+	for a, s := range t.Splits(now) {
+		all.Key += s.Key
+		all.Hand += s.Hand
+		name := string(a)
+		if info, ok := keymap.Lookup(a); ok {
+			name = info.Label
+		}
+		actions = append(actions, actionOut{Action: string(a), Name: name, ByKey: s.Key, ByHand: s.Hand})
+	}
+	slices.SortFunc(actions, func(x, y actionOut) int {
+		return cmp.Or(cmp.Compare(y.ByHand-y.ByKey, x.ByHand-x.ByKey), cmp.Compare(x.Action, y.Action))
+	})
+	out := map[string]any{
+		"words":   "this Mac's uses of bento's actions by their key and by hand (a click, a menu, Find Action) in the last 30 days; the user sees them in Keyboard Shortcuts",
+		"days":    keytally.SplitDays,
+		"by_key":  all.Key,
+		"by_hand": all.Hand,
+		"actions": actions,
+	}
+	if total := all.Key + all.Hand; total > 0 {
+		out["percent_by_key"] = (all.Key*100 + total/2) / total
+	}
+	if !t.SplitSince.IsZero() {
+		out["counted_since"] = t.SplitSince
+	}
+	return out
 }
 
 func ruleActionWords(a core.UsageRuleAction) string {
@@ -157,6 +205,9 @@ func (a *App) usageAccountsOut(agents []core.Agent, now time.Time) []usageAccoun
 			}
 		}
 	}
+	if (a.State.OpencodeGoInUse() || !a.State.AccountMeter(core.OpencodeOwnSignIn).At.IsZero()) && !slices.Contains(ids, core.OpencodeOwnSignIn) {
+		ids = append(ids, core.OpencodeOwnSignIn)
+	}
 	out := []usageAccountOut{}
 	for _, id := range ids {
 		acc, ok := a.State.Account(id)
@@ -164,9 +215,15 @@ func (a *App) usageAccountsOut(agents []core.Agent, now time.Time) []usageAccoun
 			continue
 		}
 		m := a.State.AccountMeter(id)
-		o := usageAccountOut{ID: id, Name: acc.Name, Kind: string(acc.Kind), AsOf: m.At, PerToken: acc.Kind != core.AccountPlan}
+		o := usageAccountOut{ID: id, Name: acc.Name, Kind: string(acc.Kind), AsOf: m.At, PerToken: acc.Kind != core.AccountPlan, Asking: a.State.AskingLimits(id)}
+		if !m.At.IsZero() {
+			o.Age = core.ReadingAge(m.At, now)
+		}
 		for _, l := range m.Limits {
 			w := usageWindowOut{Name: l.Name(), Percent: l.Percent, ResetsAt: l.ResetsAt}
+			if !l.ResetsAt.IsZero() && !now.Before(l.ResetsAt) {
+				w.Percent, w.ResetSince = 0, true
+			}
 			if f, ok := a.State.UsageForecast(id, l.Key()); ok && l.Weekly() {
 				w.Forecast = core.ForecastWords(f, l.ResetsAt, now.Location())
 			}
@@ -209,6 +266,9 @@ func (a *App) usageFromOut(w *usageWindowOut, acc core.Account, l core.UsageLimi
 func (a *App) usageAgentOut(ag core.Agent, now time.Time) usageAgentOut {
 	s := a.State
 	o := usageAgentOut{ID: ag.ID, Title: s.AgentTitle(ag.ID), InTotal: round1(s.AgentUsedInTotal(ag.ID))}
+	if h := s.AgentRemEnv(ag.ID); h != "" {
+		o.AsReported = "in a remote environment: " + s.RemEnvReportsWords(h) + "; this Mac can't check it"
+	}
 	if p, lim, account, ok := s.AgentPart(ag.ID, now); ok {
 		o.Part, o.Week, o.Account = round1(p), core.WeekWords(lim), s.AccountName(account)
 	}
@@ -619,7 +679,7 @@ func (a *App) ownerChangeOf(sc toolScope, caller concierge.Caller, it budgetItem
 		}
 		ch.detail = where + " · asked just now"
 		if b, used, _, ok := s.BudgetUse(ch.owner.ID, now); ok {
-			ch.detail += fmt.Sprintf(" · it stands at %s of its %s", core.UsedPercent(used), b.Words())
+			ch.detail += fmt.Sprintf(" · it stands at %s of its %s%s", core.UsedPercent(used), b.Words(), s.AgentPartMark(ch.owner.ID))
 			ch.discard = fmt.Sprintf("it goes on with %s and is held there", b.Words())
 		}
 	}
@@ -653,7 +713,7 @@ func (a *App) budgetLets(ch budgetChange, who, old, value string, now time.Time)
 	}
 	if ch.owner.Kind == core.BudgetOfAgent {
 		if p, lim, account, ok := s.AgentPart(ch.owner.ID, now); ok {
-			lets += fmt.Sprintf(", on %s (%s: %s used so far)", s.AccountName(account), core.WeekWords(lim), core.UsedPercent(p))
+			lets += fmt.Sprintf(", on %s (%s: %s used so far%s)", s.AccountName(account), core.WeekWords(lim), core.UsedPercent(p), s.AgentPartMark(ch.owner.ID))
 		}
 		return lets + ". No other agent changes."
 	}
@@ -762,7 +822,7 @@ func (a *App) budgetAtOnce(now time.Time, caller concierge.Caller, sc toolScope,
 		if ag.Hold.Holds() && !heldBefore[ag.ID] {
 			word := a.State.AgentTitle(ag.ID)
 			if _, used, _, ok := a.State.BudgetUse(ag.ID, now); ok {
-				word += " (" + core.UsedPercent(used) + " used)"
+				word += " (" + core.UsedPercent(used) + " used" + a.State.AgentPartMark(ag.ID) + ")"
 			}
 			held = append(held, word)
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/git"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 func (a *App) renameUnnamed(now time.Time, id core.ID, prompt string) {
@@ -46,7 +47,7 @@ func (a *App) renameUnnamed(now time.Time, id core.ID, prompt string) {
 		a.post(func() {
 			delete(a.renaming, id)
 			if why != "" {
-				slog.Info("placeholder branch kept", "branch", old, "why", lastGitLine(why))
+				slog.Info("placeholder branch kept", "branch", old, "why", said.Why(why))
 			}
 			a.apply(a.now(), core.RenameUnnamed{ID: id, Branch: name})
 		})

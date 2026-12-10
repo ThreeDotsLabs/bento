@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -23,17 +24,81 @@ func (a *App) traceStart(s *sandboxStart) {
 	}, nil)
 }
 
-func stepsOf(ctx context.Context, tr *perf.Tracer) context.Context {
-	if tr == nil {
+func (a *App) usual() *perf.Usual { return a.perfStore().Usual() }
+
+func (a *App) usualOf(place string, op func(kind string) string, now time.Time) core.UsualOf {
+	return usualOfIn(a.usual(), place, op, now)
+}
+
+func usualOfIn(u *perf.Usual, place string, op func(kind string) string, now time.Time) core.UsualOf {
+	return func(kind string) (time.Duration, time.Duration) {
+		return u.Typical(place, op(kind)), u.Forecast(place, op(kind), now)
+	}
+}
+
+type boardKey struct{}
+
+func withBoard(ctx context.Context, b *waitBoard) context.Context {
+	if b == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, boardKey{}, b)
+}
+
+func boardIn(ctx context.Context) *waitBoard {
+	b, _ := ctx.Value(boardKey{}).(*waitBoard)
+	return b
+}
+
+type downloadLine struct {
+	board *waitBoard
+	what  string
+	mu    sync.Mutex
+	l     *waitLine
+}
+
+func (d *downloadLine) count(done, total int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.l == nil {
+		d.l = d.board.line("download", "", d.what)
+	}
+	d.l.count(done, total, core.WaitBytes)
+}
+
+func (d *downloadLine) close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.l.close()
+}
+
+func stepsOf(ctx context.Context, tr *perf.Tracer, board *waitBoard) context.Context {
+	if tr == nil && board == nil {
 		return ctx
 	}
 	return sandbox.WithSteps(ctx, func(name string) func(error) {
-		return tr.StepIn(tr.Open(), name)
+		endWait := board.begin(name, false)
+		var end func(error)
+		if tr != nil {
+			end = tr.StepIn(tr.Open(), name)
+		}
+		return func(err error) {
+			endWait()
+			if end != nil {
+				end(err)
+			}
+		}
 	})
 }
 
 func (s *sandboxStart) step(name string) func(error) {
-	return s.trace.Step(name)
+	s.at = name
+	endWait := s.board.begin(name, true)
+	end := s.trace.Step(name)
+	return func(err error) {
+		endWait()
+		end(err)
+	}
 }
 
 type tracedEngine struct {
@@ -132,6 +197,7 @@ func (a *App) bootRequested(pane core.ID) func(error) {
 		return func(error) {}
 	}
 	running(nil)
+	a.post(func() { now := a.now(); a.setTailWait(now, pane, core.StepWait{Ended: now}) })
 	return w.trace.Step("Boot and firewall")
 }
 

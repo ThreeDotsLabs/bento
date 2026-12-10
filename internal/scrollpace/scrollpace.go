@@ -30,11 +30,27 @@ type Gesture struct {
 	LayoutMs     Spread    `json:"layoutMs"`
 	AfterMs      Spread    `json:"afterMs"`
 	SubmitMs     Spread    `json:"submitMs"`
+	DrawableMs   Spread    `json:"drawableMs"`
+	CollectMs    Spread    `json:"collectMs"`
+	GPUWaitMs    Spread    `json:"gpuWaitMs"`
+	EncodeMs     Spread    `json:"encodeMs"`
+	RouterMs     Spread    `json:"routerMs"`
+	PresentMs    Spread    `json:"presentMs"`
+	GPUMs        Spread    `json:"gpuMs"`
+	Display      string    `json:"display,omitempty"`
 }
 
 type Frame struct {
-	Tick, Layout, After, Submit time.Duration
-	Where, Screen               string
+	Tick, Layout, After, Submit                              time.Duration
+	Drawable, Collect, GPUWait, Encode, Router, Present, GPU time.Duration
+	Where, Screen                                            string
+	Display                                                  string
+}
+
+const parts = 11
+
+func (f Frame) durations() [parts]time.Duration {
+	return [parts]time.Duration{f.Tick, f.Layout, f.After, f.Submit, f.Drawable, f.Collect, f.GPUWait, f.Encode, f.Router, f.Present, f.GPU}
 }
 
 type Counters struct {
@@ -54,21 +70,21 @@ type Recorder struct {
 	Build string
 	Probe func() Counters
 
-	mu            sync.Mutex
-	atOnce        bool
-	waiting       []time.Time
-	drawing       []time.Time
-	frameStart    time.Time
-	inFrame       bool
-	last          time.Time
-	cur           *Gesture
-	waits         []time.Duration
-	frames        []time.Duration
-	parts         [4][]time.Duration
-	where, screen string
-	focused       bool
-	focusedAt     time.Time
-	began         Counters
+	mu                     sync.Mutex
+	atOnce                 bool
+	waiting                []time.Time
+	drawing                []time.Time
+	frameStart             time.Time
+	inFrame                bool
+	last                   time.Time
+	cur                    *Gesture
+	waits                  []time.Duration
+	frames                 []time.Duration
+	parts                  [parts][]time.Duration
+	where, screen, display string
+	focused                bool
+	focusedAt              time.Time
+	began                  Counters
 }
 
 func (r *Recorder) Focus(at time.Time, on bool) {
@@ -88,7 +104,7 @@ func (r *Recorder) Event(now time.Time, age time.Duration) {
 	defer r.mu.Unlock()
 	r.endIfOver(now)
 	if r.cur == nil {
-		r.cur = &Gesture{At: now, AtOnce: r.atOnce, Build: r.Build, Where: r.where, Screen: r.screen, SinceFocusMs: -1}
+		r.cur = &Gesture{At: now, AtOnce: r.atOnce, Build: r.Build, Where: r.where, Screen: r.screen, Display: r.display, SinceFocusMs: -1}
 		if r.focused {
 			r.cur.SinceFocusMs = int(now.Sub(r.focusedAt).Milliseconds())
 		}
@@ -125,13 +141,13 @@ func (r *Recorder) FrameStart(now time.Time) {
 func (r *Recorder) FrameEnd(now time.Time, f Frame) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.where, r.screen = f.Where, f.Screen
+	r.where, r.screen, r.display = f.Where, f.Screen, f.Display
 	if !r.inFrame || r.cur == nil {
 		return
 	}
 	r.inFrame = false
 	r.frames = append(r.frames, now.Sub(r.frameStart))
-	for i, d := range [4]time.Duration{f.Tick, f.Layout, f.After, f.Submit} {
+	for i, d := range f.durations() {
 		r.parts[i] = append(r.parts[i], d)
 	}
 	for _, left := range r.drawing {
@@ -148,6 +164,8 @@ func (r *Recorder) endIfOver(now time.Time) {
 	g.Ms = int(r.last.Sub(g.At).Milliseconds())
 	g.WaitMs, g.FrameMs = spread(r.waits), spread(r.frames)
 	g.TickMs, g.LayoutMs, g.AfterMs, g.SubmitMs = spread(r.parts[0]), spread(r.parts[1]), spread(r.parts[2]), spread(r.parts[3])
+	g.DrawableMs, g.CollectMs, g.GPUWaitMs, g.EncodeMs = spread(r.parts[4]), spread(r.parts[5]), spread(r.parts[6]), spread(r.parts[7])
+	g.RouterMs, g.PresentMs, g.GPUMs = spread(r.parts[8]), spread(r.parts[9]), spread(r.parts[10])
 	if r.Probe != nil && r.began.Known {
 		if end := r.Probe(); end.Known {
 			if took := now.Sub(g.At); took > 0 {

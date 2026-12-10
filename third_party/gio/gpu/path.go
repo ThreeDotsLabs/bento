@@ -71,7 +71,9 @@ type stenciler struct {
 		pipeline *pipeline
 		uniforms *intersectUniforms
 	}
-	fbos          fboSet
+	fbos fboSet
+	// kept are the pages of stencils kept between frames (bento).
+	kept          fboSet
 	intersections fboSet
 	indexBuf      driver.Buffer
 }
@@ -298,6 +300,7 @@ func (s *fboSet) delete(ctx driver.Device, idx int) {
 
 func (s *stenciler) release() {
 	s.fbos.delete(s.ctx, 0)
+	s.kept.delete(s.ctx, 0)
 	s.intersections.delete(s.ctx, 0)
 	s.pipeline.pipeline.Release()
 	s.ipipeline.pipeline.Release()
@@ -348,6 +351,9 @@ func (s *stenciler) beginIntersect(sizes []image.Point) {
 }
 
 func (s *stenciler) cover(idx int) FBO {
+	if idx >= keptBase {
+		return s.kept.fbos[idx-keptBase]
+	}
 	return s.fbos.fbos[idx]
 }
 

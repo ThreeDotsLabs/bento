@@ -32,7 +32,6 @@ type ConciergeLaunch struct {
 	Allowed      []string
 	AddDirs      []string
 	ExtraArgs    string
-	PluginDir    string
 	NoTrack      bool
 }
 
@@ -59,7 +58,7 @@ func (l ConciergeLaunch) args(settings string) []string {
 	if len(allowed) > 0 {
 		args = append(args, "--allowedTools", strings.Join(allowed, ","))
 	}
-	return append(args, PluginArgs(l.PluginDir)...)
+	return args
 }
 
 func withAdditionalDirs(settings string, dirs []string) string {

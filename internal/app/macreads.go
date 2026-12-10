@@ -1,12 +1,16 @@
 package app
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/isolation"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
@@ -36,7 +40,14 @@ func percent(v float64) string {
 	return fmt.Sprintf("%.0f%%", v)
 }
 
+var cpuMeasured = perf.Supported
+
+var errCPUNotMeasured = errors.New("CPU use is measured on macOS only: bento can't read its own CPU or its agents' on Linux")
+
 func (a *App) getCPUUse(caller concierge.Caller) (any, error) {
+	if !cpuMeasured {
+		return nil, errCPUNotMeasured
+	}
 	if a.Perf == nil {
 		return nil, fmt.Errorf("bento reads no CPU use in this run")
 	}
@@ -106,6 +117,9 @@ func (a *App) getCPUUse(caller concierge.Caller) (any, error) {
 	if len(hidden) > 0 {
 		out["hidden"] = hiddenWords(hidden)
 	}
+	if hs := a.remEnvsCPUOut(); len(hs) > 0 {
+		out["remote_environments"] = hs
+	}
 	return out, nil
 }
 
@@ -160,10 +174,13 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 	out := map[string]any{"this_mac": a.thisMacOut()}
 
 	disk := a.SandboxDisk()
-	img := map[string]any{"from": "bento's own Dockerfile, built on this Mac"}
+	img := map[string]any{"from": oswords.Say("bento's own Dockerfile, built on this Mac")}
 	switch r := disk.Report; {
 	case strings.HasPrefix(disk.Doing, "Building"):
 		img["doing"] = disk.Doing
+		if line := core.WaitSaid(disk.Wait(), now); line != "" {
+			img["now"] = line
+		}
 	case disk.At.IsZero():
 		img["state"] = "still reading the engine"
 	case r.Built:
@@ -185,11 +202,14 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 			"read":        core.FormatDuration(now.Sub(disk.At)) + " ago",
 			"clean_up_is": "Clean Up on the Sandboxes page, by hand",
 		}
+		if disk.Doing == "Cleaning up" {
+			out["disk"].(map[string]any)["cleaning_up"] = cmp.Or(core.WaitSaid(disk.Wait(), now), "now")
+		}
 	}
 
 	out["speed"] = a.speedOut(sc, now)
 
-	var isolation []map[string]any
+	var verified []map[string]any
 	for _, sp := range a.State.Spaces {
 		if !sp.Sandbox.On() || !sc.sees(sp.ID) {
 			continue
@@ -199,25 +219,40 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 		switch {
 		case st.Running:
 			v["state"] = "Verify runs now"
+			if r := a.SandboxVerifyRun(sp.ID); r.State == isolation.Running {
+				v["now"] = r.ViewAt(now).Line(now)
+			}
 		case st.At.IsZero():
 			v["state"] = "not verified yet: Verify on the Sandboxes page tries to get out"
 		default:
 			v["verified"] = core.FormatDuration(now.Sub(st.At)) + " ago"
 			v["result"] = st.Result.Sentence
-			var through []string
+			var through, allowed, cant []string
 			for _, at := range st.Result.Attempts {
-				if at.Skipped == "" && !at.Blocked && !at.Chosen {
+				switch {
+				case at.Skipped != "" || at.Blocked:
+				case at.Chosen:
+					allowed = append(allowed, at.Name+": "+cmp.Or(at.Because, "this space's settings"))
+				case at.Limit:
+					cant = append(cant, at.Name+": "+at.Why)
+				default:
 					through = append(through, at.Name+": "+at.Why)
 				}
 			}
 			v["got_through"] = through
+			if len(allowed) > 0 {
+				v["allowed_by_this_spaces_settings"] = allowed
+			}
+			if len(cant) > 0 {
+				v["the_mac_sandbox_cant_stop"] = cant
+			}
 		}
 		if st.Problem != "" {
 			v["problem"] = st.Problem
 		}
-		isolation = append(isolation, v)
+		verified = append(verified, v)
 	}
-	out["isolation"] = isolation
+	out["isolation"] = verified
 
 	if vms, listed := a.SandboxVMs(); listed {
 		var rows []map[string]any
@@ -241,6 +276,7 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 	}
 
 	sandboxed := []sandboxedOut{}
+	stopped := []map[string]string{}
 	for _, sp := range a.State.Spaces {
 		if !sc.sees(sp.ID) {
 			continue
@@ -249,6 +285,9 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 			for _, tab := range wt.Tabs {
 				for _, p := range tab.Panes {
 					ps := p.Sandbox
+					if why := a.stoppedWords(p.ID); why != "" {
+						stopped = append(stopped, map[string]string{"space": sp.Name, "worktree": wt.DisplayName(), "tab": tab.Title, "why": why})
+					}
 					if ps.Phase != core.PhaseRunning || ps.Unsandboxed || ps.Type == core.SandboxNone || ps.Type == "" {
 						continue
 					}
@@ -265,13 +304,19 @@ func (a *App) getSandboxes(caller concierge.Caller) (any, error) {
 		}
 	}
 	out["in_sandboxes_now"] = sandboxed
+	if hs := a.remEnvsSandboxesOut(); len(hs) > 0 {
+		out["remote_environments"] = hs
+	}
+	if len(stopped) > 0 {
+		out["starts_that_stopped"] = stopped
+	}
 	return out, nil
 }
 
 func (a *App) thisMacOut() any {
 	det, ok := a.SandboxDetection()
 	if !ok {
-		return "still looking at what this Mac can run; call again in a moment"
+		return oswords.Say("still looking at what this Mac can run; call again in a moment")
 	}
 	mac := map[string]any{"available": det.Mac.Available}
 	if det.Mac.Detail != "" {
@@ -295,9 +340,9 @@ func (a *App) thisMacOut() any {
 	}
 	out := map[string]any{"checked": core.FormatDuration(a.clock().Sub(det.At)) + " ago", "mac_sandbox": mac, "docker_engines": engines}
 	if len(det.Engines) == 0 {
-		out["docker_engines"] = "none found: install OrbStack or Docker Desktop"
+		out["docker_engines"] = oswords.Say("none found: install OrbStack or Docker Desktop")
 	}
-	vm := "needs Lima (brew install lima): one VM per space with its own Docker"
+	vm := oswords.Say("needs Lima (brew install lima): one VM per space with its own Docker")
 	if det.Lima.Installed {
 		vm = "ready, through Lima: one VM per space with its own Docker, only the space's folders inside"
 	}
@@ -308,13 +353,27 @@ func (a *App) thisMacOut() any {
 func (a *App) speedOut(sc toolScope, now time.Time) any {
 	m := a.State.Sandboxing.Measured
 	if m == nil {
-		return "not measured on this Mac yet: Measure on the Sandboxes page compares No sandbox with the sandboxes this Mac runs"
+		return oswords.Say("not measured on this Mac yet: Measure on the Sandboxes page compares No sandbox with the sandboxes this Mac runs")
 	}
 	var leads []string
 	for _, s := range measure.Meaning(*m) {
 		leads = append(leads, s.Lead)
 	}
 	out := map[string]any{"measured": core.FormatDuration(now.Sub(m.At)) + " ago", "means": leads, "by_itself": m.Auto}
+	var failed []map[string]any
+	for _, s := range m.Summaries {
+		if s.Failed == "" {
+			continue
+		}
+		row := map[string]any{"step": measure.Labels[measure.Step(s.Step)], "in": s.Type.Name(), "said": "failed. " + s.Failed}
+		if s.Output != "" {
+			row["output_tail"] = failedOutputTold(s.Output)
+		}
+		failed = append(failed, row)
+	}
+	if len(failed) > 0 {
+		out["failed"] = failed
+	}
 	if sp, ok := a.State.Space(m.SpaceID); ok && sc.sees(sp.ID) {
 		out["in"] = sp.Name
 	}

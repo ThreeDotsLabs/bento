@@ -2,6 +2,7 @@ package shipview
 
 import (
 	"fmt"
+	"gioui.org/io/semantic"
 	"image"
 	"image/color"
 	"path"
@@ -13,11 +14,9 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -39,12 +38,13 @@ const (
 )
 
 type prRowState struct {
-	links hoverLinks
-	click widget.Clickable
-	eye   widget.Clickable
-	menu  menus.Menu
-	tip   kit.Tooltip
-	seen  int
+	links  hoverLinks
+	click  widget.Clickable
+	eye    widget.Clickable
+	menu   menus.Menu
+	tip    kit.Tooltip
+	keyTip kit.Tooltip
+	seen   int
 }
 
 type prTreeRow struct {
@@ -75,6 +75,8 @@ type prTreeRow struct {
 	hiddenUnder                int
 }
 
+type dirCursor struct{ id, file string }
+
 type PullsView struct {
 	List     widget.List
 	states   map[string]*prRowState
@@ -84,11 +86,13 @@ type PullsView struct {
 	Folds    map[string]bool
 
 	filter                                    prFilter
+	keys                                      listKeys
 	all, mine, reviewReq, merged              widget.Clickable
 	Search                                    widget.Editor
-	refresh, web, login                       widget.Clickable
+	login                                     widget.Clickable
+	refresh, web                              kit.ActionClick
 	accountMenu                               menus.Menu
-	runWorkflow                               widget.Clickable
+	runWorkflow                               kit.ActionClick
 	sortPath, sortImportance                  widget.Clickable
 	tree                                      widget.Clickable
 	identicalUp                               bool
@@ -116,6 +120,7 @@ type PullsView struct {
 	opened                                      map[core.ID]int
 	Sel                                         uiview.TreeSelection
 	treeFrame                                   int
+	dirCursor                                   dirCursor
 	InPlace                                     bool
 	plan                                        uiview.FoldPlan
 	byPath                                      map[string]uiview.PrFileRow
@@ -128,9 +133,10 @@ type PullsView struct {
 	hid                                         [uiview.HideKinds][]uiview.PrFileRow
 	hiddenPaths                                 map[string]bool
 	under                                       uiview.HiddenUnder
-	searchBtn                                   widget.Clickable
+	searchBtn                                   kit.ActionClick
 	FilesFrame, ListFrame                       int
 	Issues                                      IssuesView
+	lines                                       ChangedLines
 }
 
 func (v *PullsView) state(id string) *prRowState {
@@ -222,7 +228,7 @@ func ChecksSummary(s forge.ChecksSummary) string {
 func ChecksText(pr forge.PR) string {
 	s := pr.ChecksSummary
 	if !s.Known && s.Unread != "" {
-		return strings.ToLower(pr.Checks) + "; which block the merge is unknown (" + s.Unread + ")"
+		return strings.ToLower(pr.Checks) + "; which block the merge is unknown. " + s.Unread
 	}
 	if !s.Known {
 		return strings.ToLower(pr.Checks)
@@ -240,7 +246,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 		v.accountMenu.Area.Activation = pointer.ButtonPrimary
 		wt, hasWT := u.DockWorktree()
 		if v.refresh.Clicked(gtx) && hasWT {
-			u.CountAction(keymap.RefreshPulls, analytics.Click)
+			u.ShareClick(keymap.RefreshPulls)
 			u.Sink().Push(core.RefreshPRs{WorktreeID: wt.ID})
 			if u.Pulls() != nil {
 				u.Pulls().RefreshIssues(wt.ID)
@@ -293,7 +299,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			}
 		}
 		if v.web.Clicked(gtx) && u.Pulls() != nil {
-			u.CountAction(keymap.OpenOnGitHub, analytics.Click)
+			u.ShareClick(keymap.OpenOnGitHub)
 			switch {
 			case tab != core.TabList && current.URL != "":
 				u.Pulls().OpenURL(current.URL)
@@ -305,7 +311,7 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 			u.Pulls().OpenURL(list.SSOURL)
 		}
 		if v.searchBtn.Clicked(gtx) && v.fileFilter != nil {
-			u.CountAction(keymap.FilterFiles, analytics.Click)
+			u.ShareClick(keymap.FilterFiles)
 			u.SetFocusArea(uiview.AreaPulls)
 			u.SetLastToolWindow(uiview.TwPulls)
 			v.fileFilter.Show()
@@ -317,12 +323,12 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 						return layout.Dimensions{}
 					}
 					return u.ActionTip(gtx, "pulls:filter", "Filter Files", keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.searchBtn, "pulls:filter", u.Icons().Search, v.fileFilter.Open, 22)
+						return u.IconButton(gtx, u.For(&v.searchBtn, keymap.FilterFiles), "pulls:filter", u.Icons().Search, v.fileFilter.Open, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.ActionTip(gtx, "pulls:refresh", "", keymap.RefreshPulls, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.RefreshButton(gtx, &v.refresh, "pulls:refresh", listOK && list.Loading)
+						return u.RefreshButton(gtx, u.For(&v.refresh, keymap.RefreshPulls), "pulls:refresh", listOK && list.Loading)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -330,16 +336,16 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if v.runWorkflow.Clicked(gtx) && hasWT {
-						u.CountAction(keymap.RunWorkflow, analytics.Click)
+						u.ShareClick(keymap.RunWorkflow)
 						u.OpenRunWorkflow(wt, "", "")
 					}
 					return u.ActionTip(gtx, "pulls:run-workflow", "", keymap.RunWorkflow, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.runWorkflow, "pulls:run-workflow", u.Icons().Play, false, 22)
+						return u.IconButton(gtx, u.For(&v.runWorkflow, keymap.RunWorkflow), "pulls:run-workflow", u.Icons().Play, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return u.ActionTip(gtx, "pulls:open-on-github", openOnTitle(w), keymap.OpenOnGitHub, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.web, "pulls:open-on-github", u.Icons().OpenExternal, false, 22)
+						return u.IconButton(gtx, u.For(&v.web, keymap.OpenOnGitHub), "pulls:open-on-github", u.Icons().OpenExternal, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -386,13 +392,13 @@ func (v *PullsView) Layout(u *ShipView) layout.Widget {
 					return v.layoutIssues(u, gtx, wt, auth, list.Repo, list.Viewer)
 				case core.TabPR:
 					if wt.PR.Number == 0 || wt.PR.Number != wt.PR.Other {
-						return u.LoadingHint(gtx, "Opening the "+w.PR+"…")
+						return u.LoadingHint(gtx, "Opening the "+w.PR+"…", kit.Load{What: w.Site + " is reading the " + w.PR, Op: "load/pr"})
 					}
 					return v.layoutDetail(u, gtx, wt, current, uiview.FileSource{Number: wt.PR.Number})
 				}
 				if hasBranchPR {
 					if wt.PR.Number != branchPR.Number {
-						return u.LoadingHint(gtx, "Opening the "+w.PR+"…")
+						return u.LoadingHint(gtx, "Opening the "+w.PR+"…", kit.Load{What: w.Site + " is reading the " + w.PR, Op: "load/pr"})
 					}
 					return v.layoutDetail(u, gtx, wt, branchPR, uiview.FileSource{Number: branchPR.Number, Carry: true})
 				}
@@ -466,19 +472,7 @@ func (v *PullsView) handleTabs(u *ShipView, gtx layout.Context, wt core.Worktree
 func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, w forge.Words, tab core.PRWindowTab, list forge.PRList, listOK bool, branchPR forge.PR, hasBranchPR bool) layout.Dimensions {
 	item := func(c *widget.Clickable, id string, on bool, content layout.Widget) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
-				m := op.Record(gtx.Ops)
-				dims := layout.Inset{Left: 8, Right: 8, Top: 6, Bottom: 6}.Layout(gtx, content)
-				call := m.Stop()
-				if c.Hovered() && !on {
-					kit.FillRectAt(gtx, image.Rect(0, 0, dims.Size.X, dims.Size.Y), theme.Hover)
-				}
-				call.Add(gtx.Ops)
-				if on {
-					kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X, dims.Size.Y), theme.Accent)
-				}
-				return dims
-			}))
+			return u.barSegment(gtx, c, id, on, content)
 		})
 	}
 	text := func(s string, on bool) layout.Widget {
@@ -556,14 +550,47 @@ func (v *PullsView) tabRow(u *ShipView, gtx layout.Context, wt core.Worktree, w 
 			)
 		}))
 	}
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+	return layout.Inset{Left: theme.PadSmall, Top: theme.PadSmall, Bottom: theme.PadSmall + 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return barSegments(gtx, children...)
+	})
+}
+
+func barSegments(gtx layout.Context, segments ...layout.FlexChild) layout.Dimensions {
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			kit.WellFace(gtx, gtx.Constraints.Min)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(kit.ControlInset).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, segments...)
 			})
-		}),
-		layout.Rigid(kit.Hline(theme.Border)),
+		},
 	)
+}
+
+func (u *ShipView) barSegment(gtx layout.Context, c *widget.Clickable, id string, on bool, content layout.Widget) layout.Dimensions {
+	h := gtx.Dp(kit.ControlBar.Height())
+	return u.RingedInside(gtx, c, kit.ControlPartCorner(gtx, h), func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
+			semantic.SelectedOp(on).Add(gtx.Ops)
+			return layout.Background{}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					kit.SegThumbFace(gtx, gtx.Constraints.Min, h, on, c.Hovered(), u.Held(c, id))
+					return layout.Dimensions{Size: gtx.Constraints.Min}
+				},
+				func(gtx layout.Context) layout.Dimensions { return barSegmentWords(gtx, content) },
+			)
+		}))
+	})
+}
+
+func barSegmentWords(gtx layout.Context, content layout.Widget) layout.Dimensions {
+	h, in := gtx.Dp(kit.ControlBar.Height()), gtx.Dp(kit.ControlInset)
+	return layout.Inset{Left: 4, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min = image.Pt(0, h-2*in)
+		return layout.Center.Layout(gtx, content)
+	})
 }
 
 func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Worktree, auth forge.AuthState, list forge.PRList, listOK bool, branchPR forge.PR, hasBranchPR bool, info gitdiff.BranchInfo, infoOK bool) layout.Dimensions {
@@ -573,13 +600,13 @@ func (v *PullsView) layoutListTab(u *ShipView, gtx layout.Context, wt core.Workt
 	case u.Pulls() == nil:
 		return u.EmptyHint(gtx, "GitHub is not connected.")
 	case !auth.Checked:
-		return u.LoadingHint(gtx, "Checking the "+w.Site+" sign-in…")
+		return u.LoadingHint(gtx, "Checking the "+w.Site+" sign-in…", kit.Load{What: w.Site + " is checking the sign-in", Op: "load/sign-in"})
 	case !auth.LoggedIn && !uiview.OnGitHub(w):
 		return v.layoutHostLogin(u, gtx, wt, auth)
 	case !auth.LoggedIn:
 		return v.layoutLogin(u, gtx, auth)
 	case !listOK:
-		return u.LoadingHint(gtx, "Reading "+w.PRs+"…")
+		return u.LoadingHint(gtx, "Reading "+w.PRs+"…", kit.Load{What: w.Site + " is listing the " + w.PRs, Op: "load/prs"})
 	}
 	banner := func(gtx layout.Context) layout.Dimensions {
 		if list.Err == "" {
@@ -701,7 +728,7 @@ func (v *PullsView) filters(u *ShipView, w forge.Words, list forge.PRList) layou
 					if gtx.Source.Focused(&v.Search) {
 						border = theme.Accent
 					}
-					return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						u.TextField(&v.Search, uiview.AreaPulls)
 						es := u.Editor(&v.Search, "Search title, branch, author, "+w.RefMark+"number")
@@ -815,6 +842,21 @@ func (v *PullsView) layoutList(u *ShipView, gtx layout.Context, wt core.Worktree
 			rows = append(rows, prListRow{note: note})
 		}
 	}
+	v.keys.reset(len(rows))
+	for i, r := range rows {
+		switch {
+		case r.branch:
+			if m, ok := u.MergedPR(wt.ID); ok {
+				id := fmt.Sprintf("pr-merged:%d", m.Number)
+				v.keys.add(id, i, &v.state(id).click)
+			} else if _, want := u.PrWant(wt); !want {
+				v.keys.add("pulls:branch-row", i, &v.branchRow)
+			}
+		case r.header == "" && r.note == "":
+			id := fmt.Sprintf("pr:%d", r.pr.Number)
+			v.keys.add(id, i, &v.state(id).click)
+		}
+	}
 	return kit.LayoutList(gtx, &v.List.List, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 		r := rows[i]
 		switch {
@@ -850,20 +892,25 @@ func (v *PullsView) layoutBranchRow(u *ShipView, gtx layout.Context, wt core.Wor
 	if want, ok := u.PrWant(wt); ok {
 		return v.layoutWantBanner(u, gtx, want)
 	}
-	return u.ClickRowInAt(gtx, &v.branchRow, "pulls:branch-row", false, u.FocusArea() == uiview.AreaPulls, 30, func(gtx layout.Context) layout.Dimensions {
+	word := "Create…"
+	if isMerged {
+		word = "Open"
+	}
+	u.ListRowButton(PullsList, &v.branchRowCreate, word, v.keys.lights("pulls:branch-row") && u.FocusArea() == uiview.AreaPulls)
+	return u.ClickRowInAt(gtx, &v.branchRow, "pulls:branch-row", v.keys.lights("pulls:branch-row"), u.FocusArea() == uiview.AreaPulls, 30, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return kit.SmallIconColour(gtx, u.Icons().Branch, theme.IconToolbar, theme.TextDim)
 				}),
 				kit.Hspace(theme.Pad),
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, theme.Text, wt.Branch).Layout),
+				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeMono, kit.RowInk(gtx, theme.Text), wt.Branch).Layout),
 				kit.Hspace(theme.Pad),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					if isMerged {
-						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.PRMerged, "merged via "+w.Ref(merged.Number)).Layout(gtx)
+						return u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.PRMerged), "merged via "+w.Ref(merged.Number)).Layout(gtx)
 					}
-					return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "no "+w.PR).Layout(gtx)
+					return u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), "no "+w.PR).Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if isMerged {
@@ -913,15 +960,20 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 		{Id: "pr-open", Label: "Open", Action: func() { u.OpenPR(wt, pr) }},
 	}
 	if !backed {
+		openIn := func(remEnv core.ID) {
+			sp, _ := u.DockSpace()
+			nw := core.NewWorktree{SpaceID: sp.ID, Branch: pr.HeadRef, PullRequest: pr.Number, Repo: list.Repo.String(), RemEnv: remEnv}
+			if strings.EqualFold(pr.HeadOwner, list.Repo.Owner) {
+				nw.Head, nw.HeadRepo = pr.HeadRef, list.Repo.String()
+			}
+			u.Sink().Push(nw)
+		}
+		checkout := menus.MenuItem{Id: "pr-checkout", Label: "Open in Worktree", Action: func() { openIn("") }}
+		if places := u.prPlaces(openIn); len(places) > 0 {
+			checkout.Action, checkout.Sub = nil, places
+		}
 		items = append(items,
-			menus.MenuItem{Id: "pr-checkout", Label: "Open in Worktree", Action: func() {
-				sp, _ := u.DockSpace()
-				nw := core.NewWorktree{SpaceID: sp.ID, Branch: pr.HeadRef, PullRequest: pr.Number, Repo: list.Repo.String()}
-				if strings.EqualFold(pr.HeadOwner, list.Repo.Owner) {
-					nw.Head, nw.HeadRepo = pr.HeadRef, list.Repo.String()
-				}
-				u.Sink().Push(nw)
-			}},
+			checkout,
 			menus.MenuItem{Id: "pr-start-work", Label: "Start Work on This…", Action: func() { u.StartWorkFrom(pr.URL) }},
 		)
 	} else {
@@ -963,7 +1015,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 		return slices.Insert(slices.Clone(items), again, u.ReRequestItem(wt, pr.Number), u.RerunFailedItem(wt, pr.Number))
 	}
 	return st.menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.ClickRowInAt(gtx, &st.click, id, false, u.FocusArea() == uiview.AreaPulls, 46, func(gtx layout.Context) layout.Dimensions {
+		return u.ClickRowInAt(gtx, &st.click, id, v.keys.lights(id), u.FocusArea() == uiview.AreaPulls, 46, func(gtx layout.Context) layout.Dimensions {
 			if pr.Stack != nil && pr.Stack.Size > 1 {
 				kit.FillRectAt(gtx, image.Rect(gtx.Dp(4), 0, gtx.Dp(6), gtx.Constraints.Max.Y), theme.Accent)
 			}
@@ -989,7 +1041,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 										if unread {
 											font = theme.FontUIBold
 										}
-										l := u.Label(font, theme.TextSize, theme.Text, pr.Title)
+										l := u.Label(font, theme.TextSize, kit.RowInk(gtx, theme.Text), pr.Title)
 										l.MaxLines = 1
 										return l.Layout(gtx)
 									}),
@@ -1004,12 +1056,12 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 										})
 									}),
 									kit.Hspace(theme.PadSmall),
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, w.Ref(pr.Number)).Layout),
+									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), w.Ref(pr.Number)).Layout),
 								)
 							}),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if unread {
-									l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Accent, news.Text())
+									l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.Accent), news.Text())
 									l.MaxLines = 1
 									return u.Area(fmt.Sprintf("pr-news:%d", pr.Number), l.Layout)(gtx)
 								}
@@ -1017,7 +1069,7 @@ func (v *PullsView) layoutPRRow(u *ShipView, gtx layout.Context, wt core.Worktre
 								if pr.Draft {
 									meta = "Draft · " + meta
 								}
-								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, meta)
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, theme.TextDim), meta)
 								l.MaxLines = 1
 								return l.Layout(gtx)
 							}),
@@ -1562,13 +1614,9 @@ func (v *PullsView) sortChips(u *ShipView) layout.Widget {
 		v.identicalUp = v.hide.spill(u, gtx, "pulls", hide, v.hideOf, width-gtx.Dp(progressRest), width-gtx.Dp(prSortChipsWidth))
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Chip(gtx, &v.sortImportance, "pulls:sort-importance", "Importance", byImp)
+				return u.sortSegments(gtx, &v.sortImportance, &v.sortPath, "pulls:sort-importance", "pulls:sort-path", "Importance", "Path", byImp)
 			}),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Chip(gtx, &v.sortPath, "pulls:sort-path", "Path", !byImp)
-			}),
-			kit.Hspace(theme.PadSmall),
+			kit.Hspace(2*theme.PadSmall),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				if !v.identicalUp {
@@ -1615,7 +1663,7 @@ func (u *ShipView) stepPullsMatch(step int) {
 	if step < 0 {
 		name = key.NameUpArrow
 	}
-	u.NavigatePulls(key.Event{Name: name, State: key.Press})
+	u.NavigatePulls(key.Event{Name: name, State: key.Press}, false)
 }
 
 func (u *ShipView) openPullsMatch() {
@@ -1757,7 +1805,7 @@ func (v *PullsView) layoutDetail(u *ShipView, gtx layout.Context, wt core.Worktr
 			case !filesOK && errText != "":
 				return layout.Dimensions{Size: gtx.Constraints.Max}
 			case !filesOK:
-				return u.LoadingHint(gtx, "Fetching the "+w.PR+"…")
+				return u.LoadingHint(gtx, "Fetching the "+w.PR+"…", kit.Load{What: "git is fetching the " + w.PR + " from " + w.Site, Op: "load/pr-files"})
 			case len(ch.Files) == 0:
 				return u.EmptyHint(gtx, "No changed files.")
 			case v.fileFilter.Active() && len(v.Rows) == 0:
@@ -1787,13 +1835,16 @@ func (v *PullsView) layoutHeaderRow(u *ShipView, gtx layout.Context, wt core.Wor
 	case eyed:
 		v.markFiles(u, wt, r.files, headerMarks(r.files) != uiview.MarksAll)
 	case clicked && cl.Modifiers.Contain(keymap.Shortcut()):
-		v.Sel.Toggle(owner, v.leadID(wt), r.id)
+		v.Sel.Toggle(owner, v.cursorID(wt), r.id)
+		v.cursorOn(wt, r.id)
 		u.SetFocusArea(uiview.AreaPulls)
 	case clicked && cl.Modifiers.Contain(key.ModShift):
-		v.Sel.Extend(owner, v.leadID(wt), v.rowIDs(), r.id)
+		v.Sel.Extend(owner, v.cursorID(wt), v.rowIDs(), r.id)
+		v.cursorOn(wt, r.id)
 		u.SetFocusArea(uiview.AreaPulls)
 	case clicked:
 		v.Sel.Reset(owner, r.id)
+		v.cursorOn(wt, r.id)
 		v.toggleFold(r)
 		u.SetFocusArea(uiview.AreaPulls)
 	}
@@ -1816,8 +1867,9 @@ func (v *PullsView) layoutHeaderRow(u *ShipView, gtx layout.Context, wt core.Wor
 			labelFont = theme.FontUIMedium
 		}
 	}
+	lead := v.cursorID(wt) == r.id
 	content := func(gtx layout.Context) layout.Dimensions {
-		return v.headerContent(u, gtx, st, r, multi, marks, labelFont, labelColour)
+		return v.headerContent(u, gtx, st, r, lead, multi, marks, labelFont, labelColour)
 	}
 	if r.kind == rowMore {
 		return content(gtx)
@@ -1825,8 +1877,8 @@ func (v *PullsView) layoutHeaderRow(u *ShipView, gtx layout.Context, wt core.Wor
 	return st.menu.Layout(u.MenusOf(), gtx, content, v.headerMenu(u, gtx, wt, r, multi, marks))
 }
 
-func (v *PullsView) headerContent(u *ShipView, gtx layout.Context, st *prRowState, r prTreeRow, multi bool, marks uiview.MarkState, labelFont font.Font, labelColour color.NRGBA) layout.Dimensions {
-	return u.TreeRowFillAt(gtx, &st.click, "pr-"+r.id, false, multi, u.FocusArea() == uiview.AreaPulls, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+func (v *PullsView) headerContent(u *ShipView, gtx layout.Context, st *prRowState, r prTreeRow, lead, multi bool, marks uiview.MarkState, labelFont font.Font, labelColour color.NRGBA) layout.Dimensions {
+	return u.TreeRowFillAt(gtx, &st.click, "pr-"+r.id, lead, multi, u.FocusArea() == uiview.AreaPulls, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		indent := theme.Pad + unit.Dp(r.Depth)*theme.Indent
 		return layout.Inset{Left: indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			ic := u.Icons().Expanded
@@ -1871,7 +1923,7 @@ func (v *PullsView) headerContent(u *ShipView, gtx layout.Context, st *prRowStat
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return uiview.LabelThen(gtx, func(gtx layout.Context) layout.Dimensions {
-								l := u.Label(labelFont, size, labelColour, r.Label)
+								l := u.Label(labelFont, size, kit.RowInk(gtx, labelColour), r.Label)
 								l.MaxLines = 1
 								if r.dir != "" {
 									return uiview.DrawMarked(gtx, l, v.fileFilter.Marks(r.dir, r.Label))
@@ -1912,6 +1964,7 @@ func (v *PullsView) headerContent(u *ShipView, gtx layout.Context, st *prRowStat
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						u.ListRowButton(PullsList, &st.eye, "Reviewed", lead && !multi && u.FocusArea() == uiview.AreaPulls)
 						return u.HeaderEye(gtx, &st.eye, "pr-reviewed-dir:"+r.id, marks, st.click.Hovered() || st.eye.Hovered())
 					})
 				}),
@@ -1941,7 +1994,7 @@ func (v *PullsView) headerMenu(u *ShipView, gtx layout.Context, wt core.Worktree
 	extra := append(folds, menus.MenuItem{Id: "dir-copy-path", Label: "Copy Path", Action: func() { u.SetPendingCopy(strings.TrimSuffix(r.dir, "/")) }},
 		u.MarkDirectoryItem(r.dir, v.markChange))
 	if v.BranchFilesDeletable() {
-		extra = append(extra, u.ShellHereItem(wt, r.dir), u.FinderItem(wt, r.dir), u.DeleteItem("dir-delete", keymap.DeleteBranchFiles, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
+		extra = append(extra, u.ShellHereItem(wt, r.dir), u.FinderItem(wt, r.dir), u.DeleteItem("dir-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
 	}
 	return uiview.HeaderMenu("dir", "Directory", len(files), marks != uiview.MarksNone, mark, unmark, extra...)
 }
@@ -1962,7 +2015,7 @@ func (v *PullsView) selectionMenu(u *ShipView, wt core.Worktree) []menus.MenuIte
 		{Id: "selection-copy-paths", Label: "Copy Paths", Action: func() { u.SetPendingCopy(uiview.JoinPaths(paths)) }},
 	}
 	if v.BranchFilesDeletable() {
-		items = append(items, u.DeleteItem("selection-delete", keymap.DeleteBranchFiles, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
+		items = append(items, u.DeleteItem("selection-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk(rowFiles(files)), func() { u.DeleteTreeFiles(wt, files) }))
 	}
 	return items
 }
@@ -2004,6 +2057,27 @@ func (v *PullsView) leadID(wt core.Worktree) string {
 	return ""
 }
 
+func (v *PullsView) cursorID(wt core.Worktree) string {
+	if v.dirCursor.id != "" && v.dirCursor.file == v.Src.Selected(wt) {
+		return v.dirCursor.id
+	}
+	return v.leadID(wt)
+}
+
+func (v *PullsView) cursorOn(wt core.Worktree, id string) {
+	v.dirCursor = dirCursor{id: id, file: v.Src.Selected(wt)}
+}
+
+func (v *PullsView) headerFiles(wt core.Worktree) ([]uiview.PrFileRow, bool) {
+	id := v.cursorID(wt)
+	for _, r := range v.Rows {
+		if r.id == id && r.kind != RowFile {
+			return r.files, true
+		}
+	}
+	return nil, false
+}
+
 func (v *PullsView) SelectedFiles(wt core.Worktree) []uiview.PrFileRow {
 	seen := map[string]bool{}
 	var out []uiview.PrFileRow
@@ -2025,6 +2099,12 @@ func (v *PullsView) SelectedFiles(wt core.Worktree) []uiview.PrFileRow {
 			for _, f := range r.files {
 				add(f)
 			}
+		}
+		return out
+	}
+	if files, ok := v.headerFiles(wt); ok {
+		for _, f := range files {
+			add(f)
 		}
 		return out
 	}
@@ -2125,9 +2205,105 @@ func (v *PullsView) FoldAll(fold bool) {
 	}
 }
 
-func (u *ShipView) NavigatePulls(e key.Event) bool {
+func (v *PullsView) stepRows(u *ShipView, wt core.Worktree, step int, shift bool) {
+	cur := uiview.IndexOfString(v.rowIDs(), v.cursorID(wt))
+	next := cur + step
+	if cur < 0 {
+		next = 0
+		if step < 0 {
+			next = len(v.Rows) - 1
+		}
+	}
+	next = min(max(next, 0), len(v.Rows)-1)
+	if next == cur {
+		return
+	}
+	v.moveTo(u, wt, next, shift)
+}
+
+func (v *PullsView) moveTo(u *ShipView, wt core.Worktree, next int, shift bool) {
+	owner := v.treeOwner(wt)
+	r := v.Rows[next]
+	if shift {
+		v.Sel.Extend(owner, v.cursorID(wt), v.rowIDs(), r.id)
+	} else {
+		v.Sel.Reset(owner, r.id)
+	}
+	if r.kind == RowFile {
+		v.dirCursor = dirCursor{}
+		u.Sink().Push(v.Src.BrowseCmd(wt.ID, r.file.Path))
+	} else {
+		v.cursorOn(wt, r.id)
+	}
+	v.List.List.ScrollTo(next)
+}
+
+func (v *PullsView) parentRow(i int) (int, bool) {
+	for j := i - 1; j >= 0; j-- {
+		if v.Rows[j].Depth < v.Rows[i].Depth {
+			return j, true
+		}
+	}
+	return 0, false
+}
+
+func (v *PullsView) foldRow(r prTreeRow, fold bool) {
+	if r.kind == rowMore {
+		v.toggleFold(prTreeRow{id: r.copiesOf, openKey: "all:" + r.copiesOf})
+		return
+	}
+	if r.folded != fold {
+		v.toggleFold(r)
+	}
+}
+
+func (v *PullsView) foldKey(u *ShipView, wt core.Worktree, cur int, right, buttons bool) bool {
+	r := v.Rows[cur]
+	group := r.kind != RowFile && r.kind != rowMore
+	switch {
+	case right && (group && r.folded || r.kind == rowMore):
+		v.foldRow(r, false)
+	case right:
+		return buttons && u.EnterRowButtons(PullsList)
+	case group && !r.folded:
+		v.foldRow(r, true)
+	default:
+		up, ok := v.parentRow(cur)
+		if !ok {
+			return false
+		}
+		v.moveTo(u, wt, up, false)
+	}
+	return true
+}
+
+func (u *ShipView) StepPulls(step int) bool {
 	v := &u.Prs
 	wt, ok := u.DockWorktree()
+	switch {
+	case !ok:
+		return false
+	case v.ListShown():
+		v.keys.step(&v.List.List, step)
+	case v.TreeShown():
+		v.stepRows(u, wt, step, false)
+	default:
+		return false
+	}
+	return true
+}
+
+const PullsList = "pulls"
+
+func (u *ShipView) NavigatePulls(e key.Event, buttons bool) bool {
+	v := &u.Prs
+	wt, ok := u.DockWorktree()
+	if ok && v.ListShown() && v.keys.key(&v.List.List, e) {
+		return true
+	}
+	if ok && v.ListShown() && e.Name == key.NameRightArrow && e.Modifiers == 0 {
+		return buttons && u.EnterRowButtons(PullsList)
+	}
 	if !ok || !v.TreeShown() {
 		if e.Name == key.NameReturn && e.Modifiers == 0 {
 			u.SetFocusArea(uiview.AreaPane)
@@ -2146,41 +2322,24 @@ func (u *ShipView) NavigatePulls(e key.Event) bool {
 		return false
 	}
 	switch e.Name {
-	case key.NameUpArrow, key.NameDownArrow:
-		step := 1
-		if e.Name == key.NameUpArrow {
-			step = -1
+	case key.NameUpArrow:
+		v.stepRows(u, wt, -1, shift)
+	case key.NameDownArrow:
+		v.stepRows(u, wt, 1, shift)
+	case key.NameLeftArrow, key.NameRightArrow:
+		cur := uiview.IndexOfString(v.rowIDs(), v.cursorID(wt))
+		if shift || cur < 0 {
+			return false
 		}
-		lead := v.leadID(wt)
-		cur := uiview.IndexOfString(v.rowIDs(), lead)
-		next := -1
-		for i := cur + step; i >= 0 && i < len(v.Rows); i += step {
-			if v.Rows[i].kind == RowFile {
-				next = i
-				break
-			}
-		}
-		if cur < 0 {
-			for i, r := range v.Rows {
-				if r.kind == RowFile {
-					next = i
-					break
-				}
-			}
-		}
-		if next < 0 {
-			return true
-		}
-		r := v.Rows[next]
-		if shift {
-			v.Sel.Extend(owner, lead, v.rowIDs(), r.id)
-		} else {
-			v.Sel.Reset(owner, r.id)
-		}
-		u.Sink().Push(v.Src.BrowseCmd(wt.ID, r.file.Path))
+		return v.foldKey(u, wt, cur, e.Name == key.NameRightArrow, buttons)
 	case key.NameReturn:
 		if shift {
 			return false
+		}
+		if cur := uiview.IndexOfString(v.rowIDs(), v.cursorID(wt)); cur >= 0 && v.Rows[cur].kind != RowFile {
+			r := v.Rows[cur]
+			v.foldRow(r, !r.folded)
+			return true
 		}
 		if p := v.Src.Selected(wt); p != "" {
 			u.Sink().Push(v.Src.SelectCmd(wt.ID, p, true))
@@ -2215,18 +2374,21 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 		eyed, clicked = false, false
 	}
 	scoped := !ScopeOf(wt, src).All()
+	if clicked {
+		v.dirCursor = dirCursor{}
+	}
 	switch {
 	case eyed && scoped:
 	case eyed:
 		toggleMark()
 	case clicked && cl.Modifiers.Contain(keymap.Shortcut()):
-		v.Sel.Toggle(owner, v.leadID(wt), id)
+		v.Sel.Toggle(owner, v.cursorID(wt), id)
 		if v.Sel.Rows[id] {
 			u.Sink().Push(src.SelectCmd(wt.ID, r.Path, true))
 		}
 		u.SetFocusArea(uiview.AreaPulls)
 	case clicked && cl.Modifiers.Contain(key.ModShift):
-		v.Sel.Extend(owner, v.leadID(wt), v.rowIDs(), id)
+		v.Sel.Extend(owner, v.cursorID(wt), v.rowIDs(), id)
 		u.Sink().Push(src.SelectCmd(wt.ID, r.Path, true))
 		u.SetFocusArea(uiview.AreaPulls)
 	case clicked:
@@ -2234,7 +2396,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 		u.Sink().Push(src.SelectCmd(wt.ID, r.Path, true))
 		u.SetFocusArea(uiview.AreaPulls)
 	}
-	selected := src.Selected(wt) == r.Path
+	selected := v.cursorID(wt) == id
 	multi := v.Sel.Has(owner, id)
 	items := func() []menus.MenuItem {
 		if multi {
@@ -2250,7 +2412,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 			menus.Separator(),
 		}
 		if v.BranchFilesDeletable() {
-			items = append(items, u.DeleteItem("pr-file-delete", keymap.DeleteBranchFiles, OnDisk([]gitdiff.File{r.File}), func() { u.DeleteTreeFiles(wt, []uiview.PrFileRow{r}) }), menus.Separator())
+			items = append(items, u.DeleteItem("pr-file-delete", keymap.DeleteBranchFiles, wt.ID, OnDisk([]gitdiff.File{r.File}), func() { u.DeleteTreeFiles(wt, []uiview.PrFileRow{r}) }), menus.Separator())
 		}
 		return append(items, u.MarkItems(r.Path, r.Score, v.markChange)...)
 	}
@@ -2267,7 +2429,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 	if tr.dim || tr.copyRow || r.Mark == core.Reviewed {
 		nameColour = theme.TextFaint
 	}
-	return st.menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+	face := func(gtx layout.Context) layout.Dimensions {
 		return u.TreeRowQuietAt(gtx, &st.click, id, selected, multi, u.FocusArea() == uiview.AreaPulls, RowTint(r.Score.Kind), theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 			indent := theme.Pad + unit.Dp(depth)*theme.Indent + theme.IconChevron + theme.PadSmall
 			return layout.Inset{Left: indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -2277,7 +2439,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									gtx.Constraints.Min.X = gtx.Dp(14)
-									return u.Label(theme.FontMono, theme.TextSizeSmall, kindColour, string(r.File.Kind)).Layout(gtx)
+									return u.Label(theme.FontMono, theme.TextSizeSmall, kit.RowInk(gtx, kindColour), string(r.File.Kind)).Layout(gtx)
 								}),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 									if (r.Score.Points == 0 && r.Score.Tier == 0) || !u.RoomForBars() {
@@ -2310,7 +2472,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								return uiview.LabelThen(gtx, func(gtx layout.Context) layout.Dimensions {
-									l := u.Label(theme.FontUI, theme.TextSize, nameColour, name)
+									l := u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, nameColour), name)
 									l.MaxLines = 1
 									return uiview.DrawMarked(gtx, l, v.fileFilter.Marks(r.Path, name))
 								}, func(gtx layout.Context) layout.Dimensions {
@@ -2326,7 +2488,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 								if nameColour == theme.TextFaint {
 									dirColour = theme.TextFaint
 								}
-								l := u.Label(theme.FontUI, theme.TextSizeSmall, dirColour, dir)
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, kit.RowInk(gtx, dirColour), dir)
 								l.MaxLines = 1
 								return layout.Inset{Left: theme.PadSmall}.Layout(gtx, l.Layout)
 							}),
@@ -2354,6 +2516,7 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							u.ListRowButton(PullsList, &st.eye, "Reviewed", id == v.cursorID(wt) && !v.Sel.Active(owner) && u.FocusArea() == uiview.AreaPulls)
 							if scoped {
 								return u.Tipped(gtx, "tip:scoped-eye", "Reviewed marks apply to all commits · Show all", func(gtx layout.Context) layout.Dimensions {
 									return st.eye.Layout(gtx, kit.Labelled("pr-file-reviewed:"+r.Path+":scoped", func(gtx layout.Context) layout.Dimensions {
@@ -2361,9 +2524,11 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 									}))
 								})
 							}
-							return st.eye.Layout(gtx, kit.Labelled("pr-file-reviewed:"+r.Path+markSuffix(r.Mark), func(gtx layout.Context) layout.Dimensions {
-								return kit.SmallIconColour(gtx, u.Icons().Eye, theme.IconInline, u.markColour(r.Mark, st.click.Hovered() || st.eye.Hovered()))
-							}))
+							return u.Ringed(gtx, &st.eye, kit.ButtonRadius(gtx)/2, func(gtx layout.Context) layout.Dimensions {
+								return st.eye.Layout(gtx, kit.Labelled("pr-file-reviewed:"+r.Path+markSuffix(r.Mark), func(gtx layout.Context) layout.Dimensions {
+									return kit.SmallIconColour(gtx, u.Icons().Eye, theme.IconInline, u.markColour(r.Mark, st.click.Hovered() || st.eye.Hovered()))
+								}))
+							})
 						})
 					}),
 					kit.Hspace(theme.PadSmall),
@@ -2371,7 +2536,14 @@ func (v *PullsView) layoutFileRow(u *ShipView, gtx layout.Context, wt core.Workt
 				)
 			})
 		})
-	}, items)
+	}
+	if selected && !multi && u.FocusArea() == uiview.AreaPulls {
+		row := face
+		face = func(gtx layout.Context) layout.Dimensions {
+			return u.scoreUnderKeys(gtx, &st.keyTip, &st.tip, r.Path, r.Score, r.Mark, row)
+		}
+	}
+	return st.menu.LayoutLazy(u.MenusOf(), gtx, face, items)
 }
 
 func markSuffix(m core.MarkState) string {
@@ -2470,6 +2642,22 @@ func (u *ShipView) StepTreeFile(wt core.Worktree, step int) {
 	u.Sink().Push(src.SelectCmd(wt.ID, files[next].Path, true))
 }
 
+func (u *ShipView) PrBadgeButton(wt *core.Worktree, suggest, open *widget.Clickable, named bool) (*widget.Clickable, string) {
+	if u.Pulls() == nil {
+		return nil, ""
+	}
+	c, word, tail := (*widget.Clickable)(nil), "", ""
+	if _, ok := u.Pulls().PRForBranch(wt.ID); ok {
+		c, word = open, "Open "
+	} else if _, ok := u.PrWant(*wt); ok {
+		c, word, tail = suggest, "Create ", "…"
+	}
+	if c == nil || !named {
+		return c, ""
+	}
+	return c, word + u.WordsOf(wt.ID).PRTitle + tail
+}
+
 func (u *ShipView) PrBadge(gtx layout.Context, spaceName string, wt core.Worktree, suggest, open *widget.Clickable) layout.Dimensions {
 	if u.Pulls() == nil {
 		return layout.Dimensions{}
@@ -2495,9 +2683,11 @@ func (u *ShipView) PrBadge(gtx layout.Context, spaceName string, wt core.Worktre
 func (u *ShipView) prBadgeBody(gtx layout.Context, open *widget.Clickable, id, spaceName string, wt core.Worktree, pr forge.PR) layout.Dimensions {
 	if u.State().Settings.Freshness.PRSlim {
 		return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return open.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
-				return u.slimPRBadge(gtx, spaceName, wt, pr)
-			}))
+			return u.Ringed(gtx, open, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+				return open.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+					return u.slimPRBadge(gtx, spaceName, wt, pr)
+				}))
+			})
 		})
 	}
 	number := theme.TextDim
@@ -2505,9 +2695,11 @@ func (u *ShipView) prBadgeBody(gtx layout.Context, open *widget.Clickable, id, s
 		number = theme.Text
 	}
 	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return open.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
-			return u.fullPRBadge(gtx, spaceName, wt, pr, number)
-		}))
+		return u.Ringed(gtx, open, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+			return open.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+				return u.fullPRBadge(gtx, spaceName, wt, pr, number)
+			}))
+		})
 	})
 }
 
@@ -2682,6 +2874,7 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 	w := u.WordsOf(wt.ID)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.branchHeader(u, gtx, wt, info, true) }),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.changedLines(u, gtx, wt, info) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad + theme.PadSmall, Right: theme.Pad, Bottom: theme.PadSmall}.Layout(gtx, v.sortChips(u))
 		}),
@@ -2693,7 +2886,7 @@ func (v *PullsView) layoutBranchReview(u *ShipView, gtx layout.Context, wt core.
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			switch {
 			case !filesOK:
-				return u.LoadingHint(gtx, "Reading the branch…")
+				return u.LoadingHint(gtx, "Reading the branch…", u.readLoad(wt.ID, "git is reading", "the branch", "load/branch"))
 			case len(ch.Files) == 0:
 				return u.EmptyHint(gtx, "No changed files.")
 			case v.fileFilter.Active() && len(v.Rows) == 0:
@@ -2749,7 +2942,7 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 	w := u.WordsOf(wt.ID)
 	switch {
 	case !ok:
-		return u.LoadingHint(gtx, "Comparing "+wt.Branch+" with its base…")
+		return u.LoadingHint(gtx, "Comparing "+wt.Branch+" with its base…", u.readLoad(wt.ID, "git is comparing", wt.Branch+" with its base", "load/compare"))
 	case info.IsBase:
 		if v.allPRs.Clicked(gtx) {
 			u.Sink().Push(core.SetPRTab{WorktreeID: wt.ID, Tab: core.TabList})
@@ -2847,4 +3040,24 @@ func (v *PullsView) layoutBranch(u *ShipView, gtx layout.Context, wt core.Worktr
 		})
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, body...)
+}
+
+func (u *ShipView) prPlaces(open func(core.ID)) []menus.MenuItem {
+	st := u.State()
+	if len(st.Settings.RemEnvs) == 0 {
+		return nil
+	}
+	items := []menus.MenuItem{{Id: "pr-checkout:This Mac", Label: "This Mac", Action: func() { open("") }}}
+	sp, _ := u.DockSpace()
+	for _, h := range st.Settings.RemEnvs {
+		it := menus.MenuItem{Id: "pr-checkout:" + h.Name, Label: h.Name, Action: func() { open(h.ID) }}
+		if why := st.RemEnvPlaceWhy(h, sp.ID, u.Now()); why != "" {
+			w, _, _ := strings.Cut(why, ":")
+			id := h.ID
+			it.Faint, it.Line = true, strings.TrimSpace(w)
+			it.Action = func() { u.Sink().Push(core.OpenRemEnv{ID: id}) }
+		}
+		items = append(items, it)
+	}
+	return items
 }

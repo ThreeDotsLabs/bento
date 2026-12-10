@@ -14,22 +14,13 @@ type DismissCommitRun struct{ WorktreeID ID }
 
 type CancelCommit struct{ WorktreeID ID }
 
-type OpenCommitOutput struct{ WorktreeID ID }
-
 func (SetCommitRun) isCommand()     {}
 func (DismissCommitRun) isCommand() {}
 func (CancelCommit) isCommand()     {}
-func (OpenCommitOutput) isCommand() {}
 
 type CommitCancelRequested struct{ WorktreeID ID }
 
-type CommitOutputRequested struct {
-	WorktreeID ID
-	Output     string
-}
-
 func (CommitCancelRequested) isEvent() {}
-func (CommitOutputRequested) isEvent() {}
 
 func (c Changes) Committing() bool { return c.Run != nil && c.Run.Running }
 
@@ -41,8 +32,6 @@ func (a *applier) applyCommitRun(cmd Command) error {
 	case DismissCommitRun:
 		id = c.WorktreeID
 	case CancelCommit:
-		id = c.WorktreeID
-	case OpenCommitOutput:
 		id = c.WorktreeID
 	}
 	_, wt := a.s.worktree(id)
@@ -64,11 +53,6 @@ func (a *applier) applyCommitRun(cmd Command) error {
 			return ValidationError{"no commit is running"}
 		}
 		a.emit(CommitCancelRequested{wt.ID})
-	case OpenCommitOutput:
-		if wt.Changes.Run == nil || wt.Changes.Run.Output == "" {
-			return ValidationError{"the commit printed nothing"}
-		}
-		a.emit(CommitOutputRequested{WorktreeID: wt.ID, Output: wt.Changes.Run.Output})
 	}
 	return nil
 }

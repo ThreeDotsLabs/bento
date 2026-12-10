@@ -51,6 +51,15 @@ func (u *WindowView) AskDeafFor(pane core.ID, now time.Time) bool {
 	return false
 }
 
+func (u *WindowView) AskPressDeafFor(pane core.ID, now time.Time) bool {
+	for _, home := range []uiview.PromptHome{uiview.PromptPane, uiview.PromptOverview} {
+		if w := u.Asks[uiview.PromptKey{Caller: pane, Home: home}]; w != nil && w.Frame+1 >= u.FrameN() && w.PressDeaf(u, now) {
+			return true
+		}
+	}
+	return false
+}
+
 func (u *WindowView) CardAsks(card core.ApprovalCard, now time.Time) bool {
 	if !u.CardShown(card, now) {
 		return false
@@ -89,7 +98,7 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 		if urg[uiview.SlotMCPNew] > 0 {
 			out = append(out, askItem{key: "mcp-new", Kind: uiview.SlotMCPNew, group: 2})
 		}
-		if urg[uiview.SlotInterrupted] > 0 && !ag.Resuming {
+		if _, put := u.State().ReminderOf(core.RemindInterrupted, ag.ID); urg[uiview.SlotInterrupted] > 0 && !ag.Resuming && !put {
 			out = append(out, askItem{key: "interrupted", Kind: uiview.SlotInterrupted, at: ag.LastEventAt, group: 1})
 		}
 		if urg[uiview.SlotHoldAsk] > 0 {
@@ -113,9 +122,6 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 		if slices.Contains(a.Panes, pane.ID) || a.WorktreeID != "" && a.WorktreeID == wt.ID && wt.ID != "" {
 			out = append(out, askItem{key: "script:" + string(a.ID), Kind: uiview.SlotScript, at: a.At, group: 1})
 		}
-	}
-	for _, a := range u.State().GitAsksOf(pane.ID) {
-		out = append(out, askItem{key: "git:" + string(a.ID), Kind: uiview.SlotGit, at: a.At, group: 1})
 	}
 	for _, k := range []uiview.SlotKind{uiview.SlotNetwork, uiview.SlotMemory, uiview.SlotCommand} {
 		if urg[k] == uiview.SlotBlocks {
@@ -165,13 +171,14 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 		} else {
 			v = u.WithNetworkShut(gtx, u.NetworkBar(pane, &s.Run), pane)
 		}
-		v.Note = uiview.JoinNonEmpty(" · ", where, v.Note)
+		if len(pane.Sandbox.Blocked) == 0 {
+			v.Note = uiview.JoinNonEmpty(" · ", where, v.Note)
+		}
 	case uiview.SlotMemory:
 		v = u.MemoryBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
 		v.Note = uiview.JoinNonEmpty(" · ", where, v.Note)
 	case uiview.SlotCommand:
 		v = u.CommandBlockBar(gtx, pane, ag, ag.ID != "", &s.Run)
-		v.Note = uiview.JoinNonEmpty(" · ", where, v.Note)
 	case uiview.SlotMCPNew:
 		v = u.McpNewBar(pane, ag)
 		v.Bold = true
@@ -184,10 +191,13 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 		v.Bold = true
 		if parts := strings.Split(v.Text, " · "); len(parts) == 3 {
 			v.Text, v.Note, v.Body = parts[0], parts[1], parts[2]+"."
-			v.Title = kit.CmpOr(ag.Name, "The agent") + " was interrupted by bento's restart"
+			v.Title = InterruptedTitle(ag)
 			v.Note, v.Body = "", ""
+			if !ag.WasDue.IsZero() {
+				v.Due = core.WasDueWords(ag.WasDue, gtx.Now)
+			}
 			v.Rows = []asksheet.Row{
-				{ID: "stopped", Kind: "Stopped", Value: strings.TrimPrefix(parts[0], "Interrupted by the restart ") + ", " + parts[1]},
+				{ID: "stopped", Kind: "Stopped", Value: strings.TrimPrefix(parts[0], "Interrupted"+ag.InterruptedBy()+" ") + ", " + parts[1]},
 				{ID: "resume", Kind: "Resume", Value: strings.TrimPrefix(parts[2], "Resume ")},
 			}
 		}
@@ -195,9 +205,14 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 			if v.Actions[i].Primary {
 				v.Actions[i].Chord = u.BarChord()
 			}
-			if strings.HasPrefix(v.Actions[i].Id, "btn:mark-idle:") {
-				v.Actions[i].Label = "Not Now"
-			}
+		}
+		of := core.Reminder{Kind: core.RemindInterrupted, Subject: ag.ID}
+		remind := func(w core.RemindWhen) func() {
+			return func() { u.Sink().Push(core.RemindLater{Of: of, When: w}) }
+		}
+		v.Actions = append(v.Actions, uiview.StripAction{Id: "btn:remind-not-now:" + string(ag.ID), Label: core.NotNowLabel, Do: remind(core.RemindTomorrow)})
+		for _, w := range core.RemindChoices {
+			v.Later = append(v.Later, uiview.StripAction{Id: core.RemindItemID(w), Label: w.Label(), Do: remind(w)})
 		}
 	case uiview.SlotHoldAsk:
 		v = u.holdAskView(pane, ag)
@@ -211,7 +226,7 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 		for i := range v.Actions {
 			if v.Actions[i].Id == "btn:restart-lacks" {
 				v.Actions[i].Primary = true
-				if !u.Term.State(pane.ID).LineTyped {
+				if !u.Term.State(pane.ID).KeepsRun() {
 					v.Actions[i].Chord = u.BarChord()
 				}
 			}
@@ -224,8 +239,6 @@ func (u *WindowView) askViewOf(gtx layout.Context, pane core.Pane, ag core.Agent
 				u.Sink().Push(core.AnswerScript{AskID: ask.ID, Answer: core.RunOnce})
 			}}}
 		}
-	case uiview.SlotGit:
-		v = u.gitAskView(ag, it)
 	case uiview.SlotPR:
 		p, _ := u.PrAfterOf(ag.WorktreeID)
 		v = u.PrAfterBar(pane, ag, p)
@@ -295,7 +308,7 @@ func AskButtons(u *WindowView, v uiview.SlotView) []uiview.StripAction {
 
 func (u *WindowView) askViewInput(gtx layout.Context, w *PaneAsks, v uiview.SlotView) {
 	for _, a := range AskButtons(u, v) {
-		if u.StripButton(v.Strip, a.Id).Clicked(gtx) && (a.Keeps || !w.pressDeaf(u, gtx.Now)) && !a.Busy && a.Off == "" {
+		if u.StripButton(v.Strip, a.Id).Clicked(gtx) && (a.Keeps || !w.PressDeaf(u, gtx.Now)) && !a.Busy && a.Off == "" {
 			a.Do()
 			u.askAnswered(w, a)
 		}
@@ -319,7 +332,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 	if w.home == uiview.PromptOverview {
 		title = askTitleOnCard(title, ag.Name)
 	}
-	a := asksheet.Ask{ID: id, TitleID: v.TextID, Title: title, Caution: v.Caution, Reason: v.Reason, Fact: uiview.JoinNonEmpty(" · ", v.Note, v.Tag), Rows: v.Rows}
+	a := asksheet.Ask{ID: id, TitleID: v.TextID, Title: title, Caution: v.Caution, Reason: v.Reason, Fact: uiview.JoinNonEmpty(" · ", v.Note, v.Tag), Due: v.Due, Rows: v.Rows}
 	var others, menu []uiview.StripAction
 	for _, b := range buttons {
 		switch {
@@ -354,6 +367,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 			others = slices.Delete(slices.Clone(others), at, at+1)
 		}
 	}
+	keyed := gtx.Focused(&w.keysTag) || w.ringMoved()
 	for _, b := range others {
 		it := asksheet.Item{ID: b.Id, Label: b.Label, Line: b.Tip, Off: b.Off != ""}
 		if grants || b.Wider {
@@ -375,11 +389,16 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 		switch {
 		case grants:
 			a.Yes.Chord = ""
-		case u.Term.State(pane.ID).LineTyped:
+		case u.Term.State(pane.ID).KeepsRun():
 			a.Yes.ChordOff = true
 		}
 		if len(a.More) > 0 {
 			a.More = append([]asksheet.Item{{ID: main.Id, Label: main.Label, Line: main.Tip, Caution: !grants && v.Caution}}, a.More...)
+		}
+	}
+	if keyed {
+		for i := range a.More[:min(len(a.More), len(askDigits))] {
+			a.More[i].Hint = string(askDigits[i])
 		}
 	}
 	if no.Id != "" {
@@ -388,9 +407,16 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 			a.No.Click = v.Shut
 		}
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
+	if len(v.Later) > 0 {
+		a.Later = asksheet.Button{Label: core.RemindMeLabel}
+		for _, b := range v.Later {
+			a.LaterItems = append(a.LaterItems, asksheet.Item{ID: b.Id, Label: b.Label})
+		}
+	}
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: u.Hint(keymap.PromptKeys)})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
+	a.Small = h.Small
 	a.Then = h.Then
 	n, mainAt := 0, -1
 	if a.No.Label != "" {
@@ -400,7 +426,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 		mainAt = n
 		n++
 	}
-	pressed, lit := u.askKeys(gtx, pane.ID, w, n, mainAt)
+	pressed, lit, digit := u.askKeysDigits(gtx, pane.ID, w, n, mainAt, len(a.More))
 	switch {
 	case lit == mainAt && mainAt >= 0:
 		a.Lit = "yes"
@@ -408,7 +434,7 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 		a.Lit = "no"
 	}
 	act := func(b uiview.StripAction) {
-		if b.Busy || b.Off != "" || b.Do == nil || !b.Keeps && w.pressDeaf(u, gtx.Now) {
+		if b.Busy || b.Off != "" || b.Do == nil || !b.Keeps && w.PressDeaf(u, gtx.Now) {
 			return
 		}
 		b.Do()
@@ -420,6 +446,14 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 			return
 		}
 		act(no)
+	}
+	if digit >= 0 {
+		for _, b := range append([]uiview.StripAction{main}, others...) {
+			if b.Id == a.More[digit].ID {
+				act(b)
+				break
+			}
+		}
 	}
 	if pressed >= 0 {
 		if pressed == mainAt {
@@ -441,10 +475,18 @@ func (u *WindowView) askViewCard(gtx layout.Context, pane core.Pane, ag core.Age
 					break
 				}
 			}
+		case asksheet.PressLater:
+			for _, b := range v.Later {
+				if b.Id == press.ID {
+					act(b)
+				}
+			}
 		case asksheet.PressThen:
 			h.Pick(press.ID)
 		case asksheet.PressFold:
 			h.Fold()
+		case asksheet.PressShrink, asksheet.PressGrow:
+			h.Answer(press)
 		case asksheet.PressDots:
 			switch press.ID {
 			case askDotKeys:
@@ -488,9 +530,19 @@ func askTitleOnCard(title, agent string) string {
 	return title
 }
 
+func InterruptedTitle(ag core.Agent) string {
+	if ag.CutByHelper {
+		return kit.CmpOr(ag.Name, "The agent") + " was interrupted when bento's helper stopped"
+	}
+	if ag.CutByExit {
+		return kit.CmpOr(ag.Name, "The agent") + " was interrupted when its program ended"
+	}
+	return kit.CmpOr(ag.Name, "The agent") + " was interrupted by bento's restart"
+}
+
 func askNoWord(label string) bool {
 	switch label {
-	case "Discard", "Not Now", "Cancel", "Don't Allow", "Dismiss", "Stop Here", "Leave It Stopped", "Mark All as Idle", "Keep Mine", "Don't Use It", "Don't Run":
+	case "Discard", "Not Now", core.NotNowLabel, "Cancel", "Don't Allow", "Dismiss", "Stop Here", "Leave It Stopped", "Mark All as Idle", "Keep Mine", "Don't Use It", "Don't Run":
 		return true
 	}
 	return strings.HasPrefix(label, "Cancel ")
@@ -518,7 +570,7 @@ func (u *WindowView) askCardOfChange(gtx layout.Context, pane core.Pane, ag core
 	if lit >= 0 {
 		litName = lits[lit]
 	}
-	return u.CardAsk(gtx, card, id, u.askHeadParts(pane.ID, w), w.Deaf(u, gtx.Now), litName, w.home == uiview.PromptOverview)
+	return u.CardAsk(gtx, card, id, u.askHeadParts(pane.ID, w), w.PressDeaf(u, gtx.Now), litName, w.home == uiview.PromptOverview)
 }
 
 func (u *WindowView) scriptAskOf(it askItem) (core.ScriptAsk, bool) {
@@ -549,14 +601,15 @@ func (u *WindowView) askScriptCard(gtx layout.Context, pane core.Pane, w *PaneAs
 		return layout.Dimensions{}
 	}
 	a := ScriptAskSheet(u.scriptSpaceName(ask), ask)
-	if u.Term.State(pane.ID).LineTyped {
+	if u.Term.State(pane.ID).KeepsRun() {
 		a.Yes.Chord = ""
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: u.Hint(keymap.PromptKeys)})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
+	a.Small = h.Small
 	a.Then = h.Then
-	a.Deaf = w.pressDeaf(u, gtx.Now)
+	a.Deaf = w.PressDeaf(u, gtx.Now)
 	pressed, lit := u.askKeys(gtx, pane.ID, w, 2, 1)
 	switch lit {
 	case 0:
@@ -576,6 +629,8 @@ func (u *WindowView) askScriptCard(gtx layout.Context, pane core.Pane, w *PaneAs
 		h.Pick(press.ID)
 	case press.Kind == asksheet.PressFold:
 		h.Fold()
+	case press.Kind == asksheet.PressShrink || press.Kind == asksheet.PressGrow:
+		h.Answer(press)
 	case press.Kind == asksheet.PressDots && press.ID == askDotKeys:
 		gtx.Execute(key.FocusCmd{Tag: &w.keysTag})
 		u.WakeAt(gtx.Now)
@@ -609,14 +664,15 @@ func (u *WindowView) ScriptAskShown(id core.ID) bool {
 }
 
 func (u *WindowView) askMcpNewCard(gtx layout.Context, pane core.Pane, w *PaneAsks, a asksheet.Ask) layout.Dimensions {
-	if u.Term.State(pane.ID).LineTyped {
+	if u.Term.State(pane.ID).KeepsRun() {
 		a.Yes.Chord = ""
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: u.Hint(keymap.PromptKeys)})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
+	a.Small = h.Small
 	a.Then = append(a.Then, h.Then...)
-	a.Deaf = w.pressDeaf(u, gtx.Now)
+	a.Deaf = w.PressDeaf(u, gtx.Now)
 	pressed, lit := u.askKeys(gtx, pane.ID, w, 2, 1)
 	switch lit {
 	case 0:
@@ -644,6 +700,8 @@ func (u *WindowView) askMcpNewCard(gtx layout.Context, pane core.Pane, w *PaneAs
 		}
 	case press.Kind == asksheet.PressFold:
 		h.Fold()
+	case press.Kind == asksheet.PressShrink || press.Kind == asksheet.PressGrow:
+		h.Answer(press)
 	case press.Kind == asksheet.PressDots && press.ID == askDotKeys:
 		gtx.Execute(key.FocusCmd{Tag: &w.keysTag})
 		u.WakeAt(gtx.Now)
@@ -683,14 +741,18 @@ func (u *WindowView) mcpRestartRow(pane core.Pane, ag core.Agent) uiview.SlotVie
 		{Id: no.ID, Label: no.Label, Do: func() { u.McpRestartAnswer(pane, asksheet.Press{Kind: asksheet.PressNo}) }},
 		{Id: yes.ID, Label: yes.Label, Primary: true, Do: func() { u.McpRestartAnswer(pane, asksheet.Press{Kind: asksheet.PressYes}) }},
 	}
-	if !u.Term.State(pane.ID).LineTyped {
-		v.Actions[1].Chord = u.BarChord()
+	if a.Other.Label != "" {
+		other := a.Other
+		v.Actions = slices.Insert(v.Actions, 1, uiview.StripAction{Id: other.ID, Label: other.Label, Do: func() { u.McpRestartAnswer(pane, asksheet.Press{Kind: asksheet.PressOther}) }})
+	}
+	if !u.Term.State(pane.ID).KeepsRun() {
+		v.Actions[len(v.Actions)-1].Chord = u.BarChord()
 	}
 	return v
 }
 
 func (u *WindowView) askRestartCard(gtx layout.Context, pane core.Pane, w *PaneAsks, it askItem, a asksheet.Ask) layout.Dimensions {
-	return u.askHostSheet(gtx, pane, w, a, func(p asksheet.Press) {
+	return u.askRemEnvSheet(gtx, pane, w, a, func(p asksheet.Press) {
 		if p.Kind != asksheet.PressNo {
 			u.RestartAnswer(pane, p)
 			return
@@ -703,15 +765,16 @@ func (u *WindowView) askRestartCard(gtx layout.Context, pane core.Pane, w *PaneA
 	})
 }
 
-func (u *WindowView) askHostSheet(gtx layout.Context, pane core.Pane, w *PaneAsks, a asksheet.Ask, answer func(asksheet.Press)) layout.Dimensions {
-	if u.Term.State(pane.ID).LineTyped {
+func (u *WindowView) askRemEnvSheet(gtx layout.Context, pane core.Pane, w *PaneAsks, a asksheet.Ask, answer func(asksheet.Press)) layout.Dimensions {
+	if u.Term.State(pane.ID).KeepsRun() {
 		a.Yes.ChordOff = true
 	}
-	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
+	a.Dots = append(a.Dots, asksheet.Item{ID: askDotKeys, Label: "Choose with the Keyboard", Hint: u.Hint(keymap.PromptKeys)})
 	a.Fold = true
 	h := u.askHeadParts(pane.ID, w)
+	a.Small = h.Small
 	a.Then = h.Then
-	a.Deaf = w.pressDeaf(u, gtx.Now)
+	a.Deaf = w.PressDeaf(u, gtx.Now)
 	n, yesAt := 0, -1
 	if a.No.Label != "" {
 		n++
@@ -745,6 +808,8 @@ func (u *WindowView) askHostSheet(gtx layout.Context, pane core.Pane, w *PaneAsk
 		h.Pick(press.ID)
 	case press.Kind == asksheet.PressFold:
 		h.Fold()
+	case press.Kind == asksheet.PressShrink || press.Kind == asksheet.PressGrow:
+		h.Answer(press)
 	case press.Kind == asksheet.PressDots && press.ID == askDotKeys:
 		gtx.Execute(key.FocusCmd{Tag: &w.keysTag})
 		u.WakeAt(gtx.Now)
@@ -776,9 +841,11 @@ func (u *WindowView) signInSheet(v *uiview.SlotView, ag core.Agent, w core.MCPSi
 			v.Title += " again"
 		}
 		v.Body = ""
-		v.Rows = []asksheet.Row{
-			{ID: "opens", Kind: "Opens", Value: w.Server + "'s sign-in page in your browser"},
-			{ID: "kept", Kind: "Kept", Value: "in the Keychain as \"bento MCP\", never given to " + who},
+		if len(v.Rows) == 0 {
+			v.Rows = []asksheet.Row{
+				{ID: "opens", Kind: "Opens", Value: w.Server + "'s sign-in page in your browser"},
+				{ID: "kept", Kind: "Kept", Value: "in the Keychain as \"bento MCP\", never given to " + who},
+			}
 		}
 		return
 	}

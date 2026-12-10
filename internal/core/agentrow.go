@@ -8,24 +8,27 @@ import (
 )
 
 type AgentRow struct {
-	Status     string `json:"status"`
-	Title      string `json:"title"`
-	Space      string `json:"space"`
-	Branch     string `json:"branch"`
-	Subagents  int    `json:"subagents,omitempty"`
-	Shells     int    `json:"shells,omitempty"`
-	Queued     int    `json:"queued,omitempty"`
-	Held       bool   `json:"queued_held,omitempty"`
-	UsageShare int    `json:"usage_share_percent,omitempty"`
-	Age        string `json:"age,omitempty"`
-	Working    bool   `json:"working,omitempty"`
-	Under      string `json:"line,omitempty"`
+	Status            string `json:"status"`
+	Title             string `json:"title"`
+	Space             string `json:"space"`
+	Branch            string `json:"branch"`
+	Subagents         int    `json:"subagents,omitempty"`
+	Shells            int    `json:"shells,omitempty"`
+	Queued            int    `json:"queued,omitempty"`
+	Held              bool   `json:"queued_held,omitempty"`
+	RemoteEnvironment string `json:"remote_environment,omitempty"`
+	RemoteLinkDown    bool   `json:"remote_link_down,omitempty"`
+	NotReached        string `json:"not_reached,omitempty"`
+	UsageShare        int    `json:"usage_share_percent,omitempty"`
+	Age               string `json:"age,omitempty"`
+	Working           bool   `json:"working,omitempty"`
+	Under             string `json:"line,omitempty"`
 }
 
 func (s *State) AgentRowOf(ag *Agent, now time.Time) AgentRow {
 	t := s.withoutAsks()
 	shown := t.AgentStatus(ag)
-	return t.RowOf(ag, now, shown, t.UnderOf(ag, shown, t.SaidOf(ag), t.AccountWords(ag)))
+	return t.RowOf(ag, now, shown, t.UnderOf(ag, now, shown, t.SaidOf(ag), t.AccountWords(ag)))
 }
 
 func (s *State) withoutAsks() *State {
@@ -44,6 +47,12 @@ func (s *State) RowOf(ag *Agent, now time.Time, shown Status, under RowUnder) Ag
 		row.Subagents = ag.Subagents
 	}
 	row.Held = row.Queued > 0 && ag.Held()
+	if h, down, ok := s.AgentRemEnvOf(ag); ok {
+		row.RemoteEnvironment, row.RemoteLinkDown = h.Name, down
+		if f, ok := s.NotReached(ag); ok {
+			row.NotReached = ReachToolWords(f)
+		}
+	}
 	row.UsageShare = s.RowShare(ag, now)
 	if ShowsAge(*ag) {
 		row.Age = AgeLabel(max(now.Sub(ag.OrderAt()), 0))
@@ -64,14 +73,11 @@ func (s *State) RowShare(ag *Agent, now time.Time) int {
 }
 
 func (s *State) worktreeOfAgent(ag *Agent) (Space, Worktree, bool) {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
-			if wt.ID == ag.WorktreeID {
-				return sp, wt, true
-			}
-		}
+	sp, wt := s.worktree(ag.WorktreeID)
+	if wt == nil {
+		return Space{}, Worktree{}, false
 	}
-	return Space{}, Worktree{}, false
+	return *sp, *wt, true
 }
 
 type UnderKind uint8
@@ -83,6 +89,8 @@ const (
 	UnderAccount
 	UnderSaid
 	UnderHold
+	UnderFrom
+	UnderTrouble
 )
 
 type Said struct{ Verdict, Line string }
@@ -106,7 +114,7 @@ func (u RowUnder) Line() string {
 	return u.Word + " · " + u.Text
 }
 
-func (s *State) UnderOf(ag *Agent, shown Status, said Said, account string) RowUnder {
+func (s *State) UnderOf(ag *Agent, now time.Time, shown Status, said Said, account string) RowUnder {
 	if shown == Blocked {
 		if w := s.WaitingFor(ag); w.Kind != WaitNone {
 			return RowUnder{Kind: UnderWait, Wait: w, Word: WaitingWord(w), Text: w.Detail}
@@ -114,6 +122,9 @@ func (s *State) UnderOf(ag *Agent, shown Status, said Said, account string) RowU
 	}
 	if text := s.HoldUnder(ag); text != "" {
 		return RowUnder{Kind: UnderHold, Text: text}
+	}
+	if shown == Working && ag.API.Lasting(now) {
+		return RowUnder{Kind: UnderTrouble, Text: ag.API.Words(now)}
 	}
 	if c, ok := s.ProposalOf(ag.PaneID); ok && s.CardPreparing(c) {
 		return RowUnder{Kind: UnderPreparing, Text: PreparingWords(c)}
@@ -123,6 +134,9 @@ func (s *State) UnderOf(ag *Agent, shown Status, said Said, account string) RowU
 	}
 	if said.Line != "" {
 		return RowUnder{Kind: UnderSaid, Word: VerdictWord(said.Verdict), Text: said.Line, Verdict: said.Verdict}
+	}
+	if p := s.spacePane(ag.PaneID); p != nil && p.JoinedFrom != "" {
+		return RowUnder{Kind: UnderFrom, Text: "from " + p.JoinedFrom}
 	}
 	return RowUnder{}
 }
@@ -135,8 +149,8 @@ func (s *State) SaidOf(ag *Agent) Said {
 }
 
 func (s *State) AccountWords(ag *Agent) string {
-	_, _, pane, ok := s.Pane(ag.PaneID)
-	if !ok {
+	pane := s.spacePane(ag.PaneID)
+	if pane == nil {
 		return ""
 	}
 	if next, ok := s.Account(pane.AccountNext); ok && next.Name != "" {
@@ -175,7 +189,12 @@ func WaitWord(k WaitKind) string {
 	return ""
 }
 
+const HandWord = "to start"
+
 func WaitingWord(w Waiting) string {
+	if w.Kind == WaitCard && w.Hand {
+		return HandWord
+	}
 	if w.Kind == WaitCard && w.Ship && w.Commit {
 		return "to commit"
 	}
@@ -200,11 +219,12 @@ func VerdictWord(verdict string) string {
 }
 
 func (s *State) RowTitle(ag *Agent) string {
-	tab, ok := s.tabOfAgent(ag)
-	if !ok {
+	_, _, tab := s.tab(ag.TabID)
+	if tab == nil {
 		return ag.Name
 	}
-	p, hasPane := tab.Pane(ag.PaneID)
+	p := tab.pane(ag.PaneID)
+	hasPane := p != nil
 	switch {
 	case hasPane && p.Renamed && p.Name != "":
 		return p.Name
@@ -214,19 +234,6 @@ func (s *State) RowTitle(ag *Agent) string {
 		return p.Name
 	}
 	return ag.Name
-}
-
-func (s *State) tabOfAgent(ag *Agent) (Tab, bool) {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
-			for _, t := range wt.Tabs {
-				if t.ID == ag.TabID {
-					return t, true
-				}
-			}
-		}
-	}
-	return Tab{}, false
 }
 
 func isNumber(s string) bool {
@@ -241,7 +248,9 @@ func isNumber(s string) bool {
 	return true
 }
 
-func AgentBranch(wt Worktree) string {
+func AgentBranch(wt Worktree) string { return AgentBranchOf(&wt) }
+
+func AgentBranchOf(wt *Worktree) string {
 	if wt.Branch == "" || wt.Branch == "HEAD" {
 		return wt.DisplayName()
 	}
@@ -253,7 +262,7 @@ func SubagentsShown(ag Agent, shown Status) bool {
 }
 
 func ShowsAge(ag Agent) bool {
-	return !ag.OrderAt().IsZero() && !(ag.Status == Interrupted && !ag.Resuming)
+	return !ag.OrderAt().IsZero() && !(ag.Status == Interrupted && !ag.Resuming && ag.CutByEngine == "")
 }
 
 func AgeLabel(d time.Duration) string {

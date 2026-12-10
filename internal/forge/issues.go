@@ -18,6 +18,12 @@ type IssueSummary struct {
 	Milestone   string
 	Created     time.Time
 	Updated     time.Time
+	Comments    int
+}
+
+type IssueSearch struct {
+	Total  int
+	Issues []IssueSummary
 }
 
 type Label struct {

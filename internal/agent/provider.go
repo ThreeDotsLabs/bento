@@ -3,8 +3,12 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -40,6 +44,13 @@ type TurnInterrupter interface {
 func CanControlSession(l Launch) bool {
 	p, ok := ProviderFor(l.Kind()).(SessionControlProvider)
 	return ok && p.CanControl(l)
+}
+
+var ErrNotInstalled = errors.New("its program isn't installed")
+
+func notFoundExit(err error) bool {
+	var ee *exec.ExitError
+	return errors.As(err, &ee) && ee.ExitCode() == 127
 }
 
 func StartProviderController(ctx context.Context, l Launch, onEvent func(Event)) (ControlledSession, error) {
@@ -218,6 +229,9 @@ func (l Launch) Resolve(from Provenance) ResolvedLaunch {
 	inv := Invocation{Kind: p.Kind(), From: from, Env: append(append([]string(nil), env...), key.shown()...)}
 	line := n.Program
 	if n.Bare {
+		if l.ArgsDir != "" {
+			n.Args = argFiles(l.Files, l.ArgsDir, n.Args)
+		}
 		inv.Program, inv.Own, inv.Args = n.Program, n.Own, n.Args
 		line = shellQuote(n.Program)
 		for _, arg := range append(slices.Clone(n.Own), n.Args...) {
@@ -239,4 +253,32 @@ func (r ResolvedLaunch) Options() term.Options {
 
 type ConversationExporter interface {
 	ExportConversation(ctx context.Context) (json.RawMessage, error)
+}
+
+func argFiles(fsys files.FS, dir string, args []string) []string {
+	names := map[string]string{"--settings": "bento-settings", "--mcp-config": "bento-mcp"}
+	out := slices.Clone(args)
+	n := map[string]int{}
+	made := false
+	for i := 0; i+1 < len(out); i++ {
+		name, ok := names[out[i]]
+		if !ok || !strings.HasPrefix(strings.TrimSpace(out[i+1]), "{") {
+			continue
+		}
+		if !made {
+			_ = fsys.MkdirAll(dir, 0o700)
+			_ = fsys.Chmod(dir, 0o700)
+			made = true
+		}
+		n[name]++
+		if n[name] > 1 {
+			name += "-" + strconv.Itoa(n[name])
+		}
+		p := filepath.Join(dir, name+".json")
+		_ = fsys.WriteFile(p, []byte(out[i+1]), 0o600)
+		_ = fsys.Chmod(p, 0o600)
+		out[i+1] = p
+		i++
+	}
+	return out
 }

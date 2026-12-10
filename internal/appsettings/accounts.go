@@ -21,14 +21,24 @@ const (
 var accountWrites = []core.Command{core.SwitchNewAgents{}}
 
 func accountRows() []Row {
-	return []Row{newSpaceAgentRow(), defaultAccountRow(), accountNameRow(), macAccountRow(), offerRow()}
+	return []Row{newSpaceAgentRow(), defaultAccountRow(), accountNameRow(), macAccountRow(), offerRow(), opencodeSignInBoxedRow()}
+}
+
+func opencodeSignInBoxedRow() Row {
+	r := switchRow("opencode.sign_in_in_sandboxes", pageAccounts, "Use in sandboxes and on remote environments",
+		"Every OpenCode tab started in a sandbox (Docker or the Mac's) or on a remote environment, in every space, gets a copy of the sign-ins OpenCode keeps on this Mac (/login in its screen: OpenCode Go and Zen, GitHub Copilot…), kept in that sandbox's or host's own OpenCode data, until you turn this off and remove them there. Anthropic's and OpenAI's models still run on bento's accounts there. Off, OpenCode there has only bento's accounts and what was signed in there itself.",
+		NewTabs, onLooser,
+		func(st core.Settings) bool { return st.OpencodeSignInBoxed },
+		func(_ *core.State, on bool) core.Command { return core.SetOpencodeSignInBoxed{On: on} })
+	r.AlwaysAsks = true
+	return r
 }
 
 const macAccountKey = core.MacAccountKeyPrefix + "*"
 
 func macAccountRow() Row {
 	return Row{Key: macAccountKey, Page: pageAccounts, Label: "Account of This Mac",
-		Help: "One of This Mac's accounts as a whole (mac_account.<name>): {for: claude | codex | your agent's command, kind: plan | api-key | gateway, key: {script | env | file: …, keep: minutes | until-quit}, gateway: {url, opus, sonnet, haiku, model}}, as a space's accounts: entry is written. A new name adds an account, an existing one changes it; its agents get it at their next request. A pasted token or a browser sign-in is never a value: the user adds those in Settings › Accounts › Add Account….",
+		Help: "One of This Mac's accounts as a whole (mac_account.<name>): {for: claude | codex | your agent's command, kind: plan | api-key | gateway, key: {script | env | file: …, keep: minutes | until-quit}, gateway: {url, fable, opus, sonnet, haiku, model, models: [name | {model, context}]}} (a slot may be {model, context} too; fable to haiku are what Claude Code sends for each, models more of the gateway's, offered in /model and bento's Model menu, context their window), as a space's accounts: entry is written. A new name adds an account, an existing one changes it; its agents get it at their next request. A pasted token, a browser sign-in or a Claude plan (it names no key: it signs in with claude) is never a value: the user adds those in Settings › Accounts › Add Account….",
 		Type: Text, Effect: NewAgents, change: macAccountDirection, AlwaysAsks: true,
 		get: func(s *core.State, key string) string {
 			a, ok := macAccountNamed(s, name(macAccountKey, key), "")
@@ -46,6 +56,9 @@ func macAccountRow() Row {
 			if err != nil {
 				return nil, err
 			}
+			if a.SignsInItself() && a.Way == core.WayBrowser {
+				return nil, errors.New("a Claude plan signs in with claude: the user adds it in Settings › Accounts › Add Account…")
+			}
 			was, ok := macAccountNamed(s, n, a.Agent)
 			if ok && was.Way == core.WayTerminal {
 				if a.Way != core.WayTerminal || a.Kind != core.AccountPlan {
@@ -55,12 +68,18 @@ func macAccountRow() Row {
 				return core.UpdateAccount{Account: was}, nil
 			}
 			if !ok {
+				if err := a.TokenWayRefused(); err != nil {
+					return nil, err
+				}
 				if err := s.ValidateAccount(a); err != nil {
 					return nil, err
 				}
 				return core.AddAccount{Account: a}, nil
 			}
-			a.ID, a.Name, a.OwnSignIn = was.ID, was.Name, was.OwnSignIn
+			if err := a.TokenWayRefused(); err != nil && (was.Kind != a.Kind || was.Way != a.Way) {
+				return nil, err
+			}
+			a.ID, a.Name = was.ID, was.Name
 			if err := s.ValidateAccount(a); err != nil {
 				return nil, err
 			}

@@ -3,7 +3,9 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -11,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type mcpViews struct {
@@ -25,7 +28,7 @@ type mcpViews struct {
 	oldRead      bool
 	reach        map[string]mcp.Reach
 	checking     map[string]bool
-	listing      map[string]bool
+	listing      map[string]time.Time
 }
 
 func (a *App) MCPReach(url string) (mcp.Reach, bool) {
@@ -89,7 +92,7 @@ func (a *App) readMCPCredential(url string) {
 				v.creds, v.credsAt = map[string]mcp.CredentialInfo{}, map[string]time.Time{}
 			}
 			info := cred.Info()
-			info.Again = info.Kind == mcp.KeptSignIn && creds.Stale(url)
+			info.Again = (info.Kind == mcp.KeptSignIn || info.Kind == mcp.KeptKey) && creds.Stale(url)
 			if err != nil {
 				info = mcp.CredentialInfo{Unread: err.Error()}
 			}
@@ -108,7 +111,7 @@ func (a *App) PasteMCPKey(url, key string) {
 		err := a.SetMCPKey(url, key)
 		a.post(func() {
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The key wasn't kept", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The key wasn't kept", Body: secretWords(err)}})
 			}
 			a.forgetMCPCredential(url)
 		})
@@ -120,11 +123,40 @@ func (a *App) SignOutMCPServer(url string) {
 		err := a.SignOutMCP(url)
 		a.post(func() {
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The sign-in wasn't removed", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The sign-in wasn't removed", Body: secretWords(err)}})
 			}
 			a.forgetMCPCredential(url)
 		})
 	})
+}
+
+func secretWords(err error) string {
+	var refused *storeRefused
+	if errors.As(err, &refused) {
+		return refused.words()
+	}
+	return wordsSentence(said.Of(err))
+}
+
+func mcpFailWords(server string, err error) string {
+	text := err.Error()
+	switch {
+	case text == mcp.ErrSignIn.Error():
+		return server + " " + text + "."
+	case strings.HasPrefix(text, server+" "), strings.HasPrefix(text, server+"'s "):
+		if strings.Contains(text, " said: ") {
+			return said.Scrub(text)
+		}
+		return fullStop(said.Scrub(text))
+	}
+	return wordsSentence(said.Of(err))
+}
+
+func wordsSentence(of string) string {
+	if strings.HasSuffix(of, " isn't installed here") {
+		return of + "."
+	}
+	return sentenceCase(of)
 }
 
 func (a *App) MCPSpacePlan(space core.ID) (mcp.SpacePlan, bool) {
@@ -142,15 +174,27 @@ func (a *App) RefreshMCPSpacePlan(space core.ID) {
 		v.planning = map[core.ID]bool{}
 	}
 	v.planning[space] = true
+	a.background(func() {
+		kind := core.AgentClaude
+		if cfg, err := a.agentConfig(sp); err == nil {
+			kind = core.AgentKindOf(cfg.Command)
+		}
+		a.post(func() { a.planMCPSpace(space, kind) })
+	})
+}
+
+func (a *App) planMCPSpace(space core.ID, kind core.AgentKind) {
+	v := &a.mcpv
+	sp, ok := a.State.Space(space)
+	if !ok || len(sp.Worktrees) == 0 {
+		delete(v.planning, space)
+		return
+	}
 	wt := sp.Worktrees[0]
 	for _, w := range sp.Worktrees {
 		if w.Path == sp.Path {
 			wt = w
 		}
-	}
-	kind := core.AgentClaude
-	if cfg, err := a.agentConfig(sp); err == nil {
-		kind = core.AgentKindOf(cfg.Command)
 	}
 	sandboxed := sp.Sandbox.On() && (kind == core.AgentClaude || kind == core.AgentCodex)
 	own := !sandboxed || sp.Sandbox.Type != core.SandboxMac && sp.Sandbox.Home == core.HomeShared
@@ -203,7 +247,7 @@ func (a *App) saveSpaceMCP(ev core.SpaceMCPSaveRequested) {
 			now := a.now()
 			a.recordWritten(now, ev.SpaceID, by, was, written)
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error(), SpacePath: ev.Path}})
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".", SpacePath: ev.Path}})
 				return
 			}
 			if _, ok := a.State.Space(ev.SpaceID); ok {
@@ -235,7 +279,7 @@ func (a *App) saveSpaceRules(ev core.SpaceRulesSaveRequested) {
 			now := a.now()
 			a.recordWritten(now, ev.SpaceID, by, was, written)
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error() + "\nThe rule holds until bento quits, or until the files are read again.", SpacePath: ev.Path}})
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".\nThe rule holds until bento quits, or until the files are read again.", SpacePath: ev.Path}})
 				return
 			}
 			if _, ok := a.State.Space(ev.SpaceID); ok {
@@ -305,13 +349,13 @@ func (a *App) ListMCPTools(space core.ID, server string) {
 		return
 	}
 	s := plan.Uses[i].Server
-	if a.mcpv.listing[s.URL] {
+	if _, ok := a.mcpv.listing[s.URL]; ok {
 		return
 	}
 	if a.mcpv.listing == nil {
-		a.mcpv.listing = map[string]bool{}
+		a.mcpv.listing = map[string]time.Time{}
 	}
-	a.mcpv.listing[s.URL] = true
+	a.mcpv.listing[s.URL] = a.now()
 	wt := core.ID("")
 	if sp, ok := a.State.Space(space); ok && len(sp.Worktrees) > 0 {
 		wt = sp.Worktrees[0].ID
@@ -323,13 +367,18 @@ func (a *App) ListMCPTools(space core.ID, server string) {
 		a.post(func() {
 			delete(a.mcpv.listing, s.URL)
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: server + " didn't list its tools", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: server + " didn't list its tools", Body: mcpFailWords(server, err)}})
 			}
 		})
 	})
 }
 
-func (a *App) MCPListing(url string) bool { return a.mcpv.listing[url] }
+func (a *App) MCPListing(url string) bool {
+	_, ok := a.mcpv.listing[url]
+	return ok
+}
+
+func (a *App) MCPListingSince(url string) time.Time { return a.mcpv.listing[url] }
 
 func (a *App) MCPToolRows(space core.ID, x mcp.Use) []mcp.ToolRow {
 	r := a.mcpRT()

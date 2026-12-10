@@ -90,6 +90,9 @@ func (c Cmd) output(ctx context.Context, path string, env []string) ([]byte, []b
 	if err != nil {
 		return nil, nil, err
 	}
+	if c.Low {
+		lower(pid)
+	}
 
 	wrote := make(chan struct{})
 	if inW != nil {
@@ -152,6 +155,14 @@ func (c Cmd) output(ctx context.Context, path string, env []string) ([]byte, []b
 		return stdout.Bytes(), stderr.Bytes(), &exec.ExitError{ProcessState: state, Stderr: stderr.Bytes()}
 	}
 	return stdout.Bytes(), stderr.Bytes(), nil
+}
+
+func (c Cmd) startProcess(path string, env []string, stdin, stdout, stderr *os.File) (*os.Process, error) {
+	pid, err := c.start(path, env, stdin, stdout, stderr)
+	if err != nil {
+		return nil, err
+	}
+	return os.FindProcess(pid)
 }
 
 func (c Cmd) start(path string, env []string, stdin, stdout, stderr *os.File) (int, error) {

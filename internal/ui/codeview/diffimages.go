@@ -97,7 +97,7 @@ func (iv *ImageView) Current(gtx layout.Context, p diffimage.Picture) image.Imag
 func (v *DiffPane) layoutImages(u *CodeView, gtx layout.Context, wt core.Worktree, sel string, version string) layout.Dimensions {
 	old, neu, ok := u.Images.DiffImages(wt.ID, v.Pr, v.Branch, sel, version)
 	if !ok {
-		return u.LoadingHint(gtx, "Reading the images…")
+		return u.LoadingHint(gtx, "Reading the images…", u.readLoad(wt.ID, "git is reading", "the images", "load/diff-images"))
 	}
 	iv := &v.img
 	for i := range iv.modeBtns {
@@ -115,11 +115,12 @@ func (v *DiffPane) layoutImages(u *CodeView, gtx layout.Context, wt core.Worktre
 	}
 	both := !old.Missing && !neu.Missing
 	bar := func(gtx layout.Context) layout.Dimensions {
+		gtx = kit.OnPane(gtx)
 		return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{}
 			if both {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.SegmentedSmall(gtx, "image-mode", []*widget.Clickable{&iv.modeBtns[0], &iv.modeBtns[1]}, []string{"Side by side", "Onion skin"}, []string{"side", "onion"}, iv.mode)
+					return u.SegmentedBar(gtx, "image-mode", []*widget.Clickable{&iv.modeBtns[0], &iv.modeBtns[1]}, []string{"Side by side", "Onion skin"}, []string{"side", "onion"}, iv.mode)
 				}))
 			}
 			if both && iv.mode == imageOnion {

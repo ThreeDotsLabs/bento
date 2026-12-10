@@ -1,7 +1,6 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -53,15 +52,26 @@ func (a *App) copyFromSandbox(ev agent.Event) {
 	if ev.Prompt == "" || len(ev.Prompt) > MaxPaste {
 		return
 	}
+	if _, wt, _, ok := a.State.Pane(ev.PaneID); ok && wt.RemEnv != "" {
+		a.waitRemEnvCopy(ev.PaneID, ev.Prompt)
+		return
+	}
+	if a.copyMissing(a.Sandbox.Pasteboard) {
+		return
+	}
 	a.Sandbox.Pasteboard.SetText(ev.Prompt)
+	a.copyFailed(a.Sandbox.Pasteboard)
 }
 
 func (a *App) inSandbox(paneID core.ID) bool {
 	if _, ok := a.sbx.containers[paneID]; ok {
 		return true
 	}
-	_, _, p, ok := a.State.Pane(paneID)
-	_, running := a.sessions[paneID]
+	_, wt, p, ok := a.State.Pane(paneID)
+	_, running := a.sessions.lookup(paneID)
+	if ok && running && wt.RemEnv != "" && p.RemEnvTerm != "" {
+		return true
+	}
 	return ok && running && p.Sandbox.Type == core.SandboxMac && p.Sandbox.Phase == core.PhaseRunning
 }
 
@@ -75,6 +85,8 @@ fi
 exec /usr/bin/curl -sf -o /dev/null --data-binary @- "$BENTO_HOOK_URL/clipboard"
 `
 
+const noStandIn = "bento couldn't write its pbcopy for the Mac sandbox"
+
 func (a *App) macStandIns() (string, error) {
 	dir := filepath.Join(a.sandboxCache(), "mac-bin")
 	path := filepath.Join(dir, "pbcopy")
@@ -82,11 +94,11 @@ func (a *App) macStandIns() (string, error) {
 		return dir, nil
 	}
 	if err := a.Files.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+		return "", fileFailed(noStandIn, err)
 	}
 	f, err := a.Files.CreateTemp(dir, "pbcopy-*")
 	if err != nil {
-		return "", err
+		return "", fileFailed(noStandIn, err)
 	}
 	_, err = f.WriteString(pbcopyStandIn)
 	if cerr := f.Close(); err == nil {
@@ -100,7 +112,12 @@ func (a *App) macStandIns() (string, error) {
 	}
 	if err != nil {
 		_ = a.Files.Remove(f.Name())
-		return "", fmt.Errorf("writing bento's pbcopy for the Mac sandbox: %w", err)
+		return "", fileFailed(noStandIn, err)
 	}
 	return dir, nil
+}
+
+func (a *App) remEnvAgentPane(paneID core.ID) bool {
+	_, wt, p, ok := a.State.Pane(paneID)
+	return ok && wt.RemEnv != "" && p.Kind == core.PaneAgent
 }

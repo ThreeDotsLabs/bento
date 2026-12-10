@@ -23,8 +23,8 @@ func (a *App) gitPlaceOf(sc toolScope, ref string) (gitPlace, error) {
 	var own core.Worktree
 	if agent {
 		sp, wt, p, ok := a.State.Pane(sc.pane)
-		if !ok || p.Kind != core.PaneAgent {
-			return gitPlace{}, errors.New("this session is not an agent tab of the app")
+		if !ok || !toolsAgent(p) {
+			return gitPlace{}, errNotAnAgent
 		}
 		ownSp, own = sp, wt
 		if ref == "" {

@@ -2,7 +2,6 @@ package usage
 
 import (
 	"fmt"
-	"image"
 	"strconv"
 	"strings"
 	"time"
@@ -244,7 +243,7 @@ func (t *Tab) whileHead(gtx layout.Context, title string) layout.Dimensions {
 }
 
 func (t *Tab) whileFoot(gtx layout.Context, buttons ...layout.Widget) layout.Dimensions {
-	children := []layout.FlexChild{layout.Flexed(1, layout.Spacer{}.Layout)}
+	children := []layout.FlexChild{layout.Flexed(1, t.FootRoom("usage-while"))}
 	for i, b := range buttons {
 		if i > 0 {
 			children = append(children, kit.Hspace(8))
@@ -449,7 +448,7 @@ func (t *Tab) whileField(gtx layout.Context, ed *widget.Editor, id, hint string,
 		case gtx.Source.Focused(ed):
 			border = theme.Accent
 		}
-		return t.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return t.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			es := t.Editor(ed, hint)
 			es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
@@ -477,25 +476,25 @@ func (t *Tab) untilControl(gtx layout.Context, s *whileSheet, labels, tips []str
 		}
 		children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			seg := func(gtx layout.Context) layout.Dimensions {
+				trackH := gtx.Dp(kit.ControlRegular.Height())
+				h := trackH - 2*gtx.Dp(kit.ControlInset)
 				return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					size := gtx.Constraints.Min
-					switch {
-					case on:
-						kit.FillRoundRect(gtx, size, theme.Bg, gtx.Dp(4))
-						t.Strokes.Rrect(gtx, image.Rectangle{Max: size}, gtx.Dp(4), 1, theme.BorderLight)
-					case !off && s.untils[i].Hovered():
-						kit.FillRoundRect(gtx, size, theme.Hover, gtx.Dp(4))
-					}
+					kit.SegThumbFace(gtx, size, trackH, on, !off && s.untils[i].Hovered(), false)
 					return layout.Dimensions{Size: size}
 				}, func(gtx layout.Context) layout.Dimensions {
-					c := theme.TextDim
+					c, f := theme.TextDim, theme.FontUIMedium
 					switch {
 					case off:
 						c = theme.TextFaint
 					case on:
-						c = theme.Text
+						c, f = theme.Text, theme.FontUIBold
 					}
-					return layout.Inset{Left: 10, Right: 10, Top: 5, Bottom: 5}.Layout(gtx, t.Label(theme.FontUI, theme.TextSizeSmall, c, name).Layout)
+					return layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = h
+						gtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y, h)
+						return layout.Center.Layout(gtx, t.Label(f, kit.ControlRegular.Words(), c, name).Layout)
+					})
 				})
 			}
 			if off {
@@ -509,10 +508,10 @@ func (t *Tab) untilControl(gtx layout.Context, s *whileSheet, labels, tips []str
 		})
 	}
 	return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(6))
+		kit.WellFace(gtx, gtx.Constraints.Min)
 		return layout.Dimensions{Size: gtx.Constraints.Min}
 	}, func(gtx layout.Context) layout.Dimensions {
-		return layout.UniformInset(2).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(kit.ControlInset).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, children...)
 		})
 	})

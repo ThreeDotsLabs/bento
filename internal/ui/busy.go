@@ -64,6 +64,19 @@ func (u *UI) CommandBusy(c core.Command) bool {
 	return false
 }
 
+func (u *UI) CommandSince(c core.Command) time.Time {
+	var since time.Time
+	if u.actions == nil {
+		return since
+	}
+	for _, k := range core.BusyKeys(c) {
+		if at := u.actions.BusySince(k); !at.IsZero() && (since.IsZero() || at.Before(since)) {
+			since = at
+		}
+	}
+	return since
+}
+
 func (u *UI) Refusal(gtx layout.Context, id string, r *uiview.ActionRun) layout.Dimensions {
 	if !r.Refused || r.Active {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
@@ -94,15 +107,7 @@ func (u *UI) busyFace(gtx layout.Context, c *widget.Clickable, id, label string,
 	return c.Layout(gtx, kit.Labelled(id+":busy", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := kit.ButtonRadius(gtx)
-				if primary {
-					fill := theme.Accent
-					fill.A = 0x99
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, r)
-				} else {
-					u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, r, 1, theme.BorderLight)
-				}
-				return layout.Dimensions{Size: gtx.Constraints.Min}
+				return kit.BusyButtonFace(gtx, primary)
 			},
 			func(gtx layout.Context) layout.Dimensions {
 				colour := theme.TextDim

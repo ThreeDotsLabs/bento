@@ -92,7 +92,7 @@ func (u *UI) ClickRowIn(gtx layout.Context, c *widget.Clickable, id string, sele
 func (u *UI) Pill(gtx layout.Context, bg, fg color.NRGBA, s string) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, bg, gtx.Dp(theme.Radius))
+			kit.FillRoundRect(gtx, gtx.Constraints.Min, bg, gtx.Constraints.Min.Y/2)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

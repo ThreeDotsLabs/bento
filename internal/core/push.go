@@ -11,15 +11,19 @@ import (
 const PushKind = "push"
 
 type NoticeProgress struct {
-	Line    string
-	Percent int
-	Output  string
-	Running bool
-	Cancel  Command
-	Opened  bool
-	Steps   []ProgressStep
-	Started time.Time
-	Ended   time.Time
+	Line             string
+	Percent          int
+	LineSince        time.Time
+	Output           string
+	Running          bool
+	Cancel           Command
+	CancelLabel      string
+	BodyWhileRunning bool
+	Opened           bool
+	Steps            []ProgressStep
+	Started          time.Time
+	Ended            time.Time
+	Waited           time.Duration
 }
 
 func (p NoticeProgress) Total(now time.Time) time.Duration {
@@ -27,9 +31,9 @@ func (p NoticeProgress) Total(now time.Time) time.Duration {
 	case p.Started.IsZero():
 		return 0
 	case !p.Ended.IsZero():
-		return p.Ended.Sub(p.Started)
+		return max(p.Ended.Sub(p.Started)-p.Waited, 0)
 	}
-	return max(now.Sub(p.Started), 0)
+	return max(now.Sub(p.Started)-p.Waited, 0)
 }
 
 func (p NoticeProgress) Current() (ProgressStep, bool) {
@@ -46,6 +50,7 @@ func (p NoticeProgress) Failed() bool {
 }
 
 const (
+	PushStepBring   = "bring"
 	PushStepConnect = "connect"
 	PushStepHook    = "pre-push"
 	PushStepSend    = "send"
@@ -54,20 +59,27 @@ const (
 
 const (
 	PushConnectQuiet = 5 * time.Second
+	PushBringQuiet   = 5 * time.Second
 	PushHookQuiet    = 30 * time.Second
 )
 
 type ProgressStep struct {
-	Kind, Name, Sub string
-	State           StepState
-	Start, End      time.Time
-	Line            string
-	Percent         int
-	Spoke           time.Time
-	QuietAfter      time.Duration
-	QuietText       string
-	QuietAction     *NoticeAction
+	Kind, Name, Sub   string
+	State             StepState
+	Start, End        time.Time
+	Line              string
+	Percent           int
+	LineSince         time.Time
+	Spoke             time.Time
+	QuietAfter        time.Duration
+	QuietText         string
+	QuietAction       *NoticeAction
+	Typical, Forecast time.Duration
+	Count             StepWait
+	Who               string
 }
+
+type UsualOf func(kind string) (typical, forecast time.Duration)
 
 func (s ProgressStep) Took(now time.Time) time.Duration {
 	switch {
@@ -97,6 +109,11 @@ type NoticeAction struct {
 	Quiet           bool
 	Plain           bool
 	InDots, Variant bool
+	Beside          bool
+	Count           string
+	Lead            bool
+	Off             string
+	Line            string
 }
 
 type PushTarget struct {
@@ -302,7 +319,7 @@ func (a *applier) applyPush(cmd Command) error {
 		if i < 0 {
 			return NotFoundError{"notice", c.Notice.ID}
 		}
-		a.s.Notices[i] = c.Notice
+		a.s.Notices[i] = keepNoticeOutput(c.Notice)
 		a.emit(NoticesChanged{})
 		return nil
 	case SetNoticeHidden:

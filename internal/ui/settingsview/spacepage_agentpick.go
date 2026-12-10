@@ -11,6 +11,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -153,6 +154,7 @@ func (u *SettingsView) spaceAgentControl(d SettingsDialog, face string, unread b
 				})
 			})(gtx)
 		}
+		f.agentMenu.Corner = lookFieldRadius
 		f.agentMenu.Area.Activation = pointer.ButtonPrimary
 		f.agentMenu.Area.AbsolutePosition = true
 		f.agentMenu.Width = 320
@@ -214,7 +216,7 @@ func (u *SettingsView) spaceAgentLine(d SettingsDialog, sp core.Space, command s
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 		}
 		if sp.Sandbox.On() && !uiview.SandboxAgentSupported(kind.Name(), sp.Sandbox.Type) {
-			return u.Area("setting-line:agent.agent", u.NoteColour(uiview.NotInSandboxYet(s.AgentTypeName(kind))+" (planned): "+sp.Name+"'s agent tabs won't start while it runs in "+sp.Sandbox.Type.Name()+". Pick No sandbox in Sandbox, or open "+s.AgentTypeName(kind)+" with ⌘T › Agent with…", theme.TextDim))(gtx)
+			return u.Area("setting-line:agent.agent", u.NoteColour(uiview.NotInSandbox(s.AgentTypeName(kind), kind.Name(), sp.Sandbox.Type)+". "+sp.Name+"'s agent tabs won't start while it runs in "+sp.Sandbox.Type.Name()+". Pick No sandbox in Sandbox, or open "+s.AgentTypeName(kind)+" with "+u.Hint(keymap.NewTab)+" › Agent with…", theme.TextDim))(gtx)
 		}
 		return u.Area("setting-line:agent.agent", u.NoteColour("New tabs in "+sp.Name+" run it.", theme.TextDim))(gtx)
 	}

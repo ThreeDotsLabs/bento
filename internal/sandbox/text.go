@@ -37,13 +37,6 @@ func (p Plan) Text() string {
 		net = "host (the engine's own network)"
 	}
 	line("Network    %s", net)
-	for _, pm := range p.Ports {
-		host := "a free port"
-		if pm.HostPort > 0 {
-			host = fmt.Sprintf("%d", pm.HostPort)
-		}
-		line("  port %d → 127.0.0.1:%s %s", pm.Port, host, pm.Name)
-	}
 	if p.Firewall != nil {
 		line("  allowed: bento's port %d %s", p.Firewall.BentoPort, strings.Join(p.Firewall.Exceptions, " "))
 	}

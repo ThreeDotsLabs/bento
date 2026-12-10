@@ -133,6 +133,12 @@ type semanticContent struct {
 	disabled bool
 }
 
+// quiet reports whether the content says nothing but which gestures
+// its handlers hear.
+func (c semanticContent) quiet() bool {
+	return c.label == "" && c.desc == "" && c.class == 0 && !c.selected && !c.disabled
+}
+
 type semanticID struct {
 	id   SemanticID
 	used bool
@@ -531,6 +537,13 @@ func (q *pointerQueue) SemanticAt(pos f32.Point) (semID SemanticID, hasSemID boo
 	q.assignSemIDs()
 	q.hitTest(pos, func(n *hitNode) bool {
 		area := q.areas[n.area]
+		if n.area != 0 && area.parent <= 0 && n.pass && area.semantic.content.quiet() {
+			// bento: a pass-through area on the window itself, part
+			// of no element, that says nothing but its gestures hides
+			// nothing under it (BENTO.md). Inside an element such an
+			// area stands for that element.
+			return true
+		}
 		if area.semantic.id != 0 {
 			semID = area.semantic.id
 			hasSemID = true

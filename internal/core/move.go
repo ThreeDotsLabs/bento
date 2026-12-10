@@ -22,6 +22,7 @@ type MoveChanges struct {
 	Into         ID
 	FromSource   bool
 	Conflicts    bool
+	KeepOwn      bool
 	Stay         bool
 }
 
@@ -132,7 +133,8 @@ func (a *applier) moveChanges(c MoveChanges) error {
 		if c.Branch == "" {
 			return ValidationError{"branch name must not be empty"}
 		}
-		for _, w := range sp.Worktrees {
+		for i := range sp.Worktrees {
+			w := &sp.Worktrees[i]
 			if w.Branch == c.Branch {
 				return ValidationError{"worktree for \"" + c.Branch + "\" already exists"}
 			}
@@ -180,7 +182,7 @@ func (a *applier) finishMove(c FinishMove) error {
 		return nil
 	}
 	if c.OpenAgent && len(to.Tabs) == 0 {
-		a.openTab(to, "", PaneAgent, "", !c.Select)
+		a.openTab(a.s.homeOf(to), "", PaneAgent, "", !c.Select)
 		return nil
 	}
 	if !c.Select {

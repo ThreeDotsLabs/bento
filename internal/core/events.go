@@ -38,6 +38,12 @@ type WorktreeRequested struct {
 	FromDefault    bool
 	Background     bool
 	NoTab          bool
+	Moves          bool
+	RemEnv         ID
+	Sandbox        *SandboxType
+	Account        ID
+	Sheet          bool
+	MoveOf         ID
 }
 
 type WorktreesRefreshRequested struct{ SpaceID ID }
@@ -92,6 +98,8 @@ type SelectionChanged struct {
 	WorktreeID ID
 	TabID      ID
 }
+
+type TerminalSelectionChanged struct{ TabID ID }
 
 type AgentStatusChanged struct {
 	AgentID ID
@@ -185,6 +193,7 @@ func (PaneOpened) isEvent()                  {}
 func (PaneClosed) isEvent()                  {}
 func (LayoutChanged) isEvent()               {}
 func (SelectionChanged) isEvent()            {}
+func (TerminalSelectionChanged) isEvent()    {}
 func (AgentStatusChanged) isEvent()          {}
 func (PaneRestartRequested) isEvent()        {}
 func (PaneChanged) isEvent()                 {}

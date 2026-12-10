@@ -50,9 +50,30 @@ type Facts struct {
 	Consented func(Server) bool
 	Holds     func(Server) bool
 	Off       func(Server) bool
+	Secret    func(name string) bool
 }
 
-func (s Server) Yours() bool { return s.Source == FromUser || s.Source == FromLocal }
+func (f Facts) namesSecret(s Server) bool {
+	if f.Secret == nil || !s.Remote() || s.Source != FromProject {
+		return false
+	}
+	texts := []string{s.URL}
+	for _, v := range s.Headers {
+		texts = append(texts, v)
+	}
+	for _, t := range texts {
+		for _, m := range variable.FindAllStringSubmatch(t, -1) {
+			if f.Secret(m[1]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (s Server) Yours() bool {
+	return s.Source == FromUser || s.Source == FromLocal || s.Source == FromSandbox
+}
 
 func (f Facts) holds(s Server) bool {
 	if f.Holds != nil {
@@ -63,6 +84,8 @@ func (f Facts) holds(s Server) bool {
 
 const (
 	WhyNoSandbox    = "no sandbox: MCP goes direct, not held"
+	WhySecret       = "no sandbox: through bento, which holds the space's secret it sends"
+	WhyOwnApp       = "no sandbox: through bento, which signs in with your own app and renews it"
 	WhyManaged      = "your organisation manages MCP on this Mac"
 	WhyWaiting      = "new in .mcp.json: waiting for you"
 	WhyAgentsChoice = "mcp: says the agent logs in itself"
@@ -80,7 +103,7 @@ func Plan(servers []Server, f Facts) []Use {
 		}
 	}
 	seen := map[string]bool{}
-	for _, src := range []Source{FromLocal, FromProject, FromUser, FromBento} {
+	for _, src := range []Source{FromLocal, FromProject, FromUser, FromSandbox, FromBento} {
 		for _, s := range servers {
 			if s.Source != src || seen[s.Name] {
 				continue
@@ -115,6 +138,16 @@ func plan(s Server, f Facts) Use {
 		return u
 	case s.Source == FromBento:
 		u.Route, u.Hold = ThroughBento, HeldByProxy
+		return u
+	case !f.Sandboxed && !f.Managed && f.namesSecret(s):
+		if f.Consented == nil || !f.Consented(s) {
+			u.Route, u.Why = Off, WhyWaiting
+			return u
+		}
+		u.Route, u.Why = ThroughBento, WhySecret
+		return u
+	case !f.Sandboxed && !f.Managed && s.SignsInWithOwnApp() && f.Settings.ThroughFor(s.Name) != core.ThroughAgent:
+		u.Route, u.Why = ThroughBento, WhyOwnApp
 		return u
 	case !f.Sandboxed:
 		if !s.Remote() {
@@ -289,4 +322,53 @@ func PlainClaudeAllowed(claudeJSON []byte, dirs []string, name string) bool {
 		}
 	}
 	return false
+}
+
+type Answers struct {
+	Enabled, Disabled []string
+}
+
+func RepoAnswers(uses []Use, decided func(Server) (decided, use bool)) Answers {
+	var out Answers
+	swapped := Swapped(uses)
+	for _, u := range uses {
+		if u.Source != FromProject {
+			continue
+		}
+		if swapped[u.Name] {
+			out.Disabled = append(out.Disabled, u.Name)
+			continue
+		}
+		ok, use := decided(u.Server)
+		switch {
+		case ok && use:
+			out.Enabled = append(out.Enabled, u.Name)
+		case ok:
+			out.Disabled = append(out.Disabled, u.Name)
+		}
+	}
+	slices.Sort(out.Enabled)
+	slices.Sort(out.Disabled)
+	return out
+}
+
+func ClaudeAnswered(settingsLocal []byte, servers []Server) (use, never []Server) {
+	var local struct {
+		Enabled  []string `json:"enabledMcpjsonServers"`
+		Disabled []string `json:"disabledMcpjsonServers"`
+		All      bool     `json:"enableAllProjectMcpServers"`
+	}
+	if json.Unmarshal(settingsLocal, &local) != nil {
+		return nil, nil
+	}
+	for _, s := range servers {
+		switch {
+		case s.Source != FromProject:
+		case slices.Contains(local.Disabled, s.Name):
+			never = append(never, s)
+		case local.All || slices.Contains(local.Enabled, s.Name):
+			use = append(use, s)
+		}
+	}
+	return use, never
 }

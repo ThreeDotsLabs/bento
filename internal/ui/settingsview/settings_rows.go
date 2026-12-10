@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -25,10 +26,11 @@ type pageUI interface {
 	Area(id string, w layout.Widget) layout.Widget
 	NoteColour(text string, c kit.Colour) layout.Widget
 	rowCheckbox(id string, b *widget.Bool, label string) layout.Widget
-	rowRadio(id string, e *widget.Enum, key, label string) layout.Widget
+	rowRadio(id string, g *kit.RadioGroup, key, label string) layout.Widget
 	checkedField(id, label string, ed *widget.Editor, placeholder string) layout.Widget
 	problemLine(id string) layout.Widget
 	lookRow(gtx layout.Context, r LookRow) layout.Dimensions
+	PressRowView(gtx layout.Context, r PressRow) layout.Dimensions
 	lookHeading(id, title string, right layout.Widget) layout.Widget
 	stressedHeading(id, title string, right layout.Widget) layout.Widget
 }
@@ -41,8 +43,8 @@ func (u *SettingsView) rowCheckbox(id string, b *widget.Bool, label string) layo
 	return u.Checkbox(id, b, label)
 }
 
-func (u *SettingsView) rowRadio(id string, e *widget.Enum, key, label string) layout.Widget {
-	return u.Radio(id, e, key, label)
+func (u *SettingsView) rowRadio(id string, g *kit.RadioGroup, key, label string) layout.Widget {
+	return u.Radio(id, g, key, label)
 }
 
 type PageRows struct {
@@ -83,6 +85,8 @@ type SettingEntry struct {
 	value       string
 	source      spacesettings.Source
 }
+
+func (e *SettingEntry) Then(f func()) { e.then = func(*SettingsState) { f() } }
 
 func (e SettingEntry) Key() string {
 	if e.space != "" {
@@ -137,6 +141,27 @@ func (b *PageRows) Row(r LookRow, help string) {
 	b.found(r.ID, label, strings.TrimSpace(r.Says+" "+strings.TrimSpace(r.Line+" "+help)))
 }
 
+func (b *PageRows) Press(r PressRow, help string) {
+	b.InGroup(func(gtx layout.Context) layout.Dimensions { return b.u.PressRowView(gtx, r) })
+	label := r.Name
+	if r.Named != "" {
+		label = r.Named
+	}
+	b.found("press-row:"+r.ID, label, strings.TrimSpace(r.Words+" "+strings.Join(r.Tail, " ")+" "+help))
+}
+
+func (b *PageRows) Len() int { return len(b.rows) }
+
+func (u *SettingsView) ShowPageRow(p uiview.SettingsPage, row int) {
+	l := u.Settings.pageList(p)
+	switch {
+	case row < l.Position.First:
+		l.Position.First, l.Position.Offset = row, 0
+	case l.Position.Count > 0 && row >= l.Position.First+l.Position.Count-1:
+		l.Position.First, l.Position.Offset = max(0, row-l.Position.Count+2), 0
+	}
+}
+
 func (b *PageRows) InGroup(w layout.Widget) {
 	b.rows = append(b.rows, pageRow{top: b.next, w: w, well: b.well})
 	b.next = 0
@@ -151,8 +176,12 @@ func (b *PageRows) OnPage(top unit.Dp, w layout.Widget) {
 
 func (b *PageRows) Entry(id, label string) { b.found(id, label, "") }
 
+func (b *PageRows) Found(id, label, hint string) { b.found(id, label, hint) }
+
+func (b *PageRows) Gap(top unit.Dp) { b.next = top }
+
 func (b *PageRows) found(id, label, hint string) {
-	b.Entries = append(b.Entries, SettingEntry{page: b.Page, section: b.in, id: id, Label: label, hint: hint, Row: len(b.rows) - 1})
+	b.Entries = append(b.Entries, SettingEntry{page: b.Page, section: b.in, id: id, Label: label, hint: oswords.Say(hint), Row: len(b.rows) - 1})
 }
 
 func (b *PageRows) Section(id, title string) {
@@ -185,8 +214,8 @@ func (b *PageRows) check(id string, v *widget.Bool, label string) {
 	b.Entry(id, label)
 }
 
-func (b *PageRows) radio(id string, e *widget.Enum, key, label string) {
-	b.Widget(4, b.u.rowRadio(id, e, key, label))
+func (b *PageRows) radio(id string, g *kit.RadioGroup, key, label string) {
+	b.Widget(4, b.u.rowRadio(id, g, key, label))
 	b.Entry(id, label)
 }
 
@@ -244,7 +273,17 @@ type landing struct {
 	mark uiview.LiveRow
 }
 
+func (u *SettingsView) DropLanding(p uiview.SettingsPage) {
+	if u.Settings.landed.page == p {
+		u.Settings.landed = landing{}
+	}
+}
+
 const landingLead = 4
+
+func (u *SettingsView) ScrollPageTop(p uiview.SettingsPage) {
+	u.Settings.pageList(p).Position = layout.Position{}
+}
 
 func (s *SettingsState) pageList(p uiview.SettingsPage) *widget.List {
 	if s.lists == nil {
@@ -289,6 +328,9 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 			marked = s.landed.row
 		}
 	}
+	if s.landed.page == b.Page && s.Find.holdsMark() {
+		marked, alpha = s.landed.row, 1
+	}
 	marks := u.AppProposalMarks(b)
 	card, _ := u.ShownProposal()
 	if pv := &u.Settings.Win.Proposal; pv.LandApp != "" {
@@ -307,7 +349,7 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 			wells = append(wells, b.rows[i].well)
 		}
 	}
-	return u.MaterialList(gtx, l, len(rows), func(gtx layout.Context, k int) layout.Dimensions {
+	return u.PageList(gtx, l, len(rows), func(gtx layout.Context, k int) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(12)
 		gtx.Constraints.Max.X = gtx.Constraints.Min.X
 		i := rows[k]
@@ -323,10 +365,16 @@ func (u *SettingsView) LayoutRows(gtx layout.Context, b *PageRows) layout.Dimens
 		}
 		part := wellOf(wells, k)
 		return layout.Inset{Top: r.top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if i != marked {
-				return InWell(gtx, part, w)
+			row := func(gtx layout.Context) layout.Dimensions {
+				if i != marked {
+					return InWell(gtx, part, w)
+				}
+				return u.landedRow(gtx, func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, w) }, alpha)
 			}
-			return u.landedRow(gtx, func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, w) }, alpha)
+			if s.landed.page == b.Page && i == s.landed.row {
+				return u.TabRegion(gtx, landedRegion, row)
+			}
+			return row(gtx)
 		})
 	})
 }
@@ -347,12 +395,12 @@ func (u *SettingsView) landedRow(gtx layout.Context, w layout.Widget, alpha floa
 	m := op.Record(gtx.Ops)
 	dims := w(gtx)
 	call := m.Stop()
-	pad := gtx.Dp(6)
-	c := theme.Accent
-	c.A = uint8(0xff * alpha)
-	u.Strokes.Rrect(gtx, image.Rect(-pad, -gtx.Dp(2), dims.Size.X, dims.Size.Y+gtx.Dp(2)), gtx.Dp(theme.Radius), float32(gtx.Dp(2)), c)
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	semantic.LabelOp("settings:landed").Add(gtx.Ops)
 	call.Add(gtx.Ops)
+	area.Pop()
+	ink := kit.RingInk()
+	ink.A = uint8(float32(ink.A) * alpha)
+	u.Strokes.Band(gtx, image.Rectangle{Max: dims.Size}, gtx.Dp(8), max(1, gtx.Dp(kit.RingWidth)), ink)
 	return dims
 }

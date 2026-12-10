@@ -1,14 +1,17 @@
 package core
 
 import (
+	"cmp"
 	"slices"
 	"time"
 )
 
 func (s *State) Waits(ag *Agent) bool { return s.WaitKindOf(ag) != WaitNone }
 
-func (s *State) WaitKindOf(ag *Agent) WaitKind {
-	if k := s.ownWaitKind(ag); k != WaitNone {
+func (s *State) WaitKindOf(ag *Agent) WaitKind { return s.waitKindIn(ag, cardCallers{}) }
+
+func (s *State) waitKindIn(ag *Agent, cards cardCallers) WaitKind {
+	if k := s.ownWaitKindIn(ag, cards); k != WaitNone {
 		return k
 	}
 	if s.prWaitsOn(ag) {
@@ -17,7 +20,9 @@ func (s *State) WaitKindOf(ag *Agent) WaitKind {
 	return WaitNone
 }
 
-func (s *State) ownWaitKind(ag *Agent) WaitKind {
+func (s *State) ownWaitKind(ag *Agent) WaitKind { return s.ownWaitKindIn(ag, cardCallers{}) }
+
+func (s *State) ownWaitKindIn(ag *Agent, cards cardCallers) WaitKind {
 	switch {
 	case ag.StartHeld:
 		return WaitStart
@@ -27,15 +32,17 @@ func (s *State) ownWaitKind(ag *Agent) WaitKind {
 		return WaitQuestion
 	case ag.Status == Blocked:
 		return WaitPermission
+	case len(s.MCPAsksOf(ag.PaneID)) > 0:
+		return WaitPermission
 	case s.waitsForSignIn(ag.PaneID):
+		return WaitSignIn
+	case s.startWaitsForSignIn(ag.PaneID):
 		return WaitSignIn
 	case s.waitsForRead(ag.PaneID):
 		return WaitRead
 	case s.holdAsks(ag):
 		return WaitHold
-	case s.waitsOnGit(ag.PaneID):
-		return WaitPermission
-	case s.waitsOnCard(ag):
+	case cards.waits(s, ag):
 		return WaitCard
 	case s.waitsOnScript(ag.PaneID):
 		return WaitStart
@@ -55,6 +62,11 @@ func (s *State) signInOf(caller ID) (MCPSignIn, bool) {
 		}
 	}
 	return MCPSignIn{}, false
+}
+
+func (s *State) startWaitsForSignIn(pane ID) bool {
+	_, ok := s.SignInWaitOf(pane)
+	return ok
 }
 
 func (s *State) waitsForSignIn(caller ID) bool {
@@ -95,11 +107,15 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 		return Waiting{}
 	case WaitCard:
 		if c, ok := s.waitingCardOf(ag); ok {
-			return Waiting{Kind: WaitCard, Detail: c.Summary(), Ship: c.IsShip(), Commit: c.CommitsOnly()}
+			_, hand := c.HandRows()
+			return Waiting{Kind: WaitCard, Detail: c.Summary(), Ship: c.IsShip(), Commit: c.CommitsOnly(), Hand: hand}
 		}
 	case WaitSignIn:
-		w, _ := s.signInOf(ag.PaneID)
-		return Waiting{Kind: WaitSignIn, Detail: w.Server}
+		if w, ok := s.signInOf(ag.PaneID); ok {
+			return Waiting{Kind: WaitSignIn, Detail: w.Server}
+		}
+		w, _ := s.SignInWaitOf(ag.PaneID)
+		return Waiting{Kind: WaitSignIn, Detail: s.signInAccountName(w.Account) + " " + s.SignInPlaceWords(w.Place)}
 	case WaitRead:
 		r, _ := s.readOf(ag.PaneID)
 		return Waiting{Kind: WaitRead, Detail: r.Object()}
@@ -109,9 +125,6 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 		n, _ := s.PRNeedOf(ag.WorktreeID)
 		return Waiting{Kind: WaitPR, Detail: n.Words(), PRWords: n.PRWords}
 	case WaitPermission:
-		if s.waitsOnGit(ag.PaneID) && ag.Status != Blocked {
-			return Waiting{Kind: WaitPermission, Detail: "git to write in the main checkout"}
-		}
 	case WaitStart:
 		if ask, ok := s.ScriptHolding(ag.PaneID); ok && !ag.StartHeld {
 			return Waiting{Kind: WaitStart, Detail: "whether " + ask.Script.Name + "'s key script runs"}
@@ -133,6 +146,41 @@ func (s *State) hasOpenCard(caller ID) bool {
 func (s *State) waitsOnCard(ag *Agent) bool {
 	_, ok := s.waitingCardOf(ag)
 	return ok
+}
+
+type cardCallers struct {
+	known bool
+	by    []cardCaller
+}
+
+type cardCaller struct {
+	caller ID
+	at     int
+}
+
+func (s *State) openCards(buf []cardCaller) cardCallers {
+	by := buf[:0]
+	for i := range s.Approvals {
+		if c := &s.Approvals[i]; c.Open() && !c.WaitsForCaller() {
+			by = append(by, cardCaller{caller: c.Caller, at: i})
+		}
+	}
+	slices.SortFunc(by, func(a, b cardCaller) int { return cmp.Compare(a.caller, b.caller) })
+	return cardCallers{known: true, by: by}
+}
+
+func (cards cardCallers) waits(s *State, ag *Agent) bool {
+	if !cards.known {
+		return s.waitsOnCard(ag)
+	}
+	i, ok := slices.BinarySearchFunc(cards.by, ag.PaneID, func(c cardCaller, id ID) int { return cmp.Compare(c.caller, id) })
+	switch {
+	case !ok:
+		return false
+	case i+1 < len(cards.by) && cards.by[i+1].caller == ag.PaneID:
+		return s.waitsOnCard(ag)
+	}
+	return !cardPreparing(&s.Approvals[cards.by[i].at], ag)
 }
 
 func (s *State) waitingCardOf(ag *Agent) (*ApprovalCard, bool) {
@@ -183,11 +231,13 @@ func (s *State) waitingSince(ag *Agent) time.Time {
 	if s.holdAsks(ag) {
 		return ag.Hold.Since
 	}
-	if asks := s.GitAsksOf(ag.PaneID); len(asks) > 0 {
-		return asks[0].At
-	}
-	if c, ok := s.waitingCardOf(ag); ok && !c.Created.IsZero() {
-		return c.Created
+	if c, ok := s.waitingCardOf(ag); ok {
+		if !c.WaitingSince.IsZero() {
+			return c.WaitingSince
+		}
+		if !c.Created.IsZero() {
+			return c.Created
+		}
 	}
 	if ag.Prompting && !ag.ActivityAt.IsZero() {
 		return ag.ActivityAt
@@ -210,14 +260,18 @@ type Need struct {
 	Since      time.Time
 }
 
-func (s *State) needs(ag *Agent) (since time.Time, kind WaitKind, waits, ok bool) {
-	if kind := s.WaitKindOf(ag); kind != WaitNone {
+func (s *State) needsIn(ag *Agent, cards cardCallers) (since time.Time, kind WaitKind, waits, ok bool) {
+	if kind := s.waitKindIn(ag, cards); kind != WaitNone {
 		if kind == WaitHold && !s.holdRepresents(ag) {
 			return time.Time{}, WaitNone, false, false
 		}
 		return s.waitingSince(ag), kind, true, true
 	}
 	switch {
+	case ag.Status == Interrupted && (s.paneEngineWaits(ag.PaneID) || ag.CutByEngine != "" && ag.Resuming):
+		return time.Time{}, WaitNone, false, false
+	case ag.Status == Interrupted && s.remindsOf(RemindInterrupted, ag.ID):
+		return time.Time{}, WaitNone, false, false
 	case ag.TurnStopped && ag.Status != Interrupted:
 		return time.Time{}, WaitNone, false, false
 	case ag.Status == Done && ag.Verdict == VerdictAsks:
@@ -242,9 +296,11 @@ func needsBefore(aWaits, bWaits bool, aSince, bSince time.Time) int {
 
 func (s *State) NeedsYou() []Need {
 	var out []Need
+	var buf [128]cardCaller
+	cards := s.openCards(buf[:])
 	for i := range s.Agents {
 		ag := &s.Agents[i]
-		since, kind, waits, ok := s.needs(ag)
+		since, kind, waits, ok := s.needsIn(ag, cards)
 		if !ok {
 			continue
 		}
@@ -262,7 +318,8 @@ func (s *State) NeedsYou() []Need {
 		out = append(out, Need{Waits: true, For: WaitRead, Since: r.At})
 	}
 	for i := range s.Spaces {
-		for _, w := range s.Spaces[i].Worktrees {
+		for j := range s.Spaces[i].Worktrees {
+			w := &s.Spaces[i].Worktrees[j]
 			if !s.prWaitsAlone(w.ID) {
 				continue
 			}
@@ -278,8 +335,10 @@ func (s *State) NeedsYou() []Need {
 }
 
 func (s *State) NeedsYouCount() (n, waiting int) {
+	var buf [128]cardCaller
+	cards := s.openCards(buf[:])
 	for i := range s.Agents {
-		if _, _, waits, ok := s.needs(&s.Agents[i]); ok {
+		if _, _, waits, ok := s.needsIn(&s.Agents[i], cards); ok {
 			n++
 			if waits {
 				waiting++
@@ -305,8 +364,10 @@ func (s *State) prWaitsAlone(wt ID) bool {
 	if w == nil {
 		return false
 	}
-	for _, tab := range w.Tabs {
-		for _, p := range tab.Panes {
+	for i := range w.Tabs {
+		tab := &w.Tabs[i]
+		for i := range tab.Panes {
+			p := &tab.Panes[i]
 			if p.Kind == PaneAgent && s.agentByPane(p.ID) != nil {
 				return false
 			}

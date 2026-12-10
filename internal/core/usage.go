@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,9 +21,6 @@ const (
 )
 
 type Usage struct {
-	Snapshot    UsageSnapshot               `json:"snapshot,omitzero"`
-	Error       string                      `json:"-"`
-	ErrorAt     time.Time                   `json:"-"`
 	Samples     []UsageSample               `json:"samples,omitempty"`
 	Fired       map[string]UsageFired       `json:"fired,omitempty"`
 	Shares      []UsageShare                `json:"shares,omitempty"`
@@ -43,6 +41,7 @@ type UsageSpend struct {
 	Title      string      `json:"title,omitempty"`
 	Source     UsageSource `json:"source,omitempty"`
 	Program    AgentKind   `json:"program,omitempty"`
+	RemEnv     ID          `json:"remoteEnvironment,omitempty"`
 	Weight     float64     `json:"cost"`
 }
 
@@ -69,6 +68,7 @@ type UsageShare struct {
 	Title      string      `json:"title,omitempty"`
 	Source     UsageSource `json:"source,omitempty"`
 	Program    AgentKind   `json:"program,omitempty"`
+	RemEnv     ID          `json:"remoteEnvironment,omitempty"`
 	Percent    float64     `json:"percent"`
 }
 
@@ -151,13 +151,6 @@ func (a *applier) setUsagePrefs(c SetUsagePrefs) error {
 	st.SoundUsage = strings.TrimSpace(c.SoundPath)
 	a.emit(SettingsChanged{})
 	return nil
-}
-
-type ReportUsage struct{ Snapshot UsageSnapshot }
-
-type UsageFetchFailed struct {
-	Err string
-	At  time.Time
 }
 
 type RefreshUsage struct{}
@@ -257,32 +250,6 @@ func FormatAge(at, now time.Time) string {
 		return fmt.Sprintf("%d h ago", int(d/time.Hour))
 	}
 	return fmt.Sprintf("%d days ago", int(d/(24*time.Hour)))
-}
-
-func (a *applier) reportUsage(c ReportUsage) error {
-	if len(c.Snapshot.Limits) == 0 {
-		return ValidationError{"usage snapshot without limits"}
-	}
-	u := &a.s.Usage
-	prev := u.Snapshot
-	now := c.Snapshot.At
-	terminal := TerminalAccountID(AgentClaude)
-	split := usageSurfaces{rows: c.Snapshot.Breakdown, at: now, came: len(c.Snapshot.Breakdown) > 0}
-	split.week, _ = c.Snapshot.Limit("weekly_all")
-	first := u.firstSplit(terminal, c.Snapshot.Limits, a.s.AccountMeter(terminal).surfaces(), split)
-	if first {
-		u.placeFirstSplit(terminal, c.Snapshot.Limits, split)
-	}
-	u.attribute(a.s, terminal, prev.Limits, c.Snapshot.Limits, split, now)
-	if split.came && !first {
-		u.fitSurfaces(a.s, terminal, c.Snapshot.Limits, split)
-	}
-	a.usageRead(terminal, prev.Limits, c.Snapshot.Limits, split, now)
-	u.Snapshot = c.Snapshot
-	u.Error, u.ErrorAt = "", time.Time{}
-	a.judgeUsage(now)
-	a.emit(UsageChanged{})
-	return nil
 }
 
 func sameCycle(a, b time.Time) bool {
@@ -400,7 +367,7 @@ func pruneSamples(samples []UsageSample, now time.Time) []UsageSample {
 	return out
 }
 
-func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, split usageSurfaces, now time.Time) {
+func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, now time.Time) {
 	s.foldEndedShares(account, prev, cur, now)
 	u.Shares = pruneShares(u.Shares, now)
 	for _, lim := range cur {
@@ -428,14 +395,6 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, split us
 			continue
 		}
 		nobody := UsageSourceElsewhere
-		if targets := split.of(lim); targets != nil {
-			if growth -= u.takeSurfaces(account, lim, targets, growth); growth <= 0 {
-				continue
-			}
-			if !split.came {
-				nobody = UsageSourceUntold
-			}
-		}
 		var total float64
 		for _, sp := range u.Pending {
 			if sp.waitsOn(account, lim) {
@@ -462,7 +421,7 @@ func (u *Usage) attribute(s *State, account ID, prev, cur []UsageLimit, split us
 				title = s.agentTitle(ag)
 			}
 			part := explained * sp.Weight / total
-			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Source: sp.Source, Program: sp.Program, Percent: part})
+			u.addShare(UsageShare{AccountID: account, Limit: key, ResetsAt: lim.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: title, Source: sp.Source, Program: sp.Program, RemEnv: sp.RemEnv, Percent: part})
 			s.agentUsed(account, lim, sp.AgentID, part, had, now)
 		}
 		u.Pending = dropSpend(u.Pending, account, key)
@@ -492,12 +451,16 @@ func (s *State) explainedGrowth(account ID, limitKey string, weight, growth floa
 	return 0
 }
 
-func meterReading(meter, reading []UsageLimit, now time.Time, own bool) []UsageLimit {
+const meterDropMin = 3.0
+
+func meterReading(meter, reading []UsageLimit, now time.Time, own, lowers bool) []UsageLimit {
 	out := make([]UsageLimit, 0, len(meter)+len(reading))
 	for _, r := range reading {
 		m, had := limitOf(meter, r.Key())
 		switch {
 		case !had:
+		case sameCycle(m.ResetsAt, r.ResetsAt) && lowers && m.Percent-r.Percent >= meterDropMin:
+			r.ResetsAt = m.ResetsAt
 		case sameCycle(m.ResetsAt, r.ResetsAt):
 			r.ResetsAt, r.Percent = m.ResetsAt, max(m.Percent, r.Percent)
 		case own && r.ResetsAt.After(now):
@@ -537,12 +500,8 @@ func (u *Usage) fitShares(account ID, limits []UsageLimit) {
 }
 
 func (s *State) fitUsageShares() {
-	terminal := TerminalAccountID(AgentClaude)
-	s.Usage.fitShares(terminal, s.Usage.Snapshot.Limits)
 	for id, m := range s.AccountUsage {
-		if id != terminal {
-			s.Usage.fitShares(id, m.Limits)
-		}
+		s.Usage.fitShares(id, m.Limits)
 	}
 }
 
@@ -610,7 +569,11 @@ func (s *State) spendOf(account ID, ag *Agent, weight float64) UsageSpend {
 	if ag == nil {
 		return UsageSpend{AccountID: account, Source: UsageSourceBento, Weight: weight}
 	}
-	return UsageSpend{AccountID: account, AgentID: ag.ID, WorktreeID: ag.WorktreeID, SpaceID: ag.SpaceID, Title: s.agentTitle(ag), Weight: weight}
+	sp := UsageSpend{AccountID: account, AgentID: ag.ID, WorktreeID: ag.WorktreeID, SpaceID: ag.SpaceID, Title: s.agentTitle(ag), Weight: weight}
+	if _, wt := s.worktree(ag.WorktreeID); wt != nil {
+		sp.RemEnv = wt.RemEnv
+	}
+	return sp
 }
 
 func (u *Usage) addSpend(s *State, add UsageSpend, model string) {
@@ -662,6 +625,48 @@ func (s *State) AgentTitle(id ID) string {
 	return s.agentTitle(ag)
 }
 
+func (s *State) RemEnvTermTitles(remEnv ID, terms []string) (named []string, others int) {
+	for _, term := range terms {
+		title := ""
+		for _, ag := range s.Agents {
+			p := s.pane(ag.PaneID)
+			if p == nil || p.RemEnvTerm != term {
+				continue
+			}
+			if _, wt := s.worktree(ag.WorktreeID); wt != nil && wt.RemEnv == remEnv {
+				title = s.agentTitle(&ag)
+				break
+			}
+		}
+		if title == "" {
+			others++
+			continue
+		}
+		named = append(named, title)
+	}
+	return named, others
+}
+
+func (s *State) RemEnvTermsWorking(remEnv ID, terms []string) []string {
+	var out []string
+	for _, term := range terms {
+		for _, ag := range s.Agents {
+			p := s.pane(ag.PaneID)
+			if p == nil || p.RemEnvTerm != term {
+				continue
+			}
+			if _, wt := s.worktree(ag.WorktreeID); wt == nil || wt.RemEnv != remEnv {
+				continue
+			}
+			if s.AgentStatus(&ag) == Working {
+				out = append(out, term)
+			}
+			break
+		}
+	}
+	return out
+}
+
 func (s *State) agentTitle(ag *Agent) string {
 	if _, _, t := s.tab(ag.TabID); t != nil && t.Title != "" && strings.Trim(t.Title, "0123456789") != "" {
 		return t.Title
@@ -669,16 +674,26 @@ func (s *State) agentTitle(ag *Agent) string {
 	return ag.Name
 }
 
-func (u Usage) Stale(now time.Time) bool {
-	return !u.Snapshot.At.IsZero() && now.Sub(u.Snapshot.At) > UsageStaleAfter
+func (u UsageSnapshot) Stale(now time.Time) bool {
+	return !u.At.IsZero() && now.Sub(u.At) > UsageStaleAfter
 }
 
-func (u Usage) Visible(p UsagePrefs, now time.Time) []UsageLimit {
+func CurrentLimits(limits []UsageLimit, now time.Time) []UsageLimit {
+	out := make([]UsageLimit, 0, len(limits))
+	for _, l := range limits {
+		if l.ResetsAt.IsZero() || now.Before(l.ResetsAt) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func (u UsageSnapshot) Visible(p UsagePrefs, now time.Time) []UsageLimit {
 	var out []UsageLimit
 	var weekly *UsageLimit
-	for _, l := range u.Snapshot.Limits {
-		if !l.ResetsAt.IsZero() && !now.Before(l.ResetsAt) {
-			l.Percent = 0
+	for _, l := range CurrentLimits(u.Limits, now) {
+		if l.Overage() {
+			continue
 		}
 		if !p.Compact {
 			out = append(out, l)
@@ -697,15 +712,15 @@ func (u Usage) Visible(p UsagePrefs, now time.Time) []UsageLimit {
 	return out
 }
 
-func (u Usage) TightestWeekly() (UsageLimit, bool) {
-	return tightestWeekly(u.Snapshot.Limits)
+func (u UsageSnapshot) TightestWeekly() (UsageLimit, bool) {
+	return tightestWeekly(u.Limits)
 }
 
 func tightestWeekly(limits []UsageLimit) (UsageLimit, bool) {
 	var best UsageLimit
 	found := false
 	for _, l := range limits {
-		if l.Kind == "session" {
+		if l.Kind == "session" || l.Overage() {
 			continue
 		}
 		if !found || l.Percent > best.Percent {
@@ -734,30 +749,50 @@ func (sh UsageShare) of(by UsageBy, id ID) bool {
 }
 
 func (u Usage) ShareOf(account ID, lim UsageLimit, by UsageBy, id ID) float64 {
+	sum, _ := u.shareOf(account, lim, by, id, false)
+	return sum
+}
+
+func (u Usage) shareOf(account ID, lim UsageLimit, by UsageBy, id ID, here bool) (float64, []ID) {
 	key := lim.Key()
 	var sum float64
+	var remEnvs []ID
 	for _, sh := range u.Shares {
-		if sh.Limit == key && sh.of(by, id) && sh.Account() == account && sameCycle(sh.ResetsAt, lim.ResetsAt) {
-			sum += sh.Percent
+		if sh.Limit != key || !sh.of(by, id) || sh.Account() != account || !sameCycle(sh.ResetsAt, lim.ResetsAt) {
+			continue
 		}
+		if sh.RemEnv != "" {
+			if here {
+				continue
+			}
+			if !slices.Contains(remEnvs, sh.RemEnv) {
+				remEnvs = append(remEnvs, sh.RemEnv)
+			}
+		}
+		sum += sh.Percent
 	}
-	return sum
+	return sum, remEnvs
 }
 
 type AccountShare struct {
 	AccountID ID
 	Limit     UsageLimit
 	Percent   float64
+	RemEnvs   []ID
 }
 
 func (s *State) WeeklyShare(by UsageBy, id ID, now time.Time) AccountShare {
-	terminal := TerminalAccountID(AgentClaude)
-	best := s.weeklyShareOn(terminal, s.Usage.Snapshot.Limits, by, id, now)
+	return s.weeklyShare(by, id, now, false)
+}
+
+func (s *State) WeeklyShareHere(by UsageBy, id ID, now time.Time) AccountShare {
+	return s.weeklyShare(by, id, now, true)
+}
+
+func (s *State) weeklyShare(by UsageBy, id ID, now time.Time, here bool) AccountShare {
+	var best AccountShare
 	for acct, m := range s.AccountUsage {
-		if acct == terminal {
-			continue
-		}
-		sh := s.weeklyShareOn(acct, m.Limits, by, id, now)
+		sh := s.weeklyShareOn(acct, m.Limits, by, id, now, here)
 		if sh.Percent > best.Percent || (sh.Percent == best.Percent && sh.Percent > 0 && acct < best.AccountID) {
 			best = sh
 		}
@@ -765,12 +800,13 @@ func (s *State) WeeklyShare(by UsageBy, id ID, now time.Time) AccountShare {
 	return best
 }
 
-func (s *State) weeklyShareOn(account ID, limits []UsageLimit, by UsageBy, id ID, now time.Time) AccountShare {
+func (s *State) weeklyShareOn(account ID, limits []UsageLimit, by UsageBy, id ID, now time.Time, here bool) AccountShare {
 	lim, ok := tightestWeekly(limits)
 	if !ok || (!lim.ResetsAt.IsZero() && !now.Before(lim.ResetsAt)) {
 		return AccountShare{}
 	}
-	return AccountShare{AccountID: account, Limit: lim, Percent: s.Usage.ShareOf(account, lim, by, id)}
+	p, remEnvs := s.Usage.shareOf(account, lim, by, id, here)
+	return AccountShare{AccountID: account, Limit: lim, Percent: p, RemEnvs: remEnvs}
 }
 
 func (s *State) WeeklyShares(by UsageBy, id ID, now time.Time) []AccountShare {
@@ -780,17 +816,13 @@ func (s *State) WeeklyShares(by UsageBy, id ID, now time.Time) []AccountShare {
 			if l.Kind == "session" || (!l.ResetsAt.IsZero() && !now.Before(l.ResetsAt)) {
 				continue
 			}
-			if p := s.Usage.ShareOf(account, l, by, id); p > 0 {
-				out = append(out, AccountShare{AccountID: account, Limit: l, Percent: p})
+			if p, remEnvs := s.Usage.shareOf(account, l, by, id, false); p > 0 {
+				out = append(out, AccountShare{AccountID: account, Limit: l, Percent: p, RemEnvs: remEnvs})
 			}
 		}
 	}
-	terminal := TerminalAccountID(AgentClaude)
-	add(terminal, s.Usage.Snapshot.Limits)
 	for acct, m := range s.AccountUsage {
-		if acct != terminal {
-			add(acct, m.Limits)
-		}
+		add(acct, m.Limits)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Percent != out[j].Percent {
@@ -821,10 +853,8 @@ func (u Usage) SharesOf(account ID, lim UsageLimit) []UsageShare {
 	return out
 }
 
-func (SetUsagePrefs) isCommand()    {}
-func (ReportUsage) isCommand()      {}
-func (UsageFetchFailed) isCommand() {}
-func (RefreshUsage) isCommand()     {}
+func (SetUsagePrefs) isCommand() {}
+func (RefreshUsage) isCommand()  {}
 
 func (UsageChanged) isEvent()          {}
 func (UsageRefreshRequested) isEvent() {}

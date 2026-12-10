@@ -110,13 +110,28 @@ func (u *UI) runButton(gtx layout.Context, sp core.Space, wt core.Worktree) layo
 			u.sink.Push(core.Run{WorktreeID: wt.ID})
 		}
 	}
+	var load kit.Load
+	if stopping {
+		load = kit.Load{What: kit.CmpOr(sp.Run, pane.Command) + " is ending", Op: "run/stop", Place: string(wt.RemEnv), Since: stopAt}
+	}
+	said := u.ShortLoad(gtx, "run-stop-wait:"+string(pane.ID), load)
 	if stopping {
 		u.WakeAt(gtx.Now.Add(runStopWait))
-		return v.click.Layout(gtx, kit.Labelled(id+":busy", func(gtx layout.Context) layout.Dimensions {
-			px := gtx.Dp(28)
-			gtx.Constraints = layout.Exact(image.Pt(px, px))
-			return layout.Center.Layout(gtx, u.Loader(theme.TextDim, uiview.LoaderSmall))
-		}))
+		spin := func(gtx layout.Context) layout.Dimensions {
+			return v.click.Layout(gtx, kit.Labelled(id+":busy", func(gtx layout.Context) layout.Dimensions {
+				px := gtx.Dp(28)
+				gtx.Constraints = layout.Exact(image.Pt(px, px))
+				return layout.Center.Layout(gtx, u.Loader(theme.TextDim, uiview.LoaderSmall))
+			}))
+		}
+		if said == "" {
+			return spin(gtx)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(kit.LabelledBox("run-stop-wait:"+said, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, said).Layout)),
+			kit.Hspace(4),
+			layout.Rigid(spin),
+		)
 	}
 	button := func(gtx layout.Context) layout.Dimensions {
 		return u.GlyphButton(gtx, &v.click, id, func(gtx layout.Context, _ color.NRGBA) layout.Dimensions {

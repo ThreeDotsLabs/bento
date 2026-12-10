@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"time"
 
@@ -21,17 +20,21 @@ const (
 )
 
 type freshEntry struct {
-	f      core.Freshness
-	readAt time.Time
-	busy   bool
-	space  core.ID
-	again  bool
-	due    bool
+	f        core.Freshness
+	readAt   time.Time
+	busy     bool
+	space    core.ID
+	again    bool
+	due      bool
+	checkKey string
+	place    string
+	missed   bool
 }
 
 type freshSpace struct {
 	tried, fetchedAt  time.Time
 	fetchErr          string
+	fetchLine         string
 	local             string
 	busy              bool
 	again, againFetch bool
@@ -44,6 +47,18 @@ type freshCache struct {
 	mu      sync.Mutex
 	byWT    map[core.ID]*freshEntry
 	bySpace map[core.ID]*freshSpace
+	reading int
+}
+
+func (c *freshCache) setBusy(e *freshEntry, busy bool) {
+	if e.busy != busy {
+		if busy {
+			c.reading++
+		} else {
+			c.reading--
+		}
+	}
+	e.busy = busy
 }
 
 func (c *freshCache) wt(id core.ID) *freshEntry {
@@ -76,9 +91,19 @@ func (a *App) Freshness(wt core.ID) (core.Freshness, bool) {
 	}
 	a.fresh.mu.Lock()
 	e := a.fresh.wt(wt)
-	f, start := e.f, !e.f.Known && !e.busy
+	f, start := e.f, !e.f.Known && !e.busy && !e.missed
+	if start && a.fresh.reading > 0 && wt != a.State.ActiveWorktreeID {
+		e.due, start = true, false
+	}
+	if e.place != "" {
+		f.StackWhy = a.stackWhyKnown(e.place)
+	}
 	if e.space != "" {
-		f.Local = a.fresh.space(e.space).local
+		s := a.fresh.space(e.space)
+		f.Local = s.local
+		if f.Known {
+			f.FetchedAt, f.FetchErr, f.FetchLine = s.fetchedAt, s.fetchErr, s.fetchLine
+		}
 	}
 	a.fresh.mu.Unlock()
 	if start {
@@ -95,6 +120,13 @@ func (a *App) readFreshness(wtID core.ID) {
 	if !ok {
 		return
 	}
+	if a.State.RemEnvUnreached(wt) && !a.State.RemEnvGone(wt) {
+		a.fresh.mu.Lock()
+		e := a.fresh.wt(wtID)
+		e.readAt, e.due, e.missed = a.now(), false, true
+		a.fresh.mu.Unlock()
+		return
+	}
 	a.fresh.mu.Lock()
 	e := a.fresh.wt(wtID)
 	if e.busy {
@@ -102,57 +134,62 @@ func (a *App) readFreshness(wtID core.ID) {
 		a.fresh.mu.Unlock()
 		return
 	}
-	e.busy, e.due, e.space = true, false, sp.ID
+	a.fresh.setBusy(e, true)
+	e.due, e.space = false, sp.ID
+	e.place = a.State.MachineName(wt.RemEnv)
 	s := a.fresh.space(sp.ID)
 	merged := s.merged
 	fetchedAt, fetchErr := s.fetchedAt, s.fetchErr
+	keptKey, kept := e.checkKey, e.f.Check
 	a.fresh.mu.Unlock()
 	dir := expandHome(a.Files, wt.Path)
-	chosen := wt.PR.Branch.Base
+	place := a.State.MachineName(wt.RemEnv)
+	sync, onRemEnv := a.remEnvMainSyncOf(expandHome(a.Files, sp.Path), wt)
 	a.background(func() {
-		base := chosen
-		if base == "" {
-			base = worktree.DefaultBranch(a.gitAt(dir))
-			a.defaults.keep(sp.ID, base)
-		}
-		ctx, r := context.Background(), a.gitAt(dir)
-		branch := wt.Branch
-		h, err := r.Head(ctx)
-		if err == nil && h.Branch != "" {
-			branch = h.Branch
-		}
-		pr, hasPR := merged[branch]
-		f := core.Freshness{Known: true, Base: base, IsBase: branch == base, FetchedAt: fetchedAt, FetchErr: fetchErr}
-		var g gitdiff.Freshness
-		if err == nil {
-			g, err = gitdiff.ReadFreshness(ctx, r, h.Oid, branch, base, pushTarget(wt, branch))
-		}
-		if err != nil {
-			f.Err = err.Error()
-		} else {
-			f.Ref = shortRef(g.Main)
-			f.Ahead, f.Behind, f.Contained, f.OwnCommits = g.Ahead, g.Behind, g.Contained, g.OwnCommits
-			f.Pushed, f.PushedHead, f.PushedAhead, f.PushedAt = g.Pushed, g.PushedHead, g.PushedAhead, g.PushedAt
-			if g.Behind > 0 {
-				if commits, err := gitdiff.Log(ctx, r, g.Head, g.Main); err == nil && len(commits) > 0 {
-					f.OldestMissing = commits[len(commits)-1].When
-				}
-			}
-			if hasPR && !f.IsBase {
-				f.PR = &core.MergedPR{Number: pr.Number, Title: pr.Title, MergedAt: pr.MergedAt, By: pr.MergedBy, URL: pr.URL,
-					HeadMatches: pr.HeadOID != "" && (g.Head == pr.HeadOID || slices.Contains(pr.Commits, g.Head) || gitdiff.IsAncestor(ctx, r, g.Head, pr.HeadOID))}
+		ctx := context.Background()
+		if onRemEnv {
+			if err := a.syncRemEnvMain(ctx, sync); err != nil {
+				a.logHostMain(wt, err)
 			}
 		}
-		head := g.Head
+		a.finishStacks(ctx, sp.ID, wt, dir)
+		a.offerOwnOpen(ctx, wt, dir)
+		a.offerMainCut(ctx, wt, dir)
+		st := a.readStanding(ctx, sp.ID, wt, dir, wt.PR.Branch.Base, merged, fetchedAt, fetchErr)
+		a.readUncommitted(ctx, dir, &st)
+		st.f.StackWhy = a.stackWhyKnown(place)
+		f, err, branch, head := st.f, st.err, st.branch, st.head
+		key, checking := "", false
+		if err == nil && checkDue(f) {
+			key = checkKey(st)
+			if key == keptKey && kept != nil && kept.Verdict != core.PullChecking && kept.Verdict != core.PullFailed {
+				f.Check = kept
+			} else {
+				f.Check, checking = &core.PullCheck{Verdict: core.PullChecking}, true
+			}
+		}
 		a.post(func() {
+			missed := err != nil && a.rowsMissed(wtID, err)
 			a.fresh.mu.Lock()
 			e := a.fresh.wt(wtID)
-			e.f, e.readAt, e.busy = f, a.now(), false
-			again := e.again
-			e.again = false
+			if missed {
+				f = e.f
+			}
+			e.f, e.readAt, e.missed = f, a.now(), missed
+			if !checking {
+				e.checkKey = key
+			}
+			again := false
+			if !checking {
+				a.fresh.setBusy(e, false)
+				again, e.again = e.again, false
+			}
 			a.fresh.mu.Unlock()
 			if err == nil {
 				a.checkShipStale(a.now(), wtID, head, f.PushedHead)
+			}
+			if err == nil && f.Landing != nil && f.Landing.Arrive == 0 {
+				a.landedAway(a.now(), wtID)
 			}
 			if f.State() == core.FreshMerged && f.PR != nil && !f.PR.MergedAt.IsZero() {
 				a.apply(a.now(), core.PRSettled{WorktreeID: wtID, At: f.PR.MergedAt})
@@ -164,6 +201,22 @@ func (a *App) readFreshness(wtID core.ID) {
 				a.apply(a.now(), core.SetWorktreeBranch{ID: wtID, Branch: branch})
 				a.fetchMain(sp.ID, false)
 			}
+			if again {
+				a.readFreshness(wtID)
+			}
+		})
+		if !checking {
+			return
+		}
+		check := a.checkUpdate(ctx, dir, st)
+		a.post(func() {
+			a.fresh.mu.Lock()
+			e := a.fresh.wt(wtID)
+			e.f.Check, e.checkKey = check, key
+			a.fresh.setBusy(e, false)
+			again := e.again
+			e.again = false
+			a.fresh.mu.Unlock()
 			if again {
 				a.readFreshness(wtID)
 			}
@@ -228,7 +281,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 		branches = append(branches, wt.Branch)
 	}
 	a.background(func() {
-		var fetchErr, local string
+		var fetchErr, fetchSaid, local string
 		var got fetchOutcome
 		fetched := false
 		if fetch {
@@ -239,7 +292,10 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			got.ref = target.String()
 			before, _ := r.Resolve(ctx, git.Ref(target.Ref()))
 			if err := gitdiff.FetchBranch(ctx, r, target); err != nil {
-				fetchErr, local = err.Error(), originLocal(ctx, r, branch, err)
+				fetchErr, local = gitSentence("Could not fetch "+got.ref, "", err), originLocal(ctx, r, branch, err)
+				if local != noRemote {
+					fetchSaid = fetchLine(err)
+				}
 				got.err = err
 			} else {
 				fetched = true
@@ -255,7 +311,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 		if token != "" {
 			if repo, err := a.repoOf(root); err == nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				merged, err = a.hostClient(repo, token).MergedPRs(ctx, repo, branches)
+				merged, err = a.remEnvClient(repo, token).MergedPRs(ctx, repo, branches)
 				cancel()
 				mergedOK = err == nil
 			}
@@ -265,7 +321,7 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			s := a.fresh.space(spaceID)
 			s.busy = false
 			if fetch {
-				s.fetchErr, s.local = fetchErr, local
+				s.fetchErr, s.fetchLine, s.local = fetchErr, fetchSaid, local
 				if fetched {
 					s.fetchedAt = a.now()
 				}
@@ -368,8 +424,9 @@ func (a *App) fetchTold(id, spaceID core.ID, got fetchOutcome) {
 	switch {
 	case got.err != nil:
 		step.State = core.StepFailed
-		done.Title, done.Body, done.Retry = "Could not fetch "+got.ref, lastGitLine(got.err.Error()), core.FetchMain{SpaceID: spaceID}
-		done.Progress = &core.NoticeProgress{Output: got.err.Error()}
+		gitFailed(&done, "Could not fetch "+got.ref, "", got.err)
+		done.Retry = core.FetchMain{SpaceID: spaceID}
+		done.Progress = &core.NoticeProgress{Output: keptOutput(got.err)}
 	default:
 		done.Title, done.Info, done.Until = "Fetched "+got.ref, true, now.Add(DoneNoticeFor)
 		done.Progress = &core.NoticeProgress{}
@@ -471,7 +528,7 @@ func (a *App) nextFreshnessWake() (time.Time, bool) {
 				reading = true
 				continue
 			}
-			if !e.f.Known {
+			if !e.f.Known && !e.due {
 				continue
 			}
 			if w := e.readAt.Add(FreshRead); !stale || w.Before(read) {
@@ -487,7 +544,12 @@ func (a *App) nextFreshnessWake() (time.Time, bool) {
 
 func (a *App) updateFromMain(now time.Time, wtID core.ID, how core.UpdateHow, background bool) {
 	if !background {
-		a.runUpdate(now, wtID, how)
+		switch how {
+		case core.UpdatePullBranch, core.UpdateMergeIntoBase:
+			a.runUpdate(now, wtID, how)
+		default:
+			a.autoUpdate(now, wtID)
+		}
 		return
 	}
 	_, wt, ok := a.worktreeOf(wtID)
@@ -497,6 +559,14 @@ func (a *App) updateFromMain(now time.Time, wtID core.ID, how core.UpdateHow, ba
 	a.fresh.mu.Lock()
 	f := a.fresh.wt(wtID).f
 	a.fresh.mu.Unlock()
+	if how == core.UpdateAuto {
+		if f.Open != "" || core.UpdateRowOf(core.UpdateRowIn{Fresh: f, Branch: wt.Branch}).Act == core.UpdateActAgent {
+			return
+		}
+		if how = f.UpdateDue(); how == "" || how == core.UpdateRebase && len(f.Uncommitted) > 0 {
+			return
+		}
+	}
 	base := f.Base
 	if base == "" {
 		base = a.Worktrees.DefaultBranch(expandHome(a.Files, wt.Path))
@@ -505,22 +575,33 @@ func (a *App) updateFromMain(now time.Time, wtID core.ID, how core.UpdateHow, ba
 	if ref == "" {
 		ref = "origin/" + base
 	}
-	var cmd string
+	u := typedUpdate{dir: expandHome(a.Files, wt.Path), ref: ref, wt: wtID, retry: core.UpdateFromMain{WorktreeID: wtID, How: how, Background: true}}
+	origin := gitdiff.Origin(base)
 	switch how {
 	case core.UpdateRebase:
-		cmd = "git rebase " + shellQuoteApp(ref)
+		u.how = git.Rebase
+		if f.IsBase {
+			u.ref, u.fetch, u.forkPoint = origin.String(), &origin, true
+		}
 	case core.UpdateMerge:
-		cmd = "git merge --no-edit " + shellQuoteApp(ref)
+		u.how = git.MergeCommit
+	case core.UpdateFastForward:
+		u.how = git.MergeFastForward
 	case core.UpdatePull:
-		cmd = "git pull --ff-only origin " + shellQuoteApp(base)
+		u.how, u.ref, u.fetch = git.MergeFastForward, origin.String(), &origin
 	default:
 		return
 	}
 	reread := func(time.Time) { a.readFreshness(wtID) }
-	a.openTaskTab(now, core.NewTab{WorktreeID: wtID, Kind: core.PaneTask, Title: cmd, Command: cmd, Background: true}, func(now time.Time, closeTab func()) {
+	a.lookThenType(u, func(now time.Time, title, cmd string) {
+		a.openTaskTab(now, core.NewTab{WorktreeID: wtID, Kind: core.PaneTask, Title: title, Command: cmd, Background: true}, func(now time.Time, closeTab func()) {
+			reread(now)
+			closeTab()
+		}, reread)
+	}, func(now time.Time, err error) {
+		a.apply(now, core.AddNotice{Notice: a.typedRefusedNotice(wtID, u, err)})
 		reread(now)
-		closeTab()
-	}, reread)
+	})
 }
 
 func (a *App) freshnessSettingsChanged() {

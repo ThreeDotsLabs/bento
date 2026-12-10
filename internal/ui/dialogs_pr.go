@@ -354,11 +354,17 @@ func (u *UI) loginBody(gtx layout.Context) layout.Dimensions {
 				v := uiview.SignInView{Words: "Waiting for GitHub · " + st.Device.VerificationURI, Ink: theme.TextDim, Loading: true}
 				return u.SignInState(gtx, "github-login:waiting", v)
 			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.LoadLine(gtx, "github-login:wait", kit.Load{What: "GitHub is waiting for the code " + st.Device.UserCode + " at " + st.Device.VerificationURI})
+			}),
 		)
 	case st.Err != "":
 		children = append(children, layout.Rigid(u.Area("github-login:error", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, st.Err).Layout)))
 	default:
-		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Asking GitHub for a code…").Layout))
+		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Asking GitHub for a code…").Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.LoadLine(gtx, "github-login:code-wait", kit.Load{What: "GitHub is making a sign-in code", Op: "github/device-code"})
+			}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }

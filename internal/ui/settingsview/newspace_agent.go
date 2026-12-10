@@ -156,6 +156,7 @@ func (u *SettingsView) setDraftAgent(f *AgentForm, command string) {
 func (u *SettingsView) draftAgentRow(d SettingsDialog, st newSpaceAgentState) (control, line layout.Widget) {
 	dr, f, s := d.Draft(), d.Agent(), u.State()
 	control = func(gtx layout.Context) layout.Dimensions {
+		dr.agentMenu.Corner = lookFieldRadius
 		dr.agentMenu.Area.Activation = pointer.ButtonPrimary
 		dr.agentMenu.Area.AbsolutePosition = true
 		dr.agentMenu.Width = 320

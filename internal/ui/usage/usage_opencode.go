@@ -19,6 +19,9 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 		}
 	}
 	sandboxed := u.State().RunsSandboxed(ag.PaneID)
+	_, wt, _, _ := u.State().Pane(ag.PaneID)
+	onRemEnv := wt.RemEnv != ""
+	sandboxed = sandboxed || onRemEnv
 	var rows []AccountRow
 	for _, p := range order {
 		cur, _, hasCur := u.State().ProviderAccountFor(ag.PaneID, p)
@@ -40,10 +43,10 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 			switch {
 			case r.Current:
 				r.Off = true
-			case hasCur:
+			case hasCur && !onRemEnv:
 				r.Hint = "Move here · next request"
 			default:
-				r.Hint, r.Restart = "Restart here · conversation resumes", true
+				r.Hint, r.Restart = "Move here · its conversation resumes", true
 			}
 			if !r.Current && u.accountSpent(a) {
 				r.note, r.noteInk = u.spentNote(a), theme.Danger
@@ -55,10 +58,13 @@ func (u *Usage) opencodeAccountRows(ag core.Agent) []AccountRow {
 		if sandboxed {
 			own.Current, own.Off, own.tag = false, true, "on the Mac only"
 			own.note = "in a sandbox, bento's accounts"
+			if onRemEnv {
+				own.note = "on a remote environment, bento's accounts"
+			}
 		} else if own.Current {
 			own.Off = true
 		} else {
-			own.Hint, own.Restart = "Restart here · conversation resumes", true
+			own.Hint, own.Restart = "Move here · its conversation resumes", true
 		}
 		add(own)
 	}

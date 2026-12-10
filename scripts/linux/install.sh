@@ -52,7 +52,6 @@ need() {
 }
 need git "spaces and worktrees"
 need claude "Claude Code, the agent bento runs (or codex)"
-need bwrap "the Linux sandbox (bubblewrap)"
 need docker "Docker sandboxes (or podman)"
 need secret-tool "keeping accounts' tokens in your keyring (libsecret-tools)"
 need notify-send "notifications (libnotify)"

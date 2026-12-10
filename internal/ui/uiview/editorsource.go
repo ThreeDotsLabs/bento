@@ -17,6 +17,10 @@ type EditorSource interface {
 	HeadText(wt core.ID, path string) (text string, ok bool)
 }
 
+type LanguageSource interface {
+	SpaceLanguages(wt core.ID) (order []string, ok bool)
+}
+
 type IgnoredSource interface {
 	IgnoredFiles(wt core.ID) []string
 	LoadIgnoredDir(wt core.ID, dir string)

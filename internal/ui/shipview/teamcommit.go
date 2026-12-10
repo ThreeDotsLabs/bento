@@ -91,7 +91,7 @@ func teamCommitLine(it core.ApprovalItem) string {
 }
 
 func ownEditsWords(d *TeamDiff) string {
-	return "Take in your own changes to " + core.TeamFile + " (+" + uiview.Itoa(d.ownAdded) + " −" + uiview.Itoa(d.ownRemoved) + ")"
+	return "Take in your own changes to " + core.TeamFile + " (+" + Thousands(d.ownAdded) + " −" + Thousands(d.ownRemoved) + ")"
 }
 
 func teamLeftOutWords(it core.ApprovalItem) string {
@@ -109,7 +109,7 @@ func (u *ShipView) teamOwnWords(card core.ApprovalCard, it core.ApprovalItem, d 
 	if !it.Step.Team.OwnEdits() || len(card.TeamChanges(it)) == 0 {
 		return "", ""
 	}
-	n := "+" + uiview.Itoa(d.ownAdded) + " −" + uiview.Itoa(d.ownRemoved)
+	n := "+" + Thousands(d.ownAdded) + " −" + Thousands(d.ownRemoved)
 	if it.Param(core.ParamYours) == "true" {
 		return "Your own changes in " + core.TeamFile + " (" + n + ") go in this commit", "Leave Them Out"
 	}
@@ -157,12 +157,10 @@ func (u *ShipView) TeamCommitOnCard(gtx layout.Context, card core.ApprovalCard, 
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				ic, c := u.Icons().Checked, theme.Accent
-				if it.Off {
-					ic, c = u.Icons().Unchecked, theme.TextFaint
-				}
 				return r.Tick.Layout(gtx, kit.Labelled(x.SecID("tick", ""), func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, ic, 16, c)
+					return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+					})
 				}))
 			}),
 			kit.Hspace(8),
@@ -274,9 +272,9 @@ func (u *ShipView) diffStat(gtx layout.Context, what string, added, removed int)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, what).Layout),
 		kit.Hspace(6),
-		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.PROpen, "+"+uiview.Itoa(added)).Layout),
+		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.PROpen, "+"+Thousands(added)).Layout),
 		kit.Hspace(4),
-		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+uiview.Itoa(removed)).Layout),
+		layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+Thousands(removed)).Layout),
 	)
 }
 
@@ -306,9 +304,13 @@ func teamCommitDoneWords(it core.ApprovalItem) string {
 	return "committed as " + sha + " on " + kit.CmpOr(it.Step.Team.Branch, "its branch") + " · not pushed"
 }
 
-func (u *ShipView) TeamOutputLink(gtx layout.Context, it core.ApprovalItem, r *uiview.ApprovalRow, id, output string) layout.Dimensions {
+func (u *ShipView) RowOutputLink(gtx layout.Context, it core.ApprovalItem, r *uiview.ApprovalRow, id, output string) layout.Dimensions {
 	if r.Team.OpenOutput.Clicked(gtx) {
-		u.Sink().Push(core.OpenOutputTab{WorktreeID: it.Step.Worktree, Name: "Commit in " + it.Step.Team.SpaceName, Text: output})
+		open := core.OpenOutputTab{Name: it.Title, Text: output}
+		if it.TeamCommit() {
+			open.WorktreeID, open.Name = it.Step.Worktree, "Commit in "+it.Step.Team.SpaceName
+		}
+		u.Sink().Push(open)
 	}
 	return u.LinkSized(gtx, &r.Team.OpenOutput, id+":open-output", "Open Output in a Tab", theme.TextSizeSmall)
 }
@@ -342,7 +344,7 @@ func (u *ShipView) ProposalCommitPage(gtx layout.Context, card core.ApprovalCard
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(filesW, size.Y))
-			kit.FillRect(gtx, gtx.Constraints.Max, theme.Surface)
+			kit.FillRect(gtx, gtx.Constraints.Max, kit.PaneColumnFill())
 			return u.Area("proposal-commit:files", func(gtx layout.Context) layout.Dimensions {
 				return u.commitPageFiles(gtx, card, it, d)
 			})(gtx)
@@ -408,7 +410,9 @@ func (u *ShipView) commitPageFiles(gtx layout.Context, card core.ApprovalCard, i
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, u.Icons().Checked, 15, theme.TextDim)
+					return layout.UniformInset(0.5).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.CheckFace(gtx, u.Icons().Tick, true, false, true)
+					})
 				}),
 				kit.Hspace(6),
 				layout.Flexed(1, u.Area("proposal-commit:file", u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, core.TeamFile).Layout)),

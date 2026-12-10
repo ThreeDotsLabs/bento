@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const whyQuery = `query($ids:[ID!]!){nodes(ids:$ids){... on CheckRun{id title
@@ -36,7 +37,7 @@ func whyFailed(title string, steps []whyStep, notes []whyAnnotation) string {
 		if a.Level != "FAILURE" {
 			continue
 		}
-		line := firstLine(a.Message)
+		line := said.Why(a.Message)
 		if line == "" || exitCode.MatchString(line) {
 			continue
 		}
@@ -44,18 +45,10 @@ func whyFailed(title string, steps []whyStep, notes []whyAnnotation) string {
 		break
 	}
 	if len(parts) == 0 {
-		return firstLine(title)
+		title, _, _ = strings.Cut(strings.TrimSpace(title), "\n")
+		return strings.TrimSpace(title)
 	}
 	return strings.Join(parts, " · ")
-}
-
-func firstLine(s string) string {
-	for _, l := range strings.Split(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
-	}
-	return ""
 }
 
 func (c *Client) failureReasons(ctx context.Context, ids []string) (map[string]string, error) {

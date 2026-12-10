@@ -1,18 +1,15 @@
 package core
 
 import (
-	"maps"
 	"strings"
 	"time"
 )
 
 type UsageSplit struct {
-	Start, End     time.Time
-	First          time.Time
-	Before         float64
-	BeforeSurfaces map[UsageSource]float64
-	SplitAt        time.Time
-	Hours          []UsageSplitHour
+	Start, End time.Time
+	First      time.Time
+	Before     float64
+	Hours      []UsageSplitHour
 }
 
 type UsageSplitHour struct {
@@ -41,9 +38,7 @@ func SplitUsageWeek(rows []UsageRecordRow, limitKey string, end time.Time) Usage
 	out := UsageSplit{Start: end.Add(-usageWeek), End: end}
 	first := UsageHourOf(out.Start)
 	var pending []splitWaiting
-	var surfaces splitSurfaces
 	last, read := 0.0, false
-	unexplained := 0.0
 	for i := 0; i < len(rows); {
 		hour := rows[i].When()
 		j := i
@@ -56,7 +51,6 @@ func SplitUsageWeek(rows []UsageRecordRow, limitKey string, end time.Time) Usage
 		}
 		reading, has := 0.0, false
 		nobody := UsageSource("")
-		var split map[string]float64
 		for _, r := range rows[i:j] {
 			switch {
 			case r.Kind == UsageAgentRow && r.Units > 0 && lim.DrawnOnBy(r.Model):
@@ -75,13 +69,10 @@ func SplitUsageWeek(rows []UsageRecordRow, limitKey string, end time.Time) Usage
 				if !found {
 					pending = append(pending, splitWaiting{part: p, units: r.Units})
 				}
-			case r.Kind == UsageReadingRow && r.LimitKey == limitKey && absDuration(r.ResetsAt.Sub(end)) <= usageSplitSlack:
-				reading, has, split = r.Percent, true, nil
+			case r.Kind == UsageReadingRow && sameLimitKey(r.LimitKey, limitKey) && absDuration(r.ResetsAt.Sub(end)) <= usageSplitSlack:
+				reading, has = r.Percent, true
 				if r.Sources {
 					nobody = UsageSourceElsewhere
-				}
-				if lim.Kind == "weekly_all" {
-					split = r.Surfaces
 				}
 			}
 		}
@@ -94,13 +85,6 @@ func SplitUsageWeek(rows []UsageRecordRow, limitKey string, end time.Time) Usage
 		if late {
 			out.First, out.Before = hour, reading
 			pending = pending[:0]
-			unexplained += reading
-		}
-		if targets := surfaceTargets(split); targets != nil {
-			if surfaces.read(targets, !read && !late, unexplained) && late {
-				out.BeforeSurfaces = maps.Clone(surfaces.given)
-			}
-			out.SplitAt = hour
 		}
 		growth, grew := 0.0, false
 		switch {
@@ -112,75 +96,13 @@ func SplitUsageWeek(rows []UsageRecordRow, limitKey string, end time.Time) Usage
 			growth, grew = reading-last, true
 		}
 		if grew {
-			var rest float64
-			h.Parts, rest = surfaces.take(growth)
-			if rest > 0 || len(h.Parts) == 0 {
-				h.Parts = append(h.Parts, splitGrowth(rest, pending, nobody)...)
-				pending = pending[:0]
-			}
-			for _, p := range h.Parts {
-				if p.Legacy() || p.Agent == "" && p.Source == UsageSourceElsewhere {
-					unexplained += p.Percent
-				}
-			}
+			h.Parts = splitGrowth(growth, pending, nobody)
+			pending = pending[:0]
 		}
 		last, read = max(last, reading), true
 		out.Hours = append(out.Hours, h)
 	}
 	return out
-}
-
-type splitSurfaces struct {
-	targets, given map[UsageSource]float64
-	seen           bool
-}
-
-func (ss *splitSurfaces) read(targets map[UsageSource]float64, fromStart bool, unexplained float64) bool {
-	ss.targets = targets
-	if ss.seen {
-		return false
-	}
-	ss.seen = true
-	ss.given = map[UsageSource]float64{}
-	if fromStart {
-		return true
-	}
-	var sum float64
-	for _, p := range targets {
-		sum += p
-	}
-	fit := 1.0
-	if sum > unexplained {
-		fit = unexplained / sum
-	}
-	for src, p := range targets {
-		if p > 0 {
-			ss.given[src] = p * fit
-		}
-	}
-	return true
-}
-
-func (ss *splitSurfaces) take(growth float64) ([]UsageSplitPart, float64) {
-	want := make([]float64, len(surfaceSources))
-	var total float64
-	for i, src := range surfaceSources {
-		want[i] = max(ss.targets[src]-ss.given[src], 0)
-		total += want[i]
-	}
-	if total <= 0 || growth <= 0 {
-		return nil, growth
-	}
-	take := min(growth, total)
-	var parts []UsageSplitPart
-	for i, src := range surfaceSources {
-		if want[i] > 0 {
-			p := take * want[i] / total
-			ss.given[src] += p
-			parts = append(parts, UsageSplitPart{Source: src, Percent: p})
-		}
-	}
-	return parts, growth - take
 }
 
 type splitWaiting struct {

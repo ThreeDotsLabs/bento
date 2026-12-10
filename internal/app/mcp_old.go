@@ -52,7 +52,7 @@ func (a *App) RemoveMCPOldSignIn(key string) {
 		}
 		a.post(func() {
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The old sign-in wasn't removed", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "The old sign-in wasn't removed", Body: secretWords(err)}})
 			}
 			a.RefreshMCPOldSignIns()
 		})

@@ -9,13 +9,14 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type PermsReview struct {
 	Name, Hash string
-	Scope      widget.Enum
+	Scope      kit.RadioGroup
 	Task       core.ID
 	TaskBtn    widget.Clickable
 	TaskMenu   menus.Menu

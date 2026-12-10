@@ -12,10 +12,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -195,7 +198,7 @@ func (a *App) checkFolder(ctx context.Context, raw json.RawMessage) (any, error)
 	for k, v := range spacesettings.TeamValues(team) {
 		out.TeamSettings[k] = v
 		if row, ok := spacesettings.Find(k); ok && row.Script() {
-			out.Scripts = append(out.Scripts, k+": "+v+" (asks the first time it would run on the Mac)")
+			out.Scripts = append(out.Scripts, k+": "+v+oswords.Say(" (asks the first time it would run on the Mac)"))
 		}
 	}
 	slices.Sort(out.Scripts)
@@ -247,7 +250,7 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 	case !ok:
 		return nil, fmt.Errorf("runs is one of %s, not %q", strings.Join(concierge.RunsWords, ", "), args.Runs)
 	case !sandbox.OnThisOS(runsType):
-		return nil, errors.New(sandbox.MacOnlyWords + ": this computer runs " + sandbox.OSName() + "; use on_your_mac, docker or private_vm")
+		return nil, macSandboxOffThisOS()
 	case why == "":
 		return nil, errors.New("why is required: the user's words, shown on the card")
 	}
@@ -281,13 +284,13 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 		r, err := a.Worktrees.Inspect(dir)
 		switch {
 		case errors.Is(err, worktree.ErrMissing):
-			return nil, folderMissing(typed)
+			r = worktree.Repo{Root: dir}
 		case errors.Is(err, worktree.ErrNotFolder):
 			return nil, folderIsFile(typed)
 		case err != nil:
 			return nil, err
 		}
-		f = core.NewSpaceFacts{Folder: dir, Root: r.Root, Branch: r.Branch, Git: r.Git}
+		f = core.NewSpaceFacts{Folder: dir, Root: r.Root, Branch: r.Branch, Git: r.Git, Create: errors.Is(err, worktree.ErrMissing)}
 	}
 	if runsType != core.SandboxNone {
 		det := seen.det
@@ -295,7 +298,7 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 			det = a.sandboxDetect()(ctx)
 		}
 		if !det.Runs(runsType, seen.settings.Engine) {
-			return nil, fmt.Errorf("%s doesn't run on this Mac now: the user starts it (Settings › Sandboxing), or propose another runs", runsType.Name())
+			return nil, analytics.NewFailure(runsType.Name()+" doesn't run on this Mac now: the user starts it (Settings › Sandboxing), or propose another runs", func(u *reportpb.Usage) { u.ToolFailures.SandboxNotRunning++ })
 		}
 		st := seen.settings
 		st.DefaultType = runsType
@@ -311,6 +314,10 @@ func (a *App) proposeSpace(ctx context.Context, caller concierge.Caller, t conci
 		return nil, refused
 	}
 	return out, nil
+}
+
+func macSandboxOffThisOS() error {
+	return analytics.NewFailure(sandbox.MacOnlyWords+": this computer runs "+sandbox.OSName()+"; use on_your_mac, docker or private_vm", func(u *reportpb.Usage) { u.ToolFailures.SandboxNotOnThisSystem++ })
 }
 
 func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.Tool, args spaceArgs, typed, dir string, link bool, dest, repo string, f core.NewSpaceFacts) (any, error) {
@@ -367,6 +374,9 @@ func (a *App) stageNewSpace(now time.Time, caller concierge.Caller, t concierge.
 		p[core.UseParamPick], p[core.UseParamRepo], p[core.UseParamURL], p[core.UseParamPath], p[core.UseParamName] = "clone", repo, typed, dest, name
 	} else {
 		p[core.UseParamPick], p[core.UseParamPath], p[core.UseParamName], p[useParamNameFor] = "folder:"+typed, typed, name, typed
+		if f.Create {
+			p[core.UseParamCreate] = typed
+		}
 	}
 	row, err := a.useRow(p)
 	if err != nil {
@@ -513,7 +523,14 @@ func (a *App) executeProposedSpace(now time.Time, it core.ApprovalItem, done row
 	}
 	dir := filepath.Clean(expandPath(a.Files, pick.Folder))
 	by := a.changeByNow()
+	f, _ := it.NewSpaceFactsOf(dir)
 	a.background(func() {
+		if f.Create {
+			if err := a.Files.MkdirAll(dir, 0o755); err != nil {
+				a.post(func() { done.onErr(fmt.Errorf("couldn't create %s: %w", pick.Folder, err)) })
+				return
+			}
+		}
 		_, err := a.Worktrees.Inspect(dir)
 		a.post(func() {
 			switch {

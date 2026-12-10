@@ -46,8 +46,30 @@ type GPU interface {
 	Frame(frame *op.Ops, target RenderTarget, viewport image.Point) error
 }
 
+// FrameTimes are the parts of a GPU's last Frame (bento): collecting the
+// frame's ops, waiting in BeginFrame for the frame before to finish on
+// the GPU, and the rest up to the commit. GPU is how long the frame
+// before ran on the GPU, where the device says (Metal), else 0. Paths
+// is how many clip paths the frame stenciled, Intersections how many of
+// its draws were clipped by two paths or more, each one more texture and
+// pass: what the frame's encoding costs grows with them.
+type FrameTimes struct {
+	Collect, Wait, Encode, GPU time.Duration
+	Paths, Intersections       int
+	// KeptHits are the paths drawn from a stencil kept from an earlier
+	// frame, KeptMisses those stenciled on a kept page this frame, and
+	// KeptPages the pages in use (bento, Kept stencils).
+	KeptHits, KeptMisses, KeptPages int
+}
+
+// Timed is a GPU that tells the parts of its last Frame (bento).
+type Timed interface {
+	Times() FrameTimes
+}
+
 type gpu struct {
 	cache *textureCache
+	times FrameTimes
 
 	profile                                string
 	timers                                 *timers
@@ -66,13 +88,15 @@ type renderer struct {
 	intersections packer
 	layers        packer
 	layerFBOs     fboSet
+	// kept are the stencils kept between frames (bento).
+	kept keptStencils
 }
 
 type drawOps struct {
-	reader       ops.Reader
+	reader ops.Reader
 	// states are the frame's saved transforms (bento: by their Ops and
 	// id, BENTO.md, Saved states).
-	states map[ops.StateKey]f32.Affine2D
+	states       map[ops.StateKey]f32.Affine2D
 	transStack   []f32.Affine2D
 	layers       []opacityLayer
 	opacityStack []int
@@ -415,9 +439,16 @@ func (g *gpu) Release() {
 }
 
 func (g *gpu) Frame(frameOps *op.Ops, target RenderTarget, viewport image.Point) error {
+	start := time.Now()
 	g.collect(viewport, frameOps)
-	return g.frame(target)
+	g.times = FrameTimes{Collect: time.Since(start)}
+	err := g.frame(target)
+	g.times.Encode = time.Since(start) - g.times.Collect - g.times.Wait
+	return err
 }
+
+// Times are the parts of the last Frame.
+func (g *gpu) Times() FrameTimes { return g.times }
 
 func (g *gpu) collect(viewport image.Point, frameOps *op.Ops) {
 	g.renderer.blitter.viewport = viewport
@@ -435,7 +466,12 @@ func (g *gpu) collect(viewport image.Point, frameOps *op.Ops) {
 
 func (g *gpu) frame(target RenderTarget) error {
 	viewport := g.renderer.blitter.viewport
+	waited := time.Now()
 	defFBO := g.ctx.BeginFrame(target, g.drawOps.clear, viewport)
+	g.times.Wait = time.Since(waited)
+	if t, ok := g.ctx.(driver.GPUTimed); ok {
+		g.times.GPU = t.LastGPUTime()
+	}
 	defer g.ctx.EndFrame()
 	g.drawOps.buildPaths(g.ctx)
 	for _, img := range g.drawOps.imageOps {
@@ -443,8 +479,11 @@ func (g *gpu) frame(target RenderTarget) error {
 	}
 	g.stencilTimer.begin()
 	g.renderer.packStencils(&g.drawOps.pathOps)
+	g.times.Paths = len(g.drawOps.pathOps)
+	g.times.KeptHits, g.times.KeptMisses = g.renderer.kept.hits, g.renderer.kept.misses
+	g.times.KeptPages = len(g.renderer.kept.packer.sizes)
 	g.renderer.stencilClips(g.drawOps.pathCache, g.drawOps.pathOps)
-	g.renderer.packIntersections(g.drawOps.imageOps)
+	g.times.Intersections = g.renderer.packIntersections(g.drawOps.imageOps)
 	g.renderer.prepareIntersections(g.drawOps.imageOps)
 	g.renderer.intersect(g.drawOps.imageOps)
 	g.stencilTimer.end()
@@ -547,6 +586,7 @@ func newRenderer(ctx driver.Device) *renderer {
 	d := image.Pt(maxDim, maxDim)
 
 	r.packer.maxDims = d
+	r.kept = newKeptStencils()
 	r.intersections.maxDims = d
 	r.layers.maxDims = d
 	return r
@@ -703,12 +743,16 @@ func createColorPrograms(b driver.Device, vsSrc shader.Sources, fsSrc [3]shader.
 }
 
 func (r *renderer) stencilClips(pathCache *opCache, ops []*pathOp) {
+	r.kept.stencil(r, pathCache)
 	if len(r.packer.sizes) == 0 {
 		return
 	}
 	fbo := -1
 	r.pather.begin(r.packer.sizes)
 	for _, p := range ops {
+		if p.place.Idx >= keptBase {
+			continue
+		}
 		if fbo != p.place.Idx {
 			if fbo != -1 {
 				r.ctx.EndRenderPass()
@@ -732,8 +776,15 @@ func (r *renderer) prepareIntersections(ops []imageOp) {
 		if img.clipType != clipTypeIntersection {
 			continue
 		}
-		fbo := r.pather.stenciler.cover(img.path.place.Idx)
-		r.ctx.PrepareTexture(fbo.tex)
+		// bento: every path of the chain, as intersectPath reads them.
+		// Upstream prepared img.path's alone, which is a rectangle's
+		// unplaced clip when the rectangle is innermost: page 0 of the
+		// frame's atlas, which has no page when every path is kept.
+		for p := img.path; p != nil; p = p.parent {
+			if p.path {
+				r.ctx.PrepareTexture(r.pather.stenciler.cover(p.place.Idx).tex)
+			}
+		}
 	}
 }
 
@@ -793,7 +844,9 @@ func (r *renderer) intersectPath(p *pathOp, clip image.Rectangle) {
 	r.ctx.DrawArrays(0, 4)
 }
 
-func (r *renderer) packIntersections(ops []imageOp) {
+// packIntersections places the ops' clips and says how many are
+// intersections (bento).
+func (r *renderer) packIntersections(ops []imageOp) (intersections int) {
 	r.intersections.clear()
 	for i, img := range ops {
 		var npaths int
@@ -819,12 +872,15 @@ func (r *renderer) packIntersections(ops []imageOp) {
 			}
 			ops[i].clipType = clipTypeIntersection
 			ops[i].place = place
+			intersections++
 		}
 	}
+	return intersections
 }
 
 func (r *renderer) packStencils(pops *[]*pathOp) {
 	r.packer.clear()
+	r.kept.begin()
 	ops := *pops
 	// Allocate atlas space for cover textures.
 	var i int
@@ -833,6 +889,11 @@ func (r *renderer) packStencils(pops *[]*pathOp) {
 		if p.clip.Empty() {
 			ops[i] = ops[len(ops)-1]
 			ops = ops[:len(ops)-1]
+			continue
+		}
+		if place, ok := r.kept.place(p); ok {
+			p.place = place
+			i++
 			continue
 		}
 		place, ok := r.packer.add(p.clip.Size())
@@ -1142,7 +1203,11 @@ loop:
 				continue
 			}
 
-			if clipData != nil {
+			// bento: a paint of the clip's whole area under a scale
+			// fills the plane still, and a path of it would cover
+			// every pixel whole (planeCovered).
+			clipped := clipData != nil && !planeCovered(state.matType, t, bnd.Add(off), viewport)
+			if clipped {
 				// The paint operation is sheared or rotated, add a clip path representing
 				// this transformed rectangle.
 				d.addClipPath(&state, clipData, rectKey(dst, t), bnd, off)
@@ -1176,7 +1241,7 @@ loop:
 			}
 
 			d.imageOps = append(d.imageOps, img)
-			if clipData != nil {
+			if clipped {
 				// we added a clip path that should not remain
 				state.cpath = state.cpath.parent
 			}
@@ -1187,6 +1252,28 @@ loop:
 			state.t = d.states[ops.SaveKey(encOp)]
 		}
 	}
+}
+
+// planeCovered says whether a paint of mat, which fills its clip (any
+// material but an image), under t needs no clip path of its own
+// (bento). Upstream adds one for every transform but an offset: the
+// plane's rectangle, ±1e6 units, under t, which is bounds on screen.
+// Under a scale without shear or rotation its edges stay
+// axis-aligned; when they lie farther than a pixel outside the
+// viewport the stencil adds, over every pixel on screen, the one edge
+// above it, a whole pixel (1.0, exact), and the others add nothing.
+// The paint is then drawn as without the path: a run of text in a
+// scaled card is one path, not an intersection of two. Its pixels move
+// only as Gio's do when another path takes a place in the stencil
+// atlas before it (a level or two of colour on an edge).
+func planeCovered(mat materialType, t f32.Affine2D, bounds, viewport f32.Rectangle) bool {
+	_, hx, _, hy, _, _ := t.Elems()
+	if mat == materialTexture || hx != 0 || hy != 0 {
+		return false
+	}
+	const margin = 2
+	return bounds.Min.X <= viewport.Min.X-margin && bounds.Min.Y <= viewport.Min.Y-margin &&
+		bounds.Max.X >= viewport.Max.X+margin && bounds.Max.Y >= viewport.Max.Y+margin
 }
 
 func expandPathOp(p *pathOp, clip image.Rectangle) {

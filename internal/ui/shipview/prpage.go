@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"strings"
 
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -20,6 +21,8 @@ type prPageEdit struct {
 	title, body                              bool
 	editTitle, titleDone, editBody, bodyDone widget.Clickable
 	conversation, files                      widget.Clickable
+	lines                                    ChangedLines
+	in                                       LinesIn
 }
 
 const prPageBaseWidth unit.Dp = 140
@@ -57,16 +60,24 @@ func (u *ShipView) prPageClicks(gtx layout.Context, f *PrForm, c *ShipCtx, edita
 	}
 }
 
-func (u *ShipView) shipPRPage(gtx layout.Context, f *PrForm, c *ShipCtx, it core.ApprovalItem, editable bool, note string) layout.Dimensions {
+func (u *ShipView) shipPRPage(gtx layout.Context, live input.Source, f *PrForm, c *ShipCtx, it core.ApprovalItem, editable bool, note string) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	lines := u.shipLinesIn(f, c)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.prPageTitle(gtx, f, editable) }),
 		kit.Vspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.prPageNav(gtx, f, c) }),
 		kit.Vspace(theme.Pad),
 		layout.Rigid(u.Area(uiview.StepSecID(it.RefOf(), "route"), func(gtx layout.Context) layout.Dimensions {
-			return u.prPageState(gtx, f, c, it, note)
+			return u.prPageState(gtx, live, f, c, it, note, lines)
 		})),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !lines {
+				return layout.Dimensions{}
+			}
+			gtx.Source = live
+			return f.Ship.page.lines.under(u, gtx, linesAbove, f.Ship.page.in)
+		}),
 		kit.Vspace(theme.Pad*2),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.prPageColumns(gtx, f, c, editable) }),
 	)
@@ -82,7 +93,7 @@ func (u *ShipView) prPageTitle(gtx layout.Context, f *PrForm, editable bool) lay
 				if gtx.Source.Focused(&f.Title) {
 					border = theme.Accent
 				}
-				return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+				return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					u.TextField(&f.Title, uiview.AreaPane)
 					es := u.Editor(&f.Title, "Title")
@@ -150,7 +161,7 @@ func prPageStateWord(card core.ApprovalCard, it core.ApprovalItem, draft bool) (
 	return "Opens when you approve", false
 }
 
-func (u *ShipView) prPageState(gtx layout.Context, f *PrForm, c *ShipCtx, it core.ApprovalItem, note string) layout.Dimensions {
+func (u *ShipView) prPageState(gtx layout.Context, live input.Source, f *PrForm, c *ShipCtx, it core.ApprovalItem, note string, lines bool) layout.Dimensions {
 	word, opened := prPageStateWord(c.Card, it, f.Draft.Value)
 	fill := theme.PRDraft
 	if opened {
@@ -171,6 +182,11 @@ func (u *ShipView) prPageState(gtx layout.Context, f *PrForm, c *ShipCtx, it cor
 			return u.Pill(gtx, fill, theme.TextOnAccent, word)
 		})(gtx)
 	}
+	branch := func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, c.Wt.Branch)
+		l.MaxLines = 1
+		return u.Area("create-pr:branch", l.Layout)(gtx)
+	}
 	route := []layout.FlexChild{
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, words).Layout),
 		kit.Hspace(theme.PadSmall),
@@ -182,11 +198,7 @@ func (u *ShipView) prPageState(gtx layout.Context, f *PrForm, c *ShipCtx, it cor
 		kit.Hspace(theme.PadSmall),
 		layout.Rigid(u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "from").Layout),
 		kit.Hspace(theme.PadSmall),
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, c.Wt.Branch)
-			l.MaxLines = 1
-			return u.Area("create-pr:branch", l.Layout)(gtx)
-		}),
+		layout.Flexed(1, branch),
 	}
 	m := op.Record(gtx.Ops)
 	mgtx := gtx
@@ -194,16 +206,42 @@ func (u *ShipView) prPageState(gtx layout.Context, f *PrForm, c *ShipCtx, it cor
 	need := pill(mgtx).Size.X + gtx.Dp(theme.Pad) + u.Label(theme.FontUI, theme.TextSize, theme.TextDim, words+" from ").Layout(mgtx).Size.X +
 		gtx.Dp(prPageBaseWidth+3*theme.PadSmall) + u.Label(theme.FontMono, theme.TextSizeSmall, theme.Accent, c.Wt.Branch).Layout(mgtx).Size.X
 	m.Stop()
+	var size op.CallOp
+	var sized layout.Dimensions
+	if lines {
+		m := op.Record(gtx.Ops)
+		bgtx := gtx
+		bgtx.Source = live
+		bgtx.Constraints.Min = image.Point{}
+		sized = f.Ship.page.lines.Head(u, bgtx, f.Ship.page.in)
+		size = m.Stop()
+	}
+	sizeAt := func(gtx layout.Context) layout.Dimensions {
+		size.Add(gtx.Ops)
+		return sized
+	}
+	gap, under := gtx.Dp(theme.Pad), sized.Size.X > 0
 	var rows []layout.FlexChild
-	if need <= gtx.Constraints.Max.X {
+	switch {
+	case under && need+gap+sized.Size.X <= gtx.Constraints.Max.X:
+		route[len(route)-1] = layout.Rigid(branch)
+		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				append(append([]layout.FlexChild{layout.Rigid(pill), kit.Hspace(theme.Pad)}, route...), kit.Hspace(theme.Pad), layout.Rigid(sizeAt))...)
+		}))
+		under = false
+	case need <= gtx.Constraints.Max.X:
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				append([]layout.FlexChild{layout.Rigid(pill), kit.Hspace(theme.Pad)}, route...)...)
 		}))
-	} else {
+	default:
 		rows = append(rows, layout.Rigid(pill), kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, route...)
 		}))
+	}
+	if under {
+		rows = append(rows, kit.Vspace(linesButtonUnder), layout.Rigid(sizeAt))
 	}
 	if note != "" {
 		rows = append(rows, kit.Vspace(theme.PadSmall), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -442,8 +480,7 @@ func (u *ShipView) fitFrame(gtx layout.Context, border color.NRGBA, w layout.Wid
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
 			r := image.Rectangle{Max: gtx.Constraints.Min}
-			kit.FillRoundRectAt(gtx, r, theme.Bg, gtx.Dp(theme.Radius))
-			u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, border)
+			u.AreaFace(gtx, r.Max, border)
 			return layout.Dimensions{Size: r.Max}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {

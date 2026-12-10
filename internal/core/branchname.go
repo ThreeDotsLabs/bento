@@ -1,6 +1,7 @@
 package core
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
@@ -14,7 +15,7 @@ func BranchFromTask(task string, taken func(string) bool) string {
 	var words []string
 	length := 0
 clauses:
-	for _, clause := range taskClauses(task) {
+	for _, clause := range taskClauses(DropPromptImages(task)) {
 		if len(words) >= 2 {
 			break
 		}
@@ -38,6 +39,31 @@ clauses:
 			words, length = append(words, w), next
 		}
 	}
+	return branchOf(words, taken)
+}
+
+func BranchFromWords(picked []string, taken func(string) bool) string {
+	var words []string
+	length := 0
+	for _, p := range picked {
+		for _, w := range strings.FieldsFunc(plainLetters(strings.ToLower(p)), func(r rune) bool { return !isBranchRune(r) }) {
+			next := length + len(w)
+			if len(words) > 0 {
+				next++
+			}
+			if next > BranchMax {
+				if len(words) == 0 {
+					words = append(words, w[:BranchMax])
+				}
+				return branchOf(words, taken)
+			}
+			words, length = append(words, w), next
+		}
+	}
+	return branchOf(words, taken)
+}
+
+func branchOf(words []string, taken func(string) bool) string {
 	if len(words) == 0 {
 		for n := 1; ; n++ {
 			if b := "new-" + strconv.Itoa(n); taken == nil || !taken(b) {
@@ -54,6 +80,12 @@ clauses:
 			return b
 		}
 	}
+}
+
+var promptImages = regexp.MustCompile(`(?i)\[image #?\d+\]|/\S+\.(?:png|jpg|jpeg)|\[image(?: #?\d*)?$`)
+
+func DropPromptImages(task string) string {
+	return promptImages.ReplaceAllString(task, " ")
 }
 
 func taskClauses(task string) []string {

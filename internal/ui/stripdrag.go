@@ -73,9 +73,11 @@ func (d *stripDrag) end(u *UI) {
 	if d.active {
 		switch u.focusArea {
 		case uiview.AreaPane:
-			u.refocus = true
+			u.askRefocus()
 		case uiview.AreaConcierge:
 			u.Term.Refocus = core.CallerConcierge
+		case uiview.AreaTerminal:
+			u.askRefocus()
 		}
 	}
 	d.reset()

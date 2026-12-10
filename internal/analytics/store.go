@@ -192,6 +192,48 @@ func (s store) queue() ([]string, error) {
 	return names, nil
 }
 
+const claimExt = ".sending"
+
+const claimStale = 10 * time.Minute
+
+func (s store) claim(name string, now time.Time) (claimed string, ok bool) {
+	claimed = filepath.Join(queueDir, name+"~"+strconv.FormatInt(now.UnixNano(), 10)+claimExt)
+	if err := s.fs.Rename(s.path(queueDir, name), s.path(claimed)); err != nil {
+		return "", false
+	}
+	return claimed, true
+}
+
+func (s store) unclaim(claimed, name string) error {
+	return s.fs.Rename(s.path(claimed), s.path(queueDir, name))
+}
+
+func (s store) requeueStale(now time.Time) error {
+	entries, err := s.fs.ReadDir(s.path(queueDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		rest, ok := strings.CutSuffix(e.Name(), claimExt)
+		if !ok {
+			continue
+		}
+		i := strings.LastIndex(rest, "~")
+		if i < 0 {
+			continue
+		}
+		nanos, err := strconv.ParseInt(rest[i+1:], 10, 64)
+		if err != nil || now.Sub(time.Unix(0, nanos)) < claimStale {
+			continue
+		}
+		_ = s.unclaim(filepath.Join(queueDir, e.Name()), rest[:i])
+	}
+	return nil
+}
+
 func queuedAt(name string) time.Time {
 	nanos, _, _ := strings.Cut(name, "-")
 	n, err := strconv.ParseInt(nanos, 10, 64)

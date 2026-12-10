@@ -20,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/review"
+	"github.com/ThreeDotsLabs/bento/internal/search/grep"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -33,9 +34,10 @@ type CodeView struct {
 	Code          EditorPane
 	Closes        []*PendingClose
 	GaveUp        *PendingClose
-	StripBtns     map[string]*widget.Clickable
+	StripBtns     map[string]*kit.ActionClick
 	DirOpen       OpenDirs
 	FilesSelFile  string
+	FileSels      map[string]*uiview.TreeSelection
 	FileTrees     map[core.ID]*uiview.FileTree
 	FlatFiles     map[core.ID]*FlatFiles
 	LangSrc       LangSource
@@ -96,6 +98,7 @@ type Host interface {
 	FindFill(gtx layout.Context, r image.Rectangle, current bool)
 	FindOpts() findview.FindOptions
 	FinderItem(wt core.Worktree, dir string) menus.MenuItem
+	FindInFolder(remEnv string, wt core.ID, p string)
 	FocusArea() uiview.FocusArea
 	FocusToolWindowOf(gtx layout.Context, a uiview.FocusArea)
 	ForgetNote(wt core.ID)
@@ -109,16 +112,16 @@ type Host interface {
 	KeepNote(wt core.Worktree, c *ComposerState)
 	Keycap(gtx layout.Context, s string) layout.Dimensions
 	LayoutAgentTerminal(gtx layout.Context, pane core.Pane) layout.Dimensions
+	LeaveDiffCaret(gtx layout.Context)
 	LayoutBatchBar(gtx layout.Context, wt core.Worktree) layout.Dimensions
 	LayoutFindBar(gtx layout.Context, f *findview.FindBar, id string, placeholder string) layout.Dimensions
-	LayoutFindPanel(gtx layout.Context, wt core.Worktree) layout.Dimensions
 	LayoutGitHubThread(gtx layout.Context, wt core.Worktree, d forge.Detail, t forge.Thread, inDiff bool) layout.Dimensions
 	LayoutRenameEditor(gtx layout.Context, id string) layout.Dimensions
 	LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string, wt core.Worktree, src uiview.FileSource, d forge.Detail) layout.Dimensions
 	LayoutSpacesFilterRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions
 	LetChildrenGo(ids ...core.ID)
 	LiveMode() string
-	LoadingHint(gtx layout.Context, s string) layout.Dimensions
+	LoadingHint(gtx layout.Context, s string, load kit.Load) layout.Dimensions
 	MarkSelectedReviewed()
 	MarkSelectedTreeReviewed(wt core.Worktree)
 	MatchInText(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)
@@ -145,10 +148,18 @@ type Host interface {
 	OpenNavPopup(n NavPopup, l uiview.PopupList)
 	OpenPR(active core.Worktree, pr forge.PR)
 	OpenSettingsOn(p uiview.SettingsPage, section string)
+	OpenSpaceToolSearch(spaceID core.ID, query string)
 	OverviewOpen() bool
 	PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)
 	PasteDir(wt core.ID, p string) string
 	PasteFiles(wt core.ID, dir string)
+	TreePaths(host string, wt core.ID) []string
+	FileDragRow(host string, wt core.ID, p string) (held, ring, under bool)
+	SelectForMenu(host string, wt core.ID, p string)
+	FileOpsItems(host string, wt core.Worktree, p, dir string) (edit, paths, show []menus.MenuItem)
+	SelectedCount(host string, wt core.ID, p string) int
+	DeleteSelectionItem(host string, wt core.ID, p string) menus.MenuItem
+	OpenSelectionItem(host string, wt core.ID, p string) menus.MenuItem
 	PopupDigitRow(n int) int
 	PopupList() *uiview.PopupList
 	PopupRowKey(i int) string
@@ -172,19 +183,21 @@ type Host interface {
 	RowWidgets(id core.ID) (*widget.Clickable, *menus.Menu)
 	RunAction(gtx layout.Context, a keymap.Action, how analytics.How)
 	CountAction(a keymap.Action, how analytics.How)
+	ShareClick(a keymap.Action)
 	CountUse(f func(*reportpb.Usage))
 	AnalyticsRecorder() *analytics.Recorder
 	RunHost() uiview.RunHost
-	SegmentedSmall(gtx layout.Context, id string, btns []*widget.Clickable, labels []string, ids []string, on int) layout.Dimensions
+	SegmentedBar(gtx layout.Context, id string, btns []*widget.Clickable, labels []string, ids []string, on int) layout.Dimensions
 	SegmentedOff(gtx layout.Context, size kit.ButtonSize, id string, btns []*widget.Clickable, labels []string, ids []string, offs []string, on int) layout.Dimensions
 	SelectTab(id core.ID)
 	SendBackNow(wt core.Worktree) bool
 	SendCardNote(c *ComposerState, now bool)
 	SendToNewAgentLabel(wt core.Worktree) string
 	SetFilesOpen(wt core.ID, open bool)
-	SetFindPanel(p findview.FindPanel)
+	ShowUsages(word string, matches []grep.Match)
 	SetFocusArea(a uiview.FocusArea)
 	SetHandsAt(at time.Time)
+	SeenKey(e key.Event)
 	SetPendingCopy(text string)
 	SetPopupList(l uiview.PopupList)
 	SetRefocus()
@@ -209,4 +222,9 @@ type Host interface {
 	WindowFocused() bool
 	WorktreeByID(id core.ID) (core.Worktree, bool)
 	ZoomDiff(step int)
+}
+
+func (u *CodeView) readLoad(wt core.ID, who, what, op string) kit.Load {
+	words, place := u.State().ReadWait(wt, who, what)
+	return kit.Load{What: words, Op: op, Place: string(place)}
 }

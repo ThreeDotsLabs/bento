@@ -15,7 +15,7 @@ import (
 const ScriptKeyPrefix = "mac.scripts."
 
 func Proposable(key string) bool {
-	return key == core.AgentToolsKey || key == "mac.github-reads" || strings.HasPrefix(key, ScriptKeyPrefix)
+	return key == core.AgentToolsKey || key == core.NewWorktreesOnKey || key == "mac.github-reads" || key == core.ForwardRulesKey || strings.HasPrefix(key, ScriptKeyPrefix)
 }
 
 func scriptOf(scripts []core.Script, key string) (core.Script, bool) {
@@ -37,8 +37,15 @@ func MacText(st *core.State, sp core.Space, scripts []core.Script, key string) (
 	switch {
 	case key == core.AgentToolsKey:
 		return strconv.FormatBool(!sp.AgentToolsOff), true
+	case key == core.NewWorktreesOnKey:
+		if h, ok := st.RemEnv(sp.NewWorktreesOn); ok {
+			return h.Name, true
+		}
+		return core.ThisMac, true
 	case key == "mac.github-reads":
 		return GitHubReadsText(sp.GitHub), true
+	case key == core.ForwardRulesKey:
+		return core.ForwardRulesText(sp.AlwaysForward), true
 	case strings.HasPrefix(key, ScriptKeyPrefix):
 		sc, ok := scriptOf(scripts, key)
 		if !ok {
@@ -64,12 +71,27 @@ func MacCommand(st *core.State, sp core.Space, scripts []core.Script, key, text 
 			return nil, fmt.Errorf("%s takes true or false, not %q", key, text)
 		}
 		return core.SetSpaceAgentTools{SpaceID: sp.ID, Off: !on}, nil
+	case key == core.NewWorktreesOnKey:
+		if text == "" || core.NamesThisMac(text) {
+			return core.SetSpaceNewWorktreesOn{SpaceID: sp.ID}, nil
+		}
+		h, ok := st.RemEnvByName(text)
+		if !ok {
+			return nil, fmt.Errorf("no remote environment named %q: list_remote_environments lists them; %q is the Mac", text, core.ThisMac)
+		}
+		return core.SetSpaceNewWorktreesOn{SpaceID: sp.ID, RemEnv: h.ID}, nil
 	case key == "mac.github-reads":
 		rows, err := ParseGitHubReads(text)
 		if err != nil {
 			return nil, err
 		}
 		return core.SetGitHubGrants{SpaceID: sp.ID, Rows: rows}, nil
+	case key == core.ForwardRulesKey:
+		ports, err := ParseForwardRules(text)
+		if err != nil {
+			return nil, err
+		}
+		return core.SetForwardRules{SpaceID: sp.ID, Ports: ports}, nil
 	case strings.HasPrefix(key, ScriptKeyPrefix):
 		sc, ok := scriptOf(scripts, key)
 		if !ok {
@@ -254,6 +276,8 @@ func macValueLabel(key, text string) (string, bool) {
 	switch {
 	case key == "mac.github-reads":
 		return githubReadsWords(text), true
+	case key == core.ForwardRulesKey:
+		return forwardRulesWords(text), true
 	case strings.HasPrefix(key, ScriptKeyPrefix):
 		switch strings.TrimSpace(text) {
 		case ScriptAllowed:
@@ -265,4 +289,35 @@ func macValueLabel(key, text string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func ParseForwardRules(text string) ([]int, error) {
+	if strings.TrimSpace(text) == "" {
+		return nil, nil
+	}
+	var ports []int
+	if err := yaml.Unmarshal([]byte(text), &ports); err != nil {
+		return nil, fmt.Errorf("%s is a list of the sandbox's ports, forwarded to the same number on this Mac's localhost: [3000, 5432]", core.ForwardRulesKey)
+	}
+	for _, p := range ports {
+		if p < 1 || p > 65535 {
+			return nil, fmt.Errorf("%s: %d is no port: a port is 1 to 65535", core.ForwardRulesKey, p)
+		}
+	}
+	return ports, nil
+}
+
+func forwardRulesWords(text string) string {
+	ports, err := ParseForwardRules(text)
+	if err != nil {
+		return text
+	}
+	if len(ports) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(ports))
+	for i, p := range ports {
+		parts[i] = strconv.Itoa(p) + " → localhost:" + strconv.Itoa(p)
+	}
+	return strings.Join(parts, ", ")
 }

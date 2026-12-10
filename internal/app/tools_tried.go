@@ -21,6 +21,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/toolread"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -57,7 +59,7 @@ func (a *App) tryTool(ctx context.Context, on tryOn, req toolread.OwnFilesReques
 	s.sb.Type = core.SandboxDocker
 	eng, _, err := a.sandboxEngine(ctx, &s)
 	if err != nil {
-		out.TriedErr = "not tried: no Docker engine to try it in (" + err.Error() + ")"
+		out.TriedErr = triedNoEngine(err)
 		return
 	}
 	img := bentoImage()
@@ -67,19 +69,19 @@ func (a *App) tryTool(ctx context.Context, on tryOn, req toolread.OwnFilesReques
 	}
 	dir, err := a.Files.MkdirTemp(filepath.Join(a.sandboxCache(), "tools"), "tried-*")
 	if err != nil {
-		out.TriedErr = "not tried: " + err.Error()
+		out.TriedErr = triedNoScratch(err)
 		return
 	}
 	defer func() { _ = a.Files.RemoveAll(dir) }()
 	cmd, err := unpackTried(a.Files, file, name, dir, req)
 	if err != nil {
-		out.TriedErr = "not tried: " + err.Error()
+		out.TriedErr = "not tried: " + unpackWords(name, err)
 		return
 	}
 	script := `out=$(timeout 15 "$1" --version 2>&1); c=$?
 if [ $c -ne 0 ]; then h=$(timeout 15 "$1" --help 2>&1); if [ $? -eq 0 ]; then printf 'help\n%s\n' "$h"; exit 0; fi; printf '%s\n' "$out"; exit $c; fi
 printf 'version\n%s\n' "$out"`
-	code, said, err := eng.RunOnce(ctx, sandbox.OneShot{
+	code, answer, err := eng.RunOnce(ctx, sandbox.OneShot{
 		Image: img, Entrypoint: []string{"/bin/sh", "-c"}, Cmd: []string{script, "tried", path.Join(triedAt, cmd)},
 		Mounts:  []sandbox.Mount{{Kind: sandbox.Bind, Source: dir, Target: triedAt, ReadOnly: true, Why: "the tool being tried, unpacked"}},
 		Labels:  map[string]string{sandbox.LabelManaged: "true"},
@@ -88,30 +90,52 @@ printf 'version\n%s\n' "$out"`
 	word := path.Base(cmd)
 	switch {
 	case err != nil:
-		out.TriedErr = "not tried: the container didn't run: " + err.Error()
+		out.TriedErr = triedNoRun(err)
 	case code == 0:
-		how, rest, _ := strings.Cut(said, "\n")
+		how, rest, _ := strings.Cut(answer, "\n")
 		flag := "--version"
 		if how == "help" {
 			flag = "--help"
 		}
-		out.Tried = word + " " + flag + " → " + triedLine(rest)
+		out.Tried = word + " " + flag + " → " + answerHead(rest)
+	case code == 124 && strings.TrimSpace(answer) == "":
+		out.TriedErr = word + " --version and --help ran past 15 s and said nothing: it may be waiting for input"
 	default:
-		out.TriedErr = word + " --version failed: " + triedLine(said)
-		out.TriedMissing = missingLibrary(said)
+		out.TriedErr = sandboxSaid(word+" --version failed.", word, answer, exitStatus(code))
+		out.TriedMissing = missingLibrary(answer)
 		if out.TriedMissing != "" {
 			out.TriedPackage, out.TriedWhy = a.libraryPackage(out.TriedMissing)
 		}
 	}
 }
 
-func triedLine(s string) string {
-	for l := range strings.SplitSeq(s, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			return l
-		}
+func triedNoEngine(err error) string {
+	return sentenceThen("not tried: no Docker engine to try it in.", err)
+}
+
+func triedNoScratch(err error) string {
+	return fileFailed(oswords.Say("not tried: bento couldn't make a scratch folder on this Mac"), err).Error()
+}
+
+func triedNoRun(err error) string {
+	return sentenceThen("not tried: the container didn't run.", sandboxSaidErr("docker", err))
+}
+
+func answerHead(s string) string {
+	if l := said.Lines(s); len(l) > 0 {
+		return strings.TrimSpace(l[0])
 	}
 	return "(nothing)"
+}
+
+func unpackWords(name string, err error) string {
+	switch {
+	case errors.Is(err, gzip.ErrHeader), errors.Is(err, gzip.ErrChecksum):
+		return "the download isn't a gzip file, as " + path.Base(name) + " says it is"
+	case errors.Is(err, zip.ErrFormat):
+		return "the download isn't a zip file, as " + path.Base(name) + " says it is"
+	}
+	return said.Of(err)
 }
 
 var loaderRe = regexp.MustCompile(`error while loading shared libraries: ([^:\s]+): cannot open shared object file`)

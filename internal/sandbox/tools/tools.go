@@ -45,12 +45,13 @@ type Tool struct {
 	InstallEnv []string
 	Checked    string
 	MiseKey    string
+	Link       string
 	Notes      string
 }
 
 var Catalogue = []Tool{
 	{Name: "node", Title: "Node", About: "JavaScript runtime, with npm and corepack", LTS: LTSEven, Notes: "https://github.com/nodejs/node/releases/tag/v{v}"},
-	{Name: "python", Title: "Python", About: "prebuilt CPython (python-build-standalone)", Notes: "https://www.python.org/downloads/release/python-{vv}/"},
+	{Name: "python", Title: "Python", About: "prebuilt CPython (python-build-standalone)", Also: []string{"python3"}, Notes: "https://www.python.org/downloads/release/python-{vv}/"},
 	{Name: "go", Title: "Go", About: "the Go toolchain from go.dev", Notes: "https://go.dev/doc/devel/release#go{v}"},
 	{Name: "java", Title: "Java", About: "Temurin JDK", Prefix: "temurin-", LTS: LTSJava, Notes: "https://adoptium.net/temurin/release-notes/"},
 	{Name: "rust", Title: "Rust", About: "rustc and cargo through rustup", Checked: "rustup checks each part's SHA-256", Bins: []string{"."},
@@ -105,13 +106,16 @@ func Titles() []string {
 func (t Tool) miseArg(version string) string { return t.miseKey() + "@" + t.Prefix + version }
 
 func (t Tool) InstallDir(store, version string) string {
+	if t.Link != "" {
+		return path.Join(store, t.Link)
+	}
 	return path.Join(store, "installs", t.Name, t.Prefix+version)
 }
 
 func Paths(store string, lock Lock) (bins, env []string) {
 	for _, name := range lock.Names() {
 		e := lock[name]
-		t, ok := ToolOf(name, e)
+		t, ok := ToolIn(lock, name)
 		if !ok || e.Version == "" {
 			continue
 		}

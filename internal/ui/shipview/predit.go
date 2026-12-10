@@ -9,7 +9,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -19,12 +18,13 @@ import (
 )
 
 type prEdit struct {
-	on                 bool
-	title              widget.Editor
-	base               kit.Combo
-	edit, save, cancel widget.Clickable
-	run                uiview.ActionRun
-	focus              bool
+	on           bool
+	title        widget.Editor
+	base         kit.Combo
+	save, cancel widget.Clickable
+	edit         kit.ActionClick
+	run          uiview.ActionRun
+	focus        bool
 
 	bodyOn                         bool
 	body                           widget.Editor
@@ -122,7 +122,7 @@ func (v *PrTabView) handleEdit(u *ShipView, gtx layout.Context, wt core.Worktree
 		e.bodyOn = false
 	}
 	if e.edit.Clicked(gtx) && d.PR.Open() && closeAllowed(d, u.WordsOf(wt.ID)) == "" {
-		u.CountAction(keymap.PREdit, analytics.Click)
+		u.ShareClick(keymap.PREdit)
 		e.startHead(d, list)
 	}
 	if e.cancel.Clicked(gtx) {
@@ -196,7 +196,7 @@ func (v *PrTabView) editButton(u *ShipView, gtx layout.Context, wt core.Worktree
 		return u.Tipped(gtx, "tip:pr-edit", strings.Replace(why, "close or reopen", "edit", 1), u.Area("btn:pr-edit:disabled", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "Edit").Layout))
 	}
 	return u.ActionTip(gtx, "tip:pr-edit", "Edit Title and Base", keymap.PREdit, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-		return u.SmallButton(gtx, &e.edit, "btn:pr-edit", "Edit", false)
+		return u.SmallButton(gtx, u.For(&e.edit, keymap.PREdit), "btn:pr-edit", "Edit", false)
 	})
 }
 
@@ -210,31 +210,38 @@ func (v *PrTabView) titleFields(u *ShipView, gtx layout.Context, wt core.Worktre
 		label = "Change Base"
 	}
 	why := e.saveWhy(u, wt, d)
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return u.Box(gtx, theme.Accent, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-				u.TextField(&e.title, uiview.AreaPane)
-				es := u.Editor(&e.title, "Title")
-				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUIBold, theme.TextSizeTitle, theme.Text, theme.TextFaint, theme.TextSelection
-				return u.Area("field:pr-edit-title", es.Layout)(gtx)
-			})
-		}),
-		kit.Hspace(theme.Pad),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.TipWith(gtx, "tip:pr-edit-cancel", "Cancel", "Esc", kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &e.cancel, "btn:pr-edit-cancel", "Cancel", false)
-			})
-		}),
-		kit.Hspace(theme.PadSmall),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if why != "" && !e.run.Running() {
-				return u.DisabledButton(gtx, "btn:pr-edit-save", label, why)
-			}
-			return u.TipWith(gtx, "tip:pr-edit-save", label, "Return", kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.BusyButton(gtx, &e.save, "btn:pr-edit-save", label, true, e.run.Running())
-			})
-		}),
-	)
+	var load kit.Load
+	if e.run.Running() {
+		w := u.WordsOf(wt.ID)
+		load = kit.Load{What: w.Site + " is saving " + w.Ref(d.PR.Number) + "'s title", Op: "pr/edit", Since: e.run.Since()}
+	}
+	return u.UnderLoad(gtx, "pr-edit-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return u.Box(gtx, theme.Accent, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					u.TextField(&e.title, uiview.AreaPane)
+					es := u.Editor(&e.title, "Title")
+					es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUIBold, theme.TextSizeTitle, theme.Text, theme.TextFaint, theme.TextSelection
+					return u.Area("field:pr-edit-title", es.Layout)(gtx)
+				})
+			}),
+			kit.Hspace(theme.Pad),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.TipWith(gtx, "tip:pr-edit-cancel", "Cancel", "Esc", kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+					return u.Button(gtx, &e.cancel, "btn:pr-edit-cancel", "Cancel", false)
+				})
+			}),
+			kit.Hspace(theme.PadSmall),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if why != "" && !e.run.Running() {
+					return u.DisabledButton(gtx, "btn:pr-edit-save", label, why)
+				}
+				return u.TipWith(gtx, "tip:pr-edit-save", label, keymap.KeyWord(key.NameReturn), kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+					return u.BusyButton(gtx, &e.save, "btn:pr-edit-save", label, true, e.run.Running())
+				})
+			}),
+		)
+	})
 }
 
 func (v *PrTabView) basePicker(u *ShipView, gtx layout.Context, e *prEdit) layout.Dimensions {
@@ -285,40 +292,46 @@ func (v *PrTabView) bodyEditor(u *ShipView, gtx layout.Context, e *prEdit, open 
 		e.bodyFocus = false
 		gtx.Execute(key.FocusCmd{Tag: &e.body})
 	}
-	return u.BoxPadded(gtx, theme.Accent, theme.Surface, prCardPad, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				u.GithubPaste(gtx, &e.body, &e.preview)
-				return writeOrPreview(u, open, gtx, "pr-edit-body", &e.preview, e.body.Text(), func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = gtx.Dp(120)
-					gtx.Constraints.Max.Y = gtx.Dp(420)
-					return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-						u.TextField(&e.body, uiview.AreaPane)
-						es := u.Editor(&e.body, "Describe the pull request")
-						es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
-						return u.Area("field:pr-edit-body", es.Layout)(gtx)
+	var load kit.Load
+	if e.bodyRun.Running() {
+		load = kit.Load{What: "the code host is saving the description", Op: "pr/edit", Since: e.bodyRun.Since()}
+	}
+	return u.UnderLoad(gtx, "pr-edit-body-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+		return u.BoxPadded(gtx, theme.Accent, theme.Surface, prCardPad, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					u.GithubPaste(gtx, &e.body, &e.preview)
+					return writeOrPreview(u, open, gtx, "pr-edit-body", &e.preview, e.body.Text(), func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.Y = gtx.Dp(120)
+						gtx.Constraints.Max.Y = gtx.Dp(420)
+						return u.Box(gtx, theme.BorderLight, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+							u.TextField(&e.body, uiview.AreaPane)
+							es := u.Editor(&e.body, "Describe the pull request")
+							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontUI, theme.TextSize, theme.Text, theme.TextFaint, theme.TextSelection
+							return u.Area("field:pr-edit-body", es.Layout)(gtx)
+						})
 					})
-				})
-			}),
-			kit.Vspace(theme.PadSmall),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return u.Refusal(gtx, "pr-edit-body", &e.bodyRun)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.TipWith(gtx, "tip:pr-edit-body-cancel", "Cancel", "Esc", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &e.bodyCancel, "btn:pr-edit-body-cancel", "Cancel", false)
-						})
-					}),
-					kit.Hspace(theme.PadSmall),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.TipWith(gtx, "tip:pr-edit-body-save", "Save", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-							return u.BusyButton(gtx, &e.bodySave, "btn:pr-edit-body-save", "Save", true, e.bodyRun.Running())
-						})
-					}),
-				)
-			}),
-		)
+				}),
+				kit.Vspace(theme.PadSmall),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							return u.Refusal(gtx, "pr-edit-body", &e.bodyRun)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.TipWith(gtx, "tip:pr-edit-body-cancel", "Cancel", "Esc", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+								return u.Button(gtx, &e.bodyCancel, "btn:pr-edit-body-cancel", "Cancel", false)
+							})
+						}),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.TipWith(gtx, "tip:pr-edit-body-save", "Save", uiview.SubmitHint(), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+								return u.BusyButton(gtx, &e.bodySave, "btn:pr-edit-body-save", "Save", true, e.bodyRun.Running())
+							})
+						}),
+					)
+				}),
+			)
+		})
 	})
 }

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
@@ -19,10 +20,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/github"
+	"github.com/ThreeDotsLabs/bento/internal/helper"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/outside"
-	"github.com/ThreeDotsLabs/bento/internal/usage"
 	"github.com/ThreeDotsLabs/bento/internal/usagerec"
 )
 
@@ -35,40 +36,52 @@ type World struct {
 	GitHub GitHubConfig
 	Forges ForgeConfig
 
-	StartTerminal      TerminalStarter
-	Agents             agents.Runner
-	StartCodex         func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
-	StartController    func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
-	ListOpencodeModels func(context.Context, agent.Launch, time.Duration) ([]agent.OpencodeModel, error)
-	NewEmulator        NewEmulator
-	MemoryPressure     func() string
-	KeepAwake          int
-	ExtraEnv           []string
-	UserSettings       string
-	OldHookFiles       []string
-	TypedHelper        string
-	Shell              string
-	AdoptEnv           func(env []string)
-	TypedOpencodeWait  time.Duration
-	ContinueGrace      time.Duration
-	SessionExists      func(kind core.AgentKind, sessionID string) bool
-	StopProgram        func(pid int) error
-	PickedProgram      func(word string) string
-	FindProgram        func(word string) string
-	AgentProgram       func(command string) string
-	CheckClaude        func(command string) agent.CheckResult
-	ChannelBinary      string
-	SelfBinary         string
-	ManagedMCPPath     string
-	ClaudeConfig       string
-	Accounts           AccountsConfig
-	MCPServers         MCPConfig
-	Sandbox            SandboxConfig
-	Usage              usage.Source
-	AccountUsage       usage.AccountSource
-	OutsideReaders     []outside.Source
-	Docker             compose.Docker
-	Programs           Programs
+	StartTerminal             TerminalStarter
+	Agents                    agents.Runner
+	StartCodex                func(context.Context, agent.Launch, func(agent.Event)) (*agent.CodexBackend, error)
+	StartController           func(context.Context, agent.Launch, func(agent.Event)) (agent.ControlledSession, error)
+	StartBoxOpencode          func(ctx context.Context, l agent.Launch, r agent.OpencodeRemote, onEvent func(agent.Event)) (agent.ControlledSession, error)
+	ListOpencodeModels        func(context.Context, agent.Launch, time.Duration) ([]agent.OpencodeModel, error)
+	ExportOpencodeCredentials func(context.Context, agent.Launch) ([]agent.OpencodeCredential, error)
+	NewEmulator               NewEmulator
+	MemoryPressure            func() string
+	KeepAwake                 int
+	ExtraEnv                  []string
+	UserSettings              string
+	OldHookFiles              []string
+	TypedHelper               string
+	Shell                     string
+	AdoptEnv                  func(env []string)
+	TypedOpencodeWait         time.Duration
+	PictureWait               time.Duration
+	ContinueGrace             time.Duration
+	MoveCutAt                 func(step string, after bool) bool
+	SessionExists             func(kind core.AgentKind, sessionID string) bool
+	CarryCopy                 carryCopy
+	StopProgram               func(pid int) error
+	PickedProgram             func(word string) string
+	FindProgram               func(word string) string
+	TaskShell                 func(ctx context.Context, c spawn.Cmd) (stdout []byte, err error)
+	AgentProgram              func(command string) string
+	CheckClaude               func(command string) agent.CheckResult
+	ChannelBinary             string
+	SelfBinary                string
+	ManagedMCPPath            string
+	ClaudeConfig              string
+	Accounts                  AccountsConfig
+	MCPServers                MCPConfig
+	Sandbox                   SandboxConfig
+	RemEnvs                   RemEnvsConfig
+	Forwards                  ForwardsConfig
+	Helper                    helper.Link
+	HelperLog                 string
+	QuitLog                   string
+	OpenAgent                 func(agentID string)
+	Quit                      func()
+	ClaudeSignIns             ClaudeSignIns
+	OutsideReaders            []outside.Source
+	Docker                    compose.Docker
+	Programs                  Programs
 
 	Analytics      *analytics.Recorder
 	AnalyticsOffBy string
@@ -78,13 +91,15 @@ type World struct {
 	NotifyLog            *notify.Log
 	UsageRecord          usagerec.Record
 	NotificationSettings func() error
+	LocalOS              string
+	LocalNetworkSettings func() error
 	DockBadge            func(n int)
 	DockBounce           func()
 	OpenFile             func(path string) error
 	OpenTarget           func(target string) error
 	DefaultApp           func(target string) string
 	FileManager          string
-	ShowInFinder         func(path string)
+	ShowInFinder         func(paths ...string)
 	Trash                Trasher
 	FetchImage           func(url, token string) ([]byte, error)
 	DrawDiagram          func(ctx context.Context, src string, scale float32, dark bool) (image.Image, error)
@@ -92,19 +107,26 @@ type World struct {
 	DirExists            func(dir string) bool
 	SetKeychainSecret    func(item, value string) error
 
-	HistoryDir          string
-	ShellIntegrationDir string
-	ScratchDir          string
-	LSPDir              string
-	BuildsFile          string
-	GoodFilesDir        string
-	OutputDir           string
-	ConciergeDir        string
-	PluginDir           string
-	ReuseDir            string
-	PushLog             *PushLog
-	RemoveLog           *LineLog
-	CommandLog          *LineLog
+	HistoryDir             string
+	ShellIntegrationDir    string
+	ScratchDir             string
+	LSPDir                 string
+	RemEnvConversationsDir string
+	BuildsFile             string
+	GoodFilesDir           string
+	OutputDir              string
+	ConciergeDir           string
+	ReuseDir               string
+	PushLog                *PushLog
+	RemoveLog              *LineLog
+	MoveLog                *LineLog
+	DeliveryLog            *LineLog
+	LauncherLog            *LineLog
+	BlockLog               *LineLog
+	LinkLog                *LineLog
+	ClickLog               *LineLog
+	CommandLog             *LineLog
+	StateLog               *LineLog
 }
 
 func RootedWorld(fsys files.World, g git.Opener) World {
@@ -119,15 +141,21 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 		Programs:            &RefusedPrograms{},
 		NotifyLog:           notify.NewLog(fsys, in("logs", "notifications.jsonl")),
 		PushLog:             NewPushLog(fsys, in("logs", "pushes.jsonl")),
-		RemoveLog:           NewLineLog(fsys, in("logs", "removals.jsonl")),
+		RemoveLog:           NewRemoveLog(fsys, in("logs", "removals.jsonl")),
+		MoveLog:             NewLineLog(fsys, in("logs", "moves.jsonl")),
+		DeliveryLog:         NewLineLog(fsys, in("logs", "deliveries.jsonl")),
+		LauncherLog:         NewLineLog(fsys, in("logs", "launchers.jsonl")),
 		CommandLog:          NewLineLog(fsys, in("logs", "commands.jsonl")),
+		BlockLog:            NewLineLog(fsys, in("logs", "blocks.jsonl")),
+		LinkLog:             NewLineLog(fsys, in("logs", "links.jsonl")),
+		ClickLog:            NewLineLog(fsys, in("logs", "clicks.jsonl")),
+		StateLog:            NewLineLog(fsys, in("logs", "state.jsonl")),
 		OutputDir:           in("output"),
 		HistoryDir:          in("history"),
 		ShellIntegrationDir: in("shell-integration"),
 		ScratchDir:          in("scratches"),
 		LSPDir:              in("lsp"),
 		ConciergeDir:        in("concierge"),
-		PluginDir:           in("claude-plugin"),
 		UserSettings:        in("claude", "settings.json"),
 		Trash:               rootTrash{dir: in("trash"), fsys: fsys},
 		SessionExists:       func(core.AgentKind, string) bool { return true },
@@ -142,6 +170,8 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 	w.Accounts.Tokens = &memoryTokens{}
 	w.Accounts.CodexHomes = in("codex-homes")
 	w.Accounts.CodexHome = in("codex")
+	w.Accounts.ClaudeHomes = in("claude-homes")
+	w.Accounts.ClaudeSessions = in("claude-sessions")
 	w.Accounts.SignInDir = in("sign-in")
 	w.Accounts.APILog = NewLineLog(fsys, in("logs", "api.jsonl"))
 	w.MCPServers.Store = &mcp.MemoryStore{}
@@ -152,7 +182,6 @@ func RootedWorld(fsys files.World, g git.Opener) World {
 	w.Sandbox.CacheDir = in("cache")
 	w.Sandbox.SharedConfig = in("claude-config")
 	w.Sandbox.VMHome = in("lima")
-	w.Sandbox.SignIn = &memorySignIn{}
 	w.Sandbox.Load = func() float64 { return 0 }
 	w.Sandbox.OnPower = func() bool { return true }
 	w.GitHub.Keychain = github.Keychain{Files: fsys, Dir: in("github")}
@@ -200,27 +229,6 @@ func (s *memoryTokens) Set(id core.ID, token string) error {
 	} else {
 		s.m[id] = token
 	}
-	return nil
-}
-
-type memorySignIn struct {
-	mu    sync.Mutex
-	token string
-}
-
-func (s *memorySignIn) Get() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.token == "" {
-		return "", errors.New("no sign-in")
-	}
-	return s.token, nil
-}
-
-func (s *memorySignIn) Set(token string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.token = token
 	return nil
 }
 

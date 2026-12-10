@@ -12,13 +12,13 @@ const (
 type UsageRecordRow struct {
 	Kind    UsageRecordKind `json:"kind"`
 	Account string          `json:"account,omitempty"`
+	RemEnv  string          `json:"remoteEnvironment,omitempty"`
 
-	At       time.Time          `json:"at,omitzero"`
-	LimitKey string             `json:"limit,omitempty"`
-	Percent  float64            `json:"percent,omitempty"`
-	ResetsAt time.Time          `json:"resetsAt,omitzero"`
-	Sources  bool               `json:"sources,omitempty"`
-	Surfaces map[string]float64 `json:"surfaces,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+	LimitKey string    `json:"limit,omitempty"`
+	Percent  float64   `json:"percent,omitempty"`
+	ResetsAt time.Time `json:"resetsAt,omitzero"`
+	Sources  bool      `json:"sources,omitempty"`
 
 	Hour       time.Time   `json:"hour,omitzero"`
 	Agent      string      `json:"agent,omitempty"`

@@ -2,6 +2,7 @@ package codeview
 
 import (
 	"fmt"
+	"gioui.org/io/input"
 	"image"
 	"image/color"
 	"path"
@@ -24,6 +25,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -41,6 +43,7 @@ type EditorPane struct {
 	Ink                         color.NRGBA
 	Inked                       bool
 	CellW, CellH, ascent, textH int
+	pageLines                   int
 	glyphRun                    uiview.CellRun
 	cols                        []int
 	fontSize                    unit.Sp
@@ -60,10 +63,12 @@ type EditorState struct {
 	paneID      core.ID
 	Wt          core.ID
 	Path        string
+	readOnly    bool
 	editCounted bool
 
 	Buf        *buffer.Buffer
 	Sels       []buffer.Selection
+	hint       *caretHint
 	vbar, hbar widget.Scrollbar
 	Primary    int
 
@@ -117,6 +122,7 @@ type EditorState struct {
 
 	lastEdit  time.Time
 	lastInput time.Time
+	ime       kit.IME
 	gotoSeen  int
 	reported  buffer.Pos
 	wasShown  bool
@@ -169,7 +175,7 @@ type EditorState struct {
 	semVer          uint64
 	semSpansVer     uint64
 	vim             vimState
-	vimChipBtn      widget.Clickable
+	vimChipBtn      kit.ActionClick
 	vimMenu         menus.Menu
 	vimUndoOnTurnOn int
 	vimWasOn        bool
@@ -281,6 +287,7 @@ func (v *EditorPane) bind(u *CodeView, st *EditorState, wt core.Worktree, pane c
 	v.closeDocument(u, st)
 	*st = EditorState{Tag: st.Tag, paneID: pane.ID, Wt: wt.ID, Path: pane.Path, changed: map[int]bool{}, gotoSeen: -1, menuLine: -1}
 	st.Find.Query.SingleLine, st.Find.Query.Submit = true, true
+	st.readOnly = pane.ReadOnly
 	if u.EditorSrc() != nil {
 		u.EditorSrc().WatchFile(wt.ID, pane.Path)
 	}
@@ -453,8 +460,26 @@ func (v *EditorPane) runHighlight(u *CodeView, st *EditorState, gtx layout.Conte
 	})
 }
 
-func (u *CodeView) editorNotice(title, body string) {
-	u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: title, Body: body, Info: true}})
+const EditorBalloonTime = 6 * time.Second
+
+func (u *CodeView) editorFailed(title, body string) {
+	u.editorBalloon(title, body, core.NoticeLineFailed, false)
+}
+
+func (u *CodeView) editorSaid(title, body string) {
+	u.editorBalloon(title, body, core.NoticeLinePlain, true)
+}
+
+func (u *CodeView) editorKept(title, body string) {
+	u.editorBalloon(title, body, core.NoticeLineFailed, false)
+}
+
+func (u *CodeView) editorBalloon(title, body string, line core.NoticeLine, timed bool) {
+	n := core.Notice{Title: title, Body: body, Line: line}
+	if timed {
+		n.Until = u.Now().Add(EditorBalloonTime)
+	}
+	u.Sink().Push(core.AddNotice{Notice: n})
 }
 
 func (st *EditorState) shiftSpans(edits []buffer.Edit) {
@@ -641,7 +666,7 @@ func (v *EditorPane) save(u *CodeView, st *EditorState) bool {
 
 func (v *EditorPane) followSave(u *CodeView, st *EditorState) {
 	if msg := v.landSave(u, st); msg != "" {
-		u.editorNotice("Could not save "+path.Base(st.Path), msg)
+		u.editorKept("Could not save "+path.Base(st.Path), msg)
 	}
 }
 
@@ -790,7 +815,7 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 		if st.loadErr != "" {
 			return u.EmptyHint(gtx, "Cannot read "+pane.Path+": "+st.loadErr)
 		}
-		return u.LoadingHint(gtx, "Reading "+path.Base(pane.Path)+"…")
+		return u.LoadingHint(gtx, "Reading "+path.Base(pane.Path)+"…", u.readLoad(wt.ID, "bento is reading", path.Base(pane.Path), "load/file"))
 	}
 	v.runHighlight(u, st, gtx)
 	v.runBranchMarks(u, st, gtx)
@@ -819,6 +844,11 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 			if jump {
 				st.SetCaret(at)
 			}
+			if pane.GotoEnd > pane.Col {
+				end := st.Buf.ClampPos(buffer.Pos{Line: line - 1, Col: pane.GotoEnd})
+				st.Sels, st.Primary = []buffer.Selection{{Anchor: at, Head: end, Goal: -1}}, 0
+				jump = true
+			}
 			st.revealCaret(v, gtx, jump)
 			st.reported = st.Caret()
 		}
@@ -843,7 +873,6 @@ func (v *EditorPane) Layout(u *CodeView, gtx layout.Context, wt core.Worktree, p
 			st.Rendered = false
 			return v.layoutSource(u, gtx, st, wt, size)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.LayoutFindPanel(gtx, wt) }),
 	)
 }
 
@@ -921,9 +950,9 @@ func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktre
 		}
 	}
 	items := []menus.MenuItem{
-		{Id: "editor-cut", Label: "Cut", Hint: "⌘X", Action: func() { v.cut(u, st, time.Now()) }},
+		{Id: "editor-cut", Label: "Cut", Hint: keymap.Spell("⌘X"), Action: func() { v.cut(u, st, time.Now()) }},
 		{Id: "editor-copy", Label: "Copy", Hint: u.Hint(keymap.EditCopy), Of: keymap.EditCopy, Action: func() { v.Copy(u, st) }},
-		{Id: "editor-paste", Label: "Paste", Hint: "⌘V", Action: func() { st.wantPaste = true }},
+		{Id: "editor-paste", Label: "Paste", Hint: keymap.Spell("⌘V"), Action: func() { st.wantPaste = true }},
 		{Id: "editor-select-all", Label: "Select All", Hint: u.Hint(keymap.EditSelectAll), Of: keymap.EditSelectAll, Action: func() { st.SelectAll() }},
 	}
 	if touched := st.changesTouched(); v.anyRangeSelected(st) && len(touched) > 1 {
@@ -943,8 +972,15 @@ func (v *EditorPane) baseMenuItems(u *CodeView, st *EditorState, wt core.Worktre
 		annotate,
 		wrap,
 		menus.MenuItem{Id: "editor-goto-line", Label: "Go to Line…", Hint: u.Hint(keymap.EditorGotoLine), Of: keymap.EditorGotoLine, Action: func() { u.OpenGotoLine() }},
-		menus.MenuItem{Id: "editor-jump", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, st.Path)}) }},
+		onMac(menus.MenuItem{Id: "editor-jump", Label: "Open in System Editor", Action: func() { u.Sink().Push(core.OpenInSystemEditor{Path: path.Join(wt.Path, st.Path)}) }}, u.State().OnRemEnvWhy(wt.Path)),
 	)
+}
+
+func onMac(it menus.MenuItem, why string) menus.MenuItem {
+	if why != "" {
+		it.Disabled, it.Line, it.Action = true, why, nil
+	}
+	return it
 }
 
 func (st *EditorState) menuChange() int {
@@ -977,4 +1013,14 @@ func (u *CodeView) ActiveSelectionLine() (string, bool) {
 		return "", false
 	}
 	return st.Buf.Slice(s.Range()), true
+}
+
+func (u *CodeView) TextHasKeys(s input.Source) bool {
+	if st, _, ok := u.ActiveEditor(); ok && s.Focused(&st.Tag) {
+		return true
+	}
+	if st := u.DiffRef().Edit.St; st != nil && s.Focused(&st.Tag) {
+		return true
+	}
+	return false
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -88,23 +89,34 @@ func scriptEnv(main, path, branch string) []string {
 	return []string{"BENTO_MAIN=" + main, "BENTO_WORKTREE=" + path, "BENTO_BRANCH=" + branch}
 }
 
-func runScript(ctx context.Context, st Settings, script, main, path, branch string, out *lineWriter) error {
-	var cmd *exec.Cmd
+type ScriptRunner func(ctx context.Context, dir string, argv, env []string, out io.Writer) error
+
+type RunsScriptsElsewhere interface {
+	ScriptRunner(dir string) (ScriptRunner, bool)
+}
+
+func runScript(ctx context.Context, fsys files.FS, st Settings, script, main, path, branch string, out *lineWriter) error {
+	defer out.flush()
+	argv := []string{"/bin/sh", "-e", "-c", script}
 	if file, ok := ScriptFile(main, script); ok {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", `if [ -x "$0" ]; then exec "$0"; else exec sh "$0"; fi`, file)
-	} else {
-		cmd = exec.CommandContext(ctx, "/bin/sh", "-e", "-c", script)
+		argv = []string{"/bin/sh", "-c", `if [ -x "$0" ]; then exec "$0"; else exec sh "$0"; fi`, file}
 	}
+	own := scriptEnv(main, path, branch)
+	if r, ok := fsys.(RunsScriptsElsewhere); ok {
+		if run, ok := r.ScriptRunner(path); ok {
+			return run(ctx, path, argv, own, out)
+		}
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = path
 	var env []string
 	if st.Env != nil {
 		env = st.Env()
 	}
-	cmd.Env = append(append([]string{}, env...), scriptEnv(main, path, branch)...)
+	cmd.Env = append(append([]string{}, env...), own...)
 	cmd.WaitDelay = removePipeWait
 	cmd.Stdout, cmd.Stderr = out, out
 	err := cmd.Run()
-	out.flush()
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}

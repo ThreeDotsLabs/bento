@@ -3,11 +3,11 @@ package app
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"log"
 	"path/filepath"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/cnf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/helperbin"
@@ -27,15 +27,15 @@ func (a *App) ensureHelper(ctx context.Context, eng sandbox.Engine, arch, image,
 			return helperbin.Install(a.Files, filepath.Join(a.sandboxCache(), "helper"), arch)
 		})
 		if err != nil {
-			return helperPlace{}, err
+			return helperPlace{}, helperNotInstalled(err)
 		}
 	}
 	bin, err := a.Files.ReadFile(filepath.Join(dir, helperbin.Name))
 	if err != nil {
-		return helperPlace{}, fmt.Errorf("reading bento's helper: %w", err)
+		return helperPlace{}, fileFailed(oswords.Say("bento couldn't read its helper on this Mac"), err)
 	}
 	h := helperPlace{dir: dir, volume: sandbox.HelperVolume(owner, arch, bin), bin: bin}
-	_, err = once(&a.sbx.flight, "helper-volume:"+h.volume, func() (struct{}, error) {
+	_, err = once(&a.sbx.flight, engineKey(eng, "helper-volume:"+h.volume), func() (struct{}, error) {
 		return struct{}{}, a.fillHelperVolume(ctx, eng, h, image, owner)
 	})
 	return h, err
@@ -45,18 +45,18 @@ func (a *App) fillHelperVolume(ctx context.Context, eng sandbox.Engine, h helper
 	labels := map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner, sandbox.LabelKind: sandbox.KindHelper}
 	created, err := eng.EnsureVolume(ctx, h.volume, labels)
 	if err != nil {
-		return fmt.Errorf("making the volume of bento's helper: %w", err)
+		return failedThen("bento couldn't make its helper's volume.", sandboxSaidErr("docker", err))
 	}
 	if !created {
 		return nil
 	}
 	archive, err := helperbin.Archive(sandbox.VolumeArchiveDir, h.bin, cnf.Dir)
 	if err == nil {
-		err = eng.WriteVolume(ctx, h.volume, image, bytes.NewReader(archive))
+		err = sandboxSaidErr("docker", eng.WriteVolume(ctx, h.volume, image, bytes.NewReader(archive)))
 	}
 	if err != nil {
 		_ = eng.RemoveVolume(context.WithoutCancel(ctx), h.volume)
-		return fmt.Errorf("putting bento's helper into its volume: %w", err)
+		return failedThen("bento couldn't put its helper into its volume.", err)
 	}
 	a.background(func() { removeOldHelpers(eng, owner, h.volume) })
 	return nil
@@ -64,9 +64,9 @@ func (a *App) fillHelperVolume(ctx context.Context, eng sandbox.Engine, h helper
 
 func (a *App) refillHelper(ctx context.Context, eng sandbox.Engine, h helperPlace, image, owner string) error {
 	if err := eng.RemoveVolume(ctx, h.volume); err != nil {
-		return fmt.Errorf("removing the volume of bento's helper: %w", err)
+		return failedThen("bento couldn't remove its helper's volume to write it again.", sandboxSaidErr("docker", err))
 	}
-	_, err := once(&a.sbx.flight, "helper-volume:"+h.volume, func() (struct{}, error) {
+	_, err := once(&a.sbx.flight, engineKey(eng, "helper-volume:"+h.volume), func() (struct{}, error) {
 		return struct{}{}, a.fillHelperVolume(ctx, eng, h, image, owner)
 	})
 	return err

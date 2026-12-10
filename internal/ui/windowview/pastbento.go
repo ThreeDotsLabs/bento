@@ -95,10 +95,7 @@ func (v *TermPane) PastBentoBar(u *WindowView, gtx layout.Context, pane core.Pan
 	}
 
 	add(func(gtx layout.Context) layout.Dimensions {
-		dot, title, note := theme.StatusColor(core.Interrupted), fmt.Sprintf("This %s runs past bento", b.Program), "· so it has no account through bento, no /login, no card on the Overview"
-		if b.Program != "claude" {
-			note = "· so it has no account through bento, no card on the Overview"
-		}
+		dot, title, note := theme.StatusColor(core.Interrupted), fmt.Sprintf("This %s runs past bento", b.Program), "· so it has no account through bento, no card on the Overview"
 		if b.AddedLine > 0 {
 			dot, title, note = theme.StatusColor(core.Done), fmt.Sprintf("Added to %s, line %d", b.Cause.FixFile, b.AddedLine), fmt.Sprintf("· this %s still runs past bento until it restarts", b.Program)
 		}
@@ -253,8 +250,7 @@ func (v *TermPane) codeLine(u *WindowView, place, line string, added bool) layou
 		}
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, gtx.Dp(theme.Radius))
-				u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(theme.Radius), 1, theme.BorderLight)
+				u.AreaFace(gtx, gtx.Constraints.Min, theme.BorderLight)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {

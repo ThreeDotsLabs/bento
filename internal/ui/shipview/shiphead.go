@@ -6,7 +6,9 @@ import (
 	"path"
 	"strings"
 
+	"gioui.org/f32"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -14,17 +16,25 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
+const StepNumberSide unit.Dp = 18
+
 func (u *ShipView) StepNumber(gtx layout.Context, n int, ink kit.Colour) layout.Dimensions {
-	px := gtx.Dp(17)
-	size := image.Pt(px, px)
-	u.Strokes.Ellipse(gtx, size, float32(gtx.Dp(1)), ink)
-	ngtx := gtx
-	ngtx.Constraints = layout.Exact(size)
 	id := "ordinal:step"
 	if n < len(ordinalIDs) {
 		id = ordinalIDs[n]
 	}
-	layout.Center.Layout(ngtx, kit.LabelledBox(id, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, uiview.Itoa(n)).Layout))
+	px := gtx.Dp(StepNumberSide)
+	size := image.Pt(px, px)
+	u.Strokes.Ellipse(gtx, size, float32(max(1, gtx.Dp(1))), ink)
+	lgtx := gtx
+	lgtx.Constraints = layout.Constraints{Max: size}
+	rec := op.Record(gtx.Ops)
+	d := kit.LabelledBox(id, u.Label(theme.FontUIMedium, theme.TextSizeSmall, ink, uiview.Itoa(n)).Layout)(lgtx)
+	call := rec.Stop()
+	off := f32.Pt(float32(px-d.Size.X)/2, float32(px-d.Size.Y)/2)
+	st := op.Affine(f32.Affine2D{}.Offset(off)).Push(gtx.Ops)
+	call.Add(gtx.Ops)
+	st.Pop()
 	return layout.Dimensions{Size: size, Baseline: px / 4}
 }
 

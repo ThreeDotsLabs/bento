@@ -204,7 +204,7 @@ func (v *EditorPane) layoutBlame(u *CodeView, gtx layout.Context, st *EditorStat
 	b, ok, failed := v.blameLines(u, st)
 	if failed {
 		bv.on = false
-		u.editorNotice("No blame for "+path.Base(st.Path), "Git has no history of this file yet.")
+		u.editorSaid("No blame for "+path.Base(st.Path), "Git has no history of this file yet.")
 		return
 	}
 	if ci, at := bv.commitOf(b, bv.cardLine); ci >= 0 {

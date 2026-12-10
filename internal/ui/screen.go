@@ -9,15 +9,16 @@ import (
 )
 
 var dialogNames = map[uiview.DialogKind]string{
-	uiview.DialogNewSpace:      "New Space",
-	uiview.DialogSpaceSettings: "Space Settings",
-	uiview.DialogConfirm:       "Confirm",
-	uiview.DialogSettings:      "Settings",
-	uiview.DialogCreatePR:      "Create Pull Request",
-	uiview.DialogGitHubLogin:   "GitHub Sign-In",
-	uiview.DialogMark:          "Mark Files",
-	uiview.DialogSandboxPlan:   "Sandbox Commands",
-	uiview.DialogMCPCalls:      "MCP Calls",
+	uiview.DialogNewSpace:       "New Space",
+	uiview.DialogSpaceSettings:  "Space Settings",
+	uiview.DialogConfirm:        "Confirm",
+	uiview.DialogSettings:       "Settings",
+	uiview.DialogCreatePR:       "Create Pull Request",
+	uiview.DialogGitHubLogin:    "GitHub Sign-In",
+	uiview.DialogMark:           "Mark Files",
+	uiview.DialogSandboxPlan:    "Sandbox Commands",
+	uiview.DialogMCPCalls:       "MCP Calls",
+	uiview.DialogSandboxCompare: "Compare Sandbox Types",
 }
 
 func (u *UI) Screen() string {

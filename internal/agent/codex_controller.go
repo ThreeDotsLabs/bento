@@ -67,7 +67,7 @@ func (codexProvider) StartController(ctx context.Context, l Launch, onEvent func
 	if l.Restricted {
 		home, cleanup, err = PrepareCodexRestrictedHome(l.Files, source)
 	} else {
-		home, cleanup, err = PrepareCodexHome(l.Files, source, nil)
+		home, cleanup, err = PrepareCodexHomeTimed(l.Files, source, nil, l.SettingsTimes)
 	}
 	if err != nil {
 		return nil, err

@@ -15,6 +15,9 @@ type viewSwitches struct {
 	agentsSort                                                   widget.Enum
 	agentsGrouped                                                widget.Bool
 	agentsHideIdle, agentsHideWorking                            widget.Bool
+	keyTips                                                      widget.Bool
+	heldKeys                                                     widget.Bool
+	keysSymbols                                                  bool
 }
 
 func (v *viewSwitches) seed(s *core.State) {
@@ -27,6 +30,9 @@ func (v *viewSwitches) seed(s *core.State) {
 	v.agentsSort.Value = string(agentsSortOf(s.Sidebar))
 	v.agentsGrouped.Value = s.Sidebar.AgentsGrouped
 	v.agentsHideIdle.Value, v.agentsHideWorking.Value = s.Sidebar.AgentsHideIdle, s.Sidebar.AgentsHideWorking
+	v.keyTips.Value = !st.KeyTipsOff
+	v.heldKeys.Value = !st.HeldKeysOff
+	v.keysSymbols = st.KeysAsSymbols
 }
 
 func agentsSortOf(sb core.Sidebar) core.AgentSort {

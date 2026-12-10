@@ -88,7 +88,7 @@ func (u *ShipView) Prompt(gtx layout.Context, caller core.ID, home uiview.Prompt
 func (u *ShipView) promptInput(gtx layout.Context, p *uiview.PromptDraw) {
 	w := p.W
 	u.promptKeys(gtx, p)
-	if w.Retry.Clicked(gtx) && w.Sent != nil && !p.Deaf {
+	if w.Retry.Clicked(gtx) && w.Sent != nil && !p.PressDeaf {
 		u.Sink().Push(w.Sent)
 		w.SentAt = p.Now
 		u.WakeAt(p.Now.Add(promptUndelivered))
@@ -119,60 +119,73 @@ func (u *ShipView) promptKeys(gtx layout.Context, p *uiview.PromptDraw) {
 		if !ok {
 			break
 		}
-		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press {
-			continue
+		if e, ok := ev.(key.Event); ok {
+			u.promptKey(p, e)
 		}
-		if e.Repeat && (e.Name == key.NameReturn || e.Name == key.NameEnter || e.Name >= "1" && e.Name <= "4") {
-			continue
+	}
+	home := uiview.PromptKey{Caller: p.Caller, Home: p.Home}
+	for _, e := range u.ShipAskRingKeys(home) {
+		if !u.ShipAskRing(home) {
+			break
 		}
-		read := p.A.Ref.Kind == core.AskRead
-		switch e.Name {
-		case "1", "2", "3", "4":
-			u.SetKeyAnswered(e.Name)
-			i := int(e.Name[0] - '1')
-			st.Sel, st.OnMuch = i, false
-			if i < len(p.Rungs) {
-				u.PromptAllow(p, p.Rungs[i].Scope)
+		u.promptKey(p, e)
+	}
+}
+
+func (u *ShipView) promptKey(p *uiview.PromptDraw, e key.Event) {
+	st := p.St
+	if e.State != key.Press {
+		return
+	}
+	if e.Repeat && (e.Name == key.NameReturn || e.Name == key.NameEnter || e.Name >= "1" && e.Name <= "4") {
+		return
+	}
+	read := p.A.Ref.Kind == core.AskRead
+	switch e.Name {
+	case "1", "2", "3", "4":
+		u.SetKeyAnswered(e.Name)
+		i := int(e.Name[0] - '1')
+		st.OnMuch = false
+		if i < len(p.Rungs) && u.PromptAllow(p, p.Rungs[i].Scope) {
+			st.Sel = i
+		}
+	case key.NameLeftArrow, key.NameRightArrow:
+		d := 1
+		if e.Name == key.NameLeftArrow {
+			d = -1
+		}
+		switch {
+		case st.OnMuch && len(p.Group) > 0:
+			u.stepGroupMuch(p, d)
+		case st.OnMuch:
+			p.PickMuch(p.MuchStep(d))
+		default:
+			if d > 0 {
+				st.Sel = 0
+			} else {
+				st.Sel = len(p.Rungs)
 			}
-		case key.NameLeftArrow, key.NameRightArrow:
-			d := 1
-			if e.Name == key.NameLeftArrow {
-				d = -1
+		}
+	case key.NameUpArrow:
+		st.OnMuch = read
+	case key.NameDownArrow:
+		st.OnMuch = false
+	case key.NameEscape:
+		st.OnMuch = false
+		u.PromptGiveKeysBack(p.Caller)
+	case key.NameReturn, key.NameEnter:
+		u.SetKeyAnswered(e.Name)
+		switch {
+		case e.Modifiers.Contain(keymap.Shortcut()):
+			if !p.Leaks {
+				u.PromptAllow(p, core.ScopeOnce)
 			}
-			switch {
-			case st.OnMuch && len(p.Group) > 0:
-				u.stepGroupMuch(p, d)
-			case st.OnMuch:
-				p.PickMuch(p.MuchStep(d))
-			default:
-				if st.Sel == 0 {
-					st.Sel = len(p.Rungs)
-				} else {
-					st.Sel = 0
-				}
-			}
-		case key.NameUpArrow:
-			st.OnMuch = read
-		case key.NameDownArrow:
+		case st.OnMuch:
 			st.OnMuch = false
-		case key.NameEscape:
-			st.OnMuch = false
-			u.PromptGiveKeysBack(p.Caller)
-		case key.NameReturn, key.NameEnter:
-			u.SetKeyAnswered(e.Name)
-			switch {
-			case e.Modifiers.Contain(keymap.Shortcut()):
-				if !p.Leaks {
-					u.PromptAllow(p, core.ScopeOnce)
-				}
-			case st.OnMuch:
-				st.OnMuch = false
-			case st.Sel == len(p.Rungs):
-				u.promptRefuse(p, false)
-			case st.Sel < len(p.Rungs):
-				u.PromptAllow(p, p.Rungs[st.Sel].Scope)
-			}
+		case st.Sel == len(p.Rungs):
+			u.promptRefuse(p, false)
+		case st.Sel < len(p.Rungs):
+			u.PromptAllow(p, p.Rungs[st.Sel].Scope)
 		}
 	}
 }
@@ -201,6 +214,9 @@ func (u *ShipView) promptWhyWords(p *uiview.PromptDraw) string {
 		return because(strings.TrimPrefix(u.McpWhyAsks(p.A.Card, p.A.Card.Items[0]), "Asks: "))
 	case core.AskClaude:
 		x := p.A.Ask
+		if forwardAsk(p) {
+			return ""
+		}
 		why := because(kit.CmpOr(x.Asks, "its server doesn't mark it read-only"))
 		if x.Why != "" {
 			why += "; " + strings.TrimSuffix(x.Why, ".")
@@ -255,8 +271,14 @@ func (u *ShipView) promptLineOf(p *uiview.PromptDraw, i int) string {
 	}
 	line := r.Words.Line()
 	if i > 0 {
-		if s, ok := p.Rung(core.ScopeSession); ok && s.Words.Not != "" {
-			line += " " + Sentence(s.Words.Not)
+		not := ""
+		if s, ok := p.Rung(core.ScopeSession); ok {
+			not = s.Words.Not
+		} else if len(p.Rungs) > 1 {
+			not = p.Rungs[1].Words.Not
+		}
+		if not != "" {
+			line += " " + Sentence(not)
 		}
 	}
 	return line

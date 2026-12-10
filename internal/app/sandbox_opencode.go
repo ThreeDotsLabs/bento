@@ -53,7 +53,7 @@ func (a *App) prepareOpencodeSandbox(s *sandboxStart, l *agent.Launch, m *macSet
 	}
 	port, err := freeLocalPort()
 	if err != nil {
-		return err
+		return failedThen("bento couldn't open a port for OpenCode's server.", err)
 	}
 	l.ServerPort = port
 	m.ports = append(m.ports, port)
@@ -133,10 +133,13 @@ func (a *App) finishOpencodeSandbox(s *sandboxStart, ps core.PaneSandbox) {
 				Env: append(slices.Clone(env), o.Env...), OnlyEnv: true}
 		}
 	}
-	l.ServerWrap, l.TerminalWrap = wrap(setupLine(s.sb.Setup, true)), wrap("")
+	l.ServerWrap, l.TerminalWrap = wrap(setupLine(s.macScripts, true)), wrap("")
 	delete(a.sbx.starting, s.paneID)
 	a.endStartContext(s.paneID)
 	ps.Started = now
 	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+	if a.hooks != nil {
+		l.Instructions = a.opencodeInstructions(s.paneID)
+	}
 	a.startControlledPane(now, s.paneID, l, s.relDir, s.resume, nil)
 }

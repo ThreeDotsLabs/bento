@@ -32,6 +32,7 @@ type mdDocSel struct {
 	seen        int
 	own         proseSink
 	wantFocus   bool
+	hadKeys     bool
 }
 
 func (s *mdDocSel) span() (from, to mdTextPos) {
@@ -215,14 +216,11 @@ func (u *CodeView) selectable(gtx layout.Context, id string, w layout.Widget) la
 	for {
 		ev, ok := gtx.Event(
 			pointer.Filter{Target: s, Kinds: pointer.Press | pointer.Drag | pointer.Release | pointer.Cancel | pointer.Enter | pointer.Move | pointer.Leave},
-			key.FocusFilter{Target: s},
-			key.Filter{Focus: s, Name: key.NameEscape},
 		)
 		if !ok {
 			break
 		}
-		switch e := ev.(type) {
-		case pointer.Event:
+		if e, ok := ev.(pointer.Event); ok {
 			switch e.Kind {
 			case pointer.Enter, pointer.Move:
 				m.hovered = s
@@ -243,10 +241,22 @@ func (u *CodeView) selectable(gtx layout.Context, id string, w layout.Widget) la
 			case pointer.Release, pointer.Cancel:
 				s.dragging = false
 			}
+		}
+	}
+	for s.On {
+		ev, ok := gtx.Event(
+			key.FocusFilter{Target: s},
+			key.Filter{Focus: s, Name: key.NameEscape},
+		)
+		if !ok {
+			break
+		}
+		switch e := ev.(type) {
 		case key.FocusEvent:
-			if !e.Focus {
+			if !e.Focus && s.hadKeys {
 				s.clear()
 			}
+			s.hadKeys = e.Focus
 		case key.Event:
 			if e.State == key.Press {
 				s.clear()

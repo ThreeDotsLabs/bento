@@ -2,6 +2,8 @@ package git
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -236,9 +238,9 @@ func commitError(err error, out string, hooks *hookTrace) error {
 	case signingFailed(out):
 		return &SigningError{Output: out}
 	case nothingToCommit(out):
-		return &gitError{kind: ErrNothingToCommit, err: errors.New("git commit: " + lastLine(out))}
+		return &gitError{kind: ErrNothingToCommit, err: &Failure{Output: out, Err: err}}
 	}
-	return failure("git commit", err, out)
+	return failure(err, out)
 }
 
 func (r *repo) Reword(ctx context.Context, messages map[Oid]string) (Oid, error) {
@@ -335,6 +337,31 @@ func (r *repo) Reset(ctx context.Context, to Oid, mode ResetMode) error {
 	return err
 }
 
+func (r *repo) DetachHead(ctx context.Context) error {
+	_, err := r.read(ctx, "switch", "-q", "--detach")
+	return err
+}
+
+func (r *repo) SetHeadDetached(ctx context.Context, at Oid, reason string) error {
+	if at == "" {
+		return errors.New("no commit to leave HEAD at")
+	}
+	_, err := r.read(ctx, "update-ref", "--no-deref", "-m", reason, "HEAD", string(at))
+	return err
+}
+
+func (r *repo) SetHeadBranch(ctx context.Context, branch, reason string) error {
+	if !validBranchName(branch) {
+		return fmt.Errorf("%q is no branch name", branch)
+	}
+	_, err := r.read(ctx, "symbolic-ref", "-m", reason, "HEAD", "refs/heads/"+branch)
+	return err
+}
+
+func validBranchName(name string) bool {
+	return name != "" && !strings.HasPrefix(name, "-") && !strings.Contains(name, "..") && !strings.ContainsAny(name, " ~^:?*[\\\x00")
+}
+
 func (r *repo) UpdateRef(ctx context.Context, ref Ref, to, from Oid, reason string) error {
 	args := []string{"update-ref"}
 	if reason != "" {
@@ -366,4 +393,67 @@ func (r *repo) Checkout(ctx context.Context, paths ...string) error {
 	}
 	_, err := r.read(ctx, append([]string{"--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--"}, paths...)...)
 	return err
+}
+
+func (r *repo) tempIndex(prefix string) (string, func()) {
+	var id [8]byte
+	_, _ = rand.Read(id[:])
+	p := filepath.Join(r.gitDir, prefix+hex.EncodeToString(id[:]))
+	return p, func() { _ = r.fsys.Remove(p) }
+}
+
+func (r *repo) KeepFolder(ctx context.Context, message string) (Oid, Oid, error) {
+	head, err := r.read(ctx, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	head = strings.TrimSpace(head)
+	folderIndex, dropFolder := r.tempIndex("bento-keep-folder-")
+	defer dropFolder()
+	folder := []string{"GIT_INDEX_FILE=" + folderIndex}
+	if _, err := r.input(ctx, nil, folder, "read-tree", head); err != nil {
+		return "", "", err
+	}
+	if _, err := r.input(ctx, nil, folder, "add", "--all", "--", ":/"); err != nil {
+		return "", "", err
+	}
+	tree, err := r.input(ctx, nil, folder, "write-tree")
+	if err != nil {
+		return "", "", err
+	}
+	tree = strings.TrimSpace(tree)
+	staged, err := r.read(ctx, "ls-files", "--stage", "-z")
+	if err != nil {
+		return "", "", err
+	}
+	indexIndex, dropIndex := r.tempIndex("bento-keep-index-")
+	defer dropIndex()
+	index := []string{"GIT_INDEX_FILE=" + indexIndex}
+	if _, err := r.input(ctx, strings.NewReader(staged), index, "update-index", "-z", "--index-info"); err != nil {
+		return "", "", err
+	}
+	itree, err := r.input(ctx, nil, index, "write-tree")
+	if err != nil {
+		return "", "", err
+	}
+	itree = strings.TrimSpace(itree)
+	htree, err := r.read(ctx, "rev-parse", head+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	who := []string{"GIT_AUTHOR_NAME=bento", "GIT_AUTHOR_EMAIL=bento@localhost", "GIT_COMMITTER_NAME=bento", "GIT_COMMITTER_EMAIL=bento@localhost"}
+	parents := []string{"-p", head}
+	if itree != tree && itree != strings.TrimSpace(htree) {
+		icommit, err := r.input(ctx, nil, who, "commit-tree", itree, "-p", head, "-m", "index of: "+message)
+		if err != nil {
+			return "", "", err
+		}
+		parents = append(parents, "-p", strings.TrimSpace(icommit))
+	}
+	args := append([]string{"commit-tree", tree}, parents...)
+	commit, err := r.input(ctx, nil, who, append(args, "-m", message)...)
+	if err != nil {
+		return "", "", err
+	}
+	return Oid(strings.TrimSpace(commit)), Oid(tree), nil
 }

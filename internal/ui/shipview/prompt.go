@@ -170,23 +170,28 @@ func (u *ShipView) promptLand(gtx layout.Context, p *uiview.PromptDraw) {
 		st.Sel = 0
 	}
 	st.Shown, st.ShownFrame = p.A.Ref, u.FrameN()
-	if !st.Landed.IsZero() {
-		if left := uiview.PromptGuard - gtx.Now.Sub(st.Landed); left > 0 {
-			p.Deaf = true
-			u.WakeAt(gtx.Now.Add(left))
-		}
+	if held, until := uiview.JustCame(st.Landed, gtx.Now); held {
+		p.Deaf = true
+		u.WakeAt(until)
+	}
+	if held, until := uiview.JustCameForPress(st.Landed, gtx.Now); held {
+		p.PressDeaf = true
+		u.WakeAt(until)
 	}
 	if u.ShipAskDeaf(uiview.PromptKey{Caller: p.Caller, Home: p.Home}, gtx.Now) {
 		p.Deaf = true
 	}
-	p.Keys = gtx.Focused(&st.Tag)
+	if u.ShipAskPressDeaf(uiview.PromptKey{Caller: p.Caller, Home: p.Home}, gtx.Now) {
+		p.PressDeaf = true
+	}
+	p.Keys = gtx.Focused(&st.Tag) || u.ShipAskRing(uiview.PromptKey{Caller: p.Caller, Home: p.Home})
 }
 
 func (u *ShipView) PromptGiveKeysBack(caller core.ID) { u.ShipTermRefocus(caller) }
 
 func (u *ShipView) PromptAllow(p *uiview.PromptDraw, scope core.GrantScope) bool {
 	r, ok := p.Rung(scope)
-	if !ok || r.Why != "" || p.Deaf || p.Blocked != "" {
+	if !ok || r.Why != "" || p.Silent() || p.Blocked != "" {
 		return false
 	}
 	label := r.Label
@@ -195,7 +200,14 @@ func (u *ShipView) PromptAllow(p *uiview.PromptDraw, scope core.GrantScope) bool
 		u.promptAnswered(p, label)
 		return true
 	}
-	u.promptSend(p, label, core.AnswerAsk{Ask: p.A.Ref, Allow: true, Scope: scope, Much: p.Much, Home: p.Home.AnswerHome(), At: p.Now})
+	answer := core.AnswerAsk{Ask: p.A.Ref, Allow: true, Scope: scope, Much: p.Much, Home: p.Home.AnswerHome(), At: p.Now}
+	if forwardAsk(p) {
+		if u.forwardOff(p, scope) != "" {
+			return false
+		}
+		_, answer.MacPort, _ = u.forwardField(p)
+	}
+	u.promptSend(p, label, answer)
 	return true
 }
 
@@ -206,7 +218,7 @@ func (u *ShipView) promptSend(p *uiview.PromptDraw, label string, c core.Command
 }
 
 func (u *ShipView) promptRefuse(p *uiview.PromptDraw, off bool) bool {
-	if p.Deaf || off && p.No.Off.Why != "" {
+	if p.Silent() || off && p.No.Off.Why != "" || u.State().WaitsFor(p.A.Ref) != "" {
 		return false
 	}
 	label := "Don't Allow"
@@ -224,6 +236,7 @@ func (u *ShipView) promptRefuse(p *uiview.PromptDraw, off bool) bool {
 
 func (u *ShipView) promptAnswered(p *uiview.PromptDraw, label string) {
 	if p.Keys {
+		u.ShipAskAnsweredOnKeys(uiview.PromptKey{Caller: p.Caller, Home: p.Home}, p.Now)
 		u.PromptGiveKeysBack(p.Caller)
 	}
 	p.St.Answered = true
@@ -241,7 +254,8 @@ func (u *ShipView) PromptAllowOnce(caller core.ID, home uiview.PromptHome) bool 
 	if u.ShipAskDeaf(uiview.PromptKey{Caller: caller, Home: home}, u.Now()) {
 		return true
 	}
-	if !st.Landed.IsZero() && u.Now().Sub(st.Landed) < uiview.PromptGuard {
+	p.Keys = u.ShipAskRing(uiview.PromptKey{Caller: caller, Home: home})
+	if held, _ := uiview.JustCame(st.Landed, u.Now()); held {
 		return true
 	}
 	return u.PromptAllow(p, core.ScopeOnce) || p.Blocked != ""
@@ -279,7 +293,7 @@ func (u *ShipView) promptAsked(p *uiview.PromptDraw) string {
 		}
 		return uiview.JoinNonEmpty(" · ", u.AskedAgo(p.A.At), gone)
 	case core.AskClaude:
-		if p.A.Ask.Server == core.BentoServer && p.A.Ask.Tool == core.ReadTerminalTool {
+		if p.A.Ask.Server == core.BentoServer && (p.A.Ask.Tool == core.ReadTerminalTool || p.A.Ask.Tool == core.ReadTerminalWindowTool) {
 			return u.AskedAgo(p.A.At)
 		}
 		return uiview.JoinNonEmpty(" · ", u.AskedAgo(p.A.At), agent+"'s terminal asks the same: either answer counts")

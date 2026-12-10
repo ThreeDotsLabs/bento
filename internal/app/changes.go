@@ -222,7 +222,9 @@ func (a *App) readChanges(wt core.ID) {
 			w.then, w.thenNext = w.thenNext, nil
 			a.changes.mu.Unlock()
 			if say {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not read changes", Body: err.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, "Could not read changes", "", err)
+				a.apply(a.now(), core.AddNotice{Notice: n})
 			}
 			if err == nil {
 				a.dirtyFromChanges(wt, ch)
@@ -485,14 +487,14 @@ func pushedNotice(branch string, what gitdiff.AheadInfo, now time.Time) core.Not
 	if what.Upstream != "" {
 		title = fmt.Sprintf("Pushed %s to %s", plural(len(what.Subjects), "commit", "commits"), what.Upstream)
 	}
-	body := strings.Join(what.Subjects, "\n")
-	if len(what.Subjects) > 3 {
-		body = strings.Join(what.Subjects[:3], "\n") + fmt.Sprintf("\n…and %d more", len(what.Subjects)-3)
-	}
 	if len(what.Subjects) == 0 {
-		body = "Everything was up to date."
+		return core.Notice{Title: title, Body: "Everything was up to date.", Info: true, Until: now.Add(DoneNoticeFor)}
 	}
-	return core.Notice{Title: title, Body: body, Info: true, Until: now.Add(DoneNoticeFor)}
+	rows := what.Subjects
+	if len(rows) > 3 {
+		rows = append(rows[:3:3], "and "+plural(len(what.Subjects)-3, "more commit", "more commits"))
+	}
+	return core.Notice{Title: title, Body: strings.Join(rows, "\n"), BodyList: len(rows), Info: true, Until: now.Add(DoneNoticeFor)}
 }
 
 func plural(n int, one, many string) string {
@@ -508,14 +510,12 @@ func subject(message string) string {
 }
 
 func (a *App) worktreeOf(id core.ID) (core.Space, core.Worktree, bool) {
-	for _, sp := range a.State.Spaces {
-		for _, w := range sp.Worktrees {
-			if w.ID == id {
-				return sp, w, true
-			}
-		}
+	w, ok := a.State.Worktree(id)
+	if !ok {
+		return core.Space{}, core.Worktree{}, false
 	}
-	return core.Space{}, core.Worktree{}, false
+	sp, ok := a.State.SpaceOfWorktree(id)
+	return sp, w, ok
 }
 
 func (a *App) changesAction(now time.Time, ev core.ChangesActionRequested) {
@@ -544,7 +544,9 @@ func (a *App) changesActionThen(ev core.ChangesActionRequested, then func(error)
 			defer a.acting(actor)()
 			finish(err != nil)
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: changesActionName(ev.Action) + " failed", Body: err.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, changesActionName(ev.Action)+" failed", "", err)
+				a.apply(a.now(), core.AddNotice{Notice: n})
 			} else {
 				a.count(filesAction(ev.Action))
 			}
@@ -683,8 +685,34 @@ type Insights = review.Insights
 type insightsCache struct {
 	head       string
 	history    map[string]gitdiff.PathHistory
+	paths      map[string]struct{}
 	attributes []review.Pattern
 	loadedAt   time.Time
+}
+
+const insightsCacheAge = 10 * time.Minute
+
+func newInsightsCache(head string, walk map[string]gitdiff.PathHistory, attributes []review.Pattern, changed []gitdiff.File, now time.Time) *insightsCache {
+	c := &insightsCache{head: head, history: map[string]gitdiff.PathHistory{}, paths: make(map[string]struct{}, len(changed)), attributes: attributes, loadedAt: now}
+	for _, f := range changed {
+		c.paths[f.Path] = struct{}{}
+		if h, ok := walk[f.Path]; ok {
+			c.history[f.Path] = h
+		}
+	}
+	return c
+}
+
+func (c *insightsCache) covers(head string, changed []gitdiff.File, now time.Time) bool {
+	if c == nil || c.head != head || now.Sub(c.loadedAt) > insightsCacheAge {
+		return false
+	}
+	for _, f := range changed {
+		if _, ok := c.paths[f.Path]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) Insights(wt core.ID) (Insights, bool) {
@@ -721,12 +749,18 @@ func (a *App) readInsights(wt core.ID, ch gitdiff.Changes) {
 		setup := rules.withSpace(a.Files, root)
 		ctx, r := context.Background(), a.gitAt(dir)
 		head := ch.Head
-		if cache == nil || cache.head != head || a.now().Sub(cache.loadedAt) > 10*time.Minute {
-			hist, err := gitdiff.History(ctx, r, a.now().AddDate(-1, 0, 0))
+		if now := a.now(); !cache.covers(head, ch.Files, now) {
+			hist, err := gitdiff.History(ctx, r, now.AddDate(-1, 0, 0))
 			if err != nil {
 				hist = map[string]gitdiff.PathHistory{}
 			}
-			cache = &insightsCache{head: head, history: hist, attributes: loadGitattributes(a.Files, ctx, r, dir), loadedAt: a.now()}
+			attrs := []review.Pattern(nil)
+			if cache != nil && cache.head == head && now.Sub(cache.loadedAt) <= insightsCacheAge {
+				attrs = cache.attributes
+			} else {
+				attrs = loadGitattributes(a.Files, ctx, r, dir)
+			}
+			cache = newInsightsCache(head, hist, attrs, ch.Files, now)
 		}
 		in := worktreeInput(a.Files, ctx, r, dir, ch, cache)
 		ins := in.rank(setup)

@@ -15,6 +15,7 @@ const (
 	LinkPath
 	LinkHost
 	LinkHyperlink
+	LinkImage
 )
 
 type Span struct {
@@ -179,6 +180,13 @@ func FindCutPath(snap Snapshot, col, row int) (Link, bool) {
 }
 
 func FindLinks(snap Snapshot, col, row int) (l Link, ok bool, cutPath Link, cutOK bool) {
+	if r, own := cellRune(snap, col, row); own && !linkRune(r) && r != '…' {
+		return Link{}, false, Link{}, false
+	}
+	return readLinks(snap, col, row)
+}
+
+func readLinks(snap Snapshot, col, row int) (l Link, ok bool, cutPath Link, cutOK bool) {
 	for margin := 0; margin <= hardWrapMargin; margin++ {
 		c, crosses, found := findLink(snap, col, row, snap.Cols-1-margin)
 		switch {
@@ -198,16 +206,14 @@ func findLink(snap Snapshot, col, row, cutCol int) (l Link, crosses, ok bool) {
 	if !ok || (cutCol >= 0 && len(cuts) == 0) {
 		return Link{}, false, false
 	}
-	for _, m := range MatchLinks(line) {
-		if at < m.Start || at >= m.End {
-			continue
-		}
-		for _, cut := range cuts {
-			crosses = crosses || (m.Start < cut && cut < m.End)
-		}
-		return linkOver(snap, owners, m.Start, m.End, m.Text, m.Kind), crosses, true
+	m, ok := linkMatchAt(line, at)
+	if !ok {
+		return Link{}, false, false
 	}
-	return Link{}, false, false
+	for _, cut := range cuts {
+		crosses = crosses || (m.Start < cut && cut < m.End)
+	}
+	return linkOver(snap, owners, m.Start, m.End, m.Text, m.Kind), crosses, true
 }
 
 func FindWord(snap Snapshot, col, row int) (Link, bool) {
@@ -254,13 +260,10 @@ func lineAt(snap Snapshot, col, row, cutCol int) (text string, owners, cuts []in
 	for last+1 < snap.Rows && joined(last) {
 		last++
 	}
-	var (
-		line   strings.Builder
-		starts = make([]int, (last-first+1)*snap.Cols)
-	)
-	for i := range starts {
-		starts[i] = -1
-	}
+	var line strings.Builder
+	line.Grow((last - first + 1) * snap.Cols)
+	owners = make([]int, 0, (last-first+1)*snap.Cols)
+	at = -1
 	for r := first; r <= last; r++ {
 		from, to := 0, snap.Cols-1
 		if r > first && !snap.wrapped(r-1) {
@@ -272,12 +275,16 @@ func lineAt(snap Snapshot, col, row, cutCol int) (text string, owners, cuts []in
 		}
 		for c := from; c <= to; c++ {
 			cell := snap.At(c, r)
-			idx := (r-first)*snap.Cols + c
+			pointer := r == row && c == col
 			if cell.Continuation {
-				starts[idx] = max(len(owners)-1, 0)
+				if pointer {
+					at = max(len(owners)-1, 0)
+				}
 				continue
 			}
-			starts[idx] = len(owners)
+			if pointer {
+				at = len(owners)
+			}
 			text := cell.Text
 			if text == "" {
 				text = " "
@@ -288,7 +295,6 @@ func lineAt(snap Snapshot, col, row, cutCol int) (text string, owners, cuts []in
 			}
 		}
 	}
-	at = starts[(row-first)*snap.Cols+col]
 	if at < 0 {
 		return "", nil, nil, 0, false
 	}
@@ -389,22 +395,29 @@ func (s Snapshot) hardWrapped(row, cutCol int) bool {
 }
 
 func (s Snapshot) textBounds(row int) (start, end int) {
-	start, end = 0, -1
-	for c := 0; c < s.Cols; c++ {
-		if s.blank(c, row) {
-			continue
-		}
-		if end < 0 {
-			start = c
-		}
-		end = c
+	end = s.Cols - 1
+	for end >= 0 && s.blank(end, row) {
+		end--
+	}
+	if end < 0 {
+		return 0, -1
+	}
+	for start < end && s.blank(start, row) {
+		start++
 	}
 	return start, end
 }
 
 func (s Snapshot) blank(col, row int) bool {
 	c := s.At(col, row)
-	return !c.Continuation && strings.TrimSpace(c.Text) == ""
+	if c.Continuation {
+		return false
+	}
+	switch c.Text {
+	case "", " ":
+		return true
+	}
+	return strings.TrimSpace(c.Text) == ""
 }
 
 func linkText(text string) bool {

@@ -24,17 +24,18 @@ const (
 )
 
 type ovPause struct {
-	id     core.ID
-	at     time.Time
-	pause  time.Duration
-	sent   string
-	did    bool
-	ship   core.ID
-	unsend *ovUnsend
-	turn   time.Time
-	held   key.Name
-	prompt bool
-	turnAt time.Time
+	id       core.ID
+	at       time.Time
+	pause    time.Duration
+	sent     string
+	did      bool
+	ship     core.ID
+	unsend   *ovUnsend
+	turn     time.Time
+	held     key.Name
+	prompt   bool
+	turnAt   time.Time
+	returned bool
 }
 
 func OvPauseAlpha(t, pause time.Duration, reduced bool) float32 {
@@ -98,9 +99,14 @@ func (d *ovDeckView) followPause(u *WindowView, v *OverviewView, front core.ID, 
 		if !d.promptTaken(u, front, p.turnAt) {
 			if !now.Before(p.at.Add(ovPromptWait)) {
 				late := *p
+				late.returned = false
 				d.keep(u)
 				d.latePrompt = late
 			}
+			return
+		}
+		if p.returned {
+			d.endPause(u, v)
 			return
 		}
 		p.prompt = false
@@ -135,6 +141,25 @@ func (d *ovDeckView) followLatePrompt(u *WindowView, v *OverviewView, front core
 		return
 	}
 	u.WakeAt(p.at.Add(p.pause))
+}
+
+func (d *ovDeckView) returnInPause(u *WindowView, v *OverviewView) {
+	p := &d.pause
+	if p.prompt {
+		p.returned = true
+		return
+	}
+	d.endPause(u, v)
+}
+
+func (d *ovDeckView) pauseLeadsTo(v *OverviewView, id core.ID) string {
+	switch {
+	case d.fromTab && !d.othersWait(v, id):
+		return "Back to the Tab"
+	case d.nextAfter(v, id) != "":
+		return "Next Card"
+	}
+	return "Back to Board"
 }
 
 func (d *ovDeckView) promptTaken(u *WindowView, id core.ID, turnAt time.Time) bool {

@@ -1,0 +1,2635 @@
+# Words of space names and the Phosphor icons they bring, best first.
+# A word here that the name holds whole makes its first icon the tile's
+# by itself (space-icons I5 b); the others are suggestions. One word a
+# line: the word, then its icons. Every icon must exist (TestWords_EveryIconExists).
+# Made once by a model from the words of company and open-source
+# repository names, then reviewed (I9 b, 2026-12-10). The bar: the
+# picture is the word's, of course. Left out: words with no picture
+# (core, helper, misc), words that mean another thing in a repository
+# (seed, router, migrations), and products named after nothing they
+# draw (sentry, supabase, vite): a product keeps its letters unless
+# Phosphor has its logo.
+3d three-d cube
+3dprint three-d cube
+3dprinting three-d cube
+4g cell-tower cell-signal-full
+5g cell-tower cell-signal-full
+account user-circle
+accounting calculator
+accounts user-circle
+achievement medal trophy
+achievements medal trophy
+activitypub mastodon-logo
+addon puzzle-piece
+addons puzzle-piece
+addressbook address-book
+addressbooks address-book
+admin user-gear
+ads megaphone
+advert megaphone
+advertisement megaphone
+advertisements megaphone
+advertising megaphone
+adverts megaphone
+aeroplane airplane
+aeroplanes airplane
+affiliate handshake
+affiliates handshake
+agency briefcase
+agenda calendar
+agendas calendar
+agent robot
+agento robot sparkle
+agents robot
+agriculture farm tractor
+ai sparkle robot
+aiml sparkle
+airflow wind
+airline airplane
+airlines airplane
+airplane airplane
+airplanes airplane
+airport air-traffic-control airplane
+airports air-traffic-control airplane
+aks steering-wheel cube
+alarm alarm bell-ringing
+alarms alarm bell-ringing
+alert bell warning
+alerting bell warning
+alerts bell warning
+alien alien
+aliens alien
+alpinelinux linux-logo
+amazon amazon-logo
+amazonaws amazon-logo
+ambulance ambulance
+ambulances ambulance
+amqp envelope rabbit
+analytics chart-bar
+anchor anchor
+anchors anchor
+android android-logo
+androidapp android-logo
+androidstudio android-logo
+angler fish
+anglers fish
+angular angular-logo
+angularjs angular-logo
+animal paw-print
+animals paw-print
+announce megaphone
+announcement megaphone
+announcements megaphone
+ansible list-checks
+antivirus shield-check
+anvil hammer
+anvils hammer
+apartment building-apartment
+apartments building-apartment
+aperture aperture
+apertures aperture
+api plugs-connected webhooks-logo
+apk android-logo
+apks android-logo
+apparel t-shirt shirt-folded
+appkit apple-logo
+apple apple-logo
+applepodcasts apple-podcasts-logo
+appointment calendar-check
+appointments calendar-check
+approval check-circle
+approvals check-circle
+approve check-circle
+approver check-circle
+appstore app-store-logo
+aquarium fish
+aquariums fish
+arcade joystick
+arcades joystick
+archery target
+archive archive
+archiver archive
+archives archive
+archiving archive
+archlinux linux-logo
+arduino cpu
+article article
+articles article
+artist palette
+artists palette
+arts palette
+artwork palette
+artworks palette
+assistant robot house-line
+asterisk asterisk
+astro rocket
+astrology moon-stars star
+astronomy planet
+atlas globe-hemisphere-west map-trifold
+atlases globe-hemisphere-west map-trifold
+atm bank
+attach paperclip
+attachment paperclip
+attachments paperclip
+auction gavel
+auctions gavel
+audio speaker-high waveform
+audit list-magnifying-glass
+auditing list-magnifying-glass
+auditor list-magnifying-glass
+audits list-magnifying-glass
+auth lock-key
+author article
+authors article
+automotive car
+avatar user-circle
+avatars user-circle
+aviation airplane
+avocado avocado
+award medal trophy
+awards medal trophy
+aws amazon-logo cloud
+axe axe
+axes axe
+babies baby
+baby baby
+backend hard-drives
+backpack backpack
+backpacker backpack
+backpackers backpack
+backpacking backpack
+backpacks backpack
+backup floppy-disk archive
+backups floppy-disk archive
+badminton racquet
+baggage suitcase
+bags handbag bag
+baker bread
+bakery bread
+baking bread
+balancer arrows-split
+balancers arrows-split
+balances scales
+balloon balloon
+balloons balloon
+ballpoint pen
+bank bank
+banking bank
+banks bank
+banner flag-banner
+banners flag-banner
+barber scissors
+barbers scissors
+barcode barcode
+barcodes barcode
+barista coffee
+barn barn
+barns barn
+bartender martini
+bartending martini
+baseball baseball
+bash terminal
+basket basket shopping-cart
+basketball basketball
+baskets basket shopping-cart
+bath bathtub
+bathroom bathtub
+bathtub bathtub
+batteries battery-full
+battery battery-full
+bazaar storefront
+beach beach-ball island
+beaches beach-ball island
+beacon lighthouse
+beacons lighthouse
+bean coffee-bean
+beans coffee-bean
+bed bed
+bedroom bed
+bedrooms bed
+beds bed
+beer beer-stein
+beers beer-stein
+beetle bug-beetle
+beetles bug-beetle
+behance behance-logo
+bench speedometer
+benchmark speedometer
+benchmarks speedometer
+bento squares-four robot
+bezier bezier-curve
+bicycle bicycle
+bicycles bicycle
+bike bicycle
+bikes bicycle
+bikeshare bicycle
+biking bicycle
+billing receipt credit-card
+billings receipt credit-card
+bills receipt credit-card
+binary binary
+biohazard biohazard
+bioinformatics dna
+biology dna
+biometric fingerprint
+biometrics fingerprint
+biotech dna
+bird bird
+birding bird
+birds bird
+birdwatching bird
+birthday cake
+birthdays cake
+bitcoin currency-btc
+blackjack spade
+blacksmith hammer
+blade sword
+blades sword
+ble bluetooth
+blobstorage cloud
+blog article pen-nib
+blogger article pen-nib
+bloggers article pen-nib
+blogging article pen-nib
+blogs article pen-nib
+blueprint blueprint layout
+blueprints blueprint layout
+bluetooth bluetooth
+boardgame dice-five
+boardgames dice-five
+boat boat
+boating boat
+boats boat
+bodybuilding barbell
+bolt lightning
+bomb bomb
+bombs bomb
+bonfire campfire
+book book books
+booking calendar-check
+bookings calendar-check
+bookkeeper calculator
+bookkeeping calculator
+bookmark bookmark
+bot robot
+botanical plant
+botany plant
+bots robot
+boutique storefront shopping-cart
+boutiques storefront shopping-cart
+bowling bowling-ball
+boxer boxing-glove
+boxing boxing-glove
+bracket brackets-curly
+brackets brackets-curly
+brain brain
+brains brain
+brainstorm lightbulb
+brainstorming lightbulb
+branch git-branch
+branches git-branch
+branching git-branch
+brandy brandy
+bread bread
+brew beer-stein
+breweries beer-stein
+brewery beer-stein
+brewing beer-stein
+bridge bridge
+bridges bridge
+broadcast broadcast
+broadcasting broadcast
+broadcasts broadcast
+broom broom
+brooms broom
+browser browser
+browsing browser
+btc currency-btc
+budget piggy-bank wallet
+budgets piggy-bank wallet
+bug bug
+bugfix bug
+bugfixes bug
+bugs bug
+bugtracker bug
+building building crane
+bulb lightbulb
+bulbs lightbulb
+bulldozer bulldozer
+bulldozers bulldozer
+bullseye target
+bunnies rabbit
+bunny rabbit
+burger hamburger
+burgers hamburger
+bus bus
+buses bus
+business briefcase
+businesses briefcase
+butterflies butterfly
+butterfly butterfly
+cab taxi
+cabs taxi
+cache lightning database
+cached lightning database
+caches lightning database
+caching lightning database
+cafe coffee
+cafes coffee
+cake cake
+cakes cake
+calc calculator
+calculator calculator
+calculators calculator
+calendar calendar
+calendars calendar
+callcenter headset
+calligraphy pen-nib
+camera camera
+cameras camera
+campaign megaphone
+campaigns megaphone
+camper tent
+campers tent
+campfire campfire
+campfires campfire
+camping tent
+campsite tent
+campsites tent
+canine dog
+car car
+cardio heartbeat
+cardiology heartbeat
+cards cards
+career briefcase
+careers briefcase
+carnival confetti
+carpool car
+carpooling car
+carrental car
+carrot carrot
+carrots carrot
+cars car
+carsharing car
+cart shopping-cart
+cartography map-trifold
+carts shopping-cart
+cash money
+cashier cash-register
+casino poker-chip
+casinos poker-chip
+castle castle-turret
+castles castle-turret
+cat cat
+cathedral church
+cats cat
+cattle cow
+celebrate confetti
+celebration confetti
+celebrations confetti
+cellphone device-mobile
+cellphones device-mobile
+cellsignal cell-tower cell-signal-full
+celltower cell-tower cell-signal-full
+celltowers cell-tower cell-signal-full
+cellular device-mobile
+centos linux-logo
+cereal grains
+cert certificate
+certificate certificate
+certificates certificate
+certs certificate
+chair chair
+chairs chair
+champagne champagne
+championship trophy
+championships trophy
+chapel church
+charger plug-charging
+chargers plug-charging
+charging plug-charging
+chart chart-bar chart-pie
+chatbot robot
+chatbots robot
+chatgpt open-ai-logo
+chatroom chat-circle-dots chats
+chatrooms chat-circle-dots chats
+chatting chat-circle-dots chats
+cheatsheet book-open
+cheatsheets book-open
+checkbox check-square
+checkboxes check-square
+checkers checkerboard
+checklist list-checks
+checklists list-checks
+checkout shopping-cart credit-card
+checkouts shopping-cart credit-card
+checksum hash
+checksums hash
+cheers cheers
+cheese cheese
+chef chef-hat
+chefs chef-hat
+chemical flask test-tube
+chemicals flask test-tube
+chemistry flask test-tube
+cherries cherries
+cherry cherries
+chess checkerboard
+chessboard checkerboard
+chip cpu
+chips cpu
+chore list-checks
+chores list-checks
+chrome google-chrome-logo
+chromium google-chrome-logo
+church church
+churches church
+ci check-circle
+cinema film-reel
+cinemas film-reel
+circle circle
+circles circle
+circuit circuitry
+circuits circuitry
+citadel castle-turret
+cities city
+city city
+clang file-c
+classroom chalkboard-teacher
+classrooms chalkboard-teacher
+claude sparkle
+cli terminal-window
+climber mountains
+climbers mountains
+climbing mountains
+clinic hospital stethoscope
+clinical hospital stethoscope
+clinics hospital stethoscope
+clipboard clipboard
+clipboards clipboard
+clock clock
+clocks clock
+closet coat-hanger
+clothes t-shirt shirt-folded
+clothing t-shirt shirt-folded
+cloud cloud
+clouds cloud
+cms article
+cny currency-cny
+cocktail martini
+cocktails martini
+code code
+codegen code
+codepen codepen-logo
+coder code
+codereview git-pull-request
+codereviews git-pull-request
+coders code
+codesandbox codesandbox-logo
+coding code
+coffee coffee
+coffeebean coffee-bean
+cognac brandy
+coin coin
+college graduation-cap
+color palette
+colorpick eyedropper
+colorpicker palette
+colors palette
+colour palette
+colours palette
+column columns
+columns columns
+command command keyboard
+commands command keyboard
+comment chat-text
+commenting chat-text
+comments chat-text
+commerce storefront shopping-cart
+commit git-commit
+commits git-commit
+committing git-commit
+common share-network
+communities users-three users
+community users-three users
+companies buildings building-office
+company briefcase
+compass compass
+compasses compass
+compliance file-text
+computer desktop-tower
+computers desktop-tower
+computing desktop-tower
+concert microphone-stage
+concerts microphone-stage
+condo building-apartment
+condos building-apartment
+conference video-conference
+conferences video-conference
+confetti confetti
+config gear-six
+configs gear-six
+console terminal
+construction building crane
+consultant briefcase
+consultants briefcase
+consulting briefcase
+contact address-book
+contactcenter headset
+contacts address-book
+container shipping-container
+containers shipping-container
+containership shipping-container
+cook cooking-pot
+cookbook cooking-pot chef-hat
+cookbooks cooking-pot chef-hat
+cooking cooking-pot
+cooks cooking-pot
+copyleft copyleft
+copyright copyright
+copyrights copyright
+corn grains
+coronavirus virus
+corporate buildings building-office
+corporation buildings building-office
+corporations buildings building-office
+couch couch armchair
+couches couch armchair
+countdown clock-countdown
+countdowns clock-countdown
+coupon seal-percent ticket
+coupons seal-percent ticket
+courier truck
+couriers truck
+course graduation-cap
+courses graduation-cap
+covid virus
+covid19 virus
+cow cow
+coworking building-office
+cows cow
+cplusplus file-cpp
+cpp file-cpp
+cpu cpu
+cpus cpu
+craftbeer beer-stein
+crane crane
+cranes crane
+cricket cricket
+crm address-book
+crochet yarn
+cron clock
+cronjob clock
+cronjobs clock
+crons clock
+crontab clock
+crop crop
+cropped crop
+cropper crop
+cropping crop
+crosshair crosshair
+crosshairs crosshair
+crow bird
+crown crown
+crowns crown
+crypto currency-btc
+cryptocurrency currency-btc
+csharp file-c-sharp
+csproj file-c-sharp
+css file-css
+css3 file-css
+csv file-csv
+cube cube
+cubes cube
+cuda graphics-card
+cupcake cake
+cupcakes cake
+currencies currency-circle-dollar
+currency currency-circle-dollar
+cursor cursor
+cursors cursor
+curve bezier-curve
+curves bezier-curve
+customer user-circle
+customers user-circle
+cve bug shield-warning
+cves bug shield-warning
+cxx file-cpp
+cycling bicycle
+cyclist bicycle
+cyclists bicycle
+cylinder cylinder
+cylinders cylinder
+dairy cow
+dalle open-ai-logo
+darkmode moon-stars
+darts target
+dashboard gauge squares-four
+dashboards gauge
+data database
+database database
+databases database
+datacenter hard-drives
+datagrid table
+datagrids table
+datalake waves database
+datalakes waves database
+dataset database
+datasets database
+datastore database
+datastores database
+datatable table
+datatables table
+dataviz chart-scatter chart-bar
+datawarehouse warehouse database
+date calendar
+dates calendar
+dating heart
+datingapp heart
+dawn sun-horizon
+db database
+dbms database
+dbt database
+deal handshake
+deals handshake
+debian linux-logo
+debug bug
+debugger bug
+debuggers bug
+debugging bug
+debugs bug
+deeplearning brain
+deliveries truck
+delivery truck
+deno file-ts
+dental tooth
+dentist tooth
+dentistry tooth
+dentists tooth
+deploy rocket-launch
+deployer rocket-launch
+deploying rocket-launch
+deployment rocket-launch
+deployments rocket-launch
+design palette
+desktop desktop
+desktopapp desktop
+desktopapps desktop
+desktops desktop
+devto dev-to-logo
+diamond diamond
+diamonds diamond
+diaries notebook
+diary notebook
+dice dice-five
+dices dice-five
+dictionaries book-bookmark
+dictionary book-bookmark
+diff git-diff
+diffing git-diff
+diffs git-diff
+difftool git-diff
+diner fork-knife
+dining fork-knife
+directories folder
+directory folder
+discord discord-logo
+discordbot discord-logo
+discordgo discord-logo
+discordjs discord-logo
+discordpy discord-logo
+discount seal-percent
+discounts seal-percent
+discussion chats
+discussions chats
+disk hard-drive
+disks hard-drive
+dj vinyl-record
+django file-py
+dna dna
+dnd dice-five
+dns globe-simple network
+docker shipping-container cube
+dockercompose shipping-container cube
+dockerfile shipping-container cube
+docs book-open
+doctor stethoscope
+doctors stethoscope
+document file-text
+documentation book-open
+documents file-text
+docx microsoft-word-logo
+dog dog
+doggo dog
+dogs dog
+dogsitter dog
+dollar currency-dollar
+dollars currency-dollar
+domotics house-line
+doodle pencil-simple scribble
+doodles pencil-simple scribble
+door door
+doors door
+dotfiles gear-six
+dotnet file-c-sharp
+dotnetcore file-c-sharp
+dove bird
+doves bird
+drama mask-happy
+draughts checkerboard
+draw pencil-simple scribble
+drawing pencil-simple scribble
+drawings pencil-simple scribble
+dress dress
+dresses dress
+dribbble dribbble-logo
+drone drone
+drones drone
+dropbox dropbox-logo
+drug pill
+drugs pill
+dungeons dice-five
+dusk sun-horizon
+dustbin trash
+e2e test-tube
+eagle bird
+eagles bird
+ear ear
+ears ear
+earth globe-hemisphere-west globe
+ebook book-open
+ebooks book-open
+ecg heartbeat
+eco leaf
+ecology leaf
+ecommerce storefront shopping-cart
+education graduation-cap
+educational graduation-cap
+ekg heartbeat
+eks steering-wheel cube
+elearning graduation-cap
+election check-square
+elections check-square
+electric lightning
+electricity lightning
+elevator elevator
+elevators elevator
+email envelope
+emergencies siren
+emergency siren
+emoji smiley
+emojis smiley
+emoticon smiley
+emoticons smiley
+employee identification-badge
+employees identification-badge
+encrypt lock
+encryption lock
+energy lightning
+engine engine
+enterprise buildings building-office
+enterprises buildings building-office
+envelope envelope
+envelopes envelope
+environment leaf
+environmental leaf
+equestrian horse
+eraser eraser
+erasers eraser
+escalator escalator-up
+esign signature
+esim sim-card
+eslint check-square
+esp32 cpu
+esp8266 cpu
+esport trophy
+esports trophy
+espresso coffee
+essay article
+essays article
+eth currency-eth
+ethereum currency-eth
+ethernet wifi-high network
+etl flow-arrow
+eur currency-eur
+euro currency-eur
+euros currency-eur
+evcharger charging-station
+evcharging charging-station
+exam exam
+exams exam
+excalidraw pencil
+excavator bulldozer
+excavators bulldozer
+excel microsoft-excel-logo
+exchangerate currency-circle-dollar
+exchangerates currency-circle-dollar
+exercise barbell
+exercises barbell
+expense receipt wallet
+expenses receipt wallet
+experiment flask
+experiments flask
+explosion bomb
+explosions bomb
+explosive bomb
+extension puzzle-piece
+extensions puzzle-piece
+eye eye
+eyeball eye
+eyedropper eyedropper
+eyedroppers eyedropper
+eyeglasses eyeglasses
+f1 flag-checkered
+faas function
+facebook facebook-logo
+facebookbot facebook-logo
+factories factory
+factory factory
+falcon bird
+families users-three users
+family users-three users
+faq question
+faqs book-open
+farm farm tractor
+farmer farm tractor
+farmers farm tractor
+farming farm tractor
+farms farm tractor
+fashion t-shirt shirt-folded
+favorite heart
+favorites heart
+favourite heart
+favourites heart
+feather feather
+feathers feather
+feature flag
+fediverse mastodon-logo
+fedora linux-logo
+feed rss
+feedback chat-text
+feedbacks chat-text
+feeds rss
+ferries boat
+ferry boat
+festival confetti
+festivals confetti
+figma figma-logo
+file file files
+filesystem folder
+filesystems folder
+film film-strip film-reel
+filmmaking film-strip film-reel
+films film-strip film-reel
+filmstrip film-strip
+filter funnel
+filtering funnel
+filters funnel
+finance currency-circle-dollar chart-line-up
+finances currency-circle-dollar chart-line-up
+financial currency-circle-dollar chart-line-up
+fingerprint fingerprint
+fingerprints fingerprint
+firebase fire
+firefighter fire-truck
+firefighters fire-truck
+firefighting fire-truck
+firestore fire database
+firetruck fire-truck
+firetrucks fire-truck
+firewall wall shield
+firewalls wall shield
+firmware cpu
+fish fish
+fisherman fish
+fishes fish
+fishing fish
+fitness barbell
+flag flag
+flags flag
+flame flame fire
+flames flame fire
+flight airplane
+flights airplane
+florist flower
+flower flower
+flowers flower
+flyingsaucer flying-saucer
+focused cube-focus
+fog cloud-fog
+foggy cloud-fog
+folder folder
+font text-aa
+fonts text-aa
+food bowl-food
+foodie bowl-food
+foods bowl-food
+footwear sneaker
+footy soccer-ball football
+forecast cloud-sun
+forecasts cloud-sun
+forest tree-evergreen
+forests tree-evergreen
+forex currency-circle-dollar
+forge hammer
+forges hammer
+fork git-fork
+forked git-fork
+forks git-fork
+formula1 flag-checkered
+forum chats
+forums chats
+foundries factory
+foundry factory
+fountainpen pen
+fpga circuitry
+framer framer-logo
+framermotion framer-logo
+freelance briefcase
+freelancer briefcase
+freelancers briefcase
+freight truck
+friend users-three users
+friends users-three users
+frontend browser
+fs folder
+fuel gas-pump
+function function
+functional function
+functions function
+funnel funnel
+funnels funnel
+furniture couch armchair
+fzf magnifying-glass
+galaxies planet
+galaxy planet
+galleries image images
+gallery image images
+gambling poker-chip
+game game-controller
+gamedev game-controller
+gamer game-controller
+gamers game-controller
+games game-controller
+gaming game-controller
+garage garage
+garages garage
+garbage trash
+garden potted-plant plant
+gardener potted-plant plant
+gardeners potted-plant plant
+gardening potted-plant plant
+gardens potted-plant plant
+gasoline gas-pump
+gasstation gas-pump
+gateway door-open
+gbp currency-gbp
+gcp google-logo cloud
+gdpr file-text
+gdrive google-drive-logo
+gelato ice-cream
+gem diamond
+gems diamond
+gemstone diamond
+genai sparkle
+genetic dna
+genetics dna
+genome dna
+genomics dna
+gentoo linux-logo
+geo map-pin
+geocoder map-pin
+geocoding map-pin
+geolocation map-pin
+geometry shapes
+gha github-logo
+ghost ghost
+ghosts ghost
+gif gif
+gifs gif
+gift gift
+gifts gift
+git git-branch
+gitflow git-branch
+github github-logo
+githubactions github-logo
+gitlab gitlab-logo
+gitlabci gitlab-logo
+gitops git-branch
+gke steering-wheel cube
+glasses eyeglasses
+globes globe-hemisphere-west globe
+glossary book-bookmark
+gmail envelope
+go file-code
+goal target
+goals target
+goaltracker target
+golang file-code
+goldfish fish
+golf golf
+golfer golf
+goodreads goodreads-logo
+google google-logo
+googlecloud google-logo cloud
+googledrive google-drive-logo
+googlephotos google-photos-logo
+googleplay google-play-logo
+googler google-logo
+googlers google-logo
+gpg key
+gps gps
+gpt open-ai-logo
+gpt3 open-ai-logo
+gpt4 open-ai-logo
+gpt5 open-ai-logo
+gpu graphics-card
+gpus graphics-card
+gradient gradient
+gradients gradient
+grafana chart-line
+grain grains
+grains grains
+graphdatabase graph database
+graphdb graph database
+greenhouse potted-plant plant
+grid grid-four
+grids grid-four
+groceries basket
+grocery basket
+growth trend-up chart-line-up
+grpc plugs-connected
+gsm cell-tower cell-signal-full
+gui app-window
+guide book-open
+guidebook book-open
+guides book-open
+guitar guitar
+guitars guitar
+gym barbell
+gyms barbell
+ha house
+habit calendar-check
+habits calendar-check
+habittracker calendar-check
+haircut scissors
+haircuts scissors
+hairdresser scissors
+hairdressers scissors
+hamburger hamburger
+hamburgers hamburger
+hammer hammer
+hammers hammer
+hand hand
+handbag handbag bag
+handbags handbag bag
+handbook book-open
+handbooks book-open
+hands hand
+handset device-mobile
+handsets device-mobile
+handshake handshake
+handshakes handshake
+happy smiley
+harbor anchor
+harbors anchor
+harbour anchor
+harbours anchor
+hardware cpu
+hash hash
+hashes hash
+hashing hash
+hashtag hash
+hashtags hash
+hawk bird
+hawks bird
+hdd hard-drive
+headline newspaper
+headlines newspaper
+headphones headphones
+headsets headphones
+healthcare hospital stethoscope
+healthcheck heartbeat pulse
+healthchecks heartbeat pulse
+hearing ear
+heart heart
+heartbeat heartbeat pulse
+heartbeats heartbeat pulse
+hearts heart
+helm steering-wheel
+help lifebuoy
+helpdesk lifebuoy
+helpline lifebuoy
+helplines lifebuoy
+heron bird
+hexagon hexagon
+hexagons hexagon
+hierarchy tree-structure
+highlighter highlighter
+highlighters highlighter
+hike person-simple-hike
+hiker person-simple-hike
+hikers person-simple-hike
+hikes person-simple-hike
+hiking person-simple-hike
+hiring briefcase
+histories clock-counter-clockwise
+history clock-counter-clockwise
+hockey hockey
+holiday beach-ball island
+holidays beach-ball island
+home house
+homebrew beer-stein
+homekit house-line
+homelab hard-drives
+hoodie hoodie
+hoodies hoodie
+horoscope moon-stars star
+horse horse
+horses horse
+hospital hospital stethoscope
+hospitals hospital stethoscope
+hostel bed
+hostels bed
+hotel bed
+hotels bed
+hotkey command keyboard
+hotkeys command keyboard
+hotspot wifi-high network
+hotspots wifi-high network
+houseplant potted-plant plant
+houseplants potted-plant plant
+howto book-open
+howtos book-open
+hr identification-badge
+html file-html
+html5 file-html
+http globe plugs-connected
+https lock
+hugo article
+hummingbird bird
+hurricane hurricane
+hvac fan
+hyperlink link
+hyperlinks link
+i18n translate
+icecream ice-cream
+ide code
+idea lightbulb
+ideas lightbulb
+ides code
+image image
+imagery image images
+images image
+imap envelope
+imdb film-slate
+inbox tray
+inboxes tray
+incident siren warning
+incidents siren warning
+income money
+indexer magnifying-glass
+indexers magnifying-glass
+indexing magnifying-glass
+industrial factory
+industries factory
+industry factory
+infant baby
+infants baby
+infinity infinity
+infra hard-drives cloud
+ini file-ini
+inr currency-inr
+insect bug-beetle
+insects bug-beetle
+insta instagram-logo
+instagram instagram-logo
+install download-simple
+installation download-simple
+installer download-simple
+installers download-simple
+installs download-simple
+insurance shield-check umbrella
+insurer shield-check umbrella
+interior couch armchair
+interiors couch armchair
+inventory package
+invest trend-up chart-line-up
+investing trend-up chart-line-up
+investment trend-up chart-line-up
+investments trend-up chart-line-up
+investor trend-up chart-line-up
+investors trend-up chart-line-up
+invoice receipt
+invoices receipt
+invoicing receipt credit-card
+io arrows-left-right
+ios apple-logo
+iosapp apple-logo
+iot cpu
+ipad device-tablet
+ipados apple-logo
+ipads device-tablet
+iphone device-mobile apple-logo
+iphones device-mobile apple-logo
+ipod device-mobile apple-logo
+ipython file-py
+island island
+islands island
+issuetracker kanban list-checks
+javascript file-js
+jeans pants
+jewellery diamond
+jewelry diamond
+jigsaw puzzle-piece
+jobboard briefcase
+jobqueue queue
+jogger person-simple-run
+jogging person-simple-run
+jot note-pencil notepad
+journal notebook
+journaling notebook
+journalism newspaper
+journalist newspaper
+journalists newspaper
+journals notebook
+joystick joystick
+joysticks joystick
+jpeg image images
+jpegs image images
+jpg file-jpg
+jpy currency-jpy
+js file-js
+json brackets-curly
+jsonrpc plugs-connected
+jsx file-jsx
+judge gavel
+judges gavel
+justice scales
+jwt key
+k0s steering-wheel cube
+k3s steering-wheel cube
+k8s steering-wheel cube
+k9s steering-wheel cube
+kafka tray stack
+kanban kanban
+karaoke microphone-stage
+karate boxing-glove
+key key
+keybinding command keyboard
+keybindings command keyboard
+keyboard keyboard
+keyboards keyboard
+keyhole keyhole
+keymap command keyboard
+keymaps command keyboard
+keynote presentation slideshow
+king crown
+kingdom crown
+kingdoms crown
+kings crown
+kit package
+kitchen cooking-pot
+kitchens cooking-pot
+kitten cat
+kittens cat
+kitty cat
+knit yarn
+knitting yarn
+knowledgebase book-open
+kpi gauge
+kpis gauge
+krw currency-krw
+kubeadm steering-wheel cube
+kubectl steering-wheel cube
+kubernetes steering-wheel
+kustomize steering-wheel cube
+kyc identification-card
+l10n translate
+lab flask
+labs flask
+lakehouse waves database
+lambda function
+lambdas function
+lamp lamp
+lamps lamp
+lan network
+landing browser
+laptop laptop
+laptops laptop
+lastfm lastfm-logo lastfm-logo
+launch rocket-launch rocket
+launcher rocket-launch rocket
+launchers rocket-launch rocket
+launching rocket-launch rocket
+laundry washing-machine
+law scales gavel
+laws scales gavel
+lawyer scales gavel
+lawyers scales gavel
+layout layout
+layouts layout
+ldap lock-key key
+leaderboard ranking
+leaderboards ranking
+leaf leaf
+learn graduation-cap
+learning graduation-cap
+leaves leaf
+lecture chalkboard-simple
+lectures chalkboard-simple
+ledger notebook book
+ledgers notebook book
+legal scales gavel
+lego lego
+legos lego
+lender hand-coins
+lenders hand-coins
+lending hand-coins
+lens aperture
+lenses aperture
+lesson chalkboard-simple
+lessons chalkboard-simple
+letter envelope
+letters envelope
+lib books
+libc file-c
+libs books
+libuv file-c
+lifebuoy lifebuoy
+lightbulb lightbulb
+lightbulbs lightbulb
+lighthouse lighthouse
+lighthouses lighthouse
+lighting lamp
+lightmode sun
+lightning lightning
+link link
+linkedin linkedin-logo
+linkedinbot linkedin-logo
+links link
+linktree linktree-logo
+lint check-square
+linter check-square
+linters check-square
+linting check-square
+linux linux-logo
+linuxmint linux-logo
+llm sparkle
+lms graduation-cap
+loadbalancer arrows-split
+loadbalancers arrows-split
+loadtest speedometer
+loadtests speedometer
+loan hand-coins
+loans hand-coins
+locale translate
+locales translate
+localisation translate
+localization translate
+location map-pin
+locations map-pin
+lock lock
+locker lockers
+lockers lockers
+locks lock
+locksmith lock
+lodging bed
+log log list-dashes
+logbook notebook
+logbooks notebook
+logger log list-dashes
+loggers log list-dashes
+logging log list-dashes
+login sign-in
+logistics truck
+logout sign-out
+logs list-dashes
+lora broadcast
+lorawan broadcast
+lorries truck
+lorry truck
+lotus flower-lotus
+loupe magnifying-glass-plus
+lte cell-tower cell-signal-full
+luggage suitcase
+macbook apple-logo
+macos apple-logo
+magazine newspaper
+magazines newspaper
+magic magic-wand
+magnet magnet
+magnets magnet
+magnifier magnifying-glass-plus
+magnifying magnifying-glass-plus
+mail envelope
+mailbox mailbox
+mailboxes mailbox
+mailer envelope
+mailers envelope
+mailing envelope
+mailinglist envelope newspaper
+mailinglists envelope newspaper
+mall storefront shopping-cart
+manual book-open
+manuals book-open
+manufacture factory
+manufacturing factory
+map map-trifold
+mapping map-trifold
+maps map-trifold
+marina sailboat
+marinas sailboat
+marine boat
+markdown markdown-logo
+marketing megaphone
+marketplace storefront
+marketplaces storefront
+martial boxing-glove
+mastodon mastodon-logo
+math math-operations
+mathematics math-operations
+maths math-operations
+matrixchat matrix-logo
+md file-md
+meal bowl-food
+meals bowl-food
+measurement ruler
+measurements ruler
+medal medal trophy
+medals medal trophy
+medic hospital stethoscope
+medical hospital stethoscope
+medication pill
+medications pill
+medicine pill
+medicines pill
+meditate flower-lotus
+meditation flower-lotus
+meeting video-conference
+meetings video-conference
+megaphone megaphone
+megaphones megaphone
+melody music-note
+member user-circle
+members user-circle
+membership identification-card
+memberships identification-card
+memo note-pencil notepad
+memory memory
+memos note-pencil notepad
+merge git-merge
+mergequeue git-merge
+mergerequest git-pull-request
+merges git-merge
+merging git-merge
+messagequeue queue
+messenger chat-circle-dots
+messengers chat-circle-dots
+metaverse virtual-reality
+metrics chart-line
+metro subway
+mic microphone
+microblog article pen-nib
+microcontroller cpu
+microk8s steering-wheel cube
+microphone microphone
+microphones microphone
+microscope microscope
+microscopes microscope
+microscopy microscope
+microsoftteams microsoft-teams-logo
+midi piano-keys
+milestone flag
+milestones flag
+mindfulness flower-lotus
+minikube steering-wheel cube
+ml brain
+mlb baseball
+mma boxing-glove
+mobile device-mobile
+mockup blueprint layout
+mockups blueprint layout
+models cube-transparent
+money money
+monitoring pulse chart-line
+monorepo folders
+mooc graduation-cap
+moon moon
+mopeds scooter
+mortgage bank
+mortgages bank
+mosque mosque
+mosques mosque
+motel bed
+moto motorcycle
+motorbike motorcycle
+motorbikes motorcycle
+motorcycle motorcycle
+motorcycles motorcycle
+motorsport flag-checkered
+mountain mountains
+mountaineering mountains
+mountains mountains
+mouse mouse
+movie film-slate
+movies film-slate
+mq queue
+mqtt broadcast
+msoutlook microsoft-outlook-logo
+mssql database
+msteams microsoft-teams-logo
+msword microsoft-word-logo
+mug coffee
+mugs coffee
+multicolumn columns
+music music-notes
+musician music-notes
+musicians music-notes
+mysql database
+mysqldb database
+nas hard-drives
+nats broadcast paper-plane-tilt
+navigate navigation-arrow
+navigation navigation-arrow
+navigator compass
+navigators compass
+nba basketball
+neovim terminal
+network network
+networking network
+networks network
+neural brain
+neuralnet brain
+neuralnetwork brain
+neuralnetworks brain
+neuron brain
+neurons brain
+newborn baby
+news newspaper
+newsfeed newspaper
+newsletter envelope newspaper
+newsletters envelope newspaper
+newspaper newspaper
+newspapers newspaper
+next file-js
+nextjs file-js
+nginx arrows-split
+nhl hockey
+night moon-stars
+nightmode moon-stars
+nixos linux-logo
+nodejs file-js
+noodle bowl-steam
+noodles bowl-steam
+nosql database
+notary stamp
+notebook notebook
+notebooks notebook
+notepads note-pencil notepad
+notes notebook note-pencil
+notification bell
+notifications bell
+notion notion-logo
+novel book books
+novels book books
+nuclear nuclear-plant
+nyt ny-times-logo
+nytimes ny-times-logo
+oauth lock-key key
+oauth2 lock-key key
+objective target
+objectives target
+observability binoculars eye
+ocean waves
+oceans waves
+octocat github-logo
+oculus virtual-reality
+office building-office
+offices building-office
+okr target
+okrs target
+olap warehouse database
+oncall phone-call
+onigiri onigiri
+openai open-ai-logo
+openid lock-key key
+openssl lock
+opensuse linux-logo
+ops gear
+optician eyeglasses
+optics eyeglasses
+orange orange
+oranges orange
+order shopping-cart
+orders shopping-cart
+organisation buildings building-office
+organisations buildings building-office
+organization buildings building-office
+organizations buildings building-office
+orgchart tree-structure
+orgmode notebook
+oscilloscope wave-sine
+osx apple-logo
+outbox tray-arrow-up
+outfit coat-hanger
+outfits coat-hanger
+outlook microsoft-outlook-logo
+outreach megaphone
+oven oven
+ovens oven
+owl bird
+owls bird
+package package
+packages package
+packaging package
+packing package
+padlock lock
+padlocks lock
+page browser globe
+paint paint-brush
+painter paint-brush
+painting paint-brush
+paintings paint-brush
+palette palette
+palettes palette
+pandemic virus
+panel sliders
+panorama panorama
+panoramas panorama
+pants pants
+paperclip paperclip
+paperclips paperclip
+paperwork file-text
+parasol umbrella
+parcel package
+parcels package
+parish church
+parking letter-circle-p car
+parrot bird
+parties confetti
+partner handshake
+partners handshake
+partnership handshake
+partnerships handshake
+party confetti
+password password
+passwords password
+pastry cake
+patreon patreon-logo
+paw paw-print
+paws paw-print
+pay credit-card
+payment credit-card
+payments credit-card
+paypal paypal-logo
+paypalbot paypal-logo
+payroll money
+pc desktop-tower
+pcb circuitry
+pcs desktop-tower
+pdf file-pdf
+pdfs file-pdf
+pelican bird
+pen pen
+pencils pencil-simple pencil
+pens pen
+pentest bug skull
+pentesting bug skull
+people users-three users
+pepper pepper
+peppers pepper
+percent percent
+percentage percent
+percentages percent
+perf speedometer
+performance speedometer
+persona user-circle
+personas user-circle
+pet paw-print
+petrol gas-pump
+pets paw-print
+pg database
+pgp key
+pharma pill
+pharmacy pill
+phone phone
+phones phone
+phosphor phosphor-logo
+phosphoricons phosphor-logo
+photo image camera
+photographer image camera
+photographers image camera
+photographs image camera
+photography image camera
+photos image camera
+physician stethoscope
+physicians stethoscope
+physics atom
+piano piano-keys
+pianos piano-keys
+picnic picnic-table
+picnics picnic-table
+picture image images
+pictures image images
+pigeon bird
+piggybank piggy-bank
+pill pill
+pills pill
+pinboard pinterest-logo
+pingpong ping-pong
+pins push-pin
+pinterest pinterest-logo
+pipe pipe
+pipeline flow-arrow
+pipelines flow-arrow
+pipes pipe
+pix pix-logo
+pizza pizza
+pizzeria pizza
+planet planet
+planets planet
+planner calendar clock
+planners calendar clock
+planning calendar clock
+plant plant
+plants plant
+platform stack
+playbooks list-checks
+playground puzzle-piece
+playlist playlist
+playlists playlist
+playstore google-play-logo
+plot chart-scatter chart-bar
+plots chart-scatter chart-bar
+plotting chart-scatter chart-bar
+plsql file-sql
+plug plug
+plugin puzzle-piece
+plugins puzzle-piece
+plumber pipe-wrench
+plumbers pipe-wrench
+plumbing pipe-wrench
+png file-png
+pnpm file-js
+podcast microphone-stage microphone
+podcasting microphone-stage microphone
+podcasts microphone-stage microphone
+poem feather
+poems feather
+poet feather
+poetry feather
+poets feather
+poker poker-chip
+police police-car
+polygon polygon
+polygons polygon
+pong ping-pong
+pony horse
+popcorn popcorn
+popsicle popsicle
+posix file-c
+postbox mailbox
+postgres database
+postgresql database
+pounds currency-gbp
+power power
+powerpoint microsoft-powerpoint-logo
+powershell terminal
+pptx microsoft-powerpoint-logo
+pr git-pull-request
+prawn shrimp fish
+prawns shrimp fish
+pregnancy baby-carriage
+prescriptions pill
+presentation presentation slideshow
+presentations presentation slideshow
+presents gift
+price tag currency-dollar
+pricelist tag currency-dollar
+prices tag currency-dollar
+pricing tag currency-dollar
+pride rainbow
+print printer
+printer printer
+printers printer
+printing printer
+privacy eye-slash lock
+prize medal trophy
+prizes medal trophy
+profile user-circle
+profiler speedometer
+profilers speedometer
+profiles user-circle
+profiling speedometer
+profit money
+profits money
+prometheus fire
+promo seal-percent
+promos seal-percent
+promotion seal-percent
+promotions seal-percent
+proto brackets-curly
+protobufs brackets-curly
+proxies arrows-left-right arrows-split
+proxy arrows-left-right arrows-split
+prs git-pull-request
+publisher article
+publishers article
+publishing article
+pubs pint-glass
+pubsub broadcast
+pullrequest git-pull-request
+pullrequests git-pull-request
+pulse pulse
+pulses pulse
+puppies dog
+puppy dog
+purchase shopping-bag shopping-cart
+purchases shopping-bag shopping-cart
+purchasing shopping-bag shopping-cart
+purse handbag bag
+purses handbag bag
+pushpin push-pin
+pushpins push-pin
+puzzle puzzle-piece
+puzzles puzzle-piece
+pwsh terminal
+py file-py
+python file-py
+qna question
+qr qr-code
+qrcode qr-code
+qrcodes qr-code
+quadcopter drone
+quantum atom
+queen crown
+queens crown
+question question
+questionnaire clipboard-text
+questionnaires clipboard-text
+questions question
+queue queue
+queueing queue
+queues queue
+queuing queue
+quill feather
+quills feather
+quiz exam question
+quizbot question
+quizz exam question
+quizzes exam question
+quote quotes
+quotes quotes
+quoting quotes
+rabbit rabbit
+rabbitmq rabbit
+rabbits rabbit
+racer flag-checkered
+racers flag-checkered
+racing flag-checkered
+radiation radioactive
+radio radio
+radioactive radioactive
+radioactivity radioactive
+radios radio
+railroad train
+railroads train
+rails train
+railway train
+railways train
+rain cloud-rain
+rainbow rainbow
+rainbows rainbow
+rainy cloud-rain
+ram memory
+ramen bowl-steam
+randomizer shuffle dice-five
+rank ranking
+ranking ranking
+rankings ranking
+raspberrypi cpu
+raspbian linux-logo
+rating star
+ratings star
+raven bird
+rdbms database
+react atom
+reactjs file-jsx
+reactor nuclear-plant
+reading book-open
+readinglist bookmarks
+readlater bookmarks
+readme book-open
+readmes book-open
+recipe cooking-pot chef-hat
+recipes cooking-pot chef-hat
+recommendation thumbs-up
+recorder record
+recorders record
+recording record
+recordings record
+recruiter briefcase
+recruiters briefcase
+recruiting briefcase
+recruitment briefcase
+recycle recycle
+recycling recycle
+reddit reddit-logo
+redditbot reddit-logo
+redis database lightning
+redisstream database waves
+regatta sailboat
+regulation file-text
+regulations file-text
+release rocket-launch tag
+releaser rocket-launch tag
+releases rocket-launch tag
+reminder bell alarm
+reminders bell alarm
+replit replit-logo
+report file-text chart-bar
+reporting file-text chart-bar
+reports file-text chart-bar
+rescue lifebuoy
+reservation calendar-check
+reservations calendar-check
+resize resize
+resizer resize
+resort beach-ball island
+resorts beach-ball island
+restaurant fork-knife
+restaurants fork-knife
+retail storefront shopping-cart
+retailer storefront shopping-cart
+retailers storefront shopping-cart
+reuse recycle
+revenue money
+reward gift
+rewards gift
+rhel linux-logo
+ridehailing taxi
+rideshare taxi
+ripgrep magnifying-glass
+rmb currency-cny
+road road-horizon
+roadmap signpost
+roadmaps signpost
+roads road-horizon
+robot robot
+robotics robot
+robots robot
+rocket rocket rocket-launch
+rockets rocket rocket-launch
+rollout rocket-launch
+rollouts rocket-launch
+rolodex address-book
+roomba robot
+rouble currency-rub
+royal crown
+rpc plugs-connected
+rss rss
+rub currency-rub
+ruble currency-rub
+rubles currency-rub
+ruler ruler
+rulers ruler
+rupee currency-inr
+rupees currency-inr
+rust file-rs
+rustlang file-rs
+safeguard shield-check
+safety shield-check
+sail sailboat
+sailboat sailboat
+sailboats sailboat
+sailing sailboat
+sailor sailboat
+sailors sailboat
+salmon fish
+salon scissors
+salons scissors
+saml lock-key key
+saving piggy-bank
+savings piggy-bank
+scales scales
+scan scan
+scanner scan
+scanners scan
+scanning scan
+schedule calendar clock
+scheduler calendar clock
+schedulers calendar clock
+schedules calendar clock
+scheduling calendar clock
+school graduation-cap
+schools graduation-cap
+science flask test-tube
+sciences flask test-tube
+scientific flask test-tube
+scientist flask test-tube
+scientists flask test-tube
+scissors scissors
+scooter scooter
+scooters scooter
+scratchpad note-pencil notepad
+scratchpads note-pencil notepad
+screencast screencast
+screencasts screencast
+screenshot frame-corners
+screenshots frame-corners
+screwdriver screwdriver
+screwdrivers screwdriver
+script scroll
+scripted scroll
+scripting scroll
+scripts scroll terminal
+sdk package
+sea waves
+seal seal
+sealed seal
+seals seal
+search magnifying-glass
+searcher magnifying-glass
+searching magnifying-glass
+seas waves
+seaside beach-ball island
+secret lock-key
+secrets lock-key
+secure shield-check
+secured shield-check
+security shield-check
+selfhosted hard-drives
+sentinel shield-check
+seo magnifying-glass tree-structure
+serverless cloud lightning
+shape shapes
+shapes shapes
+shared share-network
+shears scissors
+shell terminal
+shells terminal
+shield shield
+shields shield
+shipping truck
+shirt t-shirt shirt-folded
+shirts t-shirt shirt-folded
+shoe sneaker
+shoes sneaker
+shop storefront shopping-cart
+shopping shopping-bag shopping-cart
+shore beach-ball island
+shortcut command keyboard
+shortcuts command keyboard
+shortener link
+shorteners link
+shrimp shrimp fish
+shuffle shuffle
+sidebar sidebar
+sidebars sidebar
+sieve funnel
+signature signature
+signatures signature
+signin sign-in
+signing signature
+signout sign-out
+signpost signpost
+signposts signpost
+signup user-plus
+simcard sim-card
+sine wave-sine
+sinewave wave-sine
+siren siren
+sirens siren
+site browser
+skeleton skull
+skeletons skull
+ski person-simple-ski person-simple-snowboard
+skier person-simple-ski person-simple-snowboard
+skiing person-simple-ski person-simple-snowboard
+skull skull
+skulls skull
+skype skype-logo
+slack slack-logo
+slackbot slack-logo
+slackbots slack-logo
+slide presentation slideshow
+slider sliders-horizontal faders
+slides presentation slideshow
+slideshows presentation slideshow
+smarthome house-line
+smartphone device-mobile
+smartphones device-mobile
+smartwatch watch
+smartwatches watch
+smile smiley
+smiley smiley
+smileys smiley
+sms chat-circle-text
+smtp envelope
+snapchat snapchat-logo
+sneaker sneaker
+sneakers sneaker
+snippet code-block
+snippets code-block
+snow snowflake
+snowboard person-simple-ski person-simple-snowboard
+snowboarding person-simple-ski person-simple-snowboard
+snowflake snowflake
+snowflakes snowflake
+snowy snowflake
+soccer soccer-ball football
+societies users-three users
+society users-three users
+sofa couch armchair
+sofas couch armchair
+solar solar-panel
+solitaire spade
+sommelier wine
+song music-note
+songs music-note
+sort sort-ascending
+sorter sort-ascending
+sorting sort-ascending
+sorts sort-ascending
+sound speaker-high waveform
+soundcloud soundcloud-logo
+sounds speaker-high waveform
+soup bowl-steam
+soups bowl-steam
+sourcecode code
+spaceship rocket
+spaceships rocket
+spade spade
+spades spade
+sparkline chart-line
+sparklines chart-line
+sparrow bird
+speaker speaker-high
+speakers speaker-high
+spec file-text
+specs file-text
+spectacles eyeglasses
+speech speaker-high waveform
+sphere sphere
+spheres sphere
+spiral spiral
+spirals spiral
+spotify spotify-logo
+spreadsheet microsoft-excel-logo
+spreadsheets microsoft-excel-logo
+sql database file-sql
+sqlite database file-sql
+sqlserver database
+squad users-three users
+squads users-three users
+square square
+squares square
+squareup square-logo
+ssd hard-drive
+ssh terminal-window key
+sshd terminal-window key
+ssl lock
+sso lock-key key
+stackexchange stack-overflow-logo
+stackoverflow stack-overflow-logo
+staff identification-badge
+staircase stairs
+stairs stairs
+stamp stamp
+stamps stamp
+star star
+stars star
+starship rocket
+starships rocket
+startup buildings building-office
+startups buildings building-office
+stat chart-bar
+statistics chart-bar
+stats chart-bar
+statuspage pulse
+steam steam-logo
+sticker sticker
+stickers sticker
+stm32 cpu
+stocks chart-line-up
+stonks trend-up chart-line-up
+stopwatch clock timer
+stopwatches clock timer
+storage hard-drives
+store storefront
+storybook book-open
+stripe stripe-logo
+stripebot stripe-logo
+stt speaker-high waveform
+student student
+students student
+subreddit reddit-logo
+subreddits reddit-logo
+subway subway
+subways subway
+suitcase suitcase
+suitcases suitcase
+summit mountains
+summits mountains
+sun sun
+sunglasses sunglasses
+sunny sun
+sunrise sun-horizon
+sunset sun-horizon
+supermarket basket
+supermarkets basket
+surf waves
+surfing waves
+survey clipboard-text
+surveys clipboard-text
+sushi onigiri
+sustainability leaf
+sustainable leaf
+svg file-svg
+swan bird
+swap swap
+swapper swap
+swaps swap
+swatch swatches
+swatches swatches
+sweeper broom
+swim swimming-pool person-simple-swim
+swimmer swimming-pool person-simple-swim
+swimming swimming-pool person-simple-swim
+sword sword
+swords sword
+synth piano-keys
+synthesizer piano-keys
+synthesizers piano-keys
+synths piano-keys
+syringe syringe
+syringes syringe
+syslog list-dashes
+table table
+tables table
+tablet device-tablet
+tabletennis ping-pong
+tabletop dice-five
+tablets device-tablet
+tabs tabs
+tag tag
+tagging tag
+tags tag
+tailwind wind
+tailwindcss wind
+target target
+targets target
+tarot cards
+tasklist list-checks
+tasklists list-checks
+taskmanager list-checks
+taskqueue queue
+tavern pint-glass
+tax receipt percent
+taxes receipt percent
+taxi taxi
+taxis taxi
+taxonomy tree-structure
+tea tea-bag
+teacher chalkboard-teacher
+teachers chalkboard-teacher
+team users-three users
+teams users-three users
+tech cpu
+teeth tooth
+telegram telegram-logo
+telemetry pulse
+telephone phone
+telephony phone
+television television
+telly television
+telnet terminal-window key
+temperature thermometer
+temperatures thermometer
+tennis tennis-ball
+tensorflow brain
+tent tent
+tents tent
+terminals terminal
+terraform cube
+test test-tube
+tester test-tube
+testers test-tube
+testing test-tube
+tests test-tube
+texting chat-circle-text
+tgbot telegram-logo
+theater mask-happy
+theaters mask-happy
+theatre mask-happy
+theatres mask-happy
+theme palette
+themes palette
+theming palette
+thermometer thermometer
+thermometers thermometer
+thermostat thermometer
+thermostats thermometer
+theses file-text
+thesis file-text
+thumbnail image images
+thumbnails image images
+thumbtack push-pin
+thunder cloud-lightning
+ticket ticket
+ticketing ticket
+tickets ticket
+tidal tidal-logo
+tiktok tiktok-logo
+time clock
+timeline clock-counter-clockwise
+timelines clock-counter-clockwise
+timers clock timer
+timezone clock
+timezones clock
+tls lock
+todo list-checks
+todolist list-checks
+todolists list-checks
+todos list-checks
+toggle toggle-left
+toggles toggle-left
+toilet toilet
+toilets toilet
+toolbox toolbox wrench
+toolboxes toolbox wrench
+toolchain toolbox wrench
+toolchains toolbox wrench
+toolkit toolbox wrench
+toolkits toolbox wrench
+tools wrench toolbox
+tooth tooth
+tornado tornado
+tourism suitcase-rolling airplane-takeoff
+tourist suitcase-rolling airplane-takeoff
+tourists suitcase-rolling airplane-takeoff
+tournament trophy
+tournaments trophy
+tractor tractor
+tractors tractor
+trademark trademark
+trademarks trademark
+trader chart-line-up
+traders chart-line-up
+trading chart-line-up
+tram tram
+trams tram
+translate translate
+translateapp translate
+translation translate
+translations translate
+translator translate
+translators translate
+trash trash
+travel suitcase-rolling airplane-takeoff
+traveler suitcase-rolling airplane-takeoff
+travelers suitcase-rolling airplane-takeoff
+traveling suitcase-rolling airplane-takeoff
+travelling suitcase-rolling airplane-takeoff
+tree tree
+trees tree
+treeview tree-structure
+trek person-simple-hike
+trekking person-simple-hike
+trend trend-up chart-line-up
+trends trend-up chart-line-up
+triangle triangle
+triangles triangle
+trip suitcase-rolling airplane-takeoff
+trips suitcase-rolling airplane-takeoff
+trivia question
+trophies trophy
+trophy trophy
+trousers pants
+trout fish
+truck truck
+trucker truck
+trucking truck
+trucks truck
+ts file-ts
+tshirt t-shirt shirt-folded
+tshirts t-shirt shirt-folded
+tsql file-sql
+tsx file-tsx
+tts speaker-high waveform
+tty terminal-window
+tui terminal-window
+tumblr tumblr-logo
+tuna fish
+tunes music-notes
+tutor chalkboard-teacher
+tutorial book-open
+tutorials book-open
+tutoring chalkboard-teacher
+tutors chalkboard-teacher
+tv television
+tvos apple-logo
+tweet twitter-logo
+tweeting twitter-logo
+tweets twitter-logo
+twitch twitch-logo
+twitter twitter-logo
+txt file-txt
+typescript file-ts
+typography text-aa
+ubuntu linux-logo
+ufo flying-saucer
+ufos flying-saucer
+ui layout
+umbrella umbrella
+umbrellas umbrella
+underground subway
+unittest test-tube
+unittests test-tube
+universities graduation-cap
+university graduation-cap
+updater arrows-clockwise
+updaters arrows-clockwise
+uptime pulse
+url link
+urls link
+urlshortener link
+usb usb
+usd currency-dollar
+user user
+userprofile user-circle
+users users
+util wrench
+utils wrench
+vacation beach-ball island
+vacations beach-ball island
+vaccination syringe
+vaccine syringe
+vaccines syringe
+valentine heart
+valentines heart
+vault vault
+vaults vault
+vegan carrot
+vegetable carrot
+vegetables carrot
+veggie carrot
+veggies carrot
+vehicle car
+vehicles car
+ventilation fan
+venv file-py
+verification seal-check
+verified seal-check
+verifier seal-check
+verify seal-check
+verilog circuitry
+veterinary paw-print
+vhdl circuitry
+videocall video-conference
+videoconference video-conference
+videogame game-controller
+videogames game-controller
+videos video-camera
+vim terminal
+vineyard wine
+vinyl vinyl-record
+vinyls vinyl-record
+virtualenv file-py
+virtualreality virtual-reality
+virus virus
+viruses virus
+visualisation chart-scatter chart-bar
+visualisations chart-scatter chart-bar
+visualization chart-scatter chart-bar
+visualizations chart-scatter chart-bar
+vitals heartbeat
+viz chart-scatter chart-bar
+vocab book-bookmark
+vocabulary book-bookmark
+voice speaker-high waveform
+voicemail voicemail
+voices speaker-high waveform
+voip phone
+volleyball volleyball
+vote check-square
+voter check-square
+voters check-square
+votes check-square
+voting check-square
+voucher seal-percent ticket
+vouchers seal-percent ticket
+vpn shield-check globe
+vr virtual-reality
+vscode code
+vue file-vue
+vulnerabilities bug shield-warning
+vulnerability bug shield-warning
+wallet wallet
+wallets wallet
+wand magic-wand
+wands magic-wand
+wardrobe coat-hanger
+wardrobes coat-hanger
+warehouse warehouse
+warning warning
+warnings warning
+washer washing-machine
+washing washing-machine
+washingmachine washing-machine
+waste trash
+watch watch
+watches watch
+watchos apple-logo
+watchtower lighthouse
+watermill windmill drop
+waveform waveform
+waveforms waveform
+wc toilet
+wearable watch
+wearables watch
+weather cloud-sun
+web globe browser
+webbrowser browser
+webcam webcam
+webcams webcam
+webhook webhooks-logo
+webhooks webhooks-logo
+webinar video-conference
+webinars video-conference
+webshop storefront shopping-cart
+webshops storefront shopping-cart
+website browser
+websocket plugs-connected
+websockets plugs-connected
+websub broadcast
+webview browser
+webviews browser
+wechat wechat-logo
+weixin wechat-logo
+whatsapp whatsapp-logo
+whatsappbot whatsapp-logo
+wheat grains
+wheelchair wheelchair
+whiskey brandy
+whisky brandy
+whiteboard chalkboard-simple
+whiteboards chalkboard-simple
+whitepaper file-text
+whitepapers file-text
+wifi wifi-high
+wiki book-open
+wikis book-open
+win32 windows-logo
+winapi windows-logo
+wind wind
+windows windows-logo
+windy wind
+wine wine
+winery wine
+wines wine
+wireframe blueprint layout
+wireframes blueprint layout
+wireless wifi-high
+wishlist list-heart
+wishlists list-heart
+wizard magic-wand
+wizards magic-wand
+wlan wifi-high
+workflow tree-structure flow-arrow
+workflows tree-structure flow-arrow
+workforce identification-badge
+workout barbell
+workouts barbell
+workqueue queue
+workshop hammer
+workshops hammer
+workspace building-office
+workspaces building-office
+workstation desktop-tower
+workstations desktop-tower
+wrench wrench
+wrenches wrench
+writer article
+writers article
+writing article
+wsl windows-logo
+www globe
+x509 certificate
+xls file-xls
+xlsx microsoft-excel-logo
+yacht sailboat
+yachting sailboat
+yachts sailboat
+yen currency-jpy
+yoga flower-lotus
+youtube youtube-logo
+yt youtube-logo
+yuan currency-cny
+zap lightning
+zip file-zip
+zips file-zip
+zodiac moon-stars star
+zsh terminal

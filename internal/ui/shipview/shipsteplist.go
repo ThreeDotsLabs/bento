@@ -1,6 +1,7 @@
 package shipview
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"strings"
@@ -47,7 +48,6 @@ type stepRowMark struct{ reviewed, unread bool }
 const (
 	stepListRowH unit.Dp = 28
 	stepEdgeH    unit.Dp = 20
-	stepDiscSize unit.Dp = 17
 )
 
 func leavesTheMac(k core.ApprovalKind) bool {
@@ -276,24 +276,38 @@ func (sc *ShipChanges) layoutStepList(u *ShipView, gtx layout.Context, c *ShipCt
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, listH))
-				return kit.LayoutList(gtx, &sc.stepList, len(t.steps), func(gtx layout.Context, i int) layout.Dimensions {
-					r := t.steps[i]
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if !r.leaves {
-								return layout.Dimensions{}
-							}
-							return u.leavesTheMacLine(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return sc.stepRow(u, gtx, c, i, marks[i])
-						}),
-					)
+				return u.TabList(gtx, stepListIDs[sc.home], func(gtx layout.Context) layout.Dimensions {
+					return sc.stepRows(u, gtx, c, marks)
 				})
 			}),
 			layout.Rigid(kit.Hline(theme.Border)),
 		)
 	})(gtx)
+}
+
+var stepListIDs = func() (ids [uiview.HomeKinds]string) {
+	for k := range ids {
+		ids[k] = fmt.Sprintf("step-list:%d", k)
+	}
+	return ids
+}()
+
+func (sc *ShipChanges) stepRows(u *ShipView, gtx layout.Context, c *ShipCtx, marks []stepRowMark) layout.Dimensions {
+	t := &sc.Ship
+	return kit.LayoutList(gtx, &sc.stepList, len(t.steps), func(gtx layout.Context, i int) layout.Dimensions {
+		r := t.steps[i]
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if !r.leaves {
+					return layout.Dimensions{}
+				}
+				return u.leavesTheMacLine(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return sc.stepRow(u, gtx, c, i, marks[i])
+			}),
+		)
+	})
 }
 
 func (sc *ShipChanges) stepListHead(u *ShipView, gtx layout.Context, reviewed, total int) layout.Dimensions {
@@ -320,11 +334,12 @@ func (u *ShipView) leavesTheMacLine(gtx layout.Context) layout.Dimensions {
 	h := gtx.Dp(stepEdgeH)
 	w := gtx.Constraints.Max.X
 	return u.Area("steps-leave-mac", func(gtx layout.Context) layout.Dimensions {
-		left := gtx.Dp(theme.PadSmall) + gtx.Dp(12) + gtx.Dp(stepDiscSize)/2 - gtx.Dp(6)
+		disc := gtx.Dp(theme.PadSmall) + kit.RowContentInset(gtx) + gtx.Dp(12)
+		left := disc + gtx.Dp(StepNumberSide)/2 - gtx.Dp(6)
 		st := op.Offset(image.Pt(left, (h-gtx.Dp(12))/2)).Push(gtx.Ops)
 		kit.SmallIconColour(gtx, u.Icons().Up, 12, theme.TextDim)
 		st.Pop()
-		x := left + gtx.Dp(18)
+		x := disc + gtx.Dp(StepNumberSide) + gtx.Dp(theme.PadSmall+2)
 		m := op.Record(gtx.Ops)
 		lgtx := gtx
 		lgtx.Constraints.Min = image.Point{}
@@ -361,7 +376,7 @@ func (sc *ShipChanges) stepRowBody(u *ShipView, gtx layout.Context, i int, r ste
 		return layout.Inset{Left: theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					size := image.Pt(gtx.Dp(12), gtx.Dp(stepDiscSize))
+					size := image.Pt(gtx.Dp(12), gtx.Dp(StepNumberSide))
 					if m.unread {
 						px := gtx.Dp(6)
 						at := image.Pt((size.X-px)/2-gtx.Dp(1), (size.Y-px)/2)
@@ -386,11 +401,11 @@ func (sc *ShipChanges) stepRowBody(u *ShipView, gtx layout.Context, i int, r ste
 }
 
 func (u *ShipView) stepDiscOf(gtx layout.Context, r stepListRow, m stepRowMark) layout.Dimensions {
-	px := gtx.Dp(stepDiscSize)
+	px := gtx.Dp(StepNumberSide)
 	size := image.Pt(px, px)
 	switch {
 	case r.disc == discReply:
-		return u.ReplyMark(gtx, stepDiscSize)
+		return u.ReplyMark(gtx, StepNumberSide)
 	case r.disc == discContext:
 		dot := max(gtx.Dp(2), 2)
 		rad := float64(px-dot) / 2

@@ -7,6 +7,7 @@ import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -42,18 +43,21 @@ func (u *SettingsView) generalRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "settings:ui-font", ids, faces, on, func(i int) { s.UiFont.Value = faces[i] })
+		return u.LookTrack(gtx, "settings:ui-font", ids, faces, on, kit.ArrowChooses, func(i int) { s.UiFont.Value = faces[i] })
 	}
 	b.Row(u.macRow("interface.font", LookRow{ID: "settings:ui-font", Label: "Interface font", Control: font}),
 		strings.Join(faces, " or ")+". The typeface of menus, tabs and dialogs. Both are bundled, nothing needs installing; terminals and code keep theirs (Settings › Terminal).")
 	b.Row(u.macRow("interface.zoom", LookRow{ID: "settings:zoom", Label: "Interface zoom", Control: u.zoomPopUp, Line: zoomLine(u.Hint(keymap.ZoomInterfaceIn), u.Hint(keymap.ZoomInterfaceOut), u.Hint(keymap.ZoomInterfaceReset))}),
 		"Size of the whole window, in percent. Every text, row and icon of the window at once.")
+	b.Row(u.macRow("interface.share_feedback", LookRow{ID: "settings:share-feedback-icon", Label: "Share Feedback in the title bar", Control: u.boolSwitch("settings:share-feedback-icon", &s.feedbackIcon),
+		Line: u.State().FeedbackIconLine()}),
+		"Share Feedback writes a report that goes to bento's makers as an issue on GitHub; it opens from the megaphone, Help and Search.")
 
 	b.Group("tabs", "Tabs", nil)
 	b.Row(u.macRow("tabs.close_grace", LookRow{ID: "settings:close-grace", Label: "Keep a closed tab's process",
 		Control: u.enumTrack("settings:close-grace", &s.closeGrace, []string{"off", "10", "60", "300"}, []string{"Off", "10 s", "1 min", "5 min"}),
 		Line:    "Undo brings a closed tab back while its process is kept."}),
-		"Off kills it at once; ⌘E can still resume an agent's session.")
+		"Off kills it at once; "+u.Hint(keymap.RecentTabs)+" can still resume an agent's session.")
 	b.Row(u.macRow("tabs.close_on_clean_exit", LookRow{ID: "settings:clean-exit-close", Label: "Close a tab when its program exits cleanly", Control: u.boolSwitch("settings:clean-exit-close", &s.cleanExitClose)}),
 		"/exit, Ctrl-D, exit.")
 	b.Row(u.macRow("tabs.shell_titles", LookRow{ID: "settings:fixed-shell-titles", Label: "Name shell tabs after the shell", Control: u.boolSwitch("settings:fixed-shell-titles", &s.fixedShell)}),

@@ -36,12 +36,12 @@ func leftBehind(sp core.Space) []core.Pane {
 }
 
 func (a *App) stopLeftBehind(p core.Pane, now core.SandboxType) {
-	if s, ok := a.sessions[p.ID]; ok {
+	var gone func()
+	if s, ok := a.sessions.lookup(p.ID); ok {
 		a.saveHistory(p.ID, s)
-		_ = s.close()
-		delete(a.sessions, p.ID)
+		_, gone = a.closeSession(p.ID)
 	}
-	a.closeSandboxed(p.ID)
+	a.closeSandboxedAfter(p.ID, gone)
 	if a.sbx.starting == nil {
 		a.sbx.starting = map[core.ID]bool{}
 	}

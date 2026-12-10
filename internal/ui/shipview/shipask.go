@@ -9,7 +9,6 @@ import (
 	"gioui.org/text"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -19,9 +18,10 @@ import (
 )
 
 type ShipAsk struct {
-	start, ask, send, cancel, prs widget.Clickable
-	ed                            widget.Editor
-	open, focus                   bool
+	ask, send, cancel, prs widget.Clickable
+	start                  kit.ActionClick
+	ed                     widget.Editor
+	open, focus            bool
 }
 
 func (u *ShipView) shipAskOf(wt core.ID) *ShipAsk {
@@ -137,7 +137,7 @@ func (u *ShipView) shipNothing(gtx layout.Context, wt core.Worktree) layout.Dime
 	ag, hasAg := u.shipAgentOf(wt.ID)
 	drafting := u.State().ShipDrafting(wt.ID)
 	if a.start.Clicked(gtx) && !drafting {
-		u.CountAction(keymap.ShipStart, analytics.Click)
+		u.ShareClick(keymap.ShipStart)
 		u.ShipStart(wt)
 	}
 	if a.ask.Clicked(gtx) && hasAg {
@@ -178,10 +178,10 @@ func (u *ShipView) shipNothing(gtx layout.Context, wt core.Worktree) layout.Dime
 	children = append(children, kit.Vspace(theme.Pad*2), centred(func(gtx layout.Context) layout.Dimensions {
 		buttons := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if drafting {
-				return u.BusyButton(gtx, &a.start, "ship:start", "Ship…", true, true)
+				return u.BusyButton(gtx, u.For(&a.start, keymap.ShipStart), "ship:start", "Ship…", true, true)
 			}
 			return u.ActionTip(gtx, "ship:start", "", keymap.ShipStart, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &a.start, "ship:start", "Ship…", true)
+				return u.Button(gtx, u.For(&a.start, keymap.ShipStart), "ship:start", "Ship…", true)
 			})
 		})}
 		if hasAg {

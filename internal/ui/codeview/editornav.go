@@ -1,10 +1,13 @@
 package codeview
 
 import (
+	"cmp"
 	"fmt"
 	"image/color"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -18,7 +21,6 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
 	"github.com/ThreeDotsLabs/bento/internal/search/grep"
-	"github.com/ThreeDotsLabs/bento/internal/ui/findview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -86,6 +88,25 @@ func (u *CodeView) LangStatus(st *EditorState) lang.Status {
 }
 
 func LangText(s lang.Status) string {
+	if s.RemEnv != "" && s.State == "loading" && s.Detail != "" {
+		return s.Detail
+	}
+	t := langText(s)
+	if t != "" && s.RemEnv != "" && s.State != "none" {
+		t += " · " + RemEnvWhere(s.RemEnv)
+	}
+	return t
+}
+
+func LangClock(s lang.Status, now time.Time) string {
+	if s.Since.IsZero() || now.Sub(s.Since) < core.WaitShownAfter {
+		return ""
+	}
+	_, clock := core.WaitWords(core.StepWait{Since: s.Since, Typical: s.Typical, Forecast: s.Forecast}, now)
+	return clock
+}
+
+func langText(s lang.Status) string {
 	if s.Server == "" {
 		return ""
 	}
@@ -94,6 +115,10 @@ func LangText(s lang.Status) string {
 		name += " " + s.Version
 	}
 	switch s.State {
+	case "none":
+		if s.RemEnv != "" {
+			return s.Server + " · " + remEnvNone(s)
+		}
 	case "ready":
 		return name + " · ready"
 	case "loading":
@@ -120,8 +145,27 @@ func LangText(s lang.Status) string {
 		return name + " · outdated"
 	case "failed":
 		return name + " · failed"
+	case "stopped":
+		return name + " · stopped"
 	}
 	return name + " · off"
+}
+
+func RemEnvNoServer(host string) string {
+	return "on " + host + " there is no language server in this build"
+}
+
+func RemEnvNotInImage(host, space, server string) string {
+	return space + "'s image on " + host + " has no " + server
+}
+
+func RemEnvWhere(host string) string { return "on " + host }
+
+func remEnvNone(s lang.Status) string {
+	if s.NotInImage {
+		return RemEnvNotInImage(s.RemEnv, s.Space, s.Server)
+	}
+	return RemEnvNoServer(s.RemEnv)
 }
 
 func serverName(s lang.Status) string {
@@ -142,6 +186,12 @@ func NoServerWords(s lang.Status) (title, body string) {
 	settings := "Settings › Editor › Language servers"
 	switch s.State {
 	case "none":
+		if s.RemEnv != "" && s.NotInImage {
+			return "No language server for " + s.Language, remEnvNone(s) + "."
+		}
+		if s.RemEnv != "" {
+			return "No language server for " + s.Language, upperFirst(remEnvNone(s)) + "."
+		}
 		if strings.EqualFold(s.Language, lang.Plain.Name) {
 			return "Nothing to look up in plain text", "Definitions and usages come from a language server, and bento reads this file as plain text."
 		}
@@ -162,8 +212,37 @@ func NoServerWords(s lang.Status) (title, body string) {
 		return serverName(s) + " needs " + s.Needs.What, body
 	case "off":
 		return s.Server + " is off", settings + " turns it on."
+	case "failed":
+		body := cmp.Or(s.Detail, LangText(s))
+		if s.ServerOlder != "" {
+			if !strings.HasSuffix(body, ".") {
+				body += "."
+			}
+			body += " " + s.ServerOlder
+		}
+		return serverName(s) + " stopped", body
 	}
 	return "No language server", LangText(s)
+}
+
+func (u *CodeView) noServer(st *EditorState, s lang.Status) {
+	title, body := NoServerWords(s)
+	n := core.Notice{Title: title, Body: body, Line: core.NoticeLineFailed, Until: u.Now().Add(EditorBalloonTime)}
+	if s.State == "failed" {
+		n.Until = time.Time{}
+	}
+	switch {
+	case s.RemEnv != "":
+	case s.State == "missing":
+		n.Kind = core.LangServerNoticeKind
+		n.Actions = []core.NoticeAction{{Label: "Install", Cmd: core.LangServerAction{Op: core.LangServerInstall, LangID: lang.ForPath(st.Path).ID}}}
+	case s.State == "failed":
+		n.Kind = core.LangServerNoticeKind
+		n.Actions = []core.NoticeAction{{Label: "Restart", Cmd: core.LangServerAction{Op: core.LangServerRestart, WorktreeID: st.Wt, Path: st.Path}}}
+	case s.State == "off", s.State == "needs", s.State == "none" && !strings.EqualFold(s.Language, lang.Plain.Name):
+		n.Kind = core.LangServerNoticeKind
+	}
+	u.Sink().Push(core.AddNotice{Notice: n})
 }
 
 func upperFirst(s string) string {
@@ -213,6 +292,9 @@ func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *Edito
 	notNow := uiview.StripAction{Id: "editor:lsp-install-no", Label: "Not Now", Do: func() { u.LangSrc.DeclineServer(l.ID) }}
 	check := uiview.StripAction{Id: "editor:lsp-check-" + group, Label: "Check Again", Do: func() { u.LangSrc.CheckServer(l.ID) }}
 	name := strings.TrimSpace(serverName(s) + " " + s.Pinned)
+	if s.InASpacesImage() {
+		return v.layoutRemEnvLangStrip(u, gtx, st, s, l)
+	}
 	switch s.State {
 	case "missing":
 		if s.Declined {
@@ -269,19 +351,87 @@ func (v *EditorPane) layoutLangStrips(u *CodeView, gtx layout.Context, st *Edito
 			{Id: "editor:lsp-keep", Label: "Keep", Do: func() { u.LangSrc.UseOutdated(l.ID) }},
 		})
 	case "failed":
-		return u.stripBar(gtx, "editor:lsp-failed", theme.Danger, s.Server+" stopped: "+s.Detail, []uiview.StripAction{
+		lines := 1
+		if s.ServerOlder != "" {
+			lines = 3
+		}
+		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, LangFailedText(s), []uiview.StripAction{
 			{Id: "editor:lsp-restart", Label: "Restart", Primary: true, Do: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }},
-		})
+		}, false, lines)
 	}
 	return layout.Dimensions{}
 }
 
-func (u *CodeView) nothingFound(st *EditorState, title, word string) {
+func RemEnvAddLabel(s lang.Status) string {
+	return "Add to " + s.Space + "'s Tools…"
+}
+
+func RemEnvLangStripText(s lang.Status) string {
+	switch {
+	case s.State == "none" && s.NotInImage:
+		return fmt.Sprintf("Navigation for %s needs %s · %s", groupName(s), serverName(s), RemEnvNotInImage(s.RemEnv, s.Space, s.Server))
+	case s.State == "outdated":
+		return fmt.Sprintf("%s %s in %s's image on %s %s", s.Server, s.Version, s.Space, s.RemEnv, s.Detail)
+	}
+	return ""
+}
+
+func (v *EditorPane) layoutRemEnvLangStrip(u *CodeView, gtx layout.Context, st *EditorState, s lang.Status, l lang.Language) layout.Dimensions {
+	if s.State == "failed" {
+		lines := 1
+		if s.ServerOlder != "" {
+			lines = 3
+		}
+		return u.stripBarLines(gtx, "editor:lsp-failed", theme.Danger, LangFailedText(s), []uiview.StripAction{
+			{Id: "editor:lsp-restart", Label: "Restart", Primary: true, Do: func() { u.LangSrc.RestartServer(st.Wt, st.Path) }},
+		}, false, lines)
+	}
+	text := RemEnvLangStripText(s)
+	if text == "" || s.Declined && s.State != "outdated" {
+		return layout.Dimensions{}
+	}
+	add := uiview.StripAction{Id: "editor:lsp-add-tools", Label: RemEnvAddLabel(s), Primary: true, Do: func() { u.OpenSpaceToolSearch(core.ID(s.SpaceID), s.AddTool) }}
+	if s.AddOff != "" {
+		add.Off = upperFirst(s.AddOff) + "."
+	}
+	if s.State == "outdated" {
+		if s.Pinned != "" {
+			add.Label = "Add " + s.Server + " " + s.Pinned + " to " + s.Space + "'s Tools…"
+		}
+		keep := uiview.StripAction{Id: "editor:lsp-keep", Label: "Keep", Do: func() { u.LangSrc.UseOutdated(l.ID) }}
+		return u.stripBar(gtx, "editor:lsp-outdated", theme.StatusColor(core.Working), text, []uiview.StripAction{add, keep})
+	}
+	notNow := uiview.StripAction{Id: "editor:lsp-install-no", Label: "Not Now", Do: func() { u.LangSrc.DeclineServer(l.ID) }}
+	return u.langStrip(gtx, theme.Accent, text, []uiview.StripAction{add, notNow})
+}
+
+func LangFailedText(s lang.Status) string {
+	text := s.Who() + " stopped"
+	switch r, _ := utf8.DecodeRuneInString(s.Detail); {
+	case strings.HasPrefix(s.Detail, s.Server+" stopped"):
+		text = s.Detail
+	case s.Detail == "":
+		text += "."
+	case unicode.IsUpper(r):
+		text += ". " + s.Detail
+	default:
+		text += ": " + s.Detail
+	}
+	if s.ServerOlder == "" {
+		return text
+	}
+	if !strings.HasSuffix(text, ".") {
+		text += "."
+	}
+	return text + " " + s.ServerOlder
+}
+
+func (u *CodeView) nothingFound(st *EditorState, at buffer.Pos, title, word string) {
 	if hint := u.LangSrc.NavHint(st.Wt, st.Path); hint != "" {
-		u.editorNotice(title+" for "+word, hint)
+		u.saidAtCaret(st, at, title+" for "+word, hint)
 		return
 	}
-	u.editorNotice(title, "for "+word)
+	u.saidAtCaret(st, at, title, "for "+word)
 }
 
 func (st *EditorState) wordAt(p buffer.Pos) string {
@@ -304,8 +454,10 @@ func (v *EditorPane) navigate(u *CodeView, st *EditorState, kind lang.Kind, at b
 	case "ready", "loading":
 		v.sendNav(u, st, req)
 	case "starting", "locating", "installing":
+	case "stopped":
+		u.LangSrc.RestartServer(st.Wt, st.Path)
 	default:
-		u.editorNotice(NoServerWords(s))
+		u.noServer(st, s)
 		return
 	}
 	st.nav = req
@@ -340,7 +492,7 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 			return
 		default:
 			st.dropNav()
-			u.editorNotice(NoServerWords(s))
+			u.noServer(st, s)
 			return
 		}
 	}
@@ -352,7 +504,15 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	req := *st.nav
 	st.nav = nil
 	if errMsg != "" {
-		u.editorNotice("Could not find the "+req.kind.String(), errMsg)
+		u.editorFailed("Could not find the "+req.kind.String(), errMsg)
+		return
+	}
+	if len(locs) == 1 && locs[0].OutsideOn != "" {
+		name := "the remote environment"
+		if h, ok := u.State().RemEnv(core.ID(locs[0].OutsideOn)); ok {
+			name = h.Name
+		}
+		u.editorSaid("No "+req.kind.String()+" to open", "The "+req.kind.String()+" is on "+name+", outside the worktree.")
 		return
 	}
 	if req.inFile {
@@ -370,7 +530,7 @@ func (v *EditorPane) pollNav(u *CodeView, st *EditorState, wt core.Worktree, gtx
 	}
 	switch len(locs) {
 	case 0:
-		u.nothingFound(st, "No "+req.kind.String()+" found", req.word)
+		u.nothingFound(st, req.at, "No "+req.kind.String()+" found", req.word)
 	case 1:
 		if req.kind == lang.Definition && v.atLocation(st, locs[0], req.from) {
 			v.navigate(u, st, lang.References, req.from, false)
@@ -429,7 +589,7 @@ func (v *EditorPane) jumpTo(u *CodeView, st *EditorState, l lang.Location) {
 
 func (v *EditorPane) showUsages(u *CodeView, st *EditorState, wt core.Worktree, req navRequest, locs []lang.Location) {
 	if len(locs) == 0 {
-		u.nothingFound(st, "No usages found", req.word)
+		u.nothingFound(st, req.at, "No usages found", req.word)
 		return
 	}
 	u.countNav(req.kind)
@@ -439,23 +599,17 @@ func (v *EditorPane) showUsages(u *CodeView, st *EditorState, wt core.Worktree, 
 	}
 	var matches []grep.Match
 	for _, l := range locs {
-		p := l.Path
-		if l.WorktreeID != string(st.Wt) && l.WorktreeID != "" {
-			if w, ok := u.WorktreeByID(core.ID(l.WorktreeID)); ok {
-				p = w.DisplayName() + "/" + l.Path
-			}
+		wtID := l.WorktreeID
+		if wtID == "" {
+			wtID = string(st.Wt)
 		}
 		end := l.EndCol
 		if l.EndLine != l.Line || end <= l.Col {
 			end = l.Col + len([]rune(req.word))
 		}
-		matches = append(matches, grep.Match{Path: p, Line: l.Line, Col: l.Col, Text: l.Text, Spans: [][2]int{{l.Col, end}}})
+		matches = append(matches, grep.Match{Worktree: wtID, Path: l.Path, Line: l.Line, Col: l.Col, Text: l.Text, Spans: [][2]int{{l.Col, end}}})
 	}
-	files := map[string]bool{}
-	for _, m := range matches {
-		files[m.Path] = true
-	}
-	u.SetFindPanel(findview.FindPanel{Open: true, Wt: wt.ID, Query: "usages of " + req.word, Results: matches, Stats: grep.Stats{Matches: len(matches), Files: len(files)}, Folded: map[string]bool{}, Usages: true})
+	u.ShowUsages(req.word, matches)
 }
 
 type NavPopup struct {
@@ -571,7 +725,7 @@ func (u *CodeView) LayoutNavChooser(gtx layout.Context) {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(kit.LabelledBox("nav:title", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, c.title).Layout)),
 						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↑↓ ↩ · Esc").Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ ↩ · Esc")).Layout),
 					)
 				})
 			}),
@@ -619,7 +773,7 @@ func (u *CodeView) openSymbols() {
 	if !ok {
 		return
 	}
-	headings := core.RendersPath(st.Path) && st.Buf != nil
+	headings := core.IsMarkdownPath(st.Path) && st.Buf != nil
 	if u.LangSrc == nil && !headings {
 		return
 	}

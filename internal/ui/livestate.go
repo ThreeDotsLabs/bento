@@ -12,9 +12,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *UI) SetWindowFocused(on bool) { u.windowFocused, u.Term.WindowOut = on, !on }
+func (u *UI) SetWindowFocused(on bool) {
+	u.windowFocused, u.Term.WindowOut, u.Kit.Away = on, !on, !on
+	if !on {
+		u.held = heldKeys{}
+	}
+}
 
-func (u *UI) SetReduceMotion(on bool) { u.reduceMotion = on }
+func (u *UI) SetReduceMotion(on bool) { u.reduceMotion, u.Kit.RingStill = on, on }
 
 func (u *UI) LiveMode() string {
 	switch m := u.state.Settings.LiveChanges; {

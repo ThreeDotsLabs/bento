@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,12 +15,14 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/intercept"
+	"github.com/ThreeDotsLabs/bento/internal/modelroute"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
 
 func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, req *http.Request) {
 	b, bound := a.bindingFor(pane, core.ProviderOpenAI)
 	if !bound || !b.proxy || b.account.Agent != core.AgentCodex {
+		agent.MarkRefused(w, agent.RefusedNotRegistered)
 		responsesRefuse(w, http.StatusForbidden, "permission_error", "this tab has no Codex account through bento")
 		return
 	}
@@ -57,7 +58,7 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 	key, signin, err := a.proxyKey(req.Context(), b, false)
 	if err != nil {
 		a.keyFailed(b.account, pane, err)
-		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err, a.troubleOf(b.account, err)))
+		refuse(http.StatusUnauthorized, "authentication_error", keyRefusal(b.account, err, core.SignInTrouble{}))
 		return
 	}
 	a.keyCame(b.account)
@@ -78,7 +79,7 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 			return
 		}
 		watch.unreachable(err)
-		refuse(http.StatusBadGateway, "server_error", "bento couldn't reach the selected model service")
+		refuse(http.StatusBadGateway, "server_error", unreached(watch.service, err))
 		return
 	}
 	defer resp.Body.Close()
@@ -141,49 +142,25 @@ func (a *App) responsesProxy(pane core.ID, path string, w http.ResponseWriter, r
 }
 
 func refusedSignInWords(acc core.Account, said []byte) string {
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-		} `json:"error"`
-		Detail string `json:"detail"`
-	}
-	theirs := ""
-	if json.Unmarshal(said, &e) == nil {
-		theirs = firstNonEmpty(e.Error.Message, e.Detail)
-	}
-	if theirs == "" {
-		theirs = firstLine(strings.TrimSpace(string(said)))
-	}
-	if theirs == "" {
-		theirs = "401 Unauthorized"
-	}
+	theirs := modelroute.Theirs(said)
 	if !acc.BrowserSignIn() {
 		who := "OpenAI"
 		if acc.Kind == core.AccountGateway && acc.Gateway.URL != "" {
 			who = proxyHost(acc.Gateway.URL)
 		}
-		return acc.Name + "'s key was refused by " + who + " (\"" + theirs + "\"). Check the key in Settings › Accounts."
+		return modelroute.KeyRefused(acc.Name, who, theirs)
 	}
 	return acc.Name + " needs a new sign-in: OpenAI refused it (\"" + theirs + "\"). Sign in on bento's balloon, or Settings › Accounts."
 }
 
-func responsesCall(method, path string) bool {
-	return method == http.MethodPost && (path == "/v1/responses" || path == "/v1/responses/compact") ||
-		method == http.MethodGet && path == "/v1/models"
-}
+func responsesCall(method, path string) bool { return modelroute.ResponsesCall(method, path) }
 
 func responsesRequestBody(acc core.Account, body []byte) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
-		return nil, errors.New("the Responses request must be a JSON object")
+	var keep []string
+	for _, m := range acc.Gateway.Models {
+		keep = append(keep, m.ID)
 	}
-	if id := fields["previous_response_id"]; len(id) > 0 && string(id) != "null" && string(id) != `""` {
-		return nil, errors.New("account-independent requests require full conversation input, not previous_response_id")
-	}
-	if acc.Gateway.Model != "" {
-		fields["model"], _ = json.Marshal(acc.Gateway.Model)
-	}
-	return json.Marshal(fields)
+	return modelroute.ResponsesBody(acc.Gateway.Model, keep, body)
 }
 
 func (a *App) responsesBase(acc core.Account) string {
@@ -201,24 +178,17 @@ func (a *App) responsesBase(acc core.Account) string {
 }
 
 func (a *App) responsesSend(req *http.Request, acc core.Account, path string, body []byte, key secrets.Value, si TerminalSignIn) (*http.Response, error) {
-	path = strings.TrimPrefix(path, "/v1")
 	route := acc
 	if acc.Kind == core.AccountPlan && si.APIKey {
 		route.Kind = core.AccountAPIKey
 	}
-	out, err := http.NewRequestWithContext(req.Context(), req.Method, a.responsesBase(route)+path, bytes.NewReader(body))
+	accountID := ""
+	if acc.Kind == core.AccountPlan && !si.APIKey {
+		accountID = si.AccountID
+	}
+	out, err := modelroute.ResponsesOutgoing(req.Context(), req, a.responsesBase(route), path, body, key.Reveal(), accountID)
 	if err != nil {
 		return nil, err
-	}
-	out.URL.RawQuery = req.URL.RawQuery
-	for _, name := range []string{"Content-Type", "Accept", "OpenAI-Beta", "Session-Id", "X-Client-Request-Id", "Originator", "Version", "User-Agent"} {
-		if vs := req.Header.Values(name); len(vs) > 0 {
-			out.Header[name] = append([]string(nil), vs...)
-		}
-	}
-	out.Header.Set("Authorization", "Bearer "+key.Reveal())
-	if acc.Kind == core.AccountPlan && !si.APIKey && si.AccountID != "" {
-		out.Header.Set("ChatGPT-Account-Id", si.AccountID)
 	}
 	client := &http.Client{Transport: proxyClient.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return client.Do(out)
@@ -227,7 +197,7 @@ func (a *App) responsesSend(req *http.Request, acc core.Account, path string, bo
 func responsesRefuse(w http.ResponseWriter, code int, kind, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"type": kind, "message": message}})
+	_, _ = w.Write(modelroute.ResponsesRefusal(kind, message))
 }
 
 func (a *App) codexProxySignIn(ctx context.Context, acc core.Account, fresh bool) (TerminalSignIn, error) {
@@ -237,6 +207,11 @@ func (a *App) codexProxySignIn(ctx context.Context, acc core.Account, fresh bool
 	home, err := a.codexHomeFor(acc)
 	if err != nil {
 		return TerminalSignIn{}, err
+	}
+	if acc.Way != core.WayTerminal {
+		if _, err := a.waitRenewals(ctx); err != nil {
+			return TerminalSignIn{}, err
+		}
 	}
 	read := func() (TerminalSignIn, error) {
 		var b []byte
@@ -257,17 +232,46 @@ func (a *App) codexProxySignIn(ctx context.Context, acc core.Account, fresh bool
 	if err != nil {
 		return TerminalSignIn{}, err
 	}
+	if acc.Way == core.WayTerminal {
+		a.sawTerminalSignIn(core.AgentCodex, si)
+	}
 	if si.APIKey {
 		return si, nil
 	}
 	if fresh || !si.ExpiresAt.IsZero() && si.ExpiresAt.Sub(a.clock()) < renewBefore {
-		if _, err := askCodexAccount(a.Files, ctx, a.programs(), agent.ResolveCodex(a.Files), home, true, acc.Way != core.WayTerminal); err != nil {
-			return TerminalSignIn{}, fmt.Errorf("Codex couldn't renew its sign-in: %w", err)
+		if acc.Way != core.WayTerminal {
+			done, mine := a.renewing(acc.ID)
+			if !mine {
+				if !si.ExpiresAt.IsZero() && !a.clock().Before(si.ExpiresAt) {
+					return TerminalSignIn{}, errors.New("Codex's sign-in ran out while bento's helper renews it")
+				}
+				return si, nil
+			}
+			defer done()
 		}
+		if _, err := askCodexAccount(a.Files, ctx, a.programs(), agent.ResolveCodex(a.Files), home, true, acc.Way != core.WayTerminal); err != nil {
+			return TerminalSignIn{}, &codexRenewFailed{err}
+		}
+		a.renewedOne()
 		return read()
 	}
 	return si, nil
 }
+
+type codexRenewFailed struct{ err error }
+
+func (e *codexRenewFailed) Error() string {
+	why := e.err.Error()
+	if rest, ok := strings.CutPrefix(why, codexSilent+". "); ok {
+		why = rest
+	}
+	if !strings.HasSuffix(why, ".") && !strings.Contains(why, " said: ") {
+		why += "."
+	}
+	return "Codex couldn't renew its sign-in. " + why
+}
+
+func (e *codexRenewFailed) Unwrap() error { return e.err }
 
 func parseCodexCredentials(b []byte) (TerminalSignIn, error) {
 	var auth struct {

@@ -45,6 +45,8 @@ func (u *ShipView) promptTitle(p *uiview.PromptDraw) string {
 	case p.A.Ref.Kind == core.AskHeld:
 		it := p.A.Card.Items[0]
 		what = "call " + it.Param(core.MCPParamTool) + " on " + core.MCPServerWords(it.Param(core.MCPParamServer))
+	case forwardAsk(p):
+		what = u.forwardTitle(p)
 	case p.A.Ref.Kind == core.AskClaude && p.A.Ask.Object != "":
 		what = "read " + p.A.Ask.Object
 	case p.A.Ref.Kind == core.AskClaude:
@@ -69,6 +71,8 @@ func (u *ShipView) promptSaid(p *uiview.PromptDraw, who, rest string) string {
 
 func (u *ShipView) promptWidens(p *uiview.PromptDraw) bool {
 	switch {
+	case forwardAsk(p):
+		return true
 	case len(p.Group) > 0:
 		for _, m := range p.Group {
 			if u.readTicked(m) && core.ReadWidens(m.Read) {
@@ -93,7 +97,7 @@ func (u *ShipView) readTicked(m uiview.PromptAsk) bool {
 }
 
 func (u *ShipView) promptSheet(gtx layout.Context, p *uiview.PromptDraw) asksheet.Ask {
-	a := asksheet.Ask{ID: p.Id, Title: u.promptTitle(p), Caution: u.promptWidens(p), Deaf: p.Deaf}
+	a := asksheet.Ask{ID: p.Id, Title: u.promptTitle(p), Caution: u.promptWidens(p), Deaf: p.PressDeaf}
 	a.Rows = u.promptSheetRows(gtx, p)
 	switch {
 	case p.A.Ref.Kind == core.AskHeld && p.A.Card.Away:
@@ -117,6 +121,7 @@ func (u *ShipView) promptSheet(gtx layout.Context, p *uiview.PromptDraw) askshee
 		a.Yes.Kind = kit.ButtonPlain
 	}
 	none := len(p.Group) > 0 && !u.anyReadTicked(p)
+	forwards := forwardAsk(p)
 	switch {
 	case p.Blocked != "":
 		a.Yes.Off = Sentence(p.Blocked)
@@ -125,10 +130,17 @@ func (u *ShipView) promptSheet(gtx layout.Context, p *uiview.PromptDraw) askshee
 	case none:
 		a.Yes.Off = "Tick a read to answer it."
 		a.No.Off = a.Yes.Off
+	case forwards && u.forwardOff(p, core.ScopeOnce) != "":
+		a.Yes.Off = Sentence(u.forwardOff(p, core.ScopeOnce))
 	}
 	for i, r := range p.Rungs {
 		off := r.Why != "" || p.Blocked != "" || none
 		line := u.promptLineOf(p, i)
+		if forwards {
+			if why := u.forwardOff(p, r.Scope); why != "" {
+				off, line = true, Sentence(why)
+			}
+		}
 		if r.Scope == core.ScopeSession && r.Repeats >= 2 && r.Why == "" {
 			line += " " + Sentence(uiview.UpperFirst(allowedWords(r.Repeats)))
 		}
@@ -144,9 +156,7 @@ func (u *ShipView) promptSheet(gtx layout.Context, p *uiview.PromptDraw) askshee
 		a.More = append(a.More, it)
 	}
 	a.Dots = u.promptDots(p)
-	if h := u.AskHead(); h != nil {
-		a.Fold = h.Fold != nil
-	}
+	u.AskHead().Apply(&a)
 	if p.Keys && !p.St.OnMuch {
 		switch {
 		case p.St.Sel == 0:
@@ -155,8 +165,9 @@ func (u *ShipView) promptSheet(gtx layout.Context, p *uiview.PromptDraw) askshee
 			a.Lit = "no"
 		}
 	}
-	if h := u.AskHead(); h != nil {
-		a.Then = h.Then
+	if from := u.State().WaitsFor(p.A.Ref); from != "" {
+		a.No, a.Yes, a.More, a.Dots, a.Lit = asksheet.Button{}, asksheet.Button{}, nil, nil, ""
+		a.Waits = Sentence(uiview.UpperFirst(core.WaitsWhy(from)))
 	}
 	return a
 }
@@ -273,6 +284,8 @@ func (u *ShipView) promptSheetRows(gtx layout.Context, p *uiview.PromptDraw) []a
 					)
 				}})
 		}
+	case forwardAsk(p):
+		rows = append(rows, u.forwardRows(gtx, p)...)
 	case p.A.Ref.Kind == core.AskHeld && p.W.Editing:
 		card, it := p.A.Card, p.A.Card.Items[0]
 		r := u.RowOf(card, it, true)
@@ -380,6 +393,11 @@ func (u *ShipView) promptMuchTrack(gtx layout.Context, p *uiview.PromptDraw) lay
 }
 
 func (u *ShipView) promptSheetPress(gtx layout.Context, p *uiview.PromptDraw, press asksheet.Press) {
+	p.ByPress = true
+	defer func() { p.ByPress = false }()
+	if u.AskHead().Answer(press) {
+		return
+	}
 	switch press.Kind {
 	case asksheet.PressYes:
 		u.PromptAllow(p, core.ScopeOnce)
@@ -388,14 +406,6 @@ func (u *ShipView) promptSheetPress(gtx layout.Context, p *uiview.PromptDraw, pr
 	case asksheet.PressMore:
 		if _, scope, ok := strings.Cut(press.ID, ":rung:"); ok {
 			u.PromptAllow(p, core.GrantScope(scope))
-		}
-	case asksheet.PressThen:
-		if h := u.AskHead(); h != nil && h.Pick != nil {
-			h.Pick(press.ID)
-		}
-	case asksheet.PressFold:
-		if h := u.AskHead(); h != nil && h.Fold != nil {
-			h.Fold()
 		}
 	case asksheet.PressDots:
 		switch press.ID {

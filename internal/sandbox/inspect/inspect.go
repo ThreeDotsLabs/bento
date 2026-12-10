@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/seatbelt"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -116,7 +117,7 @@ func localConfig(fsys files.FS, dir, key string) (string, error) {
 	return strings.TrimSpace(out), err
 }
 
-var HomeNames = []string{"CLAUDE.md", "agents", "commands", "plugins", "output-styles"}
+var HomeNames = []string{"CLAUDE.md", "agents", "commands", "plugins", "output-styles", "keybindings.json", "rules"}
 
 var SeedNames = append(append([]string{}, HomeNames...), "settings.json")
 
@@ -316,7 +317,15 @@ func ReadMacConfig(fsys files.FS, claudeHome, codexHome, macHome string) sandbox
 			cfg.CodexParts = append(cfg.CodexParts, n)
 		}
 	}
+	if b, err := fsys.ReadFile(filepath.Join(claudeHome, "settings.json")); err == nil {
+		cfg.StatusLine = StatusMac(fsys, macHome, claudeHome).Facts(b)
+	}
+	cfg.Home = macHome
 	return cfg
+}
+
+func StatusMac(fsys files.FS, macHome, claudeHome string) statusline.Mac {
+	return statusline.Mac{FS: fsys, Home: macHome, Claude: claudeHome, TooOpen: func(p string) bool { return TooOpen(fsys, p) }}
 }
 
 func skillNames(fsys files.FS, dir string, tilde func(string) string) sandbox.SkillNames {
@@ -356,4 +365,12 @@ func Tilde(macHome, p string) string {
 		return "~/" + filepath.ToSlash(rel)
 	}
 	return p
+}
+
+func TooOpen(fsys files.FS, p string) bool {
+	home, err := fsys.UserHomeDir()
+	if err != nil {
+		return true
+	}
+	return tooOpen(home, p)
 }

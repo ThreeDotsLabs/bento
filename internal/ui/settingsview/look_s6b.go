@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -100,12 +101,7 @@ func (u *SettingsView) resultLine(text string, r testResult) layout.Widget {
 			ink = theme.TextDim
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if mark == "" {
-					return layout.Dimensions{}
-				}
-				return layout.Inset{Right: 6}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, markInk, mark).Layout)
-			}),
+			layout.Rigid(u.resultMark(mark, markInk)),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 				l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
 				l.MaxLines = 2
@@ -113,6 +109,23 @@ func (u *SettingsView) resultLine(text string, r testResult) layout.Widget {
 			}),
 		)
 	}
+}
+
+func (u *SettingsView) resultMark(mark string, ink color.NRGBA) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		if mark == "" {
+			return layout.Dimensions{}
+		}
+		return layout.Inset{Right: 6}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeNote, ink, mark).Layout)
+	}
+}
+
+func (u *SettingsView) failedLineLead(gtx layout.Context) int {
+	gtx.Constraints.Min = image.Point{}
+	m := op.Record(gtx.Ops)
+	d := u.resultMark("✕", theme.Text)(gtx)
+	m.Stop()
+	return d.Size.X
 }
 
 func testResultOf(t core.AccountTest) testResult {

@@ -146,5 +146,6 @@ func crashNotice(r crash.Report, logPath, report string) core.AddNotice {
 		Title:   "bento recovered from an error",
 		Body:    fmt.Sprintf("While %s: %s. bento kept running; the details are in %s.", r.Where, r.What(), logPath),
 		Actions: ui.CrashActions(report),
+		Failure: &core.FeedbackFailure{Kind: core.FailureRecovered, Sentence: "bento recovered from an error", Crash: report, Crashed: "A part of bento"},
 	}}
 }

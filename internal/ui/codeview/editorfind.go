@@ -256,8 +256,9 @@ func (v *EditorPane) layoutFindBar(u *CodeView, gtx layout.Context, st *EditorSt
 func (u *CodeView) fieldBox(gtx layout.Context, ed *widget.Editor, id, hint string) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, gtx.Dp(theme.Radius))
-			return layout.Dimensions{Size: gtx.Constraints.Min}
+			size := gtx.Constraints.Min
+			u.FieldFace(gtx, size, theme.BorderLight)
+			return layout.Dimensions{Size: size}
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: 4, Bottom: 4}.Layout(gtx, u.Area("field:"+id, func(gtx layout.Context) layout.Dimensions {

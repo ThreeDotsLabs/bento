@@ -175,7 +175,7 @@ func (u *UI) layoutStartAsk(gtx layout.Context, a *startAskState) layout.Dimensi
 						if gtx.Source.Focused(&a.link) {
 							border = theme.Accent
 						}
-						return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+						return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							es := material.Editor(u.Th.Theme, &a.link, "Paste a GitHub issue or pull request link")
 							es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
@@ -250,9 +250,9 @@ func (u *UI) LayoutStartSheet(gtx layout.Context) bool {
 		defer op.Offset(image.Pt((win.X-width)/2, top)).Push(gtx.Ops).Pop()
 		g := gtx
 		g.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, height)}
-		u.Area("start-sheet", func(gtx layout.Context) layout.Dimensions {
+		u.TabScoped(g, "start-sheet", u.Area("start-sheet", func(gtx layout.Context) layout.Dimensions {
 			return u.Surface(gtx, gtx.Dp(asksheet.Radius), sheet)
-		})(g)
+		}))
 	}()
 	stack.Pop()
 	kit.Defer(gtx, macro.Stop())
@@ -391,10 +391,10 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 		} else if card.Open() {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 				if !own {
-					return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id, false)
+					return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id)
 				}
 				return layout.Inset{Left: side, Right: side, Top: 12, Bottom: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id, true)
+					return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id)
 				})
 			})
 		} else {
@@ -410,7 +410,9 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 		}
 		well := func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.startIssueLine(gtx, row, id)
+				return layout.Inset{Bottom: asksheet.GroupGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return asksheet.Group(gtx, func(gtx layout.Context) layout.Dimensions { return u.startIssueLine(gtx, row, id) })
+				})
 			})}
 			if behind {
 				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -430,7 +432,7 @@ func (u *UI) StartCard(gtx layout.Context, card core.ApprovalCard, docked bool, 
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}
 		return asksheet.Frame(&u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
-			return u.CardSheet(gtx, card, newer, shipview.CardSheetOpts{ID: id, Home: home}, well)
+			return u.CardSheet(gtx, card, newer, shipview.CardSheetOpts{ID: id, Home: home, OwnGroups: true}, well)
 		})
 	}
 	if own && card.Open() {
@@ -494,7 +496,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 	}
 	a := asksheet.Ask{ID: id, TitleID: id + ":title", Title: "Start work on " + shipview.StartRef(row) + "?",
 		Reason: row.Param(core.ParamIssueTitle), By: by,
-		No: asksheet.Button{ID: id + ":cancel", Label: "Cancel", Click: &s.Cancel}}
+		No: asksheet.Button{ID: id + ":cancel", Label: "Cancel", Click: &s.Cancel}, FootKeys: "start"}
 	if a.Reason == "" && row.Param(core.ParamIssueAuthor) == "" && signedOut(row) {
 		a.Fact = "Title and author unknown: bento isn't signed in to GitHub."
 	}
@@ -536,7 +538,7 @@ func (u *UI) ownStartSheet(gtx layout.Context, card core.ApprovalCard, row, use 
 			})
 		} else {
 			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
-				return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id, false)
+				return u.startLookWell(gtx, card, row, use, hasUse, wr, s, id)
 			})
 		}
 		rows = append(rows, u.DroppedLines(card, &w.Moments, id, side)...)
@@ -555,11 +557,12 @@ func (u *UI) cardFrameIf(gtx layout.Context, own bool, content layout.Widget) la
 	if own {
 		return content(gtx)
 	}
-	return u.CardFrame(gtx, theme.Batch, content)
+	return u.CardFrame(gtx, content)
 }
 
 func (u *UI) startKeys(gtx layout.Context, s *shipview.StartSheetState, eds []*widget.Editor, primary func()) {
 	event.Op(gtx.Ops, &s.Tag)
+	u.NoTabStop(&s.Tag)
 	if !s.Focused {
 		s.Focused = true
 		gtx.Execute(key.FocusCmd{Tag: &s.Tag})
@@ -606,7 +609,8 @@ func (u *UI) startIssueLine(gtx layout.Context, row core.ApprovalItem, id string
 	if title == "" && by == "" {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: 12, Right: 12, Top: 10, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	issueIn := layout.Inset{Left: asksheet.RowPadX(), Right: asksheet.RowPadX(), Top: 10, Bottom: 10}
+	return issueIn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if title == "" {
@@ -940,7 +944,7 @@ func (u *UI) startWorkIn(gtx layout.Context, card core.ApprovalCard, use core.Ap
 	if docked && picked != "" && !s.Many && len(options) > shown {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 22, Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.LinkSized(gtx, &s.Others, id+":others", kit.Plural(len(options)-shown, "other", "others")+" ▾", theme.TextSizeSmall)
+				return uiview.PopLink(&u.Kit, gtx, &s.Others, id+":others", kit.Plural(len(options)-shown, "other", "others"), theme.TextSizeSmall, u.icons.Dropdown)
 			})
 		}))
 	}
@@ -966,7 +970,7 @@ func (u *UI) startWorkIn(gtx layout.Context, card core.ApprovalCard, use core.Ap
 							if gtx.Source.Focused(&s.Folder) {
 								border = theme.Accent
 							}
-							return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+							return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = gtx.Constraints.Max.X
 								es := material.Editor(u.Th.Theme, &s.Folder, "~/src/a-checkout-of-it")
 								es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
@@ -1026,12 +1030,16 @@ func middleCut(s string, n int) string {
 	return string(r[:head]) + "…" + string(r[len(r)-(n-head-1):])
 }
 
+func guardUnreadWords(why string) string {
+	return core.GuardUnreadWords(why) + " " + core.GuardUnreadAsks
+}
+
 func (u *UI) cloneGuard(gtx layout.Context, card core.ApprovalCard, use core.ApprovalItem, s *shipview.StartSheetState, id string) layout.Dimensions {
 	guard := use.Param(core.UseParamGuard)
 	if guard == "" {
 		if why := use.Param(core.UseParamGuardUnread); why != "" {
 			return layout.Inset{Left: 22, Top: 2, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Its .bento/space.yml could not be read before cloning ("+why+"): if it names its own agent command, the new tab asks before running it.")
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, guardUnreadWords(why))
 				l.MaxLines = 0
 				return u.Area(id+":guard-unread", l.Layout)(gtx)
 			})
@@ -1042,10 +1050,10 @@ func (u *UI) cloneGuard(gtx layout.Context, card core.ApprovalCard, use core.App
 	for len(s.Files) < len(files) {
 		s.Files = append(s.Files, widget.Clickable{})
 	}
-	repo, ref := use.Param(core.UseParamRepo), kit.CmpOr(use.Param(core.UseParamGuardRef), "HEAD")
+	site, ref := use.PRWords().SiteName(), kit.CmpOr(use.Param(core.UseParamGuardRef), "HEAD")
 	for i, f := range files {
 		if s.Files[i].Clicked(gtx) {
-			u.OpenPage("https://github.com/" + repo + "/blob/" + ref + "/" + f)
+			u.OpenPage(use.GuardFilePage(f))
 		}
 	}
 	pick := use.Param(core.UseParamGuardPick)
@@ -1079,7 +1087,7 @@ func (u *UI) cloneGuard(gtx layout.Context, card core.ApprovalCard, use core.App
 					})
 				}),
 				kit.Vspace(6),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "read from GitHub's copy on "+ref+", nothing cloned yet").Layout),
+				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "read from "+site+"'s copy on "+ref+", nothing cloned yet").Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					var children []layout.FlexChild
 					for i, f := range files {
@@ -1149,17 +1157,13 @@ func (u *UI) startRemote(gtx layout.Context, card core.ApprovalCard, it core.App
 func (u *UI) startBranch(gtx layout.Context, card core.ApprovalCard, row, use core.ApprovalItem, wr *uiview.ApprovalRow, id string) layout.Dimensions {
 	input := func(key, hint string) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
-			ed, editable := u.FieldOf(card, row, wr, key, false)
+			ed, _ := u.FieldOf(card, row, wr, key, false)
 			u.TextField(ed, uiview.AreaConcierge)
 			border := theme.BorderLight
 			if gtx.Source.Focused(ed) {
 				border = theme.Accent
 			}
-			fill := theme.Bg
-			if !editable {
-				fill = theme.Surface
-			}
-			return u.InputBox(gtx, border, fill, func(gtx layout.Context) layout.Dimensions {
+			return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				es := material.Editor(u.Th.Theme, ed, hint)
 				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
@@ -1232,7 +1236,7 @@ func (u *UI) startAgent(gtx layout.Context, card core.ApprovalCard, row, use cor
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.InputBox(gtx, theme.BorderLight, theme.Surface, func(gtx layout.Context) layout.Dimensions {
+					return u.InputBox(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Constraints.Max.X
 						if command == "" {
 							return u.Area(id+":agent", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "waits for the choice above").Layout)(gtx)
@@ -1265,7 +1269,7 @@ func (u *UI) startAgent(gtx layout.Context, card core.ApprovalCard, row, use cor
 						if amber {
 							border = uiview.SbAmber()
 						}
-						return u.InputBox(gtx, border, theme.Surface, u.Area(id+":runs-in", u.Label(theme.FontUI, theme.TextSizeSmall, ink, words).Layout))
+						return u.InputBox(gtx, border, u.Area(id+":runs-in", u.Label(theme.FontUI, theme.TextSizeSmall, ink, words).Layout))
 					}),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -1504,7 +1508,7 @@ func (u *UI) startFooter(gtx layout.Context, card core.ApprovalCard, s *shipview
 				return layout.Inset{Left: 12, Right: 10}.Layout(gtx, u.Area(id+":blocked", l.Layout))
 			}))
 		} else {
-			children = append(children, layout.Flexed(1, layout.Spacer{}.Layout))
+			children = append(children, layout.Flexed(1, u.FootRoom("start")))
 		}
 		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

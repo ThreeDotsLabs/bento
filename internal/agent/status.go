@@ -6,29 +6,46 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/hookevent"
 )
 
 const (
-	HookUserPromptSubmit  = "UserPromptSubmit"
-	HookPreToolUse        = "PreToolUse"
-	HookPostToolUse       = "PostToolUse"
-	HookPermissionRequest = "PermissionRequest"
-	HookNotification      = "Notification"
-	HookStop              = "Stop"
-	HookSessionEnd        = "SessionEnd"
-	HookSubagentStart     = "SubagentStart"
-	HookSubagentStop      = "SubagentStop"
-	HookStatusLine        = "statusline"
-	HookTitle             = "title"
+	HookUserPromptSubmit   = hookevent.UserPromptSubmit
+	HookPromptLate         = hookevent.PromptLate
+	HookPreToolUse         = hookevent.PreToolUse
+	HookPostToolUse        = hookevent.PostToolUse
+	HookPostToolUseFailure = hookevent.PostToolUseFailure
+	HookPermissionRequest  = hookevent.PermissionRequest
+	HookNotification       = hookevent.Notification
+	HookStop               = hookevent.Stop
+	HookStopFailure        = hookevent.StopFailure
+	HookSessionEnd         = hookevent.SessionEnd
+	HookSubagentStart      = hookevent.SubagentStart
+	HookSubagentStop       = hookevent.SubagentStop
+	HookStatusLine         = hookevent.StatusLine
+	HookTitle              = "title"
 
 	NotificationPermission = "permission_prompt"
 	NotificationIdle       = "idle_prompt"
 )
 
-var HookEvents = []string{HookUserPromptSubmit, HookPreToolUse, HookPostToolUse, HookPermissionRequest, HookNotification, HookStop, HookSessionEnd, HookSubagentStart, HookSubagentStop}
+var HookEvents = hookevent.Claude
+
+const (
+	peerMessageLine = "Another Claude session sent a message:"
+	peerMessageTag  = "<agent-message "
+)
 
 func TaskNotice(e Event) bool {
-	return e.Hook == HookUserPromptSubmit && strings.HasPrefix(strings.TrimSpace(e.Prompt), "<task-notification>")
+	if e.Hook != HookUserPromptSubmit {
+		return false
+	}
+	prompt := strings.TrimSpace(e.Prompt)
+	if strings.HasPrefix(prompt, taskNoticePrefix) {
+		return true
+	}
+	message, ok := strings.CutPrefix(prompt, peerMessageLine)
+	return ok && strings.HasPrefix(strings.TrimSpace(message), peerMessageTag)
 }
 
 func StatusOf(e Event) (core.Status, bool) {
@@ -58,10 +75,6 @@ func StatusOf(e Event) (core.Status, bool) {
 	return core.Idle, false
 }
 
-func Schedules(tool string) bool {
-	return tool == "CronCreate" || tool == "ScheduleWakeup"
-}
-
 var promptingTools = map[string]bool{"AskUserQuestion": true, "ExitPlanMode": true}
 
 func Activity(e Event) (text string, prompting bool, ok bool) {
@@ -85,7 +98,8 @@ func Activity(e Event) (text string, prompting bool, ok bool) {
 		if cmd == "" {
 			cmd = e.ToolCommand
 		}
-		if cmd = firstLine(cmd); cmd == "" {
+		cmd, _, _ = strings.Cut(strings.TrimSpace(cmd), "\n")
+		if cmd = clip(cmd, 60); cmd == "" {
 			cmd = "a command"
 		}
 		text = "Running " + cmd
@@ -111,7 +125,7 @@ func Activity(e Event) (text string, prompting bool, ok bool) {
 }
 
 func Edits(e Event) (string, bool) {
-	if e.Hook != HookPostToolUse || e.ToolPath == "" {
+	if e.Hook != HookPostToolUse || e.Failed || e.ToolPath == "" {
 		return "", false
 	}
 	switch e.ToolName {
@@ -119,14 +133,6 @@ func Edits(e Event) (string, bool) {
 		return e.ToolPath, true
 	}
 	return "", false
-}
-
-func firstLine(s string) string {
-	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	if len(s) > 60 {
-		s = s[:57] + "…"
-	}
-	return s
 }
 
 func Waiting(e Event) (core.Waiting, bool) {
@@ -158,7 +164,7 @@ func Waiting(e Event) (core.Waiting, bool) {
 	if e.Hook != HookPermissionRequest {
 		return core.Waiting{}, true
 	}
-	return core.Waiting{Kind: core.WaitPermission, Detail: permission(e)}, true
+	return core.Waiting{Kind: core.WaitPermission, Detail: permission(e), Tool: e.ToolName}, true
 }
 
 func permission(e Event) string {

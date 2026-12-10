@@ -110,17 +110,6 @@ var presetParts = func() []presetPart {
 			words: func(sb core.Sandbox) string { return GitName(sb.Git) }})
 	}
 	{
-		eq, cp := field(func(s *core.Sandbox) *core.MainCheckoutMode { return &s.MainCheckout })
-		add(presetPart{opt: OptGit, label: "Main checkout", keys: []string{"sandbox.main-checkout"}, equal: eq, copy: cp,
-			words: func(sb core.Sandbox) string {
-				if sb.MainCheckout == core.MainCheckoutAllowed {
-					return "Allowed"
-				}
-				return "Asks"
-			},
-			means: func(t core.SandboxType, sb core.Sandbox) bool { return t.Containers() && sb.Git == core.GitCommit }})
-	}
-	{
 		eq, cp := field(func(s *core.Sandbox) *core.WorktreesMode { return &s.Worktrees })
 		add(presetPart{opt: OptWorktrees, label: "Other worktrees", keys: []string{"sandbox.worktrees"}, equal: eq, copy: cp,
 			words: func(sb core.Sandbox) string {

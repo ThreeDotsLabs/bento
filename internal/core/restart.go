@@ -1,9 +1,11 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 )
 
 const InterruptedNoticeKind = "interrupted"
@@ -14,7 +16,7 @@ func (s *State) agentsWindowOpen() bool {
 	return s.OpenToolWindows == nil || slices.Contains(s.OpenToolWindows, agentsWindow)
 }
 
-const DefaultResumePrompt = "continue"
+const DefaultResumePrompt = "A restart cut your turn off: go on where you stopped. If you were waiting on me, ask again."
 
 const (
 	AfterRestartMark   = ""
@@ -62,6 +64,188 @@ func (ag Agent) InterruptedWhy() string {
 
 type AgentsRestarted struct{}
 
+type ProgramExited struct {
+	PaneID ID
+	Code   int
+}
+
+func (ProgramExited) isCommand() {}
+
+const HelperStopsResumed = 2
+
+func (s *State) HelperKeepsStopping(now time.Time) bool {
+	return len(recentTimes(s.HelperStops, now)) > HelperStopsResumed
+}
+
+type HelperStopped struct {
+	PaneIDs []ID
+	ByHand  bool
+}
+
+func (HelperStopped) isCommand() {}
+
+type RepliesCut struct{ PaneIDs []ID }
+
+func (RepliesCut) isCommand() {}
+
+type AgentInterruptLogged struct {
+	AgentID      ID
+	Title        string
+	Event, Cause string
+}
+
+func (AgentInterruptLogged) isEvent() {}
+
+func (a *applier) interrupt(ag *Agent, cause string) {
+	if ag.Status != Interrupted {
+		a.logInterrupt(ag, cause)
+	}
+	a.setStatus(ag, Interrupted)
+}
+
+func (a *applier) logInterrupt(ag *Agent, cause string) {
+	a.emit(AgentInterruptLogged{AgentID: ag.ID, Title: a.s.agentTitle(ag), Event: "interrupted", Cause: cause})
+}
+
+func (a *applier) cutTurnEnded(ag *Agent) {
+	ag.CutReply = false
+	mode := a.s.Settings.AfterRestart
+	if mode == AfterRestartIdle {
+		a.setStatus(ag, Idle)
+		return
+	}
+	a.interrupt(ag, "bento's helper cut its model answer and its turn ended with an API error")
+	ag.CutReply = true
+	if mode == AfterRestartResume {
+		a.resumeInterrupted(ag.ID)
+	}
+	if !a.s.agentsWindowOpen() {
+		a.interruptedNotice(mode == AfterRestartResume)
+	}
+}
+
+type UpdateHelper struct {
+	WhenIdle bool
+	To       string
+}
+
+func (UpdateHelper) isCommand() {}
+
+type HelperWaitsDone struct{}
+
+func (HelperWaitsDone) isCommand() {}
+
+type HelperUpdateAsked struct{ WhenIdle bool }
+
+func (HelperUpdateAsked) isEvent() {}
+
+type QuitBento struct {
+	EndAgents  bool
+	Everywhere bool
+	EndHelper  bool
+}
+
+func (QuitBento) isCommand() {}
+
+type QuitBentoAsked struct{ EndAgents, Everywhere, EndHelper bool }
+
+func (QuitBentoAsked) isEvent() {}
+
+const HelperUpdateKind = "helper-update"
+
+func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Notice {
+	if from == "" {
+		from = "an older bento"
+	}
+	if agents == 0 {
+		what := fmt.Sprintf("%d shell tabs", shells)
+		end := fmt.Sprintf("End %d Shell Tabs and Update", shells)
+		if shells == 1 {
+			what, end = "1 shell tab", "End 1 Shell Tab and Update"
+		}
+		return Notice{
+			Kind:    HelperUpdateKind,
+			Title:   to + " can't take over from the helper that runs",
+			Body:    "What runs in " + what + " is in " + from + "'s helper.",
+			Ends:    "Replacing it ends that.",
+			Actions: []NoticeAction{{Label: end, Cmd: UpdateHelper{}, Danger: true}},
+			Remind:  &Reminder{Kind: RemindHelperUpdate, To: to},
+		}
+	}
+	end := fmt.Sprintf("End %d Agents and Update", agents)
+	if agents == 1 {
+		end = "End 1 Agent and Update"
+	}
+	return Notice{
+		Kind:  HelperUpdateKind,
+		Title: to + " can't take over from the helper that runs",
+		Body:  "What " + from + "'s helper keeps can't go on under this bento's. When Idle waits until no agent works there.",
+		Ends:  RestartAllWords("bento's helper keeps", agents, shells, ends),
+		Actions: []NoticeAction{
+			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: to}},
+			{Label: end, Cmd: UpdateHelper{}, Danger: true},
+		},
+		Remind: &Reminder{Kind: RemindHelperUpdate, To: to},
+	}
+}
+
+func (ag Agent) InterruptedBy() string {
+	if ag.CutByEngine != "" {
+		return ": " + ag.CutByEngine + " stopped"
+	}
+	if ag.CutByHelper {
+		return ": bento's helper stopped"
+	}
+	if ag.CutByExit {
+		return ""
+	}
+	return " by the restart"
+}
+
+func (s *State) CutByRestart() []Agent {
+	var out []Agent
+	for _, ag := range s.Agents {
+		if ag.Status == Working && !s.goesOnThroughRestart(&ag) {
+			out = append(out, ag)
+		}
+	}
+	return out
+}
+
+func (s *State) WorkingInHelper() int {
+	n := 0
+	for _, ag := range s.Agents {
+		if ag.Status == Working && s.keptByHelper(&ag) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *State) keptByHelper(ag *Agent) bool {
+	_, _, p, ok := s.Pane(ag.PaneID)
+	return ok && p.HelperTerm != ""
+}
+
+func (s *State) WorkingOnRemEnvs() int {
+	n := 0
+	for _, ag := range s.Agents {
+		if ag.Status == Working && s.RunsOnRemEnv(ag) {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *State) RunsOnRemEnv(ag Agent) bool {
+	_, wt, p, ok := s.Pane(ag.PaneID)
+	return ok && s.WorktreePlace(wt).ServerKeepsItsPrograms() && p.RemEnvTerm != "" && p.Ended == nil && !p.RemEnvEnded
+}
+
+func (s *State) goesOnThroughRestart(ag *Agent) bool {
+	return s.keptByHelper(ag) || s.RunsOnRemEnv(*ag)
+}
+
 type ResumeInterrupted struct{ AgentID ID }
 
 type DismissInterrupted struct{ AgentID ID }
@@ -79,7 +263,9 @@ func (SetRestartSettings) isCommand() {}
 func (a *applier) applyRestart(cmd Command) error {
 	switch c := cmd.(type) {
 	case AgentsRestarted:
+		a.remindersRestarted()
 		a.continuesRestarted()
+		a.worktreeMovesRestarted()
 		a.cardsRestarted()
 		a.markOldResults()
 		a.asksRestarted()
@@ -87,6 +273,10 @@ func (a *applier) applyRestart(cmd Command) error {
 		mode := a.s.Settings.AfterRestart
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]
+			if a.s.goesOnThroughRestart(ag) {
+				continue
+			}
+			ag.CutByHelper = false
 			waited := ag.waitedInTheBackground()
 			ag.Running, ag.Shells, ag.ShellCommands = nil, 0, nil
 			switch {
@@ -95,9 +285,9 @@ func (a *applier) applyRestart(cmd Command) error {
 					a.setStatus(ag, Idle)
 					continue
 				}
-				a.setStatus(ag, Interrupted)
+				a.interrupt(ag, "bento started again while it worked, its process gone")
 			case waited != nil && (ag.Status == Done || ag.Status == Idle) && mode != AfterRestartIdle:
-				a.setStatus(ag, Interrupted)
+				a.interrupt(ag, "bento started again while it waited on work in the background")
 				ag.CutWaiting = waited
 			}
 		}
@@ -109,6 +299,119 @@ func (a *applier) applyRestart(cmd Command) error {
 		}
 		if !a.s.agentsWindowOpen() {
 			a.interruptedNotice(mode == AfterRestartResume)
+		}
+		return nil
+	case RepliesCut:
+		for i := range a.s.Agents {
+			ag := &a.s.Agents[i]
+			if !slices.Contains(c.PaneIDs, ag.PaneID) {
+				continue
+			}
+			if p := a.s.pane(ag.PaneID); p != nil && p.ContinueNext != nil && p.ContinueNext.Moves && !p.ContinueNext.Starting {
+				continue
+			}
+			a.emit(AgentInterruptLogged{AgentID: ag.ID, Title: a.s.agentTitle(ag), Event: "answer-cut", Cause: "bento's helper cut a model answer of its"})
+			switch {
+			case ag.Status == Working || ag.Status == Blocked:
+				ag.CutReply = true
+			case (ag.Status == Done || ag.Status == Idle) && ag.TurnEndFailed:
+				a.cutTurnEnded(ag)
+			}
+		}
+		return nil
+	case UpdateHelper:
+		waits := ""
+		if c.WhenIdle {
+			waits = cmp.Or(c.To, "this bento")
+		}
+		if a.s.HelperWaits != waits {
+			a.s.HelperWaits = waits
+			a.emit(SettingsChanged{})
+		}
+		a.dropReminder(Reminder{Kind: RemindHelperUpdate}.KeyOf())
+		a.emit(HelperUpdateAsked{WhenIdle: c.WhenIdle})
+		return nil
+	case HelperWaitsDone:
+		if a.s.HelperWaits != "" {
+			a.s.HelperWaits = ""
+			a.emit(SettingsChanged{})
+		}
+		a.dropReminder(Reminder{Kind: RemindHelperUpdate}.KeyOf())
+		return nil
+	case SetStoppingAll:
+		a.setStoppingAll(c)
+		return nil
+	case QuitBento:
+		a.emit(QuitBentoAsked{EndAgents: c.EndAgents, Everywhere: c.Everywhere, EndHelper: c.EndHelper})
+		return nil
+	case ProgramExited:
+		ag := a.s.agentByPane(c.PaneID)
+		if ag == nil {
+			return NotFoundError{"pane", c.PaneID}
+		}
+		cut := c.Code > 0 && (ag.Status == Working || ag.Status == Blocked)
+		to := Idle
+		if cut {
+			to = Interrupted
+		}
+		if err := a.apply(AgentSetStatus{AgentID: ag.ID, Status: to}); err != nil {
+			return err
+		}
+		if cut && ag.Status == Interrupted {
+			ag.CutByExit = true
+			a.logInterrupt(ag, fmt.Sprintf("its program ended with exit %d while it worked", c.Code))
+		}
+		return nil
+	case HelperStopped:
+		mode := a.s.Settings.AfterRestart
+		if len(c.PaneIDs) > 0 && !c.ByHand {
+			a.s.HelperStops = append(recentTimes(a.s.HelperStops, a.now), a.now)
+		}
+		var slept []ID
+		for i := range a.s.Agents {
+			ag := &a.s.Agents[i]
+			if !slices.Contains(c.PaneIDs, ag.PaneID) {
+				continue
+			}
+			if move, ok := a.helperStopOf(ag.PaneID); ok {
+				if err := a.apply(MoveStopEnded{PaneID: ag.PaneID, Move: move}); err != nil {
+					return err
+				}
+				continue
+			}
+			ag.Running, ag.Shells, ag.ShellCommands = nil, 0, nil
+			if _, wt, _, ok := a.s.Pane(ag.PaneID); ok && !a.s.WorktreePlace(wt).ServerKeepsItsPrograms() && !ag.Asleep {
+				ag.Asleep, ag.AsleepAt, ag.Ready = true, a.now, false
+				ag.SleptByHelper = true
+				slept = append(slept, ag.PaneID)
+				a.emit(PaneChanged{ag.PaneID})
+			}
+			if ag.Status != Working && ag.Status != Blocked {
+				continue
+			}
+			if mode == AfterRestartIdle {
+				a.setStatus(ag, Idle)
+				continue
+			}
+			why := "bento's helper stopped while it worked"
+			if c.ByHand {
+				why = "its agents were ended by hand while bento was closed"
+			}
+			a.interrupt(ag, why)
+			ag.CutByHelper = !c.ByHand
+		}
+		if len(slept) > 0 {
+			a.emit(AgentsSlept{PaneIDs: slept})
+		}
+		if a.s.Interrupted() == 0 {
+			return nil
+		}
+		resume := mode == AfterRestartResume && len(a.s.HelperStops) <= HelperStopsResumed
+		if resume {
+			a.resumeInterrupted("")
+		}
+		if !a.s.agentsWindowOpen() {
+			a.interruptedNotice(resume)
 		}
 		return nil
 	case ResumeInterrupted:
@@ -123,6 +426,10 @@ func (a *applier) applyRestart(cmd Command) error {
 	case DismissInterrupted:
 		if c.AgentID != "" && a.s.agent(c.AgentID) == nil {
 			return NotFoundError{"agent", c.AgentID}
+		}
+		if ag := a.s.agent(c.AgentID); ag != nil && a.s.MayBeDone(ag) {
+			a.markStillIdle(ag)
+			return nil
 		}
 		for i := range a.s.Agents {
 			ag := &a.s.Agents[i]
@@ -152,21 +459,59 @@ func (a *applier) resumeInterrupted(id ID) {
 		if ag.Status != Interrupted || ag.Resuming || (id != "" && ag.ID != id) {
 			continue
 		}
+		if id == "" && a.s.paneEngineWaits(ag.PaneID) {
+			continue
+		}
+		if p := a.s.pane(ag.PaneID); p != nil && p.ContinueNext != nil && p.ContinueNext.Moves {
+			continue
+		}
+		if p := a.s.pane(ag.PaneID); p != nil && p.DidntStart() {
+			continue
+		}
 		ag.Resuming = true
-		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: a.s.Settings.ResumePromptText(), Created: a.now})
+		prompt := a.s.Settings.ResumePromptText()
+		ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.isResume(prompt) })
+		ag.Outbox = append(ag.Outbox, OutboxItem{ID: a.s.newID("ob"), WorktreeID: ag.WorktreeID, Text: prompt, Resume: true, Created: a.now})
 		a.emit(OutboxChanged{ag.ID})
 		a.emit(PaneChanged{ag.PaneID})
 	}
+}
+
+const legacyResumePrompt = "continue"
+
+func (it OutboxItem) isResume(prompt string) bool {
+	if it.Resume {
+		return true
+	}
+	plain := len(it.ThreadIDs) == 0 && it.CardID == "" && !it.Note && !it.Late
+	return plain && (it.Text == prompt || it.Text == legacyResumePrompt)
+}
+
+func (a *applier) endResume(ag *Agent) {
+	if ag.Status != Interrupted || !ag.Resuming {
+		return
+	}
+	ag.Resuming = false
+	prompt := a.s.Settings.ResumePromptText()
+	ag.Outbox = slices.DeleteFunc(ag.Outbox, func(it OutboxItem) bool { return it.isResume(prompt) })
+	a.emit(OutboxChanged{ag.ID})
+	a.emit(PaneChanged{ag.PaneID})
 }
 
 func (a *applier) interruptedNotice(resumed bool) {
 	a.dropInterruptedNotice()
 	var names []string
 	var first ID
+	by := ": bento's helper stopped"
 	for i := range a.s.Agents {
 		ag := &a.s.Agents[i]
 		if ag.Status != Interrupted {
 			continue
+		}
+		if ag.CutByEngine != "" || ag.CutByExit {
+			by = ag.InterruptedBy()
+		} else if !ag.CutByHelper {
+			by = " by the restart"
 		}
 		if first == "" {
 			first = ag.ID
@@ -178,13 +523,13 @@ func (a *applier) interruptedNotice(resumed bool) {
 	}
 	n := Notice{Kind: InterruptedNoticeKind, Info: true}
 	prompt := fmt.Sprintf("%q", a.s.Settings.ResumePromptText())
-	show := NoticeAction{Label: "Show", Plain: true, Cmd: FocusAgent{ID: first}}
+	show := NoticeAction{Label: "Show Tab", Plain: true, Cmd: FocusAgent{ID: first}}
 	if len(names) == 1 {
-		n.Title = names[0] + " was interrupted by the restart"
+		n.Title = names[0] + " was interrupted" + by
 		n.Body = "Resume types " + prompt + " into its session."
 		n.Actions = []NoticeAction{{Label: "Resume", Cmd: ResumeInterrupted{}}, show}
 	} else {
-		n.Title = fmt.Sprintf("%d agents were interrupted by the restart", len(names))
+		n.Title = fmt.Sprintf("%d agents were interrupted", len(names)) + by
 		n.Body = strings.Join(names, "\n") + "\nResume All types " + prompt + " into each session."
 		n.Actions = []NoticeAction{{Label: "Resume All", Cmd: ResumeInterrupted{}}, show}
 	}
@@ -204,4 +549,18 @@ func (a *applier) dropInterruptedNotice() {
 	if len(a.s.Notices) != before {
 		a.emit(NoticesChanged{})
 	}
+}
+
+func (a *applier) helperStopOf(paneID ID) (ID, bool) {
+	p := a.s.pane(paneID)
+	if p == nil {
+		return "", false
+	}
+	if moveStopCurrent(p) && p.MoveStop.Helper && p.MoveStop.Failed == "" && p.MoveStop.Held == "" {
+		return p.MoveStop.Move, true
+	}
+	if left := p.StopLeft; left != nil && !left.Silent && left.Place == HelperPlace {
+		return left.Move, true
+	}
+	return "", false
 }

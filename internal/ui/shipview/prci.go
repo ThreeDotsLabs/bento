@@ -178,7 +178,16 @@ func (v *mergeBox) ciLink(rs *checkRowState, gtx layout.Context) layout.Dimensio
 		case r.queued:
 			return u.Area(rs.ciID+":queued", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Re-run queued").Layout)(gtx)
 		}
-		return u.BusyLink(gtx, click, rs.ciID, label, running)
+		if !running {
+			return u.BusyLink(gtx, click, rs.ciID, label, running)
+		}
+		what := u.WordsOf(v.ciTo.wt.ID).Site + " is re-running " + c.Name
+		if act.Kind == core.CICancel {
+			what = u.WordsOf(v.ciTo.wt.ID).Site + " is cancelling " + c.Name
+		}
+		return u.UnderLoad(gtx, rs.ciID+":wait", kit.Load{What: what, Op: "ci/" + string(act.Kind), Since: r.run.Since()}, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+			return u.BusyLink(gtx, click, rs.ciID, label, running)
+		})
 	})
 }
 
@@ -313,6 +322,12 @@ func (v *mergeBox) rerunFailedLink(u *ShipView, wt core.Worktree, d forge.Detail
 		if click.Clicked(gtx) && !busy {
 			u.Sink().Push(act)
 		}
-		return u.BusyLink(gtx, click, "pr-checks:rerun-failed", "Re-run Failed Jobs", busy)
+		link := func(gtx layout.Context) layout.Dimensions {
+			return u.BusyLink(gtx, click, "pr-checks:rerun-failed", "Re-run Failed Jobs", busy)
+		}
+		if !busy {
+			return link(gtx)
+		}
+		return u.UnderLoad(gtx, "pr-checks:rerun-failed-wait", kit.Load{What: u.WordsOf(wt.ID).Site + " is re-running the failed jobs", Op: "ci/rerun-failed", Since: u.CommandSince(act)}, layout.Inset{}, link)
 	}
 }

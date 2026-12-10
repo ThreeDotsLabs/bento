@@ -1,0 +1,278 @@
+package settingsview
+
+import (
+	"image"
+	"strings"
+
+	"gioui.org/font"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+)
+
+type PressRow struct {
+	ID     string
+	Name   string
+	Mono   bool
+	Named  string
+	Words  string
+	Ink    kit.Colour
+	Tail   []string
+	Under  string
+	Click  *widget.Clickable
+	Button layout.Widget
+	Menu   *menus.Menu
+	Items  func() []menus.MenuItem
+}
+
+const pressRowNarrow unit.Dp = 460
+
+func (u *SettingsView) PressRowView(gtx layout.Context, r PressRow) layout.Dimensions {
+	if r.Menu == nil || r.Items == nil {
+		return u.pressRow(gtx, r)
+	}
+	return r.Menu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.pressRow(gtx, r)
+	}, r.Items)
+}
+
+func (u *SettingsView) pressRow(gtx layout.Context, r PressRow) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	width := gtx.Constraints.Max.X
+	padX, padY := gtx.Dp(lookRowPadX), gtx.Dp(lookRowPadY)
+	inner := width - 2*padX
+	narrow := width < gtx.Dp(pressRowNarrow)
+
+	var btn layout.Dimensions
+	var btnCall op.CallOp
+	if r.Button != nil {
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints.Min = image.Point{}
+		g.Constraints.Max.X = inner / 2
+		btn = r.Button(g)
+		btnCall = m.Stop()
+	}
+	chevron := u.Label(theme.FontUI, theme.TextSizeTitle, theme.TextDim, "›")
+	chevronW := func() int {
+		m := op.Record(gtx.Ops)
+		g := gtx
+		g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+		w := chevron.Layout(g).Size.X
+		m.Stop()
+		return w
+	}()
+	gap := gtx.Dp(10)
+	right := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if r.Button == nil {
+					return layout.Dimensions{}
+				}
+				return layout.Dimensions{Size: image.Pt(gap+btn.Size.X, max(btn.Size.Y, gtx.Dp(LookLine)))}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(float32(gap) / gtx.Metric.PxPerDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return inMiddle(gtx, gtx.Dp(LookLine), u.Area("press-row-chevron:"+r.ID, chevron.Layout))
+				})
+			}),
+		)
+	}
+	rightW := gap + chevronW
+	if r.Button != nil {
+		rightW += gap + btn.Size.X
+	}
+	nameFont, nameSize := theme.FontUI, theme.TextSize
+	if r.Mono {
+		nameFont, nameSize = theme.FontMono, theme.TextSizeMono
+	}
+	nameMax := inner / 2
+	if narrow {
+		nameMax = inner - rightW
+	}
+	nameW, cut := u.nameWidth(gtx, nameFont, nameSize, r.Name, nameMax)
+	if !narrow {
+		nameW = max(nameW, min(gtx.Dp(LookLabelColumn), inner*2/5))
+	}
+	name := func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = nameW, nameW
+		l := u.Label(nameFont, nameSize, theme.Text, r.Name)
+		l.MaxLines, l.Truncator = 1, "…"
+		w := func(gtx layout.Context) layout.Dimensions {
+			return inMiddle(gtx, gtx.Dp(LookLine), u.Area("press-row-name:"+r.ID, l.Layout))
+		}
+		if !cut {
+			return w(gtx)
+		}
+		return u.winTip(gtx, "press-row-name:"+r.ID, r.Name, w)
+	}
+	state := func(gtx layout.Context) layout.Dimensions {
+		words := u.Area("press-row-words:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSize, r.Ink, r.Words)
+			l.MaxLines = 0
+			return l.Layout(gtx)
+		})
+		var after, starts []layout.Widget
+		for i, t := range r.Tail {
+			id := "press-row-tail:" + r.ID + ":" + string(rune('0'+i))
+			for _, text := range []string{"· " + t, t} {
+				w := u.Area(id, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, text)
+					l.MaxLines = 0
+					return l.Layout(gtx)
+				})
+				if text == t {
+					starts = append(starts, w)
+				} else {
+					after = append(after, w)
+				}
+			}
+		}
+		col := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return flowFacts(gtx, gtx.Dp(5), gtx.Dp(LookLine), words, after, starts)
+		})}
+		if r.Under != "" {
+			col = append(col, kit.Vspace(2), layout.Rigid(u.Area("press-row-under:"+r.ID, u.NoteColour(r.Under, theme.TextDim))))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, col...)
+	}
+
+	content := func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(float32(padY) / gtx.Metric.PxPerDp), Bottom: unit.Dp(float32(padY) / gtx.Metric.PxPerDp),
+			Left: unit.Dp(float32(padX) / gtx.Metric.PxPerDp), Right: unit.Dp(float32(padX) / gtx.Metric.PxPerDp)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			if narrow {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								d := name(gtx)
+								d.Size.X = gtx.Constraints.Max.X
+								return d
+							}),
+							layout.Rigid(right))
+					}),
+					kit.Vspace(2),
+					layout.Rigid(state),
+				)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(name),
+				kit.Hspace(14),
+				layout.Flexed(1, state),
+				layout.Rigid(right),
+			)
+		})
+	}
+	m := op.Record(gtx.Ops)
+	dims := content(gtx)
+	contentCall := m.Stop()
+	at := image.Pt(width-padX-chevronW-gap-btn.Size.X, padY+max(gtx.Dp(LookLine)-btn.Size.Y, 0)/2)
+
+	c := r.Click
+	ringed := func(gtx layout.Context, w layout.Widget) layout.Dimensions { return w(gtx) }
+	if cut {
+		ringed = func(gtx layout.Context, w layout.Widget) layout.Dimensions {
+			t := u.Tip("press-row-ring:" + r.ID)
+			d := u.KeyRowArea(gtx, t, gtx.Focused(c), w)
+			if t.RingShowing(gtx.Now) {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.Name)
+				l.MaxLines = 0
+				u.TooltipBox(gtx, "tooltip:press-row-ring:"+r.ID, d.Size, kit.TipBelow, 340, l.Layout)
+			}
+			return d
+		}
+	}
+	row := ringed(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.ringedPressRow(gtx, r, c, dims, contentCall)
+	})
+	if r.Button != nil {
+		st := op.Offset(at).Push(gtx.Ops)
+		btnCall.Add(gtx.Ops)
+		st.Pop()
+	}
+	return row
+}
+
+func (u *SettingsView) ringedPressRow(gtx layout.Context, r PressRow, c *widget.Clickable, dims layout.Dimensions, contentCall op.CallOp) layout.Dimensions {
+	return u.RingedRow(gtx, c, true, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("press-row:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+			return c.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				switch held := u.Held(c, "press-row:"+r.ID); {
+				case gtx.Focused(c):
+					kit.GroupRowFace(gtx, dims.Size, kit.GroupChosenFill(true))
+				case held || c.Hovered():
+					kit.GroupRowFace(gtx, dims.Size, kit.GroupRowOver(held))
+				}
+				contentCall.Add(gtx.Ops)
+				return dims
+			})
+		})(gtx)
+	})
+}
+
+func flowFacts(gtx layout.Context, gap, line int, first layout.Widget, after, starts []layout.Widget) layout.Dimensions {
+	g := gtx
+	g.Constraints.Min = image.Point{}
+	type piece struct {
+		call op.CallOp
+		size image.Point
+	}
+	lay := func(w layout.Widget) piece {
+		m := op.Record(gtx.Ops)
+		d := w(g)
+		return piece{m.Stop(), d.Size}
+	}
+	maxW := gtx.Constraints.Max.X
+	var lines [][]piece
+	cur := []piece{lay(first)}
+	x := cur[0].size.X
+	for i := range after {
+		if p := lay(after[i]); x+gap+p.size.X <= maxW {
+			cur, x = append(cur, p), x+gap+p.size.X
+			continue
+		}
+		lines = append(lines, cur)
+		p := lay(starts[i])
+		cur, x = []piece{p}, p.size.X
+	}
+	lines = append(lines, cur)
+	y, width := 0, 0
+	for i, ps := range lines {
+		h := 0
+		if i == 0 {
+			h = line
+		}
+		for _, p := range ps {
+			h = max(h, p.size.Y)
+		}
+		x := 0
+		for _, p := range ps {
+			st := op.Offset(image.Pt(x, y+(h-p.size.Y)/2)).Push(gtx.Ops)
+			p.call.Add(gtx.Ops)
+			st.Pop()
+			x += p.size.X + gap
+		}
+		width, y = max(width, x-gap), y+h
+	}
+	return layout.Dimensions{Size: image.Pt(width, y)}
+}
+
+func (u *SettingsView) nameWidth(gtx layout.Context, f font.Font, size unit.Sp, name string, max int) (int, bool) {
+	m := op.Record(gtx.Ops)
+	g := gtx
+	g.Constraints = layout.Constraints{Max: image.Pt(1<<20, 1<<20)}
+	l := u.Label(f, size, theme.Text, strings.TrimSpace(name))
+	l.MaxLines = 1
+	w := l.Layout(g).Size.X
+	m.Stop()
+	if w > max {
+		return max, true
+	}
+	return w, false
+}

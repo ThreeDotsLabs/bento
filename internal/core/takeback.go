@@ -12,6 +12,7 @@ const (
 	TakeBackParamGrant   = "grant"
 	TakeBackParamShell   = "shell"
 	TakeBackParamSandbox = "sandbox"
+	TakeBackParamRemEnv  = "remote_environment"
 	TakeBackParamWho     = "who"
 	TakeBackParamWhat    = "what"
 	TakeBackParamWhere   = "where"
@@ -32,7 +33,7 @@ func TakeBackRow(grant *GrantRef, shell *ShellGrant, w PermWords, why string) Ap
 		p[TakeBackParamShell] = string(b)
 		ref += ShellGrantKey(*shell)
 	}
-	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Take back: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
+	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Revoke: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
 }
 
 func TakeBackSandboxRow(g RevokeSandboxGrant, w PermWords, why string) ApprovalItem {
@@ -40,10 +41,41 @@ func TakeBackSandboxRow(g RevokeSandboxGrant, w PermWords, why string) ApprovalI
 	p := map[string]string{TakeBackParamWho: w.Who, TakeBackParamWhat: w.What, TakeBackParamWhere: w.Where, TakeBackParamUntil: w.Until, TakeBackParamWhy: why,
 		TakeBackParamSandbox: string(b)}
 	ref := "take-back:sandbox:" + string(g.SpaceID) + ":" + string(g.Kind) + ":" + GrantHash(g.Kind, g.Value)
-	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Take back: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
+	return ApprovalItem{Kind: KindTakeBack, Ref: ref, Title: "Revoke: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
+}
+
+type RemEnvGrant struct {
+	RemEnv ID     `json:"remoteEnvironment"`
+	Which  string `json:"which"`
+}
+
+const (
+	RemEnvGrantTools = "tools"
+	RemEnvGrantMCP   = "mcp"
+)
+
+func (g RemEnvGrant) Command() Command {
+	if g.Which == RemEnvGrantMCP {
+		return SetRemEnvMCP{ID: g.RemEnv}
+	}
+	return SetRemEnvTools{ID: g.RemEnv}
+}
+
+func TakeBackRemEnvRow(g RemEnvGrant, w PermWords, why string) ApprovalItem {
+	b, _ := json.Marshal(g)
+	p := map[string]string{TakeBackParamWho: w.Who, TakeBackParamWhat: w.What, TakeBackParamWhere: w.Where, TakeBackParamUntil: w.Until, TakeBackParamWhy: why,
+		TakeBackParamRemEnv: string(b)}
+	return ApprovalItem{Kind: KindTakeBack, Ref: "take-back:remote-environment:" + string(g.RemEnv) + ":" + g.Which, Title: "Revoke: " + w.Who + " " + w.What, Detail: w.Where + " · " + w.Until, Params: p}
 }
 
 func TakeBackCommand(it ApprovalItem, at time.Time) (Command, error) {
+	if s := it.Param(TakeBackParamRemEnv); s != "" {
+		var g RemEnvGrant
+		if err := json.Unmarshal([]byte(s), &g); err != nil || g.RemEnv == "" {
+			return nil, errors.New("the row names no remote environment's grant")
+		}
+		return g.Command(), nil
+	}
 	if s := it.Param(TakeBackParamSandbox); s != "" {
 		var g RevokeSandboxGrant
 		if err := json.Unmarshal([]byte(s), &g); err != nil || g.Value == "" {

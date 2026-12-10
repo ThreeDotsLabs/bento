@@ -13,7 +13,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -314,9 +313,18 @@ func (v *EditorPane) vimHandleKey(u *CodeView, gtx layout.Context, st *EditorSta
 		eng.NoteBackspace()
 		return false
 	}
+	idle := k.Name == "Escape" && !v.vimTakesEsc(u, st)
 	took := eng.HandleKey(k)
 	v.vimAfterKey(u, gtx, st, took, k)
-	return took
+	return took && !idle
+}
+
+func (v *EditorPane) vimTakesEsc(u *CodeView, st *EditorState) bool {
+	if !v.vimOn(u) || st.Buf == nil || st.locked() || st.vim.engine == nil {
+		return false
+	}
+	eng := st.vim.engine
+	return eng.Mode() != vim.Normal || eng.Pending() != ""
 }
 
 func (v *EditorPane) vimHandleText(u *CodeView, gtx layout.Context, st *EditorState, text string) bool {
@@ -364,7 +372,7 @@ func (v *EditorPane) vimAfterKey(u *CodeView, gtx layout.Context, st *EditorStat
 	if len(st.vim.dead) >= 2 && gtx.Now.Sub(st.vim.nudgedAt) > 10*time.Minute {
 		st.vim.nudgedAt = gtx.Now
 		st.vim.dead = nil
-		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "You're in Normal mode", Body: "Keys are commands here. Press i to type, Esc to come back; ⌘Z undoes. Click the Vim chip to turn it off.", Info: true, Until: gtx.Now.Add(8 * time.Second), Actions: []core.NoticeAction{{Label: vimHintsOff, Cmd: u.vimSetting(func(s *core.EditorSettings) { s.VimNudgesOff = true })}}}})
+		u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "You're in Normal mode", Body: "Keys are commands here. Press i to type, Esc to come back; " + vimUndoKey() + " undoes. Click the Vim chip to turn it off.", Info: true, Until: gtx.Now.Add(8 * time.Second), Actions: []core.NoticeAction{{Label: vimHintsOff, Cmd: u.vimSetting(func(s *core.EditorSettings) { s.VimNudgesOff = true })}}}})
 	}
 }
 
@@ -448,7 +456,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 	on := u.VimOn()
 	st.vimMenu.Area.Activation = pointer.ButtonPrimary
 	if !on && st.vimChipBtn.Clicked(gtx) {
-		u.CountAction(keymap.EditorToggleVim, analytics.Click)
+		u.ShareClick(keymap.EditorToggleVim)
 		u.vimToggle()
 	}
 	text := "Vim"
@@ -472,19 +480,21 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 	} else if on {
 		text, fillC, textC = "NORMAL", theme.SurfaceRaised, theme.Text
 	}
+	switch {
+	case !on && st.vimChipBtn.Hovered():
+		fillC, textC = theme.TextDim, theme.TextDim
+	case !on:
+		fillC = theme.TextFaint
+	case textC == theme.TextOnAccent:
+		textC = fillC
+	default:
+		fillC = theme.Text
+	}
 	chip := func(gtx layout.Context) layout.Dimensions {
 		body := kit.LabelledBox("vim:chip:"+strings.ToLower(text), func(gtx layout.Context) layout.Dimensions {
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					r := kit.ButtonRadius(gtx)
-					fill := fillC
-					if !on {
-						fill = kit.StateFill(fillC, theme.Hover, theme.Pressed, u.Held(&st.vimChipBtn, "vim:chip"), st.vimChipBtn.Hovered())
-					}
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, r)
-					if !on {
-						u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, r, 1, theme.Border)
-					}
+					kit.TagFace(gtx, gtx.Constraints.Min, fillC)
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
 				func(gtx layout.Context) layout.Dimensions {
@@ -495,7 +505,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 		if on {
 			return body(gtx)
 		}
-		return st.vimChipBtn.Layout(gtx, body)
+		return u.For(&st.vimChipBtn, keymap.EditorToggleVim).Layout(gtx, body)
 	}
 	children := []layout.FlexChild{}
 	if on {
@@ -512,7 +522,7 @@ func (u *CodeView) VimChip(gtx layout.Context, st *EditorState) layout.Dimension
 		}
 	}
 	if active, prompt, text := st.cmdLine(); active {
-		children = append(children, kit.Hspace(theme.PadSmall), layout.Rigid(kit.LabelledBox("vim:cmdline", u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, prompt+text+"▏").Layout)))
+		children = append(children, kit.Hspace(theme.PadSmall), layout.Rigid(kit.LabelledBox("vim:cmdline", u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, prompt+st.imeCmdLine(text)+"▏").Layout)))
 	}
 	children = append(children, kit.Hspace(theme.PadSmall))
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
@@ -560,8 +570,9 @@ func (v *EditorPane) layoutVimHints(u *CodeView, gtx layout.Context, st *EditorS
 	dims := u.Area("vim:hints", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.SurfaceRaised, gtx.Dp(6))
-				u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(6), 1, theme.BorderLight)
+				r := gtx.Dp(theme.RadiusTip)
+				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Popup, r)
+				u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, r, 1, kit.SurfaceEdge())
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -577,7 +588,7 @@ func (v *EditorPane) layoutVimHints(u *CodeView, gtx layout.Context, st *EditorS
 									return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											gtx.Constraints.Min.X = gtx.Dp(30)
-											return u.Keycap(gtx, r.Keys)
+											return u.Keycap(gtx, keymap.Spell(r.Keys))
 										}),
 										kit.Hspace(theme.PadSmall),
 										layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.Desc).Layout),
@@ -616,9 +627,9 @@ func (v *EditorPane) layoutVimBanner(u *CodeView, gtx layout.Context, st *Editor
 	if s.Vim || s.VimBannerOff {
 		return layout.Dimensions{}
 	}
-	return u.stripBar(gtx, "editor:vim-banner", theme.Accent, "Use Vim motions in the editor? Normal, insert and visual modes; ⌘ shortcuts keep working.", []uiview.StripAction{
-		{Id: "editor:vim-on", Label: "Turn On", Primary: true, Do: func() {
-			u.CountAction(keymap.EditorToggleVim, analytics.Click)
+	return u.stripBar(gtx, "editor:vim-banner", theme.Accent, "Use Vim motions in the editor? Normal, insert and visual modes; "+vimLeavesBento()+".", []uiview.StripAction{
+		{Id: "editor:vim-on", Label: "Turn On", Primary: true, Of: keymap.EditorToggleVim, Do: func() {
+			u.ShareClick(keymap.EditorToggleVim)
 			u.vimToggle()
 		}},
 		{Id: "editor:vim-not-now", Label: "Not Now", Do: func() {
@@ -733,7 +744,7 @@ func (u *CodeView) LayoutVimHelp(gtx layout.Context) {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Dp(64)
-							return u.Keycap(gtx, r.Keys)
+							return u.Keycap(gtx, keymap.Spell(r.Keys))
 						}),
 						kit.Hspace(theme.PadSmall),
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.Desc).Layout),
@@ -759,7 +770,7 @@ func (u *CodeView) LayoutVimHelp(gtx layout.Context) {
 							return u.fieldBox(gtx, &p.Query, "vim-help-filter", "filter")
 						}),
 						layout.Flexed(1, layout.Spacer{}.Layout),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "every row comes from the table the engine runs · ⌘ chords are bento's in every mode · Esc").Layout),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "every row comes from the table the engine runs · "+vimBentosChords()+" are bento's in every mode · Esc").Layout),
 					)
 				}),
 				kit.Vspace(14),
@@ -771,4 +782,25 @@ func (u *CodeView) LayoutVimHelp(gtx layout.Context) {
 			)
 		})
 	})
+}
+
+func vimUndoKey() string {
+	if keymap.Current() == keymap.PC {
+		return "u"
+	}
+	return keymap.Spell("⌘Z")
+}
+
+func vimLeavesBento() string {
+	if keymap.Current() == keymap.PC {
+		return "bento's shortcuts with Shift or Alt keep working"
+	}
+	return keymap.Spell("⌘ shortcuts keep working")
+}
+
+func vimBentosChords() string {
+	if keymap.Current() == keymap.PC {
+		return "chords with Shift or Alt"
+	}
+	return keymap.Spell("⌘ chords")
 }

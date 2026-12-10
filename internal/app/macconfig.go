@@ -33,6 +33,7 @@ func (a *App) RefreshMacConfig() {
 		cfg := inspect.ReadMacConfig(a.Files, claudeHome, codexHome, macHome)
 		if shared != "" {
 			cfg.SharedFolder = inspect.Tilde(macHome, shared)
+			cfg.Copy = a.copyLine()
 		}
 		cfg.CodexStates = inspect.Tilde(macHome, states)
 		cfg.MacSandbox = inspect.Tilde(macHome, macBox)
@@ -44,4 +45,16 @@ func (a *App) RefreshMacConfig() {
 			}
 		})
 	})
+}
+
+func (a *App) copyLine() sandbox.CopyLine {
+	var c sandbox.CopyLine
+	if _, err := a.Files.Lstat(filepath.Join(a.Sandbox.SharedConfig, sharedName+".ready")); err != nil {
+		return c
+	}
+	c.Filled = true
+	if l, ok := a.sharedStatusLine(); ok {
+		c.Recorded, c.Command, c.Scripts = true, l.Command, l.Scripts
+	}
+	return c
 }

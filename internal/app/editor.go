@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -19,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/fswatch"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/search/filelist"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
@@ -44,7 +46,7 @@ type editorFiles struct {
 	listed        map[core.ID]bool
 	listErr       map[core.ID]string
 	emptyDirs     map[core.ID][]string
-	watchers      map[core.ID]fswatch.Source
+	watchers      map[core.ID]*placeWatch
 	roots         map[core.ID][]string
 	due           map[core.ID]time.Time
 	synced        time.Time
@@ -92,6 +94,14 @@ func (a *App) ReadFile(wt core.ID, path string) (text, version string, state cor
 	return "", "", core.FileLoading, ""
 }
 
+func fileReadWhy(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return said.Of(pe.Err)
+	}
+	return said.Of(err)
+}
+
 func (a *App) WatchFile(wt core.ID, path string) {
 	a.editor.mu.Lock()
 	a.editor.entry(wt, path).open++
@@ -130,7 +140,7 @@ func (a *App) readFile(wt core.ID, path, known string) {
 		case errors.Is(err, os.ErrNotExist):
 			state = core.FileMissing
 		case err != nil:
-			state, msg = core.FileError, err.Error()
+			state, msg = core.FileError, fileReadWhy(err)
 		case st.IsDir():
 			state, msg = core.FileError, "a directory"
 		case known != "" && fileVersion(st) == known:
@@ -146,7 +156,7 @@ func (a *App) readFile(wt core.ID, path, known string) {
 			version = fileVersion(st)
 			b, rerr := a.Files.ReadFile(full)
 			if rerr != nil {
-				state, msg = core.FileError, rerr.Error()
+				state, msg = core.FileError, fileReadWhy(rerr)
 			} else {
 				text = string(b)
 			}
@@ -192,7 +202,7 @@ func (a *App) SaveFile(wt core.ID, path, text string) {
 			f.saving = false
 			f.savedAt = a.now()
 			if err != nil {
-				f.saveErr = err.Error()
+				f.saveErr = saveWordsOn(err, a.State.PlaceNameOfPath(full))
 			} else {
 				f.text, f.version, f.state, f.err = text, version, core.FileReady, ""
 			}
@@ -433,6 +443,7 @@ func (a *App) refreshFileList(wt core.ID) {
 			a.editor.listing[wt] = false
 			a.editor.mu.Unlock()
 			a.listRead(wt, err)
+			a.listedForSearch(wt, err)
 		})
 	})
 }
@@ -513,20 +524,17 @@ func (a *App) applyFileList(wt core.ID, changes []filelist.Change) {
 func (a *App) startWatcher(spaceID core.ID, name string, roots []string) {
 	a.editor.starting[spaceID] = true
 	a.background(func() {
-		w, err := a.NewWatcher(roots)
+		w, err := newPlaceWatch(a.openWatch, roots)
 		a.post(func() {
 			delete(a.editor.starting, spaceID)
-			if err != nil {
-				if !errors.Is(err, fswatch.ErrUnsupported) {
-					log.Printf("watch %s: %v", name, err)
-				}
-				return
+			if err != nil && !errors.Is(err, fswatch.ErrUnsupported) {
+				log.Printf("watch %s: %v", name, err)
 			}
 			if _, ok := a.State.Space(spaceID); !ok {
 				_ = w.Close()
 				return
 			}
-			a.editor.watchers[spaceID], a.editor.roots[spaceID] = w, roots
+			a.editor.watchers[spaceID], a.editor.roots[spaceID] = w, w.Roots()
 			crash.Go("watching "+name, func() {
 				for batch := range w.Events() {
 					b := batch
@@ -537,14 +545,17 @@ func (a *App) startWatcher(spaceID core.ID, name string, roots []string) {
 	})
 }
 
-func (a *App) setWatchRoots(spaceID core.ID, w fswatch.Source, roots []string) {
+func (a *App) setWatchRoots(spaceID core.ID, w *placeWatch, roots []string) {
 	a.editor.starting[spaceID] = true
 	a.background(func() {
 		err := w.SetRoots(roots)
 		a.post(func() {
 			delete(a.editor.starting, spaceID)
-			if err == nil && a.editor.watchers[spaceID] == w {
-				a.editor.roots[spaceID] = roots
+			if err != nil && !errors.Is(err, fswatch.ErrUnsupported) && !errors.Is(err, fswatch.ErrClosed) {
+				log.Printf("watch: %v", err)
+			}
+			if a.editor.watchers[spaceID] == w {
+				a.editor.roots[spaceID] = w.Roots()
 			}
 		})
 	})
@@ -556,7 +567,7 @@ func (a *App) syncWatchers(now time.Time) {
 	}
 	a.editor.synced = now
 	if a.editor.watchers == nil {
-		a.editor.watchers, a.editor.roots = map[core.ID]fswatch.Source{}, map[core.ID][]string{}
+		a.editor.watchers, a.editor.roots = map[core.ID]*placeWatch{}, map[core.ID][]string{}
 		a.editor.starting = map[core.ID]bool{}
 	}
 	live := map[core.ID]bool{}
@@ -688,6 +699,7 @@ func (a *App) watchEvents(spaceID core.ID, batch []fswatch.Event) {
 			}
 			if rel == ".git" || strings.HasPrefix(rel, ".git/") {
 				gitTouched[r.id] = true
+				a.plantedEvent(spaceID, rel)
 				if isWorktreeEntry(rel) {
 					worktreesTouched = true
 				}
@@ -775,6 +787,28 @@ func (a *App) checkAllPlacedFiles() {
 	}
 }
 
+func (a *App) rereadSoon(id core.ID) {
+	now := id == a.State.ActiveWorktreeID
+	a.uncommitted.mu.Lock()
+	countNow := now || a.uncommitted.reading == 0
+	if !countNow {
+		a.uncommitted.wt(id).due = true
+	}
+	a.uncommitted.mu.Unlock()
+	a.fresh.mu.Lock()
+	standingNow := now || a.fresh.reading == 0
+	if !standingNow {
+		a.fresh.wt(id).due = true
+	}
+	a.fresh.mu.Unlock()
+	if countNow {
+		a.readDirty(id)
+	}
+	if standingNow {
+		a.readFreshness(id)
+	}
+}
+
 func (a *App) tickWatch(now time.Time) {
 	a.syncWatchers(now)
 	for id, due := range a.editor.due {
@@ -786,8 +820,7 @@ func (a *App) tickWatch(now time.Time) {
 			continue
 		}
 		a.refreshIfLoaded(id)
-		a.readDirty(id)
-		a.readFreshness(id)
+		a.rereadSoon(id)
 		a.refreshFileList(id)
 	}
 }
@@ -811,4 +844,32 @@ func (a *App) stopWatchers() {
 		_ = w.Close()
 		delete(a.editor.watchers, id)
 	}
+}
+
+func saveWordsOn(err error, place string) string {
+	switch {
+	case files.Says(err, syscall.ENOSPC):
+		return "the disk on " + place + " is full: free up space on it, then try again"
+	case files.Says(err, syscall.EROFS):
+		return "the disk on " + place + " is read-only: nothing can be written there until it is writable again"
+	}
+	return saveWords(err)
+}
+
+func saveWords(err error) string {
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case files.Says(err, syscall.ENOSPC):
+		return "the disk is full"
+	case files.Says(err, syscall.EROFS):
+		return "the disk is read-only here (read-only file system)"
+	case errors.Is(err, fs.ErrPermission):
+		return "you can't write it here (permission denied)"
+	case errors.As(err, &pe):
+		return said.Of(pe.Err)
+	case errors.As(err, &le):
+		return said.Of(le.Err)
+	}
+	return said.Of(err)
 }

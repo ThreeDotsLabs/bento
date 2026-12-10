@@ -36,9 +36,11 @@ func (a *App) bindConciergeAccount(acc core.Account) agent.AccountKey {
 		key = a.codexKey(core.CallerConcierge, acc, core.Space{})
 	} else {
 		var bind, proxied bool
-		key, bind, proxied = a.claudeKeyFor(acc, core.AgentClaude, true)
+		thisMac := a.State.PlaceIn("")
+		key, bind, proxied = a.claudeKeyFor(acc, core.AgentClaude, true, thisMac)
 		if bind || proxied {
-			a.bindKey(core.CallerConcierge, keyBinding{account: acc, allowed: true, proxy: proxied})
+			a.bindKey(core.CallerConcierge, keyBinding{account: acc, allowed: true, proxy: proxied,
+				passive: proxied && bindsPassively(acc, core.AgentClaude, thisMac)})
 		} else {
 			a.unbindKey(core.CallerConcierge)
 		}
@@ -62,12 +64,13 @@ func (a *App) moveConciergeAccount(now time.Time) {
 	}
 	a.keys.mu.Lock()
 	b, bound := a.keys.panes[core.CallerConcierge]
-	if bound && b.proxy {
+	swaps := bound && b.proxy && !b.passive && !bindsPassively(acc, core.AgentClaude, a.State.PlaceIn(""))
+	if swaps {
 		b.account = acc
 		a.keys.panes[core.CallerConcierge] = b
 	}
 	a.keys.mu.Unlock()
-	if bound && b.proxy {
+	if swaps {
 		a.apply(now, core.SetConciergeAccount{AccountID: acc.ID})
 		return
 	}

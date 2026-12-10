@@ -33,26 +33,12 @@ func signInStateWords(s core.SignInState) string {
 		return "waiting"
 	case core.SignInDone:
 		return "signed in"
-	case core.SignInOther:
-		return "another account"
 	case core.SignInStopped:
 		return "stopped"
-	case core.SignInUnread:
-		return "unread"
-	case core.SignInChecking:
-		return "checking"
-	case core.SignInAlready:
-		return "already signed in"
 	case core.SignInTimedOut:
 		return "timed out"
 	case core.SignInNoProgram:
 		return "not installed"
-	case core.SignInKeychain:
-		return "keychain"
-	case core.SignInVerifying:
-		return "checking it works"
-	case core.SignInNotReached:
-		return "didn't reach bento"
 	}
 	return "unknown"
 }

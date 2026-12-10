@@ -285,7 +285,19 @@ func (v *mergeBox) layoutMergeStep(u *ShipView, gtx layout.Context, wt core.Work
 			return u.Area("pr-merge-step:agent", l.Layout)(gtx)
 		})
 	}
-	row(func(gtx layout.Context) layout.Dimensions { return v.mergeButtons(u, gtx, st, k, running, moved) })
+	row(func(gtx layout.Context) layout.Dimensions {
+		var load kit.Load
+		if running {
+			site, pr := kit.CmpOr(k.site, "the code host"), kit.CmpOr(k.pr, "pull request")
+			load = kit.Load{What: site + " is merging the " + pr, Op: "pr/merge", Since: st.run.Since()}
+			if k.auto {
+				load = kit.Load{What: site + " is turning auto-merge on for the " + pr, Op: "pr/auto-merge-on", Since: st.run.Since()}
+			}
+		}
+		return u.UnderLoad(gtx, "pr-merge-confirm-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+			return v.mergeButtons(u, gtx, st, k, running, moved)
+		})
+	})
 
 	return u.Area("pr-merge-step", func(gtx layout.Context) layout.Dimensions {
 		dims := layout.Inset{Top: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -355,7 +367,7 @@ func (v *mergeBox) methodLink(u *ShipView, gtx layout.Context, info forge.RepoIn
 		items = append(items, menus.MenuItem{Id: "merge-method-" + strings.ToLower(m), Label: methodLabel(m), Action: func() { v.chosen = m }})
 	}
 	return v.methodMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.LinkSized(gtx, &v.method, "pr-merge:method", methodLabel(method)+" ▾", theme.TextSizeSmall)
+		return uiview.PopLink(u.Kit, gtx, &v.method, "pr-merge:method", methodLabel(method), theme.TextSizeSmall, u.Icons().Dropdown)
 	}, items)
 }
 

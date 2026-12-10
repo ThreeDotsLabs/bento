@@ -96,7 +96,7 @@ func (u *CPU) cpuChip(gtx layout.Context, px int) {
 	u.Strokes.Glyph(gtx, kit.FillChipDie, px, w, theme.CPUHeat)
 }
 
-func (u *CPU) terminalCPUTip(terminal string, m perf.HeatMark) layout.Widget {
+func (u *CPU) terminalCPUTip(terminal string, m perf.HeatMark, click bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		var rows []cpuTipRow
 		for _, p := range u.cpuPrograms(terminal, cpuTipCommands) {
@@ -107,11 +107,11 @@ func (u *CPU) terminalCPUTip(terminal string, m perf.HeatMark) layout.Widget {
 			rows = append(rows, cpuTipRow{name: p.Text, kind: kind, cpu: p.Cpu, mono: true})
 		}
 		head := fmt.Sprintf("%s of the Mac · %s · for %s", macPercent(m.OfMac()), coresOf(m.CPU, m.Cores), sinceText(m.Since, gtx.Now))
-		return u.cpuTip(gtx, head, rows, m.Cores)
+		return u.cpuTip(gtx, head, rows, m.Cores, click)
 	}
 }
 
-func (u *CPU) groupCPUTip(name string, m perf.HeatMark, in func(perf.HeatRank) bool) layout.Widget {
+func (u *CPU) groupCPUTip(name string, m perf.HeatMark, click bool, in func(perf.HeatRank) bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		var rows []cpuTipRow
 		for _, r := range u.heatRanked() {
@@ -122,7 +122,7 @@ func (u *CPU) groupCPUTip(name string, m perf.HeatMark, in func(perf.HeatRank) b
 			rows = append(rows, cpuTipRow{name: title, kind: kind, cpu: r.CPU})
 		}
 		head := fmt.Sprintf("%s: %s of the Mac · %s", name, macPercent(m.OfMac()), coresOf(m.CPU, m.Cores))
-		return u.cpuTip(gtx, head, rows, m.Cores)
+		return u.cpuTip(gtx, head, rows, m.Cores, click)
 	}
 }
 
@@ -134,7 +134,7 @@ type cpuTipRow struct {
 
 const cpuTipLetters = 52
 
-func (u *CPU) cpuTip(gtx layout.Context, head string, rows []cpuTipRow, cores int) layout.Dimensions {
+func (u *CPU) cpuTip(gtx layout.Context, head string, rows []cpuTipRow, cores int, click bool) layout.Dimensions {
 	children := []layout.FlexChild{layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, head).Layout)}
 	for _, r := range rows {
 		children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -160,8 +160,10 @@ func (u *CPU) cpuTip(gtx layout.Context, head string, rows []cpuTipRow, cores in
 			)
 		}))
 	}
-	children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
-		layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click to open it in Performance").Layout))
+	if click {
+		children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(4)}.Layout),
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Click to open it in Performance").Layout))
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
@@ -241,8 +243,26 @@ func (u *CPU) AgentCPUTip(gtx layout.Context, ms *CpuMarkState, ag *core.Agent, 
 	}
 	terminal := string(ag.PaneID)
 	u.cpuRowTip(gtx, ms, perf.HeatTerminal(terminal), "cpu:agent:"+string(ag.ID), row, func(m perf.HeatMark) layout.Widget {
-		return u.terminalCPUTip(terminal, m)
+		return u.terminalCPUTip(terminal, m, true)
 	})
+}
+
+func (u *CPU) AgentCPUBox(ag core.Agent) layout.Widget {
+	terminal := string(ag.PaneID)
+	m, ok := u.HeatOf(perf.HeatTerminal(terminal))
+	if !ok {
+		return nil
+	}
+	return u.terminalCPUTip(terminal, m, false)
+}
+
+func (u *CPU) WorktreeCPUBox(wt *core.Worktree) layout.Widget {
+	id := string(wt.ID)
+	m, ok := u.HeatOf(perf.HeatWorktree(id))
+	if !ok {
+		return nil
+	}
+	return u.groupCPUTip(wt.DisplayName(), m, false, func(r perf.HeatRank) bool { return r.WorktreeID == id })
 }
 
 func (u *CPU) WorktreeCPUTip(gtx layout.Context, ms *CpuMarkState, spaceName string, wt *core.Worktree, row image.Point) {
@@ -251,7 +271,7 @@ func (u *CPU) WorktreeCPUTip(gtx layout.Context, ms *CpuMarkState, spaceName str
 	}
 	id, name := string(wt.ID), wt.DisplayName()
 	u.cpuRowTip(gtx, ms, perf.HeatWorktree(id), "cpu:worktree:"+spaceName+"/"+name, row, func(m perf.HeatMark) layout.Widget {
-		return u.groupCPUTip(name, m, func(r perf.HeatRank) bool { return r.WorktreeID == id })
+		return u.groupCPUTip(name, m, true, func(r perf.HeatRank) bool { return r.WorktreeID == id })
 	})
 }
 
@@ -261,7 +281,7 @@ func (u *CPU) SpaceCPUTip(gtx layout.Context, ms *CpuMarkState, sp *core.Space, 
 	}
 	id, name := string(sp.ID), sp.Name
 	u.cpuRowTip(gtx, ms, perf.HeatSpace(id), "cpu:space:"+name, row, func(m perf.HeatMark) layout.Widget {
-		return u.groupCPUTip(name, m, func(r perf.HeatRank) bool { return r.SpaceID == id })
+		return u.groupCPUTip(name, m, true, func(r perf.HeatRank) bool { return r.SpaceID == id })
 	})
 }
 

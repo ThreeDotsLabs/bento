@@ -1,8 +1,9 @@
 package gitdiff
 
 import (
-	"fmt"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
 type FileCount struct {
@@ -23,7 +24,7 @@ func (c Changes) Counts() []FileCount {
 func CountWords(files []FileCount) string {
 	parts := make([]string, 0, len(files))
 	for _, f := range files {
-		parts = append(parts, fmt.Sprintf("%s +%d −%d", f.Path, f.Added, f.Deleted))
+		parts = append(parts, f.Path+" +"+core.Thousands(f.Added)+" −"+core.Thousands(f.Deleted))
 	}
 	return strings.Join(parts, " · ")
 }

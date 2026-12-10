@@ -142,9 +142,11 @@ func (u *UI) startOnCard(gtx layout.Context, card core.ApprovalCard, it core.App
 					if it.Off {
 						ic, c = u.icons.Unchecked, theme.TextFaint
 					}
-					return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, 16, c)
-					}))
+					return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+						return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+							return kit.SmallIconColour(gtx, ic, 16, c)
+						}))
+					})
 				})
 			}),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

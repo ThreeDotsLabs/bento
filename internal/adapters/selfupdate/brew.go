@@ -39,6 +39,23 @@ type Brew struct {
 	request   chan struct{}
 	cancelled bool
 	stop      func()
+	hold      func() (leave func(failed string))
+}
+
+func (b *Brew) HoldQuit(hold func() (leave func(failed string))) {
+	b.mu.Lock()
+	b.hold = hold
+	b.mu.Unlock()
+}
+
+func (b *Brew) holdQuit() func(failed string) {
+	b.mu.Lock()
+	hold := b.hold
+	b.mu.Unlock()
+	if hold == nil {
+		return func(string) {}
+	}
+	return hold()
 }
 
 func NewBrew(fsys files.FS, version, bundle, brewPath string, wake func()) *Brew {
@@ -71,7 +88,7 @@ func (b *Brew) Start() {
 		return
 	}
 	b.status.Busy = true
-	b.status.Error = ""
+	b.status.Error, b.status.Output = "", ""
 	b.status.Stage = "Preparing"
 	b.status.Since = time.Now()
 	b.cancelled = false
@@ -153,7 +170,7 @@ func (b *Brew) Run(ctx context.Context) {
 				switch {
 				case errors.Is(err, errCancelled):
 				case err != nil:
-					s.Error = err.Error()
+					s.Error, s.Output = err.Error(), outputOf(err)
 				default:
 					s.Ready = true
 					s.Available = false
@@ -184,14 +201,25 @@ func (b *Brew) upgrade(ctx context.Context) error {
 	if b.stopped() {
 		return errCancelled
 	}
-	var updateErr error
+	var updateErr *Failed
 	if err != nil {
-		updateErr = fmt.Errorf("brew update: %w\n%s", err, errorLines(out))
+		updateErr = &Failed{Sentence: "Homebrew installed nothing new, because it couldn't update its list of releases.", Program: "brew", Output: kept(string(out)), Err: err}
 	}
 	b.set(func(s *Status) { s.Stage = "Installing" })
-	if out, err := b.Brew(ctx, "upgrade", "--cask", b.Cask); err != nil {
-		return errors.Join(fmt.Errorf("brew upgrade --cask %s: %w\n%s", b.Cask, err, errorLines(out)), updateErr)
+	leave, left := b.holdQuit(), false
+	defer func() {
+		if !left {
+			leave("bento stopped on an error of its own")
+		}
+	}()
+	out, err = b.Brew(ctx, "upgrade", "--cask", b.Cask)
+	left = true
+	if err != nil {
+		f := &Failed{Sentence: "Homebrew didn't install the new bento.", Program: "brew", Output: kept(string(out)), Err: err}
+		leave(f.Sentence)
+		return f
 	}
+	leave("")
 	installed, err := b.installedVersion()
 	if err != nil {
 		return err
@@ -200,7 +228,10 @@ func (b *Brew) upgrade(ctx context.Context) error {
 		b.mu.Lock()
 		latest := b.latest
 		b.mu.Unlock()
-		return errors.Join(fmt.Errorf("homebrew installed nothing new: %s has bento %s, the tap offers %s", b.Bundle, installed, latest), updateErr)
+		if updateErr != nil {
+			return updateErr
+		}
+		return fmt.Errorf("Homebrew installed nothing new: %s has bento %s, the tap offers %s.", b.Bundle, installed, latest)
 	}
 	return nil
 }
@@ -268,24 +299,6 @@ func parseVersion(v string) (nums []int, pre string, ok bool) {
 		nums = append(nums, n)
 	}
 	return nums, pre, true
-}
-
-func errorLines(out []byte) string {
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	var marked []string
-	for _, l := range lines {
-		t := strings.TrimSpace(l)
-		for _, p := range []string{"Error", "ERROR", "fatal:", "Warning"} {
-			if strings.HasPrefix(t, p) {
-				marked = append(marked, t)
-				break
-			}
-		}
-	}
-	if len(marked) == 0 {
-		marked = lines[max(0, len(lines)-10):]
-	}
-	return strings.Join(marked, "\n")
 }
 
 func fetchURL(ctx context.Context, url string) ([]byte, error) {

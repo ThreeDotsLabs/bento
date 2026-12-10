@@ -61,10 +61,10 @@ func (v *CommitView) blocked(u *ShipView, wt core.Worktree, ch gitdiff.Changes) 
 	switch {
 	case openHere(u, ch) != "":
 		return fmt.Sprintf("A %s is open here", ch.Open)
-	case strings.TrimSpace(v.Message.Text()) == "":
-		return "Write a message first"
 	case len(ch.Files) == 0:
 		return "Nothing to commit"
+	case strings.TrimSpace(v.Message.Text()) == "":
+		return "Write a message first"
 	case u.State().Settings.ChangesStaged:
 		if stagedFiles(ch) == 0 {
 			return "Nothing is staged"
@@ -73,6 +73,27 @@ func (v *CommitView) blocked(u *ShipView, wt core.Worktree, ch gitdiff.Changes) 
 		return "Tick a file first"
 	}
 	return ""
+}
+
+func (v *CommitView) pushState(u *ShipView, wt core.Worktree, ch gitdiff.Changes) (why, what string, running bool) {
+	if _, run := u.State().RunningPush(wt.ID); run {
+		return "A push is running", "", true
+	}
+	if open := openHere(u, ch); open != "" {
+		return fmt.Sprintf("A %s is open here", open), "", false
+	}
+	if wt.Branch == "" {
+		return "No branch to push", "", false
+	}
+	f, ok := u.FreshnessOf(wt.ID)
+	if !ok || !f.Known {
+		return "Reading the branch", "", false
+	}
+	n := f.Unpushed()
+	if n == 0 {
+		return "Every commit is pushed", "", false
+	}
+	return "", kit.Plural(n, "commit", "commits") + " not pushed", false
 }
 
 func blockedHow(u *ShipView, ch gitdiff.Changes) string {
@@ -130,7 +151,7 @@ func (v *CommitView) handleRun(u *ShipView, gtx layout.Context, wt core.Worktree
 		u.Sink().Push(core.CancelCommit{WorktreeID: wt.ID})
 	}
 	if v.Run.open.Clicked(gtx) && !run.Running {
-		u.Sink().Push(core.OpenCommitOutput{WorktreeID: wt.ID})
+		u.Sink().Push(core.OpenOutputTab{WorktreeID: wt.ID, Name: "git commit", Text: run.Output, Terminal: true})
 	}
 	if v.Run.dismiss.Clicked(gtx) && !run.Running {
 		u.Sink().Push(core.DismissCommitRun{WorktreeID: wt.ID})
@@ -152,7 +173,7 @@ func (v *CommitView) runRows(u *ShipView, gtx layout.Context, wt core.Worktree) 
 	if run.Output != "" && v.runOutputShown(run) {
 		rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return u.OutputBox(gtx, "commit:output-text", run.Output, &v.Run.Btns.Sel)
+				return u.OutputBox(gtx, "commit:output-text", uiview.Output{Text: run.Output, Failed: !run.Running && run.Failed(), Ended: !run.Running}, &v.Run.Btns.Out)
 			})
 		}))
 	}
@@ -192,15 +213,30 @@ func (v *CommitView) runRows(u *ShipView, gtx layout.Context, wt core.Worktree) 
 }
 
 func (v *CommitView) buttons(u *ShipView, gtx layout.Context, wt core.Worktree, ch gitdiff.Changes) layout.Dimensions {
+	if f, ok := u.FreshnessOf(wt.ID); ok && f.StackNote != "" && !wt.Changes.Committing() {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, f.StackNote)
+				l.MaxLines = 0
+				return kit.LabelledBox("commit:stack-note", l.Layout)(gtx)
+			}),
+			kit.Vspace(theme.PadSmall),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.buttonRow(u, gtx, wt, ch) }),
+		)
+	}
+	return v.buttonRow(u, gtx, wt, ch)
+}
+
+func (v *CommitView) buttonRow(u *ShipView, gtx layout.Context, wt core.Worktree, ch gitdiff.Changes) layout.Dimensions {
 	gtx.Constraints.Min.X = 0
 	if wt.Changes.Committing() {
 		label := "Committing"
 		if wt.Changes.Amend {
 			label = "Amending"
 		}
-		return u.BusyButton(gtx, &v.commit, "btn:commit", label, false, true)
+		return u.BusyButton(gtx, u.For(&v.commit, keymap.CommitNow), "btn:commit", label, false, true)
 	}
-	const commit, push = "Commit", "Commit and Push…"
+	const commit, push, pushOnly = "Commit", "Commit and Push…", "Push…"
 	width := func(texts ...string) int {
 		w := 0
 		for _, t := range texts {
@@ -209,7 +245,36 @@ func (v *CommitView) buttons(u *ShipView, gtx layout.Context, wt core.Worktree, 
 		return w
 	}
 	avail := gtx.Constraints.Max.X
-	plain := width(commit, push) + gtx.Dp(4*kit.ButtonPadX+theme.Pad)
+	pair := width(commit, push) + gtx.Dp(4*kit.ButtonPadX+theme.Pad)
+	three := pair + width(pushOnly) + gtx.Dp(2*kit.ButtonPadX+theme.Pad)
+	plain := pair
+	if three <= avail {
+		plain = three
+	}
+	pushWhy, pushWhat, pushing := v.pushState(u, wt, ch)
+	pushBtn := func(hint string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			if pushing {
+				return u.BusyButton(gtx, u.For(&v.push, keymap.Push), "btn:push", "Pushing", false, true)
+			}
+			if pushWhy != "" {
+				return u.DisabledButton(gtx, "btn:push", pushOnly, pushWhy)
+			}
+			return u.ActionTip(gtx, "btn:push", pushWhat, keymap.Push, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+				return u.ChordButton(gtx, u.For(&v.push, keymap.Push), "btn:push", pushOnly, hint, false)
+			})
+		}
+	}
+	withPush := func(pairRow layout.Widget, hint string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			if three <= avail {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(pairRow), kit.Hspace(theme.Pad), layout.Rigid(pushBtn(hint)))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(pairRow), kit.Vspace(theme.PadSmall), layout.Rigid(pushBtn(hint)))
+		}
+	}
 	if why := v.blocked(u, wt, ch); why != "" {
 		reason := func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, why)
@@ -227,6 +292,7 @@ func (v *CommitView) buttons(u *ShipView, gtx layout.Context, wt core.Worktree, 
 				}),
 			)
 		}
+		row = withPush(row, "")
 		said := func(gtx layout.Context) layout.Dimensions {
 			if plain+gtx.Dp(theme.Pad)+u.TextWidth(gtx, theme.FontUI, theme.TextSizeSmall, why) <= avail {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, layout.Rigid(row), kit.Hspace(theme.Pad), layout.Rigid(reason))
@@ -243,20 +309,30 @@ func (v *CommitView) buttons(u *ShipView, gtx layout.Context, wt core.Worktree, 
 			return kit.LabelledBox("commit:blocked-how", l.Layout)(gtx)
 		}))
 	}
-	hintC, hintP := u.Hint(keymap.CommitNow), u.Hint(keymap.CommitAndPush)
-	if hintC == "" || hintP == "" || plain+width(hintC, hintP)+gtx.Dp(2*uiview.ButtonHintGap) > avail {
-		hintC, hintP = "", ""
+	hintC, hintP, hintK := u.Hint(keymap.CommitNow), u.Hint(keymap.CommitAndPush), u.Hint(keymap.Push)
+	if hintK == "" || three > avail || three+width(hintC, hintP, hintK)+gtx.Dp(3*uiview.ButtonHintGap) > avail {
+		hintK = ""
 	}
+	if hintC == "" || hintP == "" || plain+width(hintC, hintP, hintK)+gtx.Dp(2*uiview.ButtonHintGap) > avail {
+		hintC, hintP, hintK = "", "", ""
+	}
+	return withPush(func(gtx layout.Context) layout.Dimensions {
+		return v.pairRow(u, gtx, hintC, hintP)
+	}, hintK)(gtx)
+}
+
+func (v *CommitView) pairRow(u *ShipView, gtx layout.Context, hintC, hintP string) layout.Dimensions {
+	const commit, push = "Commit", "Commit and Push…"
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ActionTip(gtx, "btn:commit", "", keymap.CommitNow, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-				return u.ChordButton(gtx, &v.commit, "btn:commit", commit, hintC, true)
+				return u.ChordButton(gtx, u.For(&v.commit, keymap.CommitNow), "btn:commit", commit, hintC, true)
 			})
 		}),
 		kit.Hspace(theme.Pad),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.ActionTip(gtx, "btn:commit-push", "", keymap.CommitAndPush, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-				return u.ChordButton(gtx, &v.commitPush, "btn:commit-push", push, hintP, false)
+				return u.ChordButton(gtx, u.For(&v.commitPush, keymap.CommitAndPush), "btn:commit-push", push, hintP, false)
 			})
 		}),
 	)

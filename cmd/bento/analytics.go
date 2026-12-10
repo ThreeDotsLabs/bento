@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"flag"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -16,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/app"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
 
@@ -35,7 +40,40 @@ func buildVersion(version string) *reportpb.Version {
 	return &reportpb.Version{Local: true}
 }
 
-const quitAnalyticsWithin = 2 * time.Second
+const quitAnalyticsWithin = time.Second
+
+const factsAfter = 10 * time.Second
+
+const sendReportsWithin = 10 * time.Second
+
+type launchFacts struct {
+	measure  func() uint32
+	once     sync.Once
+	speed    atomic.Uint32
+	programs atomic.Pointer[reportpb.Environment]
+}
+
+var facts = &launchFacts{measure: analytics.CPUSpeed}
+
+func (f *launchFacts) cpuSpeed() uint32 {
+	f.once.Do(func() { f.speed.Store(f.measure()) })
+	return f.speed.Load()
+}
+
+func (f *launchFacts) read(ctx context.Context, a *app.App) {
+	f.cpuSpeed()
+	f.programs.Store(a.AnalyticsPrograms(ctx))
+}
+
+func (f *launchFacts) quitEnvironment(loop *reportpb.Environment) *reportpb.Environment {
+	env := app.JoinAnalyticsSetup(loop, f.programs.Load())
+	env.Machine = machine()
+	env.Machine.CpuSpeedMs = f.speed.Load()
+	env.Linux = linux(macFiles)
+	return env
+}
+
+var analyticsDir string
 
 var analyticsRec atomic.Pointer[analytics.Recorder]
 
@@ -45,11 +83,9 @@ func froze(d time.Duration) {
 
 func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.UI) {
 	dir := filepath.Join(filepath.Dir(statePath), "analytics")
+	analyticsDir = dir
 	offBy := analytics.Off(os.Getenv)
-	var send analytics.Sender
-	if url := reportsTo(); url != "" {
-		send = reportsend.New(url)
-	}
+	send := reportsSender()
 	rec := analytics.New(analytics.Config{
 		Files:   macFiles,
 		Dir:     dir,
@@ -59,7 +95,7 @@ func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.
 		Environment: func(ctx context.Context) *reportpb.Environment {
 			env := a.AnalyticsSetup(ctx)
 			env.Machine = machine()
-			env.Machine.CpuSpeedMs = analytics.CPUSpeed()
+			env.Machine.CpuSpeedMs = facts.cpuSpeed()
 			env.Linux = linux(macFiles)
 			return env
 		},
@@ -76,6 +112,14 @@ func startAnalytics(ctx context.Context, statePath string, a *app.App, view *ui.
 	}
 	rec.Start(context.WithoutCancel(ctx))
 	countPreviousCrash(rec)
+	bg := context.WithoutCancel(ctx)
+	time.AfterFunc(factsAfter, func() {
+		crash.Guard("reading the launch's facts", func() {
+			if rec.Sharing() {
+				facts.read(bg, a)
+			}
+		})
+	})
 }
 
 func countPreviousCrash(rec *analytics.Recorder) {
@@ -90,14 +134,65 @@ func countPreviousCrash(rec *analytics.Recorder) {
 	}
 }
 
-func quitAnalytics(a *app.App) {
+func quitAnalytics(a *app.App, loop *reportpb.Environment) (sends bool) {
 	rec := a.Analytics
 	if rec == nil {
-		return
+		return false
 	}
+	a.CountKeptAtQuit()
 	ctx, cancel := context.WithTimeout(context.Background(), quitAnalyticsWithin)
 	defer cancel()
-	rec.Close(ctx)
+	rec.Close(ctx, facts.quitEnvironment(loop))
+	return rec.Sends()
+}
+
+func quitLoopFacts(a *app.App) *reportpb.Environment {
+	if a.Analytics == nil {
+		return nil
+	}
+	return a.AnalyticsOnLoop()
+}
+
+func reportSender(exe, dir string) *exec.Cmd {
+	c := exec.Command(exe, "send-reports", "--dir", dir)
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return c
+}
+
+func startReportSender(dir string) {
+	exe, err := os.Executable()
+	if err != nil {
+		log.Printf("analytics: no sender at quit: %v", err)
+		return
+	}
+	c := reportSender(exe, dir)
+	if err := c.Start(); err != nil {
+		log.Printf("analytics: no sender at quit: %v", err)
+		return
+	}
+	_ = c.Process.Release()
+}
+
+func sendReports(args []string, send analytics.Sender, getenv func(string) string) int {
+	fs := flag.NewFlagSet("send-reports", flag.ContinueOnError)
+	dir := fs.String("dir", "", "the analytics folder")
+	if err := fs.Parse(args); err != nil || *dir == "" {
+		return 2
+	}
+	if send == nil || analytics.Off(getenv) != "" {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), sendReportsWithin)
+	defer cancel()
+	analytics.SendQueued(ctx, analytics.Config{Files: macFiles, Dir: *dir, Send: send})
+	return 0
+}
+
+func reportsSender() analytics.Sender {
+	if url := reportsTo(); url != "" {
+		return reportsend.New(url)
+	}
+	return nil
 }
 
 func releaseVersion(v string) *reportpb.Version {

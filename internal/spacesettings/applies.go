@@ -1,7 +1,6 @@
 package spacesettings
 
 import (
-	"maps"
 	"path/filepath"
 	"strings"
 
@@ -12,12 +11,12 @@ import (
 )
 
 var rowOptions = map[string]sandbox.Option{
-	"sandbox.network": sandbox.OptNetwork, "sandbox.except": sandbox.OptNetwork, "sandbox.ports": sandbox.OptPorts,
+	"sandbox.network": sandbox.OptNetwork, "sandbox.except": sandbox.OptNetwork, "sandbox.ports": sandbox.OptPorts, core.ForwardRulesKey: sandbox.OptPorts,
 	"sandbox.docker": sandbox.OptDocker, "sandbox.allow-sudo": sandbox.OptSudo, "sandbox.git": sandbox.OptGit,
 	"sandbox.worktrees": sandbox.OptWorktrees, "sandbox.home": sandbox.OptHome, "sandbox.skills": sandbox.OptSkills,
 	"sandbox.image.dockerfile": sandbox.OptImage, "sandbox.image.context": sandbox.OptImage, "sandbox.image.tag": sandbox.OptImage,
 	"sandbox.image.user": sandbox.OptImage, "sandbox.image.own-claude": sandbox.OptImage, "sandbox.image.args.*": sandbox.OptImage,
-	"tools.*": sandbox.OptImage, "packages": sandbox.OptImage,
+	"tools.*": sandbox.OptImage, "tool-updates.*": sandbox.OptImage, "packages": sandbox.OptImage,
 	"sandbox.agent": sandbox.OptAgent, "sandbox.env.*": sandbox.OptSetup, "sandbox.setup": sandbox.OptSetup,
 	"sandbox.services.*": sandbox.OptSetup, "sandbox.secrets.*": sandbox.OptSecrets, "sandbox.caches.*": sandbox.OptCaches,
 	"sandbox.folders.*":        sandbox.OptFiles,
@@ -29,33 +28,34 @@ var containRows = map[string]string{
 	"sandbox.other-spaces.*": "Not available · with no sandbox that holds them apart, agents read your Mac as you do, so bento can't hide a space from them",
 }
 
+var containRowsMac = map[string]string{
+	"sandbox.other-spaces.*": "Not available · in the Mac sandbox agents reach bento as you do, so bento can't hide a space from them; they read none of its files",
+}
+
 var vmRows = []string{"sandbox.vm.cpus", "sandbox.vm.memory-gb", "sandbox.vm.disk-gb", "sandbox.vm.stop-after-min"}
 
 var everywhereRows = map[string]string{
-	"sandbox.runs-in":      "it is how agents run",
-	"sandbox.tools":        "bento's tools are given to agents however they run",
-	"sandbox.extras":       "the GPU is in each sandbox; the extras are the Mac sandbox's, said by its values",
-	"sandbox.built-inside": "a folder kept apart from the Mac where there is a sandbox; nothing to keep apart without one, as the row says",
+	"sandbox.runs-in": "it is how agents run",
+	"sandbox.tools":   "bento's tools are given to agents however they run",
+	"sandbox.extras":  "the GPU is in each sandbox; the extras are the Mac sandbox's, said by its values",
+}
+
+var notInRows = map[string]map[core.SandboxType]string{
+	"sandbox.built-inside": {core.SandboxMac: "Not available · " + sandbox.MacNoBuiltInside},
+	"sandbox.except": {
+		core.SandboxNone: "Not available · everything is reachable",
+		core.SandboxMac:  "Not available · the Mac sandbox can't filter by address: its network is open, or only bento, the localhost ports you list and HTTPS",
+	},
 }
 
 var gitRows = []string{"sandbox.git", "sandbox.worktrees", "worktree.path", "worktree.on-create", "worktree.on-remove"}
 
 var runsTypes = []core.SandboxType{core.SandboxNone, core.SandboxMac, core.SandboxDocker, core.SandboxVM}
 
-var askRows = map[string]map[core.SandboxType]string{
-	"sandbox.main-checkout": {
-		core.SandboxNone: "Not available · with no sandbox, git writes in the main checkout as you do",
-		core.SandboxMac:  "Not available · the Mac sandbox lets git write in the main checkout without asking; config and hooks stay read-only",
-	},
-}
-
 func NotIn(key string) map[core.SandboxType]string {
 	r, ok := Find(key)
 	if !ok {
 		return nil
-	}
-	if why, ok := askRows[r.Key]; ok {
-		return maps.Clone(why)
 	}
 	out := map[core.SandboxType]string{}
 	if why, ok := containRows[r.Key]; ok {
@@ -63,6 +63,15 @@ func NotIn(key string) map[core.SandboxType]string {
 			if !(core.Sandbox{Type: t}).Contains() {
 				out[t] = why
 			}
+			if mac, ok := containRowsMac[r.Key]; ok && t == core.SandboxMac {
+				out[t] = mac
+			}
+		}
+		return out
+	}
+	if why, ok := notInRows[r.Key]; ok {
+		for t, w := range why {
+			out[t] = w
 		}
 		return out
 	}

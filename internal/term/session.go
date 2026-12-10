@@ -23,39 +23,47 @@ import (
 )
 
 type Session struct {
-	mu          sync.Mutex
-	emu         Emulator
-	pty         *os.File
-	cmd         *exec.Cmd
-	started     chan struct{}
-	startErr    error
-	done        chan struct{}
-	waited      chan struct{}
-	exitErr     error
-	err         error
-	onOutput    func()
-	watched     atomic.Bool
-	watchEvery  atomic.Int64
-	announcing  atomic.Bool
-	emuNanos    atomic.Int64
-	outBytes    atomic.Uint64
-	entered     atomic.Bool
-	input       atomic.Bool
-	in          inputQueue
-	fg          foregroundMemo
-	placeholder atomic.Bool
-	typeahead   []byte
-	scan        visibleScan
-	drew        atomic.Bool
-	still       bool
-	tty         *os.File
-	pipe        *pipeTTY
-	progDone    chan struct{}
-	progErr     error
-	typed       []byte
-	cols, rows  int
-	cmds        commandTracker
-	watcher     atomic.Pointer[outputWatcher]
+	mu             sync.Mutex
+	emu            Emulator
+	resized        func(cols, rows int)
+	foreground     func() (pgrp, program int, ok bool)
+	passwordPrompt func() (on, known bool)
+	pty            *os.File
+	cmd            *exec.Cmd
+	started        chan struct{}
+	startErr       error
+	done           chan struct{}
+	waited         chan struct{}
+	exitErr        error
+	err            error
+	onOutput       func()
+	watched        atomic.Bool
+	watchEvery     atomic.Int64
+	announcing     atomic.Bool
+	emuNanos       atomic.Int64
+	outBytes       atomic.Uint64
+	entered        atomic.Bool
+	input          atomic.Bool
+	in             inputQueue
+	fg             foregroundMemo
+	placeholder    atomic.Bool
+	typeahead      []byte
+	scan           visibleScan
+	drew           atomic.Bool
+	still          bool
+	tty            *os.File
+	pipe           *pipeTTY
+	progDone       chan struct{}
+	progErr        error
+	typed          []byte
+	cols, rows     int
+	cellW, cellH   int
+	cmds           commandTracker
+	launcher       launcherNotes
+	watcher        atomic.Pointer[outputWatcher]
+	closeOnce      sync.Once
+	closeErr       error
+	closed         bool
 }
 
 type OutputWatcher interface{ Feed(b []byte) }
@@ -78,31 +86,30 @@ type Screen struct {
 const placeholderClear = "\x1b[0m\x1b[H\x1b[2J\x1b[3J\x1b[?25h"
 
 type Options struct {
-	Command     string
-	Args        []string
-	Dir         string
-	Environ     []string
-	Env         []string
-	Cols        int
-	Rows        int
-	OnOutput    func()
-	Preload     []byte
-	OnlyEnv     bool
-	Placeholder *Screen
-	Waiting     func(waiting bool)
-	Ended       func()
-	Deliver     func(deliver func())
-	Typeahead   []byte
+	Command        string
+	Args           []string
+	Dir            string
+	Environ        []string
+	Env            []string
+	Cols           int
+	Rows           int
+	OnOutput       func()
+	Preload        []byte
+	OnlyEnv        bool
+	Placeholder    *Screen
+	Waiting        func(waiting bool)
+	Ended          func()
+	Deliver        func(deliver func())
+	Resized        func(cols, rows int)
+	Foreground     func() (pgrp, program int, ok bool)
+	PasswordPrompt func() (on, known bool)
+	Typeahead      []byte
 }
 
 func Start(emu Emulator, opts Options) (*Session, error) {
 	noio.Check("pty")
-	if opts.Command == "" {
-		opts.Command = lookup(opts.Environ, "SHELL")
-		if opts.Command == "" {
-			opts.Command = "/bin/sh"
-		}
-	}
+	argv, env := ProgramLine(opts)
+	opts.Command = argv[0]
 	if opts.Cols <= 0 || opts.Rows <= 0 {
 		opts.Cols, opts.Rows = 80, 24
 	}
@@ -111,12 +118,7 @@ func Start(emu Emulator, opts Options) (*Session, error) {
 		return nil, fmt.Errorf("starting %s in a pty: %w", opts.Command, cmd.Err)
 	}
 	cmd.Dir = opts.Dir
-	base := childEnv(opts.Environ)
-	if opts.OnlyEnv {
-		base = nil
-	}
-	cmd.Env = append(base, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=bento")
-	cmd.Env = append(cmd.Env, opts.Env...)
+	cmd.Env = env
 	f, tty, err := openPTY(opts.Cols, opts.Rows)
 	if err != nil {
 		return nil, fmt.Errorf("starting %s in a pty: %w", opts.Command, err)
@@ -140,6 +142,23 @@ func Start(emu Emulator, opts Options) (*Session, error) {
 	crash.Go("writing to a terminal", s.writeLoop)
 	crash.Go("waiting for a terminal's program", s.wait)
 	return s, nil
+}
+
+func ProgramLine(opts Options) (argv, env []string) {
+	command := opts.Command
+	if command == "" {
+		command = lookup(opts.Environ, "SHELL")
+		if command == "" {
+			command = "/bin/sh"
+		}
+	}
+	base := childEnv(opts.Environ)
+	if opts.OnlyEnv {
+		base = nil
+	}
+	env = append(base, "TERM=xterm-256color", "COLORTERM=truecolor", "TERM_PROGRAM=bento")
+	env = append(env, opts.Env...)
+	return append([]string{command}, opts.Args...), env
 }
 
 var startProgram = (*exec.Cmd).Start
@@ -181,10 +200,26 @@ func (s *Session) process() *os.Process {
 
 type Program func(tty TTY) error
 
+type ExitCode int
+
+func (e ExitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+type NotRun struct{ Err error }
+
+func (e NotRun) Error() string { return e.Err.Error() }
+
+func (e NotRun) Unwrap() error { return e.Err }
+
+const NeverRan = -2
+
 type TTY interface {
 	io.Reader
 	io.Writer
 	Size() (cols, rows int)
+}
+
+type Closing interface {
+	Closing() <-chan struct{}
 }
 
 type fileTTY struct{ *os.File }
@@ -354,7 +389,9 @@ func (s *Session) readLoop() {
 	}
 }
 
-func (s *Session) consume(p []byte) {
+func (s *Session) consume(p []byte) { s.consumeOld(p, false) }
+
+func (s *Session) consumeOld(p []byte, old bool) {
 	s.cmds.feed(p)
 	if w := s.watcher.Load(); w != nil {
 		w.w.Feed(p)
@@ -363,6 +400,7 @@ func (s *Session) consume(p []byte) {
 	if first {
 		s.drew.Store(true)
 	}
+	s.launcher.feed(p, s.drew.Load())
 	s.mu.Lock()
 	var typeahead []byte
 	if first && s.placeholder.Load() {
@@ -374,7 +412,7 @@ func (s *Session) consume(p []byte) {
 	s.mu.Unlock()
 	s.emuNanos.Add(int64(time.Since(start)))
 	s.outBytes.Add(uint64(len(p)))
-	if len(resp) > 0 {
+	if len(resp) > 0 && !old {
 		_ = s.send(resp)
 	}
 	if len(typeahead) > 0 {
@@ -474,7 +512,7 @@ func (s *Session) TakeCopied() (string, bool) {
 }
 
 func (s *Session) Descendants() [][]string {
-	pid := s.Pid()
+	pid := s.programPid()
 	if pid <= 0 {
 		return nil
 	}
@@ -488,11 +526,22 @@ func (s *Session) Descendants() [][]string {
 }
 
 func (s *Session) Running() []Proc {
-	pid := s.Pid()
+	pid := s.programPid()
 	if pid <= 0 {
 		return nil
 	}
 	return tree(pid)
+}
+
+func (s *Session) programPid() int {
+	if pid := s.Pid(); pid > 0 {
+		return pid
+	}
+	if s.foreground == nil {
+		return 0
+	}
+	_, program, _ := s.foreground()
+	return program
 }
 
 func (s *Session) Scrollback() (lines, cols int) {
@@ -508,6 +557,10 @@ func (s *Session) Write(p []byte) error {
 	s.cmds.typedInto()
 	s.input.Store(true)
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return errClosed
+	}
 	s.emu.ScrollToBottom()
 	if s.still {
 		s.typed = append(s.typed, p...)
@@ -545,7 +598,10 @@ func (s *Session) SendKey(ev key.Event, text string) (bool, error) {
 	if len(b) == 0 {
 		return false, nil
 	}
-	return true, s.Write(b)
+	if err := s.Write(b); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func (s *Session) Resize(cols, rows int) error {
@@ -553,6 +609,10 @@ func (s *Session) Resize(cols, rows int) error {
 		return nil
 	}
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
 	s.emu.Resize(cols, rows)
 	s.cols, s.rows = cols, rows
 	s.mu.Unlock()
@@ -561,6 +621,9 @@ func (s *Session) Resize(cols, rows int) error {
 	}
 	if s.pipe != nil {
 		s.pipe.setSize(cols, rows)
+		if s.resized != nil {
+			s.resized(cols, rows)
+		}
 		return nil
 	}
 	return setPtySize(s.pty, cols, rows)
@@ -634,6 +697,7 @@ func (s *Session) SelectionText() (string, bool) {
 func (s *Session) SetMetrics(cellW, cellH, padLeft int) {
 	s.mu.Lock()
 	s.emu.SetMetrics(cellW, cellH, padLeft)
+	s.cellW, s.cellH = cellW, cellH
 	s.mu.Unlock()
 }
 
@@ -756,6 +820,14 @@ func (s *Session) ExitCode() (code int, ok bool) {
 	if errors.As(s.exitErr, &ee) {
 		return ee.ExitCode(), true
 	}
+	var said ExitCode
+	if errors.As(s.exitErr, &said) {
+		return int(said), true
+	}
+	var never NotRun
+	if errors.As(s.exitErr, &never) {
+		return NeverRan, true
+	}
 	return -1, true
 }
 
@@ -776,6 +848,13 @@ func (s *Session) ExitSignal() (sig int, ok bool) {
 		return 0, false
 	}
 	return int(ws.Signal()), true
+}
+
+func (s *Session) Done() <-chan struct{} {
+	if s.still {
+		return nil
+	}
+	return s.done
 }
 
 func (s *Session) Wait() {
@@ -817,19 +896,28 @@ func (s *Session) killGroup() {
 }
 
 func (s *Session) Close() error {
-	if s.still {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return s.emu.Close()
-	}
-	s.killGroup()
+	s.closeOnce.Do(func() { s.closeErr = s.close() })
+	return s.closeErr
+}
+
+func (s *Session) close() error {
 	var err error
-	if s.pty != nil {
-		err = s.pty.Close()
+	if !s.still {
+		s.killGroup()
+		if s.pty != nil {
+			err = s.pty.Close()
+		}
+		if s.pipe != nil {
+			s.pipe.askedToClose()
+		}
+		<-s.done
+		<-s.waited
 	}
-	<-s.done
-	<-s.waited
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return errors.Join(err, s.emu.Close())
+	last := s.emu.Snapshot()
+	err = errors.Join(err, s.emu.Close())
+	s.emu = closedEmulator{last: last}
+	s.closed = true
+	return err
 }

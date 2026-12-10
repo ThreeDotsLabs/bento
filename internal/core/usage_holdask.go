@@ -104,7 +104,7 @@ func (w holdWords) keepMenu(keep HoldAnswer) []HoldAnswer {
 		keep.Label += " Until " + w.clock(until)
 	}
 	return []HoldAnswer{keep, {Label: "Close the Agent", Cmd: CloseTab{ID: w.ag.TabID},
-		Line: "Closes " + w.name + " as ⌘W does; Undo on its balloon brings it back, held as it was."}}
+		Line: "Closes " + w.name + " as " + w.s.KeyOf(KeyCloseTab) + " does; Undo on its balloon brings it back, held as it was."}}
 }
 
 func (s *State) planOut(account ID, now time.Time) (UsageLimit, bool) {
@@ -124,8 +124,7 @@ func (s *State) unheldBar(ag *Agent, now time.Time) (HoldBar, bool) {
 	b, budgeted := s.budgetInForce(ag)
 	if since, blind := s.UsageCantMeasure(acc.ID, now); blind && ag.InTurn() {
 		bar := HoldBar{Kind: BarCant, Title: "Can't measure " + acc.Name + " yet",
-			Note:   "the rules on pace wait for the next reading; nothing is held meanwhile",
-			Button: &HoldAnswer{Label: "Refresh", Line: "Asks for the usage of " + acc.Name + " now.", Cmd: RefreshUsage{}}}
+			Note: "the rules on pace wait for the next reading; nothing is held meanwhile"}
 		if !since.IsZero() {
 			bar.Title = "Can't measure " + acc.Name + " since " + usageClock(since, now)
 		}
@@ -253,7 +252,7 @@ func (w holdWords) bar() HoldBar {
 	switch first.Kind {
 	case HoldBudget:
 		b, used := w.budget(first)
-		held = HoldBar{Kind: BarHeld, Title: "Held at its budget", Note: b.LongWords() + " · used " + usedPercent(used)}
+		held = HoldBar{Kind: BarHeld, Title: "Held at its budget", Note: b.LongWords() + " · used " + usedPercent(used) + w.s.AgentPartMark(w.ag.ID)}
 		at = HoldBar{Title: "At its budget", Note: b.LongWords() + " · " + atNext, Under: w.under(first)}
 	case HoldPace:
 		used, _, since, _ := w.s.AgentUsedWithin(w.ag.ID, time.Duration(first.Hours)*time.Hour, w.now)
@@ -261,6 +260,7 @@ func (w holdWords) bar() HoldBar {
 		if !since.IsZero() {
 			held.Note += " since " + w.clock(since)
 		}
+		held.Note += w.s.AgentPartMark(w.ag.ID)
 		at = HoldBar{Title: "At " + w.what(first), Note: atNext, Under: "at " + w.under(first)}
 	default:
 		n := len(w.s.heldBy(HoldWhile, first.AccountID))
@@ -410,8 +410,9 @@ func (w holdWords) budgetAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	out.Rows = []HoldRow{
 		{Label: "used", Text: usedText},
 		{Label: "lately", Text: usedPercent(hour) + " in the last hour"},
-		w.accountRow(r.AccountID, lim),
 	}
+	out.Rows = append(out.Rows, w.countedRow()...)
+	out.Rows = append(out.Rows, w.accountRow(r.AccountID, lim))
 
 	agent := BudgetOwner{Kind: BudgetOfAgent, ID: w.ag.ID}
 	how := r.how()
@@ -536,8 +537,9 @@ func (w holdWords) paceAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	out.Rows = []HoldRow{
 		{Label: "used", Text: usedText},
 		{Label: "lately", Text: usedPercent(hour) + " in the last hour"},
-		w.accountRow(r.AccountID, lim),
 	}
+	out.Rows = append(out.Rows, w.countedRow()...)
+	out.Rows = append(out.Rows, w.accountRow(r.AccountID, lim))
 	how := r.how()
 	more := paceMore(rule)
 	had := r.Percent + w.s.allowedPace(w.ag.ID, r.Rule, w.now)
@@ -644,4 +646,16 @@ func (w holdWords) whileAsk(out *HoldAsk, r HoldReason, rest []HoldReason) {
 	out.Answers = []HoldAnswer{allow, end}
 	out.Keep = HoldAnswer{Label: "Keep Holding", Cmd: KeepHolding{AgentID: w.ag.ID},
 		Line: fmt.Sprintf("%s %s held until %s or you answer. Nothing is lost while %s %s.", all, forCount(n, "stays", "stay"), until, they, forCount(n, "waits", "wait"))}
+}
+
+func (w holdWords) countedRow() []HoldRow {
+	h := w.s.AgentRemEnv(w.ag.ID)
+	if h == "" {
+		return nil
+	}
+	name := w.s.remEnvMarkName(h)
+	if name == "" {
+		name = "a remote environment"
+	}
+	return []HoldRow{{Label: "counted", Text: "on " + name + ", " + w.s.RemEnvReportsWords(h)}}
 }

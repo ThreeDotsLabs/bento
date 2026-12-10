@@ -148,6 +148,8 @@ func (l Launch) opencodeConfig() (string, error) {
 	return string(b), nil
 }
 
+func OpencodeConfig(l Launch) (string, error) { return l.opencodeConfig() }
+
 const OpencodeStandIn = "bento-puts-the-accounts-key-here"
 
 func (l Launch) opencodeProviders() map[string]any {
@@ -156,12 +158,27 @@ func (l Launch) opencodeProviders() map[string]any {
 	}
 	out := map[string]any{}
 	for _, p := range l.Key.Opencode {
+		var entry map[string]any
 		switch core.Provider(p) {
 		case core.ProviderAnthropic:
-			out[p] = map[string]any{"settings": map[string]any{"baseURL": l.HookURL + AnthropicPath + "/v1", "apiKey": OpencodeStandIn}}
+			entry = map[string]any{"settings": map[string]any{"baseURL": l.HookURL + AnthropicPath + "/v1", "apiKey": OpencodeStandIn}}
 		case core.ProviderOpenAI:
-			out[p] = map[string]any{"settings": map[string]any{"baseURL": l.HookURL + ResponsesPath + "/v1", "apiKey": OpencodeStandIn, "transport": "http"}}
+			entry = map[string]any{"settings": map[string]any{"baseURL": l.HookURL + ResponsesPath + "/v1", "apiKey": OpencodeStandIn, "transport": "http"}}
+		default:
+			continue
 		}
+		if names := l.Key.OpencodeModels[p]; len(names) > 0 {
+			models := map[string]any{}
+			for _, n := range names {
+				models[n] = map[string]any{"name": n}
+			}
+			entry["models"] = models
+		}
+		out[p] = entry
 	}
 	return out
+}
+
+func OpencodeHostConfig(mcpConfig, toolsURL string, ask, deny []string) (string, error) {
+	return Launch{MCPConfig: mcpConfig, ToolsURL: toolsURL, AskMCP: ask, DenyMCP: deny}.opencodeConfig()
 }

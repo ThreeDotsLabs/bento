@@ -61,6 +61,10 @@ type x11Window struct {
 	xkb          *xkb.Context
 	xkbEventBase C.int
 	xw           C.Window
+	// held are the keys down, to tell a held key's repeats (bento).
+	held x11HeldKeys
+	// im is the input method (bento: os_x11_im.go).
+	im x11IM
 
 	atoms struct {
 		// "UTF8_STRING".
@@ -327,11 +331,11 @@ func (w *x11Window) SetCursor(cursor pointer.Cursor) {
 	C.XDefineCursor(w.x, w.xw, c)
 }
 
-func (w *x11Window) ShowTextInput(show bool) {}
+func (w *x11Window) ShowTextInput(show bool) { w.imShowTextInput(show) }
 
-func (w *x11Window) SetInputHint(_ key.InputHint) {}
+func (w *x11Window) SetInputHint(hint key.InputHint) { w.imSetInputHint(hint) }
 
-func (w *x11Window) EditorStateChanged(old, new editorState) {}
+func (w *x11Window) EditorStateChanged(old, new editorState) { w.imEditorStateChanged(old, new) }
 
 // close the window.
 func (w *x11Window) close() {
@@ -512,6 +516,7 @@ func (w *x11Window) destroy() {
 		w.xkb.Destroy()
 		w.xkb = nil
 	}
+	w.closeIM()
 	C.XDestroyWindow(w.x, w.xw)
 	C.XCloseDisplay(w.x)
 	w.x = nil
@@ -546,6 +551,11 @@ func (h *x11EventHandler) handleEvents() bool {
 	for C.XPending(w.x) != 0 {
 		C.XNextEvent(w.x, xev)
 		if C.XFilterEvent(xev, C.None) == C.True {
+			// bento: a key the input method took is no key press, and
+			// its release no release.
+			if (*C.XAnyEvent)(unsafe.Pointer(xev))._type == C.KeyPress {
+				w.im.taken.took(uint32((*C.XKeyPressedEvent)(unsafe.Pointer(xev)).keycode))
+			}
 			continue
 		}
 		switch _type := (*C.XAnyEvent)(unsafe.Pointer(xev))._type; _type {
@@ -562,12 +572,33 @@ func (h *x11EventHandler) handleEvents() bool {
 					uint32(state.base_group), uint32(state.latched_group), uint32(state.locked_group))
 			}
 		case C.KeyPress, C.KeyRelease:
-			ks := key.Press
-			if _type == C.KeyRelease {
-				ks = key.Release
-			}
 			kevt := (*C.XKeyPressedEvent)(unsafe.Pointer(xev))
-			for _, e := range h.w.xkb.DispatchKey(uint32(kevt.keycode), ks) {
+			if _type == C.KeyPress && w.imCommit(kevt) {
+				// bento: text an input method commits, not a key.
+				continue
+			}
+			kc := uint32(kevt.keycode)
+			if _type == C.KeyPress {
+				w.im.taken.press(kc)
+			} else if w.im.taken.release(kc) {
+				continue
+			}
+			var evs []event.Event
+			if _type == C.KeyRelease {
+				// bento: a server without detectable autorepeat sends a
+				// held key as a release and a press at the same time;
+				// the press is then a repeat, and the release none.
+				if h.releaseOfARepeat(kc, kevt.time) {
+					continue
+				}
+				h.w.held.release(kc)
+				evs = h.w.xkb.DispatchKey(kc, key.Release)
+			} else if h.w.held.press(kc) {
+				evs = h.w.xkb.DispatchRepeat(kc)
+			} else {
+				evs = h.w.xkb.DispatchKey(kc, key.Press)
+			}
+			for _, e := range evs {
 				if ee, ok := e.(key.EditEvent); ok {
 					// There's no support for IME yet.
 					w.w.EditorInsert(ee.Text)
@@ -651,11 +682,20 @@ func (h *x11EventHandler) handleEvents() bool {
 		case C.Expose: // update
 			// redraw only on the last expose event
 			redraw = (*C.XExposeEvent)(unsafe.Pointer(xev)).count == 0
+		case C.PropertyNotify:
+			// bento: an input method's server signed in on the root.
+			pevt := (*C.XPropertyEvent)(unsafe.Pointer(xev))
+			w.imServersChanged(pevt.atom)
 		case C.FocusIn:
 			w.config.Focused = true
+			w.focusIC()
 			w.ProcessEvent(ConfigEvent{Config: w.config})
 		case C.FocusOut:
+			// X sends no release for a key let go out of focus.
+			w.held.reset()
+			w.im.taken = x11TakenKeys{}
 			w.config.Focused = false
+			w.focusIC()
 			w.ProcessEvent(ConfigEvent{Config: w.config})
 		case C.ConfigureNotify: // window configuration change
 			cevt := (*C.XConfigureEvent)(unsafe.Pointer(xev))
@@ -739,11 +779,17 @@ func (h *x11EventHandler) handleEvents() bool {
 			cevt := (*C.XClientMessageEvent)(unsafe.Pointer(xev))
 			switch *(*C.long)(unsafe.Pointer(&cevt.data)) {
 			case C.long(w.atoms.evDelWindow):
+				// bento: the window's close asks first (bento_closeask.go);
+				// a refused one leaves the window as it was.
+				if !closeAsked() {
+					break
+				}
 				w.shutdown(nil)
 				return false
 			}
 		}
 	}
+	w.imAfterEvents()
 	return redraw
 }
 
@@ -785,6 +831,10 @@ func newX11Window(gioWin *callbacks, options []Option) error {
 		C.XCloseDisplay(dpy)
 		return errors.New("x11: XkbSelectEvents failed")
 	}
+	// bento: a held key's repeats come as presses with no release
+	// between, so they can be told from new presses (x11HeldKeys).
+	var detectable C.Bool
+	C.XkbSetDetectableAutoRepeat(dpy, C.True, &detectable)
 	xkb, err := xkb.New()
 	if err != nil {
 		C.XCloseDisplay(dpy)
@@ -858,6 +908,9 @@ func newX11Window(gioWin *callbacks, options []Option) error {
 	// extensions
 	C.XSetWMProtocols(dpy, win, &w.atoms.evDelWindow, 1)
 
+	// bento: the input method, when a server is named.
+	w.openIM()
+
 	// make the window visible on the screen
 	C.XMapWindow(dpy, win)
 	w.Configure(options)
@@ -920,4 +973,58 @@ func (w *x11Window) updateXkbKeymap() error {
 	}
 	w.xkb.SetKeymap(unsafe.Pointer(keymap), unsafe.Pointer(state))
 	return nil
+}
+
+// releaseOfARepeat says whether a key's release is half of the release
+// and press pair a server without detectable autorepeat sends for each
+// repeat of a held key: the next event is a press of the same key at
+// the same time.
+func (h *x11EventHandler) releaseOfARepeat(keycode uint32, t C.Time) bool {
+	queued := C.XEventsQueued(h.w.x, C.QueuedAfterReading) > 0
+	var next C.XEvent
+	var nextCode uint32
+	var nextTime C.Time
+	if queued {
+		C.XPeekEvent(h.w.x, &next)
+		if (*C.XAnyEvent)(unsafe.Pointer(&next))._type != C.KeyPress {
+			return false
+		}
+		nevt := (*C.XKeyPressedEvent)(unsafe.Pointer(&next))
+		nextCode, nextTime = uint32(nevt.keycode), nevt.time
+	}
+	return x11RepeatPair(keycode, uint64(t), queued, nextCode, uint64(nextTime))
+}
+
+// x11RepeatPair: a release followed at once by a press of the same key
+// at the same time is a repeat.
+func x11RepeatPair(releasedCode uint32, releasedAt uint64, queued bool, nextCode uint32, nextAt uint64) bool {
+	return queued && nextCode == releasedCode && nextAt == releasedAt
+}
+
+// x11HeldKeys are the keys down (bento, BENTO.md, Held keys on Linux).
+// X11 says nothing of a repeat; with detectable autorepeat a held key
+// repeats as presses with no release between, so a press of a key
+// already down is a repeat, and key.Event.Repeat says so, as on macOS.
+type x11HeldKeys struct {
+	down map[uint32]bool
+}
+
+// press notes a key down and says whether it already was.
+func (k *x11HeldKeys) press(keycode uint32) (repeat bool) {
+	if k.down == nil {
+		k.down = map[uint32]bool{}
+	}
+	repeat = k.down[keycode]
+	k.down[keycode] = true
+	return repeat
+}
+
+func (k *x11HeldKeys) release(keycode uint32) {
+	delete(k.down, keycode)
+}
+
+// reset forgets every key: X sends no release for a key let go while
+// the window had no focus.
+func (k *x11HeldKeys) reset() {
+	clear(k.down)
 }

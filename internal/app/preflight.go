@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -234,7 +237,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	reach := core.WorkReach{Agent: s.agent, Viewer: viewer, SignedIn: token != "", Repo: s.repo.String(), PRWords: coreWords(w)}
 	if !onGitHub {
 		reach.Host = s.repo.Host
-		add(core.RowFact{Kind: core.FactHost, Text: s.repo.Host + " isn't supported yet: the agent can commit and push, with no pull request", Warn: true})
+		add(core.RowFact{Kind: core.FactRemEnv, Text: s.repo.Host + " isn't supported yet: the agent can commit and push, with no pull request", Warn: true})
 	}
 	switch {
 	case token == "" && onGitHub && a.otherHost(s.repo.Host):
@@ -265,7 +268,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			if i == 3 {
 				break
 			}
-			f, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, rem.Name, rem, s.branch)
+			f, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, rem.Name, rem, s.branch, a.signInSite(rem.repo.Host))
 			add(f)
 			reach.Remotes = append(reach.Remotes, core.RemoteReach{Name: rem.Name, Repo: rem.Repo, Tried: true, Pushes: !f.Warn, Why: why})
 		}
@@ -281,7 +284,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			if !ok {
 				continue
 			}
-			_, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, a.cloneURL(repo, ssh), remoteFact{Name: add.Name, Repo: add.Repo}, s.branch)
+			_, why := dryRunFact(ctx, a.gitAt(s.dir), s.dir, a.cloneURL(repo, ssh), remoteFact{Name: add.Name, Repo: add.Repo}, s.branch, a.signInSite(repo.Host))
 			add.Tried, add.Pushes, add.Why = true, why == "", why
 			reach.Remotes = append(reach.Remotes, add)
 		}
@@ -296,7 +299,7 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 	}
 	var c forge.API
 	if token != "" && onGitHub && s.repo.Name != "" {
-		c = a.hostClient(s.repo, token)
+		c = a.remEnvClient(s.repo, token)
 	}
 	if c != nil {
 		g := a.githubFacts(ctx, c, s.repo, add)
@@ -310,9 +313,9 @@ func (a *App) preflight(ctx context.Context, token, viewer string, s preflightSe
 			add(core.RowFact{Kind: core.FactIssueAuthor, Text: "The issue isn't a link bento reads: " + err.Error(), Warn: true})
 		case c == nil && token == "":
 		case !a.readsPulls(l.Repo.Host):
-			add(core.RowFact{Kind: core.FactHost, Text: l.Repo.Host + " isn't supported yet: bento can't read the issue", Warn: true})
+			add(core.RowFact{Kind: core.FactRemEnv, Text: l.Repo.Host + " isn't supported yet: bento can't read the issue", Warn: true})
 		default:
-			a.issueFacts(ctx, a.hostClient(l.Repo, a.tokenOr(l.Repo.Host, token)), l, &r, add)
+			a.issueFacts(ctx, a.remEnvClient(l.Repo, a.tokenOr(l.Repo.Host, token)), l, &r, add)
 			if !s.readGiven {
 				read = append(read, l.Repo.String())
 			}
@@ -418,7 +421,7 @@ func uniqueFold(list []string) []string {
 	return out
 }
 
-func dryRunFact(ctx context.Context, r git.Repo, dir, where string, rem remoteFact, branch string) (core.RowFact, string) {
+func dryRunFact(ctx context.Context, r git.Repo, dir, where string, rem remoteFact, branch, site string) (core.RowFact, string) {
 	how := ""
 	u := where
 	if !strings.Contains(where, ":") {
@@ -443,23 +446,63 @@ func dryRunFact(ctx context.Context, r git.Repo, dir, where string, rem remoteFa
 	if tctx.Err() != nil && ctx.Err() == nil {
 		err = context.DeadlineExceeded
 	}
-	why := pushRefusal(err, isSSH(u))
-	return core.RowFact{Kind: core.FactPush, Text: "Can't push to " + name + ": " + why, Warn: true}, why
+	why := pushRefusal(err, rem.Name, isSSH(u), site)
+	return core.RowFact{Kind: core.FactPush, Text: "Can't push to " + name + ". " + capitalWhy(why), Warn: true}, why
 }
 
-func pushRefusal(err error, ssh bool) string {
+func capitalWhy(why string) string {
+	if startsWithProgramSaid.MatchString(why) {
+		return why
+	}
+	r, size := utf8.DecodeRuneInString(why)
+	return string(unicode.ToUpper(r)) + why[size:]
+}
+
+var startsWithProgramSaid = regexp.MustCompile(`^[a-z]+ said: `)
+
+func pushRefusal(err error, remote string, ssh bool, site string) string {
 	var rejected *git.RejectedError
 	switch {
+	case errors.Is(err, git.ErrAuth) && ssh && site == "GitHub":
+		return "SSH refused the key. Settings › GitHub says how to fix it. " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth) && ssh:
-		return "SSH refused the key. Settings › GitHub says how to fix it"
+		return "SSH refused the key. " + gitSaid("", err)
+	case errors.Is(err, git.ErrAuth) && site == "GitHub":
+		return "HTTPS refused the sign-in: no password, or no write access there. Run gh auth setup-git (Settings › GitHub). " + gitSaid("", err)
 	case errors.Is(err, git.ErrAuth):
-		return "HTTPS refused the sign-in: no password, or no write access there. Run gh auth setup-git (Settings › GitHub)"
+		return "HTTPS refused the sign-in: no password, or no write access there. " + gitSaid("", err)
 	case errors.Is(err, context.DeadlineExceeded):
-		return "no answer in 20 s"
+		return "it didn't answer in 20 seconds."
+	case errors.As(err, &rejected) && (rejected.Why == git.NotFastForward || rejected.Why == git.StaleLease):
+		return "the branch there has commits yours doesn't. git said: [rejected]" + porcelainFlag(rejected.Output)
+	case errors.As(err, &rejected) && rejected.Why == git.RemoteHook:
+		if line, by := gitLine(rejected.Output, err); by == "git" || line == "" {
+			return remote + "'s own check refused it. " + gitSaid(rejected.Output, err)
+		}
+		return gitSaid(rejected.Output, err)
 	case errors.As(err, &rejected):
-		return lastGitLine(rejected.Output)
+		return gitSaid(rejected.Output, err)
 	}
-	return lastGitLine(err.Error())
+	return gitWhy("", err)
+}
+
+func porcelainFlag(out string) string {
+	if m := rejectedFlag.FindStringSubmatch(out); m != nil {
+		return " (" + m[1] + ")"
+	}
+	return ""
+}
+
+var rejectedFlag = regexp.MustCompile(`\[rejected\] \(([^)]+)\)`)
+
+func (a *App) signInSite(host string) string {
+	if host == "" || !a.otherHost(host) {
+		if host == "" || host == "github.com" {
+			return "GitHub"
+		}
+		return ""
+	}
+	return a.providerFor(host).View().Words.Site
 }
 
 type githubReach struct {
@@ -472,7 +515,7 @@ func (a *App) githubFacts(ctx context.Context, c forge.API, repo forge.Repo, add
 	w := a.repoWords(repo)
 	f, err := c.Repository(ctx, repo)
 	if err != nil {
-		add(core.RowFact{Kind: core.FactPermission, Text: w.Site + " did not answer for " + repo.String() + ": " + err.Error(), Warn: true})
+		add(core.RowFact{Kind: core.FactPermission, Text: hostSentence("Could not read "+repo.String()+" on "+w.Site, err), Warn: true})
 		return g
 	}
 	g.canPush = f.CanPush
@@ -515,7 +558,7 @@ func (a *App) githubFacts(ctx context.Context, c forge.API, repo forge.Repo, add
 func (a *App) issueFacts(ctx context.Context, c forge.API, l forge.Link, r *preflightRead, add func(core.RowFact)) {
 	d, err := c.Issue(ctx, l.Repo, l.Number)
 	if err != nil {
-		add(core.RowFact{Kind: core.FactIssueAuthor, Text: "Could not read " + l.String() + ": " + err.Error(), Warn: true})
+		add(core.RowFact{Kind: core.FactIssueAuthor, Text: hostSentence("Could not read "+l.String(), err), Warn: true})
 		return
 	}
 	r.params[core.ParamIssueTitle] = d.Title
@@ -573,6 +616,7 @@ type githubChecks struct {
 	facts   []core.RowFact
 	at      time.Time
 	running bool
+	since   time.Time
 }
 
 func (a *App) GitHubChecks(space core.ID) ([]core.RowFact, time.Time, bool) {
@@ -583,9 +627,12 @@ func (a *App) GitHubChecks(space core.ID) ([]core.RowFact, time.Time, bool) {
 	return c.facts, c.at, true
 }
 
-func (a *App) GitHubChecking(space core.ID) bool {
+func (a *App) GitHubChecking(space core.ID) (time.Time, bool) {
 	c := a.ghChecks[space]
-	return c != nil && c.running
+	if c == nil || !c.running {
+		return time.Time{}, false
+	}
+	return c.since, true
 }
 
 func (a *App) CheckGitHub(space core.ID) {
@@ -607,7 +654,7 @@ func (a *App) CheckGitHub(space core.ID) {
 	if c.running {
 		return
 	}
-	c.running = true
+	c.running, c.since = true, a.now()
 	token := a.currentToken()
 	a.pulls.mu.Lock()
 	viewer := a.pulls.auth.Login

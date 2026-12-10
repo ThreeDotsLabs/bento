@@ -13,6 +13,8 @@ import (
 	gf32 "gioui.org/f32"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -31,7 +33,31 @@ type IconVariant struct {
 
 const IconVariantsMax = 1024
 
+var IconReplacement func(ic *widget.Icon) []byte
+
+var replaced sync.Map
+
+func Drawn(ic *widget.Icon) *widget.Icon {
+	if IconReplacement == nil {
+		return ic
+	}
+	if d, ok := replaced.Load(ic); ok {
+		return d.(*widget.Icon)
+	}
+	d := ic
+	if data := IconReplacement(ic); data != nil {
+		r, err := widget.NewIcon(data)
+		if err != nil {
+			panic(err)
+		}
+		d = r
+	}
+	replaced.Store(ic, d)
+	return d
+}
+
 func DrawIcon(gtx layout.Context, ic *widget.Icon, c color.NRGBA) layout.Dimensions {
+	ic = Drawn(ic)
 	px := gtx.Constraints.Min.X
 	if px == 0 {
 		px = gtx.Dp(24)
@@ -80,26 +106,61 @@ func (u *Kit) IconButton(gtx layout.Context, c *widget.Clickable, id string, ic 
 }
 
 func (u *Kit) GlyphButton(gtx layout.Context, c *widget.Clickable, id string, draw func(layout.Context, color.NRGBA) layout.Dimensions, active bool, size unit.Dp) layout.Dimensions {
+	return u.Ringed(gtx, c, ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+		return u.glyphFace(gtx, c, id, draw, active, size, false)
+	})
+}
+
+func (u *Kit) RailButton(gtx layout.Context, c *widget.Clickable, id string, draw func(layout.Context, color.NRGBA) layout.Dimensions, lit bool) layout.Dimensions {
+	return u.Ringed(gtx, c, ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
+		return u.glyphFace(gtx, c, id, draw, lit, theme.RailButton, true)
+	})
+}
+
+func railLitFill() color.NRGBA {
+	return theme.Mix(theme.Surface, theme.Accent, 0.16)
+}
+
+func (u *Kit) glyphFace(gtx layout.Context, c *widget.Clickable, id string, draw func(layout.Context, color.NRGBA) layout.Dimensions, active bool, size unit.Dp, rail bool) layout.Dimensions {
 	return c.Layout(gtx, Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		px := gtx.Dp(size)
 		gtx.Constraints = layout.Exact(image.Pt(px, px))
 		held := !active && u.Held(c, id)
-		if active || held || c.Hovered() {
-			FillRoundRect(gtx, gtx.Constraints.Max, ToolFill(active, held), ButtonRadius(gtx))
+		ground, glyph := unit.Dp(28), unit.Dp(18)
+		if rail {
+			glyph, ground = theme.IconStrip, theme.RailGround
+		}
+		switch {
+		case active:
+			in := max((px-gtx.Dp(ground))/2, 0)
+			fill := OnFill()
+			if rail {
+				fill = railLitFill()
+			}
+			FillRoundRectAt(gtx, image.Rectangle{Max: gtx.Constraints.Max}.Inset(in), fill, onCorner(gtx, ground, rail))
+		case held || c.Hovered():
+			FillRoundRect(gtx, gtx.Constraints.Max, ToolFill(false, held), ButtonRadius(gtx))
 		}
 		colour := theme.TextDim
 		if active {
-			colour = theme.Text
+			colour = theme.Accent
 		}
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			s := gtx.Dp(theme.IconToolbar)
 			if size >= 32 {
-				s = gtx.Dp(theme.IconStrip)
+				s = gtx.Dp(glyph)
 			}
 			gtx.Constraints = layout.Exact(image.Pt(s, s))
 			return draw(gtx, colour)
 		})
 	}))
+}
+
+func onCorner(gtx layout.Context, ground unit.Dp, rail bool) int {
+	if _, nested := gtx.Values[nestedCornerKey]; nested && !rail {
+		return ButtonCorner(gtx, gtx.Dp(ground))
+	}
+	return gtx.Dp(ground * 7 / 30)
 }
 
 type IconSet struct {
@@ -122,6 +183,7 @@ type IconSet struct {
 	Minus                                                                          *widget.Icon
 	Pin                                                                            *widget.Icon
 	Bell, BellPaused                                                               *widget.Icon
+	Keyboard                                                                       *widget.Icon
 	Search                                                                         *widget.Icon
 	Filter                                                                         *widget.Icon
 	Locate                                                                         *widget.Icon
@@ -134,6 +196,11 @@ type IconSet struct {
 	Bolt, OnMac                                                                    *widget.Icon
 	Held                                                                           *widget.Icon
 	SoundOn, SoundOff, Headphones                                                  *widget.Icon
+	Server                                                                         *widget.Icon
+	ThisMac                                                                        *widget.Icon
+	Page, Database, Plug                                                           *widget.Icon
+	Open                                                                           *widget.Icon
+	Megaphone                                                                      *widget.Icon
 }
 
 func NewIconSet() IconSet {
@@ -143,6 +210,12 @@ func NewIconSet() IconSet {
 		Pin:        MustIcon(icons.MapsPlace),
 		Speed:      MustIcon(SpeedometerIcon()),
 		Trend:      MustIcon(icons.ActionTrendingUp),
+		Server:     MustIcon(icons.ActionDNS),
+		ThisMac:    MustIcon(icons.HardwareLaptopMac),
+		Page:       MustIcon(icons.ActionLanguage),
+		Database:   MustIcon(DatabaseIcon()),
+		Plug:       MustIcon(icons.NotificationPower),
+		Open:       MustIcon(icons.ActionLockOpen),
 		MdSource:   MustIcon(icons.ActionCode),
 		MdRendered: MustIcon(icons.ActionChromeReaderMode),
 		Outline:    MustIcon(icons.ActionTOC),
@@ -216,6 +289,7 @@ func NewIconSet() IconSet {
 
 		Bell:       MustIcon(icons.SocialNotificationsNone),
 		BellPaused: MustIcon(icons.SocialNotificationsPaused),
+		Keyboard:   MustIcon(icons.HardwareKeyboard),
 
 		Stack:   MustIcon(icons.MapsLayers),
 		Play:    MustIcon(icons.AVPlayArrow),
@@ -231,6 +305,8 @@ func NewIconSet() IconSet {
 		SoundOn:    MustIcon(icons.AVVolumeUp),
 		SoundOff:   MustIcon(icons.AVVolumeOff),
 		Headphones: MustIcon(icons.HardwareHeadset),
+
+		Megaphone: MustIcon(MegaphoneIcon()),
 	}
 }
 
@@ -266,16 +342,95 @@ func SpeedometerIcon() []byte {
 	return b
 }
 
+func MegaphoneIcon() []byte {
+	var e iconvg.Encoder
+	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})
+	e.StartPath(0, 2.5, 9.6)
+	e.AbsLineTo(6.6, 9.6)
+	e.AbsLineTo(13.6, 5.2)
+	e.AbsLineTo(13.6, 18.8)
+	e.AbsLineTo(6.6, 14.4)
+	e.AbsLineTo(2.5, 14.4)
+	e.ClosePathEndPath()
+	e.StartPath(0, 4.4, 14.4)
+	e.AbsLineTo(7.1, 14.4)
+	e.AbsLineTo(7.1, 19.4)
+	e.AbsLineTo(4.4, 19.4)
+	e.ClosePathEndPath()
+	for _, r := range [][2]float32{{2.8, 4.7}, {6.1, 8.0}} {
+		in, out := r[0], r[1]
+		const c, s = 0.766, 0.643
+		e.StartPath(0, 13.6+out*c, 12-out*s)
+		e.AbsArcTo(out, out, 0, false, true, 13.6+out*c, 12+out*s)
+		e.AbsLineTo(13.6+in*c, 12+in*s)
+		e.AbsArcTo(in, in, 0, false, false, 13.6+in*c, 12-in*s)
+		e.ClosePathEndPath()
+	}
+	b, err := e.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func DatabaseIcon() []byte {
+	var e iconvg.Encoder
+	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})
+	e.StartPath(0, 4, 6.5)
+	e.AbsArcTo(8, 3, 0, false, true, 20, 6.5)
+	e.AbsArcTo(8, 3, 0, false, true, 4, 6.5)
+	e.ClosePathEndPath()
+	for _, y := range []float32{9.2, 14.2} {
+		e.StartPath(0, 4, y)
+		e.AbsArcTo(8, 3, 0, false, false, 20, y)
+		e.AbsVLineTo(y + 3.3)
+		e.AbsArcTo(8, 3, 0, false, true, 4, y+3.3)
+		e.ClosePathEndPath()
+	}
+	b, err := e.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 func MustIcon(data []byte) *widget.Icon {
 	ic, err := widget.NewIcon(data)
 	if err != nil {
 		panic(err)
 	}
+	if len(data) > 0 {
+		iconSources.Store(ic, &data[0])
+	}
 	return ic
+}
+
+var iconSources sync.Map
+
+func IconSource(ic *widget.Icon) *byte {
+	if b, ok := iconSources.Load(ic); ok {
+		return b.(*byte)
+	}
+	return nil
 }
 
 func SmallIconColour(gtx layout.Context, ic *widget.Icon, size unit.Dp, c color.NRGBA) layout.Dimensions {
 	px := gtx.Dp(size)
 	gtx.Constraints = layout.Exact(image.Pt(px, px))
 	return DrawIcon(gtx, ic, c)
+}
+
+func StruckIconColour(gtx layout.Context, ic *widget.Icon, size unit.Dp, c color.NRGBA) layout.Dimensions {
+	dims := SmallIconColour(gtx, ic, size, c)
+	Strike(gtx, dims.Size.X, c)
+	return dims
+}
+
+func Strike(gtx layout.Context, px int, c color.NRGBA) {
+	s := float32(px)
+	var p clip.Path
+	p.Begin(gtx.Ops)
+	p.MoveTo(gf32.Pt(s*0.1, s*0.9))
+	p.LineTo(gf32.Pt(s*0.9, s*0.1))
+	paint.FillShape(gtx.Ops, c, clip.Stroke{Path: p.End(), Width: max(float32(gtx.Dp(1))*1.2, 1)}.Op())
 }

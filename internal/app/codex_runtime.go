@@ -3,13 +3,14 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
@@ -102,6 +103,7 @@ func (a *App) cancelCodexStart(id core.ID) (gone func()) {
 }
 
 func (a *App) releaseCodex(s *session) (gone func()) {
+	s.stops.Store(nil)
 	if s.codexRun != nil {
 		run := s.codexRun
 		s.codexRun, s.codex = nil, nil
@@ -124,6 +126,7 @@ func (a *App) backgroundDone(f func()) (wait func()) {
 }
 
 func (a *App) releaseCodexNow(s *session) {
+	s.stops.Store(nil)
 	if s.codexRun != nil {
 		run := s.codexRun
 		s.codexRun, s.codex = nil, nil
@@ -219,7 +222,8 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 				a.setPaneCommand(id, agent.Explain(resolved.Invocation))
 			}
 			opts := resolved.Options()
-			opts.Cols, opts.Rows, opts.OnOutput = 80, 24, a.OnOutput
+			opts.OnOutput = a.OnOutput
+			opts.Cols, opts.Rows = a.startSize(id)
 			opts.Env = append(opts.Env, a.ExtraEnv...)
 			if l.TerminalWrap != nil {
 				cols, rows, out := opts.Cols, opts.Rows, opts.OnOutput
@@ -238,9 +242,10 @@ func (a *App) startControlledPane(now time.Time, id core.ID, l agent.Launch, rel
 				return
 			}
 			at := a.now()
-			a.sessions[id] = &session{term: terminal, agent: true, resume: resume, started: at, codex: backend, codexRun: run}
-			a.attachRun(a.sessions[id], id, l.Kind())
+			a.sessions.put(id, &session{term: terminal, agent: true, resume: resume, started: at, codex: backend, codexRun: run})
+			a.attachRun(a.sessions.get(id), id, l.Kind())
 			a.apply(at, core.SetPaneStart{PaneID: id, Dir: rel, At: at})
+			a.noteStarted(at, id)
 			a.claudeStarting(at, id, resume, snapshot.ThreadID)
 			if publish {
 				hooks.Publish(agent.Event{PaneID: id, Hook: agent.HookSessionStart, SessionID: snapshot.ThreadID, Agent: l.Kind()})
@@ -268,13 +273,33 @@ func (a *App) controlledStartFailed(id core.ID, run *codexStart, kind core.Agent
 		a.agentStartFailed(id, errors.New(gone.Error))
 		return
 	}
-	err = fmt.Errorf("starting %s's session controls: %w", kind.Display(), err)
-	a.apply(a.now(), startFailed(id, err))
+	if errors.Is(err, agent.ErrNotInstalled) || term.IsMissingProgram(err) {
+		why := a.notInstalledWords(id, kind)
+		a.apply(a.now(), core.SetPaneStart{PaneID: id, Error: why})
+		a.agentStartFailed(id, notInstalled(errors.New(why)))
+		return
+	}
+	err = controlledStartWords(kind.Display(), err)
+	cmd := startFailed(id, err)
+	var f *agent.StartFailed
+	if errors.As(err, &f) {
+		cmd.Output = f.Output
+	}
+	a.apply(a.now(), cmd)
 	a.agentStartFailed(id, err)
 }
 
+func controlledStartWords(name string, err error) error {
+	var f *agent.StartFailed
+	var u *agent.UnsupportedCodexCapability
+	if errors.As(err, &f) || errors.As(err, &u) {
+		return err
+	}
+	return outputErr{text: name + " didn't start: " + strings.TrimSuffix(said.Of(err), ".") + ".", err: err}
+}
+
 func (a *App) tickCodexBackends(now time.Time) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.exited {
 			continue
 		}
@@ -323,8 +348,8 @@ func (a *App) tickCodexBackends(now time.Time) {
 		if model != state.Model {
 			used = -1
 		}
-		if ag.Model != model || ag.ContextUsed != used {
-			a.apply(now, core.AgentSetInfo{AgentID: ag.ID, Model: model, ContextUsed: used, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration})
+		if ag.Model != model || ag.Effort != state.Effort || ag.ContextUsed != used {
+			a.apply(now, core.AgentSetInfo{AgentID: ag.ID, Model: model, Effort: state.Effort, ContextUsed: used, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration})
 		}
 	}
 }
@@ -356,18 +381,34 @@ func (a *App) deliverCodexOutbox(s *session, ag core.Agent, item core.OutboxItem
 		}
 		err := controller.Deliver(ctx, text, images...)
 		a.post(func() {
-			if a.sessions[ag.PaneID] != s {
+			if a.sessions.get(ag.PaneID) != s {
 				return
 			}
 			s.codexSending = false
 			if err != nil {
 				s.codexFailed = item.ID
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not confirm delivery to " + agentName(ag), Body: err.Error() + ". The message remains in the outbox; check the conversation before sending it again."}})
+				a.apply(a.now(), core.AddNotice{Notice: sendFailedNotice("Could not confirm delivery to "+agentName(ag), ag, err, "The message remains in the outbox; check the conversation before sending it again.")})
 				return
 			}
 			a.Notify.Hurry(a.now(), ag.ID)
+			a.noteCodexSent(ag.PaneID, text, ordered)
 			a.apply(a.now(), core.OutboxDelivered{AgentID: ag.ID, ItemIDs: []core.ID{item.ID}})
 		})
 	})
 	return true
+}
+
+func (a *App) notInstalledWords(id core.ID, kind core.AgentKind) string {
+	if sp, _, p, ok := a.State.Pane(id); ok && a.paneSandbox(sp, p).Type.Containers() {
+		return kind.Display() + " isn't installed in this space's sandbox: add it to its image in Space Settings, then Try Again."
+	}
+	return macNotInstalledWords(kind)
+}
+
+func macNotInstalledWords(kind core.AgentKind) string {
+	why := kind.Display() + " isn't installed on this Mac."
+	if line := core.AgentInstallLine(kind.Name()); line != "" {
+		return why + " Install it with " + line + ", then Try Again."
+	}
+	return why + " Install it, then Try Again."
 }

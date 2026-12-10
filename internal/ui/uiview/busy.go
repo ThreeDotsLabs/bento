@@ -13,6 +13,7 @@ type Actions interface {
 	Busy(key string) bool
 	Failed(key string) bool
 	Reason(key string) string
+	BusySince(key string) time.Time
 }
 
 type RunHost interface {
@@ -89,3 +90,10 @@ func (r *ActionRun) Holds(text string) bool {
 }
 
 func (r *ActionRun) Running() bool { return r.Active }
+
+func (r *ActionRun) Since() time.Time {
+	if !r.Active {
+		return time.Time{}
+	}
+	return r.at
+}

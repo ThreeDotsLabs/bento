@@ -52,7 +52,7 @@ type ovDeckView struct {
 	FocusFor                                                         core.ID
 	focusWait                                                        bool
 	RootFocus                                                        bool
-	CardR, pileR, stackR                                             image.Rectangle
+	CardR                                                            image.Rectangle
 	DrawnR                                                           image.Rectangle
 	DrawnA                                                           float32
 	cameOut, windowWas                                               bool
@@ -77,6 +77,7 @@ type ovDeckView struct {
 	behindTitle, behindKey, behindWord, behindText, behindLabel      string
 	behindBtn                                                        widget.Clickable
 	heads                                                            [2]widget.Clickable
+	Coming                                                           core.ID
 	pileRows                                                         [2]RowState
 	rowS                                                             *OvShown
 	rowPos, rowBehind                                                string
@@ -163,6 +164,7 @@ func (d *ovDeckView) follow(u *WindowView, gtx layout.Context, v *OverviewView) 
 		d.met(u, v, front, gtx.Now)
 	}
 	d.backFromElsewhere(u, v, front, gtx.Now)
+	d.Coming = ""
 	if front == "" {
 		d.arrivals(u, gtx, v)
 		return
@@ -210,8 +212,6 @@ func (d *ovDeckView) met(u *WindowView, v *OverviewView, front core.ID, now time
 	d.front, d.how, d.since = front, how, now
 	d.expect, d.expectHow, d.openedAt = "", 0, time.Time{}
 	v.Balloons.back(front)
-	v.Motion.land(front)
-	v.Motion.Met(u, front, now)
 	d.typed, d.waited, d.Elsewhere, d.waitFor = false, false, false, core.WaitNone
 	d.escaped = false
 	d.text.Reset()
@@ -246,12 +246,6 @@ func deckCard(deck []core.DeckCard, id core.ID) (core.DeckCard, bool) {
 
 func (d *ovDeckView) arrivals(u *WindowView, gtx layout.Context, v *OverviewView) {
 	ask, ok := u.State().DeckUnseen(v.deckNow)
-	if ok {
-		if at, settled := Settled(ask, gtx.Now); !settled {
-			u.WakeAt(at)
-			ok = false
-		}
-	}
 	if !ok {
 		v.Arrival.Comes("", gtx.Now, uiview.OvBusy{}, false)
 		return
@@ -264,18 +258,26 @@ func (d *ovDeckView) arrivals(u *WindowView, gtx layout.Context, v *OverviewView
 		Press:  u.Buttons() != 0 || v.Board.drag.id != "",
 		Window: u.DockHasKeys() && (ask.PaneID != core.CallerConcierge || u.FocusedToolWindow() != uiview.TwConcierge),
 	}
+	if at, settled := Settled(ask, gtx.Now); !settled {
+		u.WakeAt(at)
+		if !busy.Any() {
+			d.Coming = ask.PaneID
+		}
+		v.Arrival.Comes("", gtx.Now, uiview.OvBusy{}, false)
+		return
+	}
 	come, wake := v.Arrival.Comes(ask.PaneID, gtx.Now, busy, false)
 	if !wake.IsZero() {
 		u.WakeAt(wake)
+		d.Coming = ask.PaneID
 	}
 	if !come {
-		if p, _ := v.Arrival.Pulsing(gtx.Now, ovStackPulse); p {
-			u.WakeAt(gtx.Now.Add(16 * time.Millisecond))
+		if p, end := v.Arrival.Pulsing(gtx.Now, ovStackPulse); p {
+			u.WakeAt(end)
 		}
 		return
 	}
 	d.moved(u, v, ask.PaneID, ovCame)
-	v.Motion.ComeFrom(v.cardPlace(u, ask.PaneID), OvArriveFor, 0)
 	u.Sink().Push(core.DeckOpen{PaneID: ask.PaneID})
 }
 
@@ -333,6 +335,11 @@ func (v *OverviewView) keyPasses(u *WindowView, id core.ID, e key.Event) bool {
 			p.held = ""
 			return true
 		}
+		return false
+	}
+	if v.Deck.pausing(id) && e.State == key.Press && e.Modifiers == 0 && (e.Name == key.NameReturn || e.Name == key.NameEnter) {
+		v.Deck.pause.held = e.Name
+		v.Deck.returnInPause(u, v)
 		return false
 	}
 	esc := e.Name == key.NameEscape && e.Modifiers == 0
@@ -521,26 +528,31 @@ func (d *ovDeckView) answerWords(u *WindowView, v *OverviewView, id core.ID) str
 }
 
 func (d *ovDeckView) expectNext(u *WindowView, v *OverviewView, leaving core.ID) bool {
-	v.Motion.ComeFrom(v.pileRect(), ovNextFor, ovNextAfter)
+	next := d.nextAfter(v, leaving)
+	if next == "" {
+		return false
+	}
+	d.expect, d.expectHow = next, ovNext
+	return true
+}
+
+func (d *ovDeckView) nextAfter(v *OverviewView, leaving core.ID) core.ID {
 	for _, c := range d.pile {
 		if c.PaneID != leaving {
-			d.expect, d.expectHow = c.PaneID, ovNext
-			return true
+			return c.PaneID
 		}
 	}
 	for _, c := range v.deckNow {
 		if c.PaneID != leaving {
-			d.expect, d.expectHow = c.PaneID, ovNext
-			return true
+			return c.PaneID
 		}
 	}
-	return false
+	return ""
 }
 
 func (d *ovDeckView) leaveElsewhere(u *WindowView, v *OverviewView, id core.ID) {
 	d.Elsewhere = false
 	v.Balloons.elsewhere(u, v, id)
-	v.Motion.fly(id, d.CardR, image.Rectangle{}, OvLeaveFor, true, u.Now())
 	d.expectNext(u, v, id)
 	u.Sink().Push(core.DeckLeave{PaneID: id})
 }
@@ -551,9 +563,7 @@ func (d *ovDeckView) next(u *WindowView, v *OverviewView) {
 	}
 	v.Undo.push(u, "Skip to the Next Card", core.RestoreDeck{Deck: u.State().Overview.Deck})
 	d.moved(u, v, d.pile[0].PaneID, ovMoved)
-	v.Motion.fly(u.State().InFront(), d.CardR, d.pileR, OvStepFor, false, u.Now())
-	v.Motion.ComeFrom(d.pileR, OvStepFor, 0)
-	u.notePlaceDid(u.State().InFront(), keymap.Spell("you skipped it with ⌘↑"))
+	u.notePlaceDid(u.State().InFront(), "you skipped it with "+u.Hint(keymap.OverviewNext))
 	u.Sink().Push(core.DeckNext{})
 }
 
@@ -563,9 +573,6 @@ func (d *ovDeckView) back(u *WindowView, v *OverviewView) {
 	}
 	v.Undo.push(u, "Go Back a Card", core.RestoreDeck{Deck: u.State().Overview.Deck})
 	d.moved(u, v, d.prev, ovMoved)
-	v.Motion.fly(u.State().InFront(), d.CardR, d.pileR, OvStepFor, false, u.Now())
-	below := d.CardR.Add(image.Pt(0, d.CardR.Dy()/8)).Inset(d.CardR.Dx() / 40)
-	v.Motion.ComeFrom(below, OvStepFor, 0)
 	u.Sink().Push(core.DeckBack{})
 }
 
@@ -604,13 +611,14 @@ func (d *ovDeckView) doneWith(u *WindowView, v *OverviewView, id core.ID) {
 	v.Undo.push(u, fmt.Sprintf("Done on %q", name), core.RestoreResults{Results: []core.AgentResult{r}}, core.RestoreDeck{Deck: u.State().Overview.Deck})
 	u.notePlaceDid(id, "Done")
 	if id == u.State().InFront() {
-		v.Motion.fly(id, d.CardR, v.TileRectOf(id), OvLeaveFor, false, u.Now())
 		d.expectNext(u, v, id)
 		u.Sink().Push(core.DeckDone{PaneID: id})
 		return
 	}
 	u.Sink().Push(core.DoneWith{AgentIDs: []core.ID{ag.ID}})
 }
+
+func interruptKey() string { return keymap.Spell("⌃C") }
 
 func (d *ovDeckView) interrupt(u *WindowView, id core.ID) {
 	t := u.Shells()(id)
@@ -627,6 +635,9 @@ func (d *ovDeckView) hints(u *WindowView, v *OverviewView, out []ovHint) []ovHin
 	back, next := keyWord(u.Hint(keymap.OverviewPrevious)), keyWord(u.Hint(keymap.OverviewNext))
 	if u.VimOn() {
 		back, next = keymap.Spell("⌥J"), keymap.Spell("⌥K")
+	}
+	if front := u.State().InFront(); d.pausing(front) && !d.pause.returned {
+		out = append(out, ovHint{keys: keyWord(u.Hint(keymap.OverviewStepIn)), Does: d.pauseLeadsTo(v, front), Id: "pause-return", strong: true, run: func() { d.returnInPause(u, v) }})
 	}
 	if d.prev != "" {
 		if s, ok := v.ShownOf(d.prev); ok {
@@ -652,27 +663,15 @@ func cardRect(gtx layout.Context, area image.Rectangle) image.Rectangle {
 	return image.Rect(area.Min.X+side, area.Min.Y+gtx.Dp(ovCardTop), area.Max.X-side, area.Max.Y-gtx.Dp(ovCardBottom))
 }
 
-func (d *ovDeckView) layout(u *WindowView, gtx layout.Context, v *OverviewView, area image.Rectangle, dt time.Duration) {
+func (d *ovDeckView) layout(u *WindowView, gtx layout.Context, v *OverviewView, area image.Rectangle) {
 	card := cardRect(gtx, area)
 	d.CardR = card
-	in, step := gtx.Dp(ovHeadIn), gtx.Dp(ovHeadStep)
-	d.pileR = image.Rect(card.Min.X+in, card.Min.Y-step, card.Max.X-in, card.Max.Y-step)
-	w, h := gtx.Dp(ovStackW), gtx.Dp(ovStackH)
-	board := v.area
-	d.stackR = image.Rect(board.Min.X+(board.Dx()-w)/2, board.Max.Y-gtx.Dp(ovStackFoot)-h, board.Min.X+(board.Dx()+w)/2, board.Max.Y-gtx.Dp(ovStackFoot))
 	id := u.State().InFront()
 	s, ok := v.ShownOf(id)
-	dim := v.Motion.dimAt(u, ok, gtx.Now, dt)
-	if dim > 0 {
-		func() {
-			defer clip.Rect(area).Push(gtx.Ops).Pop()
-			defer paint.PushOpacity(gtx.Ops, dim).Pop()
-			kit.FillRectAt(gtx, area, ovScrim())
-		}()
-	}
 	if !ok {
 		return
 	}
+	d.veilTiles(gtx, v, area)
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: &d.scrim, Kinds: pointer.Press})
 		if !ok {
@@ -693,25 +692,24 @@ func (d *ovDeckView) layout(u *WindowView, gtx layout.Context, v *OverviewView, 
 		return
 	}
 	d.pileHeads(u, gtx, v, card)
-	r, alpha := v.Motion.cardAt(u, id, card, gtx.Now, dt)
-	pa := d.pauseAlpha(u, id, gtx.Now)
-	alpha *= pa
-	d.DrawnR, d.DrawnA = r, alpha
-	if pa < 1 && r == card {
+	alpha := d.pauseAlpha(u, id, gtx.Now)
+	d.DrawnR, d.DrawnA = card, alpha
+	if alpha < 1 {
 		func() {
-			defer paint.PushOpacity(gtx.Ops, min(pa*3, 1)).Pop()
-			kit.FillRoundRectAt(gtx, card, theme.Surface, gtx.Dp(ovCardRadius))
+			defer paint.PushOpacity(gtx.Ops, min(alpha*3, 1)).Pop()
+			rad := gtx.Dp(ovCardRadius)
+			kit.FillRoundRectAt(gtx, card, theme.TerminalOf(u.TerminalModeNow()).BG, rad)
+			head := image.Rect(card.Min.X, card.Min.Y, card.Max.X, min(card.Min.Y+d.cardHeadHeight(gtx), card.Max.Y))
+			fill := ovCardHeadFill(u, s)
+			kit.FillRoundRectAt(gtx, head, fill, rad)
+			kit.FillRectAt(gtx, image.Rect(head.Min.X, max(head.Max.Y-rad, head.Min.Y), head.Max.X, head.Max.Y), fill)
 		}()
 	}
 	func() {
 		if alpha < 1 {
 			defer paint.PushOpacity(gtx.Ops, max(alpha, 0)).Pop()
 		}
-		if r != card {
-			defer transformTo(gtx, card, r).Pop()
-		} else {
-			defer op.Offset(card.Min).Push(gtx.Ops).Pop()
-		}
+		defer op.Offset(card.Min).Push(gtx.Ops).Pop()
 		gtx := gtx
 		gtx.Constraints = layout.Exact(card.Size())
 		d.card(u, gtx, v, s)
@@ -719,8 +717,27 @@ func (d *ovDeckView) layout(u *WindowView, gtx layout.Context, v *OverviewView, 
 	d.pausePresses(u, gtx, id, card)
 }
 
-func ovScrim() kit.Colour {
-	return kit.Colour{R: 9, G: 10, B: 13, A: 0xcc}
+func (d *ovDeckView) veilTiles(gtx layout.Context, v *OverviewView, area image.Rectangle) {
+	b := &v.Board
+	defer clip.Rect(b.GridR.Add(area.Min).Intersect(area)).Push(gtx.Ops).Pop()
+	rad := gtx.Dp(ovTileR)
+	veil := ovVeil()
+	for i := range b.Cells {
+		r := b.Shown[i].Rect.Sub(b.scroll).Add(area.Min)
+		if !r.Overlaps(area) {
+			continue
+		}
+		kit.FillRoundRectAt(gtx, r.Inset(-1), veil, rad+1)
+	}
+}
+
+func ovVeil() kit.Colour {
+	c := OvGround()
+	c.A = 0xcc
+	if theme.Current() == theme.Light {
+		c.A = 0x99
+	}
+	return c
 }
 
 func (d *ovDeckView) focus(u *WindowView, gtx layout.Context, v *OverviewView, id core.ID) {
@@ -751,7 +768,7 @@ func (d *ovDeckView) pileHeads(u *WindowView, gtx layout.Context, v *OverviewVie
 		}
 		btn := &d.heads[i]
 		st := &d.pileRows[i]
-		resumed := s.Agent != nil && uiview.Resumable(*s.Agent) && st.Resume.Clicked(gtx)
+		resumed := s.Agent != nil && uiview.Resumable(u.State(), *s.Agent) && st.Resume.Clicked(gtx)
 		if resumed {
 			u.Sink().Push(core.ResumeInterrupted{AgentID: s.Agent.ID})
 		}
@@ -902,6 +919,13 @@ const (
 	ovCardNowGap unit.Dp = 16
 )
 
+func ovCardHeadFill(u *WindowView, s *OvShown) kit.Colour {
+	if OvHeadAsks(u, s) {
+		return theme.BlockedTint
+	}
+	return theme.Surface
+}
+
 func (d *ovDeckView) cardHeadHeight(gtx layout.Context) int {
 	h := ovCardPadTop + ovCardRow1 + ovCardRowGap + ovCardRow2 + ovCardPadBot
 	if d.HeadFit.Two {
@@ -913,10 +937,7 @@ func (d *ovDeckView) cardHeadHeight(gtx layout.Context) int {
 func (d *ovDeckView) cardHead(u *WindowView, gtx layout.Context, v *OverviewView, s *OvShown) layout.Dimensions {
 	id := s.It.PaneID
 	rad := gtx.Dp(ovCardRadius)
-	fill := theme.Surface
-	if OvHeadAsks(u, s) {
-		fill = theme.BlockedTint
-	}
+	fill := ovCardHeadFill(u, s)
 	at, of := u.State().DeckPlace(v.deckNow)
 	pos := ""
 	if at > 0 {
@@ -927,7 +948,7 @@ func (d *ovDeckView) cardHead(u *WindowView, gtx layout.Context, v *OverviewView
 	if d.Elsewhere {
 		word, wordInk = "answered elsewhere", theme.TextDim
 	}
-	if w := u.cardWords(s); w != "" {
+	if w := u.cardWords(s, gtx.Now); w != "" {
 		word = w
 	}
 	if d.doneBtn.Clicked(gtx) {
@@ -945,7 +966,7 @@ func (d *ovDeckView) cardHead(u *WindowView, gtx layout.Context, v *OverviewView
 	if d.agentCloseBtn.Clicked(gtx) {
 		v.closeAgent(u, id)
 	}
-	if s.Agent != nil && uiview.Resumable(*s.Agent) && d.signs.Resume.Clicked(gtx) {
+	if s.Agent != nil && uiview.Resumable(u.State(), *s.Agent) && d.signs.Resume.Clicked(gtx) {
 		u.Sink().Push(core.ResumeInterrupted{AgentID: s.Agent.ID})
 	}
 	shellFail := s.Agent == nil && s.pane != nil && s.pane.Ended.Mark()
@@ -1356,7 +1377,7 @@ func (d *ovDeckView) cardButtons(u *WindowView, gtx layout.Context, v *OverviewV
 							return layout.Dimensions{Size: image.Pt(gtx.Constraints.Min.X, 0)}
 						}
 						if btn == "Interrupt" {
-							return d.actButton(u, gtx, &d.interruptBtn, "overview:interrupt", "Interrupt", hint("esc"), kit.ButtonTintWork)
+							return d.actButton(u, gtx, &d.interruptBtn, "overview:interrupt", "Interrupt", hint(interruptKey()), kit.ButtonTintWork)
 						}
 						if u.askTakesReturn(s.It.PaneID, uiview.PromptOverview) {
 							return d.actButton(u, gtx, &d.doneBtn, "overview:done", "Done", "", kit.ButtonPlain)
@@ -1385,7 +1406,7 @@ func (d *ovDeckView) actWidth(u *WindowView, gtx layout.Context, keys bool) int 
 		}
 		return x
 	}
-	return max(button("Interrupt", "esc"), button("Done", u.Hint(keymap.OverviewDone)))
+	return max(button("Interrupt", interruptKey()), button("Done", u.Hint(keymap.OverviewDone)))
 }
 
 func (d *ovDeckView) actButton(u *WindowView, gtx layout.Context, c *widget.Clickable, id, label, hint string, kind kit.ButtonKind) layout.Dimensions {
@@ -1403,7 +1424,7 @@ func (d *ovDeckView) actButton(u *WindowView, gtx layout.Context, c *widget.Clic
 }
 
 func (d *ovDeckView) agentClose(u *WindowView, gtx layout.Context, s *OvShown, key string) layout.Dimensions {
-	tip := fmt.Sprintf("Closes %s's tab in %s (%s). Its worktree and changes stay. ⌘Z brings it back.", s.Agent.Name, whereOf(s), u.Hint(keymap.OverviewClose))
+	tip := fmt.Sprintf("Closes %s's tab in %s (%s). Its worktree and changes stay. %s brings it back.", s.Agent.Name, whereOf(s), u.Hint(keymap.OverviewClose), u.Hint(keymap.OverviewUndo))
 	return u.Tipped(gtx, "overview:close-finished", tip, func(gtx layout.Context) layout.Dimensions {
 		return u.ShipButton(gtx, &d.agentCloseBtn, "overview:close-finished", "Close", key, kit.ButtonTintClose)
 	})
@@ -1489,6 +1510,9 @@ func OvStatusWords(s *OvShown, now time.Time) string {
 		}
 		return "running " + strings.Join(s.pane.Running.Argv, " ")
 	}
+	if s.pane != nil && s.pane.StopLeft != nil {
+		return StopLeftWord(*s.pane)
+	}
 	switch s.status() {
 	case core.Blocked:
 		switch s.It.For {
@@ -1526,6 +1550,9 @@ func OvStatusWords(s *OvShown, now time.Time) string {
 		}
 		return "working"
 	}
+	if why := neverRanWord(s.pane); why != "" {
+		return why
+	}
 	return "idle"
 }
 
@@ -1542,7 +1569,6 @@ func (d *ovDeckView) decidedSend(u *WindowView, v *OverviewView, id core.ID, wha
 func (d *ovDeckView) discarded(u *WindowView, v *OverviewView, id, card core.ID) {
 	v.Undo.pushDiscard(u, id, card, u.State().Overview.Deck)
 	v.Balloons.discarded(u, id, card)
-	v.Motion.fly(id, d.CardR, image.Rectangle{}, OvLeaveFor, true, u.Now())
 	d.expectNext(u, v, id)
 	u.Sink().Push(core.DeckSent{PaneID: id})
 	u.notePlaceDid(id, "you discarded it")

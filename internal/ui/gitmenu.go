@@ -44,6 +44,6 @@ func (u *UI) GitItems(wt core.Worktree, prefix string, files []gitdiff.File) []m
 			{Id: id("rollback"), Label: "Rollback", Hint: u.Hint(keymap.RollbackSelected), Of: keymap.RollbackSelected, Danger: true, Action: func() { u.Rollback(wt, files) }},
 			keep,
 		}},
-		u.DeleteItem(id("delete"), keymap.DeleteFiles, shipview.OnDisk(files), func() { u.DeleteCommitFiles(wt, files) }),
+		u.DeleteItem(id("delete"), keymap.DeleteFiles, wt.ID, shipview.OnDisk(files), func() { u.DeleteCommitFiles(wt, files) }),
 	)
 }

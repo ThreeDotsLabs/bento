@@ -31,7 +31,7 @@ func Writes(cmd core.Command) bool {
 
 var writes = sync.OnceValue(func() map[reflect.Type]bool {
 	out := map[reflect.Type]bool{}
-	for _, c := range append(slices.Clone(usageWrites), accountWrites...) {
+	for _, c := range append(append(slices.Clone(usageWrites), accountWrites...), remEnvWrites...) {
 		out[reflect.TypeOf(c)] = true
 	}
 	for _, r := range Rows {

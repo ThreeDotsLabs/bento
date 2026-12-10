@@ -30,7 +30,6 @@ const (
 	ovBalloonsShown              = 3
 	ovBalloonW           unit.Dp = 404
 	ovBalloonGap         unit.Dp = 10
-	ovBalloonRight       unit.Dp = 20
 	ovBalloonFoot        unit.Dp = 14
 	ovBalloonOverButtons unit.Dp = 72
 	ovBalloonRows                = 6
@@ -56,7 +55,6 @@ type ovBalloon struct {
 	undo                                 bool
 	at, until                            time.Time
 	hovered                              bool
-	rect                                 image.Rectangle
 	tag                                  int
 	sinceTurn                            time.Time
 	card                                 core.ID
@@ -109,15 +107,6 @@ func (b *ovBalloons) back(pane core.ID) {
 	drop := func(x *ovBalloon) bool { return x.pane == pane && x.kind != ovNote }
 	b.List = slices.DeleteFunc(b.List, drop)
 	b.Shown = slices.DeleteFunc(b.Shown, drop)
-}
-
-func (b *ovBalloons) rectOf(pane core.ID) (image.Rectangle, bool) {
-	for i := len(b.Shown) - 1; i >= 0; i-- {
-		if x := b.Shown[i]; x.pane == pane && !x.rect.Empty() {
-			return x.rect, true
-		}
-	}
-	return image.Rectangle{}, false
 }
 
 func (b *ovBalloons) shipping(pane, card core.ID) {
@@ -211,11 +200,7 @@ func (b *ovBalloons) follow(u *WindowView, gtx layout.Context, v *OverviewView) 
 		if x.hovered {
 			x.until = maxTime(x.until, now.Add(2*time.Second))
 		}
-		gone := !now.Before(x.until)
-		if gone && (x.kind == ovSent || x.kind == ovDiscarded) && u.State().InFront() != x.pane {
-			v.Motion.fly(x.pane, x.rect, v.TileRectOf(x.pane), OvLeaveFor, false, now)
-		}
-		return gone
+		return !now.Before(x.until)
 	})
 	b.Shown = b.Shown[:0]
 	pinned := 0
@@ -252,7 +237,7 @@ func (b *ovBalloons) layout(u *WindowView, gtx layout.Context, v *OverviewView, 
 		return
 	}
 	w := gtx.Dp(ovBalloonW)
-	right := area.Max.X - gtx.Dp(ovBalloonRight)
+	right := area.Max.X + u.RightOfMain() - gtx.Dp(NoticeEdge)
 	y := area.Max.Y - gtx.Dp(ovBalloonFoot)
 	lift := 0
 	if u.OverviewInside() && v.frontDecides(u) {
@@ -271,7 +256,6 @@ func (b *ovBalloons) layout(u *WindowView, gtx layout.Context, v *OverviewView, 
 		dims := b.balloon(u, g, v, x)
 		call := m.Stop()
 		y -= dims.Size.Y
-		x.rect = image.Rectangle{Min: image.Pt(right-w, y), Max: image.Pt(right, y+dims.Size.Y)}
 		func() {
 			defer op.Offset(image.Pt(right-w, y)).Push(gtx.Ops).Pop()
 			call.Add(gtx.Ops)
@@ -291,11 +275,10 @@ func (b *ovBalloons) balloon(u *WindowView, gtx layout.Context, v *OverviewView,
 		dims = b.content(u, gtx, v, x, pinned)
 	}
 	call := m.Stop()
-	rad := gtx.Dp(14)
 	r := image.Rectangle{Max: dims.Size}
-	u.Surface(gtx, rad, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: dims.Size} })
+	rad := min(gtx.Dp(theme.RadiusWindow), r.Dy()/2)
+	ring, width := kit.SurfaceEdge(), float32(1)
 	kit.FillRoundRectAt(gtx, r, theme.Popup, rad)
-	ring, width := theme.BorderLight, float32(1)
 	switch {
 	case pinned:
 		ring, width = theme.Accent, 1.5
@@ -512,7 +495,7 @@ func (b *ovBalloons) words(u *WindowView, v *OverviewView, x *ovBalloon, now tim
 		word, ink := shipBalloonWords(u, c, now.Sub(x.at))
 		return name, word, ink
 	}
-	if c, ok := deckCard(v.deckNow, x.pane); ok && c.Turn.Since.After(x.sinceTurn) {
+	if c, ok := deckCard(v.deckNow, x.pane); ok && c.Turn.Since.After(x.sinceTurn) && v.Deck.Coming != x.pane {
 		switch {
 		case c.Asks():
 			return name, "Asks again · in the pile", theme.StatusColor(core.Blocked)
@@ -523,7 +506,7 @@ func (b *ovBalloons) words(u *WindowView, v *OverviewView, x *ovBalloon, now tim
 		}
 		return name, "Finished · in the pile", theme.StatusColor(core.Done)
 	}
-	if s.Agent != nil && s.Agent.Status == core.Working {
+	if s.Agent != nil && (s.Agent.Status == core.Working || v.Deck.Coming == x.pane) {
 		return name, "Working · " + secondsWords(now.Sub(x.at)), theme.TextDim
 	}
 	if s.Agent == nil && !s.pane.Running.None() {
@@ -643,7 +626,11 @@ func (b *ovBalloons) buttons(u *WindowView, gtx layout.Context, v *OverviewView,
 		}))
 	}
 	if x.undo {
-		return u.SmallButton(gtx, &x.undoBtn, "overview-balloon-undo:"+BalloonID(x), "Undo "+u.Hint(keymap.OverviewUndo), false)
+		label := "Undo"
+		if k := u.KeyHere(keymap.OverviewUndo); k != "" {
+			label += " " + k
+		}
+		return u.SmallButton(gtx, &x.undoBtn, "overview-balloon-undo:"+BalloonID(x), label, false)
 	}
 	pin := "Pin"
 	if pinned {

@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -85,12 +86,48 @@ type Freshness struct {
 	PR            *MergedPR
 	FetchedAt     time.Time
 	FetchErr      string
+	FetchLine     string
 	Local         string
 	OldestMissing time.Time
 	Pushed        bool
 	PushedHead    string
 	PushedAhead   int
 	PushedAt      time.Time
+	StackWhy      string
+	Check         *PullCheck
+	Uncommitted   []string
+	Open, OpenWhy string
+	StackNote     string
+	Landing       *Landing
+}
+
+type Landing struct {
+	Arrive, Lacks int
+}
+
+func (f Freshness) Unpushed() int {
+	if !f.Pushed {
+		return f.Ahead
+	}
+	return max(f.Ahead-f.PushedAhead, 0)
+}
+
+func (f Freshness) UpdateMerges() bool {
+	return !f.IsBase && f.Pushed && f.PushedAhead > 0
+}
+
+func (f Freshness) UpdateDue() UpdateHow {
+	switch {
+	case f.Behind == 0:
+		return ""
+	case f.Ahead == 0 && f.IsBase:
+		return UpdatePull
+	case f.Ahead == 0:
+		return UpdateFastForward
+	case f.UpdateMerges():
+		return UpdateMerge
+	}
+	return UpdateRebase
 }
 
 type FreshState int
@@ -125,10 +162,13 @@ func (f Freshness) State() FreshState {
 type UpdateHow string
 
 const (
-	UpdateRebase     UpdateHow = "rebase"
-	UpdateMerge      UpdateHow = "merge"
-	UpdatePull       UpdateHow = "pull"
-	UpdatePullBranch UpdateHow = "pull-branch"
+	UpdateRebase        UpdateHow = "rebase"
+	UpdateMerge         UpdateHow = "merge"
+	UpdatePull          UpdateHow = "pull"
+	UpdateFastForward   UpdateHow = "ff"
+	UpdateAuto          UpdateHow = "update"
+	UpdatePullBranch    UpdateHow = "pull-branch"
+	UpdateMergeIntoBase UpdateHow = "ff-base"
 )
 
 const UpdateKind = "update-worktree"
@@ -148,6 +188,7 @@ type (
 	SetFreshnessSettings struct{ Settings FreshnessSettings }
 	DismissFreshnessHint struct{}
 	FetchMain            struct{ SpaceID ID }
+	UseMacMainThere      struct{ WorktreeID ID }
 	UpdateFromMain       struct {
 		WorktreeID ID
 		How        UpdateHow
@@ -156,28 +197,51 @@ type (
 	MergeWithAgent struct {
 		WorktreeID ID
 		Rebase     bool
+		Ref        string
+		To         ID
 	}
 	AskMergeWithAgent struct {
 		WorktreeID ID
 		Rebase     bool
+		Ref        string
 	}
-	AbortUpdate struct{ WorktreeID ID }
-	UndoUpdate  struct {
+	AskFixConflicts struct {
+		WorktreeID ID
+		Task       string
+	}
+	FixConflictsWithAgent struct {
+		WorktreeID ID
+		Task       string
+	}
+	AbortUpdate struct {
+		WorktreeID     ID
+		Op, From, Onto string
+	}
+	UndoUpdate struct {
 		WorktreeID    ID
 		Before, After string
 	}
 )
 
-func (SetFreshnessSettings) isCommand() {}
-func (DismissFreshnessHint) isCommand() {}
-func (FetchMain) isCommand()            {}
-func (UpdateFromMain) isCommand()       {}
-func (MergeWithAgent) isCommand()       {}
-func (AskMergeWithAgent) isCommand()    {}
-func (AbortUpdate) isCommand()          {}
-func (UndoUpdate) isCommand()           {}
+func (SetFreshnessSettings) isCommand()  {}
+func (DismissFreshnessHint) isCommand()  {}
+func (FetchMain) isCommand()             {}
+func (UseMacMainThere) isCommand()       {}
+func (UpdateFromMain) isCommand()        {}
+func (MergeWithAgent) isCommand()        {}
+func (AskMergeWithAgent) isCommand()     {}
+func (AskFixConflicts) isCommand()       {}
+func (FixConflictsWithAgent) isCommand() {}
+func (AbortUpdate) isCommand()           {}
+func (UndoUpdate) isCommand()            {}
 
 type FetchMainRequested struct{ SpaceID ID }
+
+type UseMacMainThereRequested struct{ WorktreeID ID }
+
+func (UseMacMainThereRequested) isEvent() {}
+
+const RemEnvMainLeftKind = "remote-environment-main-left"
 
 type UpdateFromMainRequested struct {
 	WorktreeID ID
@@ -188,9 +252,19 @@ type UpdateFromMainRequested struct {
 type MergeWithAgentRequested struct {
 	WorktreeID ID
 	Rebase     bool
+	Ref        string
+	To         ID
 }
 
-type UpdateAbortRequested struct{ WorktreeID ID }
+type FixConflictsRequested struct {
+	WorktreeID ID
+	Task       string
+}
+
+type UpdateAbortRequested struct {
+	WorktreeID     ID
+	Op, From, Onto string
+}
 
 type UpdateUndoRequested struct {
 	WorktreeID    ID
@@ -202,6 +276,7 @@ type FreshnessSettingsChanged struct{}
 func (FetchMainRequested) isEvent()       {}
 func (UpdateFromMainRequested) isEvent()  {}
 func (MergeWithAgentRequested) isEvent()  {}
+func (FixConflictsRequested) isEvent()    {}
 func (UpdateAbortRequested) isEvent()     {}
 func (UpdateUndoRequested) isEvent()      {}
 func (FreshnessSettingsChanged) isEvent() {}
@@ -262,12 +337,18 @@ func (a *applier) applyFreshness(cmd Command) error {
 		}
 		a.emit(FetchMainRequested{SpaceID: c.SpaceID})
 		return nil
+	case UseMacMainThere:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		a.emit(UseMacMainThereRequested{WorktreeID: c.WorktreeID})
+		return nil
 	case UpdateFromMain:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
 		switch c.How {
-		case UpdateRebase, UpdateMerge, UpdatePull, UpdatePullBranch:
+		case UpdateRebase, UpdateMerge, UpdatePull, UpdateFastForward, UpdateAuto, UpdatePullBranch, UpdateMergeIntoBase:
 		default:
 			return ValidationError{fmt.Sprintf("unknown update %q", c.How)}
 		}
@@ -281,15 +362,29 @@ func (a *applier) applyFreshness(cmd Command) error {
 		if wt.Branch == "" || wt.Branch == "HEAD" {
 			return ValidationError{"no branch checked out"}
 		}
+		if ag, ok := a.s.Agent(c.To); c.To != "" && (!ok || ag.WorktreeID != c.WorktreeID) {
+			return NotFoundError{"agent", c.To}
+		}
 		a.emit(MergeWithAgentRequested(c))
 		return nil
 	case AskMergeWithAgent:
 		return ValidationError{"merge with an agent is confirmed in the view"}
+	case AskFixConflicts:
+		return ValidationError{"fixing conflicts with an agent is confirmed in the view"}
+	case FixConflictsWithAgent:
+		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
+			return NotFoundError{"worktree", c.WorktreeID}
+		}
+		if strings.TrimSpace(c.Task) == "" {
+			return ValidationError{"the task is empty"}
+		}
+		a.emit(FixConflictsRequested(c))
+		return nil
 	case AbortUpdate:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
 			return NotFoundError{"worktree", c.WorktreeID}
 		}
-		a.emit(UpdateAbortRequested{WorktreeID: c.WorktreeID})
+		a.emit(UpdateAbortRequested(c))
 		return nil
 	case UndoUpdate:
 		if _, wt := a.s.worktree(c.WorktreeID); wt == nil {
@@ -305,4 +400,8 @@ func (a *applier) applyFreshness(cmd Command) error {
 		return nil
 	}
 	return ErrUnknownCommand
+}
+
+func RebaseStackNeedsGit(place, version string) string {
+	return "Rebase Stack needs git 2.44 on " + place + ": it has " + version
 }

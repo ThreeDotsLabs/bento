@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type secretStore interface {
@@ -24,6 +25,58 @@ type secretStore interface {
 }
 
 var errNoSecret = errors.New("no such secret")
+
+type storeRefused struct {
+	where, program, out string
+	err                 error
+}
+
+func (e *storeRefused) Error() string { return e.where + " refused it: " + strings.TrimSpace(e.out) }
+func (e *storeRefused) Unwrap() error { return e.err }
+
+func (e *storeRefused) words() string {
+	s := upperFirst(e.where) + " refused it."
+	if p := e.programSaid(); p != "" {
+		return s + " " + p
+	}
+	return s
+}
+
+func (e *storeRefused) programSaid() string {
+	if line := strings.TrimPrefix(said.Why(e.out), e.program+": "); line != "" {
+		return e.program + " said: " + line
+	}
+	return said.Nothing(e.program, e.err)
+}
+
+func secretFailed(sentence string, err error) string {
+	var refused *storeRefused
+	var by interface {
+		Program() string
+		KeptOutput() string
+	}
+	if !errors.As(err, &refused) && errors.As(err, &by) {
+		refused = &storeRefused{program: by.Program(), out: by.KeptOutput()}
+		if u, ok := by.(interface{ Unwrap() error }); ok {
+			refused.err = u.Unwrap()
+		}
+	}
+	if refused != nil {
+		if p := refused.programSaid(); p != "" {
+			return sentence + ". " + p
+		}
+		return sentence + "."
+	}
+	return sentence + ". " + wordsSentence(said.Of(pathless(err)))
+}
+
+func gitHubTokenNotSaved(err error) error {
+	return secretFailedErr("Signed in, but the token could not be saved", err)
+}
+
+func secretFailedErr(sentence string, err error) error {
+	return sentenceErr{text: secretFailed(sentence, err), err: err}
+}
 
 func (a *App) secrets() secretStore {
 	a.secretsOnce.Do(func() {
@@ -54,7 +107,7 @@ func (k keychainStore) add(service, account, secret string) error {
 	cmd := k.progs.Command(context.Background(), "security", args...)
 	cmd.Stdin = strings.NewReader(stdin)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.New("the Keychain refused it: " + strings.TrimSpace(string(out)))
+		return &storeRefused{where: "the Keychain", program: "security", out: string(out), err: err}
 	}
 	return nil
 }
@@ -94,7 +147,7 @@ func (k keyringStore) add(service, account, secret string) error {
 	cmd := k.progs.Command(context.Background(), "secret-tool", "store", "--label="+label, "service", service, "account", account)
 	cmd.Stdin = strings.NewReader(secret)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s refused it: %s", k.name, strings.TrimSpace(string(out)))
+		return &storeRefused{where: k.name, program: "secret-tool", out: string(out), err: err}
 	}
 	return nil
 }

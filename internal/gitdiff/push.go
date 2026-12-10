@@ -22,6 +22,7 @@ type Outgoing struct {
 	Incoming   []OutCommit
 	RemoteHead string
 	Uncounted  bool
+	Stopped    Stopped
 }
 
 func (o Outgoing) Files() int   { return sumOut(o.Commits, func(c OutCommit) int { return c.Files }) }
@@ -93,7 +94,7 @@ func readOutgoingAt(ctx context.Context, r git.Repo, t Target, at string, counts
 	if branch == "" {
 		branch = "HEAD"
 	}
-	o := Outgoing{Branch: branch, Head: string(head), Target: t, Uncounted: !counts}
+	o := Outgoing{Branch: branch, Head: string(head), Target: t, Uncounted: !counts, Stopped: StoppedOf(h)}
 	if remote := got[git.Ref(t.Ref())]; remote != "" {
 		o.Upstream, o.RemoteHead = t.String(), string(remote)
 	}

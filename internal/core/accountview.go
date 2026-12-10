@@ -10,17 +10,9 @@ type AccountTest struct {
 	OK      bool
 	Limited bool
 	Line    string
+	Output  string
 	At      time.Time
 	Kind    AccountKind
-}
-
-type SignInStatus struct {
-	Running bool
-	Found   bool
-	Line    string
-	Err     string
-	Link    string
-	Started time.Time
 }
 
 type GatewayModel struct {
@@ -29,13 +21,24 @@ type GatewayModel struct {
 	In, Out  float64
 	Created  time.Time
 	Score    float64
+	NoTools  bool
+}
+
+type ModelsAsk struct {
+	URL     string
+	Account Account
+	Token   string
+	Again   bool
 }
 
 type GatewayModels struct {
-	Models  []GatewayModel
-	Loading bool
-	Err     string
-	At      time.Time
+	Models   []GatewayModel
+	Loading  bool
+	Err      string
+	At       time.Time
+	NeedsKey bool
+	NoList   bool
+	WithKey  bool
 }
 
 func LongContextName(m GatewayModel) string {

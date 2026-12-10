@@ -141,13 +141,15 @@ func (u *CodeView) reviewHead(gtx layout.Context, card core.ApprovalCard, it cor
 			if !card.Open() {
 				return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 			}
-			ic, tint := u.Icons().Checked, theme.Accent
-			if it.Off {
-				ic, tint = u.Icons().Unchecked, theme.TextDim
-			}
-			return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-				return kit.SmallIconColour(gtx, ic, size, tint)
-			}))
+			return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+				return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+					room := gtx.Dp(size)
+					gtx.Constraints = layout.Exact(image.Pt(room, room))
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+					})
+				}))
+			})
 		}),
 		kit.Hspace(theme.PadSmall),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

@@ -17,7 +17,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/compose"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/worktree"
 )
 
@@ -40,6 +42,8 @@ type runArgs struct {
 	Why      string   `json:"why"`
 	Ref      string   `json:"ref"`
 	Command  string   `json:"command"`
+	In       string   `json:"in"`
+	Also     string   `json:"also"`
 	After    []string `json:"after"`
 }
 
@@ -54,6 +58,11 @@ func (a *App) runOnMac(now time.Time, caller coreCaller, raw json.RawMessage) (c
 		return core.ApprovalItem{}, "", err
 	}
 	sc := a.scopeOf(caller)
+	if args.What == core.RunWhatCommand {
+		p := map[string]string{core.RunParamWhat: args.What, core.HandParamWhy: args.Why}
+		row := core.ApprovalItem{Kind: core.KindRunOnMac, Params: p, Replaces: args.Ref, After: args.After}
+		return row, "", a.stageCommand(caller, &row, args)
+	}
 	if strings.TrimSpace(args.Command) != "" {
 		return core.ApprovalItem{}, "", errNotNamed("“" + strings.TrimSpace(args.Command) + "”")
 	}
@@ -143,7 +152,7 @@ func (a *App) runRunning(wt core.Worktree) bool {
 	if t == nil || len(t.Panes) == 0 {
 		return false
 	}
-	s, ok := a.sessions[t.Panes[0].ID]
+	s, ok := a.sessions.lookup(t.Panes[0].ID)
 	if !ok {
 		return false
 	}
@@ -282,11 +291,14 @@ func (a *App) gitTerminalCommand(cmd core.Command) (string, core.ID, error) {
 		if !ok {
 			return "", "", errors.New("the worktree is gone")
 		}
+		if wt.Removing {
+			return "", "", errors.New("a removal of " + wt.DisplayName() + " is running: wait for its balloon")
+		}
 		settings, err := a.worktreeSettings(sp)
 		if err != nil {
 			return "", "", err
 		}
-		line := a.Worktrees.RemoveCommand(expandHome(a.Files, sp.Path), worktree.RemoveOptions{Branch: wt.Branch, Path: expandHome(a.Files, wt.Path), Force: c.Force, DeleteBranch: c.DeleteBranch, Settings: settings})
+		line := a.Worktrees.RemoveCommand(expandHome(a.Files, sp.Path), worktree.RemoveOptions{Branch: wt.Branch, Path: expandHome(a.Files, wt.Path), DeleteBranch: c.DeleteBranch, Settings: settings})
 		return line, wt.ID, nil
 	}
 	return "", "", errors.New("not a git command")
@@ -358,7 +370,7 @@ func (a *App) serverRow(sc toolScope, row *core.ApprovalItem, args runArgs) erro
 	case "install", "update":
 		st := a.serverState(l)
 		if n := st.Needs; n != nil {
-			msg := fmt.Sprintf("%s needs %s: %s; nothing installs until this Mac has it", name, n.What, n.Found)
+			msg := fmt.Sprintf("%s needs %s: %s; "+oswords.Say("nothing installs until this Mac has it"), name, n.What, n.Found)
 			if n.Command != "" {
 				msg += " (the user runs " + n.Command + ")"
 			}
@@ -423,10 +435,19 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 	row.Params[core.RunParamOp], row.Params[core.RunParamWhen] = args.Op, when
 	row.Params[core.HandParamWhere] = "bento itself, " + core.AsYouOnTheMac
 	row.Params[core.ParamReach] = core.ReachEvery
-	var names []string
+	var names, kept, remote []string
 	for _, ag := range a.State.Agents {
 		_, wt := a.whereIs(ag)
-		names = append(names, a.tabTitle(ag.TabID)+" in "+wt.DisplayName())
+		name := a.tabTitle(ag.TabID) + " in " + wt.DisplayName()
+		if a.keptByHelper(ag) {
+			kept = append(kept, name)
+			continue
+		}
+		if a.State.RunsOnRemEnv(ag) {
+			remote = append(remote, name)
+			continue
+		}
+		names = append(names, name)
 	}
 	if len(names) > 0 {
 		how := "after their turns end"
@@ -435,12 +456,85 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 		}
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Warn: when == core.RunNow, Text: strings.Join(names, ", ") + " restart " + how + "; their conversations resume"})
 	}
+	if args.Op == "update" {
+		if f, ok := a.updateRestartsFact(); ok {
+			row.Facts = append(row.Facts, f)
+			if f.Warn {
+				return nil
+			}
+		}
+	}
+	switch len(kept) {
+	case 0:
+	case 1:
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: kept[0] + ", in bento's helper, works on through the restart"})
+	default:
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: strings.Join(kept, ", ") + ", in bento's helper, work on through the restart"})
+	}
+	switch len(remote) {
+	case 0:
+	case 1:
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: remote[0] + ", on a remote environment, works on through the restart"})
+	default:
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: strings.Join(remote, ", ") + ", on remote environments, work on through the restart"})
+	}
 	return nil
+}
+
+func (a *App) updateRestartsFact() (core.RowFact, bool) {
+	said, ok := a.readyMacVersion()
+	if !ok {
+		return core.RowFact{}, false
+	}
+	e := a.State.UpdateEffectOf("", core.MacVersion, said.Version, said.Changes, true)
+	if len(e.Panes) == 0 {
+		return core.RowFact{}, false
+	}
+	w := a.rollingWords(core.RollingView{Waiting: e.Panes})
+	name := "The new bento"
+	if said.App != "" {
+		name = "bento " + said.App
+	}
+	if e.AtOnce {
+		return core.RowFact{Kind: core.FactAgents, Warn: true, Text: name + " is ready. " + core.RestartAllWords("bento's helper keeps", e.Agents(), e.Shells(), e.Ends()) +
+			" Restart at once: " + strings.Join(w.WhoAll(), ", ") + "."}, true
+	}
+	return core.RowFact{Kind: core.FactAgents, Text: name + " is ready. " + e.Sentence("Restarting", "on this Mac") +
+		" Keep working: " + strings.Join(w.WhoAll(), ", ") + ". Then restart " + w.ThenRestart() + "."}, true
+}
+
+func (a *App) readyMacVersion() (core.MacVersionSaid, bool) {
+	if a.ReadyMacVersion == nil || a.Updates == nil || !a.Updates.Snapshot().Ready {
+		return core.MacVersionSaid{}, false
+	}
+	type answer struct {
+		said core.MacVersionSaid
+		err  error
+	}
+	got := make(chan answer, 1)
+	read := a.ReadyMacVersion
+	crash.Go("reading the Mac's version", func() {
+		said, err := read()
+		got <- answer{said, err}
+	})
+	select {
+	case r := <-got:
+		return r.said, r.err == nil
+	case <-time.After(readyVersionWait):
+		return core.MacVersionSaid{}, false
+	}
+}
+
+const readyVersionWait = 2 * time.Second
+
+func (a *App) keptByHelper(ag core.Agent) bool {
+	_, _, p, ok := a.State.Pane(ag.PaneID)
+	return ok && p.HelperTerm != ""
 }
 
 func (a *App) namedCommands(sc toolScope) string {
 	var b strings.Builder
-	b.WriteString("Named commands run_on_mac can run now (each on a card, on the user's Mac, as them):\n")
+	b.WriteString(oswords.Say("Named commands run_on_mac can run now (each on a card, on the user's Mac, as them):\n"))
 	for _, sp := range a.spacesIn(sc) {
 		if sp.Run != "" {
 			fmt.Fprintf(&b, "- what run / stop in a worktree of %s: %s\n", sp.Name, sp.Run)
@@ -523,6 +617,8 @@ func (a *App) executeRunOnMac(now time.Time, it core.ApprovalItem, done rowDone)
 			a.installServer(p[core.RunParamLanguage])
 			done(rowResult{Note: "installing: the editor's bar shows how it goes"})
 		}
+	case core.RunWhatCommand:
+		a.runCommand(now, it, done)
 	case core.RunWhatBento:
 		a.bentoRestart = &pendingRestart{update: p[core.RunParamOp] == "update", now: p[core.RunParamWhen] == core.RunNow, done: done, actor: cmp.Or(a.actor, analytics.Bento)}
 		if a.bentoRestart.update && !a.Updates.Snapshot().Ready {
@@ -584,11 +680,15 @@ func (a *App) tickBentoRestart() {
 			return
 		}
 	}
-	if !r.now && slices.ContainsFunc(a.State.Agents, func(ag core.Agent) bool { return ag.Status == core.Working }) {
+	if !r.now && len(a.State.CutByRestart()) > 0 {
 		return
 	}
 	a.bentoRestart = nil
-	r.done(rowResult{Note: "bento restarts now; every agent's conversation resumes"})
+	note := "bento restarts now; every agent's conversation resumes"
+	if len(a.State.KeptAgents()) > 0 {
+		note = "bento restarts now; the conversations of the agents inside it resume, and the ones in bento's helper work on"
+	}
+	r.done(rowResult{Note: note})
 	if r.update {
 		a.RestartUpdated()
 		return

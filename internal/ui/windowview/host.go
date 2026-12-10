@@ -1,6 +1,7 @@
 package windowview
 
 import (
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"image"
 	"image/color"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/diffimage"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
@@ -33,17 +35,20 @@ import (
 )
 
 type WindowView struct {
-	Late lateValues
+	NoSecureInput bool
+	Late          lateValues
 	*kit.Kit
 	Host
 	AskOpen           map[core.ID]*widget.Clickable
 	TermWords         []string
 	TermWatch         TermWatch
+	Sizes             uiview.TermSizes
+	Clicks            uiview.TermClicks
 	Spaces            SpacesView
 	Agents            AgentsView
 	Overview          OverviewView
 	Term              TermPane
-	PlaceWidths       map[string]int
+	PlaceWidths       map[RowText]int
 	PlaceAt           PlaceFace
 	SpacesSelFile     string
 	Asks              map[uiview.PromptKey]*PaneAsks
@@ -60,11 +65,20 @@ type WindowView struct {
 	BackAt            time.Time
 	BackHeld          bool
 	TermTop, PingsTop int
+	PingsUnder        int
 	PingsBottom       int
 	holds             holdViews
 }
 
 type Host interface {
+	FeedbackAbout(gtx layout.Context, id string, fl core.FeedbackFailure) layout.Dimensions
+	LiveCard(card core.ApprovalCard) core.ApprovalCard
+	BalloonToastBegin(gtx layout.Context, label string)
+	BalloonButton(gtx layout.Context, c *widget.Clickable, bid, id, label string, primary bool) layout.Dimensions
+	BalloonStopEnd(gtx layout.Context, size image.Point)
+	RemEnvCopy(pane core.ID) (remenv.WaitingCopy, bool)
+	HoldRemEnvCopy(pane core.ID)
+	DropRemEnvCopy(pane core.ID)
 	TerminalHeat(pane string) (perf.HeatMark, bool)
 	PulsedDot(gtx layout.Context, s core.Status, none bool, of uiview.PulseOf) layout.Dimensions
 	MenusOf() *menus.Menus
@@ -76,19 +90,21 @@ type Host interface {
 	AgentCPUTip(gtx layout.Context, ms *cpu.CpuMarkState, ag *core.Agent, row image.Point)
 	AgentMenu(ag core.Agent, paneName string) []menus.MenuItem
 	AgentShareBox(gtx layout.Context, ag core.Agent) layout.Dimensions
+	AgentRemEnvBox(gtx layout.Context, ag core.Agent) layout.Dimensions
+	RemEnvOverloaded(h core.RemEnv) string
+	RemEnvRowFailed(wt core.Worktree) string
 	AgentSrc() AgentSource
 	AgentTooltip(gtx layout.Context, ag core.Agent, title string, where string) layout.Dimensions
-	AgentWorking(wt core.ID) bool
 	AnyMenuOpen() bool
 	ApprovalAskView(gtx layout.Context, card core.ApprovalCard, where string) uiview.SlotView
 	ApprovalBar(card core.ApprovalCard) uiview.SlotView
 	ApprovalCard(gtx layout.Context, card core.ApprovalCard, large bool) layout.Dimensions
+	AskDiffOpen(card core.ApprovalCard) bool
 	ApprovalCardIn(gtx layout.Context, card core.ApprovalCard, large bool, ask bool) layout.Dimensions
 	CardAsk(gtx layout.Context, card core.ApprovalCard, id string, head *uiview.AskHeadParts, deaf bool, lit string, inCard bool) layout.Dimensions
-	ArmPrefix(gtx layout.Context, e key.Event) bool
+	ArmPrefix(gtx layout.Context, e key.Event, scopes []keymap.Scope) bool
 	AskHeadOf(a uiview.PromptAsk, group []uiview.PromptAsk) string
 	AskHeldProposal(card core.ID) int
-	AskRebase(ag core.Agent, wt core.Worktree, ref string)
 	AskedAgo(at time.Time) string
 	AtLimit(paneID core.ID) bool
 	BarCard(caller core.ID) (core.ApprovalCard, bool)
@@ -124,31 +140,44 @@ type Host interface {
 	ComingWorktrees(sp *core.Space) int
 	CommandBlockBar(gtx layout.Context, pane core.Pane, ag core.Agent, hasAgent bool, r *uiview.PaneRun) uiview.SlotView
 	CommandBusy(c core.Command) bool
+	CommandSince(c core.Command) time.Time
 	ComposerChord(gtx layout.Context, wt core.Worktree, send bool) bool
 	ConciergeOutboxBar() uiview.SlotView
 	ConciergePeeking() bool
 	ConfirmRemoveMerged(sp core.Space)
 	ContinueBar(pane core.Pane) uiview.SlotView
+	WakeBoxType(pane core.ID, text string)
+	WakeBoxOpen(pane core.ID, auto bool) bool
+	WakeBoxGone(gtx layout.Context, pane core.ID, term event.Tag)
+	WakeBox(gtx layout.Context, pane core.Pane, term event.Tag) layout.Dimensions
+	WakeBoxWaiting(gtx layout.Context, pane core.Pane) layout.Dimensions
 	ContinueHolds(pane core.ID) bool
 	ContinueMenuItem(pane core.ID) menus.MenuItem
+	MoveItems(pane core.ID) []menus.MenuItem
+	MoveSelectionItems(sel []core.Agent) []menus.MenuItem
+	MoveToAccountSub(sel []core.Agent) []menus.MenuItem
 	ForkMenuItem(pane core.ID) menus.MenuItem
 	CornerPane() core.ID
+	CountFailed(wt core.ID) (line, whole string)
 	DirtyBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions
 	DirtyCard(gtx layout.Context, sp core.Space, wt core.Worktree, d core.Dirty, links *DirtyLinks) layout.Dimensions
 	DirtyCardShown(wt core.ID) (core.Dirty, bool)
 	DirtyCountTip(gtx layout.Context, id string, text string, sentence string) layout.Dimensions
 	DirtyLabel(wt core.ID) string
 	DirtyOf(wt core.ID) (core.Dirty, bool)
+	DirtyRead(wt core.ID) (core.Dirty, bool)
 	DirtyRollup(gtx layout.Context, sp core.Space) layout.Dimensions
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
+	MoveOutButton(gtx layout.Context, pane core.ID) layout.Dimensions
 	DockHasKeys() bool
+	OverviewHasKeyboard() bool
 	Dot(gtx layout.Context, s core.Status, none bool) layout.Dimensions
 	DotWidget(s core.Status, none bool) layout.Widget
 	DropButton(gtx layout.Context, c *widget.Clickable, id string, icon *widget.Icon, label string, open bool) layout.Dimensions
 	EatPrefixText() bool
 	Editor(ed *widget.Editor, hint string) material.EditorStyle
 	Escape()
-	FetchFailed(sp core.Space) string
+	FetchFailed(sp *core.Space) (line, whole string)
 	FileIcon(label string, p string, size unit.Dp) layout.Widget
 	FileRows(rows []uiview.TreeRow, sp *core.Space, idx int, wt *core.Worktree) []uiview.TreeRow
 	FilesChevron(gtx layout.Context, c *widget.Clickable, sp core.Space, wt core.Worktree) layout.Dimensions
@@ -167,11 +196,14 @@ type Host interface {
 	HasSandboxSource() bool
 	HeatOf(key string) (perf.HeatMark, bool)
 	Hint(a keymap.Action) string
-	HoldSpacesTop(gtx layout.Context, l *layout.List, rows []uiview.TreeRow)
+	HoldSpacesTop(gtx layout.Context, l *layout.List, rows []uiview.TreeRow) bool
+	SpacesCursor(rows []uiview.TreeRow) int
 	Home() string
 	Icons() kit.IconSet
 	InField() bool
 	InfoShownFor(pane core.ID) bool
+	OpenForwards(pane core.ID)
+	ForwardsOff(pane core.ID) string
 	InterruptedBar(ag core.Agent, now time.Time) uiview.SlotView
 	KeyAnswered() key.Name
 	KeyAt() time.Time
@@ -180,6 +212,9 @@ type Host interface {
 	Km() keymap.Keymap
 	LargeCard() (core.ApprovalCard, bool)
 	LayoutFileRow(gtx layout.Context, r uiview.TreeRow, h uiview.FileHost) layout.Dimensions
+	FileDragEvents(gtx layout.Context, host string, geo uiview.TreeGeo)
+	FileDragArea(gtx layout.Context, host string)
+	LayoutFileDragChip(gtx layout.Context, host string)
 	LayoutFindBar(gtx layout.Context, f *findview.FindBar, id string, placeholder string) layout.Dimensions
 	LayoutLinkPick(gtx layout.Context, pane core.ID, size image.Point, anchor func(link term.Link, panel image.Point) image.Point)
 	LayoutPings(gtx layout.Context, top int)
@@ -191,6 +226,8 @@ type Host interface {
 	LinkPreview(found core.LinkTargets) string
 	OpensWith(target string) string
 	LinkTargets(pane core.ID, text string) core.LinkTargets
+	TokenImage(pane core.ID, n int, line string) (core.TokenImage, bool)
+	TokenPicture(key string) (diffimage.Picture, bool)
 	LinksPending() bool
 	Look() uiview.Presentation
 	LookForAgents()
@@ -223,6 +260,7 @@ type Host interface {
 	NoteComposer() (open bool, card core.ID)
 	NoteHere(card core.ApprovalCard, ref string) bool
 	NoticesHeight() int
+	RightOfMain() int
 	Now() time.Time
 	OpenAgentInfo(pane core.ID)
 	OpenAskedWorktree(card core.ApprovalCard, it core.ApprovalItem)
@@ -252,6 +290,7 @@ type Host interface {
 	PaneMatch(e key.Event, scopes ...keymap.Scope) (keymap.Action, bool)
 	PaneMenu(pane core.Pane) []menus.MenuItem
 	PaneRestartBar(pane core.Pane, ag core.Agent) (uiview.SlotView, bool)
+	RollingBar(pane core.Pane) uiview.SlotView
 	OwnRestart(pane core.Pane, lacks []restart.Lack) bool
 	RowLacks(pane core.Pane) []restart.Lack
 	RestartAsk(pane core.Pane, ag core.Agent) (asksheet.Ask, bool)
@@ -266,6 +305,7 @@ type Host interface {
 	PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) uiview.SlotView
 	PrAfterOf(wt core.ID) (uiview.PrAfter, bool)
 	PrBadge(gtx layout.Context, spaceName string, wt core.Worktree, suggest *widget.Clickable, open *widget.Clickable) layout.Dimensions
+	PrBadgeButton(wt *core.Worktree, suggest, open *widget.Clickable, named bool) (*widget.Clickable, string)
 	PrSendBody(gtx layout.Context, wt core.Worktree, ps *uiview.PrSend, foot bool) layout.Dimensions
 	PrSendButton(gtx layout.Context, wt core.Worktree, ps *uiview.PrSend, id string, moves bool) layout.Dimensions
 	PrSendFill(wt core.ID, ps *uiview.PrSend)
@@ -317,13 +357,19 @@ type Host interface {
 	RowResume(gtx layout.Context, st *RowState, ag core.Agent) layout.Dimensions
 	Rows() map[core.ID]*RowState
 	RunAction(gtx layout.Context, a keymap.Action, how analytics.How)
+	SplitAlong(pane core.ID)
 	CountAction(a keymap.Action, how analytics.How)
+	ShareClick(a keymap.Action)
+	CountByHand(a keymap.Action)
 	CountUse(f func(*reportpb.Usage))
 	RunCommand(cmd core.Command)
+	TakeCreateTyped(pane core.ID) string
 	SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.PaneRun) uiview.SlotView
 	SandboxPaste(pane core.ID, text string, ctrlV bool, ask func(core.PictureAsk, func(int)), typeText func())
 	SandboxState(gtx layout.Context, pane core.Pane) layout.Dimensions
+	DidntStartCard(gtx layout.Context, pane core.Pane, c uiview.DidntStartCard) layout.Dimensions
 	StartToast(gtx layout.Context, pane core.Pane) layout.Dimensions
+	MoveToast(gtx layout.Context, pane core.Pane) layout.Dimensions
 	SandboxTabOf(pane core.ID) *uiview.SandboxTab
 	SaveBuffers(tabs []core.Tab, wts []core.ID)
 	SbIcons() uiview.SandboxIcons
@@ -342,6 +388,8 @@ type Host interface {
 	SetFocusArea(a uiview.FocusArea)
 	SetFocusedTab(id core.ID)
 	SetHandsAt(at time.Time)
+	SeenKey(e key.Event)
+	ProgramGotKey()
 	SetKeyAnswered(k key.Name)
 	SetKeyAt(at time.Time)
 	SetKeyRepeat(on bool)
@@ -392,7 +440,7 @@ type Host interface {
 	StartWorkFrom(link string)
 	State() *core.State
 	StemTable(gtx layout.Context, f font.Font, size unit.Sp) *theme.StemTable
-	StripButton(strip string, id string) *widget.Clickable
+	StripButton(strip string, id string) *kit.ActionClick
 	TabByID(id core.ID) (core.Worktree, core.Tab, bool)
 	TerminalModeNow() theme.Mode
 	TextField(ed event.Tag, area uiview.FocusArea)
@@ -414,6 +462,7 @@ type Host interface {
 	WithNetworkShut(gtx layout.Context, v uiview.SlotView, pane core.Pane) uiview.SlotView
 	WorktreeAgent(wt core.ID) (core.Agent, bool)
 	WorktreeByID(id core.ID) (core.Worktree, bool)
+	WorktreeCPUBox(wt *core.Worktree) layout.Widget
 	WorktreeCPUMark(gtx layout.Context, ms *cpu.CpuMarkState, spaceName string, wt *core.Worktree) layout.Dimensions
 	WorktreeCPUTip(gtx layout.Context, ms *cpu.CpuMarkState, spaceName string, wt *core.Worktree, row image.Point)
 	WorktreeMenu(gtx layout.Context, sp core.Space, wt core.Worktree) []menus.MenuItem

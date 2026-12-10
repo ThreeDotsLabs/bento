@@ -119,7 +119,7 @@ func (a *applier) applyGitHubTab(cmd Command) error {
 }
 
 func (a *applier) addGitHubTab(wt *Worktree, id ID, ref string, pull bool, title string) {
-	a.addTab(wt, Tab{ID: id, Title: title}, PaneGitHub, "", "")
+	a.addTab(a.s.homeOf(wt), Tab{ID: id, Title: title}, PaneGitHub, "", "")
 	for i := range wt.Tabs {
 		if t := &wt.Tabs[i]; t.ID == id {
 			p := t.only()

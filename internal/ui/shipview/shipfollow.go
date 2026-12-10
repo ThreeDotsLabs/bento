@@ -1,8 +1,6 @@
 package shipview
 
 import (
-	"fmt"
-
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -25,6 +23,7 @@ func (u *ShipView) shipFollowConversation(gtx layout.Context, c *ShipCtx) layout
 	if c.Tab == "" {
 		st.conv.sendWords, st.conv.sendDo, _ = u.ShipOverviewPRHead()
 	}
+	st.conv.noLines = c.Tab == ""
 	return u.Area("ship:follow:conversation", func(gtx layout.Context) layout.Dimensions {
 		return st.conv.Layout(u, gtx, c.Wt, n)
 	})(gtx)
@@ -38,10 +37,9 @@ func (u *ShipView) shipFollowBox(gtx layout.Context, c *ShipCtx) layout.Dimensio
 	d, ok := u.Pulls().PRDetail(c.Wt.ID, n)
 	if !ok || d.PR.Number != n {
 		if err := u.Pulls().PRDetailError(c.Wt.ID, n); err != "" {
-			w := u.WordsOf(c.Wt.ID)
-			return u.EmptyHint(gtx, fmt.Sprintf("%s didn't answer for %s: %s", w.Site, w.Ref(n), err))
+			return u.EmptyHint(gtx, err)
 		}
-		return u.LoadingHint(gtx, "Reading "+u.WordsOf(c.Wt.ID).Ref(n)+"…")
+		return u.LoadingHint(gtx, "Reading "+u.WordsOf(c.Wt.ID).Ref(n)+"…", kit.Load{What: u.WordsOf(c.Wt.ID).Site + " is reading " + u.WordsOf(c.Wt.ID).Ref(n), Op: "load/pr"})
 	}
 	list, _ := u.Pulls().PullRequests(c.Wt.ID)
 	st := c.St

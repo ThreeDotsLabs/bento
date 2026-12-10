@@ -28,6 +28,8 @@ type CodexControlledLaunch struct {
 	Args, Overrides, AskMCP, DenyMCP                       []string
 	Resume, MustResume, HomePrepared                       bool
 	SourceConfigHome, ControlDir, Profile                  string
+	SettingsTimes                                          string `json:",omitempty"`
+	KeepControl                                            bool   `json:",omitempty"`
 }
 
 const CodexControlledEnv = "BENTO_CODEX_LAUNCH"
@@ -38,7 +40,7 @@ func (l Launch) ControlledCodexEnvironment() string {
 		HookURL: l.HookURL, ToolsURL: l.ToolsURL, MCPConfig: l.MCPConfig,
 		AskMCP: l.AskMCP, DenyMCP: l.DenyMCP, Overrides: l.CodexOverrides(),
 		HomePrepared: l.PrivateCodexHome != "", ControlDir: l.ControlDir,
-		Profile: l.Profile,
+		Profile: l.Profile, KeepControl: l.KeepControl, SettingsTimes: l.SettingsTimes,
 	}
 	if spec.HomePrepared {
 		spec.SourceConfigHome = l.SourceConfigHome
@@ -89,7 +91,7 @@ func RunControlledCodex(fsys files.FS, parent context.Context, spec CodexControl
 		if !filepath.IsAbs(source) {
 			source = filepath.Join(dir, source)
 		}
-		home, cleanup, err := PrepareCodexHome(fsys, source, nil)
+		home, cleanup, err := PrepareCodexHomeTimed(fsys, source, nil, spec.SettingsTimes)
 		if err != nil {
 			return err
 		}
@@ -139,7 +141,7 @@ func RunControlledCodex(fsys files.FS, parent context.Context, spec CodexControl
 			case <-ctx.Done():
 				return
 			case e := <-events:
-				payload, _ := json.Marshal(map[string]any{"session_id": e.SessionID, "model": map[string]string{"display_name": e.Model}, "context_window": map[string]int{"used_percentage": e.ContextUsed}})
+				payload, _ := json.Marshal(map[string]any{"session_id": e.SessionID, "model": map[string]string{"display_name": e.Model}, "effort": map[string]string{"level": e.Effort}, "context_window": map[string]int{"used_percentage": e.ContextUsed}})
 				req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.HookURL+"/"+HookStatusLine, bytes.NewReader(payload))
 				if err == nil {
 					req.Header.Set("Content-Type", "application/json")
@@ -166,7 +168,11 @@ func RunControlledCodex(fsys files.FS, parent context.Context, spec CodexControl
 	}
 	defer backend.Close()
 	controlErr := make(chan error, 1)
-	crash.Go("relaying supervised Codex's controls", func() { controlErr <- RunCodexControl(ctx, spec.HookURL, backend) })
+	control := RunCodexControl
+	if spec.KeepControl {
+		control = KeepCodexControl
+	}
+	crash.Go("relaying supervised Codex's controls", func() { controlErr <- control(ctx, spec.HookURL, backend) })
 	tuiArgs := []string{"--remote", backend.Endpoint(), "-c", codexTitleOverride, "resume", backend.Snapshot().ThreadID}
 	if spec.Profile != "" {
 		tuiArgs = append([]string{"--profile", spec.Profile}, tuiArgs...)

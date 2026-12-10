@@ -27,11 +27,11 @@ func (a *App) readVMDisk(ctx context.Context, s *sandboxStart, eng sandbox.Engin
 	var d sandbox.VMDisk
 	var err error
 	if d.Used, d.Size, err = l.Fill(ctx, a.vmName(s.sp.ID)); err != nil {
-		return d, fmt.Errorf("reading how full the VM's disk is: %w", err)
+		return d, failedThen("bento couldn't read how full the VM's disk is.", err)
 	}
 	if summary && eng != nil {
 		if d.Summary, err = eng.DiskSummary(ctx); err != nil {
-			return d, fmt.Errorf("reading what the VM's Docker holds: %w", err)
+			return d, failedThen("bento couldn't read what the VM's Docker holds.", sandboxSaidErr("docker", err))
 		}
 		d.HasSummary = true
 	}

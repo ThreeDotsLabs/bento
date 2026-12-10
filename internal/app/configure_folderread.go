@@ -34,7 +34,7 @@ func (a *App) requestFolderRead(ctx context.Context, caller concierge.Caller, t 
 	r, err := a.Worktrees.Inspect(filepath.Clean(expandPath(a.Files, typed)))
 	switch {
 	case errors.Is(err, worktree.ErrMissing):
-		return nil, errors.New(core.FolderMissing(typed))
+		return nil, errors.New(core.FolderMissing(typed) + ": nothing to read; propose_space creates it, empty, on Approve")
 	case errors.Is(err, worktree.ErrNotFolder):
 		return nil, errors.New(core.FolderIsFile(typed))
 	case err != nil:

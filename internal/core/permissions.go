@@ -281,8 +281,10 @@ func (s *State) permPane(caller ID) (ID, []PaneGrant, bool) {
 	}
 	for i := range s.Spaces {
 		for j := range s.Spaces[i].Worktrees {
-			for _, t := range s.Spaces[i].Worktrees[j].Tabs {
-				for _, p := range t.Panes {
+			for k := range s.Spaces[i].Worktrees[j].Tabs {
+				t := &s.Spaces[i].Worktrees[j].Tabs[k]
+				for j := range t.Panes {
+					p := &t.Panes[j]
 					if p.ID == caller {
 						return s.Spaces[i].ID, p.Grants, true
 					}
@@ -351,13 +353,17 @@ func (s *State) PermBook() PermBook {
 	b := PermBook{spaces: map[ID]permSpace{}, panes: map[ID]permPane{},
 		everywhere: slices.Clone(s.Settings.Permissions.Tools), before: slices.Clone(s.MCP.Rules), notes: slices.Clone(s.MCP.Notes)}
 	b.panes[CallerConcierge] = permPane{grants: slices.Clone(s.Concierge.Grants)}
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		m := sp.MCP
 		m.Rules = slices.Clone(m.Rules)
 		b.spaces[sp.ID] = permSpace{name: sp.Name, mcp: m}
-		for _, wt := range sp.Worktrees {
-			for _, t := range wt.Tabs {
-				for _, p := range t.Panes {
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
+			for i := range wt.Tabs {
+				t := &wt.Tabs[i]
+				for i := range t.Panes {
+					p := &t.Panes[i]
 					if p.Kind == PaneAgent {
 						b.panes[p.ID] = permPane{space: sp.ID, grants: slices.Clone(p.Grants)}
 					}

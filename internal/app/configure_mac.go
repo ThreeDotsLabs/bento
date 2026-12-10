@@ -52,7 +52,7 @@ func (a *App) readDraftRows(ctx context.Context, caller concierge.Caller, raw js
 			return nil, fmt.Errorf("runs is one of %s, not %q", strings.Join(concierge.RunsWords, ", "), args.Runs)
 		}
 		if !sandbox.OnThisOS(runs) {
-			return nil, errors.New(sandbox.MacOnlyWords + ": this computer runs " + sandbox.OSName() + "; use on_your_mac, docker or private_vm")
+			return nil, macSandboxOffThisOS()
 		}
 	}
 	var seen newSpaceSeen

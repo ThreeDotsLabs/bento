@@ -3,6 +3,7 @@ package ui
 import (
 	"cmp"
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -11,7 +12,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
@@ -32,7 +35,7 @@ func lookOf(n core.Notice) noticeLook {
 	switch {
 	case n.Progress != nil && n.Progress.Running, n.Kind == core.ScriptAskKind:
 		return lookBalloon
-	case hasUndo(n), n.Info && !n.Asks:
+	case hasUndo(n), n.Info && !n.Asks, n.Line != core.NoticeLineByInfo:
 		return lookLine
 	}
 	return lookSheet
@@ -40,7 +43,7 @@ func lookOf(n core.Notice) noticeLook {
 
 func undoOf(n core.Notice) int {
 	for i, a := range n.Actions {
-		if isUndo(a.Label) {
+		if isUndo(a.Label) && a.Line == "" {
 			return i
 		}
 	}
@@ -73,6 +76,22 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 	id := string(n.ID)
 	undo := undoOf(n)
 	r := asksheet.Result{ID: "notice:" + id, What: n.Title, Line: lineOf(n)}
+	r.Megaphone = u.noticeMegaphone(n)
+	if p := n.Progress; p != nil && !p.Running && !p.Started.IsZero() && n.Kind != core.PushKind {
+		r.Took = func(gtx layout.Context) layout.Dimensions { return u.noticeTotal(gtx, n, b) }
+	}
+	if rows, _ := listOf(n); len(rows) > 0 {
+		r.Rows = rows
+		r.Close = func(gtx layout.Context) layout.Dimensions { return u.noticeX(gtx, b, id) }
+	}
+	switch n.Line {
+	case core.NoticeLineFailed:
+		r.Mark = asksheet.ResultWarn
+	case core.NoticeLinePlain:
+		r.Mark = asksheet.ResultNone
+	case core.NoticeLineWaiting:
+		r.Mark = asksheet.ResultWaiting
+	}
 	if n.Kind == core.AtOnceNoticeKind {
 		r.What += "."
 	}
@@ -85,6 +104,10 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 			continue
 		}
 		next = append(next, i)
+		if a.Off != "" {
+			r.Dots = append(r.Dots, asksheet.Item{ID: a.Label, Label: a.Label, Line: a.Off, Off: true})
+			continue
+		}
 		if a.InDots {
 			r.Dots = append(r.Dots, asksheet.Item{ID: a.Label, Label: a.Label, Danger: a.Danger})
 			continue
@@ -125,6 +148,7 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 	if r.Line != "" {
 		r.LineWords = u.noticeWords(n, r.ID+":line", r.Line, cmp.Or(n.Body, r.Line), theme.FontUI, theme.TextSizeNote)
 	}
+	u.noticeLineKeys(gtx, n, b, &r)
 	guarded := b.Guarded(&u.ShipView, gtx, n)
 	dims, press := b.Line.Layout(u.MenusOf(), gtx, &r)
 	if guarded {
@@ -150,7 +174,7 @@ func (u *UI) noticeLine(gtx layout.Context, n core.Notice, b *shipview.NoticeBut
 }
 
 func (u *UI) settingsLabel(n core.Notice) string {
-	if n.Kind == core.MarkdownSmartNoticeKind {
+	if n.Kind == core.MarkdownSmartNoticeKind || n.Kind == core.LangServerNoticeKind && len(n.Actions) == 0 {
 		return "Editor Settings…"
 	}
 	if _, ok := u.noticeSpace(n); !ok {
@@ -176,11 +200,33 @@ func openLabel(n core.Notice) string {
 }
 
 func lineOf(n core.Notice) string {
+	_, words := listOf(n)
+	return strings.ReplaceAll(words, "\n", " ")
+}
+
+func listOf(n core.Notice) (rows []string, words string) {
 	body, _ := noticeFoot(n)
-	return strings.ReplaceAll(body, "\n", " ")
+	if n.BodyList <= 0 {
+		return nil, body
+	}
+	lines := strings.Split(body, "\n")
+	k := min(n.BodyList, len(lines))
+	return lines[:k], strings.Join(lines[k:], "\n")
+}
+
+func (u *UI) noticeX(gtx layout.Context, b *shipview.NoticeButtons, id string) layout.Dimensions {
+	return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.IconButton(gtx, &b.Close, "notice-close:"+id, u.icons.Close, false, 22)
+	})
 }
 
 func closeLine(n core.Notice) string {
+	if !slices.ContainsFunc(n.Actions, func(a core.NoticeAction) bool {
+		_, ok := a.Cmd.(core.ExpireParked)
+		return ok
+	}) {
+		return ""
+	}
 	if len(n.TabIDs) > 1 {
 		return "They keep running until the Undo is gone, then stop."
 	}
@@ -198,7 +244,38 @@ func (u *UI) noticeUndo(n core.Notice) {
 }
 
 func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
-	if a.Cmd == nil {
+	if a.Cmd == nil || a.Off != "" {
+		return
+	}
+	if hide, ok := a.Cmd.(core.SetNoticeHidden); ok {
+		hide.ID = n.ID
+		u.sink.Push(hide)
+		return
+	}
+	if ask, ok := a.Cmd.(core.AskUpdateRemEnvNow); ok {
+		u.AskUpdateRemEnvNow(ask.ID, n.ID)
+		return
+	}
+	if ask, ok := a.Cmd.(core.AskForceRolling); ok {
+		u.AskForceRolling(ask.Place, ask.PaneID)
+		return
+	}
+	if run, ok := a.Cmd.(core.RunKeyAction); ok {
+		u.sink.Push(core.DismissNotice{ID: n.ID})
+		u.runKeyAction(keymap.Action(run.Action))
+		return
+	}
+	if ls, ok := a.Cmd.(core.LangServerAction); ok {
+		u.sink.Push(core.DismissNotice{ID: n.ID})
+		if u.LangSrc == nil {
+			return
+		}
+		switch ls.Op {
+		case core.LangServerInstall:
+			u.LangSrc.InstallServer(ls.LangID)
+		case core.LangServerRestart:
+			u.LangSrc.RestartServer(ls.WorktreeID, ls.Path)
+		}
 		return
 	}
 	if ask, ok := a.Cmd.(core.AskForcePush); ok {
@@ -206,31 +283,43 @@ func (u *UI) noticeAction(n core.Notice, a core.NoticeAction) {
 		return
 	}
 	if ask, ok := a.Cmd.(core.AskMergeWithAgent); ok {
-		for _, sp := range u.state.Spaces {
-			for _, wt := range sp.Worktrees {
-				if wt.ID != ask.WorktreeID {
-					continue
-				}
-				f, _ := u.FreshnessOf(wt.ID)
-				ref := f.Ref
-				if ref == "" {
-					ref = "origin/main"
-				}
-				u.mergeWithAgent(sp, wt, ref, ask.Rebase)
-			}
+		if sp, wt, ok := u.spaceWorktree(ask.WorktreeID); ok {
+			f, _ := u.FreshnessOf(wt.ID)
+			u.fixConflictsSheet(sp, wt, core.UpdateRef(f), ask.Rebase, ask.Ref)
 		}
+		return
+	}
+	if show, ok := a.Cmd.(core.FocusAgent); ok && n.Told != "" && show.ID == n.Told {
+		u.RunCommand(a.Cmd)
+		return
+	}
+	if ask, ok := a.Cmd.(core.AskFixConflicts); ok {
+		u.askFixConflicts(n, ask)
 		return
 	}
 	if _, ok := a.Cmd.(core.AskRemove); ok {
 		u.sink.Push(a.Cmd)
 		return
 	}
-	if _, ok := a.Cmd.(core.SignInAgain); ok {
+	if signsIn(a.Cmd) {
 		u.RunCommand(a.Cmd)
 		return
 	}
 	u.sink.Push(core.DismissNotice{ID: n.ID})
 	u.RunCommand(a.Cmd)
+}
+
+func besideAndPrimary(n core.Notice) bool {
+	beside, other := false, false
+	for _, act := range n.Actions {
+		switch {
+		case act.Beside:
+			beside = true
+		case !act.InDots && !act.Quiet && !act.Variant && act.Off == "":
+			other = true
+		}
+	}
+	return beside && other && !n.NoNotNow
 }
 
 func (u *UI) noticeOpen(n core.Notice) {
@@ -249,27 +338,39 @@ func (u *UI) noticeOpen(n core.Notice) {
 
 func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, yes, no int) {
 	id := string(n.ID)
-	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy == "git", Fold: true}
+	a = asksheet.Ask{ID: "notice:" + id, Title: n.Title, Reason: n.Reason, By: n.ReasonBy, ReasonMono: n.ReasonBy != "", Close: true}
+	a.Megaphone = u.noticeMegaphone(n)
 	body, foot := noticeFoot(n)
 	if a.Reason == "" {
 		a.Fact = strings.TrimSpace(body + "\n" + foot)
 	}
 	switch {
 	case a.Reason != "":
-		face, size := theme.FontUI, theme.TextSize
 		if a.ReasonMono {
-			face, size = theme.FontMono, theme.TextSizeMono
+			a.Words = u.noticeSaid(n, a.ID+":reason", a.By, a.Reason)
+		} else {
+			a.Words = u.noticeWords(n, a.ID+":reason", "“"+a.Reason+"”", a.Reason, theme.FontUI, theme.TextSize)
 		}
-		shown := "“" + a.Reason + "”"
-		if a.By != "" {
-			shown += " · " + a.By
+		if more := strings.TrimSpace(body + "\n" + foot); more != "" {
+			a.Words = u.withBodyLine(a.Words, a.ID+":body", more)
 		}
-		a.Words = u.noticeWords(n, a.ID+":reason", shown, a.Reason, face, size)
 	case a.Fact != "":
 		a.Words = u.noticeWords(n, a.ID+":reason", a.Fact, a.Fact, theme.FontUI, theme.TextSize)
 	}
+	if n.Ends != "" {
+		a.Words = u.withEndsLine(a.Words, a.ID+":ends", n.Ends)
+	}
+	if !n.WasDue.IsZero() {
+		a.Words = u.withDueLine(a.Words, a.ID+":due", core.WasDueWords(n.WasDue, u.now))
+	}
+	if w, st, ok := u.state.ToldAgent(n); ok {
+		a.Words = u.withToldLine(a.Words, a.ID+":told", st, w.Told(st == core.Working))
+	}
 	for i, r := range n.Rows {
 		a.Rows = append(a.Rows, asksheet.Row{ID: "r" + itoa(i), Kind: r.Kind, KindLost: r.Lost, Value: r.Value, Mono: r.Mono})
+	}
+	if rollingKeeps(n) {
+		a.Rows = append(a.Rows, u.rollingRows(n)...)
 	}
 	if p := n.Progress; p != nil && p.Failed() {
 		for i, s := range p.Steps {
@@ -284,45 +385,87 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 		}
 	}
 	if p := n.Progress; p != nil && p.Output != "" && b.OutputShown(n) {
-		out := p.Output
+		out := noticeOutputOf(n)
 		a.Rows = append(a.Rows, asksheet.Row{ID: "output", Kind: "Output", Field: func(gtx layout.Context) layout.Dimensions {
-			return u.OutputBox(gtx, "notice-output-text:"+id, out, &b.Sel)
+			return u.OutputBox(gtx, "notice-output-text:"+id, out, &b.Out)
 		}})
 	}
 	yes, no = -1, -1
 	for i, act := range n.Actions {
 		switch {
-		case act.InDots || act.Quiet || act.Variant:
+		case act.InDots || act.Quiet || act.Variant || act.Off != "" || act.Beside:
 		case yes < 0 && !act.Plain:
 			yes = i
 		case no < 0 && act.Plain:
 			no = i
 		}
 	}
-	if yes < 0 && no >= 0 && n.Retry == nil {
+	even := false
+	if yes < 0 && no >= 0 && n.Retry == nil && n.Told == "" && n.Actions[no].Line != "" {
+		for i, act := range n.Actions {
+			if i > no && act.Plain && act.Line != "" && !act.InDots && act.Off == "" {
+				yes, even = i, true
+				break
+			}
+		}
+	}
+	if yes < 0 && no >= 0 && n.Retry == nil && n.Told == "" {
 		yes, no = no, -1
 	}
 	switch {
 	case yes >= 0:
 		act := n.Actions[yes]
-		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary}
+		a.Yes = asksheet.Button{Label: act.Label, Kind: kit.ButtonPrimary, Count: act.Count}
+		a.Lead = act.Lead
+		if even {
+			a.Yes.Kind = kit.ButtonPlain
+		}
 		if act.Danger {
 			a.Yes.Kind = kit.ButtonDanger
 		}
 	case n.Retry != nil:
 		a.Yes = asksheet.Button{Label: "Retry", Kind: kit.ButtonPrimary}
+	case n.Open != nil:
+		a.Yes = asksheet.Button{Label: openLabel(n), Kind: kit.ButtonPrimary}
 	}
-	a.No = asksheet.Button{Label: "Not Now"}
+	if !n.NoNotNow {
+		a.No = asksheet.Button{Label: "Not Now"}
+		if n.Remind != nil {
+			a.No.Label = core.NotNowLabel
+		}
+	}
 	if no >= 0 {
 		a.No = asksheet.Button{Label: n.Actions[no].Label}
+	}
+	if n.Remind != nil {
+		a.Later, a.LaterItems = remindButton()
+	}
+	if why := u.offerOff(n); why != "" && yes >= 0 {
+		a.Yes.Off = why
+		if a.Other.Label != "" {
+			a.Other.Off = why
+		}
 	}
 	for i, act := range n.Actions {
 		switch {
 		case i == yes || i == no:
+		case act.Beside && !act.InDots && a.Other.Label == "":
+			a.Other = asksheet.Button{Label: act.Label, Off: act.Off, OffUnder: act.Off != "" && act.Line != ""}
+		case act.Off != "":
+			a.Dots = append(a.Dots, asksheet.Item{ID: act.Label, Label: act.Label, Line: act.Off, Off: true})
 		case act.Variant && yes >= 0:
 			a.More = append(a.More, asksheet.Item{ID: act.Label, Label: act.Label})
 		default:
 			a.Dots = append(a.Dots, asksheet.Item{ID: act.Label, Label: act.Label, Danger: act.Danger})
+		}
+	}
+	for _, act := range n.Actions {
+		if act.Line != "" {
+			u := asksheet.Under{Label: act.Label, Line: act.Line}
+			if act.Beside {
+				u.Off = act.Off
+			}
+			a.Under = append(a.Under, u)
 		}
 	}
 	if len(a.More) > 0 {
@@ -331,7 +474,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 	if n.Retry != nil && yes >= 0 {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "retry", Label: "Retry"})
 	}
-	if n.Open != nil {
+	if n.Open != nil && (yes >= 0 || n.Retry != nil) {
 		label := n.OpenLabel
 		if label == "" {
 			label = "Open"
@@ -347,8 +490,11 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 			label = "Hide Output"
 		}
 		a.Dots = append(a.Dots, asksheet.Item{ID: "output", Label: label})
+		if noticeOutputOf(n).Open != nil {
+			a.Dots = append(a.Dots, asksheet.Item{ID: "open-output", Label: "Open Output in a Tab"})
+		}
 	}
-	if no >= 0 {
+	if no >= 0 && !n.NoNotNow && n.Actions[no].Label != "Not Now" {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "not-now", Label: "Not Now"})
 	}
 	return a, yes, no
@@ -356,6 +502,7 @@ func (u *UI) sheetOf(n core.Notice, b *shipview.NoticeButtons) (a asksheet.Ask, 
 
 func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeButtons) layout.Dimensions {
 	a, yes, no := u.sheetOf(n, b)
+	u.noticeSheetKeys(gtx, n, b, &a)
 	guarded := b.Guarded(&u.ShipView, gtx, n)
 	dims, press := b.Sheet.Layout(u.MenusOf(), gtx, &a)
 	if guarded {
@@ -369,6 +516,8 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 		case n.Retry != nil:
 			u.sink.Push(core.DismissNotice{ID: n.ID})
 			u.sink.Push(n.Retry)
+		case n.Open != nil:
+			u.noticeOpen(n)
 		}
 	case asksheet.PressNo:
 		if no >= 0 {
@@ -376,12 +525,27 @@ func (u *UI) noticeSheet(gtx layout.Context, n core.Notice, b *shipview.NoticeBu
 		} else {
 			u.noticeNotNow(n)
 		}
-	case asksheet.PressFold:
+	case asksheet.PressOther:
+		if i := besideOf(n); i >= 0 && n.Actions[i].Off == "" {
+			u.noticeAction(n, n.Actions[i])
+		}
+	case asksheet.PressClose:
 		u.noticeNotNow(n)
+	case asksheet.PressLater:
+		u.remindLater(n, press.ID)
 	case asksheet.PressMore, asksheet.PressDots:
 		u.noticeDots(n, b, press.ID)
 	}
 	return dims
+}
+
+func besideOf(n core.Notice) int {
+	for i, act := range n.Actions {
+		if act.Beside && !act.InDots {
+			return i
+		}
+	}
+	return -1
 }
 
 func (u *UI) noticeDots(n core.Notice, b *shipview.NoticeButtons, id string) {
@@ -396,6 +560,10 @@ func (u *UI) noticeDots(n core.Notice, b *shipview.NoticeButtons, id string) {
 	case "output":
 		shown := !b.OutputShown(n)
 		b.OutputOpen = &shown
+	case "open-output":
+		if open := noticeOutputOf(n).Open; open != nil {
+			u.sink.Push(*open)
+		}
 	case "settings":
 		u.noticeSettings(n)
 	default:
@@ -414,6 +582,11 @@ func (u *UI) noticeSettings(n core.Notice) {
 		u.OpenSettingsOn(uiview.PageEditor, "md-keys")
 		return
 	}
+	if n.Kind == core.LangServerNoticeKind {
+		u.sink.Push(core.DismissNotice{ID: n.ID})
+		u.OpenSettingsOn(uiview.PageEditor, "servers")
+		return
+	}
 	sp, ok := u.noticeSpace(n)
 	if !ok {
 		return
@@ -430,6 +603,17 @@ func (u *UI) noticeSettings(n core.Notice) {
 }
 
 func (u *UI) noticeNotNow(n core.Notice) {
+	if n.Kind == core.StarAskKind {
+		u.CountUse(func(c *reportpb.Usage) { c.StarAsk.Later++ })
+	}
+	if n.Kind == core.RollingNoticeKind {
+		u.closeRolling(n)
+		return
+	}
+	if n.Remind != nil {
+		u.sink.Push(core.RemindLater{Of: *n.Remind, When: core.RemindTomorrow, NoticeID: n.ID})
+		return
+	}
 	if n.Progress != nil && n.Progress.Running {
 		u.sink.Push(core.SetNoticeHidden{ID: n.ID, Hidden: true})
 		return
@@ -441,13 +625,16 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 	b := u.noticeButtons(n.ID)
 	switch lookOf(n) {
 	case lookLine:
+		if rows, _ := listOf(n); len(rows) > 0 {
+			return asksheet.ResultFrame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
+				return u.noticeLine(gtx, n, b)
+			}))
+		}
 		return asksheet.ResultFrame(&u.Kit, gtx, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 			xgtx := gtx
 			xgtx.Constraints.Min = image.Point{}
 			m := op.Record(gtx.Ops)
-			x := layout.Inset{Left: 6}.Layout(xgtx, func(gtx layout.Context) layout.Dimensions {
-				return u.TextButton(gtx, &b.Close, "notice-close:"+string(n.ID), "×")
-			})
+			x := u.noticeX(xgtx, b, string(n.ID))
 			closeCall := m.Stop()
 			lgtx := gtx
 			lgtx.Constraints.Max.X = max(gtx.Constraints.Max.X-x.Size.X, 0)
@@ -467,7 +654,7 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 			return u.noticeSheet(gtx, n, b)
 		}))
 	}
-	return u.Surface(gtx, 6, u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
+	return u.Surface(gtx, gtx.Dp(theme.RadiusWindow), u.Area("notice:"+string(n.ID), func(gtx layout.Context) layout.Dimensions {
 		return u.notice(gtx, n)
 	}))
 }
@@ -475,10 +662,19 @@ func (u *UI) noticeLookDraw(gtx layout.Context, n core.Notice) layout.Dimensions
 const shortLine = unit.Dp(48)
 
 func noticeLookWidth(gtx layout.Context, n core.Notice, own int) int {
+	if n.Kind == core.RemEnvUpdateOfferKind || n.Kind == core.HelperUpdateKind {
+		return max(own, gtx.Dp(windowview.NoticeUpdateWidth))
+	}
+	if besideAndPrimary(n) {
+		return max(own, gtx.Dp(windowview.NoticeWideWidth))
+	}
 	switch lookOf(n) {
 	case lookBalloon:
 		return own
 	case lookLine:
+		if n.BodyList > 0 {
+			return gtx.Dp(windowview.NoticeWideWidth)
+		}
 		next := len(n.Actions)
 		if undoOf(n) >= 0 {
 			next--
@@ -493,6 +689,7 @@ func noticeLookWidth(gtx layout.Context, n core.Notice, own int) int {
 func itoa(i int) string { return strconv.Itoa(i) }
 
 func (u *UI) NoticeClicks(n core.Notice, label string) []string {
+	n = u.state.NoticeAsShown(n)
 	id := "notice:" + string(n.ID)
 	switch lookOf(n) {
 	case lookLine:
@@ -516,6 +713,10 @@ func (u *UI) NoticeClicks(n core.Notice, label string) []string {
 			return []string{id + ":yes"}
 		case a.No.Label:
 			return []string{id + ":no"}
+		case a.Other.Label:
+			if label != "" {
+				return []string{id + ":other"}
+			}
 		}
 		for _, it := range a.More {
 			if it.Label == label {
@@ -527,7 +728,83 @@ func (u *UI) NoticeClicks(n core.Notice, label string) []string {
 				return []string{id + ":dots", "menu:" + it.ID}
 			}
 		}
+		for _, it := range a.LaterItems {
+			if it.Label == label {
+				return []string{id + ":later", "menu:" + it.ID}
+			}
+		}
 		return nil
 	}
 	return []string{"notice-action:" + string(n.ID) + ":" + label}
+}
+
+func (u *UI) withBodyLine(words layout.Widget, id, body string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(words),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSize, theme.TextDim, body)
+					l.MaxLines = 0
+					return u.Area(id, l.Layout)(gtx)
+				})
+			}))
+	}
+}
+
+func (u *UI) withEndsLine(words layout.Widget, id, ends string) layout.Widget {
+	line := func(gtx layout.Context) layout.Dimensions {
+		l := u.Label(theme.FontUI, theme.TextSize, theme.Batch, ends)
+		l.MaxLines = 0
+		return u.Area(id, l.Layout)(gtx)
+	}
+	if words == nil {
+		return line
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(words),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4}.Layout(gtx, line)
+			}))
+	}
+}
+
+func (u *UI) withToldLine(words layout.Widget, id string, st core.Status, line string) layout.Widget {
+	told := func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Top: 5, Right: 8}.Layout(gtx, u.DotWidget(st, false))
+				}),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUI, theme.TextSize, theme.Text, line)
+					l.MaxLines = 0
+					return u.Area(id, l.Layout)(gtx)
+				}),
+			)
+		})
+	}
+	if words == nil {
+		return told
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(words), layout.Rigid(told))
+	}
+}
+
+func signsIn(cmd core.Command) bool {
+	switch cmd.(type) {
+	case core.SignInAgain, core.SignInPlan:
+		return true
+	}
+	return false
+}
+
+func (u *UI) noticeMegaphone(n core.Notice) layout.Widget {
+	if n.Failure == nil || !n.Failure.Kind.Bentos() {
+		return nil
+	}
+	fl := *n.Failure
+	return func(gtx layout.Context) layout.Dimensions { return u.FeedbackAbout(gtx, "notice:"+string(n.ID), fl) }
 }

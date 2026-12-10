@@ -86,7 +86,7 @@ func (v *paneView) minPane(u *UI, gtx layout.Context, n core.LayoutNode, dir cor
 	return max(a, b)
 }
 
-func (v *paneView) layoutPanes(u *UI, gtx layout.Context, tab core.Tab) layout.Dimensions {
+func (v *paneView) layoutPanes(u *UI, a *tabArea, h areaHome, gtx layout.Context, tab core.Tab) layout.Dimensions {
 	active := tab.Active()
 	if v.asked == active.ID {
 		v.asked = ""
@@ -96,19 +96,22 @@ func (v *paneView) layoutPanes(u *UI, gtx layout.Context, tab core.Tab) layout.D
 	clear(v.rects)
 	v.rectsTab = tab.ID
 	if len(tab.Panes) == 1 || tab.Zoomed {
-		v.layoutLeaf(u, gtx, tab, active, image.Rectangle{Max: size})
+		v.layoutLeaf(u, a, h, gtx, tab, active, image.Rectangle{Max: size})
+		if cols, rows := u.Term.GridOf(active.ID); a == &u.main && cols > 0 && u.Sizes != nil {
+			u.Sizes.TabSized(cols, rows)
+		}
 		return layout.Dimensions{Size: size}
 	}
 	u.Term.Measure(&u.WindowView, gtx)
-	v.layoutNode(u, gtx, tab, tab.LayoutOrDefault(), nil, image.Rectangle{Max: size})
+	v.layoutNode(u, a, h, gtx, tab, tab.LayoutOrDefault(), nil, image.Rectangle{Max: size})
 	v.prune(u)
 	return layout.Dimensions{Size: size}
 }
 
-func (v *paneView) layoutNode(u *UI, gtx layout.Context, tab core.Tab, n core.LayoutNode, path []int, r image.Rectangle) {
+func (v *paneView) layoutNode(u *UI, area *tabArea, h areaHome, gtx layout.Context, tab core.Tab, n core.LayoutNode, path []int, r image.Rectangle) {
 	if n.IsLeaf() {
 		if pane, ok := tab.Pane(n.Pane); ok {
-			v.layoutLeaf(u, gtx, tab, pane, r)
+			v.layoutLeaf(u, area, h, gtx, tab, pane, r)
 		}
 		return
 	}
@@ -141,9 +144,12 @@ func (v *paneView) layoutNode(u *UI, gtx layout.Context, tab core.Tab, n core.La
 		line.Min.Y, line.Max.Y = a.Max.Y, a.Max.Y+1
 		b.Min.Y = line.Max.Y
 	}
-	v.layoutNode(u, gtx, tab, n.Kids[0], append(path[:len(path):len(path)], 0), a)
-	v.layoutNode(u, gtx, tab, n.Kids[1], append(path[:len(path):len(path)], 1), b)
+	v.layoutNode(u, area, h, gtx, tab, n.Kids[0], append(path[:len(path):len(path)], 0), a)
+	v.layoutNode(u, area, h, gtx, tab, n.Kids[1], append(path[:len(path):len(path)], 1), b)
 	kit.FillRectAt(gtx, line, theme.Border)
+	if area == &u.main && u.resizesDivider(tab.ID, path, horizontal) {
+		u.paneResizeEdge(gtx, line, horizontal)
+	}
 	d.layout(gtx, line, horizontal, "pane-divider:"+dividerKey(tab.ID, path))
 }
 
@@ -183,7 +189,7 @@ func (d *paneDivider) update(u *UI, gtx layout.Context, r image.Rectangle, horiz
 			}
 			px := int(math.Round(float64(pos - d.grab - along(r.Min))))
 			px = min(max(px, lo), hi)
-			d.ratio = min(max(float64(px)/float64(d.availPx), core.MinSplitRatio), core.MaxSplitRatio)
+			d.ratio = core.ClampSplitRatio(float64(px) / float64(d.availPx))
 			d.preview, d.moved = true, true
 		case pointer.Release, pointer.Cancel:
 			if d.dragging && d.moved && d.preview {
@@ -213,12 +219,12 @@ func (d *paneDivider) layout(gtx layout.Context, line image.Rectangle, horizonta
 	kit.Labelled(label, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} })(gtx)
 }
 
-func (v *paneView) layoutLeaf(u *UI, gtx layout.Context, tab core.Tab, pane core.Pane, r image.Rectangle) {
+func (v *paneView) layoutLeaf(u *UI, a *tabArea, h areaHome, gtx layout.Context, tab core.Tab, pane core.Pane, r image.Rectangle) {
 	if v.rects == nil {
 		v.rects = map[core.ID]image.Rectangle{}
 	}
 	v.rects[pane.ID] = r
-	if r.Min.Y == 0 && r.Max.X == v.area.X {
+	if a == &u.main && r.Min.Y == 0 && r.Max.X == v.area.X {
 		u.cornerPane = pane.ID
 	}
 	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
@@ -255,21 +261,29 @@ func (v *paneView) layoutLeaf(u *UI, gtx layout.Context, tab core.Tab, pane core
 			footH += dims.Size.Y
 			return dims
 		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			dims := u.Term.MayBeDoneBar(&u.WindowView, gtx, pane)
+			footH += dims.Size.Y
+			return dims
+		}),
 	)
 	if t := u.shells(pane.ID); t != nil {
 		footH += windowview.ExitBarHeight(gtx, t)
 	}
 	u.LayoutAsk(gtx, pane, image.Pt(r.Dx(), max(r.Dy()-footH, slotH)), slotH, uiview.PromptPane)
 	if at, ok := u.AskAtFoot(pane.ID, uiview.PromptPane); ok {
-		u.footAsks = append(u.footAsks, at.Add(r.Min).Add(image.Pt(u.mainX, u.tabsBottom)))
+		u.footAsks = append(u.footAsks, at.Add(r.Min).Add(a.paneAt))
 	}
 	u.SendBackOverTerminal(gtx, pane.ID, r.Size(), slotH)
 	if c := u.popup.info; u.InfoShownFor(pane.ID) {
 		u.layoutInfo(gtx, c, r.Size(), slotH)
 	}
+	if c := u.popup.fwd; u.ForwardsShownFor(pane.ID) {
+		u.layoutForwards(gtx, c, r.Size(), slotH)
+	}
 	if len(tab.Panes) > 1 && pane.ID == tab.Active().ID {
-		v.marked, v.markedFaint = pane.ID, u.focusArea != uiview.AreaPane
-		ink := theme.Accent
+		v.marked, v.markedFaint = pane.ID, !u.hasKeyboard(h.area)
+		ink := regionInk()
 		if v.markedFaint {
 			ink = theme.TextFaint
 		}
@@ -283,7 +297,7 @@ func (v *paneView) prune(u *UI) {
 	}
 	for key, d := range v.dividers {
 		tab, _, _ := strings.Cut(key, "/")
-		if _, _, ok := u.TabByID(core.ID(tab)); !ok && !d.dragging {
+		if _, _, ok := u.state.TabHomeOf(core.ID(tab)); !ok && !d.dragging {
 			delete(v.dividers, key)
 		}
 	}
@@ -303,7 +317,12 @@ func (u *UI) TabByID(id core.ID) (core.Worktree, core.Tab, bool) {
 }
 
 func (u *UI) PaneTookFocus(id core.ID) {
-	tab, ok := u.state.ActiveTab()
+	a := u.areaOfPane(id)
+	h, ok := a.home(u)
+	if !ok {
+		return
+	}
+	tab, ok := h.activeTab()
 	if !ok || len(tab.Panes) < 2 {
 		return
 	}
@@ -311,13 +330,13 @@ func (u *UI) PaneTookFocus(id core.ID) {
 		return
 	}
 	if tab.Active().ID == id {
-		u.pane.asked = ""
+		a.pane.asked = ""
 		return
 	}
-	if u.pane.asked == id {
+	if a.pane.asked == id {
 		return
 	}
-	u.pane.asked = id
+	a.pane.asked = id
 	u.sink.Push(core.FocusPane{PaneID: id})
 }
 
@@ -337,50 +356,78 @@ func (u *UI) PaneMenu(pane core.Pane) []menus.MenuItem {
 	if closeHint == "" {
 		closeHint = u.Hint(keymap.CloseTab)
 	}
+	splits := []menus.MenuItem{
+		{Id: "pane-split-auto", Label: "Split Pane", Hint: u.Hint(keymap.SplitPane), Of: keymap.SplitPane, Action: func() { u.SplitAlong(pane.ID) }},
+		menus.Separator(),
+		{Id: "pane-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Of: keymap.SplitRight, Action: split(core.SplitH, core.PaneShell)},
+		{Id: "pane-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Of: keymap.SplitDown, Action: split(core.SplitV, core.PaneShell)},
+	}
+	if !u.state.InTerminalWindow(pane.ID) {
+		splits = append(splits,
+			menus.MenuItem{Id: "pane-split-right-agent", Label: "Split Right with Agent", Action: split(core.SplitH, core.PaneAgent)},
+			menus.MenuItem{Id: "pane-split-down-agent", Label: "Split Down with Agent", Action: split(core.SplitV, core.PaneAgent)},
+		)
+	}
 	return []menus.MenuItem{
 		menus.Separator(),
-		{Id: "pane-split", Label: "Split", Sub: []menus.MenuItem{
-			{Id: "pane-split-right", Label: "Split Right", Hint: u.Hint(keymap.SplitRight), Of: keymap.SplitRight, Action: split(core.SplitH, core.PaneShell)},
-			{Id: "pane-split-down", Label: "Split Down", Hint: u.Hint(keymap.SplitDown), Of: keymap.SplitDown, Action: split(core.SplitV, core.PaneShell)},
-			{Id: "pane-split-right-agent", Label: "Split Right with Agent", Action: split(core.SplitH, core.PaneAgent)},
-			{Id: "pane-split-down-agent", Label: "Split Down with Agent", Action: split(core.SplitV, core.PaneAgent)},
-		}},
+		{Id: "pane-split", Label: "Split", Sub: splits},
 		{Id: "pane-zoom", Label: zoom, Hint: u.Hint(keymap.ZoomPane), Of: keymap.ZoomPane, Disabled: len(tab.Panes) < 2, Action: func() {
 			u.sink.Push(core.FocusPane{PaneID: pane.ID})
 			u.sink.Push(core.ToggleZoom{TabID: tab.ID})
 		}},
-		{Id: "pane-close", Label: "Close Pane", Hint: closeHint, Action: func() { u.sink.Push(u.ClosePaneCmd(pane.ID)) }},
+		{Id: "pane-close", Label: "Close Pane", Hint: closeHint, Of: keymap.ClosePane, Local: true, Action: func() { u.sink.Push(u.ClosePaneCmd(pane.ID)) }},
 	}
+}
+
+func (u *UI) SplitAlong(id core.ID) {
+	tab, ok := u.state.TabOfPane(id)
+	if !ok {
+		return
+	}
+	if p, ok := tab.Pane(id); !ok || !core.Splittable(p.Kind) {
+		return
+	}
+	a := &u.areaOfPane(id).pane
+	area := core.Rect{W: float64(a.area.X), H: float64(a.area.Y)}
+	u.splitPane(id, tab.SplitDirIn(area, id), core.PaneShell)
 }
 
 func (u *UI) splitPane(id core.ID, dir core.SplitDir, kind core.PaneKind) {
 	u.focusArea = uiview.AreaPane
+	if u.areaOfPane(id).window {
+		u.focusArea = uiview.AreaTerminal
+	}
 	u.sink.Push(core.SplitPane{PaneID: id, Dir: dir, Kind: kind})
 }
 
 func (u *UI) ClosePaneCmd(id core.ID) core.Command {
 	tab, ok := u.state.TabOfPane(id)
-	if !ok {
-		tab, _ = u.state.ActiveTab()
-	}
-	if len(tab.Panes) > 1 {
+	if !ok || len(tab.Panes) > 1 {
 		return core.ClosePane{PaneID: id}
 	}
 	return core.CloseTab{ID: tab.ID}
 }
 
 func (u *UI) focusPaneNow(gtx layout.Context, id core.ID) {
+	a := u.areaOfPane(id)
 	u.focusArea = uiview.AreaPane
-	u.pane.asked = id
+	if a.window {
+		u.focusArea = uiview.AreaTerminal
+	}
+	a.pane.asked = id
 	u.sink.Push(core.FocusPane{PaneID: id})
 	gtx.Execute(key.FocusCmd{Tag: &u.Term.State(id).Tag})
 }
 
 func (u *UI) paneNeighbour(tab core.Tab, dir core.Direction) (core.ID, bool) {
+	return u.paneNeighbourIn(&u.main, tab, dir)
+}
+
+func (u *UI) paneNeighbourIn(a *tabArea, tab core.Tab, dir core.Direction) (core.ID, bool) {
 	if len(tab.Panes) < 2 {
 		return "", false
 	}
-	v := &u.pane
+	v := &a.pane
 	tree := tab.LayoutOrDefault()
 	rects := map[core.ID]core.Rect{}
 	if !tab.Zoomed && v.rectsTab == tab.ID && len(v.rects) == len(tab.Panes) {

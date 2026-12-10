@@ -52,6 +52,26 @@ type shipSize struct {
 	BiggestLines int
 }
 
+func (s shipSize) readFiles() int {
+	return s.Files - s.Kinds[kindGenerated].Files - s.Kinds[kindVendored].Files
+}
+
+func shipKindOf(set review.PatternSet, p, head string, confirmed bool) shipKind {
+	pat, _ := set.Match(p)
+	if pat.Is == review.IsAlways {
+		pat, _ = set.Beneath(p)
+	}
+	switch {
+	case pat.Is == review.IsVendored:
+		return kindVendored
+	case pat.Is == review.IsGenerated, pat.Is == review.IsLock, head != "", confirmed:
+		return kindGenerated
+	case review.KindOf(p) == review.KindTest:
+		return kindTests
+	}
+	return kindHandWritten
+}
+
 func readShipSize(fsys files.FS, ctx context.Context, g git.Repo, dir string, set review.PatternSet, r *shipRead) shipSize {
 	type entry struct {
 		f    gitdiff.File
@@ -104,16 +124,7 @@ func readShipSize(fsys files.FS, ctx context.Context, g git.Repo, dir string, se
 		}
 	}
 	for p, e := range files {
-		k := kindHandWritten
-		pat, _ := set.Match(p)
-		switch {
-		case pat.Is == review.IsVendored:
-			k = kindVendored
-		case pat.Is == review.IsGenerated, pat.Is == review.IsLock, e.head != "", confirmed[p]:
-			k = kindGenerated
-		case review.KindOf(p) == review.KindTest:
-			k = kindTests
-		}
+		k := shipKindOf(set, p, e.head, confirmed[p])
 		s := size.Kinds[k]
 		s.Files++
 		s.Added += e.f.Added

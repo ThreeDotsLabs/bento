@@ -3,16 +3,17 @@ package settingsview
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"time"
 
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/filepick"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -110,24 +111,23 @@ func (u *SettingsView) choiceRow(c *widget.Clickable, id, title, note string, on
 					)
 				})
 			}
-			return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-				semantic.SelectedOp(on).Add(gtx.Ops)
-				if !card {
-					return content(gtx)
-				}
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						border := theme.Border
-						if on {
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(6))
-							border = theme.Accent
-						} else if c.Hovered() && !off {
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, gtx.Dp(6))
-						}
-						u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, gtx.Dp(6))
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					}, content)
-			}))
+			radius := 0
+			if card {
+				radius = gtx.Dp(6)
+			}
+			return u.Ringed(gtx, c, radius, func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
+					semantic.SelectedOp(on).Add(gtx.Ops)
+					if !card {
+						return content(gtx)
+					}
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							kit.ChoiceFace(gtx, gtx.Constraints.Min, on, c.Hovered() && !off)
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						}, content)
+				}))
+			})
 		})
 	})
 }
@@ -175,14 +175,22 @@ func (u *SettingsView) addSheet(gtx layout.Context) layout.Dimensions {
 	}
 	add := primary(&p.addOK, "btn:account-add-ok", "Add Account", true)
 	nextLabel := "Continue"
-	if u.addSignsIn() {
+	switch {
+	case u.addSignsIn():
 		nextLabel = "Sign In…"
+	case p.step == addStepWhat && u.addSpacePlan():
+		nextLabel = "Add Account"
 	}
 	next := primary(&p.next, "btn:account-add-continue", nextLabel, false)
 	switch p.step {
 	case addStepWhat:
+		if p.forOpencode {
+			u.ChoicesIn(gtx, p.ocProvs[:], slices.Index(core.Providers, p.ocProv), kit.ArrowChooses)
+		}
+		u.ChoicesIn(gtx, p.kinds[:], slices.Index(core.AccountKinds, p.draft.Kind), kit.ArrowChooses)
 		return u.sheetCard(gtx, "sheet:account-add", "Add Account", &p.addScroll, u.addWhatBody(), []layout.FlexChild{cancel, next})
 	case addStepWays:
+		u.ChoicesIn(gtx, p.ways[:], slices.Index(addCardWays, p.draft.Way), kit.ArrowChooses)
 		return u.sheetCard(gtx, "sheet:account-add", "Add Account · where the key comes from", &p.addScroll, u.addWaysBody(), []layout.FlexChild{back, cancel, next})
 	case addStepGateway:
 		return u.sheetCardFoot(gtx, "sheet:account-add", "Add Account · a gateway", &p.addScroll, append(u.addGatewayBody(), u.firstAccountNote()), u.spaceSaveFoot(), []layout.FlexChild{back, cancel, add})
@@ -252,7 +260,6 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 	}
 	if p.cancel.Clicked(gtx) {
 		p.sheet, p.editOn, p.editing = "", false, core.Account{}
-		u.cancelSignIn()
 		return
 	}
 	if p.save.Clicked(gtx) && p.editOn && !u.HeldInProposal() {
@@ -270,8 +277,17 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 	}
 	if p.next.Clicked(gtx) {
 		switch {
+		case p.step == addStepWhat && u.addClaudePlan():
+			u.addPlanSignIn()
+			return
 		case strings.TrimSpace(p.addName.Text()) == "":
 			p.err = "Give the account a name: it shows in the status bar and on tabs."
+		case p.step == addStepWhat && u.addSpacePlan():
+			p.draft.Way = core.WayBrowser
+			if u.AccountsSrc() != nil && !u.HeldInProposal() {
+				u.addSpaceAccount(gtx.Now)
+			}
+			return
 		case p.step == addStepWhat && p.draft.Kind == core.AccountGateway:
 			p.err, p.step = "", addStepGateway
 			if p.draft.Way == core.WayBrowser {
@@ -326,8 +342,10 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 				u.fillOpenRouter()
 			case 1:
 				p.url.SetText(liteLLMURL)
+				u.fillPreset(false)
 			default:
 				p.url.SetText("")
+				u.fillPreset(false)
 			}
 		}
 	}
@@ -357,7 +375,6 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 			p.err = err.Error()
 		} else {
 			p.err, p.sheet = "", ""
-			u.cancelSignIn()
 			if got, ok := u.State().AccountNamed("", a.Agent, a.Name); ok {
 				p.sel, p.testAllShown = got.ID, false
 			}
@@ -368,9 +385,31 @@ func (u *SettingsView) addSheetEvents(gtx layout.Context) {
 func (u *SettingsView) addSignsIn() bool {
 	p := &u.Settings.acc
 	if p.step == addStepWhat {
-		return p.draft.Agent.Name() == string(core.AgentCodex) && p.draft.Kind == core.AccountPlan
+		return p.draft.Kind == core.AccountPlan && (p.draft.Agent.Name() == string(core.AgentCodex) || u.addClaudePlan())
 	}
 	return p.step == addStepWays && p.draft.Way == core.WayBrowser
+}
+
+func (u *SettingsView) addClaudePlan() bool {
+	p := &u.Settings.acc
+	return p.draft.Agent.Name() == string(core.AgentClaude) && p.draft.Kind == core.AccountPlan && !p.forOpencode && p.forSpace == ""
+}
+
+func (u *SettingsView) addSpacePlan() bool {
+	p := &u.Settings.acc
+	return p.draft.Agent.Name() == string(core.AgentClaude) && p.draft.Kind == core.AccountPlan && !p.forOpencode && p.forSpace != ""
+}
+
+func (u *SettingsView) addPlanSignIn() {
+	p := &u.Settings.acc
+	if u.HeldInProposal() {
+		return
+	}
+	if err := u.dispatchNow(core.SignInNewPlan{Place: core.SignInThisMac, Asker: core.AskedInSettings}); err != nil {
+		p.err = err.Error()
+		return
+	}
+	p.err, p.sheet, p.adding = "", "", false
 }
 
 func (u *SettingsView) addSignIn(now time.Time) {
@@ -382,7 +421,7 @@ func (u *SettingsView) addSignIn(now time.Time) {
 		return
 	}
 	a, _ := u.addDraft()
-	if err := u.AccountsSrc().AddAccountSignIn(now, a, ""); err != nil {
+	if err := u.AccountsSrc().AddAccountSignIn(now, a); err != nil {
 		p.err = err.Error()
 		return
 	}
@@ -438,7 +477,9 @@ func (u *SettingsView) addWhatBody() []layout.FlexChild {
 			return u.Segmented(gtx, "account-agent", btns, labels, ids, on)
 		}),
 		u.addForRow(),
-		u.formRow("Name", func(gtx layout.Context) layout.Dimensions {
+	}
+	if !u.addClaudePlan() {
+		body = append(body, u.formRow("Name", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					w := min(gtx.Constraints.Max.X, gtx.Dp(220))
@@ -448,7 +489,7 @@ func (u *SettingsView) addWhatBody() []layout.FlexChild {
 				kit.Vspace(4),
 				layout.Rigid(u.detailNote("Yours to choose. It shows in the status bar and on tabs.")),
 			)
-		}),
+		}))
 	}
 	if p.forOpencode {
 		body = append(body, u.detailLabel("Its models"))
@@ -501,7 +542,7 @@ func (u *SettingsView) addWaysBody() []layout.FlexChild {
 		if w == core.WayTerminal && (p.draft.Kind != core.AccountPlan || !core.HasTerminalSignIn(p.draft.Agent)) {
 			continue
 		}
-		note := addWayNote(w, p.draft)
+		note := u.secretsKept(addWayNote(w))
 		off := w == core.WayTerminal
 		if off {
 			note = "The account " + agent + " is signed in to on this Mac: it is in the list already, as This Mac's sign-in."
@@ -514,14 +555,11 @@ func (u *SettingsView) addWaysBody() []layout.FlexChild {
 	return append(body, u.addError())
 }
 
-func addWayNote(w core.AccountWay, a core.Account) string {
+func addWayNote(w core.AccountWay) string {
 	switch w {
 	case core.WayBrowser:
 		return "bento opens the sign-in in a tab; you approve it in the browser. Added once you're signed in."
 	case core.WayPaste:
-		if a.Kind == core.AccountPlan {
-			return "From claude setup-token. Kept in your Keychain."
-		}
 		return "The key, pasted once. Kept in your Keychain."
 	case core.WayEnv:
 		return "Set when your shell logs in, in ~/.zprofile or ~/.zshenv."
@@ -536,27 +574,46 @@ func addWayNote(w core.AccountWay, a core.Account) string {
 func (u *SettingsView) addTestRow() layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		p := &u.Settings.acc
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Button(gtx, &p.addTest, "btn:account-add-test", "Test", false)
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return u.Button(gtx, &p.addTest, "btn:account-add-test", "Test", false)
+					}),
+					kit.Hspace(10),
+					layout.Flexed(1, u.draftState()),
+				)
 			}),
-			kit.Hspace(10),
-			layout.Flexed(1, u.draftState()),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				t, ok := u.draftTest()
+				if !ok {
+					return layout.Dimensions{}
+				}
+				return u.testOutputBox(gtx, "account-test:draft", "draft", t, false)
+			}),
 		)
 	})
 }
 
+func (u *SettingsView) draftTest() (core.AccountTest, bool) {
+	if u.AccountsSrc() == nil {
+		return core.AccountTest{}, false
+	}
+	id := core.ID("draft")
+	if p := &u.Settings.acc; p.editOn && p.testID != "" {
+		id = p.testID
+	}
+	t, ok := u.AccountsSrc().AccountTestOf(id)
+	if !ok || u.Settings.acc.editOn && !u.draftTestShown(t) {
+		return core.AccountTest{}, false
+	}
+	return t, true
+}
+
 func (u *SettingsView) draftState() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		if u.AccountsSrc() == nil {
-			return layout.Dimensions{}
-		}
-		id := core.ID("draft")
-		if p := &u.Settings.acc; p.editOn && p.testID != "" {
-			id = p.testID
-		}
-		t, ok := u.AccountsSrc().AccountTestOf(id)
-		if !ok || u.Settings.acc.editOn && !u.draftTestShown(t) {
+		t, ok := u.draftTest()
+		if !ok {
 			return layout.Dimensions{}
 		}
 		switch {
@@ -588,7 +645,7 @@ func (u *SettingsView) wayRows() []layout.FlexChild {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(u.Field("field:account-token", "", &p.token, hint, false)),
 				kit.Vspace(4),
-				layout.Rigid(u.detailNote(addWayNote(core.WayPaste, p.draft))),
+				layout.Rigid(u.detailNote(u.secretsKept(addWayNote(core.WayPaste)))),
 			)
 		}))
 	case core.WayEnv:
@@ -704,7 +761,13 @@ func (u *SettingsView) addGatewayBody() []layout.FlexChild {
 		u.formRow("Gateway", func(gtx layout.Context) layout.Dimensions {
 			return u.Segmented(gtx, "account-gateway", presetBtns, []string{"OpenRouter", "LiteLLM", "Another Address"}, []string{"openrouter", "litellm", "other"}, preset)
 		}),
-		u.formRow("Address", u.Field("field:account-url", "", &p.url, "https://openrouter.ai/api", false)),
+		u.formRow("Address", func(gtx layout.Context) layout.Dimensions {
+			rows := []layout.FlexChild{layout.Rigid(u.Field("field:account-url", "", &p.url, "https://openrouter.ai/api", false))}
+			if why := remoteGatewayWhy(url); why != "" {
+				rows = append(rows, kit.Vspace(4), layout.Rigid(u.Area("account-url-remote", u.detailNoteInk(why, uiview.SbAmber()))))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		}),
 		u.formRow("Key from", func(gtx layout.Context) layout.Dimensions {
 			rows := []layout.FlexChild{
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -746,209 +809,264 @@ func (u *SettingsView) addGatewayBody() []layout.FlexChild {
 func (u *SettingsView) gatewayModels() layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := &u.Settings.acc
-		names := []string{"Opus", "Sonnet", "Haiku"}
-		codex := p.draft.Agent.Name() == string(core.AgentCodex)
-		if codex {
-			names = []string{"Model"}
+		ask := core.ModelsAsk{URL: strings.TrimSpace(p.url.Text())}
+		ask.Account, ask.Token = u.addDraft()
+		if p.editOn {
+			ask.Account.ID = p.editing.ID
 		}
-		for i := range p.pick {
-			if p.pick[i].Clicked(gtx) {
-				if p.pickFor == i {
-					p.pickFor = -1
-				} else {
-					p.pickFor = i
-					p.search.SetText("")
-				}
-			}
-		}
-		var rows []layout.FlexChild
-		for i, n := range names {
-			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = gtx.Dp(58)
-							return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, n).Layout(gtx)
-						}),
-						layout.Flexed(1, u.Field("field:account-model:"+strings.ToLower(n), "", &p.models[i], "a model of the gateway", false)),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return p.pick[i].Layout(gtx, u.Area("btn:account-pick:"+strings.ToLower(n), func(gtx layout.Context) layout.Dimensions {
-								pointer.CursorPointer.Add(gtx.Ops)
-								return layout.Inset{Left: 6, Right: 2, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return uiview.SmallIcon(gtx, u.Icons().Dropdown, theme.IconChevron)
-								})
-							}))
-						}),
-					)
-				})
-			}))
-			if p.pickFor == i {
-				rows = append(rows, layout.Rigid(u.modelPicker(i)))
-			}
-		}
-		about := "bento suggests the gateway's \"latest\" Claude names, which follow new versions by themselves. Each is a pick from the gateway's list, or a name you type."
-		if codex {
-			about = "The model Codex asks the gateway for, from its list or typed."
-		}
-		rows = append(rows, kit.Vspace(2), layout.Rigid(u.detailNote(about)))
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+		return u.modelRows(gtx, &p.form, "account-model", ask, p.draft.Agent.Name() == string(core.AgentCodex), true)
 	}
 }
 
-func (u *SettingsView) modelPicker(target int) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		p := &u.Settings.acc
-		if u.AccountsSrc() == nil {
-			return layout.Dimensions{}
+func (u *SettingsView) modelRows(gtx layout.Context, f *modelForm, id string, ask core.ModelsAsk, codex, sheet bool) layout.Dimensions {
+	names := slotNames[:]
+	if codex {
+		names = []string{"Model"}
+	}
+	got := core.GatewayModels{}
+	if u.AccountsSrc() != nil && ask.URL != "" {
+		got = u.AccountsSrc().ModelsOf(ask)
+	}
+	if sheet && !got.Loading && len(got.Models) > 0 {
+		u.suggestFromList(got.Models)
+	}
+	models := append([]core.GatewayModel(nil), got.Models...)
+	sortModels(models, codex)
+	byID := make(map[string]core.GatewayModel, len(models))
+	ids := make([]string, 0, len(models))
+	for _, m := range models {
+		name := core.LongContextName(m)
+		byID[name] = m
+		ids = append(ids, name)
+	}
+	gateway := gatewayNameOf(ask.URL)
+	var rows []layout.FlexChild
+	for i, n := range names {
+		c := &f.rows[i]
+		u.modelCombo(gtx, c, ids, byID, got, codex)
+		if c.Picked || c.Typed() {
+			f.filled[i] = false
 		}
-		codex := p.draft.Agent.Name() == string(core.AgentCodex)
-		got := u.AccountsSrc().ModelsOf(strings.TrimSpace(p.url.Text()))
-		q := strings.ToLower(strings.TrimSpace(p.search.Text()))
-		models := make([]core.GatewayModel, 0, len(got.Models))
-		for _, m := range got.Models {
-			if q == "" || strings.Contains(strings.ToLower(m.ID+" "+m.Name), q) {
-				models = append(models, m)
+		rows = append(rows, layout.Rigid(u.modelRow(n, id+":"+strings.ToLower(n), c)))
+		if note := modelRowNote(strings.TrimSpace(c.Ed.Text()), byID, got, gateway); note != "" {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 64, Bottom: 4}.Layout(gtx, u.detailNoteInk(note, uiview.SbAmber()))
+			}))
+		}
+	}
+	rows = append(rows, u.moreRows(gtx, f, id, ids, byID, got, codex)...)
+	if f.again.Clicked(gtx) && u.AccountsSrc() != nil {
+		ask.Again = true
+		u.AccountsSrc().ModelsOf(ask)
+	}
+	if status := modelsStatus(got, gateway, ask.Account.Way); status != "" {
+		rows = append(rows, kit.Vspace(2), layout.Rigid(u.Area(id+"s-status", u.detailNoteInk(status, uiview.SbAmber()))))
+		if got.Err != "" && !got.NeedsKey && !got.NoList {
+			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return u.Link(gtx, &f.again, "btn:"+id+"s-again", "Ask Again")
+			}))
+		}
+	}
+	about := "Claude Code sends these when an agent asks for Fable, Opus, Sonnet or Haiku; an empty one leaves it to Claude Code. More: also in /model and bento's Model menu."
+	if codex {
+		about = "The model Codex asks the gateway for. More: also in bento's Model menu."
+	}
+	if sheet {
+		about += " Change them later on the account's page."
+	} else {
+		about += " Saved when you pick one; agents already running keep theirs until they start again."
+	}
+	rows = append(rows, kit.Vspace(2), layout.Rigid(u.detailNote(about)))
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+}
+
+func (u *SettingsView) gatewayName() string {
+	return gatewayNameOf(strings.TrimSpace(u.Settings.acc.url.Text()))
+}
+
+func gatewayNameOf(url string) string {
+	url = strings.TrimRight(url, "/")
+	switch url {
+	case openRouterURL:
+		return "OpenRouter"
+	case liteLLMURL:
+		return "LiteLLM"
+	}
+	host := strings.TrimPrefix(strings.TrimPrefix(url, "https://"), "http://")
+	if i := strings.IndexByte(host, '/'); i >= 0 {
+		host = host[:i]
+	}
+	if host == "" {
+		return "the gateway"
+	}
+	return host
+}
+
+func (u *SettingsView) modelCombo(gtx layout.Context, c *kit.Combo, ids []string, byID map[string]core.GatewayModel, got core.GatewayModels, codex bool) {
+	c.Options, c.Rows, c.OfferTyped, c.ListWidth = ids, 10, true, 480
+	c.Head = ""
+	if !codex {
+		for _, id := range c.Shown {
+			if _, listed := byID[id]; listed && !claudes(id) {
+				c.Head = notClaudesHead
+				break
 			}
 		}
-		for i := range p.sorts {
-			if p.sorts[i].Clicked(gtx) {
-				p.sortBy = i
+	}
+	c.Foot = fmt.Sprintf("%d of %d", len(c.Shown), len(ids))
+	if !got.At.IsZero() {
+		c.Foot += " · asked " + core.FormatAge(got.At, gtx.Now)
+	}
+	current := strings.TrimSpace(c.Ed.Text())
+	c.Render = func(gtx layout.Context, i int, id string, typed bool) layout.Dimensions {
+		return layout.Inset{Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			if typed {
+				return u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Use “"+id+"” as typed").Layout(gtx)
 			}
-		}
-		sortModels(models, p.sortBy, codex)
-		if len(models) > 200 {
-			models = models[:200]
-		}
-		if len(p.picks) < len(models) {
-			p.picks = make([]widget.Clickable, len(models))
-		}
-		for i, m := range models {
-			if p.picks[i].Clicked(gtx) {
-				p.models[target].SetText(core.LongContextName(m))
-				p.pickFor = -1
+			m := byID[id]
+			note, amber := modelNote(m, codex)
+			ink := theme.TextDim
+			if amber {
+				ink = uiview.SbAmber()
 			}
-		}
-		if p.typed.Clicked(gtx) && q != "" {
-			p.models[target].SetText(strings.TrimSpace(p.search.Text()))
-			p.pickFor = -1
-		}
-		asked := fmt.Sprintf("%d models", len(got.Models))
-		switch {
-		case got.Loading:
-			asked = "asking the gateway…"
-		case got.Err != "":
-			asked = got.Err
-		case !got.At.IsZero():
-			asked = "asked " + core.FormatAge(got.At, gtx.Now)
-		}
-		current := strings.TrimSpace(p.models[target].Text())
-		group := func(m core.GatewayModel) string {
-			if p.sortBy != 0 {
-				return ""
-			}
-			switch {
-			case codex && strings.HasPrefix(m.ID, "openai/"):
-				return "OpenAI"
-			case !codex && strings.Contains(m.ID, "anthropic/"):
-				return "Claude · bento's suggestion"
-			case strings.HasPrefix(m.ID, "openrouter/"):
-				return "Routers · the gateway picks the model"
-			}
-			return "All · newest first"
-		}
-		return layout.Inset{Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return u.FramedBox(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 8, Right: 10, Top: 8, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Flexed(1, u.Field("field:account-model-search", "", &p.search, fmt.Sprintf("Search %d models, or type a name", len(got.Models)), false)),
-								kit.Hspace(8),
-								layout.Rigid(u.Area("account-models-status", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, asked).Layout)),
-							)
-						})
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						btns := []*widget.Clickable{&p.sorts[0], &p.sorts[1], &p.sorts[2], &p.sorts[3]}
-						return layout.Inset{Left: 8, Right: 8, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Sort").Layout),
-								kit.Hspace(8),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return u.Segmented(gtx, "account-model-sort", btns, []string{"Suggested", "Newest", "Price", "Score"}, []string{"suggested", "newest", "price", "score"}, p.sortBy)
-								}),
-							)
-						})
-					}),
-					layout.Rigid(kit.Hline(theme.Border)),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.Y = gtx.Dp(260)
-						p.pickList.Axis = layout.Vertical
-						return u.MaterialList(gtx, &p.pickList, len(models)+1, func(gtx layout.Context, i int) layout.Dimensions {
-							if i == len(models) {
-								if q == "" {
-									return layout.Dimensions{}
-								}
-								return layout.Inset{Left: 30, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-									return u.Link(gtx, &p.typed, "btn:account-model-typed", "Use “"+strings.TrimSpace(p.search.Text())+"” as typed")
-								})
-							}
-							m := models[i]
-							head := group(m)
-							showHead := head != "" && (i == 0 || group(models[i-1]) != head)
-							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !showHead {
-										return layout.Dimensions{}
-									}
-									return layout.Inset{Left: 10, Top: 7, Bottom: 3}.Layout(gtx, u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.TextDim, head).Layout)
-								}),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return p.picks[i].Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-										return u.Area("account-model:"+m.ID, func(gtx layout.Context) layout.Dimensions {
-											return layout.Background{}.Layout(gtx,
-												func(gtx layout.Context) layout.Dimensions {
-													if p.picks[i].Hovered() {
-														kit.FillRect(gtx, gtx.Constraints.Min, theme.Selected)
-													}
-													return layout.Dimensions{Size: gtx.Constraints.Min}
-												},
-												func(gtx layout.Context) layout.Dimensions {
-													gtx.Constraints.Min.X = gtx.Constraints.Max.X
-													return layout.Inset{Left: 10, Right: 10, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-														return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-															layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-																size := image.Pt(gtx.Dp(14), gtx.Dp(14))
-																if current == m.ID || current == core.LongContextName(m) {
-																	kit.SmallIconColour(gtx, u.Icons().Tick, theme.IconInline, theme.Accent)
-																}
-																return layout.Dimensions{Size: size}
-															}),
-															kit.Hspace(6),
-															layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-																return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-																	layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-																		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-																			layout.Flexed(1, u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, m.ID).Layout),
-																			kit.Hspace(8),
-																			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, modelPrice(m)).Layout),
-																		)
-																	}),
-																	layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, modelNoteColour(m, codex), modelNote(m, codex)).Layout),
-																)
-															}),
-														)
-													})
-												})
-										})(gtx)
-									})
-								}),
-							)
-						})
-					}),
-				)
-			})
+			side := strings.TrimPrefix(strings.Trim(note+" · "+modelPrice(m), " ·"), "· ")
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					size := image.Pt(gtx.Dp(14), gtx.Dp(14))
+					if id == current {
+						kit.SmallIconColour(gtx, u.Icons().Tick, theme.IconInline, theme.Accent)
+					}
+					return layout.Dimensions{Size: size}
+				}),
+				kit.Hspace(6),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = min(gtx.Constraints.Max.X/2, gtx.Constraints.Max.X)
+					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, id)
+					l.MaxLines = 1
+					return l.Layout(gtx)
+				}),
+				kit.Hspace(8),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return layout.E.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, ink, side)
+						l.MaxLines = 1
+						return l.Layout(gtx)
+					})
+				}),
+			)
 		})
 	}
+	c.Update(gtx)
+}
+
+func (u *SettingsView) modelRow(name, id string, c *kit.Combo) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Min.X = gtx.Dp(58)
+					return u.Label(theme.FontUI, theme.TextSize, theme.TextDim, name).Layout(gtx)
+				}),
+				layout.Flexed(1, u.ComboField(strings.TrimPrefix(id, "field:"), "", c, "a model of the gateway")),
+			)
+		})
+	}
+}
+
+func (u *SettingsView) moreRows(gtx layout.Context, f *modelForm, id string, ids []string, byID map[string]core.GatewayModel, got core.GatewayModels, codex bool) []layout.FlexChild {
+	for i := range min(len(f.del), len(f.more)) {
+		if f.del[i].Clicked(gtx) {
+			f.more = append(f.more[:i:i], f.more[i+1:]...)
+			break
+		}
+	}
+	add := &f.add
+	u.modelCombo(gtx, add, ids, byID, got, codex)
+	if add.Picked {
+		f.addMore(strings.TrimSpace(add.Ed.Text()), byID)
+	}
+	for len(f.del) < len(f.more) {
+		f.del = append(f.del, widget.Clickable{})
+	}
+	var rows []layout.FlexChild
+	rows = append(rows, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = gtx.Dp(58)
+				return layout.Inset{Top: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSize, theme.TextDim, "More").Layout)
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				var items []layout.FlexChild
+				for i, m := range f.more {
+					items = append(items, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+								layout.Flexed(1, u.Area(id+"-more:"+m.ID, u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, m.ID).Layout)),
+								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+									return u.Link(gtx, &f.del[i], "btn:"+id+"-more-remove:"+m.ID, "Remove")
+								}),
+							)
+						})
+					}))
+				}
+				items = append(items, layout.Rigid(u.ComboField(id+"-more", "", add, "+ a model, offered in /model and the Model menu")))
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, items...)
+			}),
+		)
+	}))
+	return rows
+}
+
+func (f *modelForm) addMore(id string, byID map[string]core.GatewayModel) {
+	f.add.SetText("")
+	if id == "" {
+		return
+	}
+	for _, m := range f.more {
+		if m.ID == id {
+			return
+		}
+	}
+	f.more = append(f.more, core.GatewayPick{ID: id, Context: byID[id].Context})
+}
+
+func modelRowNote(name string, byID map[string]core.GatewayModel, got core.GatewayModels, gateway string) string {
+	if name == "" || len(got.Models) == 0 {
+		return ""
+	}
+	if _, ok := byID[name]; ok {
+		return ""
+	}
+	for id := range byID {
+		if strings.TrimSuffix(id, "[1m]") == strings.TrimSuffix(name, "[1m]") {
+			return ""
+		}
+	}
+	return "Not in " + gateway + "'s list: Test says if it answers."
+}
+
+func modelsStatus(got core.GatewayModels, gateway string, way core.AccountWay) string {
+	switch {
+	case got.Loading && len(got.Models) == 0:
+		return ""
+	case got.NeedsKey && !got.WithKey && way == core.WayScript:
+		return gateway + " lists its models only with the key: press Test, which runs the script."
+	case got.NeedsKey && !got.WithKey:
+		return gateway + " lists its models only with the key: give it above."
+	case got.NoList:
+		return gateway + " doesn't list its models: type a name."
+	case got.Err != "":
+		return gateway + "'s models didn't come: " + got.Err + ". A typed name still works."
+	}
+	return ""
+}
+
+func remoteGatewayWhy(url string) string {
+	if url == "" {
+		return ""
+	}
+	if _, err := remenv.CheckGatewayURL(url); err != nil {
+		return "Agents on this Mac and in its sandboxes reach it through bento; on a remote environment they can't: " + err.Error() + "."
+	}
+	return ""
 }

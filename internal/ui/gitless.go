@@ -30,7 +30,7 @@ var gitChords = map[keymap.Action]bool{
 	keymap.PRRerunFailed: true, keymap.RunWorkflow: true,
 	keymap.NewIssue: true, keymap.IssueClose: true, keymap.IssueReopen: true, keymap.IssueEdit: true,
 	keymap.AddToGit: true, keymap.KeepOnDisk: true, keymap.AddToGitignore: true, keymap.IgnoreForMe: true,
-	keymap.UpdatePull: true, keymap.UpdateRebase: true, keymap.UpdateMerge: true, keymap.PullBranch: true, keymap.FetchMain: true,
+	keymap.Update: true, keymap.PullBranch: true, keymap.MergeIntoBase: true, keymap.FetchMain: true, keymap.BringMainHere: true, keymap.UseMacMainThere: true,
 	keymap.ShipReword: true, keymap.ShipUndoCommit: true, keymap.RemoveWhenMerged: true, keymap.AddRemote: true,
 }
 

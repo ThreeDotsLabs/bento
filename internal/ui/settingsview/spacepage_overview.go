@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -43,6 +44,10 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 	} else if u.TeamAnsweredShown(sp) {
 		p.Add(4, func(gtx layout.Context) layout.Dimensions { return u.TeamAnswered(gtx, sp) }, "overview.team-answered")
 	}
+	if !d.IsDraft() {
+		p.Heading("look", "Icon", "")
+		u.iconRow(gtx, p)
+	}
 	sandboxLink := w.Click("btn:overview-sandbox")
 	if sandboxLink.Clicked(gtx) {
 		u.ShowSpacePage(sp, uiview.SpaceTabSandbox)
@@ -51,6 +56,7 @@ func (u *SettingsView) overviewPage(gtx layout.Context, p *SpacePage) {
 		return u.moreLink(gtx, sandboxLink, "btn:overview-sandbox", "Sandbox")
 	})
 	changes := presetChangesOf(p)
+	u.newWorktreesOnRow(p)
 	p.Row(uiview.SetRow{Key: "sandbox.runs-in", Label: "Runs in", Control: func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 2}.Layout(gtx, u.Area("overview:preset-line", u.Label(theme.FontUI, theme.TextSize, theme.Text, presetChangesLine(d.Sandbox().Sb, changes)).Layout))
 	}})
@@ -145,7 +151,7 @@ func (u *SettingsView) cantRunNote(gtx layout.Context, p *SpacePage, t core.Sand
 	return u.Area("overview:cant-run", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, uiview.SbAmber(), gtx.Dp(theme.Radius))
+				kit.NoticeFace(gtx, gtx.Constraints.Min, uiview.SbAmber())
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -178,8 +184,7 @@ func (u *SettingsView) overviewProblem(gtx layout.Context, sp core.Space, pr spa
 	return u.Area("overview:problem", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := gtx.Dp(theme.Radius)
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Danger, r)
+				kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Danger)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -377,3 +382,23 @@ func (u *SettingsView) whoSetWhatLinks(gtx layout.Context, p *SpacePage) layout.
 }
 
 func unknownKey(k spacefile.Unknown) string { return "unknown:" + k.Path + ":" + k.Key }
+
+func (u *SettingsView) newWorktreesOnRow(p *SpacePage) {
+	sp := p.Sp
+	if len(u.State().Settings.RemEnvs) == 0 || p.D.IsDraft() {
+		return
+	}
+	name, help := core.ThisMac, ""
+	if h, ok := u.State().RemEnv(sp.NewWorktreesOn); ok {
+		name, help = h.Name, "On "+h.Name+" agents run in Docker there; Runs in below is for This Mac."
+	}
+	p.Row(uiview.SetRow{Key: core.NewWorktreesOnKey, Label: core.NewWorktreesOnLabel, Help: help, Control: func(gtx layout.Context) layout.Dimensions {
+		m := u.Settings.Win.Sp.Menu("space-settings:new-worktrees-on")
+		m.Width, m.AtTicked = 420, true
+		return u.PopUp(gtx, "space-settings:new-worktrees-on", name, name, func() []menus.MenuItem {
+			return u.PlaceItems("new-worktrees-on", sp, sp.NewWorktreesOn, func(remEnv core.ID) {
+				u.Sink().Push(core.SetSpaceNewWorktreesOn{SpaceID: sp.ID, RemEnv: remEnv})
+			})
+		})
+	}})
+}

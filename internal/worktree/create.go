@@ -71,22 +71,47 @@ func (t Tool) Create(ctx context.Context, dir string, o CreateOptions, w CreateW
 		}
 	}
 	keepOutOfStatus(t.Files, context.WithoutCancel(ctx), r, dir, path)
-	if script := o.Settings.OnCreate; script != "" && !o.NoHooks {
-		if !o.Settings.RunScript {
-			res.NotRun = true
-		} else {
-			res.Hook = ScriptName(script)
-			if w.Hook != nil {
-				w.Hook("on-create", res.Hook)
-			}
-			if err := runScript(ctx, o.Settings, script, dir, path, o.Branch, lines); err != nil {
-				return fail(err, StopHook)
-			}
-		}
+	if err := t.onCreate(ctx, dir, path, o, w, lines, &res); err != nil {
+		return fail(err, StopHook)
 	}
 	lines.flush()
 	res.Output = lines.all.String()
 	return res
+}
+
+func (t Tool) RunOnCreate(ctx context.Context, dir, path string, o CreateOptions, w CreateWatch) CreateResult {
+	res := CreateResult{Path: path}
+	lines := &lineWriter{line: func(line string) {
+		if w.Line != nil {
+			w.Line(line)
+		}
+	}}
+	err := t.onCreate(ctx, dir, path, o, w, lines, &res)
+	lines.flush()
+	res.Output = lines.all.String()
+	if err != nil {
+		res.Err, res.Stop = err, StopHook
+		if ctx.Err() != nil {
+			res.Stop = StopCancelled
+		}
+	}
+	return res
+}
+
+func (t Tool) onCreate(ctx context.Context, dir, path string, o CreateOptions, w CreateWatch, lines *lineWriter, res *CreateResult) error {
+	script := o.Settings.OnCreate
+	if script == "" || o.NoHooks {
+		return nil
+	}
+	if !o.Settings.RunScript {
+		res.NotRun = true
+		return nil
+	}
+	res.Hook = ScriptName(script)
+	if w.Hook != nil {
+		w.Hook("on-create", res.Hook)
+	}
+	return t.runHook(ctx, "on-create", o.Settings, script, dir, path, o.Branch, lines)
 }
 
 func addArgs(o CreateOptions, path string) []string {

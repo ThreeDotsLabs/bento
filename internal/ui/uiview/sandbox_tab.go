@@ -1,9 +1,11 @@
 package uiview
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -11,19 +13,33 @@ import (
 )
 
 type SandboxTab struct {
-	Chip     widget.Clickable
-	Info     widget.Clickable
-	Settings widget.Clickable
-	Anyway   widget.Clickable
-	Retry    widget.Clickable
-	Engine   widget.Clickable
-	ShowLog  widget.Clickable
-	Cancel   widget.Clickable
-	StartNow widget.Clickable
-	LogOpen  bool
-	LogList  widget.List
-	ports    []widget.Clickable
-	Disk     DiskFix
+	SignIn                     widget.Clickable
+	Chip                       widget.Clickable
+	Info                       widget.Clickable
+	Settings                   widget.Clickable
+	Anyway                     widget.Clickable
+	AnywayKeep                 widget.Clickable
+	Retry                      widget.Clickable
+	VMRestart, VMAsIs          widget.Clickable
+	EndHelper                  widget.Clickable
+	Engine                     widget.Clickable
+	ShowLog                    widget.Clickable
+	Cancel                     widget.Clickable
+	StartNow                   widget.Clickable
+	RemEnvCancel, RemEnvTryNow widget.Clickable
+	StartCancel, MovedUndo     widget.Clickable
+	EditRetry                  widget.Clickable
+	RemEnvUpdate               widget.Clickable
+	LogOpen                    bool
+	LogList                    widget.List
+	ports                      []widget.Clickable
+	Disk                       DiskFix
+	Fixes                      []widget.Clickable
+	Ask                        widget.Clickable
+	ShowErr                    widget.Clickable
+	ErrOpen                    bool
+	GrantSince                 time.Time
+	GrantLeft                  time.Time
 }
 
 type PaneRun struct {
@@ -109,24 +125,35 @@ func BlockedTotal(pane core.Pane) int {
 }
 
 func BlockedOffer(sp core.Space, ps core.PaneSandbox) (text, allow string, open bool) {
-	var tried []string
-	for i, b := range ps.Blocked {
-		if i == 3 {
-			tried = append(tried, fmt.Sprintf("%d more", len(ps.Blocked)-3))
-			break
-		}
-		tried = append(tried, fmt.Sprintf("%s (%d×)", b.Addr, b.Count))
+	title, line, allow, open := BlockedWords("", sp, ps)
+	return JoinNonEmpty(" · ", title, line), allow, open
+}
+
+func BlockedWords(who string, sp core.Space, ps core.PaneSandbox) (title, line, allow string, open bool) {
+	if len(ps.Blocked) == 0 {
+		return "", "", "", false
 	}
-	text = "No local network turned away " + strings.Join(tried, ", ")
+	first := ps.Blocked[0]
+	title = cmp.Or(who, "An agent") + " was kept from " + first.Addr
+	var parts []string
+	if first.Asked != "" {
+		parts = append(parts, "it asked for "+first.Asked)
+	}
+	parts = append(parts, fmt.Sprintf("%d×", first.Count))
+	if more := len(ps.Blocked) - 1; more > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", more))
+	}
 	if mode := sp.Sandbox.Network; mode != core.NetNoLocal {
-		return text + " · the space is " + sandbox.NetworkName(mode) + " from this tab's next start", "", false
+		parts = append(parts, "the space is "+sandbox.NetworkName(mode)+" from this tab's next start")
+		return title, strings.Join(parts, " · "), "", false
 	}
 	for _, b := range ps.Blocked {
 		if !slices.ContainsFunc(sp.Sandbox.Except, func(e core.NetException) bool { return e.Address == b.Addr }) {
-			return text, b.Addr, true
+			return title, strings.Join(parts, " · "), b.Addr, true
 		}
 	}
-	return text + " · allowed for this space from this tab's next start", "", false
+	parts = append(parts, "allowed for this space from this tab's next start")
+	return title, strings.Join(parts, " · "), "", false
 }
 
 func SandboxStateShown(pane core.Pane) bool {

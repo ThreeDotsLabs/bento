@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"time"
 )
@@ -17,9 +18,6 @@ type UsageFrom struct {
 	Outside float64
 	Parts   []UsageSourcePart
 	Legacy  float64
-	Split   bool
-	SplitAt time.Time
-	Fresh   bool
 }
 
 func (f UsageFrom) Part(src UsageSource) float64 {
@@ -37,8 +35,6 @@ type usageSourceKey struct {
 	program AgentKind
 }
 
-var usageFromOrder = []UsageSource{UsageSourceChat, UsageSourceCowork, UsageSourceOtherApps, UsageSourceElsewhere, UsageSourceUntold}
-
 func (s *State) UsageFrom(account ID, lim UsageLimit, this UsageSplit, now time.Time) UsageFrom {
 	by := map[usageSourceKey]float64{}
 	if lim.running(now) {
@@ -50,13 +46,7 @@ func (s *State) UsageFrom(account ID, lim UsageLimit, this UsageSplit, now time.
 	}
 	s.addWaiting(by, account, lim.Key())
 	takeBefore(by, this)
-	out := usageFromOf(by)
-	split := s.AccountMeter(account).surfaces()
-	if split.of(lim) != nil {
-		out.Split, out.SplitAt = true, split.at
-		out.Fresh = now.Sub(split.at) <= UsageStaleAfter
-	}
-	return out
+	return usageFromOf(by)
 }
 
 func (s *State) UsageFromWaiting(account ID, limitKey string) UsageFrom {
@@ -86,26 +76,18 @@ func takeBefore(by map[usageSourceKey]float64, this UsageSplit) {
 			before -= t
 		}
 	}
-	for _, src := range surfaceSources {
-		take(usageSourceKey{source: src}, this.BeforeSurfaces[src])
-	}
-	for _, src := range []UsageSource{"", UsageSourceElsewhere, UsageSourceUntold} {
+	for _, src := range append([]UsageSource{"", UsageSourceElsewhere}, oldSurfaceSources...) {
 		take(usageSourceKey{source: src}, before)
-	}
-	var pool float64
-	for _, src := range surfaceSources {
-		pool += by[usageSourceKey{source: src}]
-	}
-	if before <= 0 || pool <= 0 {
-		return
-	}
-	fit := max(pool-before, 0) / pool
-	for _, src := range surfaceSources {
-		by[usageSourceKey{source: src}] *= fit
 	}
 }
 
 func usageFromOf(by map[usageSourceKey]float64) UsageFrom {
+	by = maps.Clone(by)
+	for _, src := range oldSurfaceSources {
+		k := usageSourceKey{source: src}
+		by[usageSourceKey{source: UsageSourceElsewhere}] += by[k]
+		delete(by, k)
+	}
 	var out UsageFrom
 	var terminal []UsageSourcePart
 	for k, p := range by {
@@ -129,10 +111,8 @@ func usageFromOf(by map[usageSourceKey]float64) UsageFrom {
 		return cmp.Compare(a.Program, b.Program)
 	})
 	out.Parts = terminal
-	for _, src := range usageFromOrder {
-		if p := by[usageSourceKey{source: src}]; p > 0 {
-			out.Parts = append(out.Parts, UsageSourcePart{Source: src, Percent: p})
-		}
+	if p := by[usageSourceKey{source: UsageSourceElsewhere}]; p > 0 {
+		out.Parts = append(out.Parts, UsageSourcePart{Source: UsageSourceElsewhere, Percent: p})
 	}
 	for _, p := range out.Parts {
 		out.Outside += p.Percent
@@ -143,11 +123,7 @@ func usageFromOf(by map[usageSourceKey]float64) UsageFrom {
 func UsageFromSplits(splits []UsageSplit, since time.Time) UsageFrom {
 	by := map[usageSourceKey]float64{}
 	from := UsageHourOf(since)
-	var splitAt time.Time
 	for _, sp := range splits {
-		if sp.SplitAt.After(splitAt) {
-			splitAt = sp.SplitAt
-		}
 		for _, h := range sp.Hours {
 			if !since.IsZero() && h.Hour.Before(from) {
 				continue
@@ -159,11 +135,7 @@ func UsageFromSplits(splits []UsageSplit, since time.Time) UsageFrom {
 			}
 		}
 	}
-	out := usageFromOf(by)
-	if !splitAt.IsZero() {
-		out.Split, out.SplitAt, out.Fresh = true, splitAt, true
-	}
-	return out
+	return usageFromOf(by)
 }
 
 type ReportOutsideReader struct {

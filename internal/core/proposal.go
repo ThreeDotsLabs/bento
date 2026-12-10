@@ -128,6 +128,10 @@ func (s *State) ProposalPins(c ApprovalCard) ProposalPins {
 			if !slices.ContainsFunc(p.Loose, func(l PinLine) bool { return l.Where == where && l.What == name }) {
 				p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: where, What: name})
 			}
+		case IsCommand(it):
+			p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: "your Mac", What: "runs a command as you, outside every sandbox", Why: it.Param(HandParamWhy)})
+		case it.Kind == KindRemoveRemEnvServer:
+			p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: it.Param(RemEnvParamName), What: "bento's server goes, and every agent running there ends", Why: it.Param(HandParamWhy)})
 		case it.Param(ParamReach) != "":
 			p.Loose = append(p.Loose, PinLine{Item: it.ID, Where: ReachWords(it.Param(ParamReach)), What: strings.TrimSuffix(it.Title, " (every space)"), Why: it.Param("why")})
 		case it.Kind == KindPermission:

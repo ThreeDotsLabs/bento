@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"sync/atomic"
@@ -13,11 +12,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
-func typedOpencodeInSandbox(t core.SandboxType) string {
-	if t == core.SandboxMac {
-		return "typed in a sandbox's shell, opencode runs as typed, without bento's status and tools: ⌘T › Agent with… › OpenCode runs it as bento's agent in this sandbox"
-	}
-	return "OpenCode doesn't run as bento's agent in " + t.Name() + " yet: this opencode runs as typed, without bento's status and tools"
+func typedOpencodeInSandbox(newTab string, t core.SandboxType) string {
+	return "typed in a sandbox's shell, opencode runs as typed, without bento's status and tools: " + newTab + " › Agent with… › OpenCode runs it as bento's agent in this " + t.Name()
 }
 
 const typedOpencodeGrace = 10 * time.Second
@@ -44,7 +40,7 @@ func (a *App) typedOpencode(ctx context.Context, pane core.ID, l agent.Launch, o
 	if oc.Auto {
 		l.DecidePermission = agent.OpencodeAuto(l.DecidePermission)
 	}
-	l.Instructions = a.hooks.PromptContext(pane)
+	l.Instructions = a.opencodeInstructions(pane)
 	l.Key.Env = slices.Clone(l.Key.Env)
 	start, hooks, wake := a.StartController, a.hooks, a.OnOutput
 	live := new(atomic.Bool)
@@ -86,12 +82,12 @@ func (a *App) typedOpencodeUp(ctx context.Context, pane core.ID, backend agent.C
 	if err != nil {
 		a.hooks.Grant(pane, false)
 		if !errors.Is(err, agent.ErrTypedLate) {
-			err = fmt.Errorf("OpenCode's session didn't start: %w", err)
+			err = controlledStartWords("OpenCode", err)
 		}
 		done(agent.TypedLaunch{}, err)
 		return
 	}
-	s := a.sessions[pane]
+	s := a.sessions.get(pane)
 	_, busy := a.State.AgentForPane(pane)
 	if s == nil || s.exited || busy || ctx.Err() != nil {
 		a.background(func() { _ = backend.Close() })
@@ -103,6 +99,7 @@ func (a *App) typedOpencodeUp(ctx context.Context, pane core.ID, backend agent.C
 	}
 	a.releaseCodex(s)
 	s.codex = backend
+	interruptThroughController(s)
 	s.typedOpencode = &typedOpencodeRun{live: live, at: a.now()}
 	s.titled = false
 	now := a.now()

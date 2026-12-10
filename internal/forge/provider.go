@@ -14,6 +14,7 @@ type Provider interface {
 	ParseLink(raw string) (Link, error)
 	PRURL(r Repo, number int) string
 	IssueURL(r Repo, number int) string
+	FilesURL(r Repo, ref string) string
 	HeadRef(number int) string
 	FindToken(fsys files.FS, host string) (string, TokenSource)
 	View() HostView
@@ -21,11 +22,12 @@ type Provider interface {
 }
 
 type Connection struct {
-	Host  string
-	Token string
-	OAuth bool
-	HTTP  *http.Client
-	Renew func(ctx context.Context) string
+	Host    string
+	Token   string
+	OAuth   bool
+	HTTP    *http.Client
+	Machine string
+	Renew   func(ctx context.Context) string
 }
 
 type Providers []Provider

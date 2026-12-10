@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -39,11 +40,19 @@ type ContainerEvent struct {
 }
 
 func MonitorOf(e Engine) (Monitor, bool) {
-	if u, ok := e.(interface{ Unwrap() Engine }); ok {
+	for {
+		if w, ok := e.(interface{ Monitor() (Monitor, bool) }); ok {
+			return w.Monitor()
+		}
+		if m, ok := e.(Monitor); ok {
+			return m, true
+		}
+		u, ok := e.(interface{ Unwrap() Engine })
+		if !ok {
+			return nil, false
+		}
 		e = u.Unwrap()
 	}
-	m, ok := e.(Monitor)
-	return m, ok
 }
 
 type RunningProc struct {
@@ -57,9 +66,62 @@ type ProcessLister interface {
 }
 
 func ListerOf(e Engine) (ProcessLister, bool) {
-	if u, ok := e.(interface{ Unwrap() Engine }); ok {
+	for {
+		if w, ok := e.(interface{ Lister() (ProcessLister, bool) }); ok {
+			return w.Lister()
+		}
+		if l, ok := e.(ProcessLister); ok {
+			return l, true
+		}
+		u, ok := e.(interface{ Unwrap() Engine })
+		if !ok {
+			return nil, false
+		}
 		e = u.Unwrap()
 	}
-	l, ok := e.(ProcessLister)
-	return l, ok
+}
+
+func LeftRunning(procs []RunningProc) []RunningProc {
+	listed := map[int]bool{}
+	for _, p := range procs {
+		listed[p.Pid] = true
+	}
+	first := func(of []RunningProc) (RunningProc, bool) {
+		var out RunningProc
+		found := false
+		for _, p := range of {
+			if !found || p.Started.Before(out.Started) || p.Started.Equal(out.Started) && p.Pid < out.Pid {
+				out, found = p, true
+			}
+		}
+		return out, found
+	}
+	var roots []RunningProc
+	for _, p := range procs {
+		if !listed[p.Parent] {
+			roots = append(roots, p)
+		}
+	}
+	init, ok := first(roots)
+	if !ok {
+		return nil
+	}
+	var children, agents []RunningProc
+	for _, p := range procs {
+		if p.Parent == init.Pid && p.Pid != init.Pid {
+			children = append(children, p)
+			if !strings.HasPrefix(p.Args, HelperDir+"/bento-agent forward") {
+				agents = append(agents, p)
+			}
+		}
+	}
+	program, _ := first(agents)
+	var out []RunningProc
+	for _, p := range children {
+		if p.Pid == program.Pid || strings.HasPrefix(p.Args, HelperDir+"/") {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }

@@ -8,7 +8,6 @@ import (
 	"gioui.org/io/key"
 	"gioui.org/layout"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -73,7 +72,11 @@ func (u *UI) openTreeFilter(gtx layout.Context) {
 	}
 }
 
-func (u *UI) typeIntoTree(e key.Event) {
+func (u *UI) typeIntoTree(gtx layout.Context, e key.Event) {
+	if u.typesIntoAgent() {
+		u.typeIntoAgent(agentText(e))
+		return
+	}
 	if e.Modifiers&^key.ModShift != 0 || len(e.Name) != 1 {
 		return
 	}
@@ -90,10 +93,23 @@ func (u *UI) typeIntoTree(e key.Event) {
 	if u.focusArea == uiview.AreaOverview && u.VimOn() {
 		return
 	}
+	if u.vimListHere() && (c < '0' || c > '9') {
+		return
+	}
 	if f, _, ok := u.focusedTreeFilter(); ok {
 		u.showFilesForFilter()
 		f.TypeText(string(c))
+	} else if u.pullsListKeys() {
+		u.TypeIntoSearch(gtx, string(c))
 	}
+}
+
+func (u *UI) pullsListKeys() bool {
+	if u.focusArea != uiview.AreaPulls || !u.Prs.ListShown() {
+		return false
+	}
+	_, ok := u.DockWorktree()
+	return ok
 }
 
 func (u *UI) spacesFilterWorktree() (core.ID, bool) {
@@ -189,7 +205,7 @@ func (u *UI) LayoutTreeFilter(gtx layout.Context, f *uiview.TreeFilter, id strin
 		if focused {
 			border = theme.Accent
 		}
-		return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -241,15 +257,14 @@ func (u *UI) TreeFilterFoot(gtx layout.Context, f *uiview.TreeFilter, id string)
 		return layout.Dimensions{}
 	}
 	if f.Contents.Clicked(gtx) {
-		u.CountAction(keymap.FindInFiles, analytics.Click)
-		kit.SetEditorText(&u.Find.Query, f.Query())
-		u.OpenFindInFiles()
+		u.ShareClick(keymap.FindInFiles)
+		u.OpenFindInFilesFor(f.Query())
 	}
 	return layout.Inset{Left: theme.Pad, Right: theme.Pad, Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, layout.Spacer{}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Link(gtx, &f.Contents, "tree-filter-contents:"+id, "Search contents "+u.Hint(keymap.FindInFiles))
+				return u.Link(gtx, u.For(&f.Contents, keymap.FindInFiles), "tree-filter-contents:"+id, "Search contents "+u.Hint(keymap.FindInFiles))
 			}),
 		)
 	})

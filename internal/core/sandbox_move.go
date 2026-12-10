@@ -5,9 +5,12 @@ func StrandedPanes(sp Space, next Sandbox) []Pane {
 		return nil
 	}
 	var out []Pane
-	for _, wt := range sp.Worktrees {
-		for _, t := range wt.Tabs {
-			for _, p := range t.Panes {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				if p.Kind != PaneAgent && p.Kind != PaneShell {
 					continue
 				}
@@ -15,7 +18,7 @@ func StrandedPanes(sp Space, next Sandbox) []Pane {
 					continue
 				}
 				if p.Sandbox.Type == SandboxVM && p.Sandbox.Phase == PhaseRunning && !p.Sandbox.Unsandboxed {
-					out = append(out, p)
+					out = append(out, *p)
 				}
 			}
 		}
@@ -25,14 +28,17 @@ func StrandedPanes(sp Space, next Sandbox) []Pane {
 
 func VMPanes(sp Space) []Pane {
 	var out []Pane
-	for _, wt := range sp.Worktrees {
-		for _, t := range wt.Tabs {
-			for _, p := range t.Panes {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				if p.Kind != PaneAgent && p.Kind != PaneShell {
 					continue
 				}
 				if p.Sandbox.Type == SandboxVM && p.Sandbox.Phase == PhaseRunning && !p.Sandbox.Unsandboxed {
-					out = append(out, p)
+					out = append(out, *p)
 				}
 			}
 		}

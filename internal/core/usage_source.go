@@ -5,12 +5,14 @@ type UsageSource string
 const (
 	UsageSourceBento     UsageSource = "bento"
 	UsageSourceTerminal  UsageSource = "terminal"
+	UsageSourceElsewhere UsageSource = "elsewhere"
 	UsageSourceChat      UsageSource = "chat"
 	UsageSourceCowork    UsageSource = "cowork"
 	UsageSourceOtherApps UsageSource = "other"
-	UsageSourceElsewhere UsageSource = "elsewhere"
 	UsageSourceUntold    UsageSource = "untold"
 )
+
+var oldSurfaceSources = []UsageSource{UsageSourceChat, UsageSourceCowork, UsageSourceOtherApps, UsageSourceUntold}
 
 func (src UsageSource) Outside() bool {
 	switch src {
@@ -18,28 +20,6 @@ func (src UsageSource) Outside() bool {
 		return true
 	}
 	return false
-}
-
-func (src UsageSource) Surface() bool {
-	switch src {
-	case UsageSourceChat, UsageSourceCowork, UsageSourceOtherApps:
-		return true
-	}
-	return false
-}
-
-const surfaceClaudeCode = "claude_code"
-
-func UsageSourceOfSurface(key string) (UsageSource, bool) {
-	switch key {
-	case surfaceClaudeCode, "":
-		return "", false
-	case string(UsageSourceChat):
-		return UsageSourceChat, true
-	case string(UsageSourceCowork):
-		return UsageSourceCowork, true
-	}
-	return UsageSourceOtherApps, true
 }
 
 func (sh UsageShare) Itself() bool { return sh.AgentID == "" && sh.Source == UsageSourceBento }

@@ -14,26 +14,22 @@ import (
 
 const OutsideRetry = time.Minute
 
-const OutsideFirstWait = 20 * time.Second
-
 type outsideReading struct {
-	started   bool
-	startedAt time.Time
-	waited    bool
-	runs      []*outsideRun
-	saveSaid  bool
+	started  bool
+	runs     []*outsideRun
+	saveSaid bool
 
 	mu      sync.Mutex
 	results []outsideResult
 }
 
 type outsideRun struct {
-	src             outside.Source
-	looking, looked bool
-	watcher         fswatch.Source
-	retryAt         time.Time
-	trouble         string
-	said            bool
+	src     outside.Source
+	looking bool
+	watcher fswatch.Source
+	retryAt time.Time
+	trouble string
+	said    bool
 }
 
 type outsideResult struct {
@@ -49,7 +45,7 @@ func (a *App) tickOutside(now time.Time) {
 		if len(a.OutsideReaders) == 0 {
 			return
 		}
-		o.started, o.startedAt = true, now
+		o.started = true
 		for _, src := range a.OutsideReaders {
 			o.runs = append(o.runs, &outsideRun{src: src})
 		}
@@ -61,22 +57,6 @@ func (a *App) tickOutside(now time.Time) {
 		}
 	}
 	a.drainOutside(now)
-	if !o.waited && (!now.Before(o.startedAt.Add(OutsideFirstWait)) || !o.firstLookPending()) {
-		o.waited = true
-	}
-}
-
-func (a *App) usageWaitsForOutside() bool {
-	return a.outside.started && !a.outside.waited
-}
-
-func (o *outsideReading) firstLookPending() bool {
-	for _, run := range o.runs {
-		if !run.looked {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *App) outsideWake() (time.Time, bool) {
@@ -84,11 +64,6 @@ func (a *App) outsideWake() (time.Time, bool) {
 	for _, run := range a.outside.runs {
 		if !run.looking && run.watcher == nil && !run.retryAt.IsZero() && (t.IsZero() || run.retryAt.Before(t)) {
 			t = run.retryAt
-		}
-	}
-	if a.usageWaitsForOutside() {
-		if end := a.outside.startedAt.Add(OutsideFirstWait); t.IsZero() || end.Before(t) {
-			t = end
 		}
 	}
 	return t, !t.IsZero()
@@ -165,7 +140,7 @@ func (a *App) drainOutside(now time.Time) {
 		if !r.look {
 			continue
 		}
-		run.looking, run.looked = false, true
+		run.looking = false
 		if r.watcher == nil {
 			run.retryAt = now.Add(OutsideRetry)
 			continue

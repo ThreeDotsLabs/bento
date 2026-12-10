@@ -126,8 +126,10 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 	glyph, ink := u.Icons().CheckOK, theme.PROpen
 	mark := kit.CmpOr(string(it.Result), "pending")
 	text, target, after := shipOutcomeWords(c, p, it)
+	var live core.RowProgress
+	running := false
 	if it.Result == core.ResultRunning {
-		if live, ok := u.State().RowNow(c.Card, it); ok {
+		if live, running = u.State().RowNow(c.Card, it); running {
 			after = LiveWords(live)
 			if !live.Started.IsZero() {
 				after = strings.TrimPrefix(after+" · "+uiview.StepTime(max(gtx.Now.Sub(live.Started), 0)), " · ")
@@ -224,6 +226,9 @@ func (u *ShipView) shipOutcomeRow(gtx layout.Context, c *ShipCtx, p shipPRNow, n
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, box.checkRows(u, gtx, prCheckList, d.Checks)...)
 			}
 		}
+	}
+	if running && under == nil && u.RowLineShows(gtx, live) {
+		under = func(gtx layout.Context) layout.Dimensions { return u.RowLineUnder(gtx, c.Card, it, live, 0) }
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {

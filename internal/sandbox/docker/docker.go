@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/moby/buildkit/session"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/build"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
@@ -29,6 +30,7 @@ import (
 type Client struct {
 	c        *client.Client
 	endpoint string
+	selinux  selinuxCache
 }
 
 var _ sandbox.Engine = (*Client)(nil)
@@ -99,22 +101,10 @@ func Spec(p sandbox.Plan, size sandbox.TermSize) (*container.Config, *container.
 	default:
 		hc.NetworkMode = "bridge"
 	}
-	if len(p.Ports) > 0 {
-		cfg.ExposedPorts = network.PortSet{}
-		hc.PortBindings = network.PortMap{}
-		local := netip.MustParseAddr("127.0.0.1")
-		for _, pm := range p.Ports {
-			port := network.MustParsePort(strconv.Itoa(pm.Port) + "/tcp")
-			cfg.ExposedPorts[port] = struct{}{}
-			host := ""
-			if pm.HostPort > 0 {
-				host = strconv.Itoa(pm.HostPort)
-			}
-			hc.PortBindings[port] = []network.PortBinding{{HostIP: local, HostPort: host}}
-		}
-	}
 	return cfg, hc, &network.NetworkingConfig{}
 }
+
+const WritableTmpfsBytes = 256 << 20
 
 func Mounts(ms []sandbox.Mount) []mount.Mount {
 	out := make([]mount.Mount, 0, len(ms))
@@ -125,7 +115,11 @@ func Mounts(ms []sandbox.Mount) []mount.Mount {
 		case sandbox.Volume:
 			out = append(out, mount.Mount{Type: mount.TypeVolume, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 		case sandbox.Tmpfs:
-			out = append(out, mount.Mount{Type: mount.TypeTmpfs, Target: m.Target, ReadOnly: m.ReadOnly, TmpfsOptions: &mount.TmpfsOptions{SizeBytes: 1 << 20}})
+			opts := &mount.TmpfsOptions{SizeBytes: 1 << 20}
+			if !m.ReadOnly {
+				opts = &mount.TmpfsOptions{SizeBytes: WritableTmpfsBytes, Mode: os.ModeSticky | 0o777}
+			}
+			out = append(out, mount.Mount{Type: mount.TypeTmpfs, Target: m.Target, ReadOnly: m.ReadOnly, TmpfsOptions: opts})
 		}
 	}
 	return out
@@ -170,7 +164,7 @@ func (d *Client) Build(ctx context.Context, b sandbox.BuildRequest, progress fun
 		SessionID: sess.ID(),
 	})
 	if err != nil {
-		return fmt.Errorf("building %s: %w", b.Tag, err)
+		return err
 	}
 	defer res.Body.Close()
 	if err := readStream(res.Body, progress); err != nil {
@@ -187,7 +181,7 @@ func (d *Client) Build(ctx context.Context, b sandbox.BuildRequest, progress fun
 func (d *Client) buildSession(ctx context.Context, tag string) (*session.Session, <-chan error, error) {
 	sess, err := session.NewSession(ctx, tag)
 	if err != nil {
-		return nil, nil, fmt.Errorf("building %s: opening a BuildKit session: %w", tag, err)
+		return nil, nil, fmt.Errorf("opening a BuildKit session: %w", err)
 	}
 	dial := func(ctx context.Context, proto string, meta map[string][]string) (net.Conn, error) {
 		return d.c.DialHijack(ctx, "/session", proto, meta)
@@ -208,7 +202,7 @@ func (d *Client) Pull(ctx context.Context, ref, platform string, progress func(s
 	}
 	res, err := d.c.ImagePull(ctx, ref, opts)
 	if err != nil {
-		return fmt.Errorf("pulling %s: %w", ref, err)
+		return err
 	}
 	defer res.Close()
 	return readStream(res, progress)
@@ -238,7 +232,7 @@ func readStream(r io.Reader, progress func(string)) error {
 			continue
 		}
 		if m.Error != "" {
-			return errors.New(bk.explain(strings.TrimSpace(m.Error)))
+			return engineSaid{text: bk.explain(strings.TrimSpace(m.Error))}
 		}
 		if m.ID == buildkitTrace {
 			var raw []byte
@@ -285,7 +279,7 @@ func (d *Client) HasVolume(ctx context.Context, name string) (bool, error) {
 }
 
 func (d *Client) holder(ctx context.Context, volume, image string, readOnly bool) (string, error) {
-	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+	created, err := d.create(ctx, client.ContainerCreateOptions{
 		Config: &container.Config{Image: image, User: "0:0", Entrypoint: []string{"/bin/true"}, Labels: map[string]string{sandbox.LabelManaged: "true"}},
 		HostConfig: &container.HostConfig{Mounts: Mounts([]sandbox.Mount{
 			{Kind: sandbox.Volume, Source: volume, Target: "/" + sandbox.VolumeArchiveDir, ReadOnly: readOnly},
@@ -345,7 +339,7 @@ func (d *Client) RunDetached(ctx context.Context, r sandbox.OneShot) (string, er
 	if r.Network != "" {
 		hc.NetworkMode = container.NetworkMode(r.Network)
 	}
-	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+	created, err := d.create(ctx, client.ContainerCreateOptions{
 		Config:     &container.Config{Image: r.Image, User: r.User, Entrypoint: r.Entrypoint, Cmd: r.Cmd, Env: r.Env, Labels: r.Labels},
 		HostConfig: hc, Platform: platformOf(r.Platform),
 	})
@@ -366,7 +360,7 @@ func (d *Client) RunOnce(ctx context.Context, r sandbox.OneShot) (int, string, e
 		hc.NetworkMode = container.NetworkMode(r.Network)
 	}
 	endCreate := sandbox.Step(ctx, "create")
-	created, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{
+	created, err := d.create(ctx, client.ContainerCreateOptions{
 		Config:     &container.Config{Image: r.Image, User: r.User, Entrypoint: r.Entrypoint, Cmd: r.Cmd, Env: r.Env, Labels: r.Labels, Tty: true},
 		HostConfig: hc, Platform: platformOf(r.Platform),
 	})
@@ -437,7 +431,7 @@ func OwnMemory(usage uint64, stats map[string]uint64) int64 {
 
 func (d *Client) Create(ctx context.Context, name string, p sandbox.Plan, size sandbox.TermSize) (string, error) {
 	cfg, hc, nc := Spec(p, size)
-	res, err := d.c.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: hc, NetworkingConfig: nc})
+	res, err := d.create(ctx, client.ContainerCreateOptions{Name: name, Config: cfg, HostConfig: hc, NetworkingConfig: nc})
 	if err != nil {
 		return "", err
 	}
@@ -451,6 +445,9 @@ func (d *Client) Start(ctx context.Context, id string) error {
 
 func (d *Client) Inspect(ctx context.Context, id string) (sandbox.ContainerState, error) {
 	res, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if isNotFound(err) {
+		return sandbox.ContainerState{}, fmt.Errorf("%w: %w", sandbox.ErrNoContainer, err)
+	}
 	if err != nil {
 		return sandbox.ContainerState{}, err
 	}
@@ -470,6 +467,29 @@ func (d *Client) Inspect(ctx context.Context, id string) (sandbox.ContainerState
 				}
 			}
 		}
+	}
+	return out, nil
+}
+
+func (d *Client) Mounts(ctx context.Context, id string) ([]sandbox.Mount, error) {
+	res, err := d.c.ContainerInspect(ctx, id, client.ContainerInspectOptions{})
+	if err != nil {
+		return nil, err
+	}
+	var out []sandbox.Mount
+	for _, m := range res.Container.Mounts {
+		kind := sandbox.Volume
+		switch m.Type {
+		case mount.TypeBind:
+			kind = sandbox.Bind
+		case mount.TypeTmpfs:
+			kind = sandbox.Tmpfs
+		}
+		src := m.Source
+		if kind == sandbox.Volume {
+			src = m.Name
+		}
+		out = append(out, sandbox.Mount{Kind: kind, Source: src, Target: m.Destination, ReadOnly: !m.RW})
 	}
 	return out, nil
 }
@@ -554,6 +574,39 @@ func (d *Client) ExecStream(ctx context.Context, id, user string, cmd []string, 
 	return res.ExitCode, nil
 }
 
+func (d *Client) ExecPipe(ctx context.Context, id, user string, cmd []string) (io.ReadWriteCloser, error) {
+	ex, err := d.c.ExecCreate(ctx, id, client.ExecCreateOptions{User: user, Cmd: cmd, AttachStdin: true, AttachStdout: true})
+	if err != nil {
+		return nil, err
+	}
+	at, err := d.c.ExecAttach(context.WithoutCancel(ctx), ex.ID, client.ExecAttachOptions{})
+	if err != nil {
+		return nil, err
+	}
+	pr, pw := io.Pipe()
+	crash.Go("a forward's tunnel into the sandbox", func() {
+		_, err := stdcopy.StdCopy(pw, io.Discard, at.Reader)
+		_ = pw.CloseWithError(err)
+	})
+	return &execPipe{conn: at.Conn, closeWrite: at.CloseWrite, out: pr}, nil
+}
+
+type execPipe struct {
+	conn       net.Conn
+	closeWrite func() error
+	out        *io.PipeReader
+}
+
+func (p *execPipe) Read(b []byte) (int, error)  { return p.out.Read(b) }
+func (p *execPipe) Write(b []byte) (int, error) { return p.conn.Write(b) }
+
+func (p *execPipe) CloseWrite() error { return p.closeWrite() }
+
+func (p *execPipe) Close() error {
+	_ = p.out.Close()
+	return p.conn.Close()
+}
+
 func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Writer, sizes <-chan sandbox.TermSize) (int, error) {
 	d, err := Dial(endpoint)
 	if err != nil {
@@ -572,13 +625,13 @@ func Bridge(ctx context.Context, endpoint, id string, in io.Reader, out io.Write
 	}
 	if st.Container.State == nil || !st.Container.State.Running {
 		if _, err := d.c.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-			return 1, fmt.Errorf("starting the sandbox: %w", err)
+			return 1, startFailed{text: "The sandbox's container didn't start." + Hint(err) + " " + Said(err), err: err}
 		}
 	}
 	crash.Go("attaching to the sandbox", func() {
-		for s := range sizes {
+		followSizes(sizes, func(s sandbox.TermSize) {
 			_, _ = d.c.ContainerResize(ctx, id, client.ContainerResizeOptions{Height: uint(s.Rows), Width: uint(s.Cols)})
-		}
+		})
 	})
 	crash.Go("attaching to the sandbox", func() { _, _ = io.Copy(at.Conn, in) })
 	copied := make(chan struct{})
@@ -742,4 +795,36 @@ func (d *Client) RemoveVolume(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+func followSizes(sizes <-chan sandbox.TermSize, resize func(sandbox.TermSize)) {
+	for s := range sizes {
+		for newer := true; newer; {
+			select {
+			case n, ok := <-sizes:
+				if !ok {
+					resize(s)
+					return
+				}
+				s = n
+			default:
+				newer = false
+			}
+		}
+		resize(s)
+	}
+}
+
+func Hint(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "error while creating mount source path '/host_mnt/"):
+		return " Docker Desktop doesn't share that folder: add it in Docker Desktop › Settings › Resources › File sharing, then Try Again."
+	case strings.Contains(msg, "bind source path does not exist: "):
+		return " A folder the sandbox mounts isn't on this Mac any more."
+	}
+	return ""
 }

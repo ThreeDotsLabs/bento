@@ -93,11 +93,14 @@ func ParseTypedOpencode(args []string) (t TypedOpencode, ok bool) {
 	return t, true
 }
 
-func OpencodeAuto(decide func(context.Context, Event, json.RawMessage) (PermissionAnswer, bool)) func(context.Context, Event, json.RawMessage) (PermissionAnswer, bool) {
-	return func(ctx context.Context, ev Event, input json.RawMessage) (PermissionAnswer, bool) {
+func OpencodeAuto(decide func(context.Context, Event, json.RawMessage, bool) (PermissionAnswer, bool)) func(context.Context, Event, json.RawMessage, bool) (PermissionAnswer, bool) {
+	return func(ctx context.Context, ev Event, input json.RawMessage, mayWait bool) (PermissionAnswer, bool) {
 		if decide != nil {
-			if answer, ok := decide(ctx, ev, input); ok {
+			if answer, ok := decide(ctx, ev, input, mayWait); ok {
 				return answer, true
+			}
+			if _, _, mcpTool := SplitMCPTool(ev.ToolName); mcpTool && !mayWait {
+				return PermissionAnswer{}, false
 			}
 		}
 		return PermissionAnswer{Allow: true}, true

@@ -71,8 +71,10 @@ func Order(types []core.SandboxType, steps []Step) []Run {
 type Result struct {
 	Value    float64 `json:"value"`
 	Skipped  string  `json:"skipped,omitempty"`
+	Failed   string  `json:"failed,omitempty"`
 	Check    float64 `json:"check,omitempty"`
 	Programs int     `json:"programs,omitempty"`
+	Output   string  `json:"output,omitempty"`
 }
 
 type Sample struct {
@@ -91,17 +93,17 @@ func Summarize(samples []Sample) []Summary {
 	rest := map[key][]float64{}
 	checks := map[key][]float64{}
 	programs := map[key]int{}
-	skipped := map[key]string{}
+	gone := map[key]Result{}
 	var order []key
 	for _, s := range samples {
 		k := key{s.Step, s.Type}
 		if _, ok := firsts[k]; !ok {
-			if _, ok := skipped[k]; !ok {
+			if _, ok := gone[k]; !ok {
 				order = append(order, k)
 			}
 		}
-		if s.Skipped != "" {
-			skipped[k] = s.Skipped
+		if s.Skipped != "" || s.Failed != "" {
+			gone[k] = s.Result
 			continue
 		}
 		programs[k] = max(programs[k], s.Programs)
@@ -114,9 +116,9 @@ func Summarize(samples []Sample) []Summary {
 	}
 	var out []Summary
 	for _, k := range order {
-		sum := Summary{Step: string(k.s), Type: k.t, First: firsts[k], Median: median(rest[k]), Skipped: skipped[k],
+		sum := Summary{Step: string(k.s), Type: k.t, First: firsts[k], Median: median(rest[k]), Skipped: gone[k].Skipped, Failed: gone[k].Failed, Output: gone[k].Output,
 			Check: median(checks[k]), Programs: programs[k], Spread: spread(rest[k])}
-		if sum.Median == 0 && sum.Skipped == "" {
+		if sum.Median == 0 && sum.Ran() {
 			sum.Median = sum.First
 		}
 		out = append(out, sum)

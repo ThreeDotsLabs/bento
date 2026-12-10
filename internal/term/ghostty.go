@@ -35,9 +35,7 @@ type Ghostty struct {
 	mev                  *gh.MouseEvent
 	msize                gh.MouseEncoderSize
 	motionCol, motionRow int
-	style                gh.RenderCellStyle
-	buf                  []byte
-	afterWide            bool
+	cells                gh.RowReader
 	pending              []byte
 	cols, rows           int
 	busy                 bool
@@ -346,6 +344,9 @@ func (g *Ghostty) Modes() Modes {
 	if on, err := g.t.Mode(gh.ModeSGRMouse); err == nil && on {
 		m.MouseSGR = true
 	}
+	if on, err := g.t.Mode(gh.ModeBracketedPaste); err == nil && on {
+		m.BracketedPaste = true
+	}
 	return m
 }
 
@@ -593,12 +594,7 @@ func (g *Ghostty) Snapshot() Snapshot {
 		for i := range g.cols {
 			cells[base+i] = Cell{}
 		}
-		col := 0
-		g.afterWide = false
-		for g.rc.Next() && col < g.cols {
-			g.convertCell(g.rc, &cells[base+col])
-			col++
-		}
+		g.readRow(g.rc, cells[base:base+g.cols])
 		if !allHashes {
 			hashes[row] = HashRow(cells[base : base+g.cols])
 		}
@@ -660,10 +656,7 @@ func (g *Ghostty) readBelow(snap *Snapshot) {
 	if err := g.belowRows.Cells(g.belowCells); err != nil {
 		return
 	}
-	g.afterWide = false
-	for col := 0; g.belowCells.Next() && col < g.cols; col++ {
-		g.convertCell(g.belowCells, &cells[col])
-	}
+	g.readRow(g.belowCells, cells)
 	g.spareBelow = snap.Below
 	snap.Below, snap.BelowHash = cells, HashRow(cells)
 }
@@ -676,49 +669,38 @@ func (g *Ghostty) readCursor(snap *Snapshot) {
 	}
 }
 
-func (g *Ghostty) convertCell(rc *gh.RenderStateRowCells, cell *Cell) {
-	b, err := rc.AppendGraphemes(g.buf[:0])
-	if cap(b) > cap(g.buf) {
-		g.buf = b[:0]
+func (g *Ghostty) readRow(rc *gh.RenderStateRowCells, cells []Cell) {
+	g.cells.Read(rc, len(cells), g.hasSelection)
+	for i, c := range g.cells.Cells {
+		fillCell(c, &cells[i])
 	}
-	afterWide := g.afterWide
-	g.afterWide = false
+}
+
+func fillCell(c gh.RowCell, cell *Cell) {
 	switch {
-	case err != nil || len(b) == 0:
-		if !afterWide {
-			break
-		}
-		if raw, err := rc.Raw(); err == nil {
-			if w, err := raw.Wide(); err == nil && w == gh.CellWideSpacerTail {
-				cell.Continuation = true
-			}
-		}
-	case len(b) == 1 && b[0] < 0x80:
-		cell.Text = asciiText[b[0]]
+	case len(c.Text) == 0:
+		cell.Continuation = c.SpacerTail
+	case len(c.Text) == 1 && c.Text[0] < 0x80:
+		cell.Text = asciiText[c.Text[0]]
 	default:
-		cell.Text = string(b)
-		g.afterWide = true
+		cell.Text = string(c.Text)
 	}
-	if g.hasSelection {
-		if sel, err := rc.Selected(); err == nil && sel {
-			cell.Selected = true
-		}
-	}
-	if err := rc.StyleInto(&g.style); err != nil {
+	cell.Selected = c.Selected
+	if !c.StyleOK {
 		return
 	}
-	if g.style.HasForeground {
-		cell.FG = rgb(g.style.Foreground)
+	if c.Style.HasForeground {
+		cell.FG = rgb(c.Style.Foreground)
 	}
-	if g.style.HasBackground {
-		cell.BG = rgb(g.style.Background)
+	if c.Style.HasBackground {
+		cell.BG = rgb(c.Style.Background)
 	}
-	if g.style.HasStyling {
-		cell.Bold = g.style.Bold
-		cell.Faint = g.style.Faint
-		cell.Italic = g.style.Italic
-		cell.Underline = g.style.Underline
-		cell.Inverse = g.style.Inverse
+	if c.Style.HasStyling {
+		cell.Bold = c.Style.Bold
+		cell.Faint = c.Style.Faint
+		cell.Italic = c.Style.Italic
+		cell.Underline = c.Style.Underline
+		cell.Inverse = c.Style.Inverse
 	}
 }
 
@@ -850,46 +832,59 @@ func mapKey(name key.Name) (gh.Key, rune) {
 }
 
 func (g *Ghostty) Close() error {
-	for _, e := range []*gh.SelectionGestureEvent{g.press, g.drag, g.release} {
-		if e != nil {
-			e.Close()
+	for _, e := range []**gh.SelectionGestureEvent{&g.press, &g.drag, &g.release} {
+		if *e != nil {
+			(*e).Close()
+			*e = nil
 		}
 	}
-	if g.gesture != nil && g.t != nil {
+	if g.gesture != nil {
 		g.gesture.Close(g.t)
+		g.gesture = nil
 	}
 	if g.ev != nil {
 		g.ev.Close()
+		g.ev = nil
 	}
 	if g.mev != nil {
 		g.mev.Close()
+		g.mev = nil
 	}
 	if g.menc != nil {
 		g.menc.Close()
+		g.menc = nil
 	}
 	if g.enc != nil {
 		g.enc.Close()
+		g.enc = nil
 	}
 	if g.belowCells != nil {
 		g.belowCells.Close()
+		g.belowCells = nil
 	}
 	if g.belowRows != nil {
 		g.belowRows.Close()
+		g.belowRows = nil
 	}
 	if g.below != nil {
 		g.below.Close()
+		g.below = nil
 	}
 	if g.rc != nil {
 		g.rc.Close()
+		g.rc = nil
 	}
 	if g.ri != nil {
 		g.ri.Close()
+		g.ri = nil
 	}
 	if g.rs != nil {
 		g.rs.Close()
+		g.rs = nil
 	}
 	if g.t != nil {
 		g.t.Close()
+		g.t = nil
 	}
 	return nil
 }

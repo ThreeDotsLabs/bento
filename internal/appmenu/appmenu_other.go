@@ -8,6 +8,8 @@ func addRestart() {}
 
 func addQuit() {}
 
+func addQuitAndEnd(string) {}
+
 func addRebuild(withBuild bool) {}
 
 func addAppearance([]string) {}
@@ -27,3 +29,15 @@ func addNewSpace() {}
 func addSetUp() {}
 
 func setSetUp(string) {}
+
+func addKeyboardShortcuts() {}
+
+func addShareFeedback() {}
+
+func setShareFeedback(string) {}
+
+func addStar() {}
+
+func addSecure() {}
+
+func setSecure(bool, bool, string) {}

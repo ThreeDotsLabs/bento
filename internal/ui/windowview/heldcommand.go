@@ -44,7 +44,7 @@ func heldAsk(space, command, why string) asksheet.Ask {
 
 func heldOnceItems(st *heldState, space string) []menus.MenuItem {
 	return []menus.MenuItem{{Id: "held-always", Label: "Always Allow in " + space, Caution: true,
-		Line:   "Every agent tab in " + space + " runs this exact text as you, on your Mac, until you take it back in Settings › " + space + " › Runs on your Mac. A changed text asks again.",
+		Line:   "Every agent tab in " + space + " runs this exact text as you, on your Mac, until you revoke it in Settings › " + space + " › Runs on your Mac. A changed text asks again.",
 		Action: func() { st.picked, st.hasPicked = core.RunAlways, true }}}
 }
 
@@ -72,14 +72,19 @@ func (u *WindowView) plainSplit(gtx layout.Context, main, arrow *widget.Clickabl
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
 							if held, over := u.Held(c, hid), c.Hovered(); held || over {
-								r := kit.ButtonRadius(gtx)
+								r := kit.ControlCorner(gtx, gtx.Constraints.Min.Y)
 								rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}}
 								if left {
 									rr.NW, rr.SW = r, r
 								} else {
 									rr.NE, rr.SE = r, r
 								}
-								paint.FillShape(gtx.Ops, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over), rr.Op(gtx.Ops))
+								veil := theme.Text
+								veil.A = 0x0a
+								if held {
+									veil.A = 0x14
+								}
+								paint.FillShape(gtx.Ops, veil, rr.Op(gtx.Ops))
 							}
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
@@ -92,7 +97,7 @@ func (u *WindowView) plainSplit(gtx layout.Context, main, arrow *widget.Clickabl
 	in := kit.ButtonInset(kit.ButtonRegular)
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, kit.ButtonRadius(gtx), 1, theme.BorderLight)
+			kit.PlainFace(gtx, gtx.Constraints.Min, false, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

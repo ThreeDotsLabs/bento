@@ -8,6 +8,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -60,7 +61,7 @@ func (u *UI) layoutScratchPicker(gtx layout.Context) {
 		u.popup = popupState{}
 		u.sink.Push(core.NewScratch{Ext: ext})
 		u.focusArea = uiview.AreaPane
-		u.refocus = true
+		u.askRefocus()
 	}
 	for {
 		ev, ok := gtx.Event(
@@ -114,7 +115,7 @@ func (u *UI) layoutScratchPicker(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "saved in bento's scratches folder, shared by every space · ↩ creates · Esc closes").Layout)
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("saved in bento's scratches folder, shared by every space · ↩ creates · Esc closes")).Layout)
 			}),
 		)
 	})

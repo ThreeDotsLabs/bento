@@ -196,7 +196,7 @@ func (u *Search) SettingClicks(gtx layout.Context) bool {
 	return false
 }
 
-func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bool) layout.Dimensions {
+func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bool, keyCol layout.FlexChild) layout.Dimensions {
 	p := u.SearchRef()
 	ch := *it.Setting
 	id := "search:" + it.Id
@@ -235,11 +235,13 @@ func (u *Search) SearchSettingRow(gtx layout.Context, it SearchItem, selected bo
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, buttons...)
 				}),
 			)
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, keyCol, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
+			}))
 		})
 		call := m.Stop()
 		if selected {
-			kit.FillRect(gtx, dims.Size, theme.Selected)
+			kit.FillRect(gtx, dims.Size, kit.ChosenFill(theme.Popup, true))
 		}
 		call.Add(gtx.Ops)
 		return dims

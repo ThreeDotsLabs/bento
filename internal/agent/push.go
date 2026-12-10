@@ -7,11 +7,11 @@ import (
 )
 
 func Pushed(e Event) bool {
-	return e.Hook == HookPostToolUse && e.ToolName == "Bash" && IsGitPush(e.ToolCommand)
+	return e.Hook == HookPostToolUse && !e.Failed && e.ToolName == "Bash" && IsGitPush(e.ToolCommand)
 }
 
 func WroteToGitHub(e Event) bool {
-	return e.Hook == HookPostToolUse && e.ToolName == "Bash" && IsGHWrite(e.ToolCommand)
+	return e.Hook == HookPostToolUse && !e.Failed && e.ToolName == "Bash" && IsGHWrite(e.ToolCommand)
 }
 
 var hostCLIs = map[string]string{"gh": "pr", "glab": "mr"}

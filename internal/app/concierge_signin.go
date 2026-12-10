@@ -15,7 +15,7 @@ func (a *App) conciergeSignedIn(now time.Time, fresh bool) bool {
 		return true
 	}
 	acc, err := a.conciergeAccount()
-	if err != nil || !acc.BrowserSignIn() {
+	if err != nil || !acc.BrowserSignIn() && !acc.SignsInItself() {
 		return true
 	}
 	a.lookAtConciergeSignIn(now, fresh)
@@ -36,7 +36,7 @@ func (a *App) lookAtConciergeSignIn(now time.Time, fresh bool) {
 		a.conc.state, a.conc.detail = concierge.Checking, ""
 	}
 	a.background(func() {
-		_, _, err := a.signInWorksFor(acc)
+		err := a.signInWorks(acc)
 		a.post(func() {
 			a.conc.signInLooking = false
 			if a.conc.session != nil {
@@ -48,12 +48,8 @@ func (a *App) lookAtConciergeSignIn(now time.Time, fresh bool) {
 				a.ensureConcierge(now)
 				return
 			}
-			if err != nil && !isSignInMissing(err) {
-				a.conc.state, a.conc.detail = concierge.Failed, firstLine(err.Error())
-				return
-			}
 			if err != nil {
-				a.conc.state, a.conc.detail, a.conc.signInAccount = concierge.NoSignIn, firstLine(err.Error()), acc.ID
+				a.conc.state, a.conc.detail, a.conc.signInAccount = concierge.NoSignIn, err.Error(), acc.ID
 				a.conc.signInLookAt = now.Add(conciergeLookEvery)
 				return
 			}
@@ -122,11 +118,11 @@ func (a *App) SignInProblem(id core.ID) string {
 	if now := a.clock(); !l.looking && (l.at.IsZero() || now.Sub(l.at) >= conciergeLookEvery) {
 		l.looking = true
 		a.background(func() {
-			_, _, err := a.signInWorksFor(acc)
+			err := a.signInWorks(acc)
 			a.post(func() {
 				l.looking, l.at, l.why = false, a.clock(), ""
 				if isSignInMissing(err) {
-					l.why = firstLine(err.Error())
+					l.why = err.Error()
 				}
 				a.signInChanged()
 			})

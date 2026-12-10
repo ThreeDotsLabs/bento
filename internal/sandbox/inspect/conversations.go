@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -44,6 +45,9 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 			return err
 		} else if !st.IsDir() {
 			return fmt.Errorf("%s is a link or a file, not a folder: bento doesn't follow it", path)
+		}
+		if err := keep(fsys, path); err != nil {
+			return err
 		}
 		seen[name] = true
 		out = append(out, sandbox.ConversationFolder{Name: name, Path: path, Of: of})
@@ -90,6 +94,20 @@ func Conversations(fsys files.FS, in ConversationsIn) ([]sandbox.ConversationFol
 	}
 	sort.Slice(rest, func(i, j int) bool { return rest[i].Name < rest[j].Name })
 	return append(out, rest...), nil
+}
+
+const KeepFile = ".bento-keep"
+
+func keep(fsys files.FS, dir string) error {
+	f, err := fsys.OpenFile(filepath.Join(dir, KeepFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(f, "bento keeps this folder of conversations: Claude Code removes an empty one, under a sandbox that mounts it.\n")
+	return errors.Join(err, f.Close())
 }
 
 const (

@@ -1,6 +1,10 @@
 package sandbox
 
-import "github.com/ThreeDotsLabs/bento/internal/core"
+import (
+	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
+)
 
 type VMInfo struct {
 	SpaceID                  core.ID
@@ -9,6 +13,7 @@ type VMInfo struct {
 	DiskBytes                int64
 	DiskSize, Used, FillSize int64
 	Busy, Problem            string
+	BusySince                time.Time
 }
 
 type VMDisk struct {

@@ -9,7 +9,6 @@ const PaneSignIn PaneKind = "sign-in"
 
 type SignInAgain struct {
 	AccountID ID
-	Typed     bool
 	From      SignInFrom
 }
 
@@ -21,8 +20,6 @@ const (
 	SignInFromBalloon
 	SignInFromNewSpace
 	SignInFromConcierge
-	SignInFromConciergeLogin
-	SignInFromAgentLogin
 	SignInFromStartScreen
 )
 
@@ -48,39 +45,30 @@ func (SignInEnded) isCommand() {}
 
 type SignInOpened struct {
 	AccountID ID
-	Typed     bool
 	From      SignInFrom
 }
 
 type SignInClosed struct{ AccountID ID }
 
 type SignInView struct {
-	Account          Account
-	Program          string
-	Mac              bool
-	Adding           bool
-	State            SignInState
-	Running          bool
-	Started          time.Time
-	Link             string
-	Email, Org, Plan string
-	Outside          bool
-	Concierge        bool
-	Agents           []string
-	CloseAt          time.Time
-	Why, Details     string
-	Checked          SignInChecked
-	Limit            string
-	LimitResets      time.Time
-	Trouble          SignInTrouble
-	SignedAt         time.Time
-	Phase            SignInPhase
-	ClaudeLine       string
-	Ending           SignInEnding
-	EndedAt          time.Time
-	FlashAt          time.Time
-	ConfigDir        string
-	Alone            bool
+	Account    Account
+	Program    string
+	Mac        bool
+	Adding     bool
+	State      SignInState
+	Running    bool
+	Started    time.Time
+	Link       string
+	Email      string
+	Concierge  bool
+	Agents     []string
+	CloseAt    time.Time
+	Why        string
+	Phase      SignInPhase
+	ClaudeLine string
+	Ending     SignInEnding
+	EndedAt    time.Time
+	FlashAt    time.Time
 }
 
 type SignInPhase int
@@ -90,7 +78,6 @@ const (
 	PhaseOpened
 	PhasePasted
 	PhaseBadCode
-	PhaseKeychainWait
 	PhaseStopping
 )
 
@@ -108,16 +95,9 @@ type SignInState int
 const (
 	SignInWaiting SignInState = iota
 	SignInDone
-	SignInOther
 	SignInStopped
-	SignInUnread
-	SignInChecking
-	SignInAlready
 	SignInTimedOut
 	SignInNoProgram
-	SignInKeychain
-	SignInVerifying
-	SignInNotReached
 )
 
 func (a *applier) applySignIn(cmd Command) error {
@@ -126,12 +106,6 @@ func (a *applier) applySignIn(cmd Command) error {
 		return a.signInAgain(c)
 	case SignInToAdd:
 		return a.signInToAdd(c)
-	case ReadSignInAgain:
-		if _, ok := a.s.Account(c.AccountID); !ok {
-			return NotFoundError{"account", c.AccountID}
-		}
-		a.emit(SignInReadAsked{AccountID: c.AccountID})
-		return nil
 	case CloseSignIn:
 		if id := a.s.SignIn; id != "" {
 			a.s.SignIn = ""
@@ -158,6 +132,9 @@ func (a *applier) signInAgain(c SignInAgain) error {
 	if !ok {
 		return NotFoundError{"account", c.AccountID}
 	}
+	if acc.SignsInItself() {
+		return ValidationError{claudePlanSignsIn(acc.Name)}
+	}
 	if !acc.BrowserSignIn() {
 		return ValidationError{acc.Name + " has no browser sign-in: its key comes " + string(acc.Way)}
 	}
@@ -167,8 +144,12 @@ func (a *applier) signInAgain(c SignInAgain) error {
 			a.emit(NoticesChanged{})
 		}
 	}
-	a.openSignIn(acc.ID, c.Typed, c.From)
+	a.openSignIn(acc.ID, c.From)
 	return nil
+}
+
+func claudePlanSignsIn(name string) string {
+	return name + " is a Claude plan: it signs in with claude, from Settings › Accounts"
 }
 
 func (a *applier) signInToAdd(c SignInToAdd) error {
@@ -180,23 +161,26 @@ func (a *applier) signInToAdd(c SignInToAdd) error {
 	if old, ok := a.s.Account(acc.ID); ok {
 		return ValidationError{old.Name + " is added already"}
 	}
+	if acc.Agent.Name() == string(AgentClaude) {
+		return ValidationError{claudePlanSignsIn(acc.Name)}
+	}
 	if acc.Way != WayBrowser || !acc.BrowserSignIn() {
 		return ValidationError{acc.Name + " has no browser sign-in: its key comes " + string(acc.Way)}
 	}
 	if err := a.s.ValidateAccount(acc); err != nil {
 		return err
 	}
-	a.openSignIn(acc.ID, false, c.From)
+	a.openSignIn(acc.ID, c.From)
 	return nil
 }
 
-func (a *applier) openSignIn(id ID, typed bool, from SignInFrom) {
+func (a *applier) openSignIn(id ID, from SignInFrom) {
 	if old := a.s.SignIn; old != "" && old != id {
 		a.s.SignIn = ""
 		a.emit(SignInClosed{AccountID: old})
 	}
 	a.s.SignIn = id
-	a.emit(SignInOpened{AccountID: id, Typed: typed, From: from})
+	a.emit(SignInOpened{AccountID: id, From: from})
 }
 
 func (SignInOpened) isEvent() {}

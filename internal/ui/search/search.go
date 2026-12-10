@@ -28,26 +28,6 @@ const (
 	SearchSetting
 )
 
-func (k SearchKind) String() string {
-	switch k {
-	case SearchAsk:
-		return "Ask"
-	case SearchSpace:
-		return "Spaces"
-	case SearchWorktree:
-		return "Worktrees"
-	case SearchTab:
-		return "Tabs"
-	case SearchAgent:
-		return "Agents"
-	case SearchFile:
-		return "Files"
-	case SearchAction:
-		return "Actions"
-	}
-	return ""
-}
-
 type SearchItem struct {
 	Kind     SearchKind
 	Id       string
@@ -82,13 +62,20 @@ func (u *Search) SearchIndex() []SearchItem {
 			}
 		}
 	}
+	for _, t := range u.State().Terminal.Tabs {
+		items = append(items, SearchItem{Kind: SearchTab, Id: "tab:" + string(t.ID), Title: t.Title, Detail: core.TerminalName, Cmd: core.SelectTab{ID: t.ID}})
+	}
 	for _, ag := range u.State().Agents {
 		sp, _ := u.State().Space(ag.SpaceID)
 		name := ag.Name
 		if _, _, p, ok := u.State().Pane(ag.PaneID); ok && p.Name != "" {
 			name = p.Name
 		}
-		items = append(items, SearchItem{Kind: SearchAgent, Id: "agent:" + string(ag.ID), Title: name, Detail: sp.Name + " · " + u.State().AgentStatus(&ag).String(), Cmd: core.FocusAgent{ID: ag.ID}})
+		detail := sp.Name + " · " + u.State().AgentStatus(&ag).String()
+		if h, _, ok := u.State().AgentRemEnvOf(&ag); ok {
+			detail += " · " + core.OnRemEnvWords(h)
+		}
+		items = append(items, SearchItem{Kind: SearchAgent, Id: "agent:" + string(ag.ID), Title: name, Detail: detail, Cmd: core.FocusAgent{ID: ag.ID}})
 	}
 	km := u.Km()
 	named := map[string]int{}
@@ -109,6 +96,9 @@ func (u *Search) SearchIndex() []SearchItem {
 		}
 		if sp, ok := u.State().Space(u.State().ActiveSpaceID); ok && info.ID == keymap.SpaceSettings {
 			it.Title = uiview.SpaceSettingsName(sp) + "…"
+		}
+		if why := u.ActionWhy(info.ID); why != "" {
+			it.Detail = why
 		}
 		if info.ID == keymap.SetUpWithConcierge {
 			if why := u.SetUpWhy(); why != "" {
@@ -153,6 +143,14 @@ func (u *Search) AccountActions() []SearchItem {
 			}
 			items = append(items, SearchItem{Kind: SearchAction, Id: "action:account-move:" + string(r.Acc.ID), Title: title, Detail: r.Hint + " · " + u.State().AccountSummary(r.Acc.ID, u.Now()),
 				Cmd: core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: r.Acc.ID, From: core.ChoiceFromSearch}})
+		}
+		for _, p := range u.MovePlaceRows(ag.PaneID) {
+			switch {
+			case p.Start:
+				items = append(items, SearchItem{Kind: SearchAction, Id: "action:start-cancel", Title: "Cancel This Agent's Start", Runs: []func(){p.Open}})
+			default:
+				items = append(items, SearchItem{Kind: SearchAction, Id: "action:move-place:" + string(p.RemEnv), Title: "Move This Agent to " + p.Place, Runs: []func(){p.Open}})
+			}
 		}
 	}
 	return items

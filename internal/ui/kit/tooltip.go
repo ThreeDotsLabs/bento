@@ -31,6 +31,7 @@ type Tooltip struct {
 	Aiming   bool
 	AimRow   int
 	AimAt    time.Time
+	ring     ringTip
 }
 
 func (t *Tooltip) Follow(gtx layout.Context, shown, under int, same bool) int {
@@ -50,6 +51,10 @@ func (t *Tooltip) Follow(gtx layout.Context, shown, under int, same bool) int {
 }
 
 func (t *Tooltip) Showing(now time.Time) bool {
+	return t.pointerShowing(now) || t.RingShowing(now)
+}
+
+func (t *Tooltip) pointerShowing(now time.Time) bool {
 	grace := t.Sticky && !t.LeftAt.IsZero() && now.Sub(t.LeftAt) < TooltipGrace
 	return (t.Hovering || t.InBox || grace) && !now.Before(t.Since.Add(TooltipDelay))
 }
@@ -66,7 +71,7 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 		}
 		switch e.Kind {
 		case pointer.Enter, pointer.Move:
-			if !t.Hovering && !t.Showing(gtx.Now) {
+			if !t.Hovering && !t.pointerShowing(gtx.Now) {
 				t.Since = gtx.Now
 				switch {
 				case u.AimedAt(t, gtx.Now):
@@ -78,7 +83,7 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 			t.Hovering, t.LeftAt = true, time.Time{}
 			t.Pos = e.Position
 		case pointer.Leave:
-			up := t.Showing(gtx.Now)
+			up := t.pointerShowing(gtx.Now)
 			t.Hovering = false
 			if t.Sticky && up {
 				t.LeftAt = gtx.Now
@@ -88,16 +93,20 @@ func (u *Kit) HoverArea(gtx layout.Context, t *Tooltip, w layout.Widget) layout.
 			t.Hovering, t.LeftAt = false, time.Time{}
 		}
 	}
+	if u.Away {
+		t.Hovering, t.InBox, t.LeftAt = false, false, time.Time{}
+	}
 	macro := op.Record(gtx.Ops)
 	dims := w(gtx)
 	call := macro.Stop()
+	u.noteRing(gtx, t)
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &t.Tag)
 	call.Add(gtx.Ops)
-	if t.Hovering && !t.Showing(gtx.Now) {
+	if t.Hovering && !t.pointerShowing(gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: t.Since.Add(TooltipDelay)})
 	}
-	if t.Hovering && t.Showing(gtx.Now) && u.StickyTip != nil && u.StickyTip != t {
+	if t.Hovering && t.pointerShowing(gtx.Now) && u.StickyTip != nil && u.StickyTip != t {
 		u.StickyTip.LeftAt, u.StickyTip.InBox = time.Time{}, false
 		u.StickyTip = nil
 	}
@@ -117,33 +126,39 @@ const (
 	TipBelow
 	TipBelowEnd
 	TipLeft
+	TipOverPointer
 )
 
 func (u *Kit) TooltipBox(gtx layout.Context, id string, anchor image.Point, place TooltipPlace, width unit.Dp, content layout.Widget) {
 	if u.Quiet {
 		return
 	}
-	u.TipWarmUntil = gtx.Now.Add(TooltipWarm)
+	byRing, byRow := u.ringTipNow, u.ringTipRow
+	u.ringTipNow = nil
+	if byRing == nil {
+		u.TipWarmUntil = gtx.Now.Add(TooltipWarm)
+	}
 	measure := op.Record(gtx.Ops)
 	mgtx := gtx
 	mgtx.Constraints = layout.Constraints{Max: image.Pt(gtx.Dp(width), gtx.Dp(600))}
-	dims := u.Surface(mgtx, 4, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+	dims := u.Surface(mgtx, SurfaceTip, u.Area(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.UniformInset(8).Layout(gtx, content)
 	}))
 	box := measure.Stop()
+	if byRing != nil {
+		u.ringTipBox(gtx, byRing, byRow, anchor, place, dims.Size, box)
+		return
+	}
 
 	pos, placed := u.TipProbeAt(gtx, id, anchor)
 	at := op.Record(gtx.Ops)
-	off := image.Pt(anchor.X-dims.Size.X, -dims.Size.Y-gtx.Dp(6))
-	switch place {
-	case TipRight:
-		off = image.Pt(anchor.X+gtx.Dp(6), 0)
-	case TipBelow:
-		off = image.Pt(0, anchor.Y+gtx.Dp(6))
-	case TipBelowEnd:
-		off = image.Pt(anchor.X-dims.Size.X, anchor.Y+gtx.Dp(6))
-	case TipLeft:
-		off = image.Pt(-dims.Size.X-gtx.Dp(6), 0)
+	off := tipOffset(place, anchor, dims.Size, gtx.Dp(6))
+	if place == TipOverPointer {
+		x := anchor.X / 2
+		if placed {
+			x = int(pos.X + 0.5)
+		}
+		off = image.Pt(x-dims.Size.X/2, -dims.Size.Y-gtx.Dp(6))
 	}
 	if placed && u.WinSize.X > 0 {
 		origin := u.PointerAt.Sub(pos).Round()
@@ -155,7 +170,8 @@ func (u *Kit) TooltipBox(gtx layout.Context, id string, anchor image.Point, plac
 }
 
 type TipProbe struct {
-	Tag   int
+	Tags  [2]int
+	At    int
 	Id    string
 	Pos   f32.Point
 	Known bool
@@ -164,10 +180,11 @@ type TipProbe struct {
 func (u *Kit) TipProbeAt(gtx layout.Context, id string, anchor image.Point) (f32.Point, bool) {
 	p := &u.TipProbe
 	if p.Id != id {
-		p.Id, p.Known = id, false
+		p.Id, p.Known, p.At = id, false, 1-p.At
 	}
+	tag := &p.Tags[p.At]
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &p.Tag, Kinds: pointer.Enter | pointer.Move})
+		ev, ok := gtx.Event(pointer.Filter{Target: tag, Kinds: pointer.Enter | pointer.Move})
 		if !ok {
 			break
 		}
@@ -177,7 +194,7 @@ func (u *Kit) TipProbeAt(gtx layout.Context, id string, anchor image.Point) (f32
 	}
 	pass := pointer.PassOp{}.Push(gtx.Ops)
 	area := clip.Rect{Max: anchor}.Push(gtx.Ops)
-	event.Op(gtx.Ops, &p.Tag)
+	event.Op(gtx.Ops, tag)
 	area.Pop()
 	pass.Pop()
 	if !p.Known {

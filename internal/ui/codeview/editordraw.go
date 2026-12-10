@@ -17,7 +17,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
-	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/editor/highlight"
@@ -202,8 +201,7 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 	wc.Pop()
 	kit.Fill(gtx, theme.Bg)
 	edge := v.gutterEdge(gtx, st)
-	kit.FillRectAt(gtx, image.Rect(0, 0, edge, size.Y), theme.Surface)
-	kit.FillRectAt(gtx, image.Rect(edge-1, 0, edge, size.Y), theme.Border)
+	kit.FillRectAt(gtx, image.Rect(0, 0, edge, size.Y), kit.PaneColumnFill())
 	digits := max(len(strconv.Itoa(n0(st))), 3)
 	numRight := gtx.Dp(theme.PadSmall) + digits*v.CellW
 
@@ -392,11 +390,13 @@ func (v *EditorPane) draw(u *CodeView, gtx layout.Context, st *EditorState, wt c
 			}
 		}
 	}
+	v.imeLayout(u, gtx, st, f, textX, first, last, edge, size.X)
 	v.layoutStrip(u, gtx, st, wt, size)
 	v.drawScrollbars(gtx, st, size)
 	v.drawChangeMarks(gtx, st, size)
 	v.drawFindMarks(gtx, st, size)
 	v.layoutVimHints(u, gtx, st, size)
+	v.drawHint(u, gtx, st, size)
 }
 
 func (v *EditorPane) DrawBlockCursor(u *CodeView, gtx layout.Context, st *EditorState, f fontFont, p buffer.Pos, spans []highlight.Span, textX, x, y, minX, maxX int) {
@@ -703,7 +703,7 @@ func (u *CodeView) stripBarLines(gtx layout.Context, id string, accent color.NRG
 					}
 					for i := range actions {
 						a := actions[i]
-						btn := u.StripButton(id, a.Id)
+						btn := u.For(u.StripButton(id, a.Id), a.Of)
 						children = append(children, kit.Hspace(theme.Pad), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							draw := func(gtx layout.Context) layout.Dimensions { return u.Button(gtx, btn, a.Id, a.Label, a.Primary) }
 							switch {
@@ -727,14 +727,14 @@ func (u *CodeView) stripBarLines(gtx layout.Context, id string, accent color.NRG
 	})(gtx)
 }
 
-func (u *CodeView) StripButton(strip, id string) *widget.Clickable {
+func (u *CodeView) StripButton(strip, id string) *kit.ActionClick {
 	if u.StripBtns == nil {
-		u.StripBtns = map[string]*widget.Clickable{}
+		u.StripBtns = map[string]*kit.ActionClick{}
 	}
 	key := strip + "/" + id
 	b, ok := u.StripBtns[key]
 	if !ok {
-		b = &widget.Clickable{}
+		b = &kit.ActionClick{}
 		u.StripBtns[key] = b
 	}
 	return b

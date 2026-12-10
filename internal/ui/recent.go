@@ -2,7 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,8 +18,8 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
-	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -132,6 +134,16 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 	open := map[core.ID]place{}
 	var order []core.ID
 	worktrees := map[core.ID]place{}
+	window := place{wt: core.Worktree{ID: core.TerminalHome}}
+	worktrees[core.TerminalHome] = window
+	for _, t := range u.state.Terminal.Tabs {
+		if len(t.Panes) > 0 && core.IsPlace(t.Kind()) {
+			p := window
+			p.tab = t
+			open[t.ID] = p
+			order = append(order, t.ID)
+		}
+	}
 	for _, sp := range u.state.Spaces {
 		for _, wt := range sp.Worktrees {
 			worktrees[wt.ID] = place{sp: sp, wt: wt}
@@ -151,21 +163,16 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 	var ats []time.Time
 	listed := map[core.ID]bool{}
 	openEntry := func(p place) uiview.SwitcherEntry {
-		return uiview.SwitcherEntry{
-			Id:      "tab:" + string(p.tab.ID),
-			Label:   p.tab.Title,
-			Detail:  recentDetail(windowview.TabKind(p.tab), p.sp, p.wt, false),
-			Tab:     true,
-			Dot:     true,
-			Status:  u.state.TabStatus(p.tab.ID),
-			NoAgent: windowview.TabKind(p.tab) != core.PaneAgent,
-			Shell:   p.tab.ShellMark(u.now),
-		}
+		e := u.tabEntry(p.sp, p.wt, p.tab)
+		e.Space = p.sp.Name
+		return e
 	}
 	for _, r := range u.state.Recent {
 		if core.PlaceByContent(r.Kind) {
 			if p, ok := worktrees[r.WorktreeID]; ok {
-				entries = append(entries, u.recentViewEntry(r, p.sp, p.wt))
+				e := u.recentViewEntry(r, p.sp, p.wt)
+				e.Space = p.sp.Name
+				entries = append(entries, e)
 				ats = append(ats, r.At)
 			}
 			continue
@@ -180,7 +187,7 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 		if !ok || !u.state.CanReopen(r) {
 			continue
 		}
-		entries = append(entries, uiview.SwitcherEntry{
+		e := uiview.SwitcherEntry{
 			Id:      "closed:" + string(r.TabID),
 			Label:   r.Title,
 			Detail:  u.recentClosedDetail(r, p.sp, p.wt),
@@ -188,7 +195,13 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 			Dim:     true,
 			Dot:     true,
 			NoAgent: true,
-		})
+			Space:   p.sp.Name,
+		}
+		if left, ok := u.state.LeftMoveOfTab(r.TabID); ok && !left.Running && !left.Finishing {
+			e.Detail = "its move to " + left.To + " isn't finished · " + e.Detail + keymap.Spell(" · ↩ finishes the Move to "+left.To)
+			e.Open = func() { u.sink.Push(left.Finish) }
+		}
+		entries = append(entries, e)
 		ats = append(ats, r.At)
 	}
 	for _, id := range order {
@@ -200,47 +213,183 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 	return u.withRemoved(entries, ats)
 }
 
+func (u *UI) tabEntry(sp core.Space, wt core.Worktree, tab core.Tab) uiview.SwitcherEntry {
+	return uiview.SwitcherEntry{
+		Id:      "tab:" + string(tab.ID),
+		Label:   tab.Title,
+		Detail:  recentDetail(windowview.TabKind(tab), sp, wt, false),
+		Tab:     true,
+		Dot:     true,
+		Status:  u.state.TabStatus(tab.ID),
+		NoAgent: windowview.TabKind(tab) != core.PaneAgent,
+		Shell:   tab.ShellMark(u.now),
+	}
+}
+
 const recentRemovedFrom = 2
 
-const recentRemovedBranch = 22
-
 func (u *UI) withRemoved(entries []uiview.SwitcherEntry, ats []time.Time) []uiview.SwitcherEntry {
-	for _, r := range u.state.Recoverable() {
-		e := u.removedEntry(r)
+	if list := u.state.RemovedList(); len(list) > 0 {
 		at := len(entries)
 		for i := recentRemovedFrom; i < len(entries); i++ {
-			if ats[i].Before(r.At) {
+			if ats[i].Before(list[0].At) {
 				at = i
 				break
 			}
 		}
 		at = min(max(at, min(recentRemovedFrom, len(entries))), len(entries))
-		entries = slices.Insert(entries, at, e)
-		ats = slices.Insert(ats, at, r.At)
+		entries = slices.Insert(entries, at, u.recentRemovedRow(len(list)))
+		ats = slices.Insert(ats, at, list[0].At)
+	}
+	for _, f := range u.state.SetAsideNow(u.now) {
+		at := len(entries)
+		for i := recentRemovedFrom; i < len(entries); i++ {
+			if ats[i].Before(f.At) {
+				at = i
+				break
+			}
+		}
+		at = min(max(at, min(recentRemovedFrom, len(entries))), len(entries))
+		entries = slices.Insert(entries, at, u.setAsideEntry(f))
+		ats = slices.Insert(ats, at, f.At)
 	}
 	return entries
 }
 
-func (u *UI) removedEntry(r core.RemovedWorktree) uiview.SwitcherEntry {
-	by := r.By
-	if by == "" {
-		by = "by you"
+func setAsideLeft(d time.Duration) string {
+	switch days := int((core.SetAsideFor - d) / (24 * time.Hour)); {
+	case days <= 0:
+		return "kept less than a day more"
+	case days == 1:
+		return "kept 1 more day"
+	default:
+		return "kept " + strconv.Itoa(days) + " more days"
 	}
-	when := uiview.Ago(u.now, r.At)
+}
+
+func (u *UI) setAsideEntry(f core.SetAsideFolder) uiview.SwitcherEntry {
+	when := uiview.Ago(u.now, f.At)
 	if when == "" {
 		when = "just now"
 	}
-	id := r.Worktree.ID
+	id := f.ID
+	by := "in bento's trash since the move " + when
+	if len(f.Left) > 0 {
+		by += ", with " + core.NamesAndMore(f.Left, 2) + " in it"
+	}
 	return uiview.SwitcherEntry{
-		Id:      "removed:" + string(id),
-		Label:   r.Title(),
-		Detail:  codeview.TruncateRunes(r.Worktree.DisplayName(), recentRemovedBranch) + " · removed " + by + ", " + when + " · ↩ brings it back",
+		Id:      "set-aside:" + string(id),
+		Label:   f.Branch + "'s old folder",
+		Detail:  "on " + u.state.PlaceName(f.RemEnv) + ", " + by + ", " + setAsideLeft(u.now.Sub(f.At)) + keymap.Spell(" · ↩ restores it"),
 		Tab:     true,
 		Dim:     true,
 		Dot:     true,
 		NoAgent: true,
-		Open:    func() { u.sink.Push(core.UndoRemove{ID: id}) },
+		Open:    func() { u.sink.Push(core.RestoreSetAside{ID: id}) },
 	}
+}
+
+func (u *UI) recentRemovedRow(n int) uiview.SwitcherEntry {
+	return uiview.SwitcherEntry{
+		Id:       recentRemovedID,
+		Label:    settingsview.RemovedWorktreesLabel,
+		Detail:   strconv.Itoa(n) + " waiting",
+		Tab:      true,
+		Dim:      true,
+		Dot:      true,
+		NoAgent:  true,
+		OwnFocus: true,
+		Open:     u.OpenRemovedWorktrees,
+	}
+}
+
+const recentRemovedID = "removed-worktrees"
+
+func (u *UI) askDeleteNow(r core.RemovedWorktree, place string) {
+	id := r.Worktree.ID
+	u.sink.Push(core.ReadKeptStay{ID: id})
+	a := deleteNowAsk(r, place, u.sink)
+	a.Live = func() []remEnvAskRow {
+		now, ok := u.state.RemovedWorktree(id)
+		if !ok || now.Trash != r.Trash {
+			return a.Rows
+		}
+		return append([]remEnvAskRow{{Head: "Folder", Text: now.Trash}}, keptInItRows(now)...)
+	}
+	u.askRemEnv(a)
+}
+
+func deleteNowAsk(r core.RemovedWorktree, place string, sink *uiview.Sink) remEnvAsk {
+	id := r.Worktree.ID
+	until := r.KeptUntil.Local().Format("Jan 2")
+	message := "Until " + until + " Restore brings them back. After Delete Now nothing does."
+	if r.Unregistered {
+		message = "Until " + until + " the folder stays at " + r.Trash + ". After Delete Now nothing brings it back."
+	}
+	return remEnvAsk{
+		Title:   "Delete " + r.Worktree.DisplayName() + "'s files on " + place + " now?",
+		Message: message,
+		Rows:    append([]remEnvAskRow{{Head: "Folder", Text: r.Trash}}, keptInItRows(r)...),
+		Action:  "Delete Now",
+		Wide:    true,
+		Do:      func() { sink.Push(core.DeleteKeptNow{ID: id, Trash: r.Trash}) },
+	}
+}
+
+func keptInItRows(r core.RemovedWorktree) []remEnvAskRow {
+	l := r.Look
+	subs, files := submoduleLines(l.Submodules, l.Files, "", "")
+	var in []string
+	if len(files) > 0 {
+		lines, _ := askLines("file", files, statusPath)
+		in = append(in, "Uncommitted: "+strings.Join(lines, ", "))
+	}
+	if len(l.Commits) > 0 && l.Stay == "" {
+		lines, _ := askLines("commit", l.Commits, func(s string) string { return s })
+		in = append(in, "Commits: "+strings.Join(lines, ", "))
+	}
+	if n := len(subs); n > 0 {
+		in = append(in, counted(n, "submodule", "submodules")+" bento didn't look inside")
+	}
+	switch {
+	case l.Stash:
+		in = append(in, core.StashWords(l.Open))
+	case l.Open != "":
+		in = append(in, core.Article(l.Open)+" "+l.Open+" open in it")
+	}
+	if lines := ignoredLines(l.Ignored, l.Own, max(r.Held.Ignored-len(l.Own), 0)); len(lines) > 0 {
+		in = append(in, "Ignored by git: "+strings.Join(lines, ", "))
+	}
+	if len(in) == 0 {
+		return []remEnvAskRow{{Head: "In it", Text: heldWords(r.Held)}}
+	}
+	rows := []remEnvAskRow{{Head: "In it", Text: strings.Join(in, "\n")}}
+	switch n := len(l.Commits); {
+	case n == 0 || l.Stay == "" || r.Unregistered:
+	case r.StayGone:
+		branch := strings.TrimPrefix(l.Stay, "on ")
+		rows = append(rows, remEnvAskRow{Text: core.StayGoneWords(branch, n, "refs/bento/removed/"+filepath.Base(r.Worktree.Path)+"/…", filepath.Base(r.Repo))})
+	default:
+		rows = append(rows, remEnvAskRow{Text: counted(n, "commit", "commits") + " " + verb(n, "stays", "stay") + " " + l.Stay + "."})
+	}
+	return rows
+}
+
+func heldWords(h core.KeptCounts) string {
+	var parts []string
+	if h.Files > 0 {
+		parts = append(parts, plural(h.Files, "uncommitted file", "uncommitted files"))
+	}
+	if h.Commits > 0 {
+		parts = append(parts, plural(h.Commits, "commit", "commits"))
+	}
+	if h.Ignored > 0 {
+		parts = append(parts, plural(h.Ignored, "file git ignores", "files git ignores"))
+	}
+	if len(parts) == 0 {
+		return "files of its own"
+	}
+	return strings.Join(parts, ", ")
 }
 
 func (u *UI) recentViewEntry(r core.RecentTab, sp core.Space, wt core.Worktree) uiview.SwitcherEntry {
@@ -357,6 +506,9 @@ func kindWord(k core.PaneKind) string {
 
 func recentDetail(kind core.PaneKind, sp core.Space, wt core.Worktree, closed bool) string {
 	d := kindWord(kind) + " · " + sp.Name + " / " + wt.DisplayName()
+	if wt.ID == core.TerminalHome {
+		d = kindWord(kind) + " · " + core.TerminalName
+	}
 	if closed {
 		d = "closed · " + d
 	}
@@ -444,7 +596,7 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 		}
 		title, hint, footer := "Recent tabs", recentPlaceholder, p.recentFooter()
 		if p.places {
-			title, hint, footer = "Recent", windowview.PlacesPlaceholder, "type finds · "+p.recentNumberHint()+" opens · ↑↓ move · ↩ brings it back · Esc closes"
+			title, hint, footer = "Recent", windowview.PlacesPlaceholder, "type finds · "+p.recentNumberHint()+keymap.Spell(" opens · ↑↓ move · ↩ brings it back · Esc closes")
 		}
 		if n > recentVisibleRows {
 			title += fmt.Sprintf(" · tab %d of %d", p.Selected+1, n)
@@ -482,8 +634,9 @@ func (u *UI) layoutRecentTabs(gtx layout.Context) {
 			}),
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, footer).Layout)
+				foot := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, footer)
+				foot.MaxLines = 2
+				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx, kit.LabelledBox("foot:recent", foot.Layout))
 			}),
 		)
 	})
@@ -518,23 +671,21 @@ func (u *UI) openRecentEntry(e uiview.SwitcherEntry) {
 		}
 	case strings.HasPrefix(id, "closed:"):
 		u.CountUse(func(c *reportpb.Usage) { c.Tabs.Reopened++ })
-		u.sink.Push(core.ReopenTab{ID: core.ID(strings.TrimPrefix(id, "closed:"))})
+		tab := core.ID(strings.TrimPrefix(id, "closed:"))
+		u.sink.Push(core.ReopenTab{ID: tab})
+		for _, r := range u.state.Recent {
+			if r.TabID == tab && r.WorktreeID == core.TerminalHome {
+				u.terminalWin.goTo = tab
+				return
+			}
+		}
+	}
+	if u.terminalWin.goTo != "" {
+		return
 	}
 	u.focusArea = uiview.AreaPane
 }
 
 func (p *popupState) recentFooter() string {
-	if p.hasRemoved() {
-		return "type filters · " + p.recentNumberHint() + " opens · ↑↓ move · ↩ opens · a removed worktree comes back with its tabs · Esc closes"
-	}
-	return "type filters · " + p.recentNumberHint() + " opens · ↑↓ move · ↩ opens · a closing tab comes back as it was, a closed one resumes · Esc closes"
-}
-
-func (p *popupState) hasRemoved() bool {
-	for _, e := range p.recentAll {
-		if strings.HasPrefix(e.Id, "removed:") {
-			return true
-		}
-	}
-	return false
+	return "type filters · " + p.recentNumberHint() + keymap.Spell(" opens · ↑↓ move · ↩ opens · a closing tab comes back as it was, a closed one resumes · Esc closes")
 }

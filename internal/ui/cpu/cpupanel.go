@@ -16,6 +16,7 @@ import (
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -45,11 +46,11 @@ func (u *CPU) MacBusyStatus(gtx layout.Context, click *widget.Clickable) layout.
 		return u.QuietControl(gtx, click, "status:mac-busy", func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					px := gtx.Dp(kit.BadgeGlyph)
+					px := gtx.Dp(kit.BadgeGlyphSmall)
 					u.cpuChip(gtx, px)
 					return layout.Dimensions{Size: image.Pt(px, px)}
 				}),
-				kit.Hspace(4),
+				layout.Rigid(layout.Spacer{Width: 3}.Layout),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, "Mac busy").Layout),
 				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, " · "+macPercent(load.OfMac())).Layout),
 			)
@@ -326,7 +327,7 @@ func (u *CPU) cpuPanelBody(gtx layout.Context, load perf.MacLoad, rows []cpuRow,
 						return u.Link(gtx, openPerf, "cpu-panel:open-performance", "Open Performance")
 					}),
 					layout.Flexed(1, layout.Spacer{}.Layout),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↑↓ ↩ go to it · esc close").Layout),
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↑↓ ↩ go to it · Esc closes")).Layout),
 				)
 			})
 		}),

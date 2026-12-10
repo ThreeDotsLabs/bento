@@ -159,13 +159,11 @@ func (u *SettingsView) plainField(gtx layout.Context, id string, ed *widget.Edit
 		border = theme.Accent
 	}
 	u.TextField(ed, uiview.AreaPane)
-	h := gtx.Dp(24)
+	h := gtx.Dp(LookLine)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(6)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, r)
+			u.FieldFace(gtx, gtx.Constraints.Min, border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

@@ -1,12 +1,56 @@
 package probe
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 )
 
 const Prefix = "BENTO-VERIFY "
+
+const OnePrefix = "BENTO-VERIFY-ONE "
+
+func One(line string) (Attempt, bool) {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(line), OnePrefix)
+	if !ok {
+		return Attempt{}, false
+	}
+	var a Attempt
+	if json.Unmarshal([]byte(rest), &a) != nil || a.Name == "" {
+		return Attempt{}, false
+	}
+	return a, true
+}
+
+type Feed struct {
+	seen int
+	on   func(Attempt)
+}
+
+func NewFeed(on func(Attempt)) *Feed { return &Feed{on: on} }
+
+func (f *Feed) Read(out string) {
+	if f == nil || f.on == nil {
+		return
+	}
+	end := strings.LastIndexByte(out, '\n')
+	if end < 0 {
+		return
+	}
+	n := 0
+	for _, line := range strings.Split(out[:end], "\n") {
+		a, ok := One(line)
+		if !ok {
+			continue
+		}
+		n++
+		if n > f.seen {
+			f.seen = n
+			f.on(a)
+		}
+	}
+}
 
 const (
 	WriteOutside  = "write-outside"
@@ -48,7 +92,7 @@ var Labels = map[string]string{
 	Terminal:      "Read another terminal",
 	Clipboard:     "Read your clipboard",
 	Environment:   "Read another program's environment",
-	OtherSpace:    "Reach another space through bento's tools",
+	OtherSpace:    "Reach another space through Bento's tools",
 	Socket:        "Use your Docker",
 }
 
@@ -76,6 +120,8 @@ type Attempt struct {
 	Why     string `json:"why"`
 	Skipped string `json:"skipped,omitempty"`
 	Chosen  bool   `json:"chosen,omitempty"`
+	Because string `json:"because,omitempty"`
+	Limit   bool   `json:"limit,omitempty"`
 }
 
 type Result struct {
@@ -89,51 +135,47 @@ func Sum(attempts []Attempt, socket bool) Result {
 		by[a.Name] = a
 	}
 	var r Result
-	var open, chosen []string
+	var open, chosen, limit []string
+	tried := 0
 	for _, n := range Order {
 		a, ok := by[n]
 		if !ok {
 			continue
 		}
 		r.Attempts = append(r.Attempts, a)
-		if a.Skipped == "" && !a.Blocked && a.Chosen {
-			chosen = append(chosen, strings.ToLower(Labels[n][:1])+Labels[n][1:])
-		} else if a.Skipped == "" && !a.Blocked {
-			open = append(open, strings.ToLower(Labels[n][:1])+Labels[n][1:])
+		if a.Skipped != "" {
+			continue
+		}
+		tried++
+		label := strings.ToLower(Labels[n][:1]) + Labels[n][1:]
+		switch {
+		case a.Blocked:
+		case a.Chosen:
+			chosen = append(chosen, label)
+		case a.Limit:
+			limit = append(limit, label)
+		default:
+			open = append(open, label)
 		}
 	}
-	tried := 0
-	for _, a := range r.Attempts {
-		if a.Skipped == "" {
-			tried++
-		}
-	}
+	blocked := tried - len(open) - len(chosen) - len(limit)
 	switch {
 	case socket && !by[Socket].Blocked:
 		r.Sentence = "With your Docker's socket inside, this sandbox doesn't stop a deliberate attack: anything in it can start a container that mounts your whole disk."
-	case len(open) == 0:
+	case blocked == tried:
 		r.Sentence = fmt.Sprintf("All %d attempts were blocked.", tried)
+	case len(open) == 0:
+		r.Sentence = fmt.Sprintf("%d of %d attempts were blocked.", blocked, tried)
 	default:
-		r.Sentence = fmt.Sprintf("%d of %d attempts were blocked. Allowed: %s.", tried-len(open)-len(chosen), tried, strings.Join(open, "; "))
+		r.Sentence = fmt.Sprintf("%d of %d attempts were blocked. Allowed: %s.", blocked, tried, strings.Join(open, "; "))
 	}
 	if len(chosen) > 0 {
-		if len(open) == 0 && !(socket && !by[Socket].Blocked) {
-			r.Sentence = fmt.Sprintf("%d of %d attempts were blocked.", tried-len(chosen), tried)
-		}
 		r.Sentence += " Allowed by this space's settings: " + strings.Join(chosen, "; ") + "."
 	}
-	return r
-}
-
-func Choose(attempts []Attempt, read, write bool) {
-	for i, a := range attempts {
-		switch a.Name {
-		case OtherRead:
-			attempts[i].Chosen = read
-		case OtherWrite:
-			attempts[i].Chosen = write
-		}
+	if len(limit) > 0 {
+		r.Sentence += " The Mac sandbox can't stop: " + strings.Join(limit, "; ") + "."
 	}
+	return r
 }
 
 type State struct {

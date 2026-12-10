@@ -9,7 +9,6 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"gioui.org/widget/material"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -122,16 +121,13 @@ func (u *ShipView) postRow(gtx layout.Context, p Post) layout.Dimensions {
 		case p.tick == nil:
 			return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 		}
-		ic, tint := u.Icons().Checked, theme.Accent
-		if p.off {
-			ic, tint = u.Icons().Unchecked, theme.TextDim
-		}
-		return p.tick.Layout(gtx, kit.Labelled(p.id+":tick", func(gtx layout.Context) layout.Dimensions {
-			if held := u.Held(p.tick, p.id+":tick"); held || p.tick.Hovered() {
-				kit.FillRoundRect(gtx, image.Pt(gtx.Dp(size), gtx.Dp(size)), kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), gtx.Dp(theme.Radius))
-			}
-			return kit.SmallIconColour(gtx, ic, size, tint)
-		}))
+		return u.Ringed(gtx, p.tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+			return p.tick.Layout(gtx, kit.Labelled(p.id+":tick", func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.CheckFace(gtx, u.Icons().Tick, !p.off, p.tick.Hovered(), false)
+				})
+			}))
+		})
 	}
 	chevron := func(gtx layout.Context) layout.Dimensions {
 		size := gtx.Dp(theme.IconChevron)
@@ -227,19 +223,19 @@ func (u *ShipView) postResolve(gtx layout.Context, p Post) layout.Dimensions {
 		case p.kind != core.KindReply || p.resolve == nil:
 			return u.Area(p.id+":resolve:none", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "—").Layout)(gtx)
 		case p.resolveEditable:
-			cb := material.CheckBox(u.Th.Theme, p.resolve, "")
+			cb := u.MaterialCheckBox(u.Th.Theme, p.resolve, "")
 			cb.IconColor, cb.Color, cb.Size = theme.Accent, theme.TextDim, 16
 			return u.Area(p.id+":resolve", cb.Layout)(gtx)
-		}
-		ic, tint := u.Icons().Unchecked, theme.TextFaint
-		if p.resolve.Value {
-			ic = u.Icons().Checked
 		}
 		state := "off"
 		if p.resolve.Value {
 			state = "on"
 		}
-		return u.Area(p.id+":resolve:"+state, func(gtx layout.Context) layout.Dimensions { return kit.SmallIconColour(gtx, ic, 16, tint) })(gtx)
+		return u.Area(p.id+":resolve:"+state, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.CheckFace(gtx, u.Icons().Tick, p.resolve.Value, false, true)
+			})
+		})(gtx)
 	})
 }
 

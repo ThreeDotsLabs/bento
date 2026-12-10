@@ -120,18 +120,15 @@ func (w fromWords) tip(f core.UsageFrom, src core.UsageSource) string {
 	case core.UsageSourceTerminal:
 		return trouble
 	case core.UsageSourceElsewhere:
-		return joinLines(elsewhereWhy(w.agent, f.Split), trouble)
+		return joinLines(elsewhereWhy(w.agent), trouble)
 	}
 	return ""
 }
 
-func elsewhereWhy(agent core.AgentKind, split bool) string {
-	what := "Claude Code that neither bento's agents nor this Mac's transcripts explain: another computer, or here without a transcript."
-	switch {
-	case agent == core.AgentCodex:
+func elsewhereWhy(agent core.AgentKind) string {
+	what := "Use that neither bento's agents nor this Mac's transcripts explain: chats, or Claude Code on another computer."
+	if agent == core.AgentCodex {
 		what = "Codex that neither bento's agents nor this Mac's sessions explain: the Codex app, cloud tasks, another computer."
-	case !split:
-		what = "Use that neither bento's agents nor this Mac's transcripts explain: chats, or Claude Code on another computer."
 	}
 	return what + "\nWhile bento's agents ran in the same hour, it is counted in their parts: bento can't tell it apart."
 }

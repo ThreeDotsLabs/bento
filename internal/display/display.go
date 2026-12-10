@@ -1,6 +1,7 @@
 package display
 
 import (
+	"fmt"
 	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
@@ -9,6 +10,24 @@ import (
 type Info struct {
 	WidthMM, WidthPt float64
 	BuiltIn          bool
+	Hz               int
+}
+
+func (i Info) String() string {
+	if !i.Known() {
+		if i.Hz == 0 {
+			return "unknown"
+		}
+		return fmt.Sprintf("%d Hz", i.Hz)
+	}
+	where := "external"
+	if i.BuiltIn {
+		where = "built-in"
+	}
+	if i.Hz == 0 {
+		return where
+	}
+	return fmt.Sprintf("%s %d Hz", where, i.Hz)
 }
 
 func (i Info) Known() bool { return i.WidthMM > 0 && i.WidthPt > 0 }

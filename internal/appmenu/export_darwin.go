@@ -18,6 +18,12 @@ func bentoMenuQuit() {
 	quitChosen()
 }
 
+//export bentoMenuQuitAndEnd
+func bentoMenuQuitAndEnd() {
+	defer crash.Recover("choosing Quit and Stop All Agents in the menu")
+	quitAndEndChosen()
+}
+
 //export bentoMenuRebuild
 func bentoMenuRebuild(i C.int) {
 	defer crash.Recover("choosing Build & restart in the menu")
@@ -37,9 +43,9 @@ func bentoMenuUndo() {
 }
 
 //export bentoMenuSettings
-func bentoMenuSettings() {
+func bentoMenuSettings(byKey C.int) {
 	defer crash.Recover("choosing Settings in the menu")
-	settingsChosen()
+	settingsChosen(byKey != 0)
 }
 
 //export bentoMenuNewSpace
@@ -54,8 +60,32 @@ func bentoMenuWatchDemo() {
 	watchDemoChosen()
 }
 
+//export bentoMenuKeys
+func bentoMenuKeys() {
+	defer crash.Recover("choosing Keyboard Shortcuts in the menu")
+	keysChosen()
+}
+
+//export bentoMenuFeedback
+func bentoMenuFeedback() {
+	defer crash.Recover("choosing Share Feedback in the menu")
+	feedbackChosen()
+}
+
+//export bentoMenuStar
+func bentoMenuStar() {
+	defer crash.Recover("choosing Star bento on GitHub in the menu")
+	starChosen()
+}
+
 //export bentoMenuSetUp
 func bentoMenuSetUp() {
 	defer crash.Recover("choosing Set Up bento with the Concierge in the menu")
 	setUpChosen()
+}
+
+//export bentoMenuSecure
+func bentoMenuSecure(off C.int) {
+	defer crash.Recover("choosing a secure input item in the menu")
+	secureChosen(off != 0)
 }

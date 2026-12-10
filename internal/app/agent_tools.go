@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +17,8 @@ type restartArgs struct {
 	NewConversation bool   `json:"new_conversation"`
 	When            string `json:"when"`
 	Sandbox         string `json:"sandbox"`
-	Message         string `json:"message"`
+	Action          string `json:"action"`
+	RemEnv          string `json:"remote_environment"`
 }
 
 func (a *App) restartSelf(now time.Time, caller concierge.Caller, raw json.RawMessage) (out any, ok bool, err error) {
@@ -32,27 +34,43 @@ func (a *App) restartSelf(now time.Time, caller concierge.Caller, raw json.RawMe
 	if json.Unmarshal(b, &r) != nil {
 		return nil, false, nil
 	}
+	if r.Action == helperTryAction {
+		if err := a.Dispatch(now, core.RetryHelper{}); err != nil {
+			return nil, true, err
+		}
+		return "bento asks its helper again now, for every tab it keeps. When it answers, they attach by themselves.", true, nil
+	}
+	if r.Action == reachTryAction {
+		out, err := a.reachTryTool(now, r.RemEnv)
+		return out, true, err
+	}
+	if r.Action != "" && r.Action != "restart" {
+		return nil, false, nil
+	}
 	self, found := a.State.AgentForPane(caller.ID)
-	if !found {
+	if !found || a.changeWaits(caller.ID) {
 		return nil, false, nil
 	}
 	if r.Agent != "" && r.Agent != string(self.ID) && r.Agent != string(self.PaneID) ||
 		r.NewConversation || r.When == "now" || r.Sandbox != "" && r.Sandbox != "keep" {
 		return nil, false, nil
 	}
-	if err := a.Dispatch(now, core.RestartAgents{PaneIDs: []core.ID{caller.ID}, Later: true}); err != nil {
+	if err := a.Dispatch(now, core.RestartAgents{PaneIDs: []core.ID{caller.ID}, Later: true, Wake: true}); err != nil {
 		return nil, true, err
 	}
-	said := "You restart when this turn ends, with what a new agent of your space gets now; your conversation resumes. End your turn now."
-	if msg := strings.TrimSpace(r.Message); msg != "" {
-		if err := a.Dispatch(now, core.QueuePrompt{AgentID: self.ID, Text: msg, At: now}); err != nil {
-			return nil, true, err
-		}
-		said += " Your message is typed into you once you are back."
-	} else {
-		said += " Nothing is typed into you after it: you wait at your prompt."
+	return "You restart when this turn ends, with what a new agent of your space gets now; your conversation resumes, and bento wakes you to go on. End your turn now.", true, nil
+}
+
+func (a *App) changeWaits(caller core.ID) bool {
+	card, ok := a.State.ProposalOf(caller)
+	if !ok || !card.Open() {
+		return false
 	}
-	return said, true, nil
+	items := card.Items
+	if card.Revising() {
+		items = card.Next
+	}
+	return slices.ContainsFunc(items, func(it core.ApprovalItem) bool { return !it.Off })
 }
 
 func (a *App) restartTarget(sc toolScope, ref string) (core.Agent, error) {
@@ -66,6 +84,18 @@ func (a *App) restartTarget(sc toolScope, ref string) (core.Agent, error) {
 }
 
 func (a *App) restartRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
+	if helperAction(p["action"]) {
+		return a.helperActionRow(sc, row, p)
+	}
+	if engineAction(p["action"]) {
+		return a.engineActionRow(sc, row, p)
+	}
+	if p["action"] == reachTryAction {
+		return a.reachActionRow(row, p)
+	}
+	if p["action"] == rollingNowAction {
+		return a.rollingActionRow(sc, row, p)
+	}
 	ag, err := a.restartTarget(sc, p["agent"])
 	if err != nil {
 		return row, err
@@ -95,7 +125,10 @@ func (a *App) restartRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 		if !self {
 			return row, errors.New("refused: only the user restarts another agent without its sandbox")
 		}
-		if !a.State.RunsSandboxed(ag.PaneID) {
+		if !a.State.CanRestartWithoutSandbox(ag.PaneID) {
+			if _, wt, _, ok := a.State.Pane(ag.PaneID); ok && wt.RemEnv != "" {
+				return row, errors.New("you run in your container on " + hostName(a.State, wt.RemEnv) + ", which a restart can't leave")
+			}
 			return row, errors.New("you run without a sandbox already")
 		}
 	case "in_its_sandbox":
@@ -110,8 +143,10 @@ func (a *App) restartRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			return row, err
 		}
 	}
-	if strings.TrimSpace(p["message"]) != "" {
-		return row, errors.New("message is only for restarting yourself when your turn ends")
+	delete(p, "message")
+	delete(p, "wake")
+	if self && p["new_conversation"] != "true" {
+		p["wake"] = "true"
 	}
 	p["agent"] = string(ag.ID)
 	sp, wt := a.whereIs(ag)
@@ -131,11 +166,19 @@ func (a *App) restartRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	default:
 		detail = append(detail, "its conversation resumes")
 	}
+	core.UnmarkLooserSandbox(p)
 	switch p["sandbox"] {
 	case "without":
+		core.MarkLooserSandbox(p, sp.Name, sp.Sandbox.Type, core.SandboxNone, core.LooserUntilRestart)
 		detail = append(detail, "without a sandbox: it runs as you on this Mac, with every file you can reach, your network and your credentials, in this tab only, until it is restarted in its sandbox; "+sp.Name+"'s other agents keep theirs")
 	case "in_its_sandbox":
 		detail = append(detail, "back in "+sp.Name+"'s sandbox")
+	}
+	if p["wake"] == "true" {
+		detail = append(detail, "then it goes on where it was")
+	}
+	if f, waits := a.State.StoppedWith(&ag); waits && p["new_conversation"] != "true" && p["sandbox"] != "without" {
+		detail = []string{core.EngineHover(f) + ": it comes back with its conversation when " + f.Name + " runs; nothing starts before"}
 	}
 	row.Detail = strings.Join(detail, " · ")
 	return row, nil
@@ -181,7 +224,7 @@ func (a *App) carried(ag core.Agent, move string) bool {
 }
 
 func restartCommand(ag core.Agent, p map[string]string) core.RestartAgents {
-	cmd := core.RestartAgents{PaneIDs: []core.ID{ag.PaneID}, Fresh: p["new_conversation"] == "true", Later: p["when"] != "now"}
+	cmd := core.RestartAgents{PaneIDs: []core.ID{ag.PaneID}, Fresh: p["new_conversation"] == "true", Later: p["when"] != "now", Wake: p["wake"] == "true"}
 	switch p["sandbox"] {
 	case "without":
 		cmd.Sandbox = core.RestartWithoutSandbox
@@ -208,7 +251,7 @@ func (a *App) moveWords(ag core.Agent, to core.Account) string {
 		return "runs here"
 	case a.State.MovesAtOnce(ag.PaneID, to):
 		return "moves without a restart"
-	case ag.InTurn():
+	case a.State.MoveWaitsForTurn(ag.PaneID, to, a.clock()):
 		return "restarts with its conversation resumed when its turn ends"
 	}
 	return "restarts with its conversation resumed"
@@ -240,20 +283,60 @@ func (a *App) moveRow(sc toolScope, row core.ApprovalItem, p map[string]string) 
 	p["agent"], p["account"] = string(ag.ID), string(to.ID)
 	_, wt := a.whereIs(ag)
 	row.Title = "Move " + ag.Name + " in " + wt.DisplayName() + " to " + to.Name
-	row.Detail = "its requests are paid by " + to.Name + " from then on · " + a.moveWords(ag, to)
+	words := a.moveWords(ag, to)
+	if p["when"] == "now" && a.State.MoveWaitsForTurn(ag.PaneID, to, a.clock()) {
+		words = "stops its turn and restarts with its conversation resumed"
+	}
+	row.Detail = "its requests are paid by " + to.Name + " from then on · " + words
 	return row, nil
 }
 
 type accountOut struct {
-	ID           core.ID     `json:"id"`
-	Name         string      `json:"name"`
-	Agent        string      `json:"agent"`
-	Kind         string      `json:"kind"`
-	Space        string      `json:"space,omitempty"`
-	NewAgentsUse bool        `json:"new_agents_use,omitempty"`
-	Windows      []windowOut `json:"windows,omitempty"`
-	Agents       []core.ID   `json:"agents,omitempty"`
-	Move         string      `json:"move,omitempty"`
+	ID           core.ID       `json:"id"`
+	Name         string        `json:"name"`
+	Agent        string        `json:"agent"`
+	Kind         string        `json:"kind"`
+	Space        string        `json:"space,omitempty"`
+	NewAgentsUse bool          `json:"new_agents_use,omitempty"`
+	Windows      []windowOut   `json:"windows,omitempty"`
+	Agents       []core.ID     `json:"agents,omitempty"`
+	Move         string        `json:"move,omitempty"`
+	SignedIn     []signedInOut `json:"signed_in,omitempty"`
+}
+
+type signedInOut struct {
+	Place       string    `json:"place"`
+	As          string    `json:"as,omitempty"`
+	Read        bool      `json:"read"`
+	Expected    string    `json:"expected,omitempty"`
+	Waiting     int       `json:"waiting,omitempty"`
+	Running     int       `json:"running,omitempty"`
+	SigningIn   bool      `json:"signing_in,omitempty"`
+	Trouble     string    `json:"trouble,omitempty"`
+	Unreachable bool      `json:"unreachable,omitempty"`
+	ReadAt      time.Time `json:"read_at,omitzero"`
+}
+
+func (a *App) signedInListed(acc core.Account) []signedInOut {
+	var out []signedInOut
+	for _, r := range a.State.SignInRows(acc.ID) {
+		o := signedInOut{Place: r.Words, Read: r.Read, Waiting: len(r.Waiting), Running: len(r.Running), SigningIn: r.SigningIn && r.SignIn.Running()}
+		if r.SignedIn() {
+			o.As = r.Reading.Email
+		}
+		if r.Differs {
+			o.Expected = r.Want
+		}
+		if r.HasTrouble {
+			o.Trouble = r.Trouble.Words()
+		}
+		if r.Read {
+			o.ReadAt = r.Reading.At
+		}
+		o.Unreachable = r.Unreached
+		out = append(out, o)
+	}
+	return out
 }
 
 type windowOut struct {
@@ -275,7 +358,7 @@ func (a *App) listAccounts(sc toolScope, ref string) (any, error) {
 		accts = a.opencodeAccounts(ag.PaneID)
 	}
 	for _, acc := range accts {
-		o := accountOut{ID: acc.ID, Name: acc.Name, Agent: acc.Agent.Name(), Kind: string(acc.Kind), NewAgentsUse: acc.ID == def.ID, Move: a.moveWords(ag, acc)}
+		o := accountOut{ID: acc.ID, Name: acc.Name, Agent: acc.Agent.Name(), Kind: string(acc.Kind), NewAgentsUse: acc.ID == def.ID, Move: a.moveWords(ag, acc), SignedIn: a.signedInListed(acc)}
 		if sp, ok := a.State.Space(acc.SpaceID); ok && acc.Project() && sc.knows(sp.ID) {
 			o.Space = sp.Name
 		}

@@ -13,6 +13,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -35,6 +36,8 @@ type conciergeSettings struct {
 	allowBtns            map[core.ApprovalKind]*[2]widget.Clickable
 	askFirst             [2]widget.Clickable
 	askFirstOn           bool
+	commands             [2]widget.Clickable
+	commandsOn           bool
 	blocked              widget.Clickable
 	blockedOpen          bool
 	instructions         widget.Clickable
@@ -55,7 +58,7 @@ var (
 		{core.KindMoveChanges, "move_changes", "uncommitted files to another worktree"},
 		{core.KindSendPrompt, "send_prompts, send_pull_request", "type into another agent: a prompt, or a pull request's failed checks, conflicts with its base and new review threads and comments"},
 		{core.KindReviewRule, "set_review_rules", "review rules and patterns, personal file only"},
-		{core.KindRename, "rename", "tabs and spaces"},
+		{core.KindRename, "rename", "tabs, spaces and worktrees"},
 		{core.KindCloseTab, "close_tabs", "tabs, by agent or tab"},
 	}
 	alwaysKinds = []struct{ name, what, why string }{
@@ -107,6 +110,7 @@ func (s *conciergeSettings) seed(st core.ConciergeSettings) {
 	s.agentsOn = max(slices.Index(agentsChoices, st.Agents), 0)
 	s.terminalsOn = max(slices.Index(terminalsChoices, st.Terminals), 0)
 	s.askFirstOn = st.AskFirst()
+	s.commandsOn = !st.CommandsOff
 	s.allow = maps.Clone(st.Allow)
 	if s.allow == nil {
 		s.allow = map[core.ApprovalKind]bool{}
@@ -132,22 +136,23 @@ func (s *conciergeSettings) staged() core.ConciergeSettings {
 		allow = nil
 	}
 	return core.ConciergeSettings{
-		Provider:  s.provider,
-		Account:   s.account,
-		Command:   strings.TrimSpace(s.command.Text()),
-		Files:     filesChoices[s.filesOn],
-		Tools:     tools,
-		Args:      strings.TrimSpace(s.args.Text()),
-		Allow:     allow,
-		Agents:    agentsChoices[s.agentsOn],
-		Terminals: terminalsChoices[s.terminalsOn],
-		AtOnce:    !s.askFirstOn,
+		Provider:    s.provider,
+		Account:     s.account,
+		Command:     strings.TrimSpace(s.command.Text()),
+		Files:       filesChoices[s.filesOn],
+		Tools:       tools,
+		Args:        strings.TrimSpace(s.args.Text()),
+		Allow:       allow,
+		Agents:      agentsChoices[s.agentsOn],
+		Terminals:   terminalsChoices[s.terminalsOn],
+		AtOnce:      !s.askFirstOn,
+		CommandsOff: !s.commandsOn,
 	}
 }
 
 func sameConcierge(a, b core.ConciergeSettings) bool {
 	return a.Provider == b.Provider && a.Account == b.Account && a.Command == b.Command && a.Files == b.Files && slices.Equal(a.Tools, b.Tools) && a.Args == b.Args &&
-		maps.Equal(a.Allow, b.Allow) && a.Agents == b.Agents && a.Terminals == b.Terminals && a.AtOnce == b.AtOnce
+		maps.Equal(a.Allow, b.Allow) && a.Agents == b.Agents && a.Terminals == b.Terminals && a.AtOnce == b.AtOnce && a.CommandsOff == b.CommandsOff
 }
 
 func (u *SettingsView) conciergeAccountPicker(s *conciergeSettings, kind core.AgentKind) layout.Widget {
@@ -162,6 +167,7 @@ func (u *SettingsView) conciergeAccountPicker(s *conciergeSettings, kind core.Ag
 				label, missing = "Account unavailable · choose another", true
 			}
 		}
+		s.accountMenu.Corner = lookFieldRadius
 		s.accountMenu.Area.Activation = pointer.ButtonPrimary
 		s.accountMenu.Area.AbsolutePosition = true
 		s.accountMenu.Width = 320
@@ -178,7 +184,7 @@ func (u *SettingsView) conciergeAccountPicker(s *conciergeSettings, kind core.Ag
 		}, func() []menus.MenuItem {
 			items := []menus.MenuItem{{Id: "concierge-account:default", Label: "Use " + kind.Display() + " default", Hint: def.Name, Radio: true, Ticked: s.account == "", Action: func() { s.account = "" }}, menus.Separator()}
 			for _, acc := range u.State().MacAccounts(kind) {
-				items = append(items, menus.MenuItem{Id: "concierge-account:" + string(acc.ID), Label: acc.Name, Hint: u.accountMenuHint(acc), Radio: true, Ticked: s.account == acc.ID, Action: func() { s.account = acc.ID }})
+				items = append(items, menus.MenuItem{Id: "concierge-account:" + string(acc.ID), Label: acc.Name, Hint: u.AccountMenuHint(acc), Radio: true, Ticked: s.account == acc.ID, Action: func() { s.account = acc.ID }})
 			}
 			return items
 		})
@@ -210,6 +216,11 @@ func (u *SettingsView) conciergePage(gtx layout.Context) layout.Dimensions {
 	for i := range s.terminals {
 		if s.terminals[i].Clicked(gtx) {
 			s.terminalsOn = i
+		}
+	}
+	for i := range s.commands {
+		if s.commands[i].Clicked(gtx) {
+			s.commandsOn = i == 1
 		}
 	}
 	for i := range s.askFirst {
@@ -396,6 +407,7 @@ func (u *SettingsView) conciergeAgentPicker(s *conciergeSettings) layout.Widget 
 	return func(gtx layout.Context) layout.Dimensions {
 		choices := ConciergeAgentChoices(u.State())
 		on := conciergeAgentOn(choices, s.staged())
+		s.agentMenu.Corner = lookFieldRadius
 		s.agentMenu.Area.Activation = pointer.ButtonPrimary
 		s.agentMenu.Area.AbsolutePosition = true
 		s.agentMenu.Width = 320
@@ -445,57 +457,60 @@ func choicesHelp(cs []Choice) string {
 
 func (u *SettingsView) permChoices(gtx layout.Context, clicks []widget.Clickable, ids []string, choices []Choice, on, def int, caution []bool, foot string) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	u.ChoicesIn(gtx, clicks[:len(choices)], on, kit.ArrowMoves)
 	children := make([]layout.FlexChild, 0, len(choices)+1)
 	for i, c := range choices {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return clicks[i].Layout(gtx, kit.LabelledBox(ids[i], func(gtx layout.Context) layout.Dimensions {
-				semantic.SelectedOp(i == on).Add(gtx.Ops)
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						r := gtx.Dp(7)
-						switch {
-						case i == on:
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, SegmentOn(), r)
-						case clicks[i].Hovered() || u.Held(&clicks[i], ids[i]):
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, r)
-						}
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					},
-					func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return layout.Inset{Top: 6, Bottom: 7, Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									return layout.Inset{Top: 2, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return radioMark(gtx, i == on) })
-								}),
-								layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-									name := func(gtx layout.Context) layout.Dimensions {
-										return flowMiddle(gtx, 6, 2,
-											u.Label(theme.FontUIBold, theme.TextSize, theme.Text, c.Name).Layout,
-											func(gtx layout.Context) layout.Dimensions {
-												if i != def {
-													return layout.Dimensions{}
+			return u.Ringed(gtx, &clicks[i], gtx.Dp(7), func(gtx layout.Context) layout.Dimensions {
+				return clicks[i].Layout(gtx, kit.LabelledBox(ids[i], func(gtx layout.Context) layout.Dimensions {
+					semantic.SelectedOp(i == on).Add(gtx.Ops)
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							kit.ChoiceFace(gtx, gtx.Constraints.Min, i == on, clicks[i].Hovered() || u.Held(&clicks[i], ids[i]))
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return layout.Inset{Top: 6, Bottom: 7, Left: 8, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return layout.Inset{Top: 1, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.radioMark(gtx, i == on) })
+									}),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+										name := func(gtx layout.Context) layout.Dimensions {
+											return flowMiddle(gtx, 6, 2,
+												u.Label(theme.FontUIBold, theme.TextSize, theme.Text, c.Name).Layout,
+												func(gtx layout.Context) layout.Dimensions {
+													if i != def {
+														return layout.Dimensions{}
+													}
+													return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "default").Layout(gtx)
+												},
+												func(gtx layout.Context) layout.Dimensions {
+													if !kit.Moved(gtx, &clicks[i], i == on) {
+														return layout.Dimensions{}
+													}
+													return u.Area("move-hint:"+ids[i], u.Label(theme.FontUI, theme.TextSizeNote, theme.Accent, keymap.Spell("Space to set it")).Layout)(gtx)
+												},
+											)
+										}
+										return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+											layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+												if i < len(caution) && caution[i] {
+													return u.CautionBefore(gtx, ids[i], name)
 												}
-												return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "default").Layout(gtx)
-											},
+												return name(gtx)
+											}),
+											kit.Vspace(2),
+											layout.Rigid(u.NoteColour(c.Means, theme.TextDim)),
 										)
-									}
-									return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											if i < len(caution) && caution[i] {
-												return u.CautionBefore(gtx, ids[i], name)
-											}
-											return name(gtx)
-										}),
-										kit.Vspace(2),
-										layout.Rigid(u.NoteColour(c.Means, theme.TextDim)),
-									)
-								}),
-							)
-						})
-					},
-				)
-			}))
+									}),
+								)
+							})
+						},
+					)
+				}))
+			})
 		}))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -512,19 +527,8 @@ func (u *SettingsView) permChoices(gtx layout.Context, clicks []widget.Clickable
 	return dims
 }
 
-func radioMark(gtx layout.Context, on bool) layout.Dimensions {
-	n := gtx.Dp(14)
-	if on {
-		kit.FillEllipse(gtx, image.Rect(0, 0, n, n), theme.TextDim)
-		d := gtx.Dp(5)
-		o := (n - d) / 2
-		kit.FillEllipse(gtx, image.Rect(o, o, o+d, o+d), theme.Bg)
-	} else {
-		kit.FillEllipse(gtx, image.Rect(0, 0, n, n), theme.BorderLight)
-		w := max(gtx.Dp(1), 1)
-		kit.FillEllipse(gtx, image.Rect(w, w, n-w, n-w), theme.Well)
-	}
-	return layout.Dimensions{Size: image.Pt(n, n)}
+func (u *SettingsView) radioMark(gtx layout.Context, on bool) layout.Dimensions {
+	return u.RadioFace(gtx, on, false)
 }
 
 var conciergeLegend = [3][2]string{{"Allow", "without a card, with Undo after"}, {"Ask", "on a card"}, {"Off", "never"}}
@@ -554,14 +558,21 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 		askFirst = 0
 	}
 	level(LookRow{ID: "settings:concierge-loosens-nothing", Label: "Settings that loosen nothing", Control: func(gtx layout.Context) layout.Dimensions {
-		return u.LevelTrack(gtx, s.askFirst[:], nil, askFirstIDs[:], LevelWords[1:], askFirst, "", nil)
+		return u.LevelTrack(gtx, s.askFirst[:], nil, askFirstIDs[:], LevelWords[1:], askFirst, kit.ArrowMoves, "", nil)
 	}}, "settings:concierge-ask-first:at-once", "Changes that loosen nothing", AskFirstMeans)
+	commandsOn := 0
+	if s.commandsOn {
+		commandsOn = 1
+	}
+	level(LookRow{ID: "settings:concierge-commands", Label: "Commands on your Mac", Line: CommandsLine, Control: func(gtx layout.Context) layout.Dimensions {
+		return u.LevelTrack(gtx, s.commands[:], nil, commandsIDs[:], LevelWords[:2], commandsOn, kit.ArrowMoves, "", nil)
+	}}, "settings:concierge-commands:ask", "Commands on your Mac", CommandsMeans)
 	filesNote := "Allow: never asks. Ask: Claude Code asks in the chat the first time. Off: it splits work without looking at code."
 	if kind == core.AgentCodex {
 		filesNote = "Allow: reads without asking. Ask: bento asks before opening files; allow once or until you quit. Off: it splits work without looking at code."
 	}
 	level(LookRow{ID: "settings:concierge-files", Label: "Project files", Control: func(gtx layout.Context) layout.Dimensions {
-		return u.LevelTrack(gtx, s.files[:], nil, filesIDs[:], LevelWords[:], s.filesOn, "", nil)
+		return u.LevelTrack(gtx, s.files[:], nil, filesIDs[:], LevelWords[:], s.filesOn, kit.ArrowMoves, "", nil)
 	}}, "settings:concierge-files:allow", "Project files", "Read files in every space's repository. "+filesNote)
 	for _, k := range askKinds {
 		btns := s.allowButtons(k.kind)
@@ -573,7 +584,7 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 		}
 		ids := [2]string{"settings:concierge-allow:" + string(k.kind) + ":ask", "settings:concierge-allow:" + string(k.kind) + ":allow"}
 		level(LookRow{ID: "settings:concierge-tool:" + k.name, Label: k.name, Mono: true, Caution: wider != "", Line: wider, Control: func(gtx layout.Context) layout.Dimensions {
-			return u.LevelTrack(gtx, btns[:], nil, ids[:], LevelWords[1:], on, "", nil)
+			return u.LevelTrack(gtx, btns[:], nil, ids[:], LevelWords[1:], on, kit.ArrowMoves, "", nil)
 		}}, ids[0], k.name, k.what)
 	}
 	fixed("propose_settings", "what loosens, nothing else")
@@ -623,22 +634,25 @@ func (u *SettingsView) conciergeLevelRows(b *PageRows, s *conciergeSettings, kin
 
 var (
 	askFirstIDs = [2]string{"settings:concierge-ask-first:ask-first", "settings:concierge-ask-first:at-once"}
+	commandsIDs = [2]string{"settings:concierge-commands:off", "settings:concierge-commands:ask"}
 	filesIDs    = [3]string{"settings:concierge-files:off", "settings:concierge-files:ask", "settings:concierge-files:allow"}
 )
 
 func (u *SettingsView) conciergeBlocked(gtx layout.Context, s *conciergeSettings, blocked []struct{ what, why string }) layout.Dimensions {
 	children := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return s.blocked.Layout(gtx, kit.Labelled("settings:concierge-blocked", func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				ic := u.Icons().Collapsed
-				if s.blockedOpen {
-					ic = u.Icons().Expanded
-				}
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
-					kit.Hspace(6),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, kit.Plural(len(blocked), "tool", "tools")+" it can't use").Layout),
-				)
+			return u.Ringed(gtx, &s.blocked, gtx.Dp(6), func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					ic := u.Icons().Collapsed
+					if s.blockedOpen {
+						ic = u.Icons().Expanded
+					}
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, ic, theme.IconChevron) }),
+						kit.Hspace(6),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, kit.Plural(len(blocked), "tool", "tools")+" it can't use").Layout),
+					)
+				})
 			})
 		}))
 	})}
@@ -661,3 +675,7 @@ func (u *SettingsView) conciergeBlocked(gtx layout.Context, s *conciergeSettings
 }
 
 const AskFirstMeans = "Allow: a change that loosens nothing and stays with you (text size, a tighter network) is made without a card, with Undo after. Ask: it comes on a card like any other change. What loosens, a team change, a new space and where a space's agents run always ask."
+
+const CommandsLine = "Ask: a shell line the Concierge writes waits on its card and runs on your Mac, as you, outside every sandbox, only when you press Run; until you choose Off"
+
+const CommandsMeans = "Ask: the Concierge can put a shell line it writes on its card; it runs on your Mac, as you, outside every sandbox, once, only when you press Run, from now until you choose Off here. Off: it gives you the command to run yourself. Never without a card."

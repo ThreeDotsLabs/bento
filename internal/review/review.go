@@ -143,18 +143,20 @@ type Reason struct {
 }
 
 type Score struct {
-	Points   int
-	Tier     Tier
-	Kind     Kind
-	Reasons  []Reason
-	Fold     Rule
-	Lowered  []Rule
-	Why      string
-	CopyOf   string
-	Copies   int
-	Always   string
-	Mark     Mark
-	RankedBy string
+	Points       int
+	Tier         Tier
+	Kind         Kind
+	Reasons      []Reason
+	Fold         Rule
+	Lowered      []Rule
+	Why          string
+	CopyOf       string
+	Copies       int
+	Always       string
+	Made         Rule
+	Mark         Mark
+	RankedBy     string
+	NotWrittenBy string
 }
 
 type Input struct {
@@ -165,6 +167,7 @@ type Input struct {
 	Hash      string
 	Pattern   Pattern
 	Header    string
+	Beneath   Pattern
 }
 
 func Rank(inputs []Input, now time.Time, cfg Config) map[string]Score {
@@ -175,7 +178,7 @@ func Rank(inputs []Input, now time.Time, cfg Config) map[string]Score {
 
 	for _, in := range sorted {
 		p := in.File.Path
-		sc := Score{Kind: KindOf(p)}
+		sc := Score{Kind: KindOf(p), Made: madeBy(in)}
 		if in.Pattern.Is == IsAlways {
 			sc.Always = in.Pattern.String()
 			out[p] = sc
@@ -390,6 +393,18 @@ func Rank(inputs []Input, now time.Time, cfg Config) map[string]Score {
 		}
 	}
 	return out
+}
+
+func madeBy(in Input) Rule {
+	if in.Pattern.Is == IsAlways {
+		in.Pattern = in.Beneath
+	}
+	for _, r := range []Rule{RuleGenerated, RuleLock, RuleVendored} {
+		if _, ok := ruleMatch(r, in); ok {
+			return r
+		}
+	}
+	return ""
 }
 
 func ruleMatch(r Rule, in Input) (string, bool) {

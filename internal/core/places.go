@@ -26,6 +26,7 @@ var placeKinds = map[PaneKind]placeKind{
 	PanePerf:      perfPlace{},
 	PaneUsage:     usagePlace{},
 	PaneSandboxes: sandboxesPlace{},
+	PaneRemEnv:    remEnvPlace{},
 	PaneLogs:      logsPlace{},
 	PaneGitHub:    gitHubPlace{},
 }
@@ -44,15 +45,20 @@ func placeOf(k PaneKind) placeKind {
 	return byTab{}
 }
 
-func describePlace(spaceID ID, wt *Worktree, t Tab) (NavPlace, bool) {
+func describePlace(h TabHome, t Tab) (NavPlace, bool) {
 	p, ok := t.TitlePane()
 	if !ok {
 		return NavPlace{}, false
 	}
+	var prTab PRWindowTab
+	if h.Worktree != nil {
+		prTab = h.Worktree.PR.Tab
+	}
+	wt := h.Worktree
 	e := NavPlace{RecentTab: RecentTab{
 		TabID:      t.ID,
-		SpaceID:    spaceID,
-		WorktreeID: wt.ID,
+		SpaceID:    h.SpaceID(),
+		WorktreeID: h.ID(),
 		Title:      t.Title,
 		Renamed:    t.Renamed,
 		Kind:       p.Kind,
@@ -62,8 +68,8 @@ func describePlace(spaceID ID, wt *Worktree, t Tab) (NavPlace, bool) {
 		Effort:     p.Effort,
 		Model:      p.Model,
 		Saved:      p.Saved,
-	}, PRTab: wt.PR.Tab}
-	e.LeftInSandbox, e.Fork = p.LeftInSandbox.clone(), p.Fork.clone()
+	}, PRTab: prTab}
+	e.LeftInSandbox, e.Fork, e.Stayed = p.LeftInSandbox.clone(), p.Fork.clone(), p.Stayed.clone()
 	if p.SandboxPick != nil {
 		pick := *p.SandboxPick
 		e.SandboxPick = &pick
@@ -128,8 +134,8 @@ func PlaceByContent(k PaneKind) bool {
 }
 
 func (s *State) CanReopen(r RecentTab) bool {
-	_, wt := s.worktree(r.WorktreeID)
-	return r.Closed && wt != nil && !PlaceByContent(r.Kind) && placeOf(r.Kind).opens(s, wt, r)
+	h, ok := s.homeByID(r.WorktreeID)
+	return r.Closed && ok && !PlaceByContent(r.Kind) && placeOf(r.Kind).opens(s, h.Worktree, r)
 }
 
 type OpenRecent struct{ Entry RecentTab }
@@ -137,6 +143,9 @@ type OpenRecent struct{ Entry RecentTab }
 func (OpenRecent) isCommand() {}
 
 func (a *applier) openRecent(c OpenRecent) error {
+	if c.Entry.WorktreeID == TerminalHome {
+		return placeOf(c.Entry.Kind).open(a, nil, nil, NavPlace{RecentTab: c.Entry})
+	}
 	sp, wt := a.s.worktree(c.Entry.WorktreeID)
 	if wt == nil {
 		return NotFoundError{"worktree", c.Entry.WorktreeID}
@@ -155,11 +164,12 @@ func (s *State) OnScreen(r RecentTab) bool {
 	if wt == nil {
 		return false
 	}
-	for _, t := range wt.Tabs {
+	for i := range wt.Tabs {
+		t := &wt.Tabs[i]
 		if t.ID != wt.ActiveTabID {
 			continue
 		}
-		here, ok := recentEntry(sp.ID, wt, t)
+		here, ok := recentEntry(TabHome{Space: sp, Worktree: wt, Strip: &wt.TabStrip}, *t)
 		return ok && here.sameEntry(r)
 	}
 	return false
@@ -172,15 +182,15 @@ func (byTab) describe(*Worktree, *Pane, *NavPlace) bool { return true }
 func (byTab) same(e, o RecentTab) bool { return e.TabID == o.TabID }
 
 func (byTab) open(a *applier, _ *Space, _ *Worktree, p NavPlace) error {
-	if sp, wt, t := a.s.tab(p.TabID); t != nil {
-		a.setSelection(sp.ID, wt.ID, t.ID)
+	if h, t := a.s.tabHome(p.TabID); t != nil {
+		a.selectTabIn(h, t.ID)
 		return nil
 	}
 	return a.reopenClosed(p.TabID)
 }
 
 func (byTab) opens(s *State, _ *Worktree, e RecentTab) bool {
-	if _, _, t := s.tab(e.TabID); t != nil {
+	if _, t := s.tabHome(e.TabID); t != nil {
 		return true
 	}
 	i := s.recentIndex(e.TabID)
@@ -353,7 +363,7 @@ type perfPlace struct{ oneTab }
 func (perfPlace) open(a *applier, sp *Space, wt *Worktree, p NavPlace) error {
 	t := perfTabOf(wt)
 	if t == nil {
-		a.insertTab(wt, Tab{ID: a.freeTabID(p.TabID), Title: PerfTabTitle}, PanePerf, "", "", "", -1, nil)
+		a.insertTab(a.s.homeOf(wt), Tab{ID: a.freeTabID(p.TabID), Title: PerfTabTitle}, PanePerf, "", "", "", -1, nil)
 		t = perfTabOf(wt)
 	}
 	a.setSelection(sp.ID, wt.ID, t.ID)
@@ -376,7 +386,7 @@ func (sandboxesPlace) open(a *applier, sp *Space, wt *Worktree, p NavPlace) erro
 		if !shown {
 			return NotFoundError{"space", p.ShowsSpace}
 		}
-		a.insertTab(wt, Tab{ID: a.freeTabID(p.TabID), Title: SandboxesTabTitle}, PaneSandboxes, "", "", "", -1, nil)
+		a.insertTab(a.s.homeOf(wt), Tab{ID: a.freeTabID(p.TabID), Title: SandboxesTabTitle}, PaneSandboxes, "", "", "", -1, nil)
 		t = sandboxesTabOf(wt)
 	}
 	if shown {
@@ -388,6 +398,36 @@ func (sandboxesPlace) open(a *applier, sp *Space, wt *Worktree, p NavPlace) erro
 
 func (sandboxesPlace) opens(s *State, wt *Worktree, e RecentTab) bool {
 	return sandboxesTabOf(wt) != nil || e.ShowsSpace != "" && s.space(e.ShowsSpace) != nil
+}
+
+type remEnvPlace struct{ byTab }
+
+func (remEnvPlace) describe(_ *Worktree, p *Pane, e *NavPlace) bool {
+	e.ShowsRemEnv = p.ShowsRemEnv
+	return p.ShowsRemEnv != ""
+}
+
+func (remEnvPlace) open(a *applier, sp *Space, wt *Worktree, p NavPlace) error {
+	if a.s.remEnv(p.ShowsRemEnv) == nil {
+		return NotFoundError{"remote environment", p.ShowsRemEnv}
+	}
+	t := remEnvTabOf(wt, p.ShowsRemEnv)
+	if t == nil {
+		h := a.s.remEnv(p.ShowsRemEnv)
+		a.insertTab(a.s.homeOf(wt), Tab{ID: a.freeTabID(p.TabID), Title: h.Name}, PaneRemEnv, "", "", "", -1, nil)
+		t = &wt.Tabs[len(wt.Tabs)-1]
+		t.only().ShowsRemEnv = p.ShowsRemEnv
+	}
+	a.setSelection(sp.ID, wt.ID, t.ID)
+	return nil
+}
+
+func (remEnvPlace) opens(s *State, _ *Worktree, e RecentTab) bool {
+	return e.ShowsRemEnv != "" && s.remEnv(e.ShowsRemEnv) != nil
+}
+
+func (remEnvPlace) same(e, o RecentTab) bool {
+	return o.Kind == e.Kind && o.ShowsRemEnv == e.ShowsRemEnv && o.WorktreeID == e.WorktreeID
 }
 
 type logsPlace struct{ byContentPlace }

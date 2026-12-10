@@ -2,9 +2,11 @@ package windowview
 
 import (
 	"image"
+	"image/color"
 	"strconv"
 	"strings"
 
+	"gioui.org/font"
 	"gioui.org/layout"
 	"gioui.org/op/paint"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -56,6 +58,9 @@ func (h *agentsHide) hides(u *WindowView, ag *core.Agent) bool {
 }
 
 func (u *WindowView) hidesAgentNow(ag *core.Agent) bool {
+	if sb := u.State().Sidebar; !sb.AgentsHideIdle && !sb.AgentsHideWorking {
+		return false
+	}
 	if !u.State().Sidebar.HidesStatus(u.State().AgentStatus(ag)) {
 		return false
 	}
@@ -159,7 +164,7 @@ func (v *AgentsView) layoutHiddenRow(u *WindowView, gtx layout.Context, r agentR
 	}
 	count := v.hide.count.words()
 	return u.ClickRowInAt(gtx, &st.Click, "agents-hidden", false, u.FocusArea() == uiview.AreaAgents, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Left: theme.PadSmall, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: theme.RowChevronLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, chevron, theme.IconChevron) }),
 				kit.Hspace(theme.PadSmall),
@@ -175,12 +180,23 @@ func (v *AgentsView) layoutHiddenRow(u *WindowView, gtx layout.Context, r agentR
 	})
 }
 
+func hiddenSpaceNameLook() (font.Font, color.NRGBA) { return theme.FontUIBold, theme.TextFaint }
+
 func (v *AgentsView) layoutHiddenSpace(u *WindowView, gtx layout.Context, r agentRow) layout.Dimensions {
-	return layout.Inset{Left: theme.PadSmall*2 + theme.IconChevron, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: groupTileLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, gtx.Dp(theme.RowHeight)))
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return kit.LabelledBox("agents-hidden-space:"+r.Header, u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextFaint, r.Header).Layout)(gtx)
+			face, ink := hiddenSpaceNameLook()
+			tile := func(gtx layout.Context) layout.Dimensions {
+				defer paint.PushOpacity(gtx.Ops, 0.4).Pop()
+				return u.SpaceTile(gtx, r.Space.Name)
+			}
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(tile),
+				kit.Hspace(groupNameGap),
+				layout.Flexed(1, kit.LabelledBox("agents-hidden-space:"+r.Header, u.Label(face, theme.TextSizeSmall, ink, r.Header).Layout)),
+			)
 		})
 	})
 }

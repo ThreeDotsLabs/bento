@@ -111,7 +111,7 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	}
 	tail, err := langkit.RunStreaming(InstallCommand(ctx, env, dn, dir), progress)
 	if err != nil {
-		return server.Binary{}, fmt.Errorf("dotnet tool install csharp-ls %s: %w\n%s", PinnedVersion, err, tail)
+		return server.Binary{}, &langkit.InstallFailed{Program: "dotnet", Err: err, Output: tail}
 	}
 	bin, err := langkit.Probe(ctx, withRoot(env, dn), langkit.Candidate{Path: filepath.Join(dir, "csharp-ls"), Managed: true}, langkit.VersionIn, "--version")
 	if err != nil {

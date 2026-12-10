@@ -56,7 +56,7 @@ func (u *ShipView) MergeLook(it core.ApprovalItem) (value, sub string) {
 	parts := []string{how + base}
 	switch {
 	case !m.read && m.status.Err != "":
-		parts = append(parts, m.w.Site+" didn't answer: "+m.status.Err)
+		parts = append(parts, m.status.Err)
 	case !m.read:
 		parts = append(parts, "reading "+n+"…")
 	}
@@ -397,7 +397,7 @@ func (u *ShipView) mergeRowStandingLines(m mergeRowFacts, it core.ApprovalItem) 
 	case m.signedOut:
 		return []uiview.MergeLine{uiview.WarnLine("signed-out", m.w.Short, fmt.Sprintf("%s: not signed in to %s, so nothing about it is read", m.w.Ref(m.n), m.w.Site))}
 	case !m.read && m.status.Err != "":
-		return []uiview.MergeLine{uiview.WarnLine("not-read", m.w.Short, fmt.Sprintf("%s: %s didn't answer: %s", m.w.Ref(m.n), m.w.Site, m.status.Err))}
+		return []uiview.MergeLine{uiview.WarnLine("not-read", m.w.Short, m.status.Err)}
 	case !m.read:
 		return []uiview.MergeLine{uiview.FactLine("reading", m.w.Short, fmt.Sprintf("reading %s…", m.w.Ref(m.n)))}
 	}
@@ -426,7 +426,7 @@ func (u *ShipView) mergeRowRead(gtx layout.Context, x *uiview.RowView, m mergeRo
 	label := ""
 	switch {
 	case m.status.Err != "" && !m.status.Reading:
-		text, ink, btn, label = m.w.Site+" didn't answer: "+m.status.Err+" · Approve works on what the card shows", theme.Batch, &st.retry, "Retry"
+		text, ink, btn, label = m.status.Err+" · Approve works on what the card shows", theme.Batch, &st.retry, "Retry"
 	case !m.status.At.IsZero():
 		age, old := ReadAgeText(gtx.Now, m.status)
 		text = "read " + age + " · live while this card is open"
@@ -492,7 +492,7 @@ func (u *ShipView) mergeRowLandingLines(m mergeRowFacts, st *MergeRowState) []ui
 	if sum, ok := u.prFilesSum(m.wt, m.n, false, &st.prSum); ok {
 		lines = append(lines, uiview.MergeLine{Id: "files", Name: "Files", Text: sum.Line(), State: forge.StepInfo, Max: 2})
 	} else {
-		lines = append(lines, uiview.FactLine("files", "Files", kit.Plural(m.d.PR.ChangedFiles, "file", "files")+" · +"+strconv.Itoa(m.d.PR.Additions)+" −"+strconv.Itoa(m.d.PR.Deletions)))
+		lines = append(lines, uiview.FactLine("files", "Files", kit.Plural(m.d.PR.ChangedFiles, "file", "files")+" · +"+Thousands(m.d.PR.Additions)+" −"+Thousands(m.d.PR.Deletions)))
 	}
 	if len(m.d.Closes) > 0 {
 		words := make([]string, len(m.d.Closes))

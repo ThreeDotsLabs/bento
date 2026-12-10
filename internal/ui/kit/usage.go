@@ -11,7 +11,11 @@ func (u *Kit) TooltipLines(gtx layout.Context, lines []TipLine) layout.Dimension
 		if i > 0 {
 			children = append(children, Vspace(3))
 		}
-		children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, l.C, l.Text).Layout))
+		label := u.Label(theme.FontUI, theme.TextSizeSmall, l.C, l.Text)
+		if l.Wrap {
+			label.MaxLines = 4
+		}
+		children = append(children, layout.Rigid(label.Layout))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }

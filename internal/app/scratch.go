@@ -1,7 +1,9 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,17 +19,17 @@ func (a *App) newScratch(now time.Time, ev core.ScratchRequested) {
 		return
 	}
 	if err := a.Files.MkdirAll(a.ScratchDir, 0o755); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create the scratch folder", Body: err.Error()}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create the scratch folder", Body: errSentence(err)}})
 		return
 	}
 	for n := 1; ; n++ {
 		p := filepath.Join(a.ScratchDir, fmt.Sprintf("scratch_%d%s", n, ev.Ext))
 		f, err := a.Files.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
-			if os.IsExist(err) {
+			if errors.Is(err, fs.ErrExist) {
 				continue
 			}
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create a scratch file", Body: err.Error()}})
+			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not create a scratch file", Body: errSentence(err)}})
 			return
 		}
 		_ = f.Close()

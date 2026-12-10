@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"time"
 	"unsafe"
 
 	"gioui.org/gpu/internal/driver"
@@ -65,6 +66,21 @@ static void cmdBufferWaitUntilCompleted(CFTypeRef cmdBufRef) {
 	@autoreleasepool {
 		id<MTLCommandBuffer> cmdBuf = (__bridge id<MTLCommandBuffer>)cmdBufRef;
 		[cmdBuf waitUntilCompleted];
+	}
+}
+
+// cmdBufferGPUSeconds is how long a completed command buffer ran on the
+// GPU, 0 where the system does not say (bento).
+static double cmdBufferGPUSeconds(CFTypeRef cmdBufRef) {
+	@autoreleasepool {
+		id<MTLCommandBuffer> cmdBuf = (__bridge id<MTLCommandBuffer>)cmdBufRef;
+		if (@available(macOS 10.15, iOS 10.3, *)) {
+			CFTimeInterval start = cmdBuf.GPUStartTime, end = cmdBuf.GPUEndTime;
+			if (start > 0 && end > start) {
+				return end - start;
+			}
+		}
+		return 0;
 	}
 }
 
@@ -437,6 +453,9 @@ type Backend struct {
 	stagingBuf C.CFTypeRef
 	stagingOff int
 
+	// gpuTime is how long the last finished frame ran on the GPU (bento).
+	gpuTime time.Duration
+
 	// vertexPool keeps the buffers of shapes no longer drawn (pool.go).
 	vertexPool bufferPool[C.CFTypeRef]
 
@@ -519,6 +538,7 @@ func (b *Backend) BeginFrame(target driver.RenderTarget, clear bool, viewport im
 	if b.lastCmdBuffer != 0 {
 		C.cmdBufferWaitUntilCompleted(b.lastCmdBuffer)
 		b.stagingOff = 0
+		b.gpuTime = time.Duration(float64(C.cmdBufferGPUSeconds(b.lastCmdBuffer)) * float64(time.Second))
 	}
 	if target == nil {
 		return nil
@@ -571,6 +591,10 @@ func (b *Backend) CopyTexture(dst driver.Texture, dorig image.Point, src driver.
 		},
 	)
 }
+
+// LastGPUTime is how long the frame before ran on the GPU, read once
+// BeginFrame waited for it (bento).
+func (b *Backend) LastGPUTime() time.Duration { return b.gpuTime }
 
 func (b *Backend) EndFrame() {
 	b.endCmdBuffer(false)

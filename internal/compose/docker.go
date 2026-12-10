@@ -6,15 +6,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"os/user"
+	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Docker struct {
@@ -88,6 +93,27 @@ func (d Docker) List(ctx context.Context) ([]Container, error) {
 		return nil, commandError(err, stderr.String())
 	}
 	return parsePS(out), nil
+}
+
+func (d Docker) Volumes(ctx context.Context, project string) ([]string, error) {
+	cmd, err := d.command(ctx, "", []string{"volume", "ls", "--filter", "label=com.docker.compose.project=" + project, "--format", "{{.Name}}"})
+	if err != nil {
+		return nil, err
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, commandError(err, stderr.String())
+	}
+	var names []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			names = append(names, line)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
 }
 
 var exitedCode = regexp.MustCompile(`^Exited \((-?\d+)\)`)
@@ -222,7 +248,7 @@ var profileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
 
 func ValidProfile(name string) bool { return profileName.MatchString(name) }
 
-const tailLines = 12
+const MaxOutput = 16 << 10
 
 func (d Docker) Run(ctx context.Context, dir string, args []string, onLine func(string)) error {
 	cmd, err := d.command(ctx, dir, args)
@@ -241,6 +267,7 @@ func (d Docker) Run(ctx context.Context, dir string, args []string, onLine func(
 		return err
 	}
 	var tail []string
+	kept := 0
 	sc := bufio.NewScanner(pr)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	sc.Split(scanLines)
@@ -249,7 +276,9 @@ func (d Docker) Run(ctx context.Context, dir string, args []string, onLine func(
 		if l == "" {
 			continue
 		}
-		if tail = append(tail, l); len(tail) > tailLines {
+		tail, kept = append(tail, l), kept+len(l)+1
+		for kept > MaxOutput && len(tail) > 1 {
+			kept -= len(tail[0]) + 1
 			tail = tail[1:]
 		}
 		if onLine != nil {
@@ -257,10 +286,43 @@ func (d Docker) Run(ctx context.Context, dir string, args []string, onLine func(
 		}
 	}
 	if err := cmd.Wait(); err != nil {
-		return commandError(err, strings.Join(tail, "\n"))
+		return Failed{Output: strings.Join(tail, "\n"), Err: err}
 	}
 	return nil
 }
+
+type Failed struct {
+	Output string
+	Err    error
+}
+
+func (f Failed) Error() string {
+	if why := said.Why(f.Output); why != "" {
+		return why
+	}
+	return f.Err.Error()
+}
+
+func (f Failed) Unwrap() error { return f.Err }
+
+func (f Failed) Step() []string {
+	var block []string
+	in := false
+	for _, l := range said.Lines(f.Output) {
+		t := strings.TrimSpace(l)
+		switch {
+		case failedStep.MatchString(t):
+			block, in = []string{t}, true
+		case in && strings.HasPrefix(t, "---"):
+			in = false
+		case in:
+			block = append(block, t)
+		}
+	}
+	return block
+}
+
+var failedStep = regexp.MustCompile(`^> \[[^\]]+\] .*:$`)
 
 func scanLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	if atEOF && len(data) == 0 {
@@ -294,11 +356,65 @@ func NotRunning(err error) (string, bool) {
 	if errors.Is(err, ErrNotInstalled) {
 		return ErrNotInstalled.Error(), true
 	}
-	msg := err.Error()
-	for _, s := range []string{"Cannot connect to the Docker daemon", "Is the docker daemon running", "error during connect", "docker.sock", "dial unix"} {
-		if strings.Contains(msg, s) {
+	for _, l := range said.Lines(err.Error()) {
+		l = strings.TrimSpace(l)
+		switch {
+		case deniedSocket.MatchString(l):
+			return deniedWords() + " docker said: " + said.WithoutSocket(l), true
+		case strings.HasPrefix(l, "Cannot connect to the Docker daemon"), strings.HasPrefix(l, "error during connect:"):
 			return "Docker isn't running", true
 		}
 	}
 	return "", false
+}
+
+func deniedWords() string {
+	u, err := user.Current()
+	if runtime.GOOS != "linux" || err != nil {
+		return "This account can't use Docker's socket."
+	}
+	return u.Username + " isn't in the docker group of this machine's Docker: sudo usermod -aG docker " + u.Username + ", then log out and in again."
+}
+
+var deniedSocket = regexp.MustCompile(`^(Got )?permission denied while trying to connect to the Docker daemon socket`)
+
+func UpIn(cs []Container, root string) map[string][]string {
+	root = filepath.Clean(root) + string(filepath.Separator)
+	out := map[string][]string{}
+	for _, c := range cs {
+		if !c.Up() || len(c.ConfigFiles) == 0 || !strings.HasPrefix(filepath.Clean(c.ConfigFiles[0]), root) {
+			continue
+		}
+		if !slices.Contains(out[c.Project], c.Service) {
+			out[c.Project] = append(out[c.Project], c.Service)
+		}
+	}
+	for p := range out {
+		slices.Sort(out[p])
+	}
+	return out
+}
+
+func HasFileIn(readDir func(dir string) ([]fs.DirEntry, error), root string) bool {
+	es, err := readDir(root)
+	if err != nil {
+		return false
+	}
+	for _, e := range es {
+		switch {
+		case !e.IsDir() && IsFileName(e.Name()):
+			return true
+		case e.IsDir() && !strings.HasPrefix(e.Name(), ".") && e.Name() != "node_modules":
+			sub, err := readDir(path.Join(root, e.Name()))
+			if err != nil {
+				continue
+			}
+			for _, s := range sub {
+				if !s.IsDir() && IsFileName(s.Name()) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

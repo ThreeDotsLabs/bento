@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
 
@@ -83,7 +84,7 @@ func (a *App) executeSecret(it core.ApprovalItem, ch core.SettingChange, done ro
 		a.post(func() {
 			defer a.actAs(by)()
 			if err != nil {
-				done.onErr(err)
+				done.onErr(secretFailedErr("bento couldn't keep its value in the Keychain", err))
 				return
 			}
 			ch.Value, ch.Secret = "{keychain: "+item+"}", false
@@ -92,7 +93,7 @@ func (a *App) executeSecret(it core.ApprovalItem, ch core.SettingChange, done ro
 				done.onErr(err)
 				return
 			}
-			done(rowResult{Out: a.changeOut(ch, before), Note: "its value is in your Keychain as " + item + "; the file names the item"})
+			done(rowResult{Out: a.changeOut(ch, before), Note: oswords.Say("its value is in your Keychain as " + item + "; the file names the item")})
 		})
 	})
 }

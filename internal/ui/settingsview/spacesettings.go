@@ -563,6 +563,9 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 		case known && a.Project():
 			text = "The repository's · " + a.Name
 		}
+		if !withName {
+			f.accountMenu.Corner = lookFieldRadius
+		}
 		f.accountMenu.Area.Activation = pointer.ButtonPrimary
 		f.accountMenu.Area.AbsolutePosition = true
 		f.accountMenu.Width = 320
@@ -582,7 +585,7 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 						if !withName {
 							return u.widePopUpFace(gtx, border, text)
 						}
-						return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+						return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 							gtx.Constraints.Min.X = gtx.Constraints.Max.X
 							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 								layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.Text, text).Layout),
@@ -599,11 +602,11 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 							if pa.Agent.Name() != kind.Name() {
 								continue
 							}
-							items = append(items, menus.MenuItem{Id: "space-account:" + string(pa.ID), Label: "The repository's · " + pa.Name, Hint: u.accountMenuHint(pa), Radio: true, Ticked: name == pa.Name, Action: func() { f.accountPick = pa.Name }})
+							items = append(items, menus.MenuItem{Id: "space-account:" + string(pa.ID), Label: "The repository's · " + pa.Name, Hint: u.AccountMenuHint(pa), Radio: true, Ticked: name == pa.Name, Action: func() { f.accountPick = pa.Name }})
 						}
 					}
 					for _, ma := range u.State().MacAccounts(kind) {
-						items = append(items, menus.MenuItem{Id: "space-account:" + string(ma.ID), Label: ma.Name, Hint: u.accountMenuHint(ma), Radio: true, Ticked: name == ma.Name, Action: func() { f.accountPick = ma.Name }})
+						items = append(items, menus.MenuItem{Id: "space-account:" + string(ma.ID), Label: ma.Name, Hint: u.AccountMenuHint(ma), Radio: true, Ticked: name == ma.Name, Action: func() { f.accountPick = ma.Name }})
 					}
 					return append(items, menus.Separator(), menus.MenuItem{Id: "space-account:add", Label: "Add Account…", Action: func() {
 						u.StackDialog(func() {
@@ -621,6 +624,12 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 		switch {
 		case !known:
 			children = append(children, layout.Rigid(u.NoteColour("No "+agentName+" account is named "+name+": pick one, or add it in Settings › Accounts.", theme.Danger)))
+		case a.Project() && a.SignsInItself():
+			children = append(children,
+				layout.Rigid(u.detailNote("Written in .bento/space.yml: a Claude plan, signed in with claude where its agents run. Only this project can use it.")),
+				kit.Vspace(6),
+				layout.Rigid(u.projectAccountBox(a, &f.accountTest)),
+			)
 		case a.Project():
 			children = append(children,
 				layout.Rigid(u.detailNote("Written in .bento/space.yml: its key comes from the script below. Only this project can use it.")),
@@ -637,6 +646,9 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 			about += " Running agents keep theirs until they restart."
 			if f.SpaceID == core.DraftSpaceID {
 				about = agentName + "'s accounts, as the space starts " + kind.Name() + ". Its key is added outside the sandbox: agents never see it."
+				if chosen.SignsInItself() {
+					about = agentName + "'s accounts, as the space starts " + kind.Name() + ". A Claude plan's " + PlanSandboxWords
+				}
 			}
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -651,6 +663,7 @@ func (u *SettingsView) SpaceAccountWidget(f *AgentForm, withName bool) layout.Wi
 							layout.Flexed(1, u.testedState(chosen)),
 						)
 					}),
+					layout.Rigid(u.testedOutputBox(chosen)),
 				)
 			}))
 			if name != "" {
@@ -671,7 +684,7 @@ func (u *SettingsView) accountSignInLine(f *AgentForm, acc core.Account) layout.
 			if f.SpaceID == core.DraftSpaceID {
 				from = core.SignInFromNewSpace
 			}
-			u.Sink().Push(core.SignInAgain{AccountID: acc.ID, From: from})
+			u.Sink().Push(SignInCommand(acc, from))
 		}
 		why := u.SignInProblem(acc.ID)
 		if why == "" {
@@ -689,6 +702,7 @@ func (u *SettingsView) accountSignInLine(f *AgentForm, acc core.Account) layout.
 
 func (u *SettingsView) spaceEffortWidget(f *AgentForm, kind core.AgentKind) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
+		f.effortMenu.Corner = lookFieldRadius
 		f.effortMenu.Area.Activation = pointer.ButtonPrimary
 		f.effortMenu.Area.AbsolutePosition = true
 		f.effortMenu.Width = 320
@@ -706,7 +720,7 @@ func (u *SettingsView) spaceEffortWidget(f *AgentForm, kind core.AgentKind) layo
 	}
 }
 
-func (u *SettingsView) accountMenuHint(a core.Account) string {
+func (u *SettingsView) AccountMenuHint(a core.Account) string {
 	for _, l := range u.State().AccountMeter(a.ID).Limits {
 		if l.Kind == "session" {
 			return fmt.Sprintf("5h %d%%", int(usage.LiveLimit(l, u.Now()).Percent))
@@ -731,11 +745,28 @@ func (u *SettingsView) testedState(a core.Account) layout.Widget {
 		case !ok:
 			return layout.Dimensions{}
 		case t.Running:
-			return u.dotLine("Testing…", theme.TextDim, false)(gtx)
+			return u.UnderLoad(gtx, "space-account-test-wait", accountTestLoad(a, t), layout.Inset{}, u.dotLine("Testing…", theme.TextDim, false))
 		case t.OK:
 			return u.Area("space-account-state", u.dotLine(t.Line, testInk(t), true))(gtx)
 		}
-		return u.Area("space-account-state", u.dotLine(t.Line, SbRed(), true))(gtx)
+		line := u.Area("space-account-state", u.dotLine(t.Line, SbRed(), true))
+		if !u.testOutputOpens() {
+			return line(gtx)
+		}
+		return u.withTestOutput(line, "space-account-state", dotLineLead, a, t)(gtx)
+	}
+}
+
+func (u *SettingsView) testedOutputBox(a core.Account) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		if u.AccountsSrc() == nil || u.testOutputOpens() {
+			return layout.Dimensions{}
+		}
+		t, ok := u.AccountsSrc().AccountTestOf(a.ID)
+		if !ok {
+			return layout.Dimensions{}
+		}
+		return u.testOutputBox(gtx, "space-account-state", a.ID, t, true)
 	}
 }
 
@@ -753,20 +784,40 @@ func (u *SettingsView) projectAccountBox(a core.Account, test *widget.Clickable)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if a.SignsInItself() {
+						return layout.Dimensions{}
+					}
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Inset{Left: 10, Right: 10, Top: 8, Bottom: 8}.Layout(gtx, u.Area("space-account-script", func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
 					}))
 				}),
-				layout.Rigid(kit.Hline(theme.Border)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if a.SignsInItself() {
+						return layout.Dimensions{}
+					}
+					return kit.Hline(theme.Border)(gtx)
+				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Inset{Left: 10, Right: 10, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1, u.accountState(a)),
-							kit.Hspace(10),
+						opens := u.testOutputOpens()
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return u.Link(gtx, test, "btn:space-account-test", "Test")
+								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+									layout.Flexed(1, u.accountStateOf(a, opens)),
+									kit.Hspace(10),
+									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+										return u.Link(gtx, test, "btn:space-account-test", "Test")
+									}),
+								)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								t, shown := u.stateTest(a)
+								if opens || !shown {
+									return layout.Dimensions{}
+								}
+								return u.testOutputBox(gtx, "account-status:"+string(a.ID), a.ID, t, true)
 							}),
 						)
 					})

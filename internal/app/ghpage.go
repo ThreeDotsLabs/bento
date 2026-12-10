@@ -143,12 +143,12 @@ func (a *App) ReadGitHubPage(ref string, pull bool) {
 func (a *App) readGitHubPage(token string, l forge.Link, pull bool) forge.Page {
 	ctx, cancel := context.WithTimeout(context.Background(), ghReadFor)
 	defer cancel()
-	c := a.hostClient(l.Repo, token)
+	c := a.remEnvClient(l.Repo, token)
 	var p forge.Page
 	if !pull {
 		d, err := c.Issue(ctx, l.Repo, l.Number)
 		if err != nil {
-			p.Read.Err = err.Error()
+			p.Read.Err = hostRefused("the read", err).Error()
 			return p
 		}
 		if !d.IsPull {
@@ -158,7 +158,7 @@ func (a *App) readGitHubPage(token string, l forge.Link, pull bool) forge.Page {
 	}
 	d, err := c.PRDetail(ctx, l.Repo, l.Number)
 	if err != nil {
-		p.Read.Err = err.Error()
+		p.Read.Err = hostRefused("the read", err).Error()
 		var ge *forge.Error
 		if errors.As(err, &ge) && ge.Status == 404 {
 			w := a.repoWords(l.Repo)
@@ -168,7 +168,7 @@ func (a *App) readGitHubPage(token string, l forge.Link, pull bool) forge.Page {
 	}
 	p.PR = &d
 	if p.Files, err = c.PRFiles(ctx, l.Repo, l.Number); err != nil {
-		p.FilesErr = err.Error()
+		p.FilesErr = hostRefused("the read of its files", err).Error()
 	}
 	return p
 }

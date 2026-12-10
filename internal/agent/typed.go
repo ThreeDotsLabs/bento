@@ -15,10 +15,13 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const TypedPath = "/typed"
@@ -33,6 +36,7 @@ type TypedRequest struct {
 	Agent string   `json:"agent"`
 	Args  []string `json:"args"`
 	Dir   string   `json:"dir"`
+	Files []string `json:"files,omitempty"`
 }
 
 type TypedLaunch struct {
@@ -114,6 +118,7 @@ type TypedRun struct {
 	Stderr  io.Writer
 	ByHand  func(env []string) bool
 	Wait    time.Duration
+	Ask     func(req TypedRequest, wait time.Duration) (TypedLaunch, error)
 }
 
 func (run TypedRun) wait(agent string) time.Duration {
@@ -126,12 +131,37 @@ func (run TypedRun) wait(agent string) time.Duration {
 	return TypedWait
 }
 
+const TypedShellParent = "BENTO_SHELL_PARENT"
+
 func TypedByHand(env []string) bool {
 	if envValue(env, "TMUX") != "" || envValue(env, "STY") != "" {
 		return false
 	}
+	if init := envValue(env, TypedShellParent); init != "" {
+		return parentOf(os.Getppid()) == init
+	}
 	sid, err := unix.Getsid(0)
 	return err == nil && os.Getppid() == sid
+}
+
+func parentOf(pid int) string {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return ""
+	}
+	return statParent(string(b))
+}
+
+func statParent(stat string) string {
+	i := strings.LastIndexByte(stat, ')')
+	if i < 0 {
+		return ""
+	}
+	fields := strings.Fields(stat[i+1:])
+	if len(fields) < 2 {
+		return ""
+	}
+	return fields[1]
 }
 
 func RunTyped(agent string, args []string, run TypedRun) error {
@@ -146,15 +176,19 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 	}
 	plain := func() error { return execIn(run, append([]string{agent}, args...), run.Environ) }
 	base := envValue(run.Environ, "BENTO_HOOK_URL")
-	if !TypedSession(agent, args) || base == "" || !run.ByHand(run.Environ) {
+	ask := run.Ask
+	if ask == nil && base != "" {
+		ask = func(req TypedRequest, wait time.Duration) (TypedLaunch, error) { return askTyped(run, base, req, wait) }
+	}
+	if !TypedSession(agent, args) || ask == nil || !run.ByHand(run.Environ) {
 		return plain()
 	}
 	if agent == "opencode" && !opencodeFolderOK(run.Dir, args) {
 		return plain()
 	}
-	l, err := askTyped(run, base, TypedRequest{Agent: agent, Args: args, Dir: run.Dir}, run.wait(agent))
+	l, err := ask(TypedRequest{Agent: agent, Args: args, Dir: run.Dir}, run.wait(agent))
 	if err != nil {
-		fmt.Fprintf(run.Stderr, "bento: %s starts as typed: %v\n", agent, err)
+		sayNotStarted(run.Stderr, agent, err)
 		return plain()
 	}
 	if l.Note != "" {
@@ -169,9 +203,12 @@ func RunTyped(agent string, args []string, run TypedRun) error {
 	})
 	env = append(env, l.Env...)
 	if l.KeyVariable != "" {
+		if base == "" {
+			return &TypedNotStarted{Agent: agent, Why: "bento hands this shell no key for this account"}
+		}
 		key, err := fetchTypedKey(run, base)
 		if err != nil {
-			return fmt.Errorf("no key for this account: %w", err)
+			return &TypedNotStarted{Agent: agent, Why: "bento didn't answer for this account's key", Err: err}
 		}
 		env = append(slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, l.KeyVariable+"=") }), l.KeyVariable+"="+key)
 	}
@@ -196,6 +233,55 @@ func opencodeFolderOK(dir string, args []string) bool {
 	}
 	st, err := os.Stat(folder)
 	return err == nil && st.IsDir()
+}
+
+func typedRefusal(err error) string {
+	out := ""
+	var started *StartFailed
+	var kept interface{ KeptOutput() string }
+	switch {
+	case errors.As(err, &started):
+		out = started.Output
+	case errors.As(err, &kept):
+		out = kept.KeptOutput()
+	}
+	if out = strings.TrimRight(out, "\n"); out != "" {
+		return err.Error() + "\n" + out
+	}
+	return err.Error()
+}
+
+func sayNotStarted(w io.Writer, agent string, err error) {
+	why, out, _ := strings.Cut(err.Error(), "\n")
+	first, _ := utf8.DecodeRuneInString(why)
+	if !unicode.IsUpper(first) {
+		fmt.Fprintf(w, "bento: %s starts as typed: %s\n", agent, why)
+		if out != "" {
+			fmt.Fprintln(w, out)
+		}
+		return
+	}
+	fmt.Fprintf(w, "bento: %s\n", why)
+	if out != "" {
+		fmt.Fprintln(w, out)
+	}
+	fmt.Fprintf(w, "bento: %s starts as typed.\n", agent)
+}
+
+type TypedNotStarted struct {
+	Agent, Why string
+	Err        error
+}
+
+func (e *TypedNotStarted) Error() string { return e.Agent + " didn't start: " + e.Why }
+func (e *TypedNotStarted) Unwrap() error { return e.Err }
+
+func TypedFailedLine(agent string, err error) string {
+	var e *TypedNotStarted
+	if errors.As(err, &e) {
+		return "bento: " + e.Error() + ". Run it again."
+	}
+	return "bento: " + agent + " didn't start: " + strings.TrimSuffix(said.Of(err), ".") + "."
 }
 
 func askTyped(run TypedRun, base string, req TypedRequest, wait time.Duration) (TypedLaunch, error) {
@@ -229,7 +315,7 @@ func askTyped(run TypedRun, base string, req TypedRequest, wait time.Duration) (
 		return l, fmt.Errorf("bento doesn't know this tab (%s)", resp.Status)
 	}
 	if err := json.Unmarshal(b, &l); err != nil {
-		return l, fmt.Errorf("bento's answer doesn't read: %w", err)
+		return l, errors.New("bento's answer doesn't read")
 	}
 	return l, nil
 }

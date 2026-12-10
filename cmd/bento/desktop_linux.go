@@ -42,10 +42,13 @@ func (linuxDesktop) open(target string) *exec.Cmd { return exec.Command("xdg-ope
 
 func (linuxDesktop) openInEditor(path string) *exec.Cmd { return exec.Command("xdg-open", path) }
 
-func (linuxDesktop) reveal(path string) *exec.Cmd {
-	u := (&url.URL{Scheme: "file", Path: path}).String()
+func (linuxDesktop) reveal(paths ...string) *exec.Cmd {
+	us := make([]string, len(paths))
+	for i, p := range paths {
+		us[i] = (&url.URL{Scheme: "file", Path: p}).String()
+	}
 	script := `dbus-send --session --print-reply --dest=org.freedesktop.FileManager1 --type=method_call /org/freedesktop/FileManager1 org.freedesktop.FileManager1.ShowItems "array:string:$1" string:"" >/dev/null 2>&1 || exec xdg-open "$2"`
-	return exec.Command("/bin/sh", "-c", script, "reveal", u, filepath.Dir(path))
+	return exec.Command("/bin/sh", "-c", script, "reveal", strings.Join(us, ","), filepath.Dir(paths[0]))
 }
 
 func (linuxDesktop) notificationSettings() (*exec.Cmd, error) {
@@ -57,6 +60,10 @@ func (linuxDesktop) notificationSettings() (*exec.Cmd, error) {
 		return exec.Command("systemsettings", "kcm_notifications"), nil
 	}
 	return nil, fmt.Errorf("%s keeps its notification settings in its own config", cmp.Or(os.Getenv("XDG_CURRENT_DESKTOP"), "this desktop"))
+}
+
+func (linuxDesktop) localNetworkSettings() (*exec.Cmd, error) {
+	return nil, errors.New("only macOS keeps apps off the local network")
 }
 
 func (linuxDesktop) containerGateways() []string {

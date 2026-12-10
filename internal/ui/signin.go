@@ -6,7 +6,9 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -23,6 +25,16 @@ func (u *UI) SignInViewOf(url, name string, now time.Time) uiview.SignInView {
 	switch run.Step {
 	case mcp.SignInFinding:
 		v.Words, v.Ink, v.Loading, v.Busy, v.Waits = "Finding "+name+"'s sign-in page…", theme.TextDim, true, true, true
+		wait := core.StepWait{What: "bento is asking " + name + " for its sign-in page", Since: run.Started}
+		if u.Usual != nil {
+			wait.Typical = u.Usual.Typical(perf.ThisMac, mcp.SignInFindOp)
+		}
+		if said := core.WaitSaid(wait, now); said != "" {
+			v.Words = said
+			u.WakeAt(now.Add(time.Second - now.Sub(run.Started)%time.Second))
+		} else if !run.Started.IsZero() {
+			u.WakeAt(run.Started.Add(core.WaitShownAfter))
+		}
 	case mcp.SignInWaiting:
 		opened := run.Opened
 		if opened.IsZero() {

@@ -48,7 +48,7 @@ type ApprovalRow struct {
 	Message                 FirstMessageState
 	Output                  widget.Clickable
 	OutputOpen              *bool
-	OutputSel               widget.Selectable
+	Out                     OutputState
 	trust                   widget.Clickable
 	Engine, Again           widget.Clickable
 	Setting                 SettingRowWidgets

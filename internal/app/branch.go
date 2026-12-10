@@ -219,14 +219,14 @@ func (a *App) readBranch(wtID core.ID) {
 		default:
 			p, err := gitdiff.BranchBase(ctx, r, base)
 			if err != nil {
-				info.Err = err.Error()
+				info.Err = upperFirst(gitWhy("", err))
 				break
 			}
 			info.Point = p
 			info.Commits, _ = gitdiff.CommitsAhead(ctx, r, p.MergeBase, p.Head)
 			ch, err = gitdiff.RangeChanges(ctx, r, p.MergeBase, p.Head)
 			if err != nil {
-				info.Err = err.Error()
+				info.Err = upperFirst(gitWhy("", err))
 				break
 			}
 			info.Files = len(ch.Files)

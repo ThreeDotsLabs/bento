@@ -2,6 +2,7 @@ package windowview
 
 import (
 	"image"
+	"math"
 	"strconv"
 
 	"gioui.org/layout"
@@ -79,21 +80,41 @@ func (v *OverviewView) noticesBell(u *WindowView, gtx layout.Context) layout.Dim
 	if v.noticesShown {
 		tip = "Showing " + kit.Plural(n, "notice", "notices") + " over the card: click to hold them back"
 	}
-	return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.TipWith(gtx, "overview:notices", tip, "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
-			return u.QuietControl(gtx, &v.noticesBtn, "overview:notices", func(gtx layout.Context) layout.Dimensions {
+	return u.TipWith(gtx, "overview:notices", tip, "", kit.TipBelowEnd, func(gtx layout.Context) layout.Dimensions {
+		c := &v.noticesBtn
+		return u.Ringed(gtx, c, kit.RingPill, func(gtx layout.Context) layout.Dimensions {
+			return c.Layout(gtx, kit.Labelled("overview:notices", func(gtx layout.Context) layout.Dimensions {
 				ink := theme.TextDim
-				if v.noticesShown || v.noticesBtn.Hovered() {
+				if v.noticesShown || c.Hovered() {
 					ink = theme.Text
 				}
-				return layout.Inset{Left: 4, Right: 4, Top: 4, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				h, s := gtx.Dp(ovPillH), gtx.Dp(theme.IconToolbar)
+				count := u.Label(theme.FontUIMedium, theme.TextSize, ink, w.count)
+				ci := kit.InkOf(gtx, count)
+				left := (h - s) / 2
+				room := float32(left) + bellInk().MinX*float32(s)
+				right := max(int(math.Round(float64(room-(ci.Width-ci.End)))), 0)
+				gtx.Constraints.Min = image.Point{}
+				m := op.Record(gtx.Ops)
+				in := layout.Inset{Left: gtx.Metric.PxToDp(left), Right: gtx.Metric.PxToDp(right)}
+				dims := in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return kit.SmallIconColour(gtx, u.Icons().Bell, 16, ink) }),
-						kit.Hspace(4),
-						layout.Rigid(u.Area(w.id, u.Label(theme.FontUIMedium, theme.TextSize, ink, w.count).Layout)),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return ovIcon(gtx, u.Icons().Bell, bellInk(), theme.IconToolbar, ink)
+						}),
+						kit.Hspace(theme.PadSmall),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return kit.OnXMiddleOf(gtx, count, h, u.Area(w.id, count.Layout))
+						}),
 					)
 				})
-			})
+				call := m.Stop()
+				if held := u.Held(c, "overview:notices"); held || c.Hovered() {
+					kit.FillRoundRect(gtx, dims.Size, kit.ToolFill(false, held), dims.Size.Y/2)
+				}
+				call.Add(gtx.Ops)
+				return dims
+			}))
 		})
 	})
 }

@@ -21,7 +21,7 @@ type TreeFilter struct {
 	Focus, Blur        bool
 	SelectAll          bool
 	Clear              widget.Clickable
-	Contents, GotoFile widget.Clickable
+	Contents, GotoFile kit.ActionClick
 	Project            *ProjectMatches
 	Text               string
 	m                  *fuzzy.Filter

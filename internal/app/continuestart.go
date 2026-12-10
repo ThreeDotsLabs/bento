@@ -3,16 +3,25 @@ package app
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/analytics"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 )
 
@@ -21,30 +30,73 @@ type continueAsk struct {
 	branch, base string
 	parent       core.ID
 	existing     bool
+	listed       bool
+	remEnv       core.ID
+	after        func(error)
 	title        string
 	pc           core.PendingContinue
 	facts        string
+	prior        string
+	madeBranch   bool
+	along        []core.ID
+	alongAfter   func(error)
 }
 
 type continueRun struct {
-	caller        core.ID
-	done          rowDone
-	cardID, rowID core.ID
-	ask           continueAsk
-	title, name   string
-	target        core.ID
-	existing      bool
-	known         bool
-	head          string
-	dirty         []string
-	starting      bool
-	pc            core.PendingContinue
-	move          gitdiff.Move
-	copied        bool
-	pane          core.ID
-	taking, ended bool
-	opened        bool
-	agent         string
+	caller              core.ID
+	route               *remEnvRoute
+	began               time.Time
+	actor               analytics.Actor
+	after               func(error)
+	done                rowDone
+	cardID, rowID       core.ID
+	ask                 continueAsk
+	title, name         string
+	stopActions         []core.NoticeAction
+	target              core.ID
+	existing            bool
+	ctx                 context.Context
+	stop                context.CancelFunc
+	cancelled           bool
+	adopted             bool
+	unrecorded          bool
+	known               bool
+	head                string
+	dirty               []string
+	starting            bool
+	pc                  core.PendingContinue
+	move                gitdiff.Move
+	copied              bool
+	cut                 bool
+	rolled              bool
+	pane                core.ID
+	taking, ended       bool
+	opened              bool
+	took                bool
+	result              core.MoveResult
+	ahead               chan struct{}
+	aheadStop           context.CancelFunc
+	pass                *aheadPass
+	aheadOwn            *aheadOwnRun
+	runsSaid            bool
+	left                []string
+	leftErr             error
+	leftSaid            bool
+	differ              []string
+	keys                []string
+	agent               string
+	endNotice           core.Notice
+	replaced            git.Ref
+	keptTip             git.Ref
+	srcHead             string
+	waitsAlong          *core.ContinueRequested
+	alongGo             bool
+	joinTook            joinTook
+	stoppedAt           time.Time
+	stopTimed           bool
+	startStep           string
+	startWait, startWho string
+	grantSaid           bool
 }
 
 func paneInFront(s *core.State, pane core.ID) bool {
@@ -78,6 +130,24 @@ func (a *App) executeContinue(sc toolScope, now time.Time, sp core.Space, it cor
 		parent: a.liveParent(sp, it.Params), existing: core.InWorktree(it), title: it.Param("title"),
 		pc: core.PendingContinue{Goes: core.ContinueGoes(it), Files: core.ContinueFiles(it), Open: it.Param(core.ParamOpen) == "true",
 			Part: it.Param("prompt"), Effort: it.Param("effort"), CardID: card.ID, RowID: it.ID}}
+	remEnv, err := a.placeOf(it.Param("place"))
+	if err != nil {
+		done.onErr(err)
+		return
+	}
+	if remEnv != "" {
+		if why := a.State.ContinueToRemEnvRefused(sc.pane); why != "" {
+			done.onErr(errors.New(why))
+			return
+		}
+	}
+	if _, own, _, ok := a.State.Pane(sc.pane); ok && (remEnv != "" || own.RemEnv != "") {
+		if ask.existing {
+			done.onErr(errors.New("in a remote environment your conversation goes on in a new worktree only, not one there already"))
+			return
+		}
+		ask.remEnv, ask.parent = remEnv, ""
+	}
 	if it.Param(core.ParamFacts) == "" && len(it.Facts) == 0 {
 		a.beginContinue(now, sp, ask, done)
 		return
@@ -100,16 +170,20 @@ func (a *App) continueByHand(now time.Time, ev core.ContinueByHandRequested) {
 		return
 	}
 	parent := own.ID
-	if len(sp.Worktrees) > 0 && sp.Worktrees[0].ID == own.ID {
+	if len(sp.Worktrees) > 0 && sp.Worktrees[0].ID == own.ID || ev.RemEnv != "" || own.RemEnv != "" {
 		parent = ""
 	}
-	a.beginContinue(now, sp, continueAsk{caller: ev.PaneID, branch: ev.Branch, base: own.Branch, parent: parent,
-		pc: core.PendingContinue{Files: slices.Clone(ev.Files), Open: ev.Open, Part: ev.Part, Images: ev.Images, Effort: ev.Effort}}, nil)
+	a.beginContinue(now, sp, continueAsk{caller: ev.PaneID, branch: ev.Branch, base: own.Branch, parent: parent, remEnv: ev.RemEnv,
+		pc: core.PendingContinue{Goes: ev.Move, Files: slices.Clone(ev.Files), Open: ev.Open, Part: ev.Part, Images: ev.Images, Effort: ev.Effort}}, nil)
 }
 
 func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done rowDone) {
-	run := &continueRun{caller: ask.caller, done: done, cardID: ask.pc.CardID, rowID: ask.pc.RowID, ask: ask, title: ask.title, name: ask.branch,
+	if ask.pc.Moves && ask.pc.ID == "" {
+		ask.pc.ID = core.ID("mv-" + randomRunID())
+	}
+	run := &continueRun{caller: ask.caller, done: done, cardID: ask.pc.CardID, rowID: ask.pc.RowID, ask: ask, title: ask.title, name: ask.branch, after: ask.after,
 		agent: a.callerAgentName(ask.caller)}
+	run.route, run.began, run.actor = a.routeOf(ask.caller, ask.remEnv), now, cmp.Or(a.actor, analytics.Bento)
 	if _, known := a.callerForks(ask.caller, func() {
 		if sp, ok := a.State.Space(sp.ID); ok {
 			a.beginContinue(a.now(), sp, ask, done)
@@ -119,7 +193,34 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 	}); !known {
 		return
 	}
-	why := a.State.ContinueRefusedFor(ask.caller, ask.pc.CardID, ask.pc.RowID)
+	if ask.pc.Moves && !ask.existing && !ask.listed {
+		ask.listed = true
+		if repo, form := a.moveRepoAt(sp, ask.remEnv, ask.branch); repo != "" {
+			space := sp.ID
+			a.background(func() {
+				at := a.branchFolderAt(repo, ask.branch, form)
+				a.post(func() {
+					sp, ok := a.State.Space(space)
+					if !ok {
+						if done != nil {
+							done.onErr(errors.New("the space is gone"))
+						}
+						return
+					}
+					a.takeInBranchFolder(space, ask.branch, at)
+					a.beginContinue(a.now(), sp, ask, done)
+				})
+			})
+			return
+		}
+	}
+	why := a.State.ContinueRefusedFor(ask.caller, ask.pc.CardID, ask.pc.RowID, now)
+	if ask.pc.Moves {
+		why = a.State.MoveWaitRefused(ask.caller, ask.pc.CardID, ask.pc.RowID, now)
+		if m, closed := a.State.AgentMoveOf(ask.caller); closed && m.ID == ask.pc.ID {
+			why = ""
+		}
+	}
 	if _, waits := a.continues[ask.caller]; why == "" && waits {
 		why = "one already waits for this turn"
 	}
@@ -135,6 +236,19 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 		a.continueInWorktree(now, run, sp, ask.branch, true)
 		return
 	}
+	if ask.pc.Moves {
+		if wt, open, busy, holds := a.State.MoveThere(sp.ID, ask.remEnv, ask.branch); open {
+			if busy != "" || holds != "" {
+				a.continueOver(run)
+				a.continueStopped(run, errors.New(a.State.MoveThereRefused(sp.ID, ask.remEnv, ask.branch)+": nothing moved"))
+				return
+			}
+			run.target, run.existing, run.adopted, run.unrecorded = wt.ID, wt.MadeFor == nil || wt.MadeFor.Move != ask.pc.ID, true, wt.MadeFor == nil
+			a.markMadeFor(run, wt.ID, "")
+			a.continueReadTarget(run)
+			return
+		}
+	}
 	key := createKey(sp.ID, ask.branch)
 	if a.conc.worktrees == nil {
 		a.conc.worktrees = map[string]pendingWorktree{}
@@ -149,7 +263,27 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 			if run.ended {
 				return
 			}
+			if run.done == nil && a.moveBegunBy(run) {
+				a.continueOver(run)
+				if errors.As(err, new(creationCancelled)) || err == nil {
+					a.moveNowOver(a.now(), append([]core.ID{run.caller}, run.ask.along...), run.ask.remEnv, nil, "")
+					_ = a.Dispatch(a.now(), core.EndMoveBegun{PaneID: run.caller})
+					return
+				}
+				sentence, line, _ := failedWords(err)
+				a.apply(a.now(), core.ContinueStopped{PaneID: run.caller, Why: sentenceCase(strings.TrimSuffix(saidAfter(errors.New(sentence), line).Error(), "."))})
+				run.stopActions = a.leftByCreation(run, err)
+				a.continueStopped(run, err)
+				return
+			}
 			a.continueOver(run)
+			if run.ask.pc.Moves && err != nil {
+				why := fmt.Errorf("the worktree there couldn't be made: %w", err)
+				if errors.As(err, new(creationCancelled)) {
+					why = nil
+				}
+				a.moveNowOver(a.now(), append([]core.ID{run.caller}, run.ask.along...), run.ask.remEnv, why, "")
+			}
 			if run.done == nil {
 				return
 			}
@@ -165,12 +299,19 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 			se.output = cmp.Or(se.output, a.creationOutput(sp.ID, ask.branch))
 			a.continueDone(run).onErr(se)
 		},
-		made: func(wt core.ID) {
-			run.target = wt
+		made: func(wt core.ID, madeBranch bool) {
+			run.target, run.ask.madeBranch = wt, madeBranch
+			a.markMadeFor(run, wt, "")
 			a.continueReadTarget(run)
 		},
 	}
-	if err := a.Dispatch(now, core.NewWorktree{SpaceID: sp.ID, Branch: ask.branch, Base: ask.base, Parent: ask.parent, NoTab: true, Background: true, For: ask.caller}); err != nil {
+	nw := core.NewWorktree{SpaceID: sp.ID, Branch: ask.branch, Base: ask.base, Parent: ask.parent, NoTab: true, Background: true, For: ask.caller, Moves: ask.pc.Moves}
+	if ask.remEnv != "" {
+		nw.RemEnv, nw.Base, nw.FromDefault = ask.remEnv, "", true
+	} else if _, own, _, ok := a.State.MovePane(ask.caller); ok && own.RemEnv != "" {
+		nw.Base, nw.FromDefault = "", true
+	}
+	if err := a.Dispatch(now, nw); err != nil {
 		delete(a.conc.worktrees, key)
 		a.continueOver(run)
 		if done == nil {
@@ -184,7 +325,7 @@ func (a *App) beginContinue(now time.Time, sp core.Space, ask continueAsk, done 
 func (a *App) callerForks(caller core.ID, then func()) (ok, known bool) {
 	sp, _, p, found := a.State.Pane(caller)
 	ag, isAgent := a.State.AgentForPane(caller)
-	if !found || !isAgent || cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)) != core.AgentClaude {
+	if !found || !isAgent || cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)) != core.AgentClaude || !p.Saved {
 		return true, true
 	}
 	if a.effort.known {
@@ -236,15 +377,84 @@ func forkCheckCommand(command string, sandboxed bool) string {
 }
 
 func (a *App) continueStopped(run *continueRun, err error) {
+	a.countMoved(run, err)
+	run.ended1(err)
 	if run.done != nil {
 		a.continueDone(run).onErr(err)
 		return
 	}
-	body := sentenceCase(err.Error())
+	if a.moveBegunBy(run) {
+		_ = a.Dispatch(a.now(), core.EndMoveBegun{PaneID: run.caller})
+	}
+	if run.ask.pc.Moves {
+		n := core.Notice{Title: core.MoveFailedTitle(cmp.Or(run.agent, string(core.AgentClaude)), a.State.PlaceName(run.ask.remEnv), true), Body: sentenceCase(said.Of(err)), Actions: run.stopActions}
+		if len(n.Actions) == 0 {
+			n.Actions = []core.NoticeAction{{Label: "Try Again", Cmd: moveAgainOf(run.caller, run.ask.remEnv, run.ask.branch, run.ask.pc)}}
+		}
+		if se := (stepError{}); errors.As(err, &se) {
+			if sp, _, _, ok := a.State.Pane(run.caller); ok {
+				said := se.output + "\n" + err.Error()
+				a.setAsideHolds(&n, sp.ID, run.ask.remEnv, run.name, said)
+				a.heldOutside(&n, run, said)
+				refusedWhole(&n, se.output)
+			}
+		}
+		if a.State.MoveTurnCut(run.caller) {
+			from := core.ThisMac
+			if _, own, _, ok := a.State.Pane(run.caller); ok {
+				from = a.State.PlaceName(own.RemEnv)
+			}
+			n = a.moveCutNotice(n, run.caller, a.State.PlaceName(run.ask.remEnv), from)
+		}
+		if other := a.continues[run.caller]; other == nil || other == run || !other.ask.pc.Now {
+			a.moveNowOver(a.now(), append([]core.ID{run.caller}, run.ask.along...), run.ask.remEnv, err, run.caller)
+		}
+		a.apply(a.now(), core.AddNotice{Notice: n})
+		return
+	}
+	body := sentenceCase(said.Of(err))
 	if a.State.ContinueWordsBack(run.caller) != "" {
 		body += " Your words are back in Continue in a New Worktree."
 	}
-	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Continue in " + run.name + " stopped", Body: body}})
+	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: core.MoveFailedTitle(cmp.Or(run.agent, string(core.AgentClaude)), a.continueTo(run), run.ask.pc.Goes), Body: body, Actions: run.stopActions}})
+}
+
+func (a *App) heldOutside(n *core.Notice, run *continueRun, said string) {
+	if usedAt(said) == "" || n.Open != nil || slices.ContainsFunc(n.Actions, func(x core.NoticeAction) bool { return x.Label == "Restore" }) {
+		return
+	}
+	made := slices.ContainsFunc(n.Actions, func(x core.NoticeAction) bool { return x.Label == "Remove the Worktree" })
+	if !made && !strings.Contains(n.Body, "nothing was moved") {
+		n.Body = strings.TrimSuffix(n.Body, ".") + ": nothing was moved."
+	}
+	beside := moveAgainOf(run.caller, run.ask.remEnv, run.name+"-2", run.ask.pc)
+	n.Actions = append([]core.NoticeAction{{Label: "Move on " + beside.Branch, Cmd: beside, Plain: true}}, n.Actions...)
+	for i := range n.Actions[1:] {
+		n.Actions[i+1].Plain, n.Actions[i+1].Quiet = false, true
+	}
+}
+
+func (a *App) leftByCreation(run *continueRun, err error) []core.NoticeAction {
+	sp, _, _, ok := a.State.Pane(run.caller)
+	if !ok || len(sp.Worktrees) == 0 {
+		return nil
+	}
+	var out []core.NoticeAction
+	for i, wt := range sp.Worktrees {
+		if i > 0 && wt.Branch == run.name && wt.RemEnv == run.ask.remEnv && wt.ID != run.ask.pc.From {
+			out = append(out, core.NoticeAction{Label: "Remove the Worktree", Cmd: a.State.AskRemove(wt), Plain: true})
+		}
+	}
+	var se stepError
+	if errors.As(err, &se) && strings.TrimSpace(se.output) != "" {
+		out = append(out, core.NoticeAction{Label: "Open Output in a Tab", Cmd: core.OpenOutputTab{WorktreeID: sp.Worktrees[0].ID, Name: "Create " + run.name, Text: se.output}, Plain: len(out) == 0, Quiet: len(out) > 0})
+	}
+	return out
+}
+
+func (a *App) moveBegunBy(run *continueRun) bool {
+	_, _, p, ok := a.State.Pane(run.caller)
+	return ok && p.MoveBegun != nil && p.MoveBegun.Name == run.name && run.cardID == ""
 }
 
 func (a *App) creationOutput(space core.ID, branch string) string {
@@ -258,6 +468,19 @@ func (a *App) creationOutput(space core.ID, branch string) string {
 
 func (a *App) continueOver(run *continueRun) {
 	run.ended = true
+	a.endAgentMove(run.caller)
+	if run.aheadStop != nil {
+		run.aheadStop()
+	}
+	if run.pass != nil && run.pass.ref != "" {
+		pass, ahead := run.pass, run.ahead
+		a.background(func() {
+			if ahead != nil {
+				<-ahead
+			}
+			a.dropAheadRef(pass)
+		})
+	}
 	if a.continues[run.caller] == run {
 		delete(a.continues, run.caller)
 	}
@@ -318,8 +541,12 @@ func (a *App) continueReadTarget(run *continueRun) {
 		a.post(func() {
 			if herr == nil && derr == nil {
 				run.head, run.dirty, run.known = head, dirty, true
+				a.markMadeFor(run, run.target, head)
 			}
 			a.continueWait(a.now(), run)
+			if !run.existing && !run.ended {
+				a.sendAhead(run, wt)
+			}
 		})
 	})
 }
@@ -339,7 +566,20 @@ func (a *App) continueWait(now time.Time, run *continueRun) {
 	_, wt, _ := a.worktreeOf(run.target)
 	pc := run.ask.pc
 	pc.WorktreeID, pc.Files = run.target, slices.Clone(pc.Files)
-	if err := a.Dispatch(now, core.WaitToContinue{PaneID: run.caller, Continue: pc}); err != nil {
+	if a.moveCut(run, "waiting", false) {
+		return
+	}
+	err := a.putAlong(now, run)
+	if err == nil {
+		err = a.Dispatch(now, core.WaitToContinue{PaneID: run.caller, Continue: pc})
+		if err != nil {
+			a.releaseAlong(now, run.caller, err)
+		}
+	}
+	if err == nil && a.moveCut(run, "waiting", true) {
+		return
+	}
+	if err != nil {
 		a.continueOver(run)
 		if pc.Fork {
 			a.continueStopped(run, fmt.Errorf("%w: no fork started", err))
@@ -365,6 +605,11 @@ func (a *App) callerAgentName(pane core.ID) string {
 }
 
 func (a *App) continueCancelled(ev core.ContinueCancelled) {
+	if ev.Continue.Along != "" {
+		a.alongCancelled(ev)
+		return
+	}
+	a.releaseAlong(a.now(), ev.PaneID, nil)
 	run, ok := a.continues[ev.PaneID]
 	if !ok || run.starting {
 		return
@@ -374,7 +619,21 @@ func (a *App) continueCancelled(ev core.ContinueCancelled) {
 		a.continueDone(run)(rowResult{Err: fmt.Errorf("cancelled by you while %s's turn went on: no fork started", run.agent), Cancelled: true})
 		return
 	}
-	a.continueDone(run)(rowResult{Err: fmt.Errorf("cancelled by you while %s's turn went on: nothing moved and nothing started; %s stays as it is", run.agent, ev.Continue.Name), Cancelled: true})
+	if ev.Continue.Moves {
+		a.continueDone(run)(rowResult{Err: fmt.Errorf("%s: you cancelled it while %s's turn went on; nothing moved and nothing started; %s stays as it is",
+			core.MoveCancelledTitle(cmp.Or(run.agent, string(core.AgentClaude)), a.State.PlaceName(run.ask.remEnv)), run.agent, ev.Continue.Name), Cancelled: true})
+	} else {
+		a.continueDone(run)(rowResult{Err: fmt.Errorf("cancelled by you while %s's turn went on: nothing moved and nothing started; %s stays as it is", run.agent, ev.Continue.Name), Cancelled: true})
+	}
+	if ev.Continue.Moves {
+		why := "You cancelled it while " + run.agent + "'s turn went on."
+		if ev.Begun {
+			why = "You cancelled it while its worktree there was being read."
+			a.moveNowOver(a.now(), append([]core.ID{run.caller}, run.ask.along...), run.ask.remEnv, nil, "")
+		}
+		a.moveRunDidntRun(run, why, true)
+		return
+	}
 	a.continueDidntRun(run.target, ev.Continue.Name, !run.existing, run.head, didntRun{why: "You cancelled it while " + run.agent + "'s turn went on.", done: true, row: run.rowID})
 }
 
@@ -383,16 +642,28 @@ func (a *App) continuesLeft() {
 		if _, _, _, ok := a.State.Pane(pane); ok || run.starting {
 			continue
 		}
+		if _, kept := a.State.AgentMoveOf(pane); kept {
+			continue
+		}
 		a.continueOver(run)
 		if run.ask.pc.Fork {
 			a.continueDone(run).onErr(errors.New("its tab was closed while it waited: no fork started"))
 			continue
+		}
+		if run.ask.pc.Moves {
+			why := errors.New(run.agent + "'s tab was closed while the move waited: nothing moved")
+			a.releaseAlong(a.now(), pane, why)
+			a.moveNowOver(a.now(), run.ask.along, run.ask.remEnv, why, "")
 		}
 		name := "the new worktree"
 		if _, wt, ok := a.worktreeOf(run.target); ok {
 			name = wt.DisplayName()
 		}
 		a.continueDone(run).onErr(fmt.Errorf("its tab was closed while it waited: nothing moved and nothing started; %s stays as it is", name))
+		if run.ask.pc.Moves {
+			a.moveRunDidntRun(run, run.agent+"'s tab was closed while it waited.", false)
+			continue
+		}
 		a.continueDidntRun(run.target, run.name, !run.existing, run.head, didntRun{why: run.agent + "'s tab was closed while it waited."})
 	}
 }
@@ -403,8 +674,24 @@ func (a *App) continueCutOff(ev core.ContinueDidntRun) {
 		a.forkCutOff(ev)
 		return
 	}
+	if c.Along != "" {
+		a.alongCutOff(ev)
+		return
+	}
+	if c.Moves && !c.Starting && !c.Phase.Left() {
+		a.moveWaitCutOff(ev)
+		return
+	}
+	if c.Moves && c.Phase.Left() {
+		a.moveCutOff(ev)
+		return
+	}
 	if !c.Starting {
 		a.continueDidntRun(c.WorktreeID, c.Name, true, "", didntRun{why: "bento quit while it waited for " + ev.Agent + "'s turn to end."})
+		return
+	}
+	if c.Moves {
+		a.moveCutOff(ev)
 		return
 	}
 	a.continueCutWhileStarting(ev)
@@ -428,7 +715,7 @@ func (a *App) forkCutOff(ev core.ContinueDidntRun) {
 	}
 	if card, ok := a.State.Card(c.CardID); ok {
 		if ag, ok := a.State.AgentForPane(card.Caller); ok {
-			a.apply(now, core.QueuePrompt{AgentID: ag.ID, At: now, Text: "bento: " + title + ". " + body})
+			a.apply(now, core.TellAgent{AgentID: ag.ID, At: now, Text: title + ". " + body})
 		}
 	}
 }
@@ -490,12 +777,12 @@ func (a *App) sayCutWhileStarting(ev core.ContinueDidntRun, from string, both []
 	}
 	a.apply(now, core.AddNotice{Notice: n})
 	if ag, ok := a.State.AgentForPane(ev.PaneID); ok && !c.ByHand() {
-		a.apply(now, core.QueuePrompt{AgentID: ag.ID, At: now,
-			Text: "bento: bento quit while this conversation went on in " + wt + ", and its start was cut off. " + yours + " " + files + " " + untouched + " Look at " + wt + " and at those files before you go on."})
+		a.apply(now, core.TellAgent{AgentID: ag.ID, At: now,
+			Text: "bento quit while this conversation went on in " + wt + ", and its start was cut off. " + yours + " " + files + " " + untouched + " Look at " + wt + " and at those files before you go on."})
 	}
 	if forkBack {
-		a.apply(now, core.QueuePrompt{AgentID: fork.ID, At: now,
-			Text: "bento: bento quit while this start ran: " + agent + " in " + from + " is back too, with this conversation up to the fork. " + files + " " + untouched})
+		a.apply(now, core.TellAgent{AgentID: fork.ID, At: now,
+			Text: "bento quit while this start ran: " + agent + " in " + from + " is back too, with this conversation up to the fork. " + files + " " + untouched})
 	}
 }
 
@@ -546,24 +833,51 @@ func (w didntRun) shown(sp core.Space, wt core.Worktree, empty bool) core.Notice
 	n := w.notice(core.DidntRunWords(name, w.why, empty))
 	n.Open, n.OpenLabel = core.OpenWorktree{ID: wt.ID}, "Show Worktree"
 	if empty {
-		n.Actions = []core.NoticeAction{{Label: "Remove " + name, Cmd: core.AskRemoveWorktree{SpaceID: sp.ID, Branch: wt.Branch}, Plain: true}}
+		n.Actions = []core.NoticeAction{{Label: "Remove " + name, Cmd: core.AskRemoveWorktree{WorktreeID: wt.ID, Called: name}, Plain: true}}
 	}
 	return n
 }
 
 type continueSide struct {
+	movedUp                    func(head string)
+	record                     func(ctx context.Context, wrote []gitdiff.Wrote) error
+	moveID                     string
+	cut                        func(step string) bool
+	keys                       core.Place
+	skipKeys                   func(rel string) bool
 	src, dst, from, to, branch string
 	pane                       core.Pane
 	cfg                        spaceconfig.Agent
 	files                      []string
 	existing, known            bool
+	adopted, unrecorded        bool
 	head                       string
 	dirty                      []string
 	carry                      *carryPlan
+	join                       *joinTake
+	onRemEnv                   bool
+	toRemEnv                   string
+	fromRemEnv                 *remEnvFrom
 	kind                       core.AgentKind
 	toSandbox                  core.Sandbox
 	asked                      string
+	steps                      moveSteps
+	startStep                  string
+	ctx                        context.Context
+	ahead                      chan struct{}
+	pass                       *aheadPass
+	checked                    func(step, outcome string)
 	fork                       bool
+	moves                      bool
+	along                      bool
+	prior                      string
+	ignored                    []string
+	left                       []git.Oid
+	tries                      []core.StoppedTry
+	replace                    bool
+	caller                     core.ID
+	toEnv                      core.RemEnv
+	fresh                      bool
 }
 
 func (a *App) runContinue(now time.Time, ev core.ContinueRequested) {
@@ -575,17 +889,47 @@ func (a *App) runContinue(now time.Time, ev core.ContinueRequested) {
 		}
 		a.continues[ev.PaneID] = run
 	}
+	if a.moveCut(run, "preparing", false) {
+		return
+	}
 	run.starting, run.pc = true, ev.Continue
+	if run.stoppedAt.IsZero() {
+		run.stoppedAt = now
+	}
+	if run.pc.Moves {
+		a.logMove(run, "stopped: its turn ended", nil)
+	}
+	run.ctx, run.stop = moveContext()
 	delete(a.rowStops, run.rowID)
-	sp, _, _, ok := a.State.Pane(run.caller)
+	if err := a.setMovePhase(run, core.MovePreparing); err != nil {
+		a.continueFailed(run, savedStateErr{err})
+		return
+	}
+	if a.moveCut(run, "preparing", true) {
+		return
+	}
+	if a.holdAlong(run, ev) {
+		return
+	}
+	sp, own, _, ok := a.State.MovePane(run.caller)
 	if !ok {
 		a.continueFailed(run, errors.New("its tab is gone"))
 		return
 	}
+	src := expandHome(a.Files, own.Path)
+	from := a.State.PlaceName(own.RemEnv)
 	a.background(func() {
 		cfg, err := a.agentConfig(sp)
+		var open error
+		if ev.Continue.Moves && ev.Continue.Along == "" {
+			open = a.moveGitRecheck(src, own.DisplayName(), from)
+		}
 		a.post(func() {
 			if run.ended {
+				return
+			}
+			if open != nil {
+				a.continueFailed(run, open)
 				return
 			}
 			side, err := a.continueSideOf(run, cfg, err)
@@ -599,6 +943,10 @@ func (a *App) runContinue(now time.Time, ev core.ContinueRequested) {
 }
 
 func (a *App) continueIfForks(run *continueRun, side continueSide) {
+	if side.fresh {
+		a.continueGoOn(run, side)
+		return
+	}
 	ok, known := a.claudeForks(side, func() { a.continueIfForks(run, side) })
 	switch {
 	case !known:
@@ -614,6 +962,11 @@ func (a *App) continueGoOn(run *continueRun, side continueSide) {
 	if run.ended {
 		return
 	}
+	if run.cancelled {
+		a.continueFailed(run, errStartCancelled)
+		return
+	}
+	side.ctx = run.ctx
 	doing := "Starting " + a.callerAgentName(run.caller) + " in " + side.to + "…"
 	switch n := len(side.files); {
 	case side.fork:
@@ -624,6 +977,44 @@ func (a *App) continueGoOn(run *continueRun, side continueSide) {
 	if run.done != nil {
 		a.apply(a.now(), core.SetRowProgress{CardID: run.cardID, ItemID: run.rowID, Progress: core.RowProgress{Doing: doing, Started: a.now()}})
 	}
+	caller := run.caller
+	side.ahead, side.pass = run.ahead, run.pass
+	if side.fromRemEnv != nil && run.pass != nil && run.pass.ref != "" {
+		side.fromRemEnv.ref = run.pass.ref
+	}
+	side.checked = func(step, outcome string) {
+		a.post(func() { a.logMove(run, "checked again: "+step+": "+outcome, nil) })
+	}
+	side.startStep = "Start " + a.callerAgentName(run.caller) + " in " + side.to
+	agent, waitOf := a.callerAgentName(run.caller), side
+	side.steps = moveSteps{send: func(g core.ContinueGoing) {
+		g.PaneID = caller
+		a.post(func() { _ = a.Dispatch(a.now(), g) })
+	}, wait: func(name string) (string, string) { return moveStepWait(waitOf, agent, name) }}
+	run.startStep = side.startStep
+	side.movedUp = func(head string) {
+		a.post(func() {
+			run.head = head
+			a.markMadeFor(run, run.target, head)
+		})
+	}
+	if side.moves && run.pc.Moves {
+		target, id := run.pc.WorktreeID, run.pc.ID
+		side.moveID = string(id)
+		side.record = func(ctx context.Context, wrote []gitdiff.Wrote) error { return a.saveMoveWrote(ctx, target, id, wrote) }
+	}
+	run.startWait, run.startWho = moveStepWait(side, agent, side.startStep)
+	if side.moves {
+		side.cut = func(step string) bool { return a.cutOffLoop(func() bool { return a.moveCut(run, step, false) }) }
+	}
+	if side.join != nil {
+		j := *side.join
+		j.log = func(step string, err error) {
+			a.post(func() { a.logMove(run, "the old folder's commits: "+step, err) })
+		}
+		j.cut = func(step string) bool { return a.cutOffLoop(func() bool { return a.moveCut(run, step, false) }) }
+		side.join = &j
+	}
 	a.background(func() {
 		prep, err := a.prepareContinue(side)
 		a.post(func() { a.continuePrepared(run, side, prep, err) })
@@ -631,8 +1022,39 @@ func (a *App) continueGoOn(run *continueRun, side continueSide) {
 }
 
 func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgErr error) (continueSide, error) {
-	sp, own, p, ok := a.State.Pane(run.caller)
-	if _, found := a.State.AgentForPane(run.caller); !ok || !found {
+	side, err := a.continueSideBase(run, spaceCfg, cfgErr)
+	side.caller, side.fresh = run.caller, run.pc.Fresh()
+	if _, target, ok := a.worktreeOf(run.pc.WorktreeID); ok {
+		side.toEnv, _ = a.State.RemEnv(target.RemEnv)
+	}
+	if err == nil && run.pc.Moves && run.pc.Along == "" {
+		side.moves, side.prior, side.ignored, side.replace = true, run.ask.prior, slices.Clone(run.pc.Ignored), run.pc.Replace
+		if sp, ok := a.State.SpaceOfWorktree(run.pc.From); ok {
+			if _, target, ok := a.worktreeOf(run.pc.WorktreeID); ok {
+				side.tries = a.State.StoppedTries(sp.ID, target.RemEnv, run.caller, run.pc.From)
+				if _, own, ok := a.worktreeOf(run.pc.From); ok {
+					side.left = ownTips(own, target.RemEnv, target.Branch, a.State.StoppedTriesHeld(sp.ID, target.RemEnv, run.caller, run.pc.From))
+				}
+			}
+		}
+	}
+	if err == nil && run.pc.Moves && run.pc.Along != "" {
+		side.along = true
+		if a.stayedJoins(run.caller, run.pc) {
+			_, own, _, _ := a.State.MovePane(run.caller)
+			side.join = &joinTake{branch: own.Branch}
+		}
+	}
+	return side, err
+}
+
+func (a *App) continueSideBase(run *continueRun, spaceCfg spaceconfig.Agent, cfgErr error) (continueSide, error) {
+	sp, own, p, ok := a.State.MovePane(run.caller)
+	_, found := a.State.AgentForPane(run.caller)
+	if _, closed := a.State.AgentMoveOf(run.caller); closed && run.pc.Moves {
+		found = true
+	}
+	if !ok || !found {
 		return continueSide{}, errors.New("its tab is gone")
 	}
 	tsp, target, ok := a.worktreeOf(run.pc.WorktreeID)
@@ -647,16 +1069,20 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 		return continueSide{}, fmt.Errorf("a fork stays in %s, the agent's worktree", own.DisplayName())
 	}
 	for _, o := range a.State.Agents {
-		if o.WorktreeID == target.ID && !run.pc.Fork {
+		if o.WorktreeID == target.ID && !run.pc.Fork && run.pc.Along == "" {
 			return continueSide{}, fmt.Errorf("someone started an agent in %s meanwhile (%s)", target.DisplayName(), cmp.Or(o.Name, string(core.AgentClaude)))
 		}
 	}
-	if !core.PlainSessionID(run.pc.Session) {
+	fresh := run.pc.Fresh()
+	if !core.PlainSessionID(run.pc.Session) && !fresh {
 		return continueSide{}, errors.New("its session id isn't a plain id, so bento makes no file name or argument of it")
 	}
 	apart := a.State.ContinueApart(run.caller)
-	if run.pc.Fork {
+	switch {
+	case run.pc.Fork:
 		apart = a.State.ForkApart(run.caller)
+	case run.pc.Moves:
+		apart = a.State.MoveConversationRefused(run.caller, target.RemEnv)
 	}
 	if apart != "" {
 		return continueSide{}, errors.New(apart)
@@ -666,20 +1092,41 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 	if err != nil {
 		return continueSide{}, err
 	}
+	asked := map[bool]string{true: "when you started it", false: "when you approved"}[run.pc.ByHand()]
+	fromPlace, toPlace := a.State.WorktreePlace(own), a.State.WorktreePlace(target)
+	if run.pc.Fork && fromPlace.ReachedThroughItsServer() && target.ID == own.ID {
+		return continueSide{src: own.Path, dst: own.Path, from: own.DisplayName(), to: own.DisplayName(), branch: own.Branch,
+			pane: p, cfg: cfg, kind: kind, onRemEnv: true, toRemEnv: hostName(a.State, own.RemEnv), fork: true, asked: asked}, nil
+	}
+	if fromPlace.ReachedThroughItsServer() || toPlace.ReachedThroughItsServer() {
+		side := continueSide{from: own.DisplayName(), to: target.DisplayName(), branch: own.Branch,
+			pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, adopted: run.adopted, unrecorded: run.unrecorded, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
+			kind: kind, toSandbox: to, asked: asked}
+		var h core.RemEnv
+		var c remEnvCopy
+		if fromPlace.ReachedThroughItsServer() {
+			var ok bool
+			if h, c, ok = a.remEnvCopyOfMove(run.caller, fresh); !ok {
+				return continueSide{}, errors.New("its conversation's copy on this Mac can't be read")
+			}
+		}
+		a.placeLegs(&side, own, target, h, c)
+		return side, nil
+	}
 	command := cfg.Command
 	if p.AgentPick != "" {
 		command = p.AgentPick
 	}
-	if why := forkLaunchWhy(sp.Name, kind, command, to); why != "" {
+	if why := forkLaunchWhy(sp.Name, kind, command, to); why != "" && !fresh {
 		return continueSide{}, errors.New(why)
 	}
 	side := continueSide{src: expandHome(a.Files, own.Path), dst: expandHome(a.Files, target.Path), from: own.DisplayName(), to: target.DisplayName(), branch: own.Branch,
-		pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
+		pane: p, cfg: cfg, files: slices.Clone(run.pc.Files), existing: run.existing, adopted: run.adopted, unrecorded: run.unrecorded, known: run.known, head: run.head, dirty: slices.Clone(run.dirty),
 		kind: kind, toSandbox: to, asked: "when you approved", fork: run.pc.Fork}
 	if run.pc.ByHand() {
 		side.asked = "when you started it"
 	}
-	if crosses {
+	if crosses && !fresh {
 		plan, carried, err := a.forkCarry(sp, run.pc.Session, kind, from, to)
 		if err != nil {
 			return continueSide{}, err
@@ -692,27 +1139,50 @@ func (a *App) continueSideOf(run *continueRun, spaceCfg spaceconfig.Agent, cfgEr
 	return side, nil
 }
 
+func (a *App) placeLegs(side *continueSide, own, target core.Worktree, h core.RemEnv, c remEnvCopy) {
+	side.src, side.dst = expandHome(a.Files, own.Path), expandHome(a.Files, target.Path)
+	from, to := a.State.WorktreePlace(own), a.State.WorktreePlace(target)
+	if from.ReachedThroughItsServer() {
+		side.src = own.Path
+		side.fromRemEnv = &remEnvFrom{remEnv: h, copy: c, macDir: expandHome(a.Files, macDirOf(a.State, own.ID)), ref: fromRemEnvRefs + randomRunID()}
+	}
+	if to.ReachedThroughItsServer() {
+		side.dst, side.onRemEnv, side.toRemEnv, side.toSandbox = target.Path, true, hostName(a.State, target.RemEnv), core.Sandbox{}
+	}
+	side.keys = a.keysOff(own, target)
+}
+
 type continuePrep struct {
-	at              string
+	at, head        string
 	moved           bool
+	thereHead       string
 	move            gitdiff.Move
 	copied          bool
 	brought, stayed []string
 	forkDir         string
+	replaced        git.Ref
+	keptTip         git.Ref
+	differ          []string
+	keys            []string
+	conversation    int64
+	join            joinTook
 }
 
 func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 	if s.fork {
 		return a.prepareFork(s)
 	}
-	ctx := context.Background()
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	var out continuePrep
-	srcRepo, dstRepo := a.gitAt(s.src), a.gitAt(s.dst)
+	srcRepo, dstRepo := a.freshAt(s.src), a.freshAt(s.dst)
 	head, err := gitdiff.Head(ctx, srcRepo)
 	if err != nil {
 		return out, fmt.Errorf("git couldn't read %s's last commit: %w", s.from, err)
 	}
-	out.at = shortOid(head)
+	out.at, out.head = shortOid(head), head
 	there, err := gitdiff.Head(ctx, dstRepo)
 	if err != nil {
 		return out, fmt.Errorf("git couldn't read %s's last commit: %w", s.to, err)
@@ -721,55 +1191,340 @@ func (a *App) prepareContinue(s continueSide) (continuePrep, error) {
 	if err != nil {
 		return out, fmt.Errorf("git couldn't read %s's uncommitted files: %w", s.to, err)
 	}
+	own := dirty
+	if s.moves && len(dirty) > 0 {
+		same, err := gitdiff.Identical(a.Files, s.src, s.dst, dirty)
+		if err != nil {
+			return out, fmt.Errorf("bento couldn't compare %s's uncommitted files with %s's: %w", s.to, s.from, err)
+		}
+		own = slices.DeleteFunc(slices.Clone(dirty), func(p string) bool { return slices.Contains(same, p) })
+	}
 	switch {
 	case s.known && there != s.head:
 		return out, fmt.Errorf("someone changed %s before the start: its branch has a commit it didn't have %s", s.to, s.asked)
 	case s.existing && s.known && !slices.Equal(dirty, s.dirty):
 		return out, fmt.Errorf("someone changed %s before the start: its uncommitted files changed since %s", s.to, strings.TrimPrefix(s.asked, "when "))
-	case !s.existing && len(dirty) > 0:
-		return out, fmt.Errorf("someone changed %s before the start: it has uncommitted files of its own (%s)", s.to, strings.Join(dirty, ", "))
+	case s.adopted && len(own) > 0:
+		return out, thereChangedError{folder: core.PlacePath(s.dst), place: cmp.Or(s.toRemEnv, core.ThisMac), what: plural(len(own), "uncommitted file", "uncommitted files"), branch: s.branch}
+	case !s.existing && len(own) > 0:
+		return out, fmt.Errorf("someone changed %s before the start: it has uncommitted files of its own (%s)", s.to, strings.Join(own, ", "))
 	}
-	if !s.existing && there != head {
-		if err := gitdiff.StartFrom(ctx, dstRepo, srcRepo); err != nil {
-			return out, fmt.Errorf("git couldn't move %s up to %s's last commit: %w", s.to, s.from, err)
+	steps := s.steps
+	steps.plan(continuePlan(s, there != head)...)
+	if s.ahead != nil {
+		select {
+		case <-s.ahead:
+		case <-ctx.Done():
+			return out, errStartCancelled
 		}
-		out.moved = true
 	}
-	_, forkDir, err := startDir(a.Files, s.src, s.pane, s.cfg, true)
-	if err != nil {
-		return out, err
+	var ahead aheadDid
+	if s.pass != nil {
+		ahead = s.pass.did()
 	}
-	out.forkDir = forkDir
+	if s.fromRemEnv != nil && !s.fresh {
+		steps.step(stepConversationFrom(s), "")
+		took, err := a.conversationFromAgain(ctx, s.fromRemEnv.remEnv, s.fromRemEnv.copy, ahead)
+		if err != nil {
+			return out, moveStepFailed("bento couldn't bring the conversation from "+s.fromRemEnv.remEnv.Name+" to This Mac", err)
+		}
+		s.check(stepConversationFrom(s), took)
+		if !s.onRemEnv {
+			took, err := a.memoryFromAgain(ctx, s.fromRemEnv.remEnv, s.fromRemEnv.copy, s.dst, ahead.memory)
+			if err != nil {
+				log.Printf("move: the memory of %s on %s wasn't brought: %v", s.to, s.fromRemEnv.remEnv.Name, err)
+			} else {
+				s.check("its memory from "+s.fromRemEnv.remEnv.Name, took)
+			}
+		}
+		if s.fromRemEnv.copy.codex && !s.onRemEnv {
+			if _, err := bringCodexRollout(a.Files, filepath.Dir(s.fromRemEnv.copy.mac), a.terminalCodexHome(), s.pane.SessionID, a.now()); err != nil {
+				return out, moveStepFailed("bento couldn't bring the conversation from "+s.fromRemEnv.remEnv.Name+" to This Mac", err)
+			}
+		}
+	}
+	if s.fromRemEnv != nil && there == head && ahead.head != "" {
+		s.check(stepCommitsFrom(s), "same: "+s.to+" holds "+shortOid(head))
+	}
+	if s.fromRemEnv != nil {
+		if there != head {
+			steps.step(stepCommitsFrom(s), "")
+			mac := a.realAt(s.fromRemEnv.macDir)
+			defer func() {
+				if refs, err := mac.Resolve(context.Background(), git.Ref(s.fromRemEnv.ref)); err == nil {
+					if old := refs[git.Ref(s.fromRemEnv.ref)]; old != "" {
+						_ = mac.UpdateRef(context.Background(), git.Ref(s.fromRemEnv.ref), "", old, "bento: the move ended")
+					}
+				}
+			}()
+			since := ""
+			if ahead.head != "" && ahead.ref == s.fromRemEnv.ref {
+				if refs, err := mac.Resolve(ctx, git.Ref(s.fromRemEnv.ref)); err == nil {
+					since = string(refs[git.Ref(s.fromRemEnv.ref)])
+				}
+			}
+			var went int64
+			if since != "" && since == head {
+				s.check(stepCommitsFrom(s), "same: this Mac holds "+shortOid(head))
+			} else if err := a.resumingCopy(ctx, s, func(ctx context.Context) error {
+				_, err := a.bringToMacRefSince(ctx, s.src, s.fromRemEnv.macDir, "HEAD", s.fromRemEnv.ref, since, func(b bringSeen) {
+					went = b.done
+					if b.packing {
+						steps.step(stepCommitsFrom(s), s.fromRemEnv.remEnv.Name+" is packing them")
+						return
+					}
+					steps.stepSent(stepCommitsFrom(s), b.count(a.now(), s.fromRemEnv.remEnv.Name), b.done, b.size)
+				})
+				return err
+			}); err != nil {
+				if errors.Is(err, errStartCancelled) {
+					return out, err
+				}
+				return out, moveStepFailed("git couldn't bring "+s.from+"'s commits from "+s.fromRemEnv.remEnv.Name+" to This Mac", err)
+			} else if since != "" {
+				s.check(stepCommitsFrom(s), "brought again: the commits after "+shortOid(since)+" · "+remenv.MB(went))
+			}
+		}
+	}
+	if s.onRemEnv && there != head {
+		steps.step(stepCommitsTo(s), "")
+		via, ref := s.src, "HEAD"
+		if s.fromRemEnv != nil {
+			via, ref = s.fromRemEnv.macDir, s.fromRemEnv.ref
+		}
+		var sentN int64
+		if err := a.resumingCopy(ctx, s, func(ctx context.Context) error {
+			_, err := a.bringRefToRemEnv(ctx, via, s.dst, ref, func(n int64) {
+				sentN = n
+				steps.step(stepCommitsTo(s), remenv.MB(n)+" so far")
+			})
+			return err
+		}); err != nil {
+			if errors.Is(err, errStartCancelled) {
+				return out, err
+			}
+			return out, moveStepFailed("git couldn't send "+s.from+"'s commits to "+s.to+" on "+s.thereName(), err)
+		}
+		if sentN > 0 && !s.fresh {
+			a.addForkCode(s.pane.SessionID, s.toRemEnv, remenv.MB(sentN)+" at the start")
+		}
+		if s.pass != nil {
+			if sentN > 0 {
+				s.check(stepCommitsTo(s), "sent again: "+remenv.MB(sentN))
+			} else {
+				s.check(stepCommitsTo(s), "same: "+s.toRemEnv+" holds "+shortOid(head))
+			}
+		}
+	}
+	if s.join != nil && there != head {
+		took, err := a.joinTakeCommits(ctx, s, srcRepo, dstRepo, there, head)
+		out.join = took
+		if err != nil {
+			return out, err
+		}
+	}
+	if s.onRemEnv && !s.fresh {
+		out.conversation = a.conversationSize(s.pane)
+	}
+	if s.moves && there != head && (s.prior != "" || s.onRemEnv) {
+		own, err := hasOwnCommits(ctx, dstRepo, git.Oid(there), s.left, dstRepo, git.Oid(head))
+		if err != nil || own {
+			held := ""
+			if s.unrecorded {
+				held = core.PlacePath(s.dst)
+			}
+			if err != nil || !s.replace || held != "" {
+				return out, branchOwnError{branch: s.to, place: cmp.Or(s.toRemEnv, core.ThisMac), held: held, beside: besideIn(ctx, dstRepo, besideBase(s.to, s.branch), s.tries, func(oid string) bool {
+					in, err := dstRepo.IsAncestor(ctx, git.Oid(oid), git.Oid(head))
+					return err == nil && in
+				}).branch}
+			}
+			if out.replaced, err = keepReplaced(ctx, dstRepo, s.to, there, a.now()); err != nil {
+				return out, moveStepFailed("git couldn't keep the commits of "+s.to+" on "+s.thereName()+" as a ref before replacing them: nothing was replaced", err)
+			}
+		}
+	}
+	if (!s.existing || s.adopted) && there != head {
+		if s.cut != nil && s.cut("move-up") {
+			return out, errMoveCut
+		}
+		if out.replaced == "" {
+			if out.keptTip, err = keepLeftTip(ctx, dstRepo, s.to, there, head, a.now()); err != nil {
+				return out, moveStepFailed("git couldn't keep the commits of "+s.to+" on "+s.thereName()+" as a ref before moving it: nothing was moved", err)
+			}
+		}
+		if err := gitdiff.StartFromTip(ctx, a.Files, s.dst, dstRepo, srcRepo, there); err != nil {
+			var moved gitdiff.TipMovedError
+			if errors.As(err, &moved) {
+				return out, thereChangedError{folder: core.PlacePath(s.dst), place: cmp.Or(s.toRemEnv, core.ThisMac), what: "a commit made while the move ran (" + shortOid(moved.Now) + ")", branch: s.branch}
+			}
+			var own gitdiff.OwnFilesError
+			if s.adopted && errors.As(err, &own) {
+				return out, thereChangedError{folder: core.PlacePath(s.dst), place: cmp.Or(s.toRemEnv, core.ThisMac), what: ownFilesWords(own.Paths), branch: s.branch}
+			}
+			return out, moveStepFailed("git couldn't move "+s.to+" on "+s.thereName()+" up to "+s.from+"'s last commit", err)
+		}
+		if s.movedUp != nil {
+			s.movedUp(head)
+		}
+		out.moved, out.thereHead = true, head
+	}
+	switch {
+	case s.onRemEnv || s.caller == "":
+	case s.fromRemEnv != nil && s.fromRemEnv.copy.codex:
+	case s.fromRemEnv != nil:
+		out.forkDir = s.src
+	default:
+		_, forkDir, err := startDir(a.Files, s.src, s.pane, s.cfg, true)
+		if err != nil {
+			return out, err
+		}
+		out.forkDir = forkDir
+	}
 	if s.carry != nil {
 		pl := *s.carry
 		if err := pl.run(a.Files); err != nil {
-			return out, fmt.Errorf("its conversation couldn't be copied to where the new agent reads it: %w", err)
+			return out, moveStepFailed("bento couldn't copy the conversation to where the agent reads it in "+s.to+" on "+s.thereName(), err)
 		}
+	}
+	var wrote []gitdiff.Wrote
+	if len(s.ignored) > 0 && s.keys.TakesNoKeys() {
+		keys, err := keysUnder(ctx, a.Files, s.src, s.ignored)
+		if err != nil {
+			return out, moveStepFailed("bento couldn't read the files git ignores in "+s.from+" on "+s.hereName()+" to copy them to "+s.to, err)
+		}
+		out.keys, s.skipKeys = keys, skipOf(keys)
+	}
+	if len(s.ignored) > 0 {
+		steps.step(stepIgnored(s), plural(len(s.ignored), "file", "files"))
+		if s.record != nil {
+			plan, differ, err := gitdiff.PlanIgnoredBut(ctx, a.Files, s.src, s.dst, s.ignored, s.skipKeys)
+			if err != nil {
+				return out, moveStepFailed("bento couldn't read the files git ignores in "+s.from+" on "+s.hereName()+" to copy them to "+s.to, err)
+			}
+			out.differ = differ
+			if len(plan) > 0 {
+				wrote = plan
+				if err := s.record(ctx, wrote); err != nil {
+					return out, err
+				}
+			}
+		}
+		if err := a.copyIgnored(s, wrote); err != nil {
+			return out, err
+		}
+		if s.record != nil {
+			if wrote, err = a.saveWritten(ctx, s, wrote); err != nil {
+				return out, err
+			}
+		}
+	}
+	if s.cut != nil && s.cut("copy") {
+		return out, errMoveCut
 	}
 	changed, err := a.dirtyPaths(ctx, s.src)
 	if err != nil {
-		return out, fmt.Errorf("git couldn't read %s's uncommitted files: %w", s.from, err)
+		return out, moveStepFailed("git couldn't read the uncommitted files of "+s.from+" on "+s.hereName(), err)
 	}
 	files := slices.DeleteFunc(slices.Clone(s.files), func(f string) bool { return !slices.Contains(changed, f) })
+	if s.moves {
+		files = slices.Clone(changed)
+	}
+	if s.along {
+		var differ []string
+		files, differ, err = a.alongTakes(changed, dirty, s.src, s.dst)
+		if err != nil {
+			return out, moveStepFailed("bento couldn't compare the files of "+s.from+" with those of "+s.to+" on "+s.thereName(), err)
+		}
+		out.differ = append(out.differ, differ...)
+	}
+	if len(files) > 0 && s.keys.TakesNoKeys() {
+		keys, err := a.untrackedKeys(ctx, s.src, files)
+		if err != nil {
+			return out, moveStepFailed("git couldn't read the uncommitted files of "+s.from+" on "+s.hereName(), err)
+		}
+		files = slices.DeleteFunc(files, func(f string) bool { return slices.Contains(keys, f) })
+		out.keys = append(out.keys, keys...)
+	}
 	out.stayed = slices.DeleteFunc(changed, func(f string) bool { return slices.Contains(files, f) })
 	if len(files) == 0 {
 		return out, nil
 	}
 	if s.existing {
-		if err := moveClash(s.to, files, dirty); err != nil {
+		if err := moveClash(s.to, files, own); err != nil {
 			return out, err
 		}
 	}
-	m, err := gitdiff.CopyChanges(a.Files, ctx, a.realAt(s.src), a.realAt(s.dst), s.src, s.dst, files, false)
+	steps.step(stepFiles, plural(len(files), "file", "files"))
+	if s.record != nil {
+		plan, err := gitdiff.PlanChanges(ctx, a.Files, a.gitAt(s.src), s.src, s.dst, files)
+		if err != nil {
+			return out, moveStepFailed("git couldn't read the uncommitted files of "+s.from+" on "+s.hereName(), err)
+		}
+		wrote = append(wrote, plan...)
+		if err := s.record(ctx, wrote); err != nil {
+			return out, err
+		}
+	}
+	m, err := copyChanges(ctx, a, s, files, &wrote)
 	if err != nil {
-		return out, fmt.Errorf("its files couldn't be copied to %s: %w", s.to, err)
+		var own gitdiff.OwnChangesError
+		if errors.As(err, &own) {
+			return out, thereChangedError{folder: core.PlacePath(s.dst), place: cmp.Or(s.toRemEnv, core.ThisMac), what: plural(len(own.Paths), "uncommitted file", "uncommitted files") + " of its own (" + joinFew(own.Paths) + ")", branch: s.branch}
+		}
+		return out, moveStepFailed(s.copyFailedWords("the uncommitted files", err), err)
 	}
 	out.move, out.copied, out.brought = m, true, files
+	if s.record != nil {
+		if err := s.record(ctx, wrote); err != nil {
+			return out, err
+		}
+	}
 	return out, nil
+}
+
+const markedEvery = time.Second
+
+func copyChanges(ctx context.Context, a *App, s continueSide, files []string, wrote *[]gitdiff.Wrote) (gitdiff.Move, error) {
+	if s.moveID == "" {
+		m, err := gitdiff.CopyChanges(a.Files, ctx, a.realAt(s.src), a.realAt(s.dst), s.src, s.dst, files, false)
+		if err == nil && s.record != nil {
+			*wrote, err = a.saveWritten(ctx, s, *wrote)
+		}
+		return m, err
+	}
+	var placed func(gitdiff.Wrote) error
+	if s.record != nil {
+		var saved time.Time
+		placed = func(w gitdiff.Wrote) error {
+			*wrote = gitdiff.Placed(*wrote, w)
+			if time.Since(saved) < markedEvery {
+				return nil
+			}
+			saved = time.Now()
+			return s.record(ctx, *wrote)
+		}
+	}
+	return gitdiff.CopyChangesMarked(a.Files, ctx, a.realAt(s.src), a.realAt(s.dst), s.src, s.dst, files, false, s.moveID, placed)
+}
+
+func (a *App) saveWritten(ctx context.Context, s continueSide, plan []gitdiff.Wrote) ([]gitdiff.Wrote, error) {
+	if len(plan) == 0 {
+		return plan, nil
+	}
+	written, err := gitdiff.Written(a.Files, s.dst, plan)
+	if err != nil {
+		return plan, moveStepFailed("bento couldn't read what it copied to "+s.to+" on "+s.thereName(), err)
+	}
+	return written, s.record(ctx, written)
 }
 
 func (a *App) prepareFork(s continueSide) (continuePrep, error) {
 	var out continuePrep
+	if s.onRemEnv && s.fork {
+		out.forkDir = s.dst
+		return out, nil
+	}
 	_, forkDir, err := startDir(a.Files, s.src, s.pane, s.cfg, true)
 	if err != nil {
 		return out, err
@@ -793,8 +1548,16 @@ func shortOid(id string) string {
 
 func (a *App) continuePrepared(run *continueRun, side continueSide, prep continuePrep, err error) {
 	now := a.now()
-	run.move, run.copied = prep.move, prep.copied
+	if run.cut {
+		return
+	}
+	run.move, run.copied, run.replaced, run.differ, run.keptTip = prep.move, prep.copied, prep.replaced, prep.differ, prep.keptTip
+	run.srcHead = prep.head
+	run.keys, run.joinTook = prep.keys, prep.join
 	a.refreshChanges(run.pc.WorktreeID)
+	if run.cancelled && !run.ended {
+		err = errStartCancelled
+	}
 	if err != nil {
 		a.continueFailed(run, err)
 		return
@@ -810,6 +1573,9 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 	}
 	if run.pc.Fork {
 		a.openFork(now, run, prep.forkDir)
+		if side.carry != nil {
+			a.forkTook(now, run)
+		}
 		return
 	}
 	words := core.ContinueWords{Agent: a.callerAgentName(run.caller), Goes: run.pc.Goes, Part: run.pc.Part,
@@ -818,13 +1584,43 @@ func (a *App) continuePrepared(run *continueRun, side continueSide, prep continu
 	if card, ok := a.State.Card(run.cardID); ok && !run.pc.Goes {
 		words.GoesTo = core.ContinueGoesTo(card, run.rowID)
 	}
-	msg := core.ContinueMessage(words)
+	part, note := continueSays(run.pc, words)
+	if len(prep.keys) > 0 {
+		from := a.State.PlaceName(a.placeOfPane(run.caller))
+		note = joinNonEmpty("\n\n", note, core.KeysStayedWords(prep.keys, from, side.keys.Name)+".")
+		if !run.pc.Moves {
+			if _, own, ok := a.worktreeOf(run.pc.From); ok {
+				a.sayKeysStayed(now, "Started "+a.callerAgentName(run.caller)+" in "+target.DisplayName()+" on "+side.keys.Name, prep.keys, side.keys, own)
+			}
+		}
+	}
+	wake, goOn := core.MoveWakeOf(run.pc, a.State.PlaceName(target.RemEnv), a.State.PlaceName(a.placeOfPane(run.caller)))
+	if side.startStep != "" {
+		detail := ""
+		if prep.conversation > 0 {
+			detail = "with its conversation · " + remenv.MB(prep.conversation)
+		}
+		_ = a.Dispatch(now, core.ContinueGoing{PaneID: run.caller, Words: side.startStep, Step: side.startStep, Detail: detail, Wait: run.startWait, Who: run.startWho})
+	}
 	front := paneInFront(a.State, run.caller)
-	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: msg, Images: run.pc.Images, Title: run.title}); err != nil {
+	if a.moveCut(run, "started", false) {
+		return
+	}
+	if err := a.Dispatch(now, core.OpenContinue{PaneID: run.caller, Dir: prep.forkDir, Message: part, Note: note, GoOn: goOn, Wake: wake, Images: run.pc.Images, Title: run.title}); err != nil {
 		a.continueFailed(run, err)
 		return
 	}
-	_, _, p, _ := a.State.Pane(run.caller)
+	if err := a.setMovePhase(run, core.MoveStarted); err != nil {
+		a.continueFailed(run, savedStateErr{err})
+		return
+	}
+	if prep.thereHead != "" {
+		a.markMadeFor(run, run.pc.WorktreeID, prep.thereHead)
+	}
+	if a.moveCut(run, "started", true) {
+		return
+	}
+	_, _, p, _ := a.State.MovePane(run.caller)
 	if p.ContinueNext != nil {
 		run.pane = p.ContinueNext.Pane
 	}
@@ -853,37 +1649,73 @@ func (a *App) openFork(now time.Time, run *continueRun, dir string) {
 	}
 }
 
+func (a *App) forkTook(now time.Time, run *continueRun) {
+	if run.took {
+		return
+	}
+	run.took = true
+	_ = a.Dispatch(now, core.ForkTook{PaneID: run.caller})
+}
+
 func (a *App) tickContinues(now time.Time) {
 	for _, run := range a.continues {
-		if run.pane == "" || run.taking || run.ended {
+		if run.pane == "" || run.taking || run.ended || run.cut {
 			continue
 		}
 		name := a.callerAgentName(run.caller)
+		if cs := a.remEnvsState().cancelled[run.pane]; cs != nil {
+			delete(a.remEnvsState().cancelled, run.pane)
+			a.continueFailed(run, cs)
+			continue
+		}
 		_, _, p, ok := a.State.Pane(run.pane)
 		switch {
 		case !ok:
 			a.continueFailed(run, fmt.Errorf("its tab in %s closed before it ran", run.pc.Name))
 			continue
 		case p.StartError != "":
-			a.continueFailed(run, errors.New(p.StartError))
+			a.continueFailed(run, &endedAtOnce{sentence: p.StartError, output: p.StartErrorOutput})
 			continue
 		case p.Sandbox.Phase == core.PhaseBlocked:
-			a.continueFailed(run, errors.New(cmp.Or(p.Sandbox.Problem, "its sandbox didn't start")))
+			a.continueFailed(run, sandboxDidntStart(p.Sandbox))
+			continue
+		case p.Sandbox.Phase == core.PhaseNeedsGrant && run.pc.Moves && !run.grantSaid && run.startStep != "":
+			run.grantSaid = true
+			_ = a.Dispatch(now, core.ContinueGoing{PaneID: run.caller, Words: run.startStep, Step: run.startStep, Detail: MoveGrantWords(a.State.PlaceName(a.placeOfPane(run.pane))), Wait: run.startWait, Who: run.startWho})
+			continue
+		case run.grantSaid && p.Sandbox.Phase != core.PhaseNeedsGrant:
+			run.grantSaid = false
+			_ = a.Dispatch(now, core.ContinueGoing{PaneID: run.caller, Words: run.startStep, Step: run.startStep, Wait: run.startWait, Who: run.startWho})
+		}
+		if p.Starting.WaitsForSignIn() {
+			a.continueRuns(run)
 			continue
 		}
-		s, ok := a.sessions[run.pane]
+		s, ok := a.sessions.lookup(run.pane)
 		if !ok || !s.live() {
 			continue
 		}
-		if code, exited := s.exitCode(); exited {
-			line := s.lastLine()
-			why := fmt.Sprintf("%s ended at once (exit %d)", name, code)
-			if line != "" {
-				why += ": " + line
-			}
-			a.continueFailed(run, errors.New(why))
+		if _, wt, _, _ := a.State.Pane(run.pane); wt.RemEnv != "" && p.Starting.Active() {
 			continue
 		}
+		if !run.runsSaid && run.pc.Moves {
+			run.runsSaid = true
+			a.logMove(run, "runs there: it takes typing", nil)
+		}
+		if code, exited := s.exitCode(); exited {
+			screen := s.screen()
+			why := fmt.Sprintf("%s ended at once with exit code %d", name, code)
+			ended := &endedAtOnce{sentence: why, output: screen}
+			if line := said.Why(screen); line != "" {
+				ended.said = name + " said: " + line
+			}
+			a.continueFailed(run, ended)
+			continue
+		}
+		if run.pc.Fork && s.shown() {
+			a.forkTook(now, run)
+		}
+		a.stoppedFor(now, run)
 		if now.Sub(s.started) >= a.continueGrace() {
 			a.continueRuns(run)
 		}
@@ -904,7 +1736,7 @@ func (a *App) continueWake() (time.Time, bool) {
 		if run.pane == "" || run.taking || run.ended {
 			continue
 		}
-		if s, found := a.sessions[run.pane]; found {
+		if s, found := a.sessions.lookup(run.pane); found {
 			if w := s.started.Add(a.continueGrace()); !ok || w.Before(t) {
 				t, ok = w, true
 			}
@@ -914,15 +1746,65 @@ func (a *App) continueWake() (time.Time, bool) {
 }
 
 func (a *App) continueRuns(run *continueRun) {
+	if run.cancelled {
+		a.continueFailed(run, errStartCancelled)
+		return
+	}
+	if a.moveCut(run, "leaving", false) {
+		return
+	}
+	var saved func() error
+	if run.pc.Moves {
+		if err := a.setMovePhase(run, core.MoveLeaving); err != nil {
+			run.pc.Phase = core.MoveStarted
+			a.continueFailed(run, savedStateErr{err})
+			return
+		}
+		saved = a.flushSynced()
+	}
 	run.taking = true
+	if a.moveCut(run, "leaving", true) {
+		return
+	}
 	m, copied := run.move, run.copied
 	a.background(func() {
+		if saved != nil {
+			if err := saved(); err != nil {
+				a.post(func() {
+					a.leavingUnsaved(err,
+						func() { a.moveRecordSaid(run, "back to started", a.setMovePhase(run, core.MoveStarted)) },
+						func() { a.moveRecordSaid(run, "forward to leaving", a.setMovePhase(run, core.MoveLeaving)) },
+						func(err error) {
+							run.taking = false
+							a.continueFailed(run, err)
+						},
+						func(why error) {
+							a.logMove(run, "unsaved, left to the next start", why)
+							name := cmp.Or(run.agent, a.callerAgentName(run.caller))
+							from := core.ThisMac
+							if _, src, ok := a.worktreeOf(run.pc.From); ok {
+								from = a.State.PlaceName(src.RemEnv)
+							}
+							to := a.State.PlaceName(run.ask.remEnv)
+							a.apply(a.now(), core.AddNotice{Notice: core.Notice{
+								Title: core.MoveFailedTitle(name, to, true),
+								Body:  core.MoveUnsavedStuckWords(said.Of(why), name, from, to)}})
+						})
+				})
+				return
+			}
+		}
 		var kept []string
 		var err error
 		if copied {
 			kept, err = m.TakeOut(context.Background())
 		}
-		a.post(func() { a.continueWent(run, kept, err) })
+		a.post(func() {
+			if a.moveCut(run, "taken", false) {
+				return
+			}
+			a.continueWent(run, kept, err)
+		})
 	})
 }
 
@@ -932,7 +1814,20 @@ func (a *App) continueWent(run *continueRun, kept []string, err error) {
 		return
 	}
 	now := a.now()
+	files := 0
+	if run.copied {
+		files = len(run.move.Paths)
+	}
+	run.result = a.moveResult(run, files, now)
+	_, tabClosed := a.State.AgentMoveOf(run.caller)
+	tabClosed = tabClosed && run.pc.Moves && run.pc.Goes
+	if tabClosed {
+		a.movedClosedTab(now, run.caller)
+	}
 	a.continueOver(run)
+	a.countMoved(run, nil)
+	run.left, run.leftErr = kept, err
+	run.ended1(nil)
 	a.refreshChanges(run.pc.WorktreeID)
 	var moved []string
 	if run.copied {
@@ -940,17 +1835,25 @@ func (a *App) continueWent(run *continueRun, kept []string, err error) {
 	}
 	if _, own, _, ok := a.State.Pane(run.caller); ok {
 		a.refreshChanges(own.ID)
-		if run.copied {
+		if run.copied && !a.takesItsPlace(run) {
 			a.apply(now, core.FinishMove{From: own.ID, To: run.pc.WorktreeID, Paths: moved})
 		}
 	}
 	went := core.ContinueWentWords(a.callerAgentName(run.caller), run.pc.Name, run.pc.Goes)
-	tail := ""
-	switch {
-	case err != nil:
-		tail = " · its files are in both worktrees: taking them out of yours failed (" + err.Error() + ")"
-	case len(kept) > 0:
-		tail = " · " + strings.Join(kept, ", ") + " changed meanwhile and stays in both worktrees"
+	if run.pc.Moves {
+		went = "Moved " + cmp.Or(run.agent, a.callerAgentName(run.caller)) + " to " + a.movedTo(run)
+	}
+	tail := leftTail(kept, err)
+	if wt, ok := a.State.Worktree(run.pc.WorktreeID); ok {
+		key := filepath.Clean(core.PlacePath(wt.Path))
+		if why := a.madeBeside[key]; why != "" {
+			if run.pc.Moves && run.result.Opening != "" {
+				run.result.Opening += ". " + strings.TrimSuffix(why, ".")
+			} else {
+				tail = " " + why + tail
+			}
+			delete(a.madeBeside, key)
+		}
 	}
 	out := map[string]string{"worktree": string(run.pc.WorktreeID), "branch": run.pc.Name}
 	var open core.Command
@@ -959,24 +1862,40 @@ func (a *App) continueWent(run *continueRun, kept []string, err error) {
 		open = core.FocusAgent{ID: ag.ID}
 	}
 	front := paneInFront(a.State, run.caller)
+	var closedEnd core.Notice
+	closedTab := false
 	if run.pc.Goes {
-		_ = a.Dispatch(now, core.AgentWentOn{PaneID: run.caller})
+		if tabClosed {
+			closedEnd, closedTab = a.closedMoveEnd(now, run.pane, cmp.Or(run.agent, a.callerAgentName(run.caller)), a.movedTo(run), tail)
+		} else {
+			a.callerWentOn(now, run)
+		}
 	} else {
 		a.apply(now, core.ContinueEnded{PaneID: run.caller})
 	}
-	if !run.opened || front {
-		files := 0
-		if run.copied {
-			files = len(run.move.Paths)
-		}
+	if closedTab {
+		run.endNotice = closedEnd
+		a.apply(now, core.AddNotice{Notice: closedEnd})
+	} else if (!run.opened || front) && !a.takesItsPlace(run) {
 		n := core.Notice{Title: went, Body: core.ContinueWithWords(files, run.pc.Goes) + tail, Info: true, Until: now.Add(DoneNoticeFor), Row: run.rowID}
 		if open != nil {
-			n.Open, n.OpenLabel = open, "Open Its Tab"
+			n.Open, n.OpenLabel = open, "Show Tab"
+		}
+		if run.pc.Moves {
+			n.Body = core.MoveAskedLead(run.pc.Since, now) + run.result.Opening + tail
+			n.Progress, n.Open, n.OpenLabel = run.result.Took, nil, ""
+			if run.result.Open != nil {
+				n.Open, n.OpenLabel = run.result.Open, "Show Tab"
+			}
 		}
 		a.apply(now, core.AddNotice{Notice: n})
 	}
 	if run.done != nil {
 		a.continueDone(run)(rowResult{Note: went + core.ContinueBroughtWords(moved) + tail, Out: out})
+	}
+	if run.pc.Moves {
+		a.moveWent(now, run)
+		a.moveCut(run, "placed", true)
 	}
 }
 
@@ -998,7 +1917,7 @@ func (a *App) forkWent(run *continueRun) {
 	if !run.opened {
 		n := core.Notice{Title: went, Body: "A copy of " + run.agent + "'s conversation, right after its tab in " + run.pc.Name + ".", Info: true, Until: now.Add(DoneNoticeFor), Row: run.rowID}
 		if open != nil {
-			n.Open, n.OpenLabel = open, "Open Its Tab"
+			n.Open, n.OpenLabel = open, "Show Tab"
 		}
 		a.apply(now, core.AddNotice{Notice: n})
 	}
@@ -1007,12 +1926,84 @@ func (a *App) forkWent(run *continueRun) {
 	}
 }
 
+type endedAtOnce struct {
+	sentence, said, output string
+}
+
+func (e *endedAtOnce) Error() string {
+	if e.said == "" {
+		return e.sentence
+	}
+	return e.sentence + ". " + e.said
+}
+
+func sandboxDidntStart(sb core.PaneSandbox) error {
+	if sb.Problem == "" {
+		return errors.New("its sandbox didn't start")
+	}
+	f := remenv.FailedOfWords(sb.Problem)
+	f.Output = sb.Log
+	return f
+}
+
+func failedWords(err error) (sentence, line, output string) {
+	var e *endedAtOnce
+	if errors.As(err, &e) {
+		return e.sentence, e.said, e.output
+	}
+	var f *remenv.Failed
+	if errors.As(err, &f) && f.Sentence != "" && f.Said() != "" && f.Error() == err.Error() {
+		return f.Sentence, f.Said(), f.Output
+	}
+	return shortWords(err), "", ""
+}
+
+func thenWhy(who, why string) string {
+	why = strings.TrimSuffix(why, ".")
+	if bentosSentence(why) {
+		return who + ". " + why
+	}
+	return who + ": " + why
+}
+
+func withSaid(n core.Notice, line, output string) core.Notice {
+	if line != "" {
+		n.Body += " " + strings.TrimSuffix(line, ".") + "."
+	}
+	if output != "" {
+		n.Progress = &core.NoticeProgress{Output: output}
+	}
+	return n
+}
+
+func saidAfter(why error, line string) error {
+	if line == "" {
+		return why
+	}
+	return fmt.Errorf("%w %s", why, strings.TrimSuffix(line, "."))
+}
+
 func (a *App) continueFailed(run *continueRun, err error) {
 	now := a.now()
 	if run.ended {
 		return
 	}
+	if run.pc.Moves && (run.taking || run.pc.Phase.Left()) {
+		a.logMove(run, "failed after leaving", err)
+		return
+	}
+	a.countMoved(run, err)
+	var stopped *cancelledStart
+	if run.starting && !errors.As(err, &stopped) {
+		a.apply(now, core.ContinueStopped{PaneID: run.caller, Why: stepWhy(err), Cancelled: errors.Is(err, errStartCancelled)})
+	}
+	run.ended1(err)
 	a.continueOver(run)
+	alongWhy := err
+	if errors.Is(err, errStartCancelled) || errors.As(err, new(*cancelledStart)) {
+		alongWhy = nil
+	}
+	a.releaseAlong(now, run.caller, alongWhy)
 	if run.pane != "" {
 		back := run.opened && paneInFront(a.State, run.pane)
 		if t, ok := a.State.TabOfPane(run.pane); ok {
@@ -1023,10 +2014,21 @@ func (a *App) continueFailed(run *continueRun, err error) {
 			_ = a.Dispatch(now, core.FocusAgent{ID: ag.ID})
 		}
 	}
-	a.takeCopyBack(run)
-	name := a.callerAgentName(run.caller)
+	if !run.pc.Moves {
+		a.takeCopyBack(run)
+	}
+	name := cmp.Or(run.agent, a.callerAgentName(run.caller))
+	var cs *cancelledStart
+	if errors.As(err, &cs) {
+		a.startCancelledWords(run, name, cs)
+		return
+	}
 	if run.pc.Fork {
 		a.forkFailed(run, name, err)
+		return
+	}
+	if run.pc.Moves {
+		a.moveFailed(now, run, name, err)
 		return
 	}
 	who := name + " didn't go on in " + run.pc.Name
@@ -1037,28 +2039,44 @@ func (a *App) continueFailed(run *continueRun, err error) {
 	if run.done == nil {
 		stays = name + " stays here"
 	}
-	why := fmt.Errorf("%s: %s. Nothing moved: the uncommitted files are where they were, %s stays as it is, and %s", who, strings.TrimSuffix(err.Error(), "."), run.pc.Name, stays)
+	sentence, line, output := failedWords(err)
+	words := fmt.Sprintf("%s. Nothing moved: the uncommitted files are where they were, %s stays as it is, and %s.", thenWhy(who, sentence), run.pc.Name, stays)
+	why := errors.New(words)
 	if run.starting {
 		a.apply(now, core.ContinueEnded{PaneID: run.caller})
 	}
 	if run.done != nil {
-		a.continueDone(run).onErr(why)
+		a.continueDone(run).onErr(saidAfter(why, line))
 		return
 	}
-	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Continue in " + run.pc.Name + " stopped", Body: sentenceCase(why.Error()) + "."}})
+	a.apply(now, core.AddNotice{Notice: withSaid(core.Notice{Title: core.MoveFailedTitle(name, a.continueTo(run), run.pc.Goes), Body: sentenceCase(words)}, line, output)})
+}
+
+func (a *App) startCancelledWords(run *continueRun, name string, cs *cancelledStart) {
+	now := a.now()
+	if run.starting {
+		a.apply(now, core.ContinueEnded{PaneID: run.caller})
+	}
+	if run.done != nil {
+		a.continueDone(run).onErr(fmt.Errorf("%s. %s here is as it was.", remenv.Capital(strings.TrimSuffix(cs.Error(), ".")), name))
+		return
+	}
+	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Cancelled: nothing runs on " + cs.remEnv, Body: strings.TrimPrefix(cs.Sentence(), "Cancelled. ") + " " + name + " here is as it was.", Info: true}})
 }
 
 func (a *App) forkFailed(run *continueRun, name string, err error) {
 	now := a.now()
-	why := fmt.Errorf("the fork of %s didn't start: %s. %s stays as it is", name, strings.TrimSuffix(err.Error(), "."), name)
+	sentence, line, output := failedWords(err)
+	words := fmt.Sprintf("%s. %s stays as it is.", thenWhy("the fork of "+name+" didn't start", sentence), name)
+	why := errors.New(words)
 	if run.starting {
 		a.apply(now, core.ContinueEnded{PaneID: run.caller})
 	}
 	if run.done != nil {
-		a.continueDone(run).onErr(why)
+		a.continueDone(run).onErr(saidAfter(why, line))
 		return
 	}
-	a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Fork Conversation stopped", Body: sentenceCase(why.Error()) + "."}})
+	a.apply(now, core.AddNotice{Notice: withSaid(core.Notice{Title: "Fork Conversation stopped", Body: sentenceCase(words)}, line, output)})
 }
 
 func (a *App) takeCopyBack(run *continueRun) {
@@ -1074,7 +2092,7 @@ func (a *App) takeCopyBack(run *continueRun) {
 			switch {
 			case err != nil:
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Some files are in both worktrees",
-					Body: "Taking the copy back out of " + run.pc.Name + " failed: " + lastGitLine(err.Error()) + ". Nothing is lost: " + strings.Join(m.Paths, ", ") + " are in both."}})
+					Body: "Taking the copy back out of " + run.pc.Name + " failed. " + gitSaid("", err) + " Nothing is lost: " + strings.Join(m.Paths, ", ") + " are in both."}})
 			case len(kept) > 0:
 				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Some files are in both worktrees",
 					Body: strings.Join(kept, ", ") + " changed in " + run.pc.Name + " before its start stopped, so taking the copy back would lose that version. Nothing is lost: they are in both."}})
@@ -1159,4 +2177,178 @@ func (a *App) claudeForks(side continueSide, then func()) (ok, known bool) {
 		return true, true
 	}
 	return a.claudeHelp(forkCheckCommand(cmp.Or(side.pane.AgentPick, side.cfg.Command), side.toSandbox.On()), then)
+}
+
+type remEnvFrom struct {
+	remEnv core.RemEnv
+	copy   remEnvCopy
+	macDir string
+	ref    string
+}
+
+func (r *continueRun) ended1(err error) {
+	if f := r.after; f != nil {
+		r.after = nil
+		f(err)
+	}
+}
+
+func (a *App) ConversationSize(pane core.ID) int64 {
+	_, _, p, ok := a.State.Pane(pane)
+	if !ok {
+		return 0
+	}
+	return a.conversationSize(p)
+}
+
+func (a *App) conversationSize(p core.Pane) int64 {
+	f := a.macTranscript(p.SessionID)
+	if f == "" {
+		return 0
+	}
+	info, err := a.Files.Stat(f)
+	if err != nil {
+		return 0
+	}
+	return info.Size()
+}
+
+func randomRunID() string {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func continueSays(pc core.PendingContinue, words core.ContinueWords) (part, note string) {
+	part, note = strings.TrimSpace(pc.Part), core.ContinueNote(words)
+	if pc.Moves {
+		return "", joinNonEmpty("\n\n", part, note)
+	}
+	return part, note
+}
+
+func (a *App) continueTo(run *continueRun) string {
+	if _, own, _, ok := a.State.Pane(run.caller); ok && own.RemEnv != run.ask.remEnv {
+		return a.State.PlaceName(run.ask.remEnv)
+	}
+	return cmp.Or(run.name, run.pc.Name)
+}
+
+func (a *App) moveResult(run *continueRun, files int, now time.Time) core.MoveResult {
+	if !run.pc.Moves || run.pc.Along != "" {
+		return core.MoveResult{}
+	}
+	from := core.ThisMac
+	if _, own, ok := a.worktreeOf(run.pc.From); ok {
+		from = a.State.PlaceName(own.RemEnv)
+	}
+	pc := run.pc
+	if _, _, p, ok := a.State.Pane(run.caller); ok && p.ContinueNext != nil {
+		pc = *p.ContinueNext
+	}
+	res := core.MoveResult{Opening: core.MoveResultOpening(from, files, pc.Fresh() || run.pc.Fresh(), pc.Cut || run.pc.Cut),
+		Took: core.MoveResultProgress(pc.Steps, pc.ClockSince(), now)}
+	if res.Took != nil {
+		res.Took.Waited = core.MoveTurnWait(pc.Steps, pc.ClockSince(), now)
+		if w := core.MoveWaitedWords(res.Took.Waited, res.Took.Total(now)); w != "" {
+			res.Opening += " · " + w
+		}
+	}
+	if ag, ok := a.State.AgentForPane(run.pane); ok && !paneInFront(a.State, run.pane) {
+		res.Open = core.FocusAgent{ID: ag.ID}
+	}
+	return res
+}
+
+func withMoveResult(n core.Notice, r core.MoveResult) core.Notice {
+	if r.Opening != "" {
+		n.Body = r.Opening + ". " + n.Body
+	}
+	if r.Took != nil {
+		took := *r.Took
+		took.Steps = slices.Clone(r.Took.Steps)
+		n.Progress = &took
+	}
+	if r.Open != nil {
+		n.Open, n.OpenLabel = r.Open, "Show Tab"
+	}
+	return n
+}
+
+func (a *App) callerWent(now time.Time, pane core.ID, moves bool) {
+	if moves {
+		a.moveEndsJoined(pane)
+	}
+	_ = a.Dispatch(now, core.AgentWentOn{PaneID: pane})
+}
+
+func (a *App) movedClosedTab(now time.Time, pane core.ID) {
+	a.moveEndsJoined(pane)
+	_ = a.Dispatch(now, core.AgentMoveEnded{PaneID: pane, Settled: true})
+}
+
+func (a *App) moveEndsJoined(pane core.ID) {
+	if pt, ok := a.remEnvsState().paneTerms[pane]; ok && pt.joined {
+		pt.joined = false
+		a.remEnvsState().paneTerms[pane] = pt
+	}
+}
+
+func (a *App) moveRepoAt(sp core.Space, remEnv core.ID, branch string) (string, placeForm) {
+	h, remote := a.State.RemEnv(remEnv)
+	if !remote {
+		if sp.Path == "" {
+			return "", nil
+		}
+		return expandHome(a.Files, sp.Path), asListed
+	}
+	if len(sp.Worktrees) == 0 {
+		return "", nil
+	}
+	repo, _, err := remEnvWorktreeDirs(h, sp.Worktrees[0].Path, branch)
+	if err != nil {
+		return "", nil
+	}
+	return remenv.RemEnvPath(string(h.ID), remEnvAbs(h, repo)), remEnvForm(h.ID)
+}
+
+func besideBase(to, own string) string {
+	if n, ok := strings.CutPrefix(to, own+"-"); ok && own != "" {
+		if _, err := strconv.Atoi(n); err == nil {
+			return own
+		}
+	}
+	return to
+}
+
+func refusedWhole(n *core.Notice, output string) {
+	if slices.ContainsFunc(n.Actions, func(x core.NoticeAction) bool { return x.Label == "Remove the Worktree" }) {
+		return
+	}
+	at := strings.Index(n.Body, "git said: ")
+	if at < 0 {
+		return
+	}
+	var lines []string
+	for _, l := range strings.Split(output, "\n") {
+		l = strings.TrimSpace(l)
+		if len(lines) == 0 && !strings.HasPrefix(l, "fatal: ") && !strings.HasPrefix(l, "error: ") {
+			continue
+		}
+		if l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) > 1 {
+		said := strings.Join(lines, " ")
+		rest := n.Body[at+len("git said: "):]
+		first := strings.TrimSuffix(strings.TrimSuffix(lines[0], "."), ";")
+		if strings.HasPrefix(rest, first) {
+			after := strings.TrimLeft(rest[len(first):], ";.")
+			n.Body = n.Body[:at] + "git said: " + strings.TrimSuffix(said, ".") + "." + after
+		}
+	}
+	if !strings.Contains(n.Body, "nothing was moved") {
+		n.Body = strings.TrimSuffix(strings.TrimSpace(n.Body), ".") + ": nothing was moved."
+	}
 }

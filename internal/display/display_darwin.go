@@ -6,7 +6,7 @@ package display
 //#cgo LDFLAGS: -framework AppKit -framework CoreGraphics
 //#import <AppKit/AppKit.h>
 //#import <CoreGraphics/CoreGraphics.h>
-//extern void bentoDisplayChanged(double widthMM, double widthPt, int builtIn);
+//extern void bentoDisplayChanged(double widthMM, double widthPt, int builtIn, int hz);
 //static __weak NSWindow *bentoDisplayWindow;
 //static id bentoDisplayMoved;
 //static id bentoDisplayParams;
@@ -17,13 +17,17 @@ package display
 //		return;
 //	}
 //	NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+//	int hz = 0;
+//	if (@available(macOS 12.0, *)) {
+//		hz = (int)screen.maximumFramesPerSecond;
+//	}
 //	if (number == nil) {
-//		bentoDisplayChanged(0, 0, 0);
+//		bentoDisplayChanged(0, 0, 0, hz);
 //		return;
 //	}
 //	CGDirectDisplayID display = (CGDirectDisplayID)number.unsignedIntValue;
 //	CGSize mm = CGDisplayScreenSize(display);
-//	bentoDisplayChanged(mm.width, screen.frame.size.width, CGDisplayIsBuiltin(display) ? 1 : 0);
+//	bentoDisplayChanged(mm.width, screen.frame.size.width, CGDisplayIsBuiltin(display) ? 1 : 0, hz);
 //}
 //static void bentoWatchDisplay(CFTypeRef viewRef) {
 //	NSView *view = (__bridge NSView *)viewRef;
@@ -68,7 +72,7 @@ func watch(view uintptr) {
 }
 
 //export bentoDisplayChanged
-func bentoDisplayChanged(widthMM, widthPt C.double, builtIn C.int) {
+func bentoDisplayChanged(widthMM, widthPt C.double, builtIn, hz C.int) {
 	defer crash.Recover("following the display")
-	set(Info{WidthMM: float64(widthMM), WidthPt: float64(widthPt), BuiltIn: builtIn != 0})
+	set(Info{WidthMM: float64(widthMM), WidthPt: float64(widthPt), BuiltIn: builtIn != 0, Hz: int(hz)})
 }

@@ -25,7 +25,7 @@ func (a *App) readProposalAgain(now time.Time, card core.ApprovalCard) {
 		again, err := a.stageRow(sc, it.Kind, m)
 		if err != nil {
 			a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: facts})
-			a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: it.Detail, Problem: err.Error()})
+			a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: it.Title, Detail: it.Detail, Problem: errLine(err)})
 			continue
 		}
 		a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: facts, Params: again.Params})

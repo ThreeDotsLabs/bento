@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -437,4 +438,62 @@ func videoLink(in []markdown.Inline) (string, bool) {
 		}
 	}
 	return link, link != "" && gitHubUploadLink(link)
+}
+
+const (
+	mdCellPictureLeast = unit.Dp(48)
+	mdCellPictureWant  = unit.Dp(480)
+)
+
+func (u *CodeView) mdCellMedia(id string, in []markdown.Inline, run MdSetting, open func(string)) layout.Widget {
+	if !u.cellPictures(in) {
+		return nil
+	}
+	text := func(gtx layout.Context, in []markdown.Inline) layout.Dimensions {
+		return u.mdText(gtx, id, in, run, open)
+	}
+	if f := u.MdRef().files; f != nil {
+		words, files := splitFiles(in)
+		var draw layout.Widget
+		if len(words) > 0 {
+			draw = func(gtx layout.Context) layout.Dimensions { return text(gtx, words) }
+		}
+		files = slices.DeleteFunc(files, func(p string) bool { return !slices.Contains(f.Paths, p) })
+		if len(files) > 0 {
+			return func(gtx layout.Context) layout.Dimensions { return u.mdPostFiles(gtx, draw, *f, files) }
+		}
+	}
+	parts := splitMedia(in, func(il markdown.Inline) layout.Widget { return u.remoteMedia(id, il) })
+	return func(gtx layout.Context) layout.Dimensions { return u.mdPictures(gtx, id, parts, text) }
+}
+
+func (u *CodeView) cellPictures(in []markdown.Inline) bool {
+	if f := u.MdRef().files; f != nil {
+		if _, files := splitFiles(in); slices.ContainsFunc(files, func(p string) bool { return slices.Contains(f.Paths, p) }) {
+			return true
+		}
+	}
+	if u.MdRef().style != nil {
+		return false
+	}
+	for _, il := range in {
+		if il.Image && u.remoteMedia("", il) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func cellWords(in []markdown.Inline) []markdown.Inline {
+	var out []markdown.Inline
+	for _, il := range in {
+		if il.Image {
+			continue
+		}
+		if t := strings.TrimSpace(il.Text); strings.HasPrefix(t, postFileLink) && !strings.ContainsAny(t, " \t") {
+			continue
+		}
+		out = append(out, il)
+	}
+	return out
 }

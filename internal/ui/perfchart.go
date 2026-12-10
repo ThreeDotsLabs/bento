@@ -351,9 +351,7 @@ func (u *UI) chartCard(gtx layout.Context, v *settingsview.PerfView, c perfChart
 	}
 	over := op.Record(gtx.Ops)
 	off := op.Offset(pos).Push(gtx.Ops)
-	rr := clip.RRect{Rect: image.Rectangle{Max: dims.Size}, SE: gtx.Dp(theme.Radius), SW: gtx.Dp(theme.Radius), NE: gtx.Dp(theme.Radius), NW: gtx.Dp(theme.Radius)}
-	kit.FillRoundRect(gtx, dims.Size, theme.Popup, gtx.Dp(theme.Radius))
-	u.Strokes.Rrect(gtx, rr.Rect, gtx.Dp(theme.Radius), 1, theme.BorderLight)
+	kit.GroupFace(gtx, dims.Size)
 	call.Add(gtx.Ops)
 	off.Pop()
 	op.Defer(gtx.Ops, over.Stop())

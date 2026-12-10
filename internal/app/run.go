@@ -35,19 +35,30 @@ func (a *App) runNow(now time.Time, paneID core.ID) {
 	if !ok || p.Kind != core.PaneRun {
 		return
 	}
-	if old, ok := a.sessions[paneID]; ok {
-		_ = old.term.Close()
-		delete(a.sessions, paneID)
+	if p.RunStopping {
+		return
+	}
+	if _, ok := a.sessions.lookup(paneID); ok {
+		_, gone := a.closeSession(paneID)
+		a.apply(now, core.RunStopping{PaneID: paneID, On: true})
+		a.background(func() {
+			gone()
+			a.post(func() {
+				a.apply(a.now(), core.RunStopping{PaneID: paneID})
+				a.runNow(a.now(), paneID)
+			})
+		})
+		return
 	}
 	a.startCommand(now, paneID)
-	if s, ok := a.sessions[paneID]; ok {
+	if s, ok := a.sessions.lookup(paneID); ok {
 		s.cmdAt, s.outAt = now, now
 		a.apply(now, core.ShellCommandStarted{PaneID: paneID, Line: p.Command})
 	}
 }
 
 func (a *App) stopRun(paneID core.ID) {
-	s, ok := a.sessions[paneID]
+	s, ok := a.sessions.lookup(paneID)
 	if !ok {
 		return
 	}
@@ -84,7 +95,7 @@ func (a *App) saveSpaceRun(now time.Time, ev core.SpaceRunChanged) {
 		layer = spacefile.Project
 	}
 	if err := spacefile.SetRun(a.Files, root, layer, ev.Command); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error() + "\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".\nThe space keeps the change until bento quits.", SpacePath: sp.Path}})
 		return
 	}
 	if f, err := spacefile.Read(a.Files, root); err == nil {

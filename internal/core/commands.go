@@ -60,7 +60,12 @@ type MoveSpace struct {
 
 type ToggleSpaceCollapsed struct{ ID ID }
 
-type SelectSpace struct{ ID ID }
+type SetSpacesCollapsed struct{ Collapsed bool }
+
+type SelectSpace struct {
+	ID     ID
+	Browse bool
+}
 
 type NewWorktree struct {
 	SpaceID        ID
@@ -86,6 +91,23 @@ type NewWorktree struct {
 	Unnamed        bool
 	NoTab          bool
 	For            ID
+	Moves          bool
+	RemEnv         ID
+	Sandbox        *SandboxType
+	Account        ID
+	Sheet          bool        `json:",omitempty"`
+	MovedFrom      *StartMoved `json:",omitempty"`
+}
+
+type EditNewWorktree struct {
+	SpaceID ID
+	Branch  string
+	Request *NewWorktree
+}
+
+type ForgetFirstTab struct {
+	SpaceID ID
+	Branch  string
 }
 
 type SetTaskDraft struct {
@@ -105,6 +127,7 @@ type ImportWorktrees struct {
 	Found   []WorktreeInfo
 	Select  string
 	By      ImportBy
+	Listed  []ID
 }
 
 type ImportBy string
@@ -135,23 +158,33 @@ type RenameUnnamed struct {
 func (RenameUnnamed) isCommand() {}
 
 type RemoveWorktree struct {
-	ID           ID
-	Force        bool
-	DeleteBranch bool
-	Remember     bool
-	KeepDefaults bool
-	NoHooks      bool
-	Undoable     bool
-	Merged       bool
-	Confirmed    bool
-	By           string
-	OrClose      ID
+	ID            ID
+	FromBentoOnly bool
+	Force         bool
+	DeleteBranch  bool
+	Remember      bool
+	KeepDefaults  bool
+	NoHooks       bool
+	Undoable      bool
+	Merged        bool
+	Confirmed     bool
+	By            string
+	Copies        ID
+	OrClose       ID
+	Quiet         bool
+	Answered      ID
+	Unlocks       bool
+	shown         *RemoveAsk
 }
 
-type OpenWorktree struct{ ID ID }
+type OpenWorktree struct {
+	ID     ID
+	Browse bool
+}
 
 type NewTab struct {
 	WorktreeID ID
+	Home       ID
 	Kind       PaneKind
 	Title      string
 	Command    string
@@ -182,6 +215,7 @@ type CloseOtherTabs struct {
 
 type CloseAllTabs struct {
 	WorktreeID ID
+	Home       ID
 	Now        bool
 }
 
@@ -199,7 +233,10 @@ type MoveTab struct {
 
 type SelectTab struct{ ID ID }
 
-type FocusAgent struct{ ID ID }
+type FocusAgent struct {
+	ID     ID
+	Browse bool
+}
 
 type KillAgent struct {
 	ID  ID
@@ -208,7 +245,10 @@ type KillAgent struct {
 
 type KillAgents struct{ IDs []ID }
 
-type RestartPane struct{ PaneID ID }
+type RestartPane struct {
+	PaneID  ID
+	Stopped bool
+}
 
 type RenamePane struct {
 	ID   ID
@@ -234,6 +274,11 @@ type SetSidebarWidth struct{ Width int }
 type SetSpacesHeight struct{ Height int }
 
 type SetShipStepsWidth struct{ Width int }
+
+type SetAskWidth struct {
+	Width int
+	Diff  bool
+}
 
 type SetServerDeclined struct {
 	Group    string
@@ -271,7 +316,7 @@ type SetDiffWrap struct{ On bool }
 
 type SetDiffUnified struct{ On bool }
 
-type SetDiffRendered struct{ On, HTML bool }
+type SetDiffRendered struct{ On bool }
 
 type SetTerminalFont struct{ Family string }
 
@@ -293,6 +338,10 @@ type HideClaudeThemeHint struct{}
 
 type PasteTipSeen struct{}
 
+type KeysIntroSeen struct{}
+
+type RunKeyAction struct{ Action string }
+
 type SetLiveChanges struct{ Mode string }
 
 type RememberFind struct{ Query string }
@@ -311,6 +360,8 @@ type SetAnalytics struct{ On bool }
 
 type SetAskNotToTrack struct{ On bool }
 
+type SetOpencodeSignInBoxed struct{ On bool }
+
 type SetWindowFocused struct{ Focused bool }
 
 type CheckSeen struct{}
@@ -318,6 +369,7 @@ type CheckSeen struct{}
 type AgentSetStatus struct {
 	AgentID ID
 	Status  Status
+	Failed  bool
 }
 
 type AgentSetWaiting struct {
@@ -334,7 +386,35 @@ type AgentSetShells struct {
 type AgentSetSubagents struct {
 	AgentID   ID
 	Subagents int
+	List      []Subagent
 }
+
+type AgentSetCalls struct {
+	AgentID ID
+	Calls   []string
+}
+
+func (AgentSetCalls) isCommand() {}
+
+type AgentHeard struct {
+	AgentID ID
+	At      time.Time
+}
+
+type AgentWaitedForBento struct {
+	PaneID ID
+	Waited time.Duration
+}
+
+func (AgentWaitedForBento) isCommand() {}
+
+type AgentResumedInBento struct {
+	PaneID ID
+	Why    string
+	New    bool
+}
+
+func (AgentResumedInBento) isCommand() {}
 
 type AgentSetReply struct {
 	AgentID  ID
@@ -344,12 +424,21 @@ type AgentSetReply struct {
 	Text     string
 }
 
-type AgentInterrupted struct{ AgentID ID }
+type AgentInterrupted struct {
+	AgentID ID
+	Heard   bool
+}
 
 type AgentPrompted struct {
 	AgentID ID
 	Prompt  string
 	NewTurn bool
+}
+
+type AgentPromptedLate struct {
+	AgentID ID
+	Prompt  string
+	At      time.Time
 }
 
 type AgentSetTitle struct {
@@ -371,9 +460,15 @@ type AgentSetInfo struct {
 	AgentID     ID
 	Model       string
 	ContextUsed int
+	Effort      string
 	Cost        float64
 	CostKnown   bool
 	APIDuration time.Duration
+}
+
+func OnlyStatusLine(cmd Command) bool {
+	_, ok := cmd.(AgentSetInfo)
+	return ok
 }
 
 type AttachAgent struct {
@@ -389,17 +484,26 @@ type PromotePane struct{ PaneID ID }
 type SetPaneSession struct {
 	PaneID    ID
 	SessionID string
+	Saved     bool
+	Cleared   bool
 }
 
 type SetPaneStart struct {
-	PaneID       ID
-	Dir          string
-	Error        string
-	At           time.Time
-	File         string
-	ManagedMCP   bool
-	NoEffort     string
-	Conversation bool
+	PaneID         ID
+	Dir            string
+	Error          string
+	At             time.Time
+	File           string
+	ManagedMCP     bool
+	NoEffort       string
+	Conversation   bool
+	Tools          bool
+	Attach         bool
+	StoppedForMove bool
+	Output         string
+	Cause          string
+	Tries          int
+	Began          time.Time
 }
 
 type SetPaneCwd struct {
@@ -432,8 +536,24 @@ const (
 	LinkOSC8 LinkKind = iota + 1
 	LinkURL
 	LinkPath
-	LinkHost
+	LinkRemEnv
+	LinkImage
 )
+
+type TermClick struct {
+	Pane     ID
+	Step     string
+	Col, Row int
+	Link     string
+	Kind     LinkKind
+	Around   string
+}
+
+type TokenImage struct {
+	N    int
+	Key  string
+	Path string
+}
 
 type LinkTarget struct {
 	Full       string
@@ -464,9 +584,12 @@ func (RenameSpace) isCommand()             {}
 func (CloseSpace) isCommand()              {}
 func (MoveSpace) isCommand()               {}
 func (ToggleSpaceCollapsed) isCommand()    {}
+func (SetSpacesCollapsed) isCommand()      {}
 func (SelectSpace) isCommand()             {}
 func (NewWorktree) isCommand()             {}
 func (SetTaskDraft) isCommand()            {}
+func (EditNewWorktree) isCommand()         {}
+func (ForgetFirstTab) isCommand()          {}
 func (SetTaskModel) isCommand()            {}
 func (ImportWorktrees) isCommand()         {}
 func (OpenFirstTab) isCommand()            {}
@@ -497,6 +620,7 @@ func (SetSidebarWidth) isCommand()         {}
 func (SetSpacesHeight) isCommand()         {}
 func (SetRightSidebarWidth) isCommand()    {}
 func (SetShipStepsWidth) isCommand()       {}
+func (SetAskWidth) isCommand()             {}
 func (SetServerDeclined) isCommand()       {}
 func (SetRightTopHeight) isCommand()       {}
 func (SetBottomRowHeight) isCommand()      {}
@@ -508,11 +632,16 @@ func (ResetKeybinding) isCommand()         {}
 func (ResetKeybindings) isCommand()        {}
 func (SetNotifications) isCommand()        {}
 func (SetAnalytics) isCommand()            {}
+func (SetKeyTips) isCommand()              {}
+func (SetHeldKeys) isCommand()             {}
+func (SetKeysAs) isCommand()               {}
 func (SetAskNotToTrack) isCommand()        {}
+func (SetOpencodeSignInBoxed) isCommand()  {}
 func (SetWindowFocused) isCommand()        {}
 func (AgentSetWaiting) isCommand()         {}
 func (AgentSetShells) isCommand()          {}
 func (AgentSetSubagents) isCommand()       {}
+func (AgentHeard) isCommand()              {}
 func (AgentSetReply) isCommand()           {}
 func (SetTerminalFontSize) isCommand()     {}
 func (SetInterfaceZoom) isCommand()        {}
@@ -531,6 +660,8 @@ func (SetCopyOnSelect) isCommand()         {}
 func (SetTerminalColours) isCommand()      {}
 func (HideClaudeThemeHint) isCommand()     {}
 func (PasteTipSeen) isCommand()            {}
+func (KeysIntroSeen) isCommand()           {}
+func (RunKeyAction) isCommand()            {}
 func (RememberFind) isCommand()            {}
 func (SetFindOptions) isCommand()          {}
 func (AgentSetStatus) isCommand()          {}
@@ -540,6 +671,7 @@ func (ShellSetTitle) isCommand()           {}
 func (SetTabTitles) isCommand()            {}
 func (AgentInterrupted) isCommand()        {}
 func (AgentPrompted) isCommand()           {}
+func (AgentPromptedLate) isCommand()       {}
 func (AgentSetInfo) isCommand()            {}
 func (SetPaneSession) isCommand()          {}
 func (AttachAgent) isCommand()             {}

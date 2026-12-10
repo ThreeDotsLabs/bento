@@ -4,15 +4,19 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
@@ -37,10 +41,12 @@ type bootQueue struct {
 	drawn      bool
 	queue      []core.ID
 	starting   map[core.ID]time.Time
+	read       map[core.ID]*spaceAhead
 	stills     map[core.ID]*term.Session
 	listing    int
 	onDisk     map[core.ID]bool
 	envPending bool
+	attach     []core.ID
 	done       time.Time
 	queued     int
 	deferred   bool
@@ -51,22 +57,46 @@ type bootQueue struct {
 type NewEmulator func(cols, rows int) (term.Emulator, error)
 
 func (a *App) StartDeferred(ctx context.Context, now time.Time) {
+	a.noteThisMac()
+	a.noteHelperBeta()
+	a.findKept()
+	a.noteKeptAtStart()
+	a.restoreKept()
+	a.renewalGate()
+	tracer := telemetry.Tracer(ctx, "bento/app")
+	_, before := tracer.Start(ctx, SpanBeforeAgents)
 	a.publishForges()
 	a.readGlabHosts()
+	a.readPlanSignIns()
+	a.LookForSandboxSignIn()
 	a.applyConnectionReuse()
 	a.listWorktreesLater()
 	a.afterWorktrees(now)
-	tracer := telemetry.Tracer(ctx, "bento/app")
+	before.End()
+	if a.AgentsNext != nil {
+		a.AgentsNext()
+	}
 	_, span := tracer.Start(ctx, SpanAgents)
 	n := a.resumeAgents(now, func(paneID core.ID, _ string) {
-		a.queueAgent(paneID)
-		a.queueStart(now, paneID, false)
+		a.boot.queue = append(a.boot.queue, paneID)
 	})
+	a.makeStills(a.boot.queue)
 	a.boot.queued = n
 	a.boot.deferred = true
 	a.sortQueue()
 	a.sleepAtLaunch(now)
-	a.boot.queued = len(a.boot.queue)
+	a.takeKeptOutOfLine()
+	for _, id := range a.boot.queue {
+		if st, ok := a.startOf(id); !ok || !st.Active() {
+			a.queueStart(now, id, false)
+		}
+	}
+	for _, id := range a.boot.attach {
+		if st, ok := a.startOf(id); !ok || !st.Active() {
+			a.queueStart(now, id, false)
+		}
+	}
+	a.boot.queued = len(a.boot.queue) + len(a.boot.attach)
 	a.noteQueue(now)
 	a.lookOnDisk()
 	a.lookManagedMCP()
@@ -111,12 +141,41 @@ func (a *App) listWorktreesLater() {
 	}
 }
 
-func (a *App) queueAgent(paneID core.ID) {
-	a.boot.queue = append(a.boot.queue, paneID)
-	if a.NewEmulator == nil {
+func (a *App) makeStills(panes []core.ID) {
+	if a.NewEmulator == nil || len(panes) == 0 {
 		return
 	}
-	sc := a.loadScreen(paneID)
+	screens := make([]*term.Screen, len(panes))
+	sideBySide("reading agents' last screens", len(panes), func(i int) {
+		screens[i] = a.loadScreen(panes[i])
+	})
+	for i, paneID := range panes {
+		a.makeStill(paneID, screens[i])
+	}
+}
+
+const bootReaders = 8
+
+func sideBySide(what string, n int, each func(i int)) {
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	for range min(bootReaders, n) {
+		wg.Add(1)
+		crash.Go(what, func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= n {
+					return
+				}
+				each(i)
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func (a *App) makeStill(paneID core.ID, sc *term.Screen) {
 	cols, rows := 80, 24
 	if sc != nil {
 		cols, rows = sc.Cols, sc.Rows
@@ -202,7 +261,11 @@ func (a *App) unqueue(paneID core.ID) {
 }
 
 func (a *App) tickBoot(now time.Time) {
-	if !a.boot.drawn || a.managedMCPPending() || a.boot.envPending {
+	if !a.boot.drawn {
+		return
+	}
+	a.attachKept(now)
+	if a.managedMCPPending() || a.boot.envPending {
 		return
 	}
 	for id, st := range a.boot.stills {
@@ -216,6 +279,7 @@ func (a *App) tickBoot(now time.Time) {
 			delete(a.boot.starting, id)
 		}
 	}
+	a.startShown(now)
 	for len(a.boot.starting) < startsAtOnce(a.memoryPressure(now)) {
 		id, ok := a.nextToStart()
 		if !ok {
@@ -225,12 +289,37 @@ func (a *App) tickBoot(now time.Time) {
 			a.boot.starting = map[core.ID]time.Time{}
 		}
 		a.boot.starting[id] = now
-		a.startAgent(now, id, true)
+		a.startAfterRead(now, id)
 	}
 	a.noteQueue(now)
-	if len(a.boot.queue) == 0 && len(a.boot.starting) == 0 && a.boot.done.IsZero() {
+	if len(a.boot.queue) == 0 && len(a.boot.attach) == 0 && len(a.boot.starting) == 0 && a.boot.done.IsZero() {
 		a.boot.done = now
 	}
+}
+
+func (a *App) startAfterRead(now time.Time, id core.ID) {
+	sp, _, _, ok := a.State.Pane(id)
+	if !ok || sp.Path == "" {
+		a.startAgent(now, id, true)
+		return
+	}
+	gen := a.stopGen[id]
+	fsys := a.Files
+	a.background(func() {
+		read := readSpaceAhead(fsys, sp)
+		a.post(func() {
+			if _, _, _, ok := a.State.Pane(id); !ok || a.stopGen[id] != gen {
+				delete(a.boot.starting, id)
+				return
+			}
+			if a.boot.read == nil {
+				a.boot.read = map[core.ID]*spaceAhead{}
+			}
+			a.boot.read[id] = read
+			a.startAgent(a.now(), id, true)
+			delete(a.boot.read, id)
+		})
+	})
 }
 
 func (a *App) adoptShellEnv(ctx context.Context) {
@@ -276,13 +365,59 @@ func (a *App) nextToStart() (core.ID, bool) {
 			a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
 			return a.nextToStart()
 		}
-		if a.boot.listing > 0 && !a.boot.onDisk[wt.ID] {
+		if !a.mayStartListed(wt) {
 			continue
 		}
 		a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
 		return id, true
 	}
 	return "", false
+}
+
+func (a *App) mayStartListed(wt core.Worktree) bool {
+	return a.boot.listing == 0 || a.boot.onDisk[wt.ID] || wt.RemEnv != ""
+}
+
+func (a *App) takeKeptOutOfLine() {
+	var line []core.ID
+	for _, id := range a.boot.queue {
+		if _, ok := a.keptAttachStep(id); ok {
+			a.boot.attach = append(a.boot.attach, id)
+			continue
+		}
+		line = append(line, id)
+	}
+	a.boot.queue = line
+}
+
+func (a *App) attachKept(now time.Time) {
+	ids := a.boot.attach
+	a.boot.attach = nil
+	for _, id := range ids {
+		if _, _, _, ok := a.State.Pane(id); ok {
+			a.startAgent(now, id, true)
+		}
+	}
+}
+
+func (a *App) startShown(now time.Time) {
+	shown := a.State.ShownTab()
+	if shown == "" {
+		return
+	}
+	for i, id := range a.boot.queue {
+		_, wt, _, ok := a.State.Pane(id)
+		if !ok || a.tabOfPane(wt, id) != shown || !a.mayStartListed(wt) {
+			continue
+		}
+		a.boot.queue = slices.Delete(a.boot.queue, i, i+1)
+		if a.boot.starting == nil {
+			a.boot.starting = map[core.ID]time.Time{}
+		}
+		a.boot.starting[id] = now
+		a.startAfterRead(now, id)
+		return
+	}
 }
 
 func (a *App) placesFree(now time.Time) int {
@@ -301,7 +436,7 @@ func (a *App) startSettled(id core.ID, at, now time.Time) bool {
 		return true
 	}
 	ag, _ := a.State.AgentForPane(id)
-	s, live := a.sessions[id]
+	s, live := a.sessions.lookup(id)
 	return startSettles(p, ag, live && !s.still(), now.Sub(at))
 }
 
@@ -360,7 +495,7 @@ func (a *App) fromStill(paneID core.ID, opts *term.Options) {
 		return
 	}
 	delete(a.boot.stills, paneID)
-	sc := st.Screen()
+	sc := st.KeptScreen()
 	opts.Placeholder = &sc
 	opts.Typeahead = st.TakeTyped()
 	opts.Cols, opts.Rows = st.Size()
@@ -373,7 +508,7 @@ func (a *App) stillInto(paneID core.ID, st *agents.Start) {
 		return
 	}
 	delete(a.boot.stills, paneID)
-	sc := s.Screen()
+	sc := s.KeptScreen()
 	st.Still = &sc
 	st.Typeahead = s.TakeTyped()
 	st.Cols, st.Rows = s.Size()
@@ -390,11 +525,11 @@ func (a *App) saveScreen(paneID core.ID, sc term.Screen) {
 	if a.HistoryDir == "" || sc.Cols <= 0 || sc.Rows <= 0 {
 		return
 	}
-	if err := a.Files.MkdirAll(a.HistoryDir, 0o755); err != nil {
+	if err := a.Files.MkdirAll(a.HistoryDir, historyDirMode); err != nil {
 		return
 	}
 	head := fmt.Sprintf("%s %d %d\n", screenHeader, sc.Cols, sc.Rows)
-	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), 0o644)
+	_ = a.Files.WriteFile(a.screenFile(paneID), append([]byte(head), sc.VT...), historyFileMode)
 }
 
 func (a *App) forgetScreen(paneID core.ID) {
@@ -422,5 +557,28 @@ func (a *App) loadScreen(paneID core.ID) *term.Screen {
 	if err1 != nil || err2 != nil || cols <= 0 || rows <= 0 {
 		return nil
 	}
+	if bentosWordsAlone(body) {
+		a.forgetScreen(paneID)
+		return nil
+	}
 	return &term.Screen{Cols: cols, Rows: rows, VT: []byte(body)}
+}
+
+var bentosStartWords = []string{"bento's helper ", "bento couldn't ", "bento's server on "}
+
+const bentosWordsMax = 600
+
+var escapes = regexp.MustCompile(`\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[()][0-9A-Za-z]|\x1b[=>78]`)
+
+func bentosWordsAlone(vt string) bool {
+	text := strings.Join(strings.Fields(escapes.ReplaceAllString(vt, " ")), " ")
+	if len(text) > bentosWordsMax {
+		return false
+	}
+	for _, w := range bentosStartWords {
+		if strings.HasPrefix(text, w) {
+			return true
+		}
+	}
+	return false
 }

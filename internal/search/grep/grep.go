@@ -5,8 +5,11 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,14 +35,33 @@ type Query struct {
 	Text                            string
 	Regex, CaseSensitive, WholeWord bool
 	Mask                            string
+	Dirs                            []string
+}
+
+func (q Query) Equal(o Query) bool {
+	return q.Text == o.Text && q.Regex == o.Regex && q.CaseSensitive == o.CaseSensitive && q.WholeWord == o.WholeWord && q.Mask == o.Mask && slices.Equal(q.Dirs, o.Dirs)
+}
+
+func InDirs(p string, dirs []string) bool {
+	if len(dirs) == 0 {
+		return true
+	}
+	for _, d := range dirs {
+		d = strings.Trim(d, "/")
+		if d == "" || d == "." || p == d || strings.HasPrefix(p, d+"/") {
+			return true
+		}
+	}
+	return false
 }
 
 type Match struct {
-	Path  string
-	Line  int
-	Col   int
-	Text  string
-	Spans [][2]int
+	Worktree string
+	Path     string
+	Line     int
+	Col      int
+	Text     string
+	Spans    [][2]int
 }
 
 type Stats struct {
@@ -76,21 +98,91 @@ func Search(fsys files.FS, ctx context.Context, root string, paths []string, q Q
 	work, stop := context.WithCancel(ctx)
 	defer stop()
 	var scanned, tooLarge atomic.Int64
-	jobs := make(chan string, 64)
+	jobs := make(chan job, 64)
 	results := make(chan found, 64)
 
 	crash.Go("listing files to search", func() {
 		defer close(jobs)
-		for _, p := range paths {
-			if !mk.allows(p) {
-				continue
+		send := func(j job) bool {
+			select {
+			case jobs <- j:
+				return true
+			case <-work.Done():
+				return false
+			}
+		}
+		many, batching := fsys.(files.ManyReader)
+		var batch []string
+		var reading sync.WaitGroup
+		defer reading.Wait()
+		slots := make(chan struct{}, batchesAtOnce)
+		var refusedOnce sync.Once
+		refused := make(chan struct{})
+		readBatch := func(batch []string) {
+			defer reading.Done()
+			defer func() { <-slots }()
+			names := make([]string, len(batch))
+			for i, p := range batch {
+				names[i] = filepath.Join(root, filepath.FromSlash(p))
+			}
+			reads, ok := many.ReadMany(names, manyMost(m))
+			if !ok {
+				refusedOnce.Do(func() { close(refused) })
+			}
+			for i, p := range batch {
+				j := job{p: p}
+				if ok {
+					j.pre = &reads[i]
+				}
+				if !send(j) {
+					return
+				}
+			}
+		}
+		flush := func() bool {
+			if len(batch) == 0 {
+				return true
 			}
 			select {
-			case jobs <- p:
+			case <-refused:
+				batching = false
+			default:
+			}
+			if !batching {
+				for _, p := range batch {
+					if !send(job{p: p}) {
+						return false
+					}
+				}
+				batch = batch[:0]
+				return true
+			}
+			select {
+			case slots <- struct{}{}:
 			case <-work.Done():
+				return false
+			}
+			reading.Add(1)
+			b := slices.Clone(batch)
+			crash.Go("grep", func() { readBatch(b) })
+			batch = batch[:0]
+			return true
+		}
+		for _, p := range paths {
+			if !InDirs(p, q.Dirs) || !mk.allows(p) {
+				continue
+			}
+			if _, over := overlay[p]; over || !batching {
+				if !send(job{p: p}) {
+					return
+				}
+				continue
+			}
+			if batch = append(batch, p); len(batch) == batchOf && !flush() {
 				return
 			}
 		}
+		flush()
 	})
 	var wg sync.WaitGroup
 	for range workers() {
@@ -98,13 +190,13 @@ func Search(fsys files.FS, ctx context.Context, root string, paths []string, q Q
 		crash.Go("searching files", func() {
 			defer wg.Done()
 			w := worker{fsys: fsys, ctx: work, root: root, m: m, overlay: overlay, scanned: &scanned, tooLarge: &tooLarge}
-			for p := range jobs {
+			for j := range jobs {
 				if work.Err() != nil {
 					return
 				}
-				if ms := w.search(p); len(ms) > 0 {
+				if ms := w.search(j); len(ms) > 0 {
 					select {
-					case results <- found{p, ms}:
+					case results <- found{j.p, ms}:
 					case <-work.Done():
 						return
 					}
@@ -205,8 +297,9 @@ type worker struct {
 	buf, low          []byte
 }
 
-func (w *worker) search(p string) []Match {
-	data, ok := w.read(p)
+func (w *worker) search(j job) []Match {
+	p := j.p
+	data, ok := w.readJob(j)
 	if !ok || bytes.IndexByte(data[:min(len(data), sniff)], 0) >= 0 {
 		return nil
 	}
@@ -295,4 +388,40 @@ func (w *worker) lines(p string, data []byte) []Match {
 		out = append(out, m)
 	}
 	return out
+}
+
+type job struct {
+	p   string
+	pre *files.Read
+}
+
+const (
+	batchOf       = 64
+	batchesAtOnce = 4
+)
+
+func manyMost(m *matcher) int64 {
+	if m.re != nil {
+		return MaxRegexFileSize
+	}
+	return 8 << 20
+}
+
+func (w *worker) readJob(j job) ([]byte, bool) {
+	if j.pre == nil {
+		return w.read(j.p)
+	}
+	r := j.pre
+	switch {
+	case r.Info != nil && r.Info.Mode()&fs.ModeSymlink != 0:
+		return w.read(j.p)
+	case r.TooLarge && w.m.re != nil:
+		w.tooLarge.Add(1)
+		return nil, false
+	case r.TooLarge:
+		return w.read(j.p)
+	case r.Err != nil || r.Info == nil || !r.Info.Mode().IsRegular():
+		return nil, false
+	}
+	return r.Data, true
 }

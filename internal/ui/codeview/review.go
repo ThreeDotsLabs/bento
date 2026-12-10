@@ -289,7 +289,7 @@ func (u *CodeView) ActivityText(ag core.Agent, now time.Time) string {
 	case ag.Status == core.Done:
 		return "done"
 	case ag.Status == core.Interrupted:
-		return "interrupted by the restart"
+		return "interrupted" + ag.InterruptedBy()
 	}
 	if !ag.ActivityAt.IsZero() {
 		return "idle " + uiview.Since(now, ag.ActivityAt)
@@ -552,19 +552,19 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 	if pending {
 		commentLabel, reviewLabel = "Add single comment", "Add review comment"
 	}
-	keys := "⌘↩ add to the batch · ⌥⌘↩ send to the agent"
+	keys := keymap.Spell("⌘↩ add to the batch · ⌥⌘↩ send to the agent")
 	switch {
 	case c.CardOnly && cardOnly.MCP:
-		keys = "⌘↩ sends the call back to " + u.CardCallee(cardOnly) + " with your note: nothing runs"
+		keys = keymap.Spell("⌘↩ sends the call back to ") + u.CardCallee(cardOnly) + " with your note: nothing runs"
 	case c.CardOnly:
-		keys = "⌘↩ add to the card's notes · ⌥⌘↩ send to " + u.CardCallee(cardOnly) + " now"
+		keys = keymap.Spell("⌘↩ add to the card's notes · ⌥⌘↩ send to ") + u.CardCallee(cardOnly) + " now"
 	case c.SendBack:
-		keys = "⌘↩ joins your comments · ⌥⌘↩ sends all now: the card goes back to " + u.CardCallee(cardOnly) + ", nothing runs"
+		keys = keymap.Spell("⌘↩ joins your comments · ⌥⌘↩ sends all now: the card goes back to ") + u.CardCallee(cardOnly) + ", nothing runs"
 	case toCard:
-		keys = "⌘↩ add to the batch · ⌥⌘↩ send to " + u.AgentName(target.Agent) + " now"
+		keys = keymap.Spell("⌘↩ add to the batch · ⌥⌘↩ send to ") + u.AgentName(target.Agent) + " now"
 	}
 	if pr {
-		keys += " · ⇧⌘↩ " + strings.ToLower(reviewLabel)
+		keys += keymap.Spell(" · ⇧⌘↩ ") + strings.ToLower(reviewLabel)
 	}
 	pick := u.ChooseTarget(wt)
 	lead := u.TargetLead(target)
@@ -615,7 +615,16 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 			}),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.ActionGroup(gtx, "composer:group-github", site, site, githubButtons...)
+				var load kit.Load
+				if running {
+					load = kit.Load{What: site + " is posting the comment on " + words.Ref(c.Ctx.PR), Op: "pr/review-comment", Since: c.run.Since()}
+					if c.runPending {
+						load.What = site + " is adding the comment to your pending review of " + words.Ref(c.Ctx.PR)
+					}
+				}
+				return u.UnderLoad(gtx, "composer-github-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+					return u.ActionGroup(gtx, "composer:group-github", site, site, githubButtons...)
+				})
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if !ghBlocked {
@@ -771,7 +780,7 @@ func (u *CodeView) LayoutComposer(gtx layout.Context, wt core.Worktree) layout.D
 func (u *CodeView) infoLine(gtx layout.Context, id, text string, gotIt *widget.Clickable, gotItID string) layout.Dimensions {
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(theme.Radius))
+			kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Accent)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -802,6 +811,7 @@ func (u *CodeView) SplitButton(gtx layout.Context, main, arrow *widget.Clickable
 
 func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clickable, m *menus.Menu, id string, lead layout.Widget, label, hint string, items []menus.MenuItem) layout.Dimensions {
 	m.Area.Activation = pointer.ButtonPrimary
+	leadless := lead == nil
 	half := func(c *widget.Clickable, id string, left bool, content layout.Widget) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			return u.Ringed(gtx, c, kit.ButtonRadius(gtx), func(gtx layout.Context) layout.Dimensions {
@@ -809,14 +819,19 @@ func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clic
 					return layout.Background{}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
 							if held, over := u.Held(c, id), c.Hovered(); held || over {
-								r := kit.ButtonRadius(gtx)
+								r := kit.ControlCorner(gtx, gtx.Constraints.Min.Y)
 								rr := clip.RRect{Rect: image.Rectangle{Max: gtx.Constraints.Min}}
 								if left {
 									rr.NW, rr.SW = r, r
 								} else {
 									rr.NE, rr.SE = r, r
 								}
-								paint.FillShape(gtx.Ops, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over), rr.Op(gtx.Ops))
+								veil := theme.Text
+								veil.A = 0x0a
+								if held {
+									veil.A = 0x14
+								}
+								paint.FillShape(gtx.Ops, veil, rr.Op(gtx.Ops))
 							}
 							return layout.Dimensions{Size: gtx.Constraints.Min}
 						},
@@ -828,7 +843,7 @@ func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clic
 	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, kit.ButtonRadius(gtx), 1, theme.BorderLight)
+			kit.PlainFace(gtx, gtx.Constraints.Min, false, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -836,9 +851,16 @@ func (u *CodeView) SplitChordButton(gtx layout.Context, main, arrow *widget.Clic
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(half(main, id, true, func(gtx layout.Context) layout.Dimensions {
 					return in.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if lead == nil {
+							lead = func(layout.Context) layout.Dimensions { return layout.Dimensions{} }
+						}
+						space := kit.Hspace(theme.Pad)
+						if leadless {
+							space = kit.Hspace(0)
+						}
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(lead),
-							kit.Hspace(theme.Pad),
+							space,
 							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, label).Layout),
 							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 								if hint == "" {
@@ -1136,7 +1158,13 @@ func (u *CodeView) LayoutThreadIn(gtx layout.Context, wt core.Worktree, t core.T
 										kit.Hspace(theme.PadSmall),
 										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 											return w.sendMenu.Layout(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-												return u.Link(gtx, &w.sendArrow, "thread-send-to-menu:"+id, "▾")
+												c, cid := &w.sendArrow, "thread-send-to-menu:"+id
+												dims := c.Layout(gtx, kit.LabelledBox(cid, func(gtx layout.Context) layout.Dimensions {
+													ink := kit.StateFill(theme.Accent, theme.Accent, theme.AccentPressed, u.Held(c, cid), c.Hovered())
+													return kit.SmallIconColour(gtx, u.Icons().Dropdown, 12, ink)
+												}))
+												u.RingLine(gtx, c, dims.Size)
+												return dims
 											}, u.SendNowItems(gtx, wt, target, u.ChooseTarget(wt)))
 										}),
 										kit.Hspace(theme.Pad),
@@ -1306,7 +1334,7 @@ func (u *CodeView) OutlineTag(gtx layout.Context, id, text string, c color.NRGBA
 	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				u.StrokeRoundRect(gtx, gtx.Constraints.Min, c, gtx.Dp(3))
+				kit.TagFace(gtx, gtx.Constraints.Min, c)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {
@@ -1578,7 +1606,10 @@ func (u *CodeView) OutboxText(ag core.Agent, now time.Time) string {
 		text = "1 " + one + " waits for this turn to end"
 	}
 	kind := core.AgentKindOfName(ag.Name)
+	ready := ag.Ready && ag.Status != core.Interrupted
 	switch {
+	case ag.StartAsks != "":
+		text = fmt.Sprintf("%s for your answer: %s asks %s · it goes in after", kit.Plural(n, one+" waits", many+" wait"), kind.Display(), ag.StartAsks)
 	case !ag.Ready && !ag.StartedAt.IsZero() && now.Sub(ag.StartedAt) >= SilentAfter:
 		passOn := "BENTO_CLAUDE_SETTINGS to claude --settings"
 		if kind == core.AgentCodex {
@@ -1586,7 +1617,7 @@ func (u *CodeView) OutboxText(ag core.Agent, now time.Time) string {
 		}
 		text = fmt.Sprintf("%s has not reported in over 30 s: a wrapper must pass %s · Send Now types %s anyway",
 			kind.Display(), passOn, kit.Plural(n, "message", "messages"))
-	case !ag.Ready:
+	case !ready:
 		them := "them"
 		if n == 1 {
 			them = "it"

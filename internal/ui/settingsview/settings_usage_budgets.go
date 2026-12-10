@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,7 +87,7 @@ func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 	everything := core.BudgetOwner{Kind: core.BudgetOfEverything}
 
 	b.Group("budgets", "Budgets", nil)
-	b.Row(LookRow{ID: "settings:usage-budget-all", Label: "Each agent, everywhere", Line: "On the account it runs on.",
+	b.Row(LookRow{ID: "settings:usage-budget-all", Label: "Each agent, everywhere", Line: "On the account it runs on." + budgetRemEnvWords(u.State(), everything),
 		Control: func(gtx layout.Context) layout.Dimensions {
 			current := "No budget"
 			if bud, ok := u.State().BudgetFor(everything); ok {
@@ -105,6 +106,7 @@ func (u *SettingsView) UsageBudgetRows(b *PageRows) {
 		if bud.Owner.Kind != core.BudgetOfAgent {
 			whose = "Each agent's, set in its menu."
 		}
+		whose += budgetRemEnvWords(u.State(), bud.Owner)
 		b.InGroup(func(gtx layout.Context) layout.Dimensions {
 			return u.LookRowView(gtx, LookRow{ID: id, Label: name, Control: u.Area(id, u.PlainValue(bud.LongWords(), false)), Line: whose})
 		})
@@ -149,4 +151,50 @@ func (u *SettingsView) ruleControls(gtx layout.Context, id core.UsageRuleID, rf 
 		u.choicePopUp("settings:usage-rule-"+string(id)+"-hours", hours, rf.hours-1, func(i int) { rf.hours = i + 1 }),
 		u.choicePopUp("settings:usage-rule-"+string(id)+"-action", actions, actionOn, func(i int) { rf.Action = ruleActionWords[i].action }),
 	)(gtx)
+}
+
+func budgetRemEnvWords(s *core.State, owner core.BudgetOwner) string {
+	var names []string
+	add := func(id core.ID) {
+		if h, ok := s.RemEnv(id); ok && !slices.Contains(names, h.Name) {
+			names = append(names, h.Name)
+		}
+	}
+	for _, sp := range s.Spaces {
+		for _, wt := range sp.Worktrees {
+			if wt.RemEnv == "" {
+				continue
+			}
+			switch owner.Kind {
+			case core.BudgetOfEverything:
+				add(wt.RemEnv)
+			case core.BudgetOfSpace:
+				if sp.ID == owner.ID {
+					add(wt.RemEnv)
+				}
+			case core.BudgetOfWorktree:
+				if wt.ID == owner.ID {
+					add(wt.RemEnv)
+				}
+			case core.BudgetOfAgent:
+				if ag, ok := s.Agent(owner.ID); ok && ag.WorktreeID == wt.ID {
+					add(wt.RemEnv)
+				}
+			}
+		}
+	}
+	if owner.Kind == core.BudgetOfEverything {
+		for _, h := range s.Settings.RemEnvs {
+			if h.Setup.State == core.SetupDone && !slices.Contains(names, h.Name) {
+				names = append(names, h.Name)
+			}
+		}
+	}
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return " On " + names[0] + ", as " + names[0] + " reports it."
+	}
+	return " In a remote environment, as it reports it."
 }

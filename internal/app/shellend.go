@@ -38,15 +38,16 @@ const (
 )
 
 type commandEnd struct {
-	from    endFrom
-	line    string
-	start   time.Time
-	hasCode bool
-	code    int
-	signal  int
-	output  []byte
-	dropped int
-	process bool
+	from        endFrom
+	line        string
+	start       time.Time
+	hasCode     bool
+	code        int
+	signal      int
+	output      []byte
+	dropped     int
+	process     bool
+	whileClosed bool
 }
 
 const lostAfter = 2 * time.Second
@@ -58,7 +59,7 @@ type lostEnd struct {
 }
 
 func (a *App) takeShellKeys(now time.Time) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.agent || s.exited || s.term == nil || !s.term.TakeInput() {
 			continue
 		}
@@ -70,7 +71,7 @@ func (a *App) takeShellKeys(now time.Time) {
 }
 
 func (a *App) tickShellEnds(now time.Time) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.agent || s.exited || s.term == nil {
 			continue
 		}
@@ -87,6 +88,12 @@ func (a *App) tickShellEnds(now time.Time) {
 				a.apply(now, core.ShellCommandStarted{PaneID: id, Line: ev.Line})
 				a.watchTyped(now, id, s, ev.Line)
 			case term.CommandEnded:
+				if s.keptCmd != nil && ev.Line == s.keptCmd.Line {
+					kept := ev
+					s.keptEnd = &kept
+					s.cmdOpen, s.lost, s.waiting, s.typed = false, nil, false, nil
+					continue
+				}
 				start := s.cmdAt
 				s.cmdOpen, s.lastEndAt, s.lost, s.waiting = false, now, nil, false
 				s.typed = nil
@@ -94,8 +101,12 @@ func (a *App) tickShellEnds(now time.Time) {
 					start = now
 				}
 				a.commandEnded(now, id, s, commandEnd{from: fromMarks, line: ev.Line, start: start, hasCode: ev.HasCode, code: ev.Code, output: ev.Output, dropped: ev.Dropped})
+				if ev.HasCode {
+					a.blocksFromShell(now, id, ev.Line, ev.Code, ev.Output)
+				}
 			}
 		}
+		a.keptCmdSettled(now, id, s)
 		a.integrationLost(now, id, s)
 		a.guessWait(now, id, s)
 	}
@@ -108,7 +119,7 @@ func (a *App) sweepOutputs(now time.Time) {
 	}
 	a.outputsSwept = now
 	for id, outs := range a.shellOutputs {
-		if _, _, _, ok := a.State.Pane(id); ok || len(outs) == 0 || outs[0].lines == nil {
+		if _, ok := a.anyPane(id); ok || len(outs) == 0 || outs[0].lines == nil {
 			continue
 		}
 		a.shellOutputs[id] = []shellOutput{{shell: outs[0].shell}}
@@ -116,7 +127,7 @@ func (a *App) sweepOutputs(now time.Time) {
 }
 
 func (a *App) shellWakeAt() (t time.Time, ok bool) {
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		if s.agent || s.exited || s.waiting || s.waitRead || !(s.cmdOpen || s.running) || s.outAt.IsZero() {
 			continue
 		}
@@ -140,7 +151,7 @@ func (a *App) guessWait(now time.Time, id core.ID, s *session) {
 	if !cmdresult.MayWait(line, atEnd, now.Sub(s.outAt)) {
 		return
 	}
-	_, _, p, ok := a.State.Pane(id)
+	p, ok := a.anyPane(id)
 	if !ok || p.Kind != core.PaneShell {
 		return
 	}
@@ -191,7 +202,7 @@ func (a *App) shellRunEnded(now time.Time, id core.ID, s *session, argv []string
 		s.lost = &lostEnd{argv: argv, since: since, at: now}
 		return
 	}
-	if _, _, p, ok := a.State.Pane(id); !ok || p.Kind != core.PaneShell {
+	if p, ok := a.anyPane(id); !ok || p.Kind != core.PaneShell {
 		return
 	}
 	a.commandEnded(now, id, s, commandEnd{from: fromPolling, line: core.ShellRun{Argv: argv}.Line(), start: since})
@@ -202,7 +213,7 @@ func (a *App) integrationLost(now time.Time, id core.ID, s *session) {
 	if l == nil || now.Sub(l.at) < lostAfter {
 		return
 	}
-	if _, _, p, ok := a.State.Pane(id); !ok || !p.Running.None() {
+	if p, ok := a.anyPane(id); !ok || !p.Running.None() {
 		return
 	}
 	s.lost = nil
@@ -215,21 +226,27 @@ func (a *App) integrationLost(now time.Time, id core.ID, s *session) {
 }
 
 func (a *App) runAgain(now time.Time, ev core.ShellRunAgainRequested) {
-	_, wt, p, ok := a.State.Pane(ev.PaneID)
+	p, ok := a.anyPane(ev.PaneID)
 	if !ok {
 		return
 	}
 	if p.Kind == core.PaneRun {
-		a.apply(now, core.Run{WorktreeID: wt.ID})
+		if _, wt, _, ok := a.State.Pane(ev.PaneID); ok {
+			a.apply(now, core.Run{WorktreeID: wt.ID})
+		}
 		return
 	}
-	if s, ok := a.sessions[ev.PaneID]; ok && !s.exited && s.term.PromptEmpty() {
+	if s, ok := a.sessions.lookup(ev.PaneID); ok && !s.exited && s.term.PromptEmpty() && !a.atPassword(ev.PaneID) {
 		_ = s.term.Write([]byte(ev.Line + "\r"))
 		return
 	}
 	a.apply(now, core.OfferRerun{PaneID: ev.PaneID, Line: ev.Line})
 	if tab, ok := a.State.TabOfPane(ev.PaneID); ok {
-		a.apply(now, core.SelectTab{ID: tab.ID})
+		if a.State.InTerminalWindow(ev.PaneID) {
+			a.apply(now, core.ShowTerminalTab{ID: tab.ID})
+		} else {
+			a.apply(now, core.SelectTab{ID: tab.ID})
+		}
 	}
 }
 
@@ -277,7 +294,7 @@ func (a *App) processEnded(now time.Time, id core.ID, s *session, p core.Pane, c
 }
 
 func (a *App) commandEnded(now time.Time, id core.ID, s *session, e commandEnd) {
-	_, _, p, ok := a.State.Pane(id)
+	p, ok := a.anyPane(id)
 	if !ok || p.Kind != core.PaneShell && p.Kind != core.PaneRun {
 		return
 	}
@@ -288,7 +305,7 @@ func (a *App) commandEnd(now time.Time, id core.ID, s *session, p core.Pane, e c
 	run := p.Kind == core.PaneRun
 	why, plain := cmdresult.PlainNo(e.line)
 	kind := core.KindOf(run, e.hasCode, e.code, e.signal, plain && !run)
-	end := core.CommandEnd{Line: e.line, Start: e.start, End: now, Code: e.code, HasCode: e.hasCode, Signal: e.signal, Kind: kind, Process: e.process}
+	end := core.CommandEnd{Line: e.line, Start: e.start, End: now, Code: e.code, HasCode: e.hasCode, Signal: e.signal, Kind: kind, Process: e.process, WhileClosed: e.whileClosed}
 	if !run {
 		end.Shell = shellinteg.Name(a.shellPath())
 	}
@@ -307,13 +324,16 @@ func (a *App) commandEnd(now time.Time, id core.ID, s *session, p core.Pane, e c
 	}
 	f := core.EndFacts{End: now, Ran: end.Ran(), Kind: kind, Code: e.code, Signal: e.signal, Stopped: run && s.stopping,
 		KeyAt: s.keyAt, OnScreen: a.paneOnScreen(id), Front: a.windowFocused, HandsAt: a.HandsAt}
+	if e.whileClosed {
+		f.OnScreen, f.Front = false, false
+	}
 	end.Told = f.Reported()
 	if run && f.OnScreen && f.Front {
 		end.Told = false
 	}
 	s.stopping = false
 	a.apply(now, core.ShellCommandEnded{PaneID: id, End: end})
-	_, _, after, ok := a.State.Pane(id)
+	after, ok := a.anyPane(id)
 	if !ok || after.Ended == nil || after.Ended.End != now || after.Ended.Line != end.Line {
 		return
 	}
@@ -336,7 +356,7 @@ func (a *App) commandEnd(now time.Time, id core.ID, s *session, p core.Pane, e c
 			a.apply(a.now(), core.ShellEndRows{PaneID: id, Seq: seq, Rows: pick.Rows, Picked: pick.Picked, Lines: len(lines) + dropped})
 			a.keepOutput(id, shellOutput{seq: seq, line: end.Line, shell: cmpOrShell(end.Shell), at: now, lines: lines, dropped: dropped})
 			if end.Told {
-				_, _, p, ok := a.State.Pane(id)
+				p, ok := a.anyPane(id)
 				if ok && p.Ended != nil && p.Ended.Seq == seq {
 					a.ringShell(now, id, p.Ended, pick.Line)
 				}
@@ -364,7 +384,13 @@ func (a *App) keepOutput(id core.ID, out shellOutput) {
 
 func (a *App) paneOnScreen(id core.ID) bool {
 	tab, ok := a.State.TabOfPane(id)
-	return ok && tab.ID != "" && tab.ID == a.State.ShownTab()
+	if !ok || tab.ID == "" {
+		return false
+	}
+	if a.State.InTerminalWindow(id) {
+		return a.State.TerminalShown() && tab.ID == a.State.Terminal.ActiveTabID
+	}
+	return tab.ID == a.State.ShownTab()
 }
 
 func (a *App) shellPath() string {
@@ -373,10 +399,13 @@ func (a *App) shellPath() string {
 
 func (a *App) ringShell(now time.Time, id core.ID, end *core.CommandEnd, line string) {
 	sp, wt, p, ok := a.State.Pane(id)
-	if !ok {
-		return
-	}
 	news := &core.ShellNews{Worktree: wt.DisplayName()}
+	if !ok {
+		if p, ok = a.anyPane(id); !ok {
+			return
+		}
+		news.Worktree = core.TerminalName
+	}
 	if p.Kind == core.PaneShell {
 		news.Shell = shellinteg.Name(a.shellPath())
 	}
@@ -405,7 +434,7 @@ func (a *App) ringShell(now time.Time, id core.ID, end *core.CommandEnd, line st
 	r := ringing{ping: ping, sound: notify.Done, custom: a.State.Settings.SoundDone,
 		toast: notify.Toast{ID: string(ping.ID), Title: toastTitle, Subtitle: news.Where(), Body: line}}
 	r.always = end == nil || end.Kind.Failure()
-	if a.State.Overview.Open && a.windowFocused {
+	if a.State.Overview.Open && a.windowFocused && !a.State.InTerminalWindow(id) {
 		if end != nil && end.Kind.Failure() {
 			r.balloon = true
 		}

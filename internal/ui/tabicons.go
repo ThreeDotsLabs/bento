@@ -78,6 +78,8 @@ func (u *UI) tabGlyphFor(wt core.Worktree, tab core.Tab) (uiview.TabGlyph, bool)
 		return uiview.TabGlyph{Name: "ship", Icon: u.icons.Send, Colour: theme.TextDim}, true
 	case core.PaneSandboxes:
 		return uiview.TabGlyph{Name: "sandboxes", Icon: u.sbIcons.Shield, Colour: theme.TextDim}, true
+	case core.PaneRemEnv:
+		return uiview.TabGlyph{Name: "host", Icon: u.icons.Server, Colour: theme.TextDim}, true
 	case core.PaneEditor:
 		return uiview.TabGlyph{Name: "editor", Icon: u.icons.File, Colour: theme.TextDim}, true
 	case core.PaneLogs:

@@ -6,8 +6,9 @@ import (
 	"strings"
 )
 
-func At(store, name string, e Entry) (string, bool) {
-	t, ok := ToolOf(name, e)
+func At(store, name string, lock Lock) (string, bool) {
+	e := lock[name]
+	t, ok := ToolIn(lock, name)
 	if !ok || e.Version == "" {
 		return "", false
 	}
@@ -46,7 +47,7 @@ func Links(store string, lock Lock) []Link {
 		target := t.InstallDir(store, e.Version)
 		switch {
 		case e.Own.Bin != "":
-			target, _ = At(store, name, e)
+			target, _ = At(store, name, lock)
 		case strings.Contains(e.Own.BinPath, "/"):
 			target = path.Join(target, strings.SplitN(e.Own.BinPath, "/", 2)[0])
 		}

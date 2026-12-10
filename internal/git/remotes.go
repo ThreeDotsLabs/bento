@@ -26,8 +26,12 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 		}
 		args = append(args, spec)
 	}
-	cmd := gitcmd.Fetch(r.fsys, r.top, args...)
-	run, err := start(ctx, cmd, progressOrOutput(o.Emit), nil)
+	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, args...)
+	if err != nil {
+		o.Finish(struct{}{}, err)
+		return o
+	}
+	run, err := startSpawned(ctx, cmd, progressOrOutput(o.Emit))
 	if err != nil {
 		o.Finish(struct{}{}, err)
 		return o
@@ -41,7 +45,7 @@ func (r *repo) Fetch(ctx context.Context, remote string, specs ...Refspec) Op[Ev
 		case ctx.Err() != nil:
 			o.Finish(struct{}{}, ctx.Err())
 		default:
-			o.Finish(struct{}{}, failure("git fetch "+remote, err, out))
+			o.Finish(struct{}{}, failure(err, out))
 		}
 	})
 	return o
@@ -134,12 +138,15 @@ func pushError(err error, out string, steps *pushSteps) error {
 	if rej, ok := ReadRejection(out); ok {
 		return rej
 	}
-	return failure("git push", err, out)
+	return failure(err, out)
 }
 
 func (r *repo) CanPush(ctx context.Context, p PushRequest) error {
-	cmd := gitcmd.Fetch(r.fsys, r.top, pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")...)
-	run, err := start(ctx, cmd, nil, nil)
+	cmd, err := gitcmd.SpawnFetch(r.fsys, r.top, pushArgs(PushRequest{Remote: p.Remote, Commit: p.Commit, Branch: p.Branch, Lease: p.Lease, LeaseAny: p.LeaseAny}, "--dry-run", "--porcelain", "--no-verify")...)
+	if err != nil {
+		return err
+	}
+	run, err := startSpawned(ctx, cmd, nil)
 	if err != nil {
 		return err
 	}
@@ -154,7 +161,7 @@ func (r *repo) CanPush(ctx context.Context, p PushRequest) error {
 	if rej, ok := ReadRejection(out); ok {
 		return rej
 	}
-	return failure("git push --dry-run", err, out)
+	return failure(err, out)
 }
 
 var sentRe = regexp.MustCompile(`(?m)^Writing objects: 100% \(\d+/\d+\), ([\d.]+) (bytes|KiB|MiB|GiB)`)

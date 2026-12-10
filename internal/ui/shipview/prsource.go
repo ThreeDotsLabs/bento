@@ -140,7 +140,7 @@ func (u *ShipView) prLine(gtx layout.Context, fill color.NRGBA, id string, left 
 	gtx.Constraints = layout.Exact(size)
 	in := layout.Inset{}
 	if fill.A != 0 {
-		kit.FillRoundRect(gtx, size, fill, gtx.Dp(theme.Radius))
+		kit.FillRoundRect(gtx, size, fill, kit.ControlCorner(gtx, size.Y))
 		in = layout.Inset{Left: 10, Right: 10}
 	}
 	return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

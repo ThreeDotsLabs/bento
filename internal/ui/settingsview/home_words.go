@@ -6,6 +6,8 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/settingsback"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 func HomeConfigLabels(codex bool) []string {
@@ -16,22 +18,30 @@ func HomeConfigLabels(codex bool) []string {
 }
 
 func HomeConfigWords(h core.HomeMode, worktrees core.WorktreesMode, codex, mac bool, space, spaceID string, cfg sandbox.MacConfig, known bool) string {
+	return HomeConfigWordsIn(core.Sandbox{Home: h, Worktrees: worktrees, Skills: core.SkillsRead}, codex, mac, space, spaceID, cfg, known)
+}
+
+func HomeConfigWordsIn(sb core.Sandbox, codex, mac bool, space, spaceID string, cfg sandbox.MacConfig, known bool) string {
+	h, worktrees := sb.Home, sb.Worktrees
 	if codex {
 		if h == core.HomeNone {
-			return "An empty Codex state of " + space + " alone, kept in " + keptIn(cfg.CodexStates, spaceID) + ". Nothing of ~/.codex on this Mac but its skills, as Skills from your home folder says."
+			return "An empty Codex state of " + space + " alone, kept in " + keptIn(cfg.CodexStates, spaceID) + ". Nothing of ~/.codex on this Mac but its skills, as Skills from your home folder says. What its agents set stays in it."
 		}
 		state := "Codex's state of " + space + " alone, kept in " + keptIn(cfg.CodexStates, spaceID) + "."
 		if h == core.HomeShared {
 			state = "Codex's state shared by every space whose Home config shares it, kept in " + keptIn(cfg.CodexStates, "shared") + "."
 		}
-		return state + " Read-only from ~/.codex on this Mac, as it is now: " + listWords(partsOr(cfg.CodexParts, known, "AGENTS.md", "rules", "prompts", "plugins", "agents"), ", ") + ", and config.toml without the sign-in and model keys."
+		return state + " Read-only from ~/.codex on this Mac, as it is now: " + listWords(partsOr(cfg.CodexParts, known, "AGENTS.md", "rules", "prompts", "plugins", "agents"), ", ") + ", and config.toml without the sign-in and model keys. " + offeredWords(true)
 	}
-	live := "Read-only from ~/.claude on this Mac, as it is now: " + listWords(partsOr(cfg.ClaudeParts, known, "CLAUDE.md", "agents", "commands", "plugins", "output-styles"), ", ") + ", and settings.json without hooks, permissions, MCP servers or env. "
+	live := "Read-only from ~/.claude on this Mac, as it is now: " + listWords(partsOr(cfg.ClaudeParts, known, claudeParts...), ", ") + ", and settings.json without hooks, permissions, MCP servers or env. " + offeredWords(false) + " "
+	if h != core.HomeNone {
+		live += statusLineWords(sb, cfg, known)
+	}
 	switch {
 	case h == core.HomeNone && mac:
-		return "An empty Claude Code config of " + space + " alone, kept in " + keptIn(cfg.MacSandbox, spaceID+"/claude") + ". Nothing of ~/.claude on this Mac but its skills, as Skills from your home folder says. Conversations stay in it, apart from ~/.claude/projects."
+		return "An empty Claude Code config of " + space + " alone, kept in " + keptIn(cfg.MacSandbox, spaceID+"/claude") + ". Nothing of ~/.claude on this Mac but its skills, as Skills from your home folder says. Conversations stay in it, apart from ~/.claude/projects. What its agents set stays in it."
 	case h == core.HomeNone:
-		return "An empty Claude Code config in a volume of " + space + ". Nothing of ~/.claude on this Mac but its skills, as Skills from your home folder says."
+		return "An empty Claude Code config in a volume of " + space + ". Nothing of ~/.claude on this Mac but its skills, as Skills from your home folder says. What its agents set stays in it."
 	case h == core.HomeShared && mac:
 		return "The Mac sandbox makes no copy: its agents get ~/.claude live. " + live + conversationsWords(worktrees, space)
 	case h == core.HomeShared:
@@ -39,10 +49,86 @@ func HomeConfigWords(h core.HomeMode, worktrees core.WorktreesMode, codex, mac b
 		if cfg.SharedFolder != "" {
 			where = cfg.SharedFolder
 		}
-		parts := append(partsOr(cfg.ClaudeParts, known, "CLAUDE.md", "agents", "commands", "plugins", "output-styles"), "settings.json")
-		return "One Claude Code config for the agents of every space on a copy, kept in " + where + ". bento filled it once, at its first start, from ~/.claude: " + andWords(parts) + ". What changes on this Mac later doesn't reach it. Conversations aren't in the copy: they stay in ~/.claude/projects on this Mac, where " + whoReads(worktrees, space)
+		parts := append(partsOr(cfg.ClaudeParts, known, claudeParts...), "settings.json")
+		parts = append(parts, copyScripts(cfg, known)...)
+		return "One Claude Code config for the agents of every space on a copy, kept in " + where + ". bento filled it once, at its first start, from ~/.claude: " + andWords(parts) + ". What changes on this Mac later doesn't reach it. " + offeredWords(false) + " " + copyLineWords(cfg, known) + "Conversations aren't in the copy: they stay in ~/.claude/projects on this Mac, where " + whoReads(worktrees, space)
 	}
 	return live + conversationsWords(worktrees, space)
+}
+
+func offeredWords(codex bool) string {
+	if codex {
+		return fmt.Sprintf("When its agents set the model, reasoning effort, theme or %d more, bento offers it for ~/.codex/config.toml; providers, MCP servers, sandbox and approval policy never.", len(settingsback.CodexKeys)-3)
+	}
+	return fmt.Sprintf("When its agents set the model, effort, autocompact, theme or %d more, bento offers it for ~/.claude/settings.json; hooks, permissions, env and commands never.", len(settingsback.ClaudeKeys)-5)
+}
+
+var claudeParts = []string{"CLAUDE.md", "agents", "commands", "plugins", "output-styles", "keybindings.json", "rules"}
+
+func statusLineWords(sb core.Sandbox, cfg sandbox.MacConfig, known bool) string {
+	if !known || cfg.StatusLine.Command == "" {
+		return ""
+	}
+	parts := append([]string(nil), claudeParts...)
+	if sb.Skills != core.SkillsOff {
+		parts = append(parts, "skills")
+	}
+	var extra []string
+	for _, m := range sb.Mounts {
+		extra = append(extra, homeAbs(cfg.Home, m.Source))
+	}
+	b := statusline.Pick(cfg.StatusLine.Scripts, parts, extra)
+	switch {
+	case b.Out != nil && b.Out.Never:
+		return "Its status line doesn't run in the sandbox: bento never brings its script, " + b.Out.Tilde + ". "
+	case b.Out != nil:
+		return "Its status line doesn't run in the sandbox: its script, " + b.Out.Tilde + ", isn't in ~/.claude. Move it there, or add " + b.OutDir + " to Extra folders. "
+	case len(b.Got) == 1:
+		return "Its status line runs in the sandbox, with its script " + b.Got[0].Tilde + ". "
+	case len(b.Got) > 1:
+		var names []string
+		for _, s := range b.Got {
+			names = append(names, s.Tilde)
+		}
+		return "Its status line runs in the sandbox, with its scripts " + andWords(names) + ". "
+	}
+	return "Its status line runs in the sandbox. "
+}
+
+func copyScripts(cfg sandbox.MacConfig, known bool) []string {
+	if !known || cfg.SharedFolder == "" {
+		return nil
+	}
+	if cfg.Copy.Filled {
+		return cfg.Copy.Scripts
+	}
+	var out []string
+	for _, s := range statusline.Pick(cfg.StatusLine.Scripts, claudeParts, nil).Mount {
+		out = append(out, s.Rel)
+	}
+	return out
+}
+
+func copyLineWords(cfg sandbox.MacConfig, known bool) string {
+	if !known || cfg.StatusLine.Command == "" {
+		return ""
+	}
+	if cfg.SharedFolder == "" || cfg.Copy.Filled && !cfg.Copy.Recorded {
+		return "The copy was filled before bento brought the status line: it doesn't run here. "
+	}
+	return ""
+}
+
+func homeAbs(home, p string) string {
+	switch {
+	case home == "":
+		return p
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		return home + p[1:]
+	}
+	return p
 }
 
 func keptIn(dir, below string) string {

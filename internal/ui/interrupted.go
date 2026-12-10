@@ -31,10 +31,7 @@ func (u *UI) RowResume(gtx layout.Context, st *windowview.RowState, ag core.Agen
 func (u *UI) interruptedSays(ag core.Agent, now time.Time) (text string, actions []uiview.StripAction) {
 	id := string(ag.ID)
 	prompt := fmt.Sprintf("%q", u.state.Settings.ResumePromptText())
-	if ag.Resuming {
-		return "Resuming · " + prompt + " is typed as soon as " + core.AgentKindOfName(ag.Name).Display() + " is up", nil
-	}
-	text = "Interrupted by the restart " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume types " + prompt
+	text = "Interrupted" + ag.InterruptedBy() + " " + windowview.ClockTime(ag.LastEventAt, now) + " · " + ag.InterruptedWhy() + " · Resume types " + prompt
 	return text, []uiview.StripAction{
 		{Id: "btn:resume:" + id, Label: "Resume", Primary: true, Do: func() { u.sink.Push(core.ResumeInterrupted{AgentID: ag.ID}) }},
 		{Id: "btn:mark-idle:" + id, Label: "Mark as Idle", Do: func() { u.sink.Push(core.DismissInterrupted{AgentID: ag.ID}) }},
@@ -44,5 +41,9 @@ func (u *UI) interruptedSays(ag core.Agent, now time.Time) (text string, actions
 func (u *UI) InterruptedBar(ag core.Agent, now time.Time) uiview.SlotView {
 	id := "interrupted:" + string(ag.ID)
 	text, actions := u.interruptedSays(ag, now)
+	if r, put := u.state.ReminderOf(core.RemindInterrupted, ag.ID); put {
+		return uiview.SlotView{Strip: id, Accent: theme.StatusColor(core.Interrupted), TextID: id, Text: windowview.InterruptedTitle(ag), Ink: theme.Text,
+			Note: core.RemindsWords(r.Due, now), NoteInk: uiview.SbAmber(), Actions: actions[:1]}
+	}
 	return uiview.SlotView{Strip: id, Accent: theme.StatusColor(core.Interrupted), TextID: id, Text: text, Ink: theme.Text, Actions: actions}
 }

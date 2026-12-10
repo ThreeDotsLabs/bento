@@ -128,7 +128,7 @@ var (
 )
 
 func (a *App) looserWords(home, sp core.Space) string {
-	return fmt.Sprintf("%s's agents run %s, looser than %s's %s, so %s", sp.Name, core.RunsWords(sp.Sandbox), home.Name, home.Sandbox.Type.Name(), core.ByHandTail)
+	return fmt.Sprintf("%s's agents run %s, looser than %s's %s, so an agent in %s can't start one in %s.", sp.Name, core.RunsWords(sp.Sandbox), home.Name, home.Sandbox.Type.Name(), home.Name, sp.Name)
 }
 
 func (a *App) stageByHand(now time.Time, caller core.ID, items []askItem) {
@@ -301,7 +301,7 @@ func (a *App) cloneRows(f findOut, repo forge.Repo, x askItem) []core.ApprovalIt
 	}
 	use, err := a.useRow(up)
 	if err != nil {
-		use.Problem = err.Error()
+		use.Problem = errLine(err)
 	}
 	p := map[string]string{}
 	for k := range x.item {
@@ -328,8 +328,8 @@ func (a *App) newSpaceByHand(rows []core.ApprovalItem, home core.Space, callerRa
 			continue
 		}
 		name := rows[i].Params[core.ParamAskedFor]
-		why := fmt.Sprintf("%s will be a new space whose agents run %s (your default for a new space) until you choose its sandbox, looser than %s's %s, so an agent from there can't start one there. Approve clones it and adds the space; then Open New Worktree… starts its agent with this prompt.",
-			name, core.RunsWords(def), home.Name, home.Sandbox.Type.Name())
+		why := fmt.Sprintf("%s will be a new space whose agents run %s (your default for a new space) until you choose its sandbox, looser than %s's %s, so an agent in %s can't start one in it. Approve clones it and adds the space; then Open New Worktree… starts its agent with this prompt.",
+			name, core.RunsWords(def), home.Name, home.Sandbox.Type.Name(), home.Name)
 		rows[i].Params[core.ParamByHand], rows[i].Params[core.ParamByHandWhy] = "true", why
 		rows[i].TickWhy = why
 	}

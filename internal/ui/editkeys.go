@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"io"
+	"strings"
+
+	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -35,18 +39,46 @@ func (u *UI) editingKeys(gtx layout.Context) {
 	if ed == nil {
 		return
 	}
-	filters := make([]event.Filter, 0, len(editingChords))
+	filters := make([]event.Filter, 0, len(editingChords)+2)
 	for _, n := range editingChords {
 		filters = append(filters, key.Filter{Focus: ed, Name: n, Required: keymap.Shortcut(), Optional: key.ModShift})
+	}
+	if keymap.Current() == keymap.PC {
+		filters = append(filters,
+			key.Filter{Focus: ed, Name: keymap.NameInsert, Required: key.ModCtrl},
+			key.Filter{Focus: ed, Name: keymap.NameInsert, Required: key.ModShift},
+		)
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
 		if !ok {
 			return
 		}
-		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			editChord(ed, e.Name, e.Modifiers.Contain(key.ModShift))
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
 		}
+		switch keymap.InsertEdit(e) {
+		case keymap.InsertCopy:
+			insertCopy(gtx, ed)
+		case keymap.InsertPaste:
+			if !ed.ReadOnly {
+				gtx.Execute(clipboard.ReadCmd{Tag: ed})
+			}
+		default:
+			if e.Name != keymap.NameInsert {
+				editChord(ed, e.Name, e.Modifiers.Contain(key.ModShift))
+			}
+		}
+	}
+}
+
+func insertCopy(gtx layout.Context, ed *widget.Editor) {
+	if ed.Mask != 0 {
+		return
+	}
+	if text := ed.SelectedText(); text != "" {
+		gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(text))})
 	}
 }
 

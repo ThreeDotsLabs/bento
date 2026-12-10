@@ -1,11 +1,11 @@
 package usage
 
 import (
-	"image"
 	"image/color"
 	"time"
 
 	"gioui.org/layout"
+	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -16,8 +16,13 @@ type Usage struct {
 	*kit.Kit
 	Host
 
-	split popupSplit
+	split                        popupSplit
+	accounts                     widget.List
+	accountsKeys, accountsFollow int
+	asking                       moveAsk
 }
+
+type moveAsk struct{ pane, account core.ID }
 
 type popupSplit struct {
 	rev     uint64
@@ -44,10 +49,8 @@ type Host interface {
 	PopupColumn(gtx layout.Context, prefix string, title string, idx []int) layout.Dimensions
 	PopupList() *uiview.PopupList
 	PushCmd(cmd core.Command)
-	RadioDot(gtx layout.Context, on bool) layout.Dimensions
 	SetFocusArea(a uiview.FocusArea)
 	SetPopupList(l uiview.PopupList)
 	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
 	State() *core.State
-	StrokeRoundRect(gtx layout.Context, size image.Point, c color.NRGBA, radius int)
 }

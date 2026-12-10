@@ -79,6 +79,11 @@ func (p *packer) tryAdd(s image.Point) (placement, bool) {
 		if size.X*size.Y < bestSize.X*bestSize.Y {
 			bestIdx = space
 			bestSize = size
+			// bento: a space that leaves the page its size is the least
+			// any space can give, and a later one wins only by less.
+			if size == lastSize {
+				break
+			}
 		}
 	}
 	if bestIdx == nil {

@@ -71,7 +71,7 @@ func (a *App) restorables(sc toolScope) []restorable {
 		out = append(out, restorable{item: "space:" + string(c.Space.ID), what: "the space " + c.Space.Name, then: then, space: c.Space.ID, at: c.Until, cmd: core.UndoCloseSpace{ID: c.Space.ID}})
 	}
 	for _, r := range a.State.Removed {
-		if !r.Gone {
+		if !r.Gone || r.RestoreRefused() != "" {
 			continue
 		}
 		sp, ok := a.State.Space(r.SpaceID)
@@ -82,11 +82,22 @@ func (a *App) restorables(sc toolScope) []restorable {
 		if r.Lasting {
 			then = "made again from its branch, with its tabs and agents"
 		}
+		if r.Trash != "" && !r.KeptUntil.IsZero() {
+			then += "; its files wait in bento's trash on " + a.State.PlaceName(r.Worktree.RemEnv) + ", in " + r.Trash + ", until " + r.KeptUntil.Local().Format("Jan 2 15:04")
+		}
 		what := "the worktree " + sp.Name + " / " + r.Worktree.DisplayName() + ", removed"
 		if r.By != "" {
 			what += " " + r.By
 		}
 		out = append(out, restorable{item: "worktree:" + string(r.Worktree.ID), what: what, then: then, space: sp.ID, at: r.At, cmd: core.UndoRemove{ID: r.Worktree.ID}})
+	}
+	for _, f := range a.State.SetAsideNow(now) {
+		if !f.Ended {
+			continue
+		}
+		place := a.State.PlaceName(f.RemEnv)
+		then := "its folder is at " + a.State.PlaceIn(f.RemEnv).FolderThere(f.Path) + " again, on " + f.Branch + " where that is free, with no row; " + cmpOr(f.Agent, string(core.AgentClaude)) + " stays on " + a.State.PlaceName(f.To)
+		out = append(out, restorable{item: setAsideItem(f.ID), what: f.Branch + "'s old folder on " + place + ", set aside by the move to " + a.State.PlaceName(f.To), then: then, space: f.SpaceID, at: f.At, cmd: core.RestoreSetAside{ID: f.ID}})
 	}
 	for id, run := range a.moves.done {
 		if now.Sub(run.doneAt) >= RestoreFor {
@@ -115,6 +126,8 @@ func (a *App) restorables(sc toolScope) []restorable {
 	return out
 }
 
+func setAsideItem(id core.ID) string { return "aside:" + string(id) }
+
 type restoreArgs struct {
 	Item  string   `json:"item"`
 	Why   string   `json:"why"`
@@ -131,7 +144,7 @@ func (a *App) restoreTool(sc toolScope, raw json.RawMessage) (core.ApprovalItem,
 	now := a.now()
 	if strings.TrimSpace(args.Item) == "" {
 		if len(all) == 0 {
-			return core.ApprovalItem{}, "Nothing to restore: no closed tab, closed space, removed worktree, move, rollback or update can come back now.", nil
+			return core.ApprovalItem{}, "Nothing to restore: no closed tab, closed space, removed worktree, folder a move set aside, move, rollback or update can come back now.", nil
 		}
 		var b strings.Builder
 		b.WriteString("What can come back, newest first (restore with item):\n")

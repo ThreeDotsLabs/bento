@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 type Model struct {
@@ -70,39 +71,44 @@ func CheckModel(name string) error {
 	if name[0] == '-' {
 		return errors.New("a model's name can't start with -")
 	}
+	if name[0] == '#' {
+		return errors.New("a model's name can't start with #")
+	}
 	for _, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '.', r == '_', r == ':', r == '/', r == '[', r == ']', r == '@', r == '-':
+		case r == '.', r == '_', r == ':', r == '/', r == '[', r == ']', r == '@', r == '-', r == '#':
 		default:
-			return fmt.Errorf("a model's name has only letters, digits and . _ : / [ ] @ -, not %q", r)
+			return fmt.Errorf("a model's name has only letters, digits and . _ : / [ ] @ # -, not %q", r)
 		}
 	}
 	return nil
 }
 
-func AgentRunsInSandbox(word string) bool {
-	return word == string(AgentClaude) || word == string(AgentCodex)
+var SandboxGaps = map[string]map[SandboxType]string{}
+
+func SandboxGap(word string, t SandboxType) string {
+	if t == SandboxNone {
+		return ""
+	}
+	return SandboxGaps[strings.TrimSpace(word)][t]
 }
 
-func AgentRunsIn(word string, t SandboxType) bool {
-	if word == string(AgentOpencode) {
-		return t == SandboxMac
-	}
-	return AgentRunsInSandbox(word)
-}
+func AgentRunsIn(word string, t SandboxType) bool { return SandboxGap(word, t) == "" }
 
 const AgentNotInstalled = "not installed"
 
-func NotInSandboxWords(sandbox string) string {
-	return "Doesn't run in " + sandbox + " yet" + notInSandboxWayOut
+func (s *State) NotInSandboxWords(word string, t SandboxType) string {
+	return SandboxGap(word, t) + s.notInSandboxWayOut()
 }
 
-func AgentRefusedInSandbox(name, sandbox string) string {
-	return name + " doesn't run in " + sandbox + " yet" + notInSandboxWayOut
+func (s *State) AgentRefusedInSandbox(name, word string, t SandboxType) string {
+	return name + " doesn't run in " + t.Name() + ": " + SandboxGap(word, t) + s.notInSandboxWayOut()
 }
 
-const notInSandboxWayOut = " · ⌘T › Agent with… opens it on your Mac"
+func (s *State) notInSandboxWayOut() string {
+	return " · " + s.KeyOf(KeyNewTab) + " › Agent with… opens it on your Mac"
+}
 
 func (s *State) AgentNameOf(word string) string {
 	for _, f := range s.AgentCandidates() {

@@ -1,6 +1,7 @@
 package shellinteg
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -180,7 +181,7 @@ func AddFix(fsys files.FS, u UserShell) (int, error) {
 		return 0, err
 	}
 	data, err := fsys.ReadFile(f.File)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return 0, err
 	}
 	add := f.Text + "\n"

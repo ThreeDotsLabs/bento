@@ -112,6 +112,10 @@ type wlSeat struct {
 	touch    *C.struct_wl_touch
 	keyboard *C.struct_wl_keyboard
 	im       *C.struct_zwp_text_input_v3
+	// ti is im's state on this side, and imFocus the window im
+	// entered (bento: BENTO.md, Input methods on Linux).
+	ti      textInput
+	imFocus *window
 
 	// The most recent input serial.
 	serial C.uint32_t
@@ -216,6 +220,11 @@ type window struct {
 	hiddenWake  *time.Timer
 
 	animating bool
+	// wantText says a handler that takes text has the keyboard
+	// (ShowTextInput), and hint what it expects (SetInputHint): the
+	// seat's text input is enabled for it (bento).
+	wantText bool
+	hint     key.InputHint
 	// The most recent configure serial waiting to be ack'ed.
 	serial C.uint32_t
 	scale  int
@@ -520,11 +529,18 @@ func (s *wlSeat) destroy() {
 	}
 }
 
-func (s *wlSeat) updateCaps(caps C.uint32_t) {
+// bindTextInput makes the seat's text input once both the seat and the
+// compositor's text-input manager are known. A compositor without the
+// protocol leaves im nil, and typing as it was.
+func (s *wlSeat) bindTextInput() {
 	if s.im == nil && s.disp.imm != nil {
 		s.im = C.zwp_text_input_manager_v3_get_text_input(s.disp.imm, s.seat)
 		C.zwp_text_input_v3_add_listener(s.im, &C.gio_zwp_text_input_v3_listener, unsafe.Pointer(s.seat))
 	}
+}
+
+func (s *wlSeat) updateCaps(caps C.uint32_t) {
+	s.bindTextInput()
 	switch {
 	case s.pointer == nil && caps&C.WL_SEAT_CAPABILITY_POINTER != 0:
 		s.pointer = C.wl_seat_get_pointer(s.seat)
@@ -567,7 +583,11 @@ func gio_onXdgSurfaceConfigure(data unsafe.Pointer, wmSurf *C.struct_xdg_surface
 //export gio_onToplevelClose
 func gio_onToplevelClose(data unsafe.Pointer, topLvl *C.struct_xdg_toplevel) {
 	w := callbackLoad(data).(*window)
-	w.closing = true
+	// bento: the compositor's close asks first (bento_closeask.go); our
+	// own ActionClose doesn't come this way.
+	if closeAsked() {
+		w.closing = true
+	}
 }
 
 //export gio_onToplevelConfigure
@@ -803,6 +823,7 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 		callbackStore(unsafe.Pointer(s), d.seat)
 		C.wl_seat_add_listener(s, &C.gio_seat_listener, unsafe.Pointer(s))
 		d.bindDataDevice()
+		d.seat.bindTextInput()
 	case "wl_shm":
 		d.shm = (*C.struct_wl_shm)(C.wl_registry_bind(reg, name, &C.wl_shm_interface, 1))
 	case "xdg_wm_base":
@@ -811,9 +832,15 @@ func gio_onRegistryGlobal(data unsafe.Pointer, reg *C.struct_wl_registry, name C
 		d.wm = (*C.struct_xdg_wm_base)(C.wl_registry_bind(reg, name, &C.xdg_wm_base_interface, min(version, 6)))
 	case "zxdg_decoration_manager_v1":
 		d.decor = (*C.struct_zxdg_decoration_manager_v1)(C.wl_registry_bind(reg, name, &C.zxdg_decoration_manager_v1_interface, 1))
-		// TODO: Implement and test text-input support.
-		/*case "zwp_text_input_manager_v3":
-		d.imm = (*C.struct_zwp_text_input_manager_v3)(C.wl_registry_bind(reg, name, &C.zwp_text_input_manager_v3_interface, 1))*/
+	case "zwp_text_input_manager_v3":
+		// bento: the input method (BENTO.md, Input methods on Linux).
+		if d.imm != nil {
+			break
+		}
+		d.imm = (*C.struct_zwp_text_input_manager_v3)(C.wl_registry_bind(reg, name, &C.zwp_text_input_manager_v3_interface, 1))
+		if d.seat != nil {
+			d.seat.bindTextInput()
+		}
 	case "wl_data_device_manager":
 		d.dataDeviceManager = (*C.struct_wl_data_device_manager)(C.wl_registry_bind(reg, name, &C.wl_data_device_manager_interface, 3))
 		d.bindDataDevice()
@@ -1373,7 +1400,9 @@ func gio_onKeyboardKey(data unsafe.Pointer, keyboard *C.struct_wl_keyboard, seri
 	ks := mapXKBKeyState(uint32(state))
 	for _, e := range w.disp.xkb.DispatchKey(kc, ks) {
 		if ee, ok := e.(key.EditEvent); ok {
-			// There's no support for IME yet.
+			// A key the input method left to the keyboard: its text
+			// is typed as without one.
+			s.ti.other = true
 			w.w.EditorInsert(ee.Text)
 		} else {
 			w.ProcessEvent(e)
@@ -1450,12 +1479,29 @@ func (r *repeatState) Advance(dt time.Duration) {
 }
 
 func (r *repeatState) Repeat(d *wlDisplay) {
+	for _, e := range r.events(d.xkb) {
+		if ee, ok := e.(key.EditEvent); ok {
+			if s := d.seat; s != nil {
+				s.ti.other = true
+			}
+			r.win.w.EditorInsert(ee.Text)
+		} else {
+			r.win.ProcessEvent(e)
+		}
+	}
+}
+
+// events are the repeats due by now. bento: they carry key.Event.Repeat,
+// as macOS's do, so a key held from one answer never answers the next
+// (BENTO.md, Held keys on Linux).
+func (r *repeatState) events(x *xkb.Context) []event.Event {
 	if r.rate <= 0 {
-		return
+		return nil
 	}
 	r.mu.Lock()
 	now := r.now
 	r.mu.Unlock()
+	var events []event.Event
 	for {
 		var delay time.Duration
 		if r.last < r.delay {
@@ -1466,16 +1512,10 @@ func (r *repeatState) Repeat(d *wlDisplay) {
 		if r.last+delay > now {
 			break
 		}
-		for _, e := range d.xkb.DispatchKey(r.key, key.Press) {
-			if ee, ok := e.(key.EditEvent); ok {
-				// There's no support for IME yet.
-				r.win.w.EditorInsert(ee.Text)
-			} else {
-				r.win.ProcessEvent(e)
-			}
-		}
+		events = append(events, x.DispatchRepeat(r.key)...)
 		r.last += delay
 	}
+	return events
 }
 
 //export gio_onFrameDone
@@ -1632,6 +1672,10 @@ func (d *wlDisplay) wakeup() {
 }
 
 func (w *window) destroy() {
+	if s := w.disp.seat; s != nil && s.imFocus == w {
+		s.imFocus = nil
+		s.ti.enabled = false
+	}
 	if w.hiddenWake != nil {
 		w.hiddenWake.Stop()
 		w.hiddenWake = nil
@@ -1684,28 +1728,168 @@ func gio_onKeyboardRepeatInfo(data unsafe.Pointer, keyboard *C.struct_wl_keyboar
 
 //export gio_onTextInputEnter
 func gio_onTextInputEnter(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, surf *C.struct_wl_surface) {
+	s := callbackLoad(data).(*wlSeat)
+	v, _ := callbackMap.Load(unsafe.Pointer(surf))
+	w, _ := v.(*window)
+	s.imFocus = w
+	s.textInputEnable(w)
 }
 
 //export gio_onTextInputLeave
 func gio_onTextInputLeave(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, surf *C.struct_wl_surface) {
+	s := callbackLoad(data).(*wlSeat)
+	// "After leave event, compositor must ignore requests from any
+	// text input instances until next enter event": the disable is
+	// for this side's count and for compositors that expect it, as
+	// GTK sends it.
+	s.textInputDisable(s.imFocus)
+	s.imFocus = nil
 }
 
 //export gio_onTextInputPreeditString
 func gio_onTextInputPreeditString(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, ctxt *C.char, begin, end C.int32_t) {
+	s := callbackLoad(data).(*wlSeat)
+	// The text is NULL when the method takes its preedit away.
+	var text string
+	if ctxt != nil {
+		text = C.GoString(ctxt)
+	}
+	s.ti.preeditString(text, int(begin), int(end))
 }
 
 //export gio_onTextInputCommitString
 func gio_onTextInputCommitString(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, ctxt *C.char) {
+	s := callbackLoad(data).(*wlSeat)
+	var text string
+	if ctxt != nil {
+		text = C.GoString(ctxt)
+	}
+	s.ti.commitString(text)
 }
 
 //export gio_onTextInputDeleteSurroundingText
 func gio_onTextInputDeleteSurroundingText(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, before, after C.uint32_t) {
+	s := callbackLoad(data).(*wlSeat)
+	s.ti.deleteSurrounding(uint32(before), uint32(after))
 }
 
 //export gio_onTextInputDone
 func gio_onTextInputDone(data unsafe.Pointer, im *C.struct_zwp_text_input_v3, serial C.uint32_t) {
 	s := callbackLoad(data).(*wlSeat)
-	s.serial = serial
+	// The serial counts this object's commit requests: it is no input
+	// serial (upstream's stub kept it as the seat's).
+	ch, current := s.ti.done(uint32(serial))
+	w := s.imFocus
+	if w == nil || !s.ti.enabled {
+		return
+	}
+	s.ti.apply(w.w, ch)
+	if current {
+		s.syncTextInput(w)
+	}
+}
+
+// commitTextInput is a commit request, counted: done's serial names
+// how many the compositor had seen.
+func (s *wlSeat) commitTextInput() {
+	C.zwp_text_input_v3_commit(s.im)
+	s.ti.commits++
+}
+
+// textInputEnable asks for text input for w's focused handler, once
+// the text input entered w's surface and a handler that takes text has
+// the keyboard. One already enabled stays as it is: the compositor
+// hears what changed (syncTextInput), and a composition the change
+// ends is ended by textInputRestart.
+func (s *wlSeat) textInputEnable(w *window) {
+	if s.im == nil || w == nil || s.imFocus != w || !tiMethodFor(w.wantText, w.hint) {
+		return
+	}
+	if s.ti.enabled {
+		s.syncTextInput(w)
+		return
+	}
+	s.ti.reset()
+	C.zwp_text_input_v3_enable(s.im)
+	s.ti.enabled = true
+	// The text is another handler's, or changed while nobody listened.
+	s.ti.other = true
+	s.setTextInputState(w)
+	s.commitTextInput()
+}
+
+// textInputRestart makes the method start over: a disable committed
+// apart, then an enable, which "resets all state associated with
+// previous enable, disable, set_surrounding_text, … as well as the
+// state associated with preedit_string, commit_string, and
+// delete_surrounding_text events".
+func (s *wlSeat) textInputRestart(w *window) {
+	s.textInputDisable(w)
+	s.textInputEnable(w)
+}
+
+// textInputDisable ends text input for w. What the method was
+// composing stays where it is as text, as on macOS; a handler that
+// keeps no text is told the preedit ended.
+func (s *wlSeat) textInputDisable(w *window) {
+	if s.im == nil || w == nil || !s.ti.enabled {
+		return
+	}
+	s.ti.end(w.w)
+	C.zwp_text_input_v3_disable(s.im)
+	s.ti.enabled = false
+	s.commitTextInput()
+	s.ti.reset()
+}
+
+// setTextInputState sends what of the focused handler's state the
+// compositor does not know yet (the text around the caret, the caret's
+// place, the kind of text), without the commit request, and reports
+// whether anything was sent.
+func (s *wlSeat) setTextInputState(w *window) bool {
+	state := w.w.EditorState()
+	want := tiWant(state, w.hint, float32(w.scale))
+	surr, rect, ctype := tiDiff(s.ti.sent, want)
+	if surr {
+		text := C.CString(want.surr.text)
+		C.zwp_text_input_v3_set_surrounding_text(s.im, text, C.int32_t(want.surr.cursor), C.int32_t(want.surr.anchor))
+		C.free(unsafe.Pointer(text))
+		if s.ti.other {
+			C.zwp_text_input_v3_set_text_change_cause(s.im, C.ZWP_TEXT_INPUT_V3_CHANGE_CAUSE_OTHER)
+		}
+	}
+	if rect {
+		r := want.rect
+		C.zwp_text_input_v3_set_cursor_rectangle(s.im, C.int32_t(r.Min.X), C.int32_t(r.Min.Y), C.int32_t(r.Dx()), C.int32_t(r.Dy()))
+	}
+	if ctype {
+		C.zwp_text_input_v3_set_content_type(s.im, C.uint32_t(want.hint), C.uint32_t(want.purpose))
+	}
+	s.ti.sent = tiMerge(s.ti.sent, want)
+	if surr {
+		// The cause goes with the text it is about: it waits for a
+		// text the editor has yet to give.
+		s.ti.other = false
+	}
+	if !state.Selection.Preedit {
+		// The text around the caret comes from the editor's snippet:
+		// ask for more when it does not reach.
+		if r, ok := tiSnippetWanted(state); ok {
+			w.w.SetEditorSnippet(r)
+		}
+	}
+	return surr || rect || ctype
+}
+
+// syncTextInput tells the compositor what changed for the focused
+// handler, in one commit request, and nothing when nothing did.
+func (s *wlSeat) syncTextInput(w *window) {
+	if s.im == nil || w == nil || s.imFocus != w || !s.ti.enabled {
+		return
+	}
+	if s.setTextInputState(w) {
+		s.commitTextInput()
+	}
 }
 
 //export gio_onDataSourceTarget
@@ -1928,11 +2112,57 @@ func (w *window) surface() (*C.struct_wl_surface, int, int) {
 	return w.surf, sz.X, sz.Y
 }
 
-func (w *window) ShowTextInput(show bool) {}
+// ShowTextInput says whether a handler that takes text has the
+// keyboard (key.SoftKeyboardCmd, which widget.Editor sends on focus).
+// bento: the seat's text input is enabled for it and for nothing else,
+// so that an input method takes no key from a list or a button.
+func (w *window) ShowTextInput(show bool) {
+	w.wantText = show
+	w.textInputWanted()
+}
 
-func (w *window) SetInputHint(_ key.InputHint) {}
+// SetInputHint says what kind of text the focused handler expects.
+// bento: the method hears it as the content type; a field that hides
+// its text gets no method at all (tiMethodFor).
+func (w *window) SetInputHint(hint key.InputHint) {
+	w.hint = hint
+	w.textInputWanted()
+}
 
-func (w *window) EditorStateChanged(old, new editorState) {}
+// textInputWanted enables the seat's text input while the focused
+// handler gets an input method, and disables it otherwise.
+func (w *window) textInputWanted() {
+	s := w.disp.seat
+	if s == nil {
+		return
+	}
+	if tiMethodFor(w.wantText, w.hint) {
+		s.textInputEnable(w)
+	} else {
+		s.textInputDisable(w)
+	}
+}
+
+// EditorStateChanged is called after a frame in which the focused
+// handler's text, selection or caret came out other than this side
+// had them. bento: the input method is told; a selection that moved
+// or a text that changed under a composition ends it, as on macOS
+// (shouldCancelComposition).
+func (w *window) EditorStateChanged(old, new editorState) {
+	s := w.disp.seat
+	if s == nil || s.im == nil || s.imFocus != w || !s.ti.enabled {
+		return
+	}
+	switch tiStateChanged(old, new, s.ti.preedit != "") {
+	case tiRestart:
+		s.textInputRestart(w)
+	case tiSyncOther:
+		s.ti.other = true
+		s.syncTextInput(w)
+	default:
+		s.syncTextInput(w)
+	}
+}
 
 func (w *window) NewContext() (context, error) {
 	var firstErr error

@@ -56,6 +56,7 @@ const (
 	UseParamFirstPath = "first_path"
 	UseParamName      = "name"
 	UseParamNewSpace  = "new_space"
+	UseParamCreate    = "create"
 )
 
 type NewSpaceFacts struct {
@@ -66,6 +67,7 @@ type NewSpaceFacts struct {
 	Sandbox    Sandbox `json:"sandbox"`
 	ForProject bool    `json:"forProject,omitempty"`
 	Command    string  `json:"command"`
+	Create     bool    `json:"create,omitempty"`
 }
 
 func (i ApprovalItem) NewSpaceFactsOf(folder string) (NewSpaceFacts, bool) {
@@ -105,8 +107,11 @@ func (s *State) UseWords(it ApprovalItem) (title, detail string) {
 		}
 	case pick.Folder != "":
 		title = "Add " + pick.Folder + " as a space"
+		if p[UseParamCreate] != "" && p[UseParamCreate] == pick.Folder {
+			title = "Create " + pick.Folder + " and add it as a space"
+		}
 		if name := p[UseParamName]; name != "" && name != folderName(pick.Folder) {
-			title = "Add " + pick.Folder + " as the space " + name
+			title = strings.TrimSuffix(title, "a space") + "the space " + name
 		}
 	case pick.Clone:
 		path := strings.TrimSpace(p[UseParamPath])

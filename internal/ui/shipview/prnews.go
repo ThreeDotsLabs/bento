@@ -119,7 +119,7 @@ func (u *ShipView) PrNoticeLines(p core.Ping) []layout.FlexChild {
 	return lines
 }
 
-func (u *ShipView) PrNoticeFoot(gtx layout.Context, settings *widget.Clickable, id string) layout.Dimensions {
+func (u *ShipView) PrNoticeFoot(gtx layout.Context, b *PingButtons, id string) layout.Dimensions {
 	return layout.Inset{Top: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(kit.Hline(theme.BorderLight)),
@@ -129,7 +129,9 @@ func (u *ShipView) PrNoticeFoot(gtx layout.Context, settings *widget.Clickable, 
 						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Pull request notifications are on.").Layout),
 						kit.Hspace(6),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.LinkSized(gtx, settings, "ping-settings:"+id, "Settings…", theme.TextSizeSmall)
+							return b.Link(gtx, &b.Settings, "settings", "Settings…", func(gtx layout.Context) layout.Dimensions {
+								return u.LinkSized(gtx, &b.Settings, "ping-settings:"+id, "Settings…", theme.TextSizeSmall)
+							})
 						}),
 					)
 				})

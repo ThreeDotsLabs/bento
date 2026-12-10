@@ -60,6 +60,9 @@ func (u *WindowView) ByHandFull(gtx layout.Context, x *uiview.RowView) layout.Di
 		u.OpenAskedWorktree(x.Card, x.It)
 	}
 	why := kit.CmpOr(x.It.Param(core.ParamByHandWhy), x.It.Error)
+	if _, ok := uiview.HandInFoot(x.Card); ok {
+		return u.Area(x.Id+":byhand-why", u.NoteColour(why, theme.Batch))(gtx)
+	}
 	if _, ok := u.State().Space(AskedSpace(x.Card, x.It)); !ok {
 		return u.Area(x.Id+":byhand-why", u.NoteColour(why+" Open New Worktree… is here once the clone added the space.", theme.Batch))(gtx)
 	}
@@ -74,6 +77,9 @@ func (u *WindowView) ByHandFull(gtx layout.Context, x *uiview.RowView) layout.Di
 }
 
 func (u *WindowView) ByHandOpen(gtx layout.Context, x *uiview.RowView) layout.Dimensions {
+	if _, ok := uiview.HandInFoot(x.Card); ok {
+		return layout.Dimensions{}
+	}
 	c := u.askOpenClick(x.It.ID)
 	if c.Clicked(gtx) {
 		u.OpenAskedWorktree(x.Card, x.It)

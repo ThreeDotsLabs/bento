@@ -92,7 +92,7 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 			return server.Binary{}, err
 		}
 		if tail, err := langkit.RunStreaming(InstallCommand(ctx, env, goPath, dir), progress); err != nil {
-			return server.Binary{}, fmt.Errorf("go install %s@v%s: %w\n%s", Module, PinnedVersion, err, tail)
+			return server.Binary{}, &langkit.InstallFailed{Program: "go", Err: err, Output: tail}
 		}
 	}
 	bin, err := a.probe(ctx, env)(langkit.Candidate{Path: filepath.Join(dir, "sqls"), Managed: true})

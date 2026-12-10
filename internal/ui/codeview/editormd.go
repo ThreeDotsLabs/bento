@@ -149,7 +149,7 @@ func (u *CodeView) setMDView(st *EditorState, view string) {
 }
 
 func (u *CodeView) toggleRendered(st *EditorState) {
-	if !core.RendersPath(st.Path) {
+	if !core.IsMarkdownPath(st.Path) {
 		return
 	}
 	u.CountUse(func(c *reportpb.Usage) { c.Editor.MarkdownViewSwitched++ })
@@ -316,7 +316,11 @@ func (v *EditorPane) handleRenderedKey(u *CodeView, gtx layout.Context, st *Edit
 	case key.NameEnd:
 		d.Md.list.ScrollTo(len(d.Md.lines))
 	case key.NameEscape:
-		d.Md.TextSel = mdTextSel{}
+		if d.Md.TextSel.On {
+			d.Md.TextSel = mdTextSel{}
+		} else {
+			u.Escape()
+		}
 	case key.NameDeleteBackward, key.NameDeleteForward, key.NameReturn, key.NameEnter, key.NameTab:
 		v.readOnlyNudge(u, st)
 	default:
@@ -335,7 +339,7 @@ func (v *EditorPane) readOnlyNudge(u *CodeView, st *EditorState) {
 	if h := u.Hint(keymap.EditorToggleRendered); h != "" {
 		how = h + " or " + how
 	}
-	u.editorNotice("Rendered is read-only", "To edit "+path.Base(st.Path)+", "+how+".")
+	u.editorSaid("Rendered is read-only", "To edit "+path.Base(st.Path)+", "+how+".")
 }
 
 func (u *CodeView) openEditorLink(st *EditorState, wt core.Worktree, link string) {
@@ -557,7 +561,7 @@ func mdHeadings(st *EditorState, q string) []lang.Location {
 	}
 	q = strings.ToLower(q)
 	out := []lang.Location{}
-	for _, b := range docBlocks(st.Path, st.Buf.Text()) {
+	for _, b := range markdown.ParseFile(st.Buf.Text()) {
 		if b.Kind != markdown.Heading {
 			continue
 		}

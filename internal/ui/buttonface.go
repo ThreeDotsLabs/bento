@@ -34,8 +34,5 @@ func (u *UI) SmallButton(gtx layout.Context, c *widget.Clickable, id, label stri
 }
 
 func disabledFace(u *UI) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, kit.ButtonRadius(gtx), 1, theme.Border)
-		return layout.Dimensions{Size: gtx.Constraints.Min}
-	}
+	return kit.GreyedButtonFace
 }

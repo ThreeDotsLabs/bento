@@ -2,16 +2,13 @@ package shipview
 
 import (
 	"fmt"
-	"image"
 	"slices"
 	"strings"
 
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
@@ -30,7 +27,8 @@ const (
 )
 
 type IssuesView struct {
-	tab, newIssue      widget.Clickable
+	tab                widget.Clickable
+	newIssue           kit.ActionClick
 	open, closed, mine widget.Clickable
 	filter             issueFilter
 	List               widget.List
@@ -79,46 +77,34 @@ func (v *PullsView) issuesTabItem(u *ShipView, gtx layout.Context, wt core.Workt
 		case on:
 			f, c = theme.FontUIBold, theme.Text
 		}
-		return layout.Inset{Left: 8, Right: 8, Top: 6, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(u.Label(f, theme.TextSizeNote, c, "Issues").Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if state != "" || why != "" {
-						return layout.Dimensions{}
-					}
-					sentence := kit.Plural(list.Total, "issue is", "issues are") + " open in " + repo.String()
-					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.TextTip(gtx, "pulls:tab-issues:count", sentence, u.Area("pulls:tab-issues:count", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Itoa(list.Total)).Layout))
-					})
-				}),
-			)
-		})
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(u.Label(f, theme.TextSizeNote, c, "Issues").Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if state != "" || why != "" {
+					return layout.Dimensions{}
+				}
+				sentence := kit.Plural(list.Total, "issue is", "issues are") + " open in " + repo.String()
+				return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return u.TextTip(gtx, "pulls:tab-issues:count", sentence, u.Area("pulls:tab-issues:count", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, uiview.Itoa(list.Total)).Layout))
+				})
+			}),
+		)
 	}
 	if why != "" {
-		return u.Tipped(gtx, "pulls:tab-issues:disabled", why, u.Area("pulls:tab-issues:disabled", content))
+		return u.Tipped(gtx, "pulls:tab-issues:disabled", why, u.Area("pulls:tab-issues:disabled", func(gtx layout.Context) layout.Dimensions {
+			return barSegmentWords(gtx, content)
+		}))
 	}
-	return v.Issues.tab.Layout(gtx, kit.Labelled("pulls:tab-issues", func(gtx layout.Context) layout.Dimensions {
-		m := op.Record(gtx.Ops)
-		dims := content(gtx)
-		call := m.Stop()
-		if v.Issues.tab.Hovered() && !on {
-			kit.FillRectAt(gtx, image.Rect(0, 0, dims.Size.X, dims.Size.Y), theme.Hover)
-		}
-		call.Add(gtx.Ops)
-		if on {
-			kit.FillRectAt(gtx, image.Rect(0, dims.Size.Y-2, dims.Size.X, dims.Size.Y), theme.Accent)
-		}
-		return dims
-	}))
+	return u.barSegment(gtx, &v.Issues.tab, "pulls:tab-issues", on, content)
 }
 
 func (v *PullsView) newIssueButton(u *ShipView, gtx layout.Context, wt core.Worktree, hasWT bool) layout.Dimensions {
 	if v.Issues.newIssue.Clicked(gtx) && hasWT {
-		u.CountAction(keymap.NewIssue, analytics.Click)
+		u.ShareClick(keymap.NewIssue)
 		u.OpenNewIssue(wt)
 	}
 	return u.ActionTip(gtx, "pulls:new-issue", "New Issue…", keymap.NewIssue, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-		return u.IconButton(gtx, &v.Issues.newIssue, "pulls:new-issue", u.Icons().Add, false, 22)
+		return u.IconButton(gtx, u.For(&v.Issues.newIssue, keymap.NewIssue), "pulls:new-issue", u.Icons().Add, false, 22)
 	})
 }
 
@@ -130,7 +116,7 @@ func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktr
 	case u.Pulls() == nil:
 		return u.EmptyHint(gtx, u.WordsOf(wt.ID).Site+" is not connected.")
 	case !auth.Checked:
-		return u.LoadingHint(gtx, "Checking the "+u.WordsOf(wt.ID).Site+" sign-in…")
+		return u.LoadingHint(gtx, "Checking the "+u.WordsOf(wt.ID).Site+" sign-in…", kit.Load{What: u.WordsOf(wt.ID).Site + " is checking the sign-in", Op: "load/sign-in"})
 	case !auth.LoggedIn:
 		return v.layoutLogin(u, gtx, auth)
 	}
@@ -176,7 +162,7 @@ func (v *PullsView) layoutIssues(u *ShipView, gtx layout.Context, wt core.Worktr
 	body := func(gtx layout.Context) layout.Dimensions {
 		switch {
 		case state == "reading":
-			return u.LoadingHint(gtx, "Reading issues…")
+			return u.LoadingHint(gtx, "Reading issues…", kit.Load{What: u.WordsOf(wt.ID).Site + " is listing the issues", Op: "load/issues"})
 		case state != "" && len(list.Issues) == 0:
 			return u.Area("issues:error", func(gtx layout.Context) layout.Dimensions {
 				return layout.UniformInset(theme.Pad).Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Danger, uiview.UpperFirst(state)).Layout)
@@ -287,7 +273,7 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 						if i.State == "CLOSED" {
 							c = theme.TextDim
 						}
-						return u.Label(theme.FontUIMedium, theme.TextSize, c, fmt.Sprintf("%s #%d", i.Title, i.Number)).Layout(gtx)
+						return u.Label(theme.FontUIMedium, theme.TextSize, kit.RowInk(gtx, c), fmt.Sprintf("%s #%d", i.Title, i.Number)).Layout(gtx)
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						meta := issueMeta(func() string {
@@ -296,7 +282,7 @@ func (v *PullsView) issueRow(u *ShipView, gtx layout.Context, wt core.Worktree, 
 							}
 							return uiview.Ago(gtx.Now, i.Updated)
 						}, i)
-						return u.Area(id+":meta", u.Label(theme.FontMono, theme.TextSizeMono, theme.TextFaint, meta).Layout)(gtx)
+						return u.Area(id+":meta", u.Label(theme.FontMono, theme.TextSizeMono, kit.RowInk(gtx, theme.TextFaint), meta).Layout)(gtx)
 					}),
 				)
 			})

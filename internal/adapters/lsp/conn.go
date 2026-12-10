@@ -33,6 +33,8 @@ type errorResponse struct {
 	Error   ResponseError   `json:"error"`
 }
 
+const MaxMessage = 64 << 20
+
 func readMessage(r *bufio.Reader) ([]byte, error) {
 	length := -1
 	for {
@@ -58,6 +60,9 @@ func readMessage(r *bufio.Reader) ([]byte, error) {
 			n, err := strconv.Atoi(strings.TrimSpace(value))
 			if err != nil || n < 0 {
 				return nil, fmt.Errorf("bad Content-Length %q", value)
+			}
+			if n > MaxMessage {
+				return nil, fmt.Errorf("a %d-byte message is over bento's %d", n, MaxMessage)
 			}
 			length = n
 		}

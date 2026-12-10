@@ -15,7 +15,7 @@ func (u *UI) MenuFilterField(gtx layout.Context, ed *widget.Editor, hint string)
 		if focused {
 			border, ink = theme.Accent, theme.Accent
 		}
-		return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

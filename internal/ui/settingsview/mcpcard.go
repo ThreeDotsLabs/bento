@@ -157,6 +157,12 @@ func mcpCheckOf(r *uiview.ApprovalRow, key string) *widget.Bool {
 	return b
 }
 
+func (u *SettingsView) mcpFixedWhy(id string) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: 58, Top: 2}.Layout(gtx, u.Area(id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Not editable: the call is sent with it as it stands").Layout))
+	})
+}
+
 func (u *SettingsView) McpForm(gtx layout.Context, card core.ApprovalCard, it core.ApprovalItem, r *uiview.ApprovalRow, id string, large bool) []layout.FlexChild {
 	var form []layout.FlexChild
 	for _, f := range u.McpFieldsOf(it) {
@@ -184,6 +190,9 @@ func (u *SettingsView) McpForm(gtx layout.Context, card core.ApprovalCard, it co
 				}
 				return layout.Inset{Top: 4}.Layout(gtx, u.CheckboxSmall(id+":"+f.Key, b, label))
 			}))
+			if !editable {
+				form = append(form, u.mcpFixedWhy(id+":"+f.Key+":why"))
+			}
 			continue
 		}
 		ed, editable := u.FieldOf(card, it, r, f.Key, f.Multi)
@@ -193,6 +202,9 @@ func (u *SettingsView) McpForm(gtx layout.Context, card core.ApprovalCard, it co
 				return u.ParamRow(gtx, id+":"+f.Key, pf, ed, editable, large)
 			})
 		}))
+		if !editable {
+			form = append(form, u.mcpFixedWhy(id+":"+f.Key+":why"))
+		}
 		if f.Note != "" {
 			form = append(form, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 58, Top: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

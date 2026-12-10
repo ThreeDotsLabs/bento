@@ -16,11 +16,12 @@ import (
 )
 
 type Client struct {
-	Host  string
-	Token string
-	Base  string
-	HTTP  *http.Client
-	Renew func(ctx context.Context) string
+	Host    string
+	Token   string
+	Base    string
+	HTTP    *http.Client
+	Machine string
+	Renew   func(ctx context.Context) string
 
 	mu sync.Mutex
 }
@@ -68,7 +69,7 @@ func (c *Client) send(req *http.Request) (int, []byte, error) {
 	if c.token() == "" {
 		return 0, nil, notSignedIn(false)
 	}
-	status, raw, err := c.do(req)
+	status, raw, hdr, err := c.do(req)
 	if status == http.StatusUnauthorized && c.Renew != nil && (req.Body == nil || req.GetBody != nil) {
 		old := c.token()
 		if tok := c.Renew(req.Context()); tok != "" && tok != old {
@@ -81,7 +82,7 @@ func (c *Client) send(req *http.Request) (int, []byte, error) {
 					return 0, nil, err
 				}
 			}
-			status, raw, err = c.do(again)
+			status, raw, hdr, err = c.do(again)
 		}
 	}
 	if err != nil {
@@ -91,47 +92,46 @@ func (c *Client) send(req *http.Request) (int, []byte, error) {
 		return status, raw, notSignedIn(true)
 	}
 	if status >= 400 {
-		return status, raw, &forge.Error{Host: "GitLab", Status: status, Message: messageOf(raw),
-			Asked: req.Method + " " + strings.TrimPrefix(req.URL.EscapedPath(), "/api/v4")}
+		return status, raw, (&forge.Error{Host: "GitLab", Status: status, Message: messageOf(raw, status),
+			Asked: req.Method + " " + strings.TrimPrefix(req.URL.EscapedPath(), "/api/v4")}).Limited(hdr.Get, time.Now())
 	}
 	return status, raw, nil
 }
 
-func (c *Client) do(req *http.Request) (int, []byte, error) {
+func (c *Client) do(req *http.Request) (int, []byte, http.Header, error) {
 	c.authorize(req)
 	req.Header.Set("Accept", "application/json")
+	start := time.Now()
 	resp, err := c.http().Do(req)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, unreached(req.Context(), c.Machine, err, start)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
-		return resp.StatusCode, nil, fmt.Errorf("reading GitLab's answer: %w", err)
+		return resp.StatusCode, nil, resp.Header, fmt.Errorf("reading GitLab's answer: %w", err)
 	}
-	return resp.StatusCode, raw, nil
+	return resp.StatusCode, raw, resp.Header, nil
 }
 
-func messageOf(raw []byte) string {
+func messageOf(raw []byte, status int) string {
 	var e struct {
 		Message json.RawMessage `json:"message"`
 		Error   string          `json:"error"`
 		Desc    string          `json:"error_description"`
 	}
 	if json.Unmarshal(raw, &e) == nil {
-		var s string
+		if m := messageWords(e.Message); m != "" {
+			return m
+		}
 		switch {
-		case len(e.Message) > 0 && json.Unmarshal(e.Message, &s) == nil && s != "":
-			return s
-		case len(e.Message) > 0 && string(e.Message) != "null":
-			return string(e.Message)
 		case e.Desc != "":
 			return e.Desc
 		case e.Error != "":
 			return e.Error
 		}
 	}
-	return strings.TrimSpace(string(raw))
+	return bodyWords(raw, status)
 }
 
 func (c *Client) rest(ctx context.Context, method, path string, body, out any) (int, error) {
@@ -200,7 +200,7 @@ func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any,
 		}
 	}
 	if len(envelope.Errors) > 0 {
-		return &forge.Error{Host: "GitLab", Message: envelope.Errors[0].Message}
+		return &forge.Error{Host: "GitLab", Message: envelope.Errors[0].Message, Said: true}
 	}
 	if !hasData {
 		return &forge.Error{Host: "GitLab", Message: "GitLab answered without data"}

@@ -26,7 +26,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/claudebin"
@@ -36,14 +40,23 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/inspect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/vm"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 type sandboxStart struct {
 	kind                                 string
+	noSocket                             string
+	cols, rows                           int
+	at                                   string
+	board                                *waitBoard
 	ocLaunch                             agent.Launch
 	ocProfile                            string
 	ocEnv                                []string
+	macScripts                           []string
+	ocPassword                           string
+	ocSettings                           []byte
 	paneID                               core.ID
 	gen                                  int
 	sp                                   core.Space
@@ -74,6 +87,7 @@ type sandboxStart struct {
 	concierge                            bool
 	hookURL, toolsURL, macHook, bootBase string
 	settings                             core.SandboxSettings
+	engines                              []core.EngineFact
 	noTrack                              bool
 	mcpLeftOut                           bool
 	mcp                                  struct {
@@ -85,16 +99,24 @@ type sandboxStart struct {
 		store      string
 	}
 	image         string
-	mainGit       core.MainGitAnswer
 	mainGitCommon string
 	trace         *perf.Tracer
 	engineName    string
+	mounted       map[string]bool
 	det           detect.Detection
 	detected      bool
 	key           agent.AccountKey
 	account       core.Account
+	signIn        core.SignInReading
+	signedIn      bool
+	sessions      string
+	boot          sandbox.Boot
+	macClaude     string
 	fallback      bool
 	diskOK        bool
+	helperKept    bool
+	vmAnswer      vmAnswer
+	vmWithout     []string
 	ctx           context.Context
 	steps         []core.StartStep
 	began         time.Time
@@ -102,6 +124,15 @@ type sandboxStart struct {
 	vmBusy        bool
 	actor         analytics.Actor
 	restart       bool
+	kept          *agent.Tokens
+	relayPort     int
+}
+
+func (s *sandboxStart) termSize() sandbox.TermSize {
+	if s.cols <= 0 || s.rows <= 0 {
+		return sandbox.TermSize{Cols: defaultGrid[0], Rows: defaultGrid[1]}
+	}
+	return sandbox.TermSize{Cols: s.cols, Rows: s.rows}
 }
 
 func (s *sandboxStart) forkOf(p core.Pane) {
@@ -112,13 +143,27 @@ func (s *sandboxStart) forkOf(p core.Pane) {
 }
 
 type sandboxContainer struct {
-	id        string
-	engine    sandbox.Engine
-	worktree  string
-	locked    bool
-	pane      core.ID
-	gitCommon string
-	began     time.Time
+	id         string
+	engine     sandbox.Engine
+	worktree   string
+	locked     bool
+	pane       core.ID
+	gitCommon  string
+	began      time.Time
+	bentoPorts []int
+	volumes    []string
+}
+
+func mounted(engine, volume string) string { return engine + "\x00" + volume }
+
+func (a *App) mountedVolumes() map[string]bool {
+	out := map[string]bool{}
+	for _, c := range a.sbx.containers {
+		for _, v := range c.volumes {
+			out[v] = true
+		}
+	}
+	return out
 }
 
 func (a *App) scopeFor(sp core.Space, sb core.Sandbox) toolScope {
@@ -127,6 +172,17 @@ func (a *App) scopeFor(sp core.Space, sb core.Sandbox) toolScope {
 		return toolScope{rank: rank, sandboxed: sb.On(), others: sb.Worktrees}
 	}
 	return toolScope{space: sp.ID, rank: rank, sandboxed: sb.On(), others: sb.Worktrees}
+}
+
+func (a *App) mountedScope(sp core.Space, sb core.Sandbox, others []sandbox.OtherSpaceFiles) toolScope {
+	sc := a.scopeFor(sp, sb)
+	for _, o := range others {
+		if sc.mounted == nil {
+			sc.mounted = map[core.ID]bool{}
+		}
+		sc.mounted[o.Space] = true
+	}
+	return sc
 }
 
 func (a *App) otherFilesOf(sp core.Space) []sandbox.OtherSpaceFiles {
@@ -176,6 +232,13 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	}
 	sp, _ = a.State.Space(sp.ID)
 	sb := a.paneSandbox(sp, p)
+	if why := sandbox.NetworkRefused(sb); why != "" {
+		delete(a.sbx.starting, paneID)
+		err := errors.New(why)
+		a.apply(now, startFailed(paneID, err))
+		a.agentStartFailed(paneID, err)
+		return
+	}
 	if sb.Type != core.SandboxDocker && sb.Type != core.SandboxVM {
 		a.startSeatbelt(now, paneID, kind, resume)
 		return
@@ -210,10 +273,13 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	s := &sandboxStart{
 		kind: kind, paneID: paneID, gen: a.sbx.gen[paneID], sp: startSpace(sp), wt: wt, sb: sb,
 		worktree: expandHome(a.Files, wt.Path), startDir: dir, relDir: rel, sessionID: p.SessionID, resume: resume,
-		mustResume: resume && a.State.ConversationSaved(paneID),
+		mustResume: a.mustResume(paneID, resume),
 		settings:   a.startSettings(paneID), det: a.sbx.detection, detected: a.sbx.detected, fallback: a.sbx.fallback[paneID],
-		diskOK: a.sbx.diskOK[paneID], mainGit: p.MainGit, noTrack: a.State.Settings.AskNotToTrack,
+		diskOK: a.sbx.diskOK[paneID], vmAnswer: a.sbx.vmAnswer[paneID], noTrack: a.State.Settings.AskNotToTrack,
+		mounted: a.mountedVolumes(), engines: slices.Clone(a.State.Engines),
+		helperKept: a.helperKeepsContainer(paneID),
 	}
+	s.cols, s.rows = a.startSize(paneID)
 	s.forkOf(p)
 	s.actor, s.restart = a.startAskedBy(paneID)
 	if kind == sandbox.KindAgent && sb.Contains() {
@@ -223,10 +289,13 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		s.spaces, s.spaceAt = a.conversationSpaces(sp)
 	}
 	commandSandbox := s.sb
-	if p.AgentPick != "" && kind == sandbox.KindAgent {
-		commandSandbox.Agent = ""
+	if kind == sandbox.KindAgent {
+		commandSandbox = commandSandboxOf(p, s.sb)
 	}
-	s.command, s.commandFrom = core.SandboxAgentCommand(commandSandbox, cfg.Command)
+	s.command, s.commandFrom, s.provider = a.containedAgent(commandSandbox, cfg.Command)
+	if kind != sandbox.KindAgent && !s.provider.BuiltIn() {
+		s.command, _ = core.SandboxAgentCommand(commandSandbox, cfg.Command)
+	}
 	if kind == sandbox.KindAgent {
 		s.effort, s.effortFrom = paneEffort(p, cfg)
 		s.model = p.Model
@@ -237,15 +306,9 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	if (kind == sandbox.KindAgent || kind == sandbox.KindShell) && sb.Type.Containers() {
 		s.hook, s.hookOwn = true, a.ownToolsForHook()
 	}
-	s.provider = a.State.AgentTypeOf(cfg.Command)
-	if strings.TrimSpace(commandSandbox.Agent) != "" {
-		s.provider = a.State.AgentTypeOf(commandSandbox.Agent)
-	}
-	if s.provider == core.AgentCodex && core.AgentKindOf(s.command) != core.AgentCodex {
-		s.command = "codex"
-	}
 	delete(a.sbx.fallback, paneID)
 	delete(a.sbx.diskOK, paneID)
+	delete(a.sbx.vmAnswer, paneID)
 	a.traceStart(s)
 	if kind == sandbox.KindAgent && !resume {
 		a.giveBackTask(paneID, "start it again")
@@ -255,28 +318,36 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 	}
 	if a.hooks != nil {
 		host, _ := a.bentoInContainer(s.sb)
-		s.bootBase = "http://" + host + ":" + strconv.Itoa(a.hooks.Port())
+		port, macBase := a.hooks.Port(), a.hooks.Base()
 		tools := kind == sandbox.KindAgent && s.sb.Tools != core.ToolsOff &&
 			a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
 		tok := a.hooks.Issue(paneID, tools)
+		if rb, rp, ok := a.helperSandboxBase(); ok && a.helperTakes(kind, s.agentKind(), s.command, false, s.sb) && !a.startsInBento(paneID) {
+			port, macBase, s.kept = rp, rb, &tok
+		}
+		if s.kept != nil && kind == sandbox.KindShell {
+			kt := a.hooks.Grant(paneID, a.typedTools(s.sb))
+			s.kept = &kt
+		}
+		if r := a.helperRun.relayAddr(); r != "" {
+			s.relayPort = keptPort("http://" + r)
+		}
+		s.bootBase = "http://" + host + ":" + strconv.Itoa(port)
 		s.hookURL, s.toolsURL = tok.HookURL(s.bootBase), tok.ToolsURL(s.bootBase)
-		s.macHook = tok.HookURL(a.hooks.Base())
+		s.macHook = tok.HookURL(macBase)
 	}
 	if kind == sandbox.KindAgent {
 		s.mcp.in = a.mcpStartFor(paneID, sp, wt, s.agentKind(), s.startDir, true, s.sb.Home == core.HomeShared)
 		s.mcp.in.managed, s.mcp.in.base = false, s.hookURL
 	}
-	sc := a.scopeFor(sp, s.sb)
-	for _, o := range s.otherFiles {
-		if sc.mounted == nil {
-			sc.mounted = map[core.ID]bool{}
-		}
-		sc.mounted[o.Space] = true
-	}
-	a.setToolScope(paneID, sc)
 	if kind == sandbox.KindAgent {
-		s.key, s.account = a.handOverKey(paneID, s.agentKind(), sp, false, resume)
-		a.setTunnelRule(paneID, tunnelRuleOf(s.sb))
+		s.key, s.account = a.registerStart(paneID, sp, startRegs{kind: s.agentKind(), sb: s.sb, others: s.otherFiles, resume: resume})
+		if s.key.SignsInItself {
+			s.signIn, s.signedIn = a.State.SignInAt(s.account.ID, core.SignInSandboxes)
+			a.listSignInStep(now, paneID, s.account, s.agentKind())
+		}
+	} else {
+		a.setToolScope(paneID, a.mountedScope(sp, s.sb, s.otherFiles))
 	}
 	s.ctx = a.startContext(paneID)
 	s.steps, s.began = a.stepsFor(s), now
@@ -290,10 +361,18 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 var errNotBuilt = errors.New("this sandbox isn't available in this version of bento")
 
 func (a *App) runSandboxStart(s *sandboxStart) {
-	ctx := stepsOf(s.ctx, s.trace)
 	ps := core.PaneSandbox{Type: s.sb.Type, Phase: core.PhasePreparing, Steps: slices.Clone(s.steps), Began: s.began}
 	var mu sync.Mutex
-	update := func(f func(*core.PaneSandbox)) {
+	var update func(f func(*core.PaneSandbox))
+	var starts []perf.StartTrace
+	if st := a.perfStore(); st != nil {
+		starts = st.Starts()
+	}
+	s.board = newPlaceBoard(a.now, "", starts, a.usual(), func(step string, waits []core.StepWait) {
+		update(func(p *core.PaneSandbox) { putWaits(p.Steps, step, waits) })
+	})
+	ctx := withBoard(stepsOf(s.ctx, s.trace, s.board), s.board)
+	update = func(f func(*core.PaneSandbox)) {
 		mu.Lock()
 		before := ps.Progress
 		f(&ps)
@@ -308,6 +387,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		})
 	}
 	enter := func(name, detail string) {
+		s.board.enterPane(name)
 		update(func(p *core.PaneSandbox) {
 			enterStep(p, name, a.now())
 			for i := range p.Steps {
@@ -325,18 +405,32 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 			}
 		})
 	}
-	stopped := func() { stoppedFor("try again: its sandbox didn't start") }
+	stopped := func() {
+		a.post(func() {
+			if a.sbx.gen[s.paneID] == s.gen {
+				a.giveBackTask(s.paneID, a.tryAgainWaits(s.paneID))
+			}
+		})
+	}
 	fail := func(err error) {
 		problem := err.Error()
+		if out := errOutput(err); out != "" {
+			update(func(p *core.PaneSandbox) { p.Log = out })
+		}
+		var log string
+		update(func(p *core.PaneSandbox) { log = p.Log })
+		stop := a.stopOf(s, err, log)
 		update(func(p *core.PaneSandbox) {
-			p.Phase, p.Problem, p.Progress = core.PhaseBlocked, problem, ""
+			p.Phase, p.Problem, p.Progress, p.Stop = core.PhaseBlocked, problem, "", stop
 			endStep(p, a.now(), core.StepFailed)
 		})
 		a.diskFailure(s, vmEng, problem, update)
+		a.engineDiskFailure(s, problem+"\n"+log, update)
 		if s.sb.Type == core.SandboxVM && noSpace(problem) {
 			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.VmDiskFull++ })
 		}
 		a.sandboxFailed(s, err)
+		a.countStopped(s, stop, err)
 		s.trace.Finish(errorString(problem))
 		stopped()
 	}
@@ -352,11 +446,24 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	if err != nil {
 		var down engineDown
 		errors.As(err, &down)
+		if s.joinsEngineWait(down) {
+			a.post(func() { a.joinEngineWait(s, down) })
+			s.trace.Finish(errorString(down.problem))
+			return
+		}
 		update(func(p *core.PaneSandbox) {
 			p.Phase, p.Problem, p.Progress, p.EngineDown = core.PhaseBlocked, err.Error(), "", down.name
+			var need vmRestartNeeded
+			if errors.As(err, &need) {
+				p.VMRestart = &need.VMRestart
+			}
+			if out := errOutput(err); out != "" {
+				p.Log = out
+			}
 			endStep(p, a.now(), core.StepFailed)
 		})
 		a.sandboxFailed(s, err)
+		a.countStopped(s, nil, err)
 		if down.name != "" {
 			stoppedFor("start " + down.name)
 			return
@@ -366,6 +473,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	}
 	s.trace.SetEngine(engineName(info))
 	s.engineName = info.Name
+	s.board.setEngine(info.Name, starts)
 	if s.sb.Type == core.SandboxVM {
 		vmEng = eng
 		if !a.vmDiskGate(ctx, s, eng, update) {
@@ -398,30 +506,42 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		update(func(p *core.PaneSandbox) {
 			p.Phase, p.Progress, p.Pending = core.PhaseNeedsGrant, "", grantItems(pending)
 		})
-		a.post(func() { a.giveBackTask(s.paneID, "answer whether its commands run on your Mac") })
+		a.post(func() {
+			if a.sbx.gen[s.paneID] == s.gen {
+				a.giveBackTask(s.paneID, "answer whether its commands run on your Mac")
+			}
+		})
 		s.trace.Finish(errorString("waiting for a grant"))
 		return
 	}
 	enter(stepImage, imgRef)
 	done = s.step("Image")
 	a.freshArgs(ctx, s, build, update)
-	err = a.ensureImage(ctx, eng, imgRef, build, fingerprint, update)
+	there, err := a.ensureImageThere(ctx, eng, imgRef, build, fingerprint, update)
 	done(err)
+	if err == nil {
+		s.checked(a, imageWords(imgRef), imgRef, there)
+	}
 	if err != nil {
 		fail(err)
 		return
 	}
 	if tag, layer := packagesLayer(s.sb, imgRef); layer != nil {
-		update(func(p *core.PaneSandbox) {
-			for i := range p.Steps {
-				if p.Steps[i].Name == stepImage {
-					p.Steps[i].Detail = "the packages' layer: " + strings.Join(s.sb.Packages, ", ")
-				}
-			}
-		})
+		var named sync.Once
+		building := func(f func(*core.PaneSandbox)) {
+			named.Do(func() {
+				update(func(p *core.PaneSandbox) {
+					stepDetail(p, stepImage, "the space's packages: "+strings.Join(s.sb.Packages, ", "))
+				})
+			})
+			update(f)
+		}
 		done = s.step("Packages")
-		err = a.ensureImage(ctx, eng, tag, layer, "", update)
+		there, err := a.ensureImageThere(ctx, eng, tag, layer, "", building)
 		done(err)
+		if err == nil {
+			s.checked(a, "the space's packages", tag, there)
+		}
 		if err != nil {
 			fail(fmt.Errorf("%w%s", err, a.keptImage(s.sp.ID)))
 			return
@@ -429,6 +549,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		imgRef = tag
 	}
 	s.image = imgRef
+	update(func(p *core.PaneSandbox) { stepDetail(p, stepImage, "ready") })
 	done = s.step("Helper")
 	helper, err := a.ensureHelper(ctx, eng, info.Arch, imgRef, s.settings.InstallID)
 	done(err)
@@ -464,21 +585,18 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		done(nil)
 	}
 	var claudeDir, claudeVersion string
-	if s.kind == sandbox.KindAgent && s.agentKind() == core.AgentCodex {
-		update(func(p *core.PaneSandbox) { p.Progress = "Getting Codex for Linux" })
-		enter(stepCodex, "")
-		done = s.step(stepCodex)
-		claudeDir, claudeVersion, err = a.codexForSandbox(ctx, who, update)
-		done(err)
-		if err != nil {
-			fail(err)
-			return
+	if step := s.linuxProgram(); step != "" {
+		update(func(p *core.PaneSandbox) { p.Progress = "Getting " + step })
+		enter(step, "")
+		done = s.step(step)
+		switch step {
+		case stepCodex:
+			claudeDir, claudeVersion, err = a.codexForSandbox(ctx, who, update)
+		case stepOpencode:
+			claudeDir, claudeVersion, err = a.opencodeForSandbox(ctx, s, who, update)
+		default:
+			claudeDir, claudeVersion, err = a.claudeForSandbox(ctx, who, update)
 		}
-	} else if !s.sb.Image.OwnClaude {
-		update(func(p *core.PaneSandbox) { p.Progress = "Getting Claude Code for Linux" })
-		enter(stepClaude, "")
-		done = s.step("Claude Code for Linux")
-		claudeDir, claudeVersion, err = a.claudeForSandbox(ctx, who, update)
 		done(err)
 		if err != nil {
 			fail(err)
@@ -490,18 +608,30 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err)
 		return
 	}
+	if s.kind == sandbox.KindShell {
+		facts.CodexBinDir = a.codexHeld(ctx, who)
+	}
 	facts.ToolsVolume, facts.ToolsPaths, facts.ToolsEnv, facts.ToolsAt = toolsVolume, toolsPaths, toolsEnv, s.toolsAt
+	if s.key.SignsInItself && s.kind == sandbox.KindAgent {
+		if s.sessions, err = a.planSessions(s.account); err != nil {
+			fail(err)
+			return
+		}
+		facts.ClaudeSessions = s.sessions
+	}
 	for _, c := range facts.Conversations {
 		s.shared = append(s.shared, c.Path)
 	}
+	done = s.step(stepPlantedLinks)
 	removePlantedLinks(a.Files, s.shared)
-	var noGPU string
+	done(nil)
+	var noGPU, noSocket string
 	if s.sb.GPU() {
 		if facts.GPU, noGPU = a.startGPU(ctx, s, eng, info, imgRef, helper.volume); noGPU != "" {
 			noGPU = "GPU on, none found: " + noGPU
 		}
 	}
-	if s.agentKind() != core.AgentCodex && s.sb.Home == core.HomeShared && a.Sandbox.SharedConfig != "" {
+	if sandbox.ClaudeAgent(facts.Agent) && s.sb.Home == core.HomeShared && a.Sandbox.SharedConfig != "" {
 		done = s.step("Claude config")
 		facts.SharedConfig, err = a.sharedConfig(ctx, facts.ClaudeHome, a.macEngine(ctx, s, eng), imgRef)
 		done(err)
@@ -524,6 +654,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err)
 		return
 	}
+	s.boot = boot
 	payload, _ := json.Marshal(boot)
 	var fw *sandbox.Firewall
 	var created, img string
@@ -562,9 +693,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		fail(err)
 		return
 	}
-	held, ok := heldMainGit(s, g, plan, s.mainGit == core.MainGitRefused)
-	a.mainGit.set(s.paneID, held, ok)
-	if facts.MainCheckoutWrites && !g.Linked && s.sb.Git == core.GitCommit && g.MainCheckoutWhyNot() == "" {
+	if sandbox.MainCheckoutGitWritable(s.sb, facts) {
 		s.mainGitCommon = g.Common
 	}
 	if s.sb.Type == core.SandboxVM {
@@ -582,7 +711,7 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	engMu.Unlock()
 	if plan.Firewall != nil && !a.firewallReady() {
 		a.dropBoot(bootTok)
-		fail(errors.New("No local network isn't available in this version of bento: choose Open or Host"))
+		fail(errors.New(noLocalNetworkYet + " Choose Open or Host."))
 		return
 	}
 	enter(stepVolumes, caches.MountsWords(facts.Caches))
@@ -606,19 +735,23 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 	}
 	if s.sb.Docker == core.DockerSocket {
 		done = s.step("Docker socket group")
-		if gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID); err == nil && gid != "" {
+		gid, err := a.socketGID(ctx, eng, imgRef, helper.volume, s.settings.InstallID)
+		if gid != "" {
 			plan.GroupAdd = []string{gid}
 		}
-		done(nil)
+		noSocket = errorText(err)
+		done(err)
 	}
 	name := fmt.Sprintf("bento-%s-%s-%d", strings.ToLower(string(s.paneID)), s.kind, a.now().UnixMilli()%100000)
 	enter(stepContainer, "")
 	done = s.step("Container")
-	id, err := eng.Create(ctx, name, plan, sandbox.TermSize{Cols: 80, Rows: 24})
+	removeLeftOfPane(ctx, eng, s)
+	id, err := eng.Create(ctx, name, plan, s.termSize())
 	done(err)
 	if err != nil {
 		a.dropBoot(bootTok)
-		fail(analytics.WrapFailure(fmt.Errorf("Creating the container: %w", err), func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ContainerCreateFailed++ }))
+		created := failedThen("The sandbox's container wasn't created."+oswords.Say(docker.Hint(err)), sandboxSaidErr("docker", err))
+		fail(analytics.WrapFailure(created, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.ContainerCreateFailed++ }))
 		return
 	}
 	engMu.Lock()
@@ -642,17 +775,37 @@ func (a *App) runSandboxStart(s *sandboxStart) {
 		amber = append(amber, "Secret "+name+" didn't resolve")
 	}
 	amber = append(amber, svcProblems...)
+	if noSocket != "" {
+		amber = append(amber, noSocket)
+	}
 	a.noteGood(s.sp.ID, imgRef)
-	facts2 := chipFacts(s.sb, g, plan, s.mainGit == core.MainGitAllowed)
+	facts2 := chipFacts(s.sb, g, plan)
+	var env core.AgentEnv
+	if s.kind == sandbox.KindAgent {
+		env = containerEnv(envStart{sb: s.sb, git: g, worktree: s.worktree, macHome: facts.MacHome, gpu: s.sb.GPU() && noGPU == "", missing: missing}, plan, info.Arch)
+	}
 	mu.Lock()
 	steps := finishSteps(ps.Steps, a.now())
 	mu.Unlock()
 	a.post(func() {
-		a.finishSandboxStart(s, plan, id, eng, bootTok, locked, core.PaneSandbox{
-			Type: s.sb.Type, Phase: core.PhaseRunning, Facts: facts2, Amber: amber, Missing: missing,
-			Image: imgRef, ClaudeVersion: claudeVersion, Started: a.now(), Key: sandbox.Key(s.sb),
-			MemoryMB: int(plan.Memory >> 20), Steps: steps, Began: s.began,
-		})
+		finish := func() {
+			a.finishSandboxStart(s, plan, id, eng, bootTok, locked, core.PaneSandbox{
+				Type: s.sb.Type, Phase: core.PhaseRunning, Facts: facts2, Amber: amber, Missing: missing,
+				Image: imgRef, ClaudeVersion: claudeVersion, Started: a.now(), Key: sandbox.Key(s.sb),
+				MemoryMB: int(plan.Memory >> 20), Steps: steps, Began: s.began, Env: env, VMWithout: s.vmWithout,
+			})
+		}
+		if s.kind == sandbox.KindAgent && a.sbx.gen[s.paneID] == s.gen {
+			signedIn := func() {
+				a.reseedBoot(s, bootTok)
+				finish()
+			}
+			a.noteSandboxClaude(s.paneID, a.containerSignIn(s.sb.Type, eng, imgRef, who.User, claudeDir, s.settings.InstallID))
+			if !a.awaitSignIn(a.now(), s.paneID, s.account, s.agentKind(), signedIn, finish) {
+				return
+			}
+		}
+		finish()
 	})
 }
 
@@ -662,16 +815,11 @@ func (a *App) dropBoot(tok string) {
 	}
 }
 
-func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan, session bool) []string {
+func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan) []string {
 	var out []string
-	mainReadOnly := slices.Contains(p.Notes, sandbox.MainCheckoutReadOnly)
 	switch {
 	case g.None(), sb.Git == core.GitHidden:
 		out = append(out, "no git")
-	case mainReadOnly:
-		out = append(out, "git read-only in the main checkout")
-	case sb.Git == core.GitCommit && session && !g.Linked && sb.MainCheckout != core.MainCheckoutAllowed:
-		out = append(out, "git writes in the main checkout (allowed until you close this tab)")
 	case sb.Git == core.GitCommit:
 		out = append(out, "git: can commit")
 	default:
@@ -684,38 +832,64 @@ func chipFacts(sb core.Sandbox, g sandbox.GitFacts, p sandbox.Plan, session bool
 		out = append(out, "other worktrees: read and write")
 	}
 	out = append(out, sandbox.NetworkName(sb.Network)+" network")
-	for _, n := range p.Notes {
-		if n != sandbox.MainCheckoutReadOnly {
-			out = append(out, n)
-		}
-	}
+	out = append(out, p.Notes...)
 	return out
+}
+
+func (a *App) programFailed(now time.Time, s *sandboxStart, ps core.PaneSandbox, err error) {
+	stop := a.stopOf(s, err, "")
+	blocked := ps
+	blocked.Steps = slices.Clone(ps.Steps)
+	blocked.Phase, blocked.Problem, blocked.Progress, blocked.Stop = core.PhaseBlocked, err.Error(), "", stop
+	endStep(&blocked, now, core.StepFailed)
+	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: blocked})
+	a.sandboxFailed(s, err)
+	a.countStopped(s, stop, err)
+	a.giveBackTask(s.paneID, a.tryAgainWaits(s.paneID))
+}
+
+func (a *App) sandboxStartGated(s *sandboxStart) bool {
+	if s.kind != sandbox.KindAgent {
+		return false
+	}
+	why := cmp.Or(a.State.StartRefused(s.paneID), a.signInRefused(s.paneID))
+	if why == "" {
+		return false
+	}
+	a.abandonStart(s.paneID, why)
+	delete(a.sbx.starting, s.paneID)
+	a.unqueue(s.paneID)
+	return true
 }
 
 func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, eng sandbox.Engine, bootTok string, locked bool, ps core.PaneSandbox) {
 	now := a.now()
 	_, _, _, alive := a.State.Pane(s.paneID)
-	if !alive || a.sbx.gen[s.paneID] != s.gen || a.agentRunner() == nil {
+	gated := a.sandboxStartGated(s)
+	if !alive || a.sbx.gen[s.paneID] != s.gen || a.agentRunner() == nil || gated {
 		a.dropBoot(bootTok)
 		a.removeContainer(sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID})
 		s.trace.Finish(errorString("the pane closed or restarted before its sandbox was ready"))
 		return
 	}
+	a.ranAfterStop(s.paneID)
 	opts := a.sandboxTerminal(s, plan, id, eng)
 	a.awaitBoot(s)
-	t, run, err := a.startSandboxedTerminal(s, opts)
+	t, run, err := a.startSandboxedOrKept(s, opts)
 	if err != nil {
 		a.abandonStart(s.paneID, err.Error())
 		a.dropBoot(bootTok)
 		a.removeContainer(sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID})
-		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Error: err.Error(), At: now})
-		a.sandboxFailed(s, err)
+		a.apply(now, startFailedAt(s.paneID, err, now))
+		a.programFailed(now, s, ps, err)
 		return
 	}
 	sess := &session{term: t, run: run, agent: s.kind == sandbox.KindAgent, resume: s.resume, started: now, fallback: s.fallback, shared: s.shared}
 	sess.pasteMac, sess.pasteInside = a.pasteTargets(s)
 	a.sandboxedAgent(sess, s)
-	a.sessions[s.paneID] = sess
+	a.sessions.put(s.paneID, sess)
+	a.noteStarted(now, s.paneID)
+	opencode := s.kind == sandbox.KindAgent && s.agentKind() == core.AgentOpencode
 	delete(a.sbx.starting, s.paneID)
 	a.endStartContext(s.paneID)
 	if a.sbx.plans == nil {
@@ -727,52 +901,47 @@ func (a *App) finishSandboxStart(s *sandboxStart, plan sandbox.Plan, id string, 
 	if a.sbx.containers == nil {
 		a.sbx.containers = map[core.ID]sandboxContainer{}
 	}
-	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID, gitCommon: s.mainGitCommon, began: now}
+	var volumes []string
+	if s.sb.Type != core.SandboxVM {
+		for _, v := range plan.Volumes {
+			volumes = append(volumes, mounted(s.engineName, v.Name))
+		}
+	}
+	a.sbx.containers[s.paneID] = sandboxContainer{id: id, engine: eng, worktree: s.worktree, locked: locked, pane: s.paneID, gitCommon: s.mainGitCommon, began: now, volumes: volumes, bentoPorts: bentoPortsOf(keptPort(s.bootBase))}
+	a.watchSandboxSettings(s, id)
 	a.noteEngine(eng, s.engineName)
+	a.sweepFirstSight(eng)
+	if s.sb.Type == core.SandboxVM {
+		a.engineIsVM(eng.Endpoint(), s.sp.ID)
+	}
+	if s.sb.Type == core.SandboxDocker {
+		a.engineSeen(now, eng)
+	}
+	if s.kind != sandbox.KindAgent {
+		a.apply(now, core.EnginePaneBack{PaneID: s.paneID})
+	}
 	if s.kind == sandbox.KindAgent {
 		a.apply(now, core.SetPaneStart{PaneID: s.paneID, Dir: s.relDir, At: now})
 	}
 	a.apply(now, core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
+	if opencode {
+		a.attachBoxOpencode(s, sess, id, eng)
+	}
 	a.sandboxUp(s, now)
 	if s.kind == sandbox.KindAgent {
 		a.startStep(now, s.paneID, core.StepContainerStarting, "")
+		t := a.typicalTail(s.paneID, core.StepContainerStarting)
+		wait := core.StepWait{What: "Docker is starting the container", Who: "Docker", Since: now, Typical: t.usual, Forecast: t.forecast}
+		if slow := s.board.slowLine(); slow != "" {
+			wait.Slow, wait.Typical, wait.Forecast = slow, 0, 0
+		}
+		a.setTailWait(now, s.paneID, wait)
 	}
 	if s.concierge {
 		a.taskRan(s)
 		a.handOver(now, s.paneID, s.pending)
 	}
-	if len(plan.Ports) > 0 {
-		gen := s.gen
-		a.background(func() {
-			var st sandbox.ContainerState
-			for try := 0; try < 20; try++ {
-				time.Sleep(250 * time.Millisecond)
-				if st2, err := eng.Inspect(context.Background(), id); err == nil && st2.Running {
-					st = st2
-					break
-				}
-			}
-			a.post(func() {
-				if a.sbx.gen[s.paneID] != gen {
-					return
-				}
-				_, _, p, ok := a.State.Pane(s.paneID)
-				if !ok {
-					return
-				}
-				ps := p.Sandbox
-				ps.Ports = nil
-				for _, pm := range plan.Ports {
-					mp := core.MappedPort{Port: pm.Port, Name: pm.Name}
-					if host := st.Ports[pm.Port]; host > 0 {
-						mp.HostURL = "http://127.0.0.1:" + strconv.Itoa(host)
-					}
-					ps.Ports = append(ps.Ports, mp)
-				}
-				a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: ps})
-			})
-		})
-	}
+	a.forwardsSandboxUp(s.paneID)
 }
 
 type SandboxTerminal struct {
@@ -780,16 +949,17 @@ type SandboxTerminal struct {
 	Container string
 	Plan      sandbox.Plan
 	HookURL   string
+	Kept      bool
 }
 
 func (a *App) sandboxTerminal(s *sandboxStart, plan sandbox.Plan, id string, eng sandbox.Engine) term.Options {
-	t := SandboxTerminal{Endpoint: eng.Endpoint(), Container: id, Plan: plan, HookURL: s.macHook}
+	t := SandboxTerminal{Endpoint: eng.Endpoint(), Container: id, Plan: plan, HookURL: s.macHook, Kept: s.kept != nil}
 	if a.Sandbox.Terminal != nil {
 		return a.Sandbox.Terminal(t)
 	}
 	return term.Options{
 		Command: a.SelfBinary,
-		Args:    []string{"sandbox-attach", "--endpoint", t.Endpoint, "--container", id},
+		Args:    bridgeArgs(t, s.paneID),
 		Dir:     a.Files.TempDir(),
 		Env:     []string{"BENTO_PANE_ID=" + string(s.paneID)},
 	}
@@ -805,9 +975,62 @@ func (a *App) bentoInContainer(sb core.Sandbox) (host, socket string) {
 	return "host.docker.internal", ""
 }
 
-type engineDown struct{ name, problem string }
+type engineDown struct{ name, key, problem string }
 
 func (e engineDown) Error() string { return e.problem }
+
+func (s *sandboxStart) lastEngine() (core.EngineFact, bool) {
+	var found core.EngineFact
+	ok := false
+	for _, f := range s.engines {
+		if f.RemEnv != "" {
+			continue
+		}
+		switch {
+		case f.Key == s.settings.Engine && s.settings.Engine != "":
+			return f, true
+		case f.Down() && (!ok || !found.Down()):
+			found, ok = f, true
+		case !ok:
+			found, ok = f, true
+		}
+	}
+	return found, ok
+}
+
+func (s *sandboxStart) joinsEngineWait(down engineDown) bool {
+	if down.key == "" || s.kind != sandbox.KindAgent && s.kind != sandbox.KindShell {
+		return false
+	}
+	if s.resume {
+		return true
+	}
+	for _, f := range s.engines {
+		if f.Key == down.key && f.Down() {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) joinEngineWait(s *sandboxStart, down engineDown) {
+	if a.sbx.gen[s.paneID] != s.gen {
+		return
+	}
+	f, known := a.State.Engine(down.key)
+	name, app, _ := a.engineWords(down.key)
+	if known {
+		name, app = f.Name, f.App
+	}
+	at := time.Time{}
+	if known && f.Down() {
+		at = f.StoppedAt
+	}
+	a.apply(a.now(), core.SetPaneSandbox{PaneID: s.paneID, Sandbox: core.PaneSandbox{Type: s.sb.Type}})
+	a.abandonStart(s.paneID, down.problem)
+	a.endStart(a.now(), s.paneID)
+	a.apply(a.now(), core.EngineStopped{Key: down.key, Name: name, App: app, At: at, PaneIDs: []core.ID{s.paneID}})
+}
 
 func (a *App) sandboxEngine(ctx context.Context, s *sandboxStart) (sandbox.Engine, detect.Engine, error) {
 	if a.sbx.swept != nil {
@@ -834,9 +1057,12 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 	e, ok := det.Engine(s.settings.Engine)
 	if !ok {
 		if down, isDown := det.Down(); isDown {
-			return nil, detect.Engine{}, analytics.WrapFailure(engineDown{name: down.Name, problem: det.Problem()}, engineProblem(det))
+			return nil, detect.Engine{}, analytics.WrapFailure(engineDown{name: down.Name, key: down.Endpoint, problem: oswords.Say(det.Problem())}, engineProblem(det))
 		}
-		return nil, detect.Engine{}, analytics.NewFailure(det.Problem(), engineProblem(det))
+		if f, known := s.lastEngine(); known {
+			return nil, detect.Engine{}, analytics.WrapFailure(engineDown{name: f.Name, key: f.Key, problem: f.Name + " isn't running"}, engineProblem(det))
+		}
+		return nil, detect.Engine{}, analytics.NewFailure(oswords.Say(det.Problem()), engineProblem(det))
 	}
 	a.sbx.mu.Lock()
 	defer a.sbx.mu.Unlock()
@@ -846,7 +1072,7 @@ func (a *App) engineNow(ctx context.Context, s *sandboxStart) (sandbox.Engine, d
 	if c, ok := a.sbx.clients[e.Endpoint]; ok {
 		return c, e, nil
 	}
-	c, err := docker.Dial(e.Endpoint)
+	c, err := a.dialEngine(e.Endpoint, engineName(e))
 	if err != nil {
 		return nil, e, err
 	}
@@ -865,11 +1091,11 @@ func (a *App) sandboxImage(s *sandboxStart, main string) (ref string, build *san
 	}
 	rel, err := filepath.Rel(ctxDir, dockerfile)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", nil, "", fmt.Errorf("the Dockerfile %s isn't inside its build folder", s.sb.Image.Dockerfile)
+		return "", nil, "", saidErr{fmt.Errorf("The Dockerfile %s isn't inside its build folder.", s.sb.Image.Dockerfile)}
 	}
 	tarball, fp, err := contextTar(a.Files, ctxDir)
 	if err != nil {
-		return "", nil, "", err
+		return "", nil, "", buildFolderUnread(main, ctxDir, err)
 	}
 	tag := s.sb.Image.Tag
 	if tag == "" {
@@ -902,9 +1128,14 @@ func imageKey(fp string, build *sandbox.BuildRequest) string {
 }
 
 func (a *App) ensureImage(ctx context.Context, eng sandbox.Engine, ref string, build *sandbox.BuildRequest, fp string, update func(func(*core.PaneSandbox))) error {
+	_, err := a.ensureImageThere(ctx, eng, ref, build, fp, update)
+	return err
+}
+
+func (a *App) ensureImageThere(ctx context.Context, eng sandbox.Engine, ref string, build *sandbox.BuildRequest, fp string, update func(func(*core.PaneSandbox))) (bool, error) {
 	exists, err := eng.ImageExists(ctx, ref)
 	if err != nil {
-		return err
+		return false, failedThen("bento couldn't check "+imageWords(ref)+" in Docker.", sandboxSaidErr("docker", err))
 	}
 	fp = imageKey(fp, build)
 	if build != nil {
@@ -916,19 +1147,22 @@ func (a *App) ensureImage(ctx context.Context, eng sandbox.Engine, ref string, b
 		}
 	}
 	if exists {
-		return nil
+		return true, nil
 	}
 	if build == nil {
 		update(func(p *core.PaneSandbox) { p.Phase, p.Progress = core.PhaseBuilding, "Pulling "+ref })
-		_, err := once(&a.sbx.flight, "pull:"+ref, func() (struct{}, error) {
+		_, err := onceCtx(ctx, &a.sbx.flight, engineKey(eng, "pull:"+ref), func(ctx context.Context) (struct{}, error) {
 			return struct{}{}, eng.Pull(ctx, ref, "", nil)
 		})
-		return err
+		if err != nil {
+			return false, imageFailed{what: imageWords(ref), verb: "download", err: err}
+		}
+		return false, nil
 	}
-	_, err = once(&a.sbx.flight, "build:"+ref+":"+fp, func() (struct{}, error) {
+	_, err = onceCtx(ctx, &a.sbx.flight, engineKey(eng, "build:"+ref+":"+fp), func(ctx context.Context) (struct{}, error) {
 		return struct{}{}, a.buildImage(ctx, eng, ref, *build, update)
 	})
-	return err
+	return false, err
 }
 
 func (a *App) buildImage(ctx context.Context, eng sandbox.Engine, ref string, build sandbox.BuildRequest, update func(func(*core.PaneSandbox))) (err error) {
@@ -939,11 +1173,21 @@ func (a *App) buildImage(ctx context.Context, eng sandbox.Engine, ref string, bu
 		logMu.Lock()
 		text := strings.Join(log, "\n")
 		logMu.Unlock()
+		if err != nil {
+			var failed imageFailed
+			if errors.As(err, &failed) {
+				text = strings.TrimLeft(text+"\n"+ref+": "+failed.err.Error(), "\n")
+			}
+		}
 		a.noteBuild(ref, began, text, err)
 	}()
 	step := ""
+	board := boardIn(ctx)
 	update(func(p *core.PaneSandbox) { p.Phase, p.Progress = core.PhaseBuilding, "Building this space's image" })
 	err = eng.Build(ctx, build, func(line string) {
+		if done, total, ok := buildCount(line); ok {
+			board.buildAt(done, total)
+		}
 		logMu.Lock()
 		log = append(log, line)
 		if len(log) > 400 {
@@ -963,15 +1207,19 @@ func (a *App) buildImage(ctx context.Context, eng sandbox.Engine, ref string, bu
 		})
 	})
 	if err != nil {
-		return fmt.Errorf("building the image %s: %w", ref, err)
+		logMu.Lock()
+		text := strings.Join(log, "\n")
+		logMu.Unlock()
+		return imageFailed{what: imageWords(ref), verb: "build", log: text, err: err}
 	}
 	return nil
 }
 
 func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override string, helper helperPlace, owner string) (sandbox.Whoami, error) {
+	asking := "bento couldn't ask " + imageWords(ref) + " who runs in it."
 	cfg, err := eng.ImageConfig(ctx, ref)
 	if err != nil {
-		return sandbox.Whoami{}, imageUserFailed(err)
+		return sandbox.Whoami{}, imageUserFailed(failedThen(asking, sandboxSaidErr("docker", err)))
 	}
 	user := override
 	if user == "" {
@@ -1002,17 +1250,17 @@ func (a *App) imageUser(ctx context.Context, eng sandbox.Engine, ref, override s
 		code, out, err = ask()
 	}
 	if err != nil {
-		return sandbox.Whoami{}, imageUserFailed(fmt.Errorf("asking the image %s who runs in it: %w", ref, err))
+		return sandbox.Whoami{}, imageUserFailed(failedThen(asking, sandboxSaidErr("docker", err)))
 	}
 	if code != 0 {
-		err := fmt.Errorf("asking the image %s who runs in it: %s", ref, helperExit(code, out))
+		err := errors.New(asking + " " + helperExit(code, out))
 		if helperDied(code, out) {
 			return sandbox.Whoami{}, analytics.WrapFailure(err, func(u *reportpb.Usage) { u.Sandboxes.StartFailed.BentoHelperDied++ })
 		}
 		return sandbox.Whoami{}, imageUserFailed(err)
 	}
-	if err := json.Unmarshal([]byte(lastLine(out)), &w); err != nil {
-		return sandbox.Whoami{}, imageUserFailed(fmt.Errorf("asking the image %s who runs in it: %w", ref, err))
+	if err := json.Unmarshal([]byte(answerLine(out)), &w); err != nil {
+		return sandbox.Whoami{}, imageUserFailed(failedThen(asking, err))
 	}
 	if w.UID == 0 {
 		return sandbox.Whoami{}, imageUserFailed(sandbox.ErrRootImage)
@@ -1039,18 +1287,21 @@ func helperDied(code int, out string) bool {
 }
 
 func helperExit(code int, out string) string {
-	if strings.TrimSpace(out) != "" {
-		return fmt.Sprintf("exit %d: %s", code, lastLine(out))
+	if why := said.Why(out); why != "" {
+		return "bento's helper said: " + strings.TrimPrefix(why, "bento: ")
 	}
 	if helperDied(code, out) {
-		return fmt.Sprintf("bento's helper crashed (exit %d) before it printed anything", code)
+		return fmt.Sprintf("bento's helper crashed (exit %d) before it printed anything.", code)
 	}
-	return fmt.Sprintf("bento's helper ended with exit %d and printed nothing", code)
+	return fmt.Sprintf("bento's helper ended with exit %d and printed nothing.", code)
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
+func answerLine(out string) string {
+	lines := said.Lines(out)
+	if len(lines) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update func(func(*core.PaneSandbox))) (dir, version string, err error) {
@@ -1069,8 +1320,11 @@ func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update f
 		store.Dir = filepath.Join(a.sandboxCache(), "claude")
 	}
 	platform := claudebin.Platform(who.Arch, who.Musl)
+	dl := &downloadLine{board: boardIn(ctx), what: "This Mac is downloading Claude Code " + version + " for Linux"}
+	defer dl.close()
 	dir, err = once(&a.sbx.flight, "claude:"+version+":"+platform, func() (string, error) {
 		return store.Ensure(ctx, version, platform, func(done, total int64) {
+			dl.count(done, total)
 			if total > 0 {
 				update(func(p *core.PaneSandbox) {
 					p.Progress = fmt.Sprintf("Downloading Claude Code %s for Linux · %d%% of %s", version, done*100/total, megabytesText(total))
@@ -1081,7 +1335,13 @@ func (a *App) claudeForSandbox(ctx context.Context, who sandbox.Whoami, update f
 	return dir, version, err
 }
 
-func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who sandbox.Whoami, helper helperPlace, claudeDir string, info detect.Engine) (sandbox.Facts, error) {
+func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who sandbox.Whoami, helper helperPlace, claudeDir string, info detect.Engine) (f sandbox.Facts, err error) {
+	end := s.step(stepMacFacts)
+	defer func() { end(err); err = macNotReady(err) }()
+	next := func(name string) {
+		end(nil)
+		end = s.step(name)
+	}
 	macHome, _ := a.Files.UserHomeDir()
 	macEnv := a.Files.Getenv
 	claudeHome := a.Sandbox.ClaudeHome
@@ -1092,7 +1352,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		}
 	}
 	cache := a.sandboxCache()
-	f := sandbox.Facts{
+	f = sandbox.Facts{
 		Agent: s.agentKind(),
 		Kind:  s.kind, SpaceID: s.sp.ID, SpaceName: s.sp.Name, PaneID: s.paneID, InstallID: s.settings.InstallID,
 		Main: main, Worktree: s.worktree, StartDir: s.startDir, Git: g,
@@ -1100,29 +1360,40 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		DefaultImage: firstNonEmpty(s.image, image.Tag()), ImageUser: who.User, ImageHome: who.Home,
 		HelperVolume: helper.volume, CnfDir: cnfDir(s, helper), ClaudeBinDir: claudeDir,
 		EngineMemory: info.Memory, EngineCPUs: info.CPUs, MacEnv: macEnv,
-		ShellIntegration:   s.integ,
-		MainCheckoutWrites: s.sb.MainCheckout == core.MainCheckoutAllowed || s.mainGit == core.MainGitAllowed,
+		ShellIntegration: s.integ,
 	}
 	if s.kind != sandbox.KindAgent {
 		f.Agent = core.AgentClaude
 	}
-	if f.Agent == core.AgentCodex {
+	switch {
+	case f.Agent == core.AgentCodex:
 		f.CodexBinDir, f.ClaudeBinDir = claudeDir, ""
 		f.CodexState = a.codexState(s)
+	case f.Agent == core.AgentOpencode:
+		f.OpencodeBinDir, f.ClaudeBinDir = claudeDir, ""
+		f.OpencodeState = a.opencodeStateOf(s.sp.ID)
+		if err := a.Files.MkdirAll(f.OpencodeState, 0o700); err != nil {
+			return f, err
+		}
+	case !sandbox.ClaudeAgent(f.Agent):
+		f.ClaudeBinDir = ""
 	}
 	if a.hooks != nil {
 		f.ReceiverPort = a.hooks.Port()
+		if s.kept != nil {
+			f.ReceiverPort = keptPort(s.bootBase)
+		}
 		_, f.ReceiverSocket = a.bentoInContainer(s.sb)
 	}
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, s.worktree+"/") {
 		if err := a.Files.MkdirAll(hp, 0o755); err != nil {
-			return f, fmt.Errorf("making the hooks folder %s: %w", hp, err)
+			return f, fileFailed("bento couldn't make the worktree's hooks folder", err)
 		}
 	}
 	if !g.Linked {
 		tbd := filepath.Join(s.worktree, sandbox.SettingsDir)
 		if err := a.Files.MkdirAll(tbd, 0o755); err != nil {
-			return f, fmt.Errorf("making %s: %w", tbd, err)
+			return f, fileFailed("bento couldn't make the worktree's "+sandbox.SettingsDir+" folder", err)
 		}
 	}
 	if s.sb.Worktrees == core.WorktreesWrite {
@@ -1132,26 +1403,39 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			}
 			tbd := filepath.Join(o.Path, sandbox.SettingsDir)
 			if err := a.Files.MkdirAll(tbd, 0o755); err != nil {
-				return f, fmt.Errorf("making %s: %w", tbd, err)
+				return f, fileFailed("bento couldn't make the main checkout's "+sandbox.SettingsDir+" folder", err)
 			}
 		}
 	}
 	f.OtherSpaces, f.OtherSpacesMissing = presentOtherFiles(a.Files, s.otherFiles)
+	next(stepGitIdentity)
 	if a.Sandbox.Identity != nil {
 		f.UserName, f.UserEmail = a.Sandbox.Identity()
 	} else {
 		f.UserName, f.UserEmail = inspect.Identity(a.Files)
 	}
+	next(stepMCPPlan)
 	if s.mcp.in.pane != "" {
 		s.mcp.out = a.planMCP(s.mcp.in)
 	}
-	if f.Agent == core.AgentCodex {
+	next(stepAgentHome)
+	switch {
+	case f.Agent == core.AgentCodex:
 		var err error
+		back := a.beforeGivingSettings(s, filepath.Join(f.CodexState, codexBack.file), codexBack)
 		f.Home, err = codexConfig(a.Files, a.terminalCodexHome(), f.CodexState, s.sb.Home, s.mcp.out.swapped)
 		if err != nil {
 			return f, err
 		}
-	} else {
+		back()
+	case f.Agent == core.AgentOpencode:
+		var err error
+		f.Home, s.ocSettings, err = opencodeBoxSettings(a.Files, filepath.Dir(agent.OpencodeConfigFile(a.Files)), s.sb.Home)
+		if err != nil {
+			return f, err
+		}
+	case !sandbox.ClaudeAgent(f.Agent):
+	default:
 		if s.kind == sandbox.KindAgent && s.sb.Home != core.HomeNone {
 			var err error
 			if f.Conversations, err = a.conversationsOf(s, claudeHome); err != nil {
@@ -1161,6 +1445,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 		switch s.sb.Home {
 		case core.HomeLive:
 			f.Home = inspect.Home(a.Files, claudeHome)
+			f.Home = append(f.Home, a.statusLineMounts(s.sb, macHome, claudeHome)...)
 		case core.HomeShared:
 			f.Seed = inspect.Seed(a.Files, claudeHome)
 			snap := filepath.Join(a.paneCache(s.sb.Type, s.sp.ID, "claude-json"), string(s.paneID)+".json")
@@ -1174,6 +1459,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 			}
 		}
 	}
+	next(stepSandboxFolders)
 	if s.sb.Skills != core.SkillsOff {
 		f.Skills = skillsFolders(a.Files, f.Agent, claudeHome, a.terminalCodexHome(), macHome)
 	}
@@ -1192,6 +1478,7 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 	} else if !errors.Is(err, os.ErrExist) {
 		return f, err
 	}
+	next(stepCacheFacts)
 	found, _ := caches.Detect(a.Files, main)
 	choices := caches.Choices(s.sb.Caches, found)
 	modCache, private := "", ""
@@ -1215,13 +1502,8 @@ func (a *App) sandboxFacts(s *sandboxStart, g sandbox.GitFacts, main string, who
 }
 
 func (a *App) bentoEnv(s *sandboxStart, bootTok string) []string {
-	env := []string{
-		"BENTO_PANE_ID=" + string(s.paneID),
-		"BENTO_SESSION_ID=" + s.sessionID,
-		"BENTO_HOOK_URL=" + s.hookURL,
-		"BENTO_AGENT=" + s.agentKind().Name(),
-		"BENTO_HOOKS=http",
-	}
+	env := agentStartEnvOf(startEnvIn(s, sandbox.Facts{})).Bento
+	env = append(env, "BENTO_HOOK_URL="+s.hookURL, "BENTO_HOOKS=http")
 	if bootTok != "" {
 		env = append(env, "BENTO_BOOT_URL="+s.bootBase+"/boot/"+bootTok)
 	}
@@ -1245,7 +1527,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		v, st := a.resolver().Resolve(ctx, s.sp.ID, main, sec, approved, false)
 		if v.Empty() {
 			if sec.Required {
-				return b, nil, fmt.Errorf("the secret %s couldn't be resolved: %s", sec.Name, st.Err)
+				return b, nil, fmt.Errorf("The secret %s couldn't be read. %s", sec.Name, st.Err)
 			}
 			missing = append(missing, sec.Name)
 			continue
@@ -1271,7 +1553,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 			b.Env[k] = v
 		}
 	}
-	for _, kv := range core.NoTrackEnv(s.noTrack) {
+	for _, kv := range agentStartEnvOf(startEnvIn(s, f)).Own {
 		name, value, _ := strings.Cut(kv, "=")
 		b.Env[name] = value
 	}
@@ -1281,44 +1563,67 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 		if s.sb.Home == core.HomeLive {
 			b.Env["CODEX_HOME"] = filepath.Join(f.MacHome, ".codex")
 		}
-	} else {
+	} else if s.kind != sandbox.KindAgent || sandbox.ClaudeAgent(s.agentKind()) {
 		switch s.sb.Home {
 		case core.HomeLive:
 			b.Home.Mode = "live"
+			a.takeBackShared(ctx, containerBackWhere(s), claudeBack)
 			if settings, err := a.Files.ReadFile(filepath.Join(f.ClaudeHome, "settings.json")); err == nil {
-				b.Home.Settings = safeSettings(settings)
+				b.Home.Settings = string(a.withOffered(containerBackWhere(s), claudeBack, []byte(safeSettings(settings))))
+				a.gaveSettings(containerBackWhere(s), claudeBack, []byte(b.Home.Settings))
 			}
 			cj, _ := a.Files.ReadFile(filepath.Join(f.MacHome, ".claude.json"))
-			b.Home.ClaudeJSON = swappedKeys(claudeJSONKeys(cj, s.startDir), s.startDir, s.mcp.out.swapped)
+			b.Home.ClaudeJSON = swappedKeys(claudeJSONKeys(cj, s.startDir, s.sp.Path), s.startDir, s.mcp.out.swapped)
 		case core.HomeShared:
 			b.Home.Mode, b.Home.StripHooks = "shared", "bento hook"
 			cj, _ := a.Files.ReadFile(filepath.Join(f.MacHome, ".claude.json"))
-			b.Home.ClaudeJSON = swappedKeys(claudeJSONKeys(cj, s.startDir), s.startDir, s.mcp.out.swapped)
+			b.Home.ClaudeJSON = swappedKeys(claudeJSONKeys(cj, s.startDir, s.sp.Path), s.startDir, s.mcp.out.swapped)
 		default:
 			b.Home.Mode = "none"
 		}
+		if s.kind == sandbox.KindAgent && s.key.SignsInItself {
+			b.Home.ClaudeJSON = seedSignIn(b.Home.ClaudeJSON, s.signIn, s.signedIn)
+		}
 	}
-	if s.kind == sandbox.KindShell {
-		b.Files = append(b.Files, pluginBootFiles()...)
+	if s.kind == sandbox.KindAgent && !sandbox.ClaudeAgent(s.agentKind()) && s.agentKind() != core.AgentCodex {
+		inv := agent.Invocation{Kind: s.agentKind(), From: agent.Provenance{Command: s.commandFrom, Words: s.command, Sandbox: "its sandbox", Asked: s.mcp.out.asked}}
+		if s.agentKind() == core.AgentOpencode {
+			if err := a.opencodeBoot(s, &b); err != nil {
+				return b, nil, err
+			}
+			inv.Program, inv.Args = "opencode", []string{"serve"}
+			inv.From.Effort, inv.From.Model = s.effortFrom, s.model
+		} else {
+			argv, err := sandboxArgv(s.command)
+			if err != nil {
+				return b, nil, err
+			}
+			b.Agent = sandbox.BootAgent{Kind: sandbox.CommandAgent, Argv: argv}
+			inv.Program, inv.Own = argv[0], argv[1:]
+		}
+		inv.Secrets, inv.Transport = bootNames(s, b)
+		inv.Env = core.NoTrackEnv(s.noTrack)
+		lines := agent.Explain(inv)
+		a.post(func() { a.setPaneCommand(s.paneID, lines) })
+		return b, missing, nil
 	}
 	if s.kind == sandbox.KindAgent {
-		argv, err := sandboxArgv(s.command)
+		argv, err := agentArgv(s.command, s.agentKind(), s.model)
 		if err != nil {
 			return b, nil, err
 		}
-		if s.model != "" {
-			argv = append(argv[:1:1], agent.WithoutOwnModel(s.agentKind(), argv[1:])...)
-		}
-		flags := sandboxAgentFlags(s.key.Ask, s.mcp.out.ask, s.mcp.out.deny, s.mode, s.resume, s.toolsURL, s.mcp.out.servers, s.effort, s.model)
+		line := a.sandboxStatusLine(s.sp.Name, s.sb, f.MacHome, f.ClaudeHome)
+		flags := sandboxAgentFlags(s.key.Ask, s.mcp.out.ask, s.mcp.out.deny, s.mcp.out.repo, s.mode, s.resume, s.toolsURL, s.mcp.out.servers, s.effort, s.model, line)
 		if s.agentKind() == core.AgentCodex {
 			flags = agent.SandboxCodexFlags(s.key, s.hookURL, s.toolsURL, s.mcp.out.servers, s.effort, s.model, s.noTrack)
-		} else {
-			b.Files = append(b.Files, pluginBootFiles()...)
-			flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
 		}
 		b.Agent = sandbox.BootAgent{Kind: s.agentKind().Name(), Argv: argv, Flags: flags, SessionID: s.sessionID, Resume: s.resume, MustResume: s.mustResume, ForkFrom: s.forkFrom}
+		if s.agentKind() != core.AgentCodex && len(f.Conversations) > 0 {
+			b.Agent.FormerProjects = sandbox.FormerProjects(s.sb.Home)
+		}
 		if s.agentKind() == core.AgentCodex {
 			b.Agent.Controlled, b.Agent.Mode = true, s.mode
+			b.Agent.KeepControl = s.kept != nil
 			b.Agent.AskMCP, b.Agent.DenyMCP = s.mcp.out.ask, s.mcp.out.deny
 			b.Agent.ToolsURL = s.toolsURL
 			if s.toolsURL != "" {
@@ -1329,14 +1634,7 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 				a.hooks.SetMCPAliases(s.paneID, agent.CodexMCPAliases(b.Agent.MCPConfig, s.toolsURL))
 			}
 		}
-		secrets := agentSecrets(s.sp.Sandbox)
-		var transport []string
-		for _, name := range slices.Sorted(maps.Keys(b.Env)) {
-			if !slices.Contains(secrets, name) && !core.IsNoTrack(name) {
-				transport = append(transport, name)
-			}
-		}
-		secrets = slices.DeleteFunc(secrets, func(n string) bool { _, ok := b.Env[n]; return !ok })
+		secrets, transport := bootNames(s, b)
 		inv := sandboxInvocation(argv, flags, s.sessionID, s.resume, s.command, s.commandFrom, s.mcp.out.asked, secrets, transport)
 		inv.From.Effort, inv.From.Model = s.effortFrom, s.model
 		inv.Env = core.NoTrackEnv(s.noTrack)
@@ -1346,6 +1644,17 @@ func (a *App) sandboxBoot(ctx context.Context, s *sandboxStart, main string, f s
 	return b, missing, nil
 }
 
+func bootNames(s *sandboxStart, b sandbox.Boot) (secrets, transport []string) {
+	secrets = agentSecrets(s.sp.Sandbox)
+	for _, name := range slices.Sorted(maps.Keys(b.Env)) {
+		if !slices.Contains(secrets, name) && !core.IsNoTrack(name) {
+			transport = append(transport, name)
+		}
+	}
+	secrets = slices.DeleteFunc(secrets, func(n string) bool { _, ok := b.Env[n]; return !ok })
+	return secrets, transport
+}
+
 func sandboxArgv(command string) ([]string, error) {
 	if strings.TrimSpace(command) == "" {
 		return []string{"claude"}, nil
@@ -1353,8 +1662,8 @@ func sandboxArgv(command string) ([]string, error) {
 	return splitArgs(command)
 }
 
-func sandboxAgentFlags(askKey bool, ask, deny []string, mode string, resume bool, toolsURL string, servers map[string]any, effort, model string) []string {
-	flags := []string{"--settings", agent.SandboxSettings(sandbox.Helper, askKey, ask, deny)}
+func sandboxAgentFlags(askKey bool, ask, deny []string, repo mcp.Answers, mode string, resume bool, toolsURL string, servers map[string]any, effort, model string, line statusline.Line) []string {
+	flags := []string{"--settings", agent.SandboxSettings(sandbox.Helper, askKey, ask, deny, repo, line)}
 	if mode != "" && !resume {
 		flags = append(flags, "--permission-mode", mode)
 	}
@@ -1397,6 +1706,7 @@ func sandboxInvocation(argv, flags []string, sessionID string, resume bool, comm
 func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandboxStart, p sandbox.Plan, who sandbox.Whoami, helperVolume string, update func(func(*core.PaneSandbox))) error {
 	args := []string{"prepare", "--uid", strconv.Itoa(who.UID), "--gid", strconv.Itoa(who.GID)}
 	var mounts []sandbox.Mount
+	var copies []string
 	need := false
 	for _, v := range p.Volumes {
 		var labels map[string]string
@@ -1406,16 +1716,15 @@ func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandbox
 				labels[sandbox.LabelSpace] = string(s.sp.ID)
 			}
 		}
-		created, err := eng.EnsureVolume(ctx, v.Name, labels)
-		if err != nil {
-			return err
-		}
-		var target string
-		for _, m := range p.Mounts {
-			if m.Kind == sandbox.Volume && m.Source == v.Name {
-				target = m.Target
+		created := false
+		if s.sb.Type == core.SandboxVM || !s.mounted[mounted(s.engineName, v.Name)] {
+			update(func(ps *core.PaneSandbox) { ps.Progress = "Asking Docker for volume " + v.Name })
+			var err error
+			if created, err = eng.EnsureVolume(ctx, v.Name, labels); err != nil {
+				return failedThen("bento couldn't make this space's volumes.", sandboxSaidErr("docker", err))
 			}
 		}
+		target := volumeTarget(p.Mounts, v.Name)
 		if target == "" {
 			continue
 		}
@@ -1427,6 +1736,7 @@ func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandbox
 			src := "/opt/bento/copy/" + v.Name
 			mounts = append(mounts, sandbox.Mount{Kind: sandbox.Bind, Source: v.CopyFrom, Target: src, ReadOnly: true})
 			args = append(args, "--copy", src+":"+target)
+			copies = append(copies, v.Name)
 		}
 		if created {
 			need = true
@@ -1446,21 +1756,26 @@ func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandbox
 	if len(mounts) == 0 {
 		return nil
 	}
-	update(func(ps *core.PaneSandbox) { ps.Progress = "Preparing this space's volumes" })
 	mounts = append(mounts, sandbox.HelperMount(helperVolume))
 	run := func() (any, error) {
 		if a.volumesPrepared(key) && !need {
 			return nil, nil
 		}
+		update(func(ps *core.PaneSandbox) { ps.Progress = "Preparing this space's volumes" })
 		code, out, err := eng.RunOnce(ctx, sandbox.OneShot{
 			Image: p.Image, User: "0:0", Entrypoint: []string{sandbox.Helper}, Cmd: args, Mounts: mounts,
 			Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: s.settings.InstallID}, Network: "none",
 		})
+		if err != nil || code != 0 {
+			for _, v := range copies {
+				_ = eng.RemoveVolume(context.WithoutCancel(ctx), v)
+			}
+		}
 		if err != nil {
-			return nil, fmt.Errorf("preparing the volumes: %w", err)
+			return nil, failedThen("bento couldn't prepare this space's volumes.", sandboxSaidErr("docker", err))
 		}
 		if code != 0 {
-			return nil, fmt.Errorf("preparing the volumes: %s", helperExit(code, out))
+			return nil, errors.New("bento couldn't prepare this space's volumes. " + helperExit(code, out))
 		}
 		a.sbx.mu.Lock()
 		if a.sbx.prepared == nil {
@@ -1471,12 +1786,26 @@ func (a *App) prepareVolumes(ctx context.Context, eng sandbox.Engine, s *sandbox
 		return nil, nil
 	}
 	for {
+		if a.sbx.flight.busy("prepare\x00" + key) {
+			update(func(ps *core.PaneSandbox) {
+				ps.Progress = "Waiting for another " + s.sp.Name + " tab to prepare the same volumes"
+			})
+		}
 		_, err := a.sbx.flight.do("prepare\x00"+key, run)
 		if err != nil && errors.Is(err, context.Canceled) && ctx.Err() == nil {
 			continue
 		}
 		return err
 	}
+}
+
+func volumeTarget(mounts []sandbox.Mount, volume string) string {
+	for _, m := range mounts {
+		if m.Kind == sandbox.Volume && m.Source == volume && m.Target != sandbox.FormerConfig {
+			return m.Target
+		}
+	}
+	return ""
 }
 
 func (a *App) volumesPrepared(key string) bool {
@@ -1494,36 +1823,85 @@ func (a *App) socketGID(ctx context.Context, eng sandbox.Engine, img, helperVolu
 		},
 		Labels: map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner}, Network: "none",
 	})
-	if err != nil || code != 0 {
-		return "", fmt.Errorf("reading the socket's group: %v", err)
+	const reading = "bento couldn't read the group of Docker's socket, so docker in the sandbox may be refused."
+	if err != nil {
+		return "", failedThen(reading, sandboxSaidErr("docker", err))
 	}
-	return strings.TrimSpace(lastLine(out)), nil
+	if code != 0 {
+		return "", errors.New(reading + " " + helperExit(code, out))
+	}
+	return answerLine(out), nil
 }
 
 func (a *App) closeSandboxed(paneID core.ID) (removed func()) {
+	return a.closeSandboxedAfter(paneID, nil)
+}
+
+func (a *App) closeSandboxedAfter(paneID core.ID, first func()) (removed func()) {
+	says := a.closeSandboxedSays(paneID, first)
+	return func() { _ = says() }
+}
+
+func (a *App) closeSandboxedSays(paneID core.ID, first func()) (removed func() error) {
 	if c, ok := a.sbx.containers[paneID]; ok {
 		delete(a.sbx.containers, paneID)
-		return a.removeContainer(c)
+		a.endForwards(paneID)
+		return a.removeContainerSays(c, first)
 	}
-	return func() {}
+	return func() error { return nil }
 }
 
 func (a *App) removeContainer(c sandboxContainer) (removed func()) {
-	a.mainGit.set(c.pane, mainGitHold{}, false)
+	return a.removeContainerAfter(c, nil)
+}
+
+func (a *App) removeContainerAfter(c sandboxContainer, first func()) (removed func()) {
+	says := a.removeContainerSays(c, first)
+	return func() { _ = says() }
+}
+
+type errContainerStillRuns struct{ line string }
+
+func (e errContainerStillRuns) Error() string {
+	return e.line + ": " + remenv.ErrStillRuns.Error()
+}
+
+func (e errContainerStillRuns) Is(target error) bool { return target == remenv.ErrStillRuns }
+
+func (a *App) removeContainerSays(c sandboxContainer, first func()) (removed func() error) {
 	stillLocked := false
 	for _, o := range a.sbx.containers {
 		if o.worktree == c.worktree && o.locked {
 			stillLocked = true
 		}
 	}
+	if src, ok := a.back.sources[c.pane]; ok && src.container != "" && src.containerID == c.id {
+		src = src.withContainer(c)
+		then := first
+		first = func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			a.takeBackNow(ctx, c.pane, src)
+			cancel()
+			if then != nil {
+				then()
+			}
+		}
+		a.forgetSettings(c.pane)
+	}
 	stops := a.stopsOf(c.worktree)
 	stops.Add(1)
-	return a.backgroundDone(func() {
+	var said error
+	done := a.backgroundDone(func() {
 		defer stops.Done()
+		if first != nil {
+			first()
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = c.engine.Stop(ctx, c.id, 2*time.Second)
-		_ = c.engine.Remove(ctx, c.id)
+		if err := c.engine.Remove(ctx, c.id); err != nil {
+			said = errContainerStillRuns{line: remenv.Line(err.Error(), remenv.MaxDetail)}
+		}
 		removeSidecars(ctx, c)
 		if c.gitCommon != "" {
 			a.clearGitLock(c)
@@ -1532,6 +1910,10 @@ func (a *App) removeContainer(c sandboxContainer) (removed func()) {
 			a.unlockWorktree(c.worktree)
 		}
 	})
+	return func() error {
+		done()
+		return said
+	}
 }
 
 func removeSidecars(ctx context.Context, c sandboxContainer) {
@@ -1547,10 +1929,21 @@ func removeSidecars(ctx context.Context, c sandboxContainer) {
 	}
 }
 
-func (a *App) stopAllSandboxes() {
+func (a *App) stopAllSandboxes(q *Quitting) {
+	a.closeAllForwards()
 	var wg sync.WaitGroup
+	var going []sandboxContainer
 	for id, c := range a.sbx.containers {
 		delete(a.sbx.containers, id)
+		if a.helperKeepsContainer(id) {
+			continue
+		}
+		going = append(going, c)
+	}
+	if n := len(going); n > 0 {
+		q.phase("Docker is removing " + plural(n, "container", "containers"))
+	}
+	for _, c := range going {
 		wg.Add(1)
 		crash.Go("removing a container", func() {
 			defer wg.Done()
@@ -1570,10 +1963,13 @@ func (a *App) sweepSandboxes() {
 	if a.State.Sandboxing.InstallID == "" {
 		return
 	}
-	anySandbox := false
+	anySandbox, anyVM := false, false
 	for _, sp := range a.State.Spaces {
 		if sp.Sandbox.On() {
 			anySandbox = true
+		}
+		if vmWanted(sp) {
+			anyVM = true
 		}
 	}
 	if !anySandbox && a.Sandbox.Engine == nil {
@@ -1587,27 +1983,133 @@ func (a *App) sweepSandboxes() {
 		}
 	}
 	s := &sandboxStart{settings: a.State.Sandboxing}
+	keptPanes, keptDirs := a.keptSandboxes()
+	keep := func(c sandbox.Container) bool { return keptPanes[c.Labels[sandbox.LabelPane]] }
+	anyVM = anyVM && (a.Sandbox.VM != nil || a.Sandbox.Engine == nil)
 	swept := make(chan struct{})
 	a.sbx.swept = swept
 	a.background(func() {
 		defer close(swept)
 		for _, main := range mains {
-			a.unlockLeftovers(main)
+			a.unlockLeftovers(main, keptDirs)
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		eng, _, err := a.engineNow(ctx, s)
-		if err != nil {
-			return
+		if a.Sandbox.Engine == nil || anyVM && a.Sandbox.VM == nil {
+			s.det, s.detected = a.sandboxDetect()(ctx), true
 		}
-		list, err := eng.List(ctx, map[string]string{sandbox.LabelOwner: owner})
-		if err != nil {
-			return
+		var done []string
+		if eng, _, err := a.engineNow(ctx, s); err == nil && sweepEngine(eng, owner, keep) == nil {
+			done = append(done, eng.Endpoint())
 		}
-		for _, c := range list {
-			_ = eng.Remove(ctx, c.ID)
+		if anyVM {
+			done = append(done, a.sweepVMs(s.det, owner, keep)...)
 		}
+		a.post(func() { a.sweptEngines(done) })
 	})
+}
+
+func sweepEngine(eng sandbox.Engine, owner string, keep func(sandbox.Container) bool) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	list, err := eng.List(ctx, map[string]string{sandbox.LabelOwner: owner})
+	cancel()
+	if err != nil {
+		return err
+	}
+	for _, c := range list {
+		if keep(c) {
+			continue
+		}
+		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_ = eng.Remove(rctx, c.ID)
+		rcancel()
+	}
+	return nil
+}
+
+func (a *App) sweepVMs(det detect.Detection, owner string, keep func(sandbox.Container) bool) []string {
+	if !a.limaThere(det) {
+		return nil
+	}
+	l := a.lima(det)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	all, err := l.List(ctx)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	prefix := vm.Name(owner, "")
+	var done []string
+	for _, i := range all {
+		if !i.Running() || !strings.HasPrefix(i.Name, prefix) {
+			continue
+		}
+		dctx, dcancel := context.WithTimeout(context.Background(), 10*time.Second)
+		eng, _, err := a.vmDocker(dctx, l.Socket(i.Name))
+		dcancel()
+		if err == nil && sweepEngine(eng, owner, keep) == nil {
+			done = append(done, eng.Endpoint())
+		}
+	}
+	return done
+}
+
+func (a *App) sweptEngines(keys []string) {
+	if a.engines.swept == nil {
+		a.engines.swept = map[string]bool{}
+	}
+	for _, k := range keys {
+		a.engines.swept[k] = true
+	}
+}
+
+func (a *App) sweepFirstSight(eng sandbox.Engine) {
+	owner := a.State.Sandboxing.InstallID
+	if eng == nil || owner == "" || a.sbx.swept == nil {
+		return
+	}
+	if a.engines.swept == nil {
+		a.engines.swept = map[string]bool{}
+	}
+	if a.engines.swept[eng.Endpoint()] {
+		return
+	}
+	a.engines.swept[eng.Endpoint()] = true
+	known := map[string]bool{}
+	for i := range a.State.Spaces {
+		anyPane(a.State.Spaces[i], func(p core.Pane) bool { known[string(p.ID)] = true; return false })
+	}
+	for _, c := range a.State.ClosedSpaces {
+		anyPane(c.Space, func(p core.Pane) bool { known[string(p.ID)] = true; return false })
+	}
+	keptPanes, _ := a.keptSandboxes()
+	keep := func(c sandbox.Container) bool {
+		switch c.Labels[sandbox.LabelKind] {
+		case sandbox.KindAgent, sandbox.KindShell:
+		default:
+			return true
+		}
+		pane := c.Labels[sandbox.LabelPane]
+		return pane == "" || known[pane] || keptPanes[pane]
+	}
+	a.background(func() { _ = sweepEngine(eng, owner, keep) })
+}
+
+func removeLeftOfPane(ctx context.Context, eng sandbox.Engine, s *sandboxStart) {
+	if s.helperKept || s.settings.InstallID == "" || s.paneID == "" {
+		return
+	}
+	lctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	list, err := eng.List(lctx, map[string]string{sandbox.LabelOwner: s.settings.InstallID, sandbox.LabelPane: string(s.paneID), sandbox.LabelKind: s.kind})
+	cancel()
+	if err != nil {
+		return
+	}
+	for _, c := range list {
+		rctx, rcancel := context.WithTimeout(ctx, 10*time.Second)
+		_ = eng.Remove(rctx, c.ID)
+		rcancel()
+	}
 }
 
 func (a *App) firewallReady() bool { return a.Sandbox.NoFirewall == false && firewallBuilt }
@@ -1620,13 +2122,13 @@ func (a *App) unlockWorktree(dir string) {
 	_ = a.gitAt(dir).Unlock(context.Background(), dir)
 }
 
-func (a *App) unlockLeftovers(main string) {
+func (a *App) unlockLeftovers(main string, kept map[string]bool) {
 	list, err := a.gitAt(main).List(context.Background())
 	if err != nil {
 		return
 	}
 	for _, w := range list {
-		if w.Locked == lockReason && w.Path != "" {
+		if w.Locked == lockReason && w.Path != "" && !kept[w.Path] {
 			a.unlockWorktree(w.Path)
 		}
 	}
@@ -1673,4 +2175,11 @@ func presentOtherFiles(fs files.FS, others []sandbox.OtherSpaceFiles) (have []sa
 		}
 	}
 	return have, missing
+}
+
+func bentoPortsOf(port int) []int {
+	if port <= 0 {
+		return nil
+	}
+	return []int{port}
 }

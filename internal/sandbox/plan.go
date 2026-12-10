@@ -15,18 +15,23 @@ import (
 )
 
 const (
-	ToolsDir    = "/opt/bento/tools"
-	HelperDir   = "/opt/bento/bin"
-	Helper      = HelperDir + "/bento-agent"
-	ClaudeDir   = "/opt/bento/claude"
-	CodexDir    = "/opt/bento/codex"
-	PasteDir    = "/opt/bento/paste"
-	CacheRoot   = "/opt/bento/cache"
-	GoMacDir    = "/opt/bento/gomac"
-	MacReadRoot = "/opt/bento/mac"
-	ShellDir    = "/opt/bento/shell"
-	ReceiverDir = "/opt/bento/receiver"
-	SocketPath  = "/var/run/docker.sock"
+	ToolsDir          = "/opt/bento/tools"
+	HelperDir         = "/opt/bento/bin"
+	Helper            = HelperDir + "/bento-agent"
+	ClaudeDir         = "/opt/bento/claude"
+	CodexDir          = "/opt/bento/codex"
+	OpencodeDir       = "/opt/bento/opencode"
+	OpencodeData      = "/opt/bento/opencode-data"
+	OpencodeSettings  = "/opt/bento/opencode-settings"
+	PasteDir          = "/opt/bento/paste"
+	CacheRoot         = "/opt/bento/cache"
+	GoMacDir          = "/opt/bento/gomac"
+	MacReadRoot       = "/opt/bento/mac"
+	ShellDir          = "/opt/bento/shell"
+	FormerConfig      = "/opt/bento/former-config"
+	ReceiverDir       = "/opt/bento/receiver"
+	ClaudeSessionsDir = "/opt/bento/claude-sessions"
+	SocketPath        = "/var/run/docker.sock"
 )
 
 const (
@@ -44,6 +49,7 @@ const (
 	KindFirewall = "firewall"
 	KindVerify   = "verify"
 	KindMeasure  = "measure"
+	KindSignIn   = "sign-in"
 )
 
 type MountKind string
@@ -68,12 +74,6 @@ type VolumeSpec struct {
 	Owned    bool
 	CopyFrom string
 	Shared   bool
-}
-
-type PortMap struct {
-	Port     int
-	Name     string
-	HostPort int
 }
 
 type ImageBuild struct {
@@ -122,7 +122,6 @@ type Plan struct {
 	Prepare    []Prepared
 	Secrets    []SecretSlot
 	Network    core.NetworkMode
-	Ports      []PortMap
 	ExtraHosts []string
 	Firewall   *Firewall
 	Labels     map[string]string
@@ -211,6 +210,7 @@ type Facts struct {
 	MacHome             string
 	ClaudeHome          string
 	CodexState          string
+	OpencodeState       string
 	Home                []HomeEntry
 	Seed                []HomeEntry
 	Conversations       []ConversationFolder
@@ -224,8 +224,10 @@ type Facts struct {
 	CnfDir              string
 	ClaudeBinDir        string
 	CodexBinDir         string
+	OpencodeBinDir      string
 	PasteDir            string
 	EmptyFile           string
+	ClaudeSessions      string
 	ShellIntegration    string
 	Caches              []CacheMount
 	SocketGID           string
@@ -243,7 +245,6 @@ type Facts struct {
 	ToolsAt             map[string]string
 	OtherSpaces         []OtherSpaceFiles
 	OtherSpacesMissing  []string
-	MainCheckoutWrites  bool
 }
 
 type CacheMount struct {
@@ -260,13 +261,13 @@ type CacheMount struct {
 }
 
 var (
-	ErrNoNetwork = errors.New("choose a network for this space first (Space Settings › Sandbox)")
-	ErrRootImage = errors.New("the image runs as root, and Claude Code won't skip permissions as root: set a user under Image, or add USER to the Dockerfile")
+	ErrNoNetwork = errors.New("Choose a network for this space first (Space Settings › Sandbox).")
+	ErrRootImage = errors.New("The image runs as root, and Claude Code won't skip permissions as root. Set a user under Image, or add USER to the Dockerfile.")
 )
 
 func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	if !sb.Type.Containers() {
-		return Plan{}, fmt.Errorf("%s has no Docker plan", sb.Type.Name())
+		return Plan{}, fmt.Errorf("%s has no Docker plan.", sb.Type.Name())
 	}
 	if sb.Network == core.NetUnset {
 		return Plan{}, ErrNoNetwork
@@ -336,10 +337,20 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 		p.Mounts = append(p.Mounts, CnfMount(f.CnfDir))
 	}
 	p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.PasteDir, Target: PasteDir, ReadOnly: true, Why: "the image you pasted last"})
-	if f.Agent == core.AgentCodex {
+	switch {
+	case f.Agent == core.AgentCodex:
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac"})
-	} else if f.Agent != core.AgentCodex && !sb.Image.OwnClaude {
+	case f.Agent == core.AgentOpencode:
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeBinDir, Target: OpencodeDir, ReadOnly: true, Why: "OpenCode, the version on your Mac"})
+	case !ClaudeAgent(f.Agent):
+	case !sb.Image.OwnClaude:
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeBinDir, Target: ClaudeDir, ReadOnly: true, Why: "Claude Code, the version on your Mac"})
+	}
+	if kind == KindShell && f.CodexBinDir != "" {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.CodexBinDir, Target: CodexDir, ReadOnly: true, Why: "Codex, the version on your Mac"})
+	}
+	if f.ClaudeSessions != "" {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeSessions, Target: ClaudeSessionsDir, Why: "your Claude plan's sign-in for sandboxes on this Mac"})
 	}
 	if f.ToolsVolume != "" {
 		p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: f.ToolsVolume, Target: ToolsDir, ReadOnly: true, Why: "the space's tools, from the store every space shares"})
@@ -379,13 +390,6 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 				"BENTO_RECEIVER_SOCKET="+path.Join(ReceiverDir, filepath.Base(f.ReceiverSocket)),
 				"BENTO_RECEIVER_PORT="+strconv.Itoa(f.ReceiverPort))
 		}
-		for _, port := range sb.Ports {
-			pm := PortMap{Port: port.Port, Name: port.Name}
-			if port.Keep {
-				pm.HostPort = port.Port
-			}
-			p.Ports = append(p.Ports, pm)
-		}
 	}
 	if sb.Network == core.NetNoLocal {
 		fw := &Firewall{BentoPort: f.ReceiverPort}
@@ -407,7 +411,7 @@ func Build(sb core.Sandbox, f Facts) (Plan, error) {
 	sort.SliceStable(p.Mounts, func(i, j int) bool { return depth(p.Mounts[i].Target) < depth(p.Mounts[j].Target) })
 	for _, m := range p.Mounts {
 		if m.Kind != Tmpfs && m.Source == "" {
-			return Plan{}, fmt.Errorf("nothing to mount at %s (%s)", m.Target, m.Why)
+			return Plan{}, fmt.Errorf("bento has nothing to mount at %s (%s).", m.Target, m.Why)
 		}
 	}
 	return p, nil
@@ -420,6 +424,9 @@ func Limits(l core.SandboxLimits, engineMemory int64, engineCPUs int) (memory, n
 	}
 	if memory == 0 {
 		memory = DefaultMemory(engineMemory)
+	}
+	if engineMemory > 0 && memory > engineMemory {
+		memory = engineMemory
 	}
 	nanoCPUs = int64(l.CPUs * 1e9)
 	if l.CPUsPct > 0 {
@@ -459,14 +466,15 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 		return
 	}
 	level := sb.Git
-	if level == core.GitCommit && !g.Linked {
-		switch why := g.MainCheckoutWhyNot(); {
-		case why != "":
-			level = core.GitReadOnly
+	fromWorktree := false
+	if ReachesMainCheckout(sb, g) {
+		if why := g.MainCheckoutWhyNot(); why != "" {
 			p.Notes = append(p.Notes, "git is read-only in the main checkout: "+why+".")
-		case !f.MainCheckoutWrites:
-			level = core.GitReadOnly
-			p.Notes = append(p.Notes, MainCheckoutReadOnly)
+			if !g.Linked {
+				level = core.GitReadOnly
+			}
+		} else {
+			fromWorktree = g.Linked
 		}
 	}
 	switch level {
@@ -490,6 +498,14 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 			p.mainCheckoutGit(g)
 			break
 		}
+		if fromWorktree {
+			p.mainCheckoutGit(g)
+			p.Mounts = append(p.Mounts,
+				Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "the worktree's pointer to its git folder"},
+				Mount{Kind: Bind, Source: g.Admin, Target: g.Admin, Why: "this worktree's index and HEAD"})
+			p.adminPins(g)
+			break
+		}
 		p.Mounts = append(p.Mounts,
 			Mount{Kind: Bind, Source: g.DotGit, Target: g.DotGit, ReadOnly: true, Why: "the worktree's pointer to its git folder"},
 			Mount{Kind: Bind, Source: g.Common, Target: g.Common, ReadOnly: true, Why: "git, read-only but for what a commit writes"},
@@ -497,12 +513,8 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 			Mount{Kind: Bind, Source: g.Common + "/refs", Target: g.Common + "/refs", Why: "commits move branches"},
 			Mount{Kind: Bind, Source: g.Common + "/logs", Target: g.Common + "/logs", Why: "reflogs"},
 			Mount{Kind: Bind, Source: g.Admin, Target: g.Admin, Why: "this worktree's index and HEAD"},
-			Mount{Kind: Bind, Source: g.Admin + "/commondir", Target: g.Admin + "/commondir", ReadOnly: true, Why: "pinned: where git finds the repository"},
-			Mount{Kind: Bind, Source: g.Admin + "/gitdir", Target: g.Admin + "/gitdir", ReadOnly: true, Why: "pinned: where the worktree is"},
 		)
-		if g.WorktreeConfig {
-			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: g.Admin + "/config.worktree", Target: g.Admin + "/config.worktree", ReadOnly: true, Why: "pinned: this worktree's config"})
-		}
+		p.adminPins(g)
 	}
 	if hp := g.HooksPath; hp != "" && strings.HasPrefix(hp, w+"/") {
 		rel := strings.TrimPrefix(hp, w+"/")
@@ -515,7 +527,23 @@ func (p *Plan) worktree(sb core.Sandbox, f Facts) {
 	}
 }
 
-const MainCheckoutReadOnly = "git is read-only in the main checkout until you allow it: bento asks when the agent's git would write there."
+func (p *Plan) adminPins(g GitFacts) {
+	p.Mounts = append(p.Mounts,
+		Mount{Kind: Bind, Source: g.Admin + "/commondir", Target: g.Admin + "/commondir", ReadOnly: true, Why: "pinned: where git finds the repository"},
+		Mount{Kind: Bind, Source: g.Admin + "/gitdir", Target: g.Admin + "/gitdir", ReadOnly: true, Why: "pinned: where the worktree is"},
+	)
+	if g.WorktreeConfig {
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: g.Admin + "/config.worktree", Target: g.Admin + "/config.worktree", ReadOnly: true, Why: "pinned: this worktree's config"})
+	}
+}
+
+func ReachesMainCheckout(sb core.Sandbox, g GitFacts) bool {
+	return sb.Git == core.GitCommit && !g.None() && (!g.Linked || sb.Worktrees == core.WorktreesWrite)
+}
+
+func MainCheckoutGitWritable(sb core.Sandbox, f Facts) bool {
+	return ReachesMainCheckout(sb, f.Git) && f.Git.MainCheckoutWhyNot() == ""
+}
 
 func (p *Plan) mainCheckoutGit(g GitFacts) {
 	if g.separate() {
@@ -607,6 +635,18 @@ func (p *Plan) pin() {
 }
 
 func (p *Plan) home(sb core.Sandbox, f Facts) string {
+	if f.Agent == core.AgentOpencode {
+		p.homeVolume(f)
+		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.OpencodeState, Target: OpencodeData, Why: "OpenCode's conversations, the space's, on your Mac"})
+		for _, e := range f.Home {
+			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: OpencodeSettings + "/" + e.Name, ReadOnly: true, Why: "your OpenCode " + e.Name + ", live"})
+		}
+		return ""
+	}
+	if !ClaudeAgent(f.Agent) && f.Agent != core.AgentCodex {
+		p.homeVolume(f)
+		return ""
+	}
 	if f.Agent == core.AgentCodex {
 		home := volumeName(f.InstallID, f.SpaceID, "home", "")
 		p.volume(VolumeSpec{Name: home, Owned: true})
@@ -623,16 +663,18 @@ func (p *Plan) home(sb core.Sandbox, f Facts) string {
 		home := volumeName(f.InstallID, f.SpaceID, "home", "")
 		p.volume(VolumeSpec{Name: home, Owned: true})
 		p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: home, Target: p.Home, Why: "the agent's home, per space"})
-		claude := p.Home + "/.claude"
+		claude := ClaudeConfigIn(p.Home)
 		p.Prepare = append(p.Prepare, Prepared{Path: claude}, Prepared{Path: claude + "/projects"})
 		for _, e := range f.Home {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: e.Source, Target: claude + "/" + e.Name, ReadOnly: true, Why: "your " + e.Name + ", live"})
 		}
-		p.conversations(claude, f)
+		p.conversations(claude, f, Mount{Kind: Volume, Source: home})
 		return claude
 	case core.HomeShared:
-		claude := p.Home + "/.claude"
+		claude := ClaudeConfigIn(p.Home)
+		config := Mount{Kind: Volume, Source: "claude_config"}
 		if f.SharedConfig != "" {
+			config = Mount{Kind: Bind, Source: f.SharedConfig}
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.SharedConfig, Target: claude, Why: "the shared Claude Code config, on your Mac"})
 		} else {
 			p.volume(VolumeSpec{Name: "claude_config"})
@@ -647,7 +689,7 @@ func (p *Plan) home(sb core.Sandbox, f Facts) string {
 		if f.ClaudeJSON != "" {
 			p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: f.ClaudeJSON, Target: p.Home + "/.claude.json.host", ReadOnly: true, Why: "a snapshot of your ~/.claude.json"})
 		}
-		p.conversations(claude, f)
+		p.conversations(claude, f, config)
 	case core.HomeNone:
 		home := volumeName(f.InstallID, f.SpaceID, "home", "")
 		p.volume(VolumeSpec{Name: home, Owned: true})
@@ -656,15 +698,53 @@ func (p *Plan) home(sb core.Sandbox, f Facts) string {
 	return ""
 }
 
-func (p *Plan) conversations(claude string, f Facts) {
+func ClaudeConfigIn(home string) string { return home + "/.claude" }
+
+func (p *Plan) homeVolume(f Facts) {
+	home := volumeName(f.InstallID, f.SpaceID, "home", "")
+	p.volume(VolumeSpec{Name: home, Owned: true})
+	p.Mounts = append(p.Mounts, Mount{Kind: Volume, Source: home, Target: p.Home, Why: "the agent's home, per space"})
+}
+
+func ClaudeAgent(k core.AgentKind) bool { return k == "" || k == core.AgentClaude }
+
+func ProgramDir(k core.AgentKind) string {
+	switch {
+	case k == core.AgentCodex:
+		return CodexDir
+	case k == core.AgentOpencode:
+		return OpencodeDir
+	case ClaudeAgent(k):
+		return ClaudeDir
+	}
+	return ""
+}
+
+func (p *Plan) conversations(claude string, f Facts, former Mount) {
+	if len(f.Conversations) == 0 {
+		return
+	}
+	p.Mounts = append(p.Mounts, Mount{Kind: Tmpfs, Target: claude + "/projects", Why: "the container's own folder of conversations, under the Mac's"})
+	former.Target, former.Why = FormerConfig, "the space's shared folder of conversations from before, to join into the Mac's"
+	p.Mounts = append(p.Mounts, former)
 	for _, c := range f.Conversations {
 		p.Mounts = append(p.Mounts, Mount{Kind: Bind, Source: c.Path, Target: claude + "/projects/" + c.Name,
 			Why: ConversationsWhy(c.Of, f.SpaceName), Spare: c.Of == OfAWorktree || c.Of == OfARemovedWorktree})
 	}
 }
 
+func FormerProjects(home core.HomeMode) string {
+	switch home {
+	case core.HomeLive:
+		return FormerConfig + "/.claude/projects"
+	case core.HomeShared:
+		return FormerConfig + "/projects"
+	}
+	return ""
+}
+
 func (p *Plan) skills(sb core.Sandbox, f Facts) {
-	claude := f.Agent != core.AgentCodex
+	claude := ClaudeAgent(f.Agent)
 	if sb.Skills == core.SkillsOff {
 		if claude && sb.Home == core.HomeShared {
 			p.Mounts = append(p.Mounts, Mount{Kind: Tmpfs, Target: p.Home + "/.claude/skills", ReadOnly: true, Why: "skills from your home folder off: the copy's hidden"})
@@ -769,9 +849,8 @@ func copyFrom(c CacheMount) string {
 	return ""
 }
 
-func (p *Plan) env(sb core.Sandbox, f Facts) {
+func ContainerEnv(sb core.Sandbox, f Facts) []string {
 	env := []string{
-		"HOME=" + p.Home,
 		"TERM=xterm-256color",
 		"COLORTERM=truecolor",
 		"LANG=C.UTF-8",
@@ -816,6 +895,11 @@ func (p *Plan) env(sb core.Sandbox, f Facts) {
 		}
 		env = append(env, e.Name+"="+ExpandTools(v, f.ToolsAt))
 	}
+	return env
+}
+
+func (p *Plan) env(sb core.Sandbox, f Facts) {
+	env := append([]string{"HOME=" + p.Home}, ContainerEnv(sb, f)...)
 	if len(f.ToolsPaths) > 0 {
 		env = append(env, "BENTO_TOOLS_PATH="+strings.Join(f.ToolsPaths, ":"))
 		env = append(env, f.ToolsEnv...)
@@ -918,3 +1002,5 @@ func lastNamed(env []string, name string) int {
 	}
 	return -1
 }
+
+var PlantedNames = []string{"commondir"}

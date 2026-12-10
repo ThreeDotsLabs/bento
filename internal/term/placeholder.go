@@ -8,20 +8,32 @@ func (s *Session) Size() (cols, rows int) {
 	return s.cols, s.rows
 }
 
-func (s *Session) Screen() Screen {
+func (s *Session) PixelSize() (w, h int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cols * s.cellW, s.rows * s.cellH
+}
+
+func (s *Session) Screen() Screen { return s.screen(0) }
+
+const KeptScrollback = 2000
+
+func (s *Session) KeptScreen() Screen { return s.screen(KeptScrollback) }
+
+func (s *Session) screen(above int) Screen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.emu.ScrollToBottom()
-	above, _ := s.emu.Scrollback()
+	scrolled, _ := s.emu.Scrollback()
 	text := strings.ReplaceAll(s.emu.Text(true), "\r\n", "\n")
 	lines := strings.Split(text, "\n")
-	if above < len(lines) {
-		lines = lines[above:]
-	} else {
+	if from := scrolled - above; from > 0 && from < len(lines) {
+		lines = lines[from:]
+	} else if from >= len(lines) {
 		lines = nil
 	}
-	if len(lines) > s.rows && s.rows > 0 {
-		lines = lines[len(lines)-s.rows:]
+	if keep := s.rows + min(above, scrolled); len(lines) > keep && s.rows > 0 {
+		lines = lines[len(lines)-keep:]
 	}
 	return Screen{Cols: s.cols, Rows: s.rows, VT: []byte("\x1b[0m" + strings.Join(lines, "\r\n"))}
 }

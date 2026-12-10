@@ -33,7 +33,9 @@ var pageOpened = map[uiview.SettingsPage]func(*reportpb.Usage){
 	uiview.PageAgents:        func(c *reportpb.Usage) { c.Settings.PageOpened.Agents++ },
 }
 
-var pagesNotCounted = map[uiview.SettingsPage]string{}
+var pagesNotCounted = map[uiview.SettingsPage]string{
+	uiview.PageRemEnvs: "a Beta's page: remote environments are counted by Setup and their moves, decisions 15",
+}
 
 func (u *SettingsView) countPage(p uiview.SettingsPage) {
 	s := &u.Settings

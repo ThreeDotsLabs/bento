@@ -13,15 +13,22 @@ const FolderLine = "Folder · no git: commits, worktrees and pull requests need 
 
 func FolderMissing(path string) string { return path + " doesn't exist" }
 
+func FolderToCreate(path string) string {
+	return path + " doesn't exist yet: Create makes it, empty"
+}
+
+const FolderCreatedLine = "doesn't exist yet: created, empty, on Approve, not before"
+
 func FolderIsFile(path string) string {
 	return filepath.Base(strings.TrimRight(path, "/")) + " is a file, not a folder"
 }
 
 func (s *State) SpaceAtFolder(dir string, home func(string) string) (Space, bool) {
 	dir = filepath.Clean(dir)
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		if sp.Path != "" && filepath.Clean(home(sp.Path)) == dir {
-			return sp, true
+			return *sp, true
 		}
 	}
 	return Space{}, false
@@ -69,7 +76,13 @@ func (s *State) gitOnly(cmd Command) *Space {
 		wtID = c.WorktreeID
 	case UpdateFromMain:
 		wtID = c.WorktreeID
+	case UseMacMainThere:
+		wtID = c.WorktreeID
+	case BringRemEnvMain:
+		wtID = c.WorktreeID
 	case MergeWithAgent:
+		wtID = c.WorktreeID
+	case FixConflictsWithAgent:
 		wtID = c.WorktreeID
 	case RevertChanges:
 		wtID = c.WorktreeID

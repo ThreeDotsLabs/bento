@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ type closeUndoKey struct {
 	target any
 	mark   uint64
 	typed  bool
+	inText bool
 	menu   bool
 }
 
@@ -42,6 +44,9 @@ func (u *UI) closeUndoNotice(now time.Time) (core.Notice, bool) {
 const cardUndoPrefix = "card-undo:"
 
 func (u *UI) cardUndoNotice(now time.Time) (core.Notice, bool) {
+	if n, ok := u.startMovedUndoNotice(now); ok {
+		return n, true
+	}
 	var best *core.ApprovalCard
 	for i := range u.state.Approvals {
 		c := &u.state.Approvals[i]
@@ -90,12 +95,13 @@ func (u *UI) trackCloseUndo(gtx layout.Context, field event.Tag) bool {
 	case target != nil && mark != k.mark:
 		k.typed = true
 	}
-	return !k.typed
+	k.inText = target != nil
+	return !k.typed && !k.inText
 }
 
 func (u *UI) closeUndoArmed(n core.Notice) bool {
 	k := u.closeUndo
-	return k.notice == n.ID && !k.typed
+	return k.notice == n.ID && !k.typed && !k.inText && !u.keyIsThePrograms(keymap.UndoClose)
 }
 
 func (u *UI) isUndoCloseFilter(f key.Filter) bool {
@@ -124,12 +130,32 @@ func (u *UI) undoCloseKey(now time.Time) {
 	u.closeUndo = closeUndoKey{}
 }
 
+func pasteUndoMenuTitle(u core.UndoPaste) string {
+	verb := map[core.PasteOp]string{core.PasteOpMove: "Move", core.PasteOpCopy: "Copy"}[u.Op]
+	switch {
+	case u.Op == core.PasteOpDuplicate:
+		return "Undo Duplicate"
+	case u.Op == core.PasteOpRename:
+		return "Undo Rename"
+	case len(u.Files) > 1:
+		return fmt.Sprintf("Undo %s of %d Items", verb, len(u.Files))
+	case len(u.Files) == 1:
+		return fmt.Sprintf(`Undo %s of "%s"`, verb, path.Base(u.Files[0].To))
+	}
+	return "Undo " + verb
+}
+
 func closeUndoMenuTitle(n core.Notice) string {
 	if n.Kind == core.DeleteNoticeKind {
 		if r, ok := n.Actions[0].Cmd.(core.RestoreDeleted); ok && len(r.Files) > 1 {
 			return fmt.Sprintf("Undo Delete %d Items", len(r.Files))
 		}
 		return `Undo Delete "` + strings.TrimPrefix(n.Title, "Deleted ") + `"`
+	}
+	if n.Kind == core.PasteNoticeKind {
+		if u, ok := n.Actions[0].Cmd.(core.UndoPaste); ok {
+			return pasteUndoMenuTitle(u)
+		}
 	}
 	if strings.HasPrefix(string(n.ID), cardUndoPrefix) {
 		return "Undo " + n.Title

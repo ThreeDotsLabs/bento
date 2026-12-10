@@ -15,9 +15,11 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/agentinit"
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe/attempt"
 	"github.com/ThreeDotsLabs/bento/internal/shellinteg"
 )
@@ -63,7 +65,47 @@ func lookPath(name string, env []string) (string, error) {
 
 var shellDir = sandbox.ShellDir
 
+var out io.Writer = os.Stderr
+
+func note(n launchnote.Note) { _, _ = io.WriteString(out, n.String()) }
+
+func warn(what string, err error) {
+	note(launchnote.Note{Kind: launchnote.KindWarning, Warning: what, Line: err.Error()})
+}
+
+type failure struct{ note launchnote.Note }
+
+func (f *failure) Error() string {
+	if f.note.Words != "" {
+		return f.note.Words
+	}
+	return f.note.Line
+}
+
+func failed(cause, words string, err error) error {
+	n := launchnote.Note{Kind: launchnote.KindFailed, Cause: cause, Words: words}
+	if err != nil {
+		n.Line = err.Error()
+	} else {
+		n.Line = words
+	}
+	return &failure{note: n}
+}
+
+func noteOf(err error) launchnote.Note {
+	var f *failure
+	if errors.As(err, &f) {
+		return f.note
+	}
+	return launchnote.Note{Kind: launchnote.KindFailed, Cause: launchnote.CauseOther, Line: err.Error()}
+}
+
+func handOver() { note(launchnote.Note{Kind: launchnote.KindExec}) }
+
 func start(kind string, e env, execute execFn) error {
+	if kind == "agent" || kind == "shell" {
+		note(launchnote.Note{Kind: launchnote.KindAsking})
+	}
 	boot, err := fetchBoot(e.Getenv("BENTO_BOOT_URL"))
 	if err != nil {
 		return err
@@ -75,7 +117,7 @@ func start(kind string, e env, execute execFn) error {
 	}
 	for _, f := range boot.Files {
 		if err := writeFile(f); err != nil {
-			return err
+			return failed(launchnote.CauseOther, "", err)
 		}
 	}
 	base := vars["PATH"]
@@ -86,11 +128,16 @@ func start(kind string, e env, execute execFn) error {
 	if tools := vars["BENTO_TOOLS_PATH"]; tools != "" {
 		path = tools + ":" + base
 	}
-	if boot.Agent.Kind == "codex" {
+	switch {
+	case boot.Agent.Kind == "codex":
 		path = sandbox.HelperDir + ":" + sandbox.CodexDir + ":" + path
-	} else if boot.OwnClaude {
+	case boot.Agent.Kind == "opencode":
+		path = sandbox.HelperDir + ":" + sandbox.OpencodeDir + ":" + path
+	case boot.Agent.Kind == sandbox.CommandAgent || boot.OwnClaude:
 		path = sandbox.HelperDir + ":" + path
-	} else {
+	case kind == "shell":
+		path = sandbox.HelperDir + ":" + sandbox.ClaudeDir + ":" + sandbox.CodexDir + ":" + path
+	default:
 		path = sandbox.HelperDir + ":" + sandbox.ClaudeDir + ":" + path
 	}
 	if kind == "agent" || kind == "shell" {
@@ -101,7 +148,7 @@ func start(kind string, e env, execute execFn) error {
 		if p, err := sudoPath(path, boot.Root, filepath.Join(tmp, "bento-sudo")); err == nil {
 			path = p
 		} else {
-			fmt.Fprintln(os.Stderr, "bento: the sudo note: "+err.Error())
+			warn(launchnote.WarnSudo, err)
 		}
 	}
 	if kind == "shell" && boot.ShellIntegration {
@@ -120,39 +167,59 @@ func start(kind string, e env, execute execFn) error {
 	list := flatten(vars)
 	switch kind {
 	case "agent":
-		if boot.Agent.Kind != "codex" {
+		sandboxMCP := ""
+		if claudeKind(boot.Agent.Kind) {
 			if err := setupHome(home, boot.Home); err != nil {
-				fmt.Fprintln(os.Stderr, "bento: preparing the Claude configuration: "+err.Error())
+				warn(launchnote.WarnClaudeConfig, err)
 			}
+			dir, _ := os.Getwd()
+			sandboxMCP = proxySandboxServers(filepath.Join(home, ".claude.json"), dir, vars["BENTO_HOOK_URL"], boot.Agent, boot.Home.ClaudeJSON)
 		}
-		if err := runSetup(boot.Setup, list); err != nil {
+		if err := runSetup(boot.Setup, list, true); err != nil {
 			return err
 		}
 		if boot.Agent.Kind == "codex" && boot.Agent.Controlled {
+			handOver()
 			return runCodex(boot.Agent, vars, list)
+		}
+		switch agentRunner(boot.Agent.Kind) {
+		case "opencode":
+			handOver()
+			return agentinit.BoxOpencode{Program: filepath.Join(sandbox.OpencodeDir, "opencode"), Env: list, Settings: sandbox.OpencodeSettings}.Start()
+		case sandbox.CommandAgent:
+			return runCommand(boot.Agent.Argv, list, execute)
 		}
 		configDir := vars["CLAUDE_CONFIG_DIR"]
 		if boot.Agent.Kind == "codex" {
 			configDir = vars["CODEX_HOME"]
 		}
+		if boot.Agent.Kind != "codex" {
+			joinFormers(home, configDir, boot.Agent)
+		}
 		if err := mustFind(home, configDir, boot.Agent); err != nil {
 			return err
 		}
 		argv := agentArgv(home, configDir, boot.Agent)
+		if sandboxMCP != "" {
+			argv = withMCPConfig(argv, sandboxMCP)
+		}
 		if boot.Agent.Kind != "codex" {
 			dir, _ := os.Getwd()
 			var problem string
 			if argv, problem = agent.MergeSettingsArgs(files.OS{}, dir, argv); problem != "" {
-				fmt.Fprintln(os.Stderr, "bento: "+problem+": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status")
+				warn(launchnote.WarnSettings, errors.New(problem))
 			}
 		}
+		handOver()
 		return execute(argv[0], argv, list)
 	case "shell":
-		_ = runSetup(boot.Setup, list)
+		_ = runSetup(boot.Setup, list, false)
 		argv := boot.Shell
 		if len(argv) == 0 {
 			argv, list = userShell(loginShell(), boot.ShellIntegration, list)
 		}
+		startPasswordWatch(e.Getenv)
+		handOver()
 		return execute(argv[0], argv, list)
 	case "verify":
 		if boot.Verify == nil {
@@ -166,37 +233,50 @@ func start(kind string, e env, execute execFn) error {
 	return fmt.Errorf("unknown kind %q", kind)
 }
 
+var bootWait = 30 * time.Second
+
+const bootTry = 10 * time.Second
+
 func fetchBoot(url string) (sandbox.Boot, error) {
 	var boot sandbox.Boot
 	if url == "" {
-		return boot, errors.New("BENTO_BOOT_URL is not set: bento starts this container")
+		return boot, failed(launchnote.CauseOther, "BENTO_BOOT_URL is not set: bento starts this container", nil)
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	began := time.Now()
+	deadline := began.Add(bootWait)
 	var last error
-	for try := 0; try < 20; try++ {
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		client := &http.Client{Timeout: min(bootTry, left)}
 		resp, err := client.Get(url)
 		if err == nil {
 			b, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && rerr == nil {
 				if err := json.Unmarshal(b, &boot); err != nil {
-					return boot, fmt.Errorf("reading the boot: %w", err)
+					return boot, failed(launchnote.CauseOther, "", fmt.Errorf("reading the boot: %w", err))
 				}
 				return boot, nil
 			}
 			if resp.StatusCode == http.StatusNotFound {
-				return boot, errors.New("bento doesn't know this start any more: restart the tab")
+				return boot, failed(launchnote.CauseUnknown, "bento doesn't know this start any more: restart the tab", nil)
 			}
 			if resp.StatusCode == http.StatusServiceUnavailable && len(bytes.TrimSpace(b)) > 0 {
-				return boot, errors.New(strings.TrimSpace(string(b)))
+				return boot, failed(launchnote.CauseOther, strings.TrimSpace(string(b)), nil)
 			}
 			last = fmt.Errorf("bento answered %s", resp.Status)
 		} else {
 			last = err
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(min(250*time.Millisecond, max(time.Until(deadline), 0)))
 	}
-	return boot, fmt.Errorf("can't reach bento at %s: %w", redact(url), last)
+	why := strings.ReplaceAll(fmt.Sprint(last), url, redact(url))
+	f := failed(launchnote.CauseNoAnswer, "", fmt.Errorf("can't reach bento at %s: %s", redact(url), why)).(*failure)
+	f.note.Waited = time.Since(began)
+	return boot, f
 }
 
 func redact(url string) string {
@@ -221,18 +301,33 @@ func writeFile(f sandbox.BootFile) error {
 	return os.Rename(tmp, f.Path)
 }
 
-const SetupFailed = "The agent was not started. Fix the script in .bento/space.yml (a line that may fail says so with `|| true`), then restart the tab."
-
-func runSetup(scripts []string, env []string) error {
+func runSetup(scripts []string, env []string, stop bool) error {
 	for _, c := range scripts {
 		cmd := exec.Command("/bin/sh", "-e", "-c", c)
 		cmd.Env, cmd.Stdout, cmd.Stderr = env, os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
-			fmt.Fprintf(os.Stderr, "bento: setup %q failed: %v\n", firstWords(c), err)
-			return fmt.Errorf("the setup script failed (%v). %s", err, SetupFailed)
+			code := 0
+			var exit *exec.ExitError
+			if errors.As(err, &exit) {
+				code = exit.ExitCode()
+			}
+			words := setupWords(firstWords(c), code)
+			if !stop {
+				fmt.Fprintln(out, "bento: "+words)
+			}
+			f := failed(launchnote.CauseSetup, words, fmt.Errorf("setup %q failed: %w", firstWords(c), err)).(*failure)
+			f.note.Command, f.note.Code = firstWords(c), code
+			return f
 		}
 	}
 	return nil
+}
+
+func setupWords(command string, code int) string {
+	if code > 0 {
+		return fmt.Sprintf("the space's setup script stopped at %q: it ended with exit code %d.", command, code)
+	}
+	return fmt.Sprintf("the space's setup script couldn't run %q.", command)
 }
 
 func firstWords(s string) string {
@@ -274,7 +369,7 @@ func mustFind(home, configDir string, a sandbox.BootAgent) error {
 		if transcriptExists(home, configDir, a.SessionID) || transcriptExists(home, configDir, a.ForkFrom) {
 			return nil
 		}
-		return fmt.Errorf("claude's conversation %s, which this tab goes on with, isn't in this sandbox's home, so it can't go on here; bento starts no new one in its place", a.ForkFrom)
+		return failed(launchnote.CauseOther, fmt.Sprintf("claude's conversation %s, which this tab goes on with, isn't in this sandbox's home, so it can't go on here; bento starts no new one in its place", a.ForkFrom), nil)
 	}
 	if !a.MustResume || !a.Resume || a.SessionID == "" {
 		return nil
@@ -286,7 +381,7 @@ func mustFind(home, configDir string, a sandbox.BootAgent) error {
 	if a.Kind == "codex" {
 		name = "codex"
 	}
-	return fmt.Errorf("%s's conversation %s isn't in this sandbox's home, so it can't be resumed here; bento starts no new one in its place", name, a.SessionID)
+	return failed(launchnote.CauseOther, fmt.Sprintf("%s's conversation %s isn't in this sandbox's home, so it can't be resumed here; bento starts no new one in its place", name, a.SessionID), nil)
 }
 
 func codexTranscriptExists(home, configDir, id string) bool {
@@ -310,8 +405,7 @@ func transcriptExists(home, configDir, id string) bool {
 	if dir == "" {
 		dir = filepath.Join(home, ".claude")
 	}
-	m, err := filepath.Glob(filepath.Join(dir, "projects", "*", id+".jsonl"))
-	return err == nil && len(m) > 0
+	return len(agent.TranscriptFiles(files.OS{}, dir, id+".jsonl")) > 0
 }
 
 func userShell(sh string, integrate bool, env []string) (argv, out []string) {
@@ -387,7 +481,7 @@ func setupHome(home string, h sandbox.BootHome) error {
 	case "shared":
 		return sharedHome(home, h, claudeJSONPatience)
 	}
-	return nil
+	return mergeClaudeJSON(filepath.Join(home, ".claude.json"), h.ClaudeJSON)
 }
 
 func mergeClaudeJSON(path, keys string) error {
@@ -440,4 +534,25 @@ func mergeObject(a, b json.RawMessage) json.RawMessage {
 	}
 	out, _ := json.Marshal(x)
 	return out
+}
+
+func claudeKind(kind string) bool { return agentRunner(kind) == "claude" }
+
+func agentRunner(kind string) string {
+	switch kind {
+	case "codex", "opencode", sandbox.CommandAgent:
+		return kind
+	}
+	return "claude"
+}
+
+func runCommand(argv, env []string, execute execFn) error {
+	if len(argv) == 0 {
+		return failed(launchnote.CauseOther, "this agent type has no command", nil)
+	}
+	if _, err := lookPath(argv[0], env); err != nil {
+		return failed(launchnote.CauseOther, fmt.Sprintf("%s isn't installed in this sandbox: add it in the space's settings, under Tools or Packages, or use an image that has it", argv[0]), nil)
+	}
+	handOver()
+	return execute(argv[0], argv, env)
 }

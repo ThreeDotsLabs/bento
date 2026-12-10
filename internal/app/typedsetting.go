@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 func (a *App) applyTypedSetting(now time.Time, ev core.TypedSettingRequested) {
@@ -14,7 +15,7 @@ func (a *App) applyTypedSetting(now time.Time, ev core.TypedSettingRequested) {
 	err := a.writeSettingChange(now, ch)
 	restore()
 	if err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't change " + cmp.Or(ch.Label, ch.Key), Body: err.Error() + ".", Until: now.Add(refusedFor)}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't change " + cmp.Or(ch.Label, ch.Key), Body: sentenceCap(fullStop(said.Of(err))), Until: now.Add(refusedFor)}})
 		return
 	}
 	out := a.changeOut(ch, before)

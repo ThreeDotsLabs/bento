@@ -5,14 +5,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 )
@@ -348,13 +355,40 @@ func conversationGone(paneID core.ID, kind core.AgentKind, why string) core.SetP
 }
 
 func startFailed(paneID core.ID, err error) core.SetPaneStart {
-	cmd := core.SetPaneStart{PaneID: paneID, Error: err.Error()}
+	cmd := core.SetPaneStart{PaneID: paneID, Error: didntStartWords(err), Output: errOutput(err)}
+	var f *agent.StartFailed
+	if cmd.Output == "" && errors.As(err, &f) {
+		cmd.Output = f.Output
+	}
 	var fe *spaceconfig.FileError
 	if errors.As(err, &fe) {
 		p := spacefile.ProblemOf(err)
 		cmd.Error, cmd.File = p.String(), p.Path
 	}
 	return cmd
+}
+
+func startFailedAt(paneID core.ID, err error, at time.Time) core.SetPaneStart {
+	cmd := startFailed(paneID, err)
+	cmd.At = at
+	return cmd
+}
+
+func didntStartWords(err error) string {
+	text := err.Error()
+	if bentosSentence(text) {
+		return said.Scrub(text)
+	}
+	w := said.Of(err)
+	if bentosSentence(w) || w == text {
+		return w
+	}
+	return "The agent didn't start: " + strings.TrimSuffix(w, ".") + "."
+}
+
+func bentosSentence(s string) bool {
+	r, _ := utf8.DecodeRuneInString(s)
+	return unicode.IsUpper(r) || strings.HasPrefix(s, "bento ")
 }
 
 func expandPath(fsys files.FS, p string) string {
@@ -457,3 +491,38 @@ func (a *App) plainClaudeNotice(now time.Time, ev core.SpaceConfigSaveRequested,
 		Actions: []core.NoticeAction{{Label: "Undo", Cmd: undo, Plain: true}},
 	}})
 }
+
+func spaceWriteWords(place, root string, err error) string {
+	if files.Says(err, syscall.ENOSPC) || files.Says(err, syscall.EROFS) {
+		return upperFirst(saveWordsOn(err, place))
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		denied := errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EROFS)
+		if !denied || bentosOwn(pe.Path) {
+			return upperFirst(saveWords(err))
+		}
+		name := pe.Path
+		if rel, rerr := filepath.Rel(root, pe.Path); rerr == nil && !strings.HasPrefix(rel, "..") {
+			name = filepath.ToSlash(rel)
+		}
+		return name + " can't be written here (" + said.Of(pe.Err) + ")"
+	}
+	if p := spacefile.ProblemOf(err); p.Path != "" {
+		return p.String()
+	}
+	return upperFirst(saveWords(err))
+}
+
+func spaceReadWords(err error) string {
+	if p := spacefile.ProblemOf(err); p.Path != "" {
+		return strings.TrimSuffix(p.String(), ".") + "."
+	}
+	return upperFirst(strings.TrimSuffix(said.Of(err), ".")) + "."
+}
+
+func bentosOwn(path string) bool {
+	return besideTemp.MatchString(filepath.Base(path))
+}
+
+var besideTemp = regexp.MustCompile(`^\..+\.(bento-save-)?\d+$`)

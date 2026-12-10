@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -58,13 +59,19 @@ func (a *App) attachToPost(row *core.ApprovalItem, it commentArg, files gitPlace
 }
 
 type postTexts struct {
-	dir   string
-	keys  []string
-	files map[string][]string
+	dir        string
+	keys       []string
+	files      map[string][]string
+	card, item core.ID
+	site       string
 }
 
 func (a *App) postTextsOf(it core.ApprovalItem) (postTexts, error) {
-	pt := postTexts{files: map[string][]string{}}
+	pt := postTexts{files: map[string][]string{}, item: it.ID, site: it.PRWords().SiteName()}
+	if card, ok := a.cardOfItem(it.ID); ok {
+		pt.card = card.ID
+		pt.site = a.rowSite(card, it).SiteName()
+	}
 	add := func(text, files string) {
 		if paths := core.SplitAttachments(it.Param(files)); len(paths) > 0 {
 			pt.keys = append(pt.keys, text)
@@ -90,15 +97,45 @@ func (a *App) postTextsOf(it core.ApprovalItem) (postTexts, error) {
 }
 
 func (pt postTexts) place(a *App, ctx context.Context, c forge.API, repo forge.Repo, texts map[string]string) error {
+	total := 0
 	for _, k := range pt.keys {
-		body, missing, err := uploadAttachments(a.Files, ctx, c, repo, pt.dir, texts[k], pt.files[k], nil)
+		total += len(pt.files[k])
+	}
+	if total == 0 {
+		return nil
+	}
+	line := newUploadLine(pt.site, total, a.now())
+	for _, k := range pt.keys {
+		body, missing, err := uploadAttachments(a.Files, ctx, c, repo, pt.dir, texts[k], pt.files[k], func(_ int, name string) {
+			w := line.took(name, a.now())
+			again := w.Done > 1
+			a.post(func() { a.rowWait(pt.card, pt.item, w, again) })
+		})
 		if err != nil {
 			return err
 		}
 		if len(missing) > 0 {
-			return fmt.Errorf("GitHub did not take %s: nothing was posted", missing[0])
+			return fmt.Errorf("%s did not take %s: nothing was posted", pt.site, missing[0])
 		}
 		texts[k] = body
 	}
+	a.post(func() { a.rowWaitAgain(pt.card, pt.item) })
 	return nil
+}
+
+type uploadLine struct {
+	site  string
+	total int64
+	w     core.StepWait
+	rate  core.CountRate
+}
+
+func newUploadLine(site string, total int, since time.Time) *uploadLine {
+	return &uploadLine{site: site, total: int64(total), w: core.StepWait{Since: since, Who: site}}
+}
+
+func (l *uploadLine) took(name string, now time.Time) core.StepWait {
+	l.w.What = l.site + " is taking " + name
+	l.rate.Count(&l.w, l.w.Done+1, l.total, core.WaitItems, now)
+	return l.w
 }

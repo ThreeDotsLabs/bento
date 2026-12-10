@@ -17,6 +17,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/demo/scene"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
@@ -311,11 +312,11 @@ func act(pad *Pad, s scene.Step, laid placing) error {
 		}
 		pad.Move(at)
 	case scene.Key:
-		c, err := ParseChord(s.Chord)
+		c, err := chordOf(s)
 		if err != nil {
 			return err
 		}
-		pad.Press(c)
+		pad.Press(Chord{Name: c.Name, Mods: c.Mods})
 	case scene.Type:
 		pad.Type(s.Text)
 	case scene.Paste:
@@ -324,6 +325,14 @@ func act(pad *Pad, s scene.Step, laid placing) error {
 		return fmt.Errorf("a keyframe's view takes clicks, hovers, keys and text, not %T", s)
 	}
 	return nil
+}
+
+func chordOf(k scene.Key) (keymap.Chord, error) {
+	c := keymap.Resolve(keymap.DefaultPreset, nil).Chord(k.Action)
+	if c.IsZero() || c.Prefix {
+		return keymap.Chord{}, fmt.Errorf("%s has no single key in bento's default keymap", k.Action)
+	}
+	return c, nil
 }
 
 func modsOf(s string) (key.Modifiers, error) {

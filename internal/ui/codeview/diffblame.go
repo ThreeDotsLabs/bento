@@ -107,7 +107,7 @@ func (v *DiffPane) layoutBlame(u *CodeView, gtx layout.Context, wt core.Worktree
 	b, ok, failed := u.blameSrc().Blame(wt.ID, rev, sel)
 	if failed {
 		bv.on = false
-		u.editorNotice("No blame for "+path.Base(sel), "Git has no history of this file at that commit.")
+		u.editorSaid("No blame for "+path.Base(sel), "Git has no history of this file at that commit.")
 		return
 	}
 	if ok && bv.src != b {

@@ -84,21 +84,25 @@ func (u *UI) WideButton(gtx layout.Context, c *widget.Clickable, id, label strin
 }
 
 func (u *UI) disabledButtonWide(gtx layout.Context, id, label, why string) layout.Dimensions {
-	return u.Tipped(gtx, "tooltip:"+id, why, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUIMedium, theme.TextSize, theme.TextFaint, label)
-				l.Alignment = text.Middle
-				return l.Layout(gtx)
+	return u.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions {
+		return u.GreyedStop(gtx, id, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+				return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUIMedium, theme.TextSize, kit.GreyedInk(), label)
+					l.Alignment = text.Middle
+					return l.Layout(gtx)
+				})
 			})
-		})
-	}))
+		}))
+	})
 }
 
 func (u *UI) DisabledButton(gtx layout.Context, id, label, why string) layout.Dimensions {
-	return u.Tipped(gtx, "tooltip:"+id, why, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
-		return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
-			return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSize, theme.TextFaint, label).Layout)
-		})
-	}))
+	return u.Tipped(gtx, "tooltip:"+id, why, func(gtx layout.Context) layout.Dimensions {
+		return u.GreyedStop(gtx, id, u.Area(id+":disabled", func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(gtx, disabledFace(u), func(gtx layout.Context) layout.Dimensions {
+				return kit.ButtonInset(kit.ButtonRegular).Layout(gtx, u.Label(theme.FontUIMedium, theme.TextSize, kit.GreyedInk(), label).Layout)
+			})
+		}))
+	})
 }

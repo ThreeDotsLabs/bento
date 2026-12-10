@@ -143,9 +143,9 @@ func editorRows() []Row {
 			func(e core.EditorSettings) bool { return !e.MarkdownNoPasteLink }, func(e *core.EditorSettings, b bool) { e.MarkdownNoPasteLink = !b }),
 		editorSwitch("editor.inline_blame", "Show who last changed the caret's line", "Author and age of the caret's line, in grey after the line.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.InlineBlame }, func(e *core.EditorSettings, b bool) { e.InlineBlame = b }),
-		editorSwitch("editor.usages_popup", "Usages in a popup at the caret", "Usages open in a popup at the caret instead of the panel.", switchNeutral,
+		editorSwitch("editor.usages_popup", "Usages in a popup at the caret", "Usages open in a popup at the caret instead of the Find window.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.UsagesPopup }, func(e *core.EditorSettings, b bool) { e.UsagesPopup = b }),
-		editorSwitch("editor.find_panel", "Find in Files as a side panel", "Find in Files opens beside the editor instead of as a dialog.", switchNeutral,
+		editorSwitch("editor.find_panel", "Find in Files opens in the Find window", "⇧⌘F puts the keyboard in the Find window's query instead of opening the dialog.", switchNeutral,
 			func(e core.EditorSettings) bool { return e.FindPanel }, func(e *core.EditorSettings, b bool) { e.FindPanel = b }),
 	}
 	for _, l := range lang.ServerGroups() {
@@ -421,6 +421,11 @@ var behindWords = map[core.BehindMode]string{core.BehindNever: "never", core.Beh
 
 var mergedWords = map[core.MergedMode]string{core.MergedDim: "dim", core.MergedLeave: "leave"}
 
+const (
+	GroupFixConflictsPushed    = "Fix Conflicts: a branch on origin"
+	GroupFixConflictsNotPushed = "Fix Conflicts: a branch never pushed"
+)
+
 func worktreeRows() []Row {
 	return []Row{
 		freshChoice("worktrees.behind", pageWorktrees, "Show how far behind", "When a worktree's row counts the commits it is behind the default branch: never, always, or from worktrees.behind_above commits.",
@@ -447,9 +452,11 @@ func worktreeRows() []Row {
 			choices("dim", "Dim them, with the merged icon", "leave", "Leave them as they are"),
 			func(f core.FreshnessSettings) string { return word(mergedWords, f.Merged, string(f.Merged)) },
 			func(f *core.FreshnessSettings, v string) { f.Merged = valueOf(mergedWords, v) }),
+		switchRow("worktrees.last_place", pageWorktrees, core.LastPlaceLabel, "The new worktree sheet's place starts where the space's last start from the sheet went. Off: on the space's New worktrees on, every time. Agents' create_worktrees reads New worktrees on either way.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return !st.LastPlaceOff }, func(_ *core.State, b bool) core.Command { return core.SetLastPlace{On: b} }),
 		freshSwitch("worktrees.fetch_main", pageWorktrees, "Fetch the default branch in the background", "Every 10 minutes while the window has focus: one branch, no tags, never asks for a password.",
 			func(f core.FreshnessSettings) bool { return !f.FetchOff }, func(f *core.FreshnessSettings, b bool) { f.FetchOff = !b }),
-		grouped("Merge with an agent", Row{Key: "worktrees.merge_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Update from origin/main › Merge with claude… gives the agent it opens, shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
+		grouped(GroupFixConflictsPushed, Row{Key: "worktrees.merge_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Fix Conflicts with claude… gives the agent it opens when the branch is on origin already: it merges, so nothing pushed is rewritten. Shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
 			get: func(s *core.State, _ string) string { return s.Settings.Freshness.MergeAgentPromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				f := s.Settings.Freshness
@@ -459,7 +466,7 @@ func worktreeRows() []Row {
 				}
 				return core.SetFreshnessSettings{Settings: f}, nil
 			}}),
-		grouped("Rebase with an agent", Row{Key: "worktrees.rebase_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Update from origin/main › Rebase with claude… gives the agent it opens on the main checkout when it has commits of its own and origin has new ones, shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
+		grouped(GroupFixConflictsNotPushed, Row{Key: "worktrees.rebase_prompt", Page: pageWorktrees, Label: "Prompt", Help: "What Fix Conflicts with claude… gives the agent it opens when the branch's commits were never pushed: they go on top of the new ones. Shown before anything starts; {ref} and {branch} are filled in.", Type: Text, Effect: AtOnce, change: neutral,
 			get: func(s *core.State, _ string) string { return s.Settings.Freshness.RebaseAgentPromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				f := s.Settings.Freshness
@@ -556,6 +563,9 @@ func githubRows() []Row {
 		names = append(names, Choice{Value: cloneWords[n], Label: n.Label()})
 	}
 	return []Row{
+		switchRow("github.star_ask", pageGitHub, "Ask about a star", "Once you've used bento for two weeks, it asks at most twice for a star on ThreeDotsLabs/bento, after work lands. Off, it never asks; Help › Star bento on GitHub… stays.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return !st.StarAsk.Off },
+			func(_ *core.State, b bool) core.Command { return core.SetStarAskOff{Off: !b} }),
 		switchRow("github.viewed_sync", pageGitHub, "Tick GitHub's Viewed box with your ✓", "Your ✓ on a pull request's file ticks its Viewed box on github.com, and the box there your ✓: your own state on GitHub.", AtOnce, onLooser,
 			func(st core.Settings) bool { return st.ViewedSyncOn() },
 			func(_ *core.State, b bool) core.Command { return core.SetViewedSync{On: b} }),

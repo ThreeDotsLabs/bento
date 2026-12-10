@@ -11,7 +11,7 @@ import (
 func (u *UI) forkWhy(pane core.ID) string {
 	sp, wt, p, ok := u.state.Pane(pane)
 	ag, _ := u.state.AgentForPane(pane)
-	why := u.state.ForkRefused(pane)
+	why := u.state.ForkRefused(pane, u.now)
 	if why == "" && ok {
 		why = u.continueLaunchWhy(sp, p, cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)))
 	}
@@ -19,7 +19,7 @@ func (u *UI) forkWhy(pane core.ID) string {
 }
 
 func (u *UI) ForkMenuItem(pane core.ID) menus.MenuItem {
-	item := menus.MenuItem{Id: "agent-fork", Label: "Fork Conversation", Hint: u.Hint(keymap.AgentFork), Action: func() {
+	item := menus.MenuItem{Id: "agent-fork", Label: "Fork Conversation", Hint: u.Hint(keymap.AgentFork), Of: keymap.AgentFork, Action: func() {
 		u.sink.Push(core.ForkConversation{PaneID: pane, Open: true})
 	}}
 	if why := u.forkWhy(pane); why != "" {

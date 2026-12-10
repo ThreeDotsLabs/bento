@@ -16,6 +16,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -32,13 +33,21 @@ type settingsFind struct {
 	rows         []widget.Clickable
 	list         widget.List
 	showAll, ask widget.Clickable
+	clearBtn     widget.Clickable
+	landed       bool
+	back         event.Tag
+	order, stops []event.Tag
 }
+
+const landedRegion = "settings-landed"
 
 func (f *settingsFind) words() []string {
 	return strings.Fields(strings.ToLower(f.Ed.Text()))
 }
 
 func (f *settingsFind) active() bool { return strings.TrimSpace(f.Ed.Text()) != "" }
+
+func (f *settingsFind) holdsMark() bool { return f.active() && len(f.hits) > 0 }
 
 func (f *settingsFind) clear() bool {
 	if !f.active() {
@@ -48,6 +57,8 @@ func (f *settingsFind) clear() bool {
 	f.query, f.hits, f.sel = "|", nil, 0
 	return true
 }
+
+func (e SettingEntry) Words() string { return e.hint }
 
 func (e SettingEntry) matches(words []string) bool {
 	text := strings.ToLower(e.Label + " " + e.hint + " " + e.Setting + " " + e.value)
@@ -119,6 +130,8 @@ func (u *SettingsView) RowsOf(p uiview.SettingsPage) (*PageRows, bool) {
 		u.usageRows(b)
 	case uiview.PageBeta:
 		u.BetaRows(b)
+	case uiview.PageRemEnvs:
+		u.RemEnvsFound(b)
 	case uiview.PageHistory:
 		u.historyRows(b)
 	case uiview.PageSandboxing:
@@ -131,7 +144,7 @@ func (u *SettingsView) RowsOf(p uiview.SettingsPage) (*PageRows, bool) {
 
 func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 	at := func(id, label, hint string, then func(*SettingsState)) SettingEntry {
-		return SettingEntry{page: p, section: settingsPageID(p), id: id, Label: label, hint: hint, then: then}
+		return SettingEntry{page: p, section: settingsPageID(p), id: id, Label: label, hint: oswords.Say(hint), then: then}
 	}
 	debug := func(i int) func(*SettingsState) {
 		return func(s *SettingsState) { s.DebugTab = i }
@@ -141,6 +154,8 @@ func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 		return []SettingEntry{
 			at("settings:preset", "Keymap preset", strings.Join(keymap.PresetNames(), ", "), nil),
 			at("settings:reset-all", "Reset All to Default", "", nil),
+			at("settings:key-tips", "Key tips", keymap.KeyTipsLine, nil),
+			at("settings:keys-as", "Show keys as", "Words or symbols: "+keysAsLine(), nil),
 		}
 	case uiview.PageAccounts:
 		return []SettingEntry{
@@ -165,6 +180,11 @@ func (u *SettingsView) FixedEntries(p uiview.SettingsPage) []SettingEntry {
 }
 
 func settingsPageID(p uiview.SettingsPage) string {
+	for _, sp := range uiview.SubPages {
+		if sp.Page == p {
+			return sp.ID
+		}
+	}
 	for _, sp := range uiview.SettingsPages {
 		if sp.Page == p {
 			return sp.ID
@@ -282,12 +302,15 @@ func (u *SettingsView) findSpaceSettings(words []string, chip string) []SettingE
 func (u *SettingsView) SpaceEntries(sp core.Space, tab uiview.SpaceTab) []SettingEntry {
 	var out []SettingEntry
 	for _, v := range u.SpaceSettingsOf(sp).Values {
+		if v.Key == core.NewWorktreesOnKey && len(u.State().Settings.RemEnvs) == 0 {
+			continue
+		}
 		if uiview.TabOfKey(v.Key) != tab {
 			continue
 		}
 		out = append(out, SettingEntry{
 			space: sp.ID, spaceAs: sp.Name, tab: tab, Setting: v.Key, value: v.Text, source: v.Source,
-			Label: v.Row.Label, hint: v.Row.Help, id: "setting-row:" + v.Key,
+			Label: v.Row.Label, hint: oswords.Say(v.Row.Help), id: "setting-row:" + v.Key,
 		})
 	}
 	if tab == uiview.SpaceTabOverview {
@@ -391,6 +414,7 @@ func shortcutsHit(words []string, typed string) (SettingEntry, bool) {
 func (u *SettingsView) findInput(gtx layout.Context) {
 	s := &u.Settings
 	f := &s.Find
+	u.findTab(gtx)
 	filters := []event.Filter{
 		key.Filter{Focus: &f.Ed, Name: key.NameDownArrow},
 		key.Filter{Focus: &f.Ed, Name: key.NameUpArrow},
@@ -403,24 +427,39 @@ func (u *SettingsView) findInput(gtx layout.Context) {
 			break
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press || len(f.hits) == 0 {
+		if !ok || e.State != key.Press {
+			continue
+		}
+		if len(f.hits) == 0 {
+			if e.Name == key.NameDownArrow {
+				if row, ok := u.TabListStop(sidebarList); ok {
+					u.FocusAtFramesEnd(row)
+				}
+			}
 			continue
 		}
 		switch e.Name {
 		case key.NameDownArrow:
-			f.sel = (f.sel + 1) % len(f.hits)
+			f.sel = f.step(1)
 			f.reveal()
+			u.findLive()
 		case key.NameUpArrow:
-			f.sel = (f.sel - 1 + len(f.hits)) % len(f.hits)
+			f.sel = f.step(-1)
 			f.reveal()
+			u.findLive()
 		default:
 			u.goToSetting(f.hits[f.sel])
 		}
 	}
+	u.typeToFind(gtx)
 	for {
 		if _, ok := f.Ed.Update(gtx); !ok {
 			break
 		}
+	}
+	if f.clearBtn.Clicked(gtx) {
+		f.clear()
+		gtx.Execute(key.FocusCmd{Tag: &f.Ed})
 	}
 	if s.Win.chipClear.Clicked(gtx) || f.showAll.Clicked(gtx) {
 		u.setFilter("")
@@ -428,13 +467,14 @@ func (u *SettingsView) findInput(gtx layout.Context) {
 	chip := s.Win.chip
 	if q := chip + "|" + strings.Join(f.words(), " "); q != f.query {
 		f.query, f.sel = q, 0
-		f.hits = nil
+		f.hits, f.landed = nil, false
 		if q != "|" {
 			f.hits = u.findSettings(f.words(), strings.TrimSpace(f.Ed.Text()))
 			f.sel = firstNamed(f.hits, f.words())
 		}
 		defer f.reveal()
 		f.list.Position = layout.Position{BeforeEnd: true}
+		u.findLive()
 	}
 	for len(f.rows) < len(f.hits) {
 		f.rows = append(f.rows, widget.Clickable{})
@@ -447,6 +487,20 @@ func (u *SettingsView) findInput(gtx layout.Context) {
 			u.goToSetting(f.hits[i])
 		}
 	}
+}
+
+func (f *settingsFind) step(d int) int {
+	n := len(f.hits)
+	return (f.sel + d + n) % n
+}
+
+func (u *SettingsView) findLive() {
+	f := &u.Settings.Find
+	if len(f.hits) == 0 {
+		return
+	}
+	u.goToSetting(f.hits[f.sel])
+	f.landed = false
 }
 
 func (f *settingsFind) reveal() {
@@ -481,10 +535,12 @@ func (u *SettingsView) goToSetting(e SettingEntry) {
 			return
 		}
 		u.ShowSpacePage(sp, e.tab)
+		s.Find.landed = true
 		s.Win.Jump = uiview.SpaceJump{Pending: true, Space: e.space, Tab: e.tab, Key: e.Setting}
 		return
 	}
 	u.GoToAppPage(e.page)
+	s.Find.landed = true
 	s.jump = settingsJump{pending: true, page: e.page, section: e.section, entry: e.Key()}
 	if e.then != nil {
 		e.then(s)
@@ -551,11 +607,12 @@ func (u *SettingsView) findTop(gtx layout.Context) layout.Dimensions {
 	w := &u.Settings.Win
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: 12, Right: 8, Top: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: navFillIn, Right: 8, Top: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Flexed(1, u.findField),
-					kit.Hspace(4),
-					layout.Rigid(u.findFilter),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: 4}.Layout(gtx, u.findFilter)
+					}),
 				)
 			})
 		}),
@@ -569,32 +626,6 @@ func (u *SettingsView) findTop(gtx layout.Context) layout.Dimensions {
 }
 
 const findPlaceholder = "Search"
-
-func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
-	f := &u.Settings.Find
-	border := theme.BorderLight
-	if gtx.Source.Focused(&f.Ed) {
-		border = theme.Accent
-	}
-	return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return uiview.SmallIcon(gtx, u.Icons().Search, theme.IconInline)
-			}),
-			kit.Hspace(6),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				es := u.Editor(&f.Ed, findPlaceholder)
-				es.Font = theme.FontUI
-				es.TextSize = theme.TextSize
-				es.Color = theme.Text
-				es.HintColor = theme.TextFaint
-				es.SelectionColor = theme.TextSelection
-				return u.Area("field:settings-search", es.Layout)(gtx)
-			}),
-		)
-	})
-}
 
 func (u *SettingsView) findFilter(gtx layout.Context) layout.Dimensions {
 	w := &u.Settings.Win
@@ -648,14 +679,9 @@ func (u *SettingsView) filterChipOn(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
 	return kit.LabelledBox("settings-filter-chip:"+w.chip, func(gtx layout.Context) layout.Dimensions {
 		return w.chipClear.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(10)
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
-					if held := u.Held(&w.chipClear, id); held || w.chipClear.Hovered() {
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), r)
-					}
-					u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, r)
+					kit.ChipFace(gtx, gtx.Constraints.Min, true, w.chipClear.Hovered(), u.Held(&w.chipClear, id))
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
 				func(gtx layout.Context) layout.Dimensions {
@@ -769,4 +795,137 @@ func (u *SettingsView) findHits(gtx layout.Context) layout.Dimensions {
 		height := unit.Dp(float32(size.Y) / max(gtx.Metric.PxPerDp, 1))
 		return u.ClickRow(gtx, &f.rows[r.hit], "settings-hit:"+h.Key(), on, max(theme.MenuRowHeight, height), content)
 	})
+}
+
+func (u *SettingsView) findTab(gtx layout.Context) {
+	f := &u.Settings.Find
+	at, _, _ := gtx.Source.Focus()
+	in := f.back != nil && u.SameChoices(f.back, at)
+	if f.back != nil && !in && !gtx.Focused(&f.Ed) && !gtx.Focused(u.MenusOf().RootFocusTag()) {
+		f.back = nil
+	}
+	if in {
+		for {
+			ev, ok := gtx.Event(key.Filter{Focus: at, Name: key.NameTab, Required: key.ModShift})
+			if !ok {
+				break
+			}
+			if e, ok := ev.(key.Event); ok && e.State == key.Press {
+				f.back = nil
+				gtx.Execute(key.FocusCmd{Tag: &f.Ed})
+				break
+			}
+		}
+	}
+	if !f.landed || !f.active() || !gtx.Focused(&f.Ed) {
+		return
+	}
+	f.order = gtx.Source.FocusOrder(f.order[:0])
+	stops, ok := u.RegionStops(landedRegion, f.order, f.stops[:0])
+	f.stops = stops
+	if !ok || len(stops) == 0 {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Focus: &f.Ed, Name: key.NameTab})
+		if !ok {
+			break
+		}
+		if e, ok := ev.(key.Event); ok && e.State == key.Press {
+			f.back = stops[0]
+			gtx.Execute(key.FocusCmd{Tag: stops[0]})
+		}
+	}
+}
+
+func (u *SettingsView) findField(gtx layout.Context) layout.Dimensions {
+	f := &u.Settings.Find
+	h := gtx.Dp(28)
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	size := image.Pt(gtx.Constraints.Max.X, h)
+	kit.RimFace(gtx, image.Rectangle{Max: size}, h/2, kit.RaisedFill())
+	if gtx.Source.Focused(&f.Ed) {
+		u.Strokes.Rrect(gtx, image.Rectangle{Max: size}, h/2, float32(gtx.Dp(1))*1.5, theme.Accent)
+	}
+	return layout.Inset{Left: navLabelLeft - navFillIn, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.Y = 0
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return uiview.SmallIcon(gtx, u.Icons().Search, theme.IconInline)
+				}),
+				kit.Hspace(6),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					es := u.Editor(&f.Ed, findPlaceholder)
+					es.Font = theme.FontUI
+					es.TextSize = theme.TextSize
+					es.Color = theme.Text
+					es.HintColor = theme.TextFaint
+					es.SelectionColor = theme.TextSelection
+					return u.Area("field:settings-search", es.Layout)(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if f.Ed.Len() == 0 {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return u.TipWith(gtx, "settings-search-clear", "Clear Search", "Esc", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+							return u.IconButton(gtx, &f.clearBtn, "btn:settings-search-clear", u.Icons().Close, false, 18)
+						})
+					})
+				}),
+			)
+		})
+	})
+}
+
+func (u *SettingsView) typeToFind(gtx layout.Context) {
+	f := &u.Settings.Find
+	if gtx.Source.Focused(&f.Ed) || u.TypingInSettings(gtx) || u.Settings.IconPick != nil {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(typeToFindFilters...)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press {
+			continue
+		}
+		r := typedRune(e)
+		if r == 0 {
+			continue
+		}
+		f.Ed.SetCaret(f.Ed.Len(), f.Ed.Len())
+		f.Ed.Insert(string(r))
+		gtx.Execute(key.FocusCmd{Tag: &f.Ed})
+	}
+}
+
+var typeToFindFilters = func() []event.Filter {
+	var fs []event.Filter
+	for _, r := range "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" {
+		fs = append(fs, key.Filter{Name: key.Name(string(r)), Optional: key.ModShift})
+	}
+	return fs
+}()
+
+func typedRune(e key.Event) rune {
+	rs := []rune(string(e.Name))
+	if len(rs) != 1 {
+		return 0
+	}
+	r := rs[0]
+	switch {
+	case r >= 'A' && r <= 'Z':
+		if !e.Modifiers.Contain(key.ModShift) {
+			r += 'a' - 'A'
+		}
+		return r
+	case r >= '0' && r <= '9' && !e.Modifiers.Contain(key.ModShift):
+		return r
+	}
+	return 0
 }

@@ -11,7 +11,7 @@ import (
 
 func (u *UI) SetPendingCopy(text string) { u.pendingCopy = text }
 
-func (u *UI) SetFocusedTab(id core.ID) { u.focusedTab = id }
+func (u *UI) SetFocusedTab(id core.ID) { u.main.focusedTab = id }
 
 func (u *UI) SetLastToolWindow(w uiview.ToolWindowID) { u.lastToolWindow = w }
 

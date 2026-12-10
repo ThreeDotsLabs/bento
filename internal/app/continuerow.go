@@ -36,7 +36,7 @@ func (a *App) continueCallerRefused(pane core.ID) string {
 	if why := a.State.ContinueCantFork(pane); why != "" {
 		return why + "; the user can update it"
 	}
-	return a.State.ContinueRefused(pane)
+	return a.State.ContinueRefused(pane, a.now())
 }
 
 func (a *App) continueFirst(sc toolScope, sp core.Space, p map[string]string) error {

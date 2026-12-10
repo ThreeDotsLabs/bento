@@ -1,7 +1,6 @@
 package settingsview
 
 import (
-	"image"
 	"image/color"
 	"reflect"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/isolation"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
@@ -51,6 +51,8 @@ type SandboxSource interface {
 	SandboxGPU(t core.SandboxType) sandbox.GPUReport
 	VerifySandbox(spaceID core.ID)
 	SandboxVerify(spaceID core.ID) probe.State
+	SandboxVerifyRun(spaceID core.ID) isolation.Run
+	StopVerifySandbox(spaceID core.ID)
 	StartMeasure(spaceID core.ID, types []core.SandboxType)
 	CancelMeasure()
 	SandboxMeasure() measure.State
@@ -65,6 +67,8 @@ type SandboxSource interface {
 	GrowVM(paneID core.ID, gb int) error
 	CleanVM(spaceID, paneID core.ID)
 	ContinueVMFull(paneID core.ID)
+	FullDisk(paneID core.ID) (sandbox.FullDisk, bool)
+	CleanFullDisk(paneID core.ID)
 }
 
 func SbRed() kit.Colour { return theme.Danger }
@@ -171,39 +175,40 @@ type SandboxForm struct {
 	fromRows   [2]widget.Clickable
 	openFile   widget.Clickable
 
-	typeRows                              [4]widget.Clickable
-	mores                                 [4]widget.Clickable
-	more                                  [4]bool
-	nets                                  [4]widget.Clickable
-	rows                                  map[sandbox.Option]*widget.Clickable
-	grants                                []core.GrantSandbox
-	Confirm                               *sandboxConfirm
-	macRead                               time.Time
-	netVerify, compareVerify, comparePage widget.Clickable
+	typeRows               [4]widget.Clickable
+	mores                  [4]widget.Clickable
+	more                   [4]bool
+	nets                   [4]widget.Clickable
+	rows                   map[sandbox.Option]*widget.Clickable
+	grants                 []core.GrantSandbox
+	Confirm                *sandboxConfirm
+	macRead                time.Time
+	netVerify, comparePage widget.Clickable
+	compareVerify          uiview.IsolationButton
+	compareIso             uiview.IsolationRunState
 
 	command func() string
 	staged  func() bool
 
-	usual     widget.Bool
-	portNum   widget.Editor
-	portName  widget.Editor
-	addPort   widget.Clickable
-	portKeeps []widget.Clickable
-	portDrops []widget.Clickable
-	except    widget.Editor
-	addExcept widget.Clickable
-	exDrops   []widget.Clickable
-	check     widget.Clickable
-	secrets   secretsSheet
-	caches    cachesSheet
-	image     imageSheet
-	setup     setupSheet
+	usual      widget.Bool
+	memFocused bool
+	portNum    widget.Editor
+	addPort    widget.Clickable
+	portDrops  []widget.Clickable
+	except     widget.Editor
+	addExcept  widget.Clickable
+	exDrops    []widget.Clickable
+	check      widget.Clickable
+	secrets    secretsSheet
+	caches     cachesSheet
+	image      imageSheet
+	setup      setupSheet
 }
 
 func (f *SandboxForm) load(sb core.Sandbox, spaceID core.ID) {
 	*f = SandboxForm{Sb: sb, Loaded: sb, spaceID: spaceID, rows: map[sandbox.Option]*widget.Clickable{}}
 	f.secrets.editing = -1
-	for _, ed := range []*widget.Editor{&f.portNum, &f.portName, &f.except} {
+	for _, ed := range []*widget.Editor{&f.portNum, &f.except} {
 		ed.SingleLine, ed.Submit = true, true
 	}
 }
@@ -293,24 +298,8 @@ func sameSandbox(a, b core.Sandbox) bool {
 	return sandbox.Key(a) == sandbox.Key(b)
 }
 
-func sbRadio(gtx layout.Context, on, disabled bool) layout.Dimensions {
-	size := gtx.Dp(14)
-	border := theme.TextDim
-	if on {
-		border = theme.Accent
-	}
-	if disabled {
-		border = theme.TextFaint
-	}
-	r := size / 2
-	kit.FillEllipse(gtx, image.Rectangle{Max: image.Pt(size, size)}, border)
-	in := gtx.Dp(1.5)
-	kit.FillEllipse(gtx, image.Rectangle{Min: image.Pt(in, in), Max: image.Pt(size-in, size-in)}, theme.Bg)
-	if on {
-		d := r / 2
-		kit.FillEllipse(gtx, image.Rectangle{Min: image.Pt(r-d, r-d), Max: image.Pt(r+d, r+d)}, theme.Accent)
-	}
-	return layout.Dimensions{Size: image.Pt(size, size)}
+func (u *SettingsView) sbRadio(gtx layout.Context, on, disabled bool) layout.Dimensions {
+	return u.RadioFace(gtx, on, disabled)
 }
 
 func (u *SettingsView) point(ic *widget.Icon, c color.NRGBA, text string) layout.Widget {
@@ -414,15 +403,11 @@ func (u *SettingsView) typeRow(gtx layout.Context, f *SandboxForm, i int, t core
 	if !selectable {
 		nameColour, iconColour = theme.TextFaint, theme.TextFaint
 	}
-	border := theme.BorderLight
-	if on {
-		border = theme.Accent
-	}
 	head := func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return sbRadio(gtx, on, !selectable) })
+					return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.sbRadio(gtx, on, !selectable) })
 				}),
 				kit.Hspace(8),
 				layout.Rigid(uiview.SbIcon(u.SbIcons().Types[t], iconColour, 16)),
@@ -442,6 +427,12 @@ func (u *SettingsView) typeRow(gtx layout.Context, f *SandboxForm, i int, t core
 							l.MaxLines = 0
 							return l.Layout(gtx)
 						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							if status != "Checking…" {
+								return layout.Dimensions{}
+							}
+							return u.LoadLine(gtx, "sandbox-check-wait:"+t.Key(), kit.Load{What: "bento is looking for Docker, OrbStack and Lima on this Mac", Op: "sandbox/detect"})
+						}),
 					)
 				}),
 				kit.Hspace(6),
@@ -457,10 +448,7 @@ func (u *SettingsView) typeRow(gtx layout.Context, f *SandboxForm, i int, t core
 	}
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			if on {
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, gtx.Dp(6))
-			}
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, gtx.Dp(6))
+			kit.ChoiceFace(gtx, gtx.Constraints.Min, on, selectable && f.typeRows[i].Hovered())
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
@@ -506,8 +494,6 @@ func (u *SettingsView) presetSummary(sb core.Sandbox) string {
 	switch {
 	case sb.Git == core.GitHidden:
 		parts = append(parts, "no git inside")
-	case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout != core.MainCheckoutAllowed:
-		parts = append(parts, "git: commits; in the main checkout it asks first")
 	case sb.Git == core.GitCommit:
 		parts = append(parts, "git: commits, in the main checkout too")
 	default:
@@ -521,9 +507,9 @@ func (u *SettingsView) presetSummary(sb core.Sandbox) string {
 	}
 	switch sb.Home {
 	case core.HomeLive:
-		parts = append(parts, "~/.claude read-only")
+		parts = append(parts, "~/.claude read-only, what its agents set is offered")
 	case core.HomeShared:
-		parts = append(parts, "a copy of ~/.claude")
+		parts = append(parts, "a copy of ~/.claude, what its agents set is offered")
 	default:
 		parts = append(parts, "nothing of ~/.claude")
 	}
@@ -560,7 +546,7 @@ func (u *SettingsView) updateNetworkChoice(gtx layout.Context, f *SandboxForm) {
 
 func (u *SettingsView) chooseNetwork(f *SandboxForm, m core.NetworkMode) {
 	if m == core.NetHost && !u.granted(f, core.GrantHostNetwork, "host") {
-		f.Confirm = hostConfirm()
+		f.Confirm = remEnvConfirm()
 		return
 	}
 	f.Sb.Network = m
@@ -607,20 +593,16 @@ func (u *SettingsView) networkChoice(gtx layout.Context, f *SandboxForm, remembe
 }
 
 func (u *SettingsView) netCard(gtx layout.Context, w sandbox.NetWords, on bool) layout.Dimensions {
-	border := theme.BorderLight
-	if on {
-		border = theme.Accent
-	}
 	return layout.Stack{}.Layout(gtx,
 		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, gtx.Dp(5))
+			kit.ChoiceFace(gtx, gtx.Constraints.Min, on, false)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: 7, Bottom: 7, Left: 9, Right: 9}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return sbRadio(gtx, on, false) })
+						return layout.Inset{Top: 1}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.sbRadio(gtx, on, false) })
 					}),
 					kit.Hspace(8),
 					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {

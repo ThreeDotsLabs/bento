@@ -3,22 +3,28 @@ package settingsview
 import (
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func SandboxStartAsk(sp core.Space, pending []core.GrantItem, refused bool) asksheet.Ask {
-	a := asksheet.Ask{ID: "sandbox-ask", Title: sandboxStartTitle(sp.Name, pending), Caution: true,
+func SandboxStartAsk(sp core.Space, pending []core.GrantItem, refused bool, reach string) asksheet.Ask {
+	title := sandboxStartTitle(sp.Name, pending)
+	if reach != "" {
+		title += " for " + reach
+	}
+	a := asksheet.Ask{ID: "sandbox-ask", Title: title, Caution: true,
 		No:  asksheet.Button{Label: "Don't Allow"},
-		Yes: asksheet.Button{Label: "Allow and Start", Chord: "⌘↩", Kind: kit.ButtonPrimary},
+		Yes: asksheet.Button{Label: "Allow and Start", Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary},
 		More: []asksheet.Item{{ID: "always", Label: "Always Allow in " + sp.Name, Caution: true,
-			Line: "Every agent tab in " + sp.Name + ", these exact texts, until a text changes or you take it back in Settings › " + sp.Name + " › Runs on your Mac. Nothing else of the sandbox."}},
+			Line: "Every agent tab in " + sp.Name + ", these exact texts, until a text changes or you revoke it in Settings › " + sp.Name + " › Runs on your Mac. Nothing else of the sandbox."}},
 	}
 	if refused {
 		a.Dots = append(a.Dots, asksheet.Item{ID: "turn-off", Label: "Turn Off in " + sp.Name,
@@ -32,6 +38,9 @@ func SandboxStartAsk(sp core.Space, pending []core.GrantItem, refused bool) asks
 		id := fmt.Sprintf("%s:%d", g.Kind, i)
 		if g.Kind == core.GrantCommand {
 			a.Rows = append(a.Rows, asksheet.Row{ID: id, Kind: "Runs", Value: g.Value, Mono: true})
+			if g.Bounds != "" {
+				a.Rows = append(a.Rows, asksheet.Row{ID: id + ":reaches", Kind: "Reaches", Value: g.Bounds})
+			}
 			continue
 		}
 		kind, value := grantRowWords(g)
@@ -40,19 +49,36 @@ func SandboxStartAsk(sp core.Space, pending []core.GrantItem, refused bool) asks
 	return a
 }
 
+func SheetReach(s *core.State, pane core.ID) string {
+	ids := s.PanesAskingAlike(pane)
+	if len(ids) < 2 {
+		return ""
+	}
+	what := "agent tabs"
+	for _, id := range ids {
+		if _, _, p, ok := s.Pane(id); ok && p.Kind != core.PaneAgent {
+			what = "tabs"
+		}
+	}
+	return fmt.Sprintf("%d\u00a0%s", len(ids), what)
+}
+
 func sandboxStartTitle(space string, pending []core.GrantItem) string {
 	var parts []string
-	n := 0
+	n, where := 0, "on your Mac"
 	for _, g := range pending {
 		if g.Kind == core.GrantCommand {
 			n++
+			if g.Where != "" {
+				where = g.Where
+			}
 		}
 	}
 	switch {
 	case n == 1:
-		parts = append(parts, "run a command on your Mac")
+		parts = append(parts, "run a command "+where)
 	case n > 1:
-		parts = append(parts, fmt.Sprintf("run %d commands on your Mac", n))
+		parts = append(parts, fmt.Sprintf("run %d commands %s", n, where))
 	}
 	seen := map[string]bool{}
 	for _, g := range pending {
@@ -72,6 +98,9 @@ func sandboxStartTitle(space string, pending []core.GrantItem) string {
 func grantPhrase(g core.GrantItem) string {
 	switch g.Kind {
 	case core.GrantSocket:
+		if g.Value == "vm" {
+			return "use its VM's own Docker"
+		}
 		return "use your Docker"
 	case core.GrantHostNetwork:
 		return "use the host network"
@@ -86,8 +115,6 @@ func grantPhrase(g core.GrantItem) string {
 		return "read the other worktrees"
 	case core.GrantSkills:
 		return "change the skills in your home folder"
-	case core.GrantMainCheckout:
-		return "commit with git in the main checkout without asking"
 	case core.GrantCacheMac:
 		return "write your Mac's " + g.Value + " cache"
 	case core.GrantToolsAll:
@@ -119,9 +146,10 @@ func joinAnd(parts []string) string {
 	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
-func (u *SettingsView) sandboxAskChild(pane core.Pane, sp core.Space, refused bool) layout.FlexChild {
+func (u *SettingsView) sandboxAskChild(pane core.Pane, sp core.Space, refused bool, since time.Time) layout.FlexChild {
 	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		a := SandboxStartAsk(sp, pane.Sandbox.Pending, refused)
+		a := SandboxStartAsk(sp, pane.Sandbox.Pending, refused, SheetReach(u.State(), pane.ID))
+		a.Deaf, _ = uiview.JustCameForPress(since, gtx.Now)
 		dims, press := u.AskSheet(gtx, &a)
 		u.sandboxAskAnswer(pane, sp, press, refused)
 		return dims

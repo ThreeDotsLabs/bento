@@ -16,6 +16,7 @@ type StartTrace struct {
 	Worktree  string      `json:"worktree"`
 	Kind      string      `json:"kind"`
 	Engine    string      `json:"engine"`
+	Place     string      `json:"place,omitempty"`
 	Start     time.Time   `json:"start"`
 	End       time.Time   `json:"end"`
 	Err       string      `json:"err,omitempty"`
@@ -237,6 +238,10 @@ func (s *Store) saveStart(t StartTrace) {
 	if err != nil {
 		return
 	}
+	appendLine(fsys, path, b, maxStartLines)
+}
+
+func appendLine(fsys files.FS, path string, line []byte, max int) {
 	if err := fsys.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return
 	}
@@ -245,23 +250,27 @@ func (s *Store) saveStart(t StartTrace) {
 	if len(lines) == 1 && lines[0] == "" {
 		lines = nil
 	}
-	lines = append(lines, string(b))
-	if len(lines) > maxStartLines {
-		lines = lines[len(lines)-maxStartLines:]
+	lines = append(lines, string(line))
+	if len(lines) > max {
+		lines = lines[len(lines)-max:]
 	}
 	_ = fsys.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
 func LoadStarts(fsys files.FS, path string) []StartTrace {
+	return loadLines[StartTrace](fsys, path)
+}
+
+func loadLines[T any](fsys files.FS, path string) []T {
 	b, err := fsys.ReadFile(path)
 	if err != nil {
 		return nil
 	}
-	var out []StartTrace
+	var out []T
 	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
-		var t StartTrace
-		if json.Unmarshal([]byte(line), &t) == nil {
-			out = append(out, t)
+		var v T
+		if json.Unmarshal([]byte(line), &v) == nil {
+			out = append(out, v)
 		}
 	}
 	return out

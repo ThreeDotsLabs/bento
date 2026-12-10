@@ -29,7 +29,7 @@ func (a *App) createFile(ev core.FileCreateRequested) {
 				if ev.Dir {
 					title = "New directory failed"
 				}
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: title, Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: title, Body: errSentence(err)}})
 				return
 			}
 			if ev.Dir {

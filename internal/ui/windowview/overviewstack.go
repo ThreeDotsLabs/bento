@@ -6,16 +6,17 @@ import (
 	"strings"
 	"time"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 const (
@@ -27,8 +28,9 @@ const (
 )
 
 type ovStack struct {
-	click, done, resume widget.Clickable
-	rect                image.Rectangle
+	click        widget.Clickable
+	done, resume kit.ActionClick
+	rect         image.Rectangle
 }
 
 func (st *ovStack) shows(u *WindowView, v *OverviewView) bool {
@@ -48,7 +50,6 @@ func (st *ovStack) pickUp(u *WindowView, v *OverviewView) {
 		}
 	}
 	v.Deck.moved(u, v, front, ovByHand)
-	v.Motion.ComeFrom(v.stackRect(), OvStepFor, 0)
 	u.Sink().Push(core.DeckPickUp{})
 }
 
@@ -61,20 +62,27 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 		st.pickUp(u, v)
 	}
 	if st.done.Clicked(gtx) {
-		u.CountAction(keymap.OverviewDoneAll, analytics.Click)
+		u.ShareClick(keymap.OverviewDoneAll)
 		v.doneWithAllFinished(u)
 	}
 	if st.resume.Clicked(gtx) {
-		u.CountAction(keymap.OverviewResumeAll, analytics.Click)
+		u.ShareClick(keymap.OverviewResumeAll)
 		v.resumeAll(u)
 	}
 	var count core.DeckCounts
 	count.Count(v.deckNow)
 	asks, results, cut, failed := count.Asks, count.Finished, count.Interrupted, count.Failed
+	resumable := 0
+	for _, c := range v.deckNow {
+		if ag, ok := u.State().Agent(c.AgentID); ok && c.Turn.Why == core.ResultCut && uiview.Resumable(u.State(), ag) {
+			resumable++
+		}
+	}
 	btn := ""
 	switch {
+	case resumable > 0:
+		btn = fmt.Sprintf("Resume All · %d", resumable)
 	case cut > 0:
-		btn = fmt.Sprintf("Resume All · %d", cut)
 	case results > 0:
 		btn = fmt.Sprintf("Done With All Finished · %d", results)
 	}
@@ -83,7 +91,7 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 	title, sub, fail := stackWords(asks, results, cut, failed, len(v.putBackNow))
 	b := &v.Board
 	w := gtx.Dp(16+9+12+12) + max(b.Width(u, gtx, true, theme.TextSizeTitle, title)+b.Width(u, gtx, false, theme.TextSizeTitle, sub+fail), gtx.Dp(200))
-	w += b.Width(u, gtx, true, theme.TextSizeNote, "return") + b.Width(u, gtx, false, theme.TextSizeNote, "Pick up") + gtx.Dp(30)
+	w += b.Width(u, gtx, true, theme.TextSizeNote, keymap.KeyWord(key.NameReturn)) + b.Width(u, gtx, false, theme.TextSizeNote, "Pick up") + gtx.Dp(30)
 	if btn != "" {
 		w += b.Width(u, gtx, true, theme.TextSize, btn) + gtx.Dp(40)
 	}
@@ -111,12 +119,12 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 	kit.FillRoundRectAt(gtx, image.Rectangle{Max: r.Size()}, theme.SurfaceRaised, rad)
 	ring, width := theme.BorderLight, float32(1)
 	if v.Board.onStack(u) {
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: r.Size()}.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(theme.Bg, theme.Accent, 0.28))
+		u.Strokes.Rrect(gtx, image.Rectangle{Max: r.Size()}.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(OvGround(), theme.Accent, 0.28))
 		ring, width = theme.Accent, 2
 		kit.LabelledBox("overview-stack:selected", menus.Nothing)(gtx)
 	}
-	if pulse, p := v.Arrival.Pulsing(gtx.Now, ovStackPulse); pulse {
-		ring, width = theme.Mix(theme.SurfaceRaised, theme.StatusColor(core.Blocked), 1-p), 2
+	if pulse, _ := v.Arrival.Pulsing(gtx.Now, ovStackPulse); pulse {
+		ring, width = theme.StatusColor(core.Blocked), 2
 		kit.LabelledBox("overview-stack:pulse", menus.Nothing)(gtx)
 	}
 	u.Strokes.Rrect(gtx, image.Rectangle{Max: r.Size()}, rad, width, ring)
@@ -130,7 +138,7 @@ func (st *ovStack) layout(u *WindowView, gtx layout.Context, v *OverviewView) {
 	}))
 	layout.Inset{Left: 16, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return ovMid(gtx, func(gtx layout.Context) layout.Dimensions {
-			return st.row(u, gtx, dot, title, sub, fail, top, btn, cut)
+			return st.row(u, gtx, dot, title, sub, fail, top, btn, resumable)
 		})
 	})
 }
@@ -161,14 +169,14 @@ func (st *ovStack) row(u *WindowView, gtx layout.Context, dot core.Status, title
 				switch {
 				case cut > 0:
 					return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.ActionTip(gtx, "overview:resume-all", "Resume All", keymap.OverviewResumeAll, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &st.resume, "overview:resume-all", btn, false)
+						return u.ButtonTip(gtx, "overview:resume-all", "Resume All", &st.resume, keymap.OverviewResumeAll, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+							return u.Button(gtx, &st.resume.Clickable, "overview:resume-all", btn, false)
 						})
 					})
 				case btn != "":
 					return layout.Inset{Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.ActionTip(gtx, "overview:done-all", "Done With All Finished", keymap.OverviewDoneAll, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-							return u.Button(gtx, &st.done, "overview:done-all", btn, false)
+						return u.ButtonTip(gtx, "overview:done-all", "Done With All Finished", &st.done, keymap.OverviewDoneAll, kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+							return u.Button(gtx, &st.done.Clickable, "overview:done-all", btn, false)
 						})
 					})
 				}
@@ -176,7 +184,7 @@ func (st *ovStack) row(u *WindowView, gtx layout.Context, dot core.Status, title
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, "return") }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, keymap.KeyWord(key.NameReturn)) }),
 					kit.Hspace(6),
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "Pick up").Layout),
 				)

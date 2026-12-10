@@ -28,6 +28,7 @@ type SessionSnapshot struct {
 	TurnID      string
 	Model       string
 	ContextUsed int
+	Effort      string
 	Connected   bool
 }
 
@@ -142,7 +143,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 	}
 	dir, err := l.Files.MkdirTemp(controlDir, "bento-codex-")
 	if err != nil {
-		return nil, fmt.Errorf("making Codex's control socket directory: %w", err)
+		return nil, fmt.Errorf("bento couldn't make the folder of its session controls: %w", err)
 	}
 	b := &CodexBackend{endpoint: "unix://" + filepath.Join(dir, "terminal.sock"), controlEndpoint: "unix://" + filepath.Join(dir, "control.sock"), dir: dir, done: make(chan struct{}), wait: make(chan error, 1), reaped: make(chan struct{}), pending: map[uint64]chan codexRPC{}, forwarded: map[uint64]codexForward{}, onEvent: onEvent, pane: l, fresh: !l.Resume, snapshot: CodexSnapshot{ContextUsed: -1}}
 	opts := options(b.controlEndpoint)
@@ -154,7 +155,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 	b.diagnosticEnv = append(append([]string(nil), opts.Env...), l.Key.Env...)
 	if err := b.cmd.Start(); err != nil {
 		_ = l.Files.RemoveAll(dir)
-		return nil, fmt.Errorf("starting Codex's session backend: %w", err)
+		return nil, err
 	}
 	crash.Go("waiting for Codex's session backend", func() { b.wait <- b.cmd.Wait(); close(b.reaped) })
 	if err := b.connect(ctx); err != nil {
@@ -165,12 +166,12 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 	var init json.RawMessage
 	if err := b.Call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "bento", "version": "1"}, "capabilities": map[string]bool{"experimentalApi": true}}, &init); err != nil {
 		_ = b.Close()
-		return nil, fmt.Errorf("initializing Codex's session controls: %w", err)
+		return nil, b.startFailed(err)
 	}
 	b.initializeResult = init
 	if err := b.send(map[string]any{"method": "initialized"}); err != nil {
 		_ = b.Close()
-		return nil, err
+		return nil, b.startFailed(err)
 	}
 	params := map[string]any{"cwd": l.Dir}
 	for _, override := range overrides {
@@ -194,7 +195,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 		var effective codexConfigRead
 		if err := b.Call(ctx, "config/read", map[string]any{"includeLayers": true, "cwd": l.Dir}, &effective); err != nil {
 			_ = b.Close()
-			return nil, fmt.Errorf("reading Codex's effective MCP configuration: %w", err)
+			return nil, b.startFailed(err)
 		}
 		b.mcpNames = map[string]bool{}
 		for name := range effective.Config.Servers {
@@ -204,7 +205,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 			setup, err := l.ConfigureCodexMCP(ctx, effective.mcp(aliases))
 			if err != nil {
 				_ = b.Close()
-				return nil, fmt.Errorf("configuring Codex's MCP servers: %w", err)
+				return nil, fmt.Errorf("bento couldn't set up its MCP servers: %w", err)
 			}
 			l.MCPConfig, l.AskMCP, l.DenyMCP = setup.Config, setup.Ask, setup.Deny
 			aliases = CodexMCPAliases(l.MCPConfig, l.ToolsURL)
@@ -254,7 +255,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 			}
 			if err := toml.Unmarshal([]byte(o), &parsed); err != nil {
 				_ = b.Close()
-				return nil, fmt.Errorf("reading Codex's MCP permission override: %w", err)
+				return nil, fmt.Errorf("bento couldn't read its MCP permissions: %w", err)
 			}
 			for name, settings := range parsed.Servers {
 				if _, found := effective.Config.Servers[name]; !found {
@@ -287,7 +288,8 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 		Thread struct {
 			ID string `json:"id"`
 		} `json:"thread"`
-		Model string `json:"model"`
+		Model  string `json:"model"`
+		Effort string `json:"reasoningEffort"`
 	}
 	var threadResult json.RawMessage
 	threadParams, _ := json.Marshal(params)
@@ -313,7 +315,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 	}
 	if err != nil {
 		_ = b.Close()
-		return nil, fmt.Errorf("opening Codex's conversation: %w", err)
+		return nil, b.startFailed(err)
 	}
 	if err := json.Unmarshal(threadResult, &res); err != nil {
 		_ = b.Close()
@@ -324,7 +326,7 @@ func startCodexBackend(ctx context.Context, l Launch, options func(string) term.
 		return nil, errors.New("Codex opened a conversation without its thread id")
 	}
 	b.mu.Lock()
-	b.snapshot.ThreadID, b.snapshot.Model, b.snapshot.Connected = res.Thread.ID, res.Model, true
+	b.snapshot.ThreadID, b.snapshot.Model, b.snapshot.Effort, b.snapshot.Connected = res.Thread.ID, res.Model, res.Effort, true
 	b.threadResult = threadResult
 	b.pane = l
 	b.mu.Unlock()
@@ -399,11 +401,11 @@ func (b *CodexBackend) connect(ctx context.Context) error {
 				return nil
 			}
 			_ = conn.Close()
-			return fmt.Errorf("connecting Codex's session controls: %w", err)
+			return b.diagnostics.failed("Codex", "codex", err, b.diagnosticEnv)
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("waiting for Codex's session controls: %w", ctx.Err())
+			return b.diagnostics.failed("Codex", "codex", ctx.Err(), b.diagnosticEnv)
 		case err := <-b.wait:
 			return b.diagnostics.exited(err, b.diagnosticEnv)
 		case <-tick.C:
@@ -447,6 +449,25 @@ func (b *CodexBackend) Snapshot() CodexSnapshot {
 	return b.snapshot
 }
 
+type codexCallError struct{ Method, Message string }
+
+func (e *codexCallError) Error() string { return "Codex " + e.Method + ": " + e.Message }
+
+func (b *CodexBackend) startFailed(err error) error {
+	var started *StartFailed
+	var unsupported *UnsupportedCodexCapability
+	var call *codexCallError
+	switch {
+	case errors.Is(err, ErrConversationGone), errors.Is(err, ErrNotInstalled), errors.As(err, &started), errors.As(err, &unsupported):
+		return err
+	case errors.As(err, &call):
+		f := b.diagnostics.failed("Codex", "codex", err, b.diagnosticEnv)
+		f.Said, f.Update = call.Message, false
+		return f
+	}
+	return b.diagnostics.failed("Codex", "codex", err, b.diagnosticEnv)
+}
+
 func (b *CodexBackend) Call(ctx context.Context, method string, params, result any) error {
 	b.mu.Lock()
 	if b.err != nil {
@@ -476,7 +497,7 @@ func (b *CodexBackend) Call(ctx context.Context, method string, params, result a
 			if res.Error.Code == -32601 {
 				return &UnsupportedCodexCapability{Feature: codexMethodFeature(method), Method: method}
 			}
-			return fmt.Errorf("Codex %s: %s", method, res.Error.Message)
+			return &codexCallError{Method: method, Message: res.Error.Message}
 		}
 		if result != nil {
 			if err := json.Unmarshal(res.Result, result); err != nil {
@@ -554,8 +575,9 @@ func (b *CodexBackend) observe(msg codexRPC) {
 	var p struct {
 		ThreadID       string `json:"threadId"`
 		ThreadSettings struct {
-			Model string `json:"model"`
-			Mode  struct {
+			Model  string  `json:"model"`
+			Effort *string `json:"effort"`
+			Mode   struct {
 				Mode string `json:"mode"`
 			} `json:"collaborationMode"`
 		} `json:"threadSettings"`
@@ -586,6 +608,10 @@ func (b *CodexBackend) observe(msg codexRPC) {
 			b.snapshot.Model = p.ThreadSettings.Model
 			b.snapshot.ContextUsed = -1
 		}
+		b.snapshot.Effort = ""
+		if p.ThreadSettings.Effort != nil {
+			b.snapshot.Effort = *p.ThreadSettings.Effort
+		}
 		b.plan = p.ThreadSettings.Mode.Mode == "plan"
 		b.settingsVersion++
 		if b.settingsChanged != nil {
@@ -607,7 +633,7 @@ func (b *CodexBackend) observe(msg codexRPC) {
 	case "thread/tokenUsage/updated":
 		if p.TokenUsage.Window > 0 {
 			b.snapshot.ContextUsed = min(100, max(0, p.TokenUsage.Last.Total*100/p.TokenUsage.Window))
-			e.Hook, e.Model, e.ContextUsed = HookStatusLine, b.snapshot.Model, b.snapshot.ContextUsed
+			e.Hook, e.Model, e.Effort, e.ContextUsed = HookStatusLine, b.snapshot.Model, b.snapshot.Effort, b.snapshot.ContextUsed
 		}
 	}
 	b.mu.Unlock()
@@ -625,7 +651,8 @@ func (b *CodexBackend) followNativeThread(result json.RawMessage, fresh bool) {
 			ID        string `json:"id"`
 			Ephemeral bool   `json:"ephemeral"`
 		} `json:"thread"`
-		Model string `json:"model"`
+		Model  string `json:"model"`
+		Effort string `json:"reasoningEffort"`
 	}
 	if json.Unmarshal(result, &r) != nil || r.Thread.ID == "" || r.Thread.Ephemeral {
 		return
@@ -638,7 +665,7 @@ func (b *CodexBackend) followNativeThread(result json.RawMessage, fresh bool) {
 	}
 	b.snapshot.ThreadID = r.Thread.ID
 	if r.Model != "" {
-		b.snapshot.Model = r.Model
+		b.snapshot.Model, b.snapshot.Effort = r.Model, r.Effort
 	}
 	b.pane.SessionID = r.Thread.ID
 	b.threadResult = append(json.RawMessage(nil), result...)

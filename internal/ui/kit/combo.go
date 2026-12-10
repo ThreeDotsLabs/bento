@@ -1,6 +1,9 @@
 package kit
 
 import (
+	"slices"
+	"strings"
+
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
@@ -13,19 +16,25 @@ type Combo struct {
 	Ed      widget.Editor
 	Options []string
 
-	Open      bool
-	typed     bool
-	Shown     []string
-	Sel       int
-	Clicks    []widget.Clickable
-	List      widget.List
-	Toggle    int
-	Dismiss   int
-	Set       string
-	Picked    bool
-	Invalid   bool
-	ListWidth unit.Dp
+	Open       bool
+	typed      bool
+	Shown      []string
+	Sel        int
+	Clicks     []widget.Clickable
+	List       widget.List
+	Toggle     int
+	Dismiss    int
+	Set        string
+	Picked     bool
+	Invalid    bool
+	ListWidth  unit.Dp
+	Rows       int
+	OfferTyped bool
+	Render     func(gtx layout.Context, i int, option string, typed bool) layout.Dimensions
+	Head, Foot string
 }
+
+func (c *Combo) Typed() bool { return c.typed }
 
 func (c *Combo) SetText(s string) {
 	c.Set = s
@@ -141,6 +150,9 @@ func (c *Combo) refresh() {
 	}
 	if c.typed {
 		c.Shown = FilterOptions(c.Options, c.Ed.Text())
+		if t := strings.TrimSpace(c.Ed.Text()); c.OfferTyped && t != "" && !slices.Contains(c.Shown, t) {
+			c.Shown = append(c.Shown, t)
+		}
 	} else {
 		c.Shown = c.Options
 	}

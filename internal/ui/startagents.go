@@ -13,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -101,7 +102,12 @@ func (u *UI) startAgentsInput(gtx layout.Context, cards []startCard) {
 			u.sink.Push(core.SetNewSpaceAgent{Word: c.word})
 		}
 		if w.signIn.Clicked(gtx) {
-			u.sink.Push(core.SignInAgain{AccountID: core.TerminalAccountID(u.state.AgentWordKind(c.word)), From: core.SignInFromStartScreen})
+			id := core.TerminalAccountID(u.state.AgentWordKind(c.word))
+			cmd := core.Command(core.SignInAgain{AccountID: id, From: core.SignInFromStartScreen})
+			if acc, ok := u.state.Account(id); ok {
+				cmd = settingsview.SignInCommand(acc, core.SignInFromStartScreen)
+			}
+			u.sink.Push(cmd)
 		}
 		if w.copy.Clicked(gtx) && c.install != "" {
 			gtx.Execute(clipboard.WriteCmd{Type: "text/plain", Data: io.NopCloser(strings.NewReader(c.install))})
@@ -211,18 +217,16 @@ func (u *UI) startCardsRow(gtx layout.Context, cards []startCard) layout.Dimensi
 func (u *UI) startCard(gtx layout.Context, c startCard) layout.Dimensions {
 	w := u.start.cardOf(c.word)
 	size := gtx.Constraints.Min
-	r := gtx.Dp(7)
+	r := min(gtx.Dp(theme.RadiusGroup), size.Y/2)
 	id := "start:agent:" + c.word
 	frame := func(gtx layout.Context) layout.Dimensions {
-		fill, border := theme.Bg, theme.BorderLight
+		kit.GroupFace(gtx, size)
 		switch {
 		case c.picked:
-			fill, border = theme.Selected, theme.Accent
+			kit.FillRoundRect(gtx, size, theme.Selected, r)
 		case !c.missing && !c.looking && w.pick.Hovered():
-			fill = theme.Hover
+			kit.FillRoundRect(gtx, size, theme.Hover, r)
 		}
-		kit.FillRoundRect(gtx, size, fill, r)
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: size}, r, 1, border)
 		return layout.Dimensions{Size: size}
 	}
 	frame(gtx)
@@ -255,9 +259,7 @@ func (u *UI) startCardBody(gtx layout.Context, c startCard, draw bool) layout.Di
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if c.missing {
-						size := gtx.Dp(14)
-						u.StrokeRoundRect(gtx, image.Pt(size, size), theme.BorderLight, size/2)
-						return layout.Dimensions{Size: image.Pt(size, size)}
+						return u.RadioFace(gtx, false, true)
 					}
 					return u.RadioDot(gtx, c.picked)
 				}),

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -23,12 +24,6 @@ func canonRepo(fsys files.FS, path string) string {
 }
 
 func (a *App) settleRepoKeys(now time.Time) {
-	for _, sp := range a.State.Spaces {
-		if repo := canonRepo(a.Files, sp.Path); repo != "" && repo != sp.RepoPath {
-			a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
-		}
-	}
-	moves := map[string]string{}
 	st := a.State.Sandboxing
 	keys := []string{}
 	for _, c := range st.Scripts {
@@ -43,14 +38,38 @@ func (a *App) settleRepoKeys(now time.Time) {
 	for k := range st.Dismissed {
 		keys = append(keys, k)
 	}
+	paths := slices.Clone(keys)
+	for _, sp := range a.State.Spaces {
+		paths = append(paths, sp.Path)
+	}
+	canon := canonRepos(a.Files, paths)
+	for _, sp := range a.State.Spaces {
+		if repo := canon[sp.Path]; repo != "" && repo != sp.RepoPath {
+			a.apply(now, core.SetSpaceRepo{SpaceID: sp.ID, Repo: repo})
+		}
+	}
+	moves := map[string]string{}
 	for _, k := range keys {
-		if to := canonRepo(a.Files, k); to != k {
+		if to := canon[k]; to != k {
 			moves[k] = to
 		}
 	}
 	if len(moves) > 0 {
 		a.apply(now, core.MoveRepoKeys{Moves: moves})
 	}
+}
+
+func canonRepos(fsys files.FS, paths []string) map[string]string {
+	paths = slices.Compact(slices.Sorted(slices.Values(paths)))
+	repos := make([]string, len(paths))
+	sideBySide("looking up the repositories' paths", len(paths), func(i int) {
+		repos[i] = canonRepo(fsys, paths[i])
+	})
+	canon := make(map[string]string, len(paths))
+	for i, p := range paths {
+		canon[p] = repos[i]
+	}
+	return canon
 }
 
 func scriptsOf(fsys files.FS, sp core.Space) []core.Script {
@@ -110,6 +129,16 @@ func (a *App) withScript(now time.Time, sp core.Space, sc core.Script, where str
 }
 
 func scriptMoved(now, asked string) bool { return now != "" && now != asked }
+
+func (a *App) askAgain(now time.Time, sp core.Space, title, script string, again func()) {
+	if a.askingAgain {
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: title, Body: "Its " + script + " script kept changing while bento asked about it. Try again.", SpacePath: sp.Path}})
+		return
+	}
+	a.askingAgain = true
+	defer func() { a.askingAgain = false }()
+	again()
+}
 
 func (a *App) scriptAnswered(now time.Time, ev core.ScriptAnswered) {
 	if ev.Answer == core.RunOnce && ev.Ask.Script.Kind == core.ScriptAccountKey {

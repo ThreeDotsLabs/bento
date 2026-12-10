@@ -7,11 +7,12 @@ import (
 	"path"
 	"path/filepath"
 
+	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -25,8 +26,8 @@ type filesView struct {
 	tracked        string
 	scrollTo       bool
 	kept           bool
-	search, locate widget.Clickable
-	add            widget.Clickable
+	search, locate kit.ActionClick
+	add            kit.ActionClick
 	spare          menus.Menu
 	refreshed      map[core.ID]time.Time
 	retry, copyErr widget.Clickable
@@ -71,16 +72,16 @@ func (v *filesView) layout(u *UI) layout.Widget {
 		if ok {
 			flt = u.projectFilter("files", wt.ID)
 			if v.search.Clicked(gtx) {
-				u.CountAction(keymap.FilterFiles, analytics.Click)
+				u.ShareClick(keymap.FilterFiles)
 				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
 				flt.Show()
 			}
 			if v.locate.Clicked(gtx) {
-				u.CountAction(keymap.SelectOpenedFile, analytics.Click)
+				u.ShareClick(keymap.SelectOpenedFile)
 				u.selectOpenedFile(gtx)
 			}
 			if v.add.Clicked(gtx) {
-				u.CountAction(keymap.NewInTree, analytics.Click)
+				u.ShareClick(keymap.NewInTree)
 				u.focusArea, u.lastToolWindow = uiview.AreaFiles, uiview.TwFiles
 				u.newInTree()
 			}
@@ -91,18 +92,18 @@ func (v *filesView) layout(u *UI) layout.Widget {
 			}
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "files:new", "New…", keymap.NewInTree, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.add, "files:new", u.icons.Add, false, 22)
+					return u.ButtonTip(gtx, "files:new", "New…", &v.add, keymap.NewInTree, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.add.Clickable, "files:new", u.icons.Add, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "files:locate", "Select Opened File", keymap.SelectOpenedFile, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.locate, "files:locate", u.icons.Locate, false, 22)
+					return u.ButtonTip(gtx, "files:locate", "Select Opened File", &v.locate, keymap.SelectOpenedFile, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.locate.Clickable, "files:locate", u.icons.Locate, false, 22)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.ActionTip(gtx, "files:filter", "Filter Files", keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-						return u.IconButton(gtx, &v.search, "files:filter", u.icons.Search, flt.Open, 22)
+					return u.ButtonTip(gtx, "files:filter", "Filter Files", &v.search, keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+						return u.IconButton(gtx, &v.search.Clickable, "files:filter", u.icons.Search, flt.Open, 22)
 					})
 				}),
 			)
@@ -168,6 +169,25 @@ func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow,
 	}
 	u.holdTop(gtx, &v.list.List, &u.keep.windowTop, rows)
 	h := u.WindowFileHost()
+	rowH, area := gtx.Dp(theme.RowHeight), gtx.Constraints.Max
+	u.FileDragEvents(gtx, h.Key, uiview.TreeGeo{
+		RowAt: func(y int) (uiview.TreeRow, bool) {
+			if y < 0 || rowH == 0 {
+				return uiview.TreeRow{}, false
+			}
+			i := (y + v.list.Position.First*rowH + v.list.Position.Offset) / rowH
+			if i >= len(rows) {
+				return uiview.TreeRow{}, false
+			}
+			return rows[i], true
+		},
+		InList: func(p f32.Point) bool { return p.X >= 0 && p.Y >= 0 && p.X < float32(area.X) && p.Y < float32(area.Y) },
+		Scroll: func(dy int) { v.list.Position.Offset += dy },
+		ListH:  area.Y,
+	})
+	defer clip.Rect{Max: area}.Push(gtx.Ops).Pop()
+	u.FileDragArea(gtx, h.Key)
+	defer u.LayoutFileDragChip(gtx, h.Key)
 	spare := max(gtx.Constraints.Max.Y-len(rows)*gtx.Dp(theme.RowHeight), 0)
 	return kit.LayoutList(gtx, &v.list.List, len(rows)+1, func(gtx layout.Context, i int) layout.Dimensions {
 		if i < len(rows) {
@@ -175,16 +195,18 @@ func (v *filesView) layoutRows(u *UI, gtx layout.Context, rows []uiview.TreeRow,
 		}
 		return v.spare.LayoutLazy(&u.Menus, gtx, kit.Labelled("files:spare", func(gtx layout.Context) layout.Dimensions {
 			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, spare)}
-		}), func() []menus.MenuItem {
-			return []menus.MenuItem{
-				u.NewMenuItem(uiview.AreaFiles, wt, ""),
-				u.NewFolderMenuItem(uiview.AreaFiles, wt, ""),
-				{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt, "") }},
-				menus.Separator(),
-				u.RefreshFilesItem(wt),
-			}
-		})
+		}), func() []menus.MenuItem { return u.filesSpareMenu(wt) })
 	})
+}
+
+func (u *UI) filesSpareMenu(wt core.ID) []menus.MenuItem {
+	return []menus.MenuItem{
+		u.NewMenuItem(uiview.AreaFiles, wt, ""),
+		u.NewFolderMenuItem(uiview.AreaFiles, wt, ""),
+		greyOnRemEnv(menus.MenuItem{Id: "tree-paste", Label: "Paste", Hint: u.Hint(keymap.PasteFiles), Of: keymap.PasteFiles, Action: func() { u.PasteFiles(wt, "") }}, u.state.RemEnvFileWhy(core.FileOpPaste, "", wt)),
+		menus.Separator(),
+		u.RefreshFilesItem(wt),
+	}
 }
 
 func (u *UI) frontFile() string {
@@ -246,26 +268,42 @@ func (u *UI) selectOpenedFile(gtx layout.Context) {
 	u.files.tracked = ""
 }
 
+func (u *UI) stepFiles(step int) {
+	rows := u.files.rows(u)
+	i := uiview.FileCursor(rows, u.FilesSelFile)
+	next := min(max(i+step, 0), len(rows)-1)
+	if i < 0 {
+		next = 0
+	}
+	stop := func(n int) bool { return rows[n].File != nil && !rows[n].File.Loading }
+	dir := 1
+	if step < 0 {
+		dir = -1
+	}
+	for next >= 0 && next != i && !stop(next) && next-dir >= 0 && next-dir < len(rows) {
+		next -= dir
+	}
+	if next >= 0 && next != i && stop(next) {
+		u.FilesSelFile = uiview.DirKey(rows[next].Worktree.ID, rows[next].File.Path)
+		u.files.scrollTo = true
+	}
+}
+
 func (u *UI) navigateFiles(e key.Event) bool {
+	host := u.WindowFileHost().Key
 	if e.Modifiers != 0 {
-		return false
+		return u.treeSelKey(host, e)
+	}
+	if e.Name == key.NameUpArrow || e.Name == key.NameDownArrow {
+		u.clearTreeMulti(host)
 	}
 	rows := u.files.rows(u)
 	i := uiview.FileCursor(rows, u.FilesSelFile)
 	switch e.Name {
-	case key.NameUpArrow, key.NameDownArrow:
-		step := 1
-		if e.Name == key.NameUpArrow {
-			step = -1
-		}
-		next := min(max(i+step, 0), len(rows)-1)
-		if i < 0 {
-			next = 0
-		}
-		if next >= 0 && next != i && rows[next].File != nil && !rows[next].File.Loading {
-			u.FilesSelFile = uiview.DirKey(rows[next].Worktree.ID, rows[next].File.Path)
-			u.files.scrollTo = true
-		}
+	case key.NameUpArrow:
+		u.stepFiles(-1)
+	case key.NameDownArrow:
+		u.stepFiles(1)
 	case key.NameLeftArrow, key.NameRightArrow:
 		if i >= 0 {
 			u.FoldFileRow(rows[i], e.Name == key.NameRightArrow, &u.FilesSelFile)
@@ -274,7 +312,7 @@ func (u *UI) navigateFiles(e key.Event) bool {
 	case key.NameReturn:
 		if i < 0 || !u.OpenFileRow(rows[i]) {
 			u.focusArea = uiview.AreaPane
-			u.focusedTab = ""
+			u.main.focusedTab = ""
 		}
 	default:
 		return false

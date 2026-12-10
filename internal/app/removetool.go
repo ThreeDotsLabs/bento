@@ -46,6 +46,23 @@ func (a *App) removeRow(sc toolScope, row core.ApprovalItem, sp core.Space, wt c
 	default:
 		return row, fmt.Errorf(`when is "merged", or left out to remove it now, not %q`, p["when"])
 	}
+	if why := cmp.Or(a.State.MoveHolds(wt.ID), a.State.PlaceSilentWhy(wt.ID)); why != "" {
+		return row, fmt.Errorf("%s can't be removed: %s", a.State.OnPlace(wt), why)
+	}
+	if p["from_bento_only"] == "true" {
+		if why := a.State.FromBentoRefused(wt); why != "" {
+			return row, fmt.Errorf("%s can't be removed from Bento alone: %s", wt.DisplayName(), why)
+		}
+		if p["when"] != "" {
+			return row, errors.New("from_bento_only takes no when: nothing there could be checked again")
+		}
+		row.Title = "Remove worktree " + sp.Name + " / " + wt.DisplayName() + " from Bento"
+		row.Detail = core.FromBentoStays(wt.Branch, a.State.RemEnvLeftName(wt)) + " · " + a.closesWords(sc, wt) + " · Undo after"
+		return row, nil
+	}
+	if a.State.RemEnvGone(wt) {
+		return row, fmt.Errorf("%s can't be removed: %s is no longer in Bento, so nothing can reach it; from_bento_only: true takes it out of Bento and leaves its folder there", wt.DisplayName(), a.State.RemEnvLeftName(wt))
+	}
 	delete(p, "pr")
 	w := a.spaceWords(sp.ID)
 	putWords(p, w)
@@ -54,7 +71,7 @@ func (a *App) removeRow(sc toolScope, row core.ApprovalItem, sp core.Space, wt c
 	if hasPR {
 		parts = append(parts, w.Short+" "+w.Ref(pr.Number)+" "+strings.ToLower(pr.State))
 	}
-	where := sp.Name + " / " + wt.DisplayName()
+	where := sp.Name + " / " + a.State.OnPlace(wt)
 	row.Title = "Remove worktree " + where
 	if p["when"] == "merged" {
 		switch {
@@ -139,6 +156,14 @@ func (a *App) executeRemove(now time.Time, it core.ApprovalItem, in map[string]s
 		} else if card.Caller == core.CallerConcierge {
 			by = "by the Concierge"
 		}
+	}
+	if p["from_bento_only"] == "true" {
+		if err := a.Dispatch(now, core.RemoveWorktree{ID: id, FromBentoOnly: true, KeepDefaults: true, By: by}); err != nil {
+			done.onErr(err)
+			return
+		}
+		done(rowResult{Note: "removed from Bento; its folder stays where it was, with Undo"})
+		return
 	}
 	if err := a.Dispatch(now, core.RemoveWorktree{ID: id, DeleteBranch: p["delete_branch"] == "true", KeepDefaults: true, Undoable: true, By: by}); err != nil {
 		done.onErr(err)

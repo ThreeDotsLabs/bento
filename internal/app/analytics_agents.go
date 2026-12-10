@@ -59,6 +59,9 @@ func (a *App) startAskedBy(paneID core.ID) (analytics.Actor, bool) {
 }
 
 func (a *App) agentUp(now time.Time, p core.Pane) {
+	if a.onRemEnv(p.ID) {
+		return
+	}
 	actor, restart := analytics.Bento, false
 	if t := a.starts[p.ID]; t != nil {
 		actor, restart = cmp.Or(t.actor, analytics.Bento), t.restart
@@ -111,8 +114,8 @@ func (a *App) startedIn(ps core.PaneSandbox) func(*reportpb.Usage) {
 }
 
 func (a *App) agentStartFailed(paneID core.ID, err error) {
-	_, _, p, ok := a.State.Pane(paneID)
-	if !ok || p.Kind != core.PaneAgent {
+	_, wt, p, ok := a.State.Pane(paneID)
+	if !ok || p.Kind != core.PaneAgent || wt.RemEnv != "" {
 		return
 	}
 	restart := false
@@ -139,20 +142,27 @@ func (a *App) countStartFailed(actor analytics.Actor, restart bool, err error, u
 func (a *App) startEnding(paneID core.ID) (actor analytics.Actor, restart, ok bool) {
 	actor, restart = a.startAskedBy(paneID)
 	st, under := a.startOf(paneID)
-	return actor, restart, under && st.Active()
+	return actor, restart, under && st.Active() && !a.onRemEnv(paneID)
 }
 
 func startExit(code int, s *session) error {
 	err := fmt.Errorf("its program ended with exit %d before it drew", code)
-	if code == 127 {
+	if exitedMissing(code, s) {
 		return notInstalled(err)
+	}
+	return err
+}
+
+func exitedMissing(code int, s *session) bool {
+	if code == 127 {
+		return true
 	}
 	if t := s.terminal(); t != nil {
 		if _, startErr := t.Exited(); term.IsMissingProgram(startErr) {
-			return notInstalled(err)
+			return true
 		}
 	}
-	return err
+	return false
 }
 
 func notInstalled(err error) error {
@@ -268,12 +278,11 @@ func (a *App) sleptAuto(now time.Time, n int) {
 	if n == 0 {
 		return
 	}
-	switch a.memoryPressure(now) {
-	case "warn", "critical":
+	if a.memoryPressure(now) == "critical" {
 		a.count(func(u *reportpb.Usage) { u.Agents.PutToSleep.ShortOfMemory += uint32(n) })
-	default:
-		a.count(func(u *reportpb.Usage) { u.Agents.PutToSleep.Idle += uint32(n) })
+		return
 	}
+	a.count(func(u *reportpb.Usage) { u.Agents.PutToSleep.Idle += uint32(n) })
 }
 
 func (a *App) agentTab(id core.ID) bool {

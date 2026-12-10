@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/said"
+	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
 const DefaultApprovalWait = 40 * time.Second
@@ -41,6 +47,7 @@ type conciergeRuntime struct {
 	toolsOff      map[core.ID]bool
 	setups        map[core.ID]paneSetup
 	projectReader bool
+	places        bool
 
 	session                              *session
 	state                                concierge.State
@@ -55,6 +62,9 @@ type conciergeRuntime struct {
 	signInLooking, signInFresh, signedIn bool
 	signInLookAt                         time.Time
 	signInAccount                        core.ID
+	preparing                            bool
+	prepGen                              int
+	ending                               func()
 	ready                                bool
 	metrics                              agent.Event
 	filePermits                          map[string]int
@@ -82,7 +92,7 @@ type pendingWorktree struct {
 	done                func(error)
 	held                func(pane core.ID, waits string)
 	pane                core.ID
-	made                func(wt core.ID)
+	made                func(wt core.ID, madeBranch bool)
 }
 
 func (c *conciergeRuntime) agentAccess() core.AgentAccess {
@@ -94,35 +104,54 @@ func (c *conciergeRuntime) agentAccess() core.AgentAccess {
 func (c *conciergeRuntime) caller(pane core.ID) concierge.Caller {
 	c.agentsMu.Lock()
 	defer c.agentsMu.Unlock()
-	caller := concierge.Caller{ID: pane, ProjectReader: pane == core.CallerConcierge && c.projectReader}
+	caller := concierge.Caller{ID: pane, ProjectReader: pane == core.CallerConcierge && c.projectReader, Places: c.places}
 	if pane != core.CallerConcierge {
 		caller.Access, caller.Terminals = c.agents, c.terminals
 		caller.SpaceToolsOff = c.toolsOff[pane]
 		s := c.setups[pane]
-		caller.Kind, caller.Sandbox, caller.Home, caller.Skills = s.kind, s.sandbox, s.home, s.skills
+		caller.Kind, caller.Sandbox, caller.Home, caller.Skills, caller.Env = s.kind, s.sandbox, s.home, s.skills, s.env
+		caller.RemEnv, caller.RemEnvTools, caller.RemEnvMachineDocker, caller.Kept = s.remEnv, s.remEnvTools, s.remEnvMachineDocker, s.kept
+		caller.Place, caller.ToolsOff = s.place, s.toolsOff
 	}
 	return caller
 }
 
 type paneSetup struct {
-	kind    core.AgentKind
-	sandbox core.SandboxType
-	home    core.HomeMode
-	skills  core.SkillsMode
+	kind                core.AgentKind
+	sandbox             core.SandboxType
+	home                core.HomeMode
+	skills              core.SkillsMode
+	remEnv              string
+	remEnvTools         bool
+	remEnvMachineDocker bool
+	kept                bool
+	env                 core.AgentEnv
+	place               core.Place
+	toolsOff            bool
 }
 
 func (a *App) paneSetupOf(pane core.ID) (paneSetup, bool) {
-	sp, _, p, ok := a.State.Pane(pane)
+	sp, wt, p, ok := a.State.Pane(pane)
 	ag, isAgent := a.State.AgentForPane(pane)
 	if !ok || !isAgent {
 		return paneSetup{}, false
 	}
-	s := paneSetup{kind: cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)), home: sp.Sandbox.Home, skills: sp.Sandbox.Skills}
+	s := paneSetup{kind: cmp.Or(p.AgentRan, core.AgentKindOfName(ag.Name)), home: sp.Sandbox.Home, skills: sp.Sandbox.Skills, kept: p.HelperTerm != "", place: a.State.WorktreePlace(wt)}
+	if wt.RemEnv != "" {
+		s.sandbox, s.remEnv = core.SandboxDocker, hostName(a.State, wt.RemEnv)
+		h, known := a.State.RemEnv(wt.RemEnv)
+		s.remEnvTools = known && h.Tools && a.remEnvToolsOn(sp)
+		s.toolsOff = !s.remEnvTools
+		s.remEnvMachineDocker = known && h.Docker == remenv.AnswerMachine
+		s.env = core.AgentEnv{OS: "linux", Arch: h.Facts.Arch, Places: remEnvGitPlaces(sp.Sandbox), Network: sp.Sandbox.Network}
+		return s, true
+	}
 	if a.State.RunsSandboxed(pane) {
 		s.sandbox = sp.Sandbox.Type
 		if p.SandboxPick != nil {
 			s.sandbox = *p.SandboxPick
 		}
+		s.env = p.Sandbox.Env
 	}
 	return s, true
 }
@@ -150,6 +179,7 @@ func (a *App) syncAgentTools() {
 	a.conc.agentsMu.Lock()
 	a.conc.toolsOff = off
 	a.conc.setups = setups
+	a.conc.places = len(a.State.Settings.RemEnvs) > 0
 	a.conc.projectReader = a.State.ConciergeKind() == core.AgentCodex && a.State.Settings.Concierge.Files != core.FilesOff
 	a.conc.agentsMu.Unlock()
 }
@@ -167,7 +197,13 @@ func (a *App) SetupConcierge() {
 	})
 	a.hooks.SetPromptNote(func(paneID core.ID) string {
 		c := a.conc.caller(paneID)
-		return promptNote(paneID, a.conc.agentAccess(), c.Sandbox)
+		return toldBeforeAPrompt(c, a.conc.agentAccess(), runtime.GOOS, runtime.GOARCH)
+	})
+	a.hooks.SetSessionContext(func(paneID core.ID) string {
+		return toldAtStart(a.conc.caller(paneID), runtime.GOOS, runtime.GOARCH)
+	})
+	a.hooks.SetRefusal(func(ev agent.Event) string {
+		return toldOfARefusal(a.conc.caller(ev.PaneID), ev)
 	})
 	a.hooks.SetShips(func(paneID core.ID) bool {
 		return paneID != core.CallerConcierge && a.conc.agentAccess() != core.AgentsNone
@@ -179,22 +215,32 @@ const toolInstructions = toolsLead +
 	"Reads run at once. Changes are staged on an approval card: " +
 	"stage everything for one request, then call request_approval and report the results. " +
 	"Your card is yours to change until the user decides. When they ask for a change, in the chat or with notes, stage what changes and call request_approval with rows: what they edited stays. " +
-	"get_card shows the card as they see it. request_approval returns the decision and the results: never ask the user to tell you they approved. " +
-	"It waits until the user decides and the rows applied; follow its response instructions when the call returns while approval still waits. " +
+	"get_card shows the card as they see it. " +
 	"It holds your turn: say what the user should read (your answer to their notes), then call request_approval. " +
 	"Stage what the user asked for; a concern goes beside it, in one sentence, never instead of it. " +
 	"Your work goes as a list of steps on your card, a tool each, in the order they run: commit (how many is yours to decide), push, open_pr, comment, merge_pull_request with when, any other tool's row; then request_approval with rows. " +
-	"A commit waits for the user's approval and its result comes to you by itself (\"committed as <sha>\"): commit in the middle of your work this way, or with git yourself where your sandbox allows it. " +
 	"Proposing a commit is not committing: nothing is committed before the user approves it. " +
-	"Your card shows what your proposal holds: when your work changes after it, the user can't approve the card until a new proposal of yours holds it, so make that proposal first and run long checks after. " +
+	"Where git writes, commit and land with git; a card when the user asks. " +
+	"When your work changes after your proposal, the user can't approve the card until a new one holds it: propose first, run long checks after. " +
 	"The user may not know you can: when your work leaves changes, say that you can propose them, in your own words. " +
-	"The list stops at its first failure; you hear what failed, what bento knows of it and what to stage again. A git push you type is sent to the push step. " +
-	"bento reports facts (who may push where, the base's rules, an issue's author); you decide from them. " +
-	"For GitHub reads, including CI runs and job logs, use the GitHub server tools offered in your current catalog; gh inside a sandbox has no sign-in. " +
-	"On GitLab, read merge requests with get_pull_request and list_pull_requests; a failed job's log comes with send_pull_request; glab inside a sandbox has no sign-in. " +
-	"Code-host writes are bento's tools, on GitHub and GitLab alike, each a step of your card as the user: update_pull_request (close, reopen, edit its title, description or base, and the rest of a pull request's or merge request's state), open_issue, update_issue (close with a reason, reopen, edit, labels, assignees, milestone, on an issue or a pull request), run_ci (re-run, cancel, run a workflow or a pipeline). These and comment, request_review and merge_pull_request take repo (its link) for a repository the user has no space of: no space or clone is needed to write there. " +
+	"A git push you type is sent to the push step. " +
+	"bento reports facts (who may push where, the base's rules, an issue's author): you decide. " +
+	"GitHub reads: the GitHub server's tools; GitLab's: get_pull_request, list_pull_requests, send_pull_request for job logs; gh and glab in a sandbox have no sign-in. " +
+	"Code-host writes are bento's, each a step of your card as the user: update_pull_request, open_issue, update_issue, run_ci, comment, request_review, merge_pull_request; repo (its link) for a repository with no space. " +
 	"A change in another of the user's spaces is made by an agent there: create_worktrees with that space. " +
 	askInstructions
+
+func toldBeforeAPrompt(c concierge.Caller, access core.AgentAccess, hostOS, hostArch string) string {
+	return oswords.Say(joinNonEmpty(" ", promptNote(c.ID, access, c.Sandbox), environmentLine(c, hostOS, hostArch), shipLine(c)))
+}
+
+func toldAtStart(c concierge.Caller, hostOS, hostArch string) string {
+	return oswords.Say(environmentWords(c, hostOS, hostArch))
+}
+
+func toldOfARefusal(c concierge.Caller, ev agent.Event) string {
+	return oswords.Say(refusalNote(c, ev))
+}
 
 func toolInstructionsFor(c concierge.Caller) string {
 	if !c.Agent() {
@@ -217,11 +263,11 @@ func toolInstructionsFor(c concierge.Caller) string {
 const rowsSaid = "so a sandbox's refusal ends nothing: propose the row."
 
 const (
-	livePartsClaude = "CLAUDE.md, agents, commands, plugins and output styles"
+	livePartsClaude = "CLAUDE.md, agents, commands, plugins, output styles, keybindings and rules"
 	livePartsCodex  = "AGENTS.md, rules, prompts, plugins and agents"
 )
 
-const conversationsClaude = " Your conversations are the Mac's own, read and written in its ~/.claude/projects, beside those of your space's other worktrees (removed ones too) unless your sandbox hides its other worktrees: /resume lists them as on the Mac."
+const conversationsClaude = " Your conversations are the Mac's own (~/.claude/projects): /resume lists them as on the Mac."
 
 func skillsWords(c concierge.Caller) string {
 	folders := "~/.claude/skills (and where its links lead)"
@@ -232,13 +278,13 @@ func skillsWords(c concierge.Caller) string {
 	case core.SkillsOff:
 		return " The Mac's skills are not in your sandbox (Skills from your home folder: Off): only the project's own."
 	case core.SkillsWrite:
-		return " Your skills are the Mac's " + folders + ", live and writable: what you change there, the user's agents on the Mac use."
+		return " Your skills are the Mac's " + folders + ", live and writable: the user's agents on the Mac use what you change."
 	}
 	return " Your skills are the Mac's " + folders + ", live and read-only (sandbox.skills: write makes them writable)."
 }
 
 func homeWords(c concierge.Caller) string {
-	if c.Sandbox == core.SandboxNone {
+	if c.Sandbox == core.SandboxNone || c.RemEnv != "" {
 		return ""
 	}
 	if c.Kind == core.AgentCodex {
@@ -259,7 +305,7 @@ func homeWords(c concierge.Caller) string {
 	}
 	switch c.Home {
 	case core.HomeShared:
-		return "In your sandbox your Claude Code setup, ~/.claude, is a copy shared by the agents of every space on Copy of ~/.claude, filled once from the Mac's: you can change it, and the Mac's ~/.claude never changes with it." + conversationsClaude + skillsWords(c)
+		return "In your sandbox your Claude Code setup, ~/.claude, is a copy shared by the agents of every space on Copy of ~/.claude, filled once from the Mac's: you can change it; the Mac's never changes with it." + conversationsClaude + skillsWords(c)
 	case core.HomeNone:
 		return "In your sandbox your Claude Code setup, ~/.claude, is your space's own, started empty: nothing of the Mac's." + skillsWords(c)
 	}
@@ -292,14 +338,17 @@ func promptNote(pane core.ID, access core.AgentAccess, sandbox core.SandboxType)
 const askAccessLine = "Your access is Read and ask: " + core.AgentTabsCanPlace + ", one of Nothing, Read and Read and ask, the user's alone: you never change it. " +
 	"You propose any change the user can make by hand, on your card. Your changes always wait on your card: nothing changes before the user approves it. " +
 	"A setting: find its row with get_settings (words or a key) and stage it with propose_settings; a space's settings file is get_space_file and set_space_file; never edit a file under .bento/ by hand. " +
-	"What your sandbox lets you reach is your space's settings: a folder of the Mac it keeps read-only or out, an address it can't reach, a tool or a package it lacks each has its row (Extra folder, Addresses let through, Tool, Packages), " + rowsSaid + " " +
-	"Code in another of the user's spaces is made by an agent there: create_worktrees with that space. Its settings you can propose on your card; the card marks them as outside your space, and This Mac's rows that reach every space as every space. " +
+	"What your sandbox lets you reach is your space's settings: a Mac folder it keeps read-only or out, an address, a tool or a package it lacks each has its row (Extra folder, Addresses let through, Tool, Packages), " + rowsSaid + " " +
+	"Another space's settings you can propose on your card; the card marks them as outside your space, and This Mac's rows that reach every space as every space. " +
 	"Out of your reach, the user's alone by hand: Settings › Concierge (what agents and the Concierge may do) and Settings › Permissions' rules for every space. Asked for one, say so and name the page."
 
 const askInstructions = "When you need an answer from the user, ask with your native question tool; " +
 	"don't end a turn with a question in your reply: bento brings a question asked with the tool to the user at once."
 
 func (a *App) onLoop(ctx context.Context, f func()) error {
+	if a.closing.Err() != nil {
+		return errClosing
+	}
 	done := make(chan struct{})
 	resume := agent.Wait(ctx)
 	defer resume()
@@ -318,6 +367,8 @@ func (a *App) onLoop(ctx context.Context, f func()) error {
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()
+	case <-tabClosing(ctx):
+		return context.Canceled
 	case <-a.closing.Done():
 		return errClosing
 	}
@@ -344,7 +395,7 @@ func (a *App) Concierge() concierge.Status {
 	if acc, ok := a.State.Account(a.State.Concierge.AccountRan); ok {
 		v.Account = acc.Name
 	}
-	v.Model, v.ContextUsed, v.Cost, v.CostKnown, v.APIDuration = a.conc.metrics.Model, a.conc.metrics.ContextUsed, a.conc.metrics.Cost, a.conc.metrics.CostKnown, a.conc.metrics.APIDuration
+	v.Model, v.Effort, v.ContextUsed, v.Cost, v.CostKnown, v.APIDuration = a.conc.metrics.Model, a.conc.metrics.Effort, a.conc.metrics.ContextUsed, a.conc.metrics.Cost, a.conc.metrics.CostKnown, a.conc.metrics.APIDuration
 	if a.conc.check != nil && a.conc.checkedCmd == a.State.ConciergeKind().Name()+" "+a.State.Settings.Concierge.Command {
 		v.Version, v.Checked, v.Missing = a.conc.check.Version, true, !a.conc.check.Found
 	}
@@ -380,7 +431,7 @@ func (a *App) ensureConcierge(now time.Time) {
 	case concierge.NoSignIn:
 		return
 	}
-	if a.conc.signInLooking {
+	if a.conc.signInLooking || a.conc.preparing {
 		return
 	}
 	if _, ok := a.State.ConciergeRuns(); !ok {
@@ -477,6 +528,10 @@ func (a *App) fillLaunch(l *agent.ConciergeLaunch, st core.ConciergeSettings, ex
 }
 
 func (a *App) startConcierge(now time.Time, fresh bool) {
+	a.startConciergeThen(now, fresh, nil)
+}
+
+func (a *App) startConciergeThen(now time.Time, fresh bool, then func()) {
 	if a.agentRunner() == nil || a.ConciergeDir == "" {
 		return
 	}
@@ -502,23 +557,85 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 		a.apply(now, core.SetConciergeSession{SessionID: id, Fresh: true})
 		fresh = true
 	}
-	resume := !fresh && a.conciergeHasSession(id)
+	a.prepareConcierge(id, fresh, then)
+}
+
+type conciergePrep struct {
+	resume  bool
+	err     error
+	dirs    map[string]bool
+	home    string
+	homeOf  core.ID
+	homeErr error
+}
+
+func (a *App) prepareConcierge(id string, fresh bool, then func()) {
+	a.conc.prepGen++
+	gen := a.conc.prepGen
+	a.conc.preparing = true
+	has := a.conciergeSessionCheck()
+	var dirs []string
+	for _, sp := range a.State.Spaces {
+		if dir := expandPath(a.Files, sp.Path); dir != "" {
+			dirs = append(dirs, dir)
+		}
+	}
+	fsys, dir := a.Files, a.ConciergeDir
+	ending := a.conc.ending
+	var homeOf core.ID
+	if acc, err := a.conciergeAccount(); err == nil && acc.ID != core.TerminalAccountID(core.AgentClaude) &&
+		bindsPassively(acc, core.AgentClaude, a.State.PlaceIn("")) && a.Accounts.ClaudeHomes != "" {
+		homeOf = acc.SignInFolder(core.SignInThisMac)
+	}
+	a.background(func() {
+		if ending != nil {
+			ending()
+		}
+		prep := conciergePrep{dirs: map[string]bool{}, homeOf: homeOf}
+		if homeOf != "" {
+			prep.home, prep.homeErr = a.claudeHomeOf(homeOf)
+		}
+		prep.resume = !fresh && has(id)
+		prep.err = writeConciergeDir(fsys, dir)
+		for _, d := range dirs {
+			prep.dirs[d] = a.dirExists(d)
+		}
+		a.post(func() {
+			if a.conc.prepGen != gen {
+				return
+			}
+			a.conc.preparing = false
+			if a.conc.session != nil {
+				return
+			}
+			a.launchConcierge(a.now(), id, prep)
+			if then != nil {
+				then()
+			}
+		})
+	})
+}
+
+func (a *App) launchConcierge(now time.Time, id string, prep conciergePrep) {
+	resume := prep.resume
 	if !resume {
 		a.apply(now, core.WithdrawCard{Caller: core.CallerConcierge, Why: conciergeNewChat, At: now})
 	}
-	if err := writeConciergeDir(a.Files, a.ConciergeDir); err != nil {
-		a.conc.state, a.conc.detail = concierge.Failed, err.Error()
+	if prep.err != nil {
+		a.conc.state, a.conc.detail = concierge.Failed, a.conciergeDirWords(prep.err)
 		return
 	}
 	l := a.conciergeLaunch()
 	st, _ := a.State.ConciergeRuns()
-	a.fillLaunch(&l, st, a.dirExists)
+	a.fillLaunch(&l, st, func(dir string) bool {
+		ok, seen := prep.dirs[dir]
+		return ok || !seen && a.checkedDir(dir)
+	})
 	l.SessionID, l.Resume = id, resume
 	if a.AgentProgram != nil && l.AgentKind == core.AgentClaude {
 		l.Command = a.AgentProgram(cmp.Or(strings.TrimSpace(l.Command), "claude"))
 	}
 	l.ManagedMCP = a.managedMCPOn()
-	l.PluginDir = a.pluginDir()
 	l.NoTrack = a.State.Settings.AskNotToTrack
 	if l.AgentKind != core.AgentClaude {
 		l.ManagedMCP = false
@@ -529,6 +646,17 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 		return
 	}
 	l.Key = a.bindConciergeAccount(acc)
+	if l.Key.SignsInItself && acc.ID != core.TerminalAccountID(core.AgentClaude) && a.Accounts.ClaudeHomes != "" {
+		if prep.homeOf != acc.ID || prep.homeErr != nil {
+			why := "its Claude config folder wasn't made"
+			if prep.homeErr != nil {
+				why = prep.homeErr.Error()
+			}
+			a.conc.state, a.conc.detail = concierge.Failed, acc.Name+": "+why+"; start it again"
+			return
+		}
+		l.Key.Env = append(l.Key.Env, "CLAUDE_CONFIG_DIR="+prep.home)
+	}
 	if a.hooks != nil {
 		tok := a.hooks.Issue(core.CallerConcierge, true)
 		l.HookURL = tok.HookURL(a.hooks.Base())
@@ -547,30 +675,27 @@ func (a *App) startConcierge(now time.Time, fresh bool) {
 	}
 	run, err := a.agentRunner().Start(context.Background(), agents.Start{Pane: core.CallerConcierge, Kind: core.AgentClaude, Concierge: &l, Cols: 80, Rows: 24})
 	if err != nil {
-		a.conc.state, a.conc.detail = concierge.Failed, err.Error()
+		a.conc.state, a.conc.detail = concierge.Failed, conciergeStartWords(core.AgentClaude, err)
 		return
 	}
 	a.conc.session = &session{run: run, agent: true, resume: resume, started: now}
 	a.conc.state, a.conc.detail, a.conc.ready = concierge.Running, "", false
 }
 
-func (a *App) conciergeHasSession(id string) bool {
-	kind := a.State.ConciergeKind()
-	if kind == core.AgentCodex {
-		exists := a.SessionExists
-		if exists == nil {
-			exists = func(k core.AgentKind, id string) bool { return agent.SessionExistsFor(a.Files, k, id) }
-		}
-		return exists(kind, id)
-	}
-	if !agent.IsBareClaude(a.State.Settings.Concierge.Command) && a.State.Settings.Concierge.Command != "" {
-		return true
-	}
+func (a *App) conciergeSessionCheck() func(id string) bool {
 	exists := a.SessionExists
 	if exists == nil {
-		exists = func(k core.AgentKind, id string) bool { return agent.SessionExistsFor(a.Files, k, id) }
+		fsys := a.Files
+		exists = func(k core.AgentKind, id string) bool { return agent.SessionExistsFor(fsys, k, id) }
 	}
-	return exists(core.AgentClaude, id)
+	kind := a.State.ConciergeKind()
+	if kind == core.AgentCodex {
+		return func(id string) bool { return exists(kind, id) }
+	}
+	if !agent.IsBareClaude(a.State.Settings.Concierge.Command) && a.State.Settings.Concierge.Command != "" {
+		return func(string) bool { return true }
+	}
+	return func(id string) bool { return exists(core.AgentClaude, id) }
 }
 
 const conciergeNewChat = "the Concierge started a new chat"
@@ -578,9 +703,12 @@ const conciergeNewChat = "the Concierge started a new chat"
 func (a *App) stopConcierge(now time.Time) {
 	a.cancelCodexStart(core.CallerConcierge)
 	a.conc.checking = false
+	a.conc.prepGen++
+	a.conc.preparing = false
 	if a.conc.session != nil {
-		a.releaseCodex(a.conc.session)
-		_ = a.conc.session.close()
+		codex := a.releaseCodex(a.conc.session)
+		closed := a.closeBehind(a.conc.session)
+		a.conc.ending = func() { codex(); closed() }
 		a.conc.session = nil
 	}
 	a.conc.ready, a.conc.inTurn = false, false
@@ -602,7 +730,7 @@ func (a *App) tickConcierge(now time.Time) {
 		if a.conc.metrics.Model == "" {
 			a.conc.metrics.Model = snapshot.Model
 		}
-		a.conc.metrics.ContextUsed = snapshot.ContextUsed
+		a.conc.metrics.ContextUsed, a.conc.metrics.Effort = snapshot.ContextUsed, snapshot.Effort
 		if a.conc.metrics.Model != snapshot.Model {
 			a.conc.metrics.ContextUsed = -1
 		}
@@ -610,7 +738,7 @@ func (a *App) tickConcierge(now time.Time) {
 	if s.codex != nil && !a.conc.ready {
 		if _, up := agent.CodexTitle(s.term.Title()); up {
 			snap := s.codex.Snapshot()
-			a.conciergeHook(now, agent.Event{PaneID: core.CallerConcierge, Hook: agent.HookStatusLine, SessionID: snap.ThreadID, Model: snap.Model, ContextUsed: snap.ContextUsed})
+			a.conciergeHook(now, agent.Event{PaneID: core.CallerConcierge, Hook: agent.HookStatusLine, SessionID: snap.ThreadID, Model: snap.Model, Effort: snap.Effort, ContextUsed: snap.ContextUsed})
 		}
 	}
 	code, ok := s.exitCode()
@@ -621,13 +749,15 @@ func (a *App) tickConcierge(now time.Time) {
 	if s.resume && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace {
 		setUp := a.State.Concierge.SettingUp()
 		a.conc.session = nil
-		a.startConcierge(now, true)
-		if a.conc.session != nil {
+		a.startConciergeThen(now, true, func() {
+			if a.conc.session == nil {
+				return
+			}
 			a.conc.session.fallback = true
 			if setUp {
-				a.typeIntoConcierge(now, core.ConciergeTypeRequested{Text: core.SetUpMessage, Submit: true, SetUp: true})
+				a.typeIntoConcierge(a.now(), core.ConciergeTypeRequested{Text: core.SetUpMessage, Submit: true, SetUp: true})
 			}
-		}
+		})
 		return
 	}
 	a.conc.state, a.conc.code = concierge.Exited, code
@@ -640,7 +770,7 @@ func (a *App) conciergeHook(now time.Time, ev agent.Event) {
 			a.conc.metrics.Model = ev.Model
 		}
 		if ev.Hook == agent.HookStatusLine {
-			a.conc.metrics.ContextUsed = ev.ContextUsed
+			a.conc.metrics.ContextUsed, a.conc.metrics.Effort = ev.ContextUsed, ev.Effort
 			if a.conc.metrics.Model != ev.Model {
 				a.conc.metrics.ContextUsed = -1
 			}
@@ -654,11 +784,7 @@ func (a *App) conciergeHook(now time.Time, ev agent.Event) {
 	}
 	if !a.conc.ready {
 		a.conc.ready = true
-		typed := a.conc.typed
-		a.conc.typed = nil
-		for _, t := range typed {
-			a.typeIntoConcierge(now, t)
-		}
+		a.typeWaitingIntoConcierge(now)
 		defer a.deliverConciergeOutbox(now)
 	}
 	if followsSession(ev, a.State.Concierge.SessionID) {
@@ -696,44 +822,70 @@ func (a *App) conciergeHook(now time.Time, ev agent.Event) {
 
 func (a *App) typeIntoConcierge(now time.Time, t core.ConciergeTypeRequested) {
 	s := a.conc.session
-	if s == nil || !a.conc.ready {
+	if s == nil || !a.conc.ready || s.typing {
 		a.conc.typed = append(a.conc.typed, t)
 		if s == nil {
 			a.ensureConcierge(now)
 		}
 		return
 	}
-	if t.Submit {
-		if _, err := s.run.Prompt(context.Background(), agents.Prompt{Text: t.Text}); err != nil {
-			return
-		}
-	} else if err := s.run.Draft(t.Text); err != nil {
+	if !t.Submit {
+		_ = s.run.Draft(t.Text)
 		return
 	}
-	if t.SetUp && t.Submit {
-		a.apply(now, core.MarkConciergeSetUp{})
+	a.promptConcierge(s, t.Text, func(now time.Time, err error) {
+		if err == nil && t.SetUp {
+			a.apply(now, core.MarkConciergeSetUp{})
+		}
+	})
+}
+
+func (a *App) typeWaitingIntoConcierge(now time.Time) {
+	typed := a.conc.typed
+	a.conc.typed = nil
+	for _, t := range typed {
+		a.typeIntoConcierge(now, t)
 	}
+}
+
+func (a *App) promptConcierge(s *session, text string, then func(now time.Time, err error)) {
+	s.typing = true
+	run := s.run
+	a.background(func() {
+		_, err := run.Prompt(context.Background(), agents.Prompt{Text: text})
+		a.post(func() {
+			s.typing = false
+			if a.conc.session != s {
+				return
+			}
+			now := a.now()
+			then(now, err)
+			a.typeWaitingIntoConcierge(now)
+			if err == nil {
+				a.deliverConciergeOutbox(now)
+			}
+		})
+	})
 }
 
 func (a *App) deliverConciergeOutbox(now time.Time) {
 	items := a.State.Concierge.Outbox
 	s := a.conc.session
-	if len(items) == 0 || s == nil || s.exited || !a.conc.ready {
+	if len(items) == 0 || s == nil || s.exited || !a.conc.ready || s.typing {
 		return
 	}
-	var delivered []core.ID
 	for _, it := range items {
 		if !it.Forced && (a.conc.inTurn || a.State.Concierge.Unsent) {
 			continue
 		}
-		if _, err := s.run.Prompt(context.Background(), agents.Prompt{Text: it.Text}); err != nil {
-			a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to the Concierge", Body: err.Error()}})
-			break
-		}
-		delivered = append(delivered, it.ID)
-	}
-	if len(delivered) > 0 {
-		a.apply(now, core.ConciergeOutboxDelivered{ItemIDs: delivered})
+		a.promptConcierge(s, it.Text, func(now time.Time, err error) {
+			if err != nil {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not send to the Concierge", Body: sentenceCase(said.Of(err))}})
+				return
+			}
+			a.apply(now, core.ConciergeOutboxDelivered{ItemIDs: []core.ID{it.ID}})
+		})
+		return
 	}
 }
 
@@ -753,26 +905,55 @@ func (a *App) restartConcierge(now time.Time, fresh bool) {
 func writeConciergeDir(fsys files.FS, dir string) error {
 	md := conciergeClaudeMD
 	if err := fsys.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", dir, err)
+		return conciergeDirFailed(dir, err)
 	}
 	own := filepath.Join(dir, ConciergeInstructionsFile)
 	if _, err := fsys.Stat(own); errors.Is(err, os.ErrNotExist) {
 		if err := fsys.WriteFile(own, []byte(ownInstructions), 0o644); err != nil {
-			return fmt.Errorf("writing %s: %w", own, err)
+			return conciergeDirFailed(dir, err)
 		}
 	}
 	if err := fsys.WriteFile(filepath.Join(dir, "CLAUDE.md"), []byte(md), 0o644); err != nil {
-		return fmt.Errorf("writing CLAUDE.md: %w", err)
+		return conciergeDirFailed(dir, err)
 	}
 	ownText, err := fsys.ReadFile(own)
 	if err != nil {
-		return err
+		return conciergeDirFailed(dir, err)
 	}
 	instructions := strings.ReplaceAll(md, "@concierge.md", string(ownText))
 	if err := fsys.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(instructions), 0o644); err != nil {
-		return fmt.Errorf("writing AGENTS.md: %w", err)
+		return conciergeDirFailed(dir, err)
 	}
 	return nil
+}
+
+type conciergeDirError struct {
+	dir string
+	err error
+}
+
+func conciergeDirFailed(dir string, err error) error { return &conciergeDirError{dir: dir, err: err} }
+
+func (e *conciergeDirError) Error() string { return e.dir + ": " + e.err.Error() }
+func (e *conciergeDirError) Unwrap() error { return e.err }
+
+func (a *App) conciergeDirWords(err error) string {
+	var de *conciergeDirError
+	if !errors.As(err, &de) {
+		return sentenceCase(said.Of(err))
+	}
+	reason := said.Of(de.err)
+	if pe := (*fs.PathError)(nil); errors.As(de.err, &pe) {
+		reason = said.Of(pe.Err)
+	}
+	return "bento couldn't write the Concierge's folder, " + tildePath(a.Files, de.dir) + ": " + reason + "."
+}
+
+func conciergeStartWords(kind core.AgentKind, err error) string {
+	if term.IsMissingProgram(err) {
+		return macNotInstalledWords(kind)
+	}
+	return kind.Display() + " didn't start: " + said.Of(err) + "."
 }
 
 const settingUp = `## Setting bento up
@@ -1060,45 +1241,195 @@ voice.
 func (a *App) callTool(ctx context.Context, caller concierge.Caller, tool string, args json.RawMessage) (any, error) {
 	ctx = analytics.WithActor(ctx, toolActor(caller))
 	out, err := a.runTool(ctx, caller, tool, args)
+	if err != nil {
+		err = saidOnThisOS(err)
+	}
 	switch count, ok := toolCounts[tool]; {
 	case err != nil:
-		a.Analytics.Error(ctx, err)
+		a.Analytics.Error(ctx, toolFailure(tool, err))
 	case ok && !verifyCaller(caller.ID):
 		a.Analytics.Count(ctx, count)
 	}
 	return out, err
 }
 
+func toolFailure(tool string, err error) error {
+	if _, named := analytics.FailureOf(err); named {
+		return err
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, errClosing) {
+		return nil
+	}
+	count, ok := toolFailed[tool]
+	if !ok {
+		return err
+	}
+	return analytics.WrapFailure(err, count)
+}
+
+type osWorded struct {
+	err  error
+	text string
+}
+
+func (e *osWorded) Error() string { return e.text }
+
+func (e *osWorded) Unwrap() error { return e.err }
+
+func saidOnThisOS(err error) error {
+	text := oswords.Say(err.Error())
+	if text == err.Error() {
+		return err
+	}
+	return &osWorded{err: err, text: text}
+}
+
+func saidAnswer(out any) any {
+	switch v := out.(type) {
+	case nil:
+		return nil
+	case string:
+		return oswords.Say(v)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return out
+	}
+	said := oswords.Say(string(b))
+	if said == string(b) {
+		return out
+	}
+	return json.RawMessage(said)
+}
+
+var toolFailed = map[string]func(*reportpb.Usage){
+	"read_project_file":                func(u *reportpb.Usage) { u.ToolFailures.ReadProjectFile++ },
+	"search_project_files":             func(u *reportpb.Usage) { u.ToolFailures.SearchProjectFiles++ },
+	"list_spaces":                      func(u *reportpb.Usage) { u.ToolFailures.ListSpaces++ },
+	"list_worktrees":                   func(u *reportpb.Usage) { u.ToolFailures.ListWorktrees++ },
+	"list_agents":                      func(u *reportpb.Usage) { u.ToolFailures.ListAgents++ },
+	"get_agent":                        func(u *reportpb.Usage) { u.ToolFailures.GetAgent++ },
+	"get_changes":                      func(u *reportpb.Usage) { u.ToolFailures.GetChanges++ },
+	"list_pull_requests":               func(u *reportpb.Usage) { u.ToolFailures.ListPullRequests++ },
+	"get_pull_request":                 func(u *reportpb.Usage) { u.ToolFailures.GetPullRequest++ },
+	"get_issue":                        func(u *reportpb.Usage) { u.ToolFailures.GetIssue++ },
+	"find_repository":                  func(u *reportpb.Usage) { u.ToolFailures.FindRepository++ },
+	"list_mcp_servers":                 func(u *reportpb.Usage) { u.ToolFailures.ListMcpServers++ },
+	"propose_permission":               func(u *reportpb.Usage) { u.ToolFailures.ProposePermission++ },
+	"request_mcp_server":               func(u *reportpb.Usage) { u.ToolFailures.RequestMcpServer++ },
+	"get_space_config":                 func(u *reportpb.Usage) { u.ToolFailures.GetSpaceConfig++ },
+	"get_space_file":                   func(u *reportpb.Usage) { u.ToolFailures.GetSpaceFile++ },
+	"focus":                            func(u *reportpb.Usage) { u.ToolFailures.Focus++ },
+	"arrange":                          func(u *reportpb.Usage) { u.ToolFailures.Arrange++ },
+	"notify":                           func(u *reportpb.Usage) { u.ToolFailures.Notify++ },
+	core.ReadTerminalTool:              func(u *reportpb.Usage) { u.ToolFailures.ReadTerminal++ },
+	"read_shell_output":                func(u *reportpb.Usage) { u.ToolFailures.ReadShellOutput++ },
+	"choose_space":                     func(u *reportpb.Usage) { u.ToolFailures.ChooseSpace++ },
+	"add_space":                        func(u *reportpb.Usage) { u.ToolFailures.AddSpace++ },
+	"start_work":                       func(u *reportpb.Usage) { u.ToolFailures.StartWork++ },
+	"add_remote":                       func(u *reportpb.Usage) { u.ToolFailures.AddRemote++ },
+	"create_worktrees":                 func(u *reportpb.Usage) { u.ToolFailures.CreateWorktrees++ },
+	"send_prompts":                     func(u *reportpb.Usage) { u.ToolFailures.SendPrompts++ },
+	"send_pull_request":                func(u *reportpb.Usage) { u.ToolFailures.SendPullRequest++ },
+	"set_review_rules":                 func(u *reportpb.Usage) { u.ToolFailures.SetReviewRules++ },
+	"set_space_file":                   func(u *reportpb.Usage) { u.ToolFailures.SetSpaceFile++ },
+	"rename":                           func(u *reportpb.Usage) { u.ToolFailures.Rename++ },
+	"close_tabs":                       func(u *reportpb.Usage) { u.ToolFailures.CloseTabs++ },
+	"open_tabs":                        func(u *reportpb.Usage) { u.ToolFailures.OpenTabs++ },
+	"interrupt_agents":                 func(u *reportpb.Usage) { u.ToolFailures.InterruptAgents++ },
+	"sleep_agents":                     func(u *reportpb.Usage) { u.ToolFailures.SleepAgents++ },
+	"close_spaces":                     func(u *reportpb.Usage) { u.ToolFailures.CloseSpaces++ },
+	"restore":                          func(u *reportpb.Usage) { u.ToolFailures.Restore++ },
+	"run_on_mac":                       func(u *reportpb.Usage) { u.ToolFailures.RunOnMac++ },
+	"mark":                             func(u *reportpb.Usage) { u.ToolFailures.Mark++ },
+	"comment":                          func(u *reportpb.Usage) { u.ToolFailures.Comment++ },
+	"move_changes":                     func(u *reportpb.Usage) { u.ToolFailures.MoveChanges++ },
+	"remove_worktrees":                 func(u *reportpb.Usage) { u.ToolFailures.RemoveWorktrees++ },
+	"kill_agents":                      func(u *reportpb.Usage) { u.ToolFailures.KillAgents++ },
+	"restart_agents":                   func(u *reportpb.Usage) { u.ToolFailures.RestartAgents++ },
+	"list_accounts":                    func(u *reportpb.Usage) { u.ToolFailures.ListAccounts++ },
+	"move_to_account":                  func(u *reportpb.Usage) { u.ToolFailures.MoveToAccount++ },
+	"move_agent":                       func(u *reportpb.Usage) { u.ToolFailures.MoveAgent++ },
+	core.ListPortsTool:                 func(u *reportpb.Usage) { u.ToolFailures.ListPorts++ },
+	core.ForwardPortTool:               func(u *reportpb.Usage) { u.ToolFailures.ForwardPort++ },
+	core.StopForwardingTool:            func(u *reportpb.Usage) { u.ToolFailures.StopForwarding++ },
+	"merge_pull_request":               func(u *reportpb.Usage) { u.ToolFailures.MergePullRequest++ },
+	"request_review":                   func(u *reportpb.Usage) { u.ToolFailures.RequestReview++ },
+	"commit":                           func(u *reportpb.Usage) { u.ToolFailures.Commit++ },
+	"push":                             func(u *reportpb.Usage) { u.ToolFailures.Push++ },
+	"open_pr":                          func(u *reportpb.Usage) { u.ToolFailures.OpenPr++ },
+	"rollback":                         func(u *reportpb.Usage) { u.ToolFailures.Rollback++ },
+	"track_files":                      func(u *reportpb.Usage) { u.ToolFailures.TrackFiles++ },
+	"update_worktree":                  func(u *reportpb.Usage) { u.ToolFailures.UpdateWorktree++ },
+	"rewrite_commits":                  func(u *reportpb.Usage) { u.ToolFailures.RewriteCommits++ },
+	"update_pull_request":              func(u *reportpb.Usage) { u.ToolFailures.UpdatePullRequest++ },
+	"update_issue":                     func(u *reportpb.Usage) { u.ToolFailures.UpdateIssue++ },
+	"open_issue":                       func(u *reportpb.Usage) { u.ToolFailures.OpenIssue++ },
+	"star_bento":                       func(u *reportpb.Usage) { u.ToolFailures.StarBento++ },
+	"run_ci":                           func(u *reportpb.Usage) { u.ToolFailures.RunCi++ },
+	"get_card":                         func(u *reportpb.Usage) { u.ToolFailures.GetCard++ },
+	"request_approval":                 func(u *reportpb.Usage) { u.ToolFailures.RequestApproval++ },
+	"withdraw_card":                    func(u *reportpb.Usage) { u.ToolFailures.WithdrawCard++ },
+	"get_settings":                     func(u *reportpb.Usage) { u.ToolFailures.GetSettings++ },
+	"request_folder_read":              func(u *reportpb.Usage) { u.ToolFailures.RequestFolderRead++ },
+	"check_mac":                        func(u *reportpb.Usage) { u.ToolFailures.CheckMac++ },
+	"propose_settings":                 func(u *reportpb.Usage) { u.ToolFailures.ProposeSettings++ },
+	"apply_team_changes":               func(u *reportpb.Usage) { u.ToolFailures.ApplyTeamChanges++ },
+	"check_folder":                     func(u *reportpb.Usage) { u.ToolFailures.CheckFolder++ },
+	"propose_space":                    func(u *reportpb.Usage) { u.ToolFailures.ProposeSpace++ },
+	"get_history":                      func(u *reportpb.Usage) { u.ToolFailures.GetHistory++ },
+	"list_grants":                      func(u *reportpb.Usage) { u.ToolFailures.ListGrants++ },
+	"revoke_grant":                     func(u *reportpb.Usage) { u.ToolFailures.RevokeGrant++ },
+	"get_cpu_use":                      func(u *reportpb.Usage) { u.ToolFailures.GetCpuUse++ },
+	"get_sandboxes":                    func(u *reportpb.Usage) { u.ToolFailures.GetSandboxes++ },
+	"search_tools":                     func(u *reportpb.Usage) { u.ToolFailures.SearchTools++ },
+	"get_tool_source":                  func(u *reportpb.Usage) { u.ToolFailures.GetToolSource++ },
+	"list_tool_suggestions":            func(u *reportpb.Usage) { u.ToolFailures.ListToolSuggestions++ },
+	"propose_tools":                    func(u *reportpb.Usage) { u.ToolFailures.ProposeTools++ },
+	"check_space_settings":             func(u *reportpb.Usage) { u.ToolFailures.CheckSpaceSettings++ },
+	"get_usage":                        func(u *reportpb.Usage) { u.ToolFailures.GetUsage++ },
+	"set_budget":                       func(u *reportpb.Usage) { u.ToolFailures.SetBudget++ },
+	"list_remote_environments":         func(u *reportpb.Usage) { u.ToolFailures.ListRemoteEnvironments++ },
+	"add_remote_environment":           func(u *reportpb.Usage) { u.ToolFailures.AddRemoteEnvironment++ },
+	"remove_remote_environment":        func(u *reportpb.Usage) { u.ToolFailures.RemoveRemoteEnvironment++ },
+	"update_remote_environment":        func(u *reportpb.Usage) { u.ToolFailures.UpdateRemoteEnvironment++ },
+	"set_remote_environment_folder":    func(u *reportpb.Usage) { u.ToolFailures.SetRemoteEnvironmentFolder++ },
+	"remove_remote_environment_server": func(u *reportpb.Usage) { u.ToolFailures.RemoveRemoteEnvironmentServer++ },
+}
+
 var toolCounts = map[string]func(*reportpb.Usage){
-	"list_agents":           func(u *reportpb.Usage) { u.ToolReads.AgentList++ },
-	"get_agent":             func(u *reportpb.Usage) { u.ToolReads.AgentDetails++ },
-	"get_card":              func(u *reportpb.Usage) { u.ToolReads.ApprovalCard++ },
-	"get_changes":           func(u *reportpb.Usage) { u.ToolReads.WorktreeChanges++ },
-	"get_cpu_use":           func(u *reportpb.Usage) { u.ToolReads.CpuUse++ },
-	"get_history":           func(u *reportpb.Usage) { u.ToolReads.SettingsHistory++ },
-	"get_issue":             func(u *reportpb.Usage) { u.ToolReads.Issue++ },
-	"get_pull_request":      func(u *reportpb.Usage) { u.ToolReads.PullRequest++ },
-	"get_sandboxes":         func(u *reportpb.Usage) { u.ToolReads.Sandboxes++ },
-	"get_settings":          func(u *reportpb.Usage) { u.ToolReads.Settings++ },
-	"get_space_config":      func(u *reportpb.Usage) { u.ToolReads.ReviewRules++ },
-	"get_space_file":        func(u *reportpb.Usage) { u.ToolReads.SpaceSettingsFile++ },
-	"get_tool_source":       func(u *reportpb.Usage) { u.ToolReads.SandboxToolSource++ },
-	"get_usage":             func(u *reportpb.Usage) { u.ToolReads.TokenUsage++ },
-	"list_accounts":         func(u *reportpb.Usage) { u.ToolReads.AccountList++ },
-	"list_grants":           func(u *reportpb.Usage) { u.ToolReads.PermissionList++ },
-	"list_mcp_servers":      func(u *reportpb.Usage) { u.ToolReads.McpServerList++ },
-	"list_pull_requests":    func(u *reportpb.Usage) { u.ToolReads.PullRequestList++ },
-	"list_spaces":           func(u *reportpb.Usage) { u.ToolReads.SpaceList++ },
-	"list_tool_suggestions": func(u *reportpb.Usage) { u.ToolReads.SandboxToolSuggestions++ },
-	"list_worktrees":        func(u *reportpb.Usage) { u.ToolReads.WorktreeList++ },
-	"read_project_file":     func(u *reportpb.Usage) { u.ToolReads.ProjectFile++ },
-	"search_project_files":  func(u *reportpb.Usage) { u.ToolReads.ProjectFilesSearched++ },
-	"read_shell_output":     func(u *reportpb.Usage) { u.ToolReads.ShellOutput++ },
-	core.ReadTerminalTool:   func(u *reportpb.Usage) { u.ToolReads.TerminalScreen++ },
-	"search_tools":          func(u *reportpb.Usage) { u.ToolReads.SandboxToolsSearched++ },
-	"find_repository":       func(u *reportpb.Usage) { u.ToolReads.RepositoryLookedUp++ },
-	"check_folder":          func(u *reportpb.Usage) { u.ToolReads.FolderChecked++ },
-	"check_mac":             func(u *reportpb.Usage) { u.ToolReads.MacChecked++ },
+	"list_agents":              func(u *reportpb.Usage) { u.ToolReads.AgentList++ },
+	"get_agent":                func(u *reportpb.Usage) { u.ToolReads.AgentDetails++ },
+	"get_card":                 func(u *reportpb.Usage) { u.ToolReads.ApprovalCard++ },
+	"get_changes":              func(u *reportpb.Usage) { u.ToolReads.WorktreeChanges++ },
+	"get_cpu_use":              func(u *reportpb.Usage) { u.ToolReads.CpuUse++ },
+	"get_history":              func(u *reportpb.Usage) { u.ToolReads.SettingsHistory++ },
+	"get_issue":                func(u *reportpb.Usage) { u.ToolReads.Issue++ },
+	"get_pull_request":         func(u *reportpb.Usage) { u.ToolReads.PullRequest++ },
+	"get_sandboxes":            func(u *reportpb.Usage) { u.ToolReads.Sandboxes++ },
+	"get_settings":             func(u *reportpb.Usage) { u.ToolReads.Settings++ },
+	"get_space_config":         func(u *reportpb.Usage) { u.ToolReads.ReviewRules++ },
+	"get_space_file":           func(u *reportpb.Usage) { u.ToolReads.SpaceSettingsFile++ },
+	"get_tool_source":          func(u *reportpb.Usage) { u.ToolReads.SandboxToolSource++ },
+	"get_usage":                func(u *reportpb.Usage) { u.ToolReads.TokenUsage++ },
+	"list_accounts":            func(u *reportpb.Usage) { u.ToolReads.AccountList++ },
+	"list_grants":              func(u *reportpb.Usage) { u.ToolReads.PermissionList++ },
+	"list_remote_environments": func(u *reportpb.Usage) { u.ToolReads.RemoteEnvironmentList++ },
+	core.ListPortsTool:         func(u *reportpb.Usage) { u.ToolReads.PortsListed++ },
+	"list_mcp_servers":         func(u *reportpb.Usage) { u.ToolReads.McpServerList++ },
+	"list_pull_requests":       func(u *reportpb.Usage) { u.ToolReads.PullRequestList++ },
+	"list_spaces":              func(u *reportpb.Usage) { u.ToolReads.SpaceList++ },
+	"list_tool_suggestions":    func(u *reportpb.Usage) { u.ToolReads.SandboxToolSuggestions++ },
+	"list_worktrees":           func(u *reportpb.Usage) { u.ToolReads.WorktreeList++ },
+	"read_project_file":        func(u *reportpb.Usage) { u.ToolReads.ProjectFile++ },
+	"search_project_files":     func(u *reportpb.Usage) { u.ToolReads.ProjectFilesSearched++ },
+	"read_shell_output":        func(u *reportpb.Usage) { u.ToolReads.ShellOutput++ },
+	core.ReadTerminalTool:      func(u *reportpb.Usage) { u.ToolReads.TerminalScreen++ },
+	"search_tools":             func(u *reportpb.Usage) { u.ToolReads.SandboxToolsSearched++ },
+	"check_space_settings":     func(u *reportpb.Usage) { u.ToolReads.SpaceSettingsChecked++ },
+	"find_repository":          func(u *reportpb.Usage) { u.ToolReads.RepositoryLookedUp++ },
+	"check_folder":             func(u *reportpb.Usage) { u.ToolReads.FolderChecked++ },
+	"check_mac":                func(u *reportpb.Usage) { u.ToolReads.MacChecked++ },
 
 	"propose_permission":  func(u *reportpb.Usage) { u.Approvals.CardRowsProposed.PermissionRule++ },
 	"propose_tools":       func(u *reportpb.Usage) { u.Approvals.CardRowsProposed.SandboxTools++ },
@@ -1140,6 +1471,10 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 	if t.Catalogue {
 		return a.catalogueTool(ctx, caller, t, args)
 	}
+	if tool == "check_space_settings" {
+		out, err := a.checkSpaceSettings(ctx, caller, args)
+		return readsNext(caller, out), err
+	}
 	switch tool {
 	case "add_space":
 		return a.addSpace(ctx, caller, t, args)
@@ -1147,6 +1482,8 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		return a.conciergeProjectRead(ctx, caller, tool, args)
 	case core.ReadTerminalTool:
 		return a.readTerminal(ctx, caller, args)
+	case core.ListPortsTool, core.ForwardPortTool, core.StopForwardingTool:
+		return a.forwardTool(ctx, caller, tool, args)
 	case "get_changes":
 		var c changesArgs
 		if json.Unmarshal(args, &c) == nil && c.Diff {
@@ -1156,8 +1493,12 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		return a.requestApproval(ctx, caller, args)
 	case "rollback", "track_files", "update_worktree", "rewrite_commits", "update_pull_request", "run_ci":
 		return a.gitTool(ctx, caller, t, args)
+	case "star_bento":
+		return a.starTool(ctx, caller, t, args)
 	case "update_issue", "open_issue":
 		return a.issueTool(ctx, caller, t, args)
+	case "share_feedback":
+		return a.shareFeedbackTool(ctx, caller, t, args)
 	case "commit":
 		if out, team, err := a.agentTeamCommit(ctx, caller, t, args); team {
 			return out, err
@@ -1178,6 +1519,11 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		if args, err = a.readOutsideItems(ctx, args); err != nil {
 			return nil, err
 		}
+	case "move_agent":
+		var err error
+		if args, err = a.readStayedItems(ctx, caller.ID, args); err != nil {
+			return nil, err
+		}
 	case "request_review":
 		var err error
 		if args, err = a.readOutsideItems(ctx, args); err != nil {
@@ -1185,6 +1531,15 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 		}
 	case "list_spaces":
 		return a.listSpaces(ctx, caller)
+	case "list_remote_environments":
+		la, err := decodeListRemEnvs(args)
+		if err != nil {
+			return nil, err
+		}
+		if la.Conversations != "" {
+			return a.listRemEnvConversations(ctx, caller, la)
+		}
+		return a.listRemEnvs(ctx, caller)
 	case "get_issue":
 		return a.getIssue(ctx, args)
 	case "find_repository":
@@ -1250,6 +1605,13 @@ func (a *App) runTool(ctx context.Context, caller concierge.Caller, tool string,
 			}
 			return
 		}
+		if tool == "apply_team_changes" {
+			var rows []core.ApprovalItem
+			if rows, err = a.teamAllowRows(a.scopeOf(caller.ID), args); err == nil {
+				out, err = a.stageBuilt(a.now(), caller, t, rows)
+			}
+			return
+		}
 		if tool == "mark" {
 			var row core.ApprovalItem
 			if row, err = a.markRow(a.scopeOf(caller.ID), args); err == nil {
@@ -1279,10 +1641,16 @@ func (a *App) notAnAgentTab(caller concierge.Caller) error {
 	if !caller.Agent() {
 		return nil
 	}
-	if _, _, p, ok := a.State.Pane(caller.ID); (!ok || p.Kind != core.PaneAgent) && !a.conc.verifying[caller.ID] {
-		return errors.New("this session is not an agent tab of the app")
+	if _, _, p, ok := a.State.Pane(caller.ID); (!ok || !toolsAgent(p)) && !a.conc.verifying[caller.ID] {
+		return errNotAnAgent
 	}
 	return nil
+}
+
+var errNotAnAgent = analytics.NewFailure("this session is not an agent tab of the app", func(u *reportpb.Usage) { u.ToolFailures.CallerRunsNoAgent++ })
+
+func toolsAgent(p core.Pane) bool {
+	return p.Kind == core.PaneAgent || (p.Kind == core.PaneShell && p.AgentID != "")
 }
 
 func (a *App) addWaiter(id core.ID) chan struct{} {
@@ -1319,14 +1687,18 @@ func (a *App) callerName(id core.ID) string {
 		return "Concierge"
 	}
 	if sp, wt, p, ok := a.State.Pane(id); ok {
+		name := sp.Name + " · " + wt.Branch
 		for _, t := range wt.Tabs {
 			for _, tp := range t.Panes {
 				if tp.ID == p.ID && t.Title != "" {
-					return t.Title
+					name = t.Title
 				}
 			}
 		}
-		return sp.Name + " · " + wt.Branch
+		if wt.RemEnv != "" {
+			name += " on " + hostName(a.State, wt.RemEnv)
+		}
+		return name
 	}
 	return string(id)
 }
@@ -1385,7 +1757,7 @@ func (a *App) handleConcierge(now time.Time, e core.Event) {
 		a.conc.terminals = a.State.Settings.Concierge.Terminals
 		a.conc.agentsMu.Unlock()
 		a.syncAgentTools()
-	case core.TabOpened, core.PaneOpened, core.PaneSandboxChanged, core.SpaceSandboxChanged:
+	case core.TabOpened, core.PaneOpened, core.PaneSandboxChanged, core.SpaceSandboxChanged, core.AgentAttached:
 		a.syncAgentTools()
 	case core.TabClosed:
 		for _, id := range ev.PaneIDs {

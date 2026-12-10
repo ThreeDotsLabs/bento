@@ -8,7 +8,15 @@ import (
 
 func (a *App) openInBento(now time.Time, ev core.OpenInBentoRequested) {
 	full := expandPath(a.Files, ev.Path)
-	if wt, rel, ok := a.worktreeOfFile(a.patientLook(), full); ok && rel != "" {
+	a.afterReads(func(l *pathLook) { a.openInBentoBy(l, now, ev, full) })
+}
+
+func (a *App) openInBentoBy(l *pathLook, now time.Time, ev core.OpenInBentoRequested, full string) {
+	wt, rel, ok := a.worktreeOfFile(l, full)
+	if l.reading() {
+		return
+	}
+	if ok && rel != "" {
 		a.apply(now, core.OpenFile{WorktreeID: wt.ID, Path: rel, Line: ev.Line, Pin: true})
 		return
 	}

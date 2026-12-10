@@ -22,10 +22,9 @@ import (
 
 const restartSheetID = "restart-offer"
 
-const (
-	restartLaterItem = "btn:restart-lacks"
-	restartNowItem   = "restart-now"
-)
+const restartLaterItem = "btn:restart-lacks"
+
+const restartLaterSuffix = ":later"
 
 type restartSheetOf struct {
 	id, titleID, yesID, noID string
@@ -100,18 +99,23 @@ func (u *UI) restartSheet(s restartSheetOf) asksheet.Ask {
 		yes = "Restart " + kit.Plural(len(ticked), "Agent", "Agents")
 	}
 	if inTurn {
-		yes = windowview.RestartLaterLabel(len(ticked))
-		later, now := "Each finishes what it is doing first; one waiting for you, once you answer.", "Stops their turns now; each conversation resumes from the last message."
-		if len(ticked) == 1 {
-			later, now = u.restartWho(ticked[0])+" finishes what it is doing first.", "Stops its turn now; the conversation resumes from the last message."
-		}
-		a.More = []asksheet.Item{{ID: restartLaterItem, Label: yes, Line: later}, {ID: restartNowItem, Label: "Restart Now", Line: now}}
+		yes = "Restart Now"
+		a.Other = asksheet.Button{ID: s.id + restartLaterSuffix, Label: windowview.RestartLaterLabel(len(ticked))}
 	}
 	a.Yes = asksheet.Button{ID: s.yesID, Label: yes, Chord: s.chord, Kind: kit.ButtonPrimary}
 	if len(ticked) == 0 {
 		a.Yes.Off = "Tick an agent to restart it."
 	}
 	return a
+}
+
+func restartInTurn(agents []restartAgent) bool {
+	for _, a := range agents {
+		if a.ag.InTurn() {
+			return true
+		}
+	}
+	return false
 }
 
 func (u *UI) restartWho(a restartAgent) string {
@@ -157,14 +161,10 @@ func (u *UI) restartWaiting(agents []restartAgent) []restartAgent {
 }
 
 func restartSheetDoing(a restartAgent) string {
-	switch when := restartWhen(a); when {
-	case "at once":
-		return agentDoing(a.ag)
-	case "restarts when its turn ends":
+	if when := restartWhen(a); when == "restarts when its turn ends" {
 		return when
-	default:
-		return agentDoing(a.ag) + ", restarts " + when
 	}
+	return agentDoing(a.ag)
 }
 
 func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
@@ -196,11 +196,11 @@ func (u *UI) RestartOfferSheet(gtx layout.Context) layout.Dimensions {
 	switch {
 	case press.Kind == asksheet.PressNo:
 		v.sheet = false
-	case press.Kind == asksheet.PressYes, press.Kind == asksheet.PressMore && press.ID == restartLaterItem:
-		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: true})
+	case press.Kind == asksheet.PressYes:
+		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: !restartInTurn(ticked)})
 		v.sheet = false
-	case press.Kind == asksheet.PressMore && press.ID == restartNowItem:
-		u.sink.Push(core.RestartAgents{PaneIDs: panes})
+	case press.Kind == asksheet.PressOther:
+		u.sink.Push(core.RestartAgents{PaneIDs: panes, Later: true})
 		v.sheet = false
 	}
 	return dims

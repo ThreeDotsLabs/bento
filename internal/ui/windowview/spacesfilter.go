@@ -10,7 +10,6 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -33,7 +32,7 @@ type spacesFilterView struct {
 	hide     widget.Clickable
 	hideMenu menus.Menu
 	hideTip  kit.Tooltip
-	search   widget.Clickable
+	search   kit.ActionClick
 }
 
 func HiddenSel(space core.ID) string { return "hidden:" + string(space) }
@@ -81,7 +80,7 @@ func (u *WindowView) spacesChipCounts() (n [2]int) {
 
 func (v *spacesFilterView) update(u *WindowView, gtx layout.Context) {
 	if v.search.Clicked(gtx) {
-		u.CountAction(keymap.FilterFiles, analytics.Click)
+		u.ShareClick(keymap.FilterFiles)
 		f := u.NamesFilter()
 		if f.Open {
 			f.Close()
@@ -155,7 +154,21 @@ func (v *SpacesView) toolbar(u *WindowView, gtx layout.Context) layout.Dimension
 	fv := &v.filter
 	fv.update(u, gtx)
 	const button = 24
+	if v.expandAll.Clicked(gtx) {
+		u.ShareClick(keymap.ExpandAll)
+		u.Sink().Push(core.SetSpacesCollapsed{Collapsed: false})
+	}
+	if v.collapseAll.Clicked(gtx) {
+		u.ShareClick(keymap.CollapseAll)
+		u.Sink().Push(core.SetSpacesCollapsed{Collapsed: true})
+	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if len(u.State().Spaces) == 0 {
+				return layout.Dimensions{}
+			}
+			return u.FoldAllButtons(gtx, u.Icons(), "spaces", &v.expandAll, &v.collapseAll, button)
+		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if len(u.State().Spaces) == 0 {
 				return layout.Dimensions{}
@@ -163,13 +176,13 @@ func (v *SpacesView) toolbar(u *WindowView, gtx layout.Context) layout.Dimension
 			return fv.hideButton(u, gtx, button)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, "spaces:filter", "Filter Worktrees", keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &fv.search, "spaces:filter", u.Icons().Search, u.NamesFilter().Open, button)
+			return u.ButtonTip(gtx, "spaces:filter", "Filter Worktrees", &fv.search, keymap.FilterFiles, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &fv.search.Clickable, "spaces:filter", u.Icons().Search, u.NamesFilter().Open, button)
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, "spaces:new", "", keymap.NewSpace, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &v.newSpace, "spaces:new", u.Icons().Add, false, button)
+			return u.ButtonTip(gtx, "spaces:new", "", &v.newSpace, keymap.NewSpace, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &v.newSpace.Clickable, "spaces:new", u.Icons().Add, false, button)
 			})
 		}),
 	)
@@ -202,7 +215,7 @@ func (u *WindowView) stepWorktreeMatch(step int) bool {
 	cur := -1
 	_, chosen := u.SpacesAt()
 	for i, r := range rows {
-		if r.Worktree == nil || r.File != nil || r.Worktree.Removing {
+		if r.Worktree == nil || r.File != nil || r.Said || r.Worktree.Removing {
 			continue
 		}
 		if r.Worktree.ID == chosen {
@@ -244,6 +257,11 @@ func (u *WindowView) namesCount(f *uiview.TreeFilter) (text string, none bool) {
 	return uiview.FilterCount(shown, total, "worktrees"), shown == 0
 }
 
+const (
+	hiddenEye     unit.Dp = 12
+	hiddenEyeLeft         = treeChildDotLeft + theme.Dot/2 - hiddenEye/2
+)
+
 func (v *SpacesView) layoutHiddenRow(u *WindowView, gtx layout.Context, r uiview.TreeRow) layout.Dimensions {
 	st := u.Row(r.Space.ID + ":hidden")
 	if st.Click.Clicked(gtx) {
@@ -259,23 +277,23 @@ func (v *SpacesView) layoutHiddenRow(u *WindowView, gtx layout.Context, r uiview
 	count := uiview.HiddenLabel(int(r.N), int(r.Of), r.Filtered, "worktree", "worktrees")
 	return u.ClickRowInAt(gtx, &st.Click, "spaces-hidden:"+r.Space.Name, selected, u.FocusArea() == uiview.AreaSpaces, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(selected).Add(gtx.Ops)
-		return layout.Inset{Left: theme.PadSmall + theme.Indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: hiddenEyeLeft, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, chevron, theme.IconChevron) }),
-				kit.Hspace(theme.PadSmall),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return kit.SmallIconColour(gtx, u.Icons().EyeOff, 12, theme.TextFaint)
+					return kit.SmallIconColour(gtx, u.Icons().EyeOff, hiddenEye, theme.TextFaint)
 				}),
+				kit.Hspace(treeNameLeft-hiddenEyeLeft-hiddenEye),
+				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, kit.RowInk(gtx, theme.TextDim), "Hidden").Layout),
 				kit.Hspace(theme.PadSmall),
-				layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSize, theme.TextDim, "Hidden").Layout),
-				kit.Hspace(theme.PadSmall),
-				layout.Flexed(1, kit.LabelledBox(fmt.Sprintf("spaces-hidden:%s:%s", r.Space.Name, hiddenID(int(r.N), int(r.Of), r.Filtered)), u.Label(theme.FontUI, theme.TextSize, theme.TextDim, count).Layout)),
+				layout.Flexed(1, kit.LabelledBox(fmt.Sprintf("spaces-hidden:%s:%s", r.Space.Name, hiddenID(int(r.N), int(r.Of), r.Filtered)), u.Label(theme.FontUI, theme.TextSize, kit.RowInk(gtx, theme.TextDim), count).Layout)),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if r.HiddenOpen || r.Dirty == 0 {
 						return layout.Dimensions{}
 					}
 					return u.DirtyCountTip(gtx, "dirty-hidden:"+r.Space.Name, core.Dirty{Known: true, Files: int(r.Dirty)}.Label(), kit.Plural(int(r.Dirty), "file", "files")+" not committed in the hidden worktrees")
 				}),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return uiview.SmallIcon(gtx, chevron, theme.IconChevron) }),
 			)
 		})
 	})
@@ -292,7 +310,7 @@ func (v *SpacesView) layoutHiddenReason(u *WindowView, gtx layout.Context, r uiv
 		u.ConfirmRemoveMerged(*r.Space)
 	}
 	count := uiview.HiddenLabel(int(r.N), int(r.Of), r.Filtered, "worktree", "worktrees")
-	return layout.Inset{Left: theme.Indent*2 + theme.PadSmall, Right: theme.Pad, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: hiddenEyeLeft + theme.Indent, Right: theme.Pad, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {

@@ -167,8 +167,11 @@ func (u *ShipView) prReviewerField(gtx layout.Context, f *PrForm) layout.Dimensi
 	dims := layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := image.Rectangle{Max: gtx.Constraints.Min}
-			kit.FillRoundRectAt(gtx, r, theme.Bg, gtx.Dp(theme.Radius))
-			u.Strokes.Rrect(gtx, r, gtx.Dp(theme.Radius), 1, border)
+			if r.Dy() < 2*gtx.Dp(prTokenHeight) {
+				u.FieldFace(gtx, r.Max, border)
+			} else {
+				u.AreaFace(gtx, r.Max, border)
+			}
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -230,15 +233,14 @@ const (
 func (u *ShipView) prToken(gtx layout.Context, login string, x *widget.Clickable, warn bool) layout.Dimensions {
 	h := gtx.Dp(prTokenHeight)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	fill, line := theme.Hover, theme.Border
-	if warn {
-		fill, line = theme.WarnTint, theme.Batch
-	}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			r := image.Rectangle{Max: gtx.Constraints.Min}
-			kit.FillRoundRectAt(gtx, r, fill, h/2)
-			u.Strokes.Rrect(gtx, r, h/2, 1, line)
+			tone := theme.Text
+			if warn {
+				tone = theme.Batch
+			}
+			kit.TagFace(gtx, r.Max, tone)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

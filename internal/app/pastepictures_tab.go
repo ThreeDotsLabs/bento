@@ -9,7 +9,9 @@ import (
 
 	"gioui.org/io/key"
 
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 )
 
 const keepTabPictures = 50
@@ -24,7 +26,7 @@ func (a *App) PasteInTab(paneID core.ID, text string, ctrlV bool, ask func(core.
 }
 
 func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands PictureHands) {
-	s, ok := a.sessions[paneID]
+	s, ok := a.sessions.lookup(paneID)
 	pb := a.Sandbox.Pasteboard
 	if !ok || pb == nil {
 		if text != "" {
@@ -37,27 +39,31 @@ func (a *App) PasteInAgent(paneID core.ID, text string, ctrlV bool, hands Pictur
 		return
 	}
 	kind := a.paneAgentKind(paneID)
+	agent := s.agent || a.remEnvAgentPane(paneID)
+	if !agent && s.frontAgent != "" {
+		agent, kind = true, s.frontAgent
+	}
 	a.background(func() {
 		c := readCopied(a.Files, pb, kind.TakesPicture, text)
 		a.post(func() {
-			if cur, ok := a.sessions[paneID]; !ok || cur != s {
+			if cur, ok := a.sessions.lookup(paneID); !ok || cur != s {
 				return
 			}
-			a.pasteCopied(paneID, s, kind, c, ctrlV, hands)
+			a.pasteCopied(paneID, s, agent, kind, c, ctrlV, hands)
 		})
 	})
 }
 
-func (a *App) pasteCopied(paneID core.ID, s *session, kind core.AgentKind, c copied, ctrlV bool, hands PictureHands) {
+func (a *App) pasteCopied(paneID core.ID, s *session, agent bool, kind core.AgentKind, c copied, ctrlV bool, hands PictureHands) {
 	now := a.now()
 	switch {
-	case !s.agent || !c.visual():
+	case !agent || !c.visual():
 		switch {
 		case c.text != "":
 			hands.Text()
 		case ctrlV:
 			_ = s.terminal().Write([]byte{0x16})
-		case s.agent:
+		case agent:
 		case len(c.images) > 0:
 			a.saidOnPaste(now, "Nothing to paste in a shell: the clipboard holds an image.",
 				"Images paste into agents: claude, codex. A shell takes text.")
@@ -68,21 +74,21 @@ func (a *App) pasteCopied(paneID core.ID, s *session, kind core.AgentKind, c cop
 	case c.asks():
 		ask, rows := c.pictureAsk(kind.Name())
 		hands.Ask(ask, func(row int) {
-			if cur, ok := a.sessions[paneID]; !ok || cur != s || row < 0 || row >= len(rows) {
+			if cur, ok := a.sessions.lookup(paneID); !ok || cur != s || row < 0 || row >= len(rows) {
 				return
 			}
 			if rows[row] == choiceNames {
 				hands.Text()
 				return
 			}
-			a.attachCopied(s, kind, c, rows[row])
+			a.attachCopied(paneID, s, kind, c, rows[row])
 		})
 	default:
-		a.attachCopied(s, kind, c, choiceAttach)
+		a.attachCopied(paneID, s, kind, c, choiceAttach)
 	}
 }
 
-func (a *App) attachCopied(s *session, kind core.AgentKind, c copied, ch pasteChoice) {
+func (a *App) attachCopied(paneID core.ID, s *session, kind core.AgentKind, c copied, ch pasteChoice) {
 	dir, inside, keep := s.pasteMac, s.pasteInside, keepTabPictures
 	copyIn := dir != ""
 	if !copyIn {
@@ -103,10 +109,18 @@ func (a *App) attachCopied(s *session, kind core.AgentKind, c copied, ch pasteCh
 		for i, p := range t.pictures {
 			paths[i] = seen(p)
 		}
+		if copyIn && len(t.pictures) > 0 {
+			if b, rerr := a.Files.ReadFile(t.pictures[len(t.pictures)-1]); rerr == nil {
+				_ = writeAtomic(a.Files, filepath.Join(dir, "latest.png"), b, 0o644)
+			}
+		}
 		var missed []int
 		var err error
-		if run != nil && len(paths) > 0 {
+		switch {
+		case run != nil && len(paths) > 0:
 			missed, err = run.PastePictures(context.Background(), paths)
+		case len(paths) > 0:
+			missed, err = pasteIntoTerminal(s.terminal(), paths, cmp.Or(a.PictureWait, remEnvPictureWait))
 		}
 		if err == nil && len(t.words) > 0 {
 			words := make([]string, len(t.words))
@@ -123,12 +137,16 @@ func (a *App) attachCopied(s *session, kind core.AgentKind, c copied, ch pasteCh
 				err = s.terminal().Paste(lead + pathWords(words) + " ")
 			}
 		}
-		if copyIn && len(t.pictures) > 0 {
-			if b, rerr := a.Files.ReadFile(t.pictures[len(t.pictures)-1]); rerr == nil {
-				_ = writeAtomic(a.Files, filepath.Join(dir, "latest.png"), b, 0o644)
-			}
+		var screen string
+		if kind == core.AgentClaude && len(t.pictures) > 0 {
+			screen = s.terminal().Text(false)
 		}
-		a.post(func() { a.saidAfterPaste(now, s, kind, c, t, missed, err) })
+		a.post(func() {
+			if _, _, p, ok := a.State.Pane(paneID); ok && screen != "" && a.sessions.get(paneID) == s {
+				a.notePasted(paneID, p.SessionID, t.pictures, missed, screen)
+			}
+			a.saidAfterPaste(now, s, kind, c, t, missed, err)
+		})
 	})
 }
 
@@ -157,8 +175,8 @@ func (a *App) tipAfterOne(now time.Time) {
 	}
 	a.apply(now, core.PasteTipSeen{})
 	a.apply(now, core.AddNotice{Notice: core.Notice{
-		Title: "Copy several pictures and ⌘V pastes them all",
-		Body:  "In Finder, select them and press ⌘C.",
+		Title: "Copy several pictures and " + a.State.KeyOf(core.KeyTerminalPaste) + " pastes them all",
+		Body:  keymap.Spell("In Finder, select them and press ⌘C."),
 		Info:  true,
 		Until: now.Add(pasteSaidFor),
 	}})
@@ -170,4 +188,27 @@ func (a *App) paneAgentKind(paneID core.ID) core.AgentKind {
 		return core.AgentClaude
 	}
 	return cmp.Or(p.AgentRan, core.AgentKindOfName(p.Name))
+}
+
+const (
+	remEnvPictureWait = 10 * time.Second
+	remEnvPicturePoll = 15 * time.Millisecond
+)
+
+func pasteIntoTerminal(t agents.Terminal, paths []string, wait time.Duration) (missed []int, err error) {
+	for i, p := range paths {
+		before := strings.Count(t.Text(false), "[Image #")
+		if err := t.Paste(p); err != nil {
+			return missed, err
+		}
+		deadline := time.Now().Add(wait)
+		for strings.Count(t.Text(false), "[Image #") <= before {
+			if !time.Now().Before(deadline) {
+				missed = append(missed, i)
+				break
+			}
+			time.Sleep(remEnvPicturePoll)
+		}
+	}
+	return missed, nil
 }

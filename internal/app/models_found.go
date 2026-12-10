@@ -36,3 +36,11 @@ func (a *App) DefaultModel(kind core.AgentKind) (model, from string) {
 	}
 	return d.model, d.from
 }
+
+func (a *App) opencodeStartModel(picked string, goesOn bool) string {
+	if picked != "" || goesOn {
+		return picked
+	}
+	model, _ := a.DefaultModel(core.AgentOpencode)
+	return model
+}

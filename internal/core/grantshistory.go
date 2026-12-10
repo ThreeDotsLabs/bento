@@ -152,6 +152,22 @@ func (s *State) SettingsUndoWhy(c SettingsChange) string {
 	if (c.Grant != nil || c.Shell != nil) && c.After == "" {
 		return s.giveAgainWhy(c)
 	}
+	if pane, _, ok := ParseForwardKey(c.Key); ok {
+		if pane != "" && s.pane(pane) == nil {
+			return "its tab is closed: its forwards ended with it"
+		}
+		if later, ok := s.LaterChange(c); ok && later.After == c.Before {
+			switch {
+			case pane == "" && c.Before == "":
+				return "the rule was removed since"
+			case pane == "":
+				return "the rule is back since"
+			case c.Before == "":
+				return "it is not forwarded now"
+			}
+			return "it is at " + c.Before + " now"
+		}
+	}
 	switch {
 	case c.Grant != nil && !s.grantStands(*c.Grant):
 	case c.Shell != nil && !s.ShellGranted(c.Shell.PaneID, c.Shell.Seq, c.Shell.AgentID):

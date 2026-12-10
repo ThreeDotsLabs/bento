@@ -22,7 +22,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/filepick"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/keytally"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/secureinput"
 	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
@@ -80,13 +82,29 @@ type UI struct {
 
 	fontPinned bool
 
-	stems  theme.Stems
-	state  *core.State
-	sink   *uiview.Sink
-	shells uiview.ShellLookup
+	stems         theme.Stems
+	state         *core.State
+	appVersion    string
+	sink          *uiview.Sink
+	moveShow      map[core.ID]*[2]widget.Clickable
+	quitWait      *quitWait
+	stoppingKeys  bool
+	moveWait      map[core.ID]*[3]widget.Clickable
+	moveInterrupt map[core.ID]*widget.Clickable
+	moveGoes      map[core.ID]*[3]widget.Clickable
+	moveOut       map[core.ID]*moveOutButton
+	shells        uiview.ShellLookup
 
-	keyFilters keyFilters
-	closeUndo  closeUndoKey
+	keyFilters     keyFilters
+	twTab          kit.RegionWalk
+	vimKey         bool
+	spacesArrow    bool
+	spacesRun      spacesArrowRun
+	vimG           vimWait
+	vimFilters     []event.Filter
+	sheetKeys      bool
+	closeUndo      closeUndoKey
+	fullScreenKeys bool
 
 	docks docks
 
@@ -113,9 +131,10 @@ type UI struct {
 	updates  updateView
 	titleBar titleBarView
 
-	tabs tabsView
-	run  runView
-	pane paneView
+	main        tabArea
+	terminal    tabArea
+	terminalWin terminalView
+	run         runView
 
 	files   filesView
 	newMemo newMemo
@@ -125,6 +144,7 @@ type UI struct {
 	editorSrc uiview.EditorSource
 
 	links        LinkSource
+	imageTokens  ImageTokenSource
 	opensWith    func(target string) string
 	linksPending bool
 
@@ -141,6 +161,9 @@ type UI struct {
 	rowLines       [2]rowLine
 	rowTop         int
 	drag           stripDrag
+	fileDrag       fileDrag
+	pastedSeen     map[core.ID]bool
+	finder         finderDrops
 	bodyTop        int
 	tabsBottom     int
 	restored       bool
@@ -166,6 +189,7 @@ type UI struct {
 
 	keyRepeat   bool
 	keyAnswered key.Name
+	typedInAt   time.Time
 
 	promptRows        []shipview.PromptDrawn
 	promptRowsAt      uint64
@@ -173,14 +197,10 @@ type UI struct {
 
 	infoFolds map[infoSection]bool
 
-	dialog      *dialogState
-	stacked     []stackedDialog
-	rename      renameState
-	hidTools    []uiview.ToolWindowID
-	focusedTab  core.ID
-	previousTab core.ID
-	refocus     bool
-	shownPane   core.ID
+	dialog   *dialogState
+	stacked  []stackedDialog
+	rename   renameState
+	hidTools []uiview.ToolWindowID
 
 	navCursor int
 	navLen    int
@@ -189,18 +209,24 @@ type UI struct {
 	navAsked  bool
 	navInSent navInSent
 
-	keymapSet           bool
-	keymapPreset        string
-	keymapKeys          map[string]string
-	keymapCache         keymap.Keymap
-	shifts              shiftTap
-	prefix              prefixState
-	openMenus           []*menus.Menu
-	menuFilters         []event.Filter
-	lastToolWindow      uiview.ToolWindowID
-	popup               popupState
-	continueDrafts      map[core.ID]string
-	continueDraftImages map[core.ID][]core.PromptImage
+	keymapSet                     bool
+	keymapPreset                  string
+	keymapKeys                    map[string]string
+	keymapCache                   keymap.Keymap
+	shifts                        shiftTap
+	prefix                        prefixState
+	openMenus                     []*menus.Menu
+	menuFilters                   []event.Filter
+	lastToolWindow                uiview.ToolWindowID
+	areaWas                       uiview.FocusArea
+	paneFrom                      uiview.ToolWindowID
+	paneFromTab                   core.ID
+	backPending                   uiview.ToolWindowID
+	popup                         popupState
+	sheetAgain                    sheetAgain
+	menuHere, menuAsked, menuOver bool
+	continueDrafts                map[core.ID]string
+	continueDraftImages           map[core.ID][]core.PromptImage
 
 	spaceSettings uiview.SpaceSettingsSource
 
@@ -210,31 +236,59 @@ type UI struct {
 	cardSecrets CardSecrets
 
 	blockShuts  map[string]*widget.Clickable
+	blockAdds   map[core.ID]*blockAdd
+	blockFull   map[core.ID]bool
 	networkShut map[core.ID]int
 
-	parts     map[string]*part
-	loud      bool
-	crash     uiview.CrashInfo
-	rec       *crash.Recorder
-	broken    brokenScreen
-	focusArea uiview.FocusArea
+	parts      map[string]*part
+	loud       bool
+	crash      uiview.CrashInfo
+	rec        *crash.Recorder
+	broken     brokenScreen
+	focusArea  uiview.FocusArea
+	createPane createPane
 
-	pendingAction keymap.Action
-	pendingHow    analytics.How
-	pendingCopy   string
-	lastCopy      string
-	repos         RepoTool
-	spaceConfig   settingsview.SpaceConfigSource
-	sandbox       settingsview.SandboxSource
+	keys      *keytally.Keeper
+	keysIntro keysIntro
+	keysErr   error
 
-	agentSrc     windowview.AgentSource
-	modelSrc     windowview.ModelSource
-	agentsLooked time.Time
-	accountsSrc  uiview.AccountsSource
-	signIns      SignIns
-	signInSheet  signInSheetState
-	changes      uiview.ChangesSource
-	pulls        uiview.PullSource
+	pendingAction     keymap.Action
+	pendingHow        analytics.How
+	pendingTermAction keymap.Action
+	pendingList       bool
+	pendingCopy       string
+	lastCopy          string
+	repos             RepoTool
+	spaceConfig       settingsview.SpaceConfigSource
+	sandbox           settingsview.SandboxSource
+	remEnvSrc         RemEnvSource
+	remEnvTabs        map[core.ID]*remEnvTabState
+	forwardSrc        ForwardSource
+	forwardBars       map[core.ID]*forwardsBar
+	remEnvSb          map[core.ID]*remEnvSbWidgets
+	remEnvAgain       map[core.ID]*remEnvSbAgain
+	remEnvSheet       remEnvSheetState
+	remEnvSet         remEnvSettings
+	removedSet        removedSettings
+
+	agentSrc        windowview.AgentSource
+	modelSrc        windowview.ModelSource
+	taskNamer       TaskNamer
+	taskNameSpeed   taskNameSpeed
+	taskInkIcons    *taskInkIcons
+	agentsLooked    time.Time
+	accountsSrc     uiview.AccountsSource
+	signIns         SignIns
+	signInSheet     signInSheetState
+	planSignIns     PlanSignIns
+	planSignInSheet planSignInSheetState
+	changes         uiview.ChangesSource
+	pulls           uiview.PullSource
+	fb              feedbackView
+	fbAbout         map[string]*widget.Clickable
+	fbBeta          map[core.BetaFeature]*[2]widget.Clickable
+	actionHow       analytics.How
+	feedbackSrc     uiview.FeedbackSource
 
 	branches   uiview.BranchSource
 	fresh      FreshnessSource
@@ -253,6 +307,7 @@ type UI struct {
 	actions                    uiview.Actions
 
 	promptImages                PromptImageSource
+	wakeBoxes                   map[core.ID]*wakeBox
 	history                     uiview.HistorySource
 	diagrams                    uiview.DiagramSource
 	diagramOps                  diagramOps
@@ -261,16 +316,22 @@ type UI struct {
 	noticeBoxMax                int
 	mainX                       int
 	footAsks                    []image.Rectangle
+	rightOfMain                 int
 
 	frameN      uint64
 	atOnceDrawn uint64
 	nest        nestHold
 
-	pressAt   time.Time
-	handsAt   time.Time
-	keyAt     time.Time
-	buttons   pointer.Buttons
-	pressMods key.Modifiers
+	pressAt     time.Time
+	held        heldKeys
+	heldFilters []event.Filter
+	handsAt     time.Time
+	keyAt       time.Time
+	buttons     pointer.Buttons
+	line        keysLine
+	resize      resizeMode
+	resizeKeys  []event.Filter
+	pressMods   key.Modifiers
 
 	dangerIDs []string
 
@@ -282,6 +343,7 @@ type UI struct {
 	pinch        func() float32
 
 	systemDark, followsAppearance atomic.Bool
+	followsKeyWords               atomic.Bool
 	moreContrast, followsContrast atomic.Bool
 	pickedAppearance              atomic.Pointer[string]
 	md                            codeview.MdViews
@@ -293,9 +355,12 @@ type UI struct {
 	spaceCfgReads       func(read func())
 	ruleScopeAll        bool
 	notices             map[core.ID]*shipview.NoticeButtons
+	remEnvGroups        remEnvGroupState
 	pingBtns            map[core.ID]*shipview.PingButtons
 	pingsDrawn          []core.ID
 	pingMore            widget.Clickable
+	noticeMore          widget.Clickable
+	balloonKeys         balloonKeys
 	pingDismissAll      widget.Clickable
 	pingsLeaving        []core.Ping
 	pingsLeavingAt      time.Time
@@ -314,6 +379,7 @@ type UI struct {
 	notificationLog string
 	notifyState     func() settingsview.NotifyState
 	perfTab         settingsview.PerfView
+	perfRead        kit.ReadingList
 
 	sbxStatus widget.Clickable
 
@@ -332,7 +398,12 @@ func (u *UI) SetRepoTool(t RepoTool) { u.repos = t }
 
 func (u *UI) SetStartupTrace(r *telemetry.Recorder) { u.startup = r }
 
-func (u *UI) SetPerf(s *perf.Sampler) { u.perf = s }
+func (u *UI) SetPerf(s *perf.Sampler) {
+	u.perf = s
+	if s != nil {
+		u.Usual = s.Store().Usual()
+	}
+}
 
 func (u *UI) SetProfileDir(dir string) { u.profileDir = dir }
 
@@ -349,13 +420,20 @@ func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.Sh
 		shells = func(core.ID) uiview.Terminal { return nil }
 	}
 	u := &UI{Kit: kit.Kit{Th: th, Tags: map[string]*int{}}, state: state, sink: sink, shells: shells, rows: map[core.ID]*windowview.RowState{}, icons: kit.NewIconSet(), sbIcons: settingsview.NewSandboxIcons()}
+	registerChromeIcons(&u.icons)
+	u.NoSecureInput = !secureinput.Supported
+	u.terminal.window, u.terminal.tabs.inHead = true, true
+	u.keys = keytally.NewKeeper(&keytally.Memory{})
 	u.wire()
 	sink.Before = u.reportPlace
 	sink.Hold = func(cmd core.Command) bool {
-		return u.HoldForDraft(cmd) || u.HoldForProposal(cmd) || u.HoldForCard(cmd)
+		return u.HoldForDraft(cmd) || u.HoldForProposal(cmd) || u.HoldForCard(cmd) || u.HoldForSheetAgain(cmd)
 	}
 	sink.Each = func(cmd core.Command) {
 		u.countPushed(cmd)
+		if c, ok := cmd.(core.SelectTab); ok && u.noteTerminalGoTo(c.ID) {
+			return
+		}
 		if windowview.LeavesOverview(cmd) && (u.focusArea == uiview.AreaOverview || u.DockHasKeys()) {
 			u.LeaveOverview(true)
 		}
@@ -378,6 +456,7 @@ func New(th *theme.Theme, state *core.State, sink *uiview.Sink, shells uiview.Sh
 	u.Commit.List.Axis = layout.Vertical
 	u.diff.List.Axis = layout.Vertical
 	u.loadFileTrees(state.FileTrees)
+	u.loadSheetAtQuit(state)
 	return u
 }
 
@@ -397,6 +476,8 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.takePickedAppearance()
 	u.syncAppearance()
 	u.syncUIFont()
+	u.syncKeyWords()
+	u.Kit.NoteSpaces(u.state.Spaces)
 	u.pxPerPoint = gtx.Metric.PxPerDp
 	if z := u.InterfaceZoom(); z != 100 {
 		gtx.Metric.PxPerDp *= float32(z) / 100
@@ -404,8 +485,12 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	}
 	kit.Fill(gtx, theme.Bg)
 	u.now = gtx.Now
+	u.quitWhenHoldsEnded()
 	u.Strokes.NewFrame()
 	u.TermWatch.NewFrame()
+	if k := u.Term.TakeKeysPane(); k != u.state.SecureInput.KeysIn {
+		u.sink.Push(core.SecureInputKeys{PaneID: k})
+	}
 	for _, tag := range u.Term.Tags {
 		tag.Drawn.ForgetHidden(gtx.Now)
 	}
@@ -416,6 +501,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.dropStaleRows()
 	u.keepTreeSelections()
 	u.takeProfileResult()
+	u.keysIntroFrame(gtx)
 	u.freshHint.drawn = false
 	u.dirtyHint.drawn = false
 	u.fieldsPrev, u.fields = u.fields, u.fieldsPrev
@@ -423,7 +509,18 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.filterKeysPrev, u.filterKeys = u.filterKeys, nil
 	if a := u.pendingAction; a != "" {
 		u.pendingAction = ""
-		u.RunAction(gtx, a, u.pendingHow)
+		if u.pendingList {
+			u.pendingList = false
+			u.countListRun(a)
+			u.doAction(gtx, a)
+		} else {
+			u.RunAction(gtx, a, u.pendingHow)
+		}
+	}
+	if a := u.pendingTermAction; a != "" {
+		u.pendingTermAction = ""
+		u.countListRun(a)
+		u.Term.RunActive(&u.WindowView, gtx, a)
 	}
 	if s := u.pendingCopy; s != "" {
 		u.pendingCopy, u.lastCopy = "", s
@@ -431,6 +528,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	}
 	u.WinSize = gtx.Constraints.Max
 	u.PressedIDs = u.PressedIDs[:0]
+	u.SweepLoads()
 	u.dangerIDs = u.dangerIDs[:0]
 	u.PrimaryIDs = u.PrimaryIDs[:0]
 	u.Tinted = u.Tinted[:0]
@@ -453,6 +551,8 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 			u.lastPress = e.Position.Round()
 			u.pressAt, u.pressMods = gtx.Now, e.Modifiers
 			u.handsAt = gtx.Now
+			u.heldKeysOut()
+			u.line.pressCame()
 			if e.Buttons == pointer.ButtonSecondary {
 				u.diff.MenuRow = -1
 				for k, sc := range u.ShipSteps {
@@ -464,6 +564,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 			u.sideButton(gtx, e.Buttons)
 		}
 	}
+	u.FoldSheetOnPressOutside(gtx)
 	for {
 		ev, ok := gtx.Event(pointer.Filter{Target: kit.OverlayPress, Kinds: pointer.Press})
 		if !ok {
@@ -471,6 +572,8 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 		}
 		if e, ok := ev.(pointer.Event); ok && e.Kind == pointer.Press {
 			u.lastPress = e.Position.Round()
+			u.heldKeysOut()
+			u.line.pressCame()
 		}
 	}
 	if !u.restored {
@@ -478,14 +581,22 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 		u.restoreToolWindows()
 	}
 	u.drag.update(u, gtx)
+	u.watchTerminalStrip(gtx.Now)
+	u.selectPasted()
+	u.finderTick()
 	u.SyncOverview()
 	u.syncNav()
 	u.TickCloses()
 	u.Code.Tick(&u.CodeView, gtx)
 	u.CaptureInput(gtx)
+	u.IconPickerInput(gtx)
 	u.editingKeys(gtx)
+	u.menuButtonKeys(gtx)
 	u.menuKeys(gtx)
+	u.balloonKeysRead(gtx)
 	u.handleKeys(gtx)
+	u.heldKeysFrame(gtx)
+	u.openAskedMenu(gtx)
 	u.openMenus = u.openMenus[:0]
 	u.rename.update(u, gtx)
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
@@ -501,7 +612,7 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 			u.bodyTop, u.tabsBottom = dims.Size.Y, 0
 			return dims
 		}),
-		layout.Flexed(1, u.layoutBody),
+		layout.Flexed(1, u.layoutBodyResizing),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if u.look.StatusBar {
 				return layout.Dimensions{}
@@ -513,19 +624,38 @@ func (u *UI) Layout(gtx layout.Context) layout.Dimensions {
 	u.diff.Edit.Tick(&u.CodeView, gtx)
 	u.PollPushDialog()
 	u.pollRemoveAsk()
+	u.pollSheetAgain()
+	u.pollStartFromAsk()
+	u.pollEndHelper()
+	u.pollRestartEngine()
 	u.containOver(gtx, "the approval card", u.LayoutApprovalSheet, nil)
+	u.layoutFeedback(gtx)
 	u.containOver(gtx, "the budget for a while", u.layoutBudgetWhileSheet, func() { u.usageTab.CloseSheet() })
 	u.containOver(gtx, "the popup", u.layoutPopup, func() { u.popup = popupState{} })
+	u.containOver(gtx, "the quit's wait", u.layoutQuitWait, func() { u.quitWait = nil })
 	u.containOver(gtx, "the dialog", u.DraftLayout, func() { u.dialog, u.stacked = &dialogState{}, nil })
 	u.containOver(gtx, "the sign-in", u.layoutSignInSheet, func() {
 		if u.signIns != nil {
 			u.signIns.CancelSignInSheet()
 		}
 	})
+	u.containOver(gtx, "a Claude plan's sign-in", u.layoutPlanSignInSheet, func() {
+		if p, ok := u.PlanSignInShown(); ok {
+			u.sink.Push(core.ClosePlanSignIn{ID: p.ID})
+		}
+	})
+	u.containOver(gtx, "a remote environment's sheet", u.layoutRemEnvSheets, func() { u.remEnvSheet.open, u.remEnvSheet.ask = false, nil })
+	u.containOver(gtx, "the stop of every agent", u.layoutStoppingAll, nil)
+	u.bringReminders(gtx)
+	u.bringStarAsk(gtx)
 	u.containOver(gtx, "the notices", u.layoutNotices, nil)
 	u.drag.layout(u, gtx)
+	u.noteMenuHere(gtx)
 	u.closeMenusUnderOverlay(u.openMenus[:windowMenus])
 	u.endFrameCards(gtx)
+	u.KeepTab(gtx)
+	u.readHeldKeys(gtx)
+	u.readRingTipKeys(gtx)
 	u.WakeGiven = u.Wake
 	if !u.Wake.IsZero() {
 		gtx.Execute(op.InvalidateCmd{At: u.Wake})
@@ -554,24 +684,26 @@ func (u *UI) sideButton(gtx layout.Context, b pointer.Buttons) {
 
 func (u *UI) layoutMain(gtx layout.Context) layout.Dimensions {
 	stash := 0
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			dims := u.prStashBar(gtx)
 			stash = dims.Size.Y
 			return dims
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims := u.contain(gtx, "the tabs", u.tabs.layout(u))
+			dims := u.contain(gtx, "the tabs", u.main.tabs.layout(u, &u.main))
 			u.tabsBottom = u.bodyTop + stash + dims.Size.Y
+			u.main.paneAt = image.Pt(u.mainX, u.tabsBottom)
 			return dims
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			u.TermTop, u.PingsTop, u.PingsBottom, u.cornerPane = 0, 0, 0, ""
-			dims := u.contain(gtx, "this tab", u.pane.layout(u))
-			u.LayoutPings(gtx, u.PingsTop)
+			u.TermTop, u.PingsTop, u.PingsBottom, u.PingsUnder, u.cornerPane = 0, 0, 0, 0, ""
+			dims := u.contain(gtx, "this tab", u.main.pane.layout(u, &u.main))
+			u.LayoutPings(gtx, u.pingsTop(gtx))
 			return dims
 		}),
 	)
+	return dims
 }
 
 func (u *UI) dropStaleRows() {
@@ -608,6 +740,11 @@ func (u *UI) PushCmd(cmd core.Command) { u.sink.Push(cmd) }
 
 func (u *UI) wire() {
 	u.Kit.HintOf, u.Kit.ModalOf = u.Hint, u.Modal
+	u.Kit.KeyHereOf = u.KeyHere
+	u.Kit.FootOf, u.Kit.FootPress = u.footOf, u.footPress
+	u.Kit.DigitOf = func(a keymap.Action) string { return u.Km().IconDigit(a) }
+	u.Kit.KeycapOf = u.heldKeycap
+	u.Kit.CountClickOf = u.CountByHand
 	u.Usage.Kit, u.Usage.Host = &u.Kit, u
 	u.usageTab.Kit, u.usageTab.TabHost = &u.Kit, u
 	u.CPU.Kit, u.CPU.Host = &u.Kit, u

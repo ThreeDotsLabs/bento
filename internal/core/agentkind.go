@@ -63,6 +63,16 @@ func (k AgentKind) Display() string {
 	return "Claude Code"
 }
 
+func (k AgentKind) signInName() string {
+	switch k {
+	case AgentCodex:
+		return "ChatGPT"
+	case AgentOpencode:
+		return "OpenCode"
+	}
+	return "Claude"
+}
+
 func (s *State) newAgentName(sp *Space, command string) string {
 	if strings.TrimSpace(command) != "" {
 		return s.AgentTypeOf(command).Name()
@@ -107,10 +117,14 @@ func (a *applier) setAgentName(c SetAgentName) error {
 		p.Name = name
 	}
 	a.emit(PaneChanged{ag.PaneID})
-	if a.s.Settings.FixedAgentTitles {
-		if _, _, t := a.s.tab(ag.TabID); t != nil && t.Title == old && !t.Renamed {
-			t.Title = ""
+	if _, _, t := a.s.tab(ag.TabID); t != nil && t.Title == old && !t.Renamed {
+		t.Title = ""
+		if !a.s.Settings.FixedAgentTitles {
+			t.Title = name
+			a.emit(Renamed{t.ID})
 		}
+	}
+	if a.s.Settings.FixedAgentTitles {
 		a.fixAgentTitle(ag)
 	}
 	return nil
@@ -169,8 +183,8 @@ func (a *applier) setAgentsOffered(c SetAgentsOffered) error {
 	return nil
 }
 
-func NotInSandboxYet(name string) string {
-	return name + " doesn't run in a sandbox yet (planned). Set this space to No sandbox in Space Settings, or open " + name + " with ⌘T › Agent with…, which runs it on the Mac"
+func (s *State) NotInSandbox(name, word string, t SandboxType) string {
+	return name + " doesn't run in " + t.Name() + ": " + SandboxGap(word, t) + ". Set this space to No sandbox in Space Settings, or open " + name + " with " + s.KeyOf(KeyNewTab) + " › Agent with…, which runs it on the Mac"
 }
 
 func SandboxAgentCommand(sb Sandbox, command string) (words, from string) {

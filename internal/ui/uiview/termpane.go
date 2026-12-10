@@ -39,6 +39,15 @@ type Terminal interface {
 
 type ShellLookup func(paneID core.ID) Terminal
 
+type TermSizes interface {
+	PaneSized(pane core.ID, cols, rows int)
+	TabSized(cols, rows int)
+}
+
+type TermClicks interface {
+	TermClicked(c core.TermClick)
+}
+
 func AsciiOnly(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {

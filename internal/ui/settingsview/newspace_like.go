@@ -296,8 +296,7 @@ func (u *SettingsView) likeNote(gtx layout.Context, d SettingsDialog) layout.Dim
 	return u.Area("new-space-like", func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := gtx.Dp(theme.Radius)
-				kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
+				kit.NoticeFace(gtx, gtx.Constraints.Min, theme.Accent)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {

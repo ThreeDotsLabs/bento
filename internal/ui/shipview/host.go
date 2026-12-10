@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/forward"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
@@ -31,6 +32,9 @@ import (
 type ShipView struct {
 	*kit.Kit
 	Host
+	LinesKeys                               event.Tag
+	linesBox                                *ChangedLines
+	linesKeysIn                             LinesIn
 	ShipUnreadOut                           map[core.ID]int
 	tabCtx                                  ShipCtx
 	Ships                                   map[core.ID]*ShipState
@@ -58,7 +62,11 @@ type ShipView struct {
 }
 
 type Host interface {
+	LiveCard(card core.ApprovalCard) core.ApprovalCard
+	PortForwardView(pane core.ID) forward.View
+	PortForwardCheck(pane core.ID, port, macPort int) forward.FieldCheck
 	CountAction(a keymap.Action, how analytics.How)
+	ShareClick(a keymap.Action)
 	CountUse(f func(*reportpb.Usage))
 	FocusArea() uiview.FocusArea
 	MenusOf() *menus.Menus
@@ -83,6 +91,7 @@ type Host interface {
 	OpenRestartOthers(card core.ApprovalCard)
 	AskConcierge(text string)
 	AskDeafFor(pane core.ID, now time.Time) bool
+	AskPressDeafFor(pane core.ID, now time.Time) bool
 	AskHead() *uiview.AskHeadParts
 	AskRequestTitle(card core.ApprovalCard, name string) string
 	AskedAgo(at time.Time) string
@@ -121,8 +130,10 @@ type Host interface {
 	CloseUnsaved()
 	CodeBox(gtx layout.Context, w layout.Widget) layout.Dimensions
 	ComboBox(id string, c *kit.Combo, hint string) layout.Widget
+	ComboBar(id string, c *kit.Combo, hint string) layout.Widget
 	ComboList(gtx layout.Context, id string, c *kit.Combo, field image.Point)
 	CommandBusy(c core.Command) bool
+	CommandSince(c core.Command) time.Time
 	CommentCount(gtx layout.Context, id string, n int, c kit.Colour) layout.Dimensions
 	CommitMenuItems(gtx layout.Context, wt core.Worktree, src uiview.FileSource, commits []gitdiff.Commit, i int) []menus.MenuItem
 	ComposerChord(gtx layout.Context, wt core.Worktree, send bool) bool
@@ -131,7 +142,7 @@ type Host interface {
 	ContinueOpenOf(it core.ApprovalItem) (core.ID, core.ID, bool)
 	ContinueWaitsSaid(card core.ApprovalCard, now time.Time, withClock bool) (string, bool)
 	Crash() uiview.CrashInfo
-	DeleteItem(id string, hint keymap.Action, paths []string, open func()) menus.MenuItem
+	DeleteItem(id string, hint keymap.Action, wt core.ID, paths []string, open func()) menus.MenuItem
 	DeleteTreeFiles(wt core.Worktree, files []uiview.PrFileRow)
 	Dim(s string) material.LabelStyle
 	DisabledButton(gtx layout.Context, id string, label string, why string) layout.Dimensions
@@ -177,7 +188,7 @@ type Host interface {
 	JumpIn(anchor core.ID)
 	JustSent(gtx layout.Context, id string) layout.Dimensions
 	KeptWords(card core.ApprovalCard) string
-	KeyRing(gtx layout.Context, dims layout.Dimensions)
+	KeyRing(gtx layout.Context, key event.Tag, dims layout.Dimensions)
 	Keycap(gtx layout.Context, s string) layout.Dimensions
 	KnownPR(wt core.ID, number int) (forge.PR, bool)
 	LandsWords(ag core.Agent) string
@@ -191,7 +202,7 @@ type Host interface {
 	LayoutTreeFilter(gtx layout.Context, f *uiview.TreeFilter, id string, area uiview.FocusArea, count string, none bool) layout.Dimensions
 	LinkedText(gtx layout.Context, id string, s string, page string, click *widget.Clickable, linkID string, size unit.Sp, ink kit.Colour) layout.Dimensions
 	LiveState() *core.State
-	LoadingHint(gtx layout.Context, s string) layout.Dimensions
+	LoadingHint(gtx layout.Context, s string, load kit.Load) layout.Dimensions
 	MarkDirectoryItem(dir string, change func() uiview.MarkChange) menus.MenuItem
 	MarkItems(p string, sc review.Score, change func() uiview.MarkChange) []menus.MenuItem
 	MarkMany(wt core.Worktree, targets []uiview.MarkTarget, on bool)
@@ -226,6 +237,7 @@ type Host interface {
 	OpenContinued(it core.ApprovalItem)
 	OpenCreatePR(wt core.Worktree)
 	OpenHistory()
+	OpenHistoryOn(stacks []core.ID)
 	OpenLink(w core.Worktree, link string)
 	OpenLoginDialog()
 	OpenMergedPR(wt core.Worktree, pr core.MergedPR)
@@ -242,9 +254,10 @@ type Host interface {
 	OpenSubmitReview(r *SubmitReview)
 	OpenSubmitReviewOf() *SubmitReview
 	OpenToolInSettings(card core.ApprovalCard)
+	OpenAskedWorktree(card core.ApprovalCard, it core.ApprovalItem)
 	OpenUsagePopup()
 	OutlineTag(gtx layout.Context, id string, text string, c color.NRGBA) layout.Dimensions
-	OutputBox(gtx layout.Context, label string, output string, sel *widget.Selectable) layout.Dimensions
+	OutputBox(gtx layout.Context, label string, o uiview.Output, st *uiview.OutputState) layout.Dimensions
 	PickTarget(wt core.ID, t uiview.ReviewTarget)
 	Pill(gtx layout.Context, bg color.NRGBA, fg color.NRGBA, s string) layout.Dimensions
 	PingPulse(gtx layout.Context, p core.Ping) float32
@@ -260,6 +273,7 @@ type Host interface {
 	RejectedWords(card core.ApprovalCard) string
 	ReloadSettingsControls()
 	RemoveWorktree(sp core.Space, wt core.Worktree)
+	AskRemoveRemEnvServer(id core.ID)
 	ReplyMark(gtx layout.Context, size unit.Dp) layout.Dimensions
 	ReplyTerminal(gtx layout.Context, ag core.Agent, focus bool) layout.Dimensions
 	RestoreDraft(n int)
@@ -303,7 +317,11 @@ type Host interface {
 	SettingsOpen() bool
 	ShellHereItem(wt core.Worktree, dir string) menus.MenuItem
 	Shells() uiview.ShellLookup
+	ShipAskAnsweredOnKeys(k uiview.PromptKey, now time.Time)
 	ShipAskDeaf(k uiview.PromptKey, now time.Time) bool
+	ShipAskPressDeaf(k uiview.PromptKey, now time.Time) bool
+	ShipAskRing(k uiview.PromptKey) bool
+	ShipAskRingKeys(k uiview.PromptKey) []key.Event
 	ShipBatchWidgets() *uiview.BatchWidgets
 	ShipCardDiff(gtx layout.Context, id string, path string, fd gitdiff.FileDiff, text string, split bool) layout.Dimensions
 	ShipCardEnd(card core.ApprovalCard, now time.Time, w *CardWidgets) (string, []CardEndButton)
@@ -338,6 +356,8 @@ type Host interface {
 	ShipNewChangesPane(k uiview.HomeKind)
 	ShipNotesBar(gtx layout.Context, c *ShipCtx) layout.Dimensions
 	ShipOpenPushDialog(wt core.ID)
+	PushFixConflicts(wt core.Worktree, upstream string)
+	PushFixConflictsCant(wt core.ID) string
 	ShipOverviewDrawing() core.ID
 	ShipOverviewFilesAction(a keymap.Action) bool
 	ShipOverviewPRHead() (string, func(), bool)
@@ -370,6 +390,7 @@ type Host interface {
 	SpaceAgent(sp core.Space) (word string, name string)
 	SpaceConfigOf(sp core.Space, now time.Time) spaceconfig.Config
 	SpaceEdits() map[string]string
+	SpaceLanguages(wt core.ID) []string
 	SpaceOfWorktree(id core.ID) core.Space
 	SpaceSettings() uiview.SpaceSettingsSource
 	Spinner(c kit.Colour) layout.Widget
@@ -424,4 +445,9 @@ type Host interface {
 	WriteOrPreview(gtx layout.Context, id string, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions
 	WriteOrPreviewAt(gtx layout.Context, id string, place uiview.NotePlace, wp *uiview.WritePreview, text string, field layout.Widget, open func(link string)) layout.Dimensions
 	WroteWords(card core.ApprovalCard, what string) string
+}
+
+func (u *ShipView) readLoad(wt core.ID, who, what, op string) kit.Load {
+	words, place := u.LiveState().ReadWait(wt, who, what)
+	return kit.Load{What: words, Op: op, Place: string(place)}
 }

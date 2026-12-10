@@ -1,10 +1,10 @@
 package tools
 
 import (
-	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,6 +13,7 @@ import (
 	toml "github.com/pelletier/go-toml/v2"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Mise struct {
@@ -20,6 +21,9 @@ type Mise struct {
 	Files files.FS
 	Work  string
 	Env   []string
+	Npm   *NpmRegistry
+	Go    *GoProxy
+	Run   func(ctx context.Context, bin, dir string, env, args []string) (stdout, stderr []byte, err error)
 }
 
 var _ Source = Mise{}
@@ -46,26 +50,80 @@ func (m Mise) run(ctx context.Context, dir string, extra []string, args ...strin
 	if err := m.Files.MkdirAll(filepath.Join(m.Work, "config"), 0o755); err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, m.Bin, args...)
-	cmd.Dir = dir
-	cmd.Env = append(m.isolated(dir), extra...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
+	out, stderr, err := m.Run(ctx, m.Bin, dir, append(m.isolated(dir), extra...), args)
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return out, fmt.Errorf("mise %s: %s", args[0], Said(msg, 4))
-		}
-		return out, fmt.Errorf("mise %s: %w", args[0], err)
+		return out, MiseFailed{Args: args, Output: keepEnd(string(stderr)), Err: err}
 	}
 	return out, nil
+}
+
+type MiseFailed struct {
+	Args   []string
+	Output string
+	Err    error
+}
+
+func (e MiseFailed) Error() string { return e.Said() }
+
+func (e MiseFailed) Unwrap() error { return e.Err }
+
+func (e MiseFailed) Said() string {
+	if by, why := saidBy(said.Why(e.Output)); why != "" {
+		return by + " said: " + why
+	}
+	if how := said.Of(e.Err); strings.HasPrefix(how, "it ") {
+		return "mise" + strings.TrimPrefix(how, "it") + " and said nothing."
+	} else if how != "" {
+		return how
+	}
+	return "mise said nothing."
+}
+
+func saidBy(l string) (program, line string) {
+	for _, b := range installSayers {
+		if m := b.line.FindStringSubmatch(l); m != nil {
+			return b.program, m[1]
+		}
+	}
+	return "mise", l
+}
+
+var installSayers = []struct {
+	program string
+	line    *regexp.Regexp
+}{
+	{"sh", regexp.MustCompile(`^(?:/bin/)?(?:ba|da)?sh: (?:line )?(?:\d+: )?(.+)$`)},
+	{"curl", regexp.MustCompile(`^curl: (.+)$`)},
+	{"npm", regexp.MustCompile(`^npm (?:ERR!|error) (.+)$`)},
+	{"go", regexp.MustCompile(`^go: (building .+)$`)},
+}
+
+func (e MiseFailed) KeptOutput() string { return e.Output }
+
+const maxOutput = 16 << 10
+
+func keepEnd(s string) string {
+	if len(s) > maxOutput {
+		return s[len(s)-maxOutput:]
+	}
+	return s
 }
 
 var ansiRe = regexp.MustCompile("\x1b\\[[0-9;?]*[A-Za-z]")
 
 func Said(out string, n int) string {
-	var keep []string
+	keep := saidLines(out)
 	from := 0
+	for i, l := range keep {
+		if strings.Contains(l, "mise ERROR") {
+			from = i
+		}
+	}
+	return strings.Join(lastOf(keep[from:], n), "\n")
+}
+
+func saidLines(out string) []string {
+	var keep []string
 	for _, l := range strings.Split(ansiRe.ReplaceAllString(out, ""), "\n") {
 		l = strings.TrimRight(l, "\r ")
 		if i := strings.LastIndex(l, "\r"); i >= 0 {
@@ -74,20 +132,20 @@ func Said(out string, n int) string {
 		if strings.TrimSpace(l) == "" || strings.Contains(l, "ERROR Version:") || strings.Contains(l, "Run with --verbose") {
 			continue
 		}
-		if strings.Contains(l, "mise ERROR") {
-			from = len(keep)
-		}
 		keep = append(keep, l)
 	}
-	return lastLines(strings.Join(keep[from:], "\n"), n)
+	return keep
 }
 
-func lastLines(s string, n int) string {
-	l := strings.Split(s, "\n")
-	if len(l) > n {
-		l = l[len(l)-n:]
+func MiseFailure(out string, n int) (why, log string) {
+	return said.Why(out), strings.Join(lastOf(saidLines(out), n), "\n")
+}
+
+func lastOf(lines []string, n int) []string {
+	if len(lines) > n {
+		return lines[len(lines)-n:]
 	}
-	return strings.Join(l, "\n")
+	return lines
 }
 
 func (m Mise) scratch(what string) (string, error) {
@@ -99,12 +157,19 @@ func (m Mise) scratch(what string) (string, error) {
 }
 
 func (m Mise) Versions(ctx context.Context, t Tool) ([]string, error) {
+	if IsGo(t.Name) {
+		if m.Go == nil {
+			return nil, errors.New("no way to read Go's module proxy")
+		}
+		_, vs, err := m.Go.Module(ctx, GoPackage(t.Name))
+		return vs, err
+	}
 	dir, err := m.scratch("list")
 	if err != nil {
 		return nil, err
 	}
 	defer m.Files.RemoveAll(dir)
-	out, err := m.run(ctx, dir, nil, "ls-remote", t.Name)
+	out, err := m.run(ctx, dir, nil, "ls-remote", t.miseKey())
 	if err != nil {
 		return nil, err
 	}
@@ -127,12 +192,22 @@ func (m Mise) Registry(ctx context.Context) ([]byte, error) {
 }
 
 func (m Mise) Lock(ctx context.Context, t Tool, version string) (Locked, error) {
+	if IsGo(t.Name) {
+		if m.Go == nil {
+			return Locked{}, errors.New("no way to read Go's module proxy")
+		}
+		gm, err := m.Go.Lock(ctx, GoPackage(t.Name), t.Prefix+version)
+		if err != nil {
+			return Locked{}, err
+		}
+		return Locked{GoMod: &gm}, nil
+	}
 	dir, err := m.scratch("lock")
 	if err != nil {
 		return Locked{}, err
 	}
 	defer m.Files.RemoveAll(dir)
-	conf := fmt.Sprintf("[tools]\n%s = %q\n", t.Name, t.Prefix+version)
+	conf := fmt.Sprintf("[tools]\n%s = %q\n", quoteKey(t.miseKey()), t.Prefix+version)
 	if err := m.Files.WriteFile(filepath.Join(dir, "mise.toml"), []byte(conf), 0o644); err != nil {
 		return Locked{}, err
 	}
@@ -147,15 +222,35 @@ func (m Mise) Lock(ctx context.Context, t Tool, version string) (Locked, error) 
 	if err != nil {
 		return Locked{}, fmt.Errorf("mise wrote no lock for %s %s: %w", t.Title, version, err)
 	}
-	return parseLock(b, t.Name, t.Prefix+version)
+	l, graph, err := parseLock(b, t.miseKey(), t.Prefix+version)
+	if err != nil || graph == "" {
+		return l, err
+	}
+	manifest, err := m.Files.ReadFile(filepath.Join(dir, filepath.FromSlash(graph), "package.json"))
+	if err != nil {
+		return Locked{}, fmt.Errorf("mise wrote no dependencies for %s %s: %w", t.Title, version, err)
+	}
+	deps, err := m.Files.ReadFile(filepath.Join(dir, filepath.FromSlash(graph), "aube-lock.yaml"))
+	if err != nil {
+		return Locked{}, fmt.Errorf("mise wrote no dependencies for %s %s: %w", t.Title, version, err)
+	}
+	l.Graph.Manifest, l.Graph.Lock = string(manifest), string(deps)
+	if m.Npm != nil {
+		facts, err := m.Npm.Facts(ctx, NpmPackage(t.Name, Entry{Backend: l.Backend}), version)
+		if err != nil {
+			l.Graph.Unread = err.Error()
+		}
+		l.Graph.Needs, l.Graph.Script = facts.Needs, facts.Script
+	}
+	return l, nil
 }
 
-func parseLock(b []byte, name, version string) (Locked, error) {
+func parseLock(b []byte, name, version string) (l Locked, graph string, err error) {
 	var doc struct {
 		Tools map[string][]map[string]any `toml:"tools"`
 	}
 	if err := toml.Unmarshal(b, &doc); err != nil {
-		return Locked{}, fmt.Errorf("reading mise's lock: %w", err)
+		return Locked{}, "", fmt.Errorf("reading mise's lock: %w", err)
 	}
 	for _, e := range doc.Tools[name] {
 		if v, _ := e["version"].(string); v != version {
@@ -163,6 +258,14 @@ func parseLock(b []byte, name, version string) (Locked, error) {
 		}
 		l := Locked{Files: map[Platform]File{}}
 		l.Backend, _ = e["backend"].(string)
+		if a, ok := e["aube"].(map[string]any); ok {
+			digest, _ := a["digest"].(string)
+			graph, _ = a["path"].(string)
+			if digest == "" || graph == "" {
+				return Locked{}, "", fmt.Errorf("mise's lock has no dependencies for %s %s", name, version)
+			}
+			l.Graph = &Graph{Digest: digest}
+		}
 		for k, v := range e {
 			p, ok := strings.CutPrefix(k, "platforms.")
 			tbl, isTable := v.(map[string]any)
@@ -174,19 +277,19 @@ func parseLock(b []byte, name, version string) (Locked, error) {
 			f.Checksum, _ = tbl["checksum"].(string)
 			l.Files[Platform(p)] = f
 		}
-		return l, nil
+		return l, graph, nil
 	}
-	return Locked{}, fmt.Errorf("mise's lock has no %s %s", name, version)
+	return Locked{}, "", fmt.Errorf("mise's lock has no %s %s", name, version)
 }
 
-func InstallFiles(lock Lock, names []string, p Platform) (conf, lockText []byte) {
+func InstallFiles(lock Lock, names []string, p Platform) (conf, lockText []byte, side map[string]string) {
 	var c, own, l strings.Builder
 	c.WriteString("[tools]\n")
 	l.WriteString("lockfile_version = 3\n")
-	for _, name := range names {
+	for _, name := range withGo(lock, withNode(lock, names)) {
 		e, ok := lock[name]
 		t, known := ToolOf(name, e)
-		if !ok || !known {
+		if !ok || !known || IsGo(name) {
 			continue
 		}
 		v := t.Prefix + e.Version
@@ -197,6 +300,14 @@ func InstallFiles(lock Lock, names []string, p Platform) (conf, lockText []byte)
 			fmt.Fprintf(&c, "%s = %q\n", key, v)
 		}
 		fmt.Fprintf(&l, "\n[[tools.%s]]\nversion = %q\n", key, v)
+		if g := e.Graph; g != nil && FromNpm(name, e) {
+			dir := graphDir(name, e.Version)
+			fmt.Fprintf(&l, "aube = { path = %q, digest = %q }\n", dir, g.Digest)
+			if side == nil {
+				side = map[string]string{}
+			}
+			side[dir+"/package.json"], side[dir+"/aube-lock.yaml"] = g.Manifest, g.Lock
+		}
 		if e.Backend != "" {
 			fmt.Fprintf(&l, "backend = %q\n", backendOf(t, e))
 		}
@@ -211,7 +322,13 @@ func InstallFiles(lock Lock, names []string, p Platform) (conf, lockText []byte)
 			fmt.Fprintf(&l, "url = %q\n", f.URL)
 		}
 	}
-	return []byte(c.String() + own.String()), []byte(l.String())
+	for rel, text := range goBuildFiles(lock, names) {
+		if side == nil {
+			side = map[string]string{}
+		}
+		side[rel] = text
+	}
+	return []byte(c.String() + own.String()), []byte(l.String()), side
 }
 
 func backendOf(t Tool, e Entry) string {
@@ -250,7 +367,16 @@ func (m Mise) Install(ctx context.Context, store string, lock Lock, names []stri
 		return err
 	}
 	defer m.Files.RemoveAll(dir)
-	conf, lk := InstallFiles(lock, names, p)
+	conf, lk, side := InstallFiles(lock, names, p)
+	for rel, text := range side {
+		at := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := m.Files.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+			return err
+		}
+		if err := m.Files.WriteFile(at, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
 	if err := m.Files.WriteFile(filepath.Join(dir, "mise.toml"), conf, 0o644); err != nil {
 		return err
 	}
@@ -269,8 +395,42 @@ func (m Mise) Install(ctx context.Context, store string, lock Lock, names []stri
 			break
 		}
 	}
-	_, err = m.run(ctx, dir, extra, args...)
-	return err
+	if _, err = m.run(ctx, dir, extra, args...); err != nil {
+		return err
+	}
+	if err := m.linkNpm(ctx, dir, extra, store, lock, names); err != nil {
+		return err
+	}
+	return m.buildGo(ctx, dir, store, lock, names)
+}
+
+func (m Mise) linkNpm(ctx context.Context, dir string, extra []string, store string, lock Lock, names []string) error {
+	for _, n := range names {
+		e, ok := lock[n]
+		if !ok || !FromNpm(n, e) {
+			continue
+		}
+		t := NpmTool(n, e)
+		out, err := m.run(ctx, dir, extra, "where", t.miseArg(e.Version))
+		if err != nil {
+			return err
+		}
+		var target string
+		if l := said.Lines(string(out)); len(l) > 0 {
+			target = strings.TrimSpace(l[len(l)-1])
+		}
+		link := t.InstallDir(store, e.Version)
+		if err := m.Files.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			return err
+		}
+		if err := m.Files.RemoveAll(link); err != nil {
+			return err
+		}
+		if err := m.Files.Symlink(target, link); err != nil {
+			return fmt.Errorf("linking %s %s: %w", n, e.Version, err)
+		}
+	}
+	return nil
 }
 
 func WriteSums(fsys files.FS, store string, lock Lock, names []string, p Platform) error {
@@ -295,16 +455,20 @@ func WriteSums(fsys files.FS, store string, lock Lock, names []string, p Platfor
 
 type Differ struct {
 	Tool, Version, Have, Want string
+	Built                     bool
 }
 
 func (d Differ) Error() string {
+	if d.Built {
+		return fmt.Sprintf("bento's store has %s %s changed since bento built it: nothing was started", GoCommand(d.Tool), d.Version)
+	}
 	return fmt.Sprintf("space.yml says %s for %s %s, and bento's store has it from %s: nothing was started", d.Want, d.Tool, d.Version, d.Have)
 }
 
 func StoreCheck(fsys files.FS, store string, lock Lock, names []string, p Platform) (install []string, differs []Differ) {
 	for _, n := range names {
 		e, locked := lock[n]
-		t, ok := ToolOf(n, e)
+		t, ok := ToolIn(lock, n)
 		if !ok || !locked {
 			continue
 		}
@@ -318,6 +482,8 @@ func StoreCheck(fsys files.FS, store string, lock Lock, names []string, p Platfo
 			install = append(install, n)
 		case string(b) != e.Sum(p):
 			differs = append(differs, Differ{Tool: n, Version: e.Version, Have: string(b), Want: e.Sum(p)})
+		case IsGo(n) && e.GoMod != nil && !builtIntact(fsys, path.Join(t.InstallDir(store, e.Version), GoCommand(n))):
+			differs = append(differs, Differ{Tool: n, Version: e.Version, Built: true})
 		}
 	}
 	return install, differs
@@ -331,6 +497,8 @@ func ParseProbe(out string, lock Lock, p Platform) (install []string, differs []
 			install = append(install, f[0])
 		case len(f) == 2 && f[0] == "unverified":
 			install = append(install, f[1])
+		case len(f) == 2 && f[0] == "changed":
+			differs = append(differs, Differ{Tool: f[1], Version: lock[f[1]].Version, Built: true})
 		case len(f) == 3 && f[0] == "differs":
 			e := lock[f[1]]
 			differs = append(differs, Differ{Tool: f[1], Version: e.Version, Have: f[2], Want: e.Sum(p)})

@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/repocheck"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -15,6 +16,7 @@ import (
 type catalogueRuntime struct {
 	mu     sync.Mutex
 	loaded *catalog.Catalog
+	fixes  map[string]core.BlockFix
 }
 
 func (a *App) toolsCatalog(ctx context.Context) (catalog.Catalog, error) {
@@ -34,7 +36,7 @@ func (a *App) toolsCatalog(ctx context.Context) (catalog.Catalog, error) {
 		return catalog.Catalog{}, err
 	}
 	a.catalogue.mu.Lock()
-	a.catalogue.loaded = &c
+	a.catalogue.loaded, a.catalogue.fixes = &c, nil
 	a.catalogue.mu.Unlock()
 	return c, nil
 }
@@ -44,7 +46,7 @@ func (a *App) readCatalog(ctx context.Context) (catalog.Catalog, error) {
 	if err != nil {
 		return catalog.Catalog{}, err
 	}
-	c := catalog.Catalog{Picks: tools.Catalogue}
+	c := catalog.Catalog{Picks: tools.Catalogue, Go: a.goProxy()}
 	if m, ok := src.(tools.Mise); ok {
 		b, err := m.Registry(ctx)
 		if err != nil {

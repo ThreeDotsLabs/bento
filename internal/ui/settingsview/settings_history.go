@@ -117,8 +117,17 @@ func HistoryWho(c core.SettingsChange) string {
 		case c.From.Hash != "":
 			w += " · commit " + uiview.ShortOID(c.From.Hash)
 		}
+	case core.SetByItself:
+		w, quote = "the tool itself: a newer release, as its updates say", false
+		if core.IsRemEnvServerKey(c.Key) {
+			w = "bento itself"
+		}
 	case core.SetByUndo:
 		w = "you, with Undo This"
+	case core.SetByAgentAsked:
+		w = cmp.Or(c.Agent, "an agent") + " asked · you allowed " + cmp.Or(c.On, "once")
+	case core.SetByAgentTool:
+		w = cmp.Or(c.Agent, "an agent") + ", with " + c.On
 	case core.SetByUpdate:
 		w, quote = "bento's update", false
 	case core.SetByYouInProposal:
@@ -147,6 +156,9 @@ func HistoryNoteWords(c core.SettingsChange, now time.Time) string {
 }
 
 func historyWhere(c core.SettingsChange) string {
+	if core.IsForwardKey(c.Key) {
+		return c.Label
+	}
 	if c.ThisMac() {
 		if r, ok := appsettings.Find(c.Key); ok && c.Kind != core.ChangeOfSpace {
 			return r.Page + " › " + r.PlaceOf(c.Label)
@@ -204,6 +216,8 @@ func historySideWord(c core.SettingsChange) string {
 
 func historyWidened(c core.SettingsChange) bool {
 	switch {
+	case core.IsForwardKey(c.Key):
+		return c.After != ""
 	case c.Grant != nil:
 		return c.Before == "" && c.After != "" && GrantWider(core.Standing{Ref: *c.Grant})
 	case c.Kind == core.ChangeOfPermission:
@@ -293,7 +307,7 @@ func (u *SettingsView) historyFilters(gtx layout.Context) layout.Dimensions {
 			on = i
 		}
 	}
-	return u.LookTrack(gtx, "history-filter", ids, words, on, func(i int) {
+	return u.LookTrack(gtx, "history-filter", ids, words, on, kit.ArrowChooses, func(i int) {
 		hp.filter = list[i].id
 		u.Settings.pageList(uiview.PageHistory).Position = layout.Position{}
 	})
@@ -381,22 +395,18 @@ func (u *SettingsView) OpenSettingsHistory(filter string, change core.ID) {
 }
 
 func (u *SettingsView) filterChip(gtx layout.Context, c *widget.Clickable, label, name string, on bool) layout.Dimensions {
+	return u.Ringed(gtx, c, gtx.Dp(10), func(gtx layout.Context) layout.Dimensions {
+		return u.filterChipFace(gtx, c, label, name, on)
+	})
+}
+
+func (u *SettingsView) filterChipFace(gtx layout.Context, c *widget.Clickable, label, name string, on bool) layout.Dimensions {
 	return c.Layout(gtx, kit.LabelledBox(label, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(on).Add(gtx.Ops)
-		r := gtx.Dp(10)
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				held := u.Held(c, label)
-				switch {
-				case on:
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
-					u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.Accent, r)
-				default:
-					if held || c.Hovered() {
-						kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true), r)
-					}
-					u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, r)
-				}
+				kit.ChipFace(gtx, gtx.Constraints.Min, on, c.Hovered(), held)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {

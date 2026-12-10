@@ -117,6 +117,7 @@ type cardRowOut struct {
 	Uncommitted string     `json:"uncommitted,omitempty"`
 	AddedByUser string     `json:"added_by_user,omitempty"`
 	Loosens     string     `json:"loosens,omitempty"`
+	CloneUnread string     `json:"clone_settings_unread,omitempty"`
 	Result      string     `json:"result,omitempty"`
 	Error       string     `json:"error,omitempty"`
 }
@@ -178,6 +179,11 @@ func rowOut(card core.ApprovalCard, it core.ApprovalItem) cardRowOut {
 	}
 	if it.Result != core.ResultPending {
 		r.Result = string(it.Result)
+	}
+	if why := it.Param(core.UseParamGuardUnread); why != "" && it.Kind == core.KindUseSpace && it.Param(core.UseParamGuard) == "" {
+		if pick, _ := core.ParseUsePick(it.Param(core.UseParamPick)); pick.Clone {
+			r.CloneUnread = core.GuardUnreadWords(why) + " " + core.GuardUnreadAsks
+		}
 	}
 	for _, n := range it.Needs {
 		if n.Met {
@@ -282,10 +288,11 @@ type wroteAnswer struct {
 
 func (a *App) pullAnswer(card core.ApprovalCard) any {
 	it, _ := card.ItemByRef(core.RefPull)
-	return wroteAnswer{Decision: "pull_conflicts", Proposal: max(card.Proposal, 1), Card: a.cardOf(card), Next: pullConflictsNext(it)}
+	ag, _ := a.State.AgentForPane(card.Caller)
+	return wroteAnswer{Decision: "pull_conflicts", Proposal: max(card.Proposal, 1), Card: a.cardOf(card), Next: pullConflictsNext(it, a.agentWord(ag.WorktreeID))}
 }
 
-func pullConflictsNext(it core.ApprovalItem) string {
+func pullConflictsNext(it core.ApprovalItem, word string) string {
 	t := it.Step.Target.Remote + "/" + it.Step.Target.Branch
 	flat := flatIncoming(it.Step.Overwrites)
 	var each []string
@@ -297,9 +304,12 @@ func pullConflictsNext(it core.ApprovalItem) string {
 		each = append(each, fmt.Sprintf("%s %s (%s)", c.Short, c.Subject, c.Author))
 	}
 	return fmt.Sprintf("%s moved while your card waited: %s arrived (newest first: %s), and git expects conflicts with your work in %s. "+
-		"bento fetched them, so %s in your worktree is up to date: rebase onto it (your uncommitted changes with them: commit first, or git rebase --autostash), resolve the conflicts, run what checks your change, then stage your steps again and call request_approval: the user sees your next proposal, and the card says you resolve them meanwhile. "+
+		"bento fetched them, so %s in your worktree is up to date. "+
+		"To resolve them yourself: commit your uncommitted changes, git rebase %s in your worktree (it doesn't stop before a file git ignores would be written over: read git status --ignored first), resolve the conflicts, run what checks your change, then stage your steps again and call request_approval: the user sees your next proposal, and the card says you resolve them meanwhile. "+
+		"update_worktree won't do this rebase: its update brings your base, and where that conflicts it stages %q, a new %s tab. "+
 		"To leave them to the user instead, call request_approval as it is.",
-		t, plural(len(flat), "commit", "commits"), strings.Join(each, "; "), strings.Join(it.Step.Pull.Files, ", "), t)
+		t, plural(len(flat), "commit", "commits"), strings.Join(each, "; "), strings.Join(it.Step.Pull.Files, ", "), t, t,
+		"Fix conflicts in "+it.Step.Target.Branch+" with "+word, word)
 }
 
 func (a *App) userWroteAnswer(card core.ApprovalCard) any {

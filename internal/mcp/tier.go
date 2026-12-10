@@ -229,7 +229,7 @@ func (ts *Tools) All(url string) []Tool {
 func (ts *Tools) list(url string, gone bool) []Tool {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
-	var out []Tool
+	out := make([]Tool, 0, len(ts.known[url]))
 	for _, t := range ts.known[url] {
 		if gone || !t.Gone {
 			out = append(out, t)

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -16,9 +17,11 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 	"github.com/ThreeDotsLabs/bento/internal/ui/codeview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
@@ -46,12 +49,13 @@ type continueField struct {
 	sel        int
 	adds       widget.Clickable
 	addsOpen   bool
+	closeHere  widget.Bool
 }
 
 func (u *UI) continueWhy(pane core.ID) string {
 	sp, wt, p, ok := u.state.Pane(pane)
 	ag, _ := u.state.AgentForPane(pane)
-	why := u.state.ContinueRefused(pane)
+	why := u.state.ContinueRefused(pane, u.now)
 	if why == "" && ok && (wt.Branch == "" || wt.Branch == "HEAD") {
 		why = core.NoBranchWords(wt.DisplayName())
 	}
@@ -144,6 +148,7 @@ func (u *UI) enterContinueField(at windowview.NewTabPlace, pane core.ID) {
 	}
 	u.enterTaskField(at, &wt)
 	f := u.popup.task
+	f.remEnv, f.usualPlace = "", ""
 	c := &continueField{pane: pane, agent: cmp.Or(ag.Name, string(core.AgentClaude)), tab: u.AgentTitle(&ag), from: wt,
 		seen: map[string]bool{}, clicks: map[string]*widget.Clickable{}}
 	c.sub = len(sp.Worktrees) == 0 || sp.Worktrees[0].ID != wt.ID
@@ -167,7 +172,7 @@ func (u *UI) enterContinueField(at windowview.NewTabPlace, pane core.ID) {
 	f.text.SetCaret(f.text.Len(), f.text.Len())
 	f.named, f.edited = "", false
 	f.branch.SetText("")
-	f.followRule()
+	u.renameTask(f)
 }
 
 func (c *continueField) fromWords() string {
@@ -197,6 +202,10 @@ func (u *UI) startContinue(f *taskField, open bool) {
 	}
 	files, _ := u.continueFileList(c)
 	cmd := core.ContinueByHand{PaneID: c.pane, Branch: strings.TrimSpace(f.branch.Text()), Part: strings.TrimSpace(f.text.Text()), Images: f.images.images, Open: open}
+	if h, ok := u.taskPickedRemEnv(f); ok {
+		cmd.RemEnv = h.ID
+	}
+	cmd.Move = u.continueMoves(f) && c.closeHere.Value
 	for _, file := range c.files.ticked(files) {
 		cmd.Files = append(cmd.Files, file.Path)
 	}
@@ -448,7 +457,7 @@ func (u *UI) continueTree(gtx layout.Context, c *continueField, files []gitdiff.
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 			return u.moveFrame(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.MaterialList(gtx, &f.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-					return u.moveRowLayout(gtx, f, rows[i])
+					return u.moveRowLayout(gtx, f, rows[i], true)
 				})
 			})
 		}),
@@ -530,6 +539,9 @@ func (u *UI) continueAdds(gtx layout.Context, f *taskField) layout.Dimensions {
 
 func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	pc := pane.ContinueNext
+	if pane.MoveBegun != nil {
+		pc = pane.MoveBegun
+	}
 	agent := string(core.AgentClaude)
 	if ag, ok := u.state.AgentForPane(pane.ID); ok && ag.Name != "" {
 		agent = ag.Name
@@ -539,25 +551,192 @@ func (u *UI) ContinueBar(pane core.Pane) uiview.SlotView {
 	if pc.Fork {
 		return u.forkBar(pane.ID, agent, pc.Starting, v)
 	}
-	if pc.Starting {
-		v.Loading = true
-		v.Text, v.Note = "A copy of "+agent+" is starting in "+pc.Name+"…", agent+" takes keys again once the copy runs"
-		if pc.Goes {
-			v.Text, v.Note = agent+" goes on in "+pc.Name+"…", "this tab takes no keys: it closes once "+agent+" runs there"
-		}
-		if n := len(pc.Files); n > 0 {
-			v.Note = "moving " + kit.Plural(n, "file", "files") + " · " + v.Note
-		}
+	if to, from, ok := u.state.MoveLeft(pane.ID); ok && pane.MoveBegun == nil {
+		v.Text = core.MoveLeftWords(agent, to)
+		v.Note = core.MoveLeftNote(agent, to, from)
+		v.Actions = []uiview.StripAction{{Id: "continue-bar-finish", Label: "Finish the Move", Tip: "Closes this tab: " + agent + " goes on on " + to, Do: func() {
+			u.sink.Push(core.FinishLeftMove{PaneID: pane.ID})
+		}}}
 		return v
 	}
+	if pc.Goes {
+		return u.moveBar(pane, pc, agent, v)
+	}
 	v.Text = continueBarWords(agent, pc.Name)
-	v.Note = "with this conversation · " + agent + " here stays"
-	v.Actions = []uiview.StripAction{
-		{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
-			u.sink.Push(core.CancelContinue{PaneID: pane.ID})
-		}},
+	v.Note = "the copy starts with this conversation; " + agent + " here stays as it is"
+	if pc.Going != "" && !goingOnStep(pc) {
+		to := strings.TrimPrefix(u.continuePlaceWords(pane, pc), "on ")
+		if to == "" {
+			to = pc.Name
+		}
+		v.Note += " · meanwhile bento prepares " + to + ": " + pc.Going
+	}
+	v.Note = makingNote(pc, agent) + v.Note
+	v.Actions = nil
+	if u.state.MoveCancels(pane.ID) {
+		v.Actions = []uiview.StripAction{
+			{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
+				u.sink.Push(core.CancelContinue{PaneID: pane.ID})
+			}},
+		}
 	}
 	return v
+}
+
+func makingNote(pc *core.PendingContinue, agent string) string {
+	for _, st := range pc.Steps {
+		if st.State == core.StepNow && !core.IsMoveStopStep(st.Name) {
+			return uiview.JoinNonEmpty(" · ", barStepName(st.Name, agent), st.Detail) + " · "
+		}
+	}
+	return ""
+}
+
+func barStepName(name, agent string) string {
+	return strings.TrimSuffix(name, " while "+agent+" finishes its turn")
+}
+
+func goingOnStep(pc *core.PendingContinue) bool {
+	for _, st := range pc.Steps {
+		if st.State == core.StepNow && !core.IsMoveStopStep(st.Name) {
+			return st.Detail == pc.Going
+		}
+	}
+	return false
+}
+
+func (u *UI) moveBar(pane core.Pane, pc *core.PendingContinue, agent string, v uiview.SlotView) uiview.SlotView {
+	to := strings.TrimPrefix(u.continuePlaceWords(pane, pc), "on ")
+	if to == "" {
+		to = pc.Name
+	}
+	cancel := uiview.StripAction{Id: "continue-bar-cancel", Label: "Cancel", Tip: "Nothing moves and nothing starts; " + pc.Name + " stays as it is", Do: func() {
+		u.sink.Push(core.CancelContinue{PaneID: pane.ID})
+	}}
+	cancels := func(rest ...uiview.StripAction) []uiview.StripAction {
+		if !u.state.MoveCancels(pane.ID) {
+			return rest
+		}
+		return append([]uiview.StripAction{cancel}, rest...)
+	}
+	if pane.RemEnvLinkDown {
+		_, wt, _, _ := u.state.Pane(pane.ID)
+		host := u.state.PlaceName(wt.RemEnv)
+		v.Text = MoveLinkRowWords(host, agent)
+		v.Note = "nothing moved yet; bento tries again"
+		if pane.ContinueNext == nil {
+			v.Actions = cancels()
+			return v
+		}
+		v.Actions = cancels(
+			uiview.StripAction{Id: "continue-bar-try", Label: "Try Now", Tip: "Asks " + host + " again now", Do: func() {
+				u.sink.Push(core.TryMoveLink{PaneID: pane.ID})
+			}})
+		return v
+	}
+	ag, _ := u.state.AgentForPane(pane.ID)
+	now := uiview.StripAction{Id: "continue-bar-now", Label: "Move Now", Tip: "Stops the turn and moves it to " + to, Do: func() {
+		u.sink.Push(core.MoveNow{PaneID: pane.ID})
+	}}
+	if pc.AsksAgain {
+		v.Text = core.MoveAsksAgainTitle(agent, to)
+		v.Note = "you " + core.MoveAskedAtWords(pc.Since, u.now) + " · after so long it doesn't move by itself"
+		now.Tip = "Moves " + agent + " to " + to + " now"
+		v.Actions = cancels(now)
+		return v
+	}
+	_, _, p, _ := u.state.Pane(pane.ID)
+	background := ""
+	if ag.Subagents > 0 {
+		background = core.MoveBackgroundEndWords(ag.Subagents)
+	}
+	v.Note = moveBarNote(pc, agent, to, p.HasConversation(), background)
+	v.Text = MoveBarWords(agent, to)
+	v.Actions = cancels()
+	if !pc.Now && u.state.LooksStopped(pane.ID) {
+		v.Text = MoveLooksStoppedWords(agent)
+		v.Actions = append([]uiview.StripAction{now}, cancels()...)
+		return v
+	}
+	switch w := u.state.MoveWaitOf(&ag); w.Row {
+	case core.MoveWaitsOnYou:
+		v.Text = agent + " waits for you (" + w.What + "): it moves to " + to + " after"
+		if w.Where != "" {
+			v.Text = agent + " waits for you (" + w.What + ", " + w.Where + "): it moves to " + to + " after"
+			break
+		}
+		v.Actions = append([]uiview.StripAction{{Id: "continue-bar-show", Label: "Show It", Tip: "Opens " + agent + "'s card", Do: func() {
+			if c, ok := u.state.CardOf(pane.ID); ok {
+				u.GoToCard(c)
+				return
+			}
+			u.goToNeed(core.Need{AgentID: ag.ID})
+		}}}, cancels()...)
+	case core.MoveWaitsAnswerAndBackground:
+		v.Text = agent + " waits for your answer; it moves to " + to + " when its " + kit.Plural(w.Background, "background agent ends", "background agents end")
+	case core.MoveWaitsCall:
+		v.Text = agent + " moves to " + to + " " + core.MoveCallWaitWords(w.Tool)
+	case core.MoveWaitsBackground:
+		v.Text = agent + " moves to " + to + " when its " + kit.Plural(w.Background, "background agent ends", "background agents end")
+	}
+	if !pc.Now {
+		v.Actions = append(v.Actions, now)
+	}
+	return v
+}
+
+func moveBarNote(pc *core.PendingContinue, agent, to string, conversation bool, background string) string {
+	goes := "goes with this conversation"
+	if !conversation {
+		goes = agent + " starts a new conversation on " + to
+	}
+	prepares := func(what string) string { return "meanwhile bento prepares " + to + ": " + what }
+	var doing []string
+	st := stepUnderway(pc)
+	switch {
+	case st != nil && pc.Going != "" && st.Detail == pc.Going:
+		doing = append(doing, prepares(pc.Going))
+	case st != nil:
+		step := uiview.JoinNonEmpty(" · ", barStepName(st.Name, agent), st.Detail)
+		doing = append(doing, "meanwhile: "+step)
+		if pc.Going != "" && pc.Going != st.Name && pc.Going != step {
+			doing = append(doing, prepares(pc.Going))
+		}
+	case pc.Going != "":
+		doing = append(doing, prepares(pc.Going))
+	}
+	return uiview.JoinNonEmpty(" · ", append([]string{goes, background}, doing...)...)
+}
+
+func stepUnderway(pc *core.PendingContinue) *core.StartStep {
+	for i, st := range pc.Steps {
+		if st.State == core.StepNow && !core.IsMoveStopStep(st.Name) {
+			return &pc.Steps[i]
+		}
+	}
+	return nil
+}
+
+func MoveLooksStoppedWords(agent string) string {
+	return agent + " looks done with its turn but hasn't confirmed it: Move Now offers " + MoveStopLabel(agent)
+}
+
+func MoveStopLabel(agent string) string { return "Stop " + agent + " and Move" }
+
+func MoveBarWords(agent, to string) string {
+	return agent + " moves to " + to + " when its turn ends"
+}
+
+func MoveNotStoppedWords(agent string, d time.Duration) string {
+	return agent + " didn't stop at Esc · " + settingsview.Clock(d)
+}
+
+func MoveLinkRowWords(host, agent string) string {
+	return host + " stopped answering: " + agent + " moves once it answers"
+}
+
+func MoveLinkWords(host, agent string) string {
+	return host + " stopped answering. bento tries again, and " + agent + " moves once it answers."
 }
 
 func (u *UI) forkBar(pane core.ID, agent string, starting bool, v uiview.SlotView) uiview.SlotView {
@@ -566,7 +745,7 @@ func (u *UI) forkBar(pane core.ID, agent string, starting bool, v uiview.SlotVie
 		v.Text, v.Note = "A fork of "+agent+" is starting…", agent+" takes keys again once the fork runs"
 		return v
 	}
-	v.Text, v.Note = ForkBarWords(agent), "with this conversation · "+agent+" here stays"
+	v.Text, v.Note = ForkBarWords(agent), "the fork starts with this conversation; "+agent+" here stays as it is"
 	v.Actions = []uiview.StripAction{
 		{Id: "continue-bar-cancel", Label: "Cancel", Tip: "No fork starts; " + agent + " goes on as it is", Do: func() {
 			u.sink.Push(core.CancelContinue{PaneID: pane})
@@ -586,4 +765,190 @@ func continueBarWords(agent, worktree string) string {
 func (u *UI) ContinueHolds(pane core.ID) bool {
 	_, ok := u.state.ContinueHolds(pane)
 	return ok
+}
+
+func (u *UI) continueMoves(f *taskField) bool {
+	if f.cont == nil || !u.taskPlaceShown(f) {
+		return false
+	}
+	to := core.ID("")
+	if h, ok := u.taskPickedRemEnv(f); ok {
+		to = h.ID
+	}
+	return to != f.cont.from.RemEnv
+}
+
+func (u *UI) continuePlaceWords(pane core.Pane, pc *core.PendingContinue) string {
+	_, from, _, ok := u.state.Pane(pane.ID)
+	if !ok {
+		return ""
+	}
+	place := pc.To
+	if to, ok := u.state.Worktree(pc.WorktreeID); ok {
+		place = to.RemEnv
+	} else if pc.WorktreeID != "" {
+		return ""
+	}
+	if place == from.RemEnv {
+		return ""
+	}
+	if h, ok := u.state.RemEnv(place); ok {
+		return "on " + h.Name
+	}
+	return "on This Mac"
+}
+
+func (u *UI) continueGoes(f *taskField, word string) (goes []string, stays string) {
+	to := u.taskPlaceName(f)
+	from := "This Mac"
+	if h, ok := u.state.RemEnv(f.cont.from.RemEnv); ok {
+		from = h.Name
+	}
+	var est remenv.MoveEstimate
+	if u.remEnvSrc != nil {
+		est = u.remEnvSrc.MoveEstimate(f.cont.pane)
+	}
+	code := "Code: only what " + to + " lacks"
+	var counts []string
+	if fr, ok := u.FreshnessOf(f.cont.from.ID); ok && fr.Ahead > 0 {
+		counts = append(counts, kit.Plural(fr.Ahead, "commit", "commits"))
+	}
+	files, _ := u.continueFileList(f.cont)
+	ticked := len(f.cont.files.ticked(files))
+	if ticked > 0 {
+		counts = append(counts, kit.Plural(ticked, "file", "files"))
+	}
+	if len(counts) > 0 {
+		code += " · " + strings.Join(counts, ", ")
+	}
+	switch {
+	case est.Ready && est.CodeBytes > 0:
+		code += " · " + remenv.MB(est.CodeBytes)
+	case !est.Ready:
+		code += " · reading its size…"
+	}
+	conv := "Conversation: "
+	switch {
+	case est.Ready && est.ConvBytes > 0:
+		conv += remenv.MB(est.ConvBytes) + ", sent as " + remenv.MB(est.ConvGz)
+	case est.Ready:
+		conv += "this Mac has no copy of it to read the size of"
+	default:
+		conv += "reading its size…"
+	}
+	goes = []string{code, conv}
+	if f.cont.from.RemEnv != "" && to != "This Mac" {
+		pass := "From " + from + " to " + to + " through this Mac"
+		if est.Ready {
+			pass += " · " + remenv.MB(est.CodeBytes) + " of code and " + remenv.MB(est.ConvGz) + " of conversation pass here"
+		}
+		goes = []string{pass, "Both remote environments must answer for as long as it takes."}
+	}
+	if f.cont.from.RemEnv != "" {
+		origin := strings.TrimPrefix(u.continueOriginWords(f.cont.pane, to), " · ")
+		goes = append(goes, strings.ToUpper(origin[:1])+origin[1:])
+	}
+	stays = "On " + from + ": the worktree as it is"
+	if left := len(files) - ticked; left > 0 {
+		stays += ", " + kit.Plural(left, "unticked file", "unticked files")
+	}
+	if ign := u.ignoredTop(f.cont.from.ID); len(ign) > 0 {
+		stays += ", " + ignoredWords(ign)
+	}
+	if run := u.runningIn(f.cont.from.ID); len(run) > 0 {
+		where := "here"
+		if from != "This Mac" {
+			where = "on " + from
+		}
+		stays += " · " + kit.Plural(len(run), "program", "programs") + " running " + where + " (" + strings.Join(run, ", ") + ")"
+	}
+	if f.cont.closeHere.Value {
+		stays += "; " + word + "'s tab closes once the copy runs"
+	} else {
+		stays += "; " + word + " and its tab"
+	}
+	return goes, stays
+}
+
+func (u *UI) continueGoesRows(f *taskField, word string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		goes, stays := u.continueGoes(f, word)
+		row := func(id, head string, lines []string) layout.FlexChild {
+			return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				var ls []layout.FlexChild
+				for i, l := range lines {
+					lb := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, l)
+					lb.MaxLines = 0
+					ls = append(ls, layout.Rigid(kit.LabelledBox(id+":"+strconv.Itoa(i), lb.Layout)))
+				}
+				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Dp(52)
+						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, head).Layout(gtx)
+					}),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx, ls...)
+					}),
+				)
+			})
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			row("continue-goes", "Goes", goes), kit.Vspace(4), row("continue-stays", "Stays", []string{stays}))
+	}
+}
+
+func (u *UI) ignoredTop(wt core.ID) []string {
+	src, ok := u.editorSrc.(uiview.IgnoredSource)
+	if w, found := u.state.Worktree(wt); !ok || !found || w.RemEnv != "" {
+		return nil
+	}
+	_, _, _ = u.editorSrc.FileList(wt)
+	var out []string
+	for _, p := range src.IgnoredFiles(wt) {
+		if !strings.Contains(strings.TrimSuffix(p, "/"), "/") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func ignoredWords(ign []string) string {
+	dirs := 0
+	var names []string
+	for _, p := range ign {
+		if strings.HasSuffix(p, "/") {
+			dirs++
+		}
+		if len(names) < 3 {
+			names = append(names, strings.TrimSuffix(p, "/"))
+		}
+	}
+	words := kit.Plural(len(ign), "folder or file git ignores", "folders and files git ignores")
+	switch {
+	case dirs == len(ign):
+		words = kit.Plural(len(ign), "folder git ignores", "folders git ignores")
+	case dirs == 0:
+		words = kit.Plural(len(ign), "file git ignores", "files git ignores")
+	}
+	list := strings.Join(names, ", ")
+	if more := len(ign) - len(names); more > 0 {
+		list += " and " + strconv.Itoa(more) + " more"
+	}
+	return words + " (" + list + ")"
+}
+
+func (u *UI) runningIn(wt core.ID) []string {
+	w, ok := u.state.Worktree(wt)
+	if !ok {
+		return nil
+	}
+	var out []string
+	for _, t := range w.Tabs {
+		for _, p := range t.Panes {
+			if p.Cmd != nil && p.Cmd.Line != "" {
+				out = append(out, p.Cmd.Line)
+			}
+		}
+	}
+	return out
 }

@@ -77,6 +77,9 @@ func (in *rankInput) rank(s reviewSetup) review.Insights {
 		f.WhitespaceOnly = in.whitespace[f.Path]
 		ri := review.Input{File: f, Hash: in.hashes[f.Path], Header: in.headers[f.Path], Untouched: in.untouched[f.Path]}
 		ri.Pattern, _ = set.Match(f.Path)
+		if ri.Pattern.Is == review.IsAlways {
+			ri.Beneath, _ = set.Beneath(f.Path)
+		}
 		if h, ok := in.history[f.Path]; ok {
 			ri.History, ri.HasHist = h, true
 		}
@@ -120,7 +123,7 @@ func worktreeInput(fsys files.FS, ctx context.Context, r git.Repo, dir string, c
 }
 
 func rangeInput(fsys files.FS, ctx context.Context, r git.Repo, dir string, ch gitdiff.Changes, base, head string, history map[string]gitdiff.PathHistory) *rankInput {
-	in := &rankInput{files: ch.Files, attributes: loadGitattributes(fsys, ctx, r, dir), history: history, headers: map[string]string{}}
+	in := &rankInput{files: ch.Files, attributes: loadGitattributes(fsys, ctx, r, dir), history: newInsightsCache("", history, nil, ch.Files, time.Time{}).history, headers: map[string]string{}}
 	in.hashes, _ = gitdiff.RangeDiffHashes(ctx, r, base, head)
 	in.whitespace, _ = gitdiff.RangeWhitespaceOnly(ctx, r, base, head, ch.Files)
 	var blobs []string

@@ -37,17 +37,20 @@ func (a *App) AgentCommand(space core.ID, kind core.AgentKind, staged core.Comma
 }
 
 type commandIn struct {
-	kind              core.AgentKind
-	sb                core.Sandbox
-	command           string
-	sbCommand, sbFrom string
-	launch            agent.Launch
-	mcp               mcpStart
-	mcpOn, github     bool
-	toolsURL          string
-	secrets           []string
-	askKey            bool
-	controlled        bool
+	kind                       core.AgentKind
+	sb                         core.Sandbox
+	command                    string
+	sbCommand, sbFrom          string
+	launch                     agent.Launch
+	mcp                        mcpStart
+	own                        mcpStart
+	mcpOn, github              bool
+	toolsURL                   string
+	secrets                    []string
+	askKey                     bool
+	signsInItself              bool
+	controlled                 bool
+	space, macHome, claudeHome string
 }
 
 func (a *App) readAgentCommand(key string, space core.ID, kind core.AgentKind, staged core.CommandInputs) {
@@ -67,7 +70,7 @@ func (a *App) readAgentCommand(key string, space core.ID, kind core.AgentKind, s
 	}
 	in, err := a.commandIn(sp, kind, staged)
 	if err != nil {
-		store([]core.CommandLine{{Text: "—", Why: err.Error(), Setting: core.CommandFromAgents}})
+		store([]core.CommandLine{{Text: "—", Why: errLine(err), Setting: core.CommandFromAgents}})
 		return
 	}
 	if v.reading == nil {
@@ -100,7 +103,9 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 	if staged.SandboxAgent != nil {
 		sp.Sandbox.Agent = *staged.SandboxAgent
 	}
-	in := commandIn{kind: kind, sb: sp.Sandbox}
+	in := commandIn{kind: kind, sb: sp.Sandbox, space: sp.Name}
+	in.macHome, _ = a.Files.UserHomeDir()
+	in.claudeHome, _ = a.macClaudeHome()
 	cfg, err := a.agentConfig(sp)
 	if err != nil {
 		return in, err
@@ -129,9 +134,9 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 	}
 	sandboxed := sp.Sandbox.On()
 	if sandboxed && !core.AgentRunsIn(kind.Name(), sp.Sandbox.Type) {
-		return in, errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind)))
+		return in, errors.New(a.State.NotInSandbox(a.State.AgentTypeName(kind), kind.Name(), sp.Sandbox.Type))
 	}
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings, PluginDir: a.pluginDir(), NoTrack: a.State.Settings.AskNotToTrack}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: in.command, SessionID: newSession, PaneID: "<tab>", Dir: dir, UserSettings: a.UserSettings, NoTrack: a.State.Settings.AskNotToTrack}
 	l.Effort, l.EffortFrom = paneEffort(core.Pane{}, cfg)
 	base := ""
 	if a.hooks != nil {
@@ -151,9 +156,9 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		l.Channel = a.ChannelBinary
 	}
 	if ok && kind.Name() != string(core.AgentCodex) {
-		k, _, _ := a.claudeKeyFor(acc, kind, !sandboxed)
+		k, _, _ := a.claudeKeyFor(acc, kind, !sandboxed, a.State.WorktreePlace(wt))
 		l.Key = k
-		in.askKey = k.Ask
+		in.askKey, in.signsInItself = k.Ask, k.SignsInItself
 	} else if ok {
 		l.Key = a.codexKeyFor(acc)
 	}
@@ -163,7 +168,6 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		if in.sbCommand != "" {
 			l.Command = in.sbCommand
 		}
-		l.PluginDir = a.macSandboxPlugin(sp.ID)
 		l.Channel = ""
 		l.ManagedMCP = a.managedMCPOn()
 		in.mcp = a.mcpStartFor("", sp, wt, core.AgentClaude, dir, true, false)
@@ -176,6 +180,8 @@ func (a *App) commandIn(sp core.Space, kind core.AgentKind, staged core.CommandI
 		l.ManagedMCP = a.managedMCPOn()
 		st := a.mcpStartFor("", sp, wt, kind, dir, false, true)
 		in.github = st.github && (!l.ManagedMCP || kind != core.AgentClaude) && l.HookURL != ""
+		st.base = l.HookURL
+		in.own = st
 	}
 	in.launch = l
 	in.controlled = (a.StartController != nil || a.StartCodex != nil) && agent.CanControlSession(l)
@@ -187,6 +193,11 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	if in.github {
 		gh := a.githubServer()
 		l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(in.kind).Config(map[string]string{gh.Name: l.HookURL + agent.MCPProxyPath + gh.Name}))
+	}
+	if !in.sb.On() && !in.mcpOn {
+		if proxied, _ := a.secretServers(l, in.own); len(proxied) > 0 {
+			l.MCPConfig = withServers(l.MCPConfig, agent.MCPKindOf(in.kind).Config(proxied))
+		}
 	}
 	var out mcpStarted
 	if in.mcpOn {
@@ -200,7 +211,7 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	}
 	if in.sb.Type == core.SandboxMac {
 		l.MCPConfig = withServers(l.MCPConfig, out.servers)
-		l.AskMCP, l.DenyMCP = out.ask, out.deny
+		l.AskMCP, l.DenyMCP, l.RepoMCP = out.ask, out.deny, out.repo
 		if in.controlled {
 			return agent.ExplainControlledConfiguration(l, agent.Provenance{Command: in.sbFrom, Sandbox: "the Mac sandbox", Asked: out.asked})
 		}
@@ -208,12 +219,9 @@ func (a *App) previewCommand(in commandIn) []core.CommandLine {
 	}
 	argv, err := sandboxArgv(in.sbCommand)
 	if err != nil {
-		return []core.CommandLine{{Text: in.sbCommand, Why: err.Error(), Setting: in.sbFrom}}
+		return []core.CommandLine{{Text: in.sbCommand, Why: errLine(err), Setting: in.sbFrom}}
 	}
-	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, "", false, in.toolsURL, out.servers, l.Effort, l.Model)
-	if in.kind != core.AgentCodex {
-		flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
-	}
+	flags := sandboxAgentFlags(in.askKey, out.ask, out.deny, out.repo, "", false, in.toolsURL, out.servers, l.Effort, l.Model, a.sandboxStatusLine(in.space, in.sb, in.macHome, in.claudeHome))
 	if in.kind == core.AgentCodex {
 		for _, o := range core.CodexNoTrack(l.NoTrack) {
 			flags = append(flags, "-c", o)

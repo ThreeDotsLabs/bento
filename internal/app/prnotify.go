@@ -117,8 +117,12 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 		p := core.Ping{ID: prAwayID, Kind: core.PingPR, News: core.NewsAway,
 			Title: fmt.Sprintf("%d %s changed", len(prs), w.PRs), Where: sp.Name,
 			What: "In the last " + agoText(away), Detail: nameList(lines)}
+		parts := make([]notify.Part, len(loud))
+		for i, l := range loud {
+			parts[i] = a.toastPart(ringing{sound: notify.PR, toast: notify.Toast{ID: string(l.ID)}}, l)
+		}
 		a.ring(now, ringing{ping: p, sound: notify.PR, custom: st.SoundPR, unrecorded: true,
-			toast: notify.Toast{ID: string(p.ID), Title: p.Title, Subtitle: p.What, Body: p.Detail}})
+			toast: notify.GroupToast(string(p.ID), parts)})
 		return
 	}
 	for i, p := range loud {

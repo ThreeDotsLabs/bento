@@ -2,6 +2,7 @@ package settingsview
 
 import (
 	"fmt"
+	"image"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
+	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -62,7 +64,7 @@ func runsConfirm(id, title string, rows []confirmRow, grant func(f *SandboxForm)
 }
 
 func RunsUntil(space string) string {
-	return "its text changes, or you take it back in " + core.RunsOnMacPage(space)
+	return "its text changes, or you revoke it in " + core.RunsOnMacPage(space)
 }
 
 func (u *SettingsView) runsUntil(f *SandboxForm) string {
@@ -114,7 +116,7 @@ func (u *SettingsView) setupConfirm(f *SandboxForm, mounts []core.SandboxMount, 
 
 const BentoImageWords = "Debian 13 slim with git, curl, gcc, make, ripgrep, jq and sudo (the Root (sudo) row allows it); languages are the space's tools, on Image and tools."
 
-const consentUntil = "you take it back here; a changed value asks again"
+const consentUntil = "you change it here; a changed value asks again"
 
 func SocketConfirm() *sandboxConfirm {
 	return &sandboxConfirm{
@@ -132,7 +134,23 @@ func SocketConfirm() *sandboxConfirm {
 	}
 }
 
-func hostConfirm() *sandboxConfirm {
+func VMSocketConfirm() *sandboxConfirm {
+	return &sandboxConfirm{
+		id:    "sandbox-vm-socket",
+		title: "Give agents in %s the VM's own Docker?",
+		rows: []confirmRow{
+			{kind: "Gets", value: "the Docker engine inside this space's VM, through its socket"},
+			{kind: "Reaches", value: "everything the VM holds: the space's folder with its .git and .bento writable, its worktrees, the extra folders; git's and .bento's rules don't hold for what it starts"},
+			{kind: "Never", value: "your Mac's files or Docker outside the VM"},
+			{kind: "Until", value: consentUntil},
+		},
+		button: "Give the VM's Docker",
+		grant:  core.GrantSocket, value: "vm",
+		apply: func(f *SandboxForm) { f.Sb.Docker = core.DockerSocket },
+	}
+}
+
+func remEnvConfirm() *sandboxConfirm {
 	return &sandboxConfirm{
 		id:    "sandbox-host",
 		title: "Put agents in %s on the host network?",
@@ -147,7 +165,7 @@ func hostConfirm() *sandboxConfirm {
 	}
 }
 
-func worktreesConfirm(mode core.WorktreesMode) *sandboxConfirm {
+func worktreesConfirm(mode core.WorktreesMode, git core.GitLevel) *sandboxConfirm {
 	c := &sandboxConfirm{
 		id:    "sandbox-worktrees-ask",
 		title: "Let agents in %s read the other worktrees?",
@@ -167,6 +185,9 @@ func worktreesConfirm(mode core.WorktreesMode) *sandboxConfirm {
 			{kind: "Keeps", value: "each worktree's .git pointer, the hooks and .bento read-only; it commits only in its own"},
 			{kind: "Until", value: consentUntil},
 		}
+		if git == core.GitCommit {
+			c.rows[1].value = "each worktree's .git pointer, the hooks and .bento read-only; it commits in its own, and moves main in the main checkout (Git: Commit)"
+		}
 		c.button = "Let Them Write"
 	}
 	return c
@@ -179,7 +200,7 @@ func (u *SettingsView) skillsHelp(f *SandboxForm) string {
 
 func (u *SettingsView) homeHelp(f *SandboxForm) string {
 	cfg, known := u.macConfig(f)
-	return HomeConfigWords(f.Sb.Home, f.Sb.Worktrees, u.spaceRunsCodex(f), f.Sb.Type == core.SandboxMac, u.spaceWords(f), string(f.spaceID), cfg, known)
+	return HomeConfigWordsIn(f.Sb, u.spaceRunsCodex(f), f.Sb.Type == core.SandboxMac, u.spaceWords(f), string(f.spaceID), cfg, known)
 }
 
 func (u *SettingsView) spaceRunsCodex(f *SandboxForm) bool {
@@ -227,26 +248,22 @@ func GitRowHelp(level core.GitLevel) string {
 	return "The agent reads history and diffs; each commit waits on a card for you."
 }
 
-func MainCheckoutHelp(m core.MainCheckoutMode, space string) string {
-	if m == core.MainCheckoutAllowed {
-		return "Every agent in " + space + ", now and later: git writes in the main checkout without asking. " + core.MainCheckoutRisk("an agent")
+func gitCommitConfirm(w core.WorktreesMode) *sandboxConfirm {
+	reaches := "git in each agent's worktree and in the main checkout: commits, merges, stashes, branches, rebases, resets and tags, as in your terminal"
+	if w == core.WorktreesWrite {
+		reaches += "; from a worktree it moves main in the main checkout too, as the other worktrees are writable"
 	}
-	return "When an agent's git would write in the main checkout, bento asks you first; until you allow it, git there is read-only."
-}
-
-func mainCheckoutConfirm() *sandboxConfirm {
 	return &sandboxConfirm{
-		id:    "sandbox-main-checkout-ask",
-		title: "Let agents in %s commit with git in the main checkout without asking?",
+		id:    "sandbox-git-commit-ask",
+		title: "Let agents in %s commit with git?",
 		rows: []confirmRow{
-			{kind: "Reaches", value: "the main checkout's .git: commits, merges, stashes, branches, rebases, resets and tags, as in a worktree"},
+			{kind: "Reaches", value: reaches},
 			{kind: "Keeps", value: "config, hooks, info and the other worktrees' folders read-only; pushing still asks"},
 			{kind: "Could", value: "by redirecting config, an agent could still add a hook that runs when you use git there"},
-			{kind: "Until", value: consentUntil},
+			{kind: "Until", value: "you change Git here"},
 		},
-		button: "Let Them Commit There",
-		grant:  core.GrantMainCheckout, value: string(core.MainCheckoutAllowed),
-		apply: func(f *SandboxForm) { f.Sb.MainCheckout = core.MainCheckoutAllowed },
+		button: "Let Them Commit",
+		apply:  func(f *SandboxForm) { f.Sb.Git = core.GitCommit },
 	}
 }
 
@@ -315,8 +332,13 @@ func (u *SettingsView) signInWords(spaceID core.ID) string {
 	if !ok || acc.Name == "" {
 		return "Claude signs in with no account yet: add one in Settings › Accounts."
 	}
+	if acc.SignsInItself() {
+		return "Claude signs in with the account " + acc.Name + " (Settings › Accounts); its " + PlanSandboxWords
+	}
 	return "Claude signs in with the account " + acc.Name + " (Settings › Accounts); bento adds its key outside the sandbox: agents never see it."
 }
+
+const PlanSandboxWords = "sign-in for sandboxes on this Mac is kept in a folder they read: an agent there can read it."
 
 func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, sub string, amber bool) {
 	sb := f.Sb
@@ -361,7 +383,7 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 		var names []string
 		for _, c := range sb.Caches {
 			if !c.Off {
-				names = append(names, c.Name+" ("+cacheStrategyName(c.Name, c.Strategy)+")")
+				names = append(names, c.Name+" ("+cacheStrategyName(sb.Type, c.Name, c.Strategy)+")")
 			}
 		}
 		if len(names) == 0 {
@@ -378,7 +400,7 @@ func (u *SettingsView) optionEffect(f *SandboxForm, o sandbox.Option) (effect, s
 			for _, p := range sb.Ports {
 				ps = append(ps, strconv.Itoa(p.Port))
 			}
-			sub = "Ports " + strings.Join(ps, ", ") + ", mapped to free ports on 127.0.0.1"
+			sub = "Ports " + strings.Join(ps, ", ") + " forwarded to the same number on localhost when they listen"
 		}
 		if len(sb.Except) > 0 {
 			sub = strings.TrimPrefix(sub+" · ", " · ") + fmt.Sprintf("%d addresses allowed", len(sb.Except))
@@ -521,9 +543,14 @@ func hasMacCache(sb core.Sandbox) bool {
 	return false
 }
 
-func cacheStrategyName(name string, s core.CacheStrategy) string {
+func cacheStrategyName(t core.SandboxType, name string, s core.CacheStrategy) string {
+	if t == core.SandboxVM && s == core.CacheShared {
+		return VMSharedCache
+	}
 	return caches.StrategyWords(name, s)
 }
+
+const VMSharedCache = "shared by this space's agents, in its own Private VM"
 
 func (f *SandboxForm) editingSecret() bool {
 	return f.secrets.editing >= 0
@@ -575,26 +602,6 @@ func (u *SettingsView) networkLists(gtx layout.Context, f *SandboxForm) layout.D
 		}
 		w.Open["btn:compare"] = true
 	}
-	if f.addPort.Clicked(gtx) {
-		if n, err := strconv.Atoi(strings.TrimSpace(f.portNum.Text())); err == nil && n > 0 && n < 65536 {
-			f.Sb.Ports = append(f.Sb.Ports, core.SandboxPort{Port: n, Name: strings.TrimSpace(f.portName.Text())})
-			f.portNum.SetText("")
-			f.portName.SetText("")
-		}
-	}
-	if len(f.portKeeps) < len(f.Sb.Ports) {
-		f.portKeeps = make([]widget.Clickable, len(f.Sb.Ports)+4)
-		f.portDrops = make([]widget.Clickable, len(f.Sb.Ports)+4)
-	}
-	for i := range f.Sb.Ports {
-		if f.portKeeps[i].Clicked(gtx) {
-			f.Sb.Ports[i].Keep = !f.Sb.Ports[i].Keep
-		}
-		if f.portDrops[i].Clicked(gtx) {
-			f.Sb.Ports = append(f.Sb.Ports[:i:i], f.Sb.Ports[i+1:]...)
-			break
-		}
-	}
 	if f.addExcept.Clicked(gtx) {
 		if fields := strings.Fields(f.except.Text()); len(fields) > 0 {
 			f.Sb.Except = append(f.Sb.Except, core.NetException{Address: fields[0], Note: strings.Join(fields[1:], " ")})
@@ -611,7 +618,18 @@ func (u *SettingsView) networkLists(gtx layout.Context, f *SandboxForm) layout.D
 		}
 	}
 	var children []layout.FlexChild
-	if f.Sb.Network == core.NetNoLocal || f.Sb.Network == core.NetListed {
+	if why := spacesettings.NotIn("sandbox.except")[f.Sb.Type]; why != "" && len(f.Sb.Except) > 0 {
+		var addrs []string
+		for _, e := range f.Sb.Except {
+			addrs = append(addrs, e.Address)
+		}
+		children = append(children, layout.Rigid(u.Area("net-exceptions-unused", func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Addresses let through anyway ("+strings.Join(addrs, ", ")+"): "+why)
+			l.MaxLines = 0
+			return l.Layout(gtx)
+		})), kit.Vspace(8))
+	}
+	if f.Sb.Network == core.NetNoLocal {
 		children = append(children,
 			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Addresses let through anyway").Layout), kit.Vspace(4))
 		for i, e := range f.Sb.Except {
@@ -652,47 +670,6 @@ func (u *SettingsView) networkLists(gtx layout.Context, f *SandboxForm) layout.D
 			)
 		}))
 	}
-	if f.Sb.Type.Containers() && f.Sb.Network != core.NetHost {
-		children = append(children, kit.Vspace(12),
-			layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Ports of servers the agent starts").Layout), kit.Vspace(4))
-		for i, p := range f.Sb.Ports {
-			label := strconv.Itoa(p.Port)
-			if p.Name != "" {
-				label += " · " + p.Name
-			}
-			keep := "keep this number"
-			if p.Keep {
-				keep = "✓ keep this number"
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(u.Area("port:"+strconv.Itoa(p.Port), u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, label).Layout)),
-					kit.Hspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &f.portKeeps[i], "btn:port-keep:"+strconv.Itoa(p.Port), keep)
-					}),
-					kit.Hspace(10),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Link(gtx, &f.portDrops[i], "btn:port-remove:"+strconv.Itoa(p.Port), "Remove")
-					}),
-				)
-			}), kit.Vspace(3))
-		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Max.X = gtx.Dp(90)
-					return u.Field("field:port-number", "", &f.portNum, "4321", false)(gtx)
-				}),
-				kit.Hspace(8),
-				layout.Flexed(1, u.Field("field:port-name", "", &f.portName, "what it is, e.g. dev server", false)),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.Button(gtx, &f.addPort, "btn:port-add", "Add", false)
-				}),
-			)
-		}), kit.Vspace(4), layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Mapped to a free port on your Mac's 127.0.0.1 and shown as a link on the tab.").Layout))
-	}
 	if u.Sandbox() != nil && f.spaceID != "" {
 		note := "Verify tries this space's network from inside its sandbox: your Mac's localhost, your network, the exceptions."
 		if sp, ok := u.State().Space(f.spaceID); ok && !reflect.DeepEqual(sp.Sandbox, f.Sb) {
@@ -721,6 +698,12 @@ func (u *SettingsView) sandboxConfirmView(gtx layout.Context, f *SandboxForm) la
 	c.scrim.Layout(gtx, u.Area("sandbox-confirm:scrim", func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: size}
 	}))
+	return u.TabScoped(gtx, "sandbox-confirm", func(gtx layout.Context) layout.Dimensions {
+		return u.sandboxConfirmSheet(gtx, f, size)
+	})
+}
+
+func (u *SettingsView) sandboxConfirmSheet(gtx layout.Context, f *SandboxForm, size image.Point) layout.Dimensions {
 	return layout.N.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		w := min(gtx.Dp(sandboxConfirmWidth), size.X-gtx.Dp(24))
 		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
@@ -758,7 +741,7 @@ func (u *SettingsView) confirmPanel(gtx layout.Context, f *SandboxForm) layout.D
 	}
 	a := asksheet.Ask{ID: c.id, Title: strings.Replace(c.title, "%s", u.spaceWords(f), 1), Caution: !c.loses,
 		No:  asksheet.Button{Label: "Cancel"},
-		Yes: asksheet.Button{Label: c.button, Chord: "⌘↩", Kind: kit.ButtonPrimary}}
+		Yes: asksheet.Button{Label: c.button, Chord: keymap.Spell("⌘↩"), Kind: kit.ButtonPrimary}}
 	if c.loses {
 		a.Fact = "This can't be undone."
 		a.Yes.Kind = kit.ButtonDanger
@@ -797,7 +780,7 @@ func dockerChoice(t core.SandboxType) string {
 
 func dockerChoiceWhy(t core.SandboxType) string {
 	if t == core.SandboxVM {
-		return "docker, compose and tests that start containers work, against the VM's Docker: what they mount comes from the VM, never from your Mac."
+		return "docker, compose and tests that start containers work, against the VM's Docker: they see everything in the VM, past the git and .bento rules, never your Mac. Asks first."
 	}
 	return "The agent controls your engine: any folder on your Mac. Asks first."
 }

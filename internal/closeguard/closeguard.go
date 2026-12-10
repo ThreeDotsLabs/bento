@@ -22,3 +22,7 @@ func mayClose() bool {
 	ask.Unlock()
 	return fn == nil || fn()
 }
+
+func HideApp() { hideApp() }
+
+func WakeApp() { wakeApp() }

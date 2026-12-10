@@ -27,6 +27,12 @@ func (s *State) itemLoosens(it ApprovalItem) bool {
 		return slices.ContainsFunc(NewSpaceSettings(it), SettingChange.Looser)
 	case it.Param(ParamReach) != "":
 		return true
+	case it.Param(ParamLooserThan) != "":
+		return true
+	case IsCommand(it):
+		return true
+	case it.Kind == KindRemoveRemEnvServer:
+		return true
 	case it.Kind == KindPermission:
 		_, looser := s.permissionGain(it)
 		return looser

@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,7 +23,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func (u *UI) SpeedCard(gtx layout.Context, v *settingsview.SandboxesView, sp core.Space) layout.Dimensions {
+func (u *UI) SpeedSection(gtx layout.Context, v *settingsview.SandboxesView, sp core.Space) (head layout.Widget, rows []layout.Widget) {
 	st := u.MeasureState()
 	chosen := u.Measurable(sp)
 	if (v.Measure.Clicked(gtx) || v.Again2.Clicked(gtx)) && u.sandbox != nil && len(chosen) > 0 && !st.Running {
@@ -43,67 +45,307 @@ func (u *UI) SpeedCard(gtx layout.Context, v *settingsview.SandboxesView, sp cor
 		v.Busy = ""
 		u.sandbox.CancelMeasure()
 	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		switch {
-		case st.Running || st.Waiting:
-			return u.Button(gtx, &v.Cancel, "btn:measure-cancel", "Cancel", false)
-		case v.Busy != "":
-			return layout.Dimensions{}
-		}
-		label := "Measure"
-		if u.state.Sandboxing.Measured != nil {
-			label = "Measure again"
-		}
-		return u.Button(gtx, &v.Measure, "btn:measure", label, false)
+	if v.Details.Clicked(gtx) {
+		v.ShowDetails = !v.ShowDetails
 	}
-	var children []layout.FlexChild
+	m := u.state.Sandboxing.Measured
+	head = func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if m == nil {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Right: 10}.Layout(gtx, u.Area("measure-who", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, u.measuredBy(*m)).Layout))
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				switch {
+				case st.Running || st.Waiting:
+					return u.SmallButton(gtx, &v.Cancel, "btn:measure-cancel", "Cancel", false)
+				case v.Busy != "", len(chosen) == 0:
+					return layout.Dimensions{}
+				}
+				label := "Measure"
+				if m != nil {
+					label = "Measure Again"
+				}
+				return u.SmallButton(gtx, &v.Measure, "btn:measure", label, false)
+			}),
+		)
+	}
+	para := func(id string, ink color.NRGBA, text string) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
+			l.MaxLines = 0
+			if id == "" {
+				return l.Layout(gtx)
+			}
+			return u.Area(id, l.Layout)(gtx)
+		}
+	}
 	switch {
 	case st.Running:
 		now := st.Current
 		if st.Preparing != "" {
 			now = st.Preparing + " (not timed)"
 		}
-		children = append(children, layout.Rigid(u.Area("measure-now", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, now).Layout)), kit.Vspace(4))
+		lines := []layout.FlexChild{layout.Rigid(u.Area("measure-now", u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, now).Layout))}
 		if st.Auto {
-			children = append(children, u.Para("measure-auto", theme.TextDim, "Measuring by itself while the Mac is idle: it stops as soon as you start working."), kit.Vspace(4))
+			lines = append(lines, layout.Rigid(para("measure-auto", theme.TextDim, "bento measures while the Mac is idle: it stops as soon as you start working.")))
 		}
-		children = append(children, u.Para("measure-progress", theme.TextDim, settingsview.MeasureProgress(st)), kit.Vspace(8))
-		children = append(children, u.MeasureSoFar(st)...)
+		lines = append(lines, layout.Rigid(para("measure-progress", theme.TextDim, settingsview.MeasureProgress(st))), kit.Vspace(8))
+		lines = append(lines, u.MeasureSoFar(st)...)
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+		})
 	case v.Busy != "":
-		children = append(children,
-			u.Para("measure-busy", uiview.SbAmber(), "Your Mac is busy: "+v.Busy+". Numbers taken now can be far off."),
-			kit.Vspace(8),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &v.Wait, "btn:measure-wait", "Wait until it's quiet", true)
-					}),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.Button(gtx, &v.Anyway, "btn:measure-anyway", "Measure anyway", false)
-					}),
-				)
-			}))
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(para("measure-busy", uiview.SbAmber(), "Your Mac is busy: "+v.Busy+". Numbers taken now can be far off.")),
+				kit.Vspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.SmallButton(gtx, &v.Wait, "btn:measure-wait", "Wait Until It's Quiet", false)
+						}),
+						kit.Hspace(8),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.SmallButton(gtx, &v.Anyway, "btn:measure-anyway", "Measure Anyway", false)
+						}),
+					)
+				}))
+		})
 	case st.Waiting:
-		children = append(children, u.Para("measure-waiting", theme.TextDim, "Waiting for a quiet Mac: bento measures once it has been idle for 5 minutes (no agent working, load low, on power)."))
-	default:
-		children = append(children, u.Para("speed-summary", theme.TextDim, u.SpeedSummary()))
-		switch {
-		case st.Problem != "":
-			children = append(children, kit.Vspace(6), u.Para("measure-problem", settingsview.SbRed(), st.Problem))
-		case st.Stopped != "":
-			children = append(children, kit.Vspace(6), u.Para("measure-stopped", theme.TextDim, st.Stopped))
-		case st.Cancelled:
-			children = append(children, kit.Vspace(6), u.Para("", theme.TextDim, "Cancelled: everything the run made is removed."))
+		rows = append(rows, para("measure-waiting", theme.TextDim, "Waiting for a quiet Mac: bento measures once it has been idle for 5 minutes (no agent working, load low, on power)."))
+	}
+	switch {
+	case st.Running || st.Waiting || v.Busy != "":
+	case st.Problem != "":
+		rows = append(rows, para("measure-problem", settingsview.SbRed(), st.Problem))
+	case st.Stopped != "":
+		rows = append(rows, para("measure-stopped", theme.TextDim, st.Stopped))
+	case st.Cancelled:
+		rows = append(rows, para("measure-cancelled", theme.TextDim, "Cancelled: everything the run made is removed."))
+	}
+	if m == nil {
+		if !st.Running && v.Busy == "" {
+			rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+				lines := []layout.FlexChild{layout.Rigid(para("measure-how", theme.TextDim, measureHow(sp, chosen)))}
+				if note := u.measureVMNote(sp, chosen); note != "" {
+					lines = append(lines, kit.Vspace(4), layout.Rigid(para("measure-vm-note", theme.TextDim, note)))
+				}
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+			})
 		}
-		children = append(children, kit.Vspace(6), u.Para("", theme.TextDim, "No sandbox against "+settingsview.MeasuredTypes(chosen)+", in "+sp.Name+"'s sandbox, step by step and in turns. About three minutes; bento also measures by itself when the Mac is idle."))
-		if slices.Contains(chosen, core.SandboxVM) && sp.Sandbox.Type != core.SandboxVM {
-			children = append(children, kit.Vspace(4), u.Para("measure-vm-note", theme.TextDim, "The Private VM: Measure makes "+sp.Name+"'s VM if it has none (about a minute, 3 to 4 GB of disk) and stops it afterwards; Delete… on Private VMs frees it. bento's own runs while the Mac is idle leave it out."))
+		return head, rows
+	}
+	if why := u.speedStale(*m); why != "" && !st.Running {
+		rows = append(rows, func(gtx layout.Context) layout.Dimensions { return u.speedStaleLine(gtx, v, why) })
+	}
+	rows = append(rows, u.speedFigures(*m))
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		return u.Area("measure-results", func(gtx layout.Context) layout.Dimensions { return u.speedGrid(gtx, v, *m, v.ShowDetails) })(gtx)
+	})
+	rows = append(rows, func(gtx layout.Context) layout.Dimensions {
+		var notes []layout.FlexChild
+		note := func(id, text string) {
+			notes = append(notes, layout.Rigid(para(id, theme.TextDim, text)), kit.Vspace(4))
+		}
+		for i, s := range measure.Meaning(*m) {
+			if s.Why != "" {
+				note(fmt.Sprintf("speed-meaning:%d", i), s.Why)
+			}
+		}
+		for _, line := range speedFootnotes(*m) {
+			note("measure-footnote", line)
+		}
+		for _, n := range m.Notes {
+			note("measure-note", n)
+		}
+		note("measure-when", measuredWith(*m))
+		if v.ShowDetails {
+			for _, t := range m.Types {
+				if ver := m.Versions[t]; ver != "" {
+					note("measure-versions:"+t.Key(), t.Name()+": "+ver)
+				}
+			}
+		}
+		label := "Show Details"
+		if v.ShowDetails {
+			label = "Hide Details"
+		}
+		notes = append(notes, kit.Vspace(2), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			return u.SmallButton(gtx, &v.Details, "btn:measure-details", label, false)
+		}))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, notes...)
+	})
+	return head, rows
+}
+
+func (u *UI) measuredBy(m core.SandboxMeasurement) string {
+	space := m.SpaceName
+	if sp, ok := u.measuredSpace(m); ok {
+		space = sp.Name
+	}
+	ago := uiview.Ago(time.Now(), m.At)
+	if m.Auto {
+		return "bento measured " + ago + " in " + space + ", while the Mac was idle"
+	}
+	return "Measured " + ago + " in " + space
+}
+
+func measureHow(sp core.Space, chosen []core.SandboxType) string {
+	if len(chosen) == 0 {
+		return "Not measured yet. Measure needs a sandbox this Mac runs: none is found yet."
+	}
+	var in []string
+	for _, t := range chosen {
+		switch t {
+		case core.SandboxMac:
+			in = append(in, "in the Mac sandbox")
+		case core.SandboxDocker:
+			in = append(in, "in Docker")
+		case core.SandboxVM:
+			in = append(in, "in a Private VM")
 		}
 	}
-	return u.SbCard(gtx, "sandboxes-card:speed", "Speed on this Mac", action, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-	})
+	kinds := "with no sandbox"
+	if len(in) == 1 {
+		kinds += " and " + in[0]
+	} else {
+		kinds += ", " + strings.Join(in[:len(in)-1], ", ") + " and " + in[len(in)-1]
+	}
+	return fmt.Sprintf("Not measured yet. Measure runs the same %s steps %s, with %s's sandbox settings. About 3 minutes.", numberWord(measuredSteps()), kinds, sp.Name)
+}
+
+func measuredSteps() int {
+	n := 0
+	for _, s := range measure.Steps {
+		if s != measure.DinDRun && s != measure.DinDBuild {
+			n++
+		}
+	}
+	return n
+}
+
+func numberWord(n int) string {
+	words := []string{"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"}
+	if n >= 0 && n < len(words) {
+		return words[n]
+	}
+	return strconv.Itoa(n)
+}
+
+func (u *UI) measureVMNote(sp core.Space, chosen []core.SandboxType) string {
+	if !slices.Contains(chosen, core.SandboxVM) || u.sandbox == nil {
+		return ""
+	}
+	vms, _ := u.sandbox.SandboxVMs()
+	for _, vm := range vms {
+		if vm.SpaceID == sp.ID {
+			return ""
+		}
+	}
+	return sp.Name + " has no Private VM yet: Measure makes one (about a minute, 3 to 4 GB) and stops it after. Delete… under Disk removes it."
+}
+
+type speedFigure struct{ label, value, rest string }
+
+func (u *UI) speedFigures(m core.SandboxMeasurement) layout.Widget {
+	var figs []speedFigure
+	for _, f := range []struct {
+		label string
+		steps []measure.Step
+	}{
+		{"Tests after an edit", []measure.Step{measure.Tests}},
+		{"Building", []measure.Step{measure.Build}},
+		{"git status, search, small files", []measure.Step{measure.Git, measure.Search, measure.SmallFiles}},
+	} {
+		if fig, ok := figureOf(m, f.label, f.steps); ok {
+			figs = append(figs, fig)
+		}
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		if len(figs) == 0 {
+			var leads []layout.FlexChild
+			for i, s := range measure.Meaning(m) {
+				leads = append(leads, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					l := u.Label(theme.FontUIMedium, theme.TextSizeNote, theme.Text, s.Lead)
+					l.MaxLines = 0
+					return u.Area(fmt.Sprintf("speed-lead:%d", i), l.Layout)(gtx)
+				}), kit.Vspace(4))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, leads...)
+		}
+		var cells []layout.FlexChild
+		for i, f := range figs {
+			if i > 0 {
+				cells = append(cells, kit.Hspace(36))
+			}
+			cells = append(cells, layout.Rigid(u.Area(fmt.Sprintf("speed-figure:%d", i), func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, f.label).Layout),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+							layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeDisplay, theme.Text, f.value).Layout),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, " "+f.rest).Layout),
+						)
+					}),
+				)
+			})))
+		}
+		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, cells...)
+	}
+}
+
+func figureOf(m core.SandboxMeasurement, label string, steps []measure.Step) (speedFigure, bool) {
+	worst, best := 0.0, math.Inf(1)
+	var worstT, bestT core.SandboxType
+	var worstStep, bestStep measure.Step
+	var worstBase, bestBase, worstV, bestV float64
+	any := false
+	for _, step := range steps {
+		base, ok := m.Of(string(step), core.SandboxNone)
+		if !ok || !base.Ran() || base.Median <= 0 {
+			continue
+		}
+		for _, t := range m.Types {
+			s, ok := m.Of(string(step), t)
+			if t == core.SandboxNone || !ok || !s.Ran() || s.Median <= 0 {
+				continue
+			}
+			any = true
+			r := s.Median / base.Median
+			if r > worst {
+				worst, worstT, worstStep, worstBase, worstV = r, t, step, base.Median, s.Median
+			}
+			if r < best {
+				best, bestT, bestStep, bestBase, bestV = r, t, step, base.Median, s.Median
+			}
+		}
+	}
+	if !any {
+		return speedFigure{}, false
+	}
+	in := func(t core.SandboxType) string {
+		if t == core.SandboxMac {
+			return "in the Mac sandbox"
+		}
+		return "in " + t.Name()
+	}
+	split := func(tag string) (string, string) {
+		n, word, _ := strings.Cut(tag, " ")
+		return n, word
+	}
+	if tag := measure.Tag(worstStep, worstBase, worstV); strings.HasSuffix(tag, "slower") {
+		n, word := split(tag)
+		return speedFigure{label, n, word + " " + in(worstT)}, true
+	}
+	if tag := measure.Tag(bestStep, bestBase, bestV); strings.HasSuffix(tag, "faster") {
+		n, word := split(tag)
+		return speedFigure{label, n, word + " " + in(bestT)}, true
+	}
+	return speedFigure{label, "same", "everywhere"}, true
 }
 
 func (u *UI) SpeedSummary() string {
@@ -143,119 +385,39 @@ func (u *UI) speedStale(m core.SandboxMeasurement) string {
 	return "Measured for " + sp.Name + " as it was " + uiview.Ago(time.Now(), m.At) + "; its sandbox changed since."
 }
 
-func (u *UI) SpeedTableCard(gtx layout.Context, v *settingsview.SandboxesView, sp core.Space) layout.Dimensions {
-	m := u.state.Sandboxing.Measured
-	if m == nil || u.sandbox == nil {
-		return layout.Dimensions{}
-	}
-	if v.Details.Clicked(gtx) {
-		v.ShowDetails = !v.ShowDetails
-	}
-	action := func(gtx layout.Context) layout.Dimensions {
-		text := "Details…"
-		if v.ShowDetails {
-			text = "Hide details"
-		}
-		return u.LinkWith(gtx, &v.Details, "btn:measure-details", text, theme.TextSizeNote, theme.TextDim, theme.Text, theme.Text)
-	}
-	space := m.SpaceName
-	if msp, ok := u.measuredSpace(*m); ok {
-		space = msp.Name
-	}
-	var children []layout.FlexChild
-	if why := u.speedStale(*m); why != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.speedStaleBanner(gtx, v, why)
-		}), kit.Vspace(12))
-	}
-	children = append(children, u.Para("measure-when", theme.TextDim, measuredWhen(*m)), kit.Vspace(10))
-	if sens := measure.Meaning(*m); len(sens) > 0 {
-		children = append(children, layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "What it means for "+space).Layout), kit.Vspace(6))
-		for i, s := range sens {
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return u.Area(fmt.Sprintf("speed-meaning:%d", i), func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							l := u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, s.Lead)
-							l.MaxLines = 0
-							return l.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if s.Why == "" {
-								return layout.Dimensions{}
-							}
-							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s.Why)
-							l.MaxLines = 0
-							return l.Layout(gtx)
-						}),
-					)
-				})(gtx)
-			}), kit.Vspace(8))
-		}
-		children = append(children, kit.Vspace(6))
-	}
-	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-		return u.Area("measure-results", func(gtx layout.Context) layout.Dimensions { return u.speedGrid(gtx, *m, v.ShowDetails) })(gtx)
-	}), kit.Vspace(10))
-	for _, line := range speedFootnotes(*m) {
-		children = append(children, u.Para("measure-footnote", theme.TextDim, line), kit.Vspace(4))
-	}
-	for _, n := range m.Notes {
-		children = append(children, u.Para("measure-note", theme.TextDim, n), kit.Vspace(4))
-	}
-	if v.ShowDetails {
-		for _, t := range m.Types {
-			if ver := m.Versions[t]; ver != "" {
-				children = append(children, u.Para("measure-versions:"+t.Key(), theme.TextDim, t.Name()+": "+ver), kit.Vspace(2))
-			}
-		}
-	}
-	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.SbCard(gtx, "sandboxes-card:speed-table", "Speed, step by step", action, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
-	})
-}
-
-func (u *UI) speedStaleBanner(gtx layout.Context, v *settingsview.SandboxesView, why string) layout.Dimensions {
+func (u *UI) speedStaleLine(gtx layout.Context, v *settingsview.SandboxesView, why string) layout.Dimensions {
 	return kit.LabelledBox("speed-stale", func(gtx layout.Context) layout.Dimensions {
-		return u.Box(gtx, theme.Border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						u.Para("", theme.Text, why),
-						u.Para("", theme.TextDim, "bento measures again by itself the next time your Mac is idle (no agent working, load low, on power)."),
-					)
-				}),
-				kit.Hspace(10),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if u.MeasureState().Running {
-						return layout.Dimensions{}
-					}
-					return u.SmallButton(gtx, &v.Again2, "btn:measure-now", "Measure Now", false)
-				}),
-			)
-		})
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, why+" bento measures again by itself the next time your Mac is idle (no agent working, load low, on power).")
+				l.MaxLines = 0
+				return l.Layout(gtx)
+			}),
+			kit.Hspace(10),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if u.MeasureState().Running {
+					return layout.Dimensions{}
+				}
+				return u.SmallButton(gtx, &v.Again2, "btn:measure-now", "Measure Now", false)
+			}),
+		)
 	})(gtx)
 }
 
-func measuredWhen(m core.SandboxMeasurement) string {
-	out := "Measured on this Mac " + uiview.Ago(time.Now(), m.At)
-	if m.Auto {
-		out = "Measured by itself " + uiview.Ago(time.Now(), m.At)
-	}
-	out += ", in " + m.SpaceName
+func measuredWith(m core.SandboxMeasurement) string {
+	out := ""
 	if m.Engine != "" {
-		out += ", with " + m.Engine
+		out = "With " + m.Engine + "; "
 	}
-	return out + fmt.Sprintf("; load %.1f → %.1f on %d CPUs.", m.LoadBefore, m.LoadAfter, m.CPUs)
+	out += fmt.Sprintf("load %.1f → %.1f on %d CPUs.", m.LoadBefore, m.LoadAfter, m.CPUs)
+	return uiview.UpperFirst(out)
 }
 
 func speedFootnotes(m core.SandboxMeasurement) []string {
 	var out []string
 	most := 0.0
 	for _, s := range m.Summaries {
-		if s.Skipped == "" {
+		if s.Ran() {
 			most = max(most, s.Spread)
 		}
 	}
@@ -272,35 +434,50 @@ func speedFootnotes(m core.SandboxMeasurement) []string {
 		out = append(out, "macOS's check is on for programs bento starts. Adding bento under System Settings › Privacy & Security › Developer Tools is reported to switch it off (not verified yet).")
 	}
 	if folded := foldedSteps(m); len(folded) > 0 {
-		out = append(out, "Not measured here: "+strings.Join(folded, "; ")+".")
+		var said []string
+		for _, f := range folded {
+			said = append(said, measure.Labels[f.step]+" ("+f.why+")")
+		}
+		out = append(out, "Not measured here: "+strings.Join(said, "; ")+".")
 	}
 	return out
 }
 
-func foldedSteps(m core.SandboxMeasurement) []string {
-	var out []string
+type foldedStep struct {
+	step measure.Step
+	why  string
+}
+
+func foldedSteps(m core.SandboxMeasurement) []foldedStep {
+	var out []foldedStep
 	for _, step := range measure.Steps {
-		ran, why := false, ""
+		f := foldedStep{step: step}
+		tried := false
 		for _, t := range m.Types {
 			if t == core.SandboxNone {
 				continue
 			}
 			s, ok := m.Of(string(step), t)
-			if ok && s.Skipped == "" {
-				ran = true
-			}
-			if ok && s.Skipped != "" {
-				why = s.Skipped
+			switch {
+			case !ok:
+			case s.Ran(), s.Failed != "":
+				tried = true
+			default:
+				f.why = s.Skipped
 			}
 		}
-		if !ran && why != "" {
-			out = append(out, measure.Labels[step]+" ("+why+")")
+		if !tried && f.why != "" {
+			out = append(out, f)
 		}
 	}
 	return out
 }
 
-func (u *UI) speedGrid(gtx layout.Context, m core.SandboxMeasurement, details bool) layout.Dimensions {
+func speedOutputName(s core.MeasureSummary) string {
+	return measure.Labels[measure.Step(s.Step)] + " · " + s.Type.Name()
+}
+
+func (u *UI) speedGrid(gtx layout.Context, v *settingsview.SandboxesView, m core.SandboxMeasurement, details bool) layout.Dimensions {
 	head := []layout.FlexChild{layout.Flexed(0.8, func(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 0)}
 	})}
@@ -308,12 +485,12 @@ func (u *UI) speedGrid(gtx layout.Context, m core.SandboxMeasurement, details bo
 		name := t.Name()
 		head = append(head, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeSmall, theme.Text, name).Layout),
+				layout.Rigid(u.Label(theme.FontUIBold, theme.TextSizeNote, theme.Text, name).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if t != core.SandboxNone {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "the baseline").Layout)
+					return layout.Inset{Left: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "the baseline").Layout)
 				}),
 			)
 		}))
@@ -323,37 +500,34 @@ func (u *UI) speedGrid(gtx layout.Context, m core.SandboxMeasurement, details bo
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx, head...)
 		})
 	})}
-	folded := map[string]bool{}
+	folded := map[measure.Step]bool{}
 	for _, f := range foldedSteps(m) {
-		folded[f] = true
+		folded[f.step] = true
 	}
 	for _, step := range measure.Steps {
 		base, okBase := m.Of(string(step), core.SandboxNone)
-		if !okBase {
-			continue
-		}
-		skip := false
-		for f := range folded {
-			skip = skip || strings.HasPrefix(f, measure.Labels[step]+" (")
-		}
-		if skip {
+		if !okBase || folded[step] {
 			continue
 		}
 		top := 0.0
 		for _, t := range m.Types {
-			if s, ok := m.Of(string(step), t); ok && s.Skipped == "" {
+			if s, ok := m.Of(string(step), t); ok && s.Ran() {
 				top = max(top, s.Median)
 			}
 		}
 		cells := []layout.FlexChild{layout.Flexed(0.8, func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, measure.Labels[step])
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, measure.Labels[step])
 			l.MaxLines = 0
 			return layout.Inset{Right: 10}.Layout(gtx, l.Layout)
 		})}
 		for _, t := range m.Types {
 			s, ok := m.Of(string(step), t)
 			cells = append(cells, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Right: 14}.Layout(gtx, kit.LabelledBox("speed-cell:"+string(step)+":"+t.Key(), func(gtx layout.Context) layout.Dimensions {
+				id := "speed-cell:" + string(step) + ":" + t.Key()
+				return layout.Inset{Right: 14}.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
+					if ok && s.Failed != "" {
+						return u.speedFailedCell(gtx, v, id, s)
+					}
 					return u.speedCell(gtx, step, t, base, s, ok, top, details)
 				}))
 			}))
@@ -367,12 +541,30 @@ func (u *UI) speedGrid(gtx layout.Context, m core.SandboxMeasurement, details bo
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 }
 
+func (u *UI) speedFailedCell(gtx layout.Context, v *settingsview.SandboxesView, id string, s core.MeasureSummary) layout.Dimensions {
+	open := v.SpeedOutput(id)
+	if s.Output != "" && open.Clicked(gtx) {
+		u.sink.Push(core.OpenOutputTab{Name: speedOutputName(s), Text: s.Output})
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(u.Said(theme.TextSizeNote, settingsview.SbRed(), "failed. "+s.Failed, id+":said", 0)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if s.Output == "" {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.LinkSized(gtx, open, id+":open-output", "Open Output in a Tab", theme.TextSizeNote)
+			})
+		}),
+	)
+}
+
 func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType, base, s core.MeasureSummary, ok bool, top float64, details bool) layout.Dimensions {
 	if !ok {
-		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "—").Layout(gtx)
+		return u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "—").Layout(gtx)
 	}
 	if s.Skipped != "" {
-		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "skipped: "+s.Skipped)
+		l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "skipped: "+s.Skipped)
 		l.MaxLines = 0
 		return l.Layout(gtx)
 	}
@@ -403,12 +595,12 @@ func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Text, measure.Format(step, s.Median)).Layout),
+				layout.Rigid(u.Label(theme.FontMono, theme.TextSizeNote, theme.Text, measure.Format(step, s.Median)).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if tag == "" {
 						return layout.Dimensions{}
 					}
-					return layout.Inset{Left: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, tagColour, tag).Layout)
+					return layout.Inset{Left: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, tagColour, tag).Layout)
 				}),
 			)
 		}),
@@ -419,7 +611,7 @@ func (u *UI) speedCell(gtx layout.Context, step measure.Step, t core.SandboxType
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				l := u.Label(theme.FontUI, theme.TextSizeSmall, speedSubColour(s), sub)
+				l := u.Label(theme.FontUI, theme.TextSizeNote, speedSubColour(s), sub)
 				l.MaxLines = 0
 				return l.Layout(gtx)
 			})

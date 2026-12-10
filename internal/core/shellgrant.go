@@ -168,13 +168,17 @@ func ShellGrantLine(agent, worktree, line string, end time.Time, shell string) s
 		shell = "Run"
 	}
 	return agent + " in " + worktree + " may read the output of this " + line + " (" + end.Local().Format("15:04") + "), read-only, until you close the " + shell +
-		" tab. It can't type into the shell or read other commands. Get Info › Allowed takes it back."
+		" tab. It can't type into the shell or read other commands. Get Info › Allowed revokes it."
 }
 
 func ShellSendText(paneID ID, n ShellNews, readable bool) string {
 	e := n.End
 	var b strings.Builder
-	b.WriteString("`" + e.Line + "` " + e.Word() + " in " + n.Where() + " at " + e.End.Local().Format("15:04") + ", after " + e.Ran().Round(time.Second).String() + ".\n")
+	if e.WhileClosed {
+		b.WriteString("`" + e.Line + "` " + e.Word() + " in " + n.Where() + " while bento was closed: it began at " + e.Start.Local().Format("15:04") + ", and bento saw its end at " + e.End.Local().Format("15:04") + ".\n")
+	} else {
+		b.WriteString("`" + e.Line + "` " + e.Word() + " in " + n.Where() + " at " + e.End.Local().Format("15:04") + ", after " + e.Ran().Round(time.Second).String() + ".\n")
+	}
 	if len(e.Rows) > 0 {
 		b.WriteString("\n```\n")
 		for _, r := range e.Rows {

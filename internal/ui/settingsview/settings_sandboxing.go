@@ -2,7 +2,6 @@ package settingsview
 
 import (
 	"fmt"
-	"image/color"
 	"strings"
 	"time"
 
@@ -37,6 +36,7 @@ type sandboxSettings struct {
 	confirm   bool
 	buildLog  widget.Clickable
 	logOpen   bool
+	logOut    uiview.OutputState
 }
 
 func (s *sandboxSettings) seed(st core.SandboxSettings) {
@@ -130,7 +130,7 @@ func (u *SettingsView) sandboxingRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "settings:sandbox-network", ids, words, on, func(i int) { s.usual = usualChoices[i] })
+		return u.LookTrack(gtx, "settings:sandbox-network", ids, words, on, kit.ArrowChooses, func(i int) { s.usual = usualChoices[i] })
 	}
 	b.Row(u.macRow("sandboxing.usual_network", LookRow{ID: "settings:sandbox-network", Label: "Usual network", Named: "My usual network choice", Control: usual,
 		Line: "Preselected when you pick a sandbox for a new space."}),
@@ -157,198 +157,6 @@ func (u *SettingsView) checkedAgo() string {
 		return "checked just now"
 	}
 	return fmt.Sprintf("checked %d min ago", int(d.Minutes()))
-}
-
-func (u *SettingsView) detectedRows() []layout.FlexChild {
-	row := func(id string, t core.SandboxType, name, state string, c color.NRGBA, detail string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, u.Area("runtime:"+id, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: 2}.Layout(gtx, uiview.SbIcon(u.SbIcons().Types[t], theme.TextDim, 15))
-					}),
-					kit.Hspace(8),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-									layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, name).Layout),
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, c, state).Layout),
-								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								if detail == "" {
-									return layout.Dimensions{}
-								}
-								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, detail)
-								l.MaxLines = 2
-								return l.Layout(gtx)
-							}),
-						)
-					}),
-				)
-			}))
-		})
-	}
-	if u.Sandbox() == nil {
-		return []layout.FlexChild{row("none", core.SandboxNone, "No sandbox", "Always available", theme.TextDim, "")}
-	}
-	det, ok := u.Sandbox().SandboxDetection()
-	if !ok {
-		return []layout.FlexChild{layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Looking at what this Mac can run…").Layout)}
-	}
-	var out []layout.FlexChild
-	if det.Mac.Available {
-		detail := det.Mac.Detail
-		if !sandbox.Implemented(core.SandboxMac) {
-			detail = "not in this version yet"
-		}
-		out = append(out, row("mac", core.SandboxMac, "Mac sandbox", "Available", theme.Text, detail))
-	} else {
-		out = append(out, row("mac", core.SandboxMac, "Mac sandbox", "Not available", theme.TextDim, det.Mac.Detail))
-	}
-	if len(det.Engines) == 0 {
-		out = append(out, row("docker", core.SandboxDocker, "Docker", "Not found", theme.TextDim, "install OrbStack or Docker Desktop"))
-	}
-	chosen, _ := det.Engine(u.State().Sandboxing.Engine)
-	for _, e := range det.Engines {
-		state, c := "Running · "+e.Version, theme.Text
-		switch {
-		case e.TooOld:
-			state, c = "✕ Too old · needs "+sandboxMinDesktop(), theme.Text
-		case !e.Running:
-			state, c = strings.ToUpper(e.Err[:1])+e.Err[1:], theme.TextDim
-		}
-		detail := strings.TrimPrefix(e.Endpoint, "unix://")
-		if e.Endpoint == chosen.Endpoint && e.Usable() {
-			detail = "used by bento · " + detail
-		}
-		out = append(out, row("docker:"+e.Name, core.SandboxDocker, e.Name, state, c, detail))
-	}
-	if det.Lima.Installed {
-		out = append(out, row("vm", core.SandboxVM, "Private VM", "Ready · Lima", theme.Text, "one VM per space with its own Docker, only the space's folders inside"))
-	} else {
-		out = append(out, row("vm", core.SandboxVM, "Private VM", "Needs Lima", theme.TextDim, "brew install lima: one VM per space with its own Docker"))
-	}
-	if det.AppleContainer.Installed {
-		out = append(out, row("apple-container", core.SandboxVM, "Apple container", "Not supported yet", theme.TextDim, "Docker can't run inside it"))
-	}
-	return out
-}
-
-func (u *SettingsView) sandboxImageRows(gtx layout.Context, s *sandboxSettings, section func(string) layout.FlexChild, dim func(string) layout.FlexChild) []layout.FlexChild {
-	if u.Sandbox() == nil {
-		return nil
-	}
-	if !s.diskAsked {
-		s.diskAsked = true
-		u.Sandbox().RefreshSandboxDisk()
-	}
-	if s.rebuild.Clicked(gtx) && !u.HeldInProposal() {
-		u.Sandbox().BuildSandboxImage()
-	}
-	if s.buildLog.Clicked(gtx) {
-		s.logOpen = !s.logOpen
-	}
-	if s.clean.Clicked(gtx) {
-		s.confirm = true
-	}
-	if s.cleanNo.Clicked(gtx) {
-		s.confirm = false
-	}
-	if s.cleanOK.Clicked(gtx) {
-		s.confirm = false
-		if !u.HeldInProposal() {
-			u.Sandbox().CleanSandbox()
-		}
-	}
-	st := u.Sandbox().SandboxDisk()
-	r := st.Report
-	line := func(label, text string, col color.NRGBA) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			l := u.Label(theme.FontUI, theme.TextSizeSmall, col, text)
-			l.MaxLines = 0
-			return u.Area(label, l.Layout)(gtx)
-		})
-	}
-	withLink := func(label, text string, col color.NRGBA, c *widget.Clickable, id, link string) layout.FlexChild {
-		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, col, text)
-					l.MaxLines = 0
-					return u.Area(label, l.Layout)(gtx)
-				}),
-				kit.Hspace(8),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if c == nil || st.Doing != "" {
-						return layout.Dimensions{}
-					}
-					return u.dimLink(gtx, c, id, link)
-				}),
-			)
-		})
-	}
-	out := []layout.FlexChild{section("bento's image")}
-	switch {
-	case strings.HasPrefix(st.Doing, "Building"):
-		out = append(out, withLink("sandbox-image", st.Doing+"…", theme.TextDim, &s.buildLog, "btn:sandbox-image-log", map[bool]string{false: "Show the log", true: "Hide the log"}[s.logOpen]))
-	case st.At.IsZero():
-		out = append(out, line("sandbox-image", "Looking at the engine…", theme.TextDim))
-	case r.Built:
-		text := fmt.Sprintf("%s · built %s · %s", firstTag(r.Image.Tags), resolvedAgo(r.Image.Created), bytesText(r.Image.Size))
-		out = append(out, withLink("sandbox-image", text, theme.TextDim, &s.rebuild, "btn:sandbox-image-build", "Rebuild"))
-	default:
-		out = append(out, withLink("sandbox-image", "Not built yet: the first sandboxed start builds it, or build it now.", theme.TextDim, &s.rebuild, "btn:sandbox-image-build", "Build now"))
-	}
-	if s.logOpen && st.Log != "" {
-		out = append(out, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			lines := strings.Split(st.Log, "\n")
-			if len(lines) > 12 {
-				lines = lines[len(lines)-12:]
-			}
-			l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, strings.Join(lines, "\n"))
-			l.MaxLines = 0
-			return l.Layout(gtx)
-		}))
-	}
-	out = append(out, dim("Built on this Mac from bento's own Dockerfile; it isn't pulled from a registry yet."))
-
-	out = append(out, section("Disk"))
-	if !st.At.IsZero() {
-		stopped := len(r.OldContainers)
-		out = append(out, line("sandbox-disk", fmt.Sprintf("Images: %d (%s) · volumes: %d (%s) · containers: %d, %d stopped",
-			len(r.Images), bytesText(r.Size(r.Images, nil)), len(r.Volumes), bytesText(r.Size(nil, r.Volumes)), len(r.Containers), stopped), theme.TextDim))
-		unused := r.Unused()
-		switch {
-		case unused == 0:
-			out = append(out, line("sandbox-unused", "Nothing unused.", theme.TextDim))
-		case s.confirm:
-			text := cleanUpQuestion(r)
-			out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, text).Layout),
-					kit.Hspace(8),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.confirmRow(gtx, &s.cleanNo, "btn:sandbox-clean-no", &s.cleanOK, "btn:sandbox-clean-ok", "Clean Up", true)
-					}),
-				)
-			}))
-		default:
-			text := "Unused: " + uiview.JoinAnd(unusedParts(r))
-			if size := r.Size(r.OldImages, r.OldVolumes); size > 0 {
-				text += " · " + bytesText(size)
-			}
-			out = append(out, withLink("sandbox-unused", text, theme.TextDim, &s.clean, "btn:sandbox-clean", "Clean Up…"))
-		}
-	}
-	if st.Doing == "Cleaning up" {
-		out = append(out, line("sandbox-cleaning", "Cleaning up…", theme.TextDim))
-	}
-	if st.Problem != "" {
-		out = append(out, line("sandbox-disk-problem", "✕ "+st.Problem, theme.Text))
-	}
-	return out
 }
 
 func firstTag(tags []string) string {
@@ -496,7 +304,7 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 	}
 	b.Group("spaces-list", "What each space has of its own", edit)
 	if len(u.State().Spaces) == 0 {
-		b.Row(LookRow{ID: "settings:spaces-none", Label: "No spaces yet", Line: "New Space… (⌘N) adds a repository."}, help)
+		b.Row(LookRow{ID: "settings:spaces-none", Label: "No spaces yet", Line: newSpaceLine(u.Hint(keymap.NewWorktree))}, help)
 		return
 	}
 	heads, widths := u.spacesColumns()
@@ -583,25 +391,27 @@ func (u *SettingsView) spacesRows(b *PageRows) {
 					}),
 				)
 			}
-			return c.Layout(gtx, kit.Labelled("settings-space-row:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
-				return layout.Background{}.Layout(gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						switch held := u.Held(c, "settings-space-row:"+sp.Name); {
-						case sp.ID == s.selected:
-							kit.FillRect(gtx, gtx.Constraints.Min, theme.Selected)
-						case held || c.Hovered():
-							kit.FillRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true))
-						}
-						return layout.Dimensions{Size: gtx.Constraints.Min}
-					},
-					func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Min.X = gtx.Constraints.Max.X
-						return layout.Inset{Left: lookRowPadX, Right: lookRowPadX, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return row(gtx, name, ws)
-						})
-					},
-				)
-			}))
+			return u.RingedRow(gtx, c, sp.ID == s.selected, func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, kit.Labelled("settings-space-row:"+sp.Name, func(gtx layout.Context) layout.Dimensions {
+					return layout.Background{}.Layout(gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							switch held := u.Held(c, "settings-space-row:"+sp.Name); {
+							case sp.ID == s.selected:
+								kit.FillRect(gtx, gtx.Constraints.Min, kit.ChosenFill(theme.Bg, true))
+							case held || c.Hovered():
+								kit.FillRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, true))
+							}
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Min.X = gtx.Constraints.Max.X
+							return layout.Inset{Left: lookRowPadX, Right: lookRowPadX, Top: 8, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return row(gtx, name, ws)
+							})
+						},
+					)
+				}))
+			})
 		})
 		b.found("settings-space-row:"+sp.Name, sp.Name+" Settings", sp.Path)
 	}
@@ -628,4 +438,15 @@ func unusedParts(r sandbox.DiskReport) []string {
 	add(len(r.OldContainers), "stopped container", "stopped containers")
 	add(len(r.OldTools)+len(r.OldEngineTools), "tool version no space uses", "tool versions no space uses")
 	return parts
+}
+
+func diskWaitLine(u *SettingsView, id string, st sandbox.DiskState) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WaitLine(gtx, id, st.Wait()) })
+}
+
+func newSpaceLine(key string) string {
+	if keymap.Current() == keymap.PC || key == "" {
+		return "New Space… adds a repository."
+	}
+	return "New Space… (" + key + ") adds a repository."
 }

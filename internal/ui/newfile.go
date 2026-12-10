@@ -329,7 +329,7 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.InputBox(gtx, theme.BorderLight, theme.Bg, u.Area("field:new", func(gtx layout.Context) layout.Dimensions {
+					return u.InputBox(gtx, theme.BorderLight, u.Area("field:new", func(gtx layout.Context) layout.Dimensions {
 						return u.Editor(&p.Query, "Kind, or a file name").Layout(gtx)
 					}))
 				})
@@ -349,7 +349,7 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 		if len(st.rows) == 0 {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 4, Bottom: 4}.Layout(gtx,
-					kit.LabelledBox("new:by-name", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "↩ creates a file with this name").Layout))
+					kit.LabelledBox("new:by-name", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("↩ creates a file with this name")).Layout))
 			}))
 		}
 		children = append(children,
@@ -357,7 +357,7 @@ func (u *UI) layoutNewList(gtx layout.Context) {
 			layout.Rigid(kit.Hline(theme.BorderLight)),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 6}.Layout(gtx,
-					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "type to filter · ↑↓ · ↩ next · Esc closes").Layout)
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, keymap.Spell("type to filter · ↑↓ · ↩ next · Esc closes")).Layout)
 			}),
 		)
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
@@ -443,13 +443,13 @@ func (u *UI) checkNew(st *newFileState, typed string) newCheck {
 	name := path.Base(p)
 	switch {
 	case req.IsDir && t.Dirs[p]:
-		c.open, c.err = true, name+" already exists · ↩ selects it"
+		c.open, c.err = true, name+keymap.Spell(" already exists · ↩ selects it")
 		return c
 	case req.IsDir && t.Files[p]:
 		c.err = name + " is a file"
 		return c
 	case !req.IsDir && t.Files[p]:
-		c.open, c.err = true, name+" already exists · ↩ opens it"
+		c.open, c.err = true, name+keymap.Spell(" already exists · ↩ opens it")
 		return c
 	case !req.IsDir && t.Dirs[p]:
 		c.err = name + " is a directory"
@@ -503,7 +503,7 @@ func (u *UI) commitNew(gtx layout.Context, st *newFileState, c newCheck) {
 		return
 	}
 	u.focusArea = uiview.AreaPane
-	u.refocus = true
+	u.askRefocus()
 }
 
 func (u *UI) layoutNewName(gtx layout.Context) {
@@ -613,7 +613,7 @@ func (u *UI) layoutNewName(gtx layout.Context) {
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+					return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(u.newIcon("new-name", icon)),
 							kit.Hspace(theme.PadSmall+2),

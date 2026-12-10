@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,10 +15,12 @@ import (
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+	"github.com/ThreeDotsLabs/bento/internal/ui/windowview"
 )
 
 const (
@@ -50,6 +53,13 @@ func (u *UI) ShownPings() []core.Ping {
 	return out
 }
 
+func (u *UI) pingsTop(gtx layout.Context) int {
+	if u.PingsUnder == 0 {
+		return u.PingsTop
+	}
+	return max(u.PingsTop, u.PingsUnder+gtx.Dp(pingGap)-gtx.Dp(pingEdge))
+}
+
 func (u *UI) LayoutPings(gtx layout.Context, top int) {
 	if u.popup.Kind == uiview.PopupHistory || u.Quiet {
 		return
@@ -75,7 +85,12 @@ func (u *UI) pingStack(gtx layout.Context, top int, shown []core.Ping, live bool
 	total := len(shown)
 	folded := 0
 	if len(shown) > pingsShown {
-		shown, folded = shown[:pingsShown], len(shown)-pingsShown
+		if at := slices.IndexFunc(shown, func(p core.Ping) bool { return u.balloonHeld(pingStopID(p.ID)) }); live && at >= pingsShown {
+			shown = append(slices.Clone(shown[:pingsShown-1]), shown[at])
+			folded = total - pingsShown
+		} else {
+			shown, folded = shown[:pingsShown], len(shown)-pingsShown
+		}
 	}
 	if live {
 		for _, p := range shown {
@@ -86,29 +101,45 @@ func (u *UI) pingStack(gtx layout.Context, top int, shown []core.Ping, live bool
 		}
 	}
 	size := gtx.Constraints.Max
-	w := min(gtx.Dp(pingWidth), size.X-2*gtx.Dp(pingEdge))
+	room := size.X - gtx.Dp(pingEdge) - gtx.Dp(windowview.CornerEdge)
+	w := min(gtx.Dp(pingWidth), room)
 	if w <= 0 {
 		return
 	}
-	x := size.X - w - gtx.Dp(pingEdge)
+	x := size.X - w - gtx.Dp(windowview.CornerEdge)
 	y := top + gtx.Dp(pingEdge)
 	cgtx := gtx
 	cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, size.Y)}
+	start := y
+	var head op.CallOp
+	headSize := image.Point{}
 	if total >= 2 {
-		st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+		if live {
+			u.BalloonStopBegin(gtx, "pings:head", balloonRankPingHead, time.Time{})
+		}
+		m := op.Record(gtx.Ops)
 		dims := u.pingHead(cgtx, total, live)
-		st.Pop()
+		head = m.Stop()
+		headSize = dims.Size
+		if live {
+			u.balloonKeys.headStop, u.balloonKeys.headLook = u.balloonKeys.cur, u.balloonKeys.look
+			u.balloonKeys.cur = balloonStop{}
+		}
 		y += dims.Size.Y + gtx.Dp(pingGap)
 	}
+	drawn := 0
 	for i, p := range shown {
 		alpha := u.pingAlpha(gtx, p)
 		if alpha <= 0 {
 			continue
 		}
-		w := min(gtx.Dp(u.pingWidthOf(p)), size.X-2*gtx.Dp(pingEdge))
-		x := size.X - w - gtx.Dp(pingEdge)
+		w := min(gtx.Dp(u.pingWidthOf(p)), room)
+		x := size.X - w - gtx.Dp(windowview.CornerEdge)
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Min: image.Pt(w, 0), Max: image.Pt(w, size.Y)}
+		if live {
+			u.BalloonStopBegin(gtx, pingStopID(p.ID), balloonRankPing+i, p.At)
+		}
 		m := op.Record(gtx.Ops)
 		fade := paint.PushOpacity(gtx.Ops, alpha)
 		dims := u.pingNotice(cgtx, p)
@@ -116,27 +147,56 @@ func (u *UI) pingStack(gtx layout.Context, top int, shown []core.Ping, live bool
 		call := m.Stop()
 		if u.PingsBottom > 0 && y+dims.Size.Y > u.PingsBottom-gtx.Dp(pingGap) {
 			folded += len(shown) - i
+			u.balloonKeys.cur = balloonStop{}
 			break
 		}
 		st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
 		call.Add(gtx.Ops)
+		if live {
+			u.BalloonStopEnd(gtx, dims.Size)
+		}
 		st.Pop()
 		y += dims.Size.Y + gtx.Dp(pingGap)
+		drawn++
 		if !live {
 			continue
 		}
 		u.pingsDrawn = append(u.pingsDrawn, p.ID)
 		b := u.pingButtons(p.ID)
-		if hovered := b.Open.Hovered(); hovered != b.Hovered && (!p.Until.IsZero() || p.Held) {
+		if hovered := b.Open.Hovered() || u.balloonHeld(pingStopID(p.ID)); hovered != b.Hovered && (!p.Until.IsZero() || p.Held) {
 			b.Hovered = hovered
 			u.sink.Push(core.HoverPing{ID: p.ID, Hover: hovered, At: gtx.Now})
 		}
 	}
-	if folded > 0 {
-		st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
-		u.pingMoreRow(cgtx, folded)
+	switch {
+	case total >= 2 && drawn > 0:
+		st := op.Offset(image.Pt(x, start)).Push(gtx.Ops)
+		head.Add(gtx.Ops)
+		if live {
+			u.balloonKeys.cur, u.balloonKeys.look = u.balloonKeys.headStop, u.balloonKeys.headLook
+			u.BalloonStopEnd(gtx, headSize)
+		}
 		st.Pop()
+	case total >= 2:
+		y = start
 	}
+	if folded == 0 {
+		return
+	}
+	m := op.Record(gtx.Ops)
+	dims := u.pingMoreRow(cgtx, folded)
+	more := m.Stop()
+	if u.PingsBottom > 0 && y+dims.Size.Y > u.PingsBottom-gtx.Dp(pingGap) {
+		return
+	}
+	st := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	more.Add(gtx.Ops)
+	if live {
+		u.BalloonStopBegin(gtx, "pings:more", balloonRankPingMore, time.Time{})
+		u.balloonWhole("more", "Open Notifications", u.pingMore.Click)
+		u.BalloonStopEnd(gtx, dims.Size)
+	}
+	st.Pop()
 }
 
 func (u *UI) TakeDrawnNotices() []core.ID {
@@ -219,10 +279,13 @@ func (u *UI) pingAlpha(gtx layout.Context, p core.Ping) float32 {
 }
 
 func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
+	b := u.pingButtons(p.ID)
+	u.balloonWhole("open", "Open", b.Open.Click)
+	u.balloonKeys.cur.dismiss = b.Close.Click
+	b.Keyed = u.BalloonLink
 	if p.Kind == core.PingShell && p.Shell != nil {
 		return u.shellNotice(gtx, p)
 	}
-	b := u.pingButtons(p.ID)
 	id := string(p.ID)
 	what := theme.TextDim
 	if p.Kind == core.PingInput || p.Kind == core.PingApproval {
@@ -244,7 +307,7 @@ func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.PrNoticeActions(gtx, b, id, send) }))
 		}
 		if p.Foot {
-			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.PrNoticeFoot(gtx, &b.Settings, id) }))
+			lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.PrNoticeFoot(gtx, b, id) }))
 		}
 	}
 	if p.Kind == core.PingMute {
@@ -253,28 +316,34 @@ func (u *UI) pingNotice(gtx layout.Context, p core.Ping) layout.Dimensions {
 	}
 	title := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, p.Title)
 	title.MaxLines = 1
-	return b.Open.Layout(gtx, kit.Labelled("ping:"+id, func(gtx layout.Context) layout.Dimensions {
-		return u.Surface(gtx, 8, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: 10, Bottom: 10, Left: 12, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				head := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pingIcon(gtx, p) }),
-						kit.Hspace(8),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(72), 0)
-							return title.Layout(gtx)
-						}),
-						kit.Hspace(6),
-						layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.TextButton(gtx, &b.Close, "ping-close:"+id, "×")
-						}),
-					)
-				})
-				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{head}, lines...)...)
-			})
+	content := func(gtx layout.Context) layout.Dimensions {
+		head := layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pingIcon(gtx, p) }),
+				kit.Hspace(8),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-gtx.Dp(72), 0)
+					return title.Layout(gtx)
+				}),
+				kit.Hspace(6),
+				layout.Flexed(1, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, beside).Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return u.TextButton(gtx, &b.Close, "ping-close:"+id, "×")
+				}),
+			)
 		})
-	}))
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, append([]layout.FlexChild{head}, lines...)...)
+	}
+	return layout.Stack{}.Layout(gtx,
+		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
+			return b.Open.Layout(gtx, kit.Labelled("ping:"+id, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			}))
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			return asksheet.ResultFrame(&u.Kit, gtx, content)
+		}),
+	)
 }
 
 func (u *UI) pingWhat(gtx layout.Context, p core.Ping, colour color.NRGBA) layout.Dimensions {
@@ -312,7 +381,9 @@ func (u *UI) muteNoticeLines(p core.Ping, b *shipview.PingButtons) []layout.Flex
 	}
 	link := func(c *widget.Clickable, label, text string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.LinkSized(gtx, c, label+":"+id, text, theme.TextSizeNote)
+			return b.Link(gtx, c, strings.TrimPrefix(label, "ping-"), text, func(gtx layout.Context) layout.Dimensions {
+				return u.LinkSized(gtx, c, label+":"+id, text, theme.TextSizeNote)
+			})
 		})
 	}
 	return append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -331,7 +402,7 @@ func (u *UI) pingIcon(gtx layout.Context, p core.Ping) layout.Dimensions {
 	case p.Kind == core.PingMute:
 		return kit.SmallIconColour(gtx, u.icons.Bell, 14, theme.TextDim)
 	case p.Concierge:
-		return kit.HatIcon(gtx, gtx.Dp(14), theme.Accent)
+		return kit.ConciergeMark(gtx, gtx.Dp(14), theme.Accent)
 	case p.Kind == core.PingUsage:
 		return uiview.FilledDot(gtx, theme.Batch, gtx.Dp(theme.Dot))
 	case p.Kind == core.PingTest:
@@ -341,13 +412,15 @@ func (u *UI) pingIcon(gtx layout.Context, p core.Ping) layout.Dimensions {
 }
 
 func (u *UI) pingMoreRow(gtx layout.Context, n int) layout.Dimensions {
-	return u.pingMore.Layout(gtx, kit.Labelled("pings:more", func(gtx layout.Context) layout.Dimensions {
+	return u.moreInNotifications(gtx, &u.pingMore, "pings:more", n)
+}
+
+func (u *UI) moreInNotifications(gtx layout.Context, c *widget.Clickable, id string, n int) layout.Dimensions {
+	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		h := gtx.Dp(26)
 		sz := image.Pt(gtx.Constraints.Min.X, h)
-		r := gtx.Dp(8)
-		held, over := u.Held(&u.pingMore, "pings:more"), u.pingMore.Hovered()
-		kit.FillRoundRect(gtx, sz, kit.StateFill(theme.Surface, theme.Hover, theme.Pressed, held, over), r)
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: sz}, r, 1, theme.BorderLight)
+		held, over := u.Held(c, id), c.Hovered()
+		kit.PlainFace(gtx, sz, over, held)
 		ink := theme.TextDim
 		if held || over {
 			ink = theme.Text
@@ -358,3 +431,5 @@ func (u *UI) pingMoreRow(gtx layout.Context, n int) layout.Dimensions {
 		return layout.Dimensions{Size: sz}
 	}))
 }
+
+func pingStopID(id core.ID) string { return "ping:" + string(id) }

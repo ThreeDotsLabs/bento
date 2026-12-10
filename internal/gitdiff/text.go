@@ -2,8 +2,9 @@ package gitdiff
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
@@ -25,7 +26,7 @@ func ShowFile(fsys files.FS, ctx context.Context, r git.Repo, dir, rev, path str
 func ShowBytes(fsys files.FS, ctx context.Context, r git.Repo, dir, rev, path string) (b []byte, missing bool, err error) {
 	if rev == "" {
 		b, err := fsys.ReadFile(filepath.Join(dir, path))
-		if os.IsNotExist(err) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return nil, true, nil
 		}
 		return b, false, err

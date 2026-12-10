@@ -210,7 +210,7 @@ func (a Adapter) Install(ctx context.Context, env server.Env, progress func(stri
 	cmd := InstallCommand(ctx, env, g.Go, dir)
 	tail, err := langkit.RunStreaming(cmd, progress)
 	if err != nil {
-		return server.Binary{}, fmt.Errorf("go install %s@%s: %w\n%s", Module, PinnedVersion, err, tail)
+		return server.Binary{}, &langkit.InstallFailed{Program: "go", Err: err, Output: tail}
 	}
 	bin, err := probe(ctx, env, filepath.Join(dir, "gopls"), g.Version)
 	if err != nil {

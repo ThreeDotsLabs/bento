@@ -8,6 +8,7 @@ import (
 	"log"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 )
 
@@ -95,6 +97,39 @@ func (a *App) countOf(now time.Time, cmd core.Command) func() {
 		return a.counting(func(u *reportpb.Usage) { u.Spaces.Renamed++ })
 	case core.CloseSpace:
 		return a.counting(func(u *reportpb.Usage) { u.Spaces.Closed++ })
+	case core.MoveAgent:
+		var begun func(*reportpb.Usage)
+		switch {
+		case !a.moveTakesATurn(c.PaneID):
+		case c.Now:
+			begun = func(u *reportpb.Usage) { u.RemoteEnvironments.MovesBegun.MoveNow++ }
+		default:
+			begun = func(u *reportpb.Usage) { u.RemoteEnvironments.MovesBegun.WhenTurnEnds++ }
+		}
+		return a.countingAll(begun, movesByIgnored(c.IgnoredPicked))
+	case core.MoveEmptyWorktree:
+		return a.countingAll(movesByIgnored(c.IgnoredPicked))
+	case core.MoveNow:
+		if a.moveWaitsForATurn(c.PaneID) {
+			return a.counting(func(u *reportpb.Usage) { u.RemoteEnvironments.MovesToldToGoNow++ })
+		}
+	case core.StopForMove:
+		if _, _, p, ok := a.State.Pane(c.PaneID); ok && p.MoveStop == nil {
+			return a.counting(func(u *reportpb.Usage) { u.RemoteEnvironments.StopAndMovePressed++ })
+		}
+	case core.CancelContinue, core.CancelWorktreeMove, core.CancelRemEnvStart:
+		if id, ok := a.cancelledMove(c); ok {
+			return func() {
+				if a.cancelsCounted[id] {
+					return
+				}
+				if a.cancelsCounted == nil {
+					a.cancelsCounted = map[core.ID]bool{}
+				}
+				a.cancelsCounted[id] = true
+				a.count(func(u *reportpb.Usage) { u.RemoteEnvironments.MovesCancelled++ })
+			}
+		}
 	case core.AgentInterrupted:
 		return a.counting(func(u *reportpb.Usage) { u.Agents.Interrupted++ })
 	case core.OpenAgentInfo:
@@ -168,6 +203,34 @@ func (a *App) counting(f func(*reportpb.Usage)) func() {
 	return func() { a.count(f) }
 }
 
+func (a *App) countingAll(fs ...func(*reportpb.Usage)) func() {
+	fs = slices.DeleteFunc(fs, func(f func(*reportpb.Usage)) bool { return f == nil })
+	if len(fs) == 0 {
+		return nil
+	}
+	return a.counting(func(u *reportpb.Usage) {
+		for _, f := range fs {
+			f(u)
+		}
+	})
+}
+
+func movesByIgnored(picked *core.IgnoredMode) func(*reportpb.Usage) {
+	if picked == nil {
+		return nil
+	}
+	return func(u *reportpb.Usage) {
+		switch *picked {
+		case core.IgnoredAll:
+			u.RemoteEnvironments.MovesByIgnoredFiles.All++
+		case core.IgnoredNone:
+			u.RemoteEnvironments.MovesByIgnoredFiles.None++
+		default:
+			u.RemoteEnvironments.MovesByIgnoredFiles.Choose++
+		}
+	}
+}
+
 func callerActor(caller core.ID) analytics.Actor {
 	switch {
 	case caller == "" || caller == core.CallerConcierge:
@@ -206,23 +269,55 @@ func (a *App) setSharing(on bool) {
 }
 
 func (a *App) AnalyticsSetup(ctx context.Context) *reportpb.Environment {
-	env := &reportpb.Environment{Setup: &reportpb.Setup{}, Tools: &reportpb.Tools{}}
-	env.ContainerEngines = runningEngines(a.sandboxEngines()(ctx))
-	var servers []*reportpb.LanguageServer
-	var own bool
-	err := a.onLoop(ctx, func() {
-		env.Setup = setupOf(a.State)
-		servers = a.languageServersLocked()
-		own = ownAgent(a.State.Settings.AgentTypes)
-	})
-	if err != nil {
-		return env
+	engines := runningEngines(a.sandboxEngines()(ctx))
+	var loop *reportpb.Environment
+	if err := a.onLoop(ctx, func() { loop = a.AnalyticsOnLoop() }); err != nil {
+		return &reportpb.Environment{Setup: &reportpb.Setup{}, Tools: &reportpb.Tools{}, ContainerEngines: engines}
 	}
-	env.Agents = a.agentPrograms(own)
-	env.Tools.LanguageServers = servers
+	programs := a.analyticsPrograms()
+	programs.ContainerEngines = engines
+	return JoinAnalyticsSetup(loop, programs)
+}
+
+func (a *App) AnalyticsOnLoop() *reportpb.Environment {
+	env := &reportpb.Environment{Setup: setupOf(a.State), Tools: &reportpb.Tools{}}
+	env.Setup.RemoteEnvironments, env.Setup.RemoteEnvironmentClasses = remEnvsOf(a.State.Settings.RemEnvs, runtime.NumCPU(), perf.TotalMemory())
+	env.Tools.LanguageServers = a.languageServersLocked()
+	if ownAgent(a.State.Settings.AgentTypes) {
+		env.Agents = []*reportpb.AgentProgram{{Agent: reportpb.Agent_AGENT_OTHER}}
+	}
+	return env
+}
+
+func (a *App) AnalyticsPrograms(ctx context.Context) *reportpb.Environment {
+	env := a.analyticsPrograms()
+	env.ContainerEngines = runningEngines(a.sandboxEngines()(ctx))
+	return env
+}
+
+func (a *App) analyticsPrograms() *reportpb.Environment {
+	env := &reportpb.Environment{Tools: &reportpb.Tools{}}
+	env.Agents = a.agentPrograms()
 	env.Tools.GithubCliInstalled = a.findProgram("gh") != ""
 	env.Tools.GitlabCliInstalled = a.findProgram("glab") != ""
 	env.Tools.Shell = shellOf(a.Files.Getenv("SHELL"))
+	return env
+}
+
+func JoinAnalyticsSetup(loop, programs *reportpb.Environment) *reportpb.Environment {
+	env := &reportpb.Environment{Setup: loop.GetSetup(), Tools: &reportpb.Tools{}}
+	if env.Setup == nil {
+		env.Setup = &reportpb.Setup{}
+	}
+	if programs != nil {
+		env.ContainerEngines = programs.ContainerEngines
+		env.Agents = programs.Agents
+		env.Tools.GithubCliInstalled = programs.GetTools().GetGithubCliInstalled()
+		env.Tools.GitlabCliInstalled = programs.GetTools().GetGitlabCliInstalled()
+		env.Tools.Shell = programs.GetTools().GetShell()
+	}
+	env.Agents = append(slices.Clone(env.Agents), loop.GetAgents()...)
+	env.Tools.LanguageServers = loop.GetTools().GetLanguageServers()
 	return env
 }
 
@@ -240,15 +335,12 @@ func setupOf(s *core.State) *reportpb.Setup {
 	return setup
 }
 
-func (a *App) agentPrograms(own bool) []*reportpb.AgentProgram {
+func (a *App) agentPrograms() []*reportpb.AgentProgram {
 	var out []*reportpb.AgentProgram
 	for _, p := range agentsOnPath {
 		if path := a.findProgram(string(p.kind)); path != "" {
 			out = append(out, &reportpb.AgentProgram{Agent: p.agent, Version: versionOf(a.programVersion(p.kind, path))})
 		}
-	}
-	if own {
-		out = append(out, &reportpb.AgentProgram{Agent: reportpb.Agent_AGENT_OTHER})
 	}
 	return out
 }

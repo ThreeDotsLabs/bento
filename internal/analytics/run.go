@@ -172,11 +172,15 @@ func (r *Recorder) due(now, lastDaily time.Time) (reportpb.Trigger, bool) {
 }
 
 func (r *Recorder) makeAndKeep(ctx context.Context, trigger reportpb.Trigger) {
+	r.makeAndKeepWith(ctx, trigger, r.environment)
+}
+
+func (r *Recorder) makeAndKeepWith(ctx context.Context, trigger reportpb.Trigger, env func(context.Context) *reportpb.Environment) {
 	rep := r.take(trigger)
 	if rep == nil {
 		return
 	}
-	r.addFacts(ctx, rep)
+	r.addFactsFrom(ctx, rep, env)
 	if err := r.keep(rep); err != nil {
 		r.Bug()
 	}
@@ -256,49 +260,83 @@ func (r *Recorder) flush(ctx context.Context) {
 	if now.Before(r.retryAt) {
 		return
 	}
-	s := r.store()
+	sent, later := sendQueue(ctx, r.store(), r.cfg.Send, now, r.sharingAs, r.Bug)
+	if sent > 0 {
+		r.wait = 0
+	}
+	if later {
+		r.wait = min(max(r.wait*2, firstWait), lastWait)
+		r.retryAt = now.Add(r.wait)
+	}
+}
+
+func sendQueue(ctx context.Context, s store, send Sender, now time.Time, sharingAs func(id []byte) bool, bug func()) (sent int, later bool) {
+	if err := s.requeueStale(now); err != nil {
+		bug()
+	}
 	names, err := s.queue()
 	if err != nil {
-		r.Bug()
-		return
+		bug()
+		return sent, false
 	}
 	for _, name := range names {
 		file := filepath.Join(queueDir, name)
 		if now.Sub(queuedAt(name)) > keepFor {
 			if err := s.remove(file); err != nil {
-				r.Bug()
+				bug()
 			}
+			continue
+		}
+		claimed, ok := s.claim(name, now)
+		if !ok {
 			continue
 		}
 		var rep reportpb.Report
-		if err := s.message(file, &rep); err != nil {
-			r.Bug()
-			if err := s.remove(file); err != nil {
-				return
+		if err := s.message(claimed, &rep); err != nil {
+			bug()
+			if err := s.remove(claimed); err != nil {
+				return sent, false
 			}
 			continue
 		}
-		if !r.sharingAs(rep.GetInstallId()) {
-			return
+		if !sharingAs(rep.GetInstallId()) {
+			_ = s.unclaim(claimed, name)
+			return sent, false
 		}
-		err := r.cfg.Send.Send(ctx, &rep)
+		err := send.Send(ctx, &rep)
 		if errors.Is(err, ErrTryLater) {
-			r.wait = min(max(r.wait*2, firstWait), lastWait)
-			r.retryAt = now.Add(r.wait)
-			return
+			if err := s.unclaim(claimed, name); err != nil {
+				bug()
+			}
+			return sent, true
 		}
 		if err != nil {
-			r.Bug()
+			bug()
 		}
-		if err := s.remove(file); err != nil {
-			r.Bug()
-			return
+		if err := s.remove(claimed); err != nil {
+			bug()
+			return sent, false
 		}
-		r.wait = 0
+		sent++
 	}
+	return sent, false
 }
 
-func (r *Recorder) Close(ctx context.Context) {
+func SendQueued(ctx context.Context, cfg Config) int {
+	cfg = cfg.withDefaults()
+	if cfg.Send == nil {
+		return 0
+	}
+	s := store{fs: cfg.Files, dir: cfg.Dir}
+	id, ok, err := s.read(idFile)
+	if err != nil || !ok || len(id) != 16 {
+		return 0
+	}
+	sent, _ := sendQueue(ctx, s, cfg.Send, cfg.Now(), func(of []byte) bool { return bytes.Equal(of, id) }, func() {})
+	return sent
+}
+
+func (r *Recorder) Close(ctx context.Context, env *reportpb.Environment) {
 	if r == nil || r.stop == nil {
 		return
 	}
@@ -308,6 +346,9 @@ func (r *Recorder) Close(ctx context.Context) {
 	case <-ctx.Done():
 		return
 	}
-	r.makeAndKeep(ctx, reportpb.Trigger_TRIGGER_QUIT)
-	r.flush(ctx)
+	r.makeAndKeepWith(ctx, reportpb.Trigger_TRIGGER_QUIT, func(context.Context) *reportpb.Environment { return env })
+}
+
+func (r *Recorder) Sends() bool {
+	return r != nil && r.cfg.Send != nil && r.Sharing()
 }

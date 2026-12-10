@@ -1,6 +1,7 @@
 package windowview
 
 import (
+	"strings"
 	"time"
 
 	"gioui.org/layout"
@@ -30,8 +31,11 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 				urg[uiview.SlotApplying] = uiview.SlotWaits
 			}
 		}
-		if ag.Status == core.Interrupted {
+		if uiview.Resumable(u.State(), ag) {
 			urg[uiview.SlotInterrupted] = uiview.SlotWaits
+			if _, put := u.State().ReminderOf(core.RemindInterrupted, ag.ID); put {
+				urg[uiview.SlotInterrupted] = uiview.SlotNote
+			}
 		}
 		if len(ag.Outbox) > 0 {
 			urg[uiview.SlotOutbox] = uiview.SlotWaits
@@ -47,9 +51,9 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 		} else if len(u.RowLacks(pane)) > 0 {
 			urg[uiview.SlotRestart] = uiview.SlotNote
 		}
-		if continueBarShown(pane) && !u.ContinueIsTheCards(pane) {
+		if continueBarShown(u.State(), pane) && !u.ContinueIsTheCards(pane) {
 			urg[uiview.SlotContinue] = uiview.SlotNote
-			if pane.ContinueNext.Starting {
+			if pane.ContinueNext != nil && pane.ContinueNext.Starting {
 				urg[uiview.SlotContinue] = uiview.SlotBlocks
 			}
 		}
@@ -78,9 +82,15 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 			}
 		}
 	}
+	if _, _, ok := u.State().PaneRolling(pane.ID); ok {
+		urg[uiview.SlotRolling] = uiview.SlotNote
+	}
 	s := &u.Term.State(pane.ID).Slot
 	s.Run = u.PaneRuns(pane)
 	urg[uiview.SlotSandbox], urg[uiview.SlotNetwork] = uiview.SandboxBars(pane, &s.Run)
+	if u.paneOnRemEnv(pane) && urg[uiview.SlotSandbox] == 0 && (pane.Kind != core.PaneShell || pane.RemEnvLinkDown) {
+		urg[uiview.SlotSandbox] = uiview.SlotQuiet
+	}
 	if urg[uiview.SlotNetwork] > 0 && uiview.BlockedTotal(pane) <= u.NetworkShut()[pane.ID] {
 		urg[uiview.SlotNetwork] = 0
 	}
@@ -145,8 +155,18 @@ func (u *WindowView) SlotViewOf(gtx layout.Context, pane core.Pane, ag core.Agen
 		return u.holdBar(pane, ag)
 	case uiview.SlotHoldAsk:
 		return u.holdAskView(pane, ag)
+	case uiview.SlotRolling:
+		return u.RollingBar(pane)
+	}
+	if u.paneOnRemEnv(pane) {
+		return u.RestingView(gtx, pane)
 	}
 	return u.SandboxBar(gtx, pane, &s.Run)
+}
+
+func (u *WindowView) paneOnRemEnv(pane core.Pane) bool {
+	_, wt, _, ok := u.State().Pane(pane.ID)
+	return ok && wt.RemEnv != ""
 }
 
 func (u *WindowView) managedMCPBar(pane core.Pane) uiview.SlotView {
@@ -175,9 +195,9 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 		return "Killed: out of memory at " + b.Detail
 	case uiview.SlotCommand:
 		b, _ := pane.BlockOf(core.BlockCommand)
-		return "Not found: " + b.Detail
+		return "Command not in the image: " + strings.Join(core.BlockDetails(b), ", ")
 	case uiview.SlotInterrupted:
-		return "Interrupted by the restart"
+		return "Interrupted" + ag.InterruptedBy()
 	case uiview.SlotOutbox:
 		one, many := core.OutboxNoun(ag.Outbox)
 		return kit.Plural(len(ag.Outbox), one+" waits", many+" wait")
@@ -219,12 +239,19 @@ func (u *WindowView) SlotTitle(pane core.Pane, ag core.Agent, s *uiview.PaneSlot
 		if next, ok := u.State().Account(pane.AccountNext); ok {
 			return "Moves to " + next.Name + " when its turn ends"
 		}
+	case uiview.SlotRolling:
+		return core.RollingMark[len("· "):]
 	case uiview.SlotHold:
 		a, _ := u.holdOf(ag)
 		return a.Bar.Title
 	case uiview.SlotHoldAsk:
 		a, _ := u.holdOf(ag)
 		return a.Head
+	}
+	if _, wt, _, ok := u.State().Pane(pane.ID); ok && wt.RemEnv != "" {
+		if h, ok := u.State().RemEnv(wt.RemEnv); ok {
+			return core.RemEnvAgentWords(h)
+		}
 	}
 	name, _, _ := uiview.SandboxName(pane, &s.Run)
 	return name

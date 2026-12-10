@@ -86,8 +86,13 @@ func (u *UI) SendBackOverTerminal(gtx layout.Context, pane core.ID, size image.P
 		}
 	}
 	event.Op(gtx.Ops, &u.review.SendBackTag)
-	kit.FillRoundRect(gtx, r.Size(), theme.Popup, gtx.Dp(8))
-	u.Strokes.Rrect(gtx, r, gtx.Dp(8), 1, theme.Accent)
+	rad := min(gtx.Dp(theme.RadiusWindow), min(r.Dx(), r.Dy())/2)
+	kit.FillRoundRect(gtx, r.Size(), theme.Popup, rad)
+	if c := &u.review.Composer; gtx.Focused(&c.Editor) || gtx.Focused(&c.Suggestion) {
+		u.Strokes.Band(gtx, r, rad, max(1, gtx.Dp(kit.RingWidth)), theme.Accent)
+	} else {
+		u.Strokes.Rrect(gtx, r, rad, 1, kit.SurfaceEdge())
+	}
 	call.Add(gtx.Ops)
 }
 

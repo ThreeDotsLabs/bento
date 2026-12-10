@@ -105,6 +105,11 @@ func diskText(v sandbox.VMInfo) string {
 	return " · its disk takes " + bytesText(v.DiskBytes)
 }
 
+func (u *SettingsView) stepper(gtx layout.Context, lessID, moreID, valueID, value string) layout.Dimensions {
+	w := &u.Settings.Win.Sp
+	return u.stepperBox(gtx, w.Click(lessID), w.Click(moreID), lessID, moreID, u.Area(valueID, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, value).Layout))
+}
+
 func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimensions {
 	v := &f.vm
 	if !v.asked && u.Sandbox() != nil {
@@ -169,6 +174,12 @@ func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimens
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if info.Busy == "" {
+						return layout.Dimensions{}
+					}
+					return u.LoadLine(gtx, "vm-busy-wait", vmBusyLoad(info))
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if info.Problem == "" {
 						return layout.Dimensions{}
 					}
@@ -217,132 +228,17 @@ func (u *SettingsView) vmPanel(gtx layout.Context, f *SandboxForm) layout.Dimens
 	})(gtx)
 }
 
-func (u *SettingsView) vmsCard(gtx layout.Context, v *SandboxesView) layout.Dimensions {
-	if u.Sandbox() == nil {
-		return layout.Dimensions{}
+func vmBusyLoad(vm sandbox.VMInfo) kit.Load {
+	load := kit.Load{What: "Lima is at work on the VM", Op: "vm/other", Since: vm.BusySince}
+	switch vm.Busy {
+	case "Stopping…":
+		load.What, load.Op = "Lima is giving the VM's free disk back and stopping it", "vm/stop"
+	case "Cleaning up…":
+		load.What, load.Op = "Lima is freeing the VM's disk", "vm/clean-up"
+	case "Stopping the VM to grow its disk…":
+		load.What, load.Op = "Lima is stopping the VM to grow its disk", "vm/stop"
+	case "Deleting…":
+		load.What, load.Op = "Lima is deleting the VM", "vm/delete"
 	}
-	if !v.vmsAsked {
-		v.vmsAsked = true
-		u.Sandbox().RefreshVMs()
-	}
-	vms, _ := u.Sandbox().SandboxVMs()
-	if ok, _, _ := u.TypeState(core.SandboxVM); !ok && len(vms) == 0 {
-		return layout.Dimensions{}
-	}
-	if len(v.vmStop) < len(vms) {
-		v.vmStop = make([]widget.Clickable, len(vms))
-		v.vmDelete = make([]widget.Clickable, len(vms))
-		v.vmClean = make([]widget.Clickable, len(vms))
-	}
-	for i, vm := range vms {
-		if v.vmStop[i].Clicked(gtx) {
-			u.stopVM(vm.SpaceID)
-		}
-		if v.vmDelete[i].Clicked(gtx) {
-			v.deleting = vm.SpaceID
-		}
-		if v.vmClean[i].Clicked(gtx) {
-			v.cleaning = vm.SpaceID
-			u.Sandbox().RefreshVMDisk(vm.SpaceID)
-		}
-	}
-	if v.cleanOK.Clicked(gtx) && v.cleaning != "" && !u.HeldInProposal() {
-		u.Sandbox().CleanVM(v.cleaning, "")
-		v.cleaning = ""
-	}
-	if v.cleanNo.Clicked(gtx) {
-		v.cleaning = ""
-	}
-	if v.deleteOK.Clicked(gtx) && v.deleting != "" && !u.HeldInProposal() {
-		u.Sandbox().DeleteVM(v.deleting)
-		v.deleting = ""
-	}
-	if v.deleteNo.Clicked(gtx) {
-		v.deleting = ""
-	}
-	spaceName := func(id core.ID, fallback string) string {
-		if sp, ok := u.State().Space(id); ok {
-			return sp.Name
-		}
-		return fallback
-	}
-	return layout.Inset{Bottom: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.SbCard(gtx, "sandboxes-card:vms", "Private VMs", nil, func(gtx layout.Context) layout.Dimensions {
-			var rows []layout.FlexChild
-			if len(vms) == 0 {
-				rows = append(rows, u.Para("vms-none", theme.TextDim, "No VM yet: a space set to Private VM makes one at its first start."))
-			}
-			for i, vm := range vms {
-				name := spaceName(vm.SpaceID, vm.Name)
-				rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, kit.LabelledBox("vm-row:"+name, func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(180), gtx.Dp(180)
-								return u.Label(theme.FontUI, theme.TextSize, theme.Text, name).Layout(gtx)
-							}),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-								if !vm.Running() || vm.Used <= 0 || vm.FillSize <= 0 {
-									return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, vmStateText(vm, true)).Layout(gtx)
-								}
-								return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-									layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Running").Layout),
-									kit.Hspace(10),
-									layout.Rigid(u.diskMeter("vm-fill:"+name, vm.Used, vm.FillSize, 160)),
-								)
-							}),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-								switch {
-								case vm.Busy != "":
-									return u.Area("vm-busy:"+name, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, vm.Busy).Layout)(gtx)
-								case vm.Running():
-									return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return u.Button(gtx, &v.vmClean[i], "btn:vm-clean:"+name, "Clean Up…", false)
-										}),
-										kit.Hspace(6),
-										layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-											return u.Button(gtx, &v.vmStop[i], "btn:vm-stop:"+name, "Stop", false)
-										}),
-									)
-								}
-								return u.Button(gtx, &v.vmDelete[i], "btn:vm-delete:"+name, "Delete…", false)
-							}),
-						)
-					}))
-				}))
-				if vm.Problem != "" {
-					rows = append(rows, u.Para("vm-problem:"+name, SbRed(), vm.Problem))
-				}
-				if v.cleaning == vm.SpaceID {
-					d, read := u.Sandbox().VMDisk(vm.SpaceID)
-					rows = append(rows, kit.Vspace(6), layout.Rigid(u.cleanupConfirm("vm-card-clean", d, read, &v.cleanOK, &v.cleanNo)), kit.Vspace(6))
-				}
-			}
-			if v.deleting != "" {
-				var disk int64
-				for _, vm := range vms {
-					if vm.SpaceID == v.deleting {
-						disk = vm.DiskBytes
-					}
-				}
-				text := "Delete " + spaceName(v.deleting, "this space") + "'s VM"
-				if disk > 0 {
-					text += " and the " + bytesText(disk) + " its disk takes"
-				}
-				text += "? Its next start makes it again, in about a minute."
-				rows = append(rows, kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, u.Area("vm-delete-ask", u.Label(theme.FontUI, theme.TextSizeSmall, uiview.SbAmber(), text).Layout)),
-						kit.Hspace(8),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.confirmRow(gtx, &v.deleteNo, "btn:vm-delete-no", &v.deleteOK, "btn:vm-delete-ok", "Delete", true)
-						}),
-					)
-				}))
-			}
-			rows = append(rows, kit.Vspace(4), u.Para("", theme.TextDim, "A VM stops by itself once its space has had no sandboxed tab for a while; stopping gives its memory back, deleting frees its disk."))
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
-		})
-	})
+	return load
 }

@@ -36,6 +36,7 @@ func (a *applier) applyUsageTab(cmd Command) error {
 	if _, ok := cmd.(OpenUsageTab); !ok {
 		return ErrUnknownCommand
 	}
+	a.lookAtLimits()
 	if sp, wt, t := a.s.usageTabAnywhere(); t != nil {
 		a.setSelection(sp.ID, wt.ID, t.ID)
 		return nil
@@ -44,18 +45,19 @@ func (a *applier) applyUsageTab(cmd Command) error {
 	if wt == nil {
 		return ValidationError{"no worktree is open: the Usage tab opens in one"}
 	}
-	a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: UsageTabTitle}, PaneUsage, "", "")
+	a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: UsageTabTitle}, PaneUsage, "", "")
 	return nil
 }
 
 type usagePlace struct{ oneTab }
 
 func (usagePlace) open(a *applier, sp *Space, wt *Worktree, p NavPlace) error {
+	a.lookAtLimits()
 	if osp, owt, t := a.s.usageTabAnywhere(); t != nil {
 		a.setSelection(osp.ID, owt.ID, t.ID)
 		return nil
 	}
-	a.insertTab(wt, Tab{ID: a.freeTabID(p.TabID), Title: UsageTabTitle}, PaneUsage, "", "", "", -1, nil)
+	a.insertTab(a.s.homeOf(wt), Tab{ID: a.freeTabID(p.TabID), Title: UsageTabTitle}, PaneUsage, "", "", "", -1, nil)
 	a.setSelection(sp.ID, wt.ID, usageTabOf(wt).ID)
 	return nil
 }

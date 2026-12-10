@@ -121,7 +121,7 @@ var table = map[Option]map[core.SandboxType]Cell{
 	},
 	OptCaches: {
 		core.SandboxNone:   na("tools use your Mac's own caches"),
-		core.SandboxMac:    works("per-space folders; your Mac's caches never writable"),
+		core.SandboxMac:    works("per-space or shared folders; your Mac's own read-only, or writable after a confirmation; no copy step"),
 		core.SandboxDocker: works("per-space volumes"),
 		core.SandboxVM:     works("inside the VM, shared by the space's agents"),
 	},
@@ -141,7 +141,7 @@ var table = map[Option]map[core.SandboxType]Cell{
 		core.SandboxNone:   na("the agent uses your Docker, as you"),
 		core.SandboxMac:    na("the socket is your whole Mac; Docker through bento comes later"),
 		core.SandboxDocker: works("none, or your Docker's socket after a confirmation"),
-		core.SandboxVM:     safe("its own Docker; the socket is fine there"),
+		core.SandboxVM:     safe("its own Docker, apart from the Mac's"),
 	},
 	OptTools: {
 		core.SandboxNone:   na("tokens are readable on your Mac, so agents reach all spaces"),
@@ -152,8 +152,8 @@ var table = map[Option]map[core.SandboxType]Cell{
 	OptPorts: {
 		core.SandboxNone:   na("servers listen on your Mac directly"),
 		core.SandboxMac:    na("servers listen on your Mac directly"),
-		core.SandboxDocker: works("mapped to free ports on 127.0.0.1, links on the tab"),
-		core.SandboxVM:     works("mapped to free ports on 127.0.0.1, as in Docker"),
+		core.SandboxDocker: works("forwarded to the same number on this Mac's localhost when they listen"),
+		core.SandboxVM:     works("forwarded to the same number on this Mac's localhost, as in Docker"),
 	},
 	OptLimits: {
 		core.SandboxNone:   na("no boundary to apply them to"),

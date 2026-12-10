@@ -163,7 +163,11 @@ func (t Tool) candidates(s Spec, listed []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("no %s matches %s", t.Title, s.Text)
+		e := NoVersionError{Tool: t.Title, Spec: s.Text}
+		if len(rel) > 0 {
+			e.Newest = rel[0]
+		}
+		return nil, e
 	}
 	return out, nil
 }

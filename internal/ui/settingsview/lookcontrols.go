@@ -22,19 +22,19 @@ import (
 )
 
 func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) layout.Dimensions {
-	return b.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
+	w, h := gtx.Dp(30), gtx.Dp(18)
+	lineH := max(gtx.Dp(LookLine), h)
+	top := (lineH - h) / 2
+	r := image.Rect(0, top, w, top+h)
+	dims := b.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		semantic.SelectedOp(b.Value).Add(gtx.Ops)
-		w, h := gtx.Dp(30), gtx.Dp(18)
-		lineH := max(gtx.Dp(LookLine), h)
-		top := (lineH - h) / 2
-		track := theme.BorderLight
+		track := SwitchOffTrack()
 		if b.Value {
 			track = theme.Accent
 		}
 		if !gtx.Enabled() {
 			track = theme.Mix(track, theme.Well, 0.5)
 		}
-		r := image.Rect(0, top, w, top+h)
 		kit.FillRoundRectAt(gtx, r, track, h/2)
 		pad := gtx.Dp(2)
 		k := h - 2*pad
@@ -52,7 +52,13 @@ func (u *SettingsView) Switch(gtx layout.Context, id string, b *widget.Bool) lay
 		kit.FillEllipse(gtx, image.Rect(x, top+pad, x+k, top+pad+k), knob)
 		return layout.Dimensions{Size: image.Pt(w, lineH), Baseline: top + h - pad}
 	}))
+	if gtx.Source.Focused(b) {
+		u.Ring(gtx, b, r, h/2)
+	}
+	return dims
 }
+
+func SwitchOffTrack() color.NRGBA { return theme.Mix(theme.Popup, theme.Text, 0.2) }
 
 var switchKnobOn = color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
 
@@ -73,7 +79,7 @@ func (u *SettingsView) switchOf(gtx layout.Context, id string, on bool, set func
 	return u.Switch(gtx, id, b)
 }
 
-func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []string, on int, pick func(i int)) layout.Dimensions {
+func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []string, on int, arrows kit.Arrows, pick func(i int)) layout.Dimensions {
 	w := &u.Settings.Win.Sp
 	segs := w.segs(id, len(words))
 	for i := range segs {
@@ -83,7 +89,7 @@ func (u *SettingsView) LookTrack(gtx layout.Context, id string, ids, words []str
 		}
 	}
 	labels := w.segLabels(id, ids)
-	return u.LevelTrack(gtx, segs, nil, labels, words, on, "", nil)
+	return u.LevelTrack(gtx, segs, nil, labels, words, on, arrows, "", nil)
 }
 
 func (w *spaceWidgets) segs(id string, n int) []widget.Clickable {
@@ -139,6 +145,7 @@ func (w *spaceWidgets) Menu(id string) *menus.Menu {
 
 func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items func() []menus.MenuItem) layout.Dimensions {
 	m := u.Settings.Win.Sp.Menu(id)
+	m.Corner = lookFieldRadius
 	enabled := gtx.Enabled()
 	button := func(gtx layout.Context) layout.Dimensions {
 		w := kit.LabelledBox(id+":more", func(gtx layout.Context) layout.Dimensions {
@@ -146,7 +153,9 @@ func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items 
 			if !enabled {
 				ink = theme.TextFaint
 			}
-			return u.lookField(gtx, theme.BorderLight, func(gtx layout.Context) layout.Dimensions {
+			hover := u.Settings.Win.Sp.Hover(id)
+			over := enabled && hover.Update(gtx.Source)
+			dims := u.lookFieldIn(gtx, theme.BorderLight, over, enabled && m.Area.Active(), func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(u.Label(theme.FontUI, theme.TextSize, ink, value).Layout),
 					kit.Hspace(8),
@@ -155,6 +164,12 @@ func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items 
 					}),
 				)
 			})
+			pass := pointer.PassOp{}.Push(gtx.Ops)
+			area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+			hover.Add(gtx.Ops)
+			area.Pop()
+			pass.Pop()
+			return dims
 		})
 		if state != "" {
 			w = kit.LabelledBox(id+":is:"+state, w)
@@ -169,14 +184,19 @@ func (u *SettingsView) PopUp(gtx layout.Context, id, value, state string, items 
 	})
 }
 
+const lookFieldRadius unit.Dp = 6
+
 func (u *SettingsView) lookField(gtx layout.Context, border kit.Colour, content layout.Widget) layout.Dimensions {
+	return u.lookFieldIn(gtx, border, false, false, content)
+}
+
+func (u *SettingsView) lookFieldIn(gtx layout.Context, border kit.Colour, over, held bool, content layout.Widget) layout.Dimensions {
 	h := gtx.Dp(LookLine)
 	gtx.Constraints.Min = image.Point{}
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(6)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, r)
+			kit.PopFace(gtx, gtx.Constraints.Min, over, held)
+			u.ControlEdge(gtx, gtx.Constraints.Min, kit.ControlCorner(gtx, gtx.Constraints.Min.Y), border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
@@ -189,7 +209,11 @@ func (u *SettingsView) lookField(gtx layout.Context, border kit.Colour, content 
 }
 
 func (u *SettingsView) widePopUpFace(gtx layout.Context, border kit.Colour, words string) layout.Dimensions {
-	return u.lookField(gtx, border, func(gtx layout.Context) layout.Dimensions {
+	return u.widePopUpFaceIn(gtx, border, words, false, false)
+}
+
+func (u *SettingsView) widePopUpFaceIn(gtx layout.Context, border kit.Colour, words string, over, held bool) layout.Dimensions {
+	return u.lookFieldIn(gtx, border, over, held, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Flexed(1, u.Label(theme.FontUI, theme.TextSize, theme.Text, words).Layout),
 			kit.Hspace(8),
@@ -222,21 +246,9 @@ func (u *SettingsView) Stepper(gtx layout.Context, id string, ed *widget.Editor,
 	if plus.Clicked(gtx) {
 		set(cur() + step)
 	}
-	field := func(gtx layout.Context) layout.Dimensions {
-		return u.Area(id, func(gtx layout.Context) layout.Dimensions {
-			e := u.Editor(ed, placeholder)
-			e.TextSize = theme.TextSize
-			e.Font = theme.FontUI
-			e.Color = theme.Text
-			e.HintColor = theme.TextFaint
-			ed.Alignment = text.Middle
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(8)
-			return e.Layout(gtx)
-		})(gtx)
-	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.stepperBox(gtx, minus, plus, id+":minus", id+":plus", field)
+			return u.stepperBox(gtx, minus, plus, id+":minus", id+":plus", u.stepperField(id, ed, placeholder))
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if unitWords == "" {
@@ -247,27 +259,41 @@ func (u *SettingsView) Stepper(gtx layout.Context, id string, ed *widget.Editor,
 	)
 }
 
+func (u *SettingsView) stepperField(id string, ed *widget.Editor, placeholder string) layout.Widget {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		e := u.Editor(ed, placeholder)
+		e.TextSize = theme.TextSize
+		e.Font = theme.FontUI
+		e.Color = theme.Text
+		e.HintColor = theme.TextFaint
+		ed.Alignment = text.Middle
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(8)
+		return e.Layout(gtx)
+	})
+}
+
 const stepValueW unit.Dp = 52
 
 func (u *SettingsView) stepperBox(gtx layout.Context, less, more *widget.Clickable, lessID, moreID string, value layout.Widget) layout.Dimensions {
-	h, vw, r := gtx.Dp(LookLine), gtx.Dp(stepValueW), gtx.Dp(6)
+	h, vw := gtx.Dp(LookLine), gtx.Dp(stepValueW)
+	r := kit.ControlCorner(gtx, h)
 	size := image.Pt(2*h+vw, h)
-	kit.FillRoundRect(gtx, size, theme.Bg, r)
+	kit.WellFace(gtx, size)
 	btn := func(c *widget.Clickable, id string, glyph *widget.Icon, x int, left bool) {
 		st := op.Offset(image.Pt(x, 0)).Push(gtx.Ops)
 		defer st.Pop()
 		g := gtx
 		g.Constraints = layout.Exact(image.Pt(h, h))
-		u.Ringed(g, c, r, func(gtx layout.Context) layout.Dimensions {
+		u.RingedInside(g, c, r, func(gtx layout.Context) layout.Dimensions {
 			return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-				if c.Hovered() || u.Held(c, id) {
+				if held := u.Held(c, id); c.Hovered() || held {
 					rr := clip.RRect{Rect: image.Rectangle{Max: image.Pt(h, h)}}
 					if left {
 						rr.NW, rr.SW = r, r
 					} else {
 						rr.NE, rr.SE = r, r
 					}
-					paint.FillShape(gtx.Ops, theme.Hover, rr.Op(gtx.Ops))
+					paint.FillShape(gtx.Ops, kit.PartOver(gtx, held), rr.Op(gtx.Ops))
 				}
 				return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return kit.SmallIconColour(gtx, glyph, 14, theme.TextDim)
@@ -285,7 +311,6 @@ func (u *SettingsView) stepperBox(gtx layout.Context, less, more *widget.Clickab
 	hair := max(gtx.Dp(1), 1)
 	kit.FillRectAt(gtx, image.Rect(h, 0, h+hair, h), theme.BorderLight)
 	kit.FillRectAt(gtx, image.Rect(h+vw-hair, 0, h+vw, h), theme.BorderLight)
-	u.StrokeRoundRect(gtx, size, theme.BorderLight, r)
 	return layout.Dimensions{Size: size}
 }
 
@@ -332,7 +357,7 @@ func (u *SettingsView) enumTrack(id string, e *widget.Enum, ids, words []string)
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, id, ids, words, on, func(i int) { e.Value = ids[i] })
+		return u.LookTrack(gtx, id, ids, words, on, kit.ArrowChooses, func(i int) { e.Value = ids[i] })
 	}
 }
 
@@ -379,9 +404,7 @@ func (u *SettingsView) lookEditor(gtx layout.Context, id string, ed *widget.Edit
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(6)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Bg, r)
-			u.StrokeRoundRect(gtx, gtx.Constraints.Min, border, r)
+			u.FieldFace(gtx, gtx.Constraints.Min, border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {

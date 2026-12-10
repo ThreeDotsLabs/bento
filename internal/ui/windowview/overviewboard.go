@@ -3,6 +3,7 @@ package windowview
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"slices"
 	"strconv"
@@ -43,7 +44,6 @@ const (
 	ovMinRows             = 10
 	ovZoomStep            = 10
 	ovDoubleClick         = 400 * time.Millisecond
-	ovSilent              = 5 * time.Minute
 )
 
 const OverviewTermRow = float32(ovTermRow)
@@ -93,10 +93,7 @@ type OvBoard struct {
 	stackOf                    core.ID
 	drag                       ovTileDrag
 	pinchRest                  float64
-	moves                      map[core.ID]*ovTileMove
-	stepAt                     time.Time
 	built                      int
-	cellsWere                  int
 	drawnAt                    uint64
 	away                       bool
 	sizeWords, sizeIn, sizeOut string
@@ -287,47 +284,6 @@ func (b *OvBoard) fitWord(u *WindowView, gtx layout.Context, name string, face f
 	return fit
 }
 
-type ovTileMove struct {
-	x, y, w, h OvSpring
-	moving     bool
-	seen       int
-}
-
-func (b *OvBoard) move(u *WindowView, s *OvShown, shift bool, dt time.Duration, now time.Time) {
-	if b.moves == nil {
-		b.moves = map[core.ID]*ovTileMove{}
-	}
-	m, ok := b.moves[s.It.PaneID]
-	still := u.ReduceMotion() || uiview.StillFrames || b.away
-	arrives := !ok || m.seen != b.built-1 && m.seen != b.built
-	if !ok {
-		m = &ovTileMove{}
-		b.moves[s.It.PaneID] = m
-	}
-	m.seen = b.built
-	r := s.Rect
-	at := func(r image.Rectangle) {
-		m.x, m.y = OvSpring{X: float64(r.Min.X)}, OvSpring{X: float64(r.Min.Y)}
-		m.w, m.h = OvSpring{X: float64(r.Dx())}, OvSpring{X: float64(r.Dy())}
-	}
-	switch {
-	case arrives || still || !shift && !m.moving:
-		at(r)
-		m.moving = false
-		return
-	}
-	x := m.x.Step(float64(r.Min.X), dt, OvStepFor)
-	y := m.y.Step(float64(r.Min.Y), dt, OvStepFor)
-	w := m.w.Step(float64(r.Dx()), dt, OvStepFor)
-	h := m.h.Step(float64(r.Dy()), dt, OvStepFor)
-	m.moving = x || y || w || h
-	if m.moving {
-		u.WakeAt(now)
-	}
-	s.Rect.Min = image.Pt(int(math.Round(m.x.X)), int(math.Round(m.y.X)))
-	s.Rect.Max = s.Rect.Min.Add(image.Pt(int(math.Round(m.w.X)), int(math.Round(m.h.X))))
-}
-
 type ovTileW struct {
 	headB                          *OvBoard
 	headS                          *OvShown
@@ -396,19 +352,11 @@ func (b *OvBoard) tileW(id core.ID) *ovTileW {
 	return w
 }
 
-func (b *OvBoard) tiles() int {
-	n := 0
-	for i := range b.Shown {
-		if !b.Shown[i].Gap {
-			n++
-		}
-	}
-	return n
-}
+func (b *OvBoard) tiles() int { return len(b.Shown) }
 
 func (b *OvBoard) Find(id core.ID) (int, bool) {
 	for i := range b.Shown {
-		if b.Shown[i].It.PaneID == id && !b.Shown[i].Gap {
+		if b.Shown[i].It.PaneID == id {
 			return i, true
 		}
 	}
@@ -658,7 +606,7 @@ func weights(sizes []int) []int {
 
 func (b *OvBoard) tileAt(p image.Point) (int, bool) {
 	for i := range b.Cells {
-		if s := &b.Shown[i]; !s.Gap && p.In(s.Rect) {
+		if s := &b.Shown[i]; p.In(s.Rect) {
 			return i, true
 		}
 	}
@@ -715,8 +663,6 @@ func (b *OvBoard) build(u *WindowView, gtx layout.Context, v *OverviewView, size
 	cell := func(id core.ID) {
 		s := OvShown{It: OvItem{PaneID: id}}
 		if !u.OvResolve(&s) {
-			s.Gap = true
-			b.Shown = append(b.Shown, s)
 			return
 		}
 		if !o.ShowsSpace(s.Space.ID) || shell(&s) {
@@ -776,15 +722,9 @@ func (b *OvBoard) build(u *WindowView, gtx layout.Context, v *OverviewView, size
 			b.place(u, gtx)
 		}
 	}
-	b.cellsWere = b.Cells
 }
 
 func (b *OvBoard) prune(u *WindowView) {
-	for id, m := range b.moves {
-		if m.seen < b.built-1 {
-			delete(b.moves, id)
-		}
-	}
 	for id, w := range b.w {
 		if _, _, _, ok := u.State().Pane(id); ok || w.menu.Area.Active() {
 			continue
@@ -917,11 +857,6 @@ func (b *OvBoard) place(u *WindowView, gtx layout.Context) {
 	if name := shapeName(b.perRow); name != b.Shape {
 		b.Shape = name
 	}
-	dt := gtx.Now.Sub(b.stepAt)
-	b.stepAt = gtx.Now
-	if dt > ovFrameCap || dt < 0 {
-		dt = ovFrameCap
-	}
 	rows := len(b.perRow)
 	split := room
 	if b.capped {
@@ -929,7 +864,6 @@ func (b *OvBoard) place(u *WindowView, gtx layout.Context) {
 	}
 	b.cappedR = split
 	b.splitGrid(u, split, gap, minW, minH)
-	shift := !b.away && b.Cells != b.cellsWere
 	b.gutters = b.gutters[:0]
 	y, at := room.Min.Y, 0
 	for r, k := range b.perRow {
@@ -939,9 +873,6 @@ func (b *OvBoard) place(u *WindowView, gtx layout.Context) {
 			s := &b.Shown[at]
 			s.row = r
 			s.Rect = image.Rect(x, y, x+ws[c], y+b.rowHs[r])
-			if !s.Gap {
-				b.move(u, s, shift, dt, gtx.Now)
-			}
 			if c < k-1 && r == 0 {
 				bottom := b.columnBottom(room.Min.Y, gap, c+1)
 				b.gutters = append(b.gutters, ovGutter{key: ovGutterKey{"cols", c}, rect: image.Rect(x+ws[c], y, x+ws[c]+gap, bottom)})
@@ -1117,7 +1048,7 @@ func (b *OvBoard) settleSelection(u *WindowView, filtering bool) {
 			return
 		}
 		for i := range b.Shown {
-			if s := &b.Shown[i]; !s.Gap && !s.unmatched() {
+			if s := &b.Shown[i]; !s.unmatched() {
 				b.SelectTile(u, s.It.PaneID)
 				return
 			}
@@ -1127,11 +1058,8 @@ func (b *OvBoard) settleSelection(u *WindowView, filtering bool) {
 	if _, ok := b.Find(sel); ok {
 		return
 	}
-	for i := range b.Shown {
-		if s := &b.Shown[i]; !s.Gap {
-			b.settleOn(u, s.It.PaneID)
-			return
-		}
+	if len(b.Shown) > 0 {
+		b.settleOn(u, b.Shown[0].It.PaneID)
 	}
 }
 
@@ -1269,7 +1197,7 @@ func (b *OvBoard) nearestInRow(row, x int) (int, bool) {
 	best, dist := -1, 0
 	for i := range b.Cells {
 		s := &b.Shown[i]
-		if s.row != row || s.Gap || s.unmatched() {
+		if s.row != row || s.unmatched() {
 			continue
 		}
 		if d := absInt((s.Rect.Min.X+s.Rect.Max.X)/2 - x); best < 0 || d < dist {
@@ -1285,7 +1213,7 @@ func (b *OvBoard) step(u *WindowView, d int) bool {
 		at = -d
 	}
 	for i := at + d; i >= 0 && i < len(b.Shown); i += d {
-		if s := &b.Shown[i]; !s.Gap && !s.unmatched() {
+		if s := &b.Shown[i]; !s.unmatched() {
 			b.SelectTile(u, s.It.PaneID)
 			return true
 		}
@@ -1317,7 +1245,7 @@ func (b *OvBoard) across(u *WindowView, d int) bool {
 	}
 	s := &b.Shown[at]
 	for i := at + d; i >= 0 && i < b.Cells && b.Shown[i].row == s.row; i += d {
-		if o := &b.Shown[i]; !o.Gap && !o.unmatched() {
+		if o := &b.Shown[i]; !o.unmatched() {
 			b.SelectTile(u, o.It.PaneID)
 			return true
 		}
@@ -1385,10 +1313,10 @@ func (b *OvBoard) hints(u *WindowView, v *OverviewView, out []ovHint) []ovHint {
 	if len(u.State().Agents) == 0 && len(b.Shown) == 0 {
 		return append(out,
 			ovHint{keys: keyWord(u.Hint(keymap.NewTab)), Does: "New agent", Id: "new", strong: true, run: func() { u.OpenOverviewNewTab() }},
-			ovHint{keys: "esc", Does: "Close Overview", Id: "close", run: u.CloseOverview})
+			ovHint{keys: "Esc", Does: "Close Overview", Id: "close", run: u.CloseOverview})
 	}
 	if b.onStack(u) {
-		out = append(out, ovHint{keys: "return", Does: "Pick up the cards", Id: "pick-up", strong: true, run: func() { v.stack.pickUp(u, v) }})
+		out = append(out, ovHint{keys: returnKey(), Does: "Pick up the cards", Id: "pick-up", strong: true, run: func() { v.stack.pickUp(u, v) }})
 	}
 	move, find := "arrows", "type"
 	if u.VimOn() {
@@ -1398,7 +1326,7 @@ func (b *OvBoard) hints(u *WindowView, v *OverviewView, out []ovHint) []ovHint {
 		ovHint{keys: move, Does: "Move", Id: "move"},
 		ovHint{keys: "space", Does: "Quick look", Id: "look", run: func() { v.Look.toggle(u, v, u.State().Overview.Selected) }})
 	if _, ok := b.selectedTile(u); ok {
-		out = append(out, ovHint{keys: "return", Does: "Open", Id: "open", run: func() { b.openSelected(u, v) }})
+		out = append(out, ovHint{keys: returnKey(), Does: "Open", Id: "open", run: func() { b.openSelected(u, v) }})
 	}
 	out = append(out,
 		ovHint{keys: find, Does: "Find", Id: "find", run: func() { u.OverviewFilter().Show() }},
@@ -1547,7 +1475,7 @@ func (b *OvBoard) empty(u *WindowView, gtx layout.Context) {
 
 func (b *OvBoard) hiddenWords() string {
 	if b.hiddenN != len(b.hidden) || b.hiddenText == "" {
-		b.hiddenN, b.hiddenText = len(b.hidden), fmt.Sprintf("%d hidden ▾", len(b.hidden))
+		b.hiddenN, b.hiddenText = len(b.hidden), fmt.Sprintf("%d hidden", len(b.hidden))
 	}
 	return b.hiddenText
 }
@@ -1555,7 +1483,7 @@ func (b *OvBoard) hiddenWords() string {
 func (b *OvBoard) hiddenMenuOf(u *WindowView, gtx layout.Context) layout.Dimensions {
 	b.hiddenMenu.Area.Activation = pointer.ButtonPrimary
 	return b.hiddenMenu.LayoutLazy(u.MenusOf(), gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.QuietControl(gtx, &b.hiddenBtn, "overview-hidden", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, b.hiddenWords()).Layout)
+		return u.barPopUp(gtx, &b.hiddenBtn, &b.hiddenMenu, "overview-hidden", b.hiddenWords())
 	}, func() []menus.MenuItem {
 		var items []menus.MenuItem
 		for _, id := range b.hidden {
@@ -1571,18 +1499,13 @@ func (b *OvBoard) hiddenMenuOf(u *WindowView, gtx layout.Context) layout.Dimensi
 
 func (b *OvBoard) tile(u *WindowView, gtx layout.Context, v *OverviewView, s *OvShown) {
 	r := s.Rect
-	rad := gtx.Dp(ovTileR)
-	if s.Gap {
-		u.Strokes.Rrect(gtx, r, rad, float32(gtx.Dp(1)), theme.BorderLight)
-		return
-	}
 	id := s.It.PaneID
 	w := b.tileW(id)
 	cpu := s.Agent != nil && w.row.cpuMark.Click.Clicked(gtx)
 	if cpu {
 		u.ShowCPUUse(string(id))
 	}
-	resumed := s.Agent != nil && uiview.Resumable(*s.Agent) && w.row.Resume.Clicked(gtx)
+	resumed := s.Agent != nil && uiview.Resumable(u.State(), *s.Agent) && w.row.Resume.Clicked(gtx)
 	if resumed {
 		u.Sink().Push(core.ResumeInterrupted{AgentID: s.Agent.ID})
 	}
@@ -1635,7 +1558,7 @@ func (b *OvBoard) ring(u *WindowView, gtx layout.Context, s *OvShown, size image
 		if u.FocusArea() != uiview.AreaOverview {
 			ink = theme.TextFaint
 		}
-		u.Strokes.Rrect(gtx, full.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(theme.Bg, ink, 0.28))
+		u.Strokes.Rrect(gtx, full.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(OvGround(), ink, 0.28))
 		u.Strokes.Rrect(gtx, full.Inset(-1), rad+1, float32(gtx.Dp(2)), ink)
 		kit.LabelledBox("overview-selected:"+string(s.It.PaneID), menus.Nothing)(gtx)
 	case s.It.PaneID == b.panelHover && !u.OverviewInside():
@@ -1662,13 +1585,9 @@ func (b *OvBoard) flashRing(u *WindowView, gtx layout.Context, s *OvShown, size 
 		b.flash = ""
 		return
 	}
-	u.WakeAt(gtx.Now)
+	u.WakeAt(b.flashFrom.Add(ovFlashFor))
 	rad := gtx.Dp(ovTileR)
-	a := 1 - float32(t)/float32(ovFlashFor)
-	func() {
-		defer paint.PushOpacity(gtx.Ops, a).Pop()
-		u.Strokes.Rrect(gtx, image.Rectangle{Max: size}.Inset(-1), rad+1, float32(gtx.Dp(2)), theme.Accent)
-	}()
+	u.Strokes.Rrect(gtx, image.Rectangle{Max: size}.Inset(-1), rad+1, float32(gtx.Dp(2)), theme.Accent)
 	kit.LabelledBox("overview-flash:"+string(s.It.PaneID), menus.Nothing)(gtx)
 }
 
@@ -1677,7 +1596,7 @@ func (b *OvBoard) fullTile(u *WindowView, gtx layout.Context, v *OverviewView, s
 	rad := gtx.Dp(ovTileR)
 	headH := gtx.Dp(ovTileHead)
 	sc := theme.TerminalOf(u.TerminalModeNow())
-	headFill := theme.Surface
+	headFill := ovHeadFill()
 	if OvHeadAsks(u, s) {
 		headFill = theme.BlockedTint
 	}
@@ -1735,18 +1654,16 @@ func (b *OvBoard) agentLinesOn(u *WindowView, s *OvShown, st *RowState) agentLin
 	}
 	branch := ""
 	if s.wt != nil {
-		branch = uiview.AgentBranch(*s.wt)
+		branch = s.wt.DisplayName()
 	}
 	sp := s.Space
 	if sp == nil {
 		sp = &core.Space{}
 	}
-	a := agentLinesOf{r: agentRow{Agent: s.Agent, Space: sp, branch: branch, marks: s.marks}, st: st, space: space, said: freshSaid(u.State(), s.Agent)}
+	a := agentLinesOf{r: agentRow{Agent: s.Agent, Space: sp, branch: branch, marks: &s.marks}, st: st, space: space, said: freshSaid(u.State(), s.Agent)}
 	if u.State().Settings.UsagePrefs().Shares {
 		a.share = u.State().WeeklyShare(core.UsageByAgent, s.Agent.ID, u.Now()).Percent
-		a.shareCol = a.share >= core.UsageShareNotable
 	}
-	a.shareCol = a.shareCol || u.agentLimitAccount(s.Agent) != ""
 	return a
 }
 
@@ -1909,9 +1826,7 @@ func (b *OvBoard) headRow(u *WindowView, gtx layout.Context, h ovHeadRow) layout
 		signs.limitAccount = u.agentLimitAccount(s.Agent)
 		if u.State().Settings.UsagePrefs().Shares {
 			signs.share = u.State().WeeklyShare(core.UsageByAgent, s.Agent.ID, u.Now()).Percent
-			signs.shareCol = signs.share >= core.UsageShareNotable
 		}
-		signs.shareCol = signs.shareCol || signs.limitAccount != ""
 		signsCall, signsDims = measure(func(gtx layout.Context) layout.Dimensions { return u.agentSigns(gtx, signs) })
 		room -= signsDims.Size.X
 	}
@@ -2047,7 +1962,7 @@ func (b *OvBoard) dot(u *WindowView, gtx layout.Context, s *OvShown) layout.Dime
 		return u.Dot(gtx, core.Idle, true)
 	}
 	shown := u.State().AgentStatus(s.Agent)
-	return u.PulsedDot(gtx, shown, false, uiview.PulseOf{Agent: s.Agent.ID})
+	return u.PulsedDot(gtx, shown, u.State().RowFaint(s.Agent), uiview.PulseOf{Agent: s.Agent.ID})
 }
 
 func digitBox(u *WindowView, gtx layout.Context, id core.ID, side unit.Dp) layout.Dimensions {
@@ -2063,9 +1978,10 @@ func digitBox(u *WindowView, gtx layout.Context, id core.ID, side unit.Dp) layou
 			fill, ink = theme.Accent, theme.TextOnAccent
 			u.WakeAt(d.Moved.Add(core.DigitMarked))
 		}
-		kit.FillRoundRectAt(gtx, image.Rectangle{Max: image.Pt(px, px)}, fill, gtx.Dp(4))
 		if !marked {
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: image.Pt(px, px)}, gtx.Dp(4), 1, theme.BorderLight)
+			kit.KeyFace(gtx, image.Pt(px, px))
+		} else {
+			kit.FillRoundRectAt(gtx, image.Rectangle{Max: image.Pt(px, px)}, fill, gtx.Dp(4))
 		}
 		gtx.Constraints = layout.Exact(image.Pt(px, px))
 		id := "digit:" + string(id) + ":" + strconv.Itoa(d.Digit)
@@ -2098,6 +2014,16 @@ func tileWord(u *WindowView, s *OvShown, now time.Time) (string, kit.Colour) {
 		}
 		return "", theme.TextDim
 	}
+	if f, ok := u.State().NotReached(s.Agent); ok {
+		return core.ReachHover(f, *s.Agent), theme.TextDim
+	}
+	if f, ok := u.State().StoppedWith(s.Agent); ok && f.Down() {
+		ink := theme.TextDim
+		if s.Agent.Status == core.Interrupted {
+			ink = theme.StatusColor(core.Interrupted)
+		}
+		return core.EngineHover(f), ink
+	}
 	switch t.Kind {
 	case core.TurnAsk:
 		word := t.Verdict
@@ -2119,8 +2045,14 @@ func tileWord(u *WindowView, s *OvShown, now time.Time) (string, kit.Colour) {
 		}
 		return "finished", theme.StatusColor(core.Done)
 	}
+	if s.pane != nil && s.pane.StopLeft != nil {
+		return StopLeftWord(*s.pane), theme.TextDim
+	}
 	if s.Agent.Status == core.Working {
 		return "working", theme.TextDim
+	}
+	if why := neverRanWord(s.pane); why != "" {
+		return why, theme.TextDim
 	}
 	return "idle" + age(s.Agent.OrderAt()), theme.TextDim
 }
@@ -2140,9 +2072,12 @@ func (b *OvBoard) nowLine(u *WindowView, s *OvShown, now time.Time) (string, kit
 	}
 	ag := s.Agent
 	t := s.It.Turn
+	if f, ok := u.State().NotReached(ag); ok {
+		return core.ReachHover(f, *ag), theme.TextDim
+	}
 	switch {
 	case t.Kind == core.TurnAsk && (t.For == core.WaitCard || t.For == core.WaitPR || t.For == core.WaitSignIn || t.For == core.WaitRead):
-		if w, _ := u.tileCardWords(s); w != "" {
+		if w, _ := u.tileCardWords(s, now); w != "" {
 			return w, theme.Mix(theme.Text, theme.StatusColor(core.Blocked), 0.6)
 		}
 		fallthrough
@@ -2166,8 +2101,8 @@ func (b *OvBoard) nowLine(u *WindowView, s *OvShown, now time.Time) (string, kit
 		return s.Scan, theme.TextDim
 	case ag.Status == core.Working && u.PreparingOf(ag) != "":
 		return uiview.UpperFirst(u.PreparingOf(ag)), theme.TextDim
-	case ag.Status == core.Working && silentSince(ag, now):
-		return "No new output for 5 min", theme.StatusColor(core.Working)
+	case u.State().MayBeDone(ag):
+		return MayBeDoneWord, theme.StatusColor(core.Working)
 	case ag.Status == core.Working && !ag.API.None():
 		return ag.API.Words(now), theme.TextDim
 	case ag.Status == core.Working && ag.Activity != "":
@@ -2176,14 +2111,6 @@ func (b *OvBoard) nowLine(u *WindowView, s *OvShown, now time.Time) (string, kit
 		return "Working", theme.TextDim
 	}
 	return ag.LeftLine, theme.TextDim
-}
-
-func silentSince(ag *core.Agent, now time.Time) bool {
-	last := ag.TurnAt
-	if ag.ActivityAt.After(last) {
-		last = ag.ActivityAt
-	}
-	return !last.IsZero() && now.Sub(last) >= ovSilent
 }
 
 func (b *OvBoard) miniature(u *WindowView, gtx layout.Context, s *OvShown) {
@@ -2238,7 +2165,7 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 	}
 	s := &b.Shown[i]
 	items := []menus.MenuItem{
-		{Id: "overview-open", Label: "Open", Hint: "return", Action: func() { v.Open(u, id) }},
+		{Id: "overview-open", Label: "Open", Hint: returnKey(), Action: func() { v.Open(u, id) }},
 		{Id: "overview-look", Label: "Quick Look", Hint: "space", Action: func() { v.Look.toggle(u, v, id) }},
 		{Id: "overview-open-tab", Label: "Open Its Tab", Hint: u.Hint(keymap.OverviewOpenTab), Of: keymap.OverviewOpenTab, Action: func() { v.openTab(u, id) }},
 		menus.Separator(),
@@ -2251,7 +2178,7 @@ func (b *OvBoard) tileMenu(u *WindowView, v *OverviewView, id core.ID) []menus.M
 			v.showSpace(u, sp.ID, "Show Only "+sp.Name)
 		}})
 	}
-	items = append(items, menus.MenuItem{Id: "overview-cpu-use", Label: "Show CPU Use", Action: func() { u.ShowCPUUse(string(id)) }})
+	items = append(items, menus.MenuItem{Id: "overview-cpu-use", Label: "Show CPU Use", Of: keymap.ShowCPUUse, Local: true, Action: func() { u.ShowCPUUse(string(id)) }})
 	if s.Agent == nil {
 		return append(items,
 			menus.Separator(),
@@ -2327,7 +2254,7 @@ func (b *OvBoard) drop(u *WindowView, v *OverviewView) {
 	mid := image.Pt((s.Rect.Min.X+s.Rect.Max.X)/2+int(off.X), (s.Rect.Min.Y+s.Rect.Max.Y)/2+int(off.Y))
 	to := -1
 	for i := range b.Cells {
-		if o := &b.Shown[i]; i != from && !o.Gap && mid.In(o.Rect) {
+		if o := &b.Shown[i]; i != from && mid.In(o.Rect) {
 			to = i
 		}
 	}
@@ -2394,4 +2321,14 @@ func absInt(n int) int {
 		return -n
 	}
 	return n
+}
+
+const PopupChevron = "pop-up-chevron"
+
+func OvGround() color.NRGBA {
+	return theme.Surface
+}
+
+func ovHeadFill() color.NRGBA {
+	return theme.Popup
 }

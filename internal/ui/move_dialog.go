@@ -9,12 +9,14 @@ import (
 	"strconv"
 	"strings"
 
+	"gioui.org/io/key"
 	"gioui.org/layout"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
@@ -49,6 +51,8 @@ type moveForm struct {
 	picks    map[core.ID]*widget.Clickable
 	choose   bool
 	hot      string
+	treeKeys int
+	cursor   string
 }
 
 type mcRowState struct {
@@ -366,8 +370,16 @@ func (u *UI) moveLeft(gtx layout.Context, d *dialogState, wt core.Worktree, file
 					return u.moveEmpty(gtx, "move:empty", "No uncommitted changes")
 				}
 				rows := f.buildRows(files)
-				return u.MaterialList(gtx, &f.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
-					return u.moveRowLayout(gtx, f, rows[i])
+				u.moveTreeKeys(gtx, f, rows)
+				rows = f.buildRows(files)
+				cur := f.cursorIn(rows)
+				keyed := gtx.Source.Focused(&f.treeKeys)
+				return kit.AreaWith(gtx, &f.treeKeys, "move-tree", func(gtx layout.Context) layout.Dimensions {
+					return u.MaterialList(gtx, &f.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+						return u.KeyedRow(gtx, keyed && i == cur, 0, func(gtx layout.Context) layout.Dimensions {
+							return u.moveRowLayout(gtx, f, rows[i], !keyed || i == cur)
+						})
+					})
 				})
 			})
 		}),
@@ -418,6 +430,71 @@ func (u *UI) moveNewForm(gtx layout.Context, d *dialogState, wt core.Worktree) l
 	)
 }
 
+func (f *moveForm) cursorIn(rows []mcRow) int {
+	for _, id := range []string{f.cursor, "file:" + f.selected} {
+		for i, r := range rows {
+			if r.id == id {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (u *UI) moveTreeKeys(gtx layout.Context, f *moveForm, rows []mcRow) {
+	tag := &f.treeKeys
+	for {
+		ev, ok := gtx.Event(
+			key.FocusFilter{Target: tag},
+			key.Filter{Focus: tag, Name: key.NameUpArrow},
+			key.Filter{Focus: tag, Name: key.NameDownArrow},
+			key.Filter{Focus: tag, Name: key.NameLeftArrow},
+			key.Filter{Focus: tag, Name: key.NameRightArrow},
+			key.Filter{Focus: tag, Name: key.NameSpace},
+		)
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press || len(rows) == 0 {
+			continue
+		}
+		at := f.cursorIn(rows)
+		r := rows[at]
+		switch e.Name {
+		case key.NameUpArrow, key.NameDownArrow:
+			to := at + 1
+			if e.Name == key.NameUpArrow {
+				to = at - 1
+			}
+			if to < 0 || to >= len(rows) {
+				continue
+			}
+			r = rows[to]
+			f.cursor = r.id
+			if !r.dir {
+				f.selected = r.files[0].Path
+			}
+			switch p := f.list.Position; {
+			case to < p.First:
+				f.list.ScrollTo(to)
+			case p.Count > 1 && to >= p.First+p.Count-1:
+				f.list.ScrollTo(to - p.Count + 2)
+			}
+		case key.NameSpace:
+			all, _ := f.tickOf(r.files)
+			f.setTicked(r.files, !all)
+		case key.NameLeftArrow, key.NameRightArrow:
+			if r.dir {
+				f.folded[r.id] = e.Name == key.NameLeftArrow
+				f.cursor = r.id
+				return
+			}
+		}
+		f.cursor = r.id
+	}
+}
+
 func (u *UI) moveSummary(gtx layout.Context, f *moveForm, wt core.Worktree, files []gitdiff.File) layout.Dimensions {
 	ticked := f.ticked(files)
 	added, deleted := 0, 0
@@ -449,7 +526,7 @@ func (u *UI) moveEmpty(gtx layout.Context, id, text string) layout.Dimensions {
 	return layout.Center.Layout(gtx, kit.LabelledBox(id, u.Label(theme.FontUI, theme.TextSize, theme.TextDim, text).Layout))
 }
 
-func (u *UI) moveRowLayout(gtx layout.Context, f *moveForm, r mcRow) layout.Dimensions {
+func (u *UI) moveRowLayout(gtx layout.Context, f *moveForm, r mcRow, lit bool) layout.Dimensions {
 	st, ok := f.rows[r.id]
 	if !ok {
 		st = &mcRowState{}
@@ -470,7 +547,7 @@ func (u *UI) moveRowLayout(gtx layout.Context, f *moveForm, r mcRow) layout.Dime
 	if f.choose {
 		selected = r.id == f.hot
 	}
-	return u.TreeRowQuiet(gtx, &st.click, "move:"+r.id, selected, false, u.focusArea, kit.Colour{}, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+	return u.TreeRowQuietAt(kit.InOverlay(gtx), &st.click, "move:"+r.id, selected, false, lit, kit.Colour{}, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
 		indent := theme.PadSmall + unit.Dp(r.depth)*theme.Indent
 		return layout.Inset{Left: indent, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			children := []layout.FlexChild{
@@ -661,7 +738,7 @@ func (u *UI) MoveFilesItem(id string, wt core.Worktree, paths []string) menus.Me
 }
 
 func (u *UI) moveMenuItem(wt core.Worktree) menus.MenuItem {
-	item := menus.MenuItem{Id: "move-changes", Label: "Move Changes to New Worktree…", Action: func() { u.openMoveChanges(wt, nil) }}
+	item := menus.MenuItem{Id: "move-changes", Label: "Move Changes to New Worktree…", Of: keymap.MoveChanges, Local: true, Action: func() { u.openMoveChanges(wt, nil) }}
 	if _, running := u.state.RunningMove(wt.ID); running {
 		item.Disabled, item.Hint = true, "moving"
 		return item

@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"gioui.org/layout"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/search/fuzzy"
@@ -25,6 +24,27 @@ func (u *WindowView) AgentTitle(ag *core.Agent) string { return u.State().RowTit
 
 type agentMarks struct {
 	space, branch, title []int
+}
+
+func (m *agentMarks) Space() []int {
+	if m == nil {
+		return nil
+	}
+	return m.space
+}
+
+func (m *agentMarks) Branch() []int {
+	if m == nil {
+		return nil
+	}
+	return m.branch
+}
+
+func (m *agentMarks) Title() []int {
+	if m == nil {
+		return nil
+	}
+	return m.title
 }
 
 type agentMatcher struct {
@@ -98,10 +118,10 @@ func (u *WindowView) filterAgentRows(rows []agentRow) []agentRow {
 		if !ok {
 			continue
 		}
-		r.marks = marks
+		r.marks = &marks
 		if header >= 0 {
 			h := rows[header]
-			h.marks.space = marks.space
+			h.marks = &agentMarks{space: marks.space}
 			out = append(out, h)
 			header = -1
 		}
@@ -127,7 +147,7 @@ func (v *AgentsView) filterUpdate(u *WindowView, gtx layout.Context) {
 	if !v.search.Clicked(gtx) {
 		return
 	}
-	u.CountAction(keymap.FilterAgents, analytics.Click)
+	u.ShareClick(keymap.FilterAgents)
 	if f := u.AgentsFilter(); f.Open {
 		f.Close()
 	} else {
@@ -138,10 +158,11 @@ func (v *AgentsView) filterUpdate(u *WindowView, gtx layout.Context) {
 
 func (v *AgentsView) toolbar(u *WindowView, gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.foldAllButtons(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return v.sortButton(u, gtx) }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, "agents:filter", "", keymap.FilterAgents, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, &v.search, "agents:filter", u.Icons().Search, u.AgentsFilter().Open, 24)
+			return u.ButtonTip(gtx, "agents:filter", "", &v.search, keymap.FilterAgents, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &v.search.Clickable, "agents:filter", u.Icons().Search, u.AgentsFilter().Open, 24)
 			})
 		}),
 	)

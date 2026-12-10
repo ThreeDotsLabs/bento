@@ -94,6 +94,12 @@ package notify
 //		bentoNotificationPosted((char *)identifier.UTF8String, err == nil ? NULL : (char *)err.localizedDescription.UTF8String);
 //	}];
 //}
+//static void bentoNotificationsWithdraw(const char *ident) {
+//	NSArray<NSString *> *ids = @[[NSString stringWithUTF8String:ident]];
+//	UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+//	[center removePendingNotificationRequestsWithIdentifiers:ids];
+//	[center removeDeliveredNotificationsWithIdentifiers:ids];
+//}
 import "C"
 
 import (
@@ -103,6 +109,7 @@ import (
 	"unsafe"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
 const (
@@ -125,7 +132,7 @@ var native struct {
 
 type NativeToaster struct{ fallback Toaster }
 
-func NewNativeToaster(fallback Toaster, onClick func(id string), log *Log) (*NativeToaster, bool) {
+func NewNativeToaster(_ files.FS, fallback Toaster, onClick func(id string), log *Log) (*NativeToaster, bool) {
 	native.onClick.Store(&onClick)
 	native.log.Store(log)
 	native.once.Do(func() { native.started = C.bentoNotificationsStart() == 1 })
@@ -164,6 +171,18 @@ func (n *NativeToaster) Toast(t Toast) error {
 	}()
 	C.bentoNotificationsPost(cs[0], cs[1], cs[2], cs[3], cs[4], cs[5])
 	return nil
+}
+
+func (n *NativeToaster) Replaces() bool { return native.auth.Load() != authFailed }
+
+func (n *NativeToaster) Withdraw(id string) {
+	if native.auth.Load() == authFailed {
+		return
+	}
+	c := C.CString(id)
+	defer C.free(unsafe.Pointer(c))
+	C.bentoNotificationsWithdraw(c)
+	native.log.Load().Record(Entry{At: time.Now(), Event: "toast", Key: id, Result: "withdrawn"})
 }
 
 func (n *NativeToaster) Permission() Permission {

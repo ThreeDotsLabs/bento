@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -44,32 +45,96 @@ const (
 )
 
 type Gateway struct {
-	URL    string `json:"url,omitempty"`
-	Opus   string `json:"opus,omitempty"`
-	Sonnet string `json:"sonnet,omitempty"`
-	Haiku  string `json:"haiku,omitempty"`
-	Model  string `json:"model,omitempty"`
+	URL     string         `json:"url,omitempty"`
+	Fable   string         `json:"fable,omitempty"`
+	Opus    string         `json:"opus,omitempty"`
+	Sonnet  string         `json:"sonnet,omitempty"`
+	Haiku   string         `json:"haiku,omitempty"`
+	Model   string         `json:"model,omitempty"`
+	Models  []GatewayPick  `json:"models,omitempty"`
+	Windows map[string]int `json:"windows,omitempty"`
+}
+
+func (g Gateway) Equal(o Gateway) bool {
+	return g.URL == o.URL && g.Fable == o.Fable && g.Opus == o.Opus && g.Sonnet == o.Sonnet && g.Haiku == o.Haiku &&
+		g.Model == o.Model && slices.Equal(g.Models, o.Models) && maps.Equal(g.Windows, o.Windows)
+}
+
+type GatewayPick struct {
+	ID      string `json:"id"`
+	Context int    `json:"context,omitempty"`
+}
+
+type GatewaySlot struct {
+	Name  string
+	Var   string
+	Model string
+}
+
+func (g Gateway) ClaudeSlots() []GatewaySlot {
+	return []GatewaySlot{
+		{"Fable", "ANTHROPIC_DEFAULT_FABLE_MODEL", g.Fable},
+		{"Opus", "ANTHROPIC_DEFAULT_OPUS_MODEL", g.Opus},
+		{"Sonnet", "ANTHROPIC_DEFAULT_SONNET_MODEL", g.Sonnet},
+		{"Haiku", "ANTHROPIC_DEFAULT_HAIKU_MODEL", g.Haiku},
+	}
+}
+
+func (g Gateway) ClaudeEnv() []string {
+	var env []string
+	for _, s := range g.ClaudeSlots() {
+		if s.Model != "" {
+			env = append(env, s.Var+"="+s.Model)
+		}
+	}
+	return env
+}
+
+func (g Gateway) ContextOf(id string) int {
+	for _, m := range g.Models {
+		if m.ID == id && m.Context > 0 {
+			return m.Context
+		}
+	}
+	return g.Windows[id]
+}
+
+func (g Gateway) Named(model string) string {
+	for _, s := range g.ClaudeSlots() {
+		if strings.EqualFold(model, s.Name) && s.Model != "" {
+			return s.Model
+		}
+	}
+	return model
 }
 
 type Account struct {
-	ID          ID             `json:"id"`
-	Name        string         `json:"name"`
-	Agent       AgentKind      `json:"agent,omitempty"`
-	Kind        AccountKind    `json:"kind,omitempty"`
-	Way         AccountWay     `json:"way,omitempty"`
-	Value       string         `json:"value,omitempty"`
-	Sources     []SecretSource `json:"sources,omitempty"`
-	Keep        int            `json:"keep,omitempty"`
-	Handover    Handover       `json:"handover,omitempty"`
-	KeyVar      string         `json:"keyVar,omitempty"`
-	Gets        []KeyValue     `json:"gets,omitempty"`
-	Gateway     Gateway        `json:"gateway,omitzero"`
-	SpaceID     ID             `json:"spaceId,omitempty"`
-	Mine        bool           `json:"mine,omitempty"`
-	OverTeam    bool           `json:"overTeam,omitempty"`
-	TeamChanged bool           `json:"teamChanged,omitempty"`
-	FromSecret  string         `json:"fromSecret,omitempty"`
-	OwnSignIn   bool           `json:"ownSignIn,omitempty"`
+	ID            ID                 `json:"id"`
+	Name          string             `json:"name"`
+	Agent         AgentKind          `json:"agent,omitempty"`
+	Kind          AccountKind        `json:"kind,omitempty"`
+	Way           AccountWay         `json:"way,omitempty"`
+	Value         string             `json:"value,omitempty"`
+	Sources       []SecretSource     `json:"sources,omitempty"`
+	Keep          int                `json:"keep,omitempty"`
+	Handover      Handover           `json:"handover,omitempty"`
+	KeyVar        string             `json:"keyVar,omitempty"`
+	Gets          []KeyValue         `json:"gets,omitempty"`
+	Gateway       Gateway            `json:"gateway,omitzero"`
+	SpaceID       ID                 `json:"spaceId,omitempty"`
+	Mine          bool               `json:"mine,omitempty"`
+	OverTeam      bool               `json:"overTeam,omitempty"`
+	TeamChanged   bool               `json:"teamChanged,omitempty"`
+	FromSecret    string             `json:"fromSecret,omitempty"`
+	SignedInAs    string             `json:"signedInAs,omitempty"`
+	SignInFolders map[SignInPlace]ID `json:"signInFolders,omitempty"`
+}
+
+func (a Account) SignInFolder(p SignInPlace) ID {
+	if f := a.SignInFolders[p]; f != "" {
+		return f
+	}
+	return a.ID
 }
 
 func (a Account) KeepMinutes() int {
@@ -209,18 +274,30 @@ func (s *State) terminalSignIn(kind AgentKind) Account {
 	t := terminalAccount(kind)
 	if a, ok := s.storedAccount(t.ID); ok {
 		t.Name = a.Name
-		t.Handover, t.Keep, t.Gets, t.OwnSignIn = a.Handover, a.Keep, a.Gets, a.OwnSignIn
+		t.Handover, t.Keep, t.Gets = a.Handover, a.Keep, a.Gets
+		t.SignedInAs, t.SignInFolders = a.SignedInAs, a.SignInFolders
 	}
 	return t
 }
 
 func (s *State) ProjectAccounts(kind AgentKind) []Account {
 	var out []Account
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		for _, a := range sp.Accounts {
 			if kind.holds(a) {
 				out = append(out, a)
 			}
+		}
+	}
+	return out
+}
+
+func (sp Space) AccountNotes() []string {
+	var out []string
+	for _, a := range sp.Accounts {
+		if w := a.TokenWayIgnored(); w != "" {
+			out = append(out, w)
 		}
 	}
 	return out
@@ -239,6 +316,9 @@ func (s *State) Account(id ID) (Account, bool) {
 	if id == "" {
 		return Account{}, false
 	}
+	if id == OpencodeOwnSignIn {
+		return OpencodeGoAccount(), true
+	}
 	for _, kind := range []AgentKind{AgentClaude, AgentCodex} {
 		if id == TerminalAccountID(kind) {
 			return s.terminalSignIn(kind), true
@@ -247,7 +327,8 @@ func (s *State) Account(id ID) (Account, bool) {
 	if a, ok := s.storedAccount(id); ok {
 		return a, true
 	}
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		for _, a := range sp.Accounts {
 			if a.ID == id {
 				return a, true
@@ -352,9 +433,41 @@ func (s *State) SpaceAccount(spaceID ID, kind AgentKind) (Account, AccountSource
 	return Account{}, AccountFromDefault, false
 }
 
+func (s *State) RemEnvKeyAccounts() []Account {
+	var out []Account
+	for _, a := range s.Settings.Accounts {
+		if a.Project() || !remEnvKeyAgent(a.Agent) {
+			continue
+		}
+		if a.Kind == AccountAPIKey || a.Kind == AccountGateway || a.Kind == AccountPlan && a.Agent.Name() == AgentCodex.Name() {
+			out = append(out, a)
+		}
+	}
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for _, a := range sp.Accounts {
+			if remEnvKeyAgent(a.Agent) && (a.Kind == AccountAPIKey || a.Kind == AccountGateway) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+func (s *State) AccountAgentsDisplay(acc Account) string {
+	names := acc.Agent.Display()
+	if acc.Kind != AccountPlan && slices.ContainsFunc(s.AgentsFound, func(f FoundAgent) bool { return f.Word == string(AgentOpencode) }) {
+		names += " and " + AgentOpencode.Display()
+	}
+	return names
+}
+
+func remEnvKeyAgent(k AgentKind) bool {
+	return k.Name() == AgentClaude.Name() || k.Name() == AgentCodex.Name()
+}
+
 func (s *State) AccountFor(paneID ID, kind AgentKind) (Account, AccountSource, bool) {
-	_, _, p, ok := s.Pane(paneID)
-	if ok && p.AccountPick != "" {
+	if p := s.spacePane(paneID); p != nil && p.AccountPick != "" {
 		if a, ok := s.Account(p.AccountPick); ok && kind.holds(a) {
 			return a, AccountFromTab, true
 		}
@@ -363,7 +476,7 @@ func (s *State) AccountFor(paneID ID, kind AgentKind) (Account, AccountSource, b
 }
 
 func (s *State) SpaceAccountFor(paneID ID, kind AgentKind) (Account, AccountSource, bool) {
-	if sp, _, _, ok := s.Pane(paneID); ok {
+	if sp, _, _, p := s.PanePlace(paneID); sp != nil && p != nil {
 		if a, src, ok := s.SpaceAccount(sp.ID, kind); ok {
 			return a, src, true
 		}
@@ -391,6 +504,18 @@ func (s *State) pickFor(p *Pane, to ID) ID {
 		return ""
 	}
 	return to
+}
+
+func (s *State) restartPickFor(p *Pane, to ID) ID {
+	pick := s.pickFor(p, to)
+	ag := s.agentByPane(p.ID)
+	if pick != "" || ag == nil {
+		return pick
+	}
+	if _, src, ok := s.SpaceAccountFor(p.ID, AgentKindOfName(ag.Name)); ok && src == AccountFromDefault {
+		return to
+	}
+	return pick
 }
 
 type AddAccount struct{ Account Account }
@@ -539,6 +664,9 @@ func (s *State) ValidateAccount(a Account) error {
 		if !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 			return ValidationError{"a gateway's address starts with https://"}
 		}
+		if err := checkGatewayModels(a.Gateway); err != nil {
+			return err
+		}
 	}
 	if a.KeyVar != "" && !variableName(a.KeyVar) {
 		return ValidationError{"the key's variable name is letters, digits and _"}
@@ -561,10 +689,17 @@ func (s *State) ValidateSpaceAccount(spaceID ID, a Account, was string) error {
 	if !ok {
 		return NotFoundError{"space", spaceID}
 	}
-	switch a.Way {
-	case WayBrowser:
+	if a.SignsInItself() && len(a.Sources) > 0 {
+		a.Way = WayScript
+	}
+	if err := a.TokenWayRefused(); err != nil {
+		return err
+	}
+	switch {
+	case a.SignsInItself():
+	case a.Way == WayBrowser:
 		return ValidationError{"A space's files say how to get a key, never the key: a sign-in stays in This Mac's Keychain."}
-	case WayPaste:
+	case a.Way == WayPaste:
 		return ValidationError{"A space's files say how to get a key, never the key: a token stays in This Mac's Keychain."}
 	}
 	if len(a.Sources) > 0 {
@@ -611,6 +746,9 @@ func (a *applier) applyAccounts(cmd Command) error {
 		if acc.Way == WayTerminal {
 			return ValidationError{"the terminal's sign-in is there already"}
 		}
+		if err := acc.TokenWayRefused(); err != nil {
+			return err
+		}
 		if err := a.s.ValidateAccount(acc); err != nil {
 			return err
 		}
@@ -630,6 +768,14 @@ func (a *applier) applyAccounts(cmd Command) error {
 		}
 		if err := a.s.ValidateAccount(acc); err != nil {
 			return err
+		}
+		if was, ok := a.s.Account(acc.ID); ok {
+			acc.SignedInAs, acc.SignInFolders = was.SignedInAs, was.SignInFolders
+			if was.Kind != acc.Kind || was.Way != acc.Way {
+				if err := acc.TokenWayRefused(); err != nil {
+					return err
+				}
+			}
 		}
 		i := slices.IndexFunc(st.Accounts, func(x Account) bool { return x.ID == acc.ID })
 		switch {
@@ -829,4 +975,28 @@ func LegacySignIn(sb Sandbox, spaceName string) (Account, bool) {
 		return acc, true
 	}
 	return Account{}, false
+}
+
+func checkGatewayModels(g Gateway) error {
+	names := []string{g.Model}
+	for _, s := range g.ClaudeSlots() {
+		names = append(names, s.Model)
+	}
+	seen := map[string]bool{}
+	for _, m := range g.Models {
+		if m.ID == "" {
+			return ValidationError{"a model of the list has no name"}
+		}
+		if seen[m.ID] {
+			return ValidationError{m.ID + " is in the list twice"}
+		}
+		seen[m.ID] = true
+		names = append(names, m.ID)
+	}
+	for _, n := range names {
+		if err := CheckModel(strings.TrimPrefix(n, "~")); err != nil {
+			return ValidationError{err.Error()}
+		}
+	}
+	return nil
 }

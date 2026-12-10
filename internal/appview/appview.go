@@ -16,11 +16,16 @@ import (
 
 func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view := ui.New(th, a.State, sink, func(paneID core.ID) ui.Terminal {
+		if s := a.RemEnvTerminal(paneID); s != nil {
+			return s
+		}
 		if s := a.Terminal(paneID); s != nil {
 			return s
 		}
 		return nil
 	})
+	view.Sizes = a
+	view.Clicks = a
 	view.SetRepoTool(a.Worktrees)
 	view.SetSpaceConfig(a)
 	view.SetSpaceSettings(a)
@@ -28,11 +33,14 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetRepoFiles(a)
 	view.SetSpaceConfigReads(func(read func()) { crash.Go("reading a space's config", read) })
 	view.SetSandbox(a)
+	view.SetRemEnvSource(a)
+	view.SetForwardSource(a)
 	view.SetTools(a)
 	view.SetAgentSource(a)
 	view.SetModelSource(a)
 	view.SetAccounts(a)
 	view.SetSignIns(a)
+	view.SetPlanSignIns(a)
 	view.SetChangesSource(a)
 	view.SetEditorSource(a)
 	view.SetLinkSource(a)
@@ -43,6 +51,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 	view.SetPathReads(func(read func()) { crash.Go("reading a typed folder", read) })
 	view.SetLangSource(a)
 	view.SetPullSource(a)
+	view.SetFeedbackSource(a)
 	view.SetGitHubPageSource(a)
 	view.SetPushSource(a)
 	view.SetActions(a)
@@ -57,6 +66,7 @@ func New(th *theme.Theme, a *app.App, sink *ui.Sink) *ui.UI {
 		return p, nil
 	})
 	view.SetPromptImageSource(a)
+	view.SetImageTokenSource(a)
 	view.SetDiagramSource(a)
 	view.SetHistorySource(a)
 	view.SetBranchSource(a)

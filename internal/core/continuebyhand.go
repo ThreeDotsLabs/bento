@@ -12,6 +12,8 @@ type ContinueByHand struct {
 	Files        []string
 	Open         bool
 	Effort       string
+	RemEnv       ID
+	Move         bool
 }
 
 func (ContinueByHand) isCommand() {}
@@ -23,15 +25,17 @@ type ContinueByHandRequested struct {
 	Files        []string
 	Open         bool
 	Effort       string
+	RemEnv       ID
+	Move         bool
 }
 
 func (ContinueByHandRequested) isEvent() {}
 
 func (a *applier) continueByHand(c ContinueByHand) error {
-	if why := a.s.ContinueRefused(c.PaneID); why != "" {
-		return ValidationError{why}
+	if why := a.s.ContinueRefused(c.PaneID, a.now); why != "" {
+		return a.s.refusedWith(c.PaneID, a.now, "", why)
 	}
-	_, own, _, _ := a.s.Pane(c.PaneID)
+	sp, own, _, _ := a.s.Pane(c.PaneID)
 	branch := strings.TrimSpace(c.Branch)
 	switch {
 	case strings.TrimSpace(c.Part) == "":
@@ -44,6 +48,21 @@ func (a *applier) continueByHand(c ContinueByHand) error {
 	if err := CheckEffort(c.Effort); err != nil {
 		return ValidationError{err.Error()}
 	}
+	if c.Move && c.RemEnv == own.RemEnv {
+		return ValidationError{"closing claude here is for a copy that goes on another machine"}
+	}
+	if c.RemEnv != "" {
+		if why := a.s.ContinueToRemEnvRefused(c.PaneID); why != "" {
+			return ValidationError{why}
+		}
+		h := a.s.remEnv(c.RemEnv)
+		switch {
+		case h == nil:
+			return NotFoundError{"remote environment", c.RemEnv}
+		case a.s.RemEnvPlaceWhy(*h, sp.ID, a.now) != "":
+			return ValidationError{h.Name + " " + a.s.RemEnvPlaceWhy(*h, sp.ID, a.now)}
+		}
+	}
 	var files []string
 	for _, f := range c.Files {
 		if f = strings.TrimSpace(f); f != "" && !slices.Contains(files, f) {
@@ -51,7 +70,8 @@ func (a *applier) continueByHand(c ContinueByHand) error {
 		}
 	}
 	a.s.pane(c.PaneID).ContinueWords = c.Part
-	a.emit(ContinueByHandRequested{PaneID: c.PaneID, Branch: branch, Part: strings.TrimSpace(c.Part), Images: ImagesIn(c.Part, c.Images), Files: files, Open: c.Open, Effort: c.Effort})
+	a.beginMove(a.s.pane(c.PaneID), PendingContinue{Name: branch, To: c.RemEnv, Goes: c.Move, Open: c.Open, Part: strings.TrimSpace(c.Part), From: own.ID})
+	a.emit(ContinueByHandRequested{PaneID: c.PaneID, Branch: branch, Part: strings.TrimSpace(c.Part), Images: ImagesIn(c.Part, c.Images), Files: files, Open: c.Open, Effort: c.Effort, RemEnv: c.RemEnv, Move: c.Move})
 	return nil
 }
 

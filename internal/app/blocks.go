@@ -2,6 +2,11 @@ package app
 
 import (
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/agent"
+	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/osdirs"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
 	"sync"
 	"time"
 
@@ -13,33 +18,59 @@ import (
 
 const blocksEvery = 500 * time.Millisecond
 
+type blockRun struct {
+	command string
+	source  string
+	shell   bool
+}
+
 func (a *App) tickBlocks(now time.Time) {
 	if now.Before(a.blocksAt) {
 		return
 	}
 	a.blocksAt = now.Add(blocksEvery)
-	for id, s := range a.sessions {
-		if !s.live() || s.exited {
+	for id, s := range a.sessions.each() {
+		if !s.live() || s.exited || s.term == nil || s.run != nil || s.agent {
 			continue
 		}
-		var hits []blocks.Hit
-		if s.run != nil {
-			hits = s.run.Blocks()
-		} else {
-			if s.blocks == nil {
-				s.blocks = &blocks.Scanner{}
-				s.term.Watch(s.blocks)
-			}
-			hits = s.blocks.Take()
+		if s.blocks == nil {
+			s.blocks = &blocks.Scanner{}
+			s.term.Watch(s.blocks)
 		}
-		if len(hits) > 0 {
-			a.noteBlocks(now, id, hits)
+		hits := s.blocks.Take()
+		if len(hits) == 0 || s.term.ShellIntegrated() {
+			continue
 		}
+		if _, attached := a.State.AgentForPane(id); attached {
+			continue
+		}
+		a.noteBlocks(now, id, hits, blockRun{source: "screen", shell: true})
+	}
+}
+
+func (a *App) blocksFromHook(now time.Time, ev agent.Event) {
+	if ev.Hook != agent.HookPostToolUse || !ev.Failed || ev.ToolOutput == "" {
+		return
+	}
+	if hits := blocks.Lines(ev.ToolOutput); len(hits) > 0 {
+		a.noteBlocks(now, ev.PaneID, hits, blockRun{command: ev.ToolCommand, source: "hook"})
+	}
+}
+
+func (a *App) blocksFromShell(now time.Time, pane core.ID, line string, code int, output []byte) {
+	if code == 0 || len(output) == 0 {
+		return
+	}
+	if _, attached := a.State.AgentForPane(pane); attached {
+		return
+	}
+	if hits := blocks.Lines(string(output)); len(hits) > 0 {
+		a.noteBlocks(now, pane, hits, blockRun{command: line, source: "marks", shell: true})
 	}
 }
 
 func (a *App) blocksWake() (time.Time, bool) {
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		if s.blocks != nil && s.blocks.Pending() {
 			return a.blocksAt, true
 		}
@@ -56,28 +87,93 @@ func (a *App) startedSandbox(pane core.ID) (core.Sandbox, bool) {
 	return sb, ok && sb.On()
 }
 
-func (a *App) noteBlocks(now time.Time, pane core.ID, hits []blocks.Hit) {
+func (a *App) noteBlocks(now time.Time, pane core.ID, hits []blocks.Hit, run blockRun) {
 	sb, ok := a.startedSandbox(pane)
 	if !ok {
 		return
 	}
-	var notes []core.NoteBlock
 	for _, h := range hits {
 		n, ok := blocks.Judge(h, sb)
 		if !ok {
 			continue
 		}
 		n.PaneID, n.At, n.Where = pane, now, sandbox.PresetOf(sb.Type).Name()
-		if i := indexOfKind(notes, n.Kind); i >= 0 {
-			n.Count = notes[i].Count + 1
-			notes[i] = n
-			continue
+		n.Command, n.Line = run.command, h.Line
+		if n.Kind == core.BlockCommand {
+			n.Fix = a.blockFix(n.Detail)
+			if run.shell && !n.Fix.Known() {
+				continue
+			}
 		}
-		notes = append(notes, n)
-	}
-	for _, n := range notes {
 		a.apply(now, n)
+		a.logBlock(n, run.source)
 	}
+}
+
+func (a *App) blockFix(command string) core.BlockFix {
+	c := &a.catalogue
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.loaded == nil {
+		return core.BlockFix{}
+	}
+	if c.fixes == nil {
+		c.fixes = map[string]core.BlockFix{}
+		for _, n := range c.loaded.Names() {
+			c.fixes[n.Command] = core.BlockFix{Source: fixSource(n.Source), Tool: n.Tool, Backend: n.Backend}
+		}
+	}
+	return c.fixes[command]
+}
+
+func fixSource(s catalog.Source) string {
+	switch s {
+	case catalog.FromDebian:
+		return core.BlockFixDebian
+	case catalog.FromPicks:
+		return core.BlockFixPicks
+	}
+	return core.BlockFixRegistry
+}
+
+type BlockLogEntry struct {
+	At       time.Time `json:"at"`
+	Space    string    `json:"space"`
+	Worktree string    `json:"worktree"`
+	Pane     string    `json:"pane"`
+	Agent    string    `json:"agent,omitempty"`
+	Kind     string    `json:"kind"`
+	Detail   string    `json:"detail"`
+	Command  string    `json:"command,omitempty"`
+	Line     string    `json:"line,omitempty"`
+	Source   string    `json:"source"`
+	Fix      string    `json:"fix,omitempty"`
+	Shown    bool      `json:"shown"`
+}
+
+func (a *App) logBlock(n core.NoteBlock, source string) {
+	log := a.BlockLog
+	if log == nil {
+		return
+	}
+	e := BlockLogEntry{At: n.At, Pane: string(n.PaneID), Kind: string(n.Kind), Detail: n.Detail, Command: n.Command, Line: n.Line, Source: source, Fix: n.Fix.Tool}
+	if sp, wt, p, ok := a.State.Pane(n.PaneID); ok {
+		e.Space, e.Worktree = sp.Name, wt.DisplayName()
+		if ag, ok := a.State.Agent(p.AgentID); ok {
+			e.Agent = agentName(ag)
+		}
+		b, _ := p.BlockOf(n.Kind)
+		_, e.Shown = b.Item(n.Detail)
+	}
+	a.background(func() { log.Record(e) })
+}
+
+func DefaultBlockLogPath(fsys files.FS) string {
+	home, err := fsys.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return osdirs.Log(home, "blocks.jsonl")
 }
 
 func indexOfKind(notes []core.NoteBlock, k core.BlockKind) int {
@@ -117,10 +213,8 @@ func (a *App) syncTurnNotes(agentID core.ID) {
 		return
 	}
 	var notes []turnNote
-	for _, it := range ag.Outbox {
-		if it.Note && it.Text != "" {
-			notes = append(notes, turnNote{agent: ag.ID, item: it.ID, text: it.Text})
-		}
+	for _, n := range ag.Notes {
+		notes = append(notes, turnNote{agent: ag.ID, item: n.ID, text: n.Text})
 	}
 	t := &a.turnNotes
 	t.mu.Lock()
@@ -149,7 +243,7 @@ func (a *App) takeTurnNotes(pane core.ID) string {
 		ids[i], texts[i] = n.item, n.text
 	}
 	agentID := notes[0].agent
-	if !a.postIfRoom(func() { a.apply(a.clock(), core.OutboxDelivered{AgentID: agentID, ItemIDs: ids}) }) {
+	if !a.postIfRoom(func() { a.apply(a.clock(), core.NotesTold{AgentID: agentID, NoteIDs: ids}) }) {
 		return ""
 	}
 	delete(t.by, pane)

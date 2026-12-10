@@ -55,7 +55,9 @@ func (c *Client) Merge(ctx context.Context, pr, method string, text forge.Commit
 			Status string `json:"detailed_merge_status"`
 		}
 		if _, rerr := c.rest(ctx, http.MethodGet, mrPath(project, iid), nil, &mr); rerr == nil && mr.Status != "" {
-			return &forge.Error{Host: "GitLab", Status: refused.Status, Message: fmt.Sprintf("won't merge !%d: %s", iid, mergeRefusal(mr.Status))}
+			why := *refused
+			why.Why = mergeRefusal(mr.Status)
+			return &why
 		}
 	}
 	return err

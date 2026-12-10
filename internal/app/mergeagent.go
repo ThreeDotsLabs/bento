@@ -24,10 +24,14 @@ func mergeAgentTabTitle(rebase bool, ref string) string {
 	return "Merge " + ref
 }
 
-func mergeAgentStepName(kind, ref, agent string, rebase bool) string {
+func mergeAgentStepName(kind, ref, agent string, rebase, sent bool) string {
 	switch {
 	case kind == mergeAgentFetch:
 		return "Fetch " + ref
+	case sent && rebase:
+		return "Tell " + agent + " to rebase"
+	case sent:
+		return "Tell " + agent + " to merge"
 	case rebase:
 		return "Open a " + agent + " tab to rebase"
 	}
@@ -36,16 +40,16 @@ func mergeAgentStepName(kind, ref, agent string, rebase bool) string {
 
 func mergeAgentWords(rebase bool, ref, branch, agent string) (running, done string) {
 	if rebase {
-		return "Rebasing " + branch + " onto " + ref, agent + " is rebasing " + branch + " onto " + ref
+		return "Putting " + branch + " on top of " + ref, agent + " is putting " + branch + " on top of " + ref
 	}
 	return "Merging " + ref + " into " + branch, agent + " is merging " + ref + " into " + branch
 }
 
-func (a *App) mergeWithAgent(now time.Time, wtID core.ID, rebase bool) {
-	a.mergeWithAgentThen(now, wtID, rebase, nil)
+func (a *App) mergeWithAgent(now time.Time, wtID core.ID, rebase bool, ref string, to core.ID) {
+	a.mergeWithAgentThen(now, wtID, rebase, ref, to, nil)
 }
 
-func (a *App) mergeWithAgentThen(now time.Time, wtID core.ID, rebase bool, then func(rowResult)) {
+func (a *App) mergeWithAgentThen(now time.Time, wtID core.ID, rebase bool, ref string, to core.ID, then func(rowResult)) {
 	row := then != nil
 	if then == nil {
 		then = func(rowResult) {}
@@ -64,16 +68,16 @@ func (a *App) mergeWithAgentThen(now time.Time, wtID core.ID, rebase bool, then 
 	a.fresh.mu.Unlock()
 	actor := cmp.Or(a.actor, analytics.Bento)
 	if fr.Base != "" {
-		a.mergeWithAgentOn(now, wtID, fr, rebase, actor, row, then)
+		a.mergeWithAgentOn(now, wtID, fr, rebase, ref, to, actor, row, then)
 		return
 	}
 	a.withDefaultBranch(sp.ID, expandHome(a.Files, wt.Path), func(base string) {
 		fr.Base = base
-		a.mergeWithAgentOn(a.now(), wtID, fr, rebase, actor, row, then)
+		a.mergeWithAgentOn(a.now(), wtID, fr, rebase, ref, to, actor, row, then)
 	})
 }
 
-func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, rebase bool, actor analytics.Actor, row bool, then func(rowResult)) {
+func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, rebase bool, pinned string, to core.ID, actor analytics.Actor, row bool, then func(rowResult)) {
 	sp, wt, ok := a.worktreeOf(wtID)
 	if !ok {
 		then(rowResult{Err: errors.New("the worktree is gone")})
@@ -85,16 +89,24 @@ func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, r
 	}
 	dir := expandHome(a.Files, wt.Path)
 	base := fr.Base
-	ref := fr.Ref
+	ref := cmp.Or(pinned, fr.Ref)
 	if ref == "" {
 		ref = "origin/" + base
 	}
 	branch := wt.Branch
 	cfg, _ := a.agentConfig(sp)
 	agent := a.State.AgentTypeOf(cfg.Command).Name()
+	if ag, ok := a.State.Agent(to); ok {
+		agent = cmp.Or(ag.Name, agent)
+	}
+	sent := to != ""
 	steps := []core.ProgressStep{
-		{Kind: mergeAgentFetch, State: core.StepNow, Start: now, Name: mergeAgentStepName(mergeAgentFetch, ref, agent, rebase)},
-		{Kind: mergeAgentOpen, Name: mergeAgentStepName(mergeAgentOpen, ref, agent, rebase)},
+		{Kind: mergeAgentFetch, State: core.StepNow, Start: now, Name: mergeAgentStepName(mergeAgentFetch, ref, agent, rebase, sent)},
+		{Kind: mergeAgentOpen, Name: mergeAgentStepName(mergeAgentOpen, ref, agent, rebase, sent)},
+	}
+	fetch := pinned == ""
+	if !fetch {
+		steps = []core.ProgressStep{{Kind: mergeAgentOpen, State: core.StepNow, Start: now, Name: mergeAgentStepName(mergeAgentOpen, ref, agent, rebase, sent)}}
 	}
 	running, doneTitle := mergeAgentWords(rebase, ref, branch, agent)
 	a.dismissUpdateNotice(now, wtID)
@@ -105,7 +117,10 @@ func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, r
 	noticeID := a.State.Notices[len(a.State.Notices)-1].ID
 	a.background(func() {
 		ctx, r := context.Background(), a.gitAt(dir)
-		err := gitdiff.FetchBranch(ctx, r, gitdiff.BaseTarget(ctx, r, base))
+		var err error
+		if fetch {
+			err = gitdiff.FetchBranch(ctx, r, gitdiff.BaseTarget(ctx, r, base))
+		}
 		incoming := 0
 		if err == nil {
 			incoming, _ = gitdiff.CommitsAhead(ctx, r, "HEAD", ref)
@@ -118,45 +133,69 @@ func (a *App) mergeWithAgentOn(now time.Time, wtID core.ID, fr core.Freshness, r
 			case err != nil:
 				steps[0].State = core.StepFailed
 				steps[1].Sub = "not started"
-				done.Title, done.Body, done.Retry = "Could not fetch "+ref, lastGitLine(err.Error()), core.MergeWithAgent{WorktreeID: wtID, Rebase: rebase}
-				done.Progress.Output = err.Error()
+				gitFailed(&done, "Could not fetch "+ref, "", err)
+				done.Retry = core.MergeWithAgent{WorktreeID: wtID, Rebase: rebase, Ref: pinned, To: to}
+				done.Progress.Output = keptOutput(err)
+			case incoming == 0 && !fetch:
+				steps[0].State, steps[0].Sub = core.StepDone, "nothing to bring in"
+				done.Title, done.Info, done.Until = branch+" has every commit of "+ref, true, ended.Add(DoneNoticeFor)
+				done.Body = "No agent was started."
 			case incoming == 0:
 				steps[0].State, steps[0].Sub = core.StepDone, "nothing new"
 				steps = steps[:1]
 				done.Progress.Steps = steps
-				done.Title, done.Info, done.Until = branch+" is up to date with "+ref, true, ended.Add(DoneNoticeFor)
+				done.Title, done.Info, done.Until = branch+" has every commit of "+ref, true, ended.Add(DoneNoticeFor)
+				done.Body = "No agent was started."
 			default:
-				steps[0].State, steps[0].Sub = core.StepDone, plural(incoming, "new commit", "new commits")
-				steps[1].State, steps[1].Start, steps[1].End = core.StepDone, ended, ended
+				if fetch {
+					steps[0].State, steps[0].Sub = core.StepDone, plural(incoming, "new commit", "new commits")
+				}
+				last := len(steps) - 1
+				steps[last].State, steps[last].Start, steps[last].End = core.StepDone, cmp.Or(steps[last].Start, ended), ended
 				done.Title, done.Info, done.Until = doneTitle, true, ended.Add(DoneNoticeFor)
-				if ag, ok := a.openMergeAgent(ended, wtID, ref, branch, rebase); ok {
+				if ag, ok := a.giveMergeTask(ended, wtID, to, ref, branch, rebase); ok {
 					done.Actions = []core.NoticeAction{{Label: "Show Tab", Cmd: core.FocusAgent{ID: ag.ID}}}
 				}
 			}
 			a.apply(ended, core.UpdateNotice{Notice: done})
 			a.readFreshness(wtID)
+			defer a.landNext()
 			switch {
 			case err != nil:
-				failed := analytics.NewFailure("could not fetch "+ref+": "+lastGitLine(err.Error()), func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.Other++ })
+				failed := analytics.NewFailure(gitSentence("Could not fetch "+ref, "", err), func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.Other++ })
 				if !row {
 					a.endedFor(actor, failed)
 				}
-				then(rowResult{Err: failed, Output: err.Error()})
+				then(rowResult{Err: failed, Output: keptOutput(err)})
 			case incoming == 0:
 				then(rowResult{Note: done.Title + ": no agent started"})
 			default:
 				a.Analytics.CountBy(actor, func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.MergeWithAgent++ })
-				then(rowResult{Note: done.Title + " in a new tab"})
+				where := " in a new tab"
+				if sent {
+					where = ": the task was sent to " + agent
+				}
+				then(rowResult{Note: done.Title + where})
 			}
 		})
 	})
+}
+
+func (a *App) giveMergeTask(now time.Time, wtID, to core.ID, ref, branch string, rebase bool) (core.Agent, bool) {
+	if ag, ok := a.State.Agent(to); ok && ag.WorktreeID == wtID {
+		task := a.State.Settings.Freshness.AgentTaskFor(rebase, ref, branch, false)
+		if err := a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: task, At: now}); err == nil {
+			return ag, true
+		}
+	}
+	return a.openMergeAgent(now, wtID, ref, branch, rebase)
 }
 
 func (a *App) openMergeAgent(now time.Time, wtID core.ID, ref, branch string, rebase bool) (core.Agent, bool) {
 	before := len(a.State.Agents)
 	a.apply(now, core.NewTab{
 		WorktreeID: wtID, Kind: core.PaneAgent, Title: mergeAgentTabTitle(rebase, ref),
-		Prompt:     a.State.Settings.Freshness.AgentPromptFor(rebase, ref, branch),
+		Prompt:     a.State.MergeAgentTask(wtID, "", rebase, ref, branch),
 		Background: a.State.ActiveWorktreeID != wtID,
 	})
 	if len(a.State.Agents) <= before {

@@ -127,6 +127,8 @@ type ScriptAskHolds struct {
 	PaneID ID
 }
 
+const KeysIntroKind = "keys-intro"
+
 const ScriptAskKind = "script-ask"
 
 type AskScript struct{ Ask ScriptAsk }
@@ -170,9 +172,10 @@ type AnswerPaneScripts struct {
 }
 
 type PaneScriptsAnswered struct {
-	PaneID ID
-	Texts  []string
-	Answer ScriptAnswer
+	PaneID  ID
+	PaneIDs []ID
+	Texts   []string
+	Answer  ScriptAnswer
 }
 
 func (s *State) PaneScriptsRefused(pane ID) bool {
@@ -286,11 +289,24 @@ func (a *applier) applyScripts(cmd Command) error {
 		default:
 			return ValidationError{"unknown answer " + string(c.Answer)}
 		}
-		if ask.Notice != "" {
-			a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool { return n.ID == ask.Notice })
-		}
+		answered := []ScriptAsk{ask}
+		a.s.ScriptAsks = slices.DeleteFunc(slices.Clone(a.s.ScriptAsks), func(x ScriptAsk) bool {
+			if x.Repo == ask.Repo && x.Script.Hash() == ask.Script.Hash() {
+				answered = append(answered, x)
+				return true
+			}
+			return false
+		})
+		a.s.Notices = slices.DeleteFunc(a.s.Notices, func(n Notice) bool {
+			return slices.ContainsFunc(answered, func(x ScriptAsk) bool { return x.Notice != "" && x.Notice == n.ID })
+		})
 		a.emit(SandboxSettingsChanged{})
-		a.emit(ScriptAnswered{Ask: ask, Answer: c.Answer})
+		for _, x := range answered {
+			a.emit(ScriptAnswered{Ask: x, Answer: c.Answer})
+		}
+		if c.Answer == RunAlways || c.Answer == DontAskAgain {
+			a.settleWaitingStarts(nil)
+		}
 		return nil
 	case AnswerPaneScripts:
 		p := a.s.pane(c.PaneID)
@@ -304,13 +320,10 @@ func (a *applier) applyScripts(cmd Command) error {
 		if c.Answer == DontAskAgain && !a.s.PaneScriptsRefused(c.PaneID) {
 			return ValidationError{"Don't Ask Again comes with a second Don't Run"}
 		}
-		var texts []string
-		for _, g := range p.Sandbox.Pending {
-			if g.Kind != GrantCommand {
-				continue
-			}
-			sc := Script{Kind: ScriptSandbox, Text: g.Value}
-			texts = append(texts, strings.TrimSpace(g.Value))
+		reach := a.s.PanesAskingAlike(c.PaneID)
+		texts := commandTexts(p.Sandbox.Pending)
+		for _, text := range texts {
+			sc := Script{Kind: ScriptSandbox, Text: text}
 			switch c.Answer {
 			case RunAlways:
 				a.allow(sp.Repo(), sc, a.now)
@@ -321,8 +334,14 @@ func (a *applier) applyScripts(cmd Command) error {
 				return ValidationError{"unknown answer " + string(c.Answer)}
 			}
 		}
+		if c.Answer == RunOnce || c.Answer == DontRun {
+			a.keepBatch(ScriptBatch{SpaceID: sp.ID, Key: PendingKey(p.Sandbox.Pending), Answer: c.Answer, At: a.now})
+		}
 		a.emit(SandboxSettingsChanged{})
-		a.emit(PaneScriptsAnswered{PaneID: c.PaneID, Texts: texts, Answer: c.Answer})
+		a.emit(PaneScriptsAnswered{PaneID: c.PaneID, PaneIDs: reach, Texts: texts, Answer: c.Answer})
+		if c.Answer == RunAlways || c.Answer == DontAskAgain {
+			a.settleWaitingStarts(reach)
+		}
 		return nil
 	case AllowScripts:
 		if c.Repo == "" {
@@ -339,6 +358,7 @@ func (a *applier) applyScripts(cmd Command) error {
 			a.allow(c.Repo, sc, at)
 		}
 		a.emit(SandboxSettingsChanged{})
+		a.settleWaitingStarts(nil)
 		return nil
 	case StopAllowingScript:
 		if i := slices.IndexFunc(st.Scripts, func(x ScriptConsent) bool { return x.Repo == c.Repo && x.Hash == c.Hash }); i >= 0 {
@@ -364,6 +384,7 @@ func (a *applier) applyScripts(cmd Command) error {
 			}
 		}
 		a.emit(SandboxSettingsChanged{})
+		a.settleWaitingStarts(nil)
 		return nil
 	case SetSpaceRepo:
 		sp := a.s.space(c.SpaceID)
@@ -495,7 +516,7 @@ func ScriptMeans(sc Script, where string) string {
 }
 
 func ScriptAlwaysLine(space string) string {
-	return "Every run in " + space + " of this exact text, as you, on your Mac, until the text changes or you take it back in Settings › " + space + " › Runs on your Mac. Not what it runs later, nor any sandbox setting."
+	return "Every run in " + space + " of this exact text, as you, on your Mac, until the text changes or you revoke it in Settings › " + space + " › Runs on your Mac. Not what it runs later, nor any sandbox setting."
 }
 
 func compactBy[T any](xs []T, key func(T) string) []T {

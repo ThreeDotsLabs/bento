@@ -2,6 +2,9 @@ package core
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -54,12 +57,55 @@ type SleepAgents struct {
 
 type WakeAgents struct{ PaneIDs []ID }
 
-type AgentScheduled struct{ AgentID ID }
+type KeepAsleep struct{ PaneIDs []ID }
 
-func (SetSleepAfter) isCommand()  {}
-func (SleepAgents) isCommand()    {}
-func (WakeAgents) isCommand()     {}
-func (AgentScheduled) isCommand() {}
+type AgentSchedule struct {
+	Jobs   []ScheduledJob `json:"jobs,omitempty"`
+	Wakeup time.Time      `json:"wakeup,omitzero"`
+}
+
+type ScheduledJob struct {
+	ID   string    `json:"id"`
+	Ends time.Time `json:"ends,omitzero"`
+}
+
+const ScheduleGrace = 5 * time.Minute
+
+func (sc AgentSchedule) Any() bool { return len(sc.Jobs) > 0 || !sc.Wakeup.IsZero() }
+
+func (sc AgentSchedule) Until(now time.Time) AgentSchedule {
+	over := func(t time.Time) bool { return !t.IsZero() && now.Sub(t) >= ScheduleGrace }
+	out := AgentSchedule{Wakeup: sc.Wakeup}
+	if over(sc.Wakeup) {
+		out.Wakeup = time.Time{}
+	}
+	for _, j := range sc.Jobs {
+		if !over(j.Ends) {
+			out.Jobs = append(out.Jobs, j)
+		}
+	}
+	return out
+}
+
+func (sc AgentSchedule) Equal(o AgentSchedule) bool {
+	return sc.Wakeup.Equal(o.Wakeup) && slices.EqualFunc(sc.Jobs, o.Jobs, func(x, y ScheduledJob) bool {
+		return x.ID == y.ID && x.Ends.Equal(y.Ends)
+	})
+}
+
+type AgentSetSchedule struct {
+	AgentID  ID
+	Schedule AgentSchedule
+}
+
+type ExpireSchedules struct{}
+
+func (SetSleepAfter) isCommand()    {}
+func (SleepAgents) isCommand()      {}
+func (WakeAgents) isCommand()       {}
+func (KeepAsleep) isCommand()       {}
+func (AgentSetSchedule) isCommand() {}
+func (ExpireSchedules) isCommand()  {}
 
 type AgentsSlept struct{ PaneIDs []ID }
 
@@ -69,32 +115,32 @@ func (AgentsSlept) isEvent() {}
 func (AgentsWoke) isEvent()  {}
 
 func (s *State) SleepBlocker(paneID ID) string {
-	_, _, p, ok := s.Pane(paneID)
+	_, wt, p, ok := s.Pane(paneID)
 	ag, found := s.AgentForPane(paneID)
 	if !ok || !found || p.Kind != PaneAgent {
 		return "it isn't an agent"
 	}
 	switch {
+	case s.WorktreePlace(wt).SleepWhy() != "":
+		return s.WorktreePlace(wt).SleepWhy()
+	case s.moveLeftRefuses(paneID) != "":
+		return s.moveLeftRefuses(paneID)
 	case ag.Asleep:
 		return "it's asleep"
 	case p.HeldCommand != "" || p.StartError != "":
 		return "it isn't running"
 	case p.StartUnderway(), p.Starting.Active() && !p.Starting.Waiting():
 		return "it's still starting"
+	case s.MoveRefusesRestart(p.ID, time.Time{}) != "":
+		return s.MoveRefusesRestart(p.ID, time.Time{})
 	case ag.Status == Working:
 		return "it's working"
 	case ag.Status == Blocked || ag.Prompting:
 		return "it waits for your answer"
 	case p.RestartNext != nil:
 		return "a restart waits for its turn to end"
-	case ag.Subagents > 0:
-		return "its subagents are working"
-	case len(ag.Running) > 0:
-		return howMany(len(ag.Running), "command it started runs", "commands it started run") + " in the background"
-	case ag.Shells > 0:
-		return howMany(ag.Shells, "background shell runs", "background shells run")
-	case ag.Scheduled:
-		return "it has work scheduled for later (a /loop or a cron)"
+	case BackgroundWork(ag) != "":
+		return BackgroundWork(ag)
 	case ag.Unsent:
 		return "you typed into it and haven't sent it"
 	case len(ag.Outbox) > 0:
@@ -102,6 +148,22 @@ func (s *State) SleepBlocker(paneID ID) string {
 	}
 	return ""
 }
+
+func BackgroundWork(ag Agent) string {
+	switch {
+	case ag.Subagents > 0:
+		return "its subagents are working"
+	case len(ag.Running) > 0:
+		return howMany(len(ag.Running), "command it started runs", "commands it started run") + " in the background"
+	case ag.Shells > 0:
+		return howMany(ag.Shells, "background shell runs", "background shells run")
+	case ag.Schedule.Any():
+		return ScheduledWork
+	}
+	return ""
+}
+
+const ScheduledWork = "it has work scheduled for later (a /loop or a cron)"
 
 func howMany(n int, one, many string) string {
 	if n == 1 {
@@ -145,7 +207,9 @@ func (a *applier) applyAgentSleep(cmd Command) error {
 			}
 			ag := a.s.agentByPane(id)
 			ag.Asleep, ag.AsleepAt = true, a.now
+			ag.SleptByHelper = false
 			ag.Ready = false
+			ag.Schedule = AgentSchedule{}
 			slept = append(slept, id)
 			a.emit(PaneChanged{id})
 		}
@@ -154,7 +218,8 @@ func (a *applier) applyAgentSleep(cmd Command) error {
 		}
 		return nil
 	case WakeAgents:
-		var woke []ID
+		var wake []ID
+		var refused, said []string
 		for _, id := range c.PaneIDs {
 			ag := a.s.agentByPane(id)
 			if ag == nil {
@@ -163,24 +228,87 @@ func (a *applier) applyAgentSleep(cmd Command) error {
 			if !ag.Asleep {
 				continue
 			}
-			ag.Asleep, ag.AsleepAt = false, time.Time{}
-			woke = append(woke, id)
+			if why := cmpOr(a.s.MoveRefusesRestart(id, a.now), a.s.StartRefused(id)); why != "" {
+				who := a.s.agentTitle(ag)
+				if len(c.PaneIDs) > 1 {
+					if _, wt, _, ok := a.s.Pane(id); ok {
+						who += " in " + wt.DisplayName()
+					}
+				}
+				refused = append(refused, who+" can't wake now: "+why)
+				said = append(said, wakeRefusedWords(who, a.s.moveRefusesRestartAs(id, a.now, who), why))
+				continue
+			}
+			wake = append(wake, id)
+		}
+		if len(wake) == 0 && len(refused) > 0 {
+			return ValidationError{strings.Join(refused, "; ")}
+		}
+		for _, id := range wake {
+			ag := a.s.agentByPane(id)
+			ag.Asleep, ag.AsleepAt, ag.SleptByHelper = false, time.Time{}, false
 			a.emit(PaneChanged{id})
 		}
-		if len(woke) > 0 {
-			a.emit(AgentsWoke{PaneIDs: woke})
+		if len(wake) > 0 {
+			a.emit(AgentsWoke{PaneIDs: wake})
+		}
+		if len(refused) > 0 {
+			return a.apply(AddNotice{Notice: Notice{
+				Title: strconv.Itoa(len(wake)) + " woke, " + strconv.Itoa(len(refused)) + " can't wake now",
+				Body:  strings.Join(said, " "),
+			}})
 		}
 		return nil
-	case AgentScheduled:
+	case KeepAsleep:
+		for _, id := range c.PaneIDs {
+			if ag := a.s.agentByPane(id); ag != nil {
+				ag.SleptByHelper = false
+			}
+		}
+		return nil
+	case AgentSetSchedule:
 		ag := a.s.agent(c.AgentID)
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		if !ag.Scheduled {
-			ag.Scheduled = true
-			a.emit(PaneChanged{ag.PaneID})
+		a.setSchedule(ag, c.Schedule)
+		return nil
+	case ExpireSchedules:
+		for i := range a.s.Agents {
+			ag := &a.s.Agents[i]
+			if ag.Schedule.Any() {
+				a.setSchedule(ag, ag.Schedule.Until(a.now))
+			}
 		}
 		return nil
 	}
 	return ErrUnknownCommand
+}
+
+func (a *applier) startWakes(paneID ID) {
+	ag := a.s.agentByPane(paneID)
+	if ag == nil || !ag.Asleep {
+		return
+	}
+	ag.Asleep, ag.AsleepAt, ag.SleptByHelper = false, time.Time{}, false
+	a.emit(PaneChanged{paneID})
+}
+
+func (a *applier) setSchedule(ag *Agent, sc AgentSchedule) {
+	if ag.Schedule.Equal(sc) {
+		return
+	}
+	ag.Schedule = AgentSchedule{Jobs: slices.Clone(sc.Jobs), Wakeup: sc.Wakeup}
+	a.emit(PaneChanged{ag.PaneID})
+}
+
+func wakeRefusedWords(who, said, why string) string {
+	out := said
+	if !strings.Contains(said, who) {
+		out = who + " can't wake now: " + why
+	}
+	if !strings.HasSuffix(out, ".") {
+		out += "."
+	}
+	return out
 }

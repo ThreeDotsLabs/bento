@@ -14,10 +14,11 @@ type SpaceTexts struct {
 }
 
 type CreateSpace struct {
-	Space NewSpace
-	Clone string
-	Files SpaceTexts
-	Then  []Command
+	Space      NewSpace
+	Clone      string
+	MakeFolder bool
+	Files      SpaceTexts
+	Then       []Command
 }
 
 type CancelSpaceClone struct {

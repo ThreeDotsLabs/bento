@@ -38,10 +38,12 @@ func createFailure(err error, res worktree.CreateResult) error {
 }
 
 var updates = map[core.UpdateHow]func(*reportpb.Usage){
-	core.UpdateMerge:      func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.Merge++ },
-	core.UpdateRebase:     func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.Rebase++ },
-	core.UpdatePull:       func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.FastForward++ },
-	core.UpdatePullBranch: func(u *reportpb.Usage) { u.Worktrees.BranchPull.Ok++ },
+	core.UpdateMerge:         func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.Merge++ },
+	core.UpdateRebase:        func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.Rebase++ },
+	core.UpdatePull:          func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.FastForward++ },
+	core.UpdateFastForward:   func(u *reportpb.Usage) { u.Worktrees.UpdatedFromMain.FastForward++ },
+	core.UpdatePullBranch:    func(u *reportpb.Usage) { u.Worktrees.BranchPull.Ok++ },
+	core.UpdateMergeIntoBase: func(u *reportpb.Usage) { u.Worktrees.BaseFastForwarded++ },
 }
 
 func worktreeUpdateFailed(f updateFacts, res gitdiff.UpdateResult) func(*reportpb.Usage) {
@@ -51,9 +53,9 @@ func worktreeUpdateFailed(f updateFacts, res gitdiff.UpdateResult) func(*reportp
 		return func(u *reportpb.Usage) { u.Worktrees.BranchPull.Failed++ }
 	case len(res.Conflicts) > 0:
 		return func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.Conflicts++ }
-	case f.how == core.UpdatePull && res.Own > 0 && res.Incoming > 0:
+	case f.how == core.UpdatePull && res.Own > 0 && res.Incoming > 0, f.how == core.UpdateMergeIntoBase && res.Own > 0:
 		return func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.NotFastForward++ }
-	case errors.As(res.Err, &dirty):
+	case errors.As(res.Err, &dirty), f.how == core.UpdateMergeIntoBase && len(overwrittenFiles(res.Output)) > 0:
 		return func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.UncommittedChanges++ }
 	}
 	return func(u *reportpb.Usage) { u.Worktrees.UpdateFromMainFailed.Other++ }

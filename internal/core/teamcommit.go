@@ -51,9 +51,10 @@ func (c ApprovalCard) TeamCommitRow() (ApprovalItem, bool) {
 }
 
 func (s Space) MainCheckout() (Worktree, bool) {
-	for _, wt := range s.Worktrees {
+	for i := range s.Worktrees {
+		wt := &s.Worktrees[i]
 		if wt.Path == s.Path {
-			return wt, true
+			return *wt, true
 		}
 	}
 	if len(s.Worktrees) > 0 {

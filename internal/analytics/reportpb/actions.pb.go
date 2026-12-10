@@ -14,29 +14,30 @@ const (
 )
 
 type Actions struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Spaces        *SpacesActions         `protobuf:"bytes,1,opt,name=spaces,proto3" json:"spaces,omitempty"`
-	Worktrees     *WorktreesActions      `protobuf:"bytes,2,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
-	Tabs          *TabsActions           `protobuf:"bytes,3,opt,name=tabs,proto3" json:"tabs,omitempty"`
-	Agents        *AgentsActions         `protobuf:"bytes,4,opt,name=agents,proto3" json:"agents,omitempty"`
-	ToolWindows   *ToolWindowsActions    `protobuf:"bytes,5,opt,name=tool_windows,json=toolWindows,proto3" json:"tool_windows,omitempty"`
-	Usage         *UsageActions          `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
-	Navigation    *NavigationActions     `protobuf:"bytes,7,opt,name=navigation,proto3" json:"navigation,omitempty"`
-	Overview      *OverviewActions       `protobuf:"bytes,8,opt,name=overview,proto3" json:"overview,omitempty"`
-	Terminal      *TerminalActions       `protobuf:"bytes,9,opt,name=terminal,proto3" json:"terminal,omitempty"`
-	Panes         *PanesActions          `protobuf:"bytes,10,opt,name=panes,proto3" json:"panes,omitempty"`
-	FileTrees     *FileTreesActions      `protobuf:"bytes,11,opt,name=file_trees,json=fileTrees,proto3" json:"file_trees,omitempty"`
-	Window        *WindowActions         `protobuf:"bytes,12,opt,name=window,proto3" json:"window,omitempty"`
-	Commit        *CommitActions         `protobuf:"bytes,13,opt,name=commit,proto3" json:"commit,omitempty"`
-	Ship          *ShipActions           `protobuf:"bytes,14,opt,name=ship,proto3" json:"ship,omitempty"`
-	PullRequests  *PullRequestsActions   `protobuf:"bytes,15,opt,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
-	Diff          *DiffActions           `protobuf:"bytes,16,opt,name=diff,proto3" json:"diff,omitempty"`
-	Review        *ReviewActions         `protobuf:"bytes,17,opt,name=review,proto3" json:"review,omitempty"`
-	Concierge     *ConciergeActions      `protobuf:"bytes,18,opt,name=concierge,proto3" json:"concierge,omitempty"`
-	Editor        *EditorActions         `protobuf:"bytes,19,opt,name=editor,proto3" json:"editor,omitempty"`
-	Markdown      *MarkdownActions       `protobuf:"bytes,20,opt,name=markdown,proto3" json:"markdown,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state              protoimpl.MessageState     `protogen:"open.v1"`
+	Spaces             *SpacesActions             `protobuf:"bytes,1,opt,name=spaces,proto3" json:"spaces,omitempty"`
+	Worktrees          *WorktreesActions          `protobuf:"bytes,2,opt,name=worktrees,proto3" json:"worktrees,omitempty"`
+	Tabs               *TabsActions               `protobuf:"bytes,3,opt,name=tabs,proto3" json:"tabs,omitempty"`
+	Agents             *AgentsActions             `protobuf:"bytes,4,opt,name=agents,proto3" json:"agents,omitempty"`
+	ToolWindows        *ToolWindowsActions        `protobuf:"bytes,5,opt,name=tool_windows,json=toolWindows,proto3" json:"tool_windows,omitempty"`
+	Usage              *UsageActions              `protobuf:"bytes,6,opt,name=usage,proto3" json:"usage,omitempty"`
+	Navigation         *NavigationActions         `protobuf:"bytes,7,opt,name=navigation,proto3" json:"navigation,omitempty"`
+	Overview           *OverviewActions           `protobuf:"bytes,8,opt,name=overview,proto3" json:"overview,omitempty"`
+	RemoteEnvironments *RemoteEnvironmentsActions `protobuf:"bytes,21,opt,name=remote_environments,json=remoteEnvironments,proto3" json:"remote_environments,omitempty"`
+	Terminal           *TerminalActions           `protobuf:"bytes,9,opt,name=terminal,proto3" json:"terminal,omitempty"`
+	Panes              *PanesActions              `protobuf:"bytes,10,opt,name=panes,proto3" json:"panes,omitempty"`
+	FileTrees          *FileTreesActions          `protobuf:"bytes,11,opt,name=file_trees,json=fileTrees,proto3" json:"file_trees,omitempty"`
+	Window             *WindowActions             `protobuf:"bytes,12,opt,name=window,proto3" json:"window,omitempty"`
+	Commit             *CommitActions             `protobuf:"bytes,13,opt,name=commit,proto3" json:"commit,omitempty"`
+	Ship               *ShipActions               `protobuf:"bytes,14,opt,name=ship,proto3" json:"ship,omitempty"`
+	PullRequests       *PullRequestsActions       `protobuf:"bytes,15,opt,name=pull_requests,json=pullRequests,proto3" json:"pull_requests,omitempty"`
+	Diff               *DiffActions               `protobuf:"bytes,16,opt,name=diff,proto3" json:"diff,omitempty"`
+	Review             *ReviewActions             `protobuf:"bytes,17,opt,name=review,proto3" json:"review,omitempty"`
+	Concierge          *ConciergeActions          `protobuf:"bytes,18,opt,name=concierge,proto3" json:"concierge,omitempty"`
+	Editor             *EditorActions             `protobuf:"bytes,19,opt,name=editor,proto3" json:"editor,omitempty"`
+	Markdown           *MarkdownActions           `protobuf:"bytes,20,opt,name=markdown,proto3" json:"markdown,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *Actions) Reset() {
@@ -120,6 +121,13 @@ func (x *Actions) GetNavigation() *NavigationActions {
 func (x *Actions) GetOverview() *OverviewActions {
 	if x != nil {
 		return x.Overview
+	}
+	return nil
+}
+
+func (x *Actions) GetRemoteEnvironments() *RemoteEnvironmentsActions {
+	if x != nil {
+		return x.RemoteEnvironments
 	}
 	return nil
 }
@@ -463,22 +471,24 @@ func (x *SpacesActions) GetDeleteSelected() *ActionUse {
 }
 
 type WorktreesActions struct {
-	state                    protoimpl.MessageState `protogen:"open.v1"`
-	NewWorktree              *ActionUse             `protobuf:"bytes,1,opt,name=new_worktree,json=newWorktree,proto3" json:"new_worktree,omitempty"`
-	StartWorkFromALink       *ActionUse             `protobuf:"bytes,2,opt,name=start_work_from_a_link,json=startWorkFromALink,proto3" json:"start_work_from_a_link,omitempty"`
-	OpenALinkInBento         *ActionUse             `protobuf:"bytes,3,opt,name=open_a_link_in_bento,json=openALinkInBento,proto3" json:"open_a_link_in_bento,omitempty"`
-	RemoveWorktree           *ActionUse             `protobuf:"bytes,4,opt,name=remove_worktree,json=removeWorktree,proto3" json:"remove_worktree,omitempty"`
-	MoveChangesToNewWorktree *ActionUse             `protobuf:"bytes,5,opt,name=move_changes_to_new_worktree,json=moveChangesToNewWorktree,proto3" json:"move_changes_to_new_worktree,omitempty"`
-	CopyPath                 *ActionUse             `protobuf:"bytes,6,opt,name=copy_path,json=copyPath,proto3" json:"copy_path,omitempty"`
-	RunOrStop                *ActionUse             `protobuf:"bytes,7,opt,name=run_or_stop,json=runOrStop,proto3" json:"run_or_stop,omitempty"`
-	UpdateFromMainPull       *ActionUse             `protobuf:"bytes,8,opt,name=update_from_main_pull,json=updateFromMainPull,proto3" json:"update_from_main_pull,omitempty"`
-	UpdateFromMainRebase     *ActionUse             `protobuf:"bytes,9,opt,name=update_from_main_rebase,json=updateFromMainRebase,proto3" json:"update_from_main_rebase,omitempty"`
-	UpdateFromMainMerge      *ActionUse             `protobuf:"bytes,10,opt,name=update_from_main_merge,json=updateFromMainMerge,proto3" json:"update_from_main_merge,omitempty"`
-	PullTheBranchFromOrigin  *ActionUse             `protobuf:"bytes,11,opt,name=pull_the_branch_from_origin,json=pullTheBranchFromOrigin,proto3" json:"pull_the_branch_from_origin,omitempty"`
-	FetchMainFromOrigin      *ActionUse             `protobuf:"bytes,12,opt,name=fetch_main_from_origin,json=fetchMainFromOrigin,proto3" json:"fetch_main_from_origin,omitempty"`
-	RemoveWhenMerged         *ActionUse             `protobuf:"bytes,13,opt,name=remove_when_merged,json=removeWhenMerged,proto3" json:"remove_when_merged,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	state                                      protoimpl.MessageState `protogen:"open.v1"`
+	NewWorktree                                *ActionUse             `protobuf:"bytes,1,opt,name=new_worktree,json=newWorktree,proto3" json:"new_worktree,omitempty"`
+	StartWorkFromALink                         *ActionUse             `protobuf:"bytes,2,opt,name=start_work_from_a_link,json=startWorkFromALink,proto3" json:"start_work_from_a_link,omitempty"`
+	OpenALinkInBento                           *ActionUse             `protobuf:"bytes,3,opt,name=open_a_link_in_bento,json=openALinkInBento,proto3" json:"open_a_link_in_bento,omitempty"`
+	RemoveWorktree                             *ActionUse             `protobuf:"bytes,4,opt,name=remove_worktree,json=removeWorktree,proto3" json:"remove_worktree,omitempty"`
+	RenameWorktree                             *ActionUse             `protobuf:"bytes,19,opt,name=rename_worktree,json=renameWorktree,proto3" json:"rename_worktree,omitempty"`
+	MoveChangesToNewWorktree                   *ActionUse             `protobuf:"bytes,5,opt,name=move_changes_to_new_worktree,json=moveChangesToNewWorktree,proto3" json:"move_changes_to_new_worktree,omitempty"`
+	CopyPath                                   *ActionUse             `protobuf:"bytes,6,opt,name=copy_path,json=copyPath,proto3" json:"copy_path,omitempty"`
+	RunOrStop                                  *ActionUse             `protobuf:"bytes,7,opt,name=run_or_stop,json=runOrStop,proto3" json:"run_or_stop,omitempty"`
+	UpdateFromMain                             *ActionUse             `protobuf:"bytes,15,opt,name=update_from_main,json=updateFromMain,proto3" json:"update_from_main,omitempty"`
+	PullTheBranchFromOrigin                    *ActionUse             `protobuf:"bytes,11,opt,name=pull_the_branch_from_origin,json=pullTheBranchFromOrigin,proto3" json:"pull_the_branch_from_origin,omitempty"`
+	MergeTheBranchIntoMain                     *ActionUse             `protobuf:"bytes,16,opt,name=merge_the_branch_into_main,json=mergeTheBranchIntoMain,proto3" json:"merge_the_branch_into_main,omitempty"`
+	FetchMainFromOrigin                        *ActionUse             `protobuf:"bytes,12,opt,name=fetch_main_from_origin,json=fetchMainFromOrigin,proto3" json:"fetch_main_from_origin,omitempty"`
+	BringMainFromTheRemoteEnvironmentToThisMac *ActionUse             `protobuf:"bytes,17,opt,name=bring_main_from_the_remote_environment_to_this_mac,json=bringMainFromTheRemoteEnvironmentToThisMac,proto3" json:"bring_main_from_the_remote_environment_to_this_mac,omitempty"`
+	UseThisMacsMainOnTheRemoteEnvironment      *ActionUse             `protobuf:"bytes,18,opt,name=use_this_macs_main_on_the_remote_environment,json=useThisMacsMainOnTheRemoteEnvironment,proto3" json:"use_this_macs_main_on_the_remote_environment,omitempty"`
+	RemoveWhenMerged                           *ActionUse             `protobuf:"bytes,13,opt,name=remove_when_merged,json=removeWhenMerged,proto3" json:"remove_when_merged,omitempty"`
+	unknownFields                              protoimpl.UnknownFields
+	sizeCache                                  protoimpl.SizeCache
 }
 
 func (x *WorktreesActions) Reset() {
@@ -538,6 +548,13 @@ func (x *WorktreesActions) GetRemoveWorktree() *ActionUse {
 	return nil
 }
 
+func (x *WorktreesActions) GetRenameWorktree() *ActionUse {
+	if x != nil {
+		return x.RenameWorktree
+	}
+	return nil
+}
+
 func (x *WorktreesActions) GetMoveChangesToNewWorktree() *ActionUse {
 	if x != nil {
 		return x.MoveChangesToNewWorktree
@@ -559,23 +576,9 @@ func (x *WorktreesActions) GetRunOrStop() *ActionUse {
 	return nil
 }
 
-func (x *WorktreesActions) GetUpdateFromMainPull() *ActionUse {
+func (x *WorktreesActions) GetUpdateFromMain() *ActionUse {
 	if x != nil {
-		return x.UpdateFromMainPull
-	}
-	return nil
-}
-
-func (x *WorktreesActions) GetUpdateFromMainRebase() *ActionUse {
-	if x != nil {
-		return x.UpdateFromMainRebase
-	}
-	return nil
-}
-
-func (x *WorktreesActions) GetUpdateFromMainMerge() *ActionUse {
-	if x != nil {
-		return x.UpdateFromMainMerge
+		return x.UpdateFromMain
 	}
 	return nil
 }
@@ -587,9 +590,30 @@ func (x *WorktreesActions) GetPullTheBranchFromOrigin() *ActionUse {
 	return nil
 }
 
+func (x *WorktreesActions) GetMergeTheBranchIntoMain() *ActionUse {
+	if x != nil {
+		return x.MergeTheBranchIntoMain
+	}
+	return nil
+}
+
 func (x *WorktreesActions) GetFetchMainFromOrigin() *ActionUse {
 	if x != nil {
 		return x.FetchMainFromOrigin
+	}
+	return nil
+}
+
+func (x *WorktreesActions) GetBringMainFromTheRemoteEnvironmentToThisMac() *ActionUse {
+	if x != nil {
+		return x.BringMainFromTheRemoteEnvironmentToThisMac
+	}
+	return nil
+}
+
+func (x *WorktreesActions) GetUseThisMacsMainOnTheRemoteEnvironment() *ActionUse {
+	if x != nil {
+		return x.UseThisMacsMainOnTheRemoteEnvironment
 	}
 	return nil
 }
@@ -813,25 +837,33 @@ func (x *TabsActions) GetMoveTabRight() *ActionUse {
 }
 
 type AgentsActions struct {
-	state                          protoimpl.MessageState `protogen:"open.v1"`
-	CloseAgent                     *ActionUse             `protobuf:"bytes,1,opt,name=close_agent,json=closeAgent,proto3" json:"close_agent,omitempty"`
-	CloseAgentNow                  *ActionUse             `protobuf:"bytes,2,opt,name=close_agent_now,json=closeAgentNow,proto3" json:"close_agent_now,omitempty"`
-	RenameAgent                    *ActionUse             `protobuf:"bytes,3,opt,name=rename_agent,json=renameAgent,proto3" json:"rename_agent,omitempty"`
-	CopyPath                       *ActionUse             `protobuf:"bytes,4,opt,name=copy_path,json=copyPath,proto3" json:"copy_path,omitempty"`
-	MarkAsUnread                   *ActionUse             `protobuf:"bytes,5,opt,name=mark_as_unread,json=markAsUnread,proto3" json:"mark_as_unread,omitempty"`
-	PutAgentToSleep                *ActionUse             `protobuf:"bytes,6,opt,name=put_agent_to_sleep,json=putAgentToSleep,proto3" json:"put_agent_to_sleep,omitempty"`
-	WakeUpAgent                    *ActionUse             `protobuf:"bytes,7,opt,name=wake_up_agent,json=wakeUpAgent,proto3" json:"wake_up_agent,omitempty"`
-	MoveToAccount                  *ActionUse             `protobuf:"bytes,8,opt,name=move_to_account,json=moveToAccount,proto3" json:"move_to_account,omitempty"`
-	GetInfoOnThisAgent             *ActionUse             `protobuf:"bytes,9,opt,name=get_info_on_this_agent,json=getInfoOnThisAgent,proto3" json:"get_info_on_this_agent,omitempty"`
-	GetInfoOnThisWorktreesAgent    *ActionUse             `protobuf:"bytes,10,opt,name=get_info_on_this_worktrees_agent,json=getInfoOnThisWorktreesAgent,proto3" json:"get_info_on_this_worktrees_agent,omitempty"`
-	RestartAgent                   *ActionUse             `protobuf:"bytes,11,opt,name=restart_agent,json=restartAgent,proto3" json:"restart_agent,omitempty"`
-	RestartSelectedAgents          *ActionUse             `protobuf:"bytes,12,opt,name=restart_selected_agents,json=restartSelectedAgents,proto3" json:"restart_selected_agents,omitempty"`
-	RestartAgentInANewConversation *ActionUse             `protobuf:"bytes,13,opt,name=restart_agent_in_a_new_conversation,json=restartAgentInANewConversation,proto3" json:"restart_agent_in_a_new_conversation,omitempty"`
-	FilterAgents                   *ActionUse             `protobuf:"bytes,14,opt,name=filter_agents,json=filterAgents,proto3" json:"filter_agents,omitempty"`
-	NextThatNeedsYou               *ActionUse             `protobuf:"bytes,15,opt,name=next_that_needs_you,json=nextThatNeedsYou,proto3" json:"next_that_needs_you,omitempty"`
-	PreviousThatNeedsYou           *ActionUse             `protobuf:"bytes,16,opt,name=previous_that_needs_you,json=previousThatNeedsYou,proto3" json:"previous_that_needs_you,omitempty"`
-	unknownFields                  protoimpl.UnknownFields
-	sizeCache                      protoimpl.SizeCache
+	state                                  protoimpl.MessageState `protogen:"open.v1"`
+	CloseAgent                             *ActionUse             `protobuf:"bytes,1,opt,name=close_agent,json=closeAgent,proto3" json:"close_agent,omitempty"`
+	CloseAgentNow                          *ActionUse             `protobuf:"bytes,2,opt,name=close_agent_now,json=closeAgentNow,proto3" json:"close_agent_now,omitempty"`
+	RenameAgent                            *ActionUse             `protobuf:"bytes,3,opt,name=rename_agent,json=renameAgent,proto3" json:"rename_agent,omitempty"`
+	CopyPath                               *ActionUse             `protobuf:"bytes,4,opt,name=copy_path,json=copyPath,proto3" json:"copy_path,omitempty"`
+	MarkAsUnread                           *ActionUse             `protobuf:"bytes,5,opt,name=mark_as_unread,json=markAsUnread,proto3" json:"mark_as_unread,omitempty"`
+	PutAgentToSleep                        *ActionUse             `protobuf:"bytes,6,opt,name=put_agent_to_sleep,json=putAgentToSleep,proto3" json:"put_agent_to_sleep,omitempty"`
+	WakeUpAgent                            *ActionUse             `protobuf:"bytes,7,opt,name=wake_up_agent,json=wakeUpAgent,proto3" json:"wake_up_agent,omitempty"`
+	MoveToAccount                          *ActionUse             `protobuf:"bytes,8,opt,name=move_to_account,json=moveToAccount,proto3" json:"move_to_account,omitempty"`
+	GetInfoOnThisAgent                     *ActionUse             `protobuf:"bytes,9,opt,name=get_info_on_this_agent,json=getInfoOnThisAgent,proto3" json:"get_info_on_this_agent,omitempty"`
+	GetInfoOnThisWorktreesAgent            *ActionUse             `protobuf:"bytes,10,opt,name=get_info_on_this_worktrees_agent,json=getInfoOnThisWorktreesAgent,proto3" json:"get_info_on_this_worktrees_agent,omitempty"`
+	RestartAgent                           *ActionUse             `protobuf:"bytes,11,opt,name=restart_agent,json=restartAgent,proto3" json:"restart_agent,omitempty"`
+	RestartSelectedAgents                  *ActionUse             `protobuf:"bytes,12,opt,name=restart_selected_agents,json=restartSelectedAgents,proto3" json:"restart_selected_agents,omitempty"`
+	RestartAgentInANewConversation         *ActionUse             `protobuf:"bytes,13,opt,name=restart_agent_in_a_new_conversation,json=restartAgentInANewConversation,proto3" json:"restart_agent_in_a_new_conversation,omitempty"`
+	ForkConversation                       *ActionUse             `protobuf:"bytes,17,opt,name=fork_conversation,json=forkConversation,proto3" json:"fork_conversation,omitempty"`
+	StartTheDockerEngineThatStopped        *ActionUse             `protobuf:"bytes,19,opt,name=start_the_docker_engine_that_stopped,json=startTheDockerEngineThatStopped,proto3" json:"start_the_docker_engine_that_stopped,omitempty"`
+	DontStartTheDockerEngineThatStopped    *ActionUse             `protobuf:"bytes,20,opt,name=dont_start_the_docker_engine_that_stopped,json=dontStartTheDockerEngineThatStopped,proto3" json:"dont_start_the_docker_engine_that_stopped,omitempty"`
+	OpenTheDockerEngineThatDidntStart      *ActionUse             `protobuf:"bytes,21,opt,name=open_the_docker_engine_that_didnt_start,json=openTheDockerEngineThatDidntStart,proto3" json:"open_the_docker_engine_that_didnt_start,omitempty"`
+	InterruptTheAgentsThatWentOn           *ActionUse             `protobuf:"bytes,22,opt,name=interrupt_the_agents_that_went_on,json=interruptTheAgentsThatWentOn,proto3" json:"interrupt_the_agents_that_went_on,omitempty"`
+	RestartTheDockerEngineThatDoesntAnswer *ActionUse             `protobuf:"bytes,24,opt,name=restart_the_docker_engine_that_doesnt_answer,json=restartTheDockerEngineThatDoesntAnswer,proto3" json:"restart_the_docker_engine_that_doesnt_answer,omitempty"`
+	TryTheRemoteEnvironmentNotReachedAgain *ActionUse             `protobuf:"bytes,23,opt,name=try_the_remote_environment_not_reached_again,json=tryTheRemoteEnvironmentNotReachedAgain,proto3" json:"try_the_remote_environment_not_reached_again,omitempty"`
+	MoveAgentToAnotherPlace                *ActionUse             `protobuf:"bytes,18,opt,name=move_agent_to_another_place,json=moveAgentToAnotherPlace,proto3" json:"move_agent_to_another_place,omitempty"`
+	FilterAgents                           *ActionUse             `protobuf:"bytes,14,opt,name=filter_agents,json=filterAgents,proto3" json:"filter_agents,omitempty"`
+	NextThatNeedsYou                       *ActionUse             `protobuf:"bytes,15,opt,name=next_that_needs_you,json=nextThatNeedsYou,proto3" json:"next_that_needs_you,omitempty"`
+	PreviousThatNeedsYou                   *ActionUse             `protobuf:"bytes,16,opt,name=previous_that_needs_you,json=previousThatNeedsYou,proto3" json:"previous_that_needs_you,omitempty"`
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
 }
 
 func (x *AgentsActions) Reset() {
@@ -954,6 +986,62 @@ func (x *AgentsActions) GetRestartAgentInANewConversation() *ActionUse {
 	return nil
 }
 
+func (x *AgentsActions) GetForkConversation() *ActionUse {
+	if x != nil {
+		return x.ForkConversation
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetStartTheDockerEngineThatStopped() *ActionUse {
+	if x != nil {
+		return x.StartTheDockerEngineThatStopped
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetDontStartTheDockerEngineThatStopped() *ActionUse {
+	if x != nil {
+		return x.DontStartTheDockerEngineThatStopped
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetOpenTheDockerEngineThatDidntStart() *ActionUse {
+	if x != nil {
+		return x.OpenTheDockerEngineThatDidntStart
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetInterruptTheAgentsThatWentOn() *ActionUse {
+	if x != nil {
+		return x.InterruptTheAgentsThatWentOn
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetRestartTheDockerEngineThatDoesntAnswer() *ActionUse {
+	if x != nil {
+		return x.RestartTheDockerEngineThatDoesntAnswer
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetTryTheRemoteEnvironmentNotReachedAgain() *ActionUse {
+	if x != nil {
+		return x.TryTheRemoteEnvironmentNotReachedAgain
+	}
+	return nil
+}
+
+func (x *AgentsActions) GetMoveAgentToAnotherPlace() *ActionUse {
+	if x != nil {
+		return x.MoveAgentToAnotherPlace
+	}
+	return nil
+}
+
 func (x *AgentsActions) GetFilterAgents() *ActionUse {
 	if x != nil {
 		return x.FilterAgents
@@ -981,10 +1069,15 @@ type ToolWindowsActions struct {
 	AgentsToolWindow     *ActionUse             `protobuf:"bytes,2,opt,name=agents_tool_window,json=agentsToolWindow,proto3" json:"agents_tool_window,omitempty"`
 	WorktreeToolWindow   *ActionUse             `protobuf:"bytes,3,opt,name=worktree_tool_window,json=worktreeToolWindow,proto3" json:"worktree_tool_window,omitempty"`
 	ComposeToolWindow    *ActionUse             `protobuf:"bytes,4,opt,name=compose_tool_window,json=composeToolWindow,proto3" json:"compose_tool_window,omitempty"`
+	TerminalToolWindow   *ActionUse             `protobuf:"bytes,9,opt,name=terminal_tool_window,json=terminalToolWindow,proto3" json:"terminal_tool_window,omitempty"`
+	FindToolWindow       *ActionUse             `protobuf:"bytes,10,opt,name=find_tool_window,json=findToolWindow,proto3" json:"find_tool_window,omitempty"`
 	Terminal             *ActionUse             `protobuf:"bytes,5,opt,name=terminal,proto3" json:"terminal,omitempty"`
 	FocusActivePane      *ActionUse             `protobuf:"bytes,6,opt,name=focus_active_pane,json=focusActivePane,proto3" json:"focus_active_pane,omitempty"`
 	HideActiveToolWindow *ActionUse             `protobuf:"bytes,7,opt,name=hide_active_tool_window,json=hideActiveToolWindow,proto3" json:"hide_active_tool_window,omitempty"`
 	HideAllToolWindows   *ActionUse             `protobuf:"bytes,8,opt,name=hide_all_tool_windows,json=hideAllToolWindows,proto3" json:"hide_all_tool_windows,omitempty"`
+	Resize               *ActionUse             `protobuf:"bytes,11,opt,name=resize,proto3" json:"resize,omitempty"`
+	ResizeNarrower       *ActionUse             `protobuf:"bytes,12,opt,name=resize_narrower,json=resizeNarrower,proto3" json:"resize_narrower,omitempty"`
+	ResizeWider          *ActionUse             `protobuf:"bytes,13,opt,name=resize_wider,json=resizeWider,proto3" json:"resize_wider,omitempty"`
 	unknownFields        protoimpl.UnknownFields
 	sizeCache            protoimpl.SizeCache
 }
@@ -1046,6 +1139,20 @@ func (x *ToolWindowsActions) GetComposeToolWindow() *ActionUse {
 	return nil
 }
 
+func (x *ToolWindowsActions) GetTerminalToolWindow() *ActionUse {
+	if x != nil {
+		return x.TerminalToolWindow
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetFindToolWindow() *ActionUse {
+	if x != nil {
+		return x.FindToolWindow
+	}
+	return nil
+}
+
 func (x *ToolWindowsActions) GetTerminal() *ActionUse {
 	if x != nil {
 		return x.Terminal
@@ -1070,6 +1177,27 @@ func (x *ToolWindowsActions) GetHideActiveToolWindow() *ActionUse {
 func (x *ToolWindowsActions) GetHideAllToolWindows() *ActionUse {
 	if x != nil {
 		return x.HideAllToolWindows
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetResize() *ActionUse {
+	if x != nil {
+		return x.Resize
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetResizeNarrower() *ActionUse {
+	if x != nil {
+		return x.ResizeNarrower
+	}
+	return nil
+}
+
+func (x *ToolWindowsActions) GetResizeWider() *ActionUse {
+	if x != nil {
+		return x.ResizeWider
 	}
 	return nil
 }
@@ -1134,24 +1262,37 @@ func (x *UsageActions) GetEndTheBudgetForAWhile() *ActionUse {
 }
 
 type NavigationActions struct {
-	state                     protoimpl.MessageState `protogen:"open.v1"`
-	Back                      *ActionUse             `protobuf:"bytes,1,opt,name=back,proto3" json:"back,omitempty"`
-	Forward                   *ActionUse             `protobuf:"bytes,2,opt,name=forward,proto3" json:"forward,omitempty"`
-	Switcher                  *ActionUse             `protobuf:"bytes,3,opt,name=switcher,proto3" json:"switcher,omitempty"`
-	RecentTabs                *ActionUse             `protobuf:"bytes,4,opt,name=recent_tabs,json=recentTabs,proto3" json:"recent_tabs,omitempty"`
-	Overview                  *ActionUse             `protobuf:"bytes,5,opt,name=overview,proto3" json:"overview,omitempty"`
-	Notifications             *ActionUse             `protobuf:"bytes,6,opt,name=notifications,proto3" json:"notifications,omitempty"`
-	MuteOrUnmuteNotifications *ActionUse             `protobuf:"bytes,7,opt,name=mute_or_unmute_notifications,json=muteOrUnmuteNotifications,proto3" json:"mute_or_unmute_notifications,omitempty"`
-	DismissAllNotifications   *ActionUse             `protobuf:"bytes,8,opt,name=dismiss_all_notifications,json=dismissAllNotifications,proto3" json:"dismiss_all_notifications,omitempty"`
-	ShowCpuUse                *ActionUse             `protobuf:"bytes,9,opt,name=show_cpu_use,json=showCpuUse,proto3" json:"show_cpu_use,omitempty"`
-	Sandboxes                 *ActionUse             `protobuf:"bytes,10,opt,name=sandboxes,proto3" json:"sandboxes,omitempty"`
-	LastPane                  *ActionUse             `protobuf:"bytes,11,opt,name=last_pane,json=lastPane,proto3" json:"last_pane,omitempty"`
-	SearchEverywhere          *ActionUse             `protobuf:"bytes,12,opt,name=search_everywhere,json=searchEverywhere,proto3" json:"search_everywhere,omitempty"`
-	FindAction                *ActionUse             `protobuf:"bytes,13,opt,name=find_action,json=findAction,proto3" json:"find_action,omitempty"`
-	Settings                  *ActionUse             `protobuf:"bytes,14,opt,name=settings,proto3" json:"settings,omitempty"`
-	CycleAppearance           *ActionUse             `protobuf:"bytes,15,opt,name=cycle_appearance,json=cycleAppearance,proto3" json:"cycle_appearance,omitempty"`
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                             protoimpl.MessageState `protogen:"open.v1"`
+	Back                              *ActionUse             `protobuf:"bytes,1,opt,name=back,proto3" json:"back,omitempty"`
+	Forward                           *ActionUse             `protobuf:"bytes,2,opt,name=forward,proto3" json:"forward,omitempty"`
+	Switcher                          *ActionUse             `protobuf:"bytes,3,opt,name=switcher,proto3" json:"switcher,omitempty"`
+	SwitcherBackward                  *ActionUse             `protobuf:"bytes,17,opt,name=switcher_backward,json=switcherBackward,proto3" json:"switcher_backward,omitempty"`
+	RecentTabs                        *ActionUse             `protobuf:"bytes,4,opt,name=recent_tabs,json=recentTabs,proto3" json:"recent_tabs,omitempty"`
+	Overview                          *ActionUse             `protobuf:"bytes,5,opt,name=overview,proto3" json:"overview,omitempty"`
+	Notifications                     *ActionUse             `protobuf:"bytes,6,opt,name=notifications,proto3" json:"notifications,omitempty"`
+	MuteOrUnmuteNotifications         *ActionUse             `protobuf:"bytes,7,opt,name=mute_or_unmute_notifications,json=muteOrUnmuteNotifications,proto3" json:"mute_or_unmute_notifications,omitempty"`
+	DismissAllNotifications           *ActionUse             `protobuf:"bytes,8,opt,name=dismiss_all_notifications,json=dismissAllNotifications,proto3" json:"dismiss_all_notifications,omitempty"`
+	GoToTheNewestBalloon              *ActionUse             `protobuf:"bytes,23,opt,name=go_to_the_newest_balloon,json=goToTheNewestBalloon,proto3" json:"go_to_the_newest_balloon,omitempty"`
+	ShowContextMenu                   *ActionUse             `protobuf:"bytes,24,opt,name=show_context_menu,json=showContextMenu,proto3" json:"show_context_menu,omitempty"`
+	ShowContextMenuWithTheMenuKey     *ActionUse             `protobuf:"bytes,25,opt,name=show_context_menu_with_the_menu_key,json=showContextMenuWithTheMenuKey,proto3" json:"show_context_menu_with_the_menu_key,omitempty"`
+	ShowCpuUse                        *ActionUse             `protobuf:"bytes,9,opt,name=show_cpu_use,json=showCpuUse,proto3" json:"show_cpu_use,omitempty"`
+	Sandboxes                         *ActionUse             `protobuf:"bytes,10,opt,name=sandboxes,proto3" json:"sandboxes,omitempty"`
+	RemoteEnvironments                *ActionUse             `protobuf:"bytes,16,opt,name=remote_environments,json=remoteEnvironments,proto3" json:"remote_environments,omitempty"`
+	RemovedWorktrees                  *ActionUse             `protobuf:"bytes,26,opt,name=removed_worktrees,json=removedWorktrees,proto3" json:"removed_worktrees,omitempty"`
+	LastPane                          *ActionUse             `protobuf:"bytes,11,opt,name=last_pane,json=lastPane,proto3" json:"last_pane,omitempty"`
+	SearchEverywhere                  *ActionUse             `protobuf:"bytes,12,opt,name=search_everywhere,json=searchEverywhere,proto3" json:"search_everywhere,omitempty"`
+	FindAction                        *ActionUse             `protobuf:"bytes,13,opt,name=find_action,json=findAction,proto3" json:"find_action,omitempty"`
+	KeyboardShortcuts                 *ActionUse             `protobuf:"bytes,18,opt,name=keyboard_shortcuts,json=keyboardShortcuts,proto3" json:"keyboard_shortcuts,omitempty"`
+	KeyboardShortcutsWithTheSecondKey *ActionUse             `protobuf:"bytes,27,opt,name=keyboard_shortcuts_with_the_second_key,json=keyboardShortcutsWithTheSecondKey,proto3" json:"keyboard_shortcuts_with_the_second_key,omitempty"`
+	Ports                             *ActionUse             `protobuf:"bytes,20,opt,name=ports,proto3" json:"ports,omitempty"`
+	ShareFeedback                     *ActionUse             `protobuf:"bytes,28,opt,name=share_feedback,json=shareFeedback,proto3" json:"share_feedback,omitempty"`
+	Settings                          *ActionUse             `protobuf:"bytes,14,opt,name=settings,proto3" json:"settings,omitempty"`
+	CycleAppearance                   *ActionUse             `protobuf:"bytes,15,opt,name=cycle_appearance,json=cycleAppearance,proto3" json:"cycle_appearance,omitempty"`
+	SecureKeyboardEntry               *ActionUse             `protobuf:"bytes,21,opt,name=secure_keyboard_entry,json=secureKeyboardEntry,proto3" json:"secure_keyboard_entry,omitempty"`
+	TurnOffSecureInputNow             *ActionUse             `protobuf:"bytes,22,opt,name=turn_off_secure_input_now,json=turnOffSecureInputNow,proto3" json:"turn_off_secure_input_now,omitempty"`
+	StarBentoOnGithub                 *ActionUse             `protobuf:"bytes,29,opt,name=star_bento_on_github,json=starBentoOnGithub,proto3" json:"star_bento_on_github,omitempty"`
+	unknownFields                     protoimpl.UnknownFields
+	sizeCache                         protoimpl.SizeCache
 }
 
 func (x *NavigationActions) Reset() {
@@ -1204,6 +1345,13 @@ func (x *NavigationActions) GetSwitcher() *ActionUse {
 	return nil
 }
 
+func (x *NavigationActions) GetSwitcherBackward() *ActionUse {
+	if x != nil {
+		return x.SwitcherBackward
+	}
+	return nil
+}
+
 func (x *NavigationActions) GetRecentTabs() *ActionUse {
 	if x != nil {
 		return x.RecentTabs
@@ -1239,6 +1387,27 @@ func (x *NavigationActions) GetDismissAllNotifications() *ActionUse {
 	return nil
 }
 
+func (x *NavigationActions) GetGoToTheNewestBalloon() *ActionUse {
+	if x != nil {
+		return x.GoToTheNewestBalloon
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetShowContextMenu() *ActionUse {
+	if x != nil {
+		return x.ShowContextMenu
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetShowContextMenuWithTheMenuKey() *ActionUse {
+	if x != nil {
+		return x.ShowContextMenuWithTheMenuKey
+	}
+	return nil
+}
+
 func (x *NavigationActions) GetShowCpuUse() *ActionUse {
 	if x != nil {
 		return x.ShowCpuUse
@@ -1249,6 +1418,20 @@ func (x *NavigationActions) GetShowCpuUse() *ActionUse {
 func (x *NavigationActions) GetSandboxes() *ActionUse {
 	if x != nil {
 		return x.Sandboxes
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetRemoteEnvironments() *ActionUse {
+	if x != nil {
+		return x.RemoteEnvironments
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetRemovedWorktrees() *ActionUse {
+	if x != nil {
+		return x.RemovedWorktrees
 	}
 	return nil
 }
@@ -1274,6 +1457,34 @@ func (x *NavigationActions) GetFindAction() *ActionUse {
 	return nil
 }
 
+func (x *NavigationActions) GetKeyboardShortcuts() *ActionUse {
+	if x != nil {
+		return x.KeyboardShortcuts
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetKeyboardShortcutsWithTheSecondKey() *ActionUse {
+	if x != nil {
+		return x.KeyboardShortcutsWithTheSecondKey
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetPorts() *ActionUse {
+	if x != nil {
+		return x.Ports
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetShareFeedback() *ActionUse {
+	if x != nil {
+		return x.ShareFeedback
+	}
+	return nil
+}
+
 func (x *NavigationActions) GetSettings() *ActionUse {
 	if x != nil {
 		return x.Settings
@@ -1284,6 +1495,27 @@ func (x *NavigationActions) GetSettings() *ActionUse {
 func (x *NavigationActions) GetCycleAppearance() *ActionUse {
 	if x != nil {
 		return x.CycleAppearance
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetSecureKeyboardEntry() *ActionUse {
+	if x != nil {
+		return x.SecureKeyboardEntry
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetTurnOffSecureInputNow() *ActionUse {
+	if x != nil {
+		return x.TurnOffSecureInputNow
+	}
+	return nil
+}
+
+func (x *NavigationActions) GetStarBentoOnGithub() *ActionUse {
+	if x != nil {
+		return x.StarBentoOnGithub
 	}
 	return nil
 }
@@ -1499,6 +1731,97 @@ func (x *OverviewActions) GetNextViewOfTheCard() *ActionUse {
 	return nil
 }
 
+type RemoteEnvironmentsActions struct {
+	state                                           protoimpl.MessageState `protogen:"open.v1"`
+	AddARemoteEnvironment                           *ActionUse             `protobuf:"bytes,1,opt,name=add_a_remote_environment,json=addARemoteEnvironment,proto3" json:"add_a_remote_environment,omitempty"`
+	RemoveThisRemoteEnvironmentFromBento            *ActionUse             `protobuf:"bytes,2,opt,name=remove_this_remote_environment_from_bento,json=removeThisRemoteEnvironmentFromBento,proto3" json:"remove_this_remote_environment_from_bento,omitempty"`
+	UpdateBentosServerInThisRemoteEnvironment       *ActionUse             `protobuf:"bytes,3,opt,name=update_bentos_server_in_this_remote_environment,json=updateBentosServerInThisRemoteEnvironment,proto3" json:"update_bentos_server_in_this_remote_environment,omitempty"`
+	UpdateBentosServerInEveryRemoteEnvironment      *ActionUse             `protobuf:"bytes,7,opt,name=update_bentos_server_in_every_remote_environment,json=updateBentosServerInEveryRemoteEnvironment,proto3" json:"update_bentos_server_in_every_remote_environment,omitempty"`
+	ChangeThisRemoteEnvironmentsFolderForSourceCode *ActionUse             `protobuf:"bytes,4,opt,name=change_this_remote_environments_folder_for_source_code,json=changeThisRemoteEnvironmentsFolderForSourceCode,proto3" json:"change_this_remote_environments_folder_for_source_code,omitempty"`
+	RemoveBentosServerFromThisRemoteEnvironment     *ActionUse             `protobuf:"bytes,5,opt,name=remove_bentos_server_from_this_remote_environment,json=removeBentosServerFromThisRemoteEnvironment,proto3" json:"remove_bentos_server_from_this_remote_environment,omitempty"`
+	ShowThisRemoteEnvironmentsConversations         *ActionUse             `protobuf:"bytes,6,opt,name=show_this_remote_environments_conversations,json=showThisRemoteEnvironmentsConversations,proto3" json:"show_this_remote_environments_conversations,omitempty"`
+	unknownFields                                   protoimpl.UnknownFields
+	sizeCache                                       protoimpl.SizeCache
+}
+
+func (x *RemoteEnvironmentsActions) Reset() {
+	*x = RemoteEnvironmentsActions{}
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RemoteEnvironmentsActions) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RemoteEnvironmentsActions) ProtoMessage() {}
+
+func (x *RemoteEnvironmentsActions) ProtoReflect() protoreflect.Message {
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (*RemoteEnvironmentsActions) Descriptor() ([]byte, []int) {
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RemoteEnvironmentsActions) GetAddARemoteEnvironment() *ActionUse {
+	if x != nil {
+		return x.AddARemoteEnvironment
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetRemoveThisRemoteEnvironmentFromBento() *ActionUse {
+	if x != nil {
+		return x.RemoveThisRemoteEnvironmentFromBento
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetUpdateBentosServerInThisRemoteEnvironment() *ActionUse {
+	if x != nil {
+		return x.UpdateBentosServerInThisRemoteEnvironment
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetUpdateBentosServerInEveryRemoteEnvironment() *ActionUse {
+	if x != nil {
+		return x.UpdateBentosServerInEveryRemoteEnvironment
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetChangeThisRemoteEnvironmentsFolderForSourceCode() *ActionUse {
+	if x != nil {
+		return x.ChangeThisRemoteEnvironmentsFolderForSourceCode
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetRemoveBentosServerFromThisRemoteEnvironment() *ActionUse {
+	if x != nil {
+		return x.RemoveBentosServerFromThisRemoteEnvironment
+	}
+	return nil
+}
+
+func (x *RemoteEnvironmentsActions) GetShowThisRemoteEnvironmentsConversations() *ActionUse {
+	if x != nil {
+		return x.ShowThisRemoteEnvironmentsConversations
+	}
+	return nil
+}
+
 type TerminalActions struct {
 	state                                    protoimpl.MessageState `protogen:"open.v1"`
 	ClearBuffer                              *ActionUse             `protobuf:"bytes,1,opt,name=clear_buffer,json=clearBuffer,proto3" json:"clear_buffer,omitempty"`
@@ -1514,7 +1837,7 @@ type TerminalActions struct {
 
 func (x *TerminalActions) Reset() {
 	*x = TerminalActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[10]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1526,7 +1849,7 @@ func (x *TerminalActions) String() string {
 func (*TerminalActions) ProtoMessage() {}
 
 func (x *TerminalActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[10]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1538,7 +1861,7 @@ func (x *TerminalActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*TerminalActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{10}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *TerminalActions) GetClearBuffer() *ActionUse {
@@ -1593,6 +1916,7 @@ func (x *TerminalActions) GetResetFontSize() *ActionUse {
 type PanesActions struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	FindInPane          *ActionUse             `protobuf:"bytes,1,opt,name=find_in_pane,json=findInPane,proto3" json:"find_in_pane,omitempty"`
+	SplitPane           *ActionUse             `protobuf:"bytes,11,opt,name=split_pane,json=splitPane,proto3" json:"split_pane,omitempty"`
 	SplitRight          *ActionUse             `protobuf:"bytes,2,opt,name=split_right,json=splitRight,proto3" json:"split_right,omitempty"`
 	SplitDown           *ActionUse             `protobuf:"bytes,3,opt,name=split_down,json=splitDown,proto3" json:"split_down,omitempty"`
 	FocusPaneOnTheLeft  *ActionUse             `protobuf:"bytes,4,opt,name=focus_pane_on_the_left,json=focusPaneOnTheLeft,proto3" json:"focus_pane_on_the_left,omitempty"`
@@ -1608,7 +1932,7 @@ type PanesActions struct {
 
 func (x *PanesActions) Reset() {
 	*x = PanesActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[11]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1620,7 +1944,7 @@ func (x *PanesActions) String() string {
 func (*PanesActions) ProtoMessage() {}
 
 func (x *PanesActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[11]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1632,12 +1956,19 @@ func (x *PanesActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*PanesActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{11}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *PanesActions) GetFindInPane() *ActionUse {
 	if x != nil {
 		return x.FindInPane
+	}
+	return nil
+}
+
+func (x *PanesActions) GetSplitPane() *ActionUse {
+	if x != nil {
+		return x.SplitPane
 	}
 	return nil
 }
@@ -1713,13 +2044,18 @@ type FileTreesActions struct {
 	PasteFiles       *ActionUse             `protobuf:"bytes,4,opt,name=paste_files,json=pasteFiles,proto3" json:"paste_files,omitempty"`
 	Rename           *ActionUse             `protobuf:"bytes,5,opt,name=rename,proto3" json:"rename,omitempty"`
 	Delete           *ActionUse             `protobuf:"bytes,6,opt,name=delete,proto3" json:"delete,omitempty"`
+	MoveToTrash      *ActionUse             `protobuf:"bytes,7,opt,name=move_to_trash,json=moveToTrash,proto3" json:"move_to_trash,omitempty"`
+	Cut              *ActionUse             `protobuf:"bytes,8,opt,name=cut,proto3" json:"cut,omitempty"`
+	Copy             *ActionUse             `protobuf:"bytes,9,opt,name=copy,proto3" json:"copy,omitempty"`
+	MoveHere         *ActionUse             `protobuf:"bytes,10,opt,name=move_here,json=moveHere,proto3" json:"move_here,omitempty"`
+	Duplicate        *ActionUse             `protobuf:"bytes,11,opt,name=duplicate,proto3" json:"duplicate,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *FileTreesActions) Reset() {
 	*x = FileTreesActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[12]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1731,7 +2067,7 @@ func (x *FileTreesActions) String() string {
 func (*FileTreesActions) ProtoMessage() {}
 
 func (x *FileTreesActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[12]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1743,7 +2079,7 @@ func (x *FileTreesActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*FileTreesActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{12}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FileTreesActions) GetFilterFiles() *ActionUse {
@@ -1788,6 +2124,41 @@ func (x *FileTreesActions) GetDelete() *ActionUse {
 	return nil
 }
 
+func (x *FileTreesActions) GetMoveToTrash() *ActionUse {
+	if x != nil {
+		return x.MoveToTrash
+	}
+	return nil
+}
+
+func (x *FileTreesActions) GetCut() *ActionUse {
+	if x != nil {
+		return x.Cut
+	}
+	return nil
+}
+
+func (x *FileTreesActions) GetCopy() *ActionUse {
+	if x != nil {
+		return x.Copy
+	}
+	return nil
+}
+
+func (x *FileTreesActions) GetMoveHere() *ActionUse {
+	if x != nil {
+		return x.MoveHere
+	}
+	return nil
+}
+
+func (x *FileTreesActions) GetDuplicate() *ActionUse {
+	if x != nil {
+		return x.Duplicate
+	}
+	return nil
+}
+
 type WindowActions struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
 	ZoomInterfaceIn    *ActionUse             `protobuf:"bytes,1,opt,name=zoom_interface_in,json=zoomInterfaceIn,proto3" json:"zoom_interface_in,omitempty"`
@@ -1799,7 +2170,7 @@ type WindowActions struct {
 
 func (x *WindowActions) Reset() {
 	*x = WindowActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1811,7 +2182,7 @@ func (x *WindowActions) String() string {
 func (*WindowActions) ProtoMessage() {}
 
 func (x *WindowActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[13]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1823,7 +2194,7 @@ func (x *WindowActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*WindowActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{13}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WindowActions) GetZoomInterfaceIn() *ActionUse {
@@ -1871,7 +2242,7 @@ type CommitActions struct {
 
 func (x *CommitActions) Reset() {
 	*x = CommitActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1883,7 +2254,7 @@ func (x *CommitActions) String() string {
 func (*CommitActions) ProtoMessage() {}
 
 func (x *CommitActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[14]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1895,7 +2266,7 @@ func (x *CommitActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*CommitActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{14}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CommitActions) GetCommitToolWindow() *ActionUse {
@@ -2029,7 +2400,7 @@ type ShipActions struct {
 
 func (x *ShipActions) Reset() {
 	*x = ShipActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2041,7 +2412,7 @@ func (x *ShipActions) String() string {
 func (*ShipActions) ProtoMessage() {}
 
 func (x *ShipActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[15]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2053,7 +2424,7 @@ func (x *ShipActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*ShipActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{15}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ShipActions) GetShipApprove() *ActionUse {
@@ -2150,6 +2521,8 @@ type PullRequestsActions struct {
 	EditPullRequest             *ActionUse             `protobuf:"bytes,13,opt,name=edit_pull_request,json=editPullRequest,proto3" json:"edit_pull_request,omitempty"`
 	ReRunFailedJobs             *ActionUse             `protobuf:"bytes,14,opt,name=re_run_failed_jobs,json=reRunFailedJobs,proto3" json:"re_run_failed_jobs,omitempty"`
 	RunWorkflow                 *ActionUse             `protobuf:"bytes,15,opt,name=run_workflow,json=runWorkflow,proto3" json:"run_workflow,omitempty"`
+	HideChangedLines            *ActionUse             `protobuf:"bytes,20,opt,name=hide_changed_lines,json=hideChangedLines,proto3" json:"hide_changed_lines,omitempty"`
+	ShowChangedLines            *ActionUse             `protobuf:"bytes,21,opt,name=show_changed_lines,json=showChangedLines,proto3" json:"show_changed_lines,omitempty"`
 	NewIssue                    *ActionUse             `protobuf:"bytes,16,opt,name=new_issue,json=newIssue,proto3" json:"new_issue,omitempty"`
 	CloseIssue                  *ActionUse             `protobuf:"bytes,17,opt,name=close_issue,json=closeIssue,proto3" json:"close_issue,omitempty"`
 	ReopenIssue                 *ActionUse             `protobuf:"bytes,18,opt,name=reopen_issue,json=reopenIssue,proto3" json:"reopen_issue,omitempty"`
@@ -2160,7 +2533,7 @@ type PullRequestsActions struct {
 
 func (x *PullRequestsActions) Reset() {
 	*x = PullRequestsActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2172,7 +2545,7 @@ func (x *PullRequestsActions) String() string {
 func (*PullRequestsActions) ProtoMessage() {}
 
 func (x *PullRequestsActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[16]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2184,7 +2557,7 @@ func (x *PullRequestsActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*PullRequestsActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{16}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PullRequestsActions) GetDeleteFiles() *ActionUse {
@@ -2292,6 +2665,20 @@ func (x *PullRequestsActions) GetRunWorkflow() *ActionUse {
 	return nil
 }
 
+func (x *PullRequestsActions) GetHideChangedLines() *ActionUse {
+	if x != nil {
+		return x.HideChangedLines
+	}
+	return nil
+}
+
+func (x *PullRequestsActions) GetShowChangedLines() *ActionUse {
+	if x != nil {
+		return x.ShowChangedLines
+	}
+	return nil
+}
+
 func (x *PullRequestsActions) GetNewIssue() *ActionUse {
 	if x != nil {
 		return x.NewIssue
@@ -2345,7 +2732,7 @@ type DiffActions struct {
 
 func (x *DiffActions) Reset() {
 	*x = DiffActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[17]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2357,7 +2744,7 @@ func (x *DiffActions) String() string {
 func (*DiffActions) ProtoMessage() {}
 
 func (x *DiffActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[17]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2369,7 +2756,7 @@ func (x *DiffActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*DiffActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{17}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *DiffActions) GetNextChange() *ActionUse {
@@ -2504,7 +2891,7 @@ type ReviewActions struct {
 
 func (x *ReviewActions) Reset() {
 	*x = ReviewActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[18]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2516,7 +2903,7 @@ func (x *ReviewActions) String() string {
 func (*ReviewActions) ProtoMessage() {}
 
 func (x *ReviewActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[18]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2528,7 +2915,7 @@ func (x *ReviewActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*ReviewActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{18}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ReviewActions) GetOutbox() *ActionUse {
@@ -2578,7 +2965,7 @@ type ConciergeActions struct {
 
 func (x *ConciergeActions) Reset() {
 	*x = ConciergeActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[19]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2590,7 +2977,7 @@ func (x *ConciergeActions) String() string {
 func (*ConciergeActions) ProtoMessage() {}
 
 func (x *ConciergeActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[19]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2602,7 +2989,7 @@ func (x *ConciergeActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*ConciergeActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{19}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ConciergeActions) GetConciergeToolWindow() *ActionUse {
@@ -2681,7 +3068,7 @@ type EditorActions struct {
 
 func (x *EditorActions) Reset() {
 	*x = EditorActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[20]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2693,7 +3080,7 @@ func (x *EditorActions) String() string {
 func (*EditorActions) ProtoMessage() {}
 
 func (x *EditorActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[20]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2705,7 +3092,7 @@ func (x *EditorActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*EditorActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{20}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *EditorActions) GetGoToFile() *ActionUse {
@@ -2997,7 +3384,7 @@ type MarkdownActions struct {
 
 func (x *MarkdownActions) Reset() {
 	*x = MarkdownActions{}
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[21]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3009,7 +3396,7 @@ func (x *MarkdownActions) String() string {
 func (*MarkdownActions) ProtoMessage() {}
 
 func (x *MarkdownActions) ProtoReflect() protoreflect.Message {
-	mi := &file_bento_reports_v1_actions_proto_msgTypes[21]
+	mi := &file_bento_reports_v1_actions_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3021,7 +3408,7 @@ func (x *MarkdownActions) ProtoReflect() protoreflect.Message {
 }
 
 func (*MarkdownActions) Descriptor() ([]byte, []int) {
-	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{21}
+	return file_bento_reports_v1_actions_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *MarkdownActions) GetFormatting() *ActionUse {
@@ -3035,7 +3422,8 @@ var File_bento_reports_v1_actions_proto protoreflect.FileDescriptor
 
 const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
-	"\x1ebento/reports/v1/actions.proto\x12\x10bento.reports.v1\"\xc2\t\n" +
+	"\x1ebento/reports/v1/actions.proto\x12\x10bento.reports.v1\"\xa0\n" +
+	"\n" +
 	"\aActions\x127\n" +
 	"\x06spaces\x18\x01 \x01(\v2\x1f.bento.reports.v1.SpacesActionsR\x06spaces\x12@\n" +
 	"\tworktrees\x18\x02 \x01(\v2\".bento.reports.v1.WorktreesActionsR\tworktrees\x121\n" +
@@ -3046,7 +3434,8 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
 	"navigation\x18\a \x01(\v2#.bento.reports.v1.NavigationActionsR\n" +
 	"navigation\x12=\n" +
-	"\boverview\x18\b \x01(\v2!.bento.reports.v1.OverviewActionsR\boverview\x12=\n" +
+	"\boverview\x18\b \x01(\v2!.bento.reports.v1.OverviewActionsR\boverview\x12\\\n" +
+	"\x13remote_environments\x18\x15 \x01(\v2+.bento.reports.v1.RemoteEnvironmentsActionsR\x12remoteEnvironments\x12=\n" +
 	"\bterminal\x18\t \x01(\v2!.bento.reports.v1.TerminalActionsR\bterminal\x124\n" +
 	"\x05panes\x18\n" +
 	" \x01(\v2\x1e.bento.reports.v1.PanesActionsR\x05panes\x12A\n" +
@@ -3090,22 +3479,26 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"!space_settings_from_spaces_window\x18\x11 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1dspaceSettingsFromSpacesWindow\x12:\n" +
 	"\n" +
 	"add_remote\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\taddRemote\x12D\n" +
-	"\x0fdelete_selected\x18\x13 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0edeleteSelected\"\xf8\a\n" +
+	"\x0fdelete_selected\x18\x13 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0edeleteSelected\"\xe9\n" +
+	"\n" +
 	"\x10WorktreesActions\x12>\n" +
 	"\fnew_worktree\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vnewWorktree\x12O\n" +
 	"\x16start_work_from_a_link\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12startWorkFromALink\x12K\n" +
 	"\x14open_a_link_in_bento\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10openALinkInBento\x12D\n" +
-	"\x0fremove_worktree\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eremoveWorktree\x12[\n" +
+	"\x0fremove_worktree\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eremoveWorktree\x12D\n" +
+	"\x0frename_worktree\x18\x13 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0erenameWorktree\x12[\n" +
 	"\x1cmove_changes_to_new_worktree\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x18moveChangesToNewWorktree\x128\n" +
 	"\tcopy_path\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bcopyPath\x12;\n" +
-	"\vrun_or_stop\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\trunOrStop\x12N\n" +
-	"\x15update_from_main_pull\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12updateFromMainPull\x12R\n" +
-	"\x17update_from_main_rebase\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14updateFromMainRebase\x12P\n" +
-	"\x16update_from_main_merge\x18\n" +
-	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13updateFromMainMerge\x12Y\n" +
-	"\x1bpull_the_branch_from_origin\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17pullTheBranchFromOrigin\x12P\n" +
-	"\x16fetch_main_from_origin\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13fetchMainFromOrigin\x12I\n" +
-	"\x12remove_when_merged\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10removeWhenMerged\"\x82\v\n" +
+	"\vrun_or_stop\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\trunOrStop\x12E\n" +
+	"\x10update_from_main\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eupdateFromMain\x12Y\n" +
+	"\x1bpull_the_branch_from_origin\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17pullTheBranchFromOrigin\x12W\n" +
+	"\x1amerge_the_branch_into_main\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x16mergeTheBranchIntoMain\x12P\n" +
+	"\x16fetch_main_from_origin\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13fetchMainFromOrigin\x12\x83\x01\n" +
+	"2bring_main_from_the_remote_environment_to_this_mac\x18\x11 \x01(\v2\x1b.bento.reports.v1.ActionUseR*bringMainFromTheRemoteEnvironmentToThisMac\x12x\n" +
+	",use_this_macs_main_on_the_remote_environment\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR%useThisMacsMainOnTheRemoteEnvironment\x12I\n" +
+	"\x12remove_when_merged\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10removeWhenMergedJ\x04\b\b\x10\tJ\x04\b\t\x10\n" +
+	"J\x04\b\n" +
+	"\x10\vJ\x04\b\x0e\x10\x0fR\x1ffast_forward_main_to_the_branchR\x16update_from_main_mergeR\x15update_from_main_pullR\x17update_from_main_rebase\"\x82\v\n" +
 	"\vTabsActions\x124\n" +
 	"\anew_tab\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x06newTab\x12?\n" +
 	"\rnew_agent_tab\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vnewAgentTab\x12?\n" +
@@ -3139,7 +3532,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\n" +
 	"rename_tab\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\trenameTab\x12?\n" +
 	"\rmove_tab_left\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vmoveTabLeft\x12A\n" +
-	"\x0emove_tab_right\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\fmoveTabRight\"\xb7\t\n" +
+	"\x0emove_tab_right\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\fmoveTabRight\"\x8a\x10\n" +
 	"\rAgentsActions\x12<\n" +
 	"\vclose_agent\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"closeAgent\x12C\n" +
@@ -3155,44 +3548,72 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1bgetInfoOnThisWorktreesAgent\x12@\n" +
 	"\rrestart_agent\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\frestartAgent\x12S\n" +
 	"\x17restart_selected_agents\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15restartSelectedAgents\x12h\n" +
-	"#restart_agent_in_a_new_conversation\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1erestartAgentInANewConversation\x12@\n" +
+	"#restart_agent_in_a_new_conversation\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1erestartAgentInANewConversation\x12H\n" +
+	"\x11fork_conversation\x18\x11 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10forkConversation\x12j\n" +
+	"$start_the_docker_engine_that_stopped\x18\x13 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1fstartTheDockerEngineThatStopped\x12s\n" +
+	")dont_start_the_docker_engine_that_stopped\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR#dontStartTheDockerEngineThatStopped\x12o\n" +
+	"'open_the_docker_engine_that_didnt_start\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR!openTheDockerEngineThatDidntStart\x12d\n" +
+	"!interrupt_the_agents_that_went_on\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1cinterruptTheAgentsThatWentOn\x12y\n" +
+	",restart_the_docker_engine_that_doesnt_answer\x18\x18 \x01(\v2\x1b.bento.reports.v1.ActionUseR&restartTheDockerEngineThatDoesntAnswer\x12y\n" +
+	",try_the_remote_environment_not_reached_again\x18\x17 \x01(\v2\x1b.bento.reports.v1.ActionUseR&tryTheRemoteEnvironmentNotReachedAgain\x12Y\n" +
+	"\x1bmove_agent_to_another_place\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17moveAgentToAnotherPlace\x12@\n" +
 	"\rfilter_agents\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\ffilterAgents\x12J\n" +
 	"\x13next_that_needs_you\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10nextThatNeedsYou\x12R\n" +
-	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\xec\x04\n" +
+	"\x17previous_that_needs_you\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14previousThatNeedsYou\"\xbd\a\n" +
 	"\x12ToolWindowsActions\x12I\n" +
 	"\x12spaces_tool_window\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10spacesToolWindow\x12I\n" +
 	"\x12agents_tool_window\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10agentsToolWindow\x12M\n" +
 	"\x14worktree_tool_window\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12worktreeToolWindow\x12K\n" +
-	"\x13compose_tool_window\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11composeToolWindow\x127\n" +
+	"\x13compose_tool_window\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11composeToolWindow\x12M\n" +
+	"\x14terminal_tool_window\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12terminalToolWindow\x12E\n" +
+	"\x10find_tool_window\x18\n" +
+	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0efindToolWindow\x127\n" +
 	"\bterminal\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bterminal\x12G\n" +
 	"\x11focus_active_pane\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0ffocusActivePane\x12R\n" +
 	"\x17hide_active_tool_window\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14hideActiveToolWindow\x12N\n" +
-	"\x15hide_all_tool_windows\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12hideAllToolWindows\"\xec\x01\n" +
+	"\x15hide_all_tool_windows\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12hideAllToolWindows\x123\n" +
+	"\x06resize\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\x06resize\x12D\n" +
+	"\x0fresize_narrower\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eresizeNarrower\x12>\n" +
+	"\fresize_wider\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\vresizeWider\"\xec\x01\n" +
 	"\fUsageActions\x12:\n" +
 	"\n" +
 	"open_usage\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\topenUsage\x12H\n" +
 	"\x12budget_for_a_while\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fbudgetForAWhile\x12V\n" +
-	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\xe2\a\n" +
+	"\x1aend_the_budget_for_a_while\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15endTheBudgetForAWhile\"\x86\x10\n" +
 	"\x11NavigationActions\x12/\n" +
 	"\x04back\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04back\x125\n" +
 	"\aforward\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\aforward\x127\n" +
-	"\bswitcher\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bswitcher\x12<\n" +
+	"\bswitcher\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bswitcher\x12H\n" +
+	"\x11switcher_backward\x18\x11 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10switcherBackward\x12<\n" +
 	"\vrecent_tabs\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"recentTabs\x127\n" +
 	"\boverview\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\boverview\x12A\n" +
 	"\rnotifications\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\rnotifications\x12\\\n" +
 	"\x1cmute_or_unmute_notifications\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\x19muteOrUnmuteNotifications\x12W\n" +
-	"\x19dismiss_all_notifications\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17dismissAllNotifications\x12=\n" +
+	"\x19dismiss_all_notifications\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x17dismissAllNotifications\x12S\n" +
+	"\x18go_to_the_newest_balloon\x18\x17 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x14goToTheNewestBalloon\x12G\n" +
+	"\x11show_context_menu\x18\x18 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fshowContextMenu\x12g\n" +
+	"#show_context_menu_with_the_menu_key\x18\x19 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x1dshowContextMenuWithTheMenuKey\x12=\n" +
 	"\fshow_cpu_use\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"showCpuUse\x129\n" +
 	"\tsandboxes\x18\n" +
-	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\tsandboxes\x128\n" +
+	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\tsandboxes\x12L\n" +
+	"\x13remote_environments\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x12remoteEnvironments\x12H\n" +
+	"\x11removed_worktrees\x18\x1a \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10removedWorktrees\x128\n" +
 	"\tlast_pane\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\blastPane\x12H\n" +
 	"\x11search_everywhere\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10searchEverywhere\x12<\n" +
 	"\vfind_action\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
-	"findAction\x127\n" +
+	"findAction\x12J\n" +
+	"\x12keyboard_shortcuts\x18\x12 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11keyboardShortcuts\x12n\n" +
+	"&keyboard_shortcuts_with_the_second_key\x18\x1b \x01(\v2\x1b.bento.reports.v1.ActionUseR!keyboardShortcutsWithTheSecondKey\x121\n" +
+	"\x05ports\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x05ports\x12B\n" +
+	"\x0eshare_feedback\x18\x1c \x01(\v2\x1b.bento.reports.v1.ActionUseR\rshareFeedback\x127\n" +
 	"\bsettings\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\bsettings\x12F\n" +
-	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\"\xc4\v\n" +
+	"\x10cycle_appearance\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fcycleAppearance\x12O\n" +
+	"\x15secure_keyboard_entry\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x13secureKeyboardEntry\x12U\n" +
+	"\x19turn_off_secure_input_now\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15turnOffSecureInputNow\x12L\n" +
+	"\x14star_bento_on_github\x18\x1d \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11starBentoOnGithubJ\x04\b\x13\x10\x14R\n" +
+	"forwarding\"\xc4\v\n" +
 	"\x0fOverviewActions\x12?\n" +
 	"\ropen_the_card\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vopenTheCard\x12?\n" +
 	"\rback_to_board\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vbackToBoard\x12H\n" +
@@ -3221,7 +3642,15 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\bzoom_out\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\azoomOut\x12<\n" +
 	"\vactual_size\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"actualSize\x12M\n" +
-	"\x15next_view_of_the_card\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11nextViewOfTheCard\"\xb5\x04\n" +
+	"\x15next_view_of_the_card\x18\x16 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11nextViewOfTheCard\"\xfc\x06\n" +
+	"\x19RemoteEnvironmentsActions\x12T\n" +
+	"\x18add_a_remote_environment\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x15addARemoteEnvironment\x12t\n" +
+	")remove_this_remote_environment_from_bento\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR$removeThisRemoteEnvironmentFromBento\x12\x7f\n" +
+	"/update_bentos_server_in_this_remote_environment\x18\x03 \x01(\v2\x1b.bento.reports.v1.ActionUseR)updateBentosServerInThisRemoteEnvironment\x12\x81\x01\n" +
+	"0update_bentos_server_in_every_remote_environment\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR*updateBentosServerInEveryRemoteEnvironment\x12\x8c\x01\n" +
+	"6change_this_remote_environments_folder_for_source_code\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR/changeThisRemoteEnvironmentsFolderForSourceCode\x12\x83\x01\n" +
+	"1remove_bentos_server_from_this_remote_environment\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR+removeBentosServerFromThisRemoteEnvironment\x12y\n" +
+	"+show_this_remote_environments_conversations\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR'showThisRemoteEnvironmentsConversations\"\xb5\x04\n" +
 	"\x0fTerminalActions\x12>\n" +
 	"\fclear_buffer\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vclearBuffer\x12/\n" +
 	"\x04find\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04find\x12W\n" +
@@ -3229,10 +3658,12 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	".answer_the_permission_prompt_with_the_keyboard\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR(answerThePermissionPromptWithTheKeyboard\x12I\n" +
 	"\x12increase_font_size\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10increaseFontSize\x12I\n" +
 	"\x12decrease_font_size\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10decreaseFontSize\x12C\n" +
-	"\x0freset_font_size\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\rresetFontSize\"\xa9\x05\n" +
+	"\x0freset_font_size\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\rresetFontSize\"\xe5\x05\n" +
 	"\fPanesActions\x12=\n" +
 	"\ffind_in_pane\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
-	"findInPane\x12<\n" +
+	"findInPane\x12:\n" +
+	"\n" +
+	"split_pane\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\tsplitPane\x12<\n" +
 	"\vsplit_right\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"splitRight\x12:\n" +
 	"\n" +
@@ -3245,7 +3676,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\tzoom_pane\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\bzoomPane\x12:\n" +
 	"\n" +
 	"close_pane\x18\n" +
-	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\tclosePane\"\xfd\x02\n" +
+	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\tclosePane\"\x93\x05\n" +
 	"\x10FileTreesActions\x12>\n" +
 	"\ffilter_files\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vfilterFiles\x12I\n" +
 	"\x12select_opened_file\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10selectOpenedFile\x126\n" +
@@ -3253,7 +3684,13 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\vpaste_files\x18\x04 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"pasteFiles\x123\n" +
 	"\x06rename\x18\x05 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x06rename\x123\n" +
-	"\x06delete\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x06delete\"\xf2\x01\n" +
+	"\x06delete\x18\x06 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x06delete\x12?\n" +
+	"\rmove_to_trash\x18\a \x01(\v2\x1b.bento.reports.v1.ActionUseR\vmoveToTrash\x12-\n" +
+	"\x03cut\x18\b \x01(\v2\x1b.bento.reports.v1.ActionUseR\x03cut\x12/\n" +
+	"\x04copy\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\x04copy\x128\n" +
+	"\tmove_here\x18\n" +
+	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\bmoveHere\x129\n" +
+	"\tduplicate\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\tduplicate\"\xf2\x01\n" +
 	"\rWindowActions\x12G\n" +
 	"\x11zoom_interface_in\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0fzoomInterfaceIn\x12I\n" +
 	"\x12zoom_interface_out\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10zoomInterfaceOut\x12M\n" +
@@ -3291,7 +3728,7 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\tship_show\x18\t \x01(\v2\x1b.bento.reports.v1.ActionUseR\bshipShow\x12I\n" +
 	"\x12ship_reword_commit\x18\n" +
 	" \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10shipRewordCommit\x12E\n" +
-	"\x10ship_undo_commit\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eshipUndoCommit\"\x91\v\n" +
+	"\x10ship_undo_commit\x18\v \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0eshipUndoCommit\"\xa7\f\n" +
 	"\x13PullRequestsActions\x12>\n" +
 	"\fdelete_files\x18\x01 \x01(\v2\x1b.bento.reports.v1.ActionUseR\vdeleteFiles\x12V\n" +
 	"\x19pull_requests_tool_window\x18\x02 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x16pullRequestsToolWindow\x12K\n" +
@@ -3308,7 +3745,9 @@ const file_bento_reports_v1_actions_proto_rawDesc = "" +
 	"\x13reopen_pull_request\x18\f \x01(\v2\x1b.bento.reports.v1.ActionUseR\x11reopenPullRequest\x12G\n" +
 	"\x11edit_pull_request\x18\r \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0feditPullRequest\x12H\n" +
 	"\x12re_run_failed_jobs\x18\x0e \x01(\v2\x1b.bento.reports.v1.ActionUseR\x0freRunFailedJobs\x12>\n" +
-	"\frun_workflow\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\vrunWorkflow\x128\n" +
+	"\frun_workflow\x18\x0f \x01(\v2\x1b.bento.reports.v1.ActionUseR\vrunWorkflow\x12I\n" +
+	"\x12hide_changed_lines\x18\x14 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10hideChangedLines\x12I\n" +
+	"\x12show_changed_lines\x18\x15 \x01(\v2\x1b.bento.reports.v1.ActionUseR\x10showChangedLines\x128\n" +
 	"\tnew_issue\x18\x10 \x01(\v2\x1b.bento.reports.v1.ActionUseR\bnewIssue\x12<\n" +
 	"\vclose_issue\x18\x11 \x01(\v2\x1b.bento.reports.v1.ActionUseR\n" +
 	"closeIssue\x12>\n" +
@@ -3413,7 +3852,7 @@ func file_bento_reports_v1_actions_proto_rawDescGZIP() []byte {
 	return file_bento_reports_v1_actions_proto_rawDescData
 }
 
-var file_bento_reports_v1_actions_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_bento_reports_v1_actions_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_bento_reports_v1_actions_proto_goTypes = []any{
 	(*Actions)(nil),
 	(*ActionUse)(nil),
@@ -3425,6 +3864,7 @@ var file_bento_reports_v1_actions_proto_goTypes = []any{
 	(*UsageActions)(nil),
 	(*NavigationActions)(nil),
 	(*OverviewActions)(nil),
+	(*RemoteEnvironmentsActions)(nil),
 	(*TerminalActions)(nil),
 	(*PanesActions)(nil),
 	(*FileTreesActions)(nil),
@@ -3459,6 +3899,7 @@ var file_bento_reports_v1_actions_proto_depIdxs = []int32{
 	19,
 	20,
 	21,
+	22,
 	1,
 	1,
 	1,
@@ -3716,10 +4157,53 @@ var file_bento_reports_v1_actions_proto_depIdxs = []int32{
 	1,
 	1,
 	1,
-	277,
-	277,
-	277,
-	277,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	1,
+	321,
+	321,
+	321,
+	321,
 	0,
 }
 
@@ -3734,7 +4218,7 @@ func file_bento_reports_v1_actions_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bento_reports_v1_actions_proto_rawDesc), len(file_bento_reports_v1_actions_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

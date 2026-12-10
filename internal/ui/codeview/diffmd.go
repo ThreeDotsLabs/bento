@@ -61,8 +61,6 @@ type mdHover struct {
 type mdDiff struct {
 	On         bool
 	chip       widget.Clickable
-	picks      [2]bool
-	pick       int
 	key        string
 	Shown      bool
 	keys       bool
@@ -95,27 +93,22 @@ type mdDiff struct {
 
 func IsMarkdownPath(p string) bool { return core.IsMarkdownPath(p) }
 
-func isHTMLPath(p string) bool { return core.IsHTMLPath(p) }
-
-func docBlocks(path, text string) []markdown.Block {
-	if isHTMLPath(path) {
-		return markdown.ParseHTML(text)
-	}
-	return markdown.ParseFile(text)
-}
-
 func (v *DiffPane) readOnlyKeys(u *CodeView, gtx layout.Context, sel string) {
 	tag := &v.Md.keys
+	filters := v.mdF.with(tag, false,
+		key.FocusFilter{Target: tag},
+		key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
+		key.Filter{Focus: tag, Name: key.NameDeleteForward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
+		key.Filter{Focus: tag, Name: key.NameReturn},
+		key.Filter{Focus: tag, Name: key.NameEscape},
+	)
 	for {
-		ev, ok := gtx.Event(
-			key.FocusFilter{Target: tag},
-			key.Filter{Focus: tag, Name: key.NameDeleteBackward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
-			key.Filter{Focus: tag, Name: key.NameDeleteForward, Optional: key.ModAlt | key.ModCommand | key.ModCtrl},
-			key.Filter{Focus: tag, Name: key.NameReturn},
-			key.Filter{Focus: tag, Name: key.NameEscape},
-		)
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
+		}
+		if e, ok := ev.(key.Event); ok && v.ReadKey(e) {
+			continue
 		}
 		switch e := ev.(type) {
 		case key.FocusEvent:
@@ -128,6 +121,7 @@ func (v *DiffPane) readOnlyKeys(u *CodeView, gtx layout.Context, sel string) {
 			}
 			if e.Name == key.NameEscape {
 				gtx.Execute(key.FocusCmd{Tag: u.RootFocusTag()})
+				u.Escape()
 				continue
 			}
 		default:
@@ -135,7 +129,7 @@ func (v *DiffPane) readOnlyKeys(u *CodeView, gtx layout.Context, sel string) {
 		}
 		if v.Md.nudged != sel {
 			v.Md.nudged = sel
-			u.editorNotice("Rendered is read-only", "To edit "+path.Base(sel)+", switch Rendered off in the diff's toolbar, or use Jump to Source.")
+			u.editorSaid("Rendered is read-only", "To edit "+path.Base(sel)+", switch Rendered off in the diff's toolbar, or use Jump to Source.")
 		}
 	}
 	area := clip.Rect{}.Push(gtx.Ops)
@@ -144,23 +138,11 @@ func (v *DiffPane) readOnlyKeys(u *CodeView, gtx layout.Context, sel string) {
 }
 
 func (v *DiffPane) canRender(u *CodeView, sel string) bool {
-	return core.RendersPath(sel) && u.Texts != nil
-}
-
-func renderedPick(sel string) int {
-	if isHTMLPath(sel) {
-		return 1
-	}
-	return 0
-}
-
-func (v *DiffPane) pickRendered(sel string) {
-	v.Md.pick = renderedPick(sel)
-	v.Md.On = v.Md.picks[v.Md.pick]
+	return core.IsMarkdownPath(sel) && u.Texts != nil
 }
 
 func (v *DiffPane) SetRendered(u *CodeView, on bool) {
-	v.Md.On, v.Md.picks[v.Md.pick] = on, on
+	v.Md.On = on
 	c := &u.ReviewRef().Composer
 	if !on && c.Open && c.Path == v.Path {
 		c.Anchor = v.rowOfLine(c.Side, c.End)
@@ -238,8 +220,8 @@ func (v *DiffPane) buildRendered(sel string) {
 	}
 	v.Md.key = key
 	v.Md.oldText = OldSideOf(text, v.Diff)
-	v.Md.old = MdRowsOf(docBlocks(sel, strings.Join(v.Md.oldText, "\n")))
-	v.Md.rows = MdRowsOf(docBlocks(sel, strings.Join(text, "\n")))
+	v.Md.old = MdRowsOf(markdown.ParseFile(strings.Join(v.Md.oldText, "\n")))
+	v.Md.rows = MdRowsOf(markdown.ParseFile(strings.Join(text, "\n")))
 	v.Md.pairs = DiffMDRows(v.Md.old, v.Md.rows, v.Diff)
 	v.Md.opened = map[int]bool{}
 	v.Md.codes = nil
@@ -325,7 +307,7 @@ type mdThreads struct {
 
 func (v *DiffPane) layoutRendered(u *CodeView, gtx layout.Context, wt core.Worktree, sel string) layout.Dimensions {
 	if !v.TextOK && !deletedFile(v.Diff) {
-		return u.LoadingHint(gtx, "Reading "+path.Base(sel)+"…")
+		return u.LoadingHint(gtx, "Reading "+path.Base(sel)+"…", u.readLoad(wt.ID, "git is reading", path.Base(sel), "load/diff-file"))
 	}
 	v.buildRendered(sel)
 	if len(v.Md.pairs) == 0 {
@@ -940,9 +922,6 @@ func (v *DiffPane) paintMDCell(u *CodeView, gtx layout.Context, i int, c mdCell,
 		}
 		if c.state == cellFormat && x >= bar.Min.X-gtx.Dp(6) && x < margin {
 			why := "Only the Markdown changed (line breaks or markers); the text reads the same."
-			if isHTMLPath(v.Path) {
-				why = "Only the HTML changed (tags or attributes); the text reads the same."
-			}
 			u.TooltipBox(gtx, "tooltip:md-format", image.Pt(margin, h), kit.TipRight, 300,
 				u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, why).Layout)
 		}
@@ -1158,10 +1137,6 @@ func (u *CodeView) mdMarker(gtx layout.Context, id string, st *MdStyle, r MdRow,
 	end := st.Em(gtx, st.MarkerWidth) - st.Em(gtx, st.MarkerEnd)
 	switch {
 	case it.Task != nil:
-		ic, c := u.Icons().Unchecked, theme.TextFaint
-		if *it.Task {
-			ic, c = u.Icons().Checked, theme.Accent
-		}
 		side := gtx.Dp(16)
 		x := 0
 		if st.MarkerEnd > 0 {
@@ -1169,7 +1144,9 @@ func (u *CodeView) mdMarker(gtx layout.Context, id string, st *MdStyle, r MdRow,
 		}
 		box := kit.LabelledBox(fmt.Sprintf("md-task:%s/%d:%t", id, i, *it.Task), func(gtx layout.Context) layout.Dimensions {
 			defer op.Offset(image.Pt(x, max(run.Lead.Px-side, 0)/2)).Push(gtx.Ops).Pop()
-			return kit.SmallIconColour(gtx, ic, 16, c)
+			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.CheckFace(gtx, u.Icons().Tick, *it.Task, false, false)
+			})
 		})
 		gtx.Constraints.Min = image.Point{}
 		tick := u.MdRef().tick

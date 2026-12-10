@@ -78,11 +78,8 @@ func (b *OvBoard) toBoard(u *WindowView) {
 		b.settleOn(u, b.panelFrom)
 		return
 	}
-	for i := range b.Shown {
-		if !b.Shown[i].Gap {
-			b.settleOn(u, b.Shown[i].It.PaneID)
-			return
-		}
+	if len(b.Shown) > 0 {
+		b.settleOn(u, b.Shown[0].It.PaneID)
 	}
 }
 
@@ -165,7 +162,7 @@ func (b *OvBoard) panelHints(u *WindowView, out []ovHint) []ovHint {
 	}
 	out = append(out, ovHint{keys: "↑ ↓", Does: "Move", Id: "panel-move"})
 	if ag, ok := u.State().AgentForPane(u.State().Overview.Selected); ok && u.panelListed(ag.ID) {
-		out = append(out, ovHint{keys: "return", Does: "Open", Id: "open", strong: true, run: func() { u.Overview.openFromPanel(u, ag.PaneID) }})
+		out = append(out, ovHint{keys: returnKey(), Does: "Open", Id: "open", strong: true, run: func() { u.Overview.openFromPanel(u, ag.PaneID) }})
 	}
 	return append(out,
 		ovHint{keys: back, Does: "Back to Board", Id: "panel-board", run: func() { b.toBoard(u) }},
@@ -175,7 +172,7 @@ func (b *OvBoard) panelHints(u *WindowView, out []ovHint) []ovHint {
 func (b *OvBoard) panelRing(u *WindowView, gtx layout.Context, s *OvShown, size image.Point) {
 	rad := gtx.Dp(ovTileR)
 	full := image.Rectangle{Max: size}
-	u.Strokes.Rrect(gtx, full.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(theme.Bg, theme.Accent, 0.28))
+	u.Strokes.Rrect(gtx, full.Inset(-gtx.Dp(3)), rad+gtx.Dp(3), float32(gtx.Dp(4)), theme.Mix(OvGround(), theme.Accent, 0.28))
 	u.Strokes.Rrect(gtx, full, rad, float32(gtx.Dp(1)), theme.Border)
 	kit.LabelledBox("overview-ringed:"+string(s.It.PaneID), menus.Nothing)(gtx)
 }

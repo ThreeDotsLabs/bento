@@ -13,6 +13,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
 )
 
@@ -118,7 +119,9 @@ func (a *App) revertThen(ev core.RevertRequested, then func(error)) {
 				then(fmt.Errorf("%s changed since: nothing was rolled back", ev.Path))
 				return
 			case err != nil:
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Rollback failed", Body: err.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, "Rollback failed", "", err)
+				a.apply(now, core.AddNotice{Notice: n})
 				then(err)
 				return
 			}
@@ -163,8 +166,11 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 		var trashed []core.TrashedFile
 		if err == nil && ev.DeleteUntracked {
 			for _, p := range back.Left {
-				var to string
-				if to, err = tr.Trash(filepath.Join(dir, filepath.FromSlash(p))); err != nil {
+				var to, full string
+				if full, err = git.JoinInside(dir, p); err != nil {
+					break
+				}
+				if to, err = tr.Trash(full); err != nil {
 					err = fmt.Errorf("%s: %w", p, err)
 					break
 				}
@@ -180,7 +186,9 @@ func (a *App) rollbackThen(ev core.ChangesActionRequested, then func(error)) {
 				defer a.refreshFileList(wt.ID)
 			}
 			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Rollback failed", Body: err.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, "Rollback failed", "", err)
+				a.apply(now, core.AddNotice{Notice: n})
 				err = counted(err, func(u *reportpb.Usage) { u.Shipping.ChangesRolledBack.Failed++ })
 				if hand {
 					a.Analytics.Error(a.actorCtx(), err)
@@ -251,7 +259,11 @@ func (a *App) undoRevert(ev core.UndoRevertRequested) {
 		var errs []error
 		taken := 0
 		for _, f := range snap.trashed {
-			to := filepath.Join(dir, filepath.FromSlash(f.Path))
+			to, err := git.JoinInside(dir, f.Path)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			if _, err := a.Files.Lstat(to); !errors.Is(err, fs.ErrNotExist) {
 				taken++
 				continue
@@ -260,7 +272,7 @@ func (a *App) undoRevert(ev core.UndoRevertRequested) {
 				errs = append(errs, err)
 				continue
 			}
-			if err := a.Files.Rename(f.Trashed, to); err != nil {
+			if err := a.placeTrasher().Restore(f.Trashed, to); err != nil {
 				errs = append(errs, fmt.Errorf("%s: %w", f.Path, err))
 			}
 		}
@@ -279,7 +291,9 @@ func (a *App) undoRevert(ev core.UndoRevertRequested) {
 			}
 			switch {
 			case err != nil:
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Undo failed", Body: err.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, "Undo failed", "", err)
+				a.apply(now, core.AddNotice{Notice: n})
 			case left == total:
 				a.apply(now, core.AddNotice{Notice: core.Notice{Title: what + " changed since the rollback", Body: "Nothing restored, so the newer edit is kept."}})
 			case left > 0:

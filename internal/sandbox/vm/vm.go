@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
 const Prefix = "bento-"
@@ -52,8 +54,8 @@ func checkMount(p string) error {
 		return fmt.Errorf("%q isn't an absolute path", p)
 	case filepath.Clean(p) != p:
 		return fmt.Errorf("%q isn't a clean path", p)
-	case p == "/" || p == "/Users" || filepath.Dir(p) == "/Users" || p == "/private" || p == "/var":
-		return fmt.Errorf("%q is too wide to give a VM", p)
+	case sandbox.VMTooWide(p) != "":
+		return fmt.Errorf("%s (%s)", sandbox.VMTooWide(p), p)
 	}
 	return nil
 }

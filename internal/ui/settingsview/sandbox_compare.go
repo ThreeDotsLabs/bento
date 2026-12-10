@@ -7,8 +7,8 @@ import (
 
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/isolation"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
-	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -16,8 +16,18 @@ import (
 
 func (u *SettingsView) compareSheet(gtx layout.Context, f *SandboxForm) layout.Dimensions {
 	sp, saved := u.State().Space(f.spaceID)
-	if f.compareVerify.Clicked(gtx) && u.Sandbox() != nil && saved && sp.Sandbox.On() {
-		u.Sandbox().VerifySandbox(sp.ID)
+	var run isolation.Run
+	if u.Sandbox() != nil && saved {
+		run = u.Sandbox().SandboxVerifyRun(sp.ID)
+	}
+	running := run.State == isolation.Running
+	if verify, stop := f.compareVerify.Pressed(gtx, running); u.Sandbox() != nil && saved && sp.Sandbox.On() {
+		if verify {
+			u.Sandbox().VerifySandbox(sp.ID)
+		}
+		if stop {
+			u.Sandbox().StopVerifySandbox(sp.ID)
+		}
 	}
 	staged := f.edited() || f.staged != nil && f.staged()
 	if f.comparePage.Clicked(gtx) && saved && !staged {
@@ -31,22 +41,14 @@ func (u *SettingsView) compareSheet(gtx layout.Context, f *SandboxForm) layout.D
 		u.Para("speed-summary", theme.TextDim, u.SpeedSummary()),
 	}
 	if saved && sp.Sandbox.On() {
-		var st probe.State
-		if u.Sandbox() != nil {
-			st = u.Sandbox().SandboxVerify(sp.ID)
-		}
 		children = append(children, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, "Isolation of "+sp.Name).Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					label := "Verify"
-					if !st.At.IsZero() {
-						label = "Verify again"
-					}
-					return u.BusyButton(gtx, &f.compareVerify, "btn:verify", label, true, st.Running)
+					return f.compareVerify.Layout(u.Kit, gtx, "btn:verify", verifyLabel(run), true, running)
 				}),
 			)
-		}), kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.verifyResults(gtx, sp, st, nil, true) }))
+		}), kit.Vspace(6), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.verifyResults(gtx, sp, run, &f.compareIso) }))
 	}
 	if saved {
 		children = append(children, kit.Vspace(12), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -96,12 +98,21 @@ func (u *SettingsView) compareGrid(gtx layout.Context, rows [][]string, colours 
 }
 
 func (u *SettingsView) compareOverview(gtx layout.Context) layout.Dimensions {
-	return u.compareRows(gtx, true)
+	return u.compareRows(gtx)
 }
 
-var compareShort = []sandbox.Option{sandbox.OptGit, sandbox.OptNetwork, sandbox.OptSecrets, sandbox.OptDocker}
+func (u *SettingsView) OpenSandboxCompare() {
+	u.SetDialog(u.NewDialog(uiview.DialogSandboxCompare, ""))
+}
 
-func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensions {
+func (u *SettingsView) SandboxCompareBody(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y-gtx.Dp(120), gtx.Dp(640))
+	return u.Lines(gtx, &u.SbxPage.cmpList, 1, func(gtx layout.Context, _ int) layout.Dimensions {
+		return layout.Inset{Right: 12}.Layout(gtx, u.compareOverview)
+	})
+}
+
+func (u *SettingsView) compareRows(gtx layout.Context) layout.Dimensions {
 	var rows [][]string
 	var avail [][]sandbox.Avail
 	here := []string{"On this Mac"}
@@ -118,11 +129,7 @@ func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensio
 	}
 	rows = append(rows, here)
 	avail = append(avail, nil)
-	shown := sandbox.SettingsRows
-	if !all {
-		shown = compareShort
-	}
-	for _, o := range shown {
+	for _, o := range sandbox.SettingsRows {
 		row := []string{o.Name()}
 		var as []sandbox.Avail
 		for _, t := range sandbox.KindsOnThisOS() {
@@ -139,13 +146,11 @@ func (u *SettingsView) compareRows(gtx layout.Context, all bool) layout.Dimensio
 		works = append(works, strings.Join(w.Works, "\n"))
 		wont = append(wont, strings.Join(w.WontWork, "\n"))
 	}
-	if all {
-		rows = append(rows, works, wont)
-	}
+	rows = append(rows, works, wont)
 	grid := u.Area("compare-overview", func(gtx layout.Context) layout.Dimensions {
 		return u.compareGrid(gtx, rows, func(r, col int) color.NRGBA {
 			if r < len(avail) && avail[r] != nil && avail[r][col] == sandbox.SafeByDefault {
-				return uiview.SbGreen()
+				return theme.Text
 			}
 			return theme.TextDim
 		})

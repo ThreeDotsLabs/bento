@@ -63,61 +63,85 @@ func (u *UI) lookSections(card core.ApprovalCard, it core.ApprovalItem) []rowSec
 	return drawn
 }
 
+func (u *UI) AskDiffOpen(card core.ApprovalCard) bool {
+	for _, it := range card.Items {
+		if kindSpecOf(it.Kind).look == nil || !u.RowOf(card, it, true).Described {
+			continue
+		}
+		for _, s := range u.sectionsShown(card, it) {
+			if s.opened {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 var kindSpecs map[core.ApprovalKind]kindSpec
 
 func init() {
 	kindSpecs = map[core.ApprovalKind]kindSpec{
-		core.KindUseSpace:       {sections: useSections, row: (*UI).useRowByKind, look: useLook},
-		core.KindAddRemote:      {sections: remoteSections, look: remoteLook},
-		core.KindCreateWorktree: {sections: append(append([]rowSection(nil), worktreeSections...), askedSections...), row: (*UI).worktreeOnCard, look: worktreeLook},
-		core.KindReply:          {sections: replySections, row: (*UI).postOnCard, decided: true, ownLook: true},
-		core.KindComment:        {sections: commentSections, row: (*UI).postOnCard, decided: true, ownLook: true},
-		core.KindReview:         {sections: reviewSections, row: (*UI).reviewRow, decided: true, ownLook: true},
-		core.KindMergePR:        {sections: mergePRSections, look: (*UI).mergeLook},
-		core.KindRequestReview:  {sections: requestReviewSections, look: (*UI).requestReviewLook},
-		core.KindSendPrompt:     {sections: promptSections, look: (*UI).promptLook},
-		core.KindRestartAgent:   {sections: restartSections, look: (*UI).restartLook},
-		core.KindMoveAccount:    {sections: moveAccountSections, look: (*UI).moveAccountLook},
-		core.KindSetBudget:      {sections: budgetSections, look: (*UI).budgetLook},
-		core.KindKillAgent:      {sections: killSections, look: (*UI).killLook},
-		core.KindCloseTab:       {sections: closeTabSections, look: (*UI).closeTabLook},
-		core.KindRename:         {nothing: "the old name and the new one are its title: nothing else changes", look: titleLook},
-		core.KindRemoveWorktree: {sections: removeSections, look: (*UI).removeLook},
-		core.KindMoveChanges:    {sections: moveChangesSections, look: (*UI).moveChangesLook},
-		core.KindRollback:       {sections: filesToolSections, look: (*UI).rollbackLook},
-		core.KindTrackFiles:     {sections: filesToolSections, look: (*UI).factsLook},
-		core.KindUpdateWorktree: {sections: placeToolSections, look: (*UI).factsLook},
-		core.KindRewriteCommits: {sections: rewriteToolSections, look: (*UI).factsLook},
-		core.KindUpdatePR:       {sections: prToolSections, look: (*UI).factsLook},
-		core.KindRunCI:          {sections: placeToolSections, look: (*UI).factsLook},
-		core.KindUpdateIssue:    {sections: issueToolSections, look: (*UI).factsLook},
-		core.KindOpenIssue:      {sections: issueToolSections, look: (*UI).factsLook},
-		core.KindOpenTab:        {sections: openTabSections, look: (*UI).factsLook},
-		core.KindInterrupt:      {sections: handSections, look: (*UI).factsLook},
-		core.KindCloseSpace:     {sections: handSections, look: (*UI).factsLook},
-		core.KindMark:           {sections: markSections, look: (*UI).markLook},
-		core.KindRunOnMac:       {sections: runSections, look: (*UI).factsLook},
-		core.KindRestore:        {sections: handSections, look: (*UI).factsLook},
-		core.KindSpaceFile:      {sections: spaceFileSections, look: (*UI).spaceFileLook},
-		core.KindReviewRule:     {sections: reviewRuleSections, look: (*UI).reviewRuleLook},
-		core.KindSetSetting:     {sections: settingSections, look: (*UI).setSettingLook},
-		core.KindChangeSetting:  {sections: changeSettingSections, row: (*UI).lookSettingRow, ownLook: true},
-		core.KindPermission:     {sections: permissionSections, look: (*UI).permissionLook},
-		core.KindTool:           {sections: toolSections, look: (*UI).toolLook},
-		core.KindTakeBack:       {sections: takeBackSections, look: (*UI).takeBackLook},
-		core.KindFolderRead:     {sections: folderReadSections},
-		core.KindCommit:         {sections: commitStepSections, step: (*UI).ShipCommitBody},
-		core.KindPull:           {sections: pullStepSections, step: (*UI).ShipPullBody},
-		core.KindPush:           {sections: pushStepSections, step: (*UI).ShipPushBody},
-		core.KindOpenPR:         {sections: prStepSections, step: (*UI).ShipPRBody},
-		core.KindShipReply:      {sections: replyStepSections, step: (*UI).ShipReplyBody},
-		core.KindMergeOn:        {sections: mergeStepSections, step: (*UI).ShipMergeBody},
-		core.KindMCPCall:        {sections: mcpSections, prompt: true},
+		core.KindUseSpace:           {sections: useSections, row: (*UI).useRowByKind, look: useLook},
+		core.KindAddRemote:          {sections: remoteSections, look: remoteLook},
+		core.KindCreateWorktree:     {sections: append(append([]rowSection(nil), worktreeSections...), askedSections...), row: (*UI).worktreeOnCard, look: worktreeLook},
+		core.KindReply:              {sections: replySections, row: (*UI).postOnCard, decided: true, ownLook: true},
+		core.KindComment:            {sections: commentSections, row: (*UI).postOnCard, decided: true, ownLook: true},
+		core.KindReview:             {sections: reviewSections, row: (*UI).reviewRow, decided: true, ownLook: true},
+		core.KindMergePR:            {sections: mergePRSections, look: (*UI).mergeLook},
+		core.KindRequestReview:      {sections: requestReviewSections, look: (*UI).requestReviewLook},
+		core.KindSendPrompt:         {sections: promptSections, look: (*UI).promptLook},
+		core.KindRestartAgent:       {sections: restartSections, look: (*UI).restartLook},
+		core.KindMoveAccount:        {sections: moveAccountSections, look: (*UI).moveAccountLook},
+		core.KindMoveAgent:          {sections: moveAgentSections, look: (*UI).moveAgentLook},
+		core.KindSetBudget:          {sections: budgetSections, look: (*UI).budgetLook},
+		core.KindKillAgent:          {sections: killSections, look: (*UI).killLook},
+		core.KindCloseTab:           {sections: closeTabSections, look: (*UI).closeTabLook},
+		core.KindRename:             {nothing: "the old name and the new one are its title: nothing else changes", look: titleLook},
+		core.KindRemoveWorktree:     {sections: removeSections, look: (*UI).removeLook},
+		core.KindMoveChanges:        {sections: moveChangesSections, look: (*UI).moveChangesLook},
+		core.KindRollback:           {sections: filesToolSections, look: (*UI).rollbackLook},
+		core.KindTrackFiles:         {sections: filesToolSections, look: (*UI).factsLook},
+		core.KindUpdateWorktree:     {sections: placeToolSections, look: (*UI).factsLook},
+		core.KindRewriteCommits:     {sections: rewriteToolSections, look: (*UI).factsLook},
+		core.KindUpdatePR:           {sections: prToolSections, look: (*UI).factsLook},
+		core.KindRunCI:              {sections: placeToolSections, look: (*UI).factsLook},
+		core.KindUpdateIssue:        {sections: issueToolSections, look: (*UI).factsLook},
+		core.KindOpenIssue:          {sections: issueToolSections, look: (*UI).factsLook},
+		core.KindShareFeedback:      {sections: feedbackSections, look: (*UI).factsLook},
+		core.KindStarBento:          {sections: starSections, look: (*UI).factsLook},
+		core.KindOpenTab:            {sections: openTabSections, look: (*UI).factsLook},
+		core.KindInterrupt:          {sections: handSections, look: (*UI).factsLook},
+		core.KindCloseSpace:         {sections: handSections, look: (*UI).factsLook},
+		core.KindMark:               {sections: markSections, look: (*UI).markLook},
+		core.KindRunOnMac:           {sections: runSections, look: (*UI).runLook},
+		core.KindRestore:            {sections: handSections, look: (*UI).factsLook},
+		core.KindAddRemEnv:          {sections: handSections, look: (*UI).factsLook},
+		core.KindRemoveRemEnv:       {sections: handSections, look: (*UI).factsLook},
+		core.KindUpdateRemEnv:       {sections: handSections, look: (*UI).factsLook},
+		core.KindSetRemEnvFolder:    {sections: handSections, look: (*UI).factsLook},
+		core.KindRemoveRemEnvServer: {sections: handSections, look: (*UI).serverRemovalLook},
+		core.KindSpaceFile:          {sections: spaceFileSections, look: (*UI).spaceFileLook},
+		core.KindReviewRule:         {sections: reviewRuleSections, look: (*UI).reviewRuleLook},
+		core.KindSetSetting:         {sections: settingSections, look: (*UI).setSettingLook},
+		core.KindChangeSetting:      {sections: changeSettingSections, row: (*UI).lookSettingRow, ownLook: true},
+		core.KindPermission:         {sections: permissionSections, look: (*UI).permissionLook},
+		core.KindTool:               {sections: toolSections, look: (*UI).toolLook},
+		core.KindTakeBack:           {sections: takeBackSections, look: (*UI).takeBackLook},
+		core.KindFolderRead:         {sections: folderReadSections},
+		core.KindCommit:             {sections: commitStepSections, step: (*UI).ShipCommitBody},
+		core.KindPull:               {sections: pullStepSections, step: (*UI).ShipPullBody},
+		core.KindPush:               {sections: pushStepSections, step: (*UI).ShipPushBody},
+		core.KindOpenPR:             {sections: prStepSections, step: (*UI).ShipPRBody},
+		core.KindShipReply:          {sections: replyStepSections, step: (*UI).ShipReplyBody},
+		core.KindMergeOn:            {sections: mergeStepSections, step: (*UI).ShipMergeBody},
+		core.KindMCPCall:            {sections: mcpSections, prompt: true},
 	}
 }
 
-func titleLook(_ *UI, x *uiview.RowView) lookParts {
-	return lookParts{value: lookTitle(x.It)}
+func titleLook(u *UI, x *uiview.RowView) lookParts {
+	it := x.It
+	it.Title = u.state.ItemTitleNow(x.Card, it)
+	return lookParts{value: lookTitle(it)}
 }
 
 func kindSpecOf(k core.ApprovalKind) kindSpec { return kindSpecs[k] }
@@ -355,6 +379,23 @@ var restartSections = []rowSection{
 	}},
 }
 
+var moveAgentSections = []rowSection{
+	{name: "place", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
+		ag, _, ok := u.rowAgent(x.It)
+		if !ok {
+			return nil
+		}
+		_, own, _, _ := u.state.Pane(ag.PaneID)
+		from, to := u.state.PlaceName(own.RemEnv), u.state.PlaceName(core.ID(x.It.Param("place")))
+		left := core.MoveLeavesWords(x.It.Param("remove_there"), from, "once "+agentName(ag)+" runs on "+to)
+		return []uiview.MergeLine{
+			uiview.FactLine("from", "From", from),
+			uiview.FactLine("to", "To", to+" · on "+x.It.Param("branch")+", with its conversation, its uncommitted files and the files git ignores"),
+			uiview.FactLine("left", "Leaves", left),
+		}
+	}},
+}
+
 var moveAccountSections = []rowSection{
 	{name: "usage", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
 		ag, _, ok := u.rowAgent(x.It)
@@ -461,7 +502,10 @@ var closeTabSections = []rowSection{
 		if !ok {
 			return nil
 		}
-		back := keymap.Spell("Undo on its balloon for 10 s, then ⇧⌘T reopens it")
+		back := "Undo on its balloon for 10 s"
+		if k := u.Hint(keymap.ReopenClosedTab); k != "" {
+			back += ", then " + k + " reopens it"
+		}
 		if ag, has := u.state.AgentForPane(tab.Active().ID); has {
 			back += ", its conversation resumed"
 			return []uiview.MergeLine{uiview.FactLine("back", "Back", back), u.agentGoes(ag, "its process lives on for the grace period")}
@@ -526,10 +570,7 @@ var removeSections = []rowSection{
 		if !read || !f.Known {
 			return []uiview.MergeLine{uiview.FactLine("commits", "Commits", "not read yet")}
 		}
-		unpushed := f.Ahead
-		if f.Pushed {
-			unpushed = f.PushedAhead
-		}
+		unpushed := f.Unpushed()
 		keeps := "they stay on its branch " + wt.Branch
 		if x.It.Param("delete_branch") == "true" {
 			keeps = "the branch is deleted with them"

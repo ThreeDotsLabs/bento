@@ -470,7 +470,7 @@ func (v *CommitView) shipGroup(u *ShipView, rows []changeRow, wt core.Worktree, 
 				}
 			}
 			if sc := v.Insights.Scores[f.Path]; sc.Mark.Level != "" {
-				sf.Marked, sf.MarkBy = sc, calleeOf(t.card)
+				sf.Marked, sf.MarkBy = sc, sc.RankedBy
 			}
 			t.Order = append(t.Order, sf)
 			t.folds = append(t.folds, shipPlace{file: len(t.Order) - 1})
@@ -480,6 +480,7 @@ func (v *CommitView) shipGroup(u *ShipView, rows []changeRow, wt core.Worktree, 
 		return rows
 	}
 	if step {
+		u.shipLinesSync(t.card.ID)
 		v.filter = u.TreeFilterFor(shipStepFilterKey(t.card.ID, gid))
 		defer func() { v.filter = nil }()
 	}
@@ -818,7 +819,7 @@ func shipNoReviewSources(in shipTreeIn, files []uiview.ShipFile) []*shipNoReview
 		order, labelIdx := 2, -1
 		switch l, gf, ok := in.card.GeneratedOf(p); {
 		case ok && gf.Confirmed():
-			key, label, order = "claude:"+l.Command, sc.Fold.Label()+" · "+generatedWhy(in.card, l, gf), 0
+			key, label, order = "claude:"+l.Command, sc.Fold.Label()+" · "+generatedWhy(calleeOf(in.card), l, gf), 0
 			labelIdx = slices.IndexFunc(in.card.ShipGenerated(), func(x core.GeneratedLabel) bool { return x.Command == l.Command })
 			how = "header: " + gf.Header
 			if gf.Header == "" {

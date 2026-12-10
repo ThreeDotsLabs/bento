@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"image/color"
@@ -64,8 +65,14 @@ func (u *UI) behindText(f core.Freshness) string {
 }
 
 func (u *UI) FreshBadge(gtx layout.Context, spaceName string, wt core.Worktree) layout.Dimensions {
+	if _, down := u.state.RowNotReached(wt); down {
+		return layout.Dimensions{}
+	}
 	f, ok := u.FreshnessOf(wt.ID)
 	if !ok {
+		return layout.Dimensions{}
+	}
+	if f.State() == core.FreshUnknown && u.onRemEnvRow(wt) {
 		return layout.Dimensions{}
 	}
 	id := spaceName + "/" + wt.Branch
@@ -137,7 +144,7 @@ func (u *UI) layoutFreshHint(gtx layout.Context, anchor image.Point, f core.Fres
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			wrapped(head, theme.Text),
 			kit.Vspace(3),
-			wrapped("Hover the row for details; right-click › Update from origin/main to catch up. Merged worktrees go faint.", theme.TextDim),
+			wrapped("Hover the row for details; right-click › "+windowview.LabelUpdateFrom(core.UpdateRef(f))+" to catch up. Merged worktrees go faint.", theme.TextDim),
 			kit.Vspace(theme.PadSmall),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
@@ -204,15 +211,7 @@ func (u *UI) WorktreeAgent(wt core.ID) (core.Agent, bool) {
 	return core.Agent{}, false
 }
 
-func labelMergeAgent(agent string) string  { return "Merge with " + agent + "…" }
-func labelRebaseAgent(agent string) string { return "Rebase with " + agent + "…" }
-func labelFetch(f core.Freshness) string   { return "Fetch " + fetchedRef(f) }
-
-func diverged(f core.Freshness) bool { return f.IsBase && f.Ahead > 0 && f.Behind > 0 }
-
-func pullCantLine(f core.Freshness, branch string) string {
-	return branch + " has " + kit.Plural(f.Ahead, "commit", "commits") + " of its own: Pull can't fast-forward"
-}
+func labelFetch(f core.Freshness) string { return "Fetch " + fetchedRef(f) }
 
 func fetchedRef(f core.Freshness) string {
 	if f.Base == "" {
@@ -224,57 +223,141 @@ func fetchedRef(f core.Freshness) string {
 	return "origin/" + f.Base
 }
 
-func (u *UI) AskRebase(ag core.Agent, wt core.Worktree, ref string) {
-	text := windowview.RebasePrompt(ref)
-	u.OpenConfirm(uiview.ConfirmSpec{
-		Title:   windowview.LabelAskRebase(ag.Name),
-		Message: "bento types this into " + ag.Name + "'s tab in " + wt.Branch + ".",
-		Quote:   "The task " + ag.Name + " gets",
-		Quoted:  text,
-		Action:  "Send",
-		Safe:    true,
-		Cmd:     core.QueuePrompt{AgentID: ag.ID, Text: text, At: u.now},
-	})
+func fixConflictsTitle(agent string) string { return "Fix conflicts with " + agent }
+
+func fixConflictsCant(sp core.Space) string {
+	if windowview.SandboxCommits(sp.Sandbox) {
+		return ""
+	}
+	return "The sandbox of " + sp.Name + " can't commit: an agent there couldn't finish it"
 }
 
-func (u *UI) mergeWithAgent(sp core.Space, wt core.Worktree, ref string, rebase bool) {
-	name, _ := u.SpaceAgent(sp)
-	title, action := "Merge "+ref+" into "+wt.Branch+" with "+name, "Start Merge"
+func (u *UI) fixConflictsSheet(sp core.Space, wt core.Worktree, ref string, rebase bool, pin string) {
+	if pin != "" {
+		ref = pin
+	}
+	section := "merge-agent"
 	if rebase {
-		title, action = "Rebase "+wt.Branch+" onto "+ref+" with "+name, "Start Rebase"
+		section = "rebase-agent"
 	}
-	u.OpenConfirm(uiview.ConfirmSpec{
-		Title: title,
-		Message: "bento fetches " + ref + ", then opens a new " + name + " tab in " + wt.Branch + " with this task. " +
-			"When " + ref + " has nothing new, no tab opens. You can change the task in Settings › Worktrees.",
-		Quote:  "The task " + name + " gets",
-		Quoted: u.state.Settings.Freshness.AgentPromptFor(rebase, ref, wt.Branch),
-		Action: action,
-		Safe:   true,
-		Cmd:    core.MergeWithAgent{WorktreeID: wt.ID, Rebase: rebase},
-	})
+	spec := uiview.ConfirmSpec{
+		Quoted: u.state.MergeAgentTask(wt.ID, "", rebase, ref, wt.Branch),
+		Cmd:    core.MergeWithAgent{WorktreeID: wt.ID, Rebase: rebase, Ref: pin},
+		Link:   "Change the Task…",
+		LinkDo: func() { u.OpenSettingsOn(uiview.PageWorktrees, section) },
+	}
+	task := u.state.Settings.Freshness.AgentTaskFor(rebase, ref, wt.Branch, false)
+	u.OpenConfirm(u.fixConflictsSpec(sp, wt, spec, func(ag core.Agent) (core.Command, string) {
+		return core.MergeWithAgent{WorktreeID: wt.ID, Rebase: rebase, Ref: pin, To: ag.ID}, task
+	}))
 }
 
-func (u *UI) mergeAgentItem(sp core.Space, wt core.Worktree, ref, why string, rebase bool) (menus.MenuItem, bool) {
-	if wt.Branch == "" || wt.Branch == "HEAD" {
-		return menus.MenuItem{}, false
+func (u *UI) askFixConflicts(n core.Notice, ask core.AskFixConflicts) {
+	sp, wt, ok := u.spaceWorktree(ask.WorktreeID)
+	if !ok {
+		return
 	}
+	u.OpenConfirm(u.fixConflictsSpec(sp, wt, uiview.ConfirmSpec{
+		Quoted: ask.Task,
+		Cmd:    core.FixConflictsWithAgent{WorktreeID: wt.ID, Task: ask.Task},
+		Also:   []core.Command{core.DismissNotice{ID: n.ID}},
+	}, func(ag core.Agent) (core.Command, string) {
+		return core.QueuePrompt{AgentID: ag.ID, Text: ask.Task, At: u.Now()}, ask.Task
+	}))
+}
+
+func (u *UI) spaceWorktree(id core.ID) (core.Space, core.Worktree, bool) {
+	for _, sp := range u.state.Spaces {
+		for _, wt := range sp.Worktrees {
+			if wt.ID == id {
+				return sp, wt, true
+			}
+		}
+	}
+	return core.Space{}, core.Worktree{}, false
+}
+
+func (u *UI) fixConflictsSpec(sp core.Space, wt core.Worktree, spec uiview.ConfirmSpec, sendTo func(core.Agent) (core.Command, string)) uiview.ConfirmSpec {
 	word, _ := u.SpaceAgent(sp)
-	id, label := "fresh-merge-agent", labelMergeAgent(word)
-	if rebase {
-		id, label = "fresh-rebase-agent", labelRebaseAgent(word)
+	branch := cmp.Or(wt.Branch, wt.DisplayName())
+	spec.Title, spec.Quote, spec.Action, spec.Safe = fixConflictsTitle(word), "The task "+word+" gets", "Start", true
+	spec.Message = "A new " + word + " tab in " + branch + " gets this task."
+	if agents := u.fixConflictsAgents(wt); len(agents) > 0 {
+		spec.Message = "Who gets this task?"
+		spec.Choices = append(spec.Choices, uiview.ConfirmChoice{Id: "new", Name: "A new " + word + " tab in " + branch,
+			What: "Two agents change the same files.", Warn: true, Action: "Start", Cmd: spec.Cmd, Quoted: spec.Quoted})
+		for _, ag := range agents {
+			w, _ := u.state.NamedAgent(ag.ID)
+			name := w.Name
+			if w.Title != "" && w.Title != w.Name {
+				name += " · " + w.Title
+			}
+			what := "In " + branch + " already."
+			switch {
+			case u.state.AgentStatus(&ag) == core.Working:
+				what = "In " + branch + " already, working now: it gets the task when its turn ends."
+			case ag.Asleep:
+				what = "In " + branch + " already, asleep: sending wakes it."
+			}
+			cmd, task := sendTo(ag)
+			spec.Choices = append(spec.Choices, uiview.ConfirmChoice{Id: string(ag.ID), Name: name, What: what, Action: "Send to " + w.Name, Cmd: cmd, Quoted: task})
+		}
 	}
-	item := menus.MenuItem{Id: id, Label: label + why, Disabled: why != "", Action: func() {
-		u.mergeWithAgent(sp, wt, ref, rebase)
-	}}
-	if why == "" && !sandboxCommits(sp.Sandbox) {
-		item.Disabled, item.Hint = true, "the sandbox can't commit"
+	if why := fixConflictsCant(sp); why != "" {
+		spec.Count, spec.None = func(int) string { return "" }, why
 	}
-	return item, true
+	return spec
 }
 
-func sandboxCommits(sb core.Sandbox) bool {
-	return !sb.On() || sb.Git == core.GitCommit
+func (u *UI) fixConflictsAgents(wt core.Worktree) []core.Agent {
+	first := u.TargetFor(wt, "").Agent
+	if first == "" {
+		first = u.state.NewestSendTarget(wt.ID, u.AgentExited).Agent
+	}
+	var agents []core.Agent
+	for _, ag := range u.state.Agents {
+		if ag.WorktreeID != wt.ID || u.AgentExited(ag) {
+			continue
+		}
+		if ag.ID == first {
+			agents = append([]core.Agent{ag}, agents...)
+			continue
+		}
+		agents = append(agents, ag)
+	}
+	return agents
+}
+
+func (u *UI) updateItem(sp core.Space, wt core.Worktree) menus.MenuItem {
+	r := u.UpdateRow(sp, wt)
+	item := menus.MenuItem{Id: "fresh-update", Label: r.Label, Line: r.Line, Disabled: r.Greyed, Hint: u.Hint(keymap.Update), Of: keymap.Update}
+	switch r.Act {
+	case core.UpdateActNone:
+		return item
+	case core.UpdateActAgent:
+		if why := u.fixConflictsRowCant(sp, wt); why != "" {
+			item.Disabled, item.Line = true, fmt.Sprintf("conflicts in %s · %s", kit.Plural(len(r.Files), "file", "files"), why)
+			return item
+		}
+		item.Action = func() { u.fixConflictsSheet(sp, wt, r.Ref, r.Rebase, "") }
+	default:
+		item.Action = func() { u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateAuto}) }
+	}
+	if r.Working != "" {
+		item.Caution = true
+		item.LineRuns = []menus.LineRun{{Id: "menu-working:fresh-update", Text: r.Working, Caution: true}}
+	}
+	return item
+}
+
+func (u *UI) fixConflictsRowCant(sp core.Space, wt core.Worktree) string {
+	if wt.Branch == "" || wt.Branch == "HEAD" {
+		return "no branch checked out"
+	}
+	if !windowview.SandboxCommits(sp.Sandbox) {
+		return "the sandbox can't commit"
+	}
+	return ""
 }
 
 func (u *UI) freshMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem {
@@ -282,61 +365,54 @@ func (u *UI) freshMenuItems(sp core.Space, wt core.Worktree) []menus.MenuItem {
 		return nil
 	}
 	f, _ := u.FreshnessOf(wt.ID)
-	ref := f.Ref
-	if ref == "" {
-		ref = "origin/main"
-	}
-	busy := u.AgentWorking(wt.ID)
-	why := ""
-	if busy {
-		why = " (agent is working)"
-	}
-	var sub []menus.MenuItem
-	if f.IsBase {
-		pull := menus.MenuItem{Id: "fresh-pull", Label: windowview.LabelPullBase + why, Hint: u.Hint(keymap.UpdatePull), Of: keymap.UpdatePull, Disabled: busy, Action: func() {
-			u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdatePull})
-		}}
-		if diverged(f) {
-			pull.Disabled, pull.Line = true, pullCantLine(f, wt.Branch)
-			sub = append(sub, pull, menus.Separator())
-			for _, rebase := range []bool{false, true} {
-				if item, ok := u.mergeAgentItem(sp, wt, ref, why, rebase); ok {
-					sub = append(sub, item)
-				}
-			}
-		} else {
-			sub = append(sub, pull)
-		}
-	} else {
-		sub = append(sub,
-			menus.MenuItem{Id: "fresh-rebase", Label: windowview.LabelRebase + why, Hint: u.Hint(keymap.UpdateRebase), Of: keymap.UpdateRebase, Disabled: busy, Action: func() {
-				u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateRebase})
-			}},
-			menus.MenuItem{Id: "fresh-merge", Label: windowview.LabelMerge + why, Hint: u.Hint(keymap.UpdateMerge), Of: keymap.UpdateMerge, Disabled: busy, Action: func() {
-				u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateMerge})
-			}},
-		)
-		var agents []menus.MenuItem
-		if ag, ok := u.WorktreeAgent(wt.ID); ok {
-			agents = append(agents, menus.MenuItem{Id: "fresh-ask", Label: windowview.LabelAskRebase(ag.Name), Action: func() {
-				u.AskRebase(ag, wt, ref)
-			}})
-		}
-		if item, ok := u.mergeAgentItem(sp, wt, ref, why, false); ok {
-			agents = append(agents, item)
-		}
-		if len(agents) > 0 {
-			sub = append(append(sub, menus.Separator()), agents...)
-		}
-	}
-	items := []menus.MenuItem{{Id: "fresh-update", Label: windowview.LabelUpdateFrom(ref), Sub: sub}}
+	items := []menus.MenuItem{u.updateItem(sp, wt)}
 	if !f.IsBase && wt.Branch != "" && wt.Branch != "HEAD" {
-		items = append(items, menus.MenuItem{Id: "fresh-pull-branch", Label: "Pull origin/" + wt.Branch + why, Hint: u.Hint(keymap.PullBranch), Of: keymap.PullBranch, Disabled: busy, Action: func() {
+		pull := menus.MenuItem{Id: "fresh-pull-branch", Label: "Pull origin/" + wt.Branch, Hint: u.Hint(keymap.PullBranch), Of: keymap.PullBranch, Action: func() {
 			u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdatePullBranch})
-		}})
+		}}
+		u.workingLine(&pull, wt.ID)
+		items = append(items, pull)
+		items = append(items, u.mergeIntoBaseItem(sp, wt, f))
 	}
-	return append(items,
+	items = append(items,
 		menus.MenuItem{Id: "fresh-fetch", Label: labelFetch(f), Hint: u.Hint(keymap.FetchMain), Of: keymap.FetchMain, Action: func() { u.sink.Push(core.FetchMain{SpaceID: sp.ID}) }})
+	return items
+}
+
+func (u *UI) workingLine(item *menus.MenuItem, wt core.ID) {
+	if item.Disabled {
+		return
+	}
+	if w, ok := u.state.WorkingIn(wt, ""); ok {
+		item.Line, item.Caution = w.Here(), true
+	}
+}
+
+func (u *UI) mergeIntoBaseItem(sp core.Space, wt core.Worktree, f core.Freshness) menus.MenuItem {
+	base := cmp.Or(f.Base, "main")
+	item := menus.MenuItem{Id: "fresh-ff-base", Label: "Merge into " + base, Hint: u.Hint(keymap.MergeIntoBase), Of: keymap.MergeIntoBase, Action: func() {
+		u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateMergeIntoBase})
+	}}
+	checkout, why, found := u.state.BaseCheckoutFor(sp, wt, base)
+	switch {
+	case !f.Known || f.Base == "":
+		item.Disabled, item.Line = true, "bento is still reading how "+wt.Branch+" stands"
+	case why != "":
+		item.Disabled, item.Line = true, why
+	case !found:
+		item.Disabled, item.Line = true, base+" isn't checked out in "+sp.Name
+	case f.Landing != nil && f.Landing.Arrive == 0:
+		item.Disabled, item.Line = true, base+" has every commit of "+wt.Branch+" already"
+	default:
+		if w, ok := u.state.WorkingIn(checkout.ID, ""); ok {
+			item.Line, item.Caution = w.In(base, 0), true
+		}
+	}
+	return item
+}
+
+func WorkingCardLine(w core.WorkingAgent) string {
+	return w.Name + " is working here: an update changes files under it."
 }
 
 func (u *UI) freshLines(f core.Freshness, now time.Time) []kit.TipLine {
@@ -394,7 +470,7 @@ func (u *UI) freshLines(f core.Freshness, now time.Time) []kit.TipLine {
 	}
 	switch {
 	case f.FetchErr != "":
-		lines = append(lines, kit.TipLine{Text: "Last fetch failed: " + uiview.FirstLineOf(f.FetchErr), C: theme.TextDim})
+		lines = append(lines, kit.TipLine{Text: f.FetchErr, C: theme.TextDim, Wrap: true})
 	case !f.FetchedAt.IsZero():
 		lines = append(lines, kit.TipLine{Text: "Fetched " + uiview.Ago(now, f.FetchedAt), C: theme.TextDim})
 	case u.state.Settings.Freshness.FetchOff:
@@ -416,34 +492,22 @@ func age(now, t time.Time) string {
 
 func (u *UI) FreshCard(gtx layout.Context, sp core.Space, wt core.Worktree, f core.Freshness, links *windowview.FreshLinks) layout.Dimensions {
 	id := sp.Name + "/" + wt.Branch
-	if links.Rebase.Clicked(gtx) {
-		u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateRebase})
+	update := u.updateItem(sp, wt)
+	if (links.Update.Clicked(gtx) || links.FixConflicts.Clicked(gtx)) && !update.Disabled && update.Action != nil {
+		update.Action()
 	}
-	if links.Merge.Clicked(gtx) {
-		u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdateMerge})
+	var land menus.MenuItem
+	if !f.IsBase && wt.Branch != "" && wt.Branch != "HEAD" {
+		land = u.mergeIntoBaseItem(sp, wt, f)
 	}
-	if links.Pull.Clicked(gtx) {
-		u.sink.Push(core.UpdateFromMain{WorktreeID: wt.ID, How: core.UpdatePull})
+	if links.Merge.Clicked(gtx) && !land.Disabled && land.Action != nil {
+		land.Action()
 	}
 	if links.Fetch.Clicked(gtx) {
 		u.sink.Push(core.FetchMain{SpaceID: sp.ID})
 	}
 	if links.Remove.Clicked(gtx) {
 		u.RemoveWorktree(sp, wt)
-	}
-	ref := f.Ref
-	if ref == "" {
-		ref = "origin/main"
-	}
-	ag, hasAgent := u.WorktreeAgent(wt.ID)
-	if links.Ask.Clicked(gtx) && hasAgent {
-		u.AskRebase(ag, wt, ref)
-	}
-	if links.MergeAgent.Clicked(gtx) {
-		u.mergeWithAgent(sp, wt, ref, false)
-	}
-	if links.RebaseAgent.Clicked(gtx) {
-		u.mergeWithAgent(sp, wt, ref, true)
 	}
 	type act struct {
 		c    *widget.Clickable
@@ -452,37 +516,23 @@ func (u *UI) FreshCard(gtx layout.Context, sp core.Space, wt core.Worktree, f co
 	}
 	var acts []act
 	state := f.State()
-	busy := u.AgentWorking(wt.ID)
 	switch {
 	case state == core.FreshMerged && len(sp.Worktrees) > 1:
 		acts = append(acts, act{&links.Remove, "remove", "Remove Worktree"})
-	case state == core.FreshBehind && diverged(f) && !busy:
-		for _, rebase := range []bool{false, true} {
-			if item, ok := u.mergeAgentItem(sp, wt, ref, "", rebase); ok && !item.Disabled {
-				c, id := &links.MergeAgent, "merge-agent"
-				if rebase {
-					c, id = &links.RebaseAgent, "rebase-agent"
-				}
-				acts = append(acts, act{c, id, item.Label})
-			}
-		}
-	case state == core.FreshBehind && f.IsBase && !busy:
-		acts = append(acts, act{&links.Pull, "pull", windowview.LabelPullBase})
-	case state == core.FreshBehind && !busy:
-		acts = append(acts, act{&links.Rebase, "rebase", windowview.LabelRebase}, act{&links.Merge, "merge", windowview.LabelMerge})
-		if hasAgent {
-			acts = append(acts, act{&links.Ask, "ask", windowview.LabelAskRebase(ag.Name)})
-		}
-		if item, ok := u.mergeAgentItem(sp, wt, ref, "", false); ok && !item.Disabled {
-			acts = append(acts, act{&links.MergeAgent, "merge-agent", item.Label})
-		}
-	case state == core.FreshBehind && hasAgent:
-		acts = append(acts, act{&links.Ask, "ask", windowview.LabelAskRebase(ag.Name)})
+	case update.Disabled:
+	case u.UpdateRow(sp, wt).Act == core.UpdateActAgent:
+		word, _ := u.SpaceAgent(sp)
+		acts = append(acts, act{&links.FixConflicts, "fix-conflicts", "Fix Conflicts with " + word + "…"})
+	default:
+		acts = append(acts, act{&links.Update, "update", "Update"})
+	}
+	if state != core.FreshMerged && land.Action != nil && !land.Disabled && f.Landing != nil && f.Landing.Arrive > 0 {
+		acts = append(acts, act{&links.Merge, "merge", land.Label})
 	}
 	acts = append(acts, act{&links.Fetch, "fetch", labelFetch(f)})
 	lines := u.freshLines(f, u.now)
-	if busy && state == core.FreshBehind {
-		lines = append(lines, kit.TipLine{Text: "Rebase and merge wait until the agent is done.", C: theme.TextDim})
+	if w, ok := u.state.WorkingIn(wt.ID, ""); ok && state == core.FreshBehind {
+		lines = append(lines, kit.TipLine{Text: WorkingCardLine(w), C: theme.TextDim})
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.TooltipLines(gtx, lines) }),
@@ -509,11 +559,11 @@ func (u *UI) ConfirmRemoveMerged(sp core.Space) {
 	u.ConfirmRemoveWorktrees("Remove Merged Worktrees", merged)
 }
 
-func (u *UI) FetchFailed(sp core.Space) string {
-	for _, wt := range sp.Worktrees {
-		if f, ok := u.FreshnessOf(wt.ID); ok && f.FetchErr != "" {
-			return f.FetchErr
+func (u *UI) FetchFailed(sp *core.Space) (line, whole string) {
+	for i := range sp.Worktrees {
+		if f, ok := u.FreshnessOf(sp.Worktrees[i].ID); ok && f.FetchLine != "" {
+			return f.FetchLine, f.FetchErr
 		}
 	}
-	return ""
+	return "", ""
 }

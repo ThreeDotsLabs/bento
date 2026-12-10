@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const renameSaveWait = 5 * time.Second
@@ -33,14 +35,18 @@ func (a *App) renameFile(ev core.FileRenameRequested) {
 			gitErr = gitdiff.MoveTracked(context.Background(), a.gitAt(root), ev.From, ev.To)
 		}
 		a.post(func() {
+			what := path.Base(ev.From) + " to " + path.Base(ev.To)
 			if err != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Rename failed", Body: err.Error()}})
+				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Could not rename " + what, Body: renameWhy(err)}})
 				return
 			}
 			if gitErr != nil {
-				a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Renamed, but git was not told", Body: gitErr.Error()}})
+				n := core.Notice{}
+				gitFailed(&n, "Renamed "+what+", but git was not told", "", gitErr)
+				a.apply(a.now(), core.AddNotice{Notice: n})
 			}
-			a.apply(a.now(), core.FileRenamed{WorktreeID: ev.WorktreeID, From: ev.From, To: ev.To})
+			a.apply(a.now(), core.FilesPasted{WorktreeID: ev.WorktreeID, Dir: path.Dir(ev.To), Op: core.PasteOpRename,
+				Files: []core.PastedFile{{FromWorktree: ev.WorktreeID, From: ev.From, To: ev.To}}})
 			a.renameEmptyDirs(wt.ID, ev.From, ev.To)
 			a.refreshFileList(wt.ID)
 			a.refreshChanges(wt.ID)
@@ -66,6 +72,14 @@ func (a *App) saving(wt core.ID, p string) bool {
 		}
 	}
 	return false
+}
+
+func renameWhy(err error) string {
+	var le *os.LinkError
+	if errors.As(err, &le) {
+		return sentenceCase(said.Of(le.Err))
+	}
+	return strings.TrimSuffix(said.Of(err), ".") + "."
 }
 
 func renameNoClobber(fsys files.FS, from, to string) error {

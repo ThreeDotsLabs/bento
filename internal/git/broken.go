@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"io"
 	"time"
 )
 
@@ -27,6 +28,15 @@ func (b broken) Config(context.Context) (Config, error)                    { ret
 func (b broken) Paths(context.Context) (Paths, error)                      { return Paths{}, b.err }
 func (b broken) Status(context.Context, StatusOptions) (Status, error)     { return Status{}, b.err }
 func (b broken) Tracked(context.Context, ...string) ([]string, error)      { return nil, b.err }
+func (b broken) HiddenFromStatus(context.Context) ([]string, error)        { return nil, b.err }
+func (b broken) Names(context.Context, Oid, Oid, string) ([]string, error) { return nil, b.err }
+func (b broken) AddedIn(context.Context, Oid, Oid) ([]string, error)       { return nil, b.err }
+func (b broken) IgnoredAt(context.Context, Oid, ...string) ([]string, error) {
+	return nil, b.err
+}
+func (b broken) InTheWay(context.Context, Oid, Oid, MergeHow) ([]WayFile, error) {
+	return nil, b.err
+}
 func (b broken) Read(context.Context, int, ...Oid) (map[Oid][]byte, error) { return nil, b.err }
 func (b broken) Files(context.Context, Rev, Rev, DiffOptions) ([]FileChange, error) {
 	return nil, b.err
@@ -61,6 +71,7 @@ func (b broken) Reword(context.Context, map[Oid]string) (Oid, error)        { re
 func (b broken) Reset(context.Context, Oid, ResetMode) error                { return b.err }
 func (b broken) UpdateRef(context.Context, Ref, Oid, Oid, string) error     { return b.err }
 func (b broken) Checkout(context.Context, ...string) error                  { return b.err }
+func (b broken) KeepFolder(context.Context, string) (Oid, Oid, error)       { return "", "", b.err }
 func (b broken) CanPush(context.Context, PushRequest) error                 { return b.err }
 func (b broken) SetUpstream(context.Context, string, string, Ref) error     { return b.err }
 func (b broken) CreateRemote(context.Context, string, string) error         { return b.err }
@@ -79,6 +90,8 @@ func (b broken) Blame(context.Context, Oid, string) (Blame, error)          { re
 func (b broken) RemergeDiff(context.Context, Oid, string) (FileDiff, error) {
 	return FileDiff{}, b.err
 }
+func (b broken) IndexSide(context.Context, Oid, Oid) (StackSide, error) { return 0, b.err }
+func (b broken) WrittenOnDisk(context.Context, Oid, Oid) (bool, error)  { return false, b.err }
 func (b broken) RemergeFiles(context.Context, Oid) ([]FileChange, []string, error) {
 	return nil, nil, b.err
 }
@@ -100,6 +113,11 @@ func (b broken) Add(context.Context, AddWorktree) Op[Event, struct{}] {
 func (b broken) Remove(context.Context, string, bool) Op[Event, struct{}] {
 	return failed[struct{}](b.err)
 }
-func (b broken) Merge(context.Context, Ref, MergeHow) Op[Event, struct{}] {
+func (b broken) Merge(context.Context, Ref, Oid, MergeHow) Op[Event, struct{}] {
 	return failed[struct{}](b.err)
 }
+
+func (b broken) Bundle(context.Context, io.Writer, ...string) error   { return b.err }
+func (b broken) BundleFile(context.Context, string, ...string) error  { return b.err }
+func (b broken) FetchBundle(context.Context, string, ...string) error { return b.err }
+func (b broken) Unbundle(context.Context, io.Reader) error            { return b.err }

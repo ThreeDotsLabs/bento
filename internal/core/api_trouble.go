@@ -44,7 +44,7 @@ func (t APITrouble) Words(now time.Time) string {
 	case TroublePlanLimit:
 		s = "The plan's limit is reached"
 		if !t.RetryAt.IsZero() {
-			return s + " · resets " + t.RetryAt.In(now.Location()).Format("15:04")
+			return s + " · resets " + resetWords(t.RetryAt, now)
 		}
 		return s
 	case TroubleServer:
@@ -62,13 +62,31 @@ func (t APITrouble) Words(now time.Time) string {
 	default:
 		s = who + ": " + t.Kind
 	}
-	if t.Line != "" && (t.Kind == TroubleRequest || t.Kind == TroubleServer || t.Kind == TroubleKey) {
+	if t.Line != "" && (t.Kind == TroubleRequest || t.Kind == TroubleServer || t.Kind == TroubleKey || t.Kind == TroubleUnreachable) {
 		s += ": " + t.Line
 	}
 	if !t.RetryAt.IsZero() && t.RetryAt.After(now) {
 		s += " · again in " + troubleSince(t.RetryAt.Sub(now))
 	}
 	return s
+}
+
+func resetWords(at, now time.Time) string {
+	at = at.In(now.Location())
+	if y, m, d := at.Date(); y == now.Year() && m == now.Month() && d == now.Day() {
+		return at.Format("15:04")
+	}
+	return at.Format("2 Jan 15:04")
+}
+
+func (t APITrouble) Lasting(now time.Time) bool {
+	switch t.Kind {
+	case TroublePlanLimit:
+		return t.RetryAt.IsZero() || now.Before(t.RetryAt)
+	case TroubleKey:
+		return true
+	}
+	return false
 }
 
 func troubleSince(d time.Duration) string {

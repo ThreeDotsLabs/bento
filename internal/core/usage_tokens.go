@@ -86,6 +86,7 @@ type CountAgentTokens struct {
 	Model     string
 	Tokens    Tokens
 	Unread    int
+	Billed    bool
 	At        time.Time
 }
 
@@ -105,6 +106,9 @@ func (a *applier) applyUsageTokens(cmd Command) error {
 	}
 	if c.Unread > 0 && ag != nil {
 		a.s.noteUncounted(ag, c.AccountID, c.Unread)
+	}
+	if c.Billed && ag != nil {
+		ag.BilledOn = c.AccountID
 	}
 	weight := TokenWeight(c.Model, c.Tokens)
 	if weight <= 0 {

@@ -1,6 +1,7 @@
 package spacesettings
 
 import (
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"slices"
 
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
@@ -47,6 +48,8 @@ const (
 	NewAgents
 	NewWorktrees
 	NewConversation
+	WhenItListens
+	AtOnce
 )
 
 func (e Effect) Line() string {
@@ -59,6 +62,10 @@ func (e Effect) Line() string {
 		return "New worktrees only"
 	case NewConversation:
 		return "Needs a new conversation"
+	case WhenItListens:
+		return "Forwarded when the port listens: no restart"
+	case AtOnce:
+		return "Shows at once"
 	}
 	return ""
 }
@@ -146,17 +153,18 @@ var Rows = []Row{
 	{Key: "agent.dir", Label: "Starts in", Help: "The folder of the worktree an agent starts in.", Files: InFiles, Default: ".", Effect: NewConversation, change: neutral},
 	{Key: "agent.effort", Label: "Effort", Help: "How hard a new agent thinks: claude's --effort, codex's model_reasoning_effort; the model's own when not set.", Files: InFiles, Effect: NewAgents, change: neutral},
 	{Key: "run", Label: "Run", Help: "The command the Run button starts, on your Mac, in the active worktree.", Files: InFiles, Effect: NextCall, change: script},
+	{Key: "icon", Label: "Icon", Help: "The icon of the space's tile in the Spaces list, ⌘E, Agents, ⌘N and Settings: auto (what its name means, or its letters), letters, or a Phosphor icon's name (phosphoricons.com).", Files: InFiles, Default: "auto", Effect: AtOnce, change: neutral},
+	{Key: "colour", Label: "Colour", Help: "The colour of the space's tile: auto (what its name brings) or one of the tile's colours.", Files: InFiles, Default: "auto", Effect: AtOnce, change: neutral},
 	{Key: "account", Label: "Account", Help: "The account the space's agents sign in with.", Files: InFiles, Effect: NewAgents, change: neutral},
 	{Key: "accounts.*", Label: "Account of this repository", Help: "An account the repository defines, and the script on your Mac that gets its key.", Files: InFiles, Effect: NewAgents, change: script},
 
 	{Key: "sandbox.runs-in", Label: "Runs in", Help: "Where the agents run: on your Mac, in the Mac sandbox, in Docker or in a Private VM.", Files: InFiles, Default: "none", Effect: NewAgents, change: ranked("vm", "docker", "mac", "none")},
 	{Key: "sandbox.network", Label: "Network", Help: "What the agents can reach: the internet, your Mac's ports, the engine's own network.", Files: InFiles, Effect: NewAgents, change: ranked("listed", "no-local", "open", "host")},
 	{Key: "sandbox.except", Label: "Addresses let through", Help: "Addresses on your Mac or your network the agents can reach anyway.", Files: InFiles, Effect: NewAgents, change: grows},
-	{Key: "sandbox.ports", Label: "Ports", Help: "Ports of the sandbox opened on your Mac.", Files: InFiles, Effect: NewAgents, change: grows},
+	{Key: "sandbox.ports", Label: "Listed ports", Help: "Ports of the sandbox the space's file forwards to this Mac's localhost, on the same number, when they start listening.", Files: InFiles, Effect: WhenItListens, change: grows},
 	{Key: "sandbox.docker", Label: "Docker inside", Help: "Whether the agents reach a Docker engine.", Files: InFiles, Default: "none", Effect: NewAgents, change: ranked("none", "socket")},
 	{Key: "sandbox.allow-sudo", Label: "Root (sudo)", Help: "Whether sudo works inside the container: root there, never on your Mac.", Files: InFiles, Default: "false", Effect: NewAgents, change: onLooser},
-	{Key: "sandbox.git", Label: "Git", Help: "What the agents can do with git: nothing, read, or commit.", Files: InFiles, Default: "read-only", Effect: NewAgents, change: ranked("hidden", "read-only", "commit")},
-	{Key: "sandbox.main-checkout", Label: "Main checkout", Help: "At Git: Commit in Docker and a Private VM, whether an agent's git writes in the main checkout: bento asks you first, or it is allowed.", Files: InFiles, Default: "asks", Effect: NewAgents, change: ranked("asks", "allowed")},
+	{Key: "sandbox.git", Label: "Git", Help: "What the agents can do with git: nothing, read, or commit, in the main checkout and in worktrees.", Files: InFiles, Default: "read-only", Effect: NewAgents, change: ranked("hidden", "read-only", "commit")},
 	{Key: "sandbox.worktrees", Label: "Other worktrees", Help: "Whether an agent sees the space's other worktrees.", Files: InFiles, Default: "hidden", Effect: NewAgents, change: ranked("hidden", "read", "write")},
 	{Key: "sandbox.home", Label: "Home config", Help: "What of ~/.claude (Codex: ~/.codex) on your Mac the agents get: it live and read-only, a copy made once, or nothing.", Files: InFiles, Default: "live", Effect: NewAgents, change: ranked("none", "shared", "live")},
 	{Key: "sandbox.skills", Label: "Skills from your home folder", Help: "Whether the agents get the skills in your home folder (Claude Code: ~/.claude/skills and where its links lead; Codex: ~/.agents/skills and ~/.codex/skills): off, read-only, or read and write.", Files: InFiles, Default: "read", Effect: NewAgents, change: ranked("off", "read", "write")},
@@ -207,9 +215,12 @@ var Rows = []Row{
 	{Key: "review.rules.*", Label: "Review rule", Help: "How a review rule treats its files here: fold, lower, or off.", Files: InFiles, Effect: NextCall, change: neutral},
 
 	{Key: "tools.*", Label: "Tool", Help: "A tool from bento's catalogue and the version agents get, the same in Docker, the Private VM and the Mac sandbox.", Files: InFiles, Effect: NewAgents, change: neutral},
+	{Key: "tool-updates.*", Label: "Tool's updates", Help: "How a tool takes a newer release: bento asks before each one unless this says it updates by itself, three days after a release or at once.", Files: InFiles, Effect: NewAgents, change: toolUpdatesChange},
 	{Key: "packages", Label: "Packages", Help: "apt packages added to bento's image: installed as root when the image is built, Linux only.", Files: InFiles, Effect: NewAgents, change: grows},
 
 	{Key: "mac.github-reads", Label: "GitHub reads", Help: "What of the space's repositories the agents may read through bento's GitHub.", Files: InMac, Effect: NextCall, change: githubReads},
+	{Key: core.NewWorktreesOnKey, Label: core.NewWorktreesOnLabel, Help: "Where the space's new worktrees start when no other place is picked: This Mac, or one of this Mac's remote environments by its name.", Files: InMac, Default: core.ThisMac, Effect: NewWorktrees, change: neutral},
+	{Key: core.ForwardRulesKey, Label: "Always forward", Help: "Ports of every agent's sandbox in the space forwarded to this Mac's localhost, on the same number, when they start listening: kept on this Mac, in no file.", Files: InMac, Effect: WhenItListens, change: grows},
 	{Key: "mac.agent-tools", Label: "Agents' bento tools", Help: "Whether the space's agents can notify you and propose worktrees.", Files: InMac, Default: "true", Effect: NextCall, change: onLooser},
 	{Key: "mac.server-reviews", Label: "Servers you allowed", Help: "The MCP servers you allowed for this space, for a task, or never.", Files: InMac, Effect: NewAgents, change: grows},
 	{Key: "mac.script-consent", Label: "Scripts on your Mac", Help: "The repository's scripts you allowed on your Mac, each for its exact text, kept by repository.", Files: InMac, Default: "false", Effect: NextCall, change: onLooser},

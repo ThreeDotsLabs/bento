@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,7 +16,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/appsettings"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
+	"github.com/ThreeDotsLabs/bento/internal/spaceicon"
 	"github.com/ThreeDotsLabs/bento/internal/spacesettings"
 )
 
@@ -59,6 +62,10 @@ func (a *App) configureTool(ctx context.Context, caller concierge.Caller, t conc
 		case "get_history":
 			out, err = a.getHistory(now, caller, raw)
 		case "list_accounts":
+			if words, on := a.ownSignInWords(caller); on {
+				out = words
+				break
+			}
 			out = a.configureAccounts()
 		case "list_mcp_servers":
 			out, err = a.spaceServers(caller, raw)
@@ -226,6 +233,11 @@ func (a *App) judgeSetting(sc toolScope, it settingItem, hasValue bool) (core.Se
 	sp, err := a.settingSpace(sc, it.Space)
 	if err != nil {
 		return core.SettingChange{}, err
+	}
+	if name, ok := strings.CutPrefix(key, "tools."); ok && hasValue && strings.TrimSpace(valueWord(it.Value)) != "" {
+		if err := toolsCantStart(sp, map[string]string{name: valueWord(it.Value)}, nil); err != nil {
+			return core.SettingChange{}, err
+		}
 	}
 	ch, err := a.spaceChange(sp, key, cmp.Or(side, "you"), it.Value, hasValue, why)
 	if err == nil && a.outsideItsSpace(sc, sp.ID) {
@@ -869,6 +881,7 @@ type settingRowOut struct {
 	ValueLabel  string             `json:"value_label,omitempty"`
 	Source      string             `json:"source,omitempty"`
 	TeamValue   string             `json:"team_value,omitempty"`
+	TeamWaits   string             `json:"team_waits,omitempty"`
 	Type        string             `json:"type,omitempty"`
 	Values      []settingChoiceOut `json:"values,omitempty"`
 	Range       []float64          `json:"range,omitempty"`
@@ -879,6 +892,70 @@ type settingRowOut struct {
 	Applies     string             `json:"applies,omitempty"`
 	NotWith     map[string]string  `json:"not_with,omitempty"`
 	Name        string             `json:"name,omitempty"`
+	Suggested   string             `json:"suggested,omitempty"`
+}
+
+func iconSuggested(s *core.State, sp core.Space) string {
+	names := make([]string, len(s.Spaces))
+	for i := range s.Spaces {
+		names[i] = s.Spaces[i].Name
+	}
+	icons, from := spaceicon.Suggest(sp.Name, names)
+	if len(icons) == 0 {
+		return "none for this name: any Phosphor icon's name (phosphoricons.com), auto (the space's letters here) or letters"
+	}
+	auto := "auto draws the letters (no word of the name is sure)"
+	if g := spaceicon.Guess(sp.Name, names); g != "" {
+		auto = "auto draws " + g
+	}
+	return strings.Join(icons, ", ") + " (for " + strings.Join(from, ", ") + "); " + auto
+}
+
+var rowHelpKeys = []struct{ written, action string }{
+	{"⇧⌘F", "editor.findInFiles"},
+	{"⌘B", "editor.gotoDeclaration"},
+}
+
+func (a *App) saidRow(o settingRowOut) settingRowOut {
+	for _, k := range rowHelpKeys {
+		if strings.Contains(o.Help, k.written) {
+			o.Help = strings.ReplaceAll(o.Help, k.written, a.State.KeyOf(k.action))
+		}
+	}
+	for _, s := range []*string{&o.Label, &o.Page, &o.ValueLabel, &o.Source, &o.TeamWaits, &o.Direction, &o.Reach, &o.Help, &o.DoesntApply, &o.Applies, &o.Name} {
+		*s = oswords.Say(*s)
+	}
+	if len(o.Values) > 0 {
+		o.Values = slices.Clone(o.Values)
+		for i := range o.Values {
+			o.Values[i].Label = oswords.Say(o.Values[i].Label)
+		}
+	}
+	if len(o.NotWith) > 0 {
+		o.NotWith = maps.Clone(o.NotWith)
+		for k, why := range o.NotWith {
+			o.NotWith[k] = oswords.Say(why)
+		}
+	}
+	return o
+}
+
+func withTeamWaits(o settingRowOut, waits []core.TeamChange) settingRowOut {
+	for _, c := range waits {
+		if c.Key != o.Key {
+			continue
+		}
+		from := "not committed"
+		if c.From.Hash != "" {
+			from = "commit " + cutHash(c.From.Hash) + " " + c.From.Subject
+		}
+		state := "waits for the user's Allow: propose it with apply_team_changes"
+		if c.Kept {
+			state = "kept out by the user's Keep Mine: apply_team_changes proposes it again"
+		}
+		o.TeamWaits = shown(c.Now) + " (" + from + ") " + state + "; agents start with value until then"
+	}
+	return o
 }
 
 func withApplies(o settingRowOut, t core.SandboxType, git, full bool) settingRowOut {
@@ -1114,6 +1191,7 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 		rows = append(rows, ranked{o, score})
 	}
 	scope := "This Mac"
+	var waits []core.TeamChange
 	if draft != nil && strings.TrimSpace(args.Space) != "" {
 		return nil, errors.New("give space or folder, not both: space for a space's rows, folder for a folder that is no space yet")
 	}
@@ -1154,6 +1232,7 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			return nil, err
 		}
 		scope = sp.Name
+		waits = sp.Team.Waiting
 		set := a.SpaceSettings(sp.Path)
 		scripts := set.File.Scripts()
 		for _, v := range set.Values {
@@ -1177,7 +1256,11 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 				}
 				continue
 			}
-			take(withApplies(spaceRowOut(set, v, filtered), sp.Sandbox.Type, !sp.NoGit, filtered), "")
+			o := withApplies(spaceRowOut(set, v, filtered), sp.Sandbox.Type, !sp.NoGit, filtered)
+			if v.Key == "icon" && filtered {
+				o.Suggested = iconSuggested(a.State, sp)
+			}
+			take(o, "")
 		}
 		for k := range want {
 			if found[k] {
@@ -1195,10 +1278,10 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 	out := []settingRowOut{}
 	for _, r := range rows {
 		if r.score == best {
-			out = append(out, r.out)
+			out = append(out, a.saidRow(withTeamWaits(r.out, waits)))
 		}
 	}
-	answer := map[string]any{"scope": scope, "rows": out}
+	answer := map[string]any{"scope": oswords.Say(scope), "rows": out}
 	if !filtered {
 		answer["note"] = "every row in short: pass keys or words (query) for a row's values, which way each goes and what a change reaches"
 	}
@@ -1244,6 +1327,9 @@ func (a *App) getSettings(caller concierge.Caller, raw json.RawMessage, draft *d
 			}
 			answer["note"] = strings.Join(parts, "\n")
 		}
+	}
+	if n, ok := answer["note"].(string); ok {
+		answer["note"] = oswords.Say(n)
 	}
 	return answer, nil
 }
@@ -1327,6 +1413,11 @@ func conciergeWhoWords(c core.SettingsChange) string {
 			}
 		}
 		return w
+	case core.SetByItself:
+		if core.IsRemEnvServerKey(c.Key) {
+			return "bento itself: it updated its server there first"
+		}
+		return "the tool itself: a newer release, as its updates setting says"
 	case core.SetByUndo:
 		return "the user, with Undo This of " + string(c.Undoes)
 	case core.SetByUpdate:
@@ -1389,7 +1480,7 @@ func (a *App) getHistory(now time.Time, caller concierge.Caller, raw json.RawMes
 	}
 	sc := a.scopeOf(caller.ID)
 	q := core.HistoryQuery{Key: strings.TrimSpace(args.Key)}
-	if s := strings.TrimSpace(args.Space); s != "" && !strings.EqualFold(s, "This Mac") {
+	if s := strings.TrimSpace(args.Space); s != "" && !core.NamesThisMac(s) {
 		if err := a.settingsNotRead(sc, s); err != nil {
 			return nil, err
 		}
@@ -1447,15 +1538,17 @@ func (a *App) spaceAccountWords(sp core.Space) string {
 
 func (a *App) configureAccounts() any {
 	type accountOut struct {
-		Name     string `json:"name"`
-		Provider string `json:"provider"`
-		Default  bool   `json:"default"`
+		Name     string        `json:"name"`
+		Provider string        `json:"provider"`
+		Default  bool          `json:"default"`
+		SignedIn []signedInOut `json:"signed_in,omitempty"`
 	}
 	out := []accountOut{}
 	for _, kind := range []core.AgentKind{core.AgentClaude, core.AgentCodex} {
 		def, _ := a.State.DefaultAccount(kind)
 		for _, acc := range a.State.MacAccounts(kind) {
-			out = append(out, accountOut{Name: acc.Name, Provider: kind.Display(), Default: acc.ID == def.ID})
+			o := accountOut{Name: acc.Name, Provider: kind.Display(), Default: acc.ID == def.ID, SignedIn: a.signedInListed(acc)}
+			out = append(out, o)
 		}
 	}
 	return map[string]any{"accounts": out}

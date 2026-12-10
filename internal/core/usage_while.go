@@ -122,8 +122,12 @@ func (s *State) usageAccounts() []Account {
 			out = append(out, acc)
 		}
 	}
-	for _, sp := range s.Spaces {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
 		out = append(out, sp.Accounts...)
+	}
+	if s.OpencodeGoInUse() || !s.AccountMeter(OpencodeOwnSignIn).At.IsZero() {
+		out = append(out, OpencodeGoAccount())
 	}
 	return out
 }
@@ -375,7 +379,7 @@ func (a *applier) sayWhileEnded(run *judgeRun) {
 	a.resumeOffer(&n, ended)
 	n.Actions = append(n.Actions,
 		NoticeAction{Label: "Open Usage", Cmd: OpenUsageTab{}, Plain: true},
-		NoticeAction{Label: "Close", Cmd: NotNow{}, Quiet: true})
+		NoticeAction{Label: "Not Now", Cmd: NotNow{}, Quiet: true})
 	_ = a.apply(AddNotice{Notice: n})
 }
 

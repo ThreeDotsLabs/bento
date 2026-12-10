@@ -22,6 +22,14 @@ type StartHeldAgent struct {
 	Answer ScriptAnswer
 }
 
+func (a *applier) freeHeld(p *Pane) {
+	p.HeldCommand = ""
+	if ag := a.s.agentByPane(p.ID); ag != nil {
+		ag.StartHeld = false
+		a.emit(AgentWaitingChanged{ag.ID})
+	}
+}
+
 type HeldAgentStartRequested struct {
 	PaneID ID
 	Once   string
@@ -90,13 +98,22 @@ func (a *applier) applyHeldCommand(cmd Command) error {
 		if answer == RunOnce {
 			once = p.HeldCommand
 		}
-		p.HeldCommand = ""
-		if ag := a.s.agentByPane(c.PaneID); ag != nil {
-			ag.StartHeld = false
-			a.emit(AgentWaitingChanged{ag.ID})
-		}
+		held := p.HeldCommand
+		a.freeHeld(p)
 		a.emit(SandboxSettingsChanged{})
 		a.emit(HeldAgentStartRequested{PaneID: c.PaneID, Once: once})
+		if sp != nil && (answer == RunAlways || answer == DontAskAgain) {
+			eachPane(sp, func(q *Pane) {
+				if q.ID == c.PaneID || q.HeldCommand != held {
+					return
+				}
+				if answer == DontAskAgain {
+					q.AgentPick = string(AgentClaude)
+				}
+				a.freeHeld(q)
+				a.emit(HeldAgentStartRequested{PaneID: q.ID})
+			})
+		}
 		return nil
 	}
 	return ErrUnknownCommand
@@ -104,9 +121,12 @@ func (a *applier) applyHeldCommand(cmd Command) error {
 
 func (s *State) spaceOfPane(id ID) *Space {
 	for i := range s.Spaces {
-		for _, wt := range s.Spaces[i].Worktrees {
-			for _, t := range wt.Tabs {
-				for _, p := range t.Panes {
+		for j := range s.Spaces[i].Worktrees {
+			wt := &s.Spaces[i].Worktrees[j]
+			for j := range wt.Tabs {
+				t := &wt.Tabs[j]
+				for j := range t.Panes {
+					p := &t.Panes[j]
 					if p.ID == id {
 						return &s.Spaces[i]
 					}

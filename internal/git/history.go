@@ -30,18 +30,45 @@ func (r *repo) Log(ctx context.Context, q LogQuery) ([]CommitInfo, error) {
 	if q.Reverse {
 		args = append(args, "--reverse")
 	}
-	if len(q.Include) == 0 {
+	switch {
+	case q.CherryPickFrom != "":
+		if len(q.Include) != 1 {
+			return nil, errors.New("a log with CherryPickFrom starts from one commit")
+		}
+		args = append(args, "--cherry-pick", "--right-only", string(q.CherryPickFrom)+"..."+string(q.Include[0]))
+	case len(q.Include) == 0:
 		args = append(args, "HEAD")
-	}
-	for _, o := range q.Include {
-		args = append(args, string(o))
+	default:
+		for _, o := range q.Include {
+			args = append(args, string(o))
+		}
 	}
 	for _, o := range q.Exclude {
 		args = append(args, "^"+string(o))
 	}
-	if len(q.ExcludeRefs) > 0 {
+	var prefixes []string
+	var whole []Ref
+	for _, name := range q.ExcludeRefs {
+		if strings.HasSuffix(name, "/") {
+			prefixes = append(prefixes, name)
+		} else {
+			whole = append(whole, Ref(name))
+		}
+	}
+	if len(whole) > 0 {
+		oids, err := r.Resolve(ctx, whole...)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range whole {
+			if o := oids[ref]; o != "" {
+				args = append(args, "^"+string(o))
+			}
+		}
+	}
+	if len(prefixes) > 0 {
 		args = append(args, "--not")
-		for _, prefix := range q.ExcludeRefs {
+		for _, prefix := range prefixes {
 			args = append(args, "--glob="+strings.TrimSuffix(prefix, "/"))
 		}
 	}
@@ -132,7 +159,7 @@ func parseChanged(out string) map[string]PathHistory {
 			continue
 		}
 		p := strings.TrimSpace(line)
-		if p == "" {
+		if p == "" || !InsidePath(p) {
 			continue
 		}
 		h := seen[p]

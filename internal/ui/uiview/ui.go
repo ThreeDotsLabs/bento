@@ -15,6 +15,8 @@ const (
 	AreaFiles
 	AreaCompose
 	AreaOverview
+	AreaTerminal
+	AreaFeedback
 )
 
 type Sink struct {

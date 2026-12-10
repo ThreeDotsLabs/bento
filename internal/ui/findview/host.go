@@ -1,6 +1,8 @@
 package findview
 
 import (
+	"image/color"
+
 	"gioui.org/io/event"
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -26,6 +28,7 @@ type Host interface {
 	CountUse(f func(*reportpb.Usage))
 	ActiveSelectionLine() (string, bool)
 	Chip(gtx layout.Context, c *widget.Clickable, id string, label string, on bool) layout.Dimensions
+	ChipBox(gtx layout.Context, c *widget.Clickable, id string, on bool, content func(layout.Context, color.NRGBA) layout.Dimensions) layout.Dimensions
 	ClearPopup()
 	ComboBox(id string, c *kit.Combo, hint string) layout.Widget
 	DockSpace() (core.Space, bool)
@@ -45,4 +48,12 @@ type Host interface {
 	State() *core.State
 	TextField(ed event.Tag, area uiview.FocusArea)
 	ToolWindow(gtx layout.Context, title string, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
+	ToolWindowSub(gtx layout.Context, title string, sub layout.Widget, area uiview.FocusArea, toolbar layout.Widget, content layout.Widget) layout.Dimensions
+	FocusToolWindowOf(gtx layout.Context, a uiview.FocusArea)
+	ClickCount(gtx layout.Context, key string) int
+	DisabledButton(gtx layout.Context, id, label, why string) layout.Dimensions
+	OverviewOpen() bool
+	LeaveOverview(away bool)
+	FocusArea() uiview.FocusArea
+	ToolWindowShown(id uiview.ToolWindowID) bool
 }

@@ -22,6 +22,8 @@ type PushSource interface {
 	OutgoingError(worktreeID core.ID) string
 	OutgoingFetchedAt(worktreeID core.ID) time.Time
 	OutgoingChecking(worktreeID core.ID) bool
+	OutgoingCheck(worktreeID core.ID) (*core.PullCheck, []string)
+	OutgoingWait(worktreeID core.ID) (core.StepWait, bool)
 	CommitFiles(worktreeID core.ID, oid string) ([]gitdiff.File, bool)
 }
 
@@ -30,14 +32,16 @@ func (u *ShipView) SetPushSource(s PushSource) { u.Push = s }
 const PushDialogWidth unit.Dp = 704
 
 type PushDialog struct {
-	rows              map[string]*widget.Clickable
-	Open              map[string]bool
-	list              widget.List
-	force             widget.Clickable
-	review            widget.Clickable
-	CreatePR          widget.Clickable
-	listed, wasBehind bool
-	guardUntil        time.Time
+	rows       map[string]*widget.Clickable
+	Open       map[string]bool
+	list       widget.List
+	force      widget.Clickable
+	Pull       widget.Clickable
+	review     widget.Clickable
+	CreatePR   widget.Clickable
+	listed     bool
+	footer     string
+	guardUntil time.Time
 }
 
 const pushSwapGuard = 400 * time.Millisecond
@@ -82,6 +86,10 @@ type pushState struct {
 	loaded   bool
 	checking bool
 	err      string
+	check    *core.PullCheck
+	dirty    []string
+	wait     core.StepWait
+	waits    bool
 }
 
 func (u *ShipView) pushStateOf(wt core.ID) pushState {
@@ -89,7 +97,56 @@ func (u *ShipView) pushStateOf(wt core.ID) pushState {
 		return pushState{}
 	}
 	out, loaded := u.Push.Outgoing(wt)
-	return pushState{out: out, loaded: loaded, checking: loaded && u.Push.OutgoingChecking(wt), err: u.Push.OutgoingError(wt)}
+	st := pushState{out: out, loaded: loaded, checking: loaded && u.Push.OutgoingChecking(wt), err: u.Push.OutgoingError(wt)}
+	st.check, st.dirty = u.Push.OutgoingCheck(wt)
+	if !loaded {
+		st.wait, st.waits = u.Push.OutgoingWait(wt)
+	}
+	return st
+}
+
+func pushReadWords(st pushState, now time.Time) string {
+	if !st.waits {
+		return "Reading what would go out…"
+	}
+	what, clock := core.WaitWords(st.wait, now)
+	if now.Sub(st.wait.Since) < core.WaitShownAfter {
+		return what
+	}
+	return what + " · " + clock
+}
+
+type pushBehind struct {
+	text, note      string
+	clean, checking bool
+	conflicts       bool
+	dirty           string
+}
+
+func pushBehindOf(st pushState, upstream string) pushBehind {
+	n := len(st.out.Commits)
+	head := fmt.Sprintf("%s has %s you don't have.", upstream, kit.Plural(st.out.Behind, "commit", "commits"))
+	yours, goes, them := fmt.Sprintf("your %d", n), "go", "them"
+	if n == 1 {
+		yours, goes = "yours", "goes"
+	}
+	if st.out.Behind == 1 {
+		them = "it"
+	}
+	plain := head + " A plain push would be rejected."
+	c := st.check
+	switch {
+	case c != nil && c.Verdict == core.PullConflicts:
+		return pushBehind{conflicts: true, text: head + " Putting " + yours + " on top stops on conflicts in " + core.SomeFiles(c.Files) + "."}
+	case len(st.dirty) > 0:
+		why := "Uncommitted changes in " + core.SomeFiles(st.dirty) + ": git won't put commits on top over them"
+		return pushBehind{dirty: why, text: head + " " + why + ". Commit them or put them aside first."}
+	case c != nil && c.Verdict == core.PullClean:
+		return pushBehind{clean: true, text: head + " " + strings.ToUpper(yours[:1]) + yours[1:] + " " + goes + " on top of " + them + " with no conflicts."}
+	case c != nil && (c.Verdict == core.PullUnchecked || c.Verdict == core.PullFailed):
+		return pushBehind{text: plain, note: core.UncheckedWords(c)}
+	}
+	return pushBehind{text: plain, note: "checking…", checking: true}
 }
 
 func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
@@ -99,11 +156,11 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 		return layout.Dimensions{}
 	}
 	st := u.pushStateOf(wt.ID)
-	if behind := st.loaded && st.out.Behind > 0; behind != p.wasBehind {
-		if behind && p.listed {
+	if footer := u.pushPrimary(wt, st).label; footer != p.footer {
+		if p.listed {
 			p.guardUntil = gtx.Now.Add(pushSwapGuard)
 		}
-		p.wasBehind = behind
+		p.footer = footer
 	}
 	p.listed = p.listed || st.loaded
 	if p.review.Clicked(gtx) {
@@ -117,6 +174,11 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 		}
 		u.AskForcePush(ask)
 		u.PushAsking = true
+		return layout.Dimensions{}
+	}
+	if p.Pull.Clicked(gtx) && !p.guarded(gtx.Now) {
+		u.Sink().Push(core.ConfirmPush{WorktreeID: wt.ID, PullFirst: true})
+		u.CloseDialog()
 		return layout.Dimensions{}
 	}
 	if p.CreatePR.Clicked(gtx) {
@@ -181,8 +243,15 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 	case !st.loaded:
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.Y = gtx.Dp(60)
-			return u.LoadingHint(gtx, "Reading what would go out…")
+			return u.LoadingHint(gtx, pushReadWords(st, gtx.Now), kit.Load{})
 		}))
+		if st.waits && st.wait.Total > 0 {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Center.Layout(gtx, kit.LabelledBox("push:bring-bar", func(gtx layout.Context) layout.Dimensions {
+					return kit.ProgressBar(gtx, float32(st.wait.Done)/float32(st.wait.Total), 260)
+				}))
+			}))
+		}
 	case st.err != "":
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			l := u.Label(theme.FontUI, theme.TextSize, theme.Danger, st.err)
@@ -216,9 +285,14 @@ func (u *ShipView) PushBody(gtx layout.Context) layout.Dimensions {
 				)
 			}),
 		)
-		if st.out.Behind > 0 {
+		if st.out.Behind > 0 && !st.out.Stopped.Stops() {
 			children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.pushBehindBox(gtx, st, upstream) }))
 		}
+	}
+	if st.loaded && st.err == "" && st.out.Stopped.Stops() {
+		children = append(children, kit.Vspace(10), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return u.pushWarnBox(gtx, "push:stopped", st.out.Stopped.Refusal(wt.Branch))
+		}))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
@@ -251,7 +325,7 @@ func (u *ShipView) pushHint(gtx layout.Context, wt core.Worktree, st pushState) 
 	case n > 0 && st.out.Uncounted:
 		parts = append(parts, kit.Plural(n, "commit", "commits")+" · counting files and lines…")
 	case n > 0:
-		parts = append(parts, fmt.Sprintf("%s · %s · +%d −%d", kit.Plural(n, "commit", "commits"), kit.Plural(st.out.Files(), "file", "files"), st.out.Added(), st.out.Deleted()))
+		parts = append(parts, kit.Plural(n, "commit", "commits")+" · "+kit.Plural(st.out.Files(), "file", "files")+" · +"+Thousands(st.out.Added())+" −"+Thousands(st.out.Deleted()))
 	}
 	if u.Push != nil && !st.checking {
 		if at := u.Push.OutgoingFetchedAt(wt.ID); !at.IsZero() {
@@ -424,24 +498,63 @@ func (u *ShipView) pushCounts(gtx layout.Context, added, deleted int) layout.Dim
 			return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "binary").Layout(gtx)
 		}
 		return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), fmt.Sprintf("+%d", added)).Layout),
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.StatusColor(core.Done), "+"+Thousands(added)).Layout),
 			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, fmt.Sprintf("−%d", deleted)).Layout),
+			layout.Rigid(u.Label(theme.FontMono, theme.TextSizeSmall, theme.Danger, "−"+Thousands(deleted)).Layout),
 		)
 	})
 }
 
 func (u *ShipView) pushBehindBox(gtx layout.Context, st pushState, upstream string) layout.Dimensions {
+	b := pushBehindOf(st, upstream)
+	mark := func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }
+	if b.clean {
+		mark = func(gtx layout.Context) layout.Dimensions {
+			return kit.LabelledBox("push:behind:clean", func(gtx layout.Context) layout.Dimensions {
+				return kit.SmallIconColour(gtx, u.Icons().Tick, 14, theme.StatusColor(core.Done))
+			})(gtx)
+		}
+	}
+	var note layout.Widget
+	if b.note != "" {
+		note = func(gtx layout.Context) layout.Dimensions {
+			return u.Area("push:check", func(gtx layout.Context) layout.Dimensions {
+				ink := theme.TextDim
+				children := []layout.FlexChild{}
+				if b.checking {
+					ink = theme.StatusColor(core.Working)
+					children = append(children, layout.Rigid(u.Loader(ink, uiview.LoaderSmall)), kit.Hspace(4))
+				}
+				children = append(children, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, ink, b.note).Layout))
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
+			})(gtx)
+		}
+	}
+	return u.pushBox(gtx, "push:behind", b.text, mark, note)
+}
+
+func (u *ShipView) pushWarnBox(gtx layout.Context, id, text string) layout.Dimensions {
+	return u.pushBox(gtx, id, text, func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }, nil)
+}
+
+func (u *ShipView) pushBox(gtx layout.Context, id, text string, mark, note layout.Widget) layout.Dimensions {
 	return u.Surface(gtx, 4, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: 8, Bottom: 8, Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WarningTriangle(gtx, gtx.Dp(14)) }),
+				layout.Rigid(mark),
 				kit.Hspace(theme.PadSmall),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, fmt.Sprintf("%s has %s you don't have. A plain push would be rejected.", upstream, kit.Plural(st.out.Behind, "commit", "commits")))
+					l := u.Label(theme.FontUI, theme.TextSizeNote, theme.Text, text)
 					l.MaxLines = 0
-					return kit.LabelledBox("push:behind", l.Layout)(gtx)
+					if note == nil {
+						return kit.LabelledBox(id, l.Layout)(gtx)
+					}
+					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+						layout.Rigid(kit.LabelledBox(id, l.Layout)),
+						kit.Vspace(2),
+						layout.Rigid(note),
+					)
 				}),
 			)
 		})
@@ -487,14 +600,42 @@ func (u *ShipView) AskForcePush(c core.AskForcePush, also ...core.Command) {
 	u.OpenConfirm(spec)
 }
 
-func pushNotReadyWhy(st pushState) string {
+func pushNotReadyWhy(st pushState, branch string) string {
 	switch {
 	case !st.loaded:
 		return "Reading what the push would send"
 	case st.err != "":
 		return "Couldn't read what the push would send: " + st.err
+	case st.out.Stopped.Stops():
+		return st.out.Stopped.Refusal(branch)
 	}
 	return "Nothing to push: every commit is on the remote already"
+}
+
+type pushPrimary struct {
+	label, why string
+	behind     bool
+	b          pushBehind
+}
+
+func (u *ShipView) pushPrimary(wt core.Worktree, st pushState) pushPrimary {
+	switch {
+	case !pushReady(st):
+		return pushPrimary{label: "Push", why: pushNotReadyWhy(st, wt.Branch)}
+	case st.out.Behind > 0:
+		p := pushPrimary{label: "Pull, then push", behind: true, b: pushBehindOf(st, upstreamOr(st.out.Upstream, wt))}
+		switch {
+		case p.b.conflicts:
+			word, _ := u.SpaceAgent(u.SpaceOfWorktree(wt.ID))
+			p.label, p.why = "Fix Conflicts with "+word+"…", u.PushFixConflictsCant(wt.ID)
+		case p.b.dirty != "":
+			p.why = p.b.dirty
+		}
+		return p
+	case st.out.Upstream == "":
+		return pushPrimary{label: "Push new branch"}
+	}
+	return pushPrimary{label: fmt.Sprintf("Push %s", kit.Plural(len(st.out.Commits), "commit", "commits"))}
 }
 
 func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
@@ -502,18 +643,10 @@ func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
 	okBtn, cancelBtn := u.ShipDialogOK(), u.ShipDialogCancel()
 	wt, _ := u.WorktreeByID(u.ShipDialogTarget())
 	st := u.pushStateOf(wt.ID)
-	label, behind, ready := "Push", false, st.loaded && st.err == "" && len(st.out.Commits) > 0
-	switch {
-	case !ready:
-	case st.out.Behind > 0:
-		label, behind = "Pull, then push", true
-	case st.out.Upstream == "":
-		label = "Push new branch"
-	default:
-		label = fmt.Sprintf("Push %s", kit.Plural(len(st.out.Commits), "commit", "commits"))
-	}
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
-		layout.Flexed(1, layout.Spacer{}.Layout),
+	primary := u.pushPrimary(wt, st)
+	label, behind, ready := primary.label, primary.behind, pushReady(st)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, u.FootRoom("push")),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.Button(gtx, cancelBtn, "btn:cancel", "Cancel", false)
 		}),
@@ -527,6 +660,14 @@ func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !primary.b.conflicts {
+				return layout.Dimensions{}
+			}
+			return layout.Inset{Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.Button(gtx, &p.Pull, "btn:pull", "Pull, then push", false)
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !ready || behind || !u.pushOffersPR(wt) {
 				return layout.Dimensions{}
 			}
@@ -535,12 +676,16 @@ func (u *ShipView) PushDialogButtons(gtx layout.Context) layout.Dimensions {
 			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if !ready {
-				return u.DisabledButton(gtx, "btn:ok", label, pushNotReadyWhy(st))
+			if primary.why != "" {
+				return u.DisabledButton(gtx, "btn:ok", label, primary.why)
 			}
 			return u.Button(gtx, okBtn, "btn:ok", label, true)
 		}),
 	)
+}
+
+func pushReady(st pushState) bool {
+	return st.loaded && st.err == "" && len(st.out.Commits) > 0 && !st.out.Stopped.Stops()
 }
 
 func (u *ShipView) pushOffersPR(wt core.Worktree) bool {
@@ -562,7 +707,13 @@ func (u *ShipView) SubmitPush() {
 		return
 	}
 	st := u.pushStateOf(wt.ID)
-	if !st.loaded || st.err != "" || len(st.out.Commits) == 0 || p.guarded(u.Now()) {
+	primary := u.pushPrimary(wt, st)
+	if !pushReady(st) || primary.why != "" || p.guarded(u.Now()) {
+		return
+	}
+	if primary.b.conflicts {
+		u.CloseDialog()
+		u.PushFixConflicts(wt, upstreamOr(st.out.Upstream, wt))
 		return
 	}
 	u.Sink().Push(core.ConfirmPush{WorktreeID: wt.ID, PullFirst: st.out.Behind > 0})

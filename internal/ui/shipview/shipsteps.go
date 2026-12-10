@@ -225,16 +225,13 @@ func (u *ShipView) shipTick(gtx layout.Context, c *ShipCtx, it core.ApprovalItem
 	if !c.Card.Open() || it.Kind == core.KindMergeOn {
 		return layout.Dimensions{Size: image.Pt(gtx.Dp(size), gtx.Dp(size))}
 	}
-	ic, ink := u.Icons().Checked, theme.TextDim
-	if it.Off {
-		ic, ink = u.Icons().Unchecked, theme.TextDim
-	}
-	return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
-		if u.Held(&r.Tick, id+":tick") || r.Tick.Hovered() {
-			kit.FillRoundRect(gtx, image.Pt(gtx.Dp(size), gtx.Dp(size)), kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, u.Held(&r.Tick, id+":tick"), true), gtx.Dp(theme.Radius))
-		}
-		return kit.SmallIconColour(gtx, ic, size, ink)
-	}))
+	return u.Ringed(gtx, &r.Tick, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+		return r.Tick.Layout(gtx, kit.Labelled(id+":tick", func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.CheckFace(gtx, u.Icons().Tick, !it.Off, r.Tick.Hovered(), false)
+			})
+		}))
+	})
 }
 
 type stepWords struct{ title, pre, target, detail string }
@@ -582,7 +579,7 @@ func (u *ShipView) shipFieldIn(gtx layout.Context, id string, ed *widget.Editor,
 		face, size = theme.FontMono, theme.TextSizeMono
 	}
 	if !multi {
-		return u.InputBox(gtx, border, fillC, func(gtx layout.Context) layout.Dimensions {
+		return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			es := material.Editor(u.Th.Theme, ed, "")
 			es.Font, es.TextSize, es.Color, es.SelectionColor = face, size, theme.Text, theme.TextSelection
@@ -695,8 +692,7 @@ func (u *ShipView) shipTargetButton(gtx layout.Context, c *ShipCtx, target strin
 			held, over := u.Held(&st.target, id), st.target.Hovered()
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Bg, theme.Hover, theme.Pressed, held, over), kit.ButtonRadius(gtx))
-					u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, kit.ButtonRadius(gtx), 1, theme.BorderLight)
+					kit.PlainFace(gtx, gtx.Constraints.Min, over, held)
 					return layout.Dimensions{Size: gtx.Constraints.Min}
 				},
 				func(gtx layout.Context) layout.Dimensions {
@@ -736,6 +732,21 @@ func (u *ShipView) shipTargets(gtx layout.Context, c *ShipCtx, it core.ApprovalI
 		st.targetOpen, st.otherTarget = false, false
 	}
 	rows := make([]layout.FlexChild, 0, len(choices)+3)
+	chosen := len(choices)
+	if !st.otherTarget {
+		chosen = -1
+		for i, ch := range choices {
+			if ch.Target() == cur {
+				chosen = i
+			}
+		}
+	}
+	st.targetRadios = st.targetRadios[:0]
+	for i := range choices {
+		st.targetRadios = append(st.targetRadios, &st.targets[i])
+	}
+	st.targetRadios = append(st.targetRadios, &st.otherBtn)
+	u.Choices(gtx, st.targetRadios, chosen, kit.ArrowChooses)
 	for i, ch := range choices {
 		i, ch := i, ch
 		if st.targets[i].Clicked(gtx) && ch.Off == "" && ch.Target() != cur {
@@ -860,7 +871,7 @@ func (u *ShipView) shipRadioWith(gtx layout.Context, c *widget.Clickable, id, la
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				if held, over := u.Held(c, id), c.Hovered(); enabled && (held || over) {
-					kit.FillRoundRect(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over), gtx.Dp(theme.Radius))
+					kit.RowFace(gtx, gtx.Constraints.Min, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over))
 				}
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
@@ -869,7 +880,9 @@ func (u *ShipView) shipRadioWith(gtx layout.Context, c *widget.Clickable, id, la
 					gtx.Constraints.Min.X = gtx.Constraints.Max.X
 					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Inset{Top: 2, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.RadioDot(gtx, on) })
+							return layout.Inset{Top: 2, Right: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.RadioFace(gtx, on, !enabled)
+							})
 						}),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -892,7 +905,9 @@ func (u *ShipView) shipRadioWith(gtx layout.Context, c *widget.Clickable, id, la
 	if !enabled {
 		return u.Area(id+":disabled", body)(gtx)
 	}
-	return c.Layout(gtx, u.Area(id, body))
+	return u.Ringed(gtx, c, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, u.Area(id, body))
+	})
 }
 
 func shipStepObject(it core.ApprovalItem) string {

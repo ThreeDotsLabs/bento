@@ -14,7 +14,6 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
@@ -41,7 +40,7 @@ type vcsMarks struct {
 	at       int
 	rect     image.Rectangle
 
-	prev, next, rollback, diff, copy widget.Clickable
+	prev, next, rollback, diff, copy kit.ActionClick
 }
 
 func (v *EditorPane) updateVCS(u *CodeView, st *EditorState) {
@@ -318,21 +317,21 @@ func (v *EditorPane) layoutStrip(u *CodeView, gtx layout.Context, st *EditorStat
 	c := m.changes[m.at]
 	old := m.head[c.Old0:c.Old1]
 	if m.prev.Clicked(gtx) {
-		u.CountAction(keymap.EditorPrevChange, analytics.Click)
+		u.ShareClick(keymap.EditorPrevChange)
 		v.stepChange(gtx, st, -1)
 	}
 	if m.next.Clicked(gtx) {
-		u.CountAction(keymap.EditorNextChange, analytics.Click)
+		u.ShareClick(keymap.EditorNextChange)
 		v.stepChange(gtx, st, 1)
 	}
 	past := st.rev != ""
 	if m.rollback.Clicked(gtx) && !past {
-		u.CountAction(keymap.EditorRollbackLines, analytics.Click)
+		u.ShareClick(keymap.EditorRollbackLines)
 		v.rollbackChanges(u, st, []int{m.at}, gtx.Now)
 		return
 	}
 	if m.diff.Clicked(gtx) && !past {
-		u.CountAction(keymap.ShowDiff, analytics.Click)
+		u.ShareClick(keymap.ShowDiff)
 		u.Sink().Push(core.SelectChange{WorktreeID: wt.ID, Path: st.Path, Open: true})
 	}
 	if m.copy.Clicked(gtx) {
@@ -367,10 +366,10 @@ func (v *EditorPane) layoutStrip(u *CodeView, gtx layout.Context, st *EditorStat
 	kit.SemanticArea(gtx, "editor:change-strip")
 	bgtx := gtx
 	bgtx.Constraints = layout.Exact(image.Pt(w, barH))
-	button := func(c *widget.Clickable, id string, ic *widget.Icon, title string, act keymap.Action) layout.FlexChild {
+	button := func(c *kit.ActionClick, id string, ic *widget.Icon, title string, act keymap.Action) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return u.ActionTip(gtx, "editor:"+id, title, act, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-				return u.IconButton(gtx, c, "btn:"+id, ic, false, 24)
+			return u.ButtonTip(gtx, "editor:"+id, title, c, act, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+				return u.IconButton(gtx, &c.Clickable, "btn:"+id, ic, false, 24)
 			})
 		})
 	}

@@ -83,6 +83,10 @@ type shipReadState struct {
 	stepGroup        map[string]string
 	stepUnread       map[string]bool
 	commitGroups     map[string]string
+	lines            []gitdiff.File
+	lineAt           map[string]int
+	lineScores       map[string]review.Score
+	lineGroups       []string
 }
 
 func (r *shipReadState) scopeOf(oid string) (gitdiff.Changes, bool) {
@@ -146,9 +150,26 @@ func (u *ShipView) shipRead(c *ShipCtx) *shipReadState {
 	clear(r.groups)
 	clear(r.folded)
 	r.unread, r.reviewed, r.total = 0, 0, 0
-	scores := r.scores.Of(ins.Scores, branch.Scores, card, u.State().Regen[card.ID])
+	scores := r.scores.Of(ins.Scores, branch.Scores, card, u.State().Regen[card.ID], u.CardCallee(card))
+	r.lines, r.lineGroups, r.lineScores = r.lines[:0], r.lineGroups[:0], scores
+	if r.lineAt == nil {
+		r.lineAt = map[string]int{}
+	}
+	clear(r.lineAt)
 	add := func(wt core.Worktree, group string, fs []gitdiff.File, src uiview.ShipSource, scope core.CommitScope, base map[string]string) {
 		r.total += len(fs)
+		if len(fs) > 0 {
+			r.lineGroups = append(r.lineGroups, group)
+		}
+		for _, f := range fs {
+			if i, ok := r.lineAt[f.Path]; ok {
+				r.lines[i].Added += max(f.Added, 0)
+				r.lines[i].Deleted += max(f.Deleted, 0)
+				continue
+			}
+			r.lineAt[f.Path] = len(r.lines)
+			r.lines = append(r.lines, f)
+		}
 		for _, f := range shipOrder(fs, scores) {
 			if rule := scores[f.Path].Fold; rule != "" {
 				r.folded[rule]++
@@ -273,21 +294,22 @@ func (u *ShipView) TakeShipUnread() map[core.ID]int {
 
 type ShipScores struct {
 	from     [4]any
+	by       string
 	card     core.ID
 	proposal int
 	scores   map[string]review.Score
 }
 
-func (c *ShipScores) Of(own, branch map[string]review.Score, card core.ApprovalCard, regen []core.RegenResult) map[string]review.Score {
+func (c *ShipScores) Of(own, branch map[string]review.Score, card core.ApprovalCard, regen []core.RegenResult, by string) map[string]review.Score {
 	from := [4]any{mapAt(own), mapAt(branch), SliceAt(regen), SliceAt(card.Items)}
-	if c.scores != nil && from == c.from && c.card == card.ID && c.proposal == card.Proposal {
+	if c.scores != nil && from == c.from && c.card == card.ID && c.proposal == card.Proposal && c.by == by {
 		return c.scores
 	}
-	c.from, c.card, c.proposal = from, card.ID, card.Proposal
+	c.from, c.card, c.proposal, c.by = from, card.ID, card.Proposal, by
 	labels := card.ShipGenerated()
 	marks := shipMarks(card)
 	if len(branch) == 0 && len(labels) == 0 {
-		c.scores = review.WithMarks(own, marks, calleeOf(card))
+		c.scores = withNotTheirs(review.WithMarks(own, marks, by), card, by)
 		return c.scores
 	}
 	m := make(map[string]review.Score, len(own)+len(branch))
@@ -311,24 +333,52 @@ func (c *ShipScores) Of(own, branch map[string]review.Score, card core.ApprovalC
 				sc.Fold, sc.Tier, sc.Why = "", review.TierFirst, why
 				checked = append(checked, f.Path)
 			case f.Confirmed():
-				sc.Fold, sc.Tier, sc.Kind, sc.Lowered = review.RuleGenerated, review.TierNoReview, review.KindGenerated, nil
-				sc.Why = generatedWhy(card, l, f)
+				sc.Fold, sc.Tier, sc.Kind, sc.Lowered, sc.Made = review.RuleGenerated, review.TierNoReview, review.KindGenerated, nil, review.RuleGenerated
+				sc.Why = generatedWhy(by, l, f)
 			default:
 				sc.Fold, sc.Tier = "", review.TierFirst
-				sc.Why = unconfirmedWords(card)
+				sc.Why = unconfirmedWords(by)
 				checked = append(checked, f.Path)
 			}
 			m[f.Path] = sc
 		}
 	}
-	c.scores = review.WithMarks(m, marks, calleeOf(card))
+	c.scores = review.WithMarks(m, marks, by)
 	for _, p := range checked {
 		if sc, ok := c.scores[p]; ok && sc.Tier == review.TierNormal {
 			sc.Tier = review.TierFirst
 			c.scores[p] = sc
 		}
 	}
+	c.scores = withNotTheirs(c.scores, card, by)
 	return c.scores
+}
+
+func withNotTheirs(scores map[string]review.Score, card core.ApprovalCard, by string) map[string]review.Score {
+	var paths []string
+	for _, it := range card.Items {
+		for _, f := range it.Facts {
+			if f.Kind == core.FactNotTheirs && f.Path != "" {
+				paths = append(paths, f.Path)
+			}
+		}
+	}
+	if len(paths) == 0 {
+		return scores
+	}
+	out := maps.Clone(scores)
+	if out == nil {
+		out = map[string]review.Score{}
+	}
+	for _, p := range paths {
+		sc, ok := out[p]
+		if !ok {
+			sc = review.Score{Kind: review.KindOf(p)}
+		}
+		sc.NotWrittenBy = by
+		out[p] = sc
+	}
+	return out
 }
 
 func shipMarks(card core.ApprovalCard) map[string]review.Mark {
@@ -343,16 +393,16 @@ func shipMarks(card core.ApprovalCard) map[string]review.Mark {
 	return out
 }
 
-func generatedWhy(card core.ApprovalCard, l core.GeneratedLabel, f core.GeneratedFile) string {
+func generatedWhy(by string, l core.GeneratedLabel, f core.GeneratedFile) string {
 	checked := "header checked"
 	if f.Header == "" {
 		checked = ".gitattributes checked"
 	}
-	return calleeOf(card) + ": ran " + l.Command + " · " + checked
+	return by + ": ran " + l.Command + " · " + checked
 }
 
-func unconfirmedWords(card core.ApprovalCard) string {
-	return calleeOf(card) + " calls this generated, but it has no header"
+func unconfirmedWords(by string) string {
+	return by + " calls this generated, but it has no header"
 }
 
 func calleeOf(card core.ApprovalCard) string {

@@ -2,9 +2,13 @@ package oswords
 
 import (
 	"os"
+	"regexp"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 )
 
 type vocabulary interface {
@@ -24,7 +28,8 @@ func (mac) install(program string) string { return "brew install " + program }
 
 type pc struct {
 	files, keys string
-	replacer    *strings.Replacer
+	words       *regexp.Regexp
+	to          map[string]string
 	mu          sync.Mutex
 	said        map[string]string
 }
@@ -42,22 +47,37 @@ func newPC(desktop string) *pc {
 	case strings.Contains(d, "XFCE"):
 		files = "Thunar"
 	}
+	pairs := append([]string{
+		"Finder", files,
+		"Keychain", keys,
+	}, pcPairs...)
+	for i, n := 0, len(pairs); i < n; i += 2 {
+		if strings.HasSuffix(pairs[i], "Mac") {
+			pairs = append(pairs, pairs[i]+" sandbox", pairs[i]+" sandbox", pairs[i]+" Sandbox", pairs[i]+" Sandbox")
+		}
+	}
+	type pair struct{ mac, pc string }
+	var sorted []pair
+	for i := 0; i < len(pairs); i += 2 {
+		sorted = append(sorted, pair{pairs[i], pairs[i+1]})
+	}
+	sort.SliceStable(sorted, func(i, j int) bool { return len(sorted[i].mac) > len(sorted[j].mac) })
+	to := map[string]string{}
+	var alts []string
+	for _, p := range sorted {
+		to[p.mac] = p.pc
+		alt := regexp.QuoteMeta(p.mac)
+		if first, _ := utf8.DecodeRuneInString(p.mac); unicode.IsLetter(first) {
+			alt = `\b` + alt
+		}
+		if last, _ := utf8.DecodeLastRuneInString(p.mac); unicode.IsLetter(last) && !strings.HasSuffix(p.mac, "sandbox") {
+			alt += `\b`
+		}
+		alts = append(alts, alt)
+	}
 	return &pc{
-		files: files, keys: keys, said: map[string]string{},
-		replacer: strings.NewReplacer(
-			"the Mac sandbox", "the Mac sandbox",
-			"Mac sandbox", "Mac sandbox",
-			"This Mac", "This Computer",
-			"this Mac", "this computer",
-			"your Mac's", "your computer's",
-			"your Mac", "your computer",
-			"the Mac's", "the computer's",
-			"the Mac", "the computer",
-			"on a Mac", "on a computer",
-			"Finder", files,
-			"Keychain", keys,
-			"~/Library/Logs/bento", "~/.local/state/bento",
-		),
+		files: files, keys: keys, said: map[string]string{}, to: to,
+		words: regexp.MustCompile(strings.Join(alts, "|")),
 	}
 }
 
@@ -66,7 +86,10 @@ func (p *pc) install(program string) string {
 }
 
 func (p *pc) say(s string) string {
-	if !strings.Contains(s, "Mac") && !strings.Contains(s, "Finder") && !strings.Contains(s, "Keychain") && !strings.Contains(s, "Library/Logs") {
+	if out, ok := pcWhole[s]; ok {
+		return out
+	}
+	if !namesTheMac(s) {
 		return s
 	}
 	p.mu.Lock()
@@ -77,9 +100,88 @@ func (p *pc) say(s string) string {
 	if len(p.said) > 4096 {
 		clear(p.said)
 	}
-	out := p.replacer.Replace(s)
+	out := p.words.ReplaceAllStringFunc(s, func(w string) string { return p.to[w] })
 	p.said[s] = out
 	return out
+}
+
+var macNames = []string{"Mac", "macOS", "Finder", "Keychain", "Library/Logs", "OrbStack", "System Settings", "afplay", "faster tests", "brew install"}
+
+func namesTheMac(s string) bool {
+	for _, n := range macNames {
+		if strings.Contains(s, n) {
+			return true
+		}
+	}
+	return false
+}
+
+var pcWhole = map[string]string{
+	"Macs": "Computers",
+}
+
+var pcPairs = []string{
+	"the Mac sandbox", "the Mac sandbox",
+	"Mac sandbox", "Mac sandbox",
+	"a Mac with Apple silicon", "a Mac with Apple silicon",
+	"install OrbStack or Docker Desktop", "install Docker (or Podman)",
+	" (brew install lima)", "",
+	"brew install lima", "install Lima",
+	" (problem: ssh's words, and where macOS most likely keeps bento off the local network, bento's on what the user does: Privacy & Security › Local Network)", " (problem: ssh's words)",
+	"~/Library/Logs/bento", "~/.local/state/bento",
+
+	"This Mac", "This Computer",
+	"this Mac", "this computer",
+	"your Mac", "your computer",
+	"Your Mac", "Your computer",
+	"Runs on Your Mac", "Runs on Your Computer",
+	"the Mac", "the computer",
+	"The Mac", "The computer",
+	"a Mac", "a computer",
+	"A Mac", "A computer",
+	"that Mac", "that computer",
+	"another Mac", "another computer",
+	"Another Mac", "Another computer",
+	"each Mac", "each computer",
+	"every Mac", "every computer",
+	"one Mac", "one computer",
+	"which Mac", "which computer",
+	"no Mac", "no computer",
+	"the user's Mac", "the user's computer",
+	"their own Mac", "their own computer",
+	"their Mac", "their computer",
+	"whole Mac", "whole computer",
+	"busy Mac", "busy computer",
+	"quiet Mac", "quiet computer",
+	"taken-back Mac", "taken-back computer",
+	"network or Mac", "network or computer",
+	"Mac busy", "Computer busy",
+	"Mac facts", "Computer facts",
+	"Macs", "computers",
+	"a Mac folder", "a folder of this computer",
+	"a Mac account", "an account of this computer",
+
+	"the macOS clipboard", "the system clipboard",
+	" or macOS says memory is short", "",
+	", unless macOS says memory is short", "",
+	"Allowed in System Settings.", "Your desktop shows them.",
+	"Turned off for bento in System Settings.", "Turned off for bento in your desktop's settings.",
+	"Not allowed yet: answer macOS's question, or allow bento in System Settings.", "Not allowed yet: allow bento in your desktop's notification settings.",
+	"macOS shows these as Script Editor. None arriving? Allow Script Editor in Notifications.", "None arriving? Look for bento in your desktop's notification settings.",
+	"if macOS lets it", "if your desktop lets it",
+	"Any file afplay can play (wav, mp3, aiff).", "Any file paplay or aplay can play (wav).",
+	"Sandboxes can't reach this Mac's Keychain, where claude keeps the sign-in you already have,", "Sandboxes can't read ~/.claude, where claude keeps the sign-in you already have,",
+	"Sandboxes can't reach this Mac's Keychain, where claude keeps its sign-ins on this Mac,", "Sandboxes can't read ~/.claude, where claude keeps its sign-ins on this computer,",
+	" macOS only.", " Linux has no secure input: it does nothing here.",
+	"The token is kept in the Keychain.", "The token is kept in a file only you can read, in bento's config folder.",
+	"Same build speed, faster tests, ready in a fraction of a second.", "The same speed as outside it, ready in a fraction of a second.",
+	"Tests after an edit, faster than on the Mac", "Tests after an edit, as fast as outside it",
+	"Shares your Mac's Docker VM with other containers", "Shares your computer's Docker with other containers, and its kernel where Docker runs in no VM",
+	"Auto, Light or Dark. Auto follows macOS (System Settings › Appearance) and switches while bento runs.", "Auto, Light or Dark. Bento doesn't read the desktop's appearance on Linux yet, so Auto is Light.",
+	"Light or dark, or as macOS is.", "Light or dark; Auto is Light on Linux, where Bento doesn't read the desktop's appearance yet.",
+	"no sandbox, the macOS sandbox, Docker or a Private VM", "no sandbox, Docker or a Private VM",
+	"native modules built for macOS break on Linux, and the other way round", "native modules built for this computer's system can break on the container's Debian, and the other way round",
+	"an Intel Mac's Docker", "Docker on an x64 computer",
 }
 
 func (p *pc) fileManager() string { return p.files }

@@ -227,7 +227,7 @@ func (u *UI) composeInput(gtx layout.Context, wt core.Worktree, r composeRow) {
 			open(pin)
 			if pin {
 				u.focusArea = uiview.AreaPane
-				u.refocus = true
+				u.askRefocus()
 			}
 		}
 	}
@@ -360,6 +360,45 @@ func (u *UI) composeButton(gtx layout.Context, c *widget.Clickable, id, tip stri
 	})
 }
 
+func (u *UI) composeWaitUnder(gtx layout.Context, wt core.Worktree, id string, op compose.Op, since time.Time, name string, row layout.Widget) layout.Dimensions {
+	if op == "" {
+		return row(gtx)
+	}
+	who := "Docker"
+	if wt.RemEnv != "" {
+		if h, ok := u.state.RemEnv(wt.RemEnv); ok {
+			who = "Docker on " + h.Name
+		}
+	}
+	load := kit.Load{What: who + " is " + composeOpWords(op) + " " + name, Op: "compose/" + string(op), Place: string(wt.RemEnv), Since: since}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(row),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: theme.Pad, Right: theme.Pad, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return u.LoadLine(gtx, id, load)
+			})
+		}),
+	)
+}
+
+func composeOpWords(op compose.Op) string {
+	switch op {
+	case compose.OpUp:
+		return "creating and starting"
+	case compose.OpStop:
+		return "stopping"
+	case compose.OpKill:
+		return "killing"
+	case compose.OpDown:
+		return "removing the containers of"
+	case compose.OpStart:
+		return "starting"
+	case compose.OpRestart:
+		return "restarting"
+	}
+	return "working on"
+}
+
 func (u *UI) composeBusy(gtx layout.Context, id string) layout.Dimensions {
 	return kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
 		px := gtx.Dp(22)
@@ -376,6 +415,13 @@ func (u *UI) composeStackRow(gtx layout.Context, wt core.Worktree, r composeRow,
 	stack := r.stack
 	file := stack.File.Path
 	editing := u.rename.active(uiview.RenameProfile, core.ID(composeKey(wt.ID, file)))
+	return u.composeWaitUnder(gtx, wt, "compose-wait:"+file, stack.Op, stack.OpSince, stack.File.Name(), func(gtx layout.Context) layout.Dimensions {
+		return u.composeStackRowLine(gtx, wt, r, selected, st, stack, file, editing)
+	})
+}
+
+func (u *UI) composeStackRowLine(gtx layout.Context, wt core.Worktree, r composeRow, selected bool, st *composeRowState, stack compose.Stack, file string, editing bool) layout.Dimensions {
+	v := &u.compose
 	return st.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.TreeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, uiview.AreaCompose, theme.RowHeight+4, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: theme.PadSmall, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -586,37 +632,39 @@ func (u *UI) composeContainerRow(gtx layout.Context, wt core.Worktree, r compose
 	if name == "" || slices.ContainsFunc(r.stack.Containers, func(o compose.Container) bool { return o.Service == c.Service && o.Name != c.Name }) {
 		name = c.Name
 	}
-	return st.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
-		return u.TreeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, uiview.AreaCompose, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: theme.PadSmall + 22, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(kit.LabelledBox("compose-state:"+ref+":"+c.Label(), func(gtx layout.Context) layout.Dimensions {
-						return u.composeStateIcon(gtx, c, 14)
-					})),
-					kit.Hspace(theme.Pad),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						gtx.Constraints.Max.X = gtx.Constraints.Max.X * 3 / 5
-						colour := theme.Text
-						if !c.Up() {
-							colour = theme.TextDim
-						}
-						l := u.Label(theme.FontMonoName, theme.TextSizeMono, colour, name)
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					kit.Hspace(theme.Pad),
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, containerStatus(c))
-						l.MaxLines = 1
-						return l.Layout(gtx)
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return u.composeContainerButtons(gtx, st, r.stack, c, ref)
-					}),
-				)
+	return u.composeWaitUnder(gtx, wt, "compose-wait:"+ref, r.stack.ServiceOps[c.Service], r.stack.ServiceOpsSince[c.Service], name, func(gtx layout.Context) layout.Dimensions {
+		return st.menu.LayoutLazy(&u.Menus, gtx, func(gtx layout.Context) layout.Dimensions {
+			return u.TreeRowFill(gtx, &st.click, "compose:"+r.id, selected, false, uiview.AreaCompose, theme.RowHeight, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: theme.PadSmall + 22, Right: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(kit.LabelledBox("compose-state:"+ref+":"+c.Label(), func(gtx layout.Context) layout.Dimensions {
+							return u.composeStateIcon(gtx, c, 14)
+						})),
+						kit.Hspace(theme.Pad),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							gtx.Constraints.Max.X = gtx.Constraints.Max.X * 3 / 5
+							colour := theme.Text
+							if !c.Up() {
+								colour = theme.TextDim
+							}
+							l := u.Label(theme.FontMonoName, theme.TextSizeMono, colour, name)
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+						kit.Hspace(theme.Pad),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, containerStatus(c))
+							l.MaxLines = 1
+							return l.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.composeContainerButtons(gtx, st, r.stack, c, ref)
+						}),
+					)
+				})
 			})
-		})
-	}, func() []menus.MenuItem { return u.composeContainerMenu(wt, r.stack, c) })
+		}, func() []menus.MenuItem { return u.composeContainerMenu(wt, r.stack, c) })
+	})
 }
 
 func containerStatus(c compose.Container) string {
@@ -718,6 +766,18 @@ func (u *UI) composeStateIcon(gtx layout.Context, c compose.Container, size unit
 	return ring(theme.TextFaint)
 }
 
+func (u *UI) stepCompose(step int) {
+	v := &u.compose
+	rows := v.shown
+	if len(rows) == 0 {
+		return
+	}
+	at := slices.IndexFunc(rows, func(r composeRow) bool { return r.id == v.sel })
+	next := min(max(at+step, 0), len(rows)-1)
+	v.sel = rows[next].id
+	v.list.ScrollTo(next)
+}
+
 func (u *UI) navigateCompose(e key.Event) bool {
 	if e.Modifiers != 0 {
 		return false
@@ -726,16 +786,10 @@ func (u *UI) navigateCompose(e key.Event) bool {
 	rows := v.shown
 	at := slices.IndexFunc(rows, func(r composeRow) bool { return r.id == v.sel })
 	switch e.Name {
-	case key.NameDownArrow, key.NameUpArrow:
-		if len(rows) == 0 {
-			return true
-		}
-		next := min(at+1, len(rows)-1)
-		if e.Name == key.NameUpArrow {
-			next = max(at-1, 0)
-		}
-		v.sel = rows[next].id
-		v.list.ScrollTo(next)
+	case key.NameDownArrow:
+		u.stepCompose(1)
+	case key.NameUpArrow:
+		u.stepCompose(-1)
 	case key.NameLeftArrow, key.NameRightArrow:
 		if at < 0 {
 			return true

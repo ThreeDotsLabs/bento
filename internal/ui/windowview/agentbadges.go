@@ -4,8 +4,10 @@ import (
 	"image"
 	"image/color"
 	"strconv"
+	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -20,7 +22,7 @@ func (u *WindowView) agentBadges(gtx layout.Context, st *RowState, ag core.Agent
 	if !subs && ag.Shells == 0 && !hot {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Left: theme.Pad, Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Left: agentSignGap, Right: agentSignGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				dims, _ := u.AgentCPUMark(gtx, &st.cpuMark, st.agentIDsOf(ag.ID).cpu, ag)
@@ -63,19 +65,25 @@ func (u *WindowView) agentBadges(gtx layout.Context, st *RowState, ag core.Agent
 func subagentsShown(ag core.Agent, shown core.Status) bool { return core.SubagentsShown(ag, shown) }
 
 func (u *WindowView) agentBadgesTip(gtx layout.Context, st *RowState, ag core.Agent, shown core.Status, row image.Point) {
-	if u.Modal() != "" {
+	cpu := st.cpuMark.Tip.Showing(gtx.Now)
+	subs := !cpu && subagentsShown(ag, shown) && st.subsTip.Showing(gtx.Now)
+	shells := !cpu && !subs && ag.Shells > 0 && st.shellsTip.Showing(gtx.Now)
+	if !cpu && !subs && !shells || u.Modal() != "" {
 		return
 	}
 	id := string(ag.ID)
 	switch {
-	case st.cpuMark.Tip.Showing(gtx.Now):
+	case cpu:
 		shownAg := ag
 		u.AgentCPUTip(gtx, &st.cpuMark, &shownAg, row)
-	case subagentsShown(ag, shown) && st.subsTip.Showing(gtx.Now):
+	case subs:
 		u.TooltipBox(gtx, "tooltip:agent-subagents:"+id, row, kit.TipRight, 380, func(gtx layout.Context) layout.Dimensions {
-			return u.BadgeTip(gtx, kit.Plural(ag.Subagents, "subagent", "subagents")+" running", []string{"The agent stays Working until the last one ends."}, false)
+			if at := core.SubagentLinesChangeAt(ag.SubagentList, gtx.Now); !at.IsZero() {
+				gtx.Execute(op.InvalidateCmd{At: at})
+			}
+			return u.BadgeTip(gtx, kit.Plural(ag.Subagents, "subagent", "subagents")+" running", subagentTipLines(ag.SubagentList, gtx.Now), false)
 		})
-	case ag.Shells > 0 && st.shellsTip.Showing(gtx.Now):
+	case shells:
 		u.TooltipBox(gtx, "tooltip:agent-shells:"+id, row, kit.TipRight, 380, func(gtx layout.Context) layout.Dimensions {
 			return u.BadgeTip(gtx, kit.Plural(ag.Shells, "background shell", "background shells")+" still running", shellLines(ag.ShellCommands), true)
 		})
@@ -109,6 +117,14 @@ func (u *WindowView) BadgeTip(gtx layout.Context, head string, lines []string, m
 		children = append(children, layout.Rigid(layout.Spacer{Height: unit.Dp(2)}.Layout), layout.Rigid(l.Layout))
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func subagentTipLines(subs []core.Subagent, now time.Time) []string {
+	lines := core.SubagentLines(subs, now)
+	if len(lines) > badgeCommandsShown {
+		lines = append(lines[:badgeCommandsShown], "and "+strconv.Itoa(len(subs)-badgeCommandsShown)+" more")
+	}
+	return append(lines, "The agent stays Working until the last one ends.")
 }
 
 func shellLines(cmds []string) []string {

@@ -48,27 +48,15 @@ func newSides() [2]side {
 }
 
 func (s *side) storedWidth(u *UI) int {
-	if !s.right {
-		return u.state.Sidebar.Width
-	}
-	if w := u.state.RightSidebar.Width; w > 0 {
-		return w
-	}
-	return core.DefaultRightSidebarWidth
+	return u.state.ColumnWidth(s.right)
 }
 
 func (s *side) clampWidth(w int) int {
-	if s.right {
-		return min(max(w, core.MinRightSidebarWidth), core.MaxRightSidebarWidth)
-	}
-	return min(max(w, core.MinSidebarWidth), core.MaxSidebarWidth)
+	return core.ClampSidebarWidth(s.right, w)
 }
 
 func (s *side) setWidth(w int) core.Command {
-	if s.right {
-		return core.SetRightSidebarWidth{Width: w}
-	}
-	return core.SetSidebarWidth{Width: w}
+	return core.SetColumnWidth(s.right, w)
 }
 
 func (s *side) width(u *UI) unit.Dp {
@@ -80,17 +68,11 @@ func (s *side) width(u *UI) unit.Dp {
 }
 
 func (s *side) storedTopHeight(u *UI) int {
-	if s.right {
-		return u.state.RightSidebar.TopHeight
-	}
-	return u.state.Sidebar.SpacesHeight
+	return u.state.ColumnTopHeight(s.right)
 }
 
 func (s *side) setTopHeight(h int) core.Command {
-	if s.right {
-		return core.SetRightTopHeight{Height: h}
-	}
-	return core.SetSpacesHeight{Height: h}
+	return core.SetColumnTopHeight(s.right, h)
 }
 
 func (u *UI) sideOf(id uiview.ToolWindowID) *side {
@@ -139,6 +121,7 @@ func (u *UI) layoutBody(gtx layout.Context) layout.Dimensions {
 	u.fitColumns(p)
 	u.placeColumns(p)
 	u.mainX, u.footAsks = p.main.Min.X, u.footAsks[:0]
+	u.rightOfMain = size.X - p.main.Max.X
 	u.rowTop = 0
 	if !p.row.Empty() {
 		u.rowTop = u.bodyTop + p.rowLine.Min.Y
@@ -179,8 +162,16 @@ func (u *UI) layoutBody(gtx layout.Context) layout.Dimensions {
 		at(p.handle[1], right.handle.layout(u, right))
 		at(p.col[1], func(gtx layout.Context) layout.Dimensions { return u.layoutSide(gtx, right) })
 	}
+	if !p.col[0].Empty() {
+		left.handle.layoutHit(gtx, left, p.handle[0])
+	}
+	if !p.col[1].Empty() {
+		right.handle.layoutHit(gtx, right, p.handle[1])
+	}
 	at(p.strip[1], right.strip.layout(u, right))
 	if !p.row.Empty() {
+		kit.FillRectAt(gtx, p.rowLine, theme.Border)
+		kit.FillRectAt(gtx, p.split, theme.Border)
 		for _, k := range [2]dock{dockBottomLeft, dockBottomRight} {
 			id := u.inDock(k)
 			at(p.dock[k], func(gtx layout.Context) layout.Dimensions {
@@ -188,8 +179,6 @@ func (u *UI) layoutBody(gtx layout.Context) layout.Dimensions {
 				return u.toolWindowBody(id)(gtx)
 			})
 		}
-		kit.FillRectAt(gtx, p.rowLine, theme.Border)
-		kit.FillRectAt(gtx, p.split, theme.Border)
 		u.rowLines[0].layout(gtx, p.rowLine)
 		u.rowLines[1].layout(gtx, p.split)
 	}
@@ -265,8 +254,14 @@ func (u *UI) layoutSide(gtx layout.Context, s *side) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(gtx.Constraints.Max.X, topH))
 			return u.toolWindowBody(top)(gtx)
 		}),
-		layout.Rigid(kit.Hline(theme.Border)),
-		layout.Flexed(1, u.toolWindowBody(bottom)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(1))
+			kit.FillRect(gtx, size, theme.Border)
+			return layout.Dimensions{Size: size}
+		}),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return u.toolWindowBody(bottom)(gtx)
+		}),
 	)
 	s.line.layout(gtx, s, topH)
 	return dims
@@ -329,21 +324,28 @@ func (h *sideHandle) update(u *UI, s *side, gtx layout.Context) {
 
 func (h *sideHandle) layout(u *UI, s *side) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		size := image.Pt(gtx.Dp(theme.DragHandleHit), gtx.Constraints.Max.Y)
+		size := image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)
 		gtx.Constraints = layout.Exact(size)
-		h.anchor = s.shownW
-		if s.right {
-			h.anchor = -(size.X + h.anchor)
-		}
-
-		defer clipRect(gtx, size).Pop()
-		event.Op(gtx.Ops, &h.tag)
-		pointer.CursorColResize.Add(gtx.Ops)
-		kit.Labelled(s.handleLabel, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: size} })(gtx)
-		line := image.Rect(size.X/2, 0, size.X/2+1, size.Y)
-		kit.FillRectAt(gtx, line, theme.Border)
+		kit.FillRect(gtx, size, theme.Surface)
 		return layout.Dimensions{Size: size}
 	}
+}
+
+func (h *sideHandle) layoutHit(gtx layout.Context, s *side, r image.Rectangle) {
+	if r.Empty() {
+		return
+	}
+	hit := gtx.Dp(theme.DragHandleHit)
+	area := image.Rect(r.Min.X-hit/2, r.Min.Y, r.Min.X-hit/2+hit, r.Max.Y)
+	h.anchor = s.shownW
+	if s.right {
+		h.anchor = -(r.Dx() + h.anchor)
+	}
+	defer op.Offset(area.Min).Push(gtx.Ops).Pop()
+	defer clip.Rect{Max: area.Size()}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &h.tag)
+	pointer.CursorColResize.Add(gtx.Ops)
+	kit.Labelled(s.handleLabel, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{Size: area.Size()} })(gtx)
 }
 
 type splitLine struct {

@@ -17,11 +17,26 @@ func (r ShellRun) None() bool { return len(r.Argv) == 0 }
 func (r ShellRun) IsZero() bool { return r.None() }
 
 func (r ShellRun) Line() string {
+	if titled(r.Argv) {
+		return r.Argv[0]
+	}
 	words := make([]string, len(r.Argv))
 	for i, arg := range r.Argv {
 		words[i] = shellWord(arg, i == 0)
 	}
 	return strings.Join(words, " ")
+}
+
+func titled(argv []string) bool {
+	if len(argv) < 2 || !strings.Contains(argv[0], " ") {
+		return false
+	}
+	for _, arg := range argv[1:] {
+		if arg != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func shellWord(arg string, first bool) string {
@@ -44,8 +59,9 @@ func shellWord(arg string, first bool) string {
 }
 
 type Rerun struct {
-	Line string    `json:"line,omitempty"`
-	At   time.Time `json:"at,omitzero"`
+	Line   string    `json:"line,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+	Before string    `json:"before,omitempty"`
 }
 
 func (r Rerun) None() bool { return r.Line == "" }
@@ -90,12 +106,9 @@ func (a *applier) applyRerun(cmd Command) error {
 		return nil
 	case ShellsRestarted:
 		a.eachShell(func(p *Pane) {
-			run := p.Running
-			p.Running = ShellRun{}
-			if run.None() || run.Piped || p.AgentID != "" || a.s.Settings.NoShellRerun {
-				return
+			if p.HelperTerm == "" {
+				a.shellIsNew(p)
 			}
-			p.Rerun = Rerun{Line: run.Line(), At: run.At}
 		})
 		return nil
 	case DismissRerun:
@@ -125,6 +138,18 @@ func (a *applier) applyRerun(cmd Command) error {
 	return ErrUnknownCommand
 }
 
+func (a *applier) shellIsNew(p *Pane) bool {
+	run := p.Running
+	if run.None() {
+		return false
+	}
+	p.Running = ShellRun{}
+	if !run.Piped && p.AgentID == "" && !a.s.Settings.NoShellRerun {
+		p.Rerun = Rerun{Line: run.Line(), At: run.At}
+	}
+	return true
+}
+
 func (a *applier) eachShell(f func(*Pane)) {
 	for i := range a.s.Spaces {
 		for j := range a.s.Spaces[i].Worktrees {
@@ -138,4 +163,9 @@ func (a *applier) eachShell(f func(*Pane)) {
 			}
 		}
 	}
+	a.s.EachTerminalPane(func(_ *Tab, p *Pane) {
+		if p.Kind == PaneShell {
+			f(p)
+		}
+	})
 }

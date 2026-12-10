@@ -27,9 +27,28 @@ const (
 	UseParamGuard       = "guard"
 	UseParamGuardFiles  = "guard_files"
 	UseParamGuardRef    = "guard_ref"
+	UseParamGuardAt     = "guard_at"
 	UseParamGuardPick   = "guard_pick"
 	UseParamGuardUnread = "guard_unread"
 )
+
+func (it ApprovalItem) GuardFilePage(file string) string {
+	if at := it.Param(UseParamGuardAt); at != "" {
+		return at + file
+	}
+	return "https://github.com/" + it.Param(UseParamRepo) + "/blob/" + cmpOr(it.Param(UseParamGuardRef), "HEAD") + "/" + file
+}
+
+func GuardUnreadWords(why string) string {
+	why = strings.TrimRight(strings.TrimSpace(why), ".")
+	return "Its .bento/space.yml could not be read before cloning. " + upperFirst(why) + "."
+}
+
+const GuardUnreadAsks = "If it names its own agent command, the new tab asks before running it."
+
+func HeldUnreadWhy(why string) string {
+	return strings.TrimSuffix(lowerFirst(GuardUnreadWords(why)), ".")
+}
 
 const (
 	GuardIts   = "its"
@@ -292,14 +311,16 @@ func isASCII(s string) bool {
 func (s *State) CameFrom(ref string, pull bool) (Space, Worktree, bool) {
 	repo, num, _ := strings.Cut(ref, "#")
 	n, _ := strconv.Atoi(num)
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
 			switch {
 			case wt.Removing:
 			case !pull && strings.EqualFold(wt.Issue, ref):
-				return sp, wt, true
+				return *sp, *wt, true
 			case pull && wt.From != nil && wt.From.Number == n && strings.EqualFold(wt.From.Repo, repo):
-				return sp, wt, true
+				return *sp, *wt, true
 			}
 		}
 	}

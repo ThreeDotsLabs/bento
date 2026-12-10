@@ -8,6 +8,7 @@ import (
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/shipview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -115,7 +116,7 @@ func (u *UI) NoticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 				if s.State == core.StepNow {
 					colour = theme.StatusColor(core.Working)
 				}
-				return kit.LabelledBox("notice-step-time:"+id+":"+s.Kind, u.Label(theme.FontMono, theme.TextSizeSmall, colour, uiview.StepTime(s.Took(gtx.Now))).Layout)(gtx)
+				return kit.LabelledBox("notice-step-time:"+id+":"+s.Kind, u.Label(theme.FontMono, theme.TextSizeSmall, colour, uiview.ProgressStepTime(s, gtx.Now)).Layout)(gtx)
 			}),
 		)
 	}
@@ -125,7 +126,11 @@ func (u *UI) NoticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 		if s.Line != "" {
 			rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return under.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, s.Line)
+					line := s.Line
+					if !s.LineSince.IsZero() {
+						line += " · " + settingsview.ClockText(gtx.Now.Sub(s.LineSince))
+					}
+					l := u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, line)
 					l.MaxLines = 1
 					return kit.LabelledBox("notice-step-line:"+id, l.Layout)(gtx)
 				})
@@ -151,6 +156,11 @@ func (u *UI) NoticeStep(gtx layout.Context, n core.Notice, s core.ProgressStep, 
 							if s.QuietAction == nil {
 								return layout.Dimensions{}
 							}
+							if off := s.QuietAction.Off; off != "" {
+								l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, s.QuietAction.Label+" · "+off)
+								l.MaxLines = 0
+								return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, kit.LabelledBox("notice-quiet-off:"+id, l.Layout))
+							}
 							return layout.Inset{Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 								return u.Link(gtx, &b.Quiet, "notice-quiet-action:"+id, s.QuietAction.Label)
 							})
@@ -170,7 +180,7 @@ func quietAction(n core.Notice, now time.Time) (core.NoticeAction, bool) {
 		return core.NoticeAction{}, false
 	}
 	for _, s := range n.Progress.Steps {
-		if s.QuietAction != nil && s.Quiet(now) {
+		if s.QuietAction != nil && s.QuietAction.Off == "" && s.Quiet(now) {
 			return *s.QuietAction, true
 		}
 	}

@@ -22,11 +22,8 @@ func (u *SettingsView) nowPill(gtx layout.Context, c *widget.Clickable, id, labe
 			return layout.Background{}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					size := gtx.Constraints.Min
-					r := size.Y / 2
-					if held, over := u.Held(c, id), c.Hovered(); !busy && (held || over) {
-						kit.FillRoundRect(gtx, size, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over), r)
-					}
-					u.StrokeRoundRect(gtx, size, theme.BorderLight, r)
+					held, over := u.Held(c, id), c.Hovered()
+					kit.PlainFace(gtx, size, !busy && over && !held, !busy && held)
 					return layout.Dimensions{Size: size}
 				},
 				func(gtx layout.Context) layout.Dimensions {

@@ -183,6 +183,9 @@ type OutboxItem struct {
 	Now         bool          `json:"now,omitempty"`
 	Forced      bool          `json:"forced,omitempty"`
 	PR          int           `json:"pr,omitempty"`
+	ByOthers    bool          `json:"byOthers,omitempty"`
+	Resume      bool          `json:"resume,omitempty"`
+	FirstTask   bool          `json:"firstTask,omitempty"`
 	Created     time.Time     `json:"created"`
 	Delivering  bool          `json:"-"`
 }
@@ -350,11 +353,17 @@ type AgentSetActivity struct {
 	AgentID   ID
 	Activity  string
 	Prompting bool
+	Command   string
 }
 
 type AgentSetRunning struct {
 	AgentID ID
 	Running []string
+}
+
+type AgentStartAsks struct {
+	AgentID ID
+	What    string
 }
 
 type AgentReady struct{ AgentID ID }
@@ -405,6 +414,7 @@ func (OutboxDelivering) isCommand()    {}
 func (AgentSetActivity) isCommand()    {}
 func (AgentSetRunning) isCommand()     {}
 func (AgentReady) isCommand()          {}
+func (AgentStartAsks) isCommand()      {}
 func (AgentEdited) isCommand()         {}
 func (RevealThread) isCommand()        {}
 func (MoveThread) isCommand()          {}
@@ -504,11 +514,13 @@ func (s *State) BatchCount(worktreeID ID) int {
 }
 
 func (s *State) Thread(id ID) (Worktree, Thread, bool) {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
 			for _, t := range wt.Review.Threads {
 				if t.ID == id {
-					return wt, t, true
+					return *wt, t, true
 				}
 			}
 		}
@@ -894,7 +906,7 @@ func (a *applier) applyReview(cmd Command) error {
 		}
 		ag.Unsent = c.Unsent
 		a.emit(PaneChanged{ag.PaneID})
-		if !c.Unsent && len(ag.Outbox) > 0 {
+		if !c.Unsent && ag.Waits() {
 			a.emit(OutboxChanged{ag.ID})
 		}
 		return nil
@@ -928,6 +940,7 @@ func (a *applier) applyReview(cmd Command) error {
 		for _, it := range ag.Outbox {
 			if slices.Contains(c.ItemIDs, it.ID) {
 				a.setThreadStates(it.WorktreeID, it.ThreadIDs, ThreadSent, ag.ID)
+				noteOthersPrompt(ag, it)
 				if card := a.s.card(it.CardID); card != nil {
 					card.Delivered = true
 					a.emit(ApprovalsChanged{card.ID})
@@ -952,17 +965,27 @@ func (a *applier) applyReview(cmd Command) error {
 		if ag == nil {
 			return NotFoundError{"agent", c.AgentID}
 		}
-		if ag.Activity == c.Activity && ag.Prompting == c.Prompting {
+		if ag.Activity == c.Activity && ag.Prompting == c.Prompting && ag.Command == c.Command {
 			return nil
 		}
-		ag.Activity, ag.Prompting = c.Activity, c.Prompting
+		ag.Activity, ag.Prompting, ag.Command = c.Activity, c.Prompting, c.Command
 		if c.Activity != "" {
 			ag.ActivityAt = now
 		}
 		a.emit(PaneChanged{ag.PaneID})
-		if !ag.Held() && len(ag.Outbox) > 0 {
+		if !ag.Held() && ag.Waits() {
 			a.emit(OutboxChanged{ag.ID})
 		}
+		return nil
+	case AgentStartAsks:
+		ag := a.s.agent(c.AgentID)
+		if ag == nil {
+			return NotFoundError{"agent", c.AgentID}
+		}
+		if ag.StartAsks == c.What || ag.Ready {
+			return nil
+		}
+		a.startAsks(ag, c.What, now)
 		return nil
 	case AgentReady:
 		ag := a.s.agent(c.AgentID)
@@ -972,9 +995,12 @@ func (a *applier) applyReview(cmd Command) error {
 		if ag.Ready {
 			return nil
 		}
+		a.startAsks(ag, "", now)
 		ag.Ready = true
+		a.rewakeReady(ag)
 		a.emit(PaneChanged{ag.PaneID})
-		if len(ag.Outbox) > 0 {
+		a.engineAgentUp(ag)
+		if ag.Waits() {
 			a.emit(OutboxChanged{ag.ID})
 		}
 		return nil
@@ -1062,7 +1088,7 @@ func (a *applier) sendToNewAgent(sp *Space, wt *Worktree, threads []Thread, inst
 		tab.Title = "Review"
 	}
 	tab.Title = truncateTitle(tab.Title, 40)
-	a.addTab(wt, tab, PaneAgent, "", "")
+	a.addTab(a.s.homeOf(wt), tab, PaneAgent, "", "")
 	ag := a.s.agent(wt.Tabs[len(wt.Tabs)-1].only().AgentID)
 	var ids []ID
 	for _, t := range threads {
@@ -1130,7 +1156,7 @@ func (a *applier) reveal(sp *Space, wt *Worktree, t Thread) error {
 	}
 	tab := diffTabOf(wt)
 	if tab == nil {
-		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: DiffTabPrefix + path.Base(t.Path)}, PaneDiff, "", "")
+		a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: DiffTabPrefix + path.Base(t.Path)}, PaneDiff, "", "")
 		tab = diffTabOf(wt)
 	}
 	a.retitleDiffTab(wt)
@@ -1145,7 +1171,11 @@ func (s *State) Upgrade() {
 	}
 	s.upgradeShipViews()
 	s.upgradeBeta()
+	s.upgradeFeedback()
+	s.settleRemEnvSetups()
 	s.upgradeCommitSteps()
+	s.upgradeNotes()
+	s.upgradeStartedUnder()
 	s.upgradeMergeNeeds()
 	s.fitUsageShares()
 	s.weighByTokens()
@@ -1471,4 +1501,19 @@ func (a *applier) moveOutbox(from, to ID) {
 	src.Outbox = kept
 	a.emit(OutboxChanged{src.ID})
 	a.emit(OutboxChanged{dst.ID})
+}
+
+func (a *applier) startAsks(ag *Agent, what string, now time.Time) {
+	switch {
+	case what != "":
+		ag.StartAsks, ag.Prompting, ag.Activity, ag.ActivityAt = what, true, "Asks "+what, now
+	case ag.StartAsks != "":
+		ag.StartAsks, ag.Prompting, ag.Activity = "", false, ""
+	default:
+		return
+	}
+	a.emit(PaneChanged{ag.PaneID})
+	if !ag.Held() && ag.Waits() {
+		a.emit(OutboxChanged{ag.ID})
+	}
 }

@@ -95,10 +95,12 @@ func (u *UI) lookEdit(gtx layout.Context, card core.ApprovalCard, it core.Approv
 	if !editable {
 		return u.Area(id, words)(gtx)
 	}
-	return c.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
-		pointer.CursorText.Add(gtx.Ops)
-		return words(gtx)
-	}))
+	return u.RingedLine(gtx, c, func(gtx layout.Context) layout.Dimensions {
+		return c.Layout(gtx, u.Area(id, func(gtx layout.Context) layout.Dimensions {
+			pointer.CursorText.Add(gtx.Ops)
+			return words(gtx)
+		}))
+	})
 }
 
 func (u *UI) lookField(gtx layout.Context, id string, ed *widget.Editor, multi, mono bool) layout.Dimensions {
@@ -118,7 +120,7 @@ func (u *UI) lookField(gtx layout.Context, id string, ed *widget.Editor, multi, 
 		return u.Area(id, es.Layout)(gtx)
 	}
 	if !multi {
-		return u.InputBox(gtx, border, theme.Bg, editor)
+		return u.InputBox(gtx, border, editor)
 	}
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(200))
 	return u.BoxPadded(gtx, border, theme.Bg, theme.PadSmall+2, func(gtx layout.Context) layout.Dimensions {
@@ -363,7 +365,7 @@ func worktreeLook(u *UI, x *uiview.RowView) lookParts {
 	from = strings.TrimSuffix(from, " ()")
 	p := lookParts{value: it.Param("branch"), mono: monoValue(it.Param("branch")), aside: from}
 	agent := u.worktreeAgentLine(card, it)
-	p.sub, p.caution = agent.Text, u.state.RowWidens(it)
+	p.sub, p.caution = agent.Text, u.state.RowMarked(it)
 	switch {
 	case core.Continues(it):
 		w := u.continueWords(card, it)
@@ -713,7 +715,7 @@ func (u *UI) lookPushes(gtx layout.Context, card core.ApprovalCard, row core.App
 	for _, f := range row.Facts {
 		offer = offer || f.Offer == core.OfferSignIn
 	}
-	sentence := func(gtx layout.Context) layout.Dimensions {
+	opens := func(gtx layout.Context) layout.Dimensions {
 		return fold.Details.Layout(gtx, u.Area(id+":details", func(gtx layout.Context) layout.Dimensions {
 			pointer.CursorPointer.Add(gtx.Ops)
 			mark := "›"
@@ -727,6 +729,7 @@ func (u *UI) lookPushes(gtx layout.Context, card core.ApprovalCard, row core.App
 			)
 		}))
 	}
+	sentence := func(gtx layout.Context) layout.Dimensions { return u.RingedLine(gtx, &fold.Details, opens) }
 	lines := []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		if !caution {
 			return sentence(gtx)
@@ -893,7 +896,7 @@ func (u *UI) startFolderField(gtx layout.Context, r *uiview.ApprovalRow, s *ship
 			if gtx.Source.Focused(&s.Folder) {
 				border = theme.Accent
 			}
-			return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+			return u.InputBox(gtx, border, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.X = gtx.Constraints.Max.X
 				es := u.Editor(&s.Folder, "~/src/a-checkout-of-it")
 				es.Font, es.TextSize, es.Color, es.HintColor, es.SelectionColor = theme.FontMono, theme.TextSizeNote, theme.Text, theme.TextFaint, theme.TextSelection
@@ -918,14 +921,14 @@ func (u *UI) startGuardRow(gtx layout.Context, card core.ApprovalCard, use core.
 			return asksheet.Row{}, false
 		}
 		return asksheet.Row{ID: "guard", Kind: "Starts with", Value: "its own command, if its .bento/space.yml names one",
-			Sub: "it couldn't be read before cloning (" + why + "): the new tab asks before running it"}, true
+			Sub: guardUnreadWords(why)}, true
 	}
 	r := u.RowOf(card, use, true)
-	repo, ref := use.Param(core.UseParamRepo), kit.CmpOr(use.Param(core.UseParamGuardRef), "HEAD")
+	site, ref := use.PRWords().SiteName(), kit.CmpOr(use.Param(core.UseParamGuardRef), "HEAD")
 	files := strings.Split(use.Param(core.UseParamGuardFiles), ",")
 	picked := use.Param(core.UseParamGuardPick)
 	row := asksheet.Row{ID: "guard", Kind: "Starts with", Caution: picked != core.GuardPlain,
-		Sub: "its .bento/space.yml names it · read from GitHub's copy on " + ref + ", nothing cloned yet"}
+		Sub: "its .bento/space.yml names it · read from " + site + "'s copy on " + ref + ", nothing cloned yet"}
 	value, mono := "its own command or plain claude: pick one", false
 	switch picked {
 	case core.GuardIts:
@@ -953,8 +956,8 @@ func (u *UI) startGuardRow(gtx layout.Context, card core.ApprovalCard, use core.
 				menus.Separator(),
 			}
 			for _, f := range files {
-				items = append(items, menus.MenuItem{Id: id + ":guard-file:" + f, Label: "Open " + f + " on GitHub", Line: "GitHub's copy on " + ref + ", read-only", Action: func() {
-					u.OpenPage("https://github.com/" + repo + "/blob/" + ref + "/" + f)
+				items = append(items, menus.MenuItem{Id: id + ":guard-file:" + f, Label: "Open " + f + " on " + site, Line: site + "'s copy on " + ref + ", read-only", Action: func() {
+					u.OpenPage(use.GuardFilePage(f))
 				}})
 			}
 			return items
@@ -992,10 +995,12 @@ func (u *UI) startBranchRow(card core.ApprovalCard, row, use core.ApprovalItem, 
 			if row.Param("pull_request") != "" || !baseOK {
 				return u.Area(id+":branch-note", words.Layout)(gtx)
 			}
-			return baseClick.Layout(gtx, u.Area(id+":base", func(gtx layout.Context) layout.Dimensions {
-				pointer.CursorText.Add(gtx.Ops)
-				return words.Layout(gtx)
-			}))
+			return u.RingedLine(gtx, baseClick, func(gtx layout.Context) layout.Dimensions {
+				return baseClick.Layout(gtx, u.Area(id+":base", func(gtx layout.Context) layout.Dimensions {
+					pointer.CursorText.Add(gtx.Ops)
+					return words.Layout(gtx)
+				}))
+			})
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 			layout.Flexed(1, branch),
@@ -1060,10 +1065,18 @@ func (u *UI) startAgentRow(card core.ApprovalCard, row, use core.ApprovalItem, w
 	now := row.Param("mode")
 	a.Field = func(gtx layout.Context) layout.Dimensions {
 		trigger := func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, value),
 				kit.Hspace(10),
-				layout.Rigid(u.Area(id+":mode", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, mode+"  ▾").Layout)),
+				layout.Rigid(u.Area(id+":mode", func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, mode).Layout),
+						kit.Hspace(4),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return kit.SmallIconColour(gtx, u.Icons().Dropdown, 14, theme.TextDim)
+						}),
+					)
+				})),
 			)
 		}
 		if !card.Open() || !hasString(row.Editable, "mode") {
@@ -1104,31 +1117,18 @@ func (u *UI) startScripts(use core.ApprovalItem) string {
 	return ""
 }
 
-func (u *UI) startLookWell(gtx layout.Context, card core.ApprovalCard, row, use core.ApprovalItem, hasUse bool, wr *uiview.ApprovalRow, s *shipview.StartSheetState, id string, ground bool) layout.Dimensions {
+func (u *UI) startLookWell(gtx layout.Context, card core.ApprovalCard, row, use core.ApprovalItem, hasUse bool, wr *uiview.ApprovalRow, s *shipview.StartSheetState, id string) layout.Dimensions {
 	rows := u.startLookRows(gtx, card, row, use, hasUse, wr, s, id, false)
 	ticks := asksheet.HasTicks(rows)
 	kindW := s.Col.Width(u.MenusOf(), gtx, rows)
-	list := func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		children := make([]layout.FlexChild, 0, 2*len(rows))
-		for i := range rows {
-			if i > 0 {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return asksheet.Hair(gtx, ticks) }))
-			}
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return asksheet.DrawRow(u.MenusOf(), gtx, id, &rows[i], ticks, kindW)
-			}))
+	grant := func(i int) bool {
+		switch rows[i].ID {
+		case "pushes", "reads", "scripts":
+			return true
 		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		return false
 	}
-	if !ground {
-		return list(gtx)
-	}
-	return layout.Background{}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			asksheet.WellBackground(gtx, gtx.Constraints.Min)
-			return layout.Dimensions{Size: gtx.Constraints.Min}
-		},
-		list,
-	)
+	return asksheet.RowGroups(gtx, len(rows), ticks, func(i int) bool { return grant(i) && !grant(i-1) }, func(gtx layout.Context, i int) layout.Dimensions {
+		return asksheet.DrawRow(u.MenusOf(), gtx, id, &rows[i], ticks, kindW)
+	})
 }

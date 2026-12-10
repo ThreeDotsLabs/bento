@@ -42,7 +42,7 @@ type issueSeen struct {
 	token string
 	words forge.Words
 	opens core.ApprovalItem
-	place hostPlace
+	place remEnvPlace
 }
 
 func (a *App) issueTool(ctx context.Context, caller concierge.Caller, t concierge.Tool, raw []byte) (any, error) {
@@ -78,7 +78,7 @@ func (a *App) issueTool(ctx context.Context, caller concierge.Caller, t concierg
 		seen.token = a.tokenOfRepo(seen.repo)
 	}
 	issues := t.Kind == core.KindOpenIssue
-	if err := a.refuseWrites(ctx, a.hostClient(seen.repo, seen.token), seen.repo, issues); err != nil {
+	if err := a.refuseWrites(ctx, a.remEnvClient(seen.repo, seen.token), seen.repo, issues); err != nil {
 		return nil, err
 	}
 	var row core.ApprovalItem
@@ -106,7 +106,7 @@ func (a *App) issueSnapshot(caller concierge.Caller, args issueArgs) (issueSeen,
 		return issueSeen{}, err
 	}
 	sc := a.scopeOf(caller.ID)
-	place, err := a.hostPlaceOf(sc, args.Space, args.Repo)
+	place, err := a.remEnvPlaceOf(sc, args.Space, args.Repo)
 	if err != nil {
 		return issueSeen{}, err
 	}
@@ -186,7 +186,7 @@ func (a *App) updateIssueRow(ctx context.Context, seen issueSeen, args issueArgs
 	if args.Number <= 0 && p[core.CommentParamOn] == "" {
 		return row, errors.New("number is required: the issue (or pull request, for labels, assignees and milestone); or on: open_issue")
 	}
-	c := a.hostClient(seen.repo, seen.token)
+	c := a.remEnvClient(seen.repo, seen.token)
 	var d forge.IssueDetail
 	known := false
 	if args.Number > 0 {
@@ -420,7 +420,7 @@ func (a *App) openIssueRow(ctx context.Context, seen issueSeen, args issueArgs) 
 	}
 	row := core.ApprovalItem{Params: p, Detail: seen.place.detail(seen.repo)}
 	if len(args.Labels)+len(args.Assignees) > 0 || args.Milestone != nil && strings.TrimSpace(*args.Milestone) != "" {
-		choices, err := a.hostClient(seen.repo, seen.token).Choices(ctx, seen.repo)
+		choices, err := a.remEnvClient(seen.repo, seen.token).Choices(ctx, seen.repo)
 		if err != nil {
 			return row, fmt.Errorf("%s can't list %s's labels, people and milestones: %w", seen.words.Site, seen.repo, err)
 		}
@@ -522,6 +522,7 @@ func (a *App) executeUpdateIssue(it core.ApprovalItem, done rowDone) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		d, err := c.Issue(ctx, l.Repo, act.Number)
+		err = hostRefused(fmt.Sprintf("the read of #%d", act.Number), err)
 		if err == nil {
 			err = issueStillAsStaged(it, d)
 		}

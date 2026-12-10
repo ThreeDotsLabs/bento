@@ -16,7 +16,9 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/mcp"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 func (a *App) awayAfter() time.Duration {
@@ -78,7 +80,24 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 	if !ok {
 		return
 	}
+	var held *quitHeld
+	if heldRow(it.Kind) && !ev.Reconcile {
+		held = a.quitHold(core.ID("card:" + string(card.ID) + "/" + string(it.ID)))
+		who, agent := "the Concierge", core.ID("")
+		if card.Caller != core.CallerConcierge {
+			ag, _ := a.State.AgentForPane(card.Caller)
+			who, agent = a.callerAgentName(card.Caller), ag.ID
+		}
+		defer held.panics()
+		held.joinNow(cardRowHold(who, agent, rowHoldWords(it)))
+	}
 	finish := func(r rowResult) {
+		switch {
+		case r.Cancelled:
+			held.leaveNow("")
+		default:
+			held.leaveErr(r.Err)
+		}
 		a.countLinkStart(card, it, r)
 		at := a.now()
 		res, msg := core.ResultDone, ""
@@ -87,6 +106,11 @@ func (a *App) runRow(now time.Time, ev core.RowStartRequested) {
 			res, msg = core.ResultCancelled, r.Err.Error()
 		case r.Err != nil:
 			res, msg = core.ResultFailed, r.Err.Error()
+			if f, ok := a.State.EngineOfPane(card.Caller); ok && f.Down() {
+				msg = f.Name + " stopped"
+			}
+		default:
+			a.rowTook(card, it, at)
 		}
 		a.apply(at, core.SetApprovalResult{CardID: card.ID, ItemID: it.ID, Result: res, Error: msg, Note: r.Note, Out: r.Out, Output: r.Output, Facts: r.Facts,
 			NoRetry: r.NoRetry, RetryWhy: r.RetryWhy, StageAgain: r.StageAgain, At: at})
@@ -126,6 +150,7 @@ func (a *App) runRowNow(now time.Time, card core.ApprovalCard, it core.ApprovalI
 		a.executeMCP(now, card.ID, it, finish)
 		return
 	}
+	a.startRowLine(now, card, it)
 	sc := a.scopeOf(card.Caller)
 	sc.asked = card.Ask
 	a.execute(sc, now, it, ev.In, finish)
@@ -179,19 +204,29 @@ func (a *App) reconcile(it core.ApprovalItem) (rowResult, bool) {
 				}
 			}
 		}
-	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR, core.KindRunCI, core.KindUpdateIssue, core.KindOpenIssue:
+	case core.KindReply, core.KindComment, core.KindReview, core.KindMergePR, core.KindRequestReview, core.KindUpdatePR, core.KindRunCI, core.KindUpdateIssue, core.KindOpenIssue, core.KindStarBento:
 		return rowResult{Err: quitMidPost(it)}, true
 	case core.KindMCPCall:
 		return rowResult{Err: errQuitMidCall}, true
+	case core.KindRemoveRemEnvServer:
+		h, ok := a.State.RemEnv(core.ID(it.Param(core.RemEnvParamID)))
+		if ok && h.Revision == 0 {
+			return before, true
+		}
+		if ok && h.ServerRemoval != nil {
+			return rowResult{Err: errors.New(core.CutServerRemovalLine(h.Name, *h.ServerRemoval) + ": look at its page, then Retry From Here or leave it")}, true
+		}
+		return rowResult{Err: errQuitMidServerRemoval}, true
 	}
 	return rowResult{}, false
 }
 
 var (
-	errQuitMidContinue = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back; to go on there, stage it again with create_worktrees")
-	errQuitMidFork     = errors.New("bento quit before this fork started: nothing was closed; to fork again, stage it again with open_tabs fork")
-	errQuitMidMove     = errors.New("bento quit while the move ran: look at both worktrees, then Retry From Here or leave it")
-	errQuitMidCall     = errors.New("bento quit while this call went to its server: look at what it changed there, then Retry From Here or leave it")
+	errQuitMidContinue      = errors.New("bento quit before this start ended: what was made stays as it is, and nothing was closed or taken back; to go on there, stage it again with create_worktrees")
+	errQuitMidFork          = errors.New("bento quit before this fork started: nothing was closed; to fork again, stage it again with open_tabs fork")
+	errQuitMidMove          = errors.New("bento quit while the move ran: look at both worktrees, then Retry From Here or leave it")
+	errQuitMidServerRemoval = errors.New("bento quit while it removed bento's server: look at the remote environment's page, then Retry From Here or leave it")
+	errQuitMidCall          = errors.New("bento quit while this call went to its server: look at what it changed there, then Retry From Here or leave it")
 )
 
 func quitMidPost(it core.ApprovalItem) error {
@@ -335,7 +370,15 @@ func (a *App) approvalWords(card core.ApprovalCard) string {
 		return "bento is applying your approved card: " + where
 	}
 	n := len(card.Items)
-	return "Waiting for you in bento: approve your card · " + plural(n, "row", "rows")
+	words := "Waiting for you in bento: approve your card · " + plural(n, "row", "rows")
+	if card.Caller == core.CallerConcierge {
+		return words
+	}
+	words += " · on this agent's tab"
+	if k, ok := a.State.KeyBound(string(keymap.NextBlocked)); ok {
+		words += " (" + k + " goes to it)"
+	}
+	return words
 }
 
 func backgroundAnswer(card core.ApprovalCard) string {
@@ -511,18 +554,19 @@ const heartbeatApplying = "Call request_approval again for the results."
 const awayAnswer = "The user is away. End your turn now, without waiting in request_approval: their decision on the approval card comes to you as a message when they make it."
 
 type cardAnswer struct {
-	Decision     string       `json:"decision"`
-	Proposal     int          `json:"proposal"`
-	Results      []itemResult `json:"results,omitempty"`
-	Edits        []itemEdit   `json:"edits,omitempty"`
-	UserChanged  []string     `json:"user_changed,omitempty"`
-	Note         string       `json:"note,omitempty"`
-	Suggestions  []itemNote   `json:"suggestions,omitempty"`
-	Comments     string       `json:"comments,omitempty"`
-	Card         []itemAsLeft `json:"card,omitempty"`
-	NotExplained []string     `json:"left_out_not_explained,omitempty"`
-	Failed       *failedOut   `json:"failed,omitempty"`
-	Next         string       `json:"next"`
+	Decision         string       `json:"decision"`
+	Proposal         int          `json:"proposal"`
+	Results          []itemResult `json:"results,omitempty"`
+	Edits            []itemEdit   `json:"edits,omitempty"`
+	UserChanged      []string     `json:"user_changed,omitempty"`
+	Note             string       `json:"note,omitempty"`
+	Suggestions      []itemNote   `json:"suggestions,omitempty"`
+	Comments         string       `json:"comments,omitempty"`
+	Card             []itemAsLeft `json:"card,omitempty"`
+	NotExplained     []string     `json:"left_out_not_explained,omitempty"`
+	NotExplainedMore int          `json:"left_out_not_explained_more,omitempty"`
+	Failed           *failedOut   `json:"failed,omitempty"`
+	Next             string       `json:"next"`
 }
 
 type failedOut struct {
@@ -538,13 +582,21 @@ type failedOut struct {
 	NotRun     []string `json:"not_run,omitempty"`
 }
 
-func outputTail(out string, n int) string {
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+func failedOutputTold(out string) string {
+	why := said.Why(out)
+	lines := []string{}
+	if why != "" {
+		lines = append(lines, why)
 	}
-	return strings.Join(lines, "\n")
+	for _, l := range strings.Split(said.Tail(out, failedOutputLines), "\n") {
+		if l != "" && (why == "" || !strings.Contains(l, why)) {
+			lines = append(lines, l)
+		}
+	}
+	return said.Scrub(strings.Join(lines, "\n"))
 }
+
+const failedOutputLines = 8
 
 type itemResult struct {
 	Change      string            `json:"change"`
@@ -553,6 +605,7 @@ type itemResult struct {
 	Note        string            `json:"note,omitempty"`
 	Made        map[string]string `json:"made,omitempty"`
 	AddedByUser bool              `json:"added_by_user,omitempty"`
+	Output      string            `json:"output,omitempty"`
 }
 
 type itemEdit struct {
@@ -587,11 +640,13 @@ func (a *App) deliverCard(id core.ID) any {
 	for _, r := range card.ShipRolledBackOf() {
 		out.UserChanged = append(out.UserChanged, r.AgentWords())
 	}
-	for _, l := range card.LeaveOut {
+	named, rest := cutLeftOut(card.LeaveOut)
+	for _, l := range named {
 		if l.Why == "" {
 			out.NotExplained = append(out.NotExplained, l.Path)
 		}
 	}
+	out.NotExplainedMore = unexplained(rest)
 	switch card.State {
 	case core.CardRejected:
 		out.Decision, out.Next = "rejected", "The user discarded your proposal: nothing was changed. They may say why in chat; ask them before proposing it again."
@@ -619,7 +674,7 @@ func (a *App) deliverCard(id core.ID) any {
 		f, _ := card.Failed()
 		out.Next = words
 		out.Failed = &failedOut{Row: f.Item.CallerRef(), Change: f.Item.Title, Of: fmt.Sprintf("%d of %d", f.N, f.Of), Error: f.Item.Error,
-			Facts: f.Item.FailFacts, Output: outputTail(f.Item.Output, 8), RetryHelps: !f.Item.NoRetry, StageAgain: f.Item.StageAgain, Done: f.Done, NotRun: f.NotRun}
+			Facts: f.Item.FailFacts, Output: failedOutputTold(f.Item.Output), RetryHelps: !f.Item.NoRetry, StageAgain: f.Item.StageAgain, Done: f.Done, NotRun: f.NotRun}
 	}
 	if stopped, _, _, ok := card.Stopped(); ok {
 		n, of := card.StepNumber(stopped.ID), card.ShipSteps()
@@ -632,6 +687,9 @@ func (a *App) deliverCard(id core.ID) any {
 	if card.State != core.CardRevising {
 		for _, it := range card.Items {
 			r := itemResult{Change: it.Title, AddedByUser: it.ByUser, Result: string(it.Result), Error: it.Error, Note: it.Note, Made: it.Out}
+			if core.IsCommand(it) {
+				r.Output = it.Output
+			}
 			switch it.Result {
 			case core.ResultRejected:
 				r.Result = "unticked by the user"
@@ -742,10 +800,13 @@ func (a *App) describeEdited(now time.Time, ev core.ApprovalItemEdited) {
 	}
 	again, err := a.stageRow(a.scopeOf(card.Caller), it.Kind, m)
 	if err != nil {
-		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Detail: it.Detail, Problem: err.Error()})
+		a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Detail: it.Detail, Problem: errLine(err)})
 		return
 	}
 	a.apply(now, core.DescribeApprovalItem{CardID: card.ID, ItemID: it.ID, Title: again.Title, Detail: again.Detail, Problem: again.Problem})
+	if core.IsCommand(it) {
+		a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: it.Facts, Params: map[string]string{core.RunParamDanger: again.Param(core.RunParamDanger)}})
+	}
 	if core.IsPRSend(it) {
 		a.apply(now, core.SetRowFacts{CardID: card.ID, ItemID: it.ID, Facts: it.Facts, Params: map[string]string{"text": again.Param("text")}})
 	}

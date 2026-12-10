@@ -12,6 +12,7 @@ import (
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/secureinput"
 	"github.com/ThreeDotsLabs/bento/internal/term"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -39,7 +40,7 @@ func (u *SettingsView) terminalRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "settings:font", fontIDs, fonts, on, func(i int) { s.termFont.Value = fonts[i] })
+		return u.LookTrack(gtx, "settings:font", fontIDs, fonts, on, kit.ArrowChooses, func(i int) { s.termFont.Value = fonts[i] })
 	}
 	b.Row(u.macRow("terminal.font", LookRow{ID: "settings:font", Label: "Font", Control: font}),
 		"The typeface every terminal tab draws with. Both are bundled, nothing needs installing.")
@@ -65,7 +66,7 @@ func (u *SettingsView) terminalRows(b *PageRows) {
 				on = i
 			}
 		}
-		return u.LookTrack(gtx, "settings:weight", weightIDs, weights, on, func(i int) { s.termWeight.Value = weights[i] })
+		return u.LookTrack(gtx, "settings:weight", weightIDs, weights, on, kit.ArrowChooses, func(i int) { s.termWeight.Value = weights[i] })
 	}
 	b.Row(u.macRow("terminal.weight", LookRow{ID: "settings:weight", Label: "Weight", Control: weight}),
 		"How heavy plain and bold text are. Regular is Ghostty's: bold cells in Bold.")
@@ -94,6 +95,22 @@ func (u *SettingsView) terminalRows(b *PageRows) {
 		"Esc in an agent's terminal doesn't reach the agent.")
 	b.Row(u.macRow("terminal.copy_on_select", LookRow{ID: "settings:copy-on-select", Label: "Copy what I select", Control: u.boolSwitch("settings:copy-on-select", &s.copyOnSelect)}),
 		fmt.Sprintf("Text selected with the mouse replaces what is on the clipboard when the button is let go, as in Ghostty. Off, a selection is only a selection and %s copies it.", u.Hint(keymap.TerminalCopy)))
+
+	b.Group("secure", "Secure input", nil)
+	supported := u.SecureInputHere()
+	grey := ""
+	if !supported {
+		grey = secureinput.Why
+	}
+	held := ""
+	if h := u.State().SecureInput.Holder; h != "" {
+		held = "Secure input is on now, held by " + h + "."
+	}
+	prompts, entry := secureHelp(supported, u.Hint(keymap.SecureKeyboardEntry))
+	b.Row(u.macRow("terminal.secure_prompts", LookRow{ID: "settings:secure-prompts", Label: "Turn on secure input at password prompts", Grey: grey, Line: held, Control: u.boolSwitch("settings:secure-prompts", &s.securePrompts)}),
+		prompts)
+	b.Row(u.macRow("terminal.secure_keyboard_entry", LookRow{ID: "settings:secure-keyboard-entry", Label: "Secure Keyboard Entry", Grey: grey, Control: u.boolSwitch("settings:secure-keyboard-entry", &s.secureKeyboardEntry)}),
+		entry)
 
 	b.Group("shells", "Shell tabs", nil)
 	b.Row(u.macRow("terminal.shell_integration", LookRow{ID: "settings:shell-integration", Label: "Say how a long shell command ended", Control: u.boolSwitch("settings:shell-integration", &s.shellIntegration)}),
@@ -211,4 +228,13 @@ func (u *SettingsView) diffRows(b *PageRows) {
 	}
 	b.Row(u.macRow("diff.live_changes", LookRow{ID: "settings:live", Label: "Highlight live changes",
 		Control: u.enumTrack("settings:live", &s.liveMode, live, []string{"Animated", "Static", "Off"}), Line: liveLine}), hint)
+}
+
+func secureHelp(supported bool, key string) (prompts, entry string) {
+	if !supported {
+		return "While a terminal with your keys asks for a password (sudo, ssh, a passphrase), other apps can't read what you type. " + secureinput.Why,
+			"While bento is in front, other apps can't read anything you type in it. " + secureinput.Why
+	}
+	return "While a terminal with your keys asks for a password (sudo, ssh, a passphrase), other apps on this Mac can't read what you type, as in Ghostty. It ends with the prompt, or when you leave the pane or bento.",
+		fmt.Sprintf("While bento is in front, other apps on this Mac can't read anything you type in it, as Terminal's and iTerm2's item of that name: bento › Secure Keyboard Entry, %s. Apps that read your keys (text expanders, some password managers' typing) can't work with bento then.", key)
 }

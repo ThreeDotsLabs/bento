@@ -2,13 +2,17 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/ui"
 )
@@ -90,4 +94,36 @@ func runUpdates(run func(context.Context)) func() {
 	crash.Go("checking app updates", func() { defer close(done); run(ctx) })
 	var once sync.Once
 	return func() { once.Do(func() { cancel(); <-done }) }
+}
+
+func readyMacVersionOf(program string, stat func(string) (fs.FileInfo, error), read func(string) (core.MacVersionSaid, error)) func() (core.MacVersionSaid, error) {
+	var (
+		mu   sync.Mutex
+		key  string
+		said core.MacVersionSaid
+		err  error
+	)
+	return func() (core.MacVersionSaid, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		info, statErr := stat(program)
+		if statErr != nil {
+			return core.MacVersionSaid{}, fmt.Errorf("%s didn't say its version: %w", program, statErr)
+		}
+		if k := program + "@" + info.ModTime().String(); k != key {
+			said, err = read(program)
+			key = k
+		}
+		return said, err
+	}
+}
+
+func readyMacVersion(program string) (core.MacVersionSaid, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, program, "--mac-version").Output()
+	if err != nil {
+		return core.MacVersionSaid{}, fmt.Errorf("%s didn't say its version: %w", program, err)
+	}
+	return core.ReadMacVersion(out)
 }

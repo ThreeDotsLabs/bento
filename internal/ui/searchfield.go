@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"math"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -16,6 +17,8 @@ const (
 	searchFieldMargin = 24
 )
 
+const searchCapEnd = (capsuleHeight - 16) / 2
+
 func (v *titleBarView) searchField(u *UI, gtx layout.Context) layout.Dimensions {
 	gap := gtx.Constraints.Max.X
 	v.fieldStart, v.fieldEnd = 0, 0
@@ -28,36 +31,40 @@ func (v *titleBarView) searchField(u *UI, gtx layout.Context) layout.Dimensions 
 	}
 	x := (gap - w) / 2
 	v.fieldStart, v.fieldEnd = v.gapStart+x, v.gapStart+x+w
-	h := gtx.Dp(24)
+	h := gtx.Dp(capsuleHeight)
+	fieldR := h / 2
 	macro := op.Record(gtx.Ops)
 	fgtx := gtx
 	fgtx.Constraints = layout.Exact(image.Pt(w, h))
-	u.ActionTip(fgtx, "btn:search", "Search, say what to do, or paste a link", keymap.SearchEverywhere, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
-		return v.search.Layout(gtx, kit.Labelled("btn:search", func(gtx layout.Context) layout.Dimensions {
+	u.ButtonTip(fgtx, "btn:search", "Search, say what to do, or paste a link", &v.search, keymap.SearchEverywhere, kit.TipBelow, func(gtx layout.Context) layout.Dimensions {
+		dims := v.search.Layout(gtx, kit.Labelled("btn:search", func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Constraints.Min
-			border := theme.BorderLight
 			if v.search.Hovered() {
-				border = theme.TextFaint
+				kit.RimFaceEdge(gtx, image.Rectangle{Max: size}, fieldR, kit.BarSearchFill(), theme.BorderLight)
+			} else {
+				kit.RimFace(gtx, image.Rectangle{Max: size}, fieldR, kit.BarSearchFill())
 			}
-			kit.FillRoundRect(gtx, size, border, gtx.Dp(6))
-			inner := image.Rectangle{Min: image.Pt(gtx.Dp(1), gtx.Dp(1)), Max: image.Pt(size.X-gtx.Dp(1), size.Y-gtx.Dp(1))}
-			kit.FillRoundRectAt(gtx, inner, theme.Bg, gtx.Dp(5))
-			return layout.Inset{Left: 8, Right: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-					cap := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, keymap.Spell("⇧")) })
-					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return kit.SmallIconColour(gtx, u.icons.Search, theme.IconInline, theme.TextFaint)
-						}),
-						kit.Hspace(theme.PadSmall),
-						layout.Rigid(u.Area("search-field:words", u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "Search, say what to do, or paste a link").Layout)),
-						layout.Flexed(1, layout.Spacer{}.Layout),
-						cap, kit.Hspace(2), cap,
-					)
-				})
+			glass, _ := iconInkInset(u.icons.Search, gtx.Dp(theme.IconInline))
+			left := gtx.Metric.PxToDp(gtx.Dp(searchCapEnd) - int(math.Round(float64(glass))))
+			words := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextFaint, "Search, say what to do, or paste a link")
+			return layout.Inset{Left: left, Right: searchCapEnd}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+				cap := layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.Keycap(gtx, keymap.Spell("⇧")) })
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return inkMiddleIcon(gtx, u.icons.Search, theme.IconInline, theme.TextFaint)
+					}),
+					kit.Hspace(theme.PadSmall),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return kit.OnXMiddleOf(gtx, words, size.Y, u.Area("search-field:words", words.Layout))
+					}),
+					layout.Flexed(1, layout.Spacer{}.Layout),
+					cap, kit.Hspace(theme.PadSmall), cap,
+				)
 			})
 		}))
+		u.RingAround(gtx, &v.search.Clickable, dims.Size, fieldR)
+		return dims
 	})
 	call := macro.Stop()
 	stack := op.Offset(image.Pt(x, -h/2)).Push(gtx.Ops)

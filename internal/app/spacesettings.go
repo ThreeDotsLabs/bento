@@ -59,13 +59,13 @@ func (a *App) removeSpaceSetting(now time.Time, ev core.SpaceSettingRemoveReques
 	}
 	root := expandPath(a.Files, ev.Path)
 	if err := spacesettings.Set(a.Files, root, side, ev.Key, ev.Text); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't change " + ev.Key, Body: err.Error() + ".", SpacePath: ev.Path}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't change " + ev.Key, Body: fullStop(spaceWriteWords(a.State.PlaceNameOfPath(root), root, err)), SpacePath: ev.Path}})
 		return
 	}
 	if f, err := spacefile.Read(a.Files, root); err == nil {
 		a.spaceFiles[ev.SpaceID] = f.Hash
 	}
 	if err := a.loadSpaceFile(now, ev.SpaceID); err != nil {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't read the space's files", Body: err.Error() + ".", SpacePath: ev.Path}})
+		a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't read the space's files", Body: spaceReadWords(err), SpacePath: ev.Path}})
 	}
 }

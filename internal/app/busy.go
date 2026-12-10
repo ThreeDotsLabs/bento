@@ -2,6 +2,7 @@ package app
 
 import (
 	"sync"
+	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 )
@@ -11,6 +12,13 @@ type busySet struct {
 	n      map[string]int
 	failed map[string]bool
 	reason map[string]string
+	since  map[string]time.Time
+}
+
+func (a *App) BusySince(key string) time.Time {
+	a.busy.mu.Lock()
+	defer a.busy.mu.Unlock()
+	return a.busy.since[key]
 }
 
 func (a *App) Busy(key string) bool {
@@ -47,14 +55,21 @@ func (a *App) refuse(c core.Command, reason string) {
 
 func (a *App) startBusy(c core.Command) (done func(failed bool)) {
 	keys := core.BusyKeys(c)
+	now := a.now()
 	a.busy.mu.Lock()
 	if a.busy.n == nil {
 		a.busy.n = map[string]int{}
+	}
+	if a.busy.since == nil {
+		a.busy.since = map[string]time.Time{}
 	}
 	if a.busy.failed == nil {
 		a.busy.failed = map[string]bool{}
 	}
 	for _, k := range keys {
+		if a.busy.n[k] == 0 {
+			a.busy.since[k] = now
+		}
 		a.busy.n[k]++
 		delete(a.busy.failed, k)
 		delete(a.busy.reason, k)
@@ -68,6 +83,7 @@ func (a *App) startBusy(c core.Command) (done func(failed bool)) {
 			for _, k := range keys {
 				if a.busy.n[k]--; a.busy.n[k] <= 0 {
 					delete(a.busy.n, k)
+					delete(a.busy.since, k)
 				}
 				if failed {
 					a.busy.failed[k] = true

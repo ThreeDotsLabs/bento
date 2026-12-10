@@ -13,6 +13,9 @@ import (
 )
 
 func (t Tool) InstallRel(version string) string {
+	if t.Link != "" {
+		return t.Link
+	}
 	return path.Join("installs", t.Name, t.Prefix+version)
 }
 
@@ -22,7 +25,7 @@ func (ls *Locks) Kept() map[string]bool {
 	keep := map[string]bool{}
 	for _, l := range ls.spaces {
 		for name, e := range l {
-			if t, ok := ToolOf(name, e); ok && e.Version != "" {
+			if t, ok := ToolIn(l, name); ok && e.Version != "" {
 				keep[t.InstallRel(e.Version)] = true
 			}
 		}

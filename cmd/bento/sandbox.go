@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/docker"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/probe/attempt"
@@ -26,9 +28,15 @@ func sandboxAttach(args []string) int {
 	fs := flag.NewFlagSet("sandbox-attach", flag.ContinueOnError)
 	endpoint := fs.String("endpoint", "", "the engine's endpoint")
 	id := fs.String("container", "", "the container")
+	endWith := fs.Bool("end-with-terminal", false, "remove the container when the terminal hangs up (an agent bento's helper keeps)")
+	pane := fs.String("pane", "", "the pane whose sidecars go with it")
 	if err := fs.Parse(args); err != nil || *endpoint == "" || *id == "" {
-		fmt.Fprintln(os.Stderr, "usage: bento sandbox-attach --endpoint unix:///… --container ID")
+		fmt.Fprintln(os.Stderr, "usage: bento sandbox-attach --endpoint unix:///… --container ID [--end-with-terminal --pane ID]")
 		return 2
+	}
+	raiseThreads(context.Background())
+	if *endWith {
+		endWithTerminal(*endpoint, *id, *pane)
 	}
 	restore, err := rawTerminal(int(os.Stdin.Fd()))
 	if err == nil {
@@ -52,12 +60,28 @@ func sandboxAttach(args []string) int {
 		if restore != nil {
 			restore()
 		}
-		fmt.Fprintf(os.Stderr, "\r\nbento: %v\r\n", err)
+		fmt.Fprint(os.Stderr, launchnote.Note{Kind: launchnote.KindFailed, Cause: launchnote.CauseAttach, Line: "attaching to the sandbox: " + err.Error()}.String())
+		fmt.Fprint(os.Stderr, "\r\nbento: this tab's connection to its sandbox ended.\r\n")
 		if code == 0 {
 			code = 1
 		}
 	}
 	return code
+}
+
+func endWithTerminal(endpoint, id, pane string) {
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP, syscall.SIGTERM)
+	crash.Go("ending the container with its terminal", func() {
+		<-hup
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		defer cancel()
+		if d, err := docker.Dial(endpoint); err == nil {
+			_ = sandbox.EndWithItsTerminal(ctx, d, id, pane)
+			_ = d.Close()
+		}
+		os.Exit(129)
+	})
 }
 
 func rawTerminal(fd int) (func(), error) {

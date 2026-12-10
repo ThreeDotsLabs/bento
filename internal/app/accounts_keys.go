@@ -3,11 +3,9 @@ package app
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+	"crypto/sha256"
 	"errors"
 	"fmt"
-	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,27 +13,25 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/agent"
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/analytics/reportpb"
-	"github.com/ThreeDotsLabs/bento/internal/claudestore"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 )
 
 type TerminalSignIn struct {
-	AccessToken                     secrets.Value
-	ExpiresAt                       time.Time
-	RefreshToken                    secrets.Value
-	Scopes                          []string
-	SubscriptionType, RateLimitTier string
-	AccountID                       string
-	APIKey                          bool
-	Place                           claudestore.Place
+	AccessToken      secrets.Value
+	ExpiresAt        time.Time
+	RefreshToken     secrets.Value
+	SubscriptionType string
+	AccountID        string
+	APIKey           bool
 }
 
 type KeySources interface {
 	secrets.Sources
 	Terminal(kind core.AgentKind) (TerminalSignIn, error)
-	Renew(ctx context.Context, kind core.AgentKind, s TerminalSignIn) error
 }
 
 type keyBinding struct {
@@ -44,7 +40,9 @@ type keyBinding struct {
 	allowed bool
 	proxy   bool
 	net     tunnelRule
+	passive bool
 	test    bool
+	ask     bool
 	given   secrets.Value
 }
 
@@ -60,26 +58,21 @@ type keyCall struct {
 }
 
 type keys struct {
-	mu          sync.Mutex
-	panes       map[core.ID]keyBinding
-	providers   map[core.ID]map[core.Provider]keyBinding
-	cache       map[core.ID]keyEntry
-	inflight    map[core.ID]*keyCall
-	lastRenew   map[core.AgentKind]time.Time
-	renewFailed map[core.AgentKind]renewFailed
-	signIns     map[core.AgentKind]signInEntry
-	signInMu    sync.Mutex
-	failed      map[core.ID]keyTrouble
-	taps        map[core.ID]*signInTap
-	heldRenew   map[core.ID]time.Time
-	last        map[core.ID]core.SignInLast
-	signedAt    map[core.ID]time.Time
-	ca          *agentCA
+	mu           sync.Mutex
+	panes        map[core.ID]keyBinding
+	providers    map[core.ID]map[core.Provider]keyBinding
+	cache        map[core.ID]keyEntry
+	inflight     map[core.ID]*keyCall
+	signIns      map[core.AgentKind]signInEntry
+	signInMu     sync.Mutex
+	terminalSeen map[core.AgentKind][32]byte
+	terminalGen  int
+	failed       map[core.ID]keyTrouble
+	ca           *agentCA
 }
 
 const (
 	renewBefore = 10 * time.Minute
-	renewEvery  = time.Minute
 	terminalFor = 30 * time.Second
 )
 
@@ -87,7 +80,7 @@ func (a *App) keySources() KeySources {
 	if a.Accounts.Sources != nil {
 		return a.Accounts.Sources
 	}
-	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}, keychain: a.Accounts.ClaudeKeychain}
+	return macKeySources{macSources: macSources{shell: a.Shell, progs: a.programs(), fsys: a.Files, store: a.secrets()}}
 }
 
 func (a *App) clock() time.Time {
@@ -155,15 +148,16 @@ func (a *App) moveKey(now time.Time, paneID core.ID) {
 	}
 	a.keys.mu.Lock()
 	b, bound := a.keys.panes[paneID]
-	if bound && b.proxy {
+	swaps := bound && b.proxy && !b.passive && !bindsPassively(acc, acc.Agent, a.paneRunsIn(paneID))
+	if swaps {
 		b.account = acc
 		a.keys.panes[paneID] = b
 	}
 	a.keys.mu.Unlock()
-	if bound && b.proxy {
+	if swaps {
 		return
 	}
-	if _, running := a.sessions[paneID]; running {
+	if _, running := a.sessions.lookup(paneID); running && a.State.MoveRefusesRestart(paneID, now) == "" {
 		a.startAgent(now, paneID, true)
 	}
 }
@@ -172,7 +166,7 @@ func (a *App) rebindAccounts() {
 	a.keys.mu.Lock()
 	defer a.keys.mu.Unlock()
 	for id, b := range a.keys.panes {
-		if b.test || !b.proxy {
+		if b.test || b.ask || !b.proxy {
 			continue
 		}
 		acc, ok := a.State.Account(b.account.ID)
@@ -212,7 +206,7 @@ func (a *App) keyFor(ctx context.Context, paneID core.ID) (string, error) {
 	b, ok := a.keys.panes[paneID]
 	a.keys.mu.Unlock()
 	if !ok {
-		return "", errors.New("this tab has no account from bento: restart it")
+		return "", agent.NotRegistered("this tab has no account from bento: restart it")
 	}
 	if b.proxy {
 		return proxyStandIn, nil
@@ -255,13 +249,7 @@ func (a *App) accountKey(ctx context.Context, b keyBinding, fresh bool) (secrets
 		if a.keys.cache == nil {
 			a.keys.cache = map[core.ID]keyEntry{}
 		}
-		until := a.keyUntil(acc, now)
-		if acc.Way == core.WayBrowser {
-			if h, ok := a.heldSignInOf(acc.ID); ok && !h.expires().IsZero() && h.expires().Add(-renewBefore).Before(until) {
-				until = h.expires().Add(-renewBefore)
-			}
-		}
-		a.keys.cache[acc.ID] = keyEntry{value: c.value, until: until}
+		a.keys.cache[acc.ID] = keyEntry{value: c.value, until: a.keyUntil(acc, now)}
 	}
 	a.keys.mu.Unlock()
 	close(c.done)
@@ -293,6 +281,9 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 	defer cancel()
 	var raw string
 	var err error
+	if acc.Way != core.WayTerminal && acc.SignsInItself() {
+		return secrets.Value{}, analytics.WrapFailure(signInMissing("a Claude plan signs in with claude: bento holds no token of it"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.BentoSignInMissing++ })
+	}
 	switch acc.Way {
 	case core.WayTerminal:
 		return a.terminalKey(ctx, acc.Agent)
@@ -301,11 +292,8 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 		if err != nil {
 			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
 		}
-		if err == nil && raw == "" {
+		if err == nil && strings.TrimSpace(raw) == "" {
 			err = analytics.WrapFailure(signInMissing("bento holds no sign-in for it"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.BentoSignInMissing++ })
-		}
-		if err == nil {
-			return a.heldKey(ctx, acc, readHeld(raw))
 		}
 	case core.WayEnv:
 		raw, err = src.Env(ctx, acc.Value)
@@ -322,6 +310,9 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 			return secrets.Value{}, errNoScript
 		}
 		raw, err = src.Command(ctx, b.dir, acc.Value)
+		if err != nil {
+			err = keyScriptError(acc, err)
+		}
 		if err == nil && strings.TrimSpace(raw) == "" {
 			err = analytics.NewFailure("the script printed nothing", func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.ScriptPrintedNothing++ })
 		}
@@ -329,20 +320,106 @@ func (a *App) fetchKey(ctx context.Context, b keyBinding) (secrets.Value, error)
 		err = fmt.Errorf("unknown way to a key %q", acc.Way)
 	}
 	if err != nil {
-		return secrets.Value{}, keepFault(errors.New(firstLine(err.Error())), err)
+		var script *keyScriptFailed
+		if errors.As(err, &script) {
+			return secrets.Value{}, keepFault(script, err)
+		}
+		text := said.Of(err)
+		var exit interface{ ExitCode() int }
+		if acc.Way == core.WayEnv && (errOutput(err) != "" || errors.As(err, &exit)) {
+			text = sandboxSaid("bento couldn't read $"+acc.Value+" from your login shell.", "It", errOutput(err), err)
+		}
+		short := error(errors.New(text))
+		if out := errOutput(err); out != "" {
+			short = outputErr{text: text, out: out}
+		}
+		return secrets.Value{}, keepFault(short, err)
 	}
 	return secrets.NewValue(strings.TrimSpace(raw)), nil
+}
+
+type keyScriptFailed struct {
+	account     string
+	ended, said string
+	code        int
+	output      string
+}
+
+func (e *keyScriptFailed) KeptOutput() string { return e.output }
+
+func (e *keyScriptFailed) Error() string {
+	head := "The key script failed"
+	if e.account != "" {
+		head = e.account + "'s key script failed"
+	}
+	if e.said == "" {
+		return head + ". " + upperFirst(e.ended) + " and said nothing."
+	}
+	if e.code > 0 {
+		head += fmt.Sprintf(" (exit %d)", e.code)
+	}
+	return head + ". It said: " + e.said
+}
+
+func keyScriptError(acc core.Account, err error) error {
+	f := &keyScriptFailed{account: acc.Name, ended: said.Of(err), code: -1}
+	var cf *commandFailed
+	if errors.As(err, &cf) {
+		f.said = said.Why(cf.stderr)
+		f.ended = said.Of(cf.err)
+		f.output = core.KeepOutput(cf.stderr)
+	} else {
+		f.said = said.Why(err.Error())
+	}
+	var exit interface{ ExitCode() int }
+	if errors.As(err, &exit) {
+		f.code = exit.ExitCode()
+	}
+	return f
 }
 
 func (a *App) legacyKey(ctx context.Context, b keyBinding) (secrets.Value, error) {
 	sec := core.Secret{Name: b.account.KeyVariable(), Sources: b.account.Sources}
 	approved := func(string) bool { return b.allowed }
-	r := &secrets.Resolver{Sources: a.keySources()}
+	src := &keptSources{Sources: a.keySources()}
+	r := &secrets.Resolver{Sources: src}
 	v, st := r.Resolve(ctx, b.account.SpaceID, b.dir, sec, approved, true)
 	if v.Empty() {
-		return v, errors.New(firstLine(st.Err))
+		return v, outputErr{text: cmp.Or(said.Why(st.Err), "its key didn't come"), out: core.KeepOutput(src.output())}
 	}
 	return v, nil
+}
+
+type keptSources struct {
+	secrets.Sources
+	mu   sync.Mutex
+	outs []string
+}
+
+func (k *keptSources) Command(ctx context.Context, dir, command string) (string, error) {
+	v, err := k.Sources.Command(ctx, dir, command)
+	k.keep(err)
+	return v, err
+}
+
+func (k *keptSources) Env(ctx context.Context, name string) (string, error) {
+	v, err := k.Sources.Env(ctx, name)
+	k.keep(err)
+	return v, err
+}
+
+func (k *keptSources) keep(err error) {
+	if out := errOutput(err); strings.TrimSpace(out) != "" {
+		k.mu.Lock()
+		k.outs = append(k.outs, out)
+		k.mu.Unlock()
+	}
+}
+
+func (k *keptSources) output() string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return strings.Join(k.outs, "\n")
 }
 
 func (a *App) terminalKey(ctx context.Context, kind core.AgentKind) (secrets.Value, error) {
@@ -350,110 +427,128 @@ func (a *App) terminalKey(ctx context.Context, kind core.AgentKind) (secrets.Val
 	return si.AccessToken, err
 }
 
-func (a *App) terminalSignIn(ctx context.Context, kind core.AgentKind) (TerminalSignIn, error) {
-	src := a.keySources()
-	si, err := src.Terminal(kind)
+func (a *App) terminalSignIn(_ context.Context, kind core.AgentKind) (TerminalSignIn, error) {
+	si, err := a.keySources().Terminal(kind)
 	if err != nil {
 		if _, named := analytics.FailureOf(err); !named {
 			err = analytics.WrapFailure(err, func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
 		}
-		return TerminalSignIn{}, keepFault(keepRead(signInMissing(firstLine(err.Error())), err), err)
-	}
-	now := a.clock()
-	var failed *renewFailed
-	if !si.ExpiresAt.IsZero() && si.ExpiresAt.Sub(now) < renewBefore && !si.RefreshToken.Empty() {
-		a.keys.mu.Lock()
-		last := a.keys.lastRenew[kind]
-		due := now.Sub(last) >= renewEvery
-		if due {
-			if a.keys.lastRenew == nil {
-				a.keys.lastRenew = map[core.AgentKind]time.Time{}
-			}
-			a.keys.lastRenew[kind] = now
-		} else if f, ok := a.keys.renewFailed[kind]; ok {
-			failed = &f
-		}
-		a.keys.mu.Unlock()
-		if due {
-			renewErr := src.Renew(ctx, kind, si)
-			if again, err := src.Terminal(kind); err == nil {
-				si = again
-			}
-			a.keys.mu.Lock()
-			delete(a.keys.renewFailed, kind)
-			if renewErr != nil {
-				line := strings.TrimPrefix(firstLine(renewErr.Error()), "Claude Code couldn't renew its sign-in: ")
-				failed = &renewFailed{line: line, again: now.Add(renewEvery)}
-				if a.keys.renewFailed == nil {
-					a.keys.renewFailed = map[core.AgentKind]renewFailed{}
-				}
-				a.keys.renewFailed[kind] = *failed
-			}
-			a.keys.mu.Unlock()
-		}
+		return TerminalSignIn{}, keepFault(signInMissing(errLine(err)), err)
 	}
 	if si.AccessToken.Empty() {
-		return TerminalSignIn{}, analytics.WrapFailure(signInMissing(kind.Display()+" isn't signed in on this Mac"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
+		return TerminalSignIn{}, analytics.WrapFailure(signInMissing(kind.Display()+oswords.Say(" isn't signed in on this Mac")), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ })
 	}
-	if !si.ExpiresAt.IsZero() && !now.Before(si.ExpiresAt) && failed != nil && kind.Name() == string(core.AgentClaude) {
-		f := *failed
-		f.place = si.Place
-		return TerminalSignIn{}, analytics.WrapFailure(keepRead(signInMissing("bento couldn't renew This Mac's sign-in: "+f.line), &f), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
+	if !si.ExpiresAt.IsZero() && !a.clock().Before(si.ExpiresAt) {
+		return TerminalSignIn{}, analytics.WrapFailure(signInMissing("the sign-in of "+kind.Display()+oswords.Say(" on this Mac ran out")), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
 	}
-	if !si.ExpiresAt.IsZero() && !now.Before(si.ExpiresAt) {
-		return TerminalSignIn{}, analytics.WrapFailure(keepRead(signInMissing("the sign-in of "+kind.Display()+" on this Mac ran out"), &ranOut{at: si.ExpiresAt, place: si.Place}), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInExpired++ })
-	}
+	a.sawTerminalSignIn(kind, si)
 	return si, nil
+}
+
+func (a *App) sawTerminalSignIn(kind core.AgentKind, si TerminalSignIn) {
+	sum := sha256.Sum256([]byte(si.AccessToken.Reveal()))
+	a.keys.mu.Lock()
+	changed := a.keys.terminalSeen[kind] != sum
+	if changed {
+		if a.keys.terminalSeen == nil {
+			a.keys.terminalSeen = map[core.AgentKind][32]byte{}
+		}
+		a.keys.terminalSeen[kind] = sum
+		a.keys.terminalGen++
+	}
+	a.keys.mu.Unlock()
+	if changed {
+		a.postIfRoom(a.tickHelperKeys)
+	}
+}
+
+func (a *App) terminalSignInGen() int {
+	a.keys.mu.Lock()
+	defer a.keys.mu.Unlock()
+	return a.keys.terminalGen
 }
 
 func (a *App) handOverKey(paneID core.ID, kind core.AgentKind, sp core.Space, onMac, resume bool) (agent.AccountKey, core.Account) {
 	if kind.Name() == core.AgentOpencode.Name() {
 		return a.opencodeKeys(paneID, sp)
 	}
-	a.unbindProviders(paneID)
+	acc, ok := a.startsOn(paneID, kind, resume)
+	if ok {
+		a.apply(a.clock(), core.SetPaneAccountRan{PaneID: paneID, ID: acc.ID, Resume: resume})
+	}
+	return a.bindAccount(paneID, kind, sp, acc, ok, onMac), acc
+}
+
+func (a *App) startsOn(paneID core.ID, kind core.AgentKind, resume bool) (core.Account, bool) {
 	acc, src, ok := a.State.AccountFor(paneID, kind)
 	if _, _, p, found := a.State.Pane(paneID); found && resume && p.AccountRan != "" && src == core.AccountFromDefault {
 		if ran, known := a.State.Account(p.AccountRan); known && ran.Agent.Name() == kind.Name() {
 			acc, ok = ran, true
 		}
 	}
-	if ok {
-		a.apply(a.clock(), core.SetPaneAccountRan{PaneID: paneID, ID: acc.ID, Resume: resume})
-	}
-	if !ok {
-		a.unbindKey(paneID)
-		return agent.AccountKey{}, acc
-	}
-	if kind.Name() == string(core.AgentCodex) {
-		return a.codexKey(paneID, acc, sp), acc
-	}
-	k, bind, proxied := a.claudeKeyFor(acc, kind, onMac)
-	if !bind {
-		a.unbindKey(paneID)
-		return k, acc
-	}
-	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: proxied})
-	return k, acc
+	return acc, ok
 }
 
-func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool) (k agent.AccountKey, bind, proxied bool) {
+func (a *App) bindAccount(paneID core.ID, kind core.AgentKind, sp core.Space, acc core.Account, ok, onMac bool) agent.AccountKey {
+	a.unbindProviders(paneID)
+	if !ok {
+		a.unbindKey(paneID)
+		return agent.AccountKey{}
+	}
+	if kind.Name() == string(core.AgentCodex) {
+		return a.codexKey(paneID, acc, sp)
+	}
+	place := a.paneRunsIn(paneID)
+	k, bind, proxied := a.claudeKeyFor(acc, kind, onMac, place)
+	if !bind {
+		a.unbindKey(paneID)
+		return k
+	}
+	a.bindKey(paneID, keyBinding{account: acc, dir: expandPath(a.Files, sp.Path), allowed: a.keyScriptAllowed(paneID, sp, acc), proxy: proxied,
+		passive: proxied && bindsPassively(acc, kind, place)})
+	return k
+}
+
+func (a *App) paneRunsIn(paneID core.ID) core.Place {
+	if pl, ok := a.State.PlaceOfPane(paneID); ok {
+		return pl
+	}
+	return a.State.PlaceIn("")
+}
+
+func bindsPassively(acc core.Account, kind core.AgentKind, place core.Place) bool {
+	return kind.Name() == string(core.AgentClaude) && acc.SignsInItself() && place.PlansSignInHere()
+}
+
+func (a *App) bindAccountRan(paneID core.ID, kind core.AgentKind, sp core.Space, onMac bool) {
+	_, _, p, found := a.State.Pane(paneID)
+	if !found {
+		return
+	}
+	if kind.Name() == core.AgentOpencode.Name() {
+		a.bindOpencode(paneID, sp, p.AccountRan)
+		return
+	}
+	acc, ok := a.State.Account(p.AccountRan)
+	ok = ok && acc.Agent.Name() == kind.Name()
+	a.bindAccount(paneID, kind, sp, acc, ok, onMac)
+}
+
+func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool, place core.Place) (k agent.AccountKey, bind, proxied bool) {
 	claude := kind.Name() == string(core.AgentClaude)
-	if acc.Way == core.WayTerminal && onMac && acc.OwnSignIn {
-		k := agent.AccountKey{Env: kvEnv(acc.Gets)}
-		if claude {
-			k.Env = append(slices.Clone(noOwnLogin), k.Env...)
-		}
-		return k, false, false
+	if claude && acc.SignsInItself() {
+		return a.ownSignInKey(acc), true, true
 	}
 	proxied = claude
 	k = agent.AccountKey{KeepMinutes: acc.KeepMinutes(), Env: accountEnv(acc)}
-	if claude {
-		k.Env = append(slices.Clone(noOwnLogin), k.Env...)
-	}
 	switch {
 	case proxied:
 		k.Proxy = true
 		k.Gateway = acc.Kind == core.AccountGateway
+		if k.Gateway {
+			g := acc.Gateway
+			k.Models = &g
+		}
 		k.Env = append(a.proxyEnv(acc), kvEnv(acc.Gets)...)
 		k.CAPath = a.agentCA().CertPath()
 		k.Ask = acc.Kind == core.AccountAPIKey
@@ -474,6 +569,14 @@ func (a *App) claudeKeyFor(acc core.Account, kind core.AgentKind, onMac bool) (k
 		k.Clear = append(k.Clear, "ANTHROPIC_BASE_URL")
 	}
 	return k, true, proxied
+}
+
+func (a *App) ownSignInKey(acc core.Account) agent.AccountKey {
+	return agent.AccountKey{
+		Proxy: true, SignsInItself: true, KeepMinutes: -1, CAPath: a.agentCA().CertPath(),
+		Env:   append([]string{"CLAUDE_ENABLE_STREAM_WATCHDOG=0"}, kvEnv(acc.Gets)...),
+		Clear: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"},
+	}
 }
 
 func accountEnv(acc core.Account) []string {
@@ -499,77 +602,8 @@ func kvEnv(kvs []core.KeyValue) []string {
 
 type macKeySources struct {
 	macSources
-	keychain claudestore.Keychain
-}
-
-type claudeCredentials struct {
-	OAuth *struct {
-		AccessToken      string   `json:"accessToken"`
-		RefreshToken     string   `json:"refreshToken"`
-		ExpiresAt        float64  `json:"expiresAt"`
-		Scopes           []string `json:"scopes"`
-		SubscriptionType string   `json:"subscriptionType"`
-		RateLimitTier    string   `json:"rateLimitTier"`
-	} `json:"claudeAiOauth"`
 }
 
 func (m macKeySources) Terminal(kind core.AgentKind) (TerminalSignIn, error) {
-	if kind.Name() != string(core.AgentClaude) {
-		return TerminalSignIn{}, fmt.Errorf("bento can't hand %s's own sign-in to a sandbox yet", kind.Display())
-	}
-	read, err := m.claudeStore().Read()
-	if err != nil {
-		return TerminalSignIn{}, storeReadError(err)
-	}
-	si, err := parseClaudeCredentials(read.JSON)
-	si.Place = read.Place
-	return si, err
-}
-
-func (m macKeySources) claudeStore() claudestore.Store {
-	kc := m.keychain
-	if kc == nil && runtime.GOOS == "darwin" {
-		kc = claudestore.Security{Run: m.progs.Spawn}
-	}
-	return claudestore.Store{Files: m.fsys, Keychain: kc}
-}
-
-func storeReadError(err error) error {
-	count := func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ }
-	if claudestore.KindOf(err) == claudestore.NoItem {
-		count = func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInMissing++ }
-	}
-	return analytics.WrapFailure(keepRead(signInMissing(err.Error()), err), count)
-}
-
-func parseClaudeCredentials(b []byte) (TerminalSignIn, error) {
-	var c claudeCredentials
-	if err := json.Unmarshal(b, &c); err != nil || c.OAuth == nil {
-		return TerminalSignIn{}, analytics.WrapFailure(signInMissing("Claude Code's sign-in on this Mac doesn't read"), func(u *reportpb.Usage) { u.AgentAccounts.TestButtonPressed.Failed.SignInUnreadable++ })
-	}
-	si := TerminalSignIn{
-		AccessToken:      secrets.NewValue(strings.TrimSpace(c.OAuth.AccessToken)),
-		RefreshToken:     secrets.NewValue(strings.TrimSpace(c.OAuth.RefreshToken)),
-		Scopes:           c.OAuth.Scopes,
-		SubscriptionType: c.OAuth.SubscriptionType,
-		RateLimitTier:    c.OAuth.RateLimitTier,
-	}
-	if c.OAuth.ExpiresAt > 0 {
-		si.ExpiresAt = time.UnixMilli(int64(c.OAuth.ExpiresAt))
-	}
-	return si, nil
-}
-
-func (m macKeySources) Renew(ctx context.Context, kind core.AgentKind, s TerminalSignIn) error {
-	if kind.Name() != string(core.AgentClaude) || s.RefreshToken.Empty() {
-		return errors.New("nothing to renew")
-	}
-	cmd := m.progs.Command(ctx, agent.ResolveClaude(m.fsys), "auth", "login")
-	cmd.Env = append(m.fsys.Environ(), "CLAUDE_CODE_OAUTH_REFRESH_TOKEN="+s.RefreshToken.Reveal(), "CLAUDE_CODE_OAUTH_SCOPES="+strings.Join(s.Scopes, " "))
-	cmd.WaitDelay = 2 * time.Second
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return errors.New("Claude Code couldn't renew its sign-in: " + cmp.Or(strings.TrimSpace(firstLine(string(out))), err.Error()))
-	}
-	return nil
+	return TerminalSignIn{}, fmt.Errorf("bento reads no sign-in of %s here", kind.Display())
 }

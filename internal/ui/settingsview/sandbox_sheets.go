@@ -300,6 +300,12 @@ func sourceSummary(src core.SecretSource) string {
 	return "file " + src.Value
 }
 
+const MacBuiltInsideWhy = "Not available · " + sandbox.MacNoBuiltInside + "."
+
+const MacMountAtWhy = "A path inside is for Docker and a Private VM only: " + sandbox.MacNoMountPoints + ", so an agent there finds each folder at its path on your Mac."
+
+const MacSecretPathWhy = "In Docker and a Private VM only: " + sandbox.MacNoSecretPaths + ", so it writes the file in a folder of bento's for the space, and the variable holds where."
+
 func readableByOthers(t core.SandboxType, sec core.Secret) bool {
 	return t == core.SandboxMac && (sec.Delivery == core.DeliverAgent || sec.Delivery == core.DeliverAll)
 }
@@ -389,6 +395,10 @@ func (u *SettingsView) secretEditor(gtx layout.Context, f *SandboxForm) layout.D
 	if s.done.Clicked(gtx) && s.commit() {
 		return layout.Dimensions{}
 	}
+	u.Choices(gtx, []*widget.Clickable{&s.group[0], &s.group[1]}, kit.ChosenOf(s.grp == core.SecretSignIn, s.grp == core.SecretProject), kit.ArrowChooses)
+	u.Choices(gtx, []*widget.Clickable{&s.delivery[0], &s.delivery[1], &s.delivery[2], &s.delivery[3], &s.delivery[4]},
+		kit.ChosenOf(s.deliver == core.DeliverAgent, s.deliver == core.DeliverAll, s.deliver == core.DeliverFile, s.deliver == core.DeliverServices, s.deliver == core.DeliverTools), kit.ArrowChooses)
+	u.Choices(gtx, []*widget.Clickable{&s.failure[0], &s.failure[1]}, kit.ChosenOf(!s.required, s.required), kit.ArrowChooses)
 	radio := func(c *widget.Clickable, id, label string, on bool) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: 14}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -438,6 +448,13 @@ func (u *SettingsView) secretEditor(gtx layout.Context, f *SandboxForm) layout.D
 	}
 	if s.deliver == core.DeliverFile {
 		children = append(children, kit.Vspace(6), layout.Rigid(u.Field("field:secret-path", "Path inside the sandbox", &s.path, "/home/claude/.config/gcp-sa-key.json", false)))
+		if f.Sb.Type == core.SandboxMac {
+			children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, MacSecretPathWhy)
+				l.MaxLines = 0
+				return u.Area("secret-path-mac", l.Layout)(gtx)
+			}))
+		}
 	}
 	children = append(children,
 		kit.Vspace(10),
@@ -479,7 +496,7 @@ func (u *SettingsView) secretEditor(gtx layout.Context, f *SandboxForm) layout.D
 				return u.Button(gtx, &s.test, "btn:secret-test", "Test", false)
 			}),
 			kit.Hspace(10),
-			layout.Flexed(1, u.Area("sheet:keys", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Esc cancels, back to Secrets").Layout)),
+			layout.Flexed(1, u.Area("sheet:keys", u.FootRoom("secret"))),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.Button(gtx, &s.cancel, "btn:secret-cancel", "Cancel", false)
 			}),
@@ -642,7 +659,7 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 	for i, ch := range list {
 		k := caches.KindOf(ch)
 		for j, st := range k.Strategies {
-			if !c.strategies[i][j].Clicked(gtx) {
+			if !c.strategies[i][j].Clicked(gtx) || macCantCache(f.Sb.Type, st) {
 				continue
 			}
 			if st == core.CacheMac && !u.granted(f, core.GrantCacheMac, ch.Name) {
@@ -727,7 +744,11 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 				on := ch.Strategy == st
 				chips = append(chips, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: 4, Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return u.Chip(gtx, &c.strategies[i][j], "cache-strategy:"+ch.Name+":"+string(st), cacheStrategyName(ch.Name, st), on)
+						id := "cache-strategy:" + ch.Name + ":" + string(st)
+						if macCantCache(f.Sb.Type, st) {
+							return u.greyedChip(gtx, id+":greyed", cacheStrategyName(f.Sb.Type, ch.Name, st))
+						}
+						return u.Chip(gtx, &c.strategies[i][j], id, cacheStrategyName(f.Sb.Type, ch.Name, st), on)
 					})
 				}))
 			}
@@ -770,7 +791,7 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 	costs = append(costs,
 		"Fresh per space: the first build downloads and compiles everything; nothing of your Mac is readable.",
 		"Per space + your Go downloads, read-only: the first build downloads nothing Go has on your Mac, private modules included; go checks each against go.sum.",
-		"Copied from your Mac once: fast first build, a second copy on disk.",
+		copyCost(f.Sb.Type),
 		"Shared by all spaces: one copy; an agent in one space can poison another space's builds.",
 		"Your Mac's own, writable: no copy, no wait; whatever an agent writes, your Mac's builds trust. Asks first.",
 	)
@@ -808,11 +829,41 @@ func (u *SettingsView) cachesSheet(gtx layout.Context, f *SandboxForm) layout.Di
 	}
 	if len(c.folders) > 0 {
 		children = append(children, kit.Vspace(8), layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Folders built on your Mac").Layout), kit.Vspace(4))
+		mac := f.Sb.Type == core.SandboxMac
+		if mac {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, MacBuiltInsideWhy)
+				l.MaxLines = 0
+				return u.Area("built-inside-mac", l.Layout)(gtx)
+			}), kit.Vspace(4))
+		}
 		for i, fo := range c.folders {
-			children = append(children, layout.Rigid(u.Checkbox("checkbox:folder:"+fo.Path, &c.folderBox[i], fo.Path+": its own copy in the sandbox ("+fo.Why+")")))
+			label := fo.Path + ": its own copy in the sandbox (" + fo.Why + ")"
+			if mac {
+				children = append(children, layout.Rigid(u.CheckboxGreyed("checkbox:folder:"+fo.Path+":greyed", c.folderBox[i].Value, label)))
+				continue
+			}
+			children = append(children, layout.Rigid(u.Checkbox("checkbox:folder:"+fo.Path, &c.folderBox[i], label)))
 		}
 	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (u *SettingsView) greyedChip(gtx layout.Context, id, label string) layout.Dimensions {
+	return u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Left: 8, Right: 8, Top: 2, Bottom: 2}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, label).Layout)
+	})(gtx)
+}
+
+func macCantCache(t core.SandboxType, st core.CacheStrategy) bool {
+	return t == core.SandboxMac && st == core.CacheCopy
+}
+
+func copyCost(t core.SandboxType) string {
+	if t == core.SandboxMac {
+		return "Copied from your Mac once: not available · " + sandbox.MacNoCacheCopy + "."
+	}
+	return "Copied from your Mac once: fast first build, a second copy on disk."
 }
 
 func macReadCost(name string) string {
@@ -882,6 +933,7 @@ func (u *SettingsView) imageSheet(gtx layout.Context, f *SandboxForm) layout.Dim
 	if m.own[1].Clicked(gtx) {
 		m.custom = true
 	}
+	u.Choices(gtx, []*widget.Clickable{&m.own[0], &m.own[1]}, kit.ChosenOf(!m.custom, m.custom), kit.ArrowChooses)
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.RadioButton(gtx, &m.own[0], "image:bento", "bento's image", BentoImageWords+" Built on this Mac the first time.", !m.custom)
@@ -1074,11 +1126,20 @@ func (u *SettingsView) setupSheet(gtx layout.Context, f *SandboxForm) layout.Dim
 		kit.Vspace(8),
 		layout.Rigid(u.PathFieldLabelled("field:setup-mounts", "Extra folders: the Mac's path, then a path inside and ro, per line; ~ is the home on each side", &s.mounts, "~/data /data ro", extraFolderOpts)),
 		help(folders),
+	}
+	if f.Sb.Type == core.SandboxMac {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, MacMountAtWhy)
+			l.MaxLines = 0
+			return u.Area("setup-mounts-mac", l.Layout)(gtx)
+		}))
+	}
+	children = append(children,
 		kit.Vspace(12),
 		layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Services on your Mac").Layout),
 		help("Started from the main checkout when their health URL doesn't answer, shared by the space's agents. Each command runs as you and is approved on this Mac for its exact text."),
 		kit.Vspace(4),
-	}
+	)
 	for i, svc := range s.services {
 		st, saved := status[svc.Name]
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -1154,6 +1215,9 @@ func serviceState(st sandbox.ServiceStatus) (string, color.NRGBA) {
 		return "running", uiview.SbGreen()
 	case st.Running:
 		return "started, not answering", uiview.SbAmber()
+	}
+	if st.NoCode {
+		return "stopped", SbRed()
 	}
 	return fmt.Sprintf("stopped (exit code %d)", st.Code), SbRed()
 }

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -284,7 +284,7 @@ func Exclude(fsys files.FS, ctx context.Context, r git.Facts, path string) error
 
 func appendIgnore(fsys files.FS, file, path string) error {
 	existing, err := fsys.ReadFile(file)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, l := range strings.Split(string(existing), "\n") {

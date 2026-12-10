@@ -31,6 +31,13 @@ func stillGivesWay(t uiview.Terminal, pane core.Pane) bool {
 	return startGivesWay(pane)
 }
 
+func stoppedGivesWay(t uiview.Terminal, pane core.Pane) bool {
+	if _, exited := t.ExitCode(); !exited {
+		return false
+	}
+	return pane.Kind == core.PaneAgent && pane.Sandbox.Phase == core.PhaseBlocked
+}
+
 func startGivesWay(pane core.Pane) bool {
 	return pane.StartError != "" || pane.HeldCommand != "" ||
 		pane.Sandbox.Phase == core.PhaseBlocked || pane.Sandbox.Phase == core.PhaseNeedsGrant
@@ -39,6 +46,9 @@ func startGivesWay(pane core.Pane) bool {
 type drawnTerminal interface{ Drew() bool }
 
 func startShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
+	if pane.Creation != nil && creationGoesOn(t, pane) {
+		return true
+	}
 	if !uiview.StartActive(pane) {
 		return false
 	}
@@ -76,81 +86,184 @@ func startToastShown(t uiview.Terminal, pane core.Pane, now time.Time) bool {
 	return kept && !stepsQuiet(pane, now)
 }
 
-func asleepToastShown(ag core.Agent, pane core.Pane) bool {
+func asleepRowShown(ag core.Agent, pane core.Pane) bool {
 	return ag.Asleep && !uiview.StartActive(pane) && !startGivesWay(pane)
 }
 
-const (
-	startToastWidth  unit.Dp = 420
-	asleepToastWidth unit.Dp = 320
-)
+const startToastWidth unit.Dp = 420
 
-var toastInset = layout.Inset{Top: 12, Right: 18, Left: 12}
+var toastInset = layout.Inset{Top: 12, Right: CornerEdge, Left: 12}
 
-func (u *WindowView) cornerToast(gtx layout.Context, size image.Point, width unit.Dp, w layout.Widget) {
+func (u *WindowView) cornerToast(gtx layout.Context, size image.Point, width unit.Dp, label string, above image.Rectangle, w layout.Widget) image.Rectangle {
 	room := size.X - gtx.Dp(toastInset.Left) - gtx.Dp(toastInset.Right)
 	if room <= 0 {
-		return
+		return image.Rectangle{}
 	}
 	gtx.Constraints = layout.Constraints{Max: image.Pt(min(room, gtx.Dp(width)), size.Y)}
+	u.BalloonToastBegin(gtx, label)
 	macro := op.Record(gtx.Ops)
-	dims := u.Surface(gtx, gtx.Dp(asksheet.Radius), func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		return w(gtx)
-	})
+	dims := u.Area(label, func(gtx layout.Context) layout.Dimensions {
+		return asksheet.ResultFrame(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return w(gtx)
+		})
+	})(gtx)
 	call := macro.Stop()
-	defer op.Offset(image.Pt(size.X-gtx.Dp(toastInset.Right)-dims.Size.X, gtx.Dp(toastInset.Top))).Push(gtx.Ops).Pop()
+	at := image.Pt(size.X-gtx.Dp(toastInset.Right)-dims.Size.X, gtx.Dp(toastInset.Top))
+	r := image.Rectangle{Min: at, Max: at.Add(dims.Size)}
+	if r.Overlaps(above) {
+		r = r.Add(image.Pt(0, above.Max.Y+gtx.Dp(askGap)-r.Min.Y))
+	}
+	defer op.Offset(r.Min).Push(gtx.Ops).Pop()
 	call.Add(gtx.Ops)
+	u.BalloonStopEnd(gtx, dims.Size)
+	return r
 }
 
-func (u *WindowView) startToast(gtx layout.Context, size image.Point, pane core.Pane) {
-	u.cornerToast(gtx, size, startToastWidth, u.Area("term:start-toast:"+string(pane.ID), func(gtx layout.Context) layout.Dimensions {
+func (u *WindowView) startToast(gtx layout.Context, size image.Point, pane core.Pane, above image.Rectangle) image.Rectangle {
+	return u.cornerToast(gtx, size, startToastWidth, "term:start-toast:"+string(pane.ID), above, func(gtx layout.Context) layout.Dimensions {
 		return u.StartToast(gtx, pane)
-	}))
+	})
 }
 
-func AsleepToastWords(ag core.Agent, now time.Time) (title, sub string) {
+func (u *WindowView) moveToast(gtx layout.Context, size image.Point, pane core.Pane, above image.Rectangle) image.Rectangle {
+	return u.cornerToast(gtx, size, startToastWidth, "term:move-toast:"+string(pane.ID), above, func(gtx layout.Context) layout.Dimensions {
+		return u.MoveToast(gtx, pane)
+	})
+}
+
+func AsleepRowWords(ag core.Agent, now time.Time) (title, sub string) {
 	return "Asleep since " + ClockTime(ag.AsleepAt, now), "Type to wake it · its conversation goes on"
 }
 
-func (u *WindowView) asleepToast(gtx layout.Context, size image.Point, st *TermTag, ag core.Agent) {
-	if st.wake.Clicked(gtx) {
-		u.Sink().Push(core.WakeAgents{PaneIDs: []core.ID{ag.PaneID}})
+const (
+	asleepRingGap   unit.Dp = 8
+	asleepWordsGap  unit.Dp = 12
+	asleepButtonGap unit.Dp = 16
+)
+
+func asleepRowRoom(h, cellH int) int {
+	return max(h-keptRows*cellH, 0)
+}
+
+func (u *WindowView) asleepRow(gtx layout.Context, st *TermTag, pane core.Pane, ag core.Agent, width, foot int) {
+	refused := u.State().WakeRefused(pane.ID)
+	if st.wake.Clicked(gtx) && refused == "" {
+		u.Sink().Push(core.WakeAgents{PaneIDs: []core.ID{pane.ID}})
 	}
-	title, sub := AsleepToastWords(ag, gtx.Now)
-	id := "term:asleep:" + string(ag.PaneID)
-	u.cornerToast(gtx, size, asleepToastWidth, u.Area(id, func(gtx layout.Context) layout.Dimensions {
-		return asksheet.Pad(gtx, func(gtx layout.Context) layout.Dimensions {
-			ring := func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					dims := u.PulsedDot(gtx, u.State().AgentStatus(&ag), true, uiview.PulseOf{Agent: ag.ID})
-					u.Strokes.Zz(gtx, dims.Size.X, gtx.Metric.PxPerDp, asleepZzColour())
-					return dims
-				})
-			}
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-				layout.Rigid(ring),
-				kit.Hspace(12),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							dims := u.HoverArea(gtx, &st.asleepTip, u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title).Layout)
-							if st.asleepTip.Showing(gtx.Now) && u.Modal() == "" {
-								u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipBelow, 280,
-									u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, AsleepTip(ag, gtx.Now)).Layout)
-							}
-							return dims
-						}),
-						kit.Vspace(theme.PadSmall),
-						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, sub).Layout),
-						kit.Vspace(10),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							gtx.Constraints.Min.X = 0
-							return u.Button(gtx, &st.wake, "btn:wake:"+string(ag.ID), "Wake Up", false)
-						}),
-					)
-				}),
-			)
+	title, sub := AsleepRowWords(ag, gtx.Now)
+	if refused != "" {
+		sub = refused
+	}
+	id := "term:asleep:" + string(pane.ID)
+	margin := gtx.Dp(theme.Pad)
+	gtx.Constraints = layout.Constraints{Max: image.Pt(max(width-2*margin, 0), max(foot, 0))}
+	if gtx.Constraints.Max.X == 0 {
+		st.asleepRowH = 0
+		return
+	}
+	u.BalloonToastBegin(gtx, id)
+	macro := op.Record(gtx.Ops)
+	dims := u.Area(id, func(gtx layout.Context) layout.Dimensions {
+		return asksheet.ResultFrame(u.Kit, gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return u.asleepRowInside(gtx, st, ag, id, title, sub, refused)
 		})
-	}))
+	})(gtx)
+	call := macro.Stop()
+	h := dims.Size.Y + margin
+	if h != st.asleepRowH {
+		st.asleepRowH = h
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	at := image.Pt(margin, foot-h)
+	if pane.ID == u.CornerPane() && (u.PingsBottom == 0 || u.TermTop+at.Y < u.PingsBottom) {
+		u.PingsBottom = u.TermTop + at.Y
+	}
+	defer op.Offset(at).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	u.BalloonStopEnd(gtx, dims.Size)
+}
+
+func (u *WindowView) asleepRowInside(gtx layout.Context, st *TermTag, ag core.Agent, id, title, sub, refused string) layout.Dimensions {
+	tight := gtx
+	tight.Constraints.Min = image.Point{}
+	ringMacro := op.Record(gtx.Ops)
+	ringDims := u.PulsedDot(tight, u.State().AgentStatus(&ag), true, uiview.PulseOf{Agent: ag.ID})
+	u.Strokes.Zz(tight, ringDims.Size.X, gtx.Metric.PxPerDp, asleepZzColour())
+	ring := ringMacro.Stop()
+	btnMacro := op.Record(gtx.Ops)
+	var btnDims layout.Dimensions
+	if refused != "" {
+		btnDims = u.DisabledButton(tight, "btn:wake:"+string(ag.ID), "Wake Up", refused)
+	} else {
+		btnDims = u.BalloonButton(tight, &st.wake, "wake", "btn:wake:"+string(ag.ID), "Wake Up", false)
+	}
+	btn := btnMacro.Stop()
+
+	room := gtx.Constraints.Max.X - ringDims.Size.X - gtx.Dp(asleepRingGap) - gtx.Dp(asleepButtonGap) - btnDims.Size.X
+	titleW := u.TextWidth(gtx, theme.FontUIBold, theme.TextSize, title)
+	showSub := sub != "" && titleW+gtx.Dp(asleepWordsGap)+u.TextWidth(gtx, theme.FontUI, theme.TextSizeNote, sub) <= room
+	replay := func(c op.CallOp, d layout.Dimensions) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			c.Add(gtx.Ops)
+			return d
+		}
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(replay(ring, ringDims)),
+		kit.Hspace(asleepRingGap),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = 0
+			gtx.Constraints.Max.X = max(min(gtx.Constraints.Max.X, room), 0)
+			l := u.Label(theme.FontUIBold, theme.TextSize, theme.Text, title)
+			l.MaxLines, l.Truncator = 1, "…"
+			dims := u.HoverArea(gtx, &st.asleepTip, l.Layout)
+			if st.asleepTip.Showing(gtx.Now) && u.Modal() == "" {
+				u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipAbove, 280,
+					u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, AsleepTip(ag, gtx.Now)).Layout)
+			}
+			return dims
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if !showSub {
+				return layout.Dimensions{}
+			}
+			gtx.Constraints.Min.X = 0
+			l := u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, sub)
+			l.MaxLines, l.Truncator = 1, "…"
+			return layout.Inset{Left: asleepWordsGap}.Layout(gtx, l.Layout)
+		}),
+		kit.Hspace(asleepButtonGap),
+		layout.Rigid(replay(btn, btnDims)),
+	)
+}
+
+func shellStartShown(t uiview.Terminal, pane core.Pane) bool {
+	if pane.Kind != core.PaneShell || !uiview.SandboxStateShown(pane) {
+		return false
+	}
+	if d, ok := t.(drawnTerminal); ok && d.Drew() && pane.Sandbox.Phase != core.PhaseBlocked {
+		return false
+	}
+	return true
+}
+
+func creationGoesOn(t uiview.Terminal, pane core.Pane) bool {
+	if pane.Kind != core.PaneAgent || pane.StartError != "" {
+		return false
+	}
+	switch pane.Sandbox.Phase {
+	case core.PhaseBlocked, core.PhaseNeedsGrant:
+		return false
+	}
+	if t != nil {
+		if d, ok := t.(drawnTerminal); ok && d.Drew() {
+			return false
+		}
+		if _, exited := t.ExitCode(); exited {
+			return false
+		}
+	}
+	return true
 }

@@ -660,6 +660,11 @@ func (c *checker) xcode() {
 	if c.f.Xcode == "" || !c.sb.Type.Containers() {
 		return
 	}
+	if !sandbox.OnThisOS(core.SandboxMac) {
+		c.add("xcode", c.f.Xcode, c.f.Xcode+": macOS and iOS builds need macOS; "+c.name+" is Linux",
+			"Nothing on Linux builds them: agents can still read and edit the code.", false, Fix{Kind: FixNone})
+		return
+	}
 	c.add("xcode", c.f.Xcode, c.f.Xcode+": macOS and iOS builds need macOS; "+c.name+" is Linux",
 		"The Mac sandbox builds them with your Xcode.", false, Fix{Kind: FixUse, Label: "Use Mac Sandbox", Type: core.SandboxMac})
 }

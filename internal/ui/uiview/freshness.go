@@ -28,3 +28,48 @@ func FlowRow(gtx layout.Context, gapX, gapY unit.Dp, ws ...layout.Widget) layout
 	}
 	return layout.Dimensions{Size: image.Pt(width, y+rowH)}
 }
+
+func FlowRowMiddle(gtx layout.Context, gapX, gapY unit.Dp, ws ...layout.Widget) layout.Dimensions {
+	maxW, gx, gy := gtx.Constraints.Max.X, gtx.Dp(gapX), gtx.Dp(gapY)
+	cgtx := gtx
+	cgtx.Constraints.Min = image.Point{}
+	type placed struct {
+		call op.CallOp
+		size image.Point
+		x    int
+	}
+	var line []placed
+	x, y, width := 0, 0, 0
+	flush := func() {
+		rowH := 0
+		for _, p := range line {
+			rowH = max(rowH, p.size.Y)
+		}
+		for _, p := range line {
+			st := op.Offset(image.Pt(p.x, y+(rowH-p.size.Y)/2)).Push(gtx.Ops)
+			p.call.Add(gtx.Ops)
+			st.Pop()
+		}
+		if len(line) > 0 {
+			y += rowH
+		}
+		line = line[:0]
+	}
+	for _, w := range ws {
+		m := op.Record(gtx.Ops)
+		d := w(cgtx)
+		call := m.Stop()
+		if d.Size.X == 0 {
+			continue
+		}
+		if x > 0 && x+d.Size.X > maxW {
+			flush()
+			x, y = 0, y+gy
+		}
+		line = append(line, placed{call: call, size: d.Size, x: x})
+		width = max(width, x+d.Size.X)
+		x += d.Size.X + gx
+	}
+	flush()
+	return layout.Dimensions{Size: image.Pt(width, y)}
+}

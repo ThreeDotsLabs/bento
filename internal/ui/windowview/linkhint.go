@@ -44,6 +44,9 @@ const (
 
 func linkKeys() (cmd, alt string) {
 	if keymap.Shortcut() == key.ModCommand {
+		if keymap.KeyWords() {
+			return "Cmd", "Opt+Cmd"
+		}
 		return "⌘", "⌥⌘"
 	}
 	return "Ctrl", "Ctrl+Alt"
@@ -66,6 +69,9 @@ func modifierKey(n key.Name) bool {
 
 func (v *TermPane) linkWays(u *WindowView, st *TermTag) []linkWay {
 	cmd, alt := linkKeys()
+	if st.Hover.Kind == term.LinkImage {
+		return []linkWay{{keys: cmd, name: "Editor"}, {keys: alt, app: st.hoverImage.Path, none: hintDefaultApp}}
+	}
 	if st.Hover.Kind == term.LinkPath {
 		return pathWays(u, st.hoverFound, cmd, alt)
 	}
@@ -178,6 +184,9 @@ func (v *TermPane) drawLinkHint(u *WindowView, gtx layout.Context, st *TermTag, 
 		cgtx := gtx
 		cgtx.Constraints = layout.Constraints{Max: image.Pt(1<<20, size.Y)}
 		dims = kit.LabelBox(cgtx, "term:link-hint", func(gtx layout.Context) layout.Dimensions {
+			if st.Hover.Kind == term.LinkImage {
+				return v.imageCard(u, gtx, st, ways[:n], lit, size)
+			}
 			return v.linkHintChip(u, gtx, ways[:n], lit)
 		})
 		call = m.Stop()
@@ -200,20 +209,24 @@ func (v *TermPane) drawLinkHint(u *WindowView, gtx layout.Context, st *TermTag, 
 func (v *TermPane) linkHintChip(u *WindowView, gtx layout.Context, ways []linkWay, lit int) layout.Dimensions {
 	return u.Surface(gtx, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Left: 7, Right: 7, Top: 2, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 2*len(ways))
-			for i, w := range ways {
-				if i > 0 {
-					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: 6, Right: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "·").Layout)
-					}))
-				}
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return v.linkHintHalf(u, gtx, w, lit, i)
-				}))
-			}
-			return layout.Flex{Alignment: layout.Baseline}.Layout(gtx, children...)
+			return v.linkHintWays(u, gtx, ways, lit)
 		})
 	})
+}
+
+func (v *TermPane) linkHintWays(u *WindowView, gtx layout.Context, ways []linkWay, lit int) layout.Dimensions {
+	children := make([]layout.FlexChild, 0, 2*len(ways))
+	for i, w := range ways {
+		if i > 0 {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 6, Right: 6}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "·").Layout)
+			}))
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return v.linkHintHalf(u, gtx, w, lit, i)
+		}))
+	}
+	return layout.Flex{Alignment: layout.Baseline}.Layout(gtx, children...)
 }
 
 func (v *TermPane) linkHintHalf(u *WindowView, gtx layout.Context, w linkWay, lit, i int) layout.Dimensions {
@@ -247,8 +260,7 @@ func linkHintKeycap(u *WindowView, keys layout.Widget) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
-				r := image.Rectangle{Max: gtx.Constraints.Min}
-				u.Strokes.Rrect(gtx, r, gtx.Dp(3), 1, theme.BorderLight)
+				kit.KeyFace(gtx, gtx.Constraints.Min)
 				return layout.Dimensions{Size: gtx.Constraints.Min}
 			},
 			func(gtx layout.Context) layout.Dimensions {

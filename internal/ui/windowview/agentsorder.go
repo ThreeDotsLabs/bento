@@ -94,6 +94,9 @@ func (m *agentOrderMemo) same(s *core.State) bool {
 }
 
 func HeldOrder(held, fresh []core.ID) []core.ID {
+	if slices.Equal(held, fresh) {
+		return fresh
+	}
 	out := make([]core.ID, 0, len(fresh))
 	for _, id := range fresh {
 		if !slices.Contains(held, id) {
@@ -109,10 +112,6 @@ func HeldOrder(held, fresh []core.ID) []core.ID {
 }
 
 func AgentRowsFor(s *core.State, order []core.ID, grouped bool) []agentRow {
-	byID := make(map[core.ID]*core.Agent, len(s.Agents))
-	for i := range s.Agents {
-		byID[s.Agents[i].ID] = &s.Agents[i]
-	}
 	spaceOf := func(id core.ID) *core.Space {
 		for i := range s.Spaces {
 			if s.Spaces[i].ID == id {
@@ -124,35 +123,54 @@ func AgentRowsFor(s *core.State, order []core.ID, grouped bool) []agentRow {
 	row := func(ag *core.Agent) agentRow {
 		sp := spaceOf(ag.SpaceID)
 		branch := ""
-		for i := range sp.Worktrees {
-			if sp.Worktrees[i].ID == ag.WorktreeID {
-				branch = uiview.AgentBranch(sp.Worktrees[i])
-			}
+		if wsp, wt := s.WorktreeRef(ag.WorktreeID); wt != nil && wsp == sp {
+			branch = wt.DisplayName()
 		}
 		return agentRow{Agent: ag, Space: sp, branch: branch}
 	}
 	rows := make([]agentRow, 0, len(order)+len(s.Spaces))
 	if !grouped {
 		for _, id := range order {
-			if ag, ok := byID[id]; ok {
+			if ag := s.AgentRef(id); ag != nil {
 				rows = append(rows, row(ag))
 			}
 		}
 		return rows
 	}
+	at := make([]int32, len(s.Spaces)+1)
+	spaceIdx := func(id core.ID) int {
+		for i := range s.Spaces {
+			if s.Spaces[i].ID == id {
+				return i
+			}
+		}
+		return -1
+	}
+	agents := make([]*core.Agent, 0, len(order))
+	where := make([]int32, 0, len(order))
+	for _, id := range order {
+		ag := s.AgentRef(id)
+		if ag == nil {
+			continue
+		}
+		i := spaceIdx(ag.SpaceID)
+		if i < 0 {
+			continue
+		}
+		agents = append(agents, ag)
+		where = append(where, int32(i))
+		at[i+1]++
+	}
 	for i := range s.Spaces {
 		sp := &s.Spaces[i]
-		header := false
-		for _, id := range order {
-			ag, ok := byID[id]
-			if !ok || ag.SpaceID != sp.ID {
-				continue
+		if at[i+1] == 0 {
+			continue
+		}
+		rows = append(rows, agentRow{Header: sp.Name, Space: sp})
+		for k, ag := range agents {
+			if int(where[k]) == i {
+				rows = append(rows, row(ag))
 			}
-			if !header {
-				rows = append(rows, agentRow{Header: sp.Name, Space: sp})
-				header = true
-			}
-			rows = append(rows, row(ag))
 		}
 	}
 	return rows
@@ -219,7 +237,7 @@ func AgeTip(ag core.Agent, now time.Time) string {
 	}
 	switch {
 	case ag.Status == core.Interrupted:
-		return "Interrupted by the restart " + at + " · " + ag.InterruptedWhy()
+		return "Interrupted" + ag.InterruptedBy() + " " + at + " · " + ag.InterruptedWhy()
 	case ag.Status == core.Working && ag.TurnPrompted:
 		return "Prompt sent " + ClockTime(ag.TurnAt, now) + " · working"
 	case ag.Status == core.Working && !ag.TurnAt.IsZero():
@@ -263,8 +281,13 @@ func (v *AgentsView) updateOrder(u *WindowView, gtx layout.Context) {
 	}
 }
 
+func (v *AgentsView) KeyUsed(now time.Time) {
+	v.holdUntil = now.Add(agentsHoldRelease)
+	v.keyAt = now
+}
+
 func (v *AgentsView) using(u *WindowView) bool {
-	if v.hover.Inside || v.sortMenu.Area.Active() || u.FocusArea() == uiview.AreaAgents {
+	if v.hover.Inside || v.sortMenu.Area.Active() || (u.FocusArea() == uiview.AreaAgents && u.AgentsFilter().Open) {
 		return true
 	}
 	for _, ag := range u.State().Agents {

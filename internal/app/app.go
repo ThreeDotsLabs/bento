@@ -1,12 +1,16 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"maps"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +23,10 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
+	"github.com/ThreeDotsLabs/bento/internal/git"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
+	"github.com/ThreeDotsLabs/bento/internal/secureinput"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
@@ -29,9 +36,12 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/blocks"
 	"github.com/ThreeDotsLabs/bento/internal/concierge"
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keytally"
 	"github.com/ThreeDotsLabs/bento/internal/localcmd"
 	"github.com/ThreeDotsLabs/bento/internal/notify"
 	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/spaceconfig"
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/store"
@@ -46,21 +56,52 @@ const SaveShare = 50
 
 const SaveMaxWait = 5 * time.Second
 
+const StatusSaveWait = 30 * time.Second
+
 const ResumeGrace = 10 * time.Second
 
 type TerminalStarter func(opts term.Options) (*term.Session, error)
 
 type App struct {
-	foreground  func(pane core.ID) (argv []string, pid int, ok bool)
-	secretsOnce sync.Once
-	secretStore secretStore
-	actor       analytics.Actor
-	startsAsked startsAsked
-	movesAsked  map[core.ID]analytics.Actor
-	loopSeq     uint64
-	State       *core.State
-	closing     context.Context
-	closeDone   context.CancelFunc
+	remEnvFiles       *remEnvFiles
+	watchWakes        remEnvWakes
+	speeds            linkSpeeds
+	moveFacts         map[moveFactsKey]*moveFactsRead
+	leftDrops         map[core.ID][]func()
+	madeBeside        map[string]string
+	alongEnds         map[core.ID]alongEnd
+	alongBehind       map[core.ID][]core.ContinueDidntRun
+	cancelsCounted    map[core.ID]bool
+	cutsCounted       map[core.ID]bool
+	forwarding        map[core.ID]chan struct{}
+	stallForward      chan struct{}
+	beforeAsideRename func()
+	beforeAsideLeave  func()
+	afterKept         func()
+	lookMu            sync.Mutex
+	lookFails         map[string]bool
+	holdPanics        map[string]bool
+	holdsSeen         func(core.Command)
+	linkDownSet       map[core.ID]bool
+	moveLinkWaits     map[core.ID]moveLinkWait
+	emptyMoves        map[core.ID]*emptyMove
+	sawRemoval        func(core.WorktreeRemoveRequested)
+	sawCommand        func(core.Command)
+	helperRun         helperRun
+	saidByBento       sync.Map
+	sizes             termSizes
+	cutChecked        time.Time
+	pastes            pasteJobs
+	foreground        func(pane core.ID) (argv []string, pid int, ok bool)
+	secretsOnce       sync.Once
+	secretStore       secretStore
+	actor             analytics.Actor
+	startsAsked       startsAsked
+	movesAsked        map[core.ID]analytics.Actor
+	loopSeq           uint64
+	State             *core.State
+	closing           context.Context
+	closeDone         context.CancelFunc
 
 	cardSecrets    cardSecrets
 	Clock          func() time.Time
@@ -74,13 +115,19 @@ type App struct {
 	store store.Store
 	hooks *agent.Receiver
 
-	OnOutput            func()
-	codexStarts         map[core.ID]*codexStart
+	OnOutput    func()
+	codexStarts map[core.ID]*codexStart
+
+	AgentsNext func()
+
 	carrying            map[core.ID]int
 	carries             int
 	boot                bootQueue
+	engines             enginesState
 	sleep               sleepState
+	holdsAt             time.Time
 	starts              map[core.ID]*startTrack
+	launchers           launcherState
 	Perf                *perf.Sampler
 	PerfVisible         bool
 	perf                perfState
@@ -89,10 +136,12 @@ type App struct {
 	verdicts            *localcmd.VerdictReader
 	Notify              *notify.Notifier
 	windowFocused       bool
+	keyUses             func() keytally.Tally
 	noticesDrawn        map[core.ID]time.Time
 	accountNoticesDrawn map[core.ID]string
 	toastFailedSaid     bool
 	soundAt             time.Time
+	toasts              toasts
 	dockShown           int
 	dockSaid            bool
 	OverviewHandsAt     time.Time
@@ -100,11 +149,12 @@ type App struct {
 	shellInteg          atomic.Bool
 	shellOutputs        map[core.ID][]shellOutput
 	outputsSwept        time.Time
+	stillRead           time.Time
 	Background          func(func())
-	usage               usagePoll
+	SecureInput         secureinput.System
+	secure              secureOwner
 	usageRec            usageRecording
 	outside             outsideReading
-	accountUsage        accountPolls
 	remote              remoteImages
 	changes             changesCache
 	compose             composeCache
@@ -112,6 +162,7 @@ type App struct {
 	agents              agentsFound
 	models              map[core.AgentKind]*modelDefault
 	opencodeModels      map[string]*opencodeModelList
+	opencodeCreds       opencodeCreds
 	macCfg              macConfigRead
 	reverts             reverts
 	commitRuns          map[core.ID]*commitRun
@@ -119,6 +170,7 @@ type App struct {
 	heads               editorHeads
 	blames              editorBlames
 	pulls               pullsCache
+	feedback            feedbackRT
 	gitlabForges        atomic.Pointer[forge.Providers]
 	glabHosts           []string
 	renewMu             sync.Mutex
@@ -140,15 +192,19 @@ type App struct {
 	creations           creations
 	moves               moves
 	fresh               freshCache
+	landWaits           []landWait
 	uncommitted         dirtyCache
 	repos               repoCache
 	remotes             remoteReads
 	texts               textCache
 	editor              editorFiles
+	prLines             map[prLinesKey]prLinesKept
+	languages           spaceLanguages
 	wtWatch             worktreeWatch
 	searches            searches
 	lang                langServers
 	images              imageCache
+	tokens              map[core.ID]*tokenImages
 	diagrams            diagramCache
 	DiagramBudget       int
 	look                terminalLook
@@ -156,24 +212,31 @@ type App struct {
 	busy                busySet
 	rankGen             int
 
-	ConciergeShown bool
-	Unsaved        func(wt core.ID) []string
-	Updates        BentoUpdates
-	RestartBento   func()
-	RestartUpdated func()
-	updatesDone    []doneUpdate
-	bentoRestart   *pendingRestart
-	updateReady    bool
-	updateErr      string
-	ApprovalWait   time.Duration
-	AwayAfter      time.Duration
-	conc           conciergeRuntime
-	mcpx           mcpRuntime
-	mcpv           mcpViews
-	cmdv           commandViews
-	ghChecks       map[core.ID]*githubChecks
+	ConciergeShown  bool
+	Unsaved         func(wt core.ID) []string
+	Updates         BentoUpdates
+	RestartBento    func()
+	RestartUpdated  func()
+	ReadyMacVersion func() (core.MacVersionSaid, error)
+	AppVersion      string
+	resumesAsked    map[core.ID]time.Time
+	updatesDone     []doneUpdate
+	bentoRestart    *pendingRestart
+	updateReady     bool
+	updateErr       string
+	ApprovalWait    time.Duration
+	AwayAfter       time.Duration
+	conc            conciergeRuntime
+	mcpx            mcpRuntime
+	mcpv            mcpViews
+	ownApps         ownAppCache
+	cmdv            commandViews
+	ghChecks        map[core.ID]*githubChecks
+	toType          map[core.ID]heldCommand
 
 	sbx          sandboxRuntime
+	back         settingsBackRuntime
+	signIns      signInStarts
 	catalogue    catalogueRuntime
 	keys         keys
 	said         apiSaid
@@ -181,61 +244,84 @@ type App struct {
 	holds        holdGates
 	accts        accountsUI
 
-	sessions        map[core.ID]*session
-	carriedIn       map[core.ID]json.RawMessage
-	blocksAt        time.Time
-	turnNotes       turnNotes
-	mainGit         mainGits
-	PathReads       func(read func())
-	pathFacts       pathFacts
-	openers         openers
-	linkIndexes     map[core.ID]linkIndexAt
-	parked          map[core.ID]*session
-	configMu        sync.Mutex
-	configOverrides map[string]spaceconfig.Agent
-	goodConfigs     map[string]lastGood
-	goodKept        map[string]string
-	staleSaid       map[core.ID]string
-	spaceSettings   spaceSettingsCache
-	changeBy        *changeBy
-	pickChecks      map[core.ID]int
-	rowReads        map[core.ID]bool
-	folderChecks    map[core.ID]int
-	rowStops        map[core.ID]context.CancelFunc
-	pullTabs        map[core.ID]bool
-	afterDelivery   map[core.ID]func()
-	spaceClones     map[string]*spaceClone
-	noLend          map[core.ID]bool
-	continues       map[core.ID]*continueRun
-	forksSeen       map[core.ID]forkSeen
-	committing      map[core.ID]time.Time
-	spaceFiles      map[core.ID]string
-	localChecked    map[core.ID]bool
-	defaults        defaultBranches
-	deciding        atomic.Int32
-	lastCommits     lastCommits
-	scriptWaits     map[core.ID][]func(now time.Time, run bool)
-	ranOnce         map[string]bool
-	heldOnce        map[core.ID]string
-	tasks           map[core.ID]func(now time.Time, code int)
-	signIn          *sheetRun
-	signInGen       uint64
-	signInRetrying  bool
-	claudeAuth      claudeAuthLook
-	pluginReady     atomic.Bool
-	signInLooks     map[core.ID]*signInLook
-	addDrafts       map[core.ID]addDraft
+	sessions          sessionTable
+	carriedIn         map[core.ID]json.RawMessage
+	blocksAt          time.Time
+	turnNotes         turnNotes
+	rewakes           rewakes
+	PathReads         func(read func())
+	pathFacts         pathFacts
+	openers           openers
+	linkIndexes       map[core.ID]linkIndexAt
+	parked            map[core.ID]*session
+	configMu          sync.Mutex
+	configOverrides   map[string]spaceconfig.Agent
+	goodConfigs       map[string]lastGood
+	goodKept          map[string]string
+	staleSaid         map[core.ID]string
+	ownOpenSaid       map[core.ID]bool
+	mainCutSaid       map[core.ID]bool
+	spaceSettings     spaceSettingsCache
+	changeBy          *changeBy
+	pickChecks        map[core.ID]int
+	rowReads          map[core.ID]bool
+	folderChecks      map[core.ID]int
+	rowStops          map[core.ID]context.CancelFunc
+	pullTabs          map[core.ID]bool
+	pullStarts        map[core.ID]pullStart
+	mainActed         map[string]int
+	stackProbes       stackProbes
+	lookBeforeUpdate  func(ctx context.Context, r git.Repo, ref string, how git.MergeHow) error
+	afterDelivery     map[core.ID]func()
+	spaceClones       map[string]*spaceClone
+	noLend            map[core.ID]bool
+	continues         map[core.ID]*continueRun
+	forksSeen         map[core.ID]forkSeen
+	remEnvForkFiles   map[core.ID]string
+	carryCopying      map[core.ID]bool
+	stopGen           map[core.ID]int
+	stoppedForMove    map[core.ID]*stoppedMove
+	stopCut           map[core.ID]string
+	startEnds         map[core.ID]<-chan struct{}
+	stoppedOverPosted bool
+	moveEscs          map[core.ID]*moveEsc
+	moveBases         map[core.ID]convBase
+	ending            []chan struct{}
+	committing        map[core.ID]time.Time
+	spaceFiles        map[core.ID]string
+	localChecked      map[core.ID]bool
+	defaults          defaultBranches
+	deciding          atomic.Int32
+	lastCommits       lastCommits
+	scriptWaits       map[core.ID][]func(now time.Time, run bool)
+	ranOnce           map[string]bool
+	askingAgain       bool
+	heldOnce          map[core.ID]string
+	tasks             map[core.ID]func(now time.Time, code int)
+	signIn            *sheetRun
+	signInGen         uint64
+	signInRetrying    bool
+	signInLooks       map[core.ID]*signInLook
+	addDrafts         map[core.ID]addDraft
 
-	dirtySince time.Time
-	dirty      bool
-	savedAt    time.Time
-	saveCost   time.Duration
-	suggest    suggestState
-	Log        []core.Event
+	dirtySince   time.Time
+	dirty        bool
+	dirtyStatus  bool
+	savedAt      time.Time
+	saveCost     time.Duration
+	pacedWaits   []chan func() error
+	pacedDue     bool
+	savesStopped bool
+	unsaved      error
+	suggest      suggestState
+	Log          []core.Event
 }
 
 type session struct {
+	front                          func() (argv []string, pid int, ok bool)
+	there                          func() (dir string, ok bool)
 	term                           *term.Session
+	password                       passwordWatch
 	run                            agents.Session
 	agent                          bool
 	ending                         bool
@@ -243,24 +329,41 @@ type session struct {
 	started                        time.Time
 	gitCommon                      string
 	codex                          agent.CodexController
+	stops                          atomic.Pointer[interruptingTerminal]
 	codexRun                       *codexStart
 	codexSending                   bool
-	typingImages                   bool
+	exporting                      bool
+	control                        io.Closer
+	typing                         bool
+	typedResult                    atomic.Pointer[func()]
+	remEnvTyping                   core.ID
+	remEnvCodex                    bool
 	imagesUnsure                   *unsureImages
+	unconfirmed                    *unconfirmedPrompt
 	codexFailed                    core.ID
 	codexProblem                   bool
 	codexShellProblem              bool
 	badThread                      string
+	endedStart                     core.AgentStart
 	exited                         bool
 	fallback                       bool
 	shared                         []string
 	titled                         bool
+	startAskNext                   time.Time
+	startAskOut                    uint64
+	startAskRead                   bool
+	startAskedMCP                  bool
 	termTitle                      string
 	blocks                         *blocks.Scanner
 	shellCodex                     bool
 	typedOpencode                  *typedOpencodeRun
+	opencodeSignIns                bool
+	typedPlace                     typedPlace
 	foreground                     string
 	armed                          bool
+	frontAgent                     core.AgentKind
+	toldFront                      string
+	frontTold                      bool
 	running, runArmed, runPiped    bool
 	runArgv                        []string
 	runSince                       time.Time
@@ -272,43 +375,26 @@ type session struct {
 	quietSince                     time.Time
 	shellsDue                      time.Time
 	shellsBusy                     bool
-	subagents                      map[string]time.Time
+	subagents                      map[string]runningSubagent
 	asked                          string
+	calls                          map[string]agentCall
+	joined                         joinedConv
 	parkedNews                     *agent.Event
 	keyAt, outAt, cmdAt, lastEndAt time.Time
 	outSeen                        uint64
+	stillOut                       uint64
+	stillOutAt, stillShown         time.Time
 	cmdOpen, waiting, waitRead     bool
 	stopping                       bool
 	lost                           *lostEnd
 	typed                          *typedWatch
 	typedAt                        time.Time
 	fg                             *typedWatch
+	keptCmd                        *core.RunningCmd
+	keptEnd                        *term.CommandEvent
 }
 
 const LogLimit = 1000
-
-const (
-	UsagePoll     = 5 * time.Minute
-	UsageRetry    = 5 * time.Minute
-	UsageRetryMax = 20 * time.Minute
-	UsageTimeout  = 30 * time.Second
-)
-
-var UsageAfterStop = 30 * time.Second
-
-type usagePoll struct {
-	next     time.Time
-	inflight bool
-	failures int
-
-	mu      sync.Mutex
-	results []usageResult
-}
-
-type usageResult struct {
-	snap core.UsageSnapshot
-	err  error
-}
 
 func New(st store.Store, hooks *agent.Receiver, w World) (*App, error) {
 	state, err := st.Load()
@@ -320,6 +406,11 @@ func New(st store.Store, hooks *agent.Receiver, w World) (*App, error) {
 
 func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) *App {
 	state.Upgrade()
+	cut := make([]core.NewWorktree, 0, len(state.FirstTabs))
+	for _, key := range slices.Sorted(maps.Keys(state.FirstTabs)) {
+		cut = append(cut, state.FirstTabs[key])
+	}
+	back := state.ReturnFirstTasks()
 	if w.Git == nil {
 		panic("app.NewFrom: the world has no Git")
 	}
@@ -346,9 +437,14 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 			return start(o)
 		}
 	}
-	a := &App{State: state, World: w, store: st, hooks: hooks, sessions: map[core.ID]*session{}, parked: map[core.ID]*session{}, configOverrides: map[string]spaceconfig.Agent{}, goodConfigs: map[string]lastGood{}, staleSaid: map[core.ID]string{}, spaceFiles: map[core.ID]string{}, localChecked: map[core.ID]bool{}, scriptWaits: map[core.ID][]func(time.Time, bool){}, ranOnce: map[string]bool{}, heldOnce: map[core.ID]string{}, tasks: map[core.ID]func(time.Time, int){}, Notify: notify.New(), windowFocused: true, changes: changesCache{results: make(chan func(), 256)}}
+	a := &App{State: state, World: w, store: st, hooks: hooks, parked: map[core.ID]*session{}, configOverrides: map[string]spaceconfig.Agent{}, goodConfigs: map[string]lastGood{}, staleSaid: map[core.ID]string{}, spaceFiles: map[core.ID]string{}, localChecked: map[core.ID]bool{}, scriptWaits: map[core.ID][]func(time.Time, bool){}, ranOnce: map[string]bool{}, heldOnce: map[core.ID]string{}, tasks: map[core.ID]func(time.Time, int){}, Notify: notify.New(), windowFocused: true, changes: changesCache{results: make(chan func(), 256)}}
+	a.creations.back, a.creations.cut = back, cut
 	a.closing, a.closeDone = context.WithCancel(context.Background())
-	a.Worktrees = worktree.Tool{Git: a.gitRepo, Files: w.Files}
+	a.remEnvFiles = newRemEnvFiles(w.Files, func() remenv.Link { return a.RemEnvs.Link })
+	a.remEnvFiles.dir.set(state.Settings.RemEnvs)
+	a.remEnvFiles.askedGit = func(remEnv core.ID) { a.post(func() { a.sayGitHooksLeftOut(remEnv) }) }
+	a.World.Files = a.remEnvFiles
+	a.Worktrees = worktree.Tool{Git: a.gitRepo, Files: a.World.Files, Swept: a.logSweep, Held: a.removals.held.has}
 	a.Notify.Describe = a.describeNotification
 	a.Notify.Log = w.NotifyLog
 	if hooks != nil {
@@ -357,9 +453,7 @@ func NewFrom(st store.Store, state *core.State, hooks *agent.Receiver, w World) 
 		hooks.SetAnthropic(a.gatewayProxy)
 		hooks.SetResponses(a.responsesProxy)
 		hooks.SetConnect(a.agentConnect)
-		hooks.SetLoginTyped(a.loginTyped)
 	}
-	a.writePlugin()
 	a.setupMCP()
 	a.syncMCPSettings()
 	return a
@@ -375,7 +469,9 @@ func (a *App) SetWindowFocused(now time.Time, focused bool) {
 	}
 	a.Notify.Log.Record(notify.Entry{At: now, Event: "focus", Focused: focused, Active: a.activePlace()})
 	a.apply(now, core.SetWindowFocused{Focused: focused})
+	a.tickSecureInput(now)
 	if focused {
+		a.toastsInFront(now)
 		a.lookAgainForConcierge(now)
 		a.checkWorktreeStamps(now)
 		a.refreshLoadedChanges()
@@ -476,17 +572,29 @@ func toastName(name string) string {
 }
 
 const (
-	SpanWorktrees = "Worktrees"
-	SpanAgents    = "Agents"
+	SpanWorktrees    = "Worktrees"
+	SpanAgents       = "Agents"
+	SpanBeforeAgents = "Before the agents"
 )
 
-func (a *App) Start(ctx context.Context, now time.Time) {
-	a.publishForges()
-	a.readGlabHosts()
-	a.applyConnectionReuse()
+func (a *App) noteThisMac() {
 	if home, err := a.Files.UserHomeDir(); err == nil {
 		a.State.MacHome = home
 	}
+	a.State.LocalOS = cmp.Or(a.LocalOS, runtime.GOOS)
+}
+
+func (a *App) Start(ctx context.Context, now time.Time) {
+	a.warmOwnApps()
+	a.noteHelperBeta()
+	a.findKept()
+	a.noteKeptAtStart()
+	a.restoreKept()
+	a.renewalGate()
+	a.publishForges()
+	a.readGlabHosts()
+	a.applyConnectionReuse()
+	a.noteThisMac()
 	tracer := telemetry.Tracer(ctx, "bento/app")
 	wctx, span := tracer.Start(ctx, SpanWorktrees, trace.WithAttributes(attribute.Int("spaces", len(a.State.Spaces))))
 	for _, sp := range a.State.Spaces {
@@ -512,11 +620,11 @@ func (a *App) Start(ctx context.Context, now time.Time) {
 }
 
 func (a *App) afterWorktrees(now time.Time) {
+	a.closeHistory()
 	a.installShellIntegration()
 	a.migrateAgentCommands(now)
 	a.migrateMCPRules()
 	a.fileSpaces(now)
-	a.migrateAccounts(now)
 	a.apply(now, core.SayAgentsAskDefault{At: now})
 	a.apply(now, core.RecordNewSpaceAgentMigrated{At: now})
 	a.sayOldHooks()
@@ -524,12 +632,23 @@ func (a *App) afterWorktrees(now time.Time) {
 	a.apply(now, core.ResumeNav{})
 	a.checkAllPlacedFiles()
 	a.sweepSandboxes()
+	a.adoptKeptServices(now)
 	a.closeLeftSignIns(now)
+	a.lookAtRemovals()
+	a.sayCutHooks()
+	a.sayServerAsksCut()
 	a.sweepKept()
 	a.cardsAnnouncedBefore()
+	a.sweepMoveLeftovers()
+	a.finishSetAsides()
 	a.apply(now, core.AgentsRestarted{})
 	a.rebuildHoldGates()
 	a.apply(now, core.ShellsRestarted{})
+	a.apply(now, core.RollLagging{})
+	if v, ok := a.State.RollingAt(""); ok && v.Major() {
+		a.apply(now, core.RestartLaggingNow{})
+	}
+	a.afterRestart(now)
 }
 
 func (a *App) resumeAgents(now time.Time, resume func(paneID core.ID, detail string)) int {
@@ -573,6 +692,9 @@ func (a *App) importWorktrees(now time.Time, spaceID core.ID, selectBranch strin
 	if err != nil {
 		return
 	}
+	if places := a.placesOf(sp); len(places) > 0 {
+		a.noteListed(spaceID, places[:1])
+	}
 	a.reconcileWorktrees(now, spaceID, list, selectBranch)
 }
 
@@ -589,29 +711,44 @@ func (a *App) refreshWorktrees(spaceID core.ID) {
 	if !ok || sp.Path == "" {
 		return
 	}
-	dir := expandHome(a.Files, sp.Path)
-	tool := a.Worktrees
-	finish := a.startBusy(core.RefreshWorktrees{SpaceID: spaceID})
-	a.background(func() {
-		list, err := tool.List(dir)
-		found := make([]core.WorktreeInfo, 0, len(list))
-		for _, w := range list {
-			found = append(found, core.WorktreeInfo{Branch: w.Branch, Path: w.Path, Main: w.Main})
+	var places []listPlace
+	for _, p := range a.placesOf(sp) {
+		if reached(a.Files, p.checkouts[0]) {
+			places = append(places, p)
 		}
-		a.post(func() {
-			finish(err != nil)
-			sp, ok := a.State.Space(spaceID)
-			if !ok {
-				return
-			}
-			now := a.now()
-			if err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Could not refresh the worktrees of " + sp.Name, Body: err.Error()}})
-				return
-			}
-			a.apply(now, core.ImportWorktrees{SpaceID: spaceID, Found: found, By: core.ImportByHand})
+	}
+	finish := a.startBusy(core.RefreshWorktrees{SpaceID: spaceID})
+	left, failed := len(places), false
+	for _, p := range places {
+		a.background(func() {
+			got := a.listSpace([]listPlace{p})
+			a.post(func() {
+				left--
+				failed = failed || got.err != nil
+				if left == 0 {
+					finish(failed)
+				}
+				sp, ok := a.State.Space(spaceID)
+				if !ok {
+					return
+				}
+				now := a.now()
+				if got.err != nil {
+					n := core.Notice{}
+					gitFailed(&n, "Could not refresh the worktrees of "+sp.Name, "", got.err)
+					a.apply(now, core.AddNotice{Notice: n})
+					return
+				}
+				a.noteListed(spaceID, got.places)
+				if len(got.found) > 0 || len(got.listed) > 0 {
+					a.apply(now, core.ImportWorktrees{SpaceID: spaceID, Found: got.found, Listed: got.listed, By: core.ImportByHand})
+				}
+			})
 		})
-	})
+	}
+	if left == 0 {
+		finish(false)
+	}
 }
 
 func (a *App) openCreatedWorktree(spaceID core.ID, branch string, done func()) {
@@ -717,27 +854,14 @@ func (a *App) startTask(now time.Time, paneID core.ID) {
 }
 
 func (a *App) startCommand(now time.Time, paneID core.ID) {
-	if a.StartTerminal == nil {
-		return
-	}
 	_, wt, p, ok := a.State.Pane(paneID)
 	if !ok {
 		return
 	}
-	shell := a.Shell
-	if shell == "" {
-		shell = a.Files.Getenv("SHELL")
-	}
-	if shell == "" {
-		shell = "/bin/sh"
-	}
 	env := append(gitcmd.UserEnv(), core.NoTrackEnv(a.State.Settings.AskNotToTrack)...)
-	env = append(env, a.ExtraEnv...)
-	s, err := a.StartTerminal(term.Options{Command: shell, Args: []string{"-lc", p.Command}, Dir: dirOrHome(a.Files, wt.Path), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput})
-	if err != nil {
-		return
+	if s := a.startCommandIn(paneID, expandHome(a.Files, wt.Path), p.Command, env); s != nil {
+		a.sessions.get(paneID).started = now
 	}
-	a.sessions[paneID] = &session{term: s, started: now}
 }
 
 func (a *App) Terminal(paneID core.ID) agents.Terminal {
@@ -745,16 +869,32 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		return a.conciergeTerminal()
 	}
 	a.sawPane(paneID)
-	if s, ok := a.sessions[paneID]; ok {
+	if s, ok := a.sessions.lookup(paneID); ok {
 		return s.terminal()
 	}
 	if st, ok := a.still(paneID); ok {
 		return st
 	}
+	_, wt, p, ok := a.State.Pane(paneID)
+	if !ok {
+		if wp, in := a.anyPane(paneID); in && a.State.InTerminalWindow(paneID) {
+			return a.terminalWindowShell(paneID, wp)
+		}
+	}
+	if ok && p.Kind == core.PaneShell && wt.RemEnv != "" {
+		if a.remEnvsState().shellStopped[paneID] {
+			return nil
+		}
+		s := a.startRemEnvShell(paneID, wt, p)
+		if s == nil {
+			return nil
+		}
+		a.sessions.put(paneID, &session{term: s, started: a.now(), front: a.remEnvShellFront(paneID), there: a.remEnvShellCwd(paneID, wt.RemEnv, p.InSandbox)})
+		return s
+	}
 	if a.StartTerminal == nil {
 		return nil
 	}
-	_, wt, p, ok := a.State.Pane(paneID)
 	if ok && p.Kind == core.PaneLogs {
 		if s := a.startLogs(paneID, wt, p); s != nil {
 			return s
@@ -765,53 +905,83 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 		return nil
 	}
 	if p.InSandbox {
+		if p.HelperTerm != "" && a.Helper != nil {
+			if s := a.reattachKeptShell(a.now(), paneID, p); s != nil {
+				return s
+			}
+			return nil
+		}
 		if !a.sbx.starting[paneID] {
 			if a.sbx.starting == nil {
 				a.sbx.starting = map[core.ID]bool{}
 			}
 			a.sbx.starting[paneID] = true
-			a.startSandboxed(a.now(), paneID, sandbox.KindShell, false)
+			a.startSandboxedShell(paneID)
 		}
 		return nil
 	}
 	noTrack := a.State.Settings.AskNotToTrack
 	env := append([]string{"BENTO_PANE_ID=" + string(paneID)}, core.NoTrackEnv(noTrack)...)
 	env = append(env, a.ExtraEnv...)
+	if p.HelperTerm != "" && a.Helper != nil && a.helperRun.silent.Load() {
+		return nil
+	}
+	inHelper := a.keepsRunning() && !a.helperRun.silent.Load() && a.helperTakes(sandbox.KindShell, "", "", false, core.Sandbox{}) || a.Helper != nil && p.HelperTerm != ""
+	var kept []byte
+	rebase := ""
 	if a.hooks != nil {
-		url := a.hooks.Register(paneID)
+		url := ""
+		if inHelper {
+			tok, had := a.hooks.TokensOf(paneID)
+			if !had || p.HelperTerm == "" {
+				tok = a.hooks.Issue(paneID, a.typedTools(core.Sandbox{}))
+			}
+			kept = a.keptRecord(paneID, tok)
+			url, rebase = tok.HookURL(a.hooks.Base()), a.hooks.Base()
+		} else {
+			url = a.hooks.Register(paneID)
+		}
 		l := agent.Launch{Files: a.Files, HookURL: url, UserSettings: a.UserSettings, NoTrack: noTrack}
 		env = append(env, "BENTO_HOOK_URL="+url, "BENTO_CLAUDE_SETTINGS="+l.Settings(), "BENTO_CODEX_ARGS="+l.CodexArgs())
 		env = append(env, a.typedEnv(a.ShellIntegrationDir, a.TypedHelper)...)
 	}
-	opts := term.Options{Dir: shellStartDir(a.Files, wt.Path, p), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput, Preload: a.loadHistory(paneID)}
+	cols, rows := a.startSize(paneID)
+	opts := term.Options{Dir: shellStartDir(a.Files, wt.Path, p), Cols: cols, Rows: rows, Env: env, OnOutput: a.OnOutput, Preload: a.loadHistory(paneID)}
 	if st, ok := a.shellIntegration(); ok {
 		opts.Command, opts.Args = a.shellPath(), st.Args
 		opts.Env = append(opts.Env, st.Env...)
+	}
+	if inHelper {
+		if opts.Environ == nil {
+			opts.Environ = a.Files.Environ()
+		}
+		s := a.startHelperShell(paneID, p, opts, kept, rebase)
+		if s == nil {
+			return nil
+		}
+		if p.HelperTerm == "" {
+			a.noteStartedLater(paneID)
+		}
+		sess := &session{term: s, started: a.now()}
+		if p.HelperTerm != "" && p.KeptCmd != nil {
+			kept := *p.KeptCmd
+			sess.keptCmd = &kept
+		}
+		a.sessions.put(paneID, sess)
+		return s
 	}
 	s, err := a.StartTerminal(opts)
 	if err != nil {
 		return nil
 	}
-	a.sessions[paneID] = &session{term: s, started: a.now()}
+	a.noteStartedLater(paneID)
+	a.sessions.put(paneID, &session{term: s, started: a.now()})
 	return s
 }
 
 func (a *App) startLogs(paneID core.ID, wt core.Worktree, p core.Pane) *term.Session {
-	shell := a.Shell
-	if shell == "" {
-		shell = a.Files.Getenv("SHELL")
-	}
-	if shell == "" {
-		shell = "/bin/sh"
-	}
 	root := expandHome(a.Files, wt.Path)
-	env := append(core.NoTrackEnv(a.State.Settings.AskNotToTrack), a.ExtraEnv...)
-	s, err := a.StartTerminal(term.Options{Command: shell, Args: []string{"-lc", a.logsCommand(root, p)}, Dir: dirOrHome(a.Files, root), Cols: 80, Rows: 24, Env: env, OnOutput: a.OnOutput})
-	if err != nil {
-		return nil
-	}
-	a.sessions[paneID] = &session{term: s, started: a.now()}
-	return s
+	return a.startCommandIn(paneID, root, a.logsCommand(root, p), core.NoTrackEnv(a.State.Settings.AskNotToTrack))
 }
 
 func (a *App) historyFile(paneID core.ID) string {
@@ -835,7 +1005,7 @@ func (a *App) saveHistory(paneID core.ID, s *session) {
 	if a.HistoryDir == "" || s.agent {
 		return
 	}
-	_, _, p, ok := a.State.Pane(paneID)
+	p, ok := a.anyPane(paneID)
 	if !ok || p.Kind != core.PaneShell {
 		return
 	}
@@ -843,24 +1013,41 @@ func (a *App) saveHistory(paneID core.ID, s *session) {
 	if text == "" {
 		return
 	}
-	if err := a.Files.MkdirAll(a.HistoryDir, 0o755); err != nil {
+	if err := a.Files.MkdirAll(a.HistoryDir, historyDirMode); err != nil {
 		return
 	}
-	_ = a.Files.WriteFile(a.historyFile(paneID), []byte(text), 0o644)
+	_ = a.Files.WriteFile(a.historyFile(paneID), []byte(text), historyFileMode)
 }
 
 func (a *App) stopAgentProcess(paneID core.ID) (gone func()) {
-	waits := []func(){a.cancelCodexStart(paneID)}
-	if old, ok := a.sessions[paneID]; ok {
-		waits = append(waits, a.releaseCodex(old))
-		_ = old.close()
-		delete(a.sessions, paneID)
+	says := a.stopAgentProcessSays(paneID)
+	return func() { _ = says() }
+}
+
+func (a *App) nextStopGen(paneID core.ID) {
+	if a.stopGen == nil {
+		a.stopGen = map[core.ID]int{}
 	}
-	waits = append(waits, a.closeSandboxed(paneID))
-	return func() {
+	a.stopGen[paneID]++
+}
+
+func (a *App) stopAgentProcessSays(paneID core.ID) (gone func() error) {
+	a.nextStopGen(paneID)
+	waits := []func(){a.cancelCodexStart(paneID)}
+	closed := func() {}
+	if old, ok := a.sessions.lookup(paneID); ok {
+		waits = append(waits, a.releaseCodex(old))
+		_, closed = a.closeSession(paneID)
+		waits = append(waits, closed)
+		waits = append(waits, a.endHelperAgent(paneID))
+	}
+	waits = append(waits, a.closeRemEnvPaneTerm(paneID))
+	container := a.closeSandboxedSays(paneID, closed)
+	return func() error {
 		for _, w := range waits {
 			w()
 		}
+		return container()
 	}
 }
 
@@ -891,7 +1078,92 @@ func (a *App) forkTranscripts(pane core.ID, kind core.AgentKind, own, from strin
 	return forkSeen{}, false
 }
 
+func (a *App) startGated(paneID core.ID) bool {
+	if a.leftAsleep(paneID) {
+		return true
+	}
+	signIn := a.signInRefused(paneID)
+	if a.State.StartRefused(paneID) == "" && signIn == "" {
+		return false
+	}
+	if signIn != "" {
+		a.abandonStart(paneID, signIn)
+		a.endStart(a.now(), paneID)
+	}
+	a.unqueue(paneID)
+	return true
+}
+
 func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
+	if a.startGated(paneID) {
+		return
+	}
+	if sp, wt, p, ok := a.State.Pane(paneID); ok && p.Kind == core.PaneAgent && wt.RemEnv != "" {
+		if p.Sandbox.Phase == core.PhaseNeedsGrant {
+			a.apply(now, core.SetPaneSandbox{PaneID: paneID})
+		}
+		a.unqueue(paneID)
+		_, running := a.sessions.lookup(paneID)
+		attach := p.JoinedFrom != "" || p.RemEnvTerm != "" && !running
+		kind := a.remEnvAgentKind(paneID, resume)
+		if attach {
+			kind = a.remEnvRanKind(paneID)
+		}
+		if !attach {
+			a.noteStartWhileAsked(wt.RemEnv, paneID)
+		}
+		h, remote, why := a.remEnvStartable(wt)
+		if why != "" {
+			a.remEnvRefused(now, paneID, errors.New(why), false)
+			return
+		}
+		if p.JoinedFrom != "" {
+			a.joinRemEnvAgent(now, paneID, h, p, kind)
+			return
+		}
+		if attach {
+			a.beginAttach(now, paneID, core.StepAttachingServer)
+		}
+		if !attach {
+			if a.startHolds(now, sp, p, resume, true) {
+				return
+			}
+			if !a.fileGate(now, paneID, sp) {
+				a.remEnvRefused(now, paneID, errors.New(a.paneStartError(paneID)), true)
+				return
+			}
+			a.nameAgent(now, p, kind)
+			if acc, ok := a.startsOn(paneID, kind, resume); ok {
+				gen := a.stopGen[paneID]
+				again := func() {
+					if _, _, _, alive := a.State.Pane(paneID); alive && a.stopGen[paneID] == gen {
+						a.startAgent(a.now(), paneID, resume)
+					}
+				}
+				if !a.awaitSignIn(now, paneID, acc, kind, again, nil) {
+					return
+				}
+			}
+		}
+		if kind == core.AgentOpencode {
+			a.startRemEnvOpencode(now, paneID, wt, p, h, remote, resume)
+			return
+		}
+		var own []string
+		if !attach {
+			var err error
+			if own, err = a.remEnvOwnWords(paneID, h, kind, resume); err != nil {
+				a.remEnvRefused(now, paneID, err, false)
+				return
+			}
+		}
+		if !kind.BuiltIn() {
+			a.startRemEnvOwnType(now, paneID, wt, p, h, remote, kind, own, resume)
+			return
+		}
+		a.startRemEnvAgent(now, paneID, wt, p, h, remote, kind, own, resume)
+		return
+	}
 	if a.agentRunner() == nil {
 		return
 	}
@@ -899,9 +1171,24 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	if !ok || p.Kind != core.PaneAgent {
 		return
 	}
-	a.unqueue(paneID)
-	delete(a.carrying, paneID)
-	if a.holdsCommand(now, sp, p, resume) {
+	if _, live := a.sessions.lookup(paneID); !live && p.HelperTerm != "" && a.Helper != nil {
+		a.unqueue(paneID)
+		if a.helperRun.silent.Load() {
+			a.quietKept(now, paneID)
+			return
+		}
+		if p.StartError != "" {
+			a.apply(now, core.SetPaneStart{PaneID: paneID, At: now})
+		}
+		a.beginAttach(now, paneID, core.StepAttaching)
+		a.reattachHelperAgent(now, paneID)
+		a.reclaimKeptContainer(paneID)
+		return
+	}
+	if !a.helperRelayReady(now, paneID, resume) {
+		return
+	}
+	if a.startHolds(now, sp, p, resume, false) {
 		return
 	}
 	if resume && a.keptFor(sp, wt, paneID) {
@@ -921,8 +1208,8 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 				command = cfg.Command
 			}
 		}
-		if kind := a.State.AgentTypeOf(command); !core.AgentRunsIn(kind.Name(), a.paneSandbox(sp, p).Type) {
-			err := notInSandbox(errors.New(core.NotInSandboxYet(a.State.AgentTypeName(kind))))
+		if kind, t := a.State.AgentTypeOf(command), a.paneSandbox(sp, p).Type; !core.AgentRunsIn(kind.Name(), t) {
+			err := notInSandbox(errors.New(a.State.NotInSandbox(a.State.AgentTypeName(kind), kind.Name(), t)))
 			a.apply(now, startFailed(paneID, err))
 			a.agentStartFailed(paneID, err)
 			return
@@ -942,14 +1229,8 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 		ps.Unsandboxed = true
 	}
 	cfg, err := a.paneAgentConfig(sp, p, resume)
-	if err == nil && p.AgentPick != "" {
-		cfg.Command = p.AgentPick
-		if a.PickedProgram != nil {
-			cfg.Command = a.PickedProgram(p.AgentPick)
-		}
-	}
-	if err == nil && a.AgentProgram != nil {
-		cfg.Command = a.AgentProgram(cfg.Command)
+	if err == nil {
+		cfg.Command = a.paneProgram(p, cfg.Command)
 	}
 	if err == nil {
 		ps.SkipsPermissions = agent.SkipsPermissions(cfg.Command)
@@ -966,10 +1247,8 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	}
 	kind := a.State.AgentTypeOf(cfg.Command)
 	cfg.Command = core.OwnTypeCommand(cfg.Command)
-	if ag, ok := a.State.AgentForPane(paneID); ok {
-		a.apply(now, core.SetAgentName{AgentID: ag.ID, Name: kind.Name(), SpaceRuns: p.AgentPick == ""})
-	}
-	controlled := (a.StartController != nil || a.StartCodex != nil) && agent.CanControlSession(agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command})
+	a.nameAgent(now, p, kind)
+	controlled := a.controlled(kind, cfg.Command)
 	exists := a.SessionExists
 	if exists == nil {
 		exists = func(k core.AgentKind, id string) bool { return agent.SessionExistsFor(a.Files, k, id) }
@@ -993,19 +1272,63 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 			}
 		}
 	}
+	plan := agentPlan{sp: sp, wt: wt, p: p, cfg: cfg, kind: kind, rel: rel, dir: dir, fork: fork, resume: resume, controlled: controlled}
 	if resume && !controlled && (agent.IsClaudeCommand(cfg.Command) || agent.IsBareCodex(cfg.Command)) {
-		if !exists(kind, p.SessionID) {
-			if a.State.ConversationSaved(paneID) {
-				gone := conversationGone(paneID, kind, "has no transcript on this Mac, so it can't be resumed")
-				a.apply(now, gone)
-				a.agentStartFailed(paneID, errors.New(gone.Error))
+		a.lookForTranscript(paneID, plan, exists)
+		return
+	}
+	a.launchAgent(now, paneID, plan)
+}
+
+type agentPlan struct {
+	sp             core.Space
+	wt             core.Worktree
+	p              core.Pane
+	cfg            spaceconfig.Agent
+	kind           core.AgentKind
+	rel, dir, fork string
+	resume         bool
+	controlled     bool
+}
+
+func (a *App) lookForTranscript(paneID core.ID, plan agentPlan, exists func(core.AgentKind, string) bool) {
+	gen := a.stopGen[paneID]
+	kind, id := plan.kind, plan.p.SessionID
+	a.background(func() {
+		found := exists(kind, id)
+		a.post(func() {
+			if a.stopGen[paneID] != gen || a.sessions.get(paneID) != nil {
 				return
 			}
-			resume = false
-		}
+			if _, _, _, ok := a.State.Pane(paneID); !ok {
+				return
+			}
+			now := a.now()
+			if !found {
+				if a.State.ConversationSaved(paneID) {
+					gone := conversationGone(paneID, kind, "has no transcript on this Mac, so it can't be resumed")
+					a.apply(now, gone)
+					a.agentStartFailed(paneID, errors.New(gone.Error))
+					return
+				}
+				plan.resume = false
+			}
+			a.launchAgent(now, paneID, plan)
+		})
+	})
+}
+
+func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
+	if a.startGated(paneID) {
+		return
 	}
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir()}
-	l.MustResume = resume && a.State.ConversationSaved(paneID)
+	sp, wt, p, cfg, kind := plan.sp, plan.wt, plan.p, plan.cfg, plan.kind
+	rel, dir, fork, resume, controlled := plan.rel, plan.dir, plan.fork, plan.resume, plan.controlled
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: cfg.Command, SessionID: p.SessionID, Resume: resume, ForkFrom: fork, PaneID: paneID, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell}
+	l.MustResume = a.mustResume(paneID, resume)
+	if kind == core.AgentCodex {
+		l.SettingsTimes = a.codexSettingsTimes()
+	}
 	l.Effort, l.EffortFrom = paneEffort(p, cfg)
 	l.Model = p.Model
 	l.NoTrack = a.State.Settings.AskNotToTrack
@@ -1021,21 +1344,53 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	if asked != "" && effort == "" {
 		noEffort = asked
 	}
-	l.Key, _ = a.handOverKey(paneID, a.State.AgentTypeOf(cfg.Command), sp, true, resume)
+	var home string
+	if acc, ok := a.startsOn(paneID, kind, resume); ok {
+		gen := a.stopGen[paneID]
+		again := func() {
+			if _, _, _, alive := a.State.Pane(paneID); alive && a.stopGen[paneID] == gen && a.sessions.get(paneID) == nil {
+				a.launchAgent(a.now(), paneID, plan)
+			}
+		}
+		if !a.awaitSignIn(now, paneID, acc, kind, again, nil) {
+			return
+		}
+		h, ready, err := a.planHome(paneID, acc, kind, again)
+		if !ready {
+			return
+		}
+		if err != nil {
+			a.apply(now, startFailed(paneID, err))
+			a.agentStartFailed(paneID, err)
+			return
+		}
+		home = h
+	}
+	l.Key, _ = a.registerStart(paneID, sp, startRegs{kind: a.State.AgentTypeOf(cfg.Command), resume: resume})
+	if home != "" {
+		l.Key.Env = append(l.Key.Env, "CLAUDE_CONFIG_DIR="+home)
+	}
 	pending, fromConcierge := pendingWorktree{}, false
 	if !resume {
 		pending, fromConcierge = a.pendingWorktreeFor(sp, wt, paneID)
 		l.PermissionMode = pending.mode
 	}
+	helperBase := ""
+	keptCodex := controlled && a.keepsCodex(kind, cfg.Command)
+	if a.helperTakes(sandbox.KindAgent, kind, cfg.Command, controlled, core.Sandbox{}) && !a.startsInBento(paneID) {
+		helperBase = a.helperBase()
+	}
+	var tok agent.Tokens
 	if a.hooks != nil {
 		tools := a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
-		tok := a.hooks.Issue(paneID, tools)
-		l.HookURL = tok.HookURL(a.hooks.Base())
+		tok = a.hooks.Issue(paneID, tools)
+		base := cmp.Or(helperBase, a.hooks.Base())
+		l.HookURL = tok.HookURL(base)
 		if a.State.Settings.Channels {
 			l.Channel = a.ChannelBinary
 		}
 		if tools {
-			l.ToolsURL = tok.ToolsURL(a.hooks.Base())
+			l.ToolsURL = tok.ToolsURL(base)
 			l.MCPConfig = concierge.Config(l.ToolsURL)
 		}
 	}
@@ -1043,51 +1398,63 @@ func (a *App) startAgent(now time.Time, paneID core.ID, resume bool) {
 	a.startMCP(&l, paneID, sp, wt, kind, dir)
 	if a.hooks != nil && agent.ControllerPublishesHooks(kind) {
 		l.DecidePermission = a.hooks.DecidePermission
-		l.Instructions = a.hooks.PromptContext(paneID)
+		l.Instructions = a.opencodeInstructions(paneID)
 	}
-	if a.startControlledPane(now, paneID, l, rel, resume, func() {
+	if keptCodex && helperBase != "" {
+		l = a.keptCodexLaunch(l)
+	} else if a.startControlledPane(now, paneID, l, rel, resume, func() {
 		if fromConcierge {
 			a.handOver(a.now(), paneID, pending)
 		}
 	}) {
 		return
 	}
+	if helperBase != "" {
+		l.ArgsDir = a.keptArgsDir(paneID)
+	}
 	resolved := l.Resolve(agent.Provenance{Command: core.CommandFromAgents})
 	a.setPaneCommand(paneID, agent.Explain(resolved.Invocation))
-	a.setToolScope(paneID, allSpaces)
-	st := agents.Start{Pane: paneID, Kind: kind, Launch: l, Cols: 80, Rows: 24}
+	if helperBase != "" {
+		a.startHelperAgent(now, paneID, l, tok, rel, resume, noEffort, p.SessionID, fromConcierge, pending)
+		return
+	}
+	cols, rows := a.startSize(paneID)
+	st := agents.Start{Pane: paneID, Kind: kind, Launch: l, Cols: cols, Rows: rows}
 	a.stillInto(paneID, &st)
 	run, err := a.agentRunner().Start(context.Background(), st)
 	if err != nil {
-		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: err.Error(), At: now})
+		why := kind.Display() + " didn't start: " + said.Of(err) + "."
 		if term.IsMissingProgram(err) {
+			why = a.notInstalledWords(paneID, kind)
 			err = notInstalled(err)
 		}
+		a.apply(now, core.SetPaneStart{PaneID: paneID, Error: why, At: now})
 		a.agentStartFailed(paneID, err)
 		return
 	}
 	a.apply(now, core.SetPaneStart{PaneID: paneID, Dir: rel, At: now, ManagedMCP: l.MCPLeftOut(), NoEffort: noEffort})
+	a.noteStarted(now, paneID)
 	sess := &session{run: run, agent: true, resume: resume, started: now}
-	a.sessions[paneID] = sess
+	a.sessions.put(paneID, sess)
 	a.claudeStarting(now, paneID, resume, p.SessionID)
 	if fromConcierge {
 		a.handOver(now, paneID, pending)
 	}
 }
 
-func (a *App) holdsCommand(now time.Time, sp core.Space, p core.Pane, resume bool) bool {
+func (a *App) holdsCommand(now time.Time, sp core.Space, p core.Pane, resume, contained bool) bool {
 	held := ""
 	if sp.UnseenCommand != "" && p.AgentPick == "" {
 		if cfg, err := a.agentConfig(sp); err == nil && strings.TrimSpace(cfg.Command) == sp.UnseenCommand {
 			held = sp.UnseenCommand
 		}
 	}
-	if held == "" && p.AgentPick == "" && !resume && a.paneSandbox(sp, p).On() {
+	if held == "" && p.AgentPick == "" && !resume && (contained || a.paneSandbox(sp, p).On()) {
 		if a.loadSpaceFile(now, sp.ID) == nil {
 			sp, _ = a.State.Space(sp.ID)
 		}
 	}
-	if held == "" && p.AgentPick == "" && !resume && !a.paneSandbox(sp, p).On() {
+	if held == "" && p.AgentPick == "" && !resume && !contained && !a.paneSandbox(sp, p).On() {
 		once := a.heldOnce[p.ID]
 		delete(a.heldOnce, p.ID)
 		if sc := worktreeScript(a.Files, sp, core.ScriptAgent); sc.Text != "" && !a.scriptAllowed(sp, sc) && strings.TrimSpace(once) != strings.TrimSpace(sc.Text) {
@@ -1129,6 +1496,7 @@ func (a *App) handOver(now time.Time, paneID core.ID, pw pendingWorktree) {
 		pw.done(err)
 		return
 	}
+	a.apply(now, core.FirstPromptGiven{PaneID: paneID})
 	if title := strings.TrimSpace(pw.title); title != "" {
 		a.apply(now, core.RenameTab{ID: ag.TabID, Title: title})
 	}
@@ -1194,7 +1562,7 @@ func (a *App) closeOrphans() {
 	parked := a.State.ParkedPanes()
 	for id := range a.sbx.containers {
 		if _, _, _, ok := a.State.Pane(id); !ok && !parked[id] {
-			a.closeSandboxed(id)
+			a.closeSandboxedAfter(id, a.closeHelperPaneTerm(id))
 		}
 	}
 	for id := range a.sbx.starting {
@@ -1202,34 +1570,71 @@ func (a *App) closeOrphans() {
 			delete(a.sbx.starting, id)
 		}
 	}
-	for id, s := range a.sessions {
-		if _, _, _, ok := a.State.Pane(id); ok {
+	for id, s := range a.sessions.each() {
+		if _, ok := a.anyPane(id); ok {
 			continue
 		}
-		delete(a.sessions, id)
 		if parked[id] {
-			a.parked[id] = s
+			a.parkSession(id)
 			continue
 		}
 		a.endSession(id, s)
 	}
 	for id, s := range a.parked {
-		if _, _, _, ok := a.State.Pane(id); !ok && !parked[id] {
+		if _, ok := a.anyPane(id); !ok && !parked[id] {
 			delete(a.parked, id)
-			a.closeSandboxed(id)
+			a.closeSandboxedAfter(id, a.closeHelperPaneTerm(id))
 			a.endSession(id, s)
 		}
+	}
+	for id := range a.remEnvsState().paneTerms {
+		if _, ok := a.anyPane(id); ok || parked[id] {
+			continue
+		}
+		if _, ok := a.sessions.lookup(id); ok {
+			continue
+		}
+		if _, ok := a.parked[id]; ok {
+			continue
+		}
+		a.closeRemEnvPaneTerm(id)
+	}
+	a.helperRun.mu.Lock()
+	held := slices.Collect(maps.Keys(a.helperRun.terms))
+	a.helperRun.mu.Unlock()
+	for _, id := range held {
+		if _, ok := a.anyPane(id); ok || parked[id] {
+			continue
+		}
+		if _, ok := a.sessions.lookup(id); ok {
+			continue
+		}
+		if _, ok := a.parked[id]; ok {
+			continue
+		}
+		a.closeHelperPaneTerm(id)
 	}
 }
 
 func (a *App) endSession(id core.ID, s *session) {
+	a.closeRemEnvPaneTerm(id)
+	a.closeHelperPaneTerm(id)
 	a.releaseCodex(s)
 	a.sweepShared(s)
-	_ = s.close()
-	delete(a.tasks, id)
+	history := ""
 	if a.HistoryDir != "" {
-		_ = a.Files.Remove(a.historyFile(id))
+		history = a.historyFile(id)
 	}
+	fsys := a.Files
+	if a.sessions.get(id) == s {
+		a.closeSession(id)
+	} else {
+		a.closeBehind(s)
+	}
+	if history != "" {
+		a.background(func() { _ = fsys.Remove(history) })
+	}
+	delete(a.tasks, id)
 	a.forgetScreen(id)
 	if a.hooks != nil {
 		a.hooks.Unregister(id)
@@ -1239,8 +1644,8 @@ func (a *App) endSession(id core.ID, s *session) {
 
 func (a *App) interruptParked(paneIDs []core.ID) {
 	for _, id := range paneIDs {
-		if s, ok := a.sessions[id]; ok && s.agent && s.run != nil {
-			_, _ = s.run.Interrupt()
+		if s, ok := a.sessions.lookup(id); ok && s.agent {
+			a.sendInterrupt(id)
 		}
 	}
 }
@@ -1288,14 +1693,34 @@ func (a *App) nextParkedWake() (time.Time, bool) {
 	return t, !t.IsZero()
 }
 
-func (a *App) Close() {
+func (a *App) Close() { a.closeWith(nil) }
+
+func (a *App) closeWith(q *Quitting) {
+	q.Step("releaseSecureInput")
+	a.releaseSecureInput()
+	q.Step("closeDone")
 	a.closeDone()
+	q.Step("stopSignIns")
 	a.stopSignIns()
+	q.Step("closeSignIn")
 	a.closeSignIn()
+	q.Step("closePlanRuns")
+	a.closePlanRuns()
+	q.phase("bento is writing your files to disk")
+	q.Step("editorWrites")
 	a.editor.writes.Wait()
+	if n := len(a.ending); n > 0 {
+		q.phase(plural(n, "closed tab's program is ending", "closed tabs' programs are ending"))
+	}
+	q.Step("waitEnding")
+	a.waitEnding(EndingWait)
+	q.Step("closeUsageRecord")
 	a.closeUsageRecord()
+	q.Step("closeOutside")
 	a.closeOutside()
+	q.Step("closeCodexStarts")
 	a.closeCodexStarts()
+	q.Step("closeConcierge")
 	if a.conc.session != nil {
 		_ = a.conc.session.close()
 		a.releaseCodexNow(a.conc.session)
@@ -1303,6 +1728,7 @@ func (a *App) Close() {
 	}
 	a.conc.state, a.conc.checking = "", false
 	a.ConciergeDir = ""
+	q.Step("cancelStarts")
 	for pane, cancel := range a.sbx.cancels {
 		cancel()
 		delete(a.sbx.cancels, pane)
@@ -1313,40 +1739,104 @@ func (a *App) Close() {
 	for _, stop := range a.rowStops {
 		stop()
 	}
+	q.Step("closeParked")
 	now := a.now()
 	for _, s := range a.parked {
 		_ = s.close()
 		a.releaseCodexNow(s)
 	}
 	a.parked = map[core.ID]*session{}
-	for id, s := range a.sessions {
-		a.recordShellDir(now, id, s)
-		a.saveHistory(id, s)
-		if s.agent && s.run != nil {
-			a.saveScreen(id, s.run.Terminal().Screen())
+	q.Step("sortTabs")
+	var kept, ending []core.ID
+	agentsOnly := true
+	for id, s := range a.sessions.each() {
+		if a.helperKeepsContainer(id) {
+			kept = append(kept, id)
+			agentsOnly = agentsOnly && s.agent
+		} else {
+			ending = append(ending, id)
 		}
-		_ = s.close()
-		a.releaseCodexNow(s)
-		delete(a.sessions, id)
 	}
+	q.tabCounts(len(kept), len(ending))
+	closeAll := func(ids []core.ID) {
+		for _, id := range ids {
+			s := a.sessions.get(id)
+			at := q.clock()
+			a.recordShellDir(now, id, s)
+			a.saveHistory(id, s)
+			at = q.tab(quitTabHistory, at)
+			if s.agent && s.run != nil && !a.startSaidByBento(s) {
+				a.saveScreen(id, s.run.Terminal().KeptScreen())
+			}
+			at = q.tab(quitTabScreen, at)
+			_ = s.close()
+			a.releaseCodexNow(s)
+			a.sessions.take(id)
+			q.tab(quitTabClose, at)
+		}
+	}
+	if n := len(kept); n > 0 {
+		noun := plural(n, "agent", "agents")
+		if !agentsOnly {
+			noun = plural(n, "tab", "tabs")
+		}
+		q.phase("bento's helper is taking over " + noun)
+		q.Step("keptTabs")
+		closeAll(kept)
+	}
+	if n := len(ending); n > 0 {
+		q.phase("bento is ending " + plural(n, "tab", "tabs"))
+		q.Step("endingTabs")
+		closeAll(ending)
+	}
+	q.Step("saveStills")
 	for id, st := range a.boot.stills {
-		a.saveScreen(id, st.Screen())
+		a.saveScreen(id, st.KeptScreen())
 		_ = st.Close()
 		delete(a.boot.stills, id)
 	}
+	q.Step("closeKept")
 	a.closeKept()
+	if len(a.State.Settings.RemEnvs) > 0 {
+		q.phase("bento is closing its links to remote environments")
+	}
+	q.Step("closeRemEnvClients")
+	a.closeRemEnvClients()
+	q.Step("tickHelperTell")
+	a.tickHelperTell()
+	q.Step("handOverAllowances")
+	a.handOverAllowances()
+	q.Step("handOverServices")
+	a.handOverServices()
+	q.Step("closeHelper")
+	a.closeHelper()
+	q.Step("closeUsageRecordAgain")
+	a.closeUsageRecord()
+	q.Step("stopMonitors")
 	a.stopMonitors()
+	q.Step("stopWatchers")
 	a.stopWatchers()
+	q.phase("bento is stopping the language servers")
+	q.Step("stopLang")
 	a.stopLang()
-	a.stopAllSandboxes()
+	q.Step("stopAllSandboxes")
+	a.stopAllSandboxes(q)
+	q.Step("stopServices")
+	a.sbx.svcMu.Lock()
+	services := len(a.sbx.services)
+	a.sbx.svcMu.Unlock()
+	if services > 0 {
+		q.phase("bento is stopping the spaces' services")
+	}
 	a.stopServices()
+	q.Step("closeHooks")
 	if a.hooks != nil {
-		_ = a.hooks.Close()
+		_ = a.hooks.CloseNow()
 	}
 }
 
 func (a *App) Running(paneID core.ID) bool {
-	s, ok := a.sessions[paneID]
+	s, ok := a.sessions.lookup(paneID)
 	if !ok {
 		return false
 	}
@@ -1359,6 +1849,17 @@ func (a *App) Dispatch(now time.Time, cmd core.Command) error {
 }
 
 func (a *App) handleCmd(now time.Time, cmd core.Command, events []core.Event) {
+	if a.sawCommand != nil {
+		a.sawCommand(cmd)
+	}
+	if len(a.stoppedForMove) > 0 && !a.stoppedOverPosted {
+		a.stoppedOverPosted = a.postIfRoom(func() {
+			a.stoppedOverPosted = false
+			a.stoppedForMoveOver(a.now())
+		})
+	}
+	a.noteHelperBeta()
+	a.noteHeldTrash()
 	if len(a.creations.typing) > 0 {
 		defer a.taskTyped(now, cmd)
 	}
@@ -1367,12 +1868,19 @@ func (a *App) handleCmd(now time.Time, cmd core.Command, events []core.Event) {
 	}
 	if send, ok := cmd.(core.SendOutboxNow); ok {
 		if ag, found := a.State.Agent(send.AgentID); found {
-			if s := a.sessions[ag.PaneID]; s != nil {
+			if s := a.sessions.get(ag.PaneID); s != nil {
 				s.codexFailed = ""
 			}
 		}
 	}
 	if core.OnlyNotices(cmd) {
+		a.effects(now, events)
+		return
+	}
+	if core.OnlyStatusLine(cmd) && len(events) > 0 {
+		if !a.dirty {
+			a.dirty, a.dirtyStatus, a.dirtySince = true, true, now
+		}
 		a.effects(now, events)
 		return
 	}
@@ -1384,20 +1892,46 @@ const refusedFor = 8 * time.Second
 func (a *App) DispatchUser(now time.Time, cmd core.Command) error {
 	defer a.acting(analytics.You)()
 	err := a.Dispatch(now, cmd)
-	var refused core.ValidationError
-	if errors.As(err, &refused) && refused.Msg != "" {
-		a.apply(now, core.AddNotice{Notice: core.Notice{Title: sentenceCase(refused.Msg), Until: now.Add(refusedFor)}})
+	if n, ok := RefusalNotice(now, err); ok {
+		a.apply(now, core.AddNotice{Notice: n})
 	}
 	return err
+}
+
+func RefusalNotice(now time.Time, err error) (core.Notice, bool) {
+	var refused core.ValidationError
+	if !errors.As(err, &refused) || refused.Msg == "" {
+		return core.Notice{}, false
+	}
+	n := core.Notice{Title: sentenceCase(refused.Msg), Until: now.Add(refusedFor)}
+	var way core.WayOnError
+	if errors.As(err, &way) && way.Cmd != nil {
+		n.Actions = []core.NoticeAction{{Label: way.Label, Cmd: way.Cmd}}
+		n.Until, n.NoNotNow = time.Time{}, way.Alone
+	}
+	return n, true
 }
 
 func sentenceCase(msg string) string {
 	r, size := utf8.DecodeRuneInString(msg)
 	out := string(unicode.ToUpper(r)) + msg[size:]
+	if startsWithProgram(msg) {
+		out = msg
+	}
 	if !strings.HasSuffix(out, ".") && !strings.HasSuffix(out, "?") {
 		out += "."
 	}
 	return out
+}
+
+func startsWithProgram(msg string) bool {
+	for _, k := range core.BuiltInAgents {
+		rest, ok := strings.CutPrefix(msg, k.Name())
+		if ok && (rest == "" || strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "'") || strings.HasPrefix(rest, ":")) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) Tick(now time.Time) error {
@@ -1415,13 +1949,29 @@ func (a *App) Tick(now time.Time) error {
 		a.heard(now, ev)
 	}
 	a.hideDoneNotices(now)
+	if len(a.stoppedForMove) > 0 {
+		a.stoppedForMoveOver(now)
+	}
+	if len(a.moveEscs) > 0 {
+		a.tickMoveEscs(now)
+	}
+	a.tickRemEnvCopies(now)
+	a.tickMacSettings(now)
+	a.tickRemEnvReads(now)
+	a.tickRemEnvWaits(now)
+	a.tickForwards(now)
+	a.tickRemEnvChores()
 	a.tickSleep(now)
 	a.tickBoot(now)
 	a.tickStarts(now)
+	a.tickStartHolds(now)
+	a.tickResumes(now)
 	a.tickKept(now)
+	a.tickPlanted(now)
 	a.tickMergeRemovals(now)
 	a.tickClosedSpaces(now)
 	a.tickParked(now)
+	a.tickCut(now)
 	a.tickSettles(now)
 	a.tickTools(now)
 	if due, ok := a.State.SeenDue(); ok && !now.Before(due) {
@@ -1430,10 +1980,11 @@ func (a *App) Tick(now time.Time) error {
 	a.tickConcierge(now)
 	a.tickApprovals(now)
 	a.tickOutside(now)
-	a.tickUsage(now)
-	a.tickAccountUsage(now)
 	a.tickUsageClock(now)
 	a.tickChanges(now)
+	a.tickHelperUpdate()
+	a.tickHelperRelay(now)
+	a.tickHelperSilent(now)
 	a.tickPulls(now)
 	a.tickViewed(now)
 	a.tickFreshness(now)
@@ -1444,21 +1995,35 @@ func (a *App) Tick(now time.Time) error {
 	a.tickWorktreeWatch(now)
 	a.tickLang(now)
 	a.tickBackground(now)
+	if a.State.StaleMoveDue(now) {
+		a.apply(now, core.AskStaleMoves{})
+	}
+	a.tickStaleMoveNotices(now)
 	a.tickImagesUnsure(now)
+	a.tickUnconfirmed(now)
 	a.takeShellKeys(now)
+	a.tickRollingShells()
 	a.tickShellTitles(now)
+	a.tickPasswordPrompts(now)
+	a.tickSecureInput(now)
 	a.tickShellEnds(now)
+	a.tickStill(now)
 	a.tickPastBento(now)
 	a.tickCodexTitles(now)
+	a.tickStartQuestions(now)
 	a.tickShellDirs(now)
 	a.tickPerf(now)
+	a.tickEngines(now)
 	a.tickMeasure(now)
 	a.tickVMs(now)
 	a.tickCodexUsage(now)
+	a.tickOpencodeUsage(now)
+	a.tickOpencodeSignIns(now)
 	a.tickCodexBackends(now)
 	a.tickSignIns(now)
+	a.tickPlanSignIns(now)
 	a.tickBlocks(now)
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.exited {
 			continue
 		}
@@ -1471,85 +2036,69 @@ func (a *App) Tick(now time.Time) error {
 		controlled := s.codex != nil || s.codexRun != nil
 		a.releaseCodex(s)
 		a.abandonStart(id, "exited before it could work")
+		s.endedStart, _ = a.startOf(id)
 		startBy, restart, starting := a.startEnding(id)
 		a.endStart(now, id)
-		if c, ok := a.sbx.containers[id]; ok {
+		c, inContainer := a.sbx.containers[id]
+		engine := a.engineOfEnd(id, c, inContainer, code)
+		if inContainer {
 			delete(a.sbx.containers, id)
-			a.removeContainer(c)
+			a.endForwards(id)
+			if engine == "" {
+				a.removeContainer(c)
+			}
 		}
 		if s.gitCommon != "" {
 			c := sandboxContainer{pane: id, gitCommon: s.gitCommon, began: s.started}
 			a.backgroundDone(func() { a.clearGitLock(c) })
 		}
+		if a.helperGoneEnd(id) {
+			continue
+		}
+		a.helperProgramEnded(now, id, s, code)
 		if then, ok := a.tasks[id]; ok {
 			delete(a.tasks, id)
 			then(now, code)
 			continue
 		}
-		if _, _, p, ok := a.State.Pane(id); ok && (p.Kind == core.PaneLogs || p.Kind == core.PaneRun) {
+		if p, ok := a.anyPane(id); ok && (p.Kind == core.PaneLogs || p.Kind == core.PaneRun) {
 			if p.Kind == core.PaneRun {
 				a.processEnded(now, id, s, p, code)
 			}
 			continue
 		}
-		if code == 0 && !a.State.Settings.CleanExitKeepsTab && !a.outboxWaits(id) {
+		if engine != "" {
+			a.holdEnd(now, id, heldEnd{key: engine, s: s, code: code, controlled: controlled, startBy: startBy, restart: restart, starting: starting, container: c, inContainer: inContainer})
+			continue
+		}
+		if to, cut := a.stopCut[id]; cut {
+			delete(a.stopCut, id)
+			a.apply(now, core.SetPaneStart{PaneID: id, Error: StoppedForMoveWords(a.callerAgentName(id), to), StoppedForMove: true, At: now})
+			continue
+		}
+		if code == 0 && !a.State.Settings.CleanExitKeepsTab && !a.outboxWaits(id) && !a.State.InTerminalWindow(id) && !a.moveWaitsOn(id) {
 			if _, ok := a.State.TabOfPane(id); ok {
-				a.apply(now, core.ClosePane{PaneID: id, Now: true})
+				a.apply(now, core.ClosePane{PaneID: id, Now: true, Exited: true})
 				continue
 			}
 		}
-		if !s.agent {
-			if _, _, p, ok := a.State.Pane(id); ok && p.Kind == core.PaneShell {
-				a.processEnded(now, id, s, p, code)
-			}
-			continue
-		}
-		if ag, ok := a.State.AgentForPane(id); ok {
-			a.apply(now, core.AgentSetStatus{AgentID: ag.ID, Status: core.Idle})
-			s.subagents = nil
-			a.apply(now, core.AgentSetSubagents{AgentID: ag.ID})
-		}
-		if _, _, p, ok := a.State.Pane(id); ok && p.AccountFrom != "" && code != 0 && now.Sub(s.started) < ResumeGrace {
-			a.apply(now, core.AccountRefused{PaneID: id, Line: s.run.LastLine()})
-			if starting {
-				a.startFailed(startBy, restart, accountCantBeUsed(errors.New("the account it moved to refused its session")))
-			}
-			continue
-		}
-		if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace && a.State.ConversationSaved(id) {
-			ag, _ := a.State.AgentForPane(id)
-			gone := conversationGone(id, core.AgentKindOfName(ag.Name), fmt.Sprintf("couldn't be resumed (%s ended at once, exit %d)", core.AgentKindOfName(ag.Name).Name(), code))
-			a.apply(now, gone)
-			if starting {
-				a.startFailed(startBy, restart, errors.New(gone.Error))
-			}
-			continue
-		}
-		if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace {
-			s.fallback = true
-			a.apply(now, core.SetPaneSession{PaneID: id, SessionID: core.NewSessionID()})
-			if a.sbx.fallback == nil {
-				a.sbx.fallback = map[core.ID]bool{}
-			}
-			a.sbx.fallback[id] = true
-			a.startAgent(now, id, false)
-			if s, ok := a.sessions[id]; ok {
-				s.fallback = true
-			}
-			continue
-		}
-		if starting {
-			a.startFailed(startBy, restart, startExit(code, s))
-		}
+		a.programEnded(now, id, s, code, controlled, startBy, restart, starting)
 	}
 	a.tickContinues(now)
+	a.tickRewakes(now)
+	a.takeAlongNew(now)
 	a.tickPings(now)
 	a.tickMute(now)
+	a.tickToasts(now)
 	for _, ev := range a.Notify.Due(now) {
 		a.ringDue(now, ev)
 	}
 	a.tickDock()
 	if a.dirty && !now.Before(a.saveAt()) {
+		if len(a.pacedWaits) > 0 {
+			a.flushPaced()
+			return nil
+		}
 		err := a.Flush()
 		a.savedAt = now
 		return err
@@ -1557,8 +2106,80 @@ func (a *App) Tick(now time.Time) error {
 	return nil
 }
 
+func (a *App) programEnded(now time.Time, id core.ID, s *session, code int, controlled bool, startBy analytics.Actor, restart, starting bool) {
+	if ag, ok := a.State.AgentForPane(id); ok && a.State.TurnHeld(id) && a.moveWaitsOn(id) {
+		a.apply(now, core.AgentSetStatus{AgentID: ag.ID, Status: core.Idle})
+	}
+	if p, ok := a.anyPane(id); ok && p.Kind == core.PaneAgent {
+		if n, ok := launchnote.Failed(s.launcherNotes()); ok {
+			if ag, ok := a.State.AgentForPane(id); ok {
+				a.apply(now, core.AgentSetStatus{AgentID: ag.ID, Status: core.Idle})
+			}
+			a.launcherFailed(now, id, s, n, startBy, restart, starting)
+			return
+		}
+	}
+	if !s.agent {
+		if p, ok := a.anyPane(id); ok && p.Kind == core.PaneShell {
+			a.processEnded(now, id, s, p, code)
+		}
+		return
+	}
+	if ag, ok := a.State.AgentForPane(id); ok {
+		a.apply(now, core.ProgramExited{PaneID: id, Code: code})
+		s.subagents, s.calls = nil, nil
+		a.apply(now, core.AgentSetSubagents{AgentID: ag.ID})
+		a.apply(now, core.AgentSetCalls{AgentID: ag.ID})
+	}
+	if place, ok := a.State.PlaceOfPane(id); ok && place.StartsInLoginShell() && (starting || now.Sub(s.started) < ResumeGrace) && exitedMissing(code, s) {
+		ag, _ := a.State.AgentForPane(id)
+		why := a.notInstalledWords(id, core.AgentKindOfName(ag.Name))
+		a.apply(now, core.SetPaneStart{PaneID: id, Error: why})
+		if starting {
+			a.startFailed(startBy, restart, notInstalled(errors.New(why)))
+		}
+		return
+	}
+	if _, _, p, ok := a.State.Pane(id); ok && p.AccountFrom != "" && code != 0 && now.Sub(s.started) < ResumeGrace {
+		screen := s.screen()
+		a.apply(now, core.AccountRefused{PaneID: id, Line: said.Why(screen), Output: screen})
+		if starting {
+			a.startFailed(startBy, restart, accountCantBeUsed(errors.New("the account it moved to refused its session")))
+		}
+		return
+	}
+	if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace && a.State.ConversationSaved(id) {
+		ag, _ := a.State.AgentForPane(id)
+		gone := conversationGone(id, core.AgentKindOfName(ag.Name), fmt.Sprintf("couldn't be resumed (%s ended at once, exit %d)", core.AgentKindOfName(ag.Name).Name(), code))
+		a.apply(now, gone)
+		if starting {
+			a.startFailed(startBy, restart, errors.New(gone.Error))
+		}
+		return
+	}
+	if s.resume && !controlled && !s.fallback && code != 0 && now.Sub(s.started) < ResumeGrace {
+		s.fallback = true
+		a.apply(now, core.SetPaneSession{PaneID: id, SessionID: core.NewSessionID()})
+		if a.sbx.fallback == nil {
+			a.sbx.fallback = map[core.ID]bool{}
+		}
+		a.sbx.fallback[id] = true
+		a.startAgent(now, id, false)
+		if s, ok := a.sessions.lookup(id); ok {
+			s.fallback = true
+		}
+		return
+	}
+	if starting {
+		a.startFailed(startBy, restart, startExit(code, s))
+	}
+}
+
 func (a *App) saveAt() time.Time {
 	at := a.dirtySince.Add(SaveDebounce)
+	if a.dirtyStatus {
+		return a.dirtySince.Add(StatusSaveWait)
+	}
 	if a.savedAt.IsZero() {
 		return at
 	}
@@ -1566,6 +2187,15 @@ func (a *App) saveAt() time.Time {
 		return next
 	}
 	return at
+}
+
+func promptedLate(ev agent.Event, ag core.Agent) []core.Command {
+	prompt := ev
+	prompt.Hook = agent.HookUserPromptSubmit
+	if ev.AgentID != "" || agent.TaskNotice(prompt) {
+		return nil
+	}
+	return []core.Command{core.AgentPromptedLate{AgentID: ag.ID, Prompt: ev.Prompt}}
 }
 
 func endsMCPAsks(ev agent.Event) bool {
@@ -1580,12 +2210,24 @@ func followsSession(ev agent.Event, current string) bool {
 	return ev.SessionID != "" && ev.SessionID != current && ev.Hook != agent.HookSessionEnd
 }
 
+func resumedSession(ev agent.Event) bool {
+	return ev.Hook == agent.HookSessionStart && ev.SessionID != "" && (ev.Source == "resume" || ev.Source == "compact")
+}
+
+func heard(ev agent.Event) bool {
+	switch ev.Hook {
+	case agent.HookStatusLine, agent.HookNotification, agent.HookSessionEnd:
+		return false
+	}
+	return !ev.At.IsZero()
+}
+
 func (a *App) commandsFor(ev agent.Event) []core.Command {
 	if ev.SessionID != "" && !core.PlainSessionID(ev.SessionID) {
 		slog.Warn("a hook's session id is no plain id: ignored", "pane", ev.PaneID, "hook", ev.Hook, "id", firstRunes(ev.SessionID, 80))
 		ev.SessionID = ""
 	}
-	if s := a.sessions[ev.PaneID]; s != nil && ev.Hook != agent.HookStatusLine {
+	if s := a.sessions.get(ev.PaneID); s != nil && ev.Hook != agent.HookStatusLine {
 		s.ending = ev.Hook == agent.HookSessionEnd && ev.Reason != "clear"
 	}
 	ag, ok := a.State.AgentForPane(ev.PaneID)
@@ -1599,6 +2241,9 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 			return nil
 		}
 	}
+	if ev.Hook == agent.HookPromptLate {
+		return promptedLate(ev, ag)
+	}
 	var cmds []core.Command
 	if !ag.Ready && ev.Hook != agent.HookSessionEnd {
 		cmds = append(cmds, core.AgentReady{AgentID: ag.ID})
@@ -1608,13 +2253,29 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 			return []core.Command{core.DetachAgent{PaneID: ev.PaneID}}
 		}
 		if followsSession(ev, p.SessionID) {
-			cmds = append(cmds, core.SetPaneSession{PaneID: ev.PaneID, SessionID: ev.SessionID})
+			cleared := ev.Hook == agent.HookSessionStart && ev.Source == "clear"
+			cmds = append(cmds, core.SetPaneSession{PaneID: ev.PaneID, SessionID: ev.SessionID, Saved: resumedSession(ev), Cleared: cleared})
+			if s := a.sessions.get(ev.PaneID); s != nil && cleared {
+				s.titled = false
+			}
 		}
+		if p.JoinedFrom != "" && !p.Saved && ev.Hook != agent.HookSessionEnd {
+			a.askJoinedConversation(ev.PaneID, ev.SessionID)
+		}
+	}
+	if heard(ev) {
+		cmds = append(cmds, core.AgentHeard{AgentID: ag.ID, At: ev.At})
 	}
 	if sub, own := a.followSubagent(ev, ag); own {
 		return append(cmds, sub...)
 	}
-	if st, ok := agent.StatusOf(ev); ok && !(ev.Notification == agent.NotificationIdle && (ag.Status == core.Done || ag.Status == core.Interrupted)) {
+	cmds = append(cmds, a.followCalls(ev, ag)...)
+	fate := a.mcpAskFate(ev)
+	if w, ok := agent.Waiting(ev); ok && fate != mcpFateAnswered && (ev.Hook != agent.HookNotification || ag.Waiting.Kind == core.WaitNone) {
+		w.Bento = fate != mcpFateTheAgents
+		cmds = append(cmds, core.AgentSetWaiting{AgentID: ag.ID, Waiting: w})
+	}
+	if st, ok := agent.StatusOf(ev); ok && fate != mcpFateAnswered && !(ev.Notification == agent.NotificationIdle && (ag.Status == core.Done || ag.Status == core.Interrupted)) {
 		applied := a.followBackground(ev.At, ev, st)
 		result := "applied"
 		if !applied {
@@ -1622,14 +2283,11 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 		}
 		a.logHook(ev.At, ev, ag, st, result)
 		if applied {
-			cmds = append(cmds, core.AgentSetStatus{AgentID: ag.ID, Status: st})
+			cmds = append(cmds, core.AgentSetStatus{AgentID: ag.ID, Status: st, Failed: ev.StopFailed})
 		}
 	}
 	if ev.Hook == agent.HookStop || ev.Hook == agent.HookSessionEnd {
 		cmds = append(cmds, core.AgentSetRunning{AgentID: ag.ID, Running: ev.Running})
-	}
-	if w, ok := agent.Waiting(ev); ok && (ev.Hook != agent.HookNotification || ag.Waiting.Kind == core.WaitNone) {
-		cmds = append(cmds, core.AgentSetWaiting{AgentID: ag.ID, Waiting: w})
 	}
 	if reply, ok := agent.Reply(ev); ok {
 		set := core.AgentSetReply{AgentID: ag.ID, Reply: reply, Text: ev.Reply}
@@ -1637,13 +2295,20 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 		cmds = append(cmds, set)
 	}
 	if text, prompting, ok := agent.Activity(ev); ok {
-		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: text, Prompting: prompting})
+		set := core.AgentSetActivity{AgentID: ag.ID, Activity: text, Prompting: prompting}
+		if ev.ToolName == "Bash" {
+			set.Command = ev.ToolCommand
+		}
+		cmds = append(cmds, set)
 	}
-	if ev.Hook == agent.HookPreToolUse && agent.Schedules(ev.ToolName) && !ag.Scheduled {
-		cmds = append(cmds, core.AgentScheduled{AgentID: ag.ID})
+	if sc, ok := agent.ScheduleAfter(ev, ag.Schedule); ok {
+		cmds = append(cmds, core.AgentSetSchedule{AgentID: ag.ID, Schedule: sc})
+	}
+	if ev.Hook == agent.HookSessionStart && ev.Source == "resume" && core.AgentKindOfName(ag.Name) == core.AgentClaude {
+		a.readResumedSchedule(ev.PaneID, ev.SessionID)
 	}
 	if ev.Hook == agent.HookPostToolUse {
-		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: ag.Activity, Prompting: false})
+		cmds = append(cmds, core.AgentSetActivity{AgentID: ag.ID, Activity: ag.Activity, Prompting: false, Command: ag.Command})
 	}
 	if endsMCPAsks(ev) && len(a.State.MCPAsksOf(ev.PaneID)) > 0 {
 		end := core.EndMCPAsks{Caller: ev.PaneID, InTerminal: ev.Hook != agent.HookSessionEnd, At: ev.At}
@@ -1678,7 +2343,7 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 		if model == "" {
 			model = ev.Model
 		}
-		cmds = append(cmds, core.AgentSetInfo{AgentID: ag.ID, Model: model, ContextUsed: ag.ContextUsed, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration})
+		cmds = append(cmds, core.AgentSetInfo{AgentID: ag.ID, Model: model, Effort: ag.Effort, ContextUsed: ag.ContextUsed, Cost: ag.Cost, CostKnown: ag.CostKnown, APIDuration: ag.APIDuration})
 	}
 	if actsOnRejection(ev) && a.State.UndoableRejectOf(ev.PaneID, ev.At) {
 		cmds = append(cmds, core.CallerActed{Caller: ev.PaneID})
@@ -1691,16 +2356,17 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 		newTurn := ag.Status != core.Working && ag.Status != core.Blocked
 		cmds = append(cmds, core.AgentPrompted{AgentID: ag.ID, Prompt: ev.Prompt, NewTurn: newTurn},
 			core.UserWroteToCaller{Caller: ev.PaneID, At: ev.At, Prompt: true, NewTurn: newTurn})
-		if s := a.sessions[ev.PaneID]; s != nil && !s.titled {
+		if s := a.sessions.get(ev.PaneID); s != nil && !s.titled {
 			s.titled = true
 			cmds = append(cmds, core.AgentSetTitle{AgentID: ag.ID, Title: agent.Title(ev.Prompt)})
 		}
 		if _, wt, ok := a.worktreeOf(ag.WorktreeID); ok && wt.Unnamed {
 			a.renameUnnamed(ev.At, wt.ID, ev.Prompt)
 		}
+		a.readAfterPrompt(ev.PaneID)
 	case agent.HookStatusLine:
 		if ev.SessionName != "" {
-			if s := a.sessions[ev.PaneID]; s != nil {
+			if s := a.sessions.get(ev.PaneID); s != nil {
 				s.titled = true
 			}
 			cmds = append(cmds, core.AgentSetTitle{AgentID: ag.ID, Title: ev.SessionName})
@@ -1713,7 +2379,7 @@ func (a *App) commandsFor(ev agent.Event) []core.Command {
 			if duration == 0 {
 				duration = ag.APIDuration
 			}
-			cmds = append(cmds, core.AgentSetInfo{AgentID: ag.ID, Model: ev.Model, ContextUsed: ev.ContextUsed, Cost: cost, CostKnown: known, APIDuration: duration})
+			cmds = append(cmds, core.AgentSetInfo{AgentID: ag.ID, Model: ev.Model, Effort: ev.Effort, ContextUsed: ev.ContextUsed, Cost: cost, CostKnown: known, APIDuration: duration})
 		}
 		if len(ev.Limits) > 0 {
 			cmds = append(cmds, core.ReportAccountLimits{PaneID: ev.PaneID, Limits: ev.Limits, At: ev.At})
@@ -1729,6 +2395,7 @@ func (a *App) apply(now time.Time, cmds ...core.Command) {
 }
 
 func (a *App) applyOne(now time.Time, cmd core.Command) error {
+	cmd = a.withUsualSteps(cmd)
 	before := a.historyBefore(cmd)
 	counted := a.countOf(now, cmd)
 	events, err := core.ApplyAt(a.State, cmd, now)
@@ -1739,6 +2406,7 @@ func (a *App) applyOne(now time.Time, cmd core.Command) error {
 	if counted != nil {
 		counted()
 	}
+	a.syncOwnAsks(events)
 	a.handleCmd(now, cmd, events)
 	a.recordHistory(now, before, events)
 	return nil
@@ -1764,21 +2432,24 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 			t, ok = save, true
 		}
 	}
-	if a.Usage != nil && !a.usage.inflight && !a.usage.next.IsZero() && (!ok || a.usage.next.Before(t)) {
-		t, ok = a.usage.next, true
-	}
 	for _, n := range a.State.Notices {
 		if !n.Until.IsZero() && !n.Held && (!ok || n.Until.Before(t)) {
 			t, ok = n.Until, true
 		}
 	}
+	if at, due := a.State.NextReminderAfter(a.now()); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.State.NextStaleMove(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.nextMoveEscWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
 	if end, due := a.usageClockWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if at, due := a.outsideWake(); due && (!ok || at.Before(t)) {
-		t, ok = at, true
-	}
-	if at, due := a.accountUsageWake(); due && (!ok || at.Before(t)) {
 		t, ok = at, true
 	}
 	if at, due := a.conciergeSignInWake(); due && (!ok || at.Before(t)) {
@@ -1787,19 +2458,46 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	if end, due := a.signInWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if end, due := a.planSignInWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
 	if end, due := a.blocksWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.nextParkedWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if at, due := a.remEnvChoreWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.remEnvWaitWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.remEnvReadsWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.startAskWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.passwordWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
+	if at, due := a.helperRelayWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
+	}
 	if end, due := a.settleWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
+	}
+	if at, due := a.enginesWake(); due && (!ok || at.Before(t)) {
+		t, ok = at, true
 	}
 	if end, due := a.nextBootWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.sleepWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
+	if end, due := a.helperSilentWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.startsWake(); due && (!ok || end.Before(t)) {
@@ -1808,10 +2506,16 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 	if end, due := a.continueWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
+	if end, due := a.rewakeWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
 	if end, due := a.State.NextClosedSpace(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.shellWakeAt(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
+	if end, due := a.stillWakeAt(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if end, due := a.pastBentoWake(); due && (!ok || end.Before(t)) {
@@ -1821,6 +2525,9 @@ func (a *App) NextWake() (t time.Time, ok bool) {
 		t, ok = end, true
 	}
 	if end, due := a.nextMuteWake(); due && (!ok || end.Before(t)) {
+		t, ok = end, true
+	}
+	if end, due := a.nextToastsWake(); due && (!ok || end.Before(t)) {
 		t, ok = end, true
 	}
 	if poll, due := a.nextChangesPoll(); due && (!ok || poll.Before(t)) {
@@ -1873,7 +2580,7 @@ func (a *App) FlushAndWait() error {
 		return err
 	}
 	if w, ok := a.store.(interface{ Wait() error }); ok {
-		if err := w.Wait(); err != nil {
+		if err := a.saveSaid(w.Wait()); err != nil {
 			return fmt.Errorf("saving state: %w", err)
 		}
 	}
@@ -1884,10 +2591,12 @@ func (a *App) Flush() error {
 	start := time.Now()
 	err := a.store.Save(a.State)
 	a.saveCost = time.Since(start)
-	if err != nil {
+	if err := a.saveSaid(err); err != nil {
+		a.unsaved = err
 		return fmt.Errorf("saving state: %w", err)
 	}
-	a.dirty = false
+	a.unsaved = nil
+	a.dirty, a.dirtyStatus = false, false
 	return nil
 }
 
@@ -1895,8 +2604,8 @@ func (a *App) handle(now time.Time, events []core.Event) {
 	if len(events) == 0 {
 		return
 	}
-	if !a.dirty {
-		a.dirty, a.dirtySince = true, now
+	if !a.dirty || a.dirtyStatus {
+		a.dirty, a.dirtyStatus, a.dirtySince = true, false, now
 	}
 	a.effects(now, events)
 }
@@ -1908,6 +2617,13 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		a.handleMCP(now, e)
 		a.handleUsageRecord(e)
 		a.handleUsageHold(now, e)
+		a.handleRemEnvs(now, e)
+		a.handleHelperUpdate(e)
+		a.handleHelperSilent(e)
+		a.handleEngines(now, e)
+		a.handleReach(now, e)
+		a.handleQuitBento(e)
+		a.handleHelperKeys(e)
 		a.trackStartAsks(e)
 		a.countAgentEvent(e)
 		switch ev := e.(type) {
@@ -1917,6 +2633,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.askedTurnEnded(now, ev)
 		case core.AgentWaitingChanged:
 			a.announce(now, ev.AgentID)
+		case core.AgentInterruptLogged:
+			a.Notify.Log.Record(notify.Entry{At: now, Event: ev.Event, Key: string(ev.AgentID), Title: ev.Title, Where: ev.Cause})
 		case core.SelectionChanged:
 			if a.windowFocused {
 				a.forgetShown(now)
@@ -1925,24 +2643,33 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			if a.windowFocused {
 				a.forgetShown(now)
 			}
+		case core.KeptStayReadRequested:
+			a.readKeptStay(ev.ID)
+		case core.KeptSizesRequested:
+			a.readKeptSizes()
 		case core.SpaceWorktreeSaveRequested:
 			layer := spacefile.Mine
 			if ev.Project {
 				layer = spacefile.Project
 			}
-			if err := spacefile.SetWorktree(a.Files, expandPath(a.Files, ev.Path), layer, spacefile.Worktree{Path: ev.WorktreePath}, []string{"path"}); err != nil {
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: err.Error(), SpacePath: ev.Path}})
+			root := expandPath(a.Files, ev.Path)
+			if err := spacefile.SetWorktree(a.Files, root, layer, spacefile.Worktree{Path: ev.WorktreePath}, []string{"path"}); err != nil {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Couldn't write " + layer.Rel(), Body: spaceWriteWords(a.State.PlaceNameOfPath(root), root, err) + ".", SpacePath: ev.Path}})
 			}
 		case core.SpaceSettingRemoveRequested:
 			a.removeSpaceSetting(now, ev)
 		case core.SettingsChangeUndoRequested:
 			a.undoChange(now, ev.Change)
+		case core.ForwardRulesChanged:
+			a.forwardRulesChanged(ev)
+		case core.ForwardAgainRequested:
+			a.forwardAgain(now, ev)
 		case core.SpaceConfigSaveRequested:
 			undo := a.personalCommandUndo(ev)
 			if err := a.saveSpaceConfig(ev); err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{
 					Title:     "Space settings not saved",
-					Body:      err.Error() + ". Agents use them until the app restarts.",
+					Body:      spaceWriteWords(a.State.PlaceNameOfPath(ev.Path), expandPath(a.Files, ev.Path), err) + ". Agents use them until the app restarts.",
 					Retry:     core.SaveSpaceConfig{Path: ev.Path, Command: ev.Command, Dir: ev.Dir, Effort: ev.Effort, Shared: ev.Shared},
 					SpacePath: ev.Path,
 				}})
@@ -1955,7 +2682,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			if err := a.editSpaceReview(ev); err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{
 					Title:     "Review rules not saved",
-					Body:      err.Error() + ".",
+					Body:      errSentence(err),
 					Retry:     ev.Edit,
 					SpacePath: ev.Path,
 				}})
@@ -1966,7 +2693,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			if err := a.editSpaceReviews(ev); err != nil {
 				a.apply(now, core.AddNotice{Notice: core.Notice{
 					Title:     "Review rules not saved",
-					Body:      err.Error() + ".",
+					Body:      errSentence(err),
 					Retry:     ev.Cmd,
 					SpacePath: ev.Path,
 				}})
@@ -1978,6 +2705,10 @@ func (a *App) effects(now time.Time, events []core.Event) {
 				a.apply(now, core.AddNotice{Notice: *ev.Done})
 			}
 		case core.OpenInSystemEditorRequested:
+			if why := a.State.OnRemEnvWhy(ev.Path); why != "" {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not opened in the system editor", Body: why + ": bento's editor opens it."}})
+				break
+			}
 			if a.OpenFile != nil {
 				_ = a.OpenFile(expandPath(a.Files, ev.Path))
 			}
@@ -1986,6 +2717,10 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.ScratchRequested:
 			a.newScratch(now, ev)
 		case core.OpenLinkRequested:
+			if why := a.State.OnRemEnvWhy(ev.Target); why != "" && strings.HasPrefix(ev.Target, "/") && (ev.System || ev.Kind == core.LinkURL) {
+				a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Not opened on this Mac", Body: why + "."}})
+				break
+			}
 			a.openLink(ev)
 		case core.ChangesRefreshRequested:
 			a.refreshChanges(ev.WorktreeID)
@@ -1995,8 +2730,6 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.commit(now, ev)
 		case core.CommitCancelRequested:
 			a.cancelCommit(ev.WorktreeID)
-		case core.CommitOutputRequested:
-			a.openCommitOutput(now, ev)
 		case core.PushRequested:
 			a.readOutgoing(ev.WorktreeID)
 		case core.PushConfirmed:
@@ -2007,6 +2740,18 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.pushInTerminal(now, ev)
 		case core.OpenURLRequested:
 			a.OpenURL(ev.URL)
+		case core.FeedbackPostAsked:
+			a.postFeedback(ev)
+		case core.StarAskRequested:
+			a.askForStar()
+		case core.StarRequested:
+			a.star(now)
+		case core.UnstarRequested:
+			a.unstar(now)
+		case core.StarAskShown:
+			a.countStarShown()
+		case core.StarAnsweredEvent:
+			a.countStarAnswer(ev.Answer)
 		case core.ChangesActionRequested:
 			a.changesAction(now, ev)
 		case core.PasteFilesRequested:
@@ -2019,6 +2764,16 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.deleteTreeFiles(ev)
 		case core.RestoreRequested:
 			a.restoreDeleted(ev)
+		case core.UndoPasteRequested:
+			a.undoPaste(ev)
+		case core.StopPasteRequested:
+			a.stopPaste(ev)
+		case core.CopyTreeFilesRequested:
+			a.copyTreeFiles(ev)
+		case core.ShowInFinderRequested:
+			if a.ShowInFinder != nil {
+				a.ShowInFinder(ev.Paths...)
+			}
 		case core.RevertRequested:
 			a.revert(ev)
 		case core.UndoRevertRequested:
@@ -2052,13 +2807,18 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.cancelCreatePR(ev.WorktreeID)
 		case core.PRAttachRequested:
 			a.attachToPR(now, ev.Attach)
+		case core.AgentSettingsUseRequested:
+			a.useOffer(ev.Offer)
 		case core.GitHubLoginRequested:
 			a.login(now)
 		case core.GitHubLogoutRequested:
 			a.logout(now)
 		case core.OutboxChanged:
 			a.deliverOutbox(now, ev.AgentID)
+		case core.NotesChanged:
 			a.syncTurnNotes(ev.AgentID)
+		case core.RewakeChanged:
+			a.syncRewake(ev.AgentID)
 		case core.TypedRan:
 			a.recordTyped(now, ev.Sentence, "ran", ev.Steps)
 		case core.TypedUndone:
@@ -2078,14 +2838,17 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.decideGit(now, ev.ID)
 		case core.SpaceSandboxChanged:
 			a.saveSpaceSandbox(now, ev)
+			a.restartStopped(now, ev.SpaceID)
+		case core.StopFixRequested:
+			a.fixStop(now, ev)
+		case core.StopFixUndoRequested:
+			a.undoStopFix(now, ev.Undo)
 		case core.SpaceAccountChanged:
 			a.saveSpaceAccount(now, ev)
 		case core.WorktreesRefreshRequested:
 			a.refreshWorktrees(ev.SpaceID)
 		case core.SignInOpened:
-			a.openSignIn(now, ev.AccountID, ev.Typed, ev.From)
-		case core.SignInReadAsked:
-			a.readSignInAgain(ev.AccountID)
+			a.openSignIn(now, ev.AccountID, ev.From)
 		case core.SignInClosed:
 			if r := a.signIn; r != nil && r.id == ev.AccountID {
 				a.dropSignIn(now, r)
@@ -2093,7 +2856,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.TabOpened:
 			if s, ok := a.parked[ev.PaneID]; ok && ev.Parked {
 				delete(a.parked, ev.PaneID)
-				a.sessions[ev.PaneID] = s
+				a.sessions.put(ev.PaneID, s)
 				a.Notify.Log.Record(notify.Entry{At: now, Event: "undo", Key: string(ev.PaneID)})
 				if news := s.parkedNews; news != nil {
 					s.parkedNews = nil
@@ -2112,7 +2875,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.PaneOpened:
 			if s, ok := a.parked[ev.PaneID]; ok && ev.Parked {
 				delete(a.parked, ev.PaneID)
-				a.sessions[ev.PaneID] = s
+				a.sessions.put(ev.PaneID, s)
 				break
 			}
 			if ev.Kind == core.PaneAgent {
@@ -2125,19 +2888,19 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.CreateInTerminalRequested:
 			a.createInTerminal(now, ev)
 		case core.OutputTabRequested:
-			a.openOutputTab(ev)
+			a.openOutputTab(now, ev)
 		case core.ComposeRequested:
 			a.composeAction(now, ev)
 		case core.RunRequested:
 			a.startRun(now, ev.PaneID)
 		case core.ScriptAnswered:
 			a.scriptAnswered(now, ev)
-		case core.GitAnswered:
-			a.gitAnswered(now, ev)
 		case core.GitHubLinkOpenRequested:
 			a.openGitHubLink(now, ev)
 		case core.PaneScriptsAnswered:
 			a.paneScriptsAnswered(now, ev)
+		case core.PaneScriptsSettled:
+			a.paneScriptsSettled(now, ev)
 		case core.TeamSettingsChanged:
 			a.teamChanged(now, ev.SpaceID)
 		case core.TeamChangesAllowed:
@@ -2154,6 +2917,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.stopRun(ev.PaneID)
 		case core.SpaceRunChanged:
 			a.saveSpaceRun(now, ev)
+		case core.SpaceLookChanged:
+			a.saveSpaceLook(now, ev)
 		case core.ComposeProfilesRequested:
 			a.setComposeProfiles(now, ev)
 		case core.ComposeHiddenRequested:
@@ -2162,14 +2927,20 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.restartLogs(ev.PaneID)
 		case core.FetchMainRequested:
 			a.fetchByHand(now, ev.SpaceID)
+		case core.UseMacMainThereRequested:
+			a.useMacMainThere(ev.WorktreeID)
+		case core.BringRemEnvMainRequested:
+			a.bringRemEnvMain(ev.WorktreeID)
 		case core.AddRemoteRequested:
 			a.addRemoteByHand(ev)
 		case core.UpdateFromMainRequested:
 			a.updateFromMain(now, ev.WorktreeID, ev.How, ev.Background)
 		case core.MergeWithAgentRequested:
-			a.mergeWithAgent(now, ev.WorktreeID, ev.Rebase)
+			a.mergeWithAgent(now, ev.WorktreeID, ev.Rebase, ev.Ref, ev.To)
+		case core.FixConflictsRequested:
+			a.fixConflicts(now, ev)
 		case core.UpdateAbortRequested:
-			a.abortUpdate(now, ev.WorktreeID)
+			a.abortUpdate(now, ev)
 		case core.UpdateUndoRequested:
 			a.undoUpdate(ev)
 		case core.FreshnessSettingsChanged:
@@ -2179,19 +2950,31 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.publishForges()
 		case core.AccountsChanged:
 			a.rebindAccounts()
+			a.keysChanged()
 			if a.agents.known || a.agents.looking {
 				a.RefreshInstalledAgents()
 			}
 		case core.WorktreeRemoved:
 			a.closeOrphans()
 		case core.WorktreeRemoveRequested:
+			if a.sawRemoval != nil {
+				a.sawRemoval(ev)
+			}
 			a.requestRemoval(now, ev)
 		case core.WorktreeRestoreRequested:
 			a.restoreRemoved(now, ev)
+		case core.CutShortPutBackRequested:
+			a.putBackCutShortOf(ev.ID)
+		case core.KeptDeleteRequested:
+			a.deleteKeptNow(now, ev)
+		case core.UndoReplaceRequested:
+			a.undoReplace(ev)
+		case core.SetFolderAsideRequested:
+			a.setFolderAside(ev)
+		case core.SetAsideRestoreRequested:
+			a.restoreSetAside(ev.Folder)
 		case core.WorktreeRestored:
 			a.resumeRestored(now, ev.ID)
-		case core.MergeRemovalKept:
-			a.tellKept(now, ev)
 		case core.WorktreeTabsClosed:
 			for _, id := range ev.AgentIDs {
 				a.Notify.Forget(now, id)
@@ -2229,18 +3012,57 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.startAgent(now, ev.PaneID, false)
 		case core.ContinueByHandRequested:
 			a.continueByHand(now, ev)
+		case core.MoveAgentRequested:
+			a.moveAgent(now, ev)
+		case core.MoveInterruptAsked:
+			a.moveInterrupt(now, ev.Panes)
+		case core.MoveEndsTyped:
+			a.moveEndsTyped(now, ev.Panes)
+		case core.MoveEscWatch:
+			a.moveEscElsewhere(now, ev.PaneID)
+		case core.MoveWaitPut:
+			a.logWaitingMove(ev.PaneID, "asked by "+a.moveAskedBy(ev.PaneID))
+			a.moveBaseRead(ev.PaneID)
+		case core.MoveAsksAgain:
+			a.moveAsksAgain(now, ev)
+		case core.MoveStopAsked:
+			a.moveStopProcess(now, ev.PaneID)
+		case core.MoveOnUsersWord:
+			a.logMoveOnUsersWord(ev)
+		case core.MoveConvWatchAsked:
+			a.watchMoveConversation(ev)
+		case core.MoveOnConversationsWord:
+			a.logMoveOnConversationsWord(ev)
+		case core.MoveLinkTryAsked:
+			a.moveTryLink(ev.PaneID)
+		case core.MoveEmptyWorktreeRequested:
+			a.moveEmptyWorktree(now, ev)
+		case core.WorktreeMoveCancelAsked:
+			a.moveEmptyCancelAsked(ev.WorktreeID)
+		case core.WorktreeMoveCut:
+			if m := ev.Move; m.Agent != nil {
+				pc := m.Agent.Continue
+				pc.Phase = m.Phase
+				a.continueCutOff(core.ContinueDidntRun{PaneID: m.Agent.Pane, Agent: m.Agent.Name, Continue: pc})
+				break
+			}
+			a.moveEmptyCutOff(ev.Move)
 		case core.ContinueRequested:
 			a.runContinue(now, ev)
 		case core.ContinueCancelled:
 			a.continueCancelled(ev)
+		case core.MoveCancelAsked:
+			a.moveCancelAsked(ev)
 		case core.ContinueDidntRun:
 			a.continueCutOff(ev)
+		case core.MoveSettleAsked:
+			a.settleCutMove(ev)
 		case core.AgentsSlept:
 			a.agentsSlept(now, ev.PaneIDs)
 		case core.AgentsWoke:
 			a.agentsWoke(now, ev.PaneIDs)
 		case core.PaneRestartRequested:
-			_, _, p, ok := a.State.Pane(ev.PaneID)
+			p, ok := a.anyPane(ev.PaneID)
 			if !ok {
 				break
 			}
@@ -2252,15 +3074,24 @@ func (a *App) effects(now time.Time, events []core.Event) {
 				a.startAgent(now, ev.PaneID, !ev.Fresh)
 			} else if p.Kind == core.PaneRun {
 				a.startRun(now, ev.PaneID)
-			} else if s, ok := a.sessions[ev.PaneID]; ok {
-				_ = s.close()
-				delete(a.sessions, ev.PaneID)
-				a.closeSandboxed(ev.PaneID)
+			} else if _, ok := a.sessions.lookup(ev.PaneID); ok {
+				_, gone := a.closeSession(ev.PaneID)
+				a.closeSandboxedAfter(ev.PaneID, gone)
 				delete(a.sbx.starting, ev.PaneID)
 			} else if p.InSandbox {
 				delete(a.sbx.starting, ev.PaneID)
+				delete(a.remEnvsState().shellStopped, ev.PaneID)
 			}
+		case core.ShellRestartRequested:
+			a.restartShell(ev)
 		case core.TabClosed:
+			a.closedWhileStopped(ev.PaneIDs)
+			for _, id := range ev.PaneIDs {
+				delete(a.startEnds, id)
+			}
+			for _, id := range ev.PaneIDs {
+				a.endForwards(id)
+			}
 			for _, id := range ev.AgentIDs {
 				a.Notify.Forget(now, id)
 			}
@@ -2273,6 +3104,7 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			}
 			a.logClose(now, ev.ID, ev.PaneIDs, ev.Parked, func(r core.RecentTab) bool { return r.TabID == ev.ID })
 			a.closeOrphans()
+			a.endGoneSignInWaits()
 			a.continuesLeft()
 		case core.PaneClosed:
 			if ev.AgentID != "" {
@@ -2281,6 +3113,8 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			if ev.Interrupt {
 				a.interruptParked([]core.ID{ev.PaneID})
 			}
+			a.endForwards(ev.PaneID)
+			a.endGoneSignInWaits()
 			a.logClose(now, ev.TabID, []core.ID{ev.PaneID}, ev.Parked, func(r core.RecentTab) bool {
 				return r.FromTabID == ev.TabID && r.PaneID == ev.PaneID
 			})
@@ -2307,11 +3141,27 @@ func (a *App) effects(now time.Time, events []core.Event) {
 			a.startAgent(now, ev.PaneID, true)
 		case core.SandboxStartCancelled:
 			a.cancelStart(now, ev.PaneID)
+		case core.StartCancelled:
+			a.startCancelled(now, ev)
+		case core.SignInChanged:
+			a.signedInNow(now, ev)
+		case core.PlanSignInStarted:
+			a.startPlanRun(ev.ID)
+		case core.PlanSignInStopped:
+			a.stopPlanRun(ev.ID, ev.Drop)
+		case core.PlanSignInReadAsked:
+			if acc, ok := a.State.Account(ev.Account); ok {
+				a.readSignInAs(acc, ev.Place, signInReason{cause: core.SignInLooked}, nil)
+			}
+		case core.PaneSignInHanded:
+			a.handSignIn(ev.PaneID)
 		case core.SandboxServiceRestartRequested:
 			a.restartService(ev.SpaceID, ev.Name)
 		case core.UsageRefreshRequested:
-			a.scheduleUsage(now)
 			a.accts.codexAsked = time.Time{}
+			a.accts.opencodeAsked = time.Time{}
+		case core.PlanLimitsAsked:
+			a.askPlanLimits(now, ev)
 		case core.UsageTold:
 			a.ringUsageTold(now, ev)
 		case core.UsageAlert:
@@ -2329,7 +3179,13 @@ func (a *App) effects(now time.Time, events []core.Event) {
 		case core.NotificationSettingsRequested:
 			if a.NotificationSettings != nil {
 				if err := a.NotificationSettings(); err != nil {
-					a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Notification settings did not open", Body: err.Error() + "."}})
+					a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Notification settings did not open", Body: errSentence(err)}})
+				}
+			}
+		case core.LocalNetworkSettingsRequested:
+			if a.LocalNetworkSettings != nil {
+				if err := a.LocalNetworkSettings(); err != nil {
+					a.apply(now, core.AddNotice{Notice: core.Notice{Title: "Local Network settings did not open", Body: errSentence(err)}})
 				}
 			}
 		}
@@ -2359,8 +3215,16 @@ func (a *App) heard(now time.Time, ev agent.Event) {
 		a.codexTitled(now, ev)
 		return
 	}
+	if ev.Hook == agent.HookPassword {
+		a.passwordTold(now, ev)
+		return
+	}
+	if s := a.sessions.get(ev.PaneID); s != nil {
+		a.settleTyped(s)
+	}
 	a.firstHook(ev.PaneID)
 	a.startHooked(now, ev.PaneID)
+	a.settingsHeard(ev)
 	if ev.PaneID == core.CallerConcierge {
 		a.conciergeHook(now, ev)
 		return
@@ -2379,14 +3243,13 @@ func (a *App) heard(now time.Time, ev agent.Event) {
 		}
 		return
 	}
+	a.moveEscHook(now, ev)
 	a.apply(now, a.commandsFor(ev)...)
 	a.checkImagesTaken(now, ev)
-	a.noteGitWrite(now, ev)
+	a.checkPromptConfirmed(now, ev)
+	a.blocksFromHook(now, ev)
 	if agent.Committing(ev) {
 		a.noteCommitting(now, ev)
-	}
-	if ev.Hook == agent.HookStop {
-		a.scheduleUsage(now.Add(UsageAfterStop))
 	}
 	if ev.Hook == agent.HookPostToolUse || ev.Hook == agent.HookStop {
 		if _, wt, _, ok := a.State.Pane(ev.PaneID); ok {

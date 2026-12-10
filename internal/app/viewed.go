@@ -117,7 +117,7 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr forg
 		var id string
 		var remote map[string]forge.ViewedState
 		if err == nil {
-			id, remote, err = a.hostClient(repo, token).FilesViewed(ctx, repo, pr.Number)
+			id, remote, err = a.remEnvClient(repo, token).FilesViewed(ctx, repo, pr.Number)
 		}
 		contents := prContents(context.Background(), a.gitAt(dir), pr)
 		local := func(p string) bool {
@@ -127,7 +127,7 @@ func (a *App) syncViewed(now time.Time, sp core.Space, wt core.Worktree, pr forg
 		if err == nil {
 			plan = planViewed(remote, last, known, local)
 			for p, on := range plan.push {
-				if e := a.hostClient(repo, token).MarkFileViewed(ctx, id, p, on); e != nil {
+				if e := a.remEnvClient(repo, token).MarkFileViewed(ctx, id, p, on); e != nil {
 					plan.next[p] = string(remote[p])
 				}
 			}

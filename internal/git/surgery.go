@@ -2,8 +2,10 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"path/filepath"
+	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,7 +43,14 @@ func (r *repo) ApplyHunks(ctx context.Context, patch []byte, opt ApplyOptions) e
 		paths, _ := r.conflicted(context.WithoutCancel(ctx))
 		return &ConflictError{Paths: paths, Output: string(out)}
 	}
-	return classified(string(out), &ApplyError{Output: string(out)})
+	return applyError(string(out), err)
+}
+
+func applyError(out string, err error) error {
+	if errors.Is(kindOf(out), ErrLocked) {
+		return failure(err, out)
+	}
+	return classified(out, &ApplyError{Output: out})
 }
 
 func (r *repo) Patch(ctx context.Context, from, to Rev, paths ...string) ([]byte, error) {
@@ -49,7 +58,7 @@ func (r *repo) Patch(ctx context.Context, from, to Rev, paths ...string) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	args := append(append([]string{"diff", "--binary", "--find-renames", "--no-color"}, sides...), "--")
+	args := append(append([]string{"diff", "--binary", "--no-renames", "--no-color"}, sides...), "--")
 	out, err := r.read(ctx, append(args, paths...)...)
 	return []byte(out), err
 }
@@ -69,7 +78,7 @@ func (r *repo) conflicted(ctx context.Context) ([]string, error) {
 	}
 	var paths []string
 	for _, p := range strings.Split(out, "\x00") {
-		if p != "" {
+		if p != "" && InsidePath(p) {
 			paths = append(paths, p)
 		}
 	}
@@ -78,17 +87,84 @@ func (r *repo) conflicted(ctx context.Context) ([]string, error) {
 
 var mergeHooks = []string{"pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-merge", "pre-rebase", "post-rewrite", "post-checkout"}
 
-func (r *repo) Merge(ctx context.Context, ref Ref, how MergeHow) Op[Event, struct{}] {
-	o := newOp[struct{}]()
-	args := []string{"merge", "--no-edit", string(ref)}
+var noAutoStash = []string{"-c", "merge.autoStash=false", "-c", "rebase.autoStash=false"}
+
+type UpdateOpts struct {
+	Autostash bool
+	ForkPoint bool
+	Message   string
+}
+
+func UpdateArgs(how MergeHow, ref string, opts UpdateOpts) []string {
+	var args []string
 	switch how {
 	case MergeFastForward:
-		args = []string{"merge", "--ff-only", string(ref)}
+		args = []string{"merge", "--ff-only", "--end-of-options", ref}
 	case Rebase:
-		args = []string{"rebase", string(ref)}
+		args = []string{"rebase"}
+		if opts.ForkPoint {
+			args = append(args, "--fork-point")
+		}
+		args = append(args, "--end-of-options", ref)
+		if opts.Autostash {
+			return append([]string{"rebase", "--autostash"}, args[1:]...)
+		}
+	default:
+		args = []string{"merge", "--no-edit", "--no-overwrite-ignore"}
+		if opts.Message != "" {
+			args = append(args, "--no-log", "-m", opts.Message)
+		}
+		args = append(args, "--end-of-options", ref)
 	}
+	return append(slices.Clone(noAutoStash), args...)
+}
+
+func UpdateLine(how MergeHow, ref string, opts UpdateOpts) string {
+	words := []string{"git"}
+	for _, w := range UpdateArgs(how, ref, opts) {
+		words = append(words, shellWord(w))
+	}
+	return strings.Join(words, " ")
+}
+
+func FetchLine(remote, src, dst string) string {
+	words := []string{"git"}
+	for _, w := range []string{"fetch", "--end-of-options", remote, "+" + src + ":" + dst} {
+		words = append(words, shellWord(w))
+	}
+	return strings.Join(words, " ")
+}
+
+func shellWord(w string) string {
+	plain := w != ""
+	for _, c := range w {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-_./=:@+", c)) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return w
+	}
+	return "'" + strings.ReplaceAll(w, "'", `'\''`) + "'"
+}
+
+func (r *repo) Merge(ctx context.Context, ref Ref, at Oid, how MergeHow) Op[Event, struct{}] {
+	o := newOp[struct{}]()
+	target, opts := string(ref), UpdateOpts{}
+	byOid := at != "" && string(ref) != string(at)
+	if byOid {
+		target = string(at)
+		if how == MergeCommit {
+			opts.Message = r.mergeMessage(ctx, ref, at)
+		}
+	}
+	args := UpdateArgs(how, target, opts)
 	cmd := gitcmd.Push(r.fsys, r.top, args...)
 	cmd.Env = append(cmd.Env, "GIT_EDITOR=true")
+	if byOid && how != Rebase {
+		cmd.Env = append(cmd.Env, "GIT_REFLOG_ACTION=merge "+string(ref))
+	}
 	hooks := &hookTrace{hooks: mergeHooks, emit: o.Emit}
 	run, err := start(ctx, cmd, func(l string) { o.Emit(Output{Text: l}) }, hooks.event)
 	if err != nil {
@@ -113,10 +189,32 @@ func (r *repo) Merge(ctx context.Context, ref Ref, how MergeHow) Op[Event, struc
 				o.Finish(struct{}{}, &HookError{Hook: hook, Code: code, Output: out})
 				return
 			}
-			o.Finish(struct{}{}, failure("git "+args[0], err, out))
+			o.Finish(struct{}{}, failure(err, out))
 		}
 	})
 	return o
+}
+
+func (r *repo) mergeMessage(ctx context.Context, ref Ref, at Oid) string {
+	full, err := r.read(ctx, "rev-parse", "--symbolic-full-name", "--end-of-options", string(ref))
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.TrimSpace(full), "\n")
+	full = lines[len(lines)-1]
+	line := fmt.Sprintf("%s\t\tcommit '%s'\n", at, ref)
+	for prefix, kind := range map[string]string{"refs/heads/": "branch", "refs/tags/": "tag", "refs/remotes/": "remote-tracking branch"} {
+		if strings.HasPrefix(full, prefix) {
+			line = fmt.Sprintf("%s\t\t%s '%s' of .\n", at, kind, ref)
+		}
+	}
+	c := gitcmd.Spawn(r.fsys, r.top, "fmt-merge-msg")
+	c.Stdin = strings.NewReader(line)
+	out, _, err := c.OutputContext(ctx)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(string(out), "\n")
 }
 
 func (r *repo) Abort(ctx context.Context) error {
@@ -137,17 +235,22 @@ func (r *repo) MergeTree(ctx context.Context, ours, theirs Oid) (Oid, []string, 
 		msg := gitcmd.Said(stderr)
 		return "", nil, classified(msg, fmt.Errorf("git merge-tree: %s", msg))
 	}
+	tree, conflicts := parseMergeTree(out, code)
+	return tree, conflicts, nil
+}
+
+func parseMergeTree(out string, code int) (Oid, []string) {
 	ls := strings.Split(strings.TrimSpace(out), "\n")
 	tree := Oid(strings.TrimSpace(ls[0]))
 	var conflicts []string
 	if code == 1 {
 		for _, l := range ls[1:] {
-			if l = strings.TrimSpace(l); l != "" {
+			if l = strings.TrimSpace(l); l != "" && InsidePath(l) {
 				conflicts = append(conflicts, l)
 			}
 		}
 	}
-	return tree, conflicts, nil
+	return tree, conflicts
 }
 
 func (r *repo) RebaseCheck(ctx context.Context, c RebaseCheck) (RebaseVerdict, error) {
@@ -182,18 +285,15 @@ func (r *repo) RebaseCheck(ctx context.Context, c RebaseCheck) (RebaseVerdict, e
 	msg := strings.TrimSpace(stderr)
 	if strings.Contains(msg, "'replay' is not a git command") || strings.Contains(msg, "unknown subcommand") {
 		v, _ := r.read(ctx, "version")
-		return RebaseVerdict{}, &NoReplayError{Version: strings.TrimPrefix(strings.TrimSpace(v), "git version ")}
+		return RebaseVerdict{}, &NoReplayError{Version: shortVersion(v)}
 	}
 	return RebaseVerdict{}, classified(msg, fmt.Errorf("git replay: %s", msg))
 }
 
 func (r *repo) draftCommit(ctx context.Context, base Oid, paths []string) (Oid, error) {
-	dir, err := r.fsys.MkdirTemp("", "bento-draft-")
-	if err != nil {
-		return "", err
-	}
-	defer r.fsys.RemoveAll(dir)
-	env := []string{"GIT_INDEX_FILE=" + filepath.Join(dir, "index")}
+	index, drop := r.tempIndex("bento-draft-")
+	defer drop()
+	env := []string{"GIT_INDEX_FILE=" + index}
 	if _, err := r.input(ctx, nil, env, "read-tree", string(base)); err != nil {
 		return "", err
 	}
@@ -395,4 +495,68 @@ func isHex(s string) bool {
 		}
 	}
 	return true
+}
+
+func (r *repo) Bundle(ctx context.Context, w io.Writer, revs ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	errOut, err := gitcmd.Spawn(r.fsys, r.top, append([]string{"bundle", "create", "-"}, revs...)...).OutputToContext(ctx, w)
+	if err != nil {
+		return fmt.Errorf("git bundle create: %w: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	return nil
+}
+
+func (r *repo) BundleFile(ctx context.Context, file string, revs ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, errOut, err := gitcmd.Spawn(r.fsys, r.top, append([]string{"bundle", "create", file}, revs...)...).OutputContext(ctx)
+	if err != nil {
+		return fmt.Errorf("git bundle create: %w: %s", err, strings.TrimSpace(string(errOut)))
+	}
+	return nil
+}
+
+func (r *repo) FetchBundle(ctx context.Context, file string, refspecs ...string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	args := append([]string{"-c", "transfer.fsckObjects=true", "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--", file}, refspecs...)
+	_, errOut, err := gitcmd.Spawn(r.fsys, r.top, args...).OutputContext(ctx)
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(string(errOut), "prerequisite") {
+		return fmt.Errorf("%w: %s", ErrBundleBase, strings.TrimSpace(string(errOut)))
+	}
+	return fmt.Errorf("git fetch %s: %w: %s", file, err, strings.TrimSpace(string(errOut)))
+}
+
+func (r *repo) Unbundle(ctx context.Context, bundle io.Reader) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c := gitcmd.Spawn(r.fsys, r.top, "bundle", "unbundle", "/dev/stdin")
+	c.Stdin = bundle
+	_, errOut, err := c.OutputContext(ctx)
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(string(errOut), "prerequisite") {
+		return fmt.Errorf("%w: %s", ErrBundleBase, strings.TrimSpace(string(errOut)))
+	}
+	return fmt.Errorf("git bundle unbundle: %w: %s", err, strings.TrimSpace(string(errOut)))
+}
+
+func shortVersion(line string) string {
+	v := strings.TrimPrefix(strings.TrimSpace(line), "git version ")
+	if f := strings.Fields(v); len(f) > 0 {
+		v = f[0]
+	}
+	if parts := strings.SplitN(v, ".", 3); len(parts) >= 2 {
+		return parts[0] + "." + parts[1]
+	}
+	return v
 }

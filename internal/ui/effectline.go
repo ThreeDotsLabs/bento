@@ -75,6 +75,10 @@ func (u *UI) EffectWords(sp core.Space, eff spacesettings.Effect, keys []string)
 		return "From each agent's next call: no restart", uiview.SbGreen()
 	case spacesettings.NewWorktrees:
 		return "New worktrees only: the ones there keep theirs", theme.Accent
+	case spacesettings.WhenItListens:
+		return "Forwarded when the port listens: no restart", uiview.SbGreen()
+	case spacesettings.AtOnce:
+		return "Shows at once", uiview.SbGreen()
 	case spacesettings.NewConversation:
 		if n := lacking(true); n > 0 {
 			return "Needs a new conversation: " + kit.Plural(n, "running agent keeps", "running agents keep") + " the old one", uiview.SbAmber()

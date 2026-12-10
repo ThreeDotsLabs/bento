@@ -3,7 +3,6 @@ package ui
 import (
 	"image"
 	"image/color"
-	"strings"
 
 	"gioui.org/f32"
 	"gioui.org/io/semantic"
@@ -68,23 +67,6 @@ func (u *UI) syncUIFont() {
 	}
 }
 
-func (u *UI) UiFontRadios(gtx layout.Context) layout.Dimensions {
-	e := &u.Settings.UiFont
-	var children []layout.FlexChild
-	for i, tf := range theme.UIFamilies {
-		if i > 0 {
-			children = append(children, kit.Hspace(18))
-		}
-		name := string(tf)
-		children = append(children, layout.Rigid(u.Radio("settings:ui-font:"+strings.ToLower(strings.ReplaceAll(name, " ", "-")), e, name, name)))
-	}
-	dims := layout.Flex{}.Layout(gtx, children...)
-	if theme.UIFamily(u.uiFontSetting()) != theme.CurrentUI() {
-		gtx.Execute(op.InvalidateCmd{})
-	}
-	return dims
-}
-
 var appearanceOrder = []string{core.AppearanceAuto, core.AppearanceLight, core.AppearanceDark}
 
 func (u *UI) cycleAppearance() {
@@ -108,23 +90,27 @@ func (u *UI) takePickedAppearance() {
 
 func (u *UI) AppearanceTiles(gtx layout.Context) layout.Dimensions {
 	e := &u.Settings.Appearance
+	u.RadioChoices(gtx, e, kit.ArrowChooses, core.AppearanceAuto, core.AppearanceLight, core.AppearanceDark)
 	tile := func(key, name string) layout.FlexChild {
 		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return e.Layout(gtx, key, kit.LabelledBox("settings:appearance:"+key, func(gtx layout.Context) layout.Dimensions {
-				on := e.Value == key
-				semantic.SelectedOp(on).Add(gtx.Ops)
-				return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.appearanceTile(gtx, key, on) }),
-					kit.Vspace(3),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						c := theme.TextDim
-						if on {
-							c = theme.Text
-						}
-						return u.Label(theme.FontUI, theme.TextSizeNote, c, name).Layout(gtx)
-					}),
-				)
-			}))
+			c := e.Click(key)
+			return u.Ringed(gtx, c, gtx.Dp(6), func(gtx layout.Context) layout.Dimensions {
+				return c.Layout(gtx, kit.LabelledBox("settings:appearance:"+key, func(gtx layout.Context) layout.Dimensions {
+					on := e.Value == key
+					semantic.SelectedOp(on).Add(gtx.Ops)
+					return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.appearanceTile(gtx, key, on) }),
+						kit.Vspace(3),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							c := theme.TextDim
+							if on {
+								c = theme.Text
+							}
+							return u.Label(theme.FontUI, theme.TextSizeNote, c, name).Layout(gtx)
+						}),
+					)
+				}))
+			})
 		})
 	}
 	dims := layout.Flex{}.Layout(gtx,

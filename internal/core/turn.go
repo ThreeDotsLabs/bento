@@ -2,6 +2,7 @@ package core
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -304,4 +305,36 @@ func (a *applier) markOldResults() {
 			}
 		}
 	}
+}
+
+const othersPromptsKept = 8
+
+func noteOthersPrompt(ag *Agent, it OutboxItem) {
+	if !it.ByOthers || it.Text == "" {
+		return
+	}
+	ag.OthersPrompts = append(ag.OthersPrompts, strings.TrimSpace(it.Text))
+	if over := len(ag.OthersPrompts) - othersPromptsKept; over > 0 {
+		ag.OthersPrompts = slices.Delete(ag.OthersPrompts, 0, over)
+	}
+}
+
+func takeOthersPrompt(ag *Agent, prompt string) bool {
+	prompt = strings.TrimSpace(prompt)
+	i := slices.Index(ag.OthersPrompts, prompt)
+	if prompt == "" || i < 0 {
+		return false
+	}
+	ag.OthersPrompts = slices.Delete(ag.OthersPrompts, i, i+1)
+	return true
+}
+
+const promptHeardWithin = time.Minute
+
+func heardPrompt(ag *Agent, prompt string, at time.Time) bool {
+	if ag.HeardPrompt == "" || ag.HeardPrompt != strings.TrimSpace(prompt) {
+		return false
+	}
+	d := ag.HeardPromptAt.Sub(at)
+	return d > -promptHeardWithin && d < promptHeardWithin
 }

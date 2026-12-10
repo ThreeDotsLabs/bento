@@ -107,7 +107,7 @@ func (r *Rooted) inside(p string) bool {
 }
 
 func under(p, root string) bool {
-	return p == root || strings.HasPrefix(p, root+string(filepath.Separator))
+	return p == root || strings.HasPrefix(p, strings.TrimSuffix(root, string(filepath.Separator))+string(filepath.Separator))
 }
 
 func (r *Rooted) ReadFile(name string) ([]byte, error) {
@@ -239,6 +239,18 @@ func (r *Rooted) Symlink(target, link string) error {
 		return err
 	}
 	return os.Symlink(target, l)
+}
+
+func (r *Rooted) Link(oldname, newname string) error {
+	o, err := r.path("link", oldname)
+	if err != nil {
+		return err
+	}
+	n, err := r.path("link", newname)
+	if err != nil {
+		return err
+	}
+	return os.Link(o, n)
 }
 
 func (r *Rooted) Readlink(name string) (string, error) {

@@ -87,6 +87,7 @@ type OwnFilesRequest struct {
 
 type OwnFilesRead struct {
 	Pending                              bool
+	Wait                                 core.StepWait
 	Err                                  string
 	Frozen                               core.FrozenTool
 	Sizes                                tools.Sizes

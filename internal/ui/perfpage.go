@@ -206,7 +206,11 @@ func (u *UI) perfEngineRow(gtx layout.Context, e perf.EngineSample) layout.Dimen
 		parts = append(parts, "its process wasn't found on this Mac")
 	}
 	colour := theme.TextDim
-	if e.Latency > 0 {
+	switch {
+	case e.Silent > 0:
+		parts = append(parts, PerfSilentWords(e.Silent))
+		colour = theme.Batch
+	case e.Latency > 0:
 		parts = append(parts, "answers in "+perfMillis(e.Latency))
 		if e.Latency > 100*time.Millisecond {
 			colour = theme.Batch
@@ -214,6 +218,10 @@ func (u *UI) perfEngineRow(gtx layout.Context, e perf.EngineSample) layout.Dimen
 	}
 	return layout.Inset{Bottom: 10}.Layout(gtx, u.Area("perf:engine",
 		u.Label(theme.FontUI, theme.TextSizeSmall, colour, strings.Join(parts, " · ")).Layout))
+}
+
+func PerfSilentWords(d time.Duration) string {
+	return "doesn't answer for " + core.WaitClockOf(d)
 }
 
 func perfTerminalOrder(samples []perf.Sample) []string {

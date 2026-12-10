@@ -16,19 +16,23 @@ type worktreeWatch struct {
 	checked  time.Time
 	checking bool
 	looking  bool
-	common   map[core.ID]string
-	stamp    map[core.ID]time.Time
+	common   map[string]string
+	stamp    map[string]time.Time
+	listed   map[string]bool
 	due      map[core.ID]time.Time
-	listing  map[core.ID]bool
-	again    map[core.ID]bool
+	listing  map[string]bool
+	again    map[string]bool
+	held     bool
 }
 
 func (w *worktreeWatch) init() {
 	if w.common == nil {
-		w.common, w.stamp = map[core.ID]string{}, map[core.ID]time.Time{}
-		w.due, w.listing, w.again = map[core.ID]time.Time{}, map[core.ID]bool{}, map[core.ID]bool{}
+		w.common, w.stamp, w.listed = map[string]string{}, map[string]time.Time{}, map[string]bool{}
+		w.due, w.listing, w.again = map[core.ID]time.Time{}, map[string]bool{}, map[string]bool{}
 	}
 }
+
+func ownPlace(p listPlace) bool { return p.own }
 
 func isWorktreeEntry(rel string) bool {
 	rest, ok := strings.CutPrefix(rel, ".git/worktrees")
@@ -52,7 +56,7 @@ func (a *App) tickWorktreeWatch(now time.Time) {
 			continue
 		}
 		delete(a.wtWatch.due, id)
-		a.listWorktreesQuietly(id)
+		a.listWorktreesQuietly(id, ownPlace)
 	}
 	if now.Sub(a.wtWatch.checked) >= WorktreeCheck {
 		a.checkWorktreeStamps(now)
@@ -82,17 +86,25 @@ func (a *App) checkWorktreeStamps(now time.Time) {
 		return
 	}
 	type look struct {
-		id          core.ID
-		dir, common string
-		stamp       time.Time
-		ok          bool
+		id        core.ID
+		key       string
+		checkouts []string
+		common    string
+		stamp     time.Time
+		ok        bool
 	}
 	var looks []look
 	for _, sp := range a.State.Spaces {
 		if sp.Path == "" || sp.NoGit {
 			continue
 		}
-		looks = append(looks, look{id: sp.ID, dir: expandHome(a.Files, sp.Path), common: a.wtWatch.common[sp.ID]})
+		for _, p := range a.placesOf(sp) {
+			if !reached(a.Files, p.checkouts[0]) {
+				continue
+			}
+			key := p.key(sp.ID)
+			looks = append(looks, look{id: sp.ID, key: key, checkouts: p.checkouts, common: a.wtWatch.common[key]})
+		}
 	}
 	a.wtWatch.looking = len(looks) > 0
 	if len(looks) == 0 {
@@ -102,16 +114,20 @@ func (a *App) checkWorktreeStamps(now time.Time) {
 	a.background(func() {
 		for i := range looks {
 			l := &looks[i]
-			if l.common == "" {
-				r, err := a.gitRepo(l.dir)
+			for _, dir := range l.checkouts {
+				if l.common != "" {
+					break
+				}
+				r, err := a.gitRepo(dir)
 				if err != nil {
 					continue
 				}
-				p, err := r.Paths(context.Background())
-				if err != nil || p.CommonDir == "" {
-					continue
+				if p, err := r.Paths(context.Background()); err == nil && p.CommonDir != "" {
+					l.common = p.CommonDir
 				}
-				l.common = p.CommonDir
+			}
+			if l.common == "" {
+				continue
 			}
 			if info, err := a.Files.Stat(filepath.Join(l.common, "worktrees")); err == nil {
 				l.stamp = info.ModTime()
@@ -120,6 +136,7 @@ func (a *App) checkWorktreeStamps(now time.Time) {
 		}
 		a.post(func() {
 			a.wtWatch.checking = false
+			list := map[core.ID]map[string]bool{}
 			for _, l := range looks {
 				if !l.ok {
 					continue
@@ -127,49 +144,63 @@ func (a *App) checkWorktreeStamps(now time.Time) {
 				if _, still := a.State.Space(l.id); !still {
 					continue
 				}
-				a.wtWatch.common[l.id] = l.common
-				before, seen := a.wtWatch.stamp[l.id]
-				a.wtWatch.stamp[l.id] = l.stamp
-				if seen && !before.Equal(l.stamp) {
-					a.listWorktreesQuietly(l.id)
+				a.wtWatch.common[l.key] = l.common
+				before, seen := a.wtWatch.stamp[l.key]
+				a.wtWatch.stamp[l.key] = l.stamp
+				if seen && !before.Equal(l.stamp) || !seen && !a.wtWatch.listed[l.key] {
+					if list[l.id] == nil {
+						list[l.id] = map[string]bool{}
+					}
+					list[l.id][l.key] = true
 				}
+			}
+			for id, keys := range list {
+				a.listWorktreesQuietly(id, func(p listPlace) bool { return keys[p.key(id)] })
 			}
 		})
 	})
 }
 
-func (a *App) listWorktreesQuietly(spaceID core.ID) {
+func (a *App) listWorktreesQuietly(spaceID core.ID, pick func(listPlace) bool) {
 	a.wtWatch.init()
 	sp, ok := a.State.Space(spaceID)
 	if !ok || sp.Path == "" || sp.NoGit {
 		return
 	}
-	if a.wtWatch.listing[spaceID] {
-		a.wtWatch.again[spaceID] = true
+	for _, p := range a.placesOf(sp) {
+		if pick(p) {
+			a.listPlaceQuietly(sp, p)
+		}
+	}
+}
+
+func (a *App) listPlaceQuietly(sp core.Space, p listPlace) {
+	spaceID, key := sp.ID, p.key(sp.ID)
+	if a.wtWatch.held {
 		return
 	}
-	a.wtWatch.listing[spaceID] = true
-	dir := expandHome(a.Files, sp.Path)
-	tool := a.Worktrees
+	if a.wtWatch.listing[key] {
+		a.wtWatch.again[key] = true
+		return
+	}
+	a.wtWatch.listing[key] = true
 	a.background(func() {
-		list, err := tool.List(dir)
-		found := make([]core.WorktreeInfo, 0, len(list))
-		for _, w := range list {
-			found = append(found, core.WorktreeInfo{Branch: w.Branch, Path: w.Path, Main: w.Main})
-		}
+		got := a.listSpace([]listPlace{p})
 		a.post(func() {
-			delete(a.wtWatch.listing, spaceID)
+			delete(a.wtWatch.listing, key)
 			if _, still := a.State.Space(spaceID); !still {
 				return
 			}
-			if err != nil {
-				log.Printf("listing the worktrees of %s: %v", sp.Name, err)
-			} else {
-				a.apply(a.now(), core.ImportWorktrees{SpaceID: spaceID, Found: found, By: core.ImportByWatch})
+			if got.err != nil {
+				log.Printf("listing the worktrees of %s: %v", sp.Name, got.err)
 			}
-			if a.wtWatch.again[spaceID] {
-				delete(a.wtWatch.again, spaceID)
-				a.listWorktreesQuietly(spaceID)
+			a.noteListed(spaceID, got.places)
+			if len(got.found) > 0 || len(got.listed) > 0 {
+				a.apply(a.now(), core.ImportWorktrees{SpaceID: spaceID, Found: got.found, Listed: got.listed, By: core.ImportByWatch})
+			}
+			if a.wtWatch.again[key] {
+				delete(a.wtWatch.again, key)
+				a.listWorktreesQuietly(spaceID, func(q listPlace) bool { return q.key(spaceID) == key })
 			}
 		})
 	})

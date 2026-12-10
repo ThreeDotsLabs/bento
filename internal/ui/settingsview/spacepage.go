@@ -3,10 +3,13 @@ package settingsview
 import (
 	"image/color"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"gioui.org/font"
+	"gioui.org/gesture"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"gioui.org/widget/material"
@@ -23,6 +26,7 @@ import (
 
 type spaceWidgets struct {
 	clicks        map[string]*widget.Clickable
+	hovers        map[string]*gesture.Hover
 	bools         map[string]*widget.Bool
 	eds           map[string]*widget.Editor
 	tracks        map[string][]widget.Clickable
@@ -44,6 +48,18 @@ type repoDone struct {
 	dismissed bool
 	repo      string
 	prev      core.Sandbox
+}
+
+func (w *spaceWidgets) Hover(id string) *gesture.Hover {
+	if w.hovers == nil {
+		w.hovers = map[string]*gesture.Hover{}
+	}
+	h := w.hovers[id]
+	if h == nil {
+		h = &gesture.Hover{}
+		w.hovers[id] = h
+	}
+	return h
 }
 
 func (w *spaceWidgets) Click(id string) *widget.Clickable {
@@ -108,10 +124,56 @@ type SpacePage struct {
 	S           *spacesettings.Space
 	Items       []uiview.SpaceItem
 	well, wells int
+	remEnvs     []string
 }
 
 func (u *SettingsView) NewSpacePage(d SettingsDialog, sp core.Space) *SpacePage {
-	return &SpacePage{u: u, D: d, Sp: sp, S: u.SpaceSettingsOf(sp)}
+	return &SpacePage{u: u, D: d, Sp: sp, S: u.SpaceSettingsOf(sp), remEnvs: spaceRemEnvNames(u.State(), sp)}
+}
+
+func spaceRemEnvNames(s *core.State, sp core.Space) []string {
+	var out []string
+	add := func(id core.ID) {
+		if h, ok := s.RemEnv(id); ok && !slices.Contains(out, h.Name) {
+			out = append(out, h.Name)
+		}
+	}
+	for _, wt := range sp.Worktrees {
+		if wt.RemEnv != "" {
+			add(wt.RemEnv)
+		}
+	}
+	if sp.NewWorktreesOn != "" {
+		add(sp.NewWorktreesOn)
+	}
+	return out
+}
+
+func (p *SpacePage) remEnvNote(keys []string) string {
+	if len(p.remEnvs) == 0 || p.D == nil || !strings.HasPrefix(keys[0], "sandbox.") {
+		return ""
+	}
+	f := p.D.Sandbox()
+	if f == nil {
+		return ""
+	}
+	return remEnvNoteFor(p.remEnvs, f.Sb, keys)
+}
+
+func remEnvNoteFor(remEnvs []string, sb core.Sandbox, keys []string) string {
+	var said []string
+	for _, k := range keys {
+		for _, n := range sandbox.RemEnvNotes(k, sb) {
+			if len(said) > 0 {
+				n = strings.ToUpper(n[:1]) + n[1:]
+			}
+			said = append(said, n)
+		}
+	}
+	if len(remEnvs) == 0 || len(said) == 0 {
+		return ""
+	}
+	return "On " + joinAnd(remEnvs) + " " + strings.Join(said, " ")
 }
 
 func (p *SpacePage) Add(top unit.Dp, w layout.Widget, keys ...string) {
@@ -143,6 +205,9 @@ func (p *SpacePage) Text(id, s string) {
 
 func (p *SpacePage) Row(r uiview.SetRow) {
 	keys := append([]string{r.Key}, r.Keys...)
+	if note := p.remEnvNote(keys); note != "" {
+		r.Help = strings.TrimSpace(r.Help + " " + note)
+	}
 	if p.well == 0 {
 		p.NewGroup()
 	}
@@ -304,7 +369,7 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 		j.Pending = false
 		if i := uiview.ItemOf(p.Items, j.Key); i >= 0 {
 			l.Position = layout.Position{BeforeEnd: true, First: max(i-1, 0)}
-			w.landed = spaceLanding{space: p.Sp.ID, key: j.Key, mark: uiview.LiveRow{Lit: true}}
+			w.landed = spaceLanding{space: p.Sp.ID, key: j.Key, mark: uiview.LiveRow{Lit: true}, fit: true}
 		}
 	}
 	marked := -1
@@ -315,30 +380,78 @@ func (u *SettingsView) layoutSpacePage(gtx layout.Context, p *SpacePage) layout.
 			marked = uiview.ItemOf(p.Items, w.landed.key)
 		}
 	}
+	if w.landed.space == p.Sp.ID && u.Settings.Find.holdsMark() {
+		marked, alpha = uiview.ItemOf(p.Items, w.landed.key), 1
+	}
+	landedAt := -1
+	if w.landed.space == p.Sp.ID {
+		landedAt = uiview.ItemOf(p.Items, w.landed.key)
+	}
 	wells := make([]int, len(p.Items))
 	for i, it := range p.Items {
 		wells[i] = it.Well
 	}
-	return u.MaterialList(gtx, l, len(p.Items), func(gtx layout.Context, i int) layout.Dimensions {
-		gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(14)
-		gtx.Constraints.Max.X = gtx.Constraints.Min.X
-		it := p.Items[i]
-		part := wellOf(wells, i)
-		top := it.Top
-		if part == wellFirst || part == wellAlone {
-			if i > 0 && wells[i-1] == 0 {
-				top = max(top, 0)
-			} else if i > 0 {
-				top = max(top, 12)
-			}
-		}
-		return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, it.W) }
-			if i == marked {
-				return u.landedRow(gtx, w, alpha)
-			}
-			return w(gtx)
+	heights := make([]int, len(p.Items))
+	dims := u.Area("settings:page-list", func(gtx layout.Context) layout.Dimensions {
+		return u.PageList(gtx, l, len(p.Items), func(gtx layout.Context, i int) layout.Dimensions {
+			d := u.spacePageRow(gtx, p, i, wells, marked, landedAt, alpha)
+			heights[i] = d.Size.Y
+			return d
 		})
+	})(gtx)
+	if w.landed.fit && w.landed.space == p.Sp.ID {
+		u.fitLanded(gtx, l, heights, landedAt, dims.Size.Y)
+	}
+	return dims
+}
+
+func (u *SettingsView) fitLanded(gtx layout.Context, l *widget.List, heights []int, at, page int) {
+	w := &u.Settings.Win
+	p := &l.Position
+	if at < p.First {
+		w.landed.fit = false
+		return
+	}
+	if at >= p.First+p.Count {
+		*p = layout.Position{BeforeEnd: true, First: p.First + 1}
+		gtx.Execute(op.InvalidateCmd{})
+		return
+	}
+	bottom := -p.Offset
+	for i := p.First; i <= at; i++ {
+		bottom += heights[i]
+	}
+	if bottom <= page || p.First >= at || heights[at] > page {
+		w.landed.fit = false
+		return
+	}
+	*p = layout.Position{BeforeEnd: true, First: p.First + 1}
+	gtx.Execute(op.InvalidateCmd{})
+}
+
+func (u *SettingsView) spacePageRow(gtx layout.Context, p *SpacePage, i int, wells []int, marked, landedAt int, alpha float32) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X - gtx.Dp(14)
+	gtx.Constraints.Max.X = gtx.Constraints.Min.X
+	it := p.Items[i]
+	part := wellOf(wells, i)
+	top := it.Top
+	if part == wellFirst || part == wellAlone {
+		if i > 0 && wells[i-1] == 0 {
+			top = max(top, 0)
+		} else if i > 0 {
+			top = max(top, 12)
+		}
+	}
+	return layout.Inset{Top: top}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		w := func(gtx layout.Context) layout.Dimensions { return InWell(gtx, part, it.W) }
+		row := w
+		if i == marked {
+			row = func(gtx layout.Context) layout.Dimensions { return u.landedRow(gtx, w, alpha) }
+		}
+		if i == landedAt {
+			return u.TabRegion(gtx, landedRegion, row)
+		}
+		return row(gtx)
 	})
 }
 

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -30,8 +29,12 @@ func (a *App) ring(now time.Time, r ringing) {
 	p := r.ping
 	e := notify.Entry{At: now, Event: "ring", Key: string(p.ID), Kind: p.Kind.String(), Title: p.Title, Where: p.Where,
 		Focused: a.windowFocused, Test: r.test, Sound: "off", Toast: "off", Notice: "off", Pulse: "off"}
+	var hist core.ID
 	if !r.test && !r.unrecorded {
 		a.apply(now, core.RecordHistory{Entries: []core.HistoryEntry{historyOf(p, now)}})
+		if h := a.State.History; len(h) > 0 {
+			hist = h[len(h)-1].ID
+		}
 	}
 	if !r.test && st.Muted(now) {
 		e.Result = "paused"
@@ -41,29 +44,39 @@ func (a *App) ring(now time.Time, r ringing) {
 		}
 		return
 	}
+	toasts := a.Toaster != nil && !r.test && !st.ToastOff && !a.windowFocused
+	joins := toasts && a.joins(now)
 	switch {
 	case (!r.test && st.SoundOff) || r.silent || a.Player == nil:
-	case !r.test && !a.soundAt.IsZero() && now.Sub(a.soundAt) >= 0 && now.Sub(a.soundAt) < SoundGap:
+	case joins && (r.sound != notify.Input || a.toasts.open.asked):
+		e.Sound = "together"
+	case joins && !a.toasts.open.replaces:
+		later := r
+		a.toasts.open.asked, a.toasts.open.ask = true, &later
+		e.Sound = "with the rest"
+	case !joins && !r.test && !a.soundAt.IsZero() && now.Sub(a.soundAt) >= 0 && now.Sub(a.soundAt) < SoundGap:
 		e.Sound = "together"
 	default:
+		if joins {
+			a.toasts.open.asked = true
+		}
 		e.Sound, a.soundAt = "played", now
 		if err := a.Player.Play(r.sound, r.custom); err != nil {
 			e.Sound, e.Error = "failed", err.Error()
 		}
 	}
+	var err error
 	switch {
 	case a.Toaster == nil:
-	case r.test || (!st.ToastOff && !a.windowFocused):
-		e.Toast = "sent"
-		switch err := a.Toaster.Toast(r.toast); {
-		case errors.Is(err, notify.ErrDenied):
-			e.Toast = "denied"
-		case err != nil:
-			e.Toast, e.Error = "failed", err.Error()
-			a.toastFailed(now, err)
-		}
+	case r.test:
+		e.Toast, err = a.postToast(now, r.toast)
+	case toasts:
+		e.Toast, err = a.gather(now, r, p, hist)
 	case !st.ToastOff:
 		e.Toast = "in-front"
+	}
+	if err != nil {
+		e.Error = err.Error()
 	}
 	p.At = now
 	p.Shown = r.test || ((a.windowFocused || r.always) && !st.NoticeOff && !r.balloon)
@@ -171,7 +184,7 @@ func (a *App) toastFailed(now time.Time, err error) {
 	a.toastFailedSaid = true
 	a.apply(now, core.AddNotice{Notice: core.Notice{
 		Title: "Desktop notification failed",
-		Body:  err.Error() + ". Settings › Notifications › Send a Test checks them.",
+		Body:  errThen(err, "Settings › Notifications › Send a Test checks them."),
 	}})
 }
 

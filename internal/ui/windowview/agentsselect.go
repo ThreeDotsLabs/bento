@@ -2,6 +2,7 @@ package windowview
 
 import (
 	"fmt"
+	"image"
 	"strings"
 
 	"gioui.org/io/key"
@@ -17,12 +18,24 @@ import (
 
 const AgentsSelOwner = "agents"
 
+const agentsSelMenuWidth = 330
+
 type AgentsSelection struct {
 	uiview.TreeSelection
-	made bool
-	tab  core.ID
-	end  string
-	drop widget.Clickable
+	made         bool
+	tab          core.ID
+	end          string
+	drop         widget.Clickable
+	accounts     menus.Menu
+	openAccounts bool
+}
+
+func (u *WindowView) OpenSelectionAccounts() bool {
+	if len(u.SelectedAgents()) == 0 {
+		return false
+	}
+	u.AgentsSel.openAccounts = true
+	return true
 }
 
 func (u *WindowView) shownTab() core.ID {
@@ -195,6 +208,21 @@ func (u *WindowView) agentsSelHeader(gtx layout.Context) layout.Widget {
 	text := fmt.Sprintf("· %d selected", len(s.Rows))
 	sentence := kit.Plural(len(s.Rows), "agent", "agents") + " selected: Esc or the cross ends the selection"
 	return func(gtx layout.Context) layout.Dimensions {
+		m := &s.accounts
+		m.Area.AbsolutePosition = true
+		if s.openAccounts {
+			s.openAccounts = false
+			m.OpenByKey(gtx, u.MenusOf(), nil)
+		}
+		if m.Area.Active() || s.openAccounts {
+			func() {
+				sz := gtx
+				sz.Constraints = layout.Exact(image.Pt(1, 1))
+				m.LayoutLazy(u.MenusOf(), sz, func(gtx layout.Context) layout.Dimensions {
+					return layout.Dimensions{Size: gtx.Constraints.Max}
+				}, func() []menus.MenuItem { return u.MoveToAccountSub(u.SelectedAgents()) })
+			}()
+		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.TextTip(gtx, "agents:selected", sentence, kit.LabelledBox("agents:selected", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout))
@@ -251,11 +279,14 @@ func (u *WindowView) MarkUnread(sel []core.Agent) {
 func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 	sel := u.SelectedAgents()
 	n := len(sel)
-	var cut []core.Agent
+	var cut, still []core.Agent
 	read := 0
 	for _, ag := range sel {
-		if uiview.Resumable(ag) {
+		if uiview.Resumable(u.State(), ag) {
 			cut = append(cut, ag)
+		}
+		if u.State().MayBeDone(&ag) {
+			still = append(still, ag)
 		}
 		if ag.Status == core.Idle {
 			read++
@@ -263,7 +294,7 @@ func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 	}
 	items := []menus.MenuItem{{Id: "agents-count", Label: fmt.Sprintf("%d Agents", n), Disabled: true}}
 	if read > 0 {
-		items = append(items, menus.MenuItem{Id: "agents-mark-unread", Label: "Mark as Unread", Hint: uiview.Some(read, n, u.Hint(keymap.MarkAgentUnread), "agents"), Action: func() { u.MarkUnread(sel) }}, menus.Separator())
+		items = append(items, menus.MenuItem{Id: "agents-mark-unread", Label: "Mark as Unread", Hint: uiview.Some(read, n, u.Hint(keymap.MarkAgentUnread), "agents"), Of: keymap.MarkAgentUnread, Local: true, Action: func() { u.MarkUnread(sel) }}, menus.Separator())
 	}
 	if len(cut) > 0 {
 		items = append(items,
@@ -272,8 +303,17 @@ func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 					u.Sink().Push(core.ResumeInterrupted{AgentID: ag.ID})
 				}
 			}},
-			menus.MenuItem{Id: "agents-mark-idle", Label: "Mark as Idle", Hint: uiview.Some(len(cut), n, "", "agents"), Action: func() {
-				for _, ag := range cut {
+			menus.MenuItem{Id: "agents-mark-idle", Label: "Mark as Idle", Hint: uiview.Some(len(cut)+len(still), n, "", "agents"), Action: func() {
+				for _, ag := range append(cut, still...) {
+					u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID})
+				}
+			}},
+			menus.Separator(),
+		)
+	} else if len(still) > 0 {
+		items = append(items,
+			menus.MenuItem{Id: "agents-mark-idle", Label: "Mark as Idle", Hint: uiview.Some(len(still), n, "", "agents"), Action: func() {
+				for _, ag := range still {
 					u.Sink().Push(core.DismissInterrupted{AgentID: ag.ID})
 				}
 			}},
@@ -287,13 +327,50 @@ func (u *WindowView) agentsSelectionMenu() []menus.MenuItem {
 		}
 	}
 	if len(restart) > 0 {
-		items = append(items, menus.MenuItem{Id: "agents-restart", Label: "Restart " + kit.Plural(len(restart), "Agent", "Agents"), Hint: uiview.Some(len(restart), n, u.Hint(keymap.AgentsRestart), "agents"), Action: func() {
-			u.Restart(restart, core.PendingRestart{})
-		}}, menus.Separator())
+		items = append(items,
+			menus.MenuItem{Id: "agents-restart", Label: "Restart " + kit.Plural(len(restart), "Agent", "Agents"), Hint: uiview.Some(len(restart), n, u.Hint(keymap.AgentsRestart), "agents"), Of: keymap.AgentsRestart, Local: true, Action: func() {
+				u.Restart(restart, core.PendingRestart{})
+			}},
+			menus.MenuItem{Id: "agents-restart-fresh", Label: "Restart " + kit.Plural(len(restart), "Agent", "Agents") + " in New Conversations", Hint: uiview.Some(len(restart), n, "", "agents"), Action: func() {
+				u.Restart(restart, core.PendingRestart{Fresh: true})
+			}})
 	}
+	var working []core.Agent
+	for _, ag := range sel {
+		if ag.Status == core.Working {
+			working = append(working, ag)
+		}
+	}
+	if len(working) > 0 {
+		items = append(items, menus.MenuItem{Id: "agents-interrupt", Label: "Interrupt", Hint: uiview.Some(len(working), n, "", "agents"), Action: func() {
+			for _, ag := range working {
+				u.interruptAgent(ag)
+			}
+		}})
+	}
+	items = append(items, u.sleepItems(sel)...)
+	items = append(items, menus.Separator())
+	items = append(items, u.MoveSelectionItems(sel)...)
 	return append(items,
+		menus.Separator(),
 		menus.MenuItem{Id: "agents-close", Label: "Close " + kit.Plural(n, "Agent", "Agents"), Hint: u.Hint(keymap.KillAgent), Of: keymap.KillAgent, Action: func() { u.CloseAgents(sel) }},
 		menus.Separator(),
 		menus.MenuItem{Id: "agents-copy-paths", Label: "Copy Paths", Hint: u.Hint(keymap.CopyAgentPath), Of: keymap.CopyAgentPath, Action: func() { u.SetPendingCopy(u.AgentPaths(sel)) }},
 	)
+}
+
+type SelectionCounts struct{ Agents, Worktrees int }
+
+type SelectionItems struct{ Agents, Worktrees []menus.MenuItem }
+
+func (u *WindowView) SelectionMenus() (SelectionItems, SelectionCounts) {
+	var items SelectionItems
+	var n SelectionCounts
+	if ags := u.SelectedAgents(); u.AgentsSel.Active(AgentsSelOwner) && len(ags) > 0 {
+		n.Agents, items.Agents = len(ags), u.agentsSelectionMenu()
+	}
+	if wts := u.SelectedWorktrees(); len(wts) > 0 {
+		n.Worktrees, items.Worktrees = len(wts), u.selectionMenu()
+	}
+	return items, n
 }

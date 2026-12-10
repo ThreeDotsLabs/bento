@@ -68,7 +68,7 @@ func (a *App) watchForeground(now time.Time, id core.ID, s *session, argv []stri
 		return
 	}
 	_, wt, p, found := a.State.Pane(id)
-	if !found || p.Kind != core.PaneShell || p.InSandbox || p.AgentID != "" {
+	if !found || p.Kind != core.PaneShell || p.InSandbox || p.AgentID != "" || wt.RemEnv != "" {
 		return
 	}
 	dir := cmp.Or(s.cwd, p.Cwd, wt.Path)
@@ -78,6 +78,9 @@ func (a *App) watchForeground(now time.Time, id core.ID, s *session, argv []stri
 func (a *App) foregroundOf(id core.ID, s *session) ([]string, int, bool) {
 	if a.foreground != nil {
 		return a.foreground(id)
+	}
+	if s.front != nil {
+		return s.front()
 	}
 	return s.term.ForegroundProgram()
 }
@@ -104,7 +107,7 @@ func typedProgram(line string) (program, argv0 string, ok bool) {
 }
 
 func (a *App) typedCalledIn(pane core.ID) {
-	if s := a.sessions[pane]; s != nil {
+	if s := a.sessions.get(pane); s != nil {
 		s.typedAt = a.now()
 	}
 	if _, _, p, ok := a.State.Pane(pane); ok && p.PastBento != nil {
@@ -117,7 +120,7 @@ func (w *typedWatch) calledIn(s *session) bool {
 }
 
 func (a *App) tickPastBento(now time.Time) {
-	for id, s := range a.sessions {
+	for id, s := range a.sessions.each() {
 		if s.exited {
 			continue
 		}
@@ -142,7 +145,7 @@ func (a *App) tickPastBento(now time.Time) {
 }
 
 func (a *App) pastBentoWake() (t time.Time, ok bool) {
-	for _, s := range a.sessions {
+	for _, s := range a.sessions.each() {
 		for _, w := range []*typedWatch{s.typed, s.fg} {
 			if w != nil && !w.fired && !s.exited {
 				due := w.at.Add(pastBentoAfter)

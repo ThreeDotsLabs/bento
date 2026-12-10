@@ -24,6 +24,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -158,6 +159,8 @@ func (d Detection) Down() (Engine, bool) {
 	return Engine{}, false
 }
 
+var Names = []string{"OrbStack", "Docker Desktop", "Colima", "Rancher Desktop", "Lima", "Docker"}
+
 func App(engine string) string {
 	switch engine {
 	case "OrbStack":
@@ -187,7 +190,7 @@ func (d Detection) Problem() string {
 		}
 	}
 	if len(d.Engines) == 0 {
-		return "No Docker was found on this Mac: install OrbStack or Docker Desktop"
+		return oswords.Say("No Docker was found on this Mac: install OrbStack or Docker Desktop")
 	}
 	return "Docker doesn't answer"
 }

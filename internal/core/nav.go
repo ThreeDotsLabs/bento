@@ -105,27 +105,21 @@ func (NavMoved) isEvent() {}
 func (a *applier) applyNav(cmd Command) error {
 	switch c := cmd.(type) {
 	case NavigateBack:
+		if a.leaveCreate() {
+			return nil
+		}
 		return a.navMove(-1)
 	case NavigateForward:
 		return a.navMove(1)
 	case NavigateSteps:
-		dir, n := 1, c.Delta
-		if n < 0 {
-			dir, n = -1, -n
-		}
-		for range n {
-			if err := a.navMove(dir); err != nil {
-				return err
-			}
-		}
-		return nil
+		return a.navMoveSteps(c.Delta)
 	case NoteNavAnchor:
 		if p, ok := a.s.Nav.Current(); ok && p.Anchor != c.Anchor {
 			a.s.Nav.Places[a.s.Nav.Cursor].Anchor = c.Anchor
 		}
 		return nil
 	case NoteNavIn:
-		if _, _, t := a.s.tab(c.TabID); t == nil {
+		if _, t := a.s.tabHome(c.TabID); t == nil {
 			return NotFoundError{"tab", c.TabID}
 		}
 		if a.atPlaceOf(c.TabID) {
@@ -156,11 +150,11 @@ func (a *applier) applyNav(cmd Command) error {
 }
 
 func (a *applier) navPlace(tabID ID) (NavPlace, bool) {
-	sp, wt, t := a.s.tab(tabID)
+	h, t := a.s.tabHome(tabID)
 	if t == nil {
 		return NavPlace{}, false
 	}
-	place, ok := describePlace(sp.ID, wt, *t)
+	place, ok := describePlace(h, *t)
 	place.Closed = false
 	return place, ok
 }
@@ -185,7 +179,8 @@ func (a *applier) keepNavNames(t *Tab) {
 			p.Title = a.s.closedName(t, titled.ID)
 		}
 	}
-	for _, pane := range t.Panes {
+	for i := range t.Panes {
+		pane := &t.Panes[i]
 		a.keepCardNames(t, pane.ID)
 	}
 }
@@ -283,6 +278,9 @@ func (a *applier) recordNav(place NavPlace, how navHow) {
 	if a.navMoving {
 		return
 	}
+	if a.navLanding && a.s.Overview.Open && place.Overview == nil && place.WorktreeID != TerminalHome {
+		return
+	}
 	n := &a.s.Nav
 	cur, ok := n.Current()
 	if !ok {
@@ -298,10 +296,6 @@ func (a *applier) recordNav(place NavPlace, how navHow) {
 		return
 	case how == navBrowse:
 		n.Places[n.Cursor] = place
-		return
-	case !a.navLanding && n.Cursor > 0 && n.Places[n.Cursor-1].samePlace(place):
-		n.Cursor--
-		a.refreshNav(n.Cursor, place)
 		return
 	case n.Cursor+1 < len(n.Places) && n.Places[n.Cursor+1].samePlace(place):
 		n.Cursor++
@@ -394,18 +388,49 @@ func (a *applier) mergeNav() {
 }
 
 func (a *applier) navTarget(dir int) (int, bool) {
-	n := a.s.Nav
-	for i := n.Cursor + dir; i >= 0 && i < len(n.Places); i += dir {
-		if a.s.Reachable(n.Places[i]) {
+	return a.s.navTargetFrom(a.s.Nav.Cursor, dir)
+}
+
+func (s *State) navTargetFrom(from, dir int) (int, bool) {
+	n := s.Nav
+	for i := from + dir; i >= 0 && i < len(n.Places); i += dir {
+		if s.Reachable(n.Places[i]) {
 			return i, true
 		}
 	}
 	return 0, false
 }
 
+func (s *State) NavSteps(i int) (int, bool) {
+	n := s.Nav
+	if i < 0 || i >= len(n.Places) || !s.Reachable(n.Places[i]) {
+		return 0, false
+	}
+	dir := 1
+	if i < n.Cursor {
+		dir = -1
+	}
+	steps := 0
+	for at := n.Cursor; at != i; {
+		next, ok := s.navTargetFrom(at, dir)
+		if !ok {
+			return 0, false
+		}
+		at, steps = next, steps+dir
+	}
+	return steps, true
+}
+
 func (s *State) Reachable(p NavPlace) bool {
 	if o := p.Overview; o != nil {
-		return o.Card == "" || o.Card == CallerConcierge || s.pane(o.Card) != nil
+		if o.Card == "" || o.Card == CallerConcierge || s.pane(o.Card) != nil {
+			return true
+		}
+		_, _, ok := s.closedCard(o.Card)
+		return ok
+	}
+	if p.WorktreeID == TerminalHome {
+		return placeOf(p.Kind).opens(s, nil, p.RecentTab)
 	}
 	_, wt := s.worktree(p.WorktreeID)
 	return wt != nil && !wt.Removing && placeOf(p.Kind).opens(s, wt, p.RecentTab)
@@ -426,11 +451,34 @@ func (s *State) CanNavigate(dir int) bool {
 	return ok
 }
 
+func (a *applier) navMoveSteps(delta int) error {
+	dir, n := 1, delta
+	if n < 0 {
+		dir, n = -1, -n
+	}
+	at, found := a.s.Nav.Cursor, false
+	for range n {
+		next, ok := a.s.navTargetFrom(at, dir)
+		if !ok {
+			break
+		}
+		at, found = next, true
+	}
+	if !found {
+		return nil
+	}
+	return a.navMoveTo(at, dir)
+}
+
 func (a *applier) navMove(dir int) error {
 	i, ok := a.navTarget(dir)
 	if !ok {
 		return nil
 	}
+	return a.navMoveTo(i, dir)
+}
+
+func (a *applier) navMoveTo(i, dir int) error {
 	place := a.s.Nav.Places[i]
 	a.navMoving = true
 	defer func() { a.navMoving = false }()
@@ -452,6 +500,9 @@ func (a *applier) navMove(dir int) error {
 func (a *applier) navOpen(p NavPlace) error {
 	if p.Overview != nil {
 		return a.navOpenOverview(*p.Overview)
+	}
+	if p.WorktreeID == TerminalHome {
+		return placeOf(p.Kind).open(a, nil, nil, p)
 	}
 	sp, wt := a.s.worktree(p.WorktreeID)
 	if wt == nil {
@@ -492,7 +543,11 @@ func (a *applier) wentOn(p NavPlace) bool {
 func (a *applier) navOpenOverview(p NavOverview) error {
 	o := &a.s.Overview
 	if p.Card != "" && !a.s.inFront(p.Card) {
-		return NotFoundError{"pane", p.Card}
+		card, err := a.reopenCard(p.Card)
+		if err != nil {
+			return err
+		}
+		p.Card = card
 	}
 	if !o.Open {
 		o.Open = true
@@ -511,6 +566,59 @@ func (a *applier) navOpenOverview(p NavOverview) error {
 	return nil
 }
 
+func (s *State) closedCard(pane ID) (RecentTab, int, bool) {
+	for _, r := range s.Recent {
+		if !r.Closed || r.WentOnIn != "" {
+			continue
+		}
+		at := slices.Index(r.paneIDs(), pane)
+		if at < 0 {
+			continue
+		}
+		if _, wt := s.worktree(r.WorktreeID); wt == nil || wt.Removing {
+			continue
+		}
+		return r, at, true
+	}
+	return RecentTab{}, 0, false
+}
+
+func (a *applier) reopenCard(old ID) (ID, error) {
+	entry, at, ok := a.s.closedCard(old)
+	if !ok {
+		return "", NotFoundError{"pane", old}
+	}
+	h, ok := a.s.homeByID(entry.WorktreeID)
+	if !ok {
+		return "", NotFoundError{"worktree", entry.WorktreeID}
+	}
+	if err := placeOf(entry.Kind).open(a, h.Space, h.Worktree, NavPlace{RecentTab: entry}); err != nil {
+		return "", err
+	}
+	pane := old
+	if a.s.pane(old) == nil {
+		_, t := a.s.tabHome(entry.TabID)
+		if t == nil && entry.FromTabID != "" {
+			_, t = a.s.tabHome(entry.FromTabID)
+		}
+		if t == nil {
+			return "", NotFoundError{"tab", entry.TabID}
+		}
+		if entry.Split != nil && at < len(t.Panes) {
+			pane = t.Panes[at].ID
+		} else {
+			active, _ := t.ActivePane()
+			pane = active.ID
+		}
+	}
+	for i := range a.s.Nav.Places {
+		if o := a.s.Nav.Places[i].Overview; o != nil && o.Card == old {
+			o.Card, o.Title = pane, ""
+		}
+	}
+	return pane, nil
+}
+
 func prAs(wt *Worktree, number int) PRWindowTab {
 	if wt.PR.Tab == TabPR && wt.PR.Other == number {
 		return TabPR
@@ -521,10 +629,10 @@ func prAs(wt *Worktree, number int) PRWindowTab {
 func (a *applier) resumeNav() {
 	a.forgetNav(func(p NavPlace) bool {
 		if o := p.Overview; o != nil {
-			return o.Card != "" && o.Card != CallerConcierge && a.s.pane(o.Card) == nil
+			return !a.s.Reachable(p)
 		}
-		_, wt := a.s.worktree(p.WorktreeID)
-		return wt == nil
+		_, ok := a.s.homeByID(p.WorktreeID)
+		return !ok
 	})
 	if len(a.s.Nav.Places) == 0 {
 		a.s.Nav.Cursor = 0
@@ -540,9 +648,14 @@ func (a *applier) resumeNav() {
 		a.s.Nav.Cursor = min(a.s.Nav.Cursor, len(a.s.Nav.Places)-1)
 		return
 	}
-	if i := slices.IndexFunc(a.s.Nav.Places, here.samePlace); i >= 0 {
-		a.s.Nav.Cursor = i
+	if cur, ok := a.s.Nav.Current(); ok && cur.samePlace(here) {
 		return
+	}
+	for i := len(a.s.Nav.Places) - 1; i >= 0; i-- {
+		if a.s.Nav.Places[i].samePlace(here) {
+			a.s.Nav.Cursor = i
+			return
+		}
 	}
 	a.s.Nav.Places = append(a.s.Nav.Places, here)
 	a.s.Nav.Cursor = len(a.s.Nav.Places) - 1

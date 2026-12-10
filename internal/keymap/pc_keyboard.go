@@ -49,7 +49,23 @@ func (pcKeyboard) textOwns(c Chord) bool {
 	return false
 }
 
-func (pcKeyboard) spell(s string) string {
+func (pcKeyboard) spell(s string) string { return pcWords.spell(s) }
+
+var pcWords = keyWords{
+	mods:  map[rune]string{'⌘': "Ctrl", '⌃': "Ctrl", '⌥': "Alt", '⇧': "Shift"},
+	order: []string{"Ctrl", "Alt", "Shift"},
+	keys:  map[rune]string{'↩': "Enter", '⌫': "Backspace"},
+	enter: "Enter",
+}
+
+type keyWords struct {
+	mods  map[rune]string
+	order []string
+	keys  map[rune]string
+	enter string
+}
+
+func (w keyWords) spell(s string) string {
 	if !strings.ContainsAny(s, "⌘⌥⌃⇧↩⌫") {
 		return s
 	}
@@ -59,7 +75,7 @@ func (pcKeyboard) spell(s string) string {
 		var mods []string
 		j := i
 		for j < len(rs) {
-			m, ok := pcModifier[rs[j]]
+			m, ok := w.mods[rs[j]]
 			if !ok {
 				break
 			}
@@ -69,34 +85,30 @@ func (pcKeyboard) spell(s string) string {
 			j++
 		}
 		if len(mods) == 0 {
-			if w, ok := pcKeyGlyph[rs[i]]; ok {
-				b.WriteString(w)
+			if k, ok := w.keys[rs[i]]; ok {
+				b.WriteString(k)
 			} else {
 				b.WriteRune(rs[i])
 			}
 			i++
 			continue
 		}
-		keyWord, n := spellKey(rs[j:])
+		keyWord, n := w.spellKey(rs[j:])
 		if n == 0 {
 			for k := i; k < j; k++ {
 				if k > i {
 					b.WriteString(" ")
 				}
-				b.WriteString(pcModifier[rs[k]])
+				b.WriteString(w.mods[rs[k]])
 			}
 			i = j
 			continue
 		}
-		b.WriteString(strings.Join(orderMods(mods), "+") + "+" + keyWord)
+		b.WriteString(strings.Join(w.orderMods(mods), "+") + "+" + keyWord)
 		i = j + n
 	}
 	return b.String()
 }
-
-var pcModifier = map[rune]string{'⌘': "Ctrl", '⌃': "Ctrl", '⌥': "Alt", '⇧': "Shift"}
-
-var pcKeyGlyph = map[rune]string{'↩': "Enter", '⌫': "Backspace"}
 
 func contains(ss []string, s string) bool {
 	for _, x := range ss {
@@ -107,9 +119,9 @@ func contains(ss []string, s string) bool {
 	return false
 }
 
-func orderMods(mods []string) []string {
+func (w keyWords) orderMods(mods []string) []string {
 	var out []string
-	for _, m := range []string{"Ctrl", "Alt", "Shift"} {
+	for _, m := range w.order {
 		if contains(mods, m) {
 			out = append(out, m)
 		}
@@ -117,12 +129,12 @@ func orderMods(mods []string) []string {
 	return out
 }
 
-func spellKey(rs []rune) (string, int) {
+func (w keyWords) spellKey(rs []rune) (string, int) {
 	if len(rs) == 0 || rs[0] == ' ' {
 		return "", 0
 	}
-	if w, ok := pcKeyGlyph[rs[0]]; ok {
-		return w, 1
+	if k, ok := w.keys[rs[0]]; ok {
+		return k, 1
 	}
 	if rs[0] == '-' && strings.HasPrefix(strings.ToLower(string(rs[1:])), "click") {
 		return "click", 6
@@ -132,16 +144,24 @@ func spellKey(rs []rune) (string, int) {
 		n++
 	}
 	if n > 1 {
-		w := string(rs[:n])
-		if strings.EqualFold(w, "return") {
-			w = "Enter"
+		word := string(rs[:n])
+		if strings.EqualFold(word, "return") {
+			word = w.enter
 		}
-		return w, n
+		return word, n
 	}
 	return string(rs[0]), 1
 }
 
 func (pcKeyboard) asMacEditing(e key.Event) key.Event {
+	switch InsertEdit(key.Event{Name: e.Name, Modifiers: e.Modifiers, State: key.Press}) {
+	case InsertCopy:
+		e.Name, e.Modifiers = "C", key.ModCommand
+		return e
+	case InsertPaste:
+		e.Name, e.Modifiers = "V", key.ModCommand
+		return e
+	}
 	if e.Modifiers&^key.ModShift != key.ModCtrl {
 		return e
 	}

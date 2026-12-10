@@ -8,6 +8,7 @@ import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/editor/buffer"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -106,10 +107,10 @@ func (st *EditorState) conflictSentence() string {
 }
 
 func (v *EditorPane) layoutConflict(u *CodeView, gtx layout.Context, st *EditorState) layout.Dimensions {
-	take := "Replace your text with the file on disk. ⌘Z brings your text back."
-	keep := "Keep your text; the next save writes it over the file on disk. ⌘Z shows their text again."
+	take := keymap.Spell("Replace your text with the file on disk. ⌘Z brings your text back.")
+	keep := keymap.Spell("Keep your text; the next save writes it over the file on disk. ⌘Z shows their text again.")
 	if st.conflictGone {
-		take = "Leave the file deleted. Your text stays in this tab, and ⌘S writes it back."
+		take = "Leave the file deleted. Your text stays in this tab, and " + u.Hint(keymap.EditorSave) + " writes it back."
 		keep = "Keep your text; the next save writes the file again."
 	}
 	actions := []uiview.StripAction{
@@ -166,7 +167,7 @@ func (v *EditorPane) layoutTheirsStrip(u *CodeView, gtx layout.Context, p *Edito
 	root := p.conflictOf
 	return u.stripBar(gtx, "editor:theirs", theme.StatusColor(core.Working), "Read-only · "+p.revTitle, []uiview.StripAction{
 		{Id: "editor:theirs-back", Label: "Back to Your Text", Do: func() { v.closePast(p) }},
-		{Id: "editor:reload", Label: "Take Theirs", Tip: "Replace your text with this one. ⌘Z brings your text back.", Do: func() { v.takeTheirs(u, root, gtx) }},
-		{Id: "editor:keep", Label: "Keep Mine", Tip: "Keep your text; the next save writes it over this one. ⌘Z shows this text again.", Do: func() { v.keepMine(u, root, gtx) }},
+		{Id: "editor:reload", Label: "Take Theirs", Tip: keymap.Spell("Replace your text with this one. ⌘Z brings your text back."), Do: func() { v.takeTheirs(u, root, gtx) }},
+		{Id: "editor:keep", Label: "Keep Mine", Tip: keymap.Spell("Keep your text; the next save writes it over this one. ⌘Z shows this text again."), Do: func() { v.keepMine(u, root, gtx) }},
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
@@ -16,14 +17,45 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/hookevent"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/launchnote"
+	"github.com/ThreeDotsLabs/bento/internal/statusline"
 )
 
 func post(base, event string, in io.Reader) {
-	postHook(base, event, in, os.Stdout, os.Getenv("BENTO_AGENT") == "codex")
+	toBento(func() error { return ensureForward(os.Getenv) }, func() {
+		body, _ := io.ReadAll(io.LimitReader(in, 1<<20))
+		if !postHook(base, event, bytes.NewReader(body), os.Stdout, os.Getenv("BENTO_AGENT") == "codex") && event == hookevent.UserPromptSubmit {
+			sendLate(body)
+		}
+	})
 }
 
-func postHook(base, event string, in io.Reader, out io.Writer, codex bool) {
+func statusLine(base string, l statusline.Line, in io.Reader, out io.Writer) {
+	home, _ := os.UserHomeDir()
+	statusline.Run{
+		Line: l, Home: home, Shell: "/bin/sh", Stat: os.Stat, LookPath: exec.LookPath,
+		Report: func(body []byte, out io.Writer) {
+			toBento(func() error { return ensureForward(os.Getenv) }, func() {
+				postHook(base, "statusline", bytes.NewReader(body), out, false)
+			})
+		},
+	}.Do(in, out)
+}
+
+func toBento(ensure func() error, ask func()) {
+	_ = ensure()
+	ask()
+}
+
+var (
+	hookWait = 2 * time.Second
+	lateWait = 30 * time.Second
+)
+
+func postHook(base, event string, in io.Reader, out io.Writer, codex bool) bool {
 	body, _ := io.ReadAll(io.LimitReader(in, 1<<20))
 	deny := func() {
 		if codex && event == "PreToolUse" {
@@ -32,29 +64,52 @@ func postHook(base, event string, in io.Reader, out io.Writer, codex bool) {
 	}
 	if base == "" {
 		deny()
-		return
+		return true
 	}
-	timeout := 2 * time.Second
-	if event == "PermissionRequest" || (codex && event == "PreToolUse") {
+	timeout := hookWait
+	switch {
+	case event == "PermissionRequest" || (codex && event == "PreToolUse"):
 		timeout = 24 * time.Hour
+	case event == hookevent.PromptLate:
+		timeout = lateWait
 	}
 	c := &http.Client{Timeout: timeout}
 	resp, err := c.Post(base+"/"+event, "application/json", bytes.NewReader(body))
 	if err != nil {
 		deny()
-		return
+		return false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusOK {
 		reply, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 		if err != nil || (codex && event == "PreToolUse" && len(bytes.TrimSpace(reply)) > 0 && !json.Valid(reply)) {
 			deny()
-			return
+			return true
 		}
 		_, _ = out.Write(reply)
 	} else {
 		deny()
 	}
+	return true
+}
+
+var sendLate = func(body []byte) {
+	self, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(self, "hook", hookevent.PromptLate)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return
+	}
+	if cmd.Start() != nil {
+		return
+	}
+	_, _ = stdin.Write(body)
+	_ = stdin.Close()
+	_ = cmd.Process.Release()
 }
 
 func fetchKey(base string, out io.Writer) error {
@@ -161,6 +216,9 @@ func prepare(args []string) error {
 
 func mkdirOwned(dir string, uid, gid int) error {
 	if st, err := os.Stat(dir); err == nil && st.IsDir() {
+		if s, ok := st.Sys().(*syscall.Stat_t); ok && s.Uid == 0 && uid != 0 {
+			return os.Chown(dir, uid, gid)
+		}
 		return nil
 	}
 	if err := mkdirOwned(filepath.Dir(dir), uid, gid); err != nil {
@@ -257,7 +315,7 @@ func sharedHome(home string, h sandbox.BootHome, patience time.Duration) error {
 			return err
 		}
 	case !errors.Is(err, os.ErrNotExist):
-		fmt.Fprintln(os.Stderr, "bento: your ~/.claude.json didn't come through ("+err.Error()+"); Claude Code starts with the keys bento sent")
+		warn(launchnote.WarnClaudeJSON, err)
 	}
 	if err := mergeClaudeJSON(target, h.ClaudeJSON); err != nil {
 		return err
@@ -355,6 +413,31 @@ func stripHooks(m map[string]any, strip string) {
 	}
 }
 
+func copyOut(base string, in io.Reader, stderr io.Writer) int {
+	if base == "" {
+		return nothingCopied(stderr, "this agent wasn't started by bento.")
+	}
+	body, err := io.ReadAll(io.LimitReader(in, 1<<20))
+	if err != nil {
+		return nothingCopied(stderr, "it couldn't be read ("+said.Of(err)+").")
+	}
+	c := &http.Client{Timeout: 2 * time.Second}
+	resp, err := c.Post(base+"/clipboard", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return nothingCopied(stderr, "bento didn't take it ("+said.Of(err)+").")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nothingCopied(stderr, fmt.Sprintf("bento didn't take it (it answered %d).", resp.StatusCode))
+	}
+	return 0
+}
+
+func nothingCopied(stderr io.Writer, why string) int {
+	_, _ = fmt.Fprintln(stderr, "Nothing was copied: "+why)
+	return 1
+}
+
 func clipboard(name string, args []string) int {
 	joined := " " + strings.Join(args, " ") + " "
 	in := name == "wl-copy" || name == "pbcopy" || strings.Contains(joined, " -i ") || strings.Contains(joined, " --input ") ||
@@ -363,8 +446,7 @@ func clipboard(name string, args []string) int {
 		in = strings.Contains(joined, " -i ") || strings.Contains(joined, " --input ")
 	}
 	if in {
-		post(os.Getenv("BENTO_HOOK_URL"), "clipboard", os.Stdin)
-		return 0
+		return copyOut(os.Getenv("BENTO_HOOK_URL"), os.Stdin, os.Stderr)
 	}
 	image := filepath.Join(sandbox.PasteDir, "latest.png")
 	fresh := false

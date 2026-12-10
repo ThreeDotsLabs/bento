@@ -20,9 +20,10 @@ var diffNavActions = map[keymap.Action]lang.Kind{
 }
 
 type diffNav struct {
-	code EditorPane
-	st   *EditorState
-	want *diffNavWant
+	code    EditorPane
+	st      *EditorState
+	want    *diffNavWant
+	looking bool
 }
 
 type diffNavWant struct {
@@ -46,7 +47,7 @@ func (v *DiffPane) navPress(u *CodeView, gtx layout.Context, wt core.ID, sel str
 
 func (v *DiffPane) navAt(u *CodeView, wt core.ID, sel string, l *gitdiff.Line, col int, kind lang.Kind, inFile bool) {
 	if l.Kind == gitdiff.Removed || l.NewNo == 0 {
-		u.editorNotice("Removed line", "The file no longer has it, so the language server cannot look it up.")
+		u.editorSaid("Removed line", "The file no longer has it, so the language server cannot look it up.")
 		return
 	}
 	v.nav.want = &diffNavWant{wt: wt, path: sel, kind: kind, inFile: inFile, line: l.NewNo - 1, col: col, text: l.Text, fromDiff: true}
@@ -65,6 +66,9 @@ func (v *DiffPane) navSession(u *CodeView, gtx layout.Context, wt core.Worktree,
 	}
 	if w := n.want; w != nil && (w.wt != wt.ID || w.path != sel) {
 		n.want = nil
+	}
+	if n.want == nil {
+		n.doneLooking(u)
 	}
 	if n.st != nil && (v.ed().St != nil || n.st.Wt != wt.ID || n.st.Path != sel) {
 		n.close(u)
@@ -105,7 +109,7 @@ func (n *diffNav) read(u *CodeView, wt core.ID, sel string) bool {
 			if msg == "" {
 				msg = sel + " is not in the worktree."
 			}
-			u.editorNotice("Not in the file on disk", msg)
+			u.editorSaid("Not in the file on disk", msg)
 		}
 		n.want = nil
 		n.close(u)
@@ -145,24 +149,30 @@ func (v *DiffPane) navSend(u *CodeView, gtx layout.Context, code *EditorPane, st
 	code.openDocument(u, st)
 	switch s := u.LangStatus(st); s.State {
 	case "ready", "loading":
+	case "stopped":
+		u.LangSrc.RestartServer(st.Wt, st.Path)
+		fallthrough
 	case "starting", "locating", "installing":
 		if !w.said {
-			w.said = true
-			u.editorNotice("Looking for the "+w.kind.String(), LangText(s))
+			w.said, n.looking = true, true
+			u.Sink().Push(core.AddNotice{Notice: core.Notice{Title: "Looking for the " + w.kind.String(), Body: LangText(u.LangStatus(st)),
+				Line: core.NoticeLineWaiting, Kind: core.LookingNoticeKind}})
 		}
 		u.WakeAt(gtx.Now.Add(100 * time.Millisecond))
 		return
 	default:
 		n.want = nil
-		u.editorNotice(NoServerWords(s))
+		n.doneLooking(u)
+		u.noServer(st, s)
 		return
 	}
 	n.want = nil
+	n.doneLooking(u)
 	line := w.line
 	if w.fromDiff {
 		found, ok := fileLine(st.Buf, w.line, w.text)
 		if !ok {
-			u.editorNotice("Not in the file on disk", "The worktree's file has no such line: this diff shows another version of it.")
+			u.editorSaid("Not in the file on disk", "The worktree's file has no such line: this diff shows another version of it.")
 			return
 		}
 		line = found
@@ -188,4 +198,16 @@ func fileLine(buf *buffer.Buffer, line int, text string) (found int, ok bool) {
 		}
 	}
 	return 0, false
+}
+
+func (n *diffNav) doneLooking(u *CodeView) {
+	if !n.looking {
+		return
+	}
+	n.looking = false
+	for _, b := range u.State().Notices {
+		if b.Kind == core.LookingNoticeKind {
+			u.Sink().Push(core.DismissNotice{ID: b.ID})
+		}
+	}
 }

@@ -28,6 +28,8 @@ func changedBy(ch SettingsChange) string {
 		return "an agent"
 	case SetByTeam:
 		return "a teammate's pull"
+	case SetByItself:
+		return "the tool itself, a newer release"
 	case SetByUndo:
 		return "Undo This"
 	case SetByUpdate:

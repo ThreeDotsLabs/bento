@@ -70,8 +70,10 @@ func (s *State) agentOfSession(kind AgentKind, session string) *Agent {
 	}
 	for i := range s.Spaces {
 		for j := range s.Spaces[i].Worktrees {
-			for _, tab := range s.Spaces[i].Worktrees[j].Tabs {
-				for _, p := range tab.Panes {
+			for k := range s.Spaces[i].Worktrees[j].Tabs {
+				tab := &s.Spaces[i].Worktrees[j].Tabs[k]
+				for i := range tab.Panes {
+					p := &tab.Panes[i]
 					if p.SessionID != session || p.AgentID == "" {
 						continue
 					}
@@ -94,7 +96,7 @@ func (u *Usage) takeLate(s *State, sp UsageSpend, model string, at time.Time) {
 		if !ok {
 			continue
 		}
-		to := UsageShare{AccountID: sp.AccountID, Limit: l.Key(), ResetsAt: l.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: sp.Title, Source: sp.Source, Program: sp.Program}
+		to := UsageShare{AccountID: sp.AccountID, Limit: l.Key(), ResetsAt: l.ResetsAt, AgentID: sp.AgentID, WorktreeID: sp.WorktreeID, SpaceID: sp.SpaceID, Title: sp.Title, Source: sp.Source, Program: sp.Program, RemEnv: sp.RemEnv}
 		want := sp.Weight / rate
 		for _, from := range []UsageSource{UsageSourceElsewhere, UsageSourceUntold} {
 			want -= u.moveShare(sp.AccountID, l, from, to, want)

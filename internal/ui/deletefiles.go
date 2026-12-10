@@ -17,6 +17,10 @@ func (u *UI) trashFiles(wt core.ID, paths []string, do func(), after core.Comman
 		return
 	}
 	cmds := []core.Command{core.DeleteTreeFiles{WorktreeID: wt, Paths: paths}}
+	if u.state.RemEnvFileWhy(core.FileOpDelete, wt, wt) != "" {
+		u.sink.Push(cmds[0])
+		return
+	}
 	if after != nil {
 		cmds = append(cmds, after)
 	}
@@ -24,6 +28,10 @@ func (u *UI) trashFiles(wt core.ID, paths []string, do func(), after core.Comman
 }
 
 func (u *UI) sendDelete(wt core.ID, paths []string, do func(), cmds []core.Command) {
+	u.sendGuarded("deleted", wt, paths, do, cmds)
+}
+
+func (u *UI) sendGuarded(verb string, wt core.ID, paths []string, do func(), cmds []core.Command) {
 	var bufs []codeview.UnsavedBuffer
 	for _, b := range u.Unsaved() {
 		st := b.St
@@ -32,7 +40,7 @@ func (u *UI) sendDelete(wt core.ID, paths []string, do func(), cmds []core.Comma
 		}
 		if u.Unanswered(st) {
 			b.Pane.AskConflict(&u.CodeView, st)
-			u.NotDone(st, "deleted")
+			u.NotDone(st, verb)
 			return
 		}
 		bufs = append(bufs, b)
@@ -40,11 +48,12 @@ func (u *UI) sendDelete(wt core.ID, paths []string, do func(), cmds []core.Comma
 	if do != nil {
 		do()
 	}
-	u.SaveThen("deleted", bufs, cmds)
+	u.SaveThen(verb, bufs, cmds)
 }
 
-func (u *UI) DeleteItem(id string, hint keymap.Action, paths []string, open func()) menus.MenuItem {
-	return menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Of: hint, Danger: true, Disabled: len(paths) == 0, Action: open}
+func (u *UI) DeleteItem(id string, hint keymap.Action, wt core.ID, paths []string, open func()) menus.MenuItem {
+	it := menus.MenuItem{Id: id, Label: "Delete", Hint: u.Hint(hint), Of: hint, Danger: true, Disabled: len(paths) == 0, Action: open}
+	return greyOnRemEnv(it, u.state.RemEnvFileWhy(core.FileOpDelete, wt, wt))
 }
 
 func (u *UI) DeleteCommitFiles(wt core.Worktree, files []gitdiff.File) {

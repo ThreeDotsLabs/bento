@@ -13,6 +13,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/forge"
 	"github.com/ThreeDotsLabs/bento/internal/gitdiff"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/review"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -405,13 +406,16 @@ func (u *ShipView) shipReadLine(gtx layout.Context, c *ShipCtx, m shipMergeFacts
 		if !m.status.At.IsZero() {
 			when = "read " + uiview.Ago(gtx.Now, m.status.At)
 		}
-		text, id, ink, btn, label = site+" didn't answer: "+m.status.Err+" · "+when+" · Approve works on what the card shows", "ship:merge:not-read", theme.Batch, &ms.retry, "Retry"
+		text, id, ink, btn, label = m.status.Err+" · "+when+" · Approve works on what the card shows", "ship:merge:not-read", theme.Batch, &ms.retry, "Retry"
 	case m.status.Reading && !m.read:
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
-			kit.Hspace(theme.PadSmall),
-			layout.Rigid(u.Area("ship:merge:reading", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading "+m.host.Words.Ref(m.n)+"…").Layout)),
-		)
+		load := kit.Load{What: site + " is reading " + m.host.Words.Ref(m.n), Op: "load/pr"}
+		return u.UnderLoad(gtx, "ship:merge:reading-wait", load, layout.Inset{}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(u.Loader(theme.TextDim, uiview.LoaderSmall)),
+				kit.Hspace(theme.PadSmall),
+				layout.Rigid(u.Area("ship:merge:reading", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Reading "+m.host.Words.Ref(m.n)+"…").Layout)),
+			)
+		})
 	case !m.status.At.IsZero():
 		age, old := ReadAgeText(gtx.Now, m.status)
 		text, id = "read "+age+" · live while this tab is in front", "ship:merge:read"
@@ -848,6 +852,13 @@ func (u *ShipView) commitFields(gtx layout.Context, mt *mergeText, ids commitFie
 func (u *ShipView) shipMergeWays(gtx layout.Context, c *ShipCtx, m shipMergeFacts) layout.Dimensions {
 	opts := shipMergeOptions(c.Card)
 	children := make([]layout.FlexChild, 0, len(opts)+1)
+	chosen := -1
+	for i, o := range opts {
+		if o.When == m.when {
+			chosen = i
+		}
+	}
+	u.ChoicesIn(gtx, c.St.merge[:min(len(opts), len(c.St.merge))], chosen, kit.ArrowChooses)
 	for i, o := range opts {
 		if i >= len(c.St.merge) {
 			break
@@ -855,7 +866,7 @@ func (u *ShipView) shipMergeWays(gtx layout.Context, c *ShipCtx, m shipMergeFact
 		i, o := i, o
 		note := shipMergeNote(m.facts, o, m.host.Words.Site)
 		if o.When == core.MergeNow && o.Warn && o.Off == "" {
-			note = u.shipBypassWords(m) + ". Only ⌥⌘↩ approves it."
+			note = u.shipBypassWords(m) + ". Only " + u.Hint(keymap.ShipSendBack) + " approves it."
 		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.shipRadioInk(gtx, &c.St.merge[i], "ship:merge:"+string(o.When), o.Label, note, o.When == m.when, o.Off == "" && c.Card.Open() && !m.it.Off && !c.Behind, o.Warn, o.When == core.MergeNow && o.Warn)

@@ -23,7 +23,10 @@ func (s Settings) CloseGraceFor() time.Duration {
 
 type ExpireParked struct{ TabIDs []ID }
 
-type UndoClose struct{ TabIDs []ID }
+type UndoClose struct {
+	TabIDs []ID
+	Exited bool
+}
 
 type SetCloseSettings struct {
 	Grace             int
@@ -93,16 +96,23 @@ func (s *State) ParkedPanes() map[ID]bool {
 }
 
 func (s *State) TabOfPane(paneID ID) (Tab, bool) {
-	for _, sp := range s.Spaces {
-		for _, wt := range sp.Worktrees {
-			for _, t := range wt.Tabs {
-				for _, p := range t.Panes {
+	for i := range s.Spaces {
+		sp := &s.Spaces[i]
+		for i := range sp.Worktrees {
+			wt := &sp.Worktrees[i]
+			for i := range wt.Tabs {
+				t := &wt.Tabs[i]
+				for i := range t.Panes {
+					p := &t.Panes[i]
 					if p.ID == paneID {
-						return t, true
+						return *t, true
 					}
 				}
 			}
 		}
+	}
+	if t := s.terminalTabOfPane(paneID); t != nil {
+		return *t, true
 	}
 	return Tab{}, false
 }
@@ -165,6 +175,8 @@ type closedTab struct {
 	interrupted bool
 	activity    string
 	readers     []string
+	moving      string
+	moves       bool
 }
 
 func canPark(t Tab) bool {
@@ -173,14 +185,15 @@ func canPark(t Tab) bool {
 
 const closeNowLabel = "Stop Now"
 
-func (a *applier) closeBalloon(wt *Worktree, closed []closedTab, until time.Time, in int) {
+func (a *applier) closeBalloon(h TabHome, closed []closedTab, until time.Time, in int) {
 	ids := make([]ID, 0, len(closed))
 	for _, c := range closed {
 		ids = append(ids, c.tab.ID)
 	}
+	hid := h.IsWindow() && len(h.Strip.Tabs) == 0
 	n := Notice{
 		Kind:       CloseNoticeKind,
-		WorktreeID: wt.ID,
+		WorktreeID: h.ID(),
 		TabIDs:     ids,
 		Until:      until,
 		Info:       true,
@@ -192,8 +205,13 @@ func (a *applier) closeBalloon(wt *Worktree, closed []closedTab, until time.Time
 	if len(closed) == 1 {
 		c := closed[0]
 		n.Title = "Closed " + c.tab.Title
-		n.Body = wt.DisplayName()
+		n.Body = h.DisplayName()
 		switch {
+		case c.moves:
+			n.Body += " · " + c.moving
+			n.Actions = n.Actions[:1]
+		case c.moving != "":
+			n.Body += " · " + c.moving
 		case c.interrupted && c.activity != "":
 			n.Body += " · was " + lowerFirst(c.activity) + ", interrupted"
 		case c.interrupted:
@@ -207,6 +225,10 @@ func (a *applier) closeBalloon(wt *Worktree, closed []closedTab, until time.Time
 		}
 		if len(c.readers) > 0 {
 			n.Body += " · " + strings.Join(c.readers, ", ") + " can no longer read its output"
+		}
+		if hid {
+			n.Title += " and hid the Terminal window"
+			n.Body = a.s.terminalReopenLine()
 		}
 	} else {
 		n.Actions[0].Label = "Undo all"
@@ -239,12 +261,21 @@ func (a *applier) closeBalloon(wt *Worktree, closed []closedTab, until time.Time
 		if shells > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", shells, plural(shells, "shell")))
 		}
-		where := wt.DisplayName()
+		where := h.DisplayName()
 		if in > 1 {
 			n.Title += fmt.Sprintf(" in %d worktrees", in)
 			where = fmt.Sprintf("%d worktrees", in)
 		}
 		n.Body = strings.Join(parts, ", ") + " · " + where + " · still running"
+		for _, c := range closed {
+			if c.moving != "" {
+				n.Body += " · " + c.moving
+			}
+		}
+		if hid {
+			n.Title += " and hid the Terminal window"
+			n.Body = strings.Join(parts, ", ") + " · " + a.s.terminalReopenLine()
+		}
 	}
 	n.ID = a.s.newID("notice")
 	a.s.Notices = append(a.s.Notices, n)
@@ -283,6 +314,11 @@ func (a *applier) forgetInBalloons(tabIDs []ID) {
 			continue
 		}
 		n.TabIDs = rest
+		if exitUndo(n) {
+			n.Actions = []NoticeAction{{Label: n.Actions[0].Label, Cmd: UndoClose{TabIDs: rest, Exited: true}}}
+			kept = append(kept, n)
+			continue
+		}
 		n.Actions = []NoticeAction{
 			{Label: n.Actions[0].Label, Cmd: UndoClose{TabIDs: rest}},
 			{Label: closeNowLabel, Cmd: ExpireParked{TabIDs: rest}, Quiet: true},
@@ -317,7 +353,7 @@ func (a *applier) expireParked(c ExpireParked) error {
 func (a *applier) undoClose(c UndoClose) error {
 	var entries []RecentTab
 	for _, id := range c.TabIDs {
-		if i := a.s.recentIndex(id); i >= 0 && a.s.parked(id, a.now) {
+		if i := a.s.recentIndex(id); i >= 0 && (a.s.parked(id, a.now) || c.Exited && a.s.CanReopen(a.s.Recent[i])) {
 			entries = append(entries, a.s.Recent[i])
 		}
 	}

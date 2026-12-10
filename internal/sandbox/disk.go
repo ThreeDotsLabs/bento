@@ -9,11 +9,26 @@ import (
 )
 
 type DiskState struct {
-	Report  DiskReport
-	At      time.Time
-	Doing   string
-	Problem string
-	Log     string
+	Report      DiskReport
+	At          time.Time
+	Doing       string
+	Problem     string
+	Log         string
+	BuildFailed bool
+	Who         string
+	Since       time.Time
+	Typical     time.Duration
+	Forecast    time.Duration
+	Step, Steps int
+}
+
+func (st DiskState) Wait() core.StepWait {
+	w := core.StepWait{What: st.Who, Since: st.Since, Typical: st.Typical, Forecast: st.Forecast}
+	if st.Steps > 0 {
+		w.What += ", step"
+		w.Done, w.Total, w.Unit = int64(st.Step), int64(st.Steps), core.WaitItems
+	}
+	return w
 }
 
 type CacheState struct {
@@ -143,4 +158,5 @@ type SpaceImage struct {
 	Last      ImageRun
 	Good      string
 	Doing     string
+	Wait      core.StepWait
 }

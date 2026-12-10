@@ -11,6 +11,15 @@ import (
 
 func (e Entry) Frozen() core.FrozenTool {
 	ft := core.FrozenTool{For: e.Spec, Version: e.Version, Backend: e.Backend, Own: e.Own}
+	if g := e.Graph; g != nil {
+		ft.Graph = &core.FrozenGraph{Digest: g.Digest, Manifest: g.Manifest, Lock: g.Lock, Script: g.Script}
+		for _, n := range g.Needs {
+			ft.Graph.Needs = append(ft.Graph.Needs, core.FrozenNeed{Command: n.Command, Range: n.Range, For: n.For})
+		}
+	}
+	if g := e.GoMod; g != nil {
+		ft.GoMod = &core.FrozenGoMod{Module: g.Module, Sum: g.Sum, ModSum: g.ModSum, GoSum: g.GoSum, Go: g.Go}
+	}
 	if len(e.Files) > 0 {
 		ft.Files = make(map[string]core.FrozenFile, len(e.Files))
 		for p, f := range e.Files {
@@ -22,6 +31,15 @@ func (e Entry) Frozen() core.FrozenTool {
 
 func FromFrozen(ft core.FrozenTool) Entry {
 	e := Entry{Spec: ft.For, Version: ft.Version, Backend: ft.Backend, Own: ownOf(ft)}
+	if g := ft.Graph; g != nil {
+		e.Graph = &Graph{Digest: g.Digest, Manifest: g.Manifest, Lock: g.Lock, Script: g.Script}
+		for _, n := range g.Needs {
+			e.Graph.Needs = append(e.Graph.Needs, Need{Command: n.Command, Range: n.Range, For: n.For})
+		}
+	}
+	if g := ft.GoMod; g != nil {
+		e.GoMod = &GoMod{Module: g.Module, Sum: g.Sum, ModSum: g.ModSum, GoSum: g.GoSum, Go: g.Go}
+	}
 	if len(ft.Files) > 0 {
 		e.Files = make(map[Platform]File, len(ft.Files))
 		for p, f := range ft.Files {
@@ -127,7 +145,7 @@ func trustWhy(a, b Entry) string {
 }
 
 func sameFiles(a, b Entry) bool {
-	if len(a.Files) != len(b.Files) {
+	if len(a.Files) != len(b.Files) || graphID(a.Graph) != graphID(b.Graph) {
 		return false
 	}
 	for p, f := range a.Files {

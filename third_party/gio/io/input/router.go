@@ -60,6 +60,9 @@ type Router struct {
 	deferring bool
 	// scratchFilters is for garbage-free construction of ephemeral filters.
 	scratchFilters []taggedFilter
+	// keyPresses counts the key presses handed to the router, whoever
+	// read them or nobody (bento: BENTO.md, Key presses counted).
+	keyPresses uint64
 }
 
 // Source implements the interface between a Router and user interface widgets.
@@ -206,6 +209,94 @@ func (s Source) Focused(tag event.Tag) bool {
 		return false
 	}
 	return s.r.state().keyState.focus == tag
+}
+
+// FocusOrder appends to dst the tags Tab and ⇧Tab walk, in the order
+// they walk them: the order the last frame drew them in (bento: an
+// overlay keeps Tab inside itself, third_party/gio/BENTO.md).
+func (s Source) FocusOrder(dst []event.Tag) []event.Tag {
+	if !s.Enabled() {
+		return dst
+	}
+	return append(dst, s.r.key.queue.order...)
+}
+
+// FocusBounds is where in the window the last frame drew the focusable
+// tag, as Tab would scroll it into sight (bento, for tests).
+func (q *Router) FocusBounds(tag event.Tag) (image.Rectangle, bool) {
+	h, ok := q.handlers[tag]
+	if !ok || h.key.orderPlusOne == 0 || h.key.dirOrder >= len(q.key.queue.dirOrder) {
+		return image.Rectangle{}, false
+	}
+	return q.key.queue.BoundsFor(&h.key), true
+}
+
+// Focus is the tag that has the keyboard and where in the window the
+// last frame drew it; false when none has it or it was not drawn
+// (bento: a list scrolls the control Tab lands on wholly into sight,
+// third_party/gio/BENTO.md).
+func (s Source) Focus() (event.Tag, image.Rectangle, bool) {
+	if s.r == nil {
+		return nil, image.Rectangle{}, false
+	}
+	tag := s.r.state().keyState.focus
+	if tag == nil {
+		return nil, image.Rectangle{}, false
+	}
+	b, ok := s.r.FocusBounds(tag)
+	return tag, b, ok
+}
+
+// KeyPresses is how many key presses the window was handed so far,
+// whoever read them: a control cannot ask for a key another reads, but
+// it can tell that one was pressed since it last looked (bento: a
+// tooltip under the focus ring goes at the next key,
+// third_party/gio/BENTO.md).
+func (s Source) KeyPresses() uint64 {
+	if s.r == nil {
+		return 0
+	}
+	return s.r.keyPresses
+}
+
+// Origin is where in the window the last frame put the frame tag's
+// pointer area was registered in: its (0, 0). False when no area of
+// the last frame has tag (bento: a menu opened from the keyboard places
+// itself in the window by its button's, third_party/gio/BENTO.md).
+func (s Source) Origin(tag event.Tag) (f32.Point, bool) {
+	if s.r == nil {
+		return f32.Point{}, false
+	}
+	h, ok := s.r.handlers[tag]
+	if !ok || h.pointer.areaPlusOne == 0 {
+		return f32.Point{}, false
+	}
+	return s.r.pointer.queue.areas[h.pointer.areaPlusOne-1].trans.Transform(f32.Point{}), true
+}
+
+// Shown is the part of the tag's pointer area the last frame left in
+// sight, and the whole area, both in the window's px: shown is the area
+// cut by every area it was registered inside (a scrolled strip's, a
+// list's), empty when none of it is in sight, and equal to the area
+// when all of it is. False when no area of the last frame has tag
+// (bento: a control's key stands on it only while the whole control is
+// in sight, third_party/gio/BENTO.md).
+func (s Source) Shown(tag event.Tag) (shown, area image.Rectangle, ok bool) {
+	if s.r == nil {
+		return image.Rectangle{}, image.Rectangle{}, false
+	}
+	h, ok := s.r.handlers[tag]
+	if !ok || h.pointer.areaPlusOne == 0 {
+		return image.Rectangle{}, image.Rectangle{}, false
+	}
+	areas := s.r.pointer.queue.areas
+	a := &areas[h.pointer.areaPlusOne-1]
+	area = a.bounds()
+	shown = area
+	for p := a.parent; p != -1; p = areas[p].parent {
+		shown = shown.Intersect(areas[p].bounds())
+	}
+	return shown, area, true
 }
 
 // Event returns the next event that matches at least one of filters.
@@ -426,7 +517,7 @@ func (f *filter) Merge(f2 filter) {
 
 func (f *filter) Matches(e event.Event) bool {
 	switch e.(type) {
-	case key.FocusEvent, key.SnippetEvent, key.EditEvent, key.SelectionEvent, key.CompositionEvent:
+	case key.FocusEvent, key.SnippetEvent, key.EditEvent, key.SelectionEvent, key.CompositionEvent, key.PreeditEvent:
 		return f.focusable
 	default:
 		return f.pointer.Matches(e)
@@ -450,6 +541,9 @@ func (q *Router) processEvent(e event.Event, system bool) {
 		state.pointerState = pstate
 		q.changeState(e, state, evts)
 	case key.Event:
+		if e.State == key.Press {
+			q.keyPresses++
+		}
 		var evts []taggedEvent
 		if q.key.filter.Matches(state.keyState.focus, e, system) {
 			evts = append(evts, taggedEvent{event: e})
@@ -477,7 +571,7 @@ func (q *Router) processEvent(e event.Event, system bool) {
 			evts = append(evts, taggedEvent{tag: f, event: e})
 		}
 		q.changeState(e, state, evts)
-	case key.EditEvent, key.FocusEvent, key.SelectionEvent:
+	case key.EditEvent, key.FocusEvent, key.SelectionEvent, key.PreeditEvent:
 		var evts []taggedEvent
 		if f := state.focus; f != nil {
 			evts = append(evts, taggedEvent{tag: f, event: e})
@@ -640,6 +734,14 @@ func (q *Router) RevealFocus(viewport image.Rectangle) {
 	bounds := q.key.queue.BoundsFor(kh)
 	area := q.key.queue.AreaFor(kh)
 	viewport = q.pointer.queue.ClipFor(area, viewport)
+	if viewport.Empty() {
+		// bento: a control wholly outside what clips it (a list's row
+		// drawn only in part, cut by the list's foot) has no viewport
+		// to be scrolled into: the scroll computed from none is the
+		// control's own place, a page or more, and the list lost it.
+		// Whoever scrolls the list brings it into sight.
+		return
+	}
 
 	topleft := bounds.Min.Sub(viewport.Min)
 	topleft = maxPoint(topleft, bounds.Max.Sub(viewport.Max))

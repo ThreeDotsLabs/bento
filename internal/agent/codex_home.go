@@ -3,6 +3,7 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,14 @@ import (
 )
 
 func PrepareCodexHome(fsys files.FS, source string, swapped map[string]bool) (string, func(), error) {
+	return prepareCodexHome(fsys, source, swapped, true, "")
+}
+
+func PrepareCodexHomeTimed(fsys files.FS, source string, swapped map[string]bool, times string) (string, func(), error) {
+	return prepareCodexHome(fsys, source, swapped, true, times)
+}
+
+func prepareCodexHome(fsys files.FS, source string, swapped map[string]bool, back bool, times string) (string, func(), error) {
 	if source == "" {
 		return "", nil, errors.New("Codex's source configuration home is missing")
 	}
@@ -19,8 +28,19 @@ func PrepareCodexHome(fsys files.FS, source string, swapped map[string]bool) (st
 	if err != nil {
 		return "", nil, fmt.Errorf("making Codex's private configuration: %w", err)
 	}
-	cleanup := func() { _ = fsys.RemoveAll(home) }
-	fail := func(err error) (string, func(), error) { cleanup(); return "", nil, err }
+	var gave []byte
+	var look *codexLook
+	removeHome := func() { _ = fsys.RemoveAll(home) }
+	fail := func(err error) (string, func(), error) { removeHome(); return "", nil, err }
+	cleanup := func() {
+		if back && gave != nil {
+			seen := look.stop()
+			if err := codexSettingsBack(fsys, filepath.Join(home, "config.toml"), filepath.Join(source, "config.toml"), gave, times, seen); err != nil {
+				log.Printf("settings that come back: Codex's config.toml stays as it is: %v", err)
+			}
+		}
+		removeHome()
+	}
 	configs := []string{"config.toml"}
 	profiles, err := fsys.Glob(filepath.Join(source, "*.config.toml"))
 	if err != nil {
@@ -63,6 +83,9 @@ func PrepareCodexHome(fsys files.FS, source string, swapped map[string]bool) (st
 		if err := fsys.WriteFile(filepath.Join(home, name), data, 0o600); err != nil {
 			return fail(err)
 		}
+		if name == "config.toml" {
+			gave = data
+		}
 	}
 	if data, err := fsys.ReadFile(filepath.Join(source, "hooks.json")); err == nil {
 		if err := fsys.WriteFile(filepath.Join(home, "hooks.json"), data, 0o600); err != nil {
@@ -104,11 +127,14 @@ func PrepareCodexHome(fsys files.FS, source string, swapped map[string]bool) (st
 			return fail(err)
 		}
 	}
+	if back && gave != nil {
+		look = lookAtCodexConfig(fsys, filepath.Join(home, "config.toml"))
+	}
 	return home, cleanup, nil
 }
 
 func PrepareCodexRestrictedHome(fsys files.FS, source string) (string, func(), error) {
-	home, cleanup, err := PrepareCodexHome(fsys, source, nil)
+	home, cleanup, err := prepareCodexHome(fsys, source, nil, false, "")
 	if err != nil {
 		return "", nil, err
 	}

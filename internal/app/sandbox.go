@@ -6,12 +6,12 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/caches"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/catalog"
@@ -19,6 +19,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/codexbin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/detect"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/measure"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/opencodebin"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/secrets"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/vm"
@@ -26,38 +27,41 @@ import (
 )
 
 type SandboxConfig struct {
-	Detect         func(ctx context.Context) detect.Detection
-	Sources        secrets.Sources
-	SignIn         SignInStore
-	Engine         sandbox.Engine
-	EngineInfo     detect.Engine
-	MacEngine      sandbox.Engine
-	Terminal       func(SandboxTerminal) term.Options
-	ClaudeVersion  string
-	Claude         claudebin.Store
-	CodexVersion   string
-	Codex          codexbin.Store
-	NoFirewall     bool
-	HelperDir      string
-	CacheDir       string
-	ClaudeHome     string
-	Pasteboard     Pasteboard
-	MeasurePrepare func(ctx context.Context, cache string) (work, gomod string, err error)
-	MeasureStep    func(ctx context.Context, a measure.Args) measure.Result
-	SharedConfig   string
-	VM             vm.Runner
-	VMHome         string
-	Identity       func() (name, email string)
-	AutoMeasure    bool
-	Load           func() float64
-	OnPower        func() bool
-	CPUs           int
-	Tools          tools.Source
-	MacInstall     func(ctx context.Context, store string, lock tools.Lock, names []string) error
-	ToolsLock      string
-	Catalog        func(ctx context.Context) (catalog.Catalog, error)
-	Page           func(ctx context.Context, url string) ([]byte, error)
-	Freezer        ToolFreezer
+	Detect          func(ctx context.Context) detect.Detection
+	Sources         secrets.Sources
+	Engine          sandbox.Engine
+	EngineInfo      detect.Engine
+	DiskOf          func(dir string) (free, total int64, ok bool)
+	MacEngine       sandbox.Engine
+	Terminal        func(SandboxTerminal) term.Options
+	ClaudeVersion   string
+	Claude          claudebin.Store
+	CodexVersion    string
+	Codex           codexbin.Store
+	OpencodeVersion string
+	Opencode        opencodebin.Store
+	NoFirewall      bool
+	HelperDir       string
+	CacheDir        string
+	ClaudeHome      string
+	Pasteboard      Pasteboard
+	MeasurePrepare  func(ctx context.Context, cache string) (work, gomod string, err error)
+	MeasureStep     func(ctx context.Context, a measure.Args) measure.Result
+	SharedConfig    string
+	VM              vm.Runner
+	VMHome          string
+	Identity        func() (name, email string)
+	AutoMeasure     bool
+	Load            func() float64
+	OnPower         func() bool
+	CPUs            int
+	Tools           tools.Source
+	MacInstall      func(ctx context.Context, store string, lock tools.Lock, names []string) error
+	ToolsLock       string
+	Catalog         func(ctx context.Context) (catalog.Catalog, error)
+	Page            func(ctx context.Context, url string) ([]byte, error)
+	Freezer         ToolFreezer
+	RegistryFind    func(name string) sandbox.RegistryFind
 }
 
 type Pasteboard interface {
@@ -77,13 +81,11 @@ func (a *App) sandboxCache() string {
 	return cacheDir(a.Files)
 }
 
-type SignInStore interface {
-	Get() (string, error)
-	Set(token string) error
-}
-
 type sandboxRuntime struct {
 	swept chan struct{}
+
+	plantedAt   time.Time
+	plantedBusy bool
 
 	detection detect.Detection
 	detected  bool
@@ -95,9 +97,18 @@ type sandboxRuntime struct {
 
 	gen        map[core.ID]int
 	containers map[core.ID]sandboxContainer
+	stopped    struct {
+		mu sync.Mutex
+		at map[core.ID]time.Time
+	}
+	fixing     map[core.ID]bool
+	wentFor    map[core.ID]string
 	fallback   map[core.ID]bool
 	answers    map[core.ID]paneScripts
+	read       map[core.ID]time.Time
 	diskOK     map[core.ID]bool
+	vmAnswer   map[core.ID]vmAnswer
+	full       map[core.ID]fullDisk
 	starting   map[core.ID]bool
 	cancels    map[core.ID]context.CancelFunc
 	tasks      map[core.ID]*sandboxStart
@@ -110,6 +121,8 @@ type sandboxRuntime struct {
 	disk       diskRuntime
 	exceptions map[string]*exceptionStatus
 	verify     map[core.ID]VerifyState
+	verifyRuns map[core.ID]macVerifyRun
+	verifyGen  int
 	measure    measureRuntime
 	caches     map[core.ID]sandbox.CacheState
 
@@ -220,29 +233,6 @@ func (a *App) SandboxCaches(spaceID core.ID) ([]caches.Found, []caches.Folder) {
 	return caches.Detect(a.Files, expandPath(a.Files, sp.Path))
 }
 
-func (a *App) signInStore() SignInStore {
-	if a.Sandbox.SignIn != nil {
-		return a.Sandbox.SignIn
-	}
-	return storedSignIn{store: a.secrets()}
-}
-
-type storedSignIn struct{ store secretStore }
-
-const signInService = "bento sandbox sign-in"
-
-func (k storedSignIn) Get() (string, error) {
-	v, err := k.store.find(signInService, "claude")
-	return strings.TrimSpace(v), err
-}
-
-func (k storedSignIn) Set(token string) error {
-	if token == "" {
-		return k.store.remove(signInService, "claude")
-	}
-	return k.store.add(signInService, "claude", token)
-}
-
 type macSources struct {
 	shell string
 	progs Programs
@@ -269,14 +259,24 @@ func (m macSources) Command(ctx context.Context, dir, command string) (string, e
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return "", errors.New(msg)
+		return "", &commandFailed{err: err, stderr: stderr.String()}
 	}
 	return stdout.String(), nil
 }
+
+type commandFailed struct {
+	err     error
+	stderr  string
+	program string
+}
+
+func (e *commandFailed) Error() string { return said.WhyOr(e.stderr, e.err) }
+
+func (e *commandFailed) Unwrap() error { return e.err }
+
+func (e *commandFailed) KeptOutput() string { return e.stderr }
+
+func (e *commandFailed) Program() string { return e.program }
 
 func (m macSources) Env(ctx context.Context, name string) (string, error) {
 	if v := m.fsys.Getenv(name); v != "" {
@@ -284,9 +284,11 @@ func (m macSources) Env(ctx context.Context, name string) (string, error) {
 	}
 	cmd := m.progs.Command(ctx, m.login(), "-lc", `printf %s "$`+name+`"`)
 	cmd.Dir = m.fsys.TempDir()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return "", err
+		return "", &commandFailed{err: err, stderr: stderr.String(), program: filepath.Base(m.login())}
 	}
 	return string(out), nil
 }
@@ -323,18 +325,48 @@ func (a *App) startSettings(paneID core.ID) core.SandboxSettings {
 		delete(a.sbx.answers, paneID)
 		st.Once, st.Skip = slices.Clone(ans.once), slices.Clone(ans.skip)
 	}
+	if a.sbx.read == nil {
+		a.sbx.read = map[core.ID]time.Time{}
+	}
+	a.sbx.read[paneID] = a.now()
 	return st
+}
+
+func (a *App) readAt(paneID core.ID, now time.Time) time.Time {
+	if at, ok := a.sbx.read[paneID]; ok {
+		return at
+	}
+	return now
 }
 
 func (a *App) paneScriptsAnswered(now time.Time, ev core.PaneScriptsAnswered) {
 	if a.sbx.answers == nil {
 		a.sbx.answers = map[core.ID]paneScripts{}
 	}
-	switch ev.Answer {
-	case core.RunOnce:
-		a.sbx.answers[ev.PaneID] = paneScripts{once: ev.Texts}
-	case core.DontRun, core.DontAskAgain:
-		a.sbx.answers[ev.PaneID] = paneScripts{skip: ev.Texts}
+	panes := ev.PaneIDs
+	if len(panes) == 0 {
+		panes = []core.ID{ev.PaneID}
 	}
-	a.apply(now, core.RestartPane{PaneID: ev.PaneID})
+	for _, id := range panes {
+		switch ev.Answer {
+		case core.RunOnce:
+			a.sbx.answers[id] = paneScripts{once: ev.Texts}
+		case core.DontRun, core.DontAskAgain:
+			a.sbx.answers[id] = paneScripts{skip: ev.Texts}
+		}
+		a.restartWaiting(now, id)
+	}
+}
+
+func (a *App) paneScriptsSettled(now time.Time, ev core.PaneScriptsSettled) {
+	for _, id := range ev.PaneIDs {
+		a.restartWaiting(now, id)
+	}
+}
+
+func (a *App) restartWaiting(now time.Time, id core.ID) {
+	if _, _, p, ok := a.State.Pane(id); !ok || p.Sandbox.Phase != core.PhaseNeedsGrant {
+		return
+	}
+	a.apply(now, core.RestartPane{PaneID: id})
 }

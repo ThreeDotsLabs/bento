@@ -38,6 +38,7 @@ func (a *App) tickPerf(now time.Time) {
 	a.followHeatSettings()
 	a.watchContainers()
 	a.Perf.SetEngineLatency(a.engineLatency())
+	a.Perf.SetEngineSilent(a.engineSilentFor(now))
 	if !a.perf.reading.CompareAndSwap(false, true) {
 		return
 	}
@@ -59,8 +60,8 @@ func (a *App) nextPerfSample() (time.Time, bool) {
 }
 
 func (a *App) liveTerminals() (out []perf.Terminal, costs []func(*perf.Terminal)) {
-	out = make([]perf.Terminal, 0, len(a.sessions)+1)
-	for id, s := range a.sessions {
+	out = make([]perf.Terminal, 0, a.sessions.len()+1)
+	for id, s := range a.sessions.each() {
 		if s.exited || !s.live() {
 			continue
 		}

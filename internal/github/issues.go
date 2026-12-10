@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/forge"
@@ -98,6 +100,45 @@ func (c *Client) CreateIssue(ctx context.Context, repo forge.Repo, n forge.NewIs
 	}
 	_, err := c.REST(ctx, http.MethodPost, fmt.Sprintf("/repos/%s/%s/issues", repo.Owner, repo.Name), in, &out)
 	return out.Number, out.URL, err
+}
+
+func (c *Client) SearchIssues(ctx context.Context, repo forge.Repo, words string, n int) (forge.IssueSearch, error) {
+	expr := forge.IssueSearchQuery(words)
+	if expr == "" {
+		return forge.IssueSearch{}, nil
+	}
+	q := expr + " repo:" + repo.Owner + "/" + repo.Name + " is:issue is:open in:title"
+	var out struct {
+		Total int `json:"total_count"`
+		Items []struct {
+			Number   int       `json:"number"`
+			Title    string    `json:"title"`
+			URL      string    `json:"html_url"`
+			State    string    `json:"state"`
+			Comments int       `json:"comments"`
+			Created  time.Time `json:"created_at"`
+			Updated  time.Time `json:"updated_at"`
+			User     *struct {
+				Login string `json:"login"`
+			} `json:"user"`
+		} `json:"items"`
+	}
+	path := "/search/issues?q=" + url.QueryEscape(q) + "&per_page=" + strconv.Itoa(max(n, 1))
+	if _, err := c.REST(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return forge.IssueSearch{}, err
+	}
+	found := forge.IssueSearch{Total: out.Total}
+	for _, it := range out.Items {
+		if len(found.Issues) == n {
+			break
+		}
+		s := forge.IssueSummary{Number: it.Number, Title: it.Title, URL: it.URL, State: strings.ToUpper(it.State), Comments: it.Comments, Created: it.Created, Updated: it.Updated}
+		if it.User != nil {
+			s.Author = it.User.Login
+		}
+		found.Issues = append(found.Issues, s)
+	}
+	return found, nil
 }
 
 func (c *Client) CloseIssue(ctx context.Context, repo forge.Repo, number int, reason forge.CloseReason, duplicateOf int) error {

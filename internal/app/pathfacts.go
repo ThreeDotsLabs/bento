@@ -1,6 +1,7 @@
 package app
 
 import (
+	"io/fs"
 	"sync"
 	"time"
 
@@ -15,13 +16,14 @@ const pathFactsKept = 4096
 
 type pathFact struct {
 	exists, dir bool
+	mode        fs.FileMode
 	real        string
 }
 
 func readPathFact(fsys files.FS, p string) pathFact {
 	f := pathFact{real: p}
 	if st, err := fsys.Stat(p); err == nil {
-		f.exists, f.dir = true, st.IsDir()
+		f.exists, f.dir, f.mode = true, st.IsDir(), st.Mode()
 	}
 	if real, err := fsys.EvalSymlinks(p); err == nil {
 		f.real = real
@@ -46,15 +48,38 @@ type pathLook struct {
 	until    time.Time
 	pending  bool
 	waitedUp bool
-	patient  bool
+	click    bool
+	reads    []chan struct{}
+	last     bool
 }
 
 func (a *App) frameLook() *pathLook {
 	return &pathLook{a: a, until: time.Now().Add(pathFactWait)}
 }
 
-func (a *App) patientLook() *pathLook {
-	return &pathLook{a: a, patient: true}
+const clickTries = 5
+
+func (a *App) afterReads(do func(l *pathLook)) {
+	a.afterReadsTry(do, 1)
+}
+
+func (a *App) afterReadsTry(do func(l *pathLook), try int) {
+	l := &pathLook{a: a, click: true, last: try >= clickTries}
+	do(l)
+	if !l.reading() {
+		return
+	}
+	reads := l.reads
+	a.background(func() {
+		for _, read := range reads {
+			<-read
+		}
+		a.post(func() { a.afterReadsTry(do, try+1) })
+	})
+}
+
+func (l *pathLook) reading() bool {
+	return l.click && l.pending && !l.last
 }
 
 func (l *pathLook) fact(p string) pathFact {
@@ -104,14 +129,7 @@ func (a *App) pathFact(p string, l *pathLook) (pathFact, bool) {
 			}
 		})
 	}
-	if l.patient {
-		<-read
-		c.mu.Lock()
-		f = e.fact
-		c.mu.Unlock()
-		return f, true
-	}
-	if !have && !l.waitedUp {
+	if !have && !l.click && !l.waitedUp {
 		if wait := time.Until(l.until); wait > 0 {
 			select {
 			case <-read:
@@ -131,6 +149,9 @@ func (a *App) pathFact(p string, l *pathLook) (pathFact, bool) {
 		c.mu.Unlock()
 		return f, true
 	default:
+	}
+	if l.click {
+		l.reads = append(l.reads, read)
 	}
 	return f, false
 }

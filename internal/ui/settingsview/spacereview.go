@@ -479,15 +479,17 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 			if hiddenBuiltin > 0 {
 				parts = append(parts, fmt.Sprintf("%d more built-in (lock files, *.pb.go, *.gen.go, vendor/, …)", hiddenBuiltin))
 			}
-			return f.more.Layout(gtx, kit.LabelledBox("space-review:more", func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return uiview.SmallIcon(gtx, u.Icons().Collapsed, theme.IconChevron)
-					}),
-					kit.Hspace(6),
-					layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, " · ")).Layout),
-				)
-			}))
+			return u.RingedLine(gtx, &f.more, func(gtx layout.Context) layout.Dimensions {
+				return f.more.Layout(gtx, kit.LabelledBox("space-review:more", func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return uiview.SmallIcon(gtx, u.Icons().Collapsed, theme.IconChevron)
+						}),
+						kit.Hspace(6),
+						layout.Rigid(u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, strings.Join(parts, " · ")).Layout),
+					)
+				}))
+			})
 		}))
 	}
 	add(1, padded(lookRowPadY, lookRowPadY, func(gtx layout.Context) layout.Dimensions { return u.addPatternRow(gtx, f) }))
@@ -507,7 +509,7 @@ func (u *SettingsView) spaceReviewBody(gtx layout.Context, d SettingsDialog) lay
 
 	h := min(gtx.Constraints.Max.Y, gtx.Dp(560))
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	return u.MaterialList(gtx, &f.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+	return u.PageList(gtx, &f.list, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 		return layout.Inset{Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return InWell(gtx, wellOf(wells, i), items[i])
@@ -574,12 +576,10 @@ func (u *SettingsView) patternTableRow(gtx layout.Context, f *SpaceReviewForm, r
 		return layout.Inset{Top: 3, Bottom: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				fixed(colTick, func(gtx layout.Context) layout.Dimensions {
-					ic, c := u.Icons().Checked, theme.TextDim
-					if off {
-						ic, c = u.Icons().Unchecked, theme.TextFaint
-					}
 					return st.tick.Layout(gtx, kit.LabelledBox("space-pattern-tick:"+r.Glob, func(gtx layout.Context) layout.Dimensions {
-						return kit.SmallIconColour(gtx, ic, 16, c)
+						return layout.UniformInset(1).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+							return u.CheckFace(gtx, u.Icons().Tick, !off, st.tick.Hovered(), false)
+						})
 					}))
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -671,9 +671,11 @@ func (u *SettingsView) addPatternRow(gtx layout.Context, f *SpaceReviewForm) lay
 						if err != nil {
 							why = "The pattern doesn't read: " + err.Error()
 						}
-						return u.DisabledButton(gtx, "btn:space-review-add", "Add", why)
+						return u.Tipped(gtx, "tooltip:btn:space-review-add", why, func(gtx layout.Context) layout.Dimensions {
+							return u.disabledRowButton(gtx, "btn:space-review-add", "Add")
+						})
 					}
-					return u.SmallButton(gtx, &f.add, "btn:space-review-add", "Add", false)
+					return u.rowButton(gtx, &f.add, "btn:space-review-add", "Add")
 				}),
 			)
 		}),
@@ -792,7 +794,7 @@ func (u *SettingsView) spaceRulesItems(gtx layout.Context, f *SpaceReviewForm, a
 				Control: func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return u.LookTrack(gtx, "space-rule:"+name, ids, words, on, func(i int) { pick(review.Effects[order[i]]) })
+							return u.LookTrack(gtx, "space-rule:"+name, ids, words, on, kit.ArrowChooses, func(i int) { pick(review.Effects[order[i]]) })
 						}),
 						kit.Hspace(8),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.sourceWordOf(gtx, from) }),
@@ -837,18 +839,15 @@ func (u *SettingsView) spaceReviewFooter(gtx layout.Context, f *SpaceReviewForm)
 
 func (u *SettingsView) Dropdown(gtx layout.Context, c *widget.Clickable, id, value string, width int) layout.Dimensions {
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = gtx.Dp(unit.Dp(width)), gtx.Dp(unit.Dp(width))
+	return u.Ringed(gtx, c, gtx.Dp(theme.Radius), func(gtx layout.Context) layout.Dimensions {
+		return u.dropdownFace(gtx, c, id, value)
+	})
+}
+
+func (u *SettingsView) dropdownFace(gtx layout.Context, c *widget.Clickable, id, value string) layout.Dimensions {
 	return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-		return u.InputBox(gtx, theme.BorderLight, theme.SurfaceRaised, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, value)
-					l.MaxLines = 1
-					return l.Layout(gtx)
-				}),
-				layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, "⌄").Layout),
-			)
-		})
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		return u.widePopUpFaceIn(gtx, theme.BorderLight, value, c.Hovered(), u.Held(c, id))
 	}))
 }
 
@@ -857,7 +856,7 @@ func (u *SettingsView) PlainInput(gtx layout.Context, id string, ed *widget.Edit
 	if gtx.Source.Focused(ed) {
 		border = theme.Accent
 	}
-	return u.InputBox(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+	return u.InputBoxSized(gtx, kit.ControlSmall, border, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		es := u.Editor(ed, hint)
 		es.Font = theme.FontUI
@@ -865,6 +864,10 @@ func (u *SettingsView) PlainInput(gtx layout.Context, id string, ed *widget.Edit
 			es.Font = theme.FontMono
 		}
 		es.TextSize = theme.TextSizeSmall
+		es.TextSize = theme.TextSize
+		if mono {
+			es.TextSize = theme.TextSizeMono
+		}
 		es.Color = theme.Text
 		es.HintColor = theme.TextFaint
 		es.SelectionColor = theme.TextSelection

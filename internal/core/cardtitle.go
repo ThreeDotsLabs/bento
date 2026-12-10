@@ -365,6 +365,12 @@ func (s *State) rowClause(it ApprovalItem) clause {
 		}
 	case KindRename:
 		cl = n("rename", "a tab", "%d tabs")
+		if id := it.Param("worktree"); id != "" {
+			cl = n("rename", "a worktree", "%d worktrees")
+			if wt, ok := s.Worktree(ID(id)); ok {
+				cl.single = "worktree " + wt.DisplayName()
+			}
+		}
 	case KindCloseTab:
 		cl = n("close", "a tab", "%d tabs")
 	case KindRemoveWorktree:
@@ -375,6 +381,8 @@ func (s *State) rowClause(it ApprovalItem) clause {
 		cl = n("restart", "an agent", "%d agents")
 	case KindMoveAccount:
 		cl = n("move", "an agent to another account", "%d agents to other accounts")
+	case KindMoveAgent:
+		cl = n("move", "an agent to another place", "%d agents to other places")
 	case KindSetBudget:
 		cl = n("change", "a budget", "%d budgets")
 	case KindMergePR:
@@ -438,6 +446,12 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	case KindOpenIssue:
 		cl = n("open", "an issue", "%d issues")
 		cl.asWhom = true
+	case KindShareFeedback:
+		cl = n("share", "feedback with bento's makers on GitHub", "%d reports with bento's makers on GitHub")
+		cl.asWhom = true
+	case KindStarBento:
+		cl = n("star", StarRepo, "%d repositories")
+		cl.asWhom = true
 	case KindRunCI:
 		switch it.Param(GitParamAction) {
 		case CIWordCancel:
@@ -460,6 +474,19 @@ func (s *State) rowClause(it ApprovalItem) clause {
 		cl = n("run", "a command on your Mac", "%d commands on your Mac")
 	case KindRestore:
 		cl = n("restore", "what was closed", "%d things that were closed")
+	case KindAddRemEnv:
+		cl = n("add", "a remote environment to bento", "%d remote environments to bento")
+	case KindRemoveRemEnv:
+		cl = n("remove", "a remote environment from bento", "%d remote environments from bento")
+	case KindUpdateRemEnv:
+		cl = n("update", "bento's server in a remote environment", "bento's server in %d remote environments")
+	case KindSetRemEnvFolder:
+		cl = n("change", "a remote environment's folder for source code", "%d remote environments' folders for source code")
+	case KindRemoveRemEnvServer:
+		cl = n("remove", "bento's server from a remote environment", "bento's server from %d remote environments")
+		if name := it.Param(RemEnvParamName); name != "" {
+			cl.single = "bento's server from " + name
+		}
 	case KindUseSpace:
 		cl = n("work in", "a space", "%d spaces")
 	case KindMCPCall:
@@ -467,7 +494,7 @@ func (s *State) rowClause(it ApprovalItem) clause {
 	default:
 		cl = clause{verb: strings.ToLower(it.Kind.Verb(1))}
 	}
-	if s.itemLoosens(it) || it.Param(ParamAskedBy) != "" {
+	if (s.itemLoosens(it) || it.Param(ParamAskedBy) != "") && !framed(it) {
 		where := ReachWords(it.Param(ParamReach))
 		if name := it.Param(ParamReachName); name != "" {
 			where = "in " + name + ", " + where
@@ -535,6 +562,8 @@ func (k ApprovalKind) Word() string {
 		return "Restart agent"
 	case KindMoveAccount:
 		return "Move agent"
+	case KindMoveAgent:
+		return "Move agent"
 	case KindSetBudget:
 		return "Budget"
 	case KindMergePR, KindMergeOn:
@@ -577,6 +606,10 @@ func (k ApprovalKind) Word() string {
 		return "Issue"
 	case KindOpenIssue:
 		return "New issue"
+	case KindShareFeedback:
+		return "Feedback"
+	case KindStarBento:
+		return "Star"
 	case KindOpenTab:
 		return "Open tab"
 	case KindInterrupt:
@@ -589,6 +622,16 @@ func (k ApprovalKind) Word() string {
 		return "Run"
 	case KindRestore:
 		return "Restore"
+	case KindAddRemEnv:
+		return "Add remote environment"
+	case KindRemoveRemEnv:
+		return "Remove remote environment"
+	case KindUpdateRemEnv:
+		return "Update remote environment"
+	case KindSetRemEnvFolder:
+		return "Change folder"
+	case KindRemoveRemEnvServer:
+		return "Remove"
 	case KindUseSpace:
 		return "Work in"
 	}

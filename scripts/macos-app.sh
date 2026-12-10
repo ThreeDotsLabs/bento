@@ -4,7 +4,10 @@
 # whose clicks come back to it.
 #
 # usage: macos-app.sh <binary> <bundle path>
-# VERSION sets the bundle's version (1.0 by default). REGISTER=no leaves
+# VERSION sets the bundle's version (1.0 by default). RELEASE=1 signs it
+# for other Macs (scripts/sign.sh). The usage sentences in Info.plist go
+# with scripts/bento.entitlements: macOS shows them when a program in a
+# bento tab asks for what the hardened runtime keeps. REGISTER=no leaves
 # the bundle out of Launch Services, for a bundle that is only zipped
 # (a release): opening bento must not find that copy.
 set -eu
@@ -35,19 +38,29 @@ iconutil -c icns "$set_" -o "$app/Contents/Resources/icon.icns"
 # executable is in, and gives notifications only to a bundled app.
 cp "$bin" "$app/Contents/MacOS/bento"
 
-# Finder starts apps with launchd's bare PATH, where claude, gh, wt and
-# git are missing; a login shell gives the app the profile's PATH (brew).
-# Not an interactive one: .zshrc took 0.3-0.5 s before the window, so
-# bento reads it after its first frame and its agents wait for it
-# (app.World.AdoptEnv). exec keeps the PID, so the Dock still ties the
-# window to this bundle.
+# The launcher starts bento in the home folder with nothing on its
+# input. Finder starts apps with launchd's bare PATH, where claude, gh and
+# git of Homebrew are missing: bento itself puts in front what a login
+# shell's /etc/zprofile and Homebrew would (cmd/bento startPath), and
+# reads the user's whole shell environment, login and interactive, after
+# its first frame; its agents wait for it (app.World.AdoptEnv). A login
+# shell here cost 50-90 ms before main. exec keeps the PID, so the Dock
+# still ties the window to this bundle.
 cat >"$app/Contents/MacOS/launcher" <<'SH'
 #!/bin/sh
 cd "$HOME"
-exec "${SHELL:-/bin/zsh}" -l -c 'exec "$0" "$@"' "$(dirname "$0")/bento" "$@" </dev/null
+exec "$(dirname "$0")/bento" "$@" </dev/null
 SH
 chmod +x "$app/Contents/MacOS/launcher"
 
+# NSLocalNetworkUsageDescription is the sentence macOS shows when it
+# asks whether bento may reach the local network (Apple TN3179): an ssh
+# bento starts to a machine there is bento's, and without the grant
+# fails with "No route to host" while a Terminal's ssh gets through.
+# macOS 26.5 records it by the signing identifier, with no designated
+# requirement, so an ad hoc rebuild finds the same record (seen
+# 2026-12-01); Apple only promises that for a certificate's signature
+# (sign.sh).
 cat >"$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -63,6 +76,14 @@ cat >"$app/Contents/Info.plist" <<PLIST
 	<key>CFBundleShortVersionString</key><string>$version</string>
 	<key>LSMinimumSystemVersion</key><string>12.0</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSLocalNetworkUsageDescription</key><string>Bento connects over ssh to the machines you add, and some of them are on your local network.</string>
+	<key>NSAppleEventsUsageDescription</key><string>Bento shows files in Finder, and a program running in a bento tab may want to control another app.</string>
+	<key>NSMicrophoneUsageDescription</key><string>A program running in a bento tab wants to use the microphone.</string>
+	<key>NSCameraUsageDescription</key><string>A program running in a bento tab wants to use the camera.</string>
+	<key>NSContactsUsageDescription</key><string>A program running in a bento tab wants to read your contacts.</string>
+	<key>NSCalendarsUsageDescription</key><string>A program running in a bento tab wants to read your calendars.</string>
+	<key>NSLocationUsageDescription</key><string>A program running in a bento tab wants to know your location.</string>
+	<key>NSPhotoLibraryUsageDescription</key><string>A program running in a bento tab wants to read your photos.</string>
 </dict>
 </plist>
 PLIST
@@ -70,7 +91,8 @@ PLIST
 # Sign the binary under the bundle's identifier: the notification daemon
 # knows a process by its signature, and refuses one signed as Go's linker
 # names it ("bento-<hash>"). sign.sh uses a development certificate
-# when there is one, so folder access granted to the app survives an update.
+# when there is one, so folder access granted to the app survives an
+# update; Build & Restart signs ad hoc (ADHOC=1), asking for no password.
 "$(dirname "$0")/sign.sh" "$app/Contents/MacOS/bento" "$id"
 "$(dirname "$0")/sign.sh" "$app" "$id"
 

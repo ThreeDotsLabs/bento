@@ -208,7 +208,7 @@ func (u *WindowView) CardMoments(card core.ApprovalCard, m *uiview.MomentsOf, id
 	var lines []layout.FlexChild
 	line := func(w layout.Widget) {
 		lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Left: left, Right: 12, Bottom: 6}.Layout(gtx, w)
+			return layout.Inset{Left: left, Right: 12, Top: momentTop, Bottom: 6}.Layout(gtx, w)
 		}))
 	}
 	if card.Revising() {
@@ -222,7 +222,7 @@ func (u *WindowView) CardMoments(card core.ApprovalCard, m *uiview.MomentsOf, id
 				if !uiview.WroteShows(card) {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Left: left, Right: 12, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: left, Right: 12, Top: momentTop, Bottom: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 					return u.momentLine(gtx, id+":wrote", u.WroteWords(card, "card"), theme.TextDim, nil, "", "")
 				})
 			})
@@ -322,3 +322,5 @@ func (u *WindowView) UndoLink(gtx layout.Context, card core.ApprovalCard, m *uiv
 		return u.Link(gtx, &m.Undo, id+":undo", "Undo")
 	})
 }
+
+const momentTop unit.Dp = 8

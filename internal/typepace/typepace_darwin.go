@@ -93,6 +93,8 @@ func Output() {
 	}
 }
 
+func SetQuiet(on bool) { recorder.SetQuiet(on) }
+
 func FrameStart(now time.Time) { recorder.FrameStart(now) }
 func FrameEnd(now time.Time)   { recorder.FrameEnd(now) }
 

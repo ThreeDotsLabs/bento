@@ -44,28 +44,36 @@ func KindOf(run, hasCode bool, code, signal int, plain bool) EndKind {
 }
 
 type CommandEnd struct {
-	Line    string    `json:"line"`
-	Start   time.Time `json:"start"`
-	End     time.Time `json:"end"`
-	Code    int       `json:"code,omitempty"`
-	HasCode bool      `json:"hasCode,omitempty"`
-	Signal  int       `json:"signal,omitempty"`
-	Kind    EndKind
-	Rows    []string `json:"rows,omitempty"`
-	Picked  []int    `json:"picked,omitempty"`
-	Why     string   `json:"why,omitempty"`
-	Lines   int      `json:"lines,omitempty"`
-	Shell   string   `json:"shell,omitempty"`
-	Process bool     `json:"process,omitempty"`
-	Seq     int      `json:"seq,omitempty"`
-	Again   bool     `json:"again,omitempty"`
-	Told    bool     `json:"told,omitempty"`
-	Unread  bool     `json:"unread,omitempty"`
-	Looked  bool     `json:"looked,omitempty"`
-	Stale   bool     `json:"stale,omitempty"`
+	Line        string    `json:"line"`
+	Start       time.Time `json:"start"`
+	End         time.Time `json:"end"`
+	Code        int       `json:"code,omitempty"`
+	HasCode     bool      `json:"hasCode,omitempty"`
+	Signal      int       `json:"signal,omitempty"`
+	Kind        EndKind
+	Rows        []string `json:"rows,omitempty"`
+	Picked      []int    `json:"picked,omitempty"`
+	Why         string   `json:"why,omitempty"`
+	Lines       int      `json:"lines,omitempty"`
+	Shell       string   `json:"shell,omitempty"`
+	Process     bool     `json:"process,omitempty"`
+	Seq         int      `json:"seq,omitempty"`
+	Again       bool     `json:"again,omitempty"`
+	Told        bool     `json:"told,omitempty"`
+	Unread      bool     `json:"unread,omitempty"`
+	Looked      bool     `json:"looked,omitempty"`
+	Stale       bool     `json:"stale,omitempty"`
+	WhileClosed bool     `json:"whileClosed,omitempty"`
 }
 
 func (e CommandEnd) Ran() time.Duration { return e.End.Sub(e.Start) }
+
+func (e CommandEnd) RanWords() string {
+	if e.WhileClosed {
+		return "ended while bento was closed"
+	}
+	return "ran " + ShortDuration(e.Ran())
+}
 
 func (e CommandEnd) Verdict() string {
 	switch e.Kind {
@@ -178,6 +186,7 @@ type (
 	ShellCommandStarted struct {
 		PaneID ID
 		Line   string
+		Since  time.Time
 	}
 	ShellCommandEnded struct {
 		PaneID ID
@@ -203,6 +212,10 @@ type (
 		PaneID ID
 		Line   string
 	}
+	RunStopping struct {
+		PaneID ID
+		On     bool
+	}
 )
 
 type PaneEnd struct {
@@ -220,6 +233,7 @@ func (RestoreShellEnds) isCommand()    {}
 func (SetShellIntegration) isCommand() {}
 func (ShellEndRows) isCommand()        {}
 func (OfferRerun) isCommand()          {}
+func (RunStopping) isCommand()         {}
 
 type ShellRunAgainRequested struct {
 	PaneID ID
@@ -230,12 +244,26 @@ func (ShellRunAgainRequested) isEvent() {}
 
 func (a *applier) applyShellEnd(cmd Command) error {
 	switch c := cmd.(type) {
+	case RunStopping:
+		if p := a.s.pane(c.PaneID); p != nil && p.RunStopping != c.On {
+			p.RunStopping = c.On
+			a.emit(PaneChanged{p.ID})
+		}
+		return nil
 	case ShellCommandStarted:
 		p := a.s.pane(c.PaneID)
 		if p == nil || p.Kind != PaneShell && p.Kind != PaneRun {
 			return nil
 		}
 		p.Cmd = &RunningCmd{Line: c.Line, At: a.now}
+		if !c.Since.IsZero() {
+			p.Cmd.At = c.Since
+		}
+		p.KeptCmd = nil
+		if p.HelperTerm != "" {
+			kept := *p.Cmd
+			p.KeptCmd = &kept
+		}
 		p.Waiting = nil
 		p.PastBento = nil
 		if p.Ended != nil {
@@ -248,7 +276,7 @@ func (a *applier) applyShellEnd(cmd Command) error {
 		if p == nil || p.Kind != PaneShell && p.Kind != PaneRun {
 			return nil
 		}
-		p.Cmd, p.Waiting = nil, nil
+		p.Cmd, p.Waiting, p.KeptCmd = nil, nil, nil
 		p.PastBento = nil
 		end := c.End
 		if prev := p.Ended; prev != nil {
@@ -346,7 +374,7 @@ func (a *applier) applyShellEnd(cmd Command) error {
 }
 
 func (a *applier) seeShellEnds(tabID ID) {
-	_, _, tab := a.s.tab(tabID)
+	_, tab := a.s.tabHome(tabID)
 	if tab == nil {
 		return
 	}
@@ -382,11 +410,15 @@ const (
 	ShellMarkBusy
 	ShellMarkFailed
 	ShellMarkWaiting
+	ShellMarkPassword
 )
 
 func ShellMarkOf(p *Pane, now time.Time) ShellTabMark {
 	if p.Kind != PaneShell && p.Kind != PaneRun {
 		return ShellMarkNone
+	}
+	if p.PasswordPrompt {
+		return ShellMarkPassword
 	}
 	if p.Waiting != nil {
 		return ShellMarkWaiting

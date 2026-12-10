@@ -1,0 +1,138 @@
+package settingsview
+
+import (
+	"image"
+
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/op/clip"
+	"gioui.org/unit"
+
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
+)
+
+const (
+	permsPaneGap    unit.Dp = 16
+	permsPaneGutter unit.Dp = 20
+)
+
+func permRowPadY(k uiview.PermElemKind) unit.Dp {
+	if k == ElemTool {
+		return 6
+	}
+	return lookRowPadY
+}
+
+func permFamily(k uiview.PermElemKind) int {
+	switch k {
+	case ElemDefault, ElemAll, ElemGroup, ElemTool:
+		return 1
+	case elemWho:
+		return 2
+	case elemList:
+		return 3
+	case elemGrant:
+		return 4
+	}
+	return 0
+}
+
+func permWells(elems []uiview.PermElem) []int {
+	wells := make([]int, len(elems))
+	n := 0
+	for i, e := range elems {
+		f := permFamily(e.Kind)
+		if f == 0 {
+			continue
+		}
+		fresh := i == 0 || wells[i-1] == 0 || permFamily(elems[i-1].Kind) != f
+		if !fresh {
+			prev := elems[i-1].Kind
+			fresh = prev == ElemAll || e.Kind == ElemAll || e.Kind == ElemGroup && prev == ElemTool
+		}
+		if fresh {
+			n++
+		}
+		wells[i] = n
+	}
+	return wells
+}
+
+func permTop(elems []uiview.PermElem, wells []int, i int) unit.Dp {
+	e := elems[i]
+	if i == 0 {
+		return 2
+	}
+	prev := elems[i-1]
+	switch {
+	case wells[i] != 0 && wells[i] == wells[i-1]:
+		return 0
+	case wells[i] != 0:
+		if prev.Kind == elemHeading || prev.Kind == elemTitle {
+			return 8
+		}
+		return 12
+	case e.Kind == elemHeading:
+		if prev.Kind == elemTitle {
+			return 14
+		}
+		return 22
+	case (e.Kind == elemNote || e.Kind == elemGets) && wells[i-1] != 0:
+		return 8
+	}
+	return e.Top
+}
+
+func permRowPad(gtx layout.Context, indent unit.Dp, w layout.Widget) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	return layout.Inset{Left: lookRowPadX + indent, Right: lookRowPadX, Top: lookRowPadY, Bottom: lookRowPadY}.Layout(gtx, w)
+}
+
+func permNameCol(gtx layout.Context) int {
+	return gtx.Dp(LookLabelColumn + lookRowGap - theme.PadSmall)
+}
+
+func (u *SettingsView) permsPanesGrouped(gtx layout.Context, list, pane layout.Widget) layout.Dimensions {
+	size := gtx.Constraints.Max
+	w := gtx.Dp(permsListWidth)
+	r := gtx.Dp(theme.RadiusGroup)
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(w, size.Y))
+			kit.FillRoundRect(gtx, image.Pt(w, size.Y), theme.Surface, r)
+			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(w, size.Y)}, r).Push(gtx.Ops).Pop()
+			return list(gtx)
+		}),
+		kit.Hspace(permsPaneGap),
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			g := gtx.Dp(permsPaneGutter)
+			gtx.Constraints.Max.X += g
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			d := pane(gtx)
+			d.Size.X -= g
+			return d
+		}),
+	)
+}
+
+func (u *SettingsView) permInWell(gtx layout.Context, part wellPart, keyed bool, w layout.Widget) layout.Dimensions {
+	return InWell(gtx, part, func(gtx layout.Context) layout.Dimensions {
+		m := op.Record(gtx.Ops)
+		dims := w(gtx)
+		call := m.Stop()
+		if keyed {
+			kit.FillRoundRectAt(gtx, kit.GroupRowRect(gtx, dims.Size), kit.GroupChosenFill(true), gtx.Dp(6))
+			u.RowFilled()
+		}
+		call.Add(gtx.Ops)
+		return dims
+	})
+}
+
+const (
+	pageLeft       unit.Dp = 24
+	pageTop        unit.Dp = 18
+	pageTableRight unit.Dp = 36
+)

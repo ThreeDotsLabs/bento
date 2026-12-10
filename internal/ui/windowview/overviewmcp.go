@@ -207,7 +207,7 @@ func mcpButtonRow(u *WindowView, strip string, actions []uiview.StripAction) lay
 		if a.Chord != "" {
 			label += "  " + a.Chord
 		}
-		btn := u.StripButton(strip, a.Id)
+		btn := u.For(u.StripButton(strip, a.Id), a.Of)
 		row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Right: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return u.BusyButton(gtx, btn, "overview-mcp:"+a.Id, label, a.Primary, a.Busy)

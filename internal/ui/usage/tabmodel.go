@@ -68,17 +68,17 @@ type weekChoice struct {
 }
 
 func weekChoiceName(l core.UsageLimit) string {
-	if l.Scope == "" {
-		return "All models"
+	if scope := l.ScopeName(); scope != "" {
+		return scope
 	}
-	return l.Scope
+	return "All models"
 }
 
 func limitWords(l core.UsageLimit) string {
-	if l.Scope == "" {
-		return "limit over all models"
+	if scope := l.ScopeName(); scope != "" {
+		return scope + " limit"
 	}
-	return l.Scope + " limit"
+	return "limit over all models"
 }
 
 type tileModel struct {
@@ -86,20 +86,23 @@ type tileModel struct {
 	Name      string
 	Plan      string
 	PerToken  bool
+	Codex     bool
 	Big, Unit string
 	Outside   string
 	Foot      string
 	FootInk   ink
 	At        time.Time
+	Age       string
 	Body      string
 }
 
 type windowModel struct {
-	Name     string
-	Percent  float64
-	Reset    string
-	Forecast string
-	Ink      ink
+	Name       string
+	Percent    float64
+	ResetSince bool
+	Reset      string
+	Forecast   string
+	Ink        ink
 }
 
 type chartModel struct {
@@ -225,6 +228,9 @@ func tabAccounts(s *core.State) []core.Account {
 	for i := range s.Spaces {
 		all = append(all, s.Spaces[i].Accounts...)
 	}
+	if s.OpencodeGoInUse() || !s.AccountMeter(core.OpencodeOwnSignIn).At.IsZero() {
+		all = append(all, core.OpencodeGoAccount())
+	}
 	var out []core.Account
 	seen := map[core.ID]bool{}
 	for _, a := range all {
@@ -233,7 +239,9 @@ func tabAccounts(s *core.State) []core.Account {
 		}
 		seen[a.ID] = true
 		m := s.AccountMeter(a.ID)
-		if len(m.Limits) > 0 || m.Spent > 0 || len(s.AgentsOn(a.ID)) > 0 {
+		plan := a.SignsInItself() && (a.ID != core.TerminalAccountID(core.AgentClaude) || s.SignedIn(a.ID, core.SignInThisMac))
+		goAccount := a.ID == core.OpencodeOwnSignIn
+		if goAccount || plan || len(m.Limits) > 0 || m.Spent > 0 || len(s.AgentsOn(a.ID)) > 0 {
 			out = append(out, a)
 		}
 	}
@@ -306,9 +314,7 @@ func buildTabModel(s *core.State, key modelKey, folded map[string]bool, now time
 		m.Accounts[m.Picked].Foot = strings.SplitN(words, " · ", 2)[0]
 	}
 	for _, l := range meter.Limits {
-		if l.Weekly() {
-			m.Windows = append(m.Windows, windowOf(s, acc.ID, l, this, now))
-		}
+		m.Windows = append(m.Windows, windowOf(s, acc.ID, l, this, now))
 	}
 	if starts, any := s.UsageRecordStarts(); !any || !starts.Before(thisStart) {
 		m.PastFrom = end
@@ -361,10 +367,8 @@ func missingReason(m core.UsageRecordMissing) string {
 
 func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 	m := s.AccountMeter(a.ID)
-	t := tileModel{ID: a.ID, Name: a.Name, Plan: m.Plan, At: m.At}
-	if t.Plan == "" && a.ID == core.TerminalAccountID(core.AgentClaude) {
-		t.Plan = s.Usage.Snapshot.Plan
-	}
+	t := tileModel{ID: a.ID, Name: a.Name, Plan: s.PlanName(a.ID), At: m.At, Codex: a.Agent.Name() == core.AgentCodex.Name()}
+	t.Age = tileAge(s, a.ID, m.At, now)
 	if t.Plan == "" {
 		t.Plan = accountKindWord(a)
 	}
@@ -379,7 +383,7 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 		}
 		t.Foot, t.FootInk = "billed per token: "+core.BudgetWhyPerToken, inkDim
 		parts := []string{"It has no weekly window, so there is no part of one to show, forecast or budget.", t.Big + " " + t.Unit + "."}
-		for _, words := range []string{m.Today.On(now).Words(), m.TokenWords()} {
+		for _, words := range []string{DayWords(s, m.Today.On(now)), m.TokenWords()} {
 			if words != "" {
 				parts = append(parts, words+".")
 			}
@@ -387,15 +391,27 @@ func tileOf(s *core.State, a core.Account, now time.Time) tileModel {
 		t.Body = strings.Join(parts, " ")
 		return t
 	}
-	week, ok := core.TightestWeek(m.Limits)
+	live := make([]core.UsageLimit, 0, len(m.Limits))
+	for _, l := range m.Limits {
+		live = append(live, LiveLimit(l, now))
+	}
+	week, ok := core.TightestWeek(live)
+	if !ok && len(live) > 0 {
+		l := live[0]
+		t.Big, t.Unit, t.Foot, t.FootInk = fmt.Sprintf("%d%%", int(l.Percent)), "of "+l.Name(), "no week read yet", inkDim
+		return t
+	}
 	if !ok {
 		t.Big, t.Unit, t.Foot, t.FootInk = "—", "not read yet", "its agents' answers read it", inkDim
+		if a.SignsInItself() {
+			t.Unit, t.Foot = "", s.NoReadingWords(a)
+		}
 		return t
 	}
 	t.Big = fmt.Sprintf("%d%%", int(week.Percent))
 	t.Unit = "of the week"
-	if week.Scope != "" {
-		t.Unit += " · " + week.Scope
+	if scope := week.ScopeName(); scope != "" {
+		t.Unit += " · " + scope
 	}
 	t.Outside = outsideWords(s, a.ID, week, now)
 	words, in := forecastOf(s, a.ID, week, core.UsageSplit{}, now)
@@ -429,8 +445,29 @@ func accountKindWord(a core.Account) string {
 	return "plan"
 }
 
+func tileAge(s *core.State, account core.ID, at, now time.Time) string {
+	var parts []string
+	if !at.IsZero() {
+		parts = append(parts, core.ReadingAge(at, now))
+	}
+	if s.AskingLimits(account) {
+		parts = append(parts, "asking…")
+	}
+	return strings.Join(parts, " · ")
+}
+
 func windowOf(s *core.State, account core.ID, l core.UsageLimit, this core.UsageSplit, now time.Time) windowModel {
-	w := windowModel{Name: l.Name(), Percent: l.Percent, Reset: "resets " + core.UsageClock(l.ResetsAt, now)}
+	w := windowModel{Name: l.Name(), Percent: l.Percent}
+	if !l.ResetsAt.IsZero() {
+		w.Reset = "resets " + core.UsageClock(l.ResetsAt, now)
+	}
+	if !l.ResetsAt.IsZero() && !now.Before(l.ResetsAt) {
+		w.Percent, w.ResetSince, w.Reset = 0, true, "reset since"
+		return w
+	}
+	if !l.Weekly() {
+		return w
+	}
 	words, in := forecastOf(s, account, l, this, now)
 	w.Forecast, w.Ink = upperFirst(words), in
 	return w
@@ -516,6 +553,7 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 	}
 	var weeks [][]hourParts
 	outside := 0.0
+	remEnvsOf := map[int][]core.ID{}
 	for _, end := range cycles {
 		sp := splitOf(end)
 		var hours []hourParts
@@ -539,7 +577,11 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 				default:
 					name = s.Spaces[colour].Name
 				}
-				hp.parts[add(key, name, colour)] += p.Percent
+				k := add(key, name, colour)
+				hp.parts[k] += p.Percent
+				if h := worktreeRemEnv(s, p.Worktree); h != "" && p.Percent > 0 && !slices.Contains(remEnvsOf[k], h) {
+					remEnvsOf[k] = append(remEnvsOf[k], h)
+				}
 			}
 			if hp.at.After(end) {
 				hp.at = end
@@ -565,6 +607,9 @@ func chartOf(s *core.State, account core.ID, week core.UsageLimit, cycles []time
 	var kept []seriesInfo
 	for i, si := range series {
 		if totals[i] >= fromSeen {
+			if mark := RemEnvsSumWords(s, remEnvsOf[i]); mark != "" {
+				si.Name += ", " + mark
+			}
 			kept = append(kept, si)
 		}
 	}
@@ -699,6 +744,9 @@ func (b *treeBuild) worktree(spaceID, id core.ID) *treeWorktree {
 		for j := range b.s.Spaces[i].Worktrees {
 			if wt := &b.s.Spaces[i].Worktrees[j]; wt.ID == id {
 				row.Label, row.Note = wt.DisplayName(), ""
+				if wt.RemEnv != "" {
+					row.Sub = onRemEnvWords(b.s, wt.RemEnv)
+				}
 			}
 		}
 	}
@@ -738,7 +786,11 @@ func (b *treeBuild) rows(from []treeRow) (rows []treeRow, ran int) {
 		slices.SortStableFunc(sp.worktrees, func(x, y *treeWorktree) int {
 			return rank(core.ID(strings.TrimPrefix(x.row.Fold, "worktree:"))) - rank(core.ID(strings.TrimPrefix(y.row.Fold, "worktree:")))
 		})
+		var remEnvs []core.ID
 		for _, wt := range sp.worktrees {
+			if h := worktreeRemEnv(b.s, core.ID(strings.TrimPrefix(wt.row.Fold, "worktree:"))); h != "" && len(wt.agents) > 0 && !slices.Contains(remEnvs, h) {
+				remEnvs = append(remEnvs, h)
+			}
 			for _, ag := range wt.agents {
 				if ag.Part > 0 {
 					ran++
@@ -753,6 +805,7 @@ func (b *treeBuild) rows(from []treeRow) (rows []treeRow, ran int) {
 			sp.row.Today += wt.row.Today
 			sp.row.Lately = sp.row.Lately || wt.row.Lately
 		}
+		sp.row.Sub = RemEnvsSumWords(b.s, remEnvs)
 		folded, set := b.folded[sp.row.Fold]
 		sp.row.Folded = folded || !set && i > 0
 		out = append(out, sp.row)

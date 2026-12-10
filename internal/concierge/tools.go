@@ -4,6 +4,21 @@ import "github.com/ThreeDotsLabs/bento/internal/core"
 
 func init() {
 	Catalog = append(Catalog, catalogueTools...)
+	Catalog = append(Catalog, checkTools...)
+}
+
+var checkTools = []Tool{
+	{
+		Name: "check_space_settings", Title: "Check that a space's agents would start", Tier: Free, ForAgents: true,
+		Description: "Checks, changing nothing, whether a space's agents would still start with settings you mean to stage: the dry run of a start's own steps. Give the rows as you would to propose_settings (key and value; an empty value removes the row). For tools (tools.<name>) it resolves each version, reads what each tool's commands run on from the tool's own package (a Node script needs Node, in the versions its package takes) and says the first thing that would stop a start in the words the user would read on the stopped start's screen, with what to stage instead. It says what it checked and what it didn't. Call it before set_space_file, propose_settings or propose_tools add or change a tool: a start that stops, stops every agent of the space. Reads only; it reads the network.",
+		Schema: evalObject(map[string]any{
+			"space": evalStr(""),
+			"settings": evalList("The rows to try, with the space's own settings under them.", evalObject(map[string]any{
+				"key":   evalStr("A row's key, as get_settings gives it: tools.node, tools.npm:@openai/codex."),
+				"value": evalStr("The value to try; empty to try the space without the row."),
+			}, "key")),
+		}, "space", "settings"),
+	},
 }
 
 var ToolActions = []string{"add", "update", "remove", "keep", "freeze"}

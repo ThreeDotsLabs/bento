@@ -184,10 +184,20 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 		if a.spaceRank(sp) < sc.rank && p[core.ParamAskedBy] != "" {
 			_, wt, _, _ := a.State.Pane(sc.pane)
 			home, _, _ := a.worktreeOf(wt.ID)
-			return errors.New(a.looserWords(home, sp))
+			return errors.New(a.looserWords(home, sp) + " " + core.ByHandTail)
 		}
 		return a.noWriteUp(sc, a.spaceRank(sp), sp.Name+"'s agents")
-	case core.KindSendPrompt, core.KindKillAgent, core.KindRestartAgent, core.KindMoveAccount:
+	case core.KindSendPrompt, core.KindKillAgent, core.KindRestartAgent, core.KindMoveAccount, core.KindMoveAgent:
+		if it.Kind == core.KindMoveAgent && p["worktree"] != "" {
+			sp, wt, ok := a.worktreeOf(core.ID(p["worktree"]))
+			if !ok || !sc.allows(sp.ID) {
+				return errors.New("the worktree is gone")
+			}
+			return a.noWriteUp(sc, a.spaceRank(sp), wt.DisplayName())
+		}
+		if it.Kind == core.KindRestartAgent && (helperAction(p["action"]) || engineAction(p["action"]) || p["action"] == reachTryAction || p["action"] == rollingNowAction && p["agent"] == "") {
+			return nil
+		}
 		ag, ok := a.State.Agent(core.ID(p["agent"]))
 		prompt := it.Kind == core.KindSendPrompt && sc.sees(ag.SpaceID)
 		if !ok || !sc.allows(ag.SpaceID) && !prompt {
@@ -206,10 +216,17 @@ func (a *App) stillInScope(sc toolScope, it core.ApprovalItem) error {
 		return a.budgetStillInScope(sc, it)
 	case core.KindRename, core.KindCloseTab:
 		if p["tab"] != "" {
+			if _, ok := a.windowTab(core.ID(p["tab"])); ok {
+				return a.windowRefused(sc)
+			}
 			if _, _, _, ok := a.tabWhere(sc, core.ID(p["tab"])); !ok {
 				return errors.New("the tab is gone")
 			}
 			return nil
+		}
+		if p["worktree"] != "" {
+			_, _, err := a.findSeenWorktree(sc, p["worktree"])
+			return err
 		}
 		_, err := space(p["space"])
 		return err

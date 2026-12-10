@@ -98,14 +98,14 @@ type UncommittedFile struct {
 }
 
 func (f UncommittedFile) Words() string {
-	counts := fmt.Sprintf("+%d −%d", f.Added, f.Deleted)
+	counts := "+" + Thousands(f.Added) + " −" + Thousands(f.Deleted)
 	switch {
 	case f.Note == "":
 		return f.Path + " (" + counts + ")"
 	case f.Note == "new" && f.Added > 0:
-		counts = fmt.Sprintf("+%d", f.Added)
+		counts = "+" + Thousands(f.Added)
 	case f.Note == "deleted" && f.Deleted > 0:
-		counts = fmt.Sprintf("−%d", f.Deleted)
+		counts = "−" + Thousands(f.Deleted)
 	case f.Note == "new" || f.Note == "deleted" || f.Added == 0 && f.Deleted == 0:
 		return f.Path + " (" + f.Note + ")"
 	}
@@ -142,11 +142,16 @@ type ContinueWords struct {
 }
 
 func ContinueMessage(w ContinueWords) string {
+	note := ContinueNote(w)
+	if part := strings.TrimSpace(w.Part); part != "" {
+		return part + "\n\n" + note
+	}
+	return note
+}
+
+func ContinueNote(w ContinueWords) string {
 	agent := cmpOr(w.Agent, string(AgentClaude))
 	var b strings.Builder
-	if part := strings.TrimSpace(w.Part); part != "" {
-		b.WriteString(part + "\n\n")
-	}
 	b.WriteString("bento: this conversation goes on in another worktree now. You are in " + w.Worktree)
 	if w.Folder != "" {
 		b.WriteString(", its folder " + w.Folder)
@@ -177,9 +182,9 @@ func ContinueMessage(w ContinueWords) string {
 	case w.Goes:
 		b.WriteString("\n" + agent + " in " + w.From + " closes: this conversation goes on here only, as you.")
 	case w.GoesTo != "":
-		b.WriteString("\n" + agent + " in " + w.From + " goes on in " + w.GoesTo + " itself: your part is the one above; the rest of the work is its.")
+		b.WriteString("\n" + agent + " in " + w.From + " goes on in " + w.GoesTo + " itself: your part is the one the user's message gives you; the rest of the work is its.")
 	default:
-		b.WriteString("\n" + agent + " in " + w.From + " stays there with the user: your part is the one above; the rest of the work is theirs.")
+		b.WriteString("\n" + agent + " in " + w.From + " stays there with the user: your part is the one the user's message gives you; the rest of the work is theirs.")
 	}
 	if facts := strings.TrimSpace(w.Facts); facts != "" {
 		b.WriteString("\n\n" + facts)

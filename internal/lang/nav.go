@@ -1,22 +1,44 @@
 package lang
 
+import "time"
+
 type Status struct {
-	Language string
-	Server   string
-	Version  string
-	Install  string
-	Title    string
-	Group    string
-	State    string
-	Needs    *Needs
-	Declined bool
-	Failed   string
-	Again    bool
-	Where    string
-	Detail   string
-	Pinned   string
-	Newer    string
-	Folders  int
+	Language    string
+	Server      string
+	Version     string
+	Install     string
+	Title       string
+	Group       string
+	State       string
+	Since       time.Time
+	Typical     time.Duration
+	Forecast    time.Duration
+	Needs       *Needs
+	Declined    bool
+	Failed      string
+	Again       bool
+	RemEnv      string
+	NotInImage  bool
+	Space       string
+	SpaceID     string
+	AddTool     string
+	AddOff      string
+	Where       string
+	Detail      string
+	Output      string
+	ServerOlder string
+	Pinned      string
+	Newer       string
+	Folders     int
+}
+
+func (s Status) InASpacesImage() bool { return s.RemEnv != "" }
+
+func (s Status) Who() string {
+	if s.InASpacesImage() {
+		return s.Server + " on " + s.RemEnv
+	}
+	return s.Server
 }
 
 type Kind int
@@ -51,6 +73,7 @@ type Location struct {
 	Text       string
 	Name       string
 	Detail     string
+	OutsideOn  string
 }
 
 type Arrow struct {

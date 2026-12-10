@@ -27,7 +27,7 @@ var Parts = []Option{OptType, OptVM, OptGit, OptWorktrees, OptHome, OptSkills, O
 var partFields = map[Option][]string{
 	OptType:      {"Type"},
 	OptVM:        {"VM"},
-	OptGit:       {"Git", "MainCheckout"},
+	OptGit:       {"Git"},
 	OptWorktrees: {"Worktrees"},
 	OptHome:      {"Home"},
 	OptSkills:    {"Skills"},
@@ -150,10 +150,6 @@ func PartValue(sb core.Sandbox, o Option) string {
 		switch {
 		case sb.Git == core.GitHidden:
 			return "hidden"
-		case sb.Git == core.GitCommit && sb.Type.Containers() && sb.MainCheckout == core.MainCheckoutAllowed:
-			return "can commit, in the main checkout without asking"
-		case sb.Git == core.GitCommit && sb.Type.Containers():
-			return "can commit; in the main checkout it asks first"
 		case sb.Git == core.GitCommit:
 			return "can commit"
 		}

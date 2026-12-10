@@ -3,7 +3,6 @@ package uiview
 import (
 	"gioui.org/unit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
-	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
 type SegLook struct {
@@ -13,8 +12,9 @@ type SegLook struct {
 }
 
 var (
-	SegRegular = SegLook{Inset: 3, PadX: 10, Text: theme.TextSizeNote, TrackR: 6, SegR: 4}
-	SegSmall   = SegLook{Track: 22, Inset: 2, PadX: 8, Text: theme.TextSizeSmall, TrackR: 5, SegR: 3}
+	SegRegular = SegLook{Track: kit.ControlRegular.Height(), Inset: kit.ControlInset, PadX: 11, Text: kit.ControlRegular.Words(), TrackR: kit.ControlCornerDp(kit.ControlRegular.Height()), SegR: kit.ControlPartCornerDp(kit.ControlRegular.Height())}
+	SegSmall   = SegLook{Track: kit.ControlSmall.Height(), Inset: kit.ControlInset, PadX: 9, Text: kit.ControlSmall.Words(), TrackR: kit.ControlCornerDp(kit.ControlSmall.Height()), SegR: kit.ControlPartCornerDp(kit.ControlSmall.Height())}
+	SegBar     = SegLook{Track: kit.ControlBar.Height(), Inset: kit.ControlInset, PadX: 8, Text: kit.ControlBar.Words(), TrackR: kit.ControlCornerDp(kit.ControlBar.Height()), SegR: kit.ControlPartCornerDp(kit.ControlBar.Height())}
 )
 
 func SegLookOf(size kit.ButtonSize) SegLook {

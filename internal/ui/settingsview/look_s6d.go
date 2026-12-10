@@ -4,6 +4,7 @@ import (
 	"gioui.org/layout"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 )
 
@@ -11,7 +12,7 @@ func (u *SettingsView) sbTrack(gtx layout.Context, id string, words, ids []strin
 	if grey {
 		gtx = gtx.Disabled()
 	}
-	return u.LookTrack(gtx, id, ids, words, on, pick)
+	return u.LookTrack(gtx, id, ids, words, on, kit.ArrowMoves, pick)
 }
 
 func (u *SettingsView) valueWithButton(valueID, value, btnID, btn string, grey bool) layout.Widget {

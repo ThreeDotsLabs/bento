@@ -67,10 +67,10 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 	if err := decode(raw, &args); err != nil {
 		return core.ApprovalItem{}, err
 	}
-	host := seen.host
+	remEnv := seen.remEnv
 	row := core.ApprovalItem{Params: map[string]string{}}
-	host.put(row.Params)
-	if !host.outside() {
+	remEnv.put(row.Params)
+	if !remEnv.outside() {
 		row.Params[core.GitParamWorktree] = string(seen.place.wt.ID)
 	}
 	word := strings.TrimSpace(args.Action)
@@ -82,8 +82,8 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 	var repo forge.Repo
 	var info forge.RepoInfo
 	var err error
-	if host.outside() {
-		c, repo, err = a.outsideRepo(repoRef(host.repo))
+	if remEnv.outside() {
+		c, repo, err = a.outsideRepo(repoRef(remEnv.repo))
 		if err == nil && strings.TrimSpace(args.Branch) == "" {
 			var f forge.RepoFacts
 			if f, err = c.Repository(ctx, repo); err == nil {
@@ -91,7 +91,7 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 			}
 		}
 	} else {
-		c, repo, info, err = a.ciRepo(host.sp.ID)
+		c, repo, info, err = a.ciRepo(remEnv.sp.ID)
 	}
 	if err != nil {
 		return row, err
@@ -112,7 +112,7 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 		}
 		return r, nil
 	}
-	row.Detail = host.detail(repo)
+	row.Detail = remEnv.detail(repo)
 	switch word {
 	case core.CIWordRerunFailed:
 		if args.RunID == 0 && args.Number > 0 {
@@ -130,7 +130,7 @@ func (a *App) runCIRow(ctx context.Context, seen gitToolSeen, raw json.RawMessag
 			}
 			row.Title, row.Verb = fmt.Sprintf("Re-run the failed jobs of %s on %s", what, w.Ref(args.Number)), "Re-run Failed Jobs"
 			row.Params["name"] = what
-			row.Detail = fmt.Sprintf("%s %s · %s", w.Ref(args.Number), seen.pr.PR.Title, host.name())
+			row.Detail = fmt.Sprintf("%s %s · %s", w.Ref(args.Number), seen.pr.PR.Title, remEnv.name())
 			break
 		}
 		r, err := readRun()
@@ -419,7 +419,11 @@ func (a *App) ciActionThen(now time.Time, act core.CIAction, then func(note, url
 			}
 		}
 		why := hostWhy(err)
-		err = a.whyRefused(ctx, c, repo, err)
+		what := "the action"
+		if name != "" {
+			what += " on " + name
+		}
+		err = hostRefused(what, a.whyRefused(ctx, c, repo, err))
 		a.post(func() {
 			defer a.acting(actor)()
 			busy(err != nil)
@@ -427,7 +431,9 @@ func (a *App) ciActionThen(now time.Time, act core.CIAction, then func(note, url
 			if err != nil {
 				err = ended(err, why)
 				a.refuse(act, err.Error())
-				a.apply(now, core.AddNotice{Notice: core.Notice{Title: a.siteOf(repo) + " refused the action", Body: err.Error(), Retry: act}})
+				n := core.Notice{Retry: act}
+				hostFailedNotice(&n, a.siteOf(repo)+" refused the action", err)
+				a.apply(now, core.AddNotice{Notice: n})
 				finish("", "", err)
 			} else {
 				if wrote != nil {
@@ -449,15 +455,15 @@ func (a *App) ciActionThen(now time.Time, act core.CIAction, then func(note, url
 
 func (a *App) ciSnapshot(sc toolScope, args gitToolArgs) (gitToolSeen, error) {
 	var seen gitToolSeen
-	host, err := a.hostPlaceOf(sc, args.Space, args.Repo)
+	remEnv, err := a.remEnvPlaceOf(sc, args.Space, args.Repo)
 	if err != nil {
 		return seen, err
 	}
-	seen.host = host
-	if host.outside() {
+	seen.remEnv = remEnv
+	if remEnv.outside() {
 		return seen, nil
 	}
-	sp := host.sp
+	sp := remEnv.sp
 	if len(sp.Worktrees) == 0 {
 		return seen, errors.New("the space has no worktree")
 	}
@@ -503,13 +509,13 @@ func (a *App) DispatchWorkflows(wt core.ID, ref string) ([]forge.Workflow, strin
 	a.background(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		flows, err := a.hostClient(repo, token).DispatchWorkflows(ctx, repo, ref)
+		flows, err := a.remEnvClient(repo, token).DispatchWorkflows(ctx, repo, ref)
 		a.post(func() {
 			a.pulls.mu.Lock()
 			defer a.pulls.mu.Unlock()
 			r := &dispatchRead{flows: flows, at: a.now()}
 			if err != nil {
-				r.err = a.siteOf(repo) + " can't list " + repo.String() + "'s workflows: " + err.Error()
+				r.err = hostSentence(a.siteOf(repo)+" can't list "+repo.String()+"'s workflows", err)
 			}
 			a.pulls.space(sp.ID).dispatch[ref] = r
 		})

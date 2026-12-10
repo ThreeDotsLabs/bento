@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -70,8 +72,17 @@ func RunClone(fsys files.FS, ctx context.Context, c CloneRun) CloneResult {
 		args = append(args, "--dissociate")
 	}
 	args = append(args, c.URL, c.Dir)
-	_, err := fsys.Lstat(c.Dir)
-	existed := err == nil
+	var made os.FileInfo
+	switch err := fsys.Mkdir(c.Dir, 0o755); {
+	case err == nil:
+		if made, err = fsys.Lstat(c.Dir); err != nil {
+			res.Err = fmt.Errorf("reading the folder %s made for the clone: %w", c.Dir, err)
+			return res
+		}
+	case !errors.Is(err, fs.ErrExist):
+		res.Err = fmt.Errorf("making the folder %s for the clone: %w", c.Dir, err)
+		return res
+	}
 	cmd := gitcmd.Fetch(fsys, filepath.Dir(c.Dir), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	w := &cloneWatch{lenders: lenders, told: c.Refused}
@@ -97,7 +108,7 @@ func RunClone(fsys files.FS, ctx context.Context, c CloneRun) CloneResult {
 		case <-done:
 		}
 	})
-	err = cmd.Wait()
+	err := cmd.Wait()
 	close(done)
 	if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
@@ -128,14 +139,30 @@ func RunClone(fsys files.FS, ctx context.Context, c CloneRun) CloneResult {
 	if ctx.Err() != nil {
 		res.Cancelled, res.Err = true, ctx.Err()
 	}
-	if !existed {
-		if _, serr := fsys.Lstat(c.Dir); serr == nil {
+	if made != nil {
+		if now, err := fsys.Lstat(c.Dir); err == nil && os.SameFile(made, now) && onlyGits(fsys, c.Dir) {
 			_ = fsys.RemoveAll(c.Dir)
 		}
 		_, serr := fsys.Lstat(c.Dir)
 		res.Left = serr == nil
 	}
 	return res
+}
+
+func onlyGits(fsys files.FS, dir string) bool {
+	if fi, err := fsys.Lstat(dir); err != nil || !fi.IsDir() {
+		return false
+	}
+	entries, err := fsys.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		if e.Name() != ".git" || e.Type() != fs.ModeDir {
+			return false
+		}
+	}
+	return true
 }
 
 func hasLender(ls []lender, common string) bool {

@@ -7,12 +7,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/procargs"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
 
@@ -23,9 +25,21 @@ type serviceProc struct {
 	log     string
 	cmd     *programCmd
 	started time.Time
+	pid     int
+	stamp   int64
+	adopted bool
 	exited  bool
 	code    int
+	noCode  bool
 	up      bool
+}
+
+func (p *serviceProc) same() bool {
+	if !p.adopted {
+		return true
+	}
+	st, err := procargs.Stamp(p.pid)
+	return err == nil && st == p.stamp
 }
 
 func serviceKey(space core.ID, name string) string { return string(space) + "\x00" + name }
@@ -146,7 +160,8 @@ func (a *App) startService(ctx context.Context, sp core.Space, main string, sett
 		_ = f.Close()
 		return nil, nil, err
 	}
-	p = &serviceProc{command: svc.Command, log: log, cmd: cmd, started: a.now()}
+	p = &serviceProc{command: svc.Command, log: log, cmd: cmd, started: a.now(), pid: cmd.Process.Pid}
+	p.stamp, _ = procargs.Stamp(p.pid)
 	a.sbx.svcMu.Lock()
 	if a.sbx.services == nil {
 		a.sbx.services = map[string]*serviceProc{}
@@ -174,10 +189,10 @@ func fileSafe(s string) string {
 }
 
 func stopService(p *serviceProc, grace time.Duration, exited func() bool) {
-	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+	if p == nil || p.pid == 0 || !p.same() {
 		return
 	}
-	pid := p.cmd.Process.Pid
+	pid := p.pid
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
@@ -186,18 +201,35 @@ func stopService(p *serviceProc, grace time.Duration, exited func() bool) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	if p.same() {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
 }
 
 func (a *App) stopServices() {
+	kept := a.keptServiceSpaces()
 	a.sbx.svcMu.Lock()
 	var running []*serviceProc
-	for _, p := range a.sbx.services {
-		if !p.exited {
-			running = append(running, p)
+	var left []core.KeptService
+	for key, p := range a.sbx.services {
+		if p.exited {
+			continue
 		}
+		if space, name, _ := strings.Cut(key, "\x00"); kept[core.ID(space)] {
+			if p.stamp != 0 {
+				left = append(left, core.KeptService{SpaceID: core.ID(space), Name: name, Command: p.command, PID: p.pid, Stamp: p.stamp, Began: p.started, Log: p.log})
+			}
+			continue
+		}
+		running = append(running, p)
 	}
 	a.sbx.svcMu.Unlock()
+	if len(left) > 0 || len(a.State.Sandboxing.KeptServices) > 0 {
+		slices.SortFunc(left, func(x, y core.KeptService) int {
+			return strings.Compare(string(x.SpaceID)+x.Name, string(y.SpaceID)+y.Name)
+		})
+		a.apply(a.now(), core.SetKeptServices{Services: left})
+	}
 	done := make(chan struct{})
 	for _, p := range running {
 		crash.Go("stopping a service", func() {
@@ -265,9 +297,55 @@ func (a *App) SandboxServices(spaceID core.ID) []sandbox.ServiceStatus {
 	for _, svc := range sp.Sandbox.Services {
 		st := sandbox.ServiceStatus{Name: svc.Name}
 		if p := a.sbx.services[serviceKey(spaceID, svc.Name)]; p != nil && p.command == svc.Command {
-			st.Started, st.Running, st.Up, st.Code, st.Log = p.started, !p.exited, p.up && !p.exited, p.code, p.log
+			st.Started, st.Running, st.Up, st.Code, st.NoCode, st.Log = p.started, !p.exited, p.up && !p.exited, p.code, p.noCode, p.log
 		}
 		out = append(out, st)
 	}
 	return out
+}
+
+const adoptPoll = 500 * time.Millisecond
+
+func (a *App) adoptKeptServices(now time.Time) {
+	kept := a.State.Sandboxing.KeptServices
+	if len(kept) == 0 {
+		return
+	}
+	a.apply(now, core.SetKeptServices{})
+	for _, k := range kept {
+		if k.PID <= 0 || k.Stamp == 0 {
+			continue
+		}
+		p := &serviceProc{command: k.Command, log: k.Log, started: k.Began, pid: k.PID, stamp: k.Stamp, adopted: true}
+		if !p.same() {
+			continue
+		}
+		a.sbx.svcMu.Lock()
+		if a.sbx.services == nil {
+			a.sbx.services = map[string]*serviceProc{}
+		}
+		a.sbx.services[serviceKey(k.SpaceID, k.Name)] = p
+		a.sbx.svcMu.Unlock()
+		health := ""
+		if sp, ok := a.State.Space(k.SpaceID); ok {
+			for _, svc := range sp.Sandbox.Services {
+				if svc.Name == k.Name {
+					health = svc.Health
+				}
+			}
+		}
+		crash.Go("watching an adopted service", func() {
+			if health != "" && answers(health) {
+				a.sbx.svcMu.Lock()
+				p.up = true
+				a.sbx.svcMu.Unlock()
+			}
+			for p.same() {
+				time.Sleep(adoptPoll)
+			}
+			a.sbx.svcMu.Lock()
+			p.exited, p.noCode = true, true
+			a.sbx.svcMu.Unlock()
+		})
+	}
 }

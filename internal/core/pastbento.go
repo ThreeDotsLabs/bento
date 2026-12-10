@@ -2,7 +2,6 @@ package core
 
 import (
 	"slices"
-	"strconv"
 	"time"
 )
 
@@ -186,17 +185,14 @@ func (a *applier) pastBentoRestarted(c PastBentoRestarted) error {
 		a.emit(PaneChanged{c.PaneID})
 	}
 	index := len(wt.Tabs)
-	for i, t := range wt.Tabs {
-		if slices.ContainsFunc(t.Panes, func(x Pane) bool { return x.ID == c.PaneID }) {
+	for i := range wt.Tabs {
+		if slices.ContainsFunc(wt.Tabs[i].Panes, func(x Pane) bool { return x.ID == c.PaneID }) {
 			index = i + 1
 		}
 	}
-	title := strconv.Itoa(nextTabNumber(wt.Tabs))
-	if a.s.Settings.FixedAgentTitles {
-		title = "claude"
-	}
+	title := AgentClaude.Name()
 	tab := Tab{ID: a.s.newID("tab"), Title: title}
-	a.insertTab(wt, tab, PaneAgent, "", c.SessionID, "", index, nil)
+	a.insertTab(a.s.homeOf(wt), tab, PaneAgent, "", c.SessionID, "", index, nil)
 	if c.AgentDir != "" {
 		wt.Tabs[index].only().AgentDir = c.AgentDir
 	}

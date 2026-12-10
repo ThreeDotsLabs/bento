@@ -131,6 +131,7 @@ func ChangeSource(ch core.SettingChange) spacesettings.Source {
 type SettingRowWidgets struct {
 	ShowIn, UseIt, ValueBtn, ReadAgain widget.Clickable
 	Test                               widget.Clickable
+	TestOutput                         widget.Clickable
 	ValueMenu                          menus.Menu
 	Secret                             widget.Editor
 	Sent                               string

@@ -10,8 +10,9 @@ import (
 )
 
 var NotStartInputs = map[string]string{
-	"Preset":   "a name for the values, not a value: the values are compared",
-	"Services": "a service that answers is kept by a start: restarting an agent doesn't restart it",
+	"Preset":      "a name for the values, not a value: the values are compared",
+	"Services":    "a service that answers is kept by a start: restarting an agent doesn't restart it",
+	"ToolUpdates": "how a tool takes newer releases, not which version a start gives: the lock says that",
 }
 
 var startParts = func() []presetPart {

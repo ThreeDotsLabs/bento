@@ -67,7 +67,7 @@ func (u *SettingsView) AccountMoveBar(pane core.Pane) uiview.SlotView {
 		Actions: []uiview.StripAction{
 			{Id: "account-move-cancel", Label: "Cancel", Do: func() { u.Sink().Push(core.CancelAccountRestart{PaneID: pane.ID}) }},
 			{Id: "account-move-now", Label: "Move Now", Tip: "Stops the turn and restarts it on " + to, Do: func() {
-				u.Sink().Push(core.RestartOnAccount{PaneIDs: []core.ID{pane.ID}, AccountID: pane.AccountNext, Now: []core.ID{pane.ID}})
+				u.Sink().Push(core.RestartOnAccount{PaneIDs: []core.ID{pane.ID}, AccountID: pane.AccountNext, Now: []core.ID{pane.ID}, Waiting: true})
 			}},
 		},
 	}

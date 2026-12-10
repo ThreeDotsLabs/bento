@@ -6,9 +6,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/unit"
-	"gioui.org/widget"
 
-	"github.com/ThreeDotsLabs/bento/internal/analytics"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
@@ -25,7 +23,7 @@ const needsTip = "Agents that wait for you, finished or were cut off · click fo
 const needsOverviewTip = "Agents that wait for you, finished or were cut off · click for the first card"
 
 type needsView struct {
-	pill widget.Clickable
+	pill kit.ActionClick
 	menu menus.Menu
 	text string
 	n    int
@@ -44,14 +42,14 @@ func (u *UI) needsPill(gtx layout.Context, v *needsView) layout.Dimensions {
 	v.menu.Width = needsMenuWidth
 	v.menu.Numbered = true
 	if !u.OverviewOpen() {
-		v.pill.Clicked(gtx)
+		v.pill.Clickable.Clicked(gtx)
 	} else if v.pill.Clicked(gtx) {
-		u.CountAction(keymap.NextBlocked, analytics.Click)
+		u.ShareClick(keymap.NextBlocked)
 		u.Overview.OpenFirstWaiting(&u.WindowView)
 	}
 	pill := func(gtx layout.Context) layout.Dimensions {
-		return v.pill.Layout(gtx, kit.Labelled("pill:needs-you", func(gtx layout.Context) layout.Dimensions {
-			held, over := u.Held(&v.pill, "pill:needs-you"), v.pill.Hovered()
+		return u.For(&v.pill, keymap.NextBlocked).Layout(gtx, kit.Labelled("pill:needs-you", func(gtx layout.Context) layout.Dimensions {
+			held, over := u.Held(&v.pill.Clickable, "pill:needs-you"), v.pill.Hovered()
 			if waiting == 0 {
 				bg := theme.SurfaceRaised
 				return u.Pill(gtx, kit.StateFill(bg, theme.LiftOf(bg), theme.SinkOf(bg), held, over), theme.Text, v.text)
@@ -75,9 +73,10 @@ func (u *UI) needsPill(gtx layout.Context, v *needsView) layout.Dimensions {
 const outboxTip = "Your messages waiting to be typed into an agent · click to see them"
 
 type outboxView struct {
-	click widget.Clickable
-	text  string
-	n     int
+	click    kit.ActionClick
+	text     string
+	n        int
+	notTyped int
 }
 
 func (u *UI) outboxPill(gtx layout.Context, v *outboxView) layout.Dimensions {
@@ -85,16 +84,33 @@ func (u *UI) outboxPill(gtx layout.Context, v *outboxView) layout.Dimensions {
 	if n == 0 {
 		return layout.Dimensions{}
 	}
-	if v.text == "" || v.n != n {
-		v.n, v.text = n, strconv.Itoa(n)+" queued"
+	notTyped := 0
+	for _, ag := range u.state.Agents {
+		if len(ag.Outbox) == 0 {
+			continue
+		}
+		if _, _, p, ok := u.state.Pane(ag.PaneID); ok && uiview.NotTyped(p) {
+			notTyped += len(ag.Outbox)
+		}
+	}
+	if v.text == "" || v.n != n || v.notTyped != notTyped {
+		v.n, v.notTyped = n, notTyped
+		switch {
+		case notTyped == 0:
+			v.text = strconv.Itoa(n) + " queued"
+		case notTyped == n:
+			v.text = strconv.Itoa(n) + " not typed"
+		default:
+			v.text = strconv.Itoa(n-notTyped) + " queued · " + strconv.Itoa(notTyped) + " not typed"
+		}
 	}
 	if v.click.Clicked(gtx) {
-		u.CountAction(keymap.Outbox, analytics.Click)
+		u.ShareClick(keymap.Outbox)
 		u.OpenOutboxPopup()
 	}
 	return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return u.TipWith(gtx, "outbox", outboxTip, u.Hint(keymap.Outbox), kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
-			return u.QuietControl(gtx, &v.click, "badge:outbox", func(gtx layout.Context) layout.Dimensions {
+			return u.QuietControl(gtx, u.For(&v.click, keymap.Outbox), "badge:outbox", func(gtx layout.Context) layout.Dimensions {
 				colour := theme.TextDim
 				if v.click.Hovered() {
 					colour = theme.Text
@@ -174,7 +190,7 @@ func (u *UI) needWords(ag *core.Agent) string {
 	case ag.Status == core.Done:
 		return "finished"
 	case ag.Status == core.Interrupted:
-		return "interrupted by the restart"
+		return "interrupted" + ag.InterruptedBy()
 	}
 	return ""
 }

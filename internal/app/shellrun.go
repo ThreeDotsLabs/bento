@@ -28,7 +28,11 @@ func (a *App) followShellRun(now time.Time, id core.ID, s *session, argv []strin
 	case s.running && !slices.Equal(s.runArgv, argv):
 		s.runArgv, s.runSince, s.runPiped = argv, now, false
 	case !s.running:
-		return
+		_, _, p, ok := a.State.Pane(id)
+		if !ok || p.Running.None() || !slices.Equal(p.Running.Argv, argv) {
+			return
+		}
+		s.running, s.runArgv, s.runSince, s.runPiped = true, argv, p.Running.At, p.Running.Piped
 	}
 	if !s.runPiped && now.Sub(s.runSince) < pipeWindow {
 		s.runPiped = s.term.ForegroundPiped()

@@ -14,6 +14,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/spacefile"
 	"github.com/ThreeDotsLabs/bento/internal/ui/asksheet"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
+	"github.com/ThreeDotsLabs/bento/internal/ui/settingsview"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -109,7 +110,7 @@ func (u *UI) lookRow(gtx layout.Context, card core.ApprovalCard, it core.Approva
 		if p.kind != "" {
 			row.Kind = p.kind
 		}
-		if w.LookTicks && !it.Off && u.state.RowWidens(it) {
+		if w.LookTicks && !it.Off && u.state.RowMarked(it) {
 			row.Caution = true
 		}
 		if row.Sub == it.Detail || row.Sub == "" {
@@ -391,6 +392,9 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 								gtx.Constraints.Min.X = 0
+								if factID == testFactID && f.Lost {
+									return u.Area(w.At(id, factID), u.Said(theme.TextSizeNote, ink, text, w.At(id, factID+"-said"), reasonLines))(gtx)
+								}
 								l := u.Label(theme.FontUI, theme.TextSizeNote, ink, text)
 								l.MaxLines = 2
 								return u.Area(w.At(id, factID), l.Layout)(gtx)
@@ -439,7 +443,22 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 			u.AccountsSrc().TestAccount(acc, "")
 		}
 		text, ink, label := u.cardTestWords(acc.ID)
-		note("Test", text, ink, &w.Test, ":test", ":test-btn", label)
+		note("Test", text, ink, &w.Test, testFactID, ":test-btn", label)
+		if t, ok := u.AccountsSrc().AccountTestOf(acc.ID); ok && settingsview.TestOutputShown(t) && u.dialog.kind == uiview.DialogNone {
+			if w.TestOutput.Clicked(gtx) {
+				u.sink.Push(core.OpenOutputTab{Name: settingsview.TestOutputName(acc), Text: t.Output})
+			}
+			below = append(below, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+						layout.Rigid(layout.Spacer{Width: unit.Dp(float32(cw.LookKindW)/gtx.Metric.PxPerDp) + asksheet.KindGap}.Layout),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return u.LinkSized(gtx, &w.TestOutput, w.At(id, ":test")+":open-output", "Open Output in a Tab", theme.TextSizeSmall)
+						}),
+					)
+				})
+			}))
+		}
 	}
 	if card.Open() && it.Problem != "" && !(ch.Secret && it.Problem == core.SecretWaits) {
 		note("Can't yet", uiview.UpperFirst(it.Problem), theme.Danger, nil, ":problem", "", "")
@@ -454,6 +473,10 @@ func (u *UI) lookSettingRow(gtx layout.Context, card core.ApprovalCard, it core.
 		return asksheet.DrawRow(u.MenusOf(), gtx, prefix, row, cw.LookTicks, cw.LookKindW)
 	})(gtx)
 }
+
+const testFactID = ":test"
+
+const reasonLines = 6
 
 func proposedAccount(it core.ApprovalItem, ch core.SettingChange) (core.Account, bool) {
 	var name string

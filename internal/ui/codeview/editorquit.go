@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -97,7 +98,7 @@ func (u *CodeView) AskToLeave(restart bool, leave func()) {
 			continue
 		}
 		b.Pane.AskConflict(u, b.St)
-		u.editorNotice("bento is still open", path.Base(b.St.Path)+" changed on disk while you had unsaved edits. Choose Take Theirs or Keep Mine on its strip, then quit again.")
+		u.editorKept("bento is still open", path.Base(b.St.Path)+" changed on disk while you had unsaved edits. Choose Take Theirs or Keep Mine on its strip, then quit again.")
 		return
 	}
 	if len(bufs) == 0 || u.State().Settings.Editor.Autosave != core.AutosaveOff {
@@ -117,7 +118,7 @@ func (u *CodeView) AskToLeave(restart bool, leave func()) {
 	}
 	u.OpenConfirm(uiview.ConfirmSpec{
 		Title:   "Save " + kit.Plural(len(bufs), "file", "files") + " before " + verb + "?",
-		Message: "Autosave is off, so nothing was written since ⌘S.",
+		Message: "Autosave is off, so nothing was written since " + u.Hint(keymap.EditorSave) + ".",
 		List:    rows,
 		Action:  action,
 		Safe:    true,

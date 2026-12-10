@@ -73,7 +73,7 @@ func (a *App) listMCPServers(caller core.ID) (any, error) {
 }
 
 func (a *App) mcpToolsOut(o *mcpServerOut, caller core.ID, sp core.Space, u core.MCPServerUse) {
-	yours := mcp.Source(u.Source) == mcp.FromUser || mcp.Source(u.Source) == mcp.FromLocal
+	yours := mcp.Server{Source: mcp.Source(u.Source)}.Yours()
 	server := u.Name
 	if mcp.Route(u.Route) != mcp.ThroughBento {
 		server = mcp.ClaudeName(u.Name)

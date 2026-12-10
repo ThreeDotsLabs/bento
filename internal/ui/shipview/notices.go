@@ -19,7 +19,7 @@ type NoticeButtons struct {
 	Output, Cancel         widget.Clickable
 	actions                map[int]*widget.Clickable
 	OutputOpen             *bool
-	Sel                    widget.Selectable
+	Out                    uiview.OutputState
 	ShowAll, CopyWords     widget.Clickable
 	WordsOpen              bool
 	WordsSel               widget.Selectable

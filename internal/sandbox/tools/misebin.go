@@ -11,10 +11,12 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
 	"github.com/ThreeDotsLabs/bento/internal/files"
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/release"
 )
 
 type MiseRelease struct {
@@ -54,8 +56,9 @@ func (r MiseRelease) Ensure(fsys files.FS, ctx context.Context, client *http.Cli
 	if !ok {
 		return "", fmt.Errorf("bento's mise %s has no build for %s", r.Version, p)
 	}
+	what := "mise " + r.Version
 	if err := fsys.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+		return "", release.NotKept(what, err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL(p), nil)
 	if err != nil {
@@ -66,47 +69,47 @@ func (r MiseRelease) Ensure(fsys files.FS, ctx context.Context, client *http.Cli
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("downloading mise %s: %w", r.Version, err)
+		return "", fmt.Errorf("%s didn't download. %w", what, release.Unreached{Host: req.URL.Hostname(), Err: err})
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("downloading mise %s: %s", r.Version, resp.Status)
+		return "", fmt.Errorf("%s didn't download. %w", what, release.Read(resp))
 	}
 	tmp, err := fsys.CreateTemp(dir, "mise-*.tar.gz")
 	if err != nil {
-		return "", err
+		return "", release.NotKept(what, err)
 	}
 	defer fsys.Remove(tmp.Name())
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
 		tmp.Close()
-		return "", fmt.Errorf("downloading mise %s: %w", r.Version, err)
+		return "", release.Downloaded(what, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return "", release.NotKept(what, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return "", fmt.Errorf("mise %s for %s doesn't match its checksum: not used", r.Version, p)
+		return "", fmt.Errorf("mise %s for %s doesn't match its checksum, so bento didn't use it.", r.Version, p)
 	}
 	if err := fsys.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
-		return "", err
+		return "", release.NotKept(what, err)
 	}
-	if err := extractMise(fsys, tmp.Name(), bin); err != nil {
+	if err := extractMise(fsys, tmp.Name(), bin, what); err != nil {
 		fsys.RemoveAll(filepath.Dir(bin))
 		return "", err
 	}
 	return bin, nil
 }
 
-func extractMise(fsys files.FS, tarball, bin string) error {
+func extractMise(fsys files.FS, tarball, bin, what string) error {
 	f, err := fsys.Open(tarball)
 	if err != nil {
-		return err
+		return release.NotKept(what, err)
 	}
 	defer f.Close()
 	gz, err := gzip.NewReader(f)
 	if err != nil {
-		return fmt.Errorf("reading mise's download: %w", err)
+		return release.NotUnpacked(what, err)
 	}
 	tr := tar.NewReader(gz)
 	for {
@@ -115,7 +118,7 @@ func extractMise(fsys files.FS, tarball, bin string) error {
 			return errors.New("mise's download has no mise/bin/mise")
 		}
 		if err != nil {
-			return fmt.Errorf("reading mise's download: %w", err)
+			return release.NotUnpacked(what, err)
 		}
 		if h.Name != "mise/bin/mise" || h.Typeflag != tar.TypeReg {
 			continue
@@ -123,27 +126,33 @@ func extractMise(fsys files.FS, tarball, bin string) error {
 		part := bin + ".part"
 		out, err := fsys.OpenFile(part, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
 		if err != nil {
-			return err
+			return release.NotKept(what, err)
 		}
 		if _, err := io.Copy(out, tr); err != nil {
 			out.Close()
 			fsys.Remove(part)
-			return err
+			return release.Unpacked(what, err)
 		}
 		if err := out.Close(); err != nil {
-			return err
+			return release.NotKept(what, err)
 		}
-		return fsys.Rename(part, bin)
+		return release.NotKept(what, fsys.Rename(part, bin))
 	}
 }
 
 const sumsDir = ".bento-sums"
 
 func SumFile(store, name, version string) string {
-	return store + "/" + sumsDir + "/" + name + "@" + version
+	return store + "/" + sumsDir + "/" + storeName(name) + "@" + version
 }
 
 func (e Entry) Sum(p Platform) string {
+	if e.Graph != nil {
+		return e.Graph.Digest
+	}
+	if e.GoMod != nil {
+		return e.GoMod.Sum
+	}
 	if f, ok := e.Files[p]; ok && f.Checksum != "" {
 		return f.Checksum
 	}
@@ -154,7 +163,7 @@ func sumLines(lock Lock, names []string, p Platform) string {
 	var b strings.Builder
 	for _, n := range names {
 		if e, ok := lock[n]; ok {
-			fmt.Fprintf(&b, "%s@%s %s\n", n, e.Version, e.Sum(p))
+			fmt.Fprintf(&b, "%s@%s %s\n", storeName(n), e.Version, e.Sum(p))
 		}
 	}
 	return b.String()
@@ -165,7 +174,7 @@ func installDirs(store string, lock Lock, names []string) []string {
 	for _, n := range names {
 		e, locked := lock[n]
 		t, ok := ToolOf(n, e)
-		if ok && locked {
+		if ok && locked && !IsGo(n) {
 			out = append(out, t.InstallDir(store, e.Version))
 		}
 	}
@@ -195,6 +204,10 @@ mkdir -p /tmp/bento-tools "$MISE_CONFIG_DIR"
 cd /tmp/bento-tools
 printf '%s' "$BENTO_MISE_TOML" > mise.toml
 printf '%s' "$BENTO_MISE_LOCK" > mise.lock
+if [ -n "${BENTO_MISE_SIDE:-}" ]; then
+  # An npm tool's graph, the files mise.lock holds its install to.
+  printf '%s' "$BENTO_MISE_SIDE" | base64 -d | tar -xzf -
+fi
 F=""
 for d in $BENTO_DIRS; do
   if [ -d "$d" ]; then
@@ -211,6 +224,16 @@ if ! "$M" install --locked $F; then
   exit 1
 fi
 for d in $BENTO_DIRS; do rm -rf "$d.bento-old"; done
+# Go tools are built with the store's Go, held to their frozen sums.
+BENTO_GO_WORK=/tmp/bento-go
+` + GoBuildScript + `# mise names an npm tool's folder after a hash of its own: bento links
+# each where a start looks for it.
+printf '%s\n' "${BENTO_NPM_LINKS:-}" | while read -r k l; do
+  [ -n "$k" ] || continue
+  d="$("$M" where "$k")"
+  mkdir -p "$(dirname "$l")"
+  ln -sfn "$d" "$l"
+done
 mkdir -p "` + StoreDir + `/` + sumsDir + `"
 printf '%s\n' "$BENTO_SUMS" | while read -r n s; do
   [ -n "$n" ] || continue
@@ -220,13 +243,16 @@ done
 `
 
 func (r MiseRelease) ContainerInstall(lock Lock, names []string, p Platform) (script string, env []string) {
-	conf, lk := InstallFiles(lock, names, p)
+	conf, lk, side := InstallFiles(lock, names, p)
 	env = []string{
 		"BENTO_MISE_VERSION=" + r.Version,
 		"BENTO_MISE_URL=" + r.URL(p),
 		"BENTO_MISE_SHA256=" + r.Sums[p],
 		"BENTO_MISE_TOML=" + string(conf),
 		"BENTO_MISE_LOCK=" + string(lk),
+		"BENTO_MISE_SIDE=" + packFiles(side),
+		"BENTO_NPM_LINKS=" + npmLinkLines(StoreDir, lock, names),
+		"BENTO_GO_BUILDS=" + goBuildLines(StoreDir, lock, names),
 		"BENTO_DIRS=" + strings.Join(installDirs(StoreDir, lock, names), " "),
 		"BENTO_SUMS=" + sumLines(lock, names, p),
 		"MISE_DATA_DIR=" + StoreDir,
@@ -240,7 +266,21 @@ func (r MiseRelease) ContainerInstall(lock Lock, names []string, p Platform) (sc
 		"MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS=",
 		"MISE_DISABLE_BACKENDS=asdf,vfox",
 	}
+	env = append(env, lockedChecks...)
 	return containerScript, append(env, installEnvOf(StoreDir, names)...)
+}
+
+var lockedChecks = []string{
+	"MISE_USE_VERSIONS_HOST=false",
+	"MISE_GITHUB_ATTESTATIONS=false",
+	"MISE_PYTHON_GITHUB_ATTESTATIONS=false",
+	"MISE_SLSA=false",
+	"MISE_GITHUB_GITHUB_ATTESTATIONS=false",
+	"MISE_GITHUB_SLSA=false",
+	"MISE_AQUA_GITHUB_ATTESTATIONS=false",
+	"MISE_AQUA_SLSA=false",
+	"MISE_AQUA_COSIGN=false",
+	"MISE_AQUA_MINISIGN=false",
 }
 
 func ContainerMissing(lock Lock, names []string, p Platform) string {
@@ -251,13 +291,18 @@ func storeProbe(store string, lock Lock, names []string, p Platform) string {
 	var b strings.Builder
 	for _, n := range names {
 		e, locked := lock[n]
-		t, ok := ToolOf(n, e)
+		t, ok := ToolIn(lock, n)
 		if !ok || !locked {
 			continue
 		}
 		sum := SumFile(store, n, e.Version)
-		fmt.Fprintf(&b, "if [ ! -d %q ]; then echo %s; elif [ ! -f %q ]; then echo 'unverified %s'; elif [ \"$(cat %q)\" != %q ]; then echo \"differs %s $(cat %q)\"; fi\n",
+		fmt.Fprintf(&b, "if [ ! -d %q ]; then echo %s; elif [ ! -f %q ]; then echo 'unverified %s'; elif [ \"$(cat %q)\" != %q ]; then echo \"differs %s $(cat %q)\"",
 			t.InstallDir(store, e.Version), n, sum, n, sum, e.Sum(p), n, sum)
+		if e.GoMod != nil && IsGo(n) {
+			bin := path.Join(t.InstallDir(store, e.Version), GoCommand(n))
+			fmt.Fprintf(&b, "; elif [ \"$(cat %q 2>/dev/null)\" != \"sha256:$(sha256sum %q | cut -d' ' -f1)\" ]; then echo 'changed %s'", bin+".sha256", bin, n)
+		}
+		b.WriteString("; fi\n")
 	}
 	return b.String()
 }

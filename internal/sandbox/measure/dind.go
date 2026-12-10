@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
@@ -48,10 +47,10 @@ func dindRun(ctx context.Context, a Args) (time.Duration, error) {
 			return 0, err
 		}
 		if code != 0 {
-			return 0, fmt.Errorf("%s exited %d: %s", r.Cmd[len(r.Cmd)-1], code, lastLine(out))
+			return 0, ranFailed{program: "go", out: out, err: fmt.Errorf("exit status %d", code)}
 		}
-		if r.Platform == IntelPlatform && strings.TrimSpace(lastLine(out)) != "amd64" {
-			return 0, fmt.Errorf("the Intel image ran as %q", lastLine(out))
+		if arch := answerLine(out); r.Platform == IntelPlatform && arch != "amd64" {
+			return 0, fmt.Errorf("the Intel image ran as %q", arch)
 		}
 	}
 	return time.Since(start), nil

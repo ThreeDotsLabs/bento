@@ -108,6 +108,20 @@ func (v *TermPane) ScrollActive(u *WindowView, a keymap.Action) {
 	}
 }
 
+func (v *TermPane) RunActive(u *WindowView, gtx layout.Context, a keymap.Action) bool {
+	tab, ok := u.State().ActiveTab()
+	if !ok {
+		return false
+	}
+	pane := tab.Active()
+	t := u.Shells()(pane.ID)
+	if t == nil {
+		return false
+	}
+	v.runAction(u, gtx, v.State(pane.ID), t, a)
+	return true
+}
+
 func (v *TermPane) scrollMenu(u *WindowView, st *TermTag, t uiview.Terminal) menus.MenuItem {
 	item := func(id, label string, a keymap.Action) menus.MenuItem {
 		return menus.MenuItem{Id: id, Label: label, Hint: u.Hint(a), Of: a, Action: func() { v.scrollAction(st, t, a) }}
@@ -149,35 +163,31 @@ func (v *TermPane) bottomChip(u *WindowView, gtx layout.Context, s *termScroll, 
 		}
 	}
 	height := gtx.Dp(24)
-	radius := height / 2
 	pad := gtx.Dp(theme.Pad)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(max(size.X-inset-2*pad, 0), size.Y)}
 	macro := op.Record(gtx.Ops)
-	dims := u.Surface(gtx, radius, func(gtx layout.Context) layout.Dimensions {
-		return s.bottom.Layout(gtx, kit.Labelled(s.id, func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					if held, over := u.Held(&s.bottom, s.id), s.bottom.Hovered(); held || over {
-						r := image.Rectangle{Max: gtx.Constraints.Min}.Inset(1)
-						kit.FillRoundRectAt(gtx, r, kit.StateFill(theme.Hover, theme.Hover, theme.Pressed, held, over), radius-1)
-					}
-					return layout.Dimensions{Size: gtx.Constraints.Min}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min.Y = height
-					return layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-								layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, "↓ Bottom").Layout),
-								kit.Hspace(6),
-								layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s.text).Layout),
-							)
-						})
+	dims := s.bottom.Layout(gtx, kit.Labelled(s.id, func(gtx layout.Context) layout.Dimensions {
+		return layout.Background{}.Layout(gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				size := gtx.Constraints.Min
+				kit.FillRoundRect(gtx, size, theme.Popup, kit.ControlCorner(gtx, size.Y))
+				kit.ChipFace(gtx, size, false, s.bottom.Hovered(), u.Held(&s.bottom, s.id))
+				return layout.Dimensions{Size: size}
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = height
+				return layout.Inset{Left: 10, Right: 10}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Rigid(u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.Text, "↓ Bottom").Layout),
+							kit.Hspace(6),
+							layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, s.text).Layout),
+						)
 					})
-				},
-			)
-		}))
-	})
+				})
+			},
+		)
+	}))
 	call := macro.Stop()
 	at := image.Pt(size.X-inset-pad-dims.Size.X, size.Y-pad-dims.Size.Y)
 	defer op.Offset(at).Push(gtx.Ops).Pop()

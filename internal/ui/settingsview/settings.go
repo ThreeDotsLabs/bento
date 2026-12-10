@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"gioui.org/io/event"
+	"gioui.org/io/semantic"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 
 	"gioui.org/io/key"
 	"gioui.org/layout"
@@ -25,6 +27,7 @@ import (
 )
 
 type SettingsState struct {
+	IconPick                    *IconPicker
 	Page                        uiview.SettingsPage
 	countedPage                 uiview.SettingsPage
 	pageCounted                 bool
@@ -39,23 +42,25 @@ type SettingsState struct {
 	list                        widget.List
 	Focused                     bool
 
-	presetMenu menus.Menu
-	presetBtn  widget.Clickable
-	presetWas  *presetUndo
-	presetBack widget.Clickable
-	resetAll   widget.Clickable
-	rows       map[keymap.Action]*settingsRow
-	pageBtns   []widget.Clickable
-	ok, apply  widget.Clickable
-	cancel     widget.Clickable
-	changed    map[uiview.SettingsPage]bool
-	lists      map[uiview.SettingsPage]*widget.List
-	jump       settingsJump
-	landed     landing
-	Find       settingsFind
-	history    historyPage
-	bad        map[string]string
-	badPages   []uiview.SettingsPage
+	presetMenu  menus.Menu
+	presetBtn   widget.Clickable
+	presetWas   *presetUndo
+	presetBack  widget.Clickable
+	resetAll    widget.Clickable
+	keysList    widget.Clickable
+	rows        map[keymap.Action]*settingsRow
+	pageBtns    []widget.Clickable
+	removedOpen widget.Clickable
+	ok, apply   widget.Clickable
+	cancel      widget.Clickable
+	changed     map[uiview.SettingsPage]bool
+	lists       map[uiview.SettingsPage]*widget.List
+	jump        settingsJump
+	landed      landing
+	Find        settingsFind
+	history     historyPage
+	bad         map[string]string
+	badPages    []uiview.SettingsPage
 
 	sound, toast                                                                                            widget.Bool
 	Unmute                                                                                                  widget.Clickable
@@ -74,18 +79,23 @@ type SettingsState struct {
 	closeGrace                                                                                              widget.Enum
 	cleanExitClose                                                                                          widget.Bool
 	closeInterrupt                                                                                          widget.Bool
+	macRollingNow                                                                                           widget.Clickable
 	pushCheck, pushReuse, pushOutput                                                                        widget.Bool
 	removeBackground                                                                                        widget.Bool
+	lastPlace                                                                                               widget.Bool
 	afterRestart                                                                                            widget.Enum
 	resumePrompt                                                                                            widget.Editor
 	sleepAfter                                                                                              widget.Enum
 	fixedShell, fixedAgent                                                                                  widget.Bool
+	feedbackIcon                                                                                            widget.Bool
 	doneSound, inputSound, messageSound                                                                     widget.Editor
 	blockAgentEscape                                                                                        widget.Bool
 	shellRerun                                                                                              widget.Bool
 	shellIntegration                                                                                        widget.Bool
 	typedAgents                                                                                             widget.Enum
 	copyOnSelect                                                                                            widget.Bool
+	securePrompts                                                                                           widget.Bool
+	secureKeyboardEntry                                                                                     widget.Bool
 	localCommands, commandLog                                                                               widget.Bool
 	termFont                                                                                                widget.Enum
 	termWeight                                                                                              widget.Enum
@@ -93,7 +103,8 @@ type SettingsState struct {
 	termSize                                                                                                widget.Editor
 	diffSize                                                                                                widget.Editor
 	liveMode                                                                                                widget.Enum
-	Appearance, TermColours                                                                                 widget.Enum
+	Appearance                                                                                              kit.RadioGroup
+	TermColours                                                                                             widget.Enum
 	UiFont                                                                                                  widget.Enum
 	zoom                                                                                                    int
 	diffWrap                                                                                                widget.Bool
@@ -147,11 +158,13 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.closeInterrupt.Value = st.InterruptWorking
 	u.Settings.pushCheck.Value, u.Settings.pushReuse.Value, u.Settings.pushOutput.Value = !st.PushNoCheck, !st.PushNoReuse, st.PushShowOutput
 	u.Settings.removeBackground.Value = !st.RemoveForeground
+	u.Settings.lastPlace.Value = !st.LastPlaceOff
 	u.Settings.afterRestart.Value = afterRestartKey(st.AfterRestart)
 	u.Settings.sleepAfter.Value = core.SleepAfterKey(st.SleepAfterFor())
 	u.Settings.resumePrompt.SingleLine = true
 	u.Settings.resumePrompt.SetText(st.ResumePromptText())
 	u.Settings.fixedShell.Value, u.Settings.fixedAgent.Value = st.FixedShellTitles, st.FixedAgentTitles
+	u.Settings.feedbackIcon.Value = !st.FeedbackIconOff
 	for ed, text := range map[*widget.Editor]string{&u.Settings.doneSound: st.SoundDone, &u.Settings.inputSound: st.SoundInput, &u.Settings.messageSound: st.SoundMessage, &u.Settings.prSound: st.SoundPR} {
 		ed.SingleLine = true
 		ed.SetText(text)
@@ -161,6 +174,8 @@ func (u *SettingsView) SeedSettingsForm(state *core.State) {
 	u.Settings.shellIntegration.Value = !st.ShellIntegrationOff
 	u.Settings.typedAgents.Value = core.TypedAgentsValue(st)
 	u.Settings.copyOnSelect.Value = !st.NoCopyOnSelect
+	u.Settings.securePrompts.Value = !st.NoSecurePrompts
+	u.Settings.secureKeyboardEntry.Value = st.SecureKeyboardEntry
 	u.Settings.localCommands.Value, u.Settings.commandLog.Value = !st.NoLocalCommands, !st.NoCommandLog
 	u.Settings.termFont.Value = string(theme.MonoFamily(st.TerminalFont))
 	switch u.Settings.liveMode.Value = st.LiveChanges; {
@@ -293,6 +308,12 @@ func (s *SettingsState) terminalCommands(st core.Settings) []core.Command {
 	if s.copyOnSelect.Value == st.NoCopyOnSelect {
 		out = append(out, core.SetCopyOnSelect{Off: !s.copyOnSelect.Value})
 	}
+	if s.securePrompts.Value == st.NoSecurePrompts {
+		out = append(out, core.SetSecurePrompts{Off: !s.securePrompts.Value})
+	}
+	if s.secureKeyboardEntry.Value != st.SecureKeyboardEntry {
+		out = append(out, core.SetSecureKeyboardEntry{On: s.secureKeyboardEntry.Value})
+	}
 	family := s.termFont.Value
 	if family == string(theme.Mono) {
 		family = ""
@@ -376,6 +397,9 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 		clicked := c.Clicked(gtx)
 		if _, pressed := u.PressedNow(gtx, c); pressed || clicked && !uiview.EndedPress(gtx, c) {
 			u.GoToAppPage(uiview.SettingsPages[i].Page)
+			if uiview.SettingsPages[i].Page == uiview.PageRemEnvs {
+				u.RemEnvsToList()
+			}
 		}
 	}
 	s.noteProblems(u.settingsProblems())
@@ -399,7 +423,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 			s.pending[info.ID] = nil
 		}
 	}
-	s.Win.grip.update(gtx)
+	u.frameInput(gtx)
 	size := s.Win.grip.windowSize(gtx)
 	s.Win.grip.drawn = size
 	var band op.CallOp
@@ -412,7 +436,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return u.conciergeLine(gtx, &s.askConcierge)
 			}),
-			layout.Rigid(kit.Hline(theme.BorderLight)))
+			layout.Rigid(kit.Hline(settingsLine())))
 		band = m.Stop()
 		size.Y = min(size.Y+bd.Size.Y, gtx.Constraints.Max.Y-gtx.Dp(40))
 		s.Win.bandH = bd.Size.Y
@@ -420,7 +444,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 	gtx.Constraints = layout.Exact(size)
 	dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(u.settingsTitleBar),
-		layout.Rigid(kit.Hline(theme.BorderLight)),
+		layout.Rigid(kit.Hline(settingsLine())),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if !bandShown {
 				return layout.Dimensions{}
@@ -436,7 +460,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 					kit.FillRect(gtx, gtx.Constraints.Min, theme.Surface)
 					return u.settingsNav(gtx)
 				}),
-				layout.Rigid(uiview.Vline(theme.BorderLight)),
+				layout.Rigid(uiview.Vline(settingsSplit())),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -461,18 +485,24 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if inProposal {
 				d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-					layout.Rigid(kit.Hline(theme.BorderLight)),
+					layout.Rigid(kit.Hline(settingsLine())),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.ProposalFoot(gtx, proposal) }),
 				)
 				s.Win.FootH = d.Size.Y
 				return d
 			}
+			m := op.Record(gtx.Ops)
 			d := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(kit.Hline(theme.BorderLight)),
+				layout.Rigid(kit.Hline(settingsLine())),
 				layout.Rigid(u.RestartOfferBar),
 				layout.Rigid(u.settingsFoot),
 			)
+			band := m.Stop()
 			s.Win.FootH = d.Size.Y
+			area := clip.Rect{Max: d.Size}.Push(gtx.Ops)
+			semantic.LabelOp("settings:foot-band").Add(gtx.Ops)
+			area.Pop()
+			band.Add(gtx.Ops)
 			return d
 		}),
 	)
@@ -489,6 +519,7 @@ func (u *SettingsView) LayoutSettingsDialog(gtx layout.Context) layout.Dimension
 			st.Pop()
 		}
 	}
+	u.titleBarArea(gtx, image.Pt(size.X, gtx.Dp(theme.TitleBarHeight)))
 	u.settingsGripArea(gtx, &s.Win.grip, size)
 	u.settleSettings(gtx)
 	return dims
@@ -519,6 +550,10 @@ func (u *SettingsView) appPage(gtx layout.Context) layout.Dimensions {
 		return u.worktreesPage(gtx)
 	case uiview.PageBeta:
 		return u.BetaPage(gtx)
+	case uiview.PageRemEnvs:
+		return u.RemEnvsPage(gtx)
+	case uiview.PageRemovedWorktrees:
+		return u.RemovedWorktreesPage(gtx)
 	case uiview.PageDebug:
 		return u.debugPage(gtx)
 	case uiview.PageSandboxing:
@@ -601,7 +636,7 @@ func closeCommandOf(st core.Settings) core.SetCloseSettings {
 
 func (u *SettingsView) proposalSheet(gtx layout.Context, card core.ApprovalCard) layout.Dimensions {
 	a := u.ProposalAsk(card)
-	a.Dots = append(a.Dots, asksheet.Item{ID: proposalDotKeys, Label: "Choose with the Keyboard", Hint: "⇧⌘↩"})
+	a.Dots = append(a.Dots, asksheet.Item{ID: proposalDotKeys, Label: "Choose with the Keyboard", Hint: keymap.Spell("⇧⌘↩")})
 	u.proposalKeys(gtx, &a)
 	a.Lit = u.Settings.Win.propKeys
 	return layout.Inset{Left: 20, Right: 20, Top: 14, Bottom: 4}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -709,4 +744,16 @@ func (u *SettingsView) proposalAnswered(gtx layout.Context) layout.Dimensions {
 		}
 		return dims
 	})
+}
+
+func (u *SettingsView) PageOffered(p uiview.SettingsPage) bool {
+	return true
+}
+
+func settingsLine() kit.Colour {
+	return theme.Mix(theme.Popup, theme.Text, 0.07)
+}
+
+func settingsSplit() kit.Colour {
+	return theme.Surface
 }

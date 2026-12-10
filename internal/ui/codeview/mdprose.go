@@ -37,6 +37,7 @@ type ProseState struct {
 	hover              string
 	hoverSince         time.Time
 	hoverRect          image.Rectangle
+	links              []*linkStop
 }
 
 type mdPartKey struct {
@@ -302,18 +303,10 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 				continue
 			}
 			state.pressed = false
-			link := l.LinkAt(l.PosAt(pt(e.Position)))
-			switch {
-			case link == "" || open == nil:
-			case strings.HasPrefix(link, mdPathLink):
-				u.OpenDocPath(strings.TrimPrefix(link, mdPathLink))
-				u.MdRef().followed = u.MdRef().frame
-			default:
-				open(link)
-				u.MdRef().followed = u.MdRef().frame
-			}
+			u.followLink(l.LinkAt(l.PosAt(pt(e.Position))), open)
 		}
 	}
+	stops := state.linkKeys(gtx, l, func(link string) { u.followLink(link, open) })
 
 	var sel []image.Rectangle
 	selectable := false
@@ -375,6 +368,9 @@ func (u *CodeView) drawProse(gtx layout.Context, id, label string, spans []Prose
 				kit.SemanticArea(gtx, "md-path:"+strings.TrimPrefix(link, mdPathLink))
 			}
 			c.Pop()
+		}
+		if open != nil {
+			u.drawLinkStops(gtx, l, stops)
 		}
 		if open != nil || selectable {
 			defer pointer.PassOp{}.Push(gtx.Ops).Pop()

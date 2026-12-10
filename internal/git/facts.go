@@ -2,6 +2,7 @@ package git
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -10,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/adapters/gitcmd"
-	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
 
@@ -38,7 +38,64 @@ func (r *repo) Head(ctx context.Context) (Head, error) {
 		h.Oid = oids["HEAD"]
 	}
 	h.Open = r.open()
+	h.Done, h.Of = r.rebaseCount(h.Open)
+	h.Stash = r.autostash(h.Open)
+	h.RebaseFrom = r.rebaseFrom(h.Open)
+	h.MergeHead, h.RebaseOnto = r.openWith(h.Open)
+	h.StackNote = r.stackNote(ctx, h)
 	return h, nil
+}
+
+func (r *repo) autostash(op Operation) Oid {
+	var names []string
+	switch op {
+	case Rebasing:
+		names = []string{filepath.Join("rebase-merge", "autostash"), filepath.Join("rebase-apply", "autostash")}
+	case Merging:
+		names = []string{"MERGE_AUTOSTASH"}
+	}
+	for _, name := range names {
+		if b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, name)); err == nil {
+			if oid := strings.TrimSpace(string(b)); len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
+				return Oid(oid)
+			}
+		}
+	}
+	return ""
+}
+
+func (r *repo) rebaseFrom(op Operation) Oid {
+	if op != Rebasing {
+		return ""
+	}
+	for _, dir := range []string{"rebase-merge", "rebase-apply"} {
+		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, dir, "orig-head"))
+		if oid := strings.TrimSpace(string(b)); err == nil && len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
+			return Oid(oid)
+		}
+	}
+	return ""
+}
+
+func (r *repo) openWith(op Operation) (mergeHead, onto Oid) {
+	read := func(p string) Oid {
+		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, p))
+		if err != nil {
+			return ""
+		}
+		oid, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
+		if len(oid) >= 40 && strings.Trim(oid, "0123456789abcdef") == "" {
+			return Oid(oid)
+		}
+		return ""
+	}
+	switch op {
+	case Merging:
+		return read("MERGE_HEAD"), ""
+	case Rebasing:
+		return "", cmp.Or(read(filepath.Join("rebase-merge", "onto")), read(filepath.Join("rebase-apply", "onto")))
+	}
+	return "", ""
 }
 
 func (r *repo) refFile(ref string) (Oid, bool) {
@@ -59,9 +116,9 @@ func (r *repo) refFile(ref string) (Oid, bool) {
 	if err != nil {
 		return "", false
 	}
-	for _, l := range strings.Split(string(b), "\n") {
-		if oid, name, ok := strings.Cut(l, " "); ok && name == ref && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "^") {
-			return Oid(oid), true
+	for l := range strings.Lines(string(b)) {
+		if oid, name, ok := strings.Cut(strings.TrimSuffix(l, "\n"), " "); ok && name == ref && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "^") {
+			return Oid(strings.Clone(oid)), true
 		}
 	}
 	return "", false
@@ -75,14 +132,66 @@ func (r *repo) open() Operation {
 	switch {
 	case has("rebase-merge"), has("rebase-apply") && !has(filepath.Join("rebase-apply", "applying")):
 		return Rebasing
+	case has(filepath.Join("rebase-apply", "applying")):
+		return Applying
 	case has("MERGE_HEAD"):
 		return Merging
 	case has("CHERRY_PICK_HEAD"):
 		return CherryPicking
 	case has("REVERT_HEAD"):
 		return Reverting
+	case has(filepath.Join("sequencer", "todo")):
+		if r.sequencerReverts() {
+			return Reverting
+		}
+		return CherryPicking
+	case has("BISECT_LOG"):
+		return Bisecting
 	}
 	return NoOperation
+}
+
+func (r *repo) sequencerReverts() bool {
+	b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, "sequencer", "todo"))
+	if err != nil {
+		return false
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if f := strings.Fields(l); len(f) > 0 && !strings.HasPrefix(f[0], "#") {
+			return f[0] == "revert" || f[0] == "r"
+		}
+	}
+	return false
+}
+
+func (r *repo) rebaseCount(op Operation) (done, of int) {
+	if op != Rebasing {
+		return 0, 0
+	}
+	num := func(path string) int {
+		b, err := r.fsys.ReadFile(filepath.Join(r.gitDir, path))
+		if err != nil {
+			return 0
+		}
+		n, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	dir, at, last := "rebase-merge", "msgnum", "end"
+	if _, err := r.fsys.Stat(filepath.Join(r.gitDir, dir)); err != nil {
+		dir, at, last = "rebase-apply", "next", "last"
+	}
+	stopped, of := num(filepath.Join(dir, at)), num(filepath.Join(dir, last))
+	if stopped < 1 || of < 1 || stopped > of {
+		return 0, 0
+	}
+	done = stopped - 1
+	if _, err := r.fsys.Stat(filepath.Join(r.gitDir, dir, "amend")); err == nil {
+		done = stopped
+	}
+	return done, of
 }
 
 func (r *repo) Resolve(ctx context.Context, refs ...Ref) (map[Ref]Oid, error) {
@@ -275,6 +384,8 @@ func (r *repo) Config(ctx context.Context) (Config, error) {
 			c.SignsCommits = configBool(value)
 		case lk == "core.hookspath":
 			c.HooksPath = value
+		case lk == "merge.ff":
+			c.NoFastForward = !strings.EqualFold(strings.TrimSpace(value), "only") && !configBool(value)
 		case strings.HasPrefix(lk, "remote."):
 			name, field := splitSection(key, "remote.")
 			switch strings.ToLower(field) {
@@ -345,14 +456,7 @@ func (r *repo) Paths(ctx context.Context) (Paths, error) {
 	if err := ctx.Err(); err != nil {
 		return Paths{}, err
 	}
-	env := append(append(r.fsys.Environ(), gitcmd.UserEnv()...), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
-	out, _, err := spawn.Cmd{
-		Path:     "git",
-		Args:     []string{"rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-path", "info/exclude"},
-		Dir:      r.top,
-		Env:      env,
-		PipeWait: gitcmd.PipeWait,
-	}.Output()
+	out, _, err := gitcmd.SpawnUser(r.fsys, r.top, "rev-parse", "--path-format=absolute", "--git-path", "hooks", "--git-path", "info/exclude").Output()
 	if err != nil {
 		return Paths{}, fmt.Errorf("git rev-parse --git-path: %w", err)
 	}

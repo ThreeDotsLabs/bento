@@ -9,12 +9,15 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/crash"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Handlers struct {
@@ -49,6 +52,7 @@ type Client struct {
 
 	stopping atomic.Bool
 	grace    time.Duration
+	stderr   *ring
 }
 
 func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
@@ -66,6 +70,11 @@ func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
 		return nil, fmt.Errorf("lsp: stdout pipe: %w", err)
 	}
 	cmd.Stdin, cmd.Stdout = inR, outW
+	var stderr *ring
+	if cmd.Stderr == nil {
+		stderr = &ring{}
+		cmd.Stderr = stderr
+	}
 	if err := cmd.Start(); err != nil {
 		for _, f := range []*os.File{inR, inW, outR, outW} {
 			f.Close()
@@ -75,10 +84,20 @@ func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
 	inR.Close()
 	outW.Close()
 	c := newClient(outR, inW, h, cmd)
+	c.stderr = stderr
 	crash.Go("lsp: waiting for "+cmd.Path, func() {
 		err := cmd.Wait()
 		if c.stopping.Load() {
 			err = nil
+		}
+		if err != nil {
+			stopped := &Stopped{Program: filepath.Base(cmd.Path), Err: err}
+			if stderr != nil {
+				stopped.Output = stderr.String()
+			}
+			c.errMu.Lock()
+			c.err = stopped
+			c.errMu.Unlock()
 		}
 		c.finish(err)
 	})
@@ -90,6 +109,18 @@ func Start(ctx context.Context, cmd *exec.Cmd, h Handlers) (*Client, error) {
 		}
 	})
 	return c, nil
+}
+
+func StartConn(ctx context.Context, conn io.ReadWriteCloser, h Handlers) *Client {
+	c := newClient(conn, conn, h, nil)
+	crash.Go("lsp: watching the context of a connection", func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-c.done:
+		}
+	})
+	return c
 }
 
 func newClient(r io.Reader, w io.WriteCloser, h Handlers, cmd *exec.Cmd) *Client {
@@ -109,6 +140,58 @@ func newClient(r io.Reader, w io.WriteCloser, h Handlers, cmd *exec.Cmd) *Client
 	})
 	crash.Go("lsp: reading from the server", func() { c.read(r) })
 	return c
+}
+
+const MaxStderr = 16 << 10
+
+type ring struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (r *ring) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.b = append(r.b, p...)
+	if over := len(r.b) - MaxStderr; over > 0 {
+		r.b = append(r.b[:0], r.b[over:]...)
+	}
+	return len(p), nil
+}
+
+func (r *ring) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return string(r.b)
+}
+
+type Stopped struct {
+	Program string
+	Err     error
+	Output  string
+}
+
+func (e *Stopped) Error() string {
+	s := e.Program + " stopped"
+	var exit interface{ ExitCode() int }
+	if errors.As(e.Err, &exit) && exit.ExitCode() >= 0 {
+		s += " (exit " + strconv.Itoa(exit.ExitCode()) + ")"
+	} else if sig, ok := strings.CutPrefix(said.Of(e.Err), "it was stopped ("); ok {
+		s += " (" + sig
+	}
+	if why := said.Why(e.Output); why != "" {
+		return s + ". " + e.Program + " said: " + why
+	}
+	return s + " and said nothing."
+}
+
+func (e *Stopped) Unwrap() error { return e.Err }
+
+func (c *Client) Stderr() string {
+	if c.stderr == nil {
+		return ""
+	}
+	return c.stderr.String()
 }
 
 func (c *Client) Done() <-chan struct{} { return c.done }

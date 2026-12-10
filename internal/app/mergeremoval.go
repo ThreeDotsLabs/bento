@@ -67,8 +67,8 @@ func (a *App) mergedRemoval(now time.Time, id core.ID, f core.Freshness) {
 			switch {
 			case err != nil:
 				a.mergeStays(now, wt, name+" stays: bento could not read it",
-					"git: "+lastGitLine(err.Error())+". Nothing was removed.",
-					removeAnyway(id, nil, lastGitLine(err.Error()), w.DeleteBranch))
+					gitSaid("", err)+" Nothing was removed.",
+					removeAnyway(id, nil, gitSaid("", err), w.DeleteBranch))
 			case len(files) > 0:
 				a.mergeStays(now, wt, name+" stays: "+filesWords(files),
 					words.Ref(pr)+" merged, but these are in no commit. Nothing was removed.",
@@ -186,13 +186,4 @@ func filesWords(files []string) string {
 		words += "…"
 	}
 	return words
-}
-
-func (a *App) tellKept(now time.Time, ev core.MergeRemovalKept) {
-	ag, ok := a.State.AgentForPane(ev.Caller)
-	if !ok {
-		return
-	}
-	text := fmt.Sprintf("bento: the user kept %s: it is no longer removed when %s.", ev.Name, core.MergeRemoval{PR: ev.PR, PRWords: coreWords(a.Host(ev.ID).Words)}.WaitWords())
-	_ = a.Dispatch(now, core.QueuePrompt{AgentID: ag.ID, Text: text, At: now})
 }

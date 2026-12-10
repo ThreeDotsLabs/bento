@@ -3,10 +3,13 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/perf"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/image"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
@@ -17,6 +20,7 @@ type imageRuns struct {
 	builds map[string]sandbox.ImageRun
 	good   map[core.ID]string
 	doing  map[core.ID]string
+	waits  map[core.ID]core.StepWait
 	loaded bool
 }
 
@@ -137,7 +141,49 @@ func (a *App) keptImage(spaceID core.ID) string {
 	if good == "" {
 		return ""
 	}
-	return "\nRunning agents keep " + good + ", the image that built last."
+	return "\nRunning agents keep the image that built last."
+}
+
+type imageFailed struct {
+	what string
+	verb string
+	log  string
+	err  error
+}
+
+func (e imageFailed) Error() string {
+	sentence := sentenceCap(e.what) + " didn't " + e.verb + "."
+	if said.Typed(e.err) {
+		return sentenceThen(sentence, e.err)
+	}
+	return sandboxSaid(sentence, "docker", e.output(), e.err)
+}
+
+func (e imageFailed) output() string {
+	out := e.log
+	if e.err != nil && !said.Typed(e.err) {
+		out += "\n" + e.err.Error()
+	}
+	return out
+}
+
+func (e imageFailed) KeptOutput() string {
+	if strings.TrimSpace(e.log) == "" {
+		return ""
+	}
+	return keepTail(strings.TrimLeft(e.output(), "\n"))
+}
+
+func (e imageFailed) Unwrap() error { return e.err }
+
+func imageWords(ref string) string {
+	switch {
+	case ref == image.Tag():
+		return "bento's image"
+	case strings.HasPrefix(ref, image.PackagesRepository+":"):
+		return "the space's packages"
+	}
+	return "this space's image"
 }
 
 func (a *App) SpaceImage(spaceID core.ID) sandbox.SpaceImage {
@@ -159,6 +205,9 @@ func (a *App) SpaceImage(spaceID core.ID) sandbox.SpaceImage {
 	r := &a.sbx.images
 	a.loadBuilds()
 	out.Good, out.Doing = r.good[spaceID], r.doing[spaceID]
+	if out.Doing != "" {
+		out.Wait = r.waits[spaceID]
+	}
 	for _, tag := range []string{out.Tag, out.Base} {
 		if run, ok := r.builds[tag]; ok && (out.Last.At.IsZero() || run.At.After(out.Last.At)) {
 			out.Last = run
@@ -167,9 +216,14 @@ func (a *App) SpaceImage(spaceID core.ID) sandbox.SpaceImage {
 	return out
 }
 
+const (
+	usualSpaceImageBase  = "space-image/base"
+	usualSpaceImageLayer = "space-image/packages"
+)
+
 func (a *App) RebuildSpaceImage(spaceID core.ID) {
 	sp, ok := a.State.Space(spaceID)
-	if !ok || sp.Sandbox.Type != core.SandboxDocker || sp.Sandbox.Image.Dockerfile != "" {
+	if !ok || !sp.Sandbox.Type.Containers() || sp.Sandbox.Image.Dockerfile != "" {
 		return
 	}
 	a.sbx.mu.Lock()
@@ -182,9 +236,49 @@ func (a *App) RebuildSpaceImage(spaceID core.ID) {
 	}
 	a.sbx.images.doing[spaceID] = "Building bento's image"
 	a.sbx.mu.Unlock()
+	usual := a.usual()
 	s := &sandboxStart{sp: sp, sb: sp.Sandbox, settings: a.State.Sandboxing, det: a.sbx.detection, detected: a.sbx.detected}
+	s.vmBusy = sp.Sandbox.Type == core.SandboxVM && a.vmRunsOthers(sp, "")
 	a.background(func() {
 		ctx := context.Background()
+		var op string
+		wait := func(w core.StepWait) {
+			a.sbx.mu.Lock()
+			if a.sbx.images.waits == nil {
+				a.sbx.images.waits = map[core.ID]core.StepWait{}
+			}
+			a.sbx.images.waits[spaceID] = w
+			a.sbx.mu.Unlock()
+		}
+		begin := func(what, next string) {
+			a.sbx.mu.Lock()
+			was := a.sbx.images.waits[spaceID]
+			a.sbx.mu.Unlock()
+			now := a.now()
+			if op != "" && !was.Since.IsZero() {
+				usual.Add(perf.ThisMac, op, now.Sub(was.Since), now)
+			}
+			op = next
+			if what == "" {
+				wait(core.StepWait{})
+				return
+			}
+			wait(core.StepWait{What: what, Since: now, Typical: usual.Typical(perf.ThisMac, op), Forecast: usual.Forecast(perf.ThisMac, op, now)})
+		}
+		stepped := func(f func(*core.PaneSandbox)) {
+			p := core.PaneSandbox{Steps: []core.StartStep{{State: core.StepNow}}}
+			f(&p)
+			if st := p.Steps[0]; st.Total > 0 {
+				a.sbx.mu.Lock()
+				w := a.sbx.images.waits[spaceID]
+				if w.Total == 0 {
+					w.What += ", step"
+				}
+				w.Done, w.Total, w.Unit = int64(st.Done), int64(st.Total), core.WaitItems
+				a.sbx.images.waits[spaceID] = w
+				a.sbx.mu.Unlock()
+			}
+		}
 		doing := func(what string) {
 			a.sbx.mu.Lock()
 			a.sbx.images.doing[spaceID] = what
@@ -192,23 +286,34 @@ func (a *App) RebuildSpaceImage(spaceID core.ID) {
 			a.post(func() {})
 		}
 		defer doing("")
+		failed := true
+		defer func() {
+			if failed {
+				op = ""
+			}
+			begin("", "")
+		}()
+		begin("Docker is building bento's image", usualSpaceImageBase)
 		eng, _, err := a.sandboxEngine(ctx, s)
 		if err != nil {
-			a.noteBuild(image.Tag(), a.now(), "", err)
+			a.noteBuild(image.Tag(), a.now(), errOutput(err), errors.New(sentenceThen("bento's image didn't build.", err)))
 			return
 		}
 		base := sandbox.BuildRequest{Tag: image.Tag(), Context: image.Context(), Dockerfile: "Dockerfile", NoCache: true, Labels: map[string]string{sandbox.LabelManaged: "true"}}
-		if err := a.buildImage(ctx, eng, base.Tag, base, func(func(*core.PaneSandbox)) {}); err != nil {
+		if err := a.buildImage(ctx, eng, base.Tag, base, stepped); err != nil {
 			return
 		}
 		tag, layer := packagesLayer(sp.Sandbox, image.Tag())
 		if layer == nil {
+			failed = false
 			a.noteGood(spaceID, image.Tag())
 			return
 		}
-		doing("Building the packages' layer")
+		doing("Building the space's packages")
+		begin("Docker is building the space's packages", usualSpaceImageLayer)
 		layer.NoCache = true
-		if err := a.buildImage(ctx, eng, tag, *layer, func(func(*core.PaneSandbox)) {}); err == nil {
+		if err := a.buildImage(ctx, eng, tag, *layer, stepped); err == nil {
+			failed = false
 			a.noteGood(spaceID, tag)
 		}
 	})

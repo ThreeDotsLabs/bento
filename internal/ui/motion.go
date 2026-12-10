@@ -8,11 +8,12 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
-func SetStillFrames(on bool) { uiview.StillFrames = on }
+func SetStillFrames(on bool) { uiview.StillFrames, kit.StillFrames = on, on }
 
 func (u *UI) Progress(gtx layout.Context, a *menus.Arrival) (p float32, scale float32) {
 	return u.progressWith(gtx, a, uiview.TauCalm)

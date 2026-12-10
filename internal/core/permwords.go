@@ -124,12 +124,12 @@ func PermissionWords(s PermSubject) PermWords {
 	case ScopeSpace:
 		w.Who, w.Where = "every agent in "+space+", now and later", "in "+space
 		w.What = what(true)
-		w.Until = "until you take it back in " + PermissionsPage(space)
+		w.Until = "until you revoke it in " + PermissionsPage(space)
 		w.Not = others
 	case ScopeEverywhere:
 		w.Who, w.Where = "every agent in every space", "in every space"
 		w.What = what(true)
-		w.Until = "until you take it back in Settings › Permissions"
+		w.Until = "until you revoke it in Settings › Permissions"
 		w.Not = others
 	}
 	return w
@@ -158,6 +158,15 @@ func permObject(s PermSubject) (what func(standing bool) string, object, others 
 		}
 		return what, "read of " + r.Repo, "it can't comment, approve, push or merge: writes always ask"
 	}
+	if readsWindow(s.Server, s.Tool) {
+		what = func(standing bool) string {
+			if standing || s.Object == "" {
+				return "reads the Terminal window's shells without asking"
+			}
+			return "reads " + s.Object
+		}
+		return what, "read", "it can't type there"
+	}
 	if readsTerminal(s.Server, s.Tool) {
 		what = func(standing bool) string {
 			if standing || s.Object == "" {
@@ -176,7 +185,7 @@ func permObject(s PermSubject) (what func(standing bool) string, object, others 
 			}
 			return "calls " + group
 		}
-		return what, "call of them", "only these: " + server + "'s other tools ask as before"
+		return what, "call of them", "only these: " + othersOf(server) + " ask as before"
 	}
 	what = func(standing bool) string {
 		if standing {
@@ -185,6 +194,13 @@ func permObject(s PermSubject) (what func(standing bool) string, object, others 
 		return "calls " + s.Tool + " on " + server
 	}
 	return what, s.Tool, "only " + s.Tool + ": " + server + "'s other tools ask as before"
+}
+
+func othersOf(server string) string {
+	if server == "" {
+		return "the other tools"
+	}
+	return server + "'s other tools"
 }
 
 func ruleWords(s PermSubject, w PermWords, space string, what func(bool) string, object, others string) PermWords {
@@ -199,15 +215,18 @@ func ruleWords(s PermSubject, w PermWords, space string, what func(bool) string,
 	if s.Read != nil {
 		thing = s.Read.Words()
 	}
-	stay := "only " + s.Tool + ": " + MCPServerWords(s.Server) + "'s other tools stay as they are"
+	stay := "only " + s.Tool + ": " + othersOf(MCPServerWords(s.Server)) + " stay as they are"
 	if s.Tool == "" && s.Read == nil {
-		stay = "only these: " + MCPServerWords(s.Server) + "'s other tools stay as they are"
+		stay = "only these: " + othersOf(MCPServerWords(s.Server)) + " stay as they are"
 	}
 	switch s.Rule {
 	case MCPRuleOff:
 		w.What = "doesn't get " + thingOf(s, thing) + ": it isn't in their tools, and a call is refused"
 		w.Until = "until you turn it on in " + strings.TrimPrefix(back, "until you change it in ")
 		w.Not = "it doesn't sign you out of " + MCPServerWords(s.Server) + ", and the other tools stay as they are"
+		if s.Server == "" {
+			w.Not = "it signs you out of no server, and the other tools stay as they are"
+		}
 		if s.Read != nil {
 			w.What = "doesn't read " + thing + " on GitHub: a read of it is refused"
 			w.Not = "the other reads of " + s.Read.Repo + " stay as they are"

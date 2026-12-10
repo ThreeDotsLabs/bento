@@ -19,6 +19,9 @@ type EditorState struct {
 		key.Range
 		key.Caret
 		CompositionBounds image.Rectangle
+		// Preedit is key.SelectionCmd's: the handler keeps no text
+		// for an input method (bento).
+		Preedit bool
 	}
 	Snippet key.Snippet
 }
@@ -334,6 +337,7 @@ func (q *keyQueue) setSelection(state keyState, req key.SelectionCmd) keyState {
 	state.content.Selection.Range = req.Range
 	state.content.Selection.Caret = req.Caret
 	state.content.Selection.CompositionBounds = req.CompositionBounds
+	state.content.Selection.Preedit = req.Preedit
 	return state
 }
 

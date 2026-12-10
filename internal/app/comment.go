@@ -154,7 +154,7 @@ func (a *App) commentSeen(sc toolScope, items []commentArg) ([]commentSeen, erro
 			continue
 		}
 		if strings.TrimSpace(it.Repo) != "" {
-			place, err := a.hostPlaceOf(sc, it.Space, it.Repo)
+			place, err := a.remEnvPlaceOf(sc, it.Space, it.Repo)
 			if err != nil {
 				return nil, fmt.Errorf("item %d: %w", i+1, err)
 			}
@@ -269,7 +269,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 	}
 	token = a.tokenOr(repo.Host, token)
 	if token != "" {
-		if err := a.refuseArchived(ctx, a.hostClient(repo, token), repo); err != nil {
+		if err := a.refuseArchived(ctx, a.remEnvClient(repo, token), repo); err != nil {
 			return core.ApprovalItem{}, err
 		}
 	}
@@ -302,7 +302,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 	}
 	detail, loaded := s.detail, s.loaded
 	if !loaded && token != "" && (it.Thread != "" || it.ReplyTo != "" || it.Review != nil) {
-		if d, err := a.hostClient(repo, token).PRDetail(ctx, repo, n); err == nil {
+		if d, err := a.remEnvClient(repo, token).PRDetail(ctx, repo, n); err == nil {
 			detail, loaded = d, true
 		}
 	}
@@ -366,7 +366,7 @@ func (a *App) commentRow(ctx context.Context, token string, it commentArg, s com
 			if token == "" {
 				return row, errors.New(a.notSignedIn(repo.Host) + ": bento can't read the comment the reply quotes")
 			}
-			if d, err := a.hostClient(repo, token).Issue(ctx, repo, n); err == nil {
+			if d, err := a.remEnvClient(repo, token).Issue(ctx, repo, n); err == nil {
 				for _, c := range d.Comments {
 					if c.ID == it.ReplyTo {
 						author, quote, ok = c.Author, c.Body, true
@@ -615,7 +615,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 	}
 	body := core.FillSha(p["body"], sha)
 	quote := p[core.CommentParamQuote]
-	c := a.hostClient(repo, token)
+	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -631,7 +631,7 @@ func (a *App) executeComment(it core.ApprovalItem, sha string, done rowDone) {
 			}
 			u, err = c.IssueComment(ctx, repo, n, !core.PostContextOf(func(k string) string { return p[k] }).OnIssue, body)
 		}
-		err = a.commentRefused(ctx, c, repo, err)
+		err = a.commentRefused(ctx, c, repo, "the comment", err)
 		a.post(func() {
 			defer a.acting(actor)()
 			a.postedOn(space, repo, n)
@@ -661,7 +661,7 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 		done.onErr(err)
 		return
 	}
-	c := a.hostClient(repo, token)
+	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -679,12 +679,12 @@ func (a *App) executeReply(it core.ApprovalItem, sha string, done rowDone) {
 				posted = true
 				a.post(func() { a.markPosted(it.ID, core.PostedReply) })
 			} else {
-				err = counted(err, hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
+				err = counted(hostRefused("the reply", err), hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
 			}
 		}
 		if err == nil && resolve {
 			if rerr := c.Resolve(ctx, thread, true); rerr != nil {
-				err = fmt.Errorf("replied, but resolving the thread failed: %w", rerr)
+				err = hostFailedAs("The reply went, but the thread wasn't resolved", rerr)
 			}
 		}
 		a.post(func() {
@@ -736,7 +736,7 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 			Side: p[core.ReviewCommentKey(i, "side")], Body: p[core.ReviewCommentKey(i, "body")]})
 	}
 	event, body := p[core.ReviewParamEvent], p["body"]
-	c := a.hostClient(repo, token)
+	c := a.remEnvClient(repo, token)
 	space := core.ID(p["space"])
 	actor := a.actor
 	a.background(func() {
@@ -754,7 +754,7 @@ func (a *App) executeReview(it core.ApprovalItem, done rowDone) {
 			}
 			u, err = c.PostReview(ctx, repo, n, event, texts["body"], drafts)
 		}
-		err = a.commentRefused(ctx, c, repo, err)
+		err = a.commentRefused(ctx, c, repo, "the review", err)
 		a.post(func() {
 			defer a.acting(actor)()
 			a.postedOn(space, repo, n)
@@ -822,7 +822,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 		return
 	}
 	lines := it.ShipReplies()
-	c := a.hostClient(repo, token)
+	c := a.remEnvClient(repo, token)
 	space := core.ID(it.Param("space"))
 	mark := func(key string) { a.post(func() { a.markPosted(it.ID, key) }) }
 	actor := a.actor
@@ -837,6 +837,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 			}
 			body := core.FillSha(r.Body, sha)
 			var err error
+			what := r.Title + " didn't go"
 			switch r.Kind {
 			case core.KindReply:
 				if !it.Went(r.PostedKey()) {
@@ -850,7 +851,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 						mark(r.ResolvedKey())
 						resolves++
 					} else {
-						err = fmt.Errorf("replied, but resolving the thread failed: %w", err)
+						what = r.Title + " went, but the thread wasn't resolved"
 					}
 				}
 			default:
@@ -863,7 +864,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 				}
 			}
 			if err != nil {
-				failed = counted(fmt.Errorf("%s: %w", r.Title, err), hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
+				failed = counted(hostFailedAs(what, err), hostFailed(func(u *reportpb.Usage) { u.CodeHost.Comments.Failed++ }, hostWhy(err)))
 				break
 			}
 		}
@@ -877,7 +878,7 @@ func (a *App) shipReplies(it core.ApprovalItem, sha string, done rowDone) {
 			}
 			if failed != nil {
 				if replies > 0 {
-					failed = fmt.Errorf("posted %s, then %w", plural(replies, "reply", "replies"), failed)
+					failed = fmt.Errorf("Posted %s. %w", plural(replies, "reply", "replies"), failed)
 				}
 				done.onErr(failed)
 				return
@@ -929,7 +930,7 @@ func (a *App) reviewCode(ctx context.Context, token string, repo forge.Repo, d f
 		key := ref + "\x00" + c.Path
 		text, ok := texts[key]
 		if !ok {
-			if t, found, err := a.hostClient(repo, token).File(ctx, repo, c.Path, ref); err == nil && found {
+			if t, found, err := a.remEnvClient(repo, token).File(ctx, repo, c.Path, ref); err == nil && found {
 				text = t
 			}
 			texts[key] = text
@@ -965,10 +966,10 @@ func (a *App) postOnNumber(ctx context.Context, token string, repo forge.Repo, n
 	if token == "" {
 		return core.PostContext{}
 	}
-	if d, err := a.hostClient(repo, token).PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
+	if d, err := a.remEnvClient(repo, token).PRDetail(ctx, repo, n); err == nil && d.PR.Number == n {
 		return postOn(d)
 	}
-	if is, err := a.hostClient(repo, token).Issue(ctx, repo, n); err == nil {
+	if is, err := a.remEnvClient(repo, token).Issue(ctx, repo, n); err == nil {
 		c := core.PostContext{OnTitle: is.Title, OnURL: is.URL, OnIssue: true, OnState: strings.ToLower(is.State), OnAuthor: is.Author}
 		for _, cm := range is.Comments {
 			if strings.TrimSpace(cm.Body) != "" {

@@ -19,6 +19,7 @@ var gitHubTexts = map[ApprovalKind]GitHubText{
 	KindUpdateIssue:   {Params: []string{"body"}},
 	KindOpenIssue:     {Params: []string{"body"}},
 	KindRunCI:         {Why: "a re-run or a cancel sends no text, and a workflow's inputs are plain values"},
+	KindStarBento:     {Why: "a star sends no text"},
 }
 
 func GitHubTextOf(k ApprovalKind) (GitHubText, bool) {

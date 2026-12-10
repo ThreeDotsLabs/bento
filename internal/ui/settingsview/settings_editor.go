@@ -12,6 +12,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/lang"
+	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
@@ -86,14 +87,14 @@ func (u *SettingsView) serverControl(f *uiview.EditorSettingsForm, l lang.Langua
 				if c.Clicked(gtx) {
 					u.InstallLangServer(l.ID)
 				}
-				button = u.smallButton(c, id, "Install")
+				button = u.smallButton(&c.Clickable, id, "Install")
 			case serverUpdates(st):
 				id := "settings:editor-server-install-" + l.ID
 				c := u.StripButton("settings", id)
 				if c.Clicked(gtx) {
 					u.InstallLangServer(l.ID)
 				}
-				button = u.smallButton(c, id, "Update")
+				button = u.smallButton(&c.Clickable, id, "Update")
 			case st.State == "installing":
 				id := "settings:editor-server-install-" + l.ID
 				c := u.StripButton("settings", id)
@@ -101,18 +102,20 @@ func (u *SettingsView) serverControl(f *uiview.EditorSettingsForm, l lang.Langua
 				if st.Newer != "" {
 					label = "Update"
 				}
-				button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, c, id, label) }
+				button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, &c.Clickable, id, label) }
 			case st.State == "needs", st.State == "locating" && st.Again:
 				id := "settings:editor-server-check-" + l.ID
 				c := u.StripButton("settings", id)
 				if st.State == "locating" {
-					button = func(gtx layout.Context) layout.Dimensions { return u.SmallBusyButton(gtx, c, id, "Check Again") }
+					button = func(gtx layout.Context) layout.Dimensions {
+						return u.SmallBusyButton(gtx, &c.Clickable, id, "Check Again")
+					}
 					break
 				}
 				if c.Clicked(gtx) {
 					u.CheckLangServer(l.ID)
 				}
-				button = u.smallButton(c, id, "Check Again")
+				button = u.smallButton(&c.Clickable, id, "Check Again")
 			}
 		}
 		return controls(u.boolSwitch("settings:editor-server-"+l.ID, f.Servers[l.ID]), button)(gtx)
@@ -184,7 +187,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	}
 	weight := func(gtx layout.Context) layout.Dimensions {
 		on := slices.Index(weights, f.Weight.Value)
-		return u.LookTrack(gtx, "settings:editor-weight", weightIDs, weights, on, func(i int) { f.Weight.Value = weights[i] })
+		return u.LookTrack(gtx, "settings:editor-weight", weightIDs, weights, on, kit.ArrowChooses, func(i int) { f.Weight.Value = weights[i] })
 	}
 	b.Row(u.macRow("editor.weight", LookRow{ID: "settings:editor-weight", Label: "Weight", Control: weight}),
 		"Medium is closest to how native Mac editors draw JetBrains Mono. The terminal has its own weight.")
@@ -242,7 +245,7 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	b.Group("md-keys", "Markdown smart keys", nil)
 	sw("markdown.smart_lists", "settings:editor-md-lists", &f.MdLists, "Smart lists", mdListsNote(u.Hint(keymap.MarkdownTask)))
 	sw("markdown.renumber", "settings:editor-md-renumber", &f.MdRenum, "Renumber the items after a new one", "Only in a list that counts on; one numbered 1. all the way down stays so.")
-	sw("markdown.close_pairs", "settings:editor-md-pairs", &f.MdPairs, "Close [ ( and \" with their other half", "Typing one adds the other, or wraps the selection. The closing one steps over the one already there, ⌫ between an empty pair takes both.")
+	sw("markdown.close_pairs", "settings:editor-md-pairs", &f.MdPairs, "Close [ ( and \" with their other half", keymap.Spell("Typing one adds the other, or wraps the selection. The closing one steps over the one already there, ⌫ between an empty pair takes both."))
 	sw("markdown.wrap_selection", "settings:editor-md-wrap", &f.MdWrap, "Typing * _ ` ~ over a selection wraps it", "")
 	sw("markdown.paste_link", "settings:editor-md-paste-link", &f.MdPaste, "A pasted address over a selection links it", "Pasting a web address over a selection makes it a link.")
 
@@ -250,8 +253,8 @@ func (u *SettingsView) editorRows(b *PageRows) {
 	sw("editor.inline_blame", "settings:editor-inline-blame", &f.InlineBlame, "Show who last changed the caret's line", "Author and age in grey, after the line. The whole file's blame is one right-click away: Annotate with Git Blame.")
 
 	b.Group("results", "Results", nil)
-	sw("editor.usages_popup", "settings:editor-usages-popup", &f.UsagesPop, "Usages in a popup at the caret", "Usages open in a popup at the caret instead of the panel.")
-	sw("editor.find_panel", "settings:editor-find-panel", &f.FindPanel, "Find in Files as a side panel", "Find in Files as a side panel instead of a dialog.")
+	sw("editor.usages_popup", "settings:editor-usages-popup", &f.UsagesPop, "Usages in a popup at the caret", "Usages open in a popup at the caret instead of the Find window.")
+	sw("editor.find_panel", "settings:editor-find-panel", &f.FindPanel, "Find in Files opens in the Find window", u.Hint(keymap.FindInFiles)+" puts the keyboard in the Find window's query instead of opening the dialog.")
 
 	b.Group("servers", "Language servers", nil)
 	for _, l := range lang.ServerGroups() {
@@ -262,6 +265,15 @@ func (u *SettingsView) editorRows(b *PageRows) {
 			Control: u.serverControl(f, l, st), Line: u.serverLine(f, l, st)}
 		if st.State == "needs" && f.Servers[l.ID].Value {
 			row.LineW = u.Area("setting-line:"+id, u.NoteColour(row.Line, theme.Caution))
+		}
+		if st.State == "installing" && f.Servers[l.ID].Value {
+			line, wait := row.Line, core.StepWait{What: "bento is installing " + row.Sub, Since: st.Since, Typical: st.Typical, Forecast: st.Forecast}
+			row.LineW = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+					layout.Rigid(u.Area("setting-line:"+id, u.NoteColour(line, theme.TextDim))),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.WaitLine(gtx, id+":wait", wait) }),
+				)
+			}
 		}
 		b.Row(u.macRow("editor.language_servers."+l.ID, row),
 			keymap.Spell("⌘B, implementations and usages come from these. Each installs into bento's data folder only after you say so on the strip above a file, or here; an update to a newer version waits here too. Off hides the strip and the chooser for that language. What agents get for a language in a sandbox is in a space's Settings › Image and tools › Languages."))
@@ -289,7 +301,7 @@ func (u *SettingsView) autosavePopUp(f *uiview.EditorSettingsForm, items []popIt
 }
 
 func mdListsNote(chord string) string {
-	s := "↩ in a list item or a quote starts the next one (the same bullet, the next number, an empty task box) and ends it when there is no text. Tab and ⇧Tab move an item a level in and out, ⌫ after a marker takes the marker. [ at an item's start opens a task box; x or a space typed in a box sets it and moves past it"
+	s := keymap.Spell("↩ in a list item or a quote starts the next one (the same bullet, the next number, an empty task box) and ends it when there is no text. Tab and ⇧Tab move an item a level in and out, ⌫ after a marker takes the marker. [ at an item's start opens a task box; x or a space typed in a box sets it and moves past it")
 	if chord != "" {
 		return s + "; " + chord + " ticks it."
 	}
@@ -313,7 +325,7 @@ func mdViewNote(chord string) string {
 }
 
 func vimHelp() string {
-	keys := "⌘ shortcuts keep working."
+	keys := keymap.Spell("⌘ shortcuts keep working.")
 	if keymap.Current() == keymap.PC {
 		keys = "Ctrl+R, Ctrl+D and the other plain Ctrl keys are vim's; bento's shortcuts with Shift or Alt keep working."
 	}

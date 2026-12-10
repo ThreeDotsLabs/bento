@@ -26,12 +26,31 @@ func (macDesktop) open(target string) *exec.Cmd { return exec.Command("open", ta
 
 func (macDesktop) openInEditor(path string) *exec.Cmd { return exec.Command("open", "-t", path) }
 
-func (macDesktop) reveal(path string) *exec.Cmd { return exec.Command("open", "-R", path) }
+func (macDesktop) reveal(paths ...string) *exec.Cmd {
+	if len(paths) == 1 {
+		return exec.Command("open", "-R", paths[0])
+	}
+	script := `on run argv
+	set fs to {}
+	repeat with p in argv
+		set end of fs to (POSIX file (p as text))
+	end repeat
+	tell application "Finder"
+		reveal fs
+		activate
+	end tell
+end run`
+	return exec.Command("osascript", append([]string{"-e", script}, paths...)...)
+}
 
 func (macDesktop) fileManager() string { return "Finder" }
 
 func (macDesktop) notificationSettings() (*exec.Cmd, error) {
 	return exec.Command("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension"), nil
+}
+
+func (macDesktop) localNetworkSettings() (*exec.Cmd, error) {
+	return exec.Command("open", "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork"), nil
 }
 
 func (macDesktop) containerGateways() []string { return nil }

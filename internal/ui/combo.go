@@ -2,6 +2,7 @@ package ui
 
 import (
 	"image"
+	"slices"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -43,12 +44,17 @@ func (u *UI) ComboRow(id string, c *kit.Combo, hint string) layout.Widget {
 	return u.comboBoxSized(id, c, hint, comboRow)
 }
 
+func (u *UI) ComboBar(id string, c *kit.Combo, hint string) layout.Widget {
+	return u.comboBoxSized(id, c, hint, comboBar)
+}
+
 type comboLook uint8
 
 const (
 	comboDialog comboLook = iota
 	comboSmall
 	comboRow
+	comboBar
 )
 
 func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook) layout.Widget {
@@ -64,17 +70,16 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 		frame, size, chevron := u.InputBox, theme.TextSize, 20
 		switch look {
 		case comboSmall:
-			frame = func(gtx layout.Context, border, fill kit.Colour, content layout.Widget) layout.Dimensions {
-				return u.BoxPadded(gtx, border, fill, 2, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 3}.Layout(gtx, content)
-				})
-			}
-			size, chevron = theme.TextSizeSmall, 16
+			frame = u.taskFieldFrame
+			size, chevron = theme.TextSizeMono, 16
 		case comboRow:
 			frame = u.rowFieldFrame
 			size = theme.TextSizeMono
+		case comboBar:
+			frame = u.barFieldFrame
+			size, chevron = kit.ControlBar.Words(), 16
 		}
-		dims := frame(gtx, border, theme.Bg, func(gtx layout.Context) layout.Dimensions {
+		dims := frame(gtx, border, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
@@ -94,17 +99,19 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 						size.Y = gtx.Dp(unit.Dp(chevron))
 					}
 					if len(c.Options) == 0 {
-						return layout.Dimensions{Size: size}
+						return layout.Dimensions{Size: size, Baseline: size.Y}
 					}
 					defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 					event.Op(gtx.Ops, &c.Toggle)
 					pointer.CursorPointer.Add(gtx.Ops)
 					gtx.Constraints = layout.Exact(size)
-					return kit.Labelled("combo-toggle:"+id, func(gtx layout.Context) layout.Dimensions {
+					dims := kit.Labelled("combo-toggle:"+id, func(gtx layout.Context) layout.Dimensions {
 						return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 							return uiview.SmallIcon(gtx, u.icons.Dropdown, theme.IconChevron)
 						})
 					})(gtx)
+					dims.Baseline = dims.Size.Y
+					return dims
 				}),
 			)
 		})
@@ -115,20 +122,35 @@ func (u *UI) comboBoxSized(id string, c *kit.Combo, hint string, look comboLook)
 	}
 }
 
-func (u *UI) rowFieldFrame(gtx layout.Context, border, fill kit.Colour, content layout.Widget) layout.Dimensions {
+func (u *UI) rowFieldFrame(gtx layout.Context, border kit.Colour, content layout.Widget) layout.Dimensions {
 	h := gtx.Dp(settingsview.LookLine)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	return layout.Background{}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			r := gtx.Dp(6)
-			kit.FillRoundRect(gtx, gtx.Constraints.Min, fill, r)
-			u.Strokes.Rrect(gtx, image.Rectangle{Max: gtx.Constraints.Min}, r, 1, border)
+			u.FieldFace(gtx, gtx.Constraints.Min, border)
 			return layout.Dimensions{Size: gtx.Constraints.Min}
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				gtx.Constraints.Min.Y = 0
 				return layout.Inset{Left: 8, Right: 4}.Layout(gtx, content)
+			})
+		},
+	)
+}
+
+func (u *UI) barFieldFrame(gtx layout.Context, border kit.Colour, content layout.Widget) layout.Dimensions {
+	h := gtx.Dp(kit.ControlBar.Height())
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			u.FieldFace(gtx, gtx.Constraints.Min, border)
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.Y = 0
+				return layout.Inset{Left: 6, Right: 2}.Layout(gtx, content)
 			})
 		},
 	)
@@ -145,19 +167,55 @@ func (u *UI) ComboList(gtx layout.Context, id string, c *kit.Combo, field image.
 	m = op.Record(gtx.Ops)
 	op.Offset(image.Pt(0, field.Y+gtx.Dp(2))).Add(gtx.Ops)
 	rowH := gtx.Dp(theme.MenuRowHeight)
+	rows := comboRows
+	if c.Rows > 0 {
+		rows = c.Rows
+	}
+	lineH := gtx.Dp(theme.MenuRowHeight)
+	extra := 0
+	if c.Head != "" {
+		extra += lineH
+	}
+	if c.Foot != "" {
+		extra += lineH
+	}
 	gtx.Constraints.Min = image.Point{}
 	width := max(field.X, gtx.Dp(c.ListWidth))
-	gtx.Constraints.Max = image.Pt(width, min(len(c.Shown), comboRows)*rowH+2*gtx.Dp(theme.PadSmall))
+	gtx.Constraints.Max = image.Pt(width, min(len(c.Shown), rows)*rowH+extra+2*gtx.Dp(theme.PadSmall))
 	gtx.Constraints.Min.X = width
-	u.Surface(gtx, 6, u.Area("combo:"+id, func(gtx layout.Context) layout.Dimensions {
+	typedRow := len(c.Shown) - 1
+	if !c.OfferTyped || !c.Typed() || len(c.Shown) == 0 || slices.Contains(c.Options, c.Shown[typedRow]) {
+		typedRow = -1
+	}
+	line := func(text string) layout.FlexChild {
+		return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			if text == "" {
+				return layout.Dimensions{}
+			}
+			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = lineH, lineH
+			return layout.W.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 10, Right: 10}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)
+			})
+		})
+	}
+	u.Surface(gtx, surfaceList(), u.Area("combo:"+id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: theme.PadSmall, Bottom: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			c.List.Axis = layout.Vertical
-			return kit.LayoutList(gtx, &c.List.List, len(c.Shown), func(gtx layout.Context, i int) layout.Dimensions {
-				o := c.Shown[i]
-				return u.ClickRow(gtx, &c.Clicks[i], "combo:"+id+":"+o, i == c.Sel, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Left: 8, Right: 8}.Layout(gtx, u.Label(theme.FontMono, theme.TextSize, theme.Text, o).Layout)
-				})
-			})
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				line(c.Head),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+					return kit.LayoutList(gtx, &c.List.List, len(c.Shown), func(gtx layout.Context, i int) layout.Dimensions {
+						o := c.Shown[i]
+						return u.ClickRow(gtx, &c.Clicks[i], "combo:"+id+":"+o, i == c.Sel, theme.MenuRowHeight, func(gtx layout.Context) layout.Dimensions {
+							if c.Render != nil {
+								return c.Render(gtx, i, o, i == typedRow)
+							}
+							return layout.Inset{Left: 8, Right: 8}.Layout(gtx, u.Label(theme.FontMono, theme.TextSize, theme.Text, o).Layout)
+						})
+					})
+				}),
+				line(c.Foot),
+			)
 		})
 	}))
 	kit.Defer(gtx, m.Stop())

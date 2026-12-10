@@ -32,6 +32,9 @@ var (
 type Tool struct {
 	Git   func(dir string) (git.Repo, error)
 	Files files.FS
+	Swept func(path string)
+	Held  func(path string) bool
+	Run   string
 }
 
 func (t Tool) repo(dir string) git.Repo {
@@ -144,6 +147,8 @@ func (t Tool) DefaultBranch(dir string) string {
 
 func DefaultBranch(r git.Facts) string { return defaultBranch(context.Background(), r) }
 
+func DefaultBranchIn(ctx context.Context, r git.Facts) string { return defaultBranch(ctx, r) }
+
 func defaultBranch(ctx context.Context, r git.Facts) string {
 	refs, err := r.Refs(ctx, "refs/remotes/origin/HEAD")
 	if err == nil {
@@ -220,7 +225,7 @@ func (t Tool) Find(dir, branch string) (Info, error) {
 func Infos(fsys files.FS, list []git.WorktreeInfo) []Info {
 	var out []Info
 	for _, w := range list {
-		if w.Path == "" {
+		if w.Path == "" || filepath.Base(filepath.Dir(w.Path)) == trashDir {
 			continue
 		}
 		if w.Locked == keptReason {

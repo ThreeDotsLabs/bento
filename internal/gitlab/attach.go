@@ -71,7 +71,7 @@ func (c *Client) UploadAttachment(fsys files.FS, ctx context.Context, repoID int
 	case resp.StatusCode == http.StatusRequestEntityTooLarge:
 		return "", &forge.Error{Host: "GitLab", Status: resp.StatusCode, Message: filepath.Base(path) + " is larger than GitLab takes"}
 	case resp.StatusCode >= 400:
-		return "", &forge.Error{Host: "GitLab", Status: resp.StatusCode, Message: messageOf(raw)}
+		return "", &forge.Error{Host: "GitLab", Status: resp.StatusCode, Message: messageOf(raw, resp.StatusCode)}
 	}
 	var out struct {
 		URL      string `json:"url"`

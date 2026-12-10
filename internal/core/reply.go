@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -61,4 +62,34 @@ func cutPrompt(p string) string {
 		end--
 	}
 	return strings.Clone(p[:end]) + "…"
+}
+
+func (a Agent) WaitedWords() string {
+	w := a.waitedFor()
+	if a.ResumedInBento != "" {
+		said := "started again: " + a.ResumedInBento
+		if a.InBentoNew {
+			said = "runs inside bento: " + a.ResumedInBento
+		}
+		if w == "" {
+			return said
+		}
+		return w + " · " + said
+	}
+	return w
+}
+
+func (a Agent) waitedFor() string {
+	d := a.WaitedForBento.Round(time.Minute)
+	if d <= 0 {
+		return ""
+	}
+	h, m := int(d/time.Hour), int(d%time.Hour/time.Minute)
+	switch {
+	case h == 0:
+		return fmt.Sprintf("waited %d min for bento", m)
+	case m == 0:
+		return fmt.Sprintf("waited %d h for bento", h)
+	}
+	return fmt.Sprintf("waited %d h %d min for bento", h, m)
 }

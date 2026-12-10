@@ -3,6 +3,7 @@ package asksheet
 import (
 	"image"
 	"math"
+	"strconv"
 	"time"
 
 	"gioui.org/io/pointer"
@@ -23,7 +24,7 @@ const UndoFor = "for 10 s"
 
 const DrainFrame = time.Second / 60
 
-func UndoChord() string { return keymap.Spell("⌘Z") }
+func UndoChord(k *kit.Kit) string { return k.KeyHere(keymap.UndoClose) }
 
 type Result struct {
 	ID         string
@@ -38,7 +39,15 @@ type Result struct {
 	Left       float32
 	DrainFor   time.Duration
 	Dots       []Item
+	Megaphone  layout.Widget
 	Small      bool
+	Rows       []string
+	Close      layout.Widget
+	Took       layout.Widget
+	Lit        string
+	UndoKey    string
+	KeysFaint  bool
+	LitOver    bool
 }
 
 type ResultMark uint8
@@ -48,11 +57,14 @@ const (
 	ResultNo
 	ResultFailed
 	ResultNone
+	ResultWarn
+	ResultWaiting
 )
 
 type Action struct {
 	ID, Label string
 	Primary   bool
+	Key       string
 }
 
 type ResultLine struct {
@@ -63,6 +75,17 @@ type ResultLine struct {
 	picked   string
 }
 
+func (s *ResultLine) DotsMenu() *menus.Menu { return &s.dotsMenu }
+
+func (s *ResultLine) Click(undo bool, i int) {
+	switch {
+	case undo:
+		s.undo.Click()
+	case i >= 0 && i < len(s.next):
+		s.next[i].Click()
+	}
+}
+
 type ResultPress struct {
 	Undo bool
 	Next string
@@ -70,6 +93,7 @@ type ResultPress struct {
 }
 
 func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layout.Dimensions, ResultPress) {
+	gtx = litOver(gtx, r.LitOver && r.Lit != "")
 	var press ResultPress
 	press.Dots, s.picked = s.picked, ""
 	if s.undo.Clicked(gtx) && r.Undo {
@@ -86,6 +110,15 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	gtx.Constraints.Min.Y = 0
 	words := func(gtx layout.Context) layout.Dimensions {
 		what := para(m, theme.FontUI, theme.TextSize, theme.Text, r.What)
+		if r.Took != nil {
+			title := what
+			what = func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+					layout.Flexed(1, title),
+					layout.Rigid(r.Took),
+				)
+			}
+		}
 		if r.Line == "" && !r.Drains {
 			return m.Area(r.ID+":what", what)(gtx)
 		}
@@ -114,8 +147,17 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return s.dotsMenu.LayoutLazy(m, gtx, func(gtx layout.Context) layout.Dimensions {
 					s.dotsMenu.Area.Activation = pointer.ButtonPrimary
-					return m.IconButton(gtx, &s.dots, r.ID+":dots", m.Icons().More, s.dotsMenu.Area.Active(), 26)
+					dims := m.IconButton(gtx, &s.dots, r.ID+":dots", m.Icons().More, s.dotsMenu.Area.Active(), 26)
+					if r.Lit == "dots" {
+						litRing(m, gtx, r.ID+":dots", dims.Size, dims.Size)
+					}
+					return dims
 				}, func() []menus.MenuItem { return menuItems(r.Dots, func(id string) { s.picked = id }) })
+			}))
+		}
+		if r.Megaphone != nil {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: 2}.Layout(gtx, r.Megaphone)
 			}))
 		}
 		for i := range r.Next {
@@ -127,7 +169,16 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 					kind = kit.ButtonPrimary
 				}
 				return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return m.ButtonWith(gtx, c, r.ID+":next:"+a.ID, kind, size, m.ButtonLabel(size, a.Label))
+					id := r.ID + ":next:" + a.ID
+					label := m.ButtonLabel(size, a.Label)
+					if a.Key != "" {
+						label = chordLabel(m, Button{Label: a.Label, Kind: kind, Chord: a.Key, ChordFaint: r.KeysFaint})
+					}
+					dims := m.ButtonWith(gtx, c, id, kind, size, label)
+					if r.Lit == a.ID && r.Lit != "" {
+						litRing(m, gtx, id, dims.Size, dims.Size)
+					}
+					return dims
 				})
 			}))
 		}
@@ -135,7 +186,16 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 			children = append(children,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Left: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return m.ButtonWith(gtx, &s.undo, kit.CmpOr(r.UndoID, r.ID+":undo"), kit.ButtonPlain, size, chordLabel(m, Button{Label: "Undo", Chord: UndoChord()}))
+						id := kit.CmpOr(r.UndoID, r.ID+":undo")
+						undo := Button{Label: "Undo", Chord: UndoChord(m.Kit)}
+						if r.UndoKey != "" {
+							undo.Chord, undo.ChordFaint = r.UndoKey, r.KeysFaint
+						}
+						dims := m.ButtonWith(gtx, &s.undo, id, kit.ButtonPlain, size, chordLabel(m, undo))
+						if r.Lit == "undo" {
+							litRing(m, gtx, id, dims.Size, dims.Size)
+						}
+						return dims
 					})
 				}),
 			)
@@ -157,6 +217,12 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 			text, ink = "✕", theme.Text
 		case ResultNone:
 			return layout.Dimensions{}
+		case ResultWaiting:
+			return layout.Inset{Right: 10}.Layout(gtx, kit.LabelledBox(r.ID+":mark-waiting", m.Loader(theme.StatusColor(core.Working), kit.LoaderSize{Box: 14, Text: theme.TextSize})))
+		case ResultWarn:
+			return layout.Inset{Right: 10, Top: 2}.Layout(gtx, kit.LabelledBox(r.ID+":mark-warn", func(gtx layout.Context) layout.Dimensions {
+				return kit.WarningTriangle(gtx, gtx.Dp(14))
+			}))
 		}
 		return layout.Inset{Right: 10}.Layout(gtx, kit.LabelledBox(r.ID+":mark", m.Label(theme.FontUIBold, theme.TextSize, ink, text).Layout))
 	}
@@ -165,6 +231,9 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	ga.Constraints.Min = image.Point{}
 	ad := actions(ga)
 	acall := rec.Stop()
+	if len(r.Rows) > 0 {
+		return listed(m, gtx, r, mark, func(gtx layout.Context) layout.Dimensions { acall.Add(gtx.Ops); return ad }), press
+	}
 	least := gtx.Dp(220)
 	if gtx.Constraints.Max.X-ad.Size.X < least {
 		return layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
@@ -192,6 +261,69 @@ func (s *ResultLine) Layout(m *menus.Menus, gtx layout.Context, r *Result) (layo
 	return dims, press
 }
 
+func listed(m *menus.Menus, gtx layout.Context, r *Result, mark, actions layout.Widget) layout.Dimensions {
+	gtx.Constraints.Min.X = gtx.Constraints.Max.X
+	cgtx := gtx
+	cgtx.Constraints.Min = image.Point{}
+	rec := op.Record(gtx.Ops)
+	var cd layout.Dimensions
+	if r.Close != nil {
+		cd = r.Close(cgtx)
+	}
+	ccall := rec.Stop()
+	rec = op.Record(gtx.Ops)
+	md := mark(cgtx)
+	mcall := rec.Stop()
+
+	column := func(gtx layout.Context) layout.Dimensions {
+		what := func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = max(gtx.Constraints.Max.X-cd.Size.X, 0)
+			gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
+			return m.Area(r.ID+":what", para(m, theme.FontUI, theme.TextSize, theme.Text, r.What))(gtx)
+		}
+		children := []layout.FlexChild{layout.Rigid(what), kit.Vspace(1)}
+		for i, row := range r.Rows {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				l := m.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, row)
+				l.MaxLines, l.Truncator = 1, "…"
+				return m.Area(r.ID+":row:"+strconv.Itoa(i), l.Layout)(gtx)
+			}))
+		}
+		if r.Line != "" {
+			line := m.Area(r.ID+":line", para(m, theme.FontUI, theme.TextSizeNote, theme.TextDim, r.Line))
+			if r.LineWords != nil {
+				line = r.LineWords
+			}
+			children = append(children, kit.Vspace(6), layout.Rigid(line))
+		}
+		if r.Drains {
+			children = append(children, kit.Vspace(8), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return drainLine(m, gtx, r.ID, r.Left, r.DrainFor)
+			}))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+	dims := layout.Flex{Axis: layout.Vertical, Alignment: layout.End}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { mcall.Add(gtx.Ops); return md }),
+				layout.Flexed(1, column),
+			)
+		}),
+		kit.Vspace(8),
+		layout.Rigid(actions),
+	)
+	y := 0
+	if md.Size.Y > 0 {
+		y = (md.Size.Y - cd.Size.Y) / 2
+	}
+	st := op.Offset(image.Pt(dims.Size.X-cd.Size.X, y)).Push(gtx.Ops)
+	ccall.Add(gtx.Ops)
+	st.Pop()
+	return dims
+}
+
 func drainLine(m *menus.Menus, gtx layout.Context, id string, left float32, over time.Duration) layout.Dimensions {
 	left = min(max(left, 0), 1)
 	size := image.Pt(gtx.Constraints.Max.X, gtx.Dp(2))
@@ -217,12 +349,14 @@ func drainLine(m *menus.Menus, gtx layout.Context, id string, left float32, over
 	})(gtx)
 }
 
+var ResultInset = layout.Inset{Top: 10, Bottom: 10, Left: 16, Right: 12}
+
 func ResultPad(gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return layout.Inset{Top: 10, Bottom: 10, Left: 16, Right: 12}.Layout(gtx, content)
+	return ResultInset.Layout(gtx, content)
 }
 
 func ResultFrame(k *kit.Kit, gtx layout.Context, content layout.Widget) layout.Dimensions {
-	return k.Surface(gtx, gtx.Dp(Radius), func(gtx layout.Context) layout.Dimensions {
+	return k.Surface(gtx, gtx.Dp(theme.RadiusWindow), func(gtx layout.Context) layout.Dimensions {
 		return ResultPad(gtx, content)
 	})
 }

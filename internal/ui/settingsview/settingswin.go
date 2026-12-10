@@ -3,10 +3,13 @@ package settingsview
 import (
 	"encoding/json"
 	"image"
+
 	"reflect"
 	"slices"
 	"strings"
 	"time"
+
+	"gioui.org/f32"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -24,6 +27,7 @@ import (
 type settingsWin struct {
 	bandH              int
 	closedBack         widget.Clickable
+	crumbParent        widget.Clickable
 	ignoredOpen        map[string]*widget.Clickable
 	Team               bool
 	chip               string
@@ -87,12 +91,14 @@ type SettingsWhere struct {
 	space core.ID
 	tab   uiview.SpaceTab
 	size  [2]int
+	off   f32.Point
 }
 
 type spaceLanding struct {
 	space core.ID
 	key   string
 	mark  uiview.LiveRow
+	fit   bool
 }
 
 type spaceRead struct {
@@ -170,7 +176,7 @@ func (u *SettingsView) OpenSettings() { u.OpenSettingsWhereItWas() }
 
 func (u *SettingsView) OpenSettingsPage(key string) {
 	for _, p := range uiview.SettingsPages {
-		if p.ID == key {
+		if p.ID == key && u.PageOffered(p.Page) {
 			u.OpenSettingsAt(p.Page)
 			return
 		}
@@ -183,6 +189,9 @@ func (u *SettingsView) OpenSettingsAt(p uiview.SettingsPage) {
 		u.SeedSettings()
 	}
 	u.GoToAppPage(p)
+	if p == uiview.PageRemEnvs {
+		u.RemEnvsToList()
+	}
 }
 
 func (u *SettingsView) OpenSettingsOn(p uiview.SettingsPage, section string) {
@@ -247,6 +256,7 @@ func (u *SettingsView) SeedSettings() {
 	if was.size != [2]int{} {
 		u.Settings.Win.grip.size = was.size
 	}
+	u.Settings.Win.grip.off = was.off
 	if u.Sandbox() != nil {
 		u.Sandbox().RefreshSandboxDetection()
 	}
@@ -259,7 +269,7 @@ func (u *SettingsView) CloseSettings() {
 	u.Settings.Win.propKeys = ""
 	u.FlushSettings()
 	u.KeepProposalWhere()
-	w := SettingsWhere{size: u.Settings.Win.grip.size}
+	w := SettingsWhere{size: u.Settings.Win.grip.size, off: u.Settings.Win.grip.off}
 	if d := u.ShownDialog(); d.Kind() == uiview.DialogSpaceSettings && !uiview.IsProposedSpace(d.Target()) {
 		w.space, w.tab = d.Target(), d.SpaceTab()
 	}
@@ -753,6 +763,10 @@ func (u *SettingsView) macValue(sp core.Space, key string) (string, bool) {
 		}
 		if len(repos) > 0 {
 			return "[" + strings.Join(repos, ", ") + "]", true
+		}
+	case core.NewWorktreesOnKey:
+		if h, ok := u.State().RemEnv(sp.NewWorktreesOn); ok {
+			return h.Name, true
 		}
 	case "mac.server-reviews":
 		var names []string

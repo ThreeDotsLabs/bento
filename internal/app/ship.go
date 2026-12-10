@@ -93,6 +93,7 @@ type shipSeen struct {
 	dir, root  string
 	caller     core.ID
 	by         string
+	replaces   core.ID
 	edited     []string
 	notSecrets []string
 	userEdited []string
@@ -216,15 +217,30 @@ func (a *App) ship(ctx context.Context, caller concierge.Caller, raw json.RawMes
 	return out, err
 }
 
+func userDraftLeft(wt core.Worktree, card core.ApprovalCard) bool {
+	if !card.Open() {
+		return false
+	}
+	return card.Stale != "" || !slices.ContainsFunc(wt.Tabs, func(t core.Tab) bool { return t.Kind() == core.PaneShip })
+}
+
 func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, error) {
 	place, err := a.gitPlaceOf(a.scopeOf(caller.ID), args.step.Worktree)
 	if err != nil {
 		return shipSeen{}, err
 	}
 	sp, wt := place.sp, place.wt
+	var replaces core.ID
 	if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller != caller.ID {
-		name := cmp.Or(other.CallerName, "another agent")
-		return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without proposing yours", name)
+		switch {
+		case core.IsShipCaller(other.Caller) && userDraftLeft(wt, other):
+			replaces = other.Caller
+		case core.IsShipCaller(other.Caller):
+			return shipSeen{}, fmt.Errorf("the user's own Ship… of %s is open in its Ship tab, drafted %s: wait for them to decide it, or work on without proposing yours", wt.Branch, other.Created.Format("2 Jan"))
+		default:
+			name := cmp.Or(other.CallerName, "another agent")
+			return shipSeen{}, fmt.Errorf("%s has a proposal open here: wait for the user to decide it, or work on without proposing yours", name)
+		}
 	}
 	if card, ok := a.State.ProposalOf(caller.ID); ok && (card.Open() || card.State == core.CardRevising) {
 		if ships := shipsOn(card); ships != "" && ships != wt.ID {
@@ -234,7 +250,7 @@ func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, er
 	}
 	seen := shipSeen{sp: sp, wt: wt, dir: expandHome(a.Files, wt.Path), root: expandHome(a.Files, sp.Path), caller: caller.ID, by: a.callerName(caller.ID),
 		notSecrets: wt.Changes.NotSecrets, target: pushTarget(wt, wt.Branch), token: a.currentToken(), userEdited: slices.Clone(wt.UserEdited),
-		review: a.reviewRules(), place: place}
+		review: a.reviewRules(), place: place, replaces: replaces}
 	seen.made = slices.Clone(wt.Made)
 	if parent := a.parentOf(wt); parent != nil && parent.PR > 0 {
 		seen.parent = parent
@@ -272,15 +288,7 @@ func (a *App) shipSnapshot(caller concierge.Caller, args shipArgs) (shipSeen, er
 
 func (a *App) checkPull(ctx context.Context, dir, head, onto string, paths []string) *core.PullCheck {
 	v, err := a.realAt(dir).RebaseCheck(ctx, git.RebaseCheck{Onto: git.Oid(onto), Upstream: git.Oid(onto), Tip: git.Oid(head), Paths: paths})
-	switch {
-	case errors.Is(err, git.ErrNoReplay):
-		return &core.PullCheck{Verdict: core.PullUnchecked, Why: err.Error(), Onto: onto}
-	case err != nil:
-		return &core.PullCheck{Verdict: core.PullFailed, Why: lastGitLine(err.Error()), Onto: onto}
-	case len(v.Conflicts) > 0:
-		return &core.PullCheck{Verdict: core.PullConflicts, Files: v.Conflicts, Onto: onto}
-	}
-	return &core.PullCheck{Verdict: core.PullClean, Onto: onto}
+	return checkVerdict(onto, v.Conflicts, err)
 }
 
 func pullRow(wt core.Worktree, r shipRead, byBento, heard bool, callee string) core.ApprovalItem {
@@ -440,7 +448,7 @@ func (a *App) shipReads(ctx context.Context, s shipSeen, args shipArgs) (shipRea
 	}
 	ch, err := gitdiff.Status(ctx, r.git)
 	if err != nil {
-		return r, fmt.Errorf("reading the worktree's status: %w", err)
+		return r, gitReadFailed("Could not read the worktree's changes", err)
 	}
 	if r.head = ch.Head; r.head == "" {
 		return r, fmt.Errorf("reading HEAD: %w", git.ErrNoCommits)
@@ -844,7 +852,7 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	}
 	r.host = targetRepo.Host
 	if r.host != "" && !a.readsPulls(r.host) {
-		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactHost, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
+		r.pushFacts = append(r.pushFacts, core.RowFact{Kind: core.FactRemEnv, Text: r.host + " isn't supported yet: bento commits and pushes there, without a pull request"})
 		if args.OpenPR != nil || args.Merge != nil {
 			return fmt.Errorf("%s isn't supported yet: bento can commit and push there, but not open or merge a pull request", r.host)
 		}
@@ -860,14 +868,14 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	w := a.repoWords(targetRepo)
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c := a.hostClient(targetRepo, s.token)
+	c := a.remEnvClient(targetRepo, s.token)
 	baseRepo, err := a.repoOf(s.root)
 	if err != nil {
 		return fmt.Errorf("the space's origin is not a %s repository: %w", w.Site, err)
 	}
 	if r.baseRepo, err = c.Repository(ctx, baseRepo); err != nil {
 		r.ghErr = err
-		return fmt.Errorf("%s did not answer about %s: %w", w.Site, baseRepo, err)
+		return hostFailedAs("Could not read "+baseRepo.String()+" on "+w.Site, err)
 	}
 	if d := r.baseRepo.DefaultBranch; !r.baseKnown && d != "" && d != r.base {
 		r.base = d
@@ -875,7 +883,7 @@ func (a *App) shipGitHubReads(ctx context.Context, s shipSeen, args shipArgs, r 
 	r.headRepo = r.baseRepo
 	if targetRepo.Owner != baseRepo.Owner || targetRepo.Name != baseRepo.Name {
 		if r.headRepo, err = c.Repository(ctx, targetRepo); err != nil {
-			return fmt.Errorf("%s did not answer about %s: %w", w.Site, targetRepo, err)
+			return hostFailedAs("Could not read "+targetRepo.String()+" on "+w.Site, err)
 		}
 	}
 	if args.OpenPR != nil && args.OpenPR.HeadRepo != "" && !strings.EqualFold(args.OpenPR.HeadRepo, r.headRepo.Name) {
@@ -954,7 +962,7 @@ func (a *App) pushChoices(ctx context.Context, s shipSeen, r *shipRead) []core.P
 		}
 		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
-		f, err := a.hostClient(repo, token).Repository(ctx, repo)
+		f, err := a.remEnvClient(repo, token).Repository(ctx, repo)
 		if err != nil {
 			return forge.RepoFacts{}, false
 		}
@@ -1121,6 +1129,11 @@ func (a *App) stageShip(now time.Time, caller concierge.Caller, s shipSeen, args
 		s.place.pin(rows, stepNoun(rows[0]))
 	}
 	a.stepRowsOf(caller.ID, args, rows)
+	if s.replaces != "" {
+		if other, ok := a.State.ShipCardOf(wt.ID); ok && other.Caller == s.replaces && userDraftLeft(wt, other) {
+			a.apply(now, core.WithdrawCard{Caller: s.replaces, Why: s.by + " proposed its own: " + cmp.Or(other.Stale, "your draft's Ship tab was closed"), At: now})
+		}
+	}
 	if err := a.Dispatch(now, core.StageApproval{Caller: caller.ID, CallerName: s.by, WorktreeID: wt.ID, Items: rows, At: now}); err != nil {
 		return nil, err
 	}
@@ -1468,12 +1481,14 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 		Proposal    int           `json:"proposal"`
 		Steps       []stepOut     `json:"steps"`
 		LeftOut     []leftOut     `json:"left_out,omitempty"`
+		LeftOutMore int           `json:"left_out_more,omitempty"`
 		Generated   *generatedOut `json:"generated,omitempty"`
 		Size        *shipSizeOut  `json:"size,omitempty"`
 		Merges      []string      `json:"merges,omitempty"`
 		PR          int           `json:"pr_for_head,omitempty"`
 		NotFinished string        `json:"agents_not_finished,omitempty"`
 		Unmarked    string        `json:"not_marked,omitempty"`
+		Marked      string        `json:"marked,omitempty"`
 		Next        string        `json:"next"`
 	}{Proposal: card.Proposal, Next: "Call request_approval: the user reviews the proposal in bento, may edit it, and approves it or sends notes back."}
 	var asking core.ID
@@ -1504,14 +1519,22 @@ func (a *App) shipStaged(sp core.Space, wt core.Worktree, card core.ApprovalCard
 		}
 	}
 	out.Unmarked = unmarkedPushWords(card)
+	if out.Unmarked == "" {
+		out.Marked = markedShareWords(len(card.ShipImportant()), r.size.readFiles())
+	}
+	named, rest := cutLeftOut(card.ShipLeftOut())
 	var unsaid []string
-	for _, l := range card.ShipLeftOut() {
+	for _, l := range named {
 		out.LeftOut = append(out.LeftOut, leftOut{Path: l.Path, ChangedBy: changedByWords(l.By, card.CallerName), Why: l.Why})
 		if l.Why == "" {
 			unsaid = append(unsaid, l.Path)
 		}
 	}
-	if len(unsaid) > 0 {
+	out.LeftOutMore = len(rest)
+	if more := unexplained(rest); len(unsaid) > 0 || more > 0 {
+		if more > 0 {
+			unsaid = append(unsaid, "and "+strconv.Itoa(more)+" more you didn't change")
+		}
 		out.Next = "Left out, not explained: " + strings.Join(unsaid, ", ") + ". Take each in a commit's files, or say why it stays out with leave_out [{path, why}] on commit or request_approval. " + out.Next
 	}
 	for _, it := range card.Items {
@@ -1569,6 +1592,34 @@ func shipMergeWords(c core.ShipCommit) string {
 		words = append(words, "changes "+plural(len(edited), "file", "files")+" git merged cleanly: "+strings.Join(edited, ", "))
 	}
 	return name + " " + strings.Join(words, ", and ") + ". The user reviews these in the merge." + brings
+}
+
+const leftOutNamed = 5
+
+func cutLeftOut(files []core.LeftOutFile) (named, rest []core.LeftOutFile) {
+	others := 0
+	for _, l := range files {
+		switch {
+		case l.By == core.ChangedByAgent || l.By == core.ChangedByBoth:
+			named = append(named, l)
+		case others < leftOutNamed:
+			named = append(named, l)
+			others++
+		default:
+			rest = append(rest, l)
+		}
+	}
+	return named, rest
+}
+
+func unexplained(files []core.LeftOutFile) int {
+	n := 0
+	for _, l := range files {
+		if l.Why == "" {
+			n++
+		}
+	}
+	return n
 }
 
 func changedByWords(by core.ChangedBy, agent string) string {

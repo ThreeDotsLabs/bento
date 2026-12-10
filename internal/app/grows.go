@@ -106,14 +106,42 @@ func (a *App) restartActionRow(row core.ApprovalItem, ag core.Agent, p map[strin
 	_, wt := a.whereIs(ag)
 	_, _, pane, _ := a.State.Pane(ag.PaneID)
 	switch p["action"] {
-	case "resume", "mark_idle":
+	case "mark_idle":
+		if a.State.MayBeDone(&ag) {
+			row.Title, row.Verb, row.Detail = "Mark "+name+" in "+wt.DisplayName()+" as idle", "Mark as Idle", "bento takes its turn as ended; its next hook sets what it says"
+			break
+		}
+		fallthrough
+	case "resume":
 		if ag.Status != core.Interrupted || ag.Resuming {
-			return row, fmt.Errorf("%s isn't cut off by a restart of bento: nothing to resume or mark idle", name)
+			return row, fmt.Errorf("%s isn't cut off by a restart of bento, nor may it be done: nothing to resume or mark idle", name)
 		}
 		if p["action"] == "resume" {
 			row.Title, row.Verb, row.Detail = "Resume "+name+" in "+wt.DisplayName(), "Resume", "its cut-off turn goes on, as Resume does"
 		} else {
 			row.Title, row.Verb, row.Detail = "Mark "+name+" in "+wt.DisplayName()+" as idle", "Mark as Idle", "its cut-off turn is let go; it waits at its prompt"
+		}
+	case vmRestartAction, vmAsIsAction:
+		r := pane.Sandbox.VMRestart
+		if r == nil {
+			return row, fmt.Errorf("%s's start isn't waiting for its space's VM: nothing to restart it for", name)
+		}
+		if p["action"] == vmRestartAction {
+			others := a.vmOthers(pane.ID)
+			row.Title, row.Verb = "Restart the Private VM of "+wt.DisplayName()+" for "+name, "Restart the VM"
+			row.Detail = fmt.Sprintf("%d other agents in it stop and start again with their conversations", others)
+			if others == 1 {
+				row.Detail = "1 other agent in it stops and starts again with its conversation"
+			}
+		} else {
+			if !r.AsIs {
+				return row, fmt.Errorf("%s's own worktree is among what the VM doesn't see: only restart_vm starts it", name)
+			}
+			row.Title, row.Verb = "Start "+name+" in the VM as it runs", "Start Without"
+			row.Detail = "without " + foldersWords(r.Folders) + ", this once"
+			if len(r.Folders) == 0 {
+				row.Detail = "with the VM's CPUs and memory as they are, this once"
+			}
 		}
 	case "cancel":
 		if pane.RestartNext == nil {
@@ -121,7 +149,7 @@ func (a *App) restartActionRow(row core.ApprovalItem, ag core.Agent, p map[strin
 		}
 		row.Title, row.Verb, row.Detail = "Cancel the restart of "+name+" in "+wt.DisplayName(), "Cancel Restart", "it goes on as it runs now"
 	default:
-		return row, fmt.Errorf(`action is "restart" (the default), "resume", "mark_idle" or "cancel", not %q`, p["action"])
+		return row, fmt.Errorf(`action is "restart" (the default), "resume", "mark_idle", "cancel", "restart_vm" or "start_vm_as_is", not %q`, p["action"])
 	}
 	p["agent"] = string(ag.ID)
 	return row, nil
@@ -129,12 +157,26 @@ func (a *App) restartActionRow(row core.ApprovalItem, ag core.Agent, p map[strin
 
 func restartActionCommand(ag core.Agent, p map[string]string) core.Command {
 	switch p["action"] {
+	case helperTryAction:
+		return core.RetryHelper{}
+	case helperEndAction:
+		return core.EndHelper{}
+	case engineStartAction, engineLeaveAction, engineRestartAction:
+		return engineActionCommand(p)
+	case reachTryAction:
+		return core.TryRemEnvAgain{RemEnv: core.ID(p["remote_environment"])}
+	case rollingNowAction:
+		return core.ForceRolling{Place: core.ID(p["place"]), PaneID: core.ID(p["pane"])}
 	case "resume":
 		return core.ResumeInterrupted{AgentID: ag.ID}
 	case "mark_idle":
 		return core.DismissInterrupted{AgentID: ag.ID}
 	case "cancel":
 		return core.CancelRestart{PaneID: ag.PaneID}
+	case vmRestartAction:
+		return core.RestartVMFor{PaneID: ag.PaneID}
+	case vmAsIsAction:
+		return core.StartVMAsIs{PaneID: ag.PaneID}
 	}
 	return restartCommand(ag, p)
 }

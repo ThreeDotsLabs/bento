@@ -1,14 +1,19 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"gioui.org/io/key"
+
+	"github.com/ThreeDotsLabs/bento/internal/agents"
 	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/sandbox"
 )
@@ -21,7 +26,23 @@ func (a *App) handRow(sc toolScope, kind core.ApprovalKind, row core.ApprovalIte
 		return a.interruptRow(sc, row, p)
 	case core.KindCloseSpace:
 		return a.closeSpaceRow(sc, row, p)
-	case core.KindMark, core.KindRunOnMac, core.KindRestore:
+	case core.KindAddRemEnv:
+		return a.addRemEnvRow(row, p)
+	case core.KindRemoveRemEnv:
+		return a.removeRemEnvRow(row, p)
+	case core.KindUpdateRemEnv:
+		return a.updateRemEnvRow(row, p)
+	case core.KindSetRemEnvFolder:
+		return a.setRemEnvFolderRow(row, p)
+	case core.KindRemoveRemEnvServer:
+		return a.removeRemEnvServerRow(sc, row, p)
+	case core.KindRunOnMac:
+		if p[core.RunParamWhat] == core.RunWhatCommand {
+			row.Kind = core.KindRunOnMac
+			return row, a.commandRow(&row)
+		}
+		return row, nil
+	case core.KindMark, core.KindRestore:
 		return row, nil
 	}
 	return row, fmt.Errorf("cannot stage %s", kind)
@@ -31,6 +52,16 @@ func (a *App) executeHand(sc toolScope, now time.Time, it core.ApprovalItem, don
 	switch it.Kind {
 	case core.KindRestore:
 		a.executeRestore(sc, now, it, done)
+	case core.KindAddRemEnv:
+		a.executeAddRemEnv(it, done)
+	case core.KindRemoveRemEnv:
+		a.executeRemoveRemEnv(it, done)
+	case core.KindUpdateRemEnv:
+		a.executeUpdateRemEnv(it, done)
+	case core.KindSetRemEnvFolder:
+		a.executeSetRemEnvFolder(it, done)
+	case core.KindRemoveRemEnvServer:
+		a.executeRemoveRemEnvServer(sc, it, done)
 	case core.KindRunOnMac:
 		a.executeRunOnMac(now, it, done)
 	case core.KindMark:
@@ -83,6 +114,23 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 		if it.Param(core.TabParamWhat) == core.TabRecent {
 			return nil
 		}
+		if it.Param(core.TabParamWhat) == core.TabRemEnvConversation {
+			sp, _, ok := a.worktreeOf(core.ID(it.Param(remEnvConvParamWorktree)))
+			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.allows(sp.ID) {
+				return errors.New("the remote environment or the conversation's worktree is gone")
+			}
+			return nil
+		}
+		if it.Param(core.TabParamWhat) == core.TabRemEnvAgent {
+			sp, ok := a.State.Space(core.ID(it.Param(remEnvAgentParamSpace)))
+			if _, there := a.State.RemEnv(core.ID(it.Param(core.TabParamRemEnv))); !there || !ok || !sc.allows(sp.ID) {
+				return errors.New("the remote environment or the space is gone")
+			}
+			return nil
+		}
+		if isTerminalHome(it.Param(core.TabParamWorktree)) {
+			return a.windowRefused(sc)
+		}
 		sp, _, ok := a.worktreeOf(core.ID(it.Param(core.TabParamWorktree)))
 		if !ok || !sc.allows(sp.ID) {
 			return errors.New("the worktree is gone")
@@ -96,6 +144,10 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 		sp, ok := a.State.Space(core.ID(it.Param(core.CloseSpaceParam)))
 		if !ok || !sc.allows(sp.ID) {
 			return errors.New("the space is gone")
+		}
+	case core.KindRemoveRemEnv, core.KindUpdateRemEnv, core.KindSetRemEnvFolder, core.KindRemoveRemEnvServer:
+		if _, ok := a.State.RemEnv(core.ID(it.Param(core.RemEnvParamID))); !ok {
+			return errors.New("the remote environment is gone")
 		}
 	case core.KindRunOnMac:
 		if id := it.Param(core.RunParamWorktree); id != "" {
@@ -118,15 +170,72 @@ func (a *App) handStillInScope(sc toolScope, it core.ApprovalItem) error {
 }
 
 func (a *App) interruptAgent(now time.Time, ag core.Agent) bool {
-	s, ok := a.sessions[ag.PaneID]
-	if !ok || !s.agent {
-		return false
-	}
-	if sent, _ := s.run.Interrupt(); !sent {
+	if !a.sendInterrupt(ag.PaneID) {
 		return false
 	}
 	a.apply(now, core.AgentInterrupted{AgentID: ag.ID})
 	return true
+}
+
+func (a *App) sendInterrupt(pane core.ID) bool { return a.interruptNotSent(pane) == "" }
+
+func (a *App) interruptNotSent(pane core.ID) string {
+	s, ok := a.sessions.lookup(pane)
+	if !ok || !(s.agent || a.agentPane(pane) || a.typedAgentPane(pane)) {
+		return "bento holds no terminal of it"
+	}
+	took := func(sent bool, err error) string {
+		switch {
+		case err != nil:
+			return err.Error()
+		case !sent:
+			return "its terminal took no key"
+		}
+		return ""
+	}
+	failed := func(err error) {
+		why := err.Error()
+		if errors.Is(err, context.DeadlineExceeded) {
+			why = "its server didn't answer in 5s"
+		}
+		a.post(func() {
+			if a.State.MoveNowStateOf(pane, a.now()) != core.MoveNowNone {
+				a.apply(a.now(), core.MoveEscNotSent{PaneID: pane, Why: why})
+			}
+		})
+	}
+	if th, ok := s.run.(interruptsThrough); ok {
+		th.term.InterruptTurnThen(failed)
+		return ""
+	}
+	if s.run != nil {
+		return took(s.run.Interrupt())
+	}
+	t := s.terminal()
+	if it, ok := t.(*interruptingTerminal); ok {
+		it.InterruptTurnThen(failed)
+		return ""
+	}
+	if t == nil {
+		return "its terminal is closed"
+	}
+	if still, ok := t.(interface{ Still() bool }); ok && still.Still() {
+		return "its program ended"
+	}
+	if stop, ok := t.(interface{ InterruptTurn() (bool, error) }); ok {
+		return took(stop.InterruptTurn())
+	}
+	return took(t.SendKey(key.Event{Name: key.NameEscape, State: key.Press}, ""))
+}
+
+func (a *App) typedAgentPane(pane core.ID) bool {
+	_, ok := a.State.AgentForPane(pane)
+	return ok
+}
+
+func (a *App) agentPane(pane core.ID) bool {
+	_, _, p, ok := a.State.Pane(pane)
+	return ok && p.Kind == core.PaneAgent
 }
 
 func (a *App) interruptRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
@@ -231,14 +340,23 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	if what == core.TabRecent {
 		return a.reopenRow(sc, row, p)
 	}
+	if what == core.TabRemEnvAgent {
+		return a.remEnvAgentRow(sc, row, p)
+	}
+	if what == core.TabRemEnvConversation {
+		return a.remEnvConversationRow(sc, row, p)
+	}
 	if what != core.TabShell && what != core.TabAgent {
-		return row, fmt.Errorf("what is %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, what)
+		return row, fmt.Errorf("what is %s, %s, %s, %s or %s, not %q", core.TabShell, core.TabAgent, core.TabRecent, core.TabRemEnvAgent, core.TabRemEnvConversation, what)
 	}
 	if p[core.TabParamFork] != "" {
 		if what != core.TabAgent {
 			return row, errors.New("fork is for an agent tab, not a shell")
 		}
 		return a.forkRow(sc, row, p)
+	}
+	if isTerminalHome(p[core.TabParamWorktree]) {
+		return a.terminalTabRow(sc, row, p, what)
 	}
 	sp, wt, err := a.findWorktree(sc, p[core.TabParamWorktree])
 	if err != nil {
@@ -264,7 +382,11 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			place += " / " + dir
 		}
 		p[core.TabParamDir] = dir
-		p[core.HandParamWhere] = place + " · a shell on your Mac, as you, outside every sandbox"
+		where, err := a.shellTabWhere(sp, wt, p[core.TabParamInSandbox] == "true")
+		if err != nil {
+			return row, err
+		}
+		p[core.HandParamWhere] = place + " · " + where
 		row.Title, row.Verb = "Open a shell in "+wt.DisplayName(), "Open Shell"
 		if dir != "" {
 			row.Title += " / " + dir
@@ -273,13 +395,13 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			if strings.ContainsAny(cmd, "\r\n") {
 				return row, errors.New("command is one line: it is typed at the prompt and not run, so a line break would run it")
 			}
-			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Typed at its prompt, not run: it runs only when you press Return there"})
+			row.Facts = append(row.Facts, core.RowFact{Kind: core.FactWaits, Text: "Typed at its prompt, not run: it runs only when you press " + core.ReturnKey() + " there"})
 			row.Editable = []string{core.TabParamCommand}
 		}
 		return row, nil
 	}
-	if p[core.TabParamDir] != "" || p[core.TabParamCommand] != "" {
-		return row, errors.New("dir and command are for a shell tab, not an agent")
+	if p[core.TabParamDir] != "" || p[core.TabParamCommand] != "" || p[core.TabParamInSandbox] != "" {
+		return row, errors.New("dir, command and in_sandbox are for a shell tab, not an agent")
 	}
 	word := p[core.TabParamAgent]
 	cfg, _ := a.SpaceConfig(sp.Path)
@@ -304,7 +426,11 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 	}
 	p[core.TabParamAgent] = word
 	picked := sp.Sandbox
-	if word != "" && sp.Sandbox.On() && word != string(core.AgentClaude) && word != string(core.AgentCodex) {
+	h, onRemEnv := a.State.RemEnv(wt.RemEnv)
+	if key := p[core.TabParamSandbox]; onRemEnv && key != "" && key != core.SandboxDocker.Key() {
+		return row, errors.New(core.RemEnvSandboxWhy(h) + ": leave sandbox out")
+	}
+	if word != "" && !onRemEnv && sp.Sandbox.On() && word != string(core.AgentClaude) && word != string(core.AgentCodex) {
 		p[core.TabParamSandbox] = core.SandboxNone.Key()
 	}
 	if key := p[core.TabParamSandbox]; key != "" {
@@ -317,7 +443,11 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			p[core.TabParamSandbox] = ""
 		}
 	}
-	if err := a.noWriteUp(sc, sandbox.Rank(picked), "an agent "+sandboxWords(picked.Type)); err != nil {
+	runs := sandboxWords(picked.Type)
+	if onRemEnv {
+		picked.Type, runs = core.SandboxDocker, "in Docker on "+h.Name
+	}
+	if err := a.noWriteUp(sc, sandbox.Rank(picked), "an agent "+runs); err != nil {
 		return row, err
 	}
 	beside := ""
@@ -327,9 +457,11 @@ func (a *App) openTabRow(sc toolScope, row core.ApprovalItem, p map[string]strin
 			break
 		}
 	}
-	p[core.HandParamWhere] = place + " · " + name + " " + sandboxWords(picked.Type) + " · a new conversation"
+	p[core.HandParamWhere] = place + " · " + name + " " + runs + " · a new conversation"
 	row.Title, row.Verb = "Open "+name+beside+" in "+wt.DisplayName(), "Open Agent"
+	core.UnmarkLooserSandbox(p)
 	if sandbox.Rank(picked) < sandbox.Rank(sp.Sandbox) {
+		core.MarkLooserSandbox(p, sp.Name, sp.Sandbox.Type, picked.Type, core.LooserUntilTabCloses)
 		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactOverwrite, Warn: true, Text: "Runs " + sandboxWords(picked.Type) + ", less isolated than " + sp.Name + "'s " + sp.Sandbox.Type.Name() + ": this tab only, until it is restarted in its sandbox"})
 	}
 	return row, nil
@@ -394,6 +526,18 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 		a.executeFork(now, it, done)
 		return
 	}
+	if p[core.TabParamWhat] == core.TabRemEnvAgent {
+		a.executeRemEnvAgentTab(now, it, done)
+		return
+	}
+	if p[core.TabParamWhat] == core.TabRemEnvConversation {
+		a.executeRemEnvConversationTab(it, done)
+		return
+	}
+	if isTerminalHome(p[core.TabParamWorktree]) {
+		a.executeTerminalTab(now, it, done)
+		return
+	}
 	wtID := core.ID(p[core.TabParamWorktree])
 	_, wt, ok := a.worktreeOf(wtID)
 	if !ok {
@@ -406,7 +550,7 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 	case core.TabRecent:
 		cmd = core.ReopenTab{ID: core.ID(p[core.TabParamRecent])}
 	case core.TabShell:
-		c := core.NewTab{WorktreeID: wtID, Kind: core.PaneShell, Background: p["open"] != "true"}
+		c := core.NewTab{WorktreeID: wtID, Kind: core.PaneShell, InSandbox: p[core.TabParamInSandbox] == "true", Background: p["open"] != "true"}
 		if d := p[core.TabParamDir]; d != "" {
 			c.Dir = filepath.Join(wt.Path, filepath.FromSlash(d))
 		}
@@ -435,11 +579,7 @@ func (a *App) executeOpenTab(sc toolScope, now time.Time, it core.ApprovalItem, 
 	if p[core.TabParamWhat] == core.TabShell && len(opened.Panes) > 0 {
 		out["shell"] = string(opened.Panes[0].ID)
 		if text := p[core.TabParamCommand]; text != "" {
-			if s := a.Terminal(opened.Panes[0].ID); s != nil {
-				if err := s.Write([]byte(text)); err != nil {
-					done.onErr(fmt.Errorf("the shell opened, but typing the command failed: %w", err))
-					return
-				}
+			if a.typeAtPrompt(now, opened.Panes[0].ID, text) {
 				note += ", “" + text + "” typed at its prompt, not run"
 			}
 		}
@@ -468,6 +608,35 @@ type arrangeArgs struct {
 	Worktree string `json:"worktree"`
 	To       int    `json:"to"`
 	Dir      string `json:"dir"`
+	Window   string `json:"window"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Share    int    `json:"share"`
+	Axis     string `json:"axis"`
+}
+
+func (a *App) splitDirOf(t core.Tab, pane core.ID) (core.SplitDir, string) {
+	var w, h int
+	if px, ok := a.paneTerminal(pane).(interface{ PixelSize() (int, int) }); ok {
+		w, h = px.PixelSize()
+	}
+	if w <= 0 || h <= 0 {
+		return core.SplitH, ": it hasn't been on screen yet, so its shape isn't known"
+	}
+	if t.Zoomed {
+		return t.SplitDirIn(core.Rect{W: float64(w), H: float64(h)}, pane), ", along its longer side"
+	}
+	return core.SplitDirFor(float64(w), float64(h)), ", along its longer side"
+}
+
+func (a *App) paneTerminal(pane core.ID) agents.Terminal {
+	if s, ok := a.sessions.lookup(pane); ok {
+		return s.terminal()
+	}
+	if st, ok := a.boot.stills[pane]; ok && st != nil {
+		return st
+	}
+	return nil
 }
 
 func (a *App) arrange(raw []byte) (any, error) {
@@ -538,16 +707,21 @@ func (a *App) arrange(raw []byte) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		pane := t.Active()
 		dirs := map[string]core.SplitDir{"right": core.SplitH, "down": core.SplitV}
 		dir, ok := dirs[args.Dir]
-		if !ok {
-			return nil, errors.New("dir is right or down")
+		how := ""
+		switch {
+		case args.Dir == "":
+			dir, how = a.splitDirOf(t, pane.ID)
+		case !ok:
+			return nil, errors.New("dir is right or down, or left out to split along the pane's longer side")
 		}
-		pane := t.Active()
 		if err := a.Dispatch(now, core.SplitPane{PaneID: pane.ID, Dir: dir, Kind: core.PaneShell}); err != nil {
 			return nil, err
 		}
-		return fmt.Sprintf("Split “%s” %s with a new shell.", t.Title, args.Dir), nil
+		way := map[core.SplitDir]string{core.SplitH: "right", core.SplitV: "down"}[dir]
+		return fmt.Sprintf("Split “%s” %s with a new shell%s.", t.Title, way, how), nil
 	case "zoom":
 		_, t, err := tab()
 		if err != nil {
@@ -560,6 +734,152 @@ func (a *App) arrange(raw []byte) (any, error) {
 			return nil, err
 		}
 		return fmt.Sprintf("Toggled the zoom of “%s”.", t.Title), nil
+	case "resize":
+		if args.Window != "" {
+			return a.resizeWindow(now, args)
+		}
+		_, t, err := tab()
+		if err != nil {
+			return nil, err
+		}
+		return a.resizePane(now, t, args)
 	}
-	return nil, errors.New("action is move_tab, move_space, move_worktree, split or zoom")
+	return nil, errors.New("action is move_tab, move_space, move_worktree, split, zoom or resize")
+}
+
+func cutNote(asked, got int, unit, bound string) string {
+	if asked == got {
+		return ""
+	}
+	return fmt.Sprintf(" You asked for %d%s; %s, so it ended at %d%s.", asked, unit, bound, got, unit)
+}
+
+func (a *App) resizeWindow(now time.Time, args arrangeArgs) (any, error) {
+	w, ok := core.FindSizedWindow(args.Window)
+	if !ok {
+		names := make([]string, 0, len(core.SizedWindows))
+		for _, k := range core.SizedWindows {
+			names = append(names, k.Title)
+		}
+		return nil, fmt.Errorf("window is one of %s", strings.Join(names, ", "))
+	}
+	c := a.State.WindowColumnOf(w)
+	if !c.Open {
+		return nil, core.ErrWindowClosed(w.Title)
+	}
+	if c.InRow {
+		return a.resizeRow(now, c, args)
+	}
+	if args.Width <= 0 && args.Height <= 0 {
+		return nil, errors.New("resize a window with width (dp, the column's) or height (dp, a column's upper window's)")
+	}
+	if args.Width > 0 && args.Height > 0 {
+		return nil, errors.New("resize sets one size at a time: width or height")
+	}
+	if args.Width > 0 {
+		got := core.ClampSidebarWidth(c.Right, args.Width)
+		if err := a.Dispatch(now, core.SetColumnWidth(c.Right, got)); err != nil {
+			return nil, err
+		}
+		least, most := core.ClampSidebarWidth(c.Right, 0), core.ClampSidebarWidth(c.Right, 1<<20)
+		bound := fmt.Sprintf("a drag keeps a column between %d and %d", least, most)
+		return fmt.Sprintf("%s's column is now %d dp wide.%s It shows less where the screen has no room for it.", w.Title, got, cutNote(args.Width, got, " dp", bound)), nil
+	}
+	if !c.Upper {
+		if c.Other == "" {
+			return nil, fmt.Errorf("%s is alone in its column: it fills it, there is no line to move", w.Title)
+		}
+		return nil, fmt.Errorf("%s is the column's lower window: it takes what the upper one leaves. Set %s's height instead", w.Title, c.Other)
+	}
+	if c.Other == "" {
+		return nil, fmt.Errorf("%s is alone in its column: it fills it, there is no line to move. Open another window in the column first", w.Title)
+	}
+	got := core.ClampTopHeight(args.Height)
+	if err := a.Dispatch(now, core.SetColumnTopHeight(c.Right, got)); err != nil {
+		return nil, err
+	}
+	bound := "a window is at least 1 dp tall"
+	return fmt.Sprintf("%s is now %d dp tall, %s under it.%s It shows less where the column has no room for it.", w.Title, got, c.Other, cutNote(args.Height, got, " dp", bound)), nil
+}
+
+func (a *App) resizeRow(now time.Time, c core.WindowColumn, args arrangeArgs) (any, error) {
+	title := c.Window.Title
+	how := "resize it with axis height (the row's share of the window's height) or width (its share of the row beside the other window), and share in percent, 1 to 99"
+	if args.Width > 0 || args.Height > 0 || args.Share <= 0 || args.Axis != "width" && args.Axis != "height" {
+		return nil, fmt.Errorf("%s is in the bottom row, sized by share, not in dp: %s", title, how)
+	}
+	got := min(max(args.Share, 1), 99)
+	cut := cutNote(args.Share, got, "%", "a share is between 1% and 99%")
+	if args.Axis == "height" {
+		if err := a.Dispatch(now, core.SetBottomRowHeight{Share: got * core.MaxBottomRowShare / 100}); err != nil {
+			return nil, err
+		}
+		return fmt.Sprintf("The bottom row, with %s, now has %d%% of the window's height.%s It shows less where the screen has no room for it.", title, got, cut), nil
+	}
+	if c.Other == "" {
+		return nil, fmt.Errorf("%s is alone in the bottom row: it fills its width, there is no line to move. Set the row's height (axis height) instead", title)
+	}
+	left := got
+	if c.Dock == core.DockBottomRight {
+		left = 100 - got
+	}
+	if err := a.Dispatch(now, core.SetBottomRowSplit{Share: left * core.MaxBottomRowShare / 100}); err != nil {
+		return nil, err
+	}
+	return fmt.Sprintf("%s now has %d%% of the bottom row's width, %s beside it.%s It shows less where the row has no room for it.", title, got, c.Other, cut), nil
+}
+
+func (a *App) resizePane(now time.Time, t core.Tab, args arrangeArgs) (any, error) {
+	if len(t.Panes) < 2 {
+		return nil, fmt.Errorf("“%s” has one pane: split it first, or name a tool window", t.Title)
+	}
+	if t.Zoomed {
+		return nil, fmt.Errorf("“%s” is zoomed to one pane: zoom it back first, then resize", t.Title)
+	}
+	horizontal := args.Axis != "height"
+	if args.Axis != "width" && args.Axis != "height" {
+		return nil, errors.New("axis is width (the line between panes side by side) or height (the line between panes one above the other)")
+	}
+	if args.Share <= 0 {
+		return nil, errors.New("share is the front pane's share of the split in percent, 1 to 99")
+	}
+	pane := t.Active()
+	layout := t.LayoutOrDefault()
+	path, kid, ok := core.PaneSplit(layout, pane.ID, horizontal)
+	if !ok {
+		return nil, fmt.Errorf("“%s” has no line along its %s: its panes are not split that way", t.Title, args.Axis)
+	}
+	ratio := core.ClampSplitRatio(core.SplitRatioFor(float64(args.Share)/100, kid))
+	if err := a.Dispatch(now, core.ResizeSplit{TabID: t.ID, Path: path, Ratio: ratio}); err != nil {
+		return nil, err
+	}
+	got := int(math.Round(core.PaneShare(ratio, kid) * 100))
+	least := int(math.Round(core.MinSplitRatio * 100))
+	most := int(math.Round(core.MaxSplitRatio * 100))
+	bound := fmt.Sprintf("a drag keeps a pane between %d%% and %d%%", least, most)
+	return fmt.Sprintf("“%s”'s front pane now has %d%% of the %s.%s It shows less where the panes have no room for it.", t.Title, got, args.Axis, cutNote(args.Share, got, "%", bound)), nil
+}
+
+func (a *App) shellTabWhere(sp core.Space, wt core.Worktree, inSandbox bool) (string, error) {
+	if wt.RemEnv != "" {
+		h, ok := a.State.RemEnv(wt.RemEnv)
+		if !ok {
+			return "", fmt.Errorf("%s's remote environment is gone", wt.DisplayName())
+		}
+		if inSandbox {
+			return "a shell in a container like its agents' on " + h.Name, nil
+		}
+		who := ""
+		if h.Facts.Account != "" {
+			who = ", as " + h.Facts.Account
+		}
+		return "a shell on " + h.Name + who + ", outside every container", nil
+	}
+	if inSandbox {
+		if !sp.Sandbox.On() {
+			return "", fmt.Errorf("%s has no sandbox to open a shell in", sp.Name)
+		}
+		return "a shell in " + sp.Name + "'s sandbox, with the agent's mounts, network and secrets", nil
+	}
+	return "a shell on your Mac, as you, outside every sandbox", nil
 }

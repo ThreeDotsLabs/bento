@@ -27,6 +27,13 @@ func rerunShown(pane core.Pane, t uiview.Terminal) bool {
 	return !exited
 }
 
+func RerunHead(r core.Rerun) string {
+	if r.Before == "" {
+		return "This was running here before bento restarted"
+	}
+	return "This was running here before " + r.Before
+}
+
 func filtersOf(in []key.Filter) []event.Filter {
 	out := make([]event.Filter, len(in))
 	for i, f := range in {
@@ -40,8 +47,11 @@ func rerunDir(u *WindowView, pane core.Pane) string {
 	if dir == "" {
 		if _, wt, _, ok := u.State().Pane(pane.ID); ok {
 			dir = wt.Path
+		} else if u.State().InTerminalWindow(pane.ID) {
+			dir = u.Home()
 		}
 	}
+	dir = core.PlacePath(dir)
 	if home := u.Home(); home != "" {
 		if rel, err := filepath.Rel(home, dir); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
 			return filepath.Join("~", rel)

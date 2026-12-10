@@ -5,15 +5,23 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/ThreeDotsLabs/bento/internal/sandbox/tools"
 )
 
 func (c Catalog) Find(ctx context.Context, name string) (Result, bool) {
+	if r, ok := npmResult(name); ok {
+		return r, true
+	}
 	q := strings.ToLower(strings.TrimSpace(name))
 	if q == "" {
 		return Result{}, false
 	}
-	if g := c.searchPicks(q); len(g.Results) > 0 && g.Results[0].Name == q {
+	if g := c.searchPicks(q); len(g.Results) > 0 && (g.Results[0].Name == q || g.Results[0].Title == q && g.Results[0].Greyed == "") {
 		return g.Results[0], true
+	}
+	if r, ok := c.findGo(ctx, name, q); ok {
+		return r, true
 	}
 	var reg []Result
 	for _, t := range c.Registry {
@@ -121,4 +129,19 @@ func (c Catalog) Names() []Name {
 	}
 	slices.SortFunc(out, func(a, b Name) int { return strings.Compare(a.Command, b.Command) })
 	return out
+}
+
+func (c Catalog) findGo(ctx context.Context, name, q string) (Result, bool) {
+	if strings.Contains(q, "/") {
+		if r, ok := c.goPath(ctx, name); ok && r.Greyed == "" {
+			return r, true
+		}
+		return Result{}, false
+	}
+	for _, cmd := range tools.GoCommands {
+		if cmd.Name == q {
+			return goResult("go:"+cmd.Package, cmd.About), true
+		}
+	}
+	return Result{}, false
 }

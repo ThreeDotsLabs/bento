@@ -160,6 +160,29 @@ package pasteboard
 //		return strdup([[paths componentsJoinedByString:@"\n"] UTF8String]);
 //	}
 //}
+//static long bentoPasteboardSetFiles(const char *paths, const char *text) {
+//	@autoreleasepool {
+//		NSPasteboard *pb = [NSPasteboard generalPasteboard];
+//		[pb clearContents];
+//		NSMutableArray<NSPasteboardItem *> *items = [NSMutableArray array];
+//		for (NSString *p in [[NSString stringWithUTF8String:paths] componentsSeparatedByString:@"\n"]) {
+//			if (p.length == 0) {
+//				continue;
+//			}
+//			NSPasteboardItem *it = [[NSPasteboardItem alloc] init];
+//			[it setString:[[NSURL fileURLWithPath:p] absoluteString] forType:NSPasteboardTypeFileURL];
+//			if (items.count == 0) {
+//				[it setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString];
+//			}
+//			[items addObject:it];
+//		}
+//		[pb writeObjects:items];
+//		return (long)pb.changeCount;
+//	}
+//}
+//static long bentoPasteboardChangeCount(void) {
+//	return (long)[NSPasteboard generalPasteboard].changeCount;
+//}
 //static void bentoPasteboardSetText(const char *text) {
 //	@autoreleasepool {
 //		NSPasteboard *pb = [NSPasteboard generalPasteboard];
@@ -260,6 +283,15 @@ func (Mac) Files() []string {
 	defer C.free(unsafe.Pointer(p))
 	return strings.Split(C.GoString(p), "\n")
 }
+
+func (Mac) SetFiles(paths []string, text string) int {
+	cp, ct := C.CString(strings.Join(paths, "\n")), C.CString(text)
+	defer C.free(unsafe.Pointer(cp))
+	defer C.free(unsafe.Pointer(ct))
+	return int(C.bentoPasteboardSetFiles(cp, ct))
+}
+
+func (Mac) ChangeCount() int { return int(C.bentoPasteboardChangeCount()) }
 
 func (Mac) SetText(text string) {
 	cs := C.CString(text)

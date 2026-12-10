@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -47,7 +46,12 @@ type typedReply struct {
 func (a *App) answerTyped(ctx context.Context, pane core.ID, req agent.TypedRequest) (agent.TypedLaunch, error) {
 	reply := make(chan typedReply, 1)
 	a.post(func() {
-		a.typedStart(ctx, pane, req, func(l agent.TypedLaunch, err error) { reply <- typedReply{l, err} })
+		a.typedStart(ctx, pane, req, func(l agent.TypedLaunch, err error) {
+			if err == nil && !l.Plain {
+				a.post(func() { _ = a.Dispatch(a.now(), core.SetPaneStartedUnder{PaneID: pane, Typed: true}) })
+			}
+			reply <- typedReply{l, err}
+		})
 	})
 	select {
 	case r := <-reply:
@@ -77,10 +81,14 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 	case string(core.AgentOpencode):
 		kind = core.AgentOpencode
 	}
-	sb := core.Sandbox{}
-	if p.InSandbox {
-		sb = a.paneSandbox(sp, p)
+	there := a.typedPlaceOf(pane)
+	if there != nil {
+		if why := there.refuses(kind); why != "" {
+			done(agent.TypedLaunch{Plain: true, Note: why}, nil)
+			return
+		}
 	}
+	sb := a.typedSandbox(sp, p)
 	dir := req.Dir
 	var oc agent.TypedOpencode
 	if kind == core.AgentOpencode {
@@ -88,7 +96,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		oc, session = agent.ParseTypedOpencode(req.Args)
 		switch {
 		case sb.On():
-			done(agent.TypedLaunch{Plain: true, Note: typedOpencodeInSandbox(sb.Type)}, nil)
+			done(agent.TypedLaunch{Plain: true, Note: typedOpencodeInSandbox(a.State.KeyOf(core.KeyNewTab), sb.Type)}, nil)
 			return
 		case !session || a.StartController == nil:
 			done(asTyped, nil)
@@ -101,7 +109,7 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		}
 	}
 	cfg, _ := a.agentConfig(sp)
-	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, PluginDir: a.pluginDir(), NoTrack: a.State.Settings.AskNotToTrack}
+	l := agent.Launch{Files: a.Files, AgentKind: kind, Command: kind.Name(), SessionID: core.NewSessionID(), PaneID: pane, Dir: dir, UserSettings: a.UserSettings, Shell: a.Shell, NoTrack: a.State.Settings.AskNotToTrack}
 	if !typedFlag(req.Args, "--effort") && p.AgentPick == "" && cfg.Effort != "" && a.State.AgentTypeOf(cfg.Command) == kind {
 		l.Effort, l.EffortFrom = cfg.Effort, core.EffortFromSpace
 	}
@@ -116,22 +124,35 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 			l.Effort = ""
 		}
 	}
+	if there != nil {
+		there.start(pane, sp, kind, l, req, done)
+		return
+	}
 	if sb.Type.Containers() {
 		a.typedInContainer(pane, sp, wt, sb, kind, l, userArgs, done)
 		return
 	}
-	if sb.On() {
-		l.PluginDir = ""
-		if plugin := a.macSandboxPlugin(sp.ID); a.dirExists(plugin) {
-			l.PluginDir = plugin
+	home := ""
+	if acc, ok := a.startsOn(pane, kind, false); ok && kind == core.AgentClaude {
+		h, ready, err := a.planHome(pane, acc, kind, func() { a.typedStart(ctx, pane, req, done) })
+		if !ready {
+			return
 		}
+		if err != nil {
+			done(agent.TypedLaunch{}, err)
+			return
+		}
+		home = h
 	}
-	l.Key, _ = a.handOverKey(pane, kind, sp, !sb.On(), false)
+	l.Key, _ = a.registerStart(pane, sp, startRegs{kind: kind, sb: sb, typed: true})
+	if home != "" {
+		l.Key.Env = append(l.Key.Env, "CLAUDE_CONFIG_DIR="+home)
+	}
 	tools := a.typedTools(sb)
-	tok := a.hooks.Grant(pane, tools)
-	l.HookURL = tok.HookURL(a.hooks.Base())
-	if tools {
-		l.ToolsURL = tok.ToolsURL(a.hooks.Base())
+	tok, base := a.typedTokens(p, tools)
+	l.HookURL = tok.HookURL(base)
+	if tools && tok.Tools != "" {
+		l.ToolsURL = tok.ToolsURL(base)
 		l.MCPConfig = concierge.Config(l.ToolsURL)
 	}
 	if a.State.Settings.Channels {
@@ -139,7 +160,6 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 	}
 	l.ManagedMCP = a.managedMCPOn()
 	a.startMCP(&l, pane, sp, wt, kind, dir)
-	a.setToolScope(pane, a.typedScope(sp, sb))
 	if kind == core.AgentOpencode {
 		a.typedOpencode(ctx, pane, l, oc, done)
 		return
@@ -156,11 +176,26 @@ func (a *App) typedStart(ctx context.Context, pane core.ID, req agent.TypedReque
 		if len(req.Args) > 0 {
 			l.Command = agent.ClaudeCommandLine(req.Args)
 		}
-		t := l.Typed(nil)
-		if why := l.OwnSettingsProblem(); why != "" {
-			t.Note = why + ": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status"
+		answer := func(l agent.Launch) {
+			t := l.Typed(nil)
+			if why := l.OwnSettingsProblem(); why != "" {
+				t.Note = why + ": Claude Code reads one --settings, so bento's hooks aren't added and this tab won't show claude's status"
+			}
+			done(t, nil)
 		}
-		done(t, nil)
+		if sb.On() && sb.Type == core.SandboxMac {
+			macHome, _ := a.Files.UserHomeDir()
+			claudeHome, _ := a.macClaudeHome()
+			a.background(func() {
+				line, _ := a.macSandboxLine(sp.Name, sb, macHome, claudeHome)
+				a.post(func() {
+					l.MacSandbox = &line
+					answer(l)
+				})
+			})
+			return
+		}
+		answer(l)
 		return
 	}
 	done(l.Typed(userArgs), nil)
@@ -204,10 +239,10 @@ func (a *App) typedCodex(pane core.ID, l agent.Launch, done func(agent.TypedLaun
 		})
 		a.post(func() {
 			if err != nil {
-				done(agent.TypedLaunch{}, fmt.Errorf("codex's session didn't start: %w", err))
+				done(agent.TypedLaunch{}, controlledStartWords("Codex", err))
 				return
 			}
-			s := a.sessions[pane]
+			s := a.sessions.get(pane)
 			if s == nil {
 				a.background(func() { _ = backend.Close() })
 				done(asTyped, nil)
@@ -229,7 +264,7 @@ func (a *App) typedEnded(pane core.ID) {
 		return
 	}
 	a.hooks.Grant(pane, false)
-	s := a.sessions[pane]
+	s := a.sessions.get(pane)
 	if s == nil {
 		return
 	}
@@ -255,6 +290,13 @@ func (a *App) typedTools(sb core.Sandbox) bool {
 	return a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != "" && (!sb.On() || sb.Tools != core.ToolsOff)
 }
 
+func (a *App) typedSandbox(sp core.Space, p core.Pane) core.Sandbox {
+	if !p.InSandbox {
+		return core.Sandbox{}
+	}
+	return a.paneSandbox(sp, p)
+}
+
 func (a *App) typedScope(sp core.Space, sb core.Sandbox) toolScope {
 	if !sb.On() {
 		return allSpaces
@@ -264,11 +306,15 @@ func (a *App) typedScope(sp core.Space, sb core.Sandbox) toolScope {
 
 func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb core.Sandbox, kind core.AgentKind, l agent.Launch, userArgs []string, done func(agent.TypedLaunch, error)) {
 	host, _ := a.bentoInContainer(sb)
-	base := "http://" + host + ":" + strconv.Itoa(a.hooks.Port())
-	tok := a.hooks.Grant(pane, a.typedTools(sb))
-	toolsURL := tok.ToolsURL(base)
-	key, _ := a.handOverKey(pane, kind, sp, false, false)
-	a.setToolScope(pane, a.scopeFor(sp, sb))
+	_, _, p, _ := a.State.Pane(pane)
+	tools := a.typedTools(sb)
+	tok, mac := a.typedTokens(p, tools)
+	base := "http://" + host + ":" + strconv.Itoa(keptPort(mac))
+	toolsURL := ""
+	if tools && tok.Tools != "" {
+		toolsURL = tok.ToolsURL(base)
+	}
+	key, _ := a.registerStart(pane, sp, startRegs{kind: kind, sb: sb, typed: true})
 	t := agent.TypedLaunch{Env: append([]string{"BENTO_PANE_ID=" + string(pane), "BENTO_AGENT=" + kind.Name(), "BENTO_HOOKS=http"}, core.NoTrackEnv(l.NoTrack)...)}
 	if kind == core.AgentCodex {
 		t.Argv = append(append([]string{"codex"}, userArgs...), agent.SandboxCodexFlags(key, tok.HookURL(base), toolsURL, nil, l.Effort, l.Model, l.NoTrack)...)
@@ -280,11 +326,29 @@ func (a *App) typedInContainer(pane core.ID, sp core.Space, wt core.Worktree, sb
 		t.Argv = append(t.Argv, "--session-id", l.SessionID)
 		t.Env = append(t.Env, "BENTO_SESSION_ID="+l.SessionID)
 	}
-	flags := sandboxAgentFlags(key.Ask, nil, nil, "", false, toolsURL, nil, l.Effort, l.Model)
-	flags = append(flags, agent.PluginArgs(agent.SandboxPluginDir)...)
+	repo := a.spaceRepoAnswers(a.mcpStartFor(pane, sp, wt, kind, wt.Path, true, true))
 	if key.Proxy && !key.Ask {
 		t.Note = strings.TrimPrefix(t.Note+"; ", "; ") + "the space's account reaches agent tabs in this sandbox, not a claude typed in its shell: this one uses the sandbox's own sign-in"
 	}
-	t.Argv = append(append(t.Argv, flags...), userArgs...)
-	done(t, nil)
+	macHome, _ := a.Files.UserHomeDir()
+	claudeHome, _ := a.macClaudeHome()
+	a.background(func() {
+		line := a.sandboxStatusLine(sp.Name, sb, macHome, claudeHome)
+		a.post(func() {
+			flags := sandboxAgentFlags(key.Ask, nil, nil, repo, "", false, toolsURL, nil, l.Effort, l.Model, line)
+			t.Argv = append(append(t.Argv, flags...), userArgs...)
+			done(t, nil)
+		})
+	})
+}
+
+func (a *App) typedTokens(p core.Pane, tools bool) (agent.Tokens, string) {
+	if p.HelperTerm != "" {
+		if base := a.helperBase(); base != "" {
+			if tok, ok := a.hooks.TokensOf(p.ID); ok {
+				return tok, base
+			}
+		}
+	}
+	return a.hooks.Grant(p.ID, tools), a.hooks.Base()
 }

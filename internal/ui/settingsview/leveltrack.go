@@ -10,6 +10,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
 	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
@@ -27,73 +28,120 @@ var levelTrackLook = func() uiview.SegLook {
 
 const levelSegsMax = 8
 
-func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, state string, tip func(int) string) layout.Dimensions {
+const levelPadMin unit.Dp = 5
+
+func (u *SettingsView) LevelTrack(gtx layout.Context, segs []widget.Clickable, tips []kit.Tooltip, ids, words []string, on int, arrows kit.Arrows, state string, tip func(int) string) layout.Dimensions {
 	look := levelTrackLook
 	segH := u.SegHeight(gtx, look)
 	gtx.Constraints.Min = image.Point{}
 	n := min(len(segs), levelSegsMax)
+	var members [levelSegsMax]*widget.Clickable
+	for i := range n {
+		members[i] = &segs[i]
+	}
+	u.Choices(gtx, members[:n], on, arrows)
 	inset := gtx.Dp(look.Inset)
 	var calls [levelSegsMax]op.CallOp
 	var at [levelSegsMax]int
 	x := inset
-	for i := range n {
-		m := op.Record(gtx.Ops)
-		g := gtx
-		g.Constraints.Max.X = math.MaxInt32 / 2
-		var d layout.Dimensions
-		if tip != nil && i < len(tips) {
-			d = u.levelSegmentTipped(g, look, segH, &segs[i], &tips[i], ids[i], words[i], i == on, tip, i)
-		} else {
-			d = u.levelSegment(g, look, segH, &segs[i], ids[i], words[i], i == on)
+	lay := func() {
+		x = inset
+		for i := range n {
+			m := op.Record(gtx.Ops)
+			g := gtx
+			g.Constraints.Max.X = math.MaxInt32 / 2
+			var d layout.Dimensions
+			if tip != nil && i < len(tips) {
+				d = u.levelSegmentTipped(g, look, segH, &segs[i], &tips[i], ids[i], words[i], i == on, tip, i)
+			} else {
+				d = u.levelSegment(g, look, segH, &segs[i], ids[i], words[i], i == on)
+			}
+			calls[i], at[i] = m.Stop(), x
+			x += d.Size.X
 		}
-		calls[i], at[i] = m.Stop(), x
-		x += d.Size.X
+	}
+	lay()
+	if over := x + inset - gtx.Constraints.Max.X; over > 0 && n > 0 && look.PadX > levelPadMin {
+		pad := (2*n*gtx.Dp(look.PadX) - over) / (2 * n)
+		look.PadX = max(levelPadMin, unit.Dp(float32(pad)/gtx.Metric.PxPerDp))
+		lay()
 	}
 	size := image.Pt(x+inset, segH+2*inset)
 	if state != "" {
 		defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
 		semantic.LabelOp(state).Add(gtx.Ops)
 	}
-	r := gtx.Dp(look.TrackR)
-	kit.FillRoundRect(gtx, size, SegTrack(), r)
-	u.StrokeRoundRect(gtx, size, theme.Border, r)
+	kit.WellFace(gtx, size)
 	for i := range n {
 		st := op.Offset(image.Pt(at[i], inset)).Push(gtx.Ops)
 		calls[i].Add(gtx.Ops)
 		st.Pop()
+		if arrows == kit.ArrowMoves && kit.Moved(gtx, &segs[i], i == on) {
+			hint := keymap.Spell("Space to set ") + words[i]
+			if tip != nil {
+				hint += " · " + tip(i)
+			}
+			u.MoveHint(gtx, size, image.Pt(at[i], inset), "move-hint:"+ids[i], hint)
+		}
 	}
 	return layout.Dimensions{Size: size, Baseline: inset}
 }
 
 func (u *SettingsView) levelSegmentTipped(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, t *kit.Tooltip, id, word string, lit bool, tip func(int) string, i int) layout.Dimensions {
-	dims := u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
-		return u.levelSegment(gtx, look, height, c, id, word, lit)
+	dims := u.RingedInside(gtx, c, gtx.Dp(look.SegR), func(gtx layout.Context) layout.Dimensions {
+		return u.HoverArea(gtx, t, func(gtx layout.Context) layout.Dimensions {
+			return u.levelSegmentFace(gtx, look, height, c, id, word, lit)
+		})
 	})
 	if t.Showing(gtx.Now) {
-		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipAbove, 320, u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip(i)).Layout)
+		words := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, tip(i))
+		words.MaxLines = 0
+		u.TooltipBox(gtx, "tooltip:"+id, dims.Size, kit.TipAbove, 320, words.Layout)
 	}
 	return dims
 }
 
 func (u *SettingsView) levelSegment(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word string, lit bool) layout.Dimensions {
-	return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
-		semantic.SelectedOp(lit).Add(gtx.Ops)
-		return layout.Background{}.Layout(gtx,
-			func(gtx layout.Context) layout.Dimensions {
-				return u.SegFace(gtx, look, lit, u.Held(c, id), c.Hovered())
-			},
-			func(gtx layout.Context) layout.Dimensions {
-				ink, font := theme.TextDim, theme.FontUIMedium
-				if lit {
-					ink, font = theme.Text, theme.FontUIBold
-				}
-				return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					gtx.Constraints.Min = image.Pt(0, height)
-					return layout.Center.Layout(gtx, u.Label(font, look.Text, ink, word).Layout)
+	return u.RingedInside(gtx, c, gtx.Dp(look.SegR), func(gtx layout.Context) layout.Dimensions {
+		return u.levelSegmentFace(gtx, look, height, c, id, word, lit)
+	})
+}
+
+func (u *SettingsView) levelSegmentGreyed(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word, why string, lit bool) layout.Dimensions {
+	return u.RingedInside(gtx, c, gtx.Dp(look.SegR), func(gtx layout.Context) layout.Dimensions {
+		return u.TipWith(gtx, id, why, "", kit.TipAbove, func(gtx layout.Context) layout.Dimensions {
+			return u.GreyedMember(gtx, c, func(gtx layout.Context) layout.Dimensions {
+				return kit.LabelBox(gtx, id, func(gtx layout.Context) layout.Dimensions {
+					return u.levelSegmentInside(gtx, look, height, c, id, word, lit)
 				})
-			},
-		)
+			})
+		})
+	})
+}
+
+func (u *SettingsView) levelSegmentFace(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word string, lit bool) layout.Dimensions {
+	return c.Layout(gtx, kit.LabelledBox(id, func(gtx layout.Context) layout.Dimensions {
+		return u.levelSegmentInside(gtx, look, height, c, id, word, lit)
 	}))
+}
+
+func (u *SettingsView) levelSegmentInside(gtx layout.Context, look uiview.SegLook, height int, c *widget.Clickable, id, word string, lit bool) layout.Dimensions {
+	semantic.SelectedOp(lit).Add(gtx.Ops)
+	return layout.Background{}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return u.SegFace(gtx, look, lit, u.Held(c, id), c.Hovered())
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			ink, font := theme.TextDim, theme.FontUIMedium
+			if lit {
+				ink, font = theme.Text, theme.FontUIBold
+			}
+			return layout.Inset{Left: look.PadX, Right: look.PadX}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Pt(0, height)
+				return layout.Center.Layout(gtx, u.Label(font, look.Text, ink, word).Layout)
+			})
+		},
+	)
 }
 
 type LevelRow struct {
@@ -219,3 +267,5 @@ func (u *SettingsView) levelLegend(gtx layout.Context, id string, parts [][2]str
 	call.Add(gtx.Ops)
 	return layout.Dimensions{Size: size}
 }
+
+func noGitWhy(space string) string { return space + " isn't a git repository: nothing is shared" }

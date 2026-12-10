@@ -30,6 +30,7 @@ type Search struct {
 type Host interface {
 	AccountGroups() []core.AgentKind
 	ActionOn(act keymap.Action) bool
+	ActionWhy(act keymap.Action) string
 	AgentActions() []SearchItem
 	AgentTitle(ag *core.Agent) string
 	Beta(f core.BetaFeature) bool
@@ -73,4 +74,12 @@ type Host interface {
 	Uncommitted(wt core.ID) int
 	UsageAccountRows() []usage.AccountRow
 	UsageAgent() (core.Agent, bool)
+	MovePlaceRows(pane core.ID) []MovePlace
+}
+
+type MovePlace struct {
+	RemEnv core.ID
+	Place  string
+	Open   func()
+	Start  bool
 }

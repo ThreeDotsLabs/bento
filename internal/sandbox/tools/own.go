@@ -10,6 +10,12 @@ import (
 )
 
 func ToolOf(name string, e Entry) (Tool, bool) {
+	if FromNpm(name, e) {
+		return NpmTool(name, e), true
+	}
+	if IsGo(name) && e.Own == nil {
+		return GoTool(name, e, ""), true
+	}
 	if e.Own == nil {
 		if t, ok := Find(name); ok || !FromRegistry(name, e) {
 			return t, ok
@@ -29,7 +35,7 @@ func RegistryTool(name string) Tool {
 }
 
 func FromRegistry(name string, e Entry) bool {
-	if e.Own != nil || e.Backend == "" {
+	if e.Own != nil || e.Backend == "" || IsNpm(name) {
 		return false
 	}
 	_, pick := Find(name)

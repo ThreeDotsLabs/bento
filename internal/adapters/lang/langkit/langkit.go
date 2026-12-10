@@ -15,6 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 	"github.com/ThreeDotsLabs/bento/internal/lang/server"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 const ProbeTimeout = 15 * time.Second
@@ -130,6 +131,8 @@ func Command(bin server.Binary, rootDir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+const MaxOutput = 16 << 10
+
 func RunStreaming(cmd *exec.Cmd, progress func(string)) (string, error) {
 	if progress == nil {
 		progress = func(string) {}
@@ -141,7 +144,7 @@ func RunStreaming(cmd *exec.Cmd, progress func(string)) (string, error) {
 	}
 	var (
 		mu   sync.Mutex
-		tail []string
+		kept []byte
 		done = make(chan struct{})
 	)
 	crash.Go("langkit: reading an install's output", func() {
@@ -150,9 +153,9 @@ func RunStreaming(cmd *exec.Cmd, progress func(string)) (string, error) {
 		for sc.Scan() {
 			line := sc.Text()
 			mu.Lock()
-			tail = append(tail, line)
-			if len(tail) > 20 {
-				tail = tail[1:]
+			kept = append(append(kept, line...), '\n')
+			if over := len(kept) - MaxOutput; over > 0 {
+				kept = append(kept[:0], kept[over:]...)
 			}
 			mu.Unlock()
 			progress(line)
@@ -164,8 +167,27 @@ func RunStreaming(cmd *exec.Cmd, progress func(string)) (string, error) {
 	<-done
 	mu.Lock()
 	defer mu.Unlock()
-	return strings.Join(tail, "\n"), err
+	return string(kept), err
 }
+
+type InstallFailed struct {
+	Program string
+	Err     error
+	Output  string
+}
+
+func (e *InstallFailed) Error() string {
+	if why := said.Why(e.Output); why != "" {
+		return e.Program + " said: " + why
+	}
+	w := said.Of(e.Err)
+	if rest, ok := strings.CutPrefix(w, "it "); ok {
+		return e.Program + " " + rest + " and said nothing."
+	}
+	return e.Program + " said nothing (" + w + ")."
+}
+
+func (e *InstallFailed) Unwrap() error { return e.Err }
 
 type Platform string
 

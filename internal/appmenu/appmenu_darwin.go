@@ -8,24 +8,36 @@ package appmenu
 //#include <stdlib.h>
 //extern void bentoMenuRestart(void);
 //extern void bentoMenuQuit(void);
+//extern void bentoMenuQuitAndEnd(void);
 //extern void bentoMenuRebuild(int);
 //extern void bentoMenuAppearance(int);
 //extern void bentoMenuUndo(void);
-//extern void bentoMenuSettings(void);
+//extern void bentoMenuSettings(int);
 //extern void bentoMenuNewSpace(void);
 //extern void bentoMenuWatchDemo(void);
 //extern void bentoMenuSetUp(void);
+//extern void bentoMenuKeys(void);
+//extern void bentoMenuFeedback(void);
+//extern void bentoMenuStar(void);
+//extern void bentoMenuSecure(int);
 //static const NSInteger bentoQuitTag = 0x68717574;
+//static const NSInteger bentoQuitAndEndTag = 0x68716165;
 //static const NSInteger bentoRestartTag = 0x68727374;
 //static const NSInteger bentoRebuildTag = 0x68626c64;
 //static const NSInteger bentoAppearanceTag = 0x68617070;
 //static const NSInteger bentoEditTag = 0x68656474;
 //static const NSInteger bentoSettingsTag = 0x68737467;
 //static const NSInteger bentoNewSpaceTag = 0x686e7370;
+//static const NSInteger bentoSecureEntryTag = 0x68736b65;
+//static const NSInteger bentoTurnOffSecureTag = 0x68736f66;
+//static int bentoSecureTicked = 0;
+//static int bentoSecureHeld = 0;
+//static NSString *bentoSecureWhy = @"";
 //static const NSInteger bentoHelpTag = 0x68686c70;
 //@interface BentoMenuTarget : NSObject
 //- (void)restart:(id)sender;
 //- (void)quit:(id)sender;
+//- (void)quitAndEnd:(id)sender;
 //- (void)rebuild:(id)sender;
 //- (void)appearance:(id)sender;
 //- (void)undoOverview:(id)sender;
@@ -33,6 +45,10 @@ package appmenu
 //- (void)newSpace:(id)sender;
 //- (void)watchDemo:(id)sender;
 //- (void)setUp:(id)sender;
+//- (void)keys:(id)sender;
+//- (void)feedback:(id)sender;
+//- (void)star:(id)sender;
+//- (void)secure:(id)sender;
 //@end
 //@implementation BentoMenuTarget
 //- (void)restart:(id)sender {
@@ -40,6 +56,9 @@ package appmenu
 //}
 //- (void)quit:(id)sender {
 //	bentoMenuQuit();
+//}
+//- (void)quitAndEnd:(id)sender {
+//	bentoMenuQuitAndEnd();
 //}
 //- (void)rebuild:(id)sender {
 //	bentoMenuRebuild([((NSMenuItem *)sender).representedObject intValue]);
@@ -51,7 +70,7 @@ package appmenu
 //	bentoMenuUndo();
 //}
 //- (void)settings:(id)sender {
-//	bentoMenuSettings();
+//	bentoMenuSettings([NSApp currentEvent].type == NSEventTypeKeyDown ? 1 : 0);
 //}
 //- (void)newSpace:(id)sender {
 //	bentoMenuNewSpace();
@@ -61,6 +80,27 @@ package appmenu
 //}
 //- (void)setUp:(id)sender {
 //	bentoMenuSetUp();
+//}
+//- (void)keys:(id)sender {
+//	bentoMenuKeys();
+//}
+//- (void)feedback:(id)sender {
+//	bentoMenuFeedback();
+//}
+//- (void)star:(id)sender {
+//	bentoMenuStar();
+//}
+//- (void)secure:(id)sender {
+//	bentoMenuSecure(((NSMenuItem *)sender).tag == bentoTurnOffSecureTag ? 1 : 0);
+//}
+//- (BOOL)validateMenuItem:(NSMenuItem *)item {
+//	if (item.tag == bentoSecureEntryTag) {
+//		return bentoSecureWhy.length == 0;
+//	}
+//	if (item.tag == bentoTurnOffSecureTag) {
+//		return bentoSecureHeld != 0;
+//	}
+//	return YES;
 //}
 //@end
 //static BentoMenuTarget *bentoTarget;
@@ -88,6 +128,27 @@ package appmenu
 //		item.target = bentoTarget;
 //		item.action = @selector(quit:);
 //		item.tag = bentoQuitTag;
+//	});
+//}
+//static void bentoAddQuitAndEnd(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenu *menu = [[NSApp mainMenu] itemAtIndex:0].submenu;
+//		if (menu == nil || [menu itemWithTag:bentoQuitAndEndTag] != nil) {
+//			return;
+//		}
+//		NSInteger at = bentoQuitIndex(menu);
+//		if (at < 0) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:name action:@selector(quitAndEnd:) keyEquivalent:@"q"];
+//		item.keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+//		item.target = bentoTarget;
+//		item.tag = bentoQuitAndEndTag;
+//		[menu insertItem:item atIndex:at + 1];
 //	});
 //}
 //static void bentoAddRestart(const char *title) {
@@ -217,6 +278,50 @@ package appmenu
 //		[menu insertItem:item atIndex:at < 0 ? 0 : at + 1];
 //	});
 //}
+//static void bentoApplySecure(NSMenu *menu) {
+//	NSMenuItem *entry = [menu itemWithTag:bentoSecureEntryTag];
+//	NSMenuItem *off = [menu itemWithTag:bentoTurnOffSecureTag];
+//	entry.state = bentoSecureTicked ? NSControlStateValueOn : NSControlStateValueOff;
+//	entry.toolTip = bentoSecureWhy.length == 0 ? nil : bentoSecureWhy;
+//	(void)off;
+//}
+//static void bentoAddSecure(const char *entryTitle, const char *offTitle) {
+//	NSString *e = [NSString stringWithUTF8String:entryTitle];
+//	NSString *o = [NSString stringWithUTF8String:offTitle];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenu *menu = [[NSApp mainMenu] itemAtIndex:0].submenu;
+//		if (menu == nil || [menu itemWithTag:bentoSecureEntryTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSInteger at = [menu indexOfItemWithTag:bentoNewSpaceTag];
+//		if (at < 0) {
+//			at = [menu indexOfItemWithTag:bentoSettingsTag];
+//		}
+//		at = at < 0 ? 0 : at + 1;
+//		NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:e action:@selector(secure:) keyEquivalent:@""];
+//		entry.target = bentoTarget;
+//		entry.tag = bentoSecureEntryTag;
+//		NSMenuItem *off = [[NSMenuItem alloc] initWithTitle:o action:@selector(secure:) keyEquivalent:@""];
+//		off.target = bentoTarget;
+//		off.tag = bentoTurnOffSecureTag;
+//		[menu insertItem:[NSMenuItem separatorItem] atIndex:at];
+//		[menu insertItem:entry atIndex:at + 1];
+//		[menu insertItem:off atIndex:at + 2];
+//		bentoApplySecure(menu);
+//	});
+//}
+//static void bentoSetSecure(int ticked, int held, const char *why) {
+//	NSString *w = [NSString stringWithUTF8String:why];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		bentoSecureTicked = ticked;
+//		bentoSecureHeld = held;
+//		bentoSecureWhy = w;
+//		bentoApplySecure([[NSApp mainMenu] itemAtIndex:0].submenu);
+//	});
+//}
 //static void bentoAddUndo(void) {
 //	dispatch_async(dispatch_get_main_queue(), ^{
 //		NSMenu *bar = [NSApp mainMenu];
@@ -281,6 +386,73 @@ package appmenu
 //		[top.submenu insertItem:it atIndex:0];
 //	});
 //}
+//static const NSInteger bentoKeysTag = 0x686b6579;
+//static void bentoAddKeys(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		if (top == nil || [top.submenu itemWithTag:bentoKeysTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(keys:) keyEquivalent:@""];
+//		it.target = bentoTarget;
+//		it.tag = bentoKeysTag;
+//		[top.submenu addItem:it];
+//	});
+//}
+//static const NSInteger bentoFeedbackTag = 0x6866626b;
+//static void bentoAddFeedback(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		if (top == nil || [top.submenu itemWithTag:bentoFeedbackTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(feedback:) keyEquivalent:@""];
+//		it.target = bentoTarget;
+//		it.tag = bentoFeedbackTag;
+//		NSInteger keys = [top.submenu indexOfItemWithTag:bentoKeysTag];
+//		if (keys >= 0) {
+//			[top.submenu insertItem:it atIndex:keys + 1];
+//		} else {
+//			[top.submenu addItem:it];
+//		}
+//	});
+//}
+//static void bentoSetFeedback(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		NSMenuItem *it = [top.submenu itemWithTag:bentoFeedbackTag];
+//		if (it != nil) {
+//			it.title = name;
+//		}
+//	});
+//}
+//static const NSInteger bentoStarTag = 0x68737472;
+//static void bentoAddStar(const char *title) {
+//	NSString *name = [NSString stringWithUTF8String:title];
+//	dispatch_async(dispatch_get_main_queue(), ^{
+//		NSMenuItem *top = [[NSApp mainMenu] itemWithTag:bentoHelpTag];
+//		if (top == nil || [top.submenu itemWithTag:bentoStarTag] != nil) {
+//			return;
+//		}
+//		if (bentoTarget == nil) {
+//			bentoTarget = [BentoMenuTarget new];
+//		}
+//		[top.submenu addItem:[NSMenuItem separatorItem]];
+//		NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:name action:@selector(star:) keyEquivalent:@""];
+//		it.target = bentoTarget;
+//		it.tag = bentoStarTag;
+//		[top.submenu addItem:it];
+//	});
+//}
 //static void bentoSetSetUp(const char *why) {
 //	NSString *w = [NSString stringWithUTF8String:why];
 //	dispatch_async(dispatch_get_main_queue(), ^{
@@ -317,6 +489,12 @@ func addRestart() {
 }
 
 func addQuit() { C.bentoAddQuit() }
+
+func addQuitAndEnd(title string) {
+	t := C.CString(title)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddQuitAndEnd(t)
+}
 
 func addRebuild(withBuild bool) {
 	w := C.int(0)
@@ -365,6 +543,30 @@ func addSetUp() {
 	C.bentoAddSetUp(t)
 }
 
+func addKeyboardShortcuts() {
+	t := C.CString(KeyboardShortcutsTitle)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddKeys(t)
+}
+
+func addShareFeedback() {
+	t := C.CString(ShareFeedbackTitle)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddFeedback(t)
+}
+
+func setShareFeedback(title string) {
+	t := C.CString(title)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoSetFeedback(t)
+}
+
+func addStar() {
+	t := C.CString(StarTitle)
+	defer C.free(unsafe.Pointer(t))
+	C.bentoAddStar(t)
+}
+
 func setSetUp(why string) {
 	w := C.CString(why)
 	defer C.free(unsafe.Pointer(w))
@@ -375,6 +577,20 @@ func setUndo(title string, shown, enabled bool) {
 	t := C.CString(title)
 	defer C.free(unsafe.Pointer(t))
 	C.bentoSetUndo(t, cbool(shown), cbool(enabled))
+}
+
+func addSecure() {
+	e := C.CString(SecureEntryTitle)
+	defer C.free(unsafe.Pointer(e))
+	o := C.CString(TurnOffSecureTitle)
+	defer C.free(unsafe.Pointer(o))
+	C.bentoAddSecure(e, o)
+}
+
+func setSecure(ticked, held bool, why string) {
+	w := C.CString(why)
+	defer C.free(unsafe.Pointer(w))
+	C.bentoSetSecure(cbool(ticked), cbool(held), w)
 }
 
 func cbool(b bool) C.int {

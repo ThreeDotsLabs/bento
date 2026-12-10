@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"math"
+	"strings"
+	"time"
 
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -19,6 +21,8 @@ const (
 	usageAccountWindow unit.Dp = 120
 	usageAccountShare  unit.Dp = 36
 	usageRadioColumn   unit.Dp = 24
+	usageMoveGap       unit.Dp = 4
+	usageMoveTextMin   unit.Dp = 180
 )
 
 type AccountRow struct {
@@ -30,11 +34,28 @@ type AccountRow struct {
 	noteInk          color.NRGBA
 	Off              bool
 	Restart          bool
+	was              bool
+	asks             bool
+	say, small       string
+	actions          []rowAction
+	signIn           core.SignInPlace
 	heading          string
 	provider         core.Provider
 	tag              string
 	noMeter          bool
 }
+
+type rowAction struct {
+	entry, label string
+	primary      bool
+}
+
+const (
+	askWait    = "ask-wait:"
+	askNow     = "ask-now:"
+	waitCancel = "wait-cancel:"
+	waitNow    = "wait-now:"
+)
 
 func (u *Usage) UsageAgent() (core.Agent, bool) {
 	if u.FocusArea() == uiview.AreaConcierge {
@@ -73,18 +94,34 @@ func (u *Usage) UsageAccountRows() []AccountRow {
 			r := AccountRow{Acc: a, Current: a.ID == ran.ID, Waiting: a.ID == pane.AccountNext}
 			switch {
 			case r.Current && pane.AccountNext != "":
-				r.Hint = "Stay here · cancels the move"
+				r.Hint, r.was = "Stay here · cancels the move", true
+				r.note, r.noteInk = "runs here until its turn ends", theme.TextDim
+				if pane.AccountNextSignIn {
+					r.note = "runs here until then"
+				}
 			case r.Current:
 				r.Off = true
+			case r.Waiting && pane.AccountNextSignIn:
+				r.say = ag.Name + " moves here once " + a.Name + " is signed in there"
+				r.actions = []rowAction{{entry: waitCancel + string(a.ID), label: "Cancel"}}
 			case r.Waiting:
-				r.note, r.noteInk = "after this turn", theme.TextDim
-				r.Hint, r.Restart = "Restart now · stops its turn", true
+				r.say, r.small = ag.Name+" moves here when its turn ends", "Move Now stops its turn; its conversation resumes."
+				r.actions = []rowAction{{entry: waitCancel + string(a.ID), label: "Cancel"}, {entry: waitNow + string(a.ID), label: "Move Now"}}
+			case u.notSignedInWhereItRuns(ag.PaneID, a) != "":
+				r.signIn = u.notSignedInWhereItRuns(ag.PaneID, a)
+				r.note, r.noteInk = "not signed in "+u.State().SignInPlaceWords(r.signIn), theme.Danger
+				r.Hint = "Sign In… · it moves after"
 			case u.State().MovesAtOnce(ag.PaneID, a):
 				r.Hint = "Move here · no restart"
-			case ag.InTurn():
-				r.Hint, r.Restart = "Restart here when its turn ends", true
+			case u.State().MoveWaitsForTurn(ag.PaneID, a, u.Now()):
+				r.asks, r.Restart, r.Hint = true, true, "Move here…"
+				if u.asking == (moveAsk{pane: ag.PaneID, account: a.ID}) {
+					r.Hint = ""
+					r.say, r.small = ag.Name+" is in a turn. Move it to "+a.Name+":", "Now stops its turn; its conversation resumes."
+					r.actions = []rowAction{{entry: askWait + string(a.ID), label: "When Its Turn Ends", primary: true}, {entry: askNow + string(a.ID), label: "Now"}}
+				}
 			default:
-				r.Hint, r.Restart = "Restart here · conversation resumes", true
+				r.Hint, r.Restart = "Move here · its conversation resumes", true
 			}
 			if !r.Current && !r.Waiting && u.accountSpent(a) {
 				r.note, r.noteInk = u.spentNote(a), theme.Danger
@@ -172,16 +209,25 @@ func (u *Usage) usageAccountEntries() []uiview.SwitcherEntry {
 		if !r.Off {
 			out = append(out, uiview.SwitcherEntry{Id: "acc:" + string(r.Acc.ID), Label: r.Acc.Name})
 		}
+		for _, a := range r.actions {
+			out = append(out, uiview.SwitcherEntry{Id: a.entry, Label: a.label})
+		}
 	}
 	out = append(out, usageTabEntries...)
+	for _, r := range u.UsageAccountRows() {
+		if r.Acc.Agent.Name() == core.AgentCodex.Name() {
+			out = append(out, codexRefresh)
+			break
+		}
+	}
 	return append(out,
-		uiview.SwitcherEntry{Id: "refresh", Label: "Refresh", Detail: "fetch now"},
 		uiview.SwitcherEntry{Id: "accounts", Label: "Accounts…", Detail: "Settings › Accounts"},
 		uiview.SwitcherEntry{Id: "alerts", Label: "Alerts and Budgets…", Detail: "Settings › Usage"},
 	)
 }
 
 func (u *Usage) syncUsageEntries() {
+	u.dropStaleAsk()
 	p := u.PopupList()
 	sel := ""
 	if p.Selected >= 0 && p.Selected < len(p.Entries) {
@@ -197,6 +243,26 @@ func (u *Usage) syncUsageEntries() {
 			p.Selected = i
 		}
 	}
+}
+
+func (u *Usage) DropMoveAsk() bool {
+	if u.asking == (moveAsk{}) {
+		return false
+	}
+	u.asking = moveAsk{}
+	return true
+}
+
+func (u *Usage) dropStaleAsk() {
+	if u.asking == (moveAsk{}) {
+		return
+	}
+	for _, r := range u.UsageAccountRows() {
+		if r.asks && len(r.actions) > 0 {
+			return
+		}
+	}
+	u.asking = moveAsk{}
 }
 
 func (u *Usage) strayMove() (label string, cmd core.RestartOnAccount, ok bool) {
@@ -252,15 +318,73 @@ func (u *Usage) pickAccount(id core.ID) {
 		}
 		return
 	}
+	asked := row.asks && len(row.actions) > 0
+	if !asked {
+		u.asking = moveAsk{}
+	}
 	switch {
 	case !ok:
 		u.PushCmd(core.SetDefaultAccount{Agent: row.Acc.Agent, ID: row.Acc.ID, From: core.ChoiceFromUsagePopup})
 	case row.Current:
 		u.PushCmd(core.CancelAccountRestart{PaneID: ag.PaneID})
 	case row.Waiting:
-		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, Now: []core.ID{ag.PaneID}, From: core.ChoiceFromUsagePopup})
+	case asked:
+		u.answerMove(askWait + string(row.Acc.ID))
+	case row.asks:
+		u.asking = moveAsk{pane: ag.PaneID, account: row.Acc.ID}
+		u.selectEntry(askWait + string(row.Acc.ID))
+	case row.signIn != "":
+		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, From: core.ChoiceFromUsagePopup})
+		u.PushCmd(core.SignInPlan{Account: row.Acc.ID, Place: row.signIn, Asker: core.AskedInSettings})
 	default:
 		u.PushCmd(core.RestartOnAccount{PaneIDs: []core.ID{ag.PaneID}, AccountID: row.Acc.ID, From: core.ChoiceFromUsagePopup})
+	}
+}
+
+func (u *Usage) answerMove(entry string) {
+	ag, ok := u.UsageAgent()
+	if !ok {
+		return
+	}
+	pane := []core.ID{ag.PaneID}
+	kind, acc, _ := strings.Cut(entry, ":")
+	to := core.ID(acc)
+	switch kind + ":" {
+	case askWait:
+		u.asking = moveAsk{}
+		u.PushCmd(core.RestartOnAccount{PaneIDs: pane, AccountID: to, From: core.ChoiceFromUsagePopup})
+		u.selectEntry("acc:" + acc)
+	case askNow:
+		u.asking = moveAsk{}
+		u.PushCmd(core.RestartOnAccount{PaneIDs: pane, AccountID: to, Now: pane, From: core.ChoiceFromUsagePopup})
+		u.selectEntry("acc:" + acc)
+	case waitCancel:
+		u.PushCmd(core.CancelAccountRestart{PaneID: ag.PaneID})
+	case waitNow:
+		u.PushCmd(core.RestartOnAccount{PaneIDs: pane, AccountID: to, Now: pane, From: core.ChoiceFromUsagePopup, Waiting: true})
+	}
+}
+
+func rowActionEntry(id string) bool {
+	for _, k := range []string{askWait, askNow, waitCancel, waitNow} {
+		if strings.HasPrefix(id, k) {
+			return true
+		}
+	}
+	return false
+}
+
+func (u *Usage) selectEntry(id string) {
+	p := u.PopupList()
+	p.Entries = u.usageAccountEntries()
+	for len(p.Clicks) < len(p.Entries) {
+		p.Clicks = append(p.Clicks, widget.Clickable{})
+	}
+	p.Selected = -1
+	for i, e := range p.Entries {
+		if e.Id == id {
+			p.Selected = i
+		}
 	}
 }
 
@@ -305,11 +429,6 @@ func (u *Usage) highlighted(gtx layout.Context, on bool, w layout.Widget) layout
 }
 
 func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
-	age := "never read"
-	_, usage, _ := u.usageInView()
-	if at := usage.Snapshot.At; !at.IsZero() {
-		age = "as of " + core.FormatAge(at, gtx.Now)
-	}
 	rows := u.UsageAccountRows()
 	head := u.usageKind().Display() + " usage"
 	groups := 0
@@ -329,10 +448,7 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Left: 12, Right: 12, Top: 8, Bottom: 2}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, head).Layout),
-					layout.Rigid(u.Area("usage:age", u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)),
-				)
+				return u.Label(theme.FontUIMedium, theme.TextSize, theme.Text, head).Layout(gtx)
 			})
 		}),
 	}
@@ -351,6 +467,7 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 	} else if u.FocusArea() == uiview.AreaConcierge {
 		children = append(children, section(u.Area("usage:head", u.Label(theme.FontUIMedium, theme.TextSizeSmall, theme.TextDim, "Concierge · "+u.usageKind().Display()+" runs on").Layout)))
 	}
+	keysRow := -1
 	for i, r := range rows {
 		switch {
 		case r.heading != "":
@@ -368,6 +485,14 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Left: 12 + usageRadioColumn}.Layout(gtx, kit.Hline(theme.BorderLight))
 			}))
 		}
+		if _, at := u.usageEntry("acc:" + string(r.Acc.ID)); at >= 0 && at == u.PopupList().Selected {
+			keysRow = len(children)
+		}
+		for _, a := range r.actions {
+			if _, at := u.usageEntry(a.entry); at >= 0 && at == u.PopupList().Selected {
+				keysRow = len(children)
+			}
+		}
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return u.usageAccountRow(gtx, r)
 		}))
@@ -378,12 +503,56 @@ func (u *Usage) usageAccountsBody(gtx layout.Context) layout.Dimensions {
 			foot = append(foot, i)
 		}
 	}
-	children = append(children, kit.Vspace(2), layout.Rigid(kit.Hline(theme.BorderLight)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+	children = append(children, u.limitsFootLine())
+	footer := []layout.FlexChild{kit.Vspace(2), layout.Rigid(kit.Hline(theme.BorderLight)), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return u.PopupColumn(gtx, "usage:", "", foot)
-	}), kit.Vspace(4))
+	}), kit.Vspace(4)}
 	return u.Area("usage:accounts", func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		return u.scrollAboveFoot(gtx, children, footer, keysRow)
 	})(gtx)
+}
+
+func (u *Usage) scrollAboveFoot(gtx layout.Context, rows, foot []layout.FlexChild, keysRow int) layout.Dimensions {
+	rec := op.Record(gtx.Ops)
+	fgtx := gtx
+	fgtx.Constraints.Min.Y = 0
+	fd := layout.Flex{Axis: layout.Vertical}.Layout(fgtx, foot...)
+	footCall := rec.Stop()
+	lgtx := gtx
+	lgtx.Constraints.Min.Y = 0
+	lgtx.Constraints.Max.Y = max(gtx.Constraints.Max.Y-fd.Size.Y, 0)
+	u.accounts.Axis = layout.Vertical
+	pos := &u.accounts.Position
+	if keysRow != u.accountsKeys && u.PopupList().Hovered == "" {
+		u.accountsFollow = keysRow
+	}
+	u.accountsKeys = keysRow
+	if at := u.accountsFollow; at >= 0 && at <= pos.First {
+		pos.First, pos.Offset, pos.BeforeEnd = at, 0, true
+		u.accountsFollow = -1
+	}
+	ld := u.MaterialList(lgtx, &u.accounts, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows[i])
+	})
+	if at, last := u.accountsFollow, pos.First+pos.Count-1; at >= 0 {
+		switch {
+		case at > last:
+			pos.First += at - last
+			pos.BeforeEnd = true
+			gtx.Execute(op.InvalidateCmd{})
+		case at == last && pos.OffsetLast < 0:
+			pos.Offset -= pos.OffsetLast
+			pos.BeforeEnd = true
+			u.accountsFollow = -1
+			gtx.Execute(op.InvalidateCmd{})
+		default:
+			u.accountsFollow = -1
+		}
+	}
+	off := op.Offset(image.Pt(0, ld.Size.Y)).Push(gtx.Ops)
+	footCall.Add(gtx.Ops)
+	off.Pop()
+	return layout.Dimensions{Size: image.Pt(max(ld.Size.X, fd.Size.X), ld.Size.Y+fd.Size.Y)}
 }
 
 func (u *Usage) usageRowHovered(c *widget.Clickable, id string, i int) bool {
@@ -405,10 +574,10 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 	sel := c != nil && u.usageRowHovered(c, "acc:"+string(a.ID), i)
 	look := radioOff
 	switch {
-	case r.Current:
+	case r.was:
+		look = radioWas
+	case r.Current, r.Waiting:
 		look = radioOn
-	case r.Waiting:
-		look = radioWait
 	case r.Off:
 		look = radioDisabled
 	case sel:
@@ -418,19 +587,28 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 		return layout.Inset{Left: 12, Right: 12, Top: 7, Bottom: 8}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					radio := func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.accountRadio(gtx, look) })
-					}
-					if r.Current {
-						u.Area("usage-current:"+string(a.ID), radio)(gtx)
-					} else {
-						radio(gtx)
+					dims := layout.Inset{Top: 3}.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return u.accountRadio(gtx, look) })
+					mark := func(gtx layout.Context) layout.Dimensions { return dims }
+					switch {
+					case r.was:
+						u.Area("usage-was:"+string(a.ID), mark)(gtx)
+					case r.Current:
+						u.Area("usage-current:"+string(a.ID), mark)(gtx)
+					case r.Waiting:
+						u.Area("usage-picked:"+string(a.ID), mark)(gtx)
 					}
 					return layout.Dimensions{Size: image.Pt(gtx.Dp(usageRadioColumn), 0)}
 				}),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					lines := []layout.FlexChild{
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.usageAccountName(gtx, r, sel) }),
+					}
+					if r.say != "" {
+						lines = append(lines, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Top: usageMoveGap, Bottom: usageMoveGap}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return u.usageMoveLine(gtx, r)
+							})
+						}))
 					}
 					if !r.noMeter {
 						lines = append(lines,
@@ -439,8 +617,10 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 							u.forecastLine(a.ID, m.Limits, gtx.Now, layout.Inset{Top: 2}),
 						)
 					}
-					if today := m.Today.On(gtx.Now).Words(); today != "" {
-						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Area("usage-today:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today).Layout)))
+					if today := DayWords(u.State(), m.Today.On(gtx.Now)); today != "" {
+						l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, today)
+						l.MaxLines = 0
+						lines = append(lines, kit.Vspace(2), layout.Rigid(u.Area("usage-today:"+string(a.ID), l.Layout)))
 					}
 					for _, text := range []string{m.Today.On(gtx.Now).TokenDetails(), m.TokenWords()} {
 						if text != "" {
@@ -461,13 +641,18 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 	return c.Layout(gtx, kit.Labelled(id, func(gtx layout.Context) layout.Dimensions {
 		return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			size := gtx.Constraints.Min
+			in := gtx.Dp(theme.PadSmall)
+			r := image.Rect(in, 0, size.X-in, size.Y)
+			veil := theme.Text
 			switch {
 			case u.Held(c, id):
-				kit.FillRect(gtx, size, theme.Pressed)
+				veil.A = 0x1c
+				kit.FillRoundRectAt(gtx, r, veil, gtx.Dp(6))
 			case c.Hovered():
-				kit.FillRect(gtx, size, theme.Hover)
+				veil.A = 0x10
+				kit.FillRoundRectAt(gtx, r, veil, gtx.Dp(6))
 			case sel:
-				kit.FillRect(gtx, size, theme.Selected)
+				kit.FillRoundRectAt(gtx, r, theme.Selected, gtx.Dp(6))
 			}
 			return layout.Dimensions{Size: size}
 		}, func(gtx layout.Context) layout.Dimensions {
@@ -475,6 +660,64 @@ func (u *Usage) usageAccountRow(gtx layout.Context, r AccountRow) layout.Dimensi
 			return body(gtx)
 		})
 	}))
+}
+
+func (u *Usage) usageMoveLine(gtx layout.Context, r AccountRow) layout.Dimensions {
+	words := func(gtx layout.Context) layout.Dimensions {
+		say := u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, r.say)
+		say.MaxLines = 0
+		lines := []layout.FlexChild{layout.Rigid(u.Area("usage-move:"+string(r.Acc.ID), say.Layout))}
+		if r.small != "" {
+			small := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, r.small)
+			small.MaxLines = 0
+			lines = append(lines, layout.Rigid(small.Layout))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, lines...)
+	}
+	buttons := func(gtx layout.Context) layout.Dimensions {
+		var row []layout.FlexChild
+		for i, a := range r.actions {
+			if i > 0 {
+				row = append(row, kit.Hspace(usageMoveGap*2))
+			}
+			row = append(row, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return u.usageRowButton(gtx, a) }))
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, row...)
+	}
+	m := op.Record(gtx.Ops)
+	bgtx := gtx
+	bgtx.Constraints.Min = image.Point{}
+	bw := buttons(bgtx).Size.X
+	m.Stop()
+	if gtx.Constraints.Max.X-bw-gtx.Dp(usageMoveGap*2) < gtx.Dp(usageMoveTextMin) {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(words),
+			kit.Vspace(usageMoveGap),
+			layout.Rigid(buttons),
+		)
+	}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, words),
+		kit.Hspace(usageMoveGap*2),
+		layout.Rigid(buttons),
+	)
+}
+
+func (u *Usage) usageRowButton(gtx layout.Context, a rowAction) layout.Dimensions {
+	c, sel := u.usageEntryButton(a.entry)
+	if c == nil {
+		return layout.Dimensions{}
+	}
+	kind := kit.ButtonPlain
+	if a.primary {
+		kind = kit.ButtonPrimary
+	}
+	id := "btn:usage-" + a.entry
+	dims := u.ButtonWith(gtx, c, id, kind, kit.ButtonSmall, u.ButtonLabel(kit.ButtonSmall, a.label))
+	if sel {
+		u.Ring(gtx, c, image.Rectangle{Max: dims.Size}, kit.ButtonRadius(gtx))
+	}
+	return dims
 }
 
 func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) layout.Dimensions {
@@ -493,7 +736,7 @@ func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) lay
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			tag := r.tag
 			if tag == "" {
-				tag = usageAccountPlanTag(u.AccountKindTag(a), u.State().AccountMeter(a.ID).Plan)
+				tag = usageAccountPlanTag(u.AccountKindTag(a), u.State().PlanName(a.ID))
 			}
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, tag)
 			l.MaxLines = 1
@@ -512,13 +755,19 @@ func (u *Usage) usageAccountName(gtx layout.Context, r AccountRow, sel bool) lay
 }
 
 func (u *Usage) UsageMeters(gtx layout.Context, a core.Account, m core.AccountMeter) layout.Dimensions {
+	asking := u.State().AskingLimits(a.ID)
 	if len(m.Limits) == 0 {
-		return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, u.AccountNoMeter(a, m, gtx.Now)).Layout(gtx)
+		text := u.AccountNoMeter(a, m, gtx.Now)
+		if asking {
+			text += " · asking…"
+		}
+		return u.Area("usage-meters:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, text).Layout)(gtx)
 	}
 	prefs := u.State().Settings.UsagePrefs()
-	stale := !m.At.IsZero() && gtx.Now.Sub(m.At) > core.UsageStaleAfter
+	stale := core.ReadingStale(m.At, gtx.Now)
 	var rows []layout.FlexChild
 	for _, l := range m.Limits {
+		past := !l.ResetsAt.IsZero() && !gtx.Now.Before(l.ResetsAt)
 		l := LiveLimit(l, gtx.Now)
 		level := prefs.Level(l.Percent)
 		name, share := theme.Text, theme.Text
@@ -540,11 +789,17 @@ func (u *Usage) UsageMeters(gtx layout.Context, a core.Account, m core.AccountMe
 					}),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						gtx.Constraints.Min.X = gtx.Dp(usageAccountShare)
+						if past {
+							return layout.Dimensions{Size: gtx.Constraints.Min}
+						}
 						return layout.E.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeSmall, share, fmt.Sprintf("%d%%", int(l.Percent))).Layout)
 					}),
 					kit.Hspace(8),
 					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						if l.ResetsAt.IsZero() || stale {
+						switch {
+						case past:
+							return u.Area("usage-reset-since:"+string(a.ID)+":"+l.Key(), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "reset since").Layout)(gtx)
+						case l.ResetsAt.IsZero() || stale:
 							return layout.Dimensions{}
 						}
 						return u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "resets "+core.FormatReset(l.ResetsAt, gtx.Now)).Layout(gtx)
@@ -553,12 +808,37 @@ func (u *Usage) UsageMeters(gtx layout.Context, a core.Account, m core.AccountMe
 			})
 		}))
 	}
-	if stale {
-		rows = append(rows, layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "Numbers from "+core.FormatAge(m.At, gtx.Now)).Layout))
+	if age := readingAgeWords(m.At, stale, asking, gtx.Now); age != "" {
+		rows = append(rows, layout.Rigid(u.Area("usage-age:"+string(a.ID), u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, age).Layout)))
 	}
 	return u.Area("usage-meters:"+string(a.ID), func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, rows...)
 	})(gtx)
+}
+
+var codexRefresh = uiview.SwitcherEntry{Id: "refresh", Label: "Refresh Codex", Detail: "ask Codex's plans now"}
+
+func (u *Usage) limitsFootLine() layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		words := core.LimitsFoot()
+		if acc, _, _ := u.usageInView(); acc.ID == core.OpencodeOwnSignIn {
+			words = "Usage · read from OpenCode while a Go agent is open."
+		}
+		l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextFaint, words)
+		l.MaxLines = 0
+		return layout.Inset{Left: 12, Right: 12, Top: 6, Bottom: 4}.Layout(gtx, u.Area("usage:foot", l.Layout))
+	})
+}
+
+func readingAgeWords(at time.Time, stale, asking bool, now time.Time) string {
+	var parts []string
+	if stale {
+		parts = append(parts, core.ReadingAge(at, now))
+	}
+	if asking {
+		parts = append(parts, "asking…")
+	}
+	return strings.Join(parts, " · ")
 }
 
 type radioLook int
@@ -567,37 +847,22 @@ const (
 	radioOff radioLook = iota
 	radioHot
 	radioOn
-	radioWait
+	radioWas
 	radioDisabled
 )
 
 func (u *Usage) accountRadio(gtx layout.Context, look radioLook) layout.Dimensions {
-	size := gtx.Dp(14)
-	full := image.Rectangle{Max: image.Pt(size, size)}
 	switch look {
 	case radioOn:
-		return u.RadioDot(gtx, true)
-	case radioHot:
-		tint := theme.Accent
-		tint.A = 0x30
-		kit.FillEllipse(gtx, full, tint)
-		u.StrokeRoundRect(gtx, full.Max, theme.Accent, size/2)
-	case radioWait:
-		const dots = 10
-		d := float64(gtx.Dp(2.5))
-		r := float64(size)/2 - d/2
-		for k := range dots {
-			t := 2 * math.Pi * float64(k) / dots
-			x := float64(size)/2 + r*math.Cos(t) - d/2
-			y := float64(size)/2 + r*math.Sin(t) - d/2
-			kit.FillEllipse(gtx, image.Rect(int(x), int(y), int(x+d), int(y+d)), theme.Accent)
-		}
+		return u.RadioFace(gtx, true, false)
+	case radioWas:
+		return u.RadioFace(gtx, true, true)
 	case radioDisabled:
-		u.StrokeRoundRect(gtx, full.Max, theme.BorderLight, size/2)
-	default:
-		return u.RadioDot(gtx, false)
+		return u.RadioFace(gtx, false, true)
+	case radioHot:
+		return u.RadioFaceOver(gtx, false, true, false)
 	}
-	return layout.Dimensions{Size: full.Max}
+	return u.RadioFace(gtx, false, false)
 }
 
 func (u *Usage) usageKind() core.AgentKind {
@@ -616,14 +881,11 @@ func (u *Usage) usageKind() core.AgentKind {
 	return ""
 }
 
-func (u *Usage) usageInView() (core.Account, core.Usage, bool) {
+func (u *Usage) usageInView() (core.Account, core.UsageSnapshot, bool) {
 	if u.FocusArea() == uiview.AreaConcierge {
 		account, _ := u.conciergeUsageAccount()
-		if account.ID == core.TerminalAccountID(core.AgentClaude) {
-			return account, u.State().Usage, true
-		}
 		meter := u.State().AccountMeter(account.ID)
-		return account, core.Usage{Snapshot: core.UsageSnapshot{At: meter.At, Limits: meter.Limits}}, true
+		return account, core.UsageSnapshot{At: meter.At, Limits: meter.Limits, Plan: meter.Plan}, true
 	}
 	return u.State().UsageInView(u.usageKind())
 }
@@ -639,8 +901,22 @@ func (u *Usage) conciergeUsageAccount() (core.Account, bool) {
 }
 
 func usageAccountPlanTag(kind, plan string) string {
-	if plan == "" {
+	if plan == "" || plan == kind {
 		return kind
 	}
 	return kind + " · " + plan
+}
+
+func (u *Usage) notSignedInWhereItRuns(pane core.ID, acc core.Account) core.SignInPlace {
+	if !acc.SignsInItself() {
+		return ""
+	}
+	if pl, ok := u.State().PlaceOfPane(pane); !ok || !pl.PlansSignInHere() {
+		return ""
+	}
+	place, ok := u.State().SignInPlaceOfPane(pane)
+	if !ok || !u.State().SignInKnownOut(acc.ID, place) {
+		return ""
+	}
+	return place
 }

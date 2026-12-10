@@ -3,11 +3,14 @@ package notify
 import (
 	"embed"
 	"fmt"
+	"log"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sync"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/spawn"
 	"github.com/ThreeDotsLabs/bento/internal/crash"
 	"github.com/ThreeDotsLabs/bento/internal/files"
 )
@@ -16,39 +19,57 @@ import (
 var sounds embed.FS
 
 type SystemPlayer struct {
-	fsys files.FS
-	once sync.Once
-	dir  string
-	err  error
+	fsys    files.FS
+	program string
+	args    []string
+	lookErr error
+	run     func(spawn.Cmd) error
+	once    sync.Once
+	dir     string
+	err     error
 }
 
-func NewSystemPlayer(fsys files.FS) *SystemPlayer { return &SystemPlayer{fsys: fsys} }
-
-func (p *SystemPlayer) Play(kind Kind, custom string) error {
-	path := custom
-	if path == "" {
-		p.once.Do(func() { p.dir, p.err = extract(p.fsys) })
-		if p.err != nil {
-			return p.err
-		}
-		path = filepath.Join(p.dir, kind.String()+".wav")
-	}
-	var cmd *exec.Cmd
+func NewSystemPlayer(fsys files.FS) *SystemPlayer {
+	p := &SystemPlayer{fsys: fsys, run: runToEnd}
 	switch runtime.GOOS {
 	case "darwin":
-		cmd = exec.Command("afplay", path)
+		p.program, p.lookErr = exec.LookPath("afplay")
 	default:
-		if _, err := exec.LookPath("paplay"); err == nil {
-			cmd = exec.Command("paplay", path)
+		if path, err := exec.LookPath("paplay"); err == nil {
+			p.program = path
 		} else {
-			cmd = exec.Command("aplay", "-q", path)
+			p.program, p.lookErr = exec.LookPath("aplay")
+			p.args = []string{"-q"}
 		}
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("playing %s: %w", path, err)
+	return p
+}
+
+func (p *SystemPlayer) Play(kind Kind, custom string) error {
+	if p.lookErr != nil {
+		return fmt.Errorf("playing a sound: %w", p.lookErr)
 	}
-	crash.Go("waiting for the notifier", func() { _ = cmd.Wait() })
+	crash.Go("playing a sound", func() {
+		path := custom
+		if path == "" {
+			p.once.Do(func() { p.dir, p.err = extract(p.fsys) })
+			if p.err != nil {
+				log.Printf("notify: the built-in sounds: %v", p.err)
+				return
+			}
+			path = filepath.Join(p.dir, kind.String()+".wav")
+		}
+		args := append(slices.Clone(p.args), path)
+		if err := p.run(spawn.Cmd{Path: p.program, Args: args, Env: p.fsys.Environ()}); err != nil {
+			log.Printf("notify: playing %s: %v", path, err)
+		}
+	})
 	return nil
+}
+
+func runToEnd(c spawn.Cmd) error {
+	_, _, err := c.Output()
+	return err
 }
 
 func extract(fsys files.FS) (string, error) {
@@ -69,26 +90,57 @@ func extract(fsys files.FS) (string, error) {
 	return dir, nil
 }
 
-type SystemToaster struct{}
+type SystemToaster struct {
+	fsys    files.FS
+	program string
+	lookErr error
+	run     func(spawn.Cmd) error
+}
 
-func NewSystemToaster() *SystemToaster { return &SystemToaster{} }
+func NewSystemToaster(fsys files.FS) *SystemToaster {
+	t := &SystemToaster{fsys: fsys, run: runToEnd}
+	name := "notify-send"
+	if runtime.GOOS == "darwin" {
+		name = "osascript"
+	}
+	t.program, t.lookErr = exec.LookPath(name)
+	return t
+}
 
-func (SystemToaster) Toast(t Toast) error {
-	var cmd *exec.Cmd
+func (s *SystemToaster) Toast(t Toast) error {
+	if s.lookErr != nil {
+		return fmt.Errorf("notification: %w", s.lookErr)
+	}
+	crash.Go("posting a notification", func() {
+		if err := s.run(s.cmd(t)); err != nil {
+			log.Printf("notify: notification %q: %v", t.Title, err)
+		}
+	})
+	return nil
+}
+
+func (s *SystemToaster) ToastNow(t Toast) error {
+	if s.lookErr != nil {
+		return fmt.Errorf("notification: %w", s.lookErr)
+	}
+	if err := s.run(s.cmd(t)); err != nil {
+		return fmt.Errorf("notification %q: %w", t.Title, err)
+	}
+	return nil
+}
+
+func (s *SystemToaster) cmd(t Toast) spawn.Cmd {
+	var args []string
 	switch runtime.GOOS {
 	case "darwin":
 		script := fmt.Sprintf("display notification %q with title %q subtitle %q", t.Body, t.Title, t.Subtitle)
-		cmd = exec.Command("osascript", "-e", script)
+		args = []string{"-e", script}
 	default:
 		body := t.Body
 		if t.Subtitle != "" {
 			body = t.Subtitle + "\n" + body
 		}
-		cmd = exec.Command("notify-send", t.Title, body)
+		args = []string{t.Title, body}
 	}
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("notification: %w", err)
-	}
-	crash.Go("waiting for the notifier", func() { _ = cmd.Wait() })
-	return nil
+	return spawn.Cmd{Path: s.program, Args: args, Env: s.fsys.Environ()}
 }

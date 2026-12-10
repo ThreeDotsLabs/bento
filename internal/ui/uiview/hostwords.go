@@ -56,6 +56,16 @@ func GitLabTokenKept(where string) string {
 	return "It goes to the " + where + ", never to a file; it expires within a year."
 }
 
+func SecretsKept(where, sentence string) string {
+	if !strings.Contains(where, "/") {
+		return oswords.Say(sentence)
+	}
+	file := where + ", a file only you can read"
+	s := strings.ReplaceAll(sentence, ", never to a file", "")
+	s = strings.ReplaceAll(s, "your Keychain", file)
+	return oswords.Say(strings.ReplaceAll(s, "the Keychain", file))
+}
+
 func GlabElsewhereLine(host string) string {
 	return "Signed in with glab there (glab auth login --hostname " + host + ")? bento uses it by itself. Or use a token."
 }

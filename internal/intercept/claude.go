@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/said"
 )
 
 type Claude struct {
@@ -112,7 +113,7 @@ func (w *claudeWatch) End(err error) Report {
 		if !w.stopped && w.r.Trouble.None() && err != ErrAgentLeft {
 			w.r.Trouble = core.APITrouble{Kind: core.TroubleCut, At: w.now()}
 			if err != nil {
-				w.r.Trouble.Line = err.Error()
+				w.r.Trouble.Line = said.Of(err)
 			}
 		}
 	case w.r.Status >= 300:
@@ -178,10 +179,11 @@ type claudeMessage struct {
 }
 
 type claudeUsage struct {
-	Input      *int64 `json:"input_tokens"`
-	Output     *int64 `json:"output_tokens"`
-	CacheRead  *int64 `json:"cache_read_input_tokens"`
-	CacheWrite *int64 `json:"cache_creation_input_tokens"`
+	Input      *int64   `json:"input_tokens"`
+	Output     *int64   `json:"output_tokens"`
+	CacheRead  *int64   `json:"cache_read_input_tokens"`
+	CacheWrite *int64   `json:"cache_creation_input_tokens"`
+	Cost       *float64 `json:"cost"`
 }
 
 func (u claudeUsage) usage() Usage {
@@ -199,11 +201,19 @@ func (u claudeUsage) over(out *Usage) {
 			*f.to = *f.from
 		}
 	}
+	if c, ok := price(u.Cost); ok {
+		out.Cost = c
+	}
 }
 
 func claudeLimits(h http.Header, refusedOn string) []core.UsageLimit {
 	var out []core.UsageLimit
-	for _, w := range []struct{ window, kind, claim string }{{"5h", "session", "five_hour"}, {"7d", "weekly_all", "seven_day"}} {
+	for _, w := range []struct{ window, kind, claim string }{
+		{"5h", "session", "five_hour"},
+		{"7d", "weekly_all", "seven_day"},
+		{"7d_oi", "weekly_scoped", "seven_day_overage_included"},
+		{"overage", "overage", "overage"},
+	} {
 		l := core.UsageLimit{Kind: w.kind, ResetsAt: unixHeader(h, "Anthropic-Ratelimit-Unified-"+w.window+"-Reset")}
 		used, err := strconv.ParseFloat(h.Get("Anthropic-Ratelimit-Unified-"+w.window+"-Utilization"), 64)
 		switch {

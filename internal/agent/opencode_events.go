@@ -38,6 +38,7 @@ type opencodeEvents struct {
 	reply   map[string]string
 	running map[string]bool
 	asked   map[string]bool
+	replied []string
 	servers []string
 	asks    []opencodeAsk
 	window  func(model string) int
@@ -47,6 +48,12 @@ type opencodeAsk struct {
 	id, session string
 	event       Event
 	input       json.RawMessage
+}
+
+func (t *opencodeEvents) takeReplied() []string {
+	out := t.replied
+	t.replied = nil
+	return out
 }
 
 func (t *opencodeEvents) takeAsks() []opencodeAsk {
@@ -166,8 +173,11 @@ func (t *opencodeEvents) feed(raw opencodeRawEvent, snap *SessionSnapshot) (out 
 			return []Event{{Hook: HookStatusLine, SessionID: session, SessionName: d.Title, ContextUsed: -1}}, false
 		}
 	case "session.model.selected", "session.step.started":
-		if !child && d.Model != nil && session == t.current && d.Model.String() != snap.Model {
-			snap.Model, snap.ContextUsed = d.Model.String(), -1
+		if !child && d.Model != nil && session == t.current && (d.Model.String() != snap.Model || d.Model.Variant != snap.Effort) {
+			if d.Model.String() != snap.Model {
+				snap.ContextUsed = -1
+			}
+			snap.Model, snap.Effort = d.Model.String(), d.Model.Variant
 			return nil, true
 		}
 	case "session.inbox.enqueued":
@@ -246,14 +256,24 @@ func (t *opencodeEvents) feed(raw opencodeRawEvent, snap *SessionSnapshot) (out 
 			return nil, false
 		}
 		ev := call.event
-		ev.Hook = HookPostToolUse
+		ev.Hook, ev.Failed = HookPostToolUse, raw.Type == "session.tool.failed"
 		ev.ToolOutput = opencodeToolOutput(d.Content)
 		if d.Error != nil && ev.ToolOutput == "" {
 			ev.ToolOutput = d.Error.Message
 		}
 		return []Event{ev}, false
 	case "permission.replied":
+		if !t.asked[d.RequestID] {
+			return nil, false
+		}
+		t.replied = append(t.replied, d.RequestID)
 		delete(t.asked, d.RequestID)
+		root, child := t.root(d.SessionID)
+		ev := Event{Hook: HookPostToolUse, SessionID: root}
+		if child {
+			ev.AgentID = d.SessionID
+		}
+		return []Event{ev}, false
 	case "form.created":
 		if d.Form == nil {
 			return nil, false
@@ -282,7 +302,7 @@ func (t *opencodeEvents) feed(raw opencodeRawEvent, snap *SessionSnapshot) (out 
 		if child || session != t.current || d.Cost == nil {
 			return nil, false
 		}
-		return []Event{{Hook: HookStatusLine, SessionID: session, Model: snap.Model, ContextUsed: snap.ContextUsed, Cost: *d.Cost, CostKnown: true}}, false
+		return []Event{{Hook: HookStatusLine, SessionID: session, Model: snap.Model, Effort: snap.Effort, ContextUsed: snap.ContextUsed, Cost: *d.Cost, CostKnown: true}}, false
 	case "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted":
 		delete(t.running, session)
 		delete(t.told, session)

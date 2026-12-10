@@ -2,6 +2,7 @@ package codeview
 
 import (
 	"fmt"
+	"gioui.org/io/input"
 	"image"
 	"path"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
+	"github.com/ThreeDotsLabs/bento/internal/ui/uiview"
 )
 
 type readCaret struct {
@@ -78,7 +80,7 @@ func (v *DiffPane) CaretAction(u *CodeView, a keymap.Action) {
 	}
 	c := v.caret
 	if !c.on || c.path != v.Path {
-		u.editorNotice("Click a name first", "Go to Declaration and Usages in File look up the name at the caret: click it in the diff, or ⌘click it.")
+		u.editorSaid("Click a name first", keymap.Spell("Go to Declaration and Usages in File look up the name at the caret: click it in the diff, or ⌘click it."))
 		return
 	}
 	l := gitdiff.Line{Kind: c.kind, OldNo: c.old, NewNo: c.new, Text: c.text}
@@ -111,20 +113,38 @@ func (v *DiffPane) lookupMenuItems(u *CodeView, wt core.ID, sel string, side cor
 
 func (v *DiffPane) caretInput(u *CodeView, gtx layout.Context, sel string) {
 	tag := &v.caretKeys
+	filters := v.caretF.with(tag, v.ReadingTyping(), key.FocusFilter{Target: tag}, key.Filter{Focus: tag, Name: key.NameEscape})
 	for {
-		ev, ok := gtx.Event(key.FocusFilter{Target: tag})
+		ev, ok := gtx.Event(filters...)
 		if !ok {
 			break
+		}
+		if e, ok := ev.(key.Event); ok {
+			u.SeenKey(e)
+			if e.Name == key.NameEscape {
+				if e.State == key.Press && e.Modifiers == 0 {
+					u.Escape()
+				}
+				continue
+			}
+			v.ReadKey(e)
+			continue
+		}
+		if fe, ok := ev.(key.FocusEvent); ok {
+			if fe.Focus && u.FocusArea() != uiview.AreaOverview {
+				u.SetFocusArea(uiview.AreaPane)
+			}
+			continue
 		}
 		if _, ok := ev.(key.EditEvent); !ok || v.caretSaid == sel {
 			continue
 		}
 		v.caretSaid = sel
 		if s := v.src.Ship; s != nil && s.Newer {
-			u.editorNotice(path.Base(sel)+" is newer on disk", "The commit takes the text you reviewed, not this one. Take Newer in the file's menu in the tree to type here.")
+			u.editorSaid(path.Base(sel)+" is newer on disk", "The commit takes the text you reviewed, not this one. Take Newer in the file's menu in the tree to type here.")
 			continue
 		}
-		u.editorNotice("This diff can't be typed in", "It shows "+v.shownAs(u, sel)+". Jump to Source edits the file in the worktree.")
+		u.editorSaid("This diff can't be typed in", "It shows "+v.shownAs(u, sel)+". Jump to Source edits the file in the worktree.")
 	}
 	area := clip.Rect{}.Push(gtx.Ops)
 	event.Op(gtx.Ops, tag)
@@ -146,3 +166,5 @@ func (v *DiffPane) shownAs(u *CodeView, sel string) string {
 	}
 	return sel
 }
+
+func (v *DiffPane) CaretHasKeys(s input.Source) bool { return s.Focused(&v.caretKeys) }

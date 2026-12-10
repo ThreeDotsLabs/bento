@@ -5,6 +5,7 @@ import (
 	"io"
 	"path"
 	"slices"
+	"strings"
 	"time"
 
 	"gioui.org/io/clipboard"
@@ -76,6 +77,8 @@ type diffEdit struct {
 	edited    bool
 	touched   bool
 	reveal    bool
+	arrive    arrival
+	placed    bool
 
 	ticks tickAnchors
 
@@ -121,6 +124,7 @@ func (v *DiffPane) editSession(u *CodeView, gtx layout.Context, wt core.ID, sel 
 		return
 	}
 	if e.St == nil {
+		e.placed = false
 		e.code.hosted = true
 		e.headOK, e.head, e.headLines = false, "", nil
 		e.forget()
@@ -222,7 +226,7 @@ func (e *diffEdit) close(u *CodeView) {
 	e.dragging = false
 	if st.Dirty() && !e.code.save(u, st) {
 		e.held = append(e.held, st)
-		u.editorNotice("Your edits to "+path.Base(st.Path)+" are kept", "The file changed on disk while you had unsaved edits. Open it in the diff again to choose between the two.")
+		u.editorKept("Your edits to "+path.Base(st.Path)+" are kept", "The file changed on disk while you had unsaved edits. Open it in the diff again to choose between the two.")
 		return
 	}
 	if st.SavePending {
@@ -260,11 +264,11 @@ func (e *diffEdit) tickClosing(u *CodeView) {
 				return false
 			}
 			e.held = append(e.held, st)
-			u.editorNotice("Your edits to "+path.Base(st.Path)+" are kept", "The file changed on disk while you had unsaved edits. Open it in the diff again to choose between the two.")
+			u.editorKept("Your edits to "+path.Base(st.Path)+" are kept", "The file changed on disk while you had unsaved edits. Open it in the diff again to choose between the two.")
 		case st.Dirty():
 			e.held = append(e.held, st)
 			if failed != "" {
-				u.editorNotice("Could not save "+path.Base(st.Path), failed+". Your edits are kept: open the file in the diff again to retry.")
+				u.editorKept("Could not save "+path.Base(st.Path), failed+". Your edits are kept: open the file in the diff again to retry.")
 			}
 		default:
 			e.drop(u, st)
@@ -382,6 +386,7 @@ func (v *DiffPane) editPress(u *CodeView, gtx layout.Context, i int, l *gitdiff.
 		st.setSelections([]buffer.Selection{s})
 	}
 	st.lastInput = gtx.Now
+	e.placed = true
 	gtx.Execute(key.FocusCmd{Tag: &st.Tag})
 	u.SetFocusArea(uiview.AreaPane)
 }
@@ -414,6 +419,8 @@ func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) 
 		return
 	}
 	tag := &st.Tag
+	v.imeFrame(u, gtx)
+	e.code.pageLines = max(v.readH/max(v.CellH, 1)-1, 1)
 	if st.wantPaste {
 		st.wantPaste = false
 		gtx.Execute(clipboard.ReadCmd{Tag: tag})
@@ -442,11 +449,16 @@ func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) 
 				u.SetFocusArea(uiview.AreaPane)
 				st.lastInput = gtx.Now
 			}
+		case key.PreeditEvent:
+			st.ime.Composed(ev)
+			st.lastInput = gtx.Now
 		case key.EditEvent:
+			st.ime.Typed()
 			if e.ready() {
 				e.code.typeText(u, st, ev.Text, gtx.Now)
 			}
 		case key.Event:
+			u.SeenKey(ev)
 			if ev.State != key.Press {
 				if ev.Name == key.NameAlt {
 					e.code.altArmed = false
@@ -479,6 +491,61 @@ func (v *DiffPane) editInput(u *CodeView, gtx layout.Context, wt core.Worktree) 
 	}
 }
 
+type EscStep int
+
+const (
+	EscLeave EscStep = iota
+	EscCarets
+	EscFind
+	EscSelection
+	EscComment
+	EscPopover
+	EscRevision
+	EscVim
+	EscStay
+)
+
+func (v *DiffPane) EscNext(u *CodeView) EscStep {
+	e := v.ed()
+	st := e.St
+	if st == nil || st.Buf == nil {
+		return EscLeave
+	}
+	c := &u.ReviewRef().Composer
+	switch {
+	case len(st.Sels) > 1:
+		return EscCarets
+	case v.Find.Bar.Open:
+		return EscFind
+	case e.code.anyRangeSelected(st):
+		return EscSelection
+	case c.Open && c.Path == v.Path && !c.run.Running():
+		return EscComment
+	}
+	return EscLeave
+}
+
+func (v *DiffPane) EscapeCaret(u *CodeView, gtx layout.Context) {
+	e := v.ed()
+	st := e.St
+	switch v.EscNext(u) {
+	case EscCarets:
+		st.setSelections([]buffer.Selection{st.Sels[min(st.Primary, len(st.Sels)-1)]})
+	case EscFind:
+		v.Find.Bar.Open = false
+		if q := v.Find.Bar.Query.Text(); strings.TrimSpace(q) != "" {
+			u.Sink().Push(core.RememberFind{Query: q})
+		}
+	case EscSelection:
+		st.setSelections([]buffer.Selection{buffer.Caret(st.Caret())})
+	case EscComment:
+		wt, _ := u.State().ActiveWorktree()
+		u.discardComposer(wt)
+	default:
+		u.LeaveDiffCaret(gtx)
+	}
+}
+
 func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev key.Event) {
 	e := v.ed()
 	st := e.St
@@ -487,14 +554,7 @@ func (v *DiffPane) editKey(u *CodeView, gtx layout.Context, wt core.Worktree, ev
 	}
 	st.lastInput = gtx.Now
 	if ev.Name == key.NameEscape && ev.Modifiers == 0 {
-		switch {
-		case len(st.Sels) > 1:
-			st.setSelections([]buffer.Selection{st.Sels[min(st.Primary, len(st.Sels)-1)]})
-		case e.code.anyRangeSelected(st):
-			st.setSelections([]buffer.Selection{buffer.Caret(st.Caret())})
-		default:
-			gtx.Execute(key.FocusCmd{Tag: u.RootFocusTag()})
-		}
+		v.EscapeCaret(u, gtx)
 		return
 	}
 	if e.code.altArmed && (ev.Name == key.NameUpArrow || ev.Name == key.NameDownArrow) && ev.Modifiers.Contain(key.ModAlt) {
@@ -583,6 +643,18 @@ func (v *DiffPane) rowOfNewLine(n int) int {
 	return -1
 }
 
+func (v *DiffPane) lastNewRowBefore(n int) int {
+	for i := len(v.Rows) - 1; i >= 0; i-- {
+		if l, no := v.Rows[i].LineOn(core.SideNew, v.Unified); l != nil && l.Kind != gitdiff.Removed {
+			if no < n {
+				return i
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
 func (v *DiffPane) followCaret() {
 	e := v.ed()
 	if !e.reveal || !e.ready() {
@@ -591,6 +663,9 @@ func (v *DiffPane) followCaret() {
 	e.reveal = false
 	st := e.St
 	i := v.rowOfNewLine(st.Caret().Line + 1)
+	if i < 0 {
+		i = v.lastNewRowBefore(st.Caret().Line + 1)
+	}
 	if i < 0 {
 		return
 	}

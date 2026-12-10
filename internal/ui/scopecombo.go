@@ -100,17 +100,8 @@ func (u *UI) LayoutScopeChip(gtx layout.Context, c *uiview.ScopeCombo, id string
 				}
 				return layout.Background{}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						r := kit.ButtonRadius(gtx)
 						held, over := u.Held(&c.Btn, id), c.Btn.Hovered()
-						switch {
-						case held:
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Pressed, r)
-						case on:
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Selected, r)
-						case over:
-							kit.FillRoundRect(gtx, gtx.Constraints.Min, theme.Hover, r)
-						}
-						u.StrokeRoundRect(gtx, gtx.Constraints.Min, theme.BorderLight, r)
+						kit.ChipFace(gtx, gtx.Constraints.Min, on || c.Menu.Area.Active(), over, held)
 						return layout.Dimensions{Size: gtx.Constraints.Min}
 					},
 					func(gtx layout.Context) layout.Dimensions {

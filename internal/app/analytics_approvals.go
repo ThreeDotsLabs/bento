@@ -15,7 +15,6 @@ const (
 	askedFolder
 	askedScript
 	askedNewMCPServer
-	askedGitCommand
 )
 
 var permissions = map[asked]struct{ allowed, denied func(*reportpb.Usage) }{
@@ -38,10 +37,6 @@ var permissions = map[asked]struct{ allowed, denied func(*reportpb.Usage) }{
 	askedNewMCPServer: {
 		func(u *reportpb.Usage) { u.Approvals.Permissions.Allowed.NewMcpServer++ },
 		func(u *reportpb.Usage) { u.Approvals.Permissions.Denied.NewMcpServer++ },
-	},
-	askedGitCommand: {
-		func(u *reportpb.Usage) { u.Approvals.Permissions.Allowed.GitCommand++ },
-		func(u *reportpb.Usage) { u.Approvals.Permissions.Denied.GitCommand++ },
 	},
 }
 
@@ -99,9 +94,6 @@ func (a *App) answerCount(cmd core.Command) func(*reportpb.Usage) {
 		if i := slices.IndexFunc(a.State.MCP.Asks, func(x core.MCPAsk) bool { return x.ID == c.ID }); i >= 0 {
 			return answered(toolOf(a.State.MCP.Asks[i].Server), c.Allow, false)
 		}
-	case core.AnswerGit:
-		allow := c.Answer == core.GitAllowSession || c.Answer == core.GitAllowSpace
-		return answered(askedGitCommand, allow, c.Answer == core.GitDontAskAgain)
 	case core.AnswerScript:
 		return answered(askedScript, c.Answer.Runs(), c.Answer == core.DontAskAgain)
 	case core.AnswerPaneScripts:

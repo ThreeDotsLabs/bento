@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -15,9 +16,17 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/adapters/macports"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
+	"github.com/ThreeDotsLabs/bento/internal/adapters/sshremenv"
+	"github.com/ThreeDotsLabs/bento/internal/helper"
+	"github.com/ThreeDotsLabs/bento/internal/keymap"
+	"github.com/ThreeDotsLabs/bento/internal/remenvapi/serverbin"
 
 	gioapp "gioui.org/app"
 	"gioui.org/io/system"
@@ -49,6 +58,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/perf"
 	"github.com/ThreeDotsLabs/bento/internal/pinch"
 	"github.com/ThreeDotsLabs/bento/internal/scrollpace"
+	"github.com/ThreeDotsLabs/bento/internal/secureinput"
 	"github.com/ThreeDotsLabs/bento/internal/soundout"
 	"github.com/ThreeDotsLabs/bento/internal/store"
 	"github.com/ThreeDotsLabs/bento/internal/telemetry"
@@ -61,6 +71,9 @@ import (
 )
 
 func main() {
+	if os.Getenv(sshremenv.AskpassSocketEnv) != "" && os.Getenv(sshremenv.AskpassTokenEnv) != "" {
+		os.Exit(sshremenv.AskpassMain(os.Args[1:], os.Getenv, os.Stdout))
+	}
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "codex-controlled":
@@ -88,6 +101,8 @@ func main() {
 			}
 			play = p
 			os.Args = os.Args[:1]
+		case "helper":
+			os.Exit(helperCommand(os.Args[2:]))
 		case "sandbox-attach":
 			os.Exit(sandboxAttach(os.Args[2:]))
 		case "verify-run":
@@ -95,8 +110,15 @@ func main() {
 		case "verify-hold":
 			time.Sleep(2 * time.Minute)
 			return
+		case "--mac-version":
+			fmt.Print(core.SayMacVersion(appVersion))
+			return
+		case "server-build":
+			os.Exit(serverBuildCommand(os.Stdout, serverbin.Carried))
 		case "measure-step":
 			os.Exit(measureStep(os.Args[2:]))
+		case "send-reports":
+			os.Exit(sendReports(os.Args[2:], reportsSender(), os.Getenv))
 		case "sandbox-image":
 			if err := sandboxImage(); err != nil {
 				log.Fatal(err)
@@ -128,8 +150,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	leaving.restartExit = restartExit
+	if instanceHandover, err = takeInstanceHandover(); err != nil {
+		log.Fatal(err)
+	}
 	if err := dropInheritedFromAgent(); err != nil {
 		log.Fatal(err)
+	}
+	if runtime.GOOS == "darwin" {
+		if err := setStartPath(); err != nil {
+			log.Print(err)
+		}
 	}
 	if path := fatalLog(); path != "" {
 		if err := recordFatalErrors(path, version()); err != nil {
@@ -141,19 +172,7 @@ func main() {
 		if err := perf.Interactive(); err != nil {
 			log.Print(err)
 		}
-		if err := run(*statePath); err != nil {
-			log.Fatal(err)
-		}
-		if restarting.Load() {
-			if restartExit != 0 && updatedExecutable == "" {
-				os.Exit(restartExit)
-			}
-			if err := relaunch(); err != nil {
-				log.Fatalf("restarting: %v", err)
-			}
-		}
-		pprof.StopCPUProfile()
-		os.Exit(0)
+		leaving.end(run(*statePath))
 	}()
 	gioapp.Main()
 }
@@ -193,7 +212,7 @@ func relaunch() error {
 			return nil
 		}
 	}
-	return syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), macFiles.Environ())
+	return syscall.Exec(exe, append([]string{exe}, os.Args[1:]...), handInstanceOver(macFiles.Environ(), claimLine))
 }
 
 var printStartup bool
@@ -212,11 +231,12 @@ const (
 )
 
 type boot struct {
-	done  chan struct{}
-	app   *app.App
-	view  *ui.UI
-	err   error
-	fonts chan *theme.Theme
+	done       chan struct{}
+	app        *app.App
+	view       *ui.UI
+	err        error
+	fonts      chan *theme.Theme
+	agentsNext chan struct{}
 }
 
 const windowHold = 250 * time.Millisecond
@@ -237,6 +257,10 @@ func run(statePath string) error {
 		sampler.Store().SetFreezes(perf.ReadFreezeHeads(macFiles, freezeDir, reports))
 	})
 	sampler.Store().SetStartLog(macFiles, perf.DefaultStartLog(macFiles))
+	sampler.Store().SetEngineCallLog(macFiles, perf.DefaultEngineCallLog(macFiles))
+	if file := perf.DefaultUsualFile(macFiles); file != "" {
+		sampler.Store().Usual().SetFile(macFiles, file)
+	}
 	mainProbe := perf.NewMainThread()
 	watchdog := perf.NewWatchdog(perf.WatchdogConfig{
 		Files:  macFiles,
@@ -245,6 +269,7 @@ func run(statePath string) error {
 	recording.End()
 	perfCtx, stopPerf := context.WithCancel(context.Background())
 	defer stopPerf()
+	defer sampler.Store().Usual().Wait()
 	if perf.Supported {
 		crash.Go("sampling performance", func() { sampler.Run(perfCtx) })
 	}
@@ -268,6 +293,23 @@ func run(statePath string) error {
 		}
 		statePath = p
 	}
+	if freezeDir != "" {
+		helperDir := filepath.Join(filepath.Dir(statePath), helper.DirName)
+		crash.Go("keeping the helper's log", func() { keepHelperLog(ctx, macFiles, helperDir, filepath.Dir(freezeDir)) })
+	}
+	_, statErr := macFiles.Stat(statePath)
+	stateExisted := statErr == nil
+	st := store.NewBehind(store.NewJSON(macFiles, statePath))
+	type stateRead struct {
+		state *core.State
+		err   error
+	}
+	readState := make(chan stateRead, 1)
+	crash.Go("reading the state", func() {
+		r := stateRead{err: errors.New("bento couldn't read its state")}
+		defer func() { readState <- r }()
+		r.state, r.err = timed(ctx, rec, phaseState, st.Load)
+	})
 	w := new(gioapp.Window)
 	sampler.SetChanged(w.Invalidate)
 	crash.Default.Configure(macFiles, crashLog(), w.Invalidate)
@@ -289,8 +331,13 @@ func run(statePath string) error {
 		})
 	}
 	_, claim := rec.Start(ctx, "Single instance", "")
-	running, release, err := app.ClaimInstance(macFiles, statePath, hooks.Addr())
+	me := app.ThisProcess(hooks.Addr())
+	running, release, err := app.ClaimInstance(macFiles, statePath, me, instanceHandover)
 	claim.End()
+	if silent := (app.InstanceSilent{}); errors.As(err, &silent) {
+		refuseStart(silent)
+		return err
+	}
 	if err != nil {
 		return err
 	}
@@ -298,7 +345,12 @@ func run(statePath string) error {
 		fmt.Println("bento is already running; brought its window to the front")
 		return nil
 	}
-	defer release()
+	claimLine = me.Line()
+	defer func() {
+		if !restarting.Load() {
+			release()
+		}
+	}()
 	hooks.OnActivate = func() {
 		w.Perform(system.ActionRaise)
 		w.Invalidate()
@@ -306,16 +358,16 @@ func run(statePath string) error {
 	clicks := make(chan string, 16)
 
 	var systemDark atomic.Bool
+	_, looked := rec.Start(ctx, "Appearance", "")
 	systemDark.Store(appearance.SystemDark())
 	appearance.Watch(func() {
 		systemDark.Store(appearance.SystemDark())
 		w.Invalidate()
 	})
 	appearance.WatchAccessibility(w.Invalidate)
-	_, statErr := macFiles.Stat(statePath)
-	stateExisted := statErr == nil
-	st := store.NewBehind(store.NewJSON(macFiles, statePath))
-	state, err := timed(ctx, rec, phaseState, st.Load)
+	looked.End()
+	read := <-readState
+	state, err := read.state, read.err
 	if err != nil {
 		return fmt.Errorf("loading state: %w", err)
 	}
@@ -335,10 +387,13 @@ func run(statePath string) error {
 	w.Option(opts...)
 
 	sink := &ui.Sink{}
-	b := &boot{done: make(chan struct{}), fonts: make(chan *theme.Theme, 1)}
+	b := &boot{done: make(chan struct{}), fonts: make(chan *theme.Theme, 1), agentsNext: make(chan struct{})}
+	agentsNext := sync.OnceFunc(func() { close(b.agentsNext) })
 	crash.Go("starting bento", func() {
 		defer close(b.done)
-		if !crash.Guard("starting bento", func() { b.app, b.view, b.err = load(ctx, rec, w, hooks, sink, statePath, st, state, clicks, b.fonts) }) {
+		if !crash.Guard("starting bento", func() {
+			b.app, b.view, b.err = load(ctx, rec, w, hooks, sink, statePath, st, state, clicks, b.fonts, agentsNext)
+		}) {
 			b.err = fmt.Errorf("bento couldn't start; the details are in %s", crash.Default.Path())
 		}
 		if b.err == nil && perf.Supported {
@@ -363,30 +418,56 @@ func run(statePath string) error {
 		ready      bool
 		nativeView uintptr
 		mode       = theme.Current()
+		zoom       = 100
 		ticked     = core.AppearanceAuto
 		picked     atomic.Pointer[string]
 		undoMenu   struct {
 			title     string
 			shown, on bool
 		}
-		undoChosen     atomic.Bool
-		settingsChosen atomic.Bool
-		newSpaceChosen atomic.Bool
-		win            *live.Window
-		watchAsked     atomic.Bool
-		setUpChosen    atomic.Bool
-		setUpWhy       = "-"
-		fullscreen     bool
-		focused        = true
-		scrollAtOnce   bool
+		undoChosen                     atomic.Bool
+		settingsChosen, settingsByKey  atomic.Bool
+		newSpaceChosen                 atomic.Bool
+		secureToggled, secureOffChosen atomic.Bool
+		secureMenu                     struct{ ticked, held, set bool }
+		win                            *live.Window
+		watchAsked                     atomic.Bool
+		setUpChosen                    atomic.Bool
+		setUpWhy                       = "-"
+		fullscreen                     bool
+		focused                        = true
+		scrollAtOnce                   bool
+		keysChosen                     atomic.Bool
+		feedbackChosen                 atomic.Bool
+		starChosen                     atomic.Bool
 	)
 	var (
 		gate     leaveGate
 		leaveNow bool
 	)
+	var (
+		quitHolds, quitAsked, quitDone, quitClosing atomic.Bool
+		quitting                                    *app.Quitting
+		quitErr                                     error
+		quitEnded                                   = make(chan struct{})
+		quitFrozen                                  op.Ops
+		quitMacro                                   op.MacroOp
+		quitCall                                    op.CallOp
+	)
 	mayClose := func() bool {
-		if gate.mayClose(&restarting) {
+		if quitDone.Load() || quitClosing.Load() {
 			return true
+		}
+		if quitAsked.Load() {
+			return false
+		}
+		if gate.mayClose(&restarting) {
+			if !quitHolds.Load() {
+				return true
+			}
+			quitAsked.Store(true)
+			crash.Go("quitting", w.Invalidate)
+			return false
 		}
 		crash.Go("showing the window", func() {
 			w.Perform(system.ActionRaise)
@@ -394,6 +475,7 @@ func run(statePath string) error {
 		})
 		return false
 	}
+	closeguard.Guard(0, mayClose)
 	quit := func() {
 		if mayClose() {
 			w.Perform(system.ActionClose)
@@ -410,6 +492,7 @@ func run(statePath string) error {
 	updates, stopUpdates := startUpdates(w.Invalidate)
 	defer stopUpdates()
 	var restartAsked atomic.Bool
+	var quitAndStopAsked atomic.Bool
 	updateStep := func(start func()) func() {
 		return func() {
 			if updates.source.Snapshot().Ready {
@@ -423,6 +506,7 @@ func run(statePath string) error {
 	_, held := rec.Start(ctx, "Holding the window", "")
 	select {
 	case <-b.done:
+	case <-b.agentsNext:
 	case <-time.After(time.Until(launched.Add(windowHold))):
 	}
 	held.End()
@@ -447,6 +531,19 @@ func run(statePath string) error {
 	var dropsSeen uint64
 	var soundOut *soundout.Watcher
 	defer func() { soundOut.Stop() }()
+	var (
+		firstFrame, framePart trace.Span
+		frameCtx              context.Context
+	)
+	part := func(name string) {
+		if framePart != nil {
+			framePart.End()
+			framePart = nil
+		}
+		if firstFrame != nil && name != "" {
+			_, framePart = rec.Start(frameCtx, name, "")
+		}
+	}
 	for {
 		mainProbe.Waiting()
 		ev := w.Event()
@@ -482,6 +579,10 @@ func run(statePath string) error {
 				appmenu.AddRebuild(build, updateStep(updates.source.Start))
 			}
 			appmenu.AddQuit(quit)
+			appmenu.AddQuitAndStop(func() {
+				quitAndStopAsked.Store(true)
+				w.Invalidate()
+			})
 			closeguard.Guard(v, mayClose)
 			filepick.Watch(v)
 			appmenu.AddAppearance([]appmenu.Appearance{
@@ -493,12 +594,20 @@ func run(statePath string) error {
 				w.Invalidate()
 			})
 			appmenu.TickAppearance(ticked)
-			appmenu.AddSettings(func() {
+			appmenu.AddSettings(func(byKey bool) {
+				settingsByKey.Store(byKey)
 				settingsChosen.Store(true)
 				w.Invalidate()
 			})
 			appmenu.AddNewSpace(func() {
 				newSpaceChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddSecureInput(func() {
+				secureToggled.Store(true)
+				w.Invalidate()
+			}, func() {
+				secureOffChosen.Store(true)
 				w.Invalidate()
 			})
 			appmenu.AddUndo(func() {
@@ -513,7 +622,19 @@ func run(statePath string) error {
 				setUpChosen.Store(true)
 				w.Invalidate()
 			})
-			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, theme.TitleBarHeight)
+			appmenu.AddKeyboardShortcuts(func() {
+				keysChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddShareFeedback(func() {
+				feedbackChosen.Store(true)
+				w.Invalidate()
+			})
+			appmenu.AddStar(func() {
+				starChosen.Store(true)
+				w.Invalidate()
+			})
+			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, zoomedTitleBar(zoom))
 		}
 		switch e := ev.(type) {
 		case gioapp.DestroyEvent:
@@ -525,16 +646,25 @@ func run(statePath string) error {
 				<-b.done
 				a = b.app
 			}
+			if quitting != nil {
+				leaving.windowClosed()
+				<-quitEnded
+				return quitErr
+			}
 			if a != nil {
 				if view != nil {
 					for _, line := range writeUnsaved(a, view.LeaveSaves()) {
 						log.Printf("not saved on quit: %s", line)
 					}
+					keepSheetAtQuit(a, view.SheetAtQuit(), time.Now())
 				}
 				if win != nil {
 					win.Close()
 				}
-				quitAnalytics(a)
+				if quitAnalytics(a, quitLoopFacts(a)) {
+					startReportSender(analyticsDir)
+				}
+				quitKeyTally()
 				a.Close()
 				if err := a.FlushAndWait(); err != nil {
 					return err
@@ -542,9 +672,9 @@ func run(statePath string) error {
 			}
 			return e.Err
 		case gioapp.ConfigEvent:
-			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, theme.TitleBarHeight)
+			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, zoomedTitleBar(zoom))
 			fullscreen = e.Config.Mode == gioapp.Fullscreen
-			if a != nil {
+			if a != nil && quitting == nil {
 				a.SetWindowFocused(time.Now(), e.Config.Focused)
 			}
 			if e.Config.Focused != focused {
@@ -561,7 +691,7 @@ func run(statePath string) error {
 				window = nil
 				launchLog.Window = launchLog.ms(time.Now())
 			}
-			var firstFrame trace.Span
+			firstFrame = nil
 			if !ready {
 				select {
 				case <-b.done:
@@ -569,7 +699,10 @@ func run(statePath string) error {
 						return b.err
 					}
 					ready, a, view = true, b.app, b.view
-					win = live.New(view, live.UserApp{State: a.State, Dispatch: a.Dispatch}, demoPlayer())
+					a.Quit = func() { crash.Go("quitting", quit) }
+					fonts := newDemoFonts()
+					win = live.New(view, live.UserApp{State: a.State, Dispatch: a.Dispatch}, demoPlayer(fonts))
+					win.Prepare = fonts.start
 					win.Icon = appIconOp()
 					view.SetIcon(win.Icon)
 					if soundOut != nil {
@@ -578,6 +711,8 @@ func run(statePath string) error {
 					win.First = live.FirstLaunch(stateExisted, a.State)
 					win.Analytics, win.Again = a.Analytics, stateExisted && a.State.DemoUnfinished
 					view.SetWatchDemo(func() { watchAsked.Store(true) })
+					view.SetAppVersion(appVersion)
+					a.AppVersion = appVersion
 					if updates.source != nil {
 						view.SetUpdates(updates.source)
 						restartUpdated := func() {
@@ -585,20 +720,29 @@ func run(statePath string) error {
 							restart()
 						}
 						view.SetUpdateRestart(restartUpdated)
-						a.Updates, a.RestartUpdated = updates.source, restartUpdated
+						ready := readyMacVersionOf(filepath.Join(updates.bundle, "Contents", "MacOS", "bento"), a.Files.Stat, readyMacVersion)
+						view.SetUpdateReadyVersion(ready)
+						a.Updates, a.RestartUpdated, a.ReadyMacVersion = updates.source, restartUpdated, ready
+						if brew, ok := updates.source.(*selfupdate.Brew); ok {
+							brew.HoldQuit(a.HoldQuitWhileBrewInstalls)
+						}
 					}
 					a.RestartBento = restart
+					a.SecureInput = secureinput.Mac(w.Invalidate)
+					quitHolds.Store(true)
 					view.SetWindowFocused(focused)
 					a.Unsaved = view.UnsavedIn
 					view.SetCrashInfo(ui.CrashInfo{
 						Version: version() + " · " + systemVersion(),
+						Release: appVersion, Commit: shortCommit(), System: systemVersion(), Arch: runtime.GOARCH,
 						ShowLog: func() { showInFinder(crash.Default.Path()) },
 						Restart: restartNow,
+						OpenURL: func(url string) { _ = openURL(url) },
 					})
 					if !focused {
 						a.SetWindowFocused(time.Now(), false)
 					}
-					_, firstFrame = rec.Start(ctx, phaseFirstFrame, "")
+					frameCtx, firstFrame = rec.Start(ctx, phaseFirstFrame, "")
 					if play != nil {
 						win.First = true
 						firstUntil = time.Now()
@@ -618,6 +762,13 @@ func run(statePath string) error {
 					continue
 				}
 			}
+			if quitting != nil {
+				gtx := gioapp.NewContext(&ops, e)
+				quitCall.Add(gtx.Ops)
+				e.Frame(gtx.Ops)
+				continue
+			}
+			beginQuit := quitAsked.Load()
 			now := time.Now()
 			meters.FrameStart(now)
 			scrollpace.FrameStart(now)
@@ -625,23 +776,38 @@ func run(statePath string) error {
 			if restartAsked.Swap(false) {
 				crash.Guard("restarting to update", view.RestartToUpdate)
 			}
-			if again, held := gate.take(); held {
-				view.AskToLeave(again, func() {
-					gate.allow(again, &restarting)
-					leaveNow = true
+			if quitAndStopAsked.Swap(false) {
+				view.AskQuitAndStop(func(everywhere, afterMoves bool) {
+					a.QuitAndStop(everywhere, func() {
+						gate.answer(afterMoves)
+						a.Quit()
+					})
 				})
 			}
-			crash.Guard("opening a notification", func() { openClicked(view, clicks) })
+			if again, held := gate.take(); held {
+				leave := func() {
+					gate.allow(again, &restarting)
+					leaveNow = true
+				}
+				if afterMoves, answered := gate.takeAnswer(); answered && !again {
+					view.LeaveAnswered(again, afterMoves, leave)
+				} else {
+					view.AskToLeave(again, leave)
+				}
+			}
+			crash.Guard("opening a notification", func() { openClicked(now, a, view, clicks) })
 			screen := view.Screen()
 			if !focused {
 				screen += " · " + perf.ScreenUnfocused
 			}
 			meters.SetScreen(now, screen)
 			tickStart := time.Now()
+			part("Tick")
 			crash.Guard("updating agents and worktrees", func() {
 				if err := a.Tick(now); err != nil {
 					log.Printf("tick: %v", err)
 				}
+				logKeyTally(view)
 			})
 			tickTook := time.Since(tickStart)
 			panics := 0
@@ -664,6 +830,7 @@ func run(statePath string) error {
 				view.SetTitleBarInset(inset)
 			}
 			view.SetSystemDark(systemDark.Load())
+			view.FollowKeyWords()
 			sys := appearance.Accessibility()
 			view.SetReduceMotion(sys.ReduceMotion)
 			view.SetIncreaseContrast(sys.IncreaseContrast)
@@ -677,13 +844,33 @@ func run(statePath string) error {
 				view.EditUndo()
 			}
 			if settingsChosen.Swap(false) {
+				view.CountMenuBar(keymap.Settings, settingsByKey.Load())
 				view.OpenSettings()
 			}
 			if newSpaceChosen.Swap(false) {
+				view.CountMenuBar(keymap.NewSpace, false)
 				view.OpenNewSpace()
 			}
+			if secureToggled.Swap(false) && secureinput.Supported {
+				_ = a.Dispatch(now, core.SetSecureKeyboardEntry{On: !a.State.Settings.SecureKeyboardEntry})
+			}
+			if secureOffChosen.Swap(false) && a.State.SecureInput.Held {
+				_ = a.Dispatch(now, core.TurnOffSecureInput{})
+			}
 			if setUpChosen.Swap(false) {
+				view.CountMenuBar(keymap.SetUpWithConcierge, false)
 				view.SetUpWithConcierge()
+			}
+			if keysChosen.Swap(false) {
+				view.OpenKeyboardShortcuts()
+			}
+			if feedbackChosen.Swap(false) {
+				view.OpenShareFeedbackFromHelp()
+			}
+			appmenu.SetShareFeedbackDraft(a.State.FeedbackWaits())
+			if starChosen.Swap(false) {
+				view.CountMenuBar(keymap.StarBento, false)
+				view.StarBento()
 			}
 			select {
 			case full := <-b.fonts:
@@ -695,16 +882,33 @@ func run(statePath string) error {
 				win.Watch(now)
 			}
 			layStart := time.Now()
-			gtx := drops.draw(win, func() layout.Context { return gioapp.NewContext(&ops, e) })
+			part("Layout")
+			gtx := drops.draw(win, func() layout.Context {
+				if beginQuit {
+					g := gioapp.NewContext(&quitFrozen, e)
+					quitMacro = op.Record(g.Ops)
+					return g
+				}
+				return gioapp.NewContext(&ops, e)
+			})
 			layTook := time.Since(layStart)
-			if m := theme.Current(); m != mode {
-				mode = m
-				titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, theme.TitleBarHeight)
+			if m, z := theme.Current(), view.InterfaceZoom(); m != mode || z != zoom {
+				mode, zoom = m, z
+				titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, zoomedTitleBar(zoom))
 			}
 			if tm := view.TerminalMode(); uint32(tm) != termMode.Load() {
 				termMode.Store(uint32(tm))
 				a.SetTerminalColours(terminalColours(tm))
 			}
+			if t, h := a.State.Settings.SecureKeyboardEntry, a.State.SecureInput.Held; !secureMenu.set || t != secureMenu.ticked || h != secureMenu.held {
+				secureMenu.ticked, secureMenu.held, secureMenu.set = t, h, true
+				why := ""
+				if !secureinput.Supported {
+					why = secureinput.Why
+				}
+				appmenu.SetSecureInput(t, h, why)
+			}
+			typepace.SetQuiet(a.State.PaneAtPrompt(a.State.SecureInput.KeysIn))
 			if key := cmp.Or(a.State.Settings.Appearance, core.AppearanceAuto); key != ticked {
 				ticked = key
 				appmenu.TickAppearance(key)
@@ -720,6 +924,7 @@ func run(statePath string) error {
 			gate.needs.Store(view.LeaveNeedsAnswer())
 			titlebar.SetDragRegions(view.TitleDragRegions())
 			afterStart := time.Now()
+			part("After the layout")
 			commanded := appview.AfterFrame(a, view, sink, now)
 			afterTook := time.Since(afterStart)
 			if commanded {
@@ -731,9 +936,16 @@ func run(statePath string) error {
 				}
 				wake = time.AfterFunc(time.Until(next), w.Invalidate)
 			}
+			if beginQuit {
+				quitCall = quitMacro.Stop()
+				gtx = gioapp.NewContext(&ops, e)
+				quitCall.Add(gtx.Ops)
+			}
 			submitStart := time.Now()
+			part("Drawing on the GPU")
 			e.Frame(gtx.Ops)
 			submitTook := time.Since(submitStart)
+			part("")
 			if tracer != nil || play != nil {
 				tr := win.Trace()
 				if tracer != nil {
@@ -762,7 +974,14 @@ func run(statePath string) error {
 			}
 			end := time.Now()
 			meters.FrameEnd(end)
-			scrollpace.FrameEnd(end, scrollpace.Frame{Tick: tickTook, Layout: layTook, After: afterTook, Submit: submitTook, Where: view.PointerPlace(), Screen: screen})
+			ft := w.FrameTimes()
+			scrollpace.FrameEnd(end, scrollpace.Frame{
+				Tick: tickTook, Layout: layTook, After: afterTook, Submit: submitTook,
+				Drawable: ft.Target, Collect: ft.Collect, GPUWait: ft.Wait, Encode: ft.Encode,
+				Router: ft.Router, Present: ft.Present, GPU: ft.GPU,
+				Where: view.PointerPlace(), Screen: screen,
+				Display: fmt.Sprintf("%s %d×%d", display.Current(), e.Size.X, e.Size.Y),
+			})
 			typepace.FrameEnd(end)
 			if atOnce := !a.State.Settings.Perf.ScrollOnTick; atOnce != scrollAtOnce {
 				scrollAtOnce = atOnce
@@ -770,7 +989,44 @@ func run(statePath string) error {
 			}
 			if leaveNow {
 				leaveNow = false
-				w.Perform(system.ActionClose)
+				quit()
+			}
+			if beginQuit {
+				if win != nil {
+					win.Close()
+				}
+				restart := restarting.Load()
+				atQuit := windowOnQuit(closeguard.HidesApp)
+				switch atQuit {
+				case quitHides:
+					closeguard.HideApp()
+				case quitCloses:
+					quitClosing.Store(true)
+					w.Perform(system.ActionClose)
+				}
+				quitting = beginQuitting(a, view, restart, func(err error) {
+					quitErr = err
+					close(quitEnded)
+					quitDone.Store(true)
+					if atQuit == quitCloses {
+						leaving.bound(err, release)
+						return
+					}
+					if endsWithoutClose(restart, closeguard.ClosesLate) {
+						leaving.end(err)
+						return
+					}
+					leaving.bound(err, release)
+					w.Perform(system.ActionClose)
+					leaving.wakeClose()
+				})
+				leaving.quitBound(quitting.Ended, func() {
+					held := a.KeepHeldQuit(quitting)
+					log.Printf("the quit's work didn't end within %v (held by %s); bento ends without it", app.QuitBound, held)
+				}, release)
+				if wake != nil {
+					wake.Stop()
+				}
 			}
 			if firstFrame != nil {
 				firstFrame.End()
@@ -795,8 +1051,14 @@ func run(statePath string) error {
 	}
 }
 
-func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks *agent.Receiver, sink *ui.Sink, statePath string, st store.Store, state *core.State, clicks chan<- string, fonts chan<- *theme.Theme) (*app.App, *ui.UI, error) {
-	a := app.NewFrom(st, state, hooks, realWorld(statePath, w, clicks))
+func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks *agent.Receiver, sink *ui.Sink, statePath string, st store.Store, state *core.State, clicks chan<- string, fonts chan<- *theme.Theme, agentsNext func()) (*app.App, *ui.UI, error) {
+	world := realWorld(statePath, w, clicks)
+	remEnvsCfg, ssh := remEnvsWorld()
+	world.RemEnvs = remEnvsCfg
+	world.Forwards = app.ForwardsConfig{Mac: macports.Mac{}}
+	a := app.NewFrom(st, state, hooks, world)
+	ssh.Asker = a
+	a.AgentsNext = agentsNext
 	a.Agents = agentrun.New(func() agentrun.Config {
 		return agentrun.Config{Start: a.StartTerminal, OnOutput: a.OnOutput, ExtraEnv: a.ExtraEnv}
 	})
@@ -824,17 +1086,23 @@ func load(ctx context.Context, rec *telemetry.Recorder, w *gioapp.Window, hooks 
 	}
 	a.SetupConcierge()
 	a.StartDeferred(ctx, time.Now())
+	a.CheckRemEnvUpdates()
 	a.GitHubAuth()
 	view, err := timed(ctx, rec, phaseView, func() (*ui.UI, error) {
 		view := appview.New(th, a, sink)
 		view.SetNotifyState(func() ui.NotifyState { return notifyState(a.Toaster) })
 		view.SetPicker(desktop.picker())
+		view.SetFinderInvalidate(w.Invalidate)
+		gioapp.FileDrag = func(e gioapp.FileDragEvent) gioapp.FileDragAnswer {
+			return gioapp.FileDragAnswer(view.FinderDrag(int(e.Kind), e.Paths, e.Modifiers))
+		}
 		return view, nil
 	})
 	if err != nil {
 		return nil, nil, err
 	}
 	startAnalytics(ctx, statePath, a, view)
+	startKeyTally(statePath, a, view)
 	return a, view, nil
 }
 
@@ -879,6 +1147,18 @@ func version() string {
 	return versionLabel(appVersion, appCommit, settings)
 }
 
+func shortCommit() string {
+	rev := appCommit
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" && s.Value != "" {
+				rev = s.Value
+			}
+		}
+	}
+	return rev[:min(len(rev), 7)]
+}
+
 func versionLabel(release, commit string, settings []debug.BuildSetting) string {
 	rev, modified := "", false
 	for _, s := range settings {
@@ -915,7 +1195,7 @@ func typedAgent(args []string) int {
 	}
 	dir, _ := os.Getwd()
 	err := agent.RunTyped(args[0], args[1:], agent.TypedRun{Files: macFiles, Environ: os.Environ(), Dir: dir})
-	fmt.Fprintf(os.Stderr, "bento: %s: %v\n", args[0], err)
+	fmt.Fprintln(os.Stderr, agent.TypedFailedLine(args[0], err))
 	return 127
 }
 
@@ -935,11 +1215,11 @@ func notifyState(t notify.Toaster) ui.NotifyState {
 	return ui.NotifyFallback
 }
 
-func openClicked(view *ui.UI, clicks <-chan string) {
+func openClicked(now time.Time, a *app.App, view *ui.UI, clicks <-chan string) {
 	for {
 		select {
 		case id := <-clicks:
-			view.OpenNotification(id)
+			view.OpenNotification(a.ToastClicked(now, id))
 		default:
 			return
 		}
@@ -960,4 +1240,8 @@ func newEmulator(cols, rows int) (term.Emulator, error) {
 func terminalColours(m theme.Mode) term.Colours {
 	sc := theme.TerminalOf(m)
 	return term.Colours{FG: sc.FG, BG: sc.BG, ANSI: sc.ANSI, Dark: sc.Dark}
+}
+
+func zoomedTitleBar(z int) unit.Dp {
+	return unit.Dp(float32(theme.TitleBarHeight) * float32(z) / 100)
 }

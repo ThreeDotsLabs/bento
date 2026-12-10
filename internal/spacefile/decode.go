@@ -28,15 +28,16 @@ type Worktree struct {
 const DefaultPath = ".worktrees/{{ branch }}"
 
 type Config struct {
-	Agent    Agent
-	Sandbox  core.Sandbox
-	Worktree Worktree
-	Account  string
-	Accounts []core.Account
-	MCP      core.MCPSettings
-	Run      string
-	Review   Review
-	Unknown  []Unknown
+	Agent        Agent
+	Sandbox      core.Sandbox
+	Worktree     Worktree
+	Account      string
+	Accounts     []core.Account
+	MCP          core.MCPSettings
+	Run          string
+	Icon, Colour string
+	Review       Review
+	Unknown      []Unknown
 }
 
 type Error struct {
@@ -45,7 +46,10 @@ type Error struct {
 	Msg      string
 	Conflict bool
 	Typo     bool
+	Err      error
 }
+
+func (e *Error) Unwrap() error { return e.Err }
 
 func (e *Error) Error() string {
 	if e.Line > 0 {
@@ -101,6 +105,8 @@ func (p Problem) String() string { return p.Head() + ": " + p.Detail() }
 
 const Keys = `agent:      command, dir, effort: low | medium | high | xhigh | max   # in its sandbox too
 run:        command the Run button starts, on your Mac, in the active worktree
+icon:       auto | letters | a Phosphor icon's name (phosphoricons.com): database, git-branch   # the space's tile
+colour:     auto | blue | indigo | purple | magenta | pink | orange | brown | teal | mint | forest
 account:    name of an account: one below, or one of this Mac's
 accounts:   {name: {for: claude | codex | your agent's command, kind: plan | api-key | gateway,
              key: script | {script | env | file | terminal: true, as: variable, variable: NAME, keep: minutes | until-quit},
@@ -113,7 +119,6 @@ sandbox:
   docker:   none | socket
   allow-sudo: true                                # sudo works in a Docker container (root inside it only)
   git:      read-only | hidden | commit
-  main-checkout: asks | allowed                   # at git: commit in Docker and a VM: git in the main checkout asks you first, or writes
   worktrees: hidden | read | write                # the other worktrees
   home:     live | none | shared                  # what of ~/.claude (Codex: ~/.codex) the agent gets
   skills:   read | off | write                    # the skills in your home folder: ~/.claude/skills and where its links lead (Codex: ~/.agents/skills, ~/.codex/skills)
@@ -144,9 +149,11 @@ worktree:
   on-remove: script or .bento/file, on the Mac, in the checkout, before it is removed
 tools:      {node: 24, python: "3.14", go: latest}  # bento's catalogue: latest, lts, 24, 24.11 or 24.11.1
             # bento's image (Docker, the VM) has no languages: name every one the project runs
-            # a tool by its name in mise's registry, where most command-line tools are; npm:<package> needs node too
+            # npm:<package> is a package from npm, with node beside it
+            # any other tool is from mise's registry and needs its files frozen: propose_tools, or Image and tools' search
+tool-updates: {npm:@openai/codex: after-3-days}  # a tool that takes newer releases by itself: after-3-days or at-once; left out, bento asks before each
 packages:   [postgresql-client]                # apt names, a layer on bento's image; Docker and the VM only
-frozen:     {tool: {for, version, backend, files: {linux-arm64: {url, checksum}}}}  # written by bento: each tool's files, checked at every start
+frozen:     {tool: {for, version, backend, files: {linux-arm64: {url, checksum}}}}  # written by bento: each tool's files, checked at every start; an npm tool has graph: {digest, manifest, lock} in place of files, a Go tool go-mod: {module, sum, mod-sum, go-sum, go}
 review:
   disabled:  ["**/testdata/**"]                    # built-in or .gitattributes globs switched off here
   patterns:  [{glob: "**/gen-*.go", is: generated | vendored | lock | fixture | always-review, command: make gen}]
@@ -304,7 +311,7 @@ func one[T any](d decoder, n *yaml.Node, what string, table map[string]T, order 
 }
 
 func (d decoder) config(doc *yaml.Node) (c Config, err error) {
-	var toolchains map[string]string
+	var toolchains, toolUpdates map[string]string
 	var frozen map[string]core.FrozenTool
 	var frozenPkgs *core.FrozenPackages
 	var packages []string
@@ -366,6 +373,14 @@ func (d decoder) config(doc *yaml.Node) (c Config, err error) {
 		case "run":
 			c.Run, err = d.str(v, "run")
 			return err
+		case "icon":
+			c.Icon, err = d.str(v, "icon")
+			c.Icon = strings.TrimSpace(c.Icon)
+			return err
+		case "colour":
+			c.Colour, err = d.str(v, "colour")
+			c.Colour = strings.TrimSpace(c.Colour)
+			return err
 		case "accounts":
 			c.Accounts, err = d.accounts(v)
 			return err
@@ -380,6 +395,9 @@ func (d decoder) config(doc *yaml.Node) (c Config, err error) {
 		case "tools":
 			toolchains, err = d.toolchains(v)
 			return err
+		case "tool-updates":
+			toolUpdates, err = d.toolUpdates(v)
+			return err
 		case "packages":
 			packages, err = d.packages(v)
 			return err
@@ -393,6 +411,7 @@ func (d decoder) config(doc *yaml.Node) (c Config, err error) {
 		return d.ignore(k, "")
 	})
 	c.Sandbox.Toolchains, c.Sandbox.Packages, c.Sandbox.Frozen, c.Sandbox.FrozenPackages = toolchains, packages, frozen, frozenPkgs
+	c.Sandbox.ToolUpdates = toolUpdates
 	return c, err
 }
 
@@ -431,6 +450,10 @@ func (d decoder) frozen(n *yaml.Node) (map[string]core.FrozenTool, error) {
 				ft.Backend, err = d.str(v, at+".backend")
 			case "own":
 				ft.Own, err = d.ownTool(v, at+".own")
+			case "graph":
+				ft.Graph, err = d.frozenGraph(v, at+".graph")
+			case "go-mod":
+				ft.GoMod, err = d.frozenGoMod(v, at+".go-mod")
 			case "files":
 				ft.Files = map[string]core.FrozenFile{}
 				err = d.pairs(v, at+".files", func(platform string, k, v *yaml.Node) error {
@@ -473,6 +496,116 @@ func (d decoder) frozen(n *yaml.Node) (map[string]core.FrozenTool, error) {
 			return d.errf(v, "%s has no version", at)
 		}
 		out[name] = ft
+		return nil
+	})
+	if len(out) == 0 {
+		out = nil
+	}
+	return out, err
+}
+
+func (d decoder) frozenGraph(n *yaml.Node, at string) (*core.FrozenGraph, error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, d.errf(n, "%s must have digest, manifest and lock", at)
+	}
+	var g core.FrozenGraph
+	err := d.pairs(n, at, func(key string, k, v *yaml.Node) (err error) {
+		switch key {
+		case "digest":
+			g.Digest, err = d.str(v, at+".digest")
+		case "manifest":
+			g.Manifest, err = d.str(v, at+".manifest")
+		case "lock":
+			g.Lock, err = d.str(v, at+".lock")
+		case "script":
+			g.Script, err = d.str(v, at+".script")
+		case "needs":
+			if v.Kind != yaml.SequenceNode {
+				return d.errf(v, "%s.needs must be a list of {command, range, for}", at)
+			}
+			for _, item := range v.Content {
+				var n core.FrozenNeed
+				if err := d.pairs(item, at+".needs", func(key string, k, v *yaml.Node) (err error) {
+					switch key {
+					case "command":
+						n.Command, err = d.str(v, at+".needs.command")
+					case "range":
+						n.Range, err = d.str(v, at+".needs.range")
+					case "for":
+						n.For, err = d.str(v, at+".needs.for")
+					default:
+						err = d.ignore(k, at+".needs")
+					}
+					return err
+				}); err != nil {
+					return err
+				}
+				g.Needs = append(g.Needs, n)
+			}
+		default:
+			err = d.ignore(k, at)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !checksumRe.MatchString(g.Digest) {
+		return nil, d.errf(n, "%s.digest must be sha256: and 64 hex digits", at)
+	}
+	if g.Manifest == "" || g.Lock == "" {
+		return nil, d.errf(n, "%s needs its manifest and its lock: the digest is over them", at)
+	}
+	return &g, nil
+}
+
+var h1Re = regexp.MustCompile(`^h1:[A-Za-z0-9+/]{43}=$`)
+
+func (d decoder) frozenGoMod(n *yaml.Node, at string) (*core.FrozenGoMod, error) {
+	if n.Kind != yaml.MappingNode {
+		return nil, d.errf(n, "%s must have module, sum and mod-sum", at)
+	}
+	var g core.FrozenGoMod
+	err := d.pairs(n, at, func(key string, k, v *yaml.Node) (err error) {
+		switch key {
+		case "module":
+			g.Module, err = d.str(v, at+".module")
+		case "sum":
+			g.Sum, err = d.str(v, at+".sum")
+		case "mod-sum":
+			g.ModSum, err = d.str(v, at+".mod-sum")
+		case "go-sum":
+			g.GoSum, err = d.str(v, at+".go-sum")
+		case "go":
+			g.Go, err = d.str(v, at+".go")
+		default:
+			err = d.ignore(k, at)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if g.Module == "" {
+		return nil, d.errf(n, "%s has no module", at)
+	}
+	if !h1Re.MatchString(g.Sum) {
+		return nil, d.errf(n, "%s.sum must be h1: and a sum, as Go's checksum database keeps it", at)
+	}
+	if !h1Re.MatchString(g.ModSum) {
+		return nil, d.errf(n, "%s.mod-sum must be h1: and a sum, as Go's checksum database keeps it", at)
+	}
+	return &g, nil
+}
+
+func (d decoder) toolUpdates(n *yaml.Node) (map[string]string, error) {
+	out := map[string]string{}
+	err := d.pairs(n, "tool-updates", func(key string, k, v *yaml.Node) error {
+		mode := strings.TrimSpace(v.Value)
+		if v.Kind != yaml.ScalarNode || mode != core.ToolUpdatesAfterWait && mode != core.ToolUpdatesAtOnce {
+			return d.errf(v, "tool-updates.%s must be %s or %s; leave it out to be asked before each update", key, core.ToolUpdatesAfterWait, core.ToolUpdatesAtOnce)
+		}
+		out[key] = mode
 		return nil
 	})
 	if len(out) == 0 {
@@ -628,14 +761,13 @@ var (
 	othersWords   = map[string]core.WorktreesMode{"hidden": core.WorktreesHidden, "read": core.WorktreesRead, "write": core.WorktreesWrite}
 	homeWords     = map[string]core.HomeMode{"live": core.HomeLive, "none": core.HomeNone, "shared": core.HomeShared}
 	skillsWords   = map[string]core.SkillsMode{"off": core.SkillsOff, "read": core.SkillsRead, "write": core.SkillsWrite}
-	mainWords     = map[string]core.MainCheckoutMode{"asks": core.MainCheckoutAsks, "allowed": core.MainCheckoutAllowed}
 	dockerWords   = map[string]core.DockerAccess{"none": core.DockerNone, "socket": core.DockerSocket}
 	toolsWords    = map[string]core.ToolsScope{"space": core.ToolsSpace, "all": core.ToolsAll, "off": core.ToolsOff}
 	cacheWords    = map[string]core.CacheStrategy{"fresh": core.CacheFresh, "gomac": core.CacheGoMac, "mac-read": core.CacheMacRead, "copy": core.CacheCopy, "shared": core.CacheShared, "mac": core.CacheMac}
 	deliverWords  = map[string]core.SecretDelivery{"agent": core.DeliverAgent, "all": core.DeliverAll, "services": core.DeliverServices, "tools": core.DeliverTools}
 )
 
-var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "main-checkout", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
+var sandboxKeys = []string{"runs-in", "network", "except", "ports", "docker", "allow-sudo", "git", "worktrees", "home", "skills", "tools", "other-spaces", "image", "agent", "env", "caches", "built-inside", "folders", "secrets", "setup", "services", "limits", "vm", "extras"}
 
 func (d decoder) otherSpaces(n *yaml.Node) (core.OtherSpaces, error) {
 	var o core.OtherSpaces
@@ -686,7 +818,6 @@ func (d decoder) sandbox(n *yaml.Node) (core.Sandbox, error) {
 		case "skills":
 			sb.Skills, err = one(d, v, "skills", skillsWords, "off", "read", "write")
 		case "main-checkout":
-			sb.MainCheckout, err = one(d, v, "main-checkout", mainWords, "asks", "allowed")
 		case "tools":
 			sb.Tools, err = one(d, v, "tools", toolsWords, "space", "all", "off")
 		case "other-spaces":
@@ -1229,6 +1360,23 @@ func (d decoder) accounts(n *yaml.Node) ([]core.Account, error) {
 				err = d.accountKey(v, what, &a)
 			case "gateway":
 				err = d.pairs(v, what+".gateway", func(key string, k, v *yaml.Node) (err error) {
+					if key == "models" {
+						a.Gateway.Models, err = d.gatewayModels(v, what+".gateway.models")
+						return err
+					}
+					if v.Kind == yaml.MappingNode && (key == "fable" || key == "opus" || key == "sonnet" || key == "haiku") {
+						var m []core.GatewayPick
+						if m, err = d.gatewayModels(&yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{v}}, what+".gateway."+key); err != nil {
+							return err
+						}
+						v = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: m[0].ID}
+						if m[0].Context > 0 {
+							if a.Gateway.Windows == nil {
+								a.Gateway.Windows = map[string]int{}
+							}
+							a.Gateway.Windows[m[0].ID] = m[0].Context
+						}
+					}
 					var s string
 					if s, err = d.str(v, what+".gateway."+key); err != nil {
 						return err
@@ -1236,6 +1384,8 @@ func (d decoder) accounts(n *yaml.Node) ([]core.Account, error) {
 					switch key {
 					case "url":
 						a.Gateway.URL = s
+					case "fable":
+						a.Gateway.Fable = s
 					case "opus":
 						a.Gateway.Opus = s
 					case "sonnet":
@@ -1262,6 +1412,9 @@ func (d decoder) accounts(n *yaml.Node) ([]core.Account, error) {
 		})
 		if err != nil {
 			return err
+		}
+		if a.Way == "" && a.SignsInItself() {
+			a.Way = core.WayBrowser
 		}
 		if a.Way == "" {
 			return d.errf(k, "account %s has no key: give it key: with %s", name, strings.Join(keyWays, ", "))
@@ -1333,4 +1486,39 @@ func (d decoder) accountKey(n *yaml.Node, what string, a *core.Account) error {
 		}
 		return err
 	})
+}
+
+func (d decoder) gatewayModels(n *yaml.Node, what string) ([]core.GatewayPick, error) {
+	if n.Kind != yaml.SequenceNode {
+		return nil, d.errf(n, "%s must be a list", what)
+	}
+	var out []core.GatewayPick
+	for _, e := range n.Content {
+		if e.Kind == yaml.ScalarNode {
+			s, err := d.str(e, what)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, core.GatewayPick{ID: strings.TrimSpace(s)})
+			continue
+		}
+		var m core.GatewayPick
+		err := d.pairs(e, what, func(key string, k, v *yaml.Node) (err error) {
+			switch key {
+			case "model":
+				m.ID, err = d.str(v, what+".model")
+				m.ID = strings.TrimSpace(m.ID)
+			case "context":
+				m.Context, err = d.integer(v, what+".context")
+			default:
+				return d.ignore(k, what)
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
 }

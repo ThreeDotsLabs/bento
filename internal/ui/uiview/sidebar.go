@@ -22,6 +22,7 @@ type TreeRow struct {
 	ScratchHead        bool
 	Filtered           bool
 	Coming             bool
+	Said               bool
 }
 
 func AgentAgeInk(shown core.Status) color.NRGBA {

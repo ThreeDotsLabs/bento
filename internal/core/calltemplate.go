@@ -38,6 +38,9 @@ func freesOf(sub AskSubject, scope GrantScope, much ReadMuch) Frees {
 		f.Who, f.When, f.Wide = "every agent in "+cmpOr(sub.Worktree, "the worktree"), "until "+cmpOr(sub.Worktree, "the worktree")+" is removed", true
 	case ScopeSpace:
 		f.Who, f.When, f.Wide = "every agent in "+cmpOr(sub.Space, "this space"), "always", true
+		if ForwardsPort(sub.Server, sub.Tool) {
+			f.Who = "every agent's sandbox in " + cmpOr(sub.Space, "this space")
+		}
 	case ScopeEverywhere:
 		f.Who, f.When, f.Wide = "every agent, every space", "always", true
 	}

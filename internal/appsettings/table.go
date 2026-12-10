@@ -30,9 +30,11 @@ const (
 
 var Rows = rows()
 
+func RowsNow() []Row { return rows() }
+
 func rows() []Row {
 	var out []Row
-	for _, page := range [][]Row{windowRows(), agentPageRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), sandboxingRows(), githubRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), analyticsRows(), betaRows(), debugRows()} {
+	for _, page := range [][]Row{windowRows(), agentPageRows(), notificationRows(), keymapRows(), terminalRows(), editorRows(), diffRows(), reviewRows(), pullRows(), worktreeRows(), accountRows(), remEnvRows(), sandboxingRows(), githubRows(), searchRows(), budgetRows(), usageRuleRows(), whileRows(), usageRows(), analyticsRows(), betaRows(), debugRows()} {
 		out = append(out, page...)
 	}
 	for i := range out {
@@ -69,6 +71,9 @@ func windowRows() []Row {
 				n, _ := strconv.Atoi(v)
 				return core.SetInterfaceZoom{Percent: n}
 			}),
+		switchRow("interface.share_feedback", pageGeneral, "Share Feedback in the title bar", "The megaphone beside the bell, which opens Share Feedback; off, Help › Share Feedback… (on a Mac) and Search still open it.", AtOnce, switchNeutral,
+			func(st core.Settings) bool { return !st.FeedbackIconOff },
+			func(_ *core.State, b bool) core.Command { return core.SetFeedbackIcon{Off: !b} }),
 		choiceRow("tabs.close_grace", pageGeneral, "Keep a closed tab's process", "How long a closed tab's process is kept, so Undo brings the tab back as it was; Off kills it at once.", AtOnce, choiceNeutral,
 			choices("off", "Off", "10", "10 s", "60", "1 min", "300", "5 min"),
 			func(s *core.State) string {
@@ -128,7 +133,7 @@ func restartRows() []Row {
 				}
 				return core.SetRestartSettings{After: v, Prompt: s.Settings.ResumePromptText()}
 			}),
-		{Key: "restart.resume_prompt", Page: pageAgents, Label: "Resume prompt", Help: "What a resumed agent is sent, typed into its session as you would type it; empty for \"continue\".", Type: Text, Effect: NextStart, change: typed,
+		{Key: "restart.resume_prompt", Page: pageAgents, Label: "Resume prompt", Help: "What a resumed agent is sent, typed into its session as you would type it; empty for the default, which says a restart cut the turn off and asks again what waited on you.", Type: Text, Effect: NextStart, change: typed,
 			get: func(s *core.State, _ string) string { return s.Settings.ResumePromptText() },
 			set: func(s *core.State, _, v string) (core.Command, error) {
 				return core.SetRestartSettings{After: s.Settings.AfterRestart, Prompt: cmp.Or(v, core.DefaultResumePrompt)}, nil
@@ -234,12 +239,47 @@ func notificationRows() []Row {
 	}
 }
 
+const (
+	KeysAsWords   = "words"
+	KeysAsSymbols = "symbols"
+	KeysAsHelp    = "Shortcuts as words, such as Ctrl+4 or Shift+Cmd+T, or as the keyboard's symbols. Linux and Windows write words either way."
+)
+
+func keysAsOf(st core.Settings) string {
+	if st.KeysAsSymbols {
+		return KeysAsSymbols
+	}
+	return KeysAsWords
+}
+
 func keymapRows() []Row {
 	return []Row{
 		choiceRow("keymap.preset", pageKeymap, "Keymap preset", "The base keymap. Switching drops the user's own shortcut changes.", AtOnce, choiceNeutral,
 			choices(keymap.PresetJetBrains, "JetBrains", keymap.PresetPrefix, "Prefix"),
 			func(s *core.State) string { return cmp.Or(s.Settings.KeymapPreset, keymap.DefaultPreset) },
 			func(_ *core.State, v string) core.Command { return core.SetKeymapPreset{Name: v} }),
+		choiceRow("keymap.keys_as", pageKeymap, "Show keys as", KeysAsHelp, AtOnce, choiceNeutral,
+			choices(KeysAsWords, "Words", KeysAsSymbols, "Symbols"),
+			func(s *core.State) string { return keysAsOf(s.Settings) },
+			func(_ *core.State, v string) core.Command { return core.SetKeysAs{Symbols: v == KeysAsSymbols} }),
+		{Key: "keymap.key_tips", Page: pageKeymap, Label: "Key tips", Help: keymap.KeyTipsLine, Type: Switch, Effect: AtOnce, change: switchNeutral,
+			get: func(s *core.State, _ string) string { return strconv.FormatBool(!s.Settings.KeyTipsOff) },
+			set: func(_ *core.State, _, v string) (core.Command, error) {
+				b, err := parseBool(v)
+				if err != nil {
+					return nil, err
+				}
+				return core.SetKeyTips{On: b}, nil
+			}},
+		{Key: "keymap.held_keys", Page: pageKeymap, Label: keymap.HeldKeysLabel(), Help: keymap.HeldKeysLine(), Type: Switch, Effect: AtOnce, change: switchNeutral,
+			get: func(s *core.State, _ string) string { return strconv.FormatBool(!s.Settings.HeldKeysOff) },
+			set: func(_ *core.State, _, v string) (core.Command, error) {
+				b, err := parseBool(v)
+				if err != nil {
+					return nil, err
+				}
+				return core.SetHeldKeys{On: b}, nil
+			}},
 		{Key: "keymap.shortcuts.*", Page: pageKeymap, Label: "Shortcut", Help: "An action's shortcut, by the action's id (keymap.shortcuts.space.new): a chord such as cmd+shift+t, empty for none, default for the preset's.", Type: Shortcut, Effect: AtOnce, change: rebinds,
 			get: func(s *core.State, key string) string {
 				km := keymap.Resolve(s.Settings.KeymapPreset, s.Settings.Keybindings)
@@ -306,6 +346,12 @@ func terminalRows() []Row {
 		switchRow("terminal.copy_on_select", pageTerminal, "Copy what I select", "Text selected with the mouse goes to the clipboard.", AtOnce, switchNeutral,
 			func(st core.Settings) bool { return !st.NoCopyOnSelect },
 			func(_ *core.State, b bool) core.Command { return core.SetCopyOnSelect{Off: !b} }),
+		switchRow("terminal.secure_prompts", pageTerminal, "Turn on secure input at password prompts", "While a terminal with your keys asks for a password (sudo, ssh), other apps on this Mac can't read what you type. macOS only.", AtOnce, onTighter,
+			func(st core.Settings) bool { return !st.NoSecurePrompts },
+			func(_ *core.State, b bool) core.Command { return core.SetSecurePrompts{Off: !b} }),
+		switchRow("terminal.secure_keyboard_entry", pageTerminal, "Secure Keyboard Entry", "While bento is in front, other apps on this Mac can't read anything you type in it, as bento › Secure Keyboard Entry. Some apps that read keys (text expanders, password managers' typing) can't work with bento then. macOS only.", AtOnce, onTighter,
+			func(st core.Settings) bool { return st.SecureKeyboardEntry },
+			func(_ *core.State, b bool) core.Command { return core.SetSecureKeyboardEntry{On: b} }),
 		switchRow("terminal.shell_integration", pageTerminal, "Say how a long shell command ended", "zsh, bash and fish start with bento's startup file, which reports each command's end and exit code: a long one that ends says how.", NewShells, onLooser,
 			func(st core.Settings) bool { return !st.ShellIntegrationOff },
 			func(_ *core.State, b bool) core.Command { return core.SetShellIntegration{Off: !b} }),

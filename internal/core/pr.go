@@ -211,6 +211,8 @@ type SetPRHideGenerated struct{ On bool }
 type SetPRHideIdentical struct{ On bool }
 type SetPRTree struct{ On bool }
 
+type SetChangedLinesShown struct{ Shown bool }
+
 func (OpenPR) isCommand()             {}
 func (LeavePR) isCommand()            {}
 func (SetPRTab) isCommand()           {}
@@ -232,6 +234,8 @@ func (SetPRHideReviewed) isCommand()  {}
 func (SetPRHideGenerated) isCommand() {}
 func (SetPRHideIdentical) isCommand() {}
 func (SetPRTree) isCommand()          {}
+
+func (SetChangedLinesShown) isCommand() {}
 
 type PROpened struct {
 	WorktreeID ID
@@ -295,7 +299,7 @@ func (a *applier) applyPR(cmd Command) error {
 		tab := prTabOf(wt)
 		if tab == nil {
 			t := Tab{ID: a.s.newID("tab"), Title: PRTabTitle(c.Number, c.Title)}
-			a.addTab(wt, t, PanePR, "", "")
+			a.addTab(a.s.homeOf(wt), t, PanePR, "", "")
 			if t2 := prTabOf(wt); t2 != nil {
 				t2.only().PR = c.Number
 			}
@@ -425,7 +429,7 @@ func (a *applier) applyPR(cmd Command) error {
 				return nil
 			}
 			t := Tab{ID: a.s.newID("tab"), Title: PRDiffTabPrefix(wt.PR.Number) + path.Base(p)}
-			a.addTab(wt, t, PaneDiff, "", "")
+			a.addTab(a.s.homeOf(wt), t, PaneDiff, "", "")
 			return nil
 		}
 		a.retitleDiffTab(wt)
@@ -537,6 +541,10 @@ func (a *applier) applyPR(cmd Command) error {
 		a.s.Settings.PRTree = c.On
 		a.emit(SettingsChanged{})
 		return nil
+	case SetChangedLinesShown:
+		a.s.Settings.ChangedLinesShown = c.Shown
+		a.emit(SettingsChanged{})
+		return nil
 	}
 	return ErrUnknownCommand
 }
@@ -569,7 +577,7 @@ func (a *applier) showDiffTab(sp *Space, wt *Worktree, title string, open, brows
 		if !open {
 			return nil
 		}
-		a.addTab(wt, Tab{ID: a.s.newID("tab"), Title: title}, PaneDiff, "", "")
+		a.addTab(a.s.homeOf(wt), Tab{ID: a.s.newID("tab"), Title: title}, PaneDiff, "", "")
 		return nil
 	}
 	a.retitleDiffTab(wt)

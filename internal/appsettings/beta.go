@@ -35,11 +35,10 @@ func betaRows() []Row {
 }
 
 func betaCommand(st core.Settings, f core.BetaFeature, on bool) core.Command {
-	var c core.SetBetaFeatures
-	for _, g := range core.BetaFeatures {
-		if g == f && !on || g != f && !st.Beta(g) {
-			c.Off = append(c.Off, g)
+	return core.BetaSwitches(func(g core.BetaFeature) bool {
+		if g == f {
+			return on
 		}
-	}
-	return c
+		return st.Beta(g)
+	})
 }

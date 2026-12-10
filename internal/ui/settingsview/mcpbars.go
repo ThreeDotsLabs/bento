@@ -97,6 +97,25 @@ func (u *SettingsView) SignInBarOf(pane core.Pane, ag core.Agent, where string, 
 	dontUse := uiview.StripAction{Id: "btn:mcp-dont-use:" + w.Server, Label: "Don't Use It", Tip: "The call goes on without " + w.Server + "; the next call asks again.", Do: func() {
 		u.Sink().Push(core.DismissMCPSignIn{Caller: pane.ID, URL: w.URL})
 	}}
+	if ask := u.appAsk(w.URL); ask.Needed {
+		f := u.ownAppOf(ownAppAskKey+w.URL, ask)
+		switch run.Run.Step {
+		case mcp.SignInWaiting:
+			if ask.Google {
+				v.Rows = u.GoogleErrorRows(w.URL, ask, f)
+			}
+		case mcp.SignInFinding:
+		default:
+			v.Rows = u.OwnAppRows(w.URL, w.Server, who, ask, f)
+			main.Label = ownAppSignInLabel(ask)
+			main.Do = func() { u.signInWithApp(ctl, run, w.URL, f) }
+		}
+		dismiss := dontUse.Do
+		dontUse.Do = func() {
+			u.forgetOwnApp(ownAppAskKey + w.URL)
+			dismiss()
+		}
+	}
 	v.Actions = []uiview.StripAction{dontUse, main}
 	if run.Link != "" {
 		copyLink := uiview.StripAction{Id: "btn:mcp-bar-copy-link:" + w.Server, Label: u.CopyLinkWords(ctl, u.Now()), Tip: uiview.CopyLinkTip, Keeps: true, Do: func() {
@@ -130,10 +149,17 @@ func (u *SettingsView) CallGoneWords(r core.GitHubRead) string {
 }
 
 func (u *SettingsView) SignInFromBar(w core.MCPSignIn) {
-	if u.McpSrc != nil {
-		u.McpSrc.SignInMCP(w.URL)
+	if u.McpSrc == nil {
+		return
 	}
+	if ask := u.appAsk(w.URL); ask.Needed && !u.McpSrc.MCPSignIn(w.URL).Active() {
+		u.McpSrc.SignInMCPWith(w.URL, u.ownAppOf(ownAppAskKey+w.URL, ask).app())
+		return
+	}
+	u.McpSrc.SignInMCP(w.URL)
 }
+
+const ownAppAskKey = "ask:"
 
 func (u *SettingsView) BarPrimary(paneID core.ID) bool {
 	if paneID == core.CallerConcierge {

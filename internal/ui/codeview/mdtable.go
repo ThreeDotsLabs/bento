@@ -147,11 +147,18 @@ func (u *CodeView) mdTableMeasure(gtx layout.Context, st *MdStyle, b markdown.Bl
 	for ri, row := range b.Rows {
 		run := u.TableRun(gtx, st, ri == 0, ProseLeft)
 		for ci, cell := range row {
+			pictures := u.cellPictures(cell)
+			if pictures {
+				cell = cellWords(cell)
+			}
 			spans = spans[:0]
 			for _, x := range cell {
 				spans = append(spans, st.Span(x, run))
 			}
 			lo, hi := MeasureProse(gtx, u.Th.Shaper, spans, run.Lead.Browser)
+			if pictures {
+				lo, hi = max(lo, gtx.Dp(mdCellPictureLeast)), max(hi, gtx.Dp(mdCellPictureWant))
+			}
 			cols[ci].Min, cols[ci].Max = max(cols[ci].Min, lo), max(cols[ci].Max, hi)
 		}
 	}
@@ -308,7 +315,11 @@ func (u *CodeView) mdTableRow(gtx layout.Context, id string, st *MdStyle, t *MdT
 			if ci < len(row) {
 				in = row[ci]
 			}
-			d = u.mdText(cgtx, cid, in, run, open)
+			if w := u.mdCellMedia(cid, in, run, open); w != nil {
+				d = w(cgtx)
+			} else {
+				d = u.mdText(cgtx, cid, in, run, open)
+			}
 		}
 		off.Pop()
 		x += cw

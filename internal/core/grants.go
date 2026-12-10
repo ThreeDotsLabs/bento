@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
 
 const (
@@ -44,13 +46,14 @@ const (
 )
 
 type AnswerAsk struct {
-	Ask   AskRef
-	Allow bool
-	Scope GrantScope
-	Much  ReadMuch
-	Off   bool
-	Home  string
-	At    time.Time
+	Ask     AskRef
+	Allow   bool
+	Scope   GrantScope
+	Much    ReadMuch
+	Off     bool
+	Home    string
+	MacPort int
+	At      time.Time
 }
 
 type GrantRef struct {
@@ -189,6 +192,8 @@ type AskSubject struct {
 	Yours                  bool
 	Read                   *GitHubRead
 	Object                 string
+	JoinedFrom             string
+	Port                   int
 }
 
 func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
@@ -209,6 +214,7 @@ func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
 		}
 		x := s.MCP.Asks[i]
 		sub.Caller, sub.Server, sub.Tool, sub.Mark, sub.Yours, sub.SpaceID, sub.Object = x.Caller, x.Server, x.Tool, x.Mark, x.Yours, x.SpaceID, x.Object
+		sub.Port = x.Port
 	case AskRead:
 		i := slices.IndexFunc(s.MCP.GitHubReads, func(r GitHubRead) bool { return r.ID == ask.ID })
 		if i < 0 {
@@ -225,8 +231,9 @@ func (s *State) AskSubjectOf(ask AskRef) (AskSubject, bool) {
 		if ag, ok := s.AgentForPane(sub.Caller); ok && ag.Name != "" {
 			sub.Agent = ag.Name
 		}
-		if sp, wt, _, ok := s.Pane(sub.Caller); ok {
+		if sp, wt, p, ok := s.Pane(sub.Caller); ok {
 			sub.SpaceID, sub.WorktreeID, sub.Space, sub.Worktree = sp.ID, wt.ID, sp.Name, wt.DisplayName()
+			sub.JoinedFrom = p.JoinedFrom
 		}
 	}
 	if sub.Space == "" {
@@ -282,12 +289,19 @@ func (s *State) Ladder(ask AskRef, much ReadMuch) []Rung {
 	if !ok {
 		return nil
 	}
+	if ForwardsPort(sub.Server, sub.Tool) {
+		return forwardLadder(sub)
+	}
 	labels := map[GrantScope]string{ScopeOnce: "Allow Once", ScopeSession: "Allow Until You Close This Tab", ScopeSpace: "Always Allow in " + cmpOr(sub.Space, "This Space"), ScopeEverywhere: "Always Allow Everywhere"}
 	if sub.Caller == CallerConcierge {
 		labels[ScopeSession] = "Allow Until You Quit bento"
 	}
+	scopes := []GrantScope{ScopeOnce, ScopeSession, ScopeSpace, ScopeEverywhere}
+	if readsWindow(sub.Server, sub.Tool) {
+		scopes = scopes[:2]
+	}
 	var out []Rung
-	for _, scope := range []GrantScope{ScopeOnce, ScopeSession, ScopeSpace, ScopeEverywhere} {
+	for _, scope := range scopes {
 		r := Rung{Scope: scope, Label: labels[scope], Words: subjectWords(sub, scope, much, time.Time{})}
 		if scope == ScopeEverywhere && readsTerminal(sub.Server, sub.Tool) {
 			r.Words.Who, r.Words.Where = "every agent in every space", "in every space it sees"
@@ -336,6 +350,10 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 		agent = capitalise(agent)
 	}
 	ref := Refusal{Words: agent + " hears no and goes on without it; " + next + " asks again."}
+	if ForwardsPort(sub.Server, sub.Tool) {
+		ref.Words = agent + " hears no: nothing is forwarded, and the next forward_port asks again."
+		return ref, true
+	}
 	space := cmpOr(sub.Space, "This Space")
 	off := Rung{Label: "Turn " + sub.Tool + " Off in " + space}
 	if sub.Read != nil {
@@ -350,16 +368,53 @@ func (s *State) RefusalOf(ask AskRef) (Refusal, bool) {
 	if sub.Read != nil && sub.Read.Across() {
 		off.Label = "Turn Searches Off in " + space
 	}
-	if sub.SpaceID == "" {
+	switch {
+	case sub.JoinedFrom != "":
+		off.Why = JoinedRuleWhy(sub.JoinedFrom)
+	case readsWindow(sub.Server, sub.Tool):
+		off.Label, off.Why = "Turn Reads of the Terminal Window Off in "+space, TerminalWindowWhy
+	case sub.SpaceID == "":
 		off.Why = "the Concierge has no space of its own to turn it off in"
-	} else {
+	default:
 		off.Page, off.Open = permissionsOpen(sub, ScopeSpace, MuchArea)
 	}
 	ref.Off = off
 	return ref, true
 }
 
+func JoinedWhy(from string) string {
+	return "an Allow is " + remenv.MacsTo(from, "give") + ": its bento serves this agent's tools and makes the call"
+}
+
+func (s *State) WaitsFor(ask AskRef) string {
+	if ask.Kind != AskClaude {
+		return ""
+	}
+	i := slices.IndexFunc(s.MCP.Asks, func(x MCPAsk) bool { return x.ID == ask.ID })
+	if i < 0 || s.MCP.Asks[i].AgentsOwn {
+		return ""
+	}
+	if _, _, p, ok := s.Pane(s.MCP.Asks[i].Caller); ok {
+		return p.JoinedFrom
+	}
+	return ""
+}
+
+func WaitsWhy(from string) string {
+	return "waits for " + from + ": its bento serves this agent's tools and makes the call"
+}
+
+func JoinedRuleWhy(from string) string {
+	return "a rule is " + remenv.MacsTo(from, "set") + ": its bento serves this agent's tools and keeps their rules"
+}
+
 func ladderWhy(sub AskSubject, scope GrantScope, much ReadMuch) string {
+	if sub.JoinedFrom != "" {
+		return JoinedWhy(sub.JoinedFrom)
+	}
+	if readsWindow(sub.Server, sub.Tool) && scope != ScopeOnce && scope != ScopeSession {
+		return TerminalWindowWhy
+	}
 	switch scope {
 	case ScopeOnce, ScopeSession:
 		return ""
@@ -530,17 +585,35 @@ func (a *applier) answerAsk(c AnswerAsk) error {
 	if err := a.answerable(c.Ask); err != nil {
 		return err
 	}
+	if from := a.s.WaitsFor(c.Ask); from != "" {
+		return ValidationError{WaitsWhy(from)}
+	}
 	scope := c.Scope
 	if scope == "" {
 		scope = ScopeOnce
 	}
 	if !c.Allow {
+		if c.Off && sub.JoinedFrom != "" {
+			return ValidationError{JoinedRuleWhy(sub.JoinedFrom)}
+		}
+		if c.Off && readsWindow(sub.Server, sub.Tool) {
+			return ValidationError{TerminalWindowWhy}
+		}
+		if c.Off && ForwardsPort(sub.Server, sub.Tool) {
+			return ValidationError{"forward_port has no rule to turn off: Don't Allow forwards nothing"}
+		}
 		if c.Off {
 			if err := a.turnOff(sub, c); err != nil {
 				return err
 			}
 		}
 		return a.answerTheAsk(c.Ask, false, c.At)
+	}
+	if ForwardsPort(sub.Server, sub.Tool) {
+		if sub.JoinedFrom != "" {
+			return ValidationError{JoinedWhy(sub.JoinedFrom)}
+		}
+		return a.answerForward(sub, c, scope)
 	}
 	if why := ladderWhy(sub, scope, c.Much); why != "" {
 		return ValidationError{why}
@@ -593,7 +666,46 @@ func (a *applier) answerAsk(c AnswerAsk) error {
 	if standing {
 		a.answeredBalloon(sub, scope, c.Much, ref, c.At)
 	}
-	return a.answerTheAsk(c.Ask, true, c.At)
+	if err := a.answerTheAsk(c.Ask, true, c.At); err != nil {
+		return err
+	}
+	if standing {
+		a.settleMCPAsks()
+	}
+	return nil
+}
+
+func (s *State) joined(caller ID) bool {
+	_, _, p, ok := s.Pane(caller)
+	return ok && p.JoinedFrom != ""
+}
+
+func (a *applier) settleMCPAsks() {
+	var allowed []MCPAsk
+	a.s.MCP.Asks = slices.DeleteFunc(slices.Clone(a.s.MCP.Asks), func(x MCPAsk) bool {
+		if x.Answered != "" || ForwardsPort(x.Server, x.Tool) || readsTerminal(x.Server, x.Tool) {
+			return false
+		}
+		if a.s.WaitsFor(AskRef{Kind: AskClaude, ID: x.ID}) != "" {
+			return false
+		}
+		if a.s.joined(x.Caller) {
+			return false
+		}
+		if !a.s.Permission(PermissionCall{Caller: x.Caller, SpaceID: x.SpaceID, Server: x.Server, Tool: x.Tool, Mark: x.Mark, Yours: x.Yours}).Runs() {
+			return false
+		}
+		allowed = append(allowed, x)
+		return true
+	})
+	if len(allowed) == 0 {
+		return
+	}
+	a.emit(MCPChanged{})
+	for _, x := range allowed {
+		a.countAsked(x, 0, 1)
+		a.emit(MCPAskAnswered{ID: x.ID, Allow: true})
+	}
 }
 
 func (a *applier) answerable(ask AskRef) error {
@@ -690,7 +802,7 @@ func (a *applier) answerReadsCovered(r GitHubRead, scope GrantScope, g GitHubGra
 	var answered []GitHubRead
 	a.s.MCP.GitHubReads = slices.DeleteFunc(a.s.MCP.GitHubReads, func(x GitHubRead) bool {
 		answer, _ := a.s.GitHubGrantOf(x.Caller, x.Repo, x.Area, x.Number)
-		done := x.ID == r.ID || x.Caller == r.Caller && answer == GrantYes
+		done := x.ID == r.ID || answer == GrantYes && (x.Caller == r.Caller || !a.s.joined(x.Caller))
 		if done {
 			answered = append(answered, x)
 		}
@@ -1087,9 +1199,12 @@ func (s *State) StandingIn(space ID) []Standing {
 		return nil
 	}
 	var out []Standing
-	for _, wt := range sp.Worktrees {
-		for _, t := range wt.Tabs {
-			for _, p := range t.Panes {
+	for i := range sp.Worktrees {
+		wt := &sp.Worktrees[i]
+		for i := range wt.Tabs {
+			t := &wt.Tabs[i]
+			for i := range t.Panes {
+				p := &t.Panes[i]
 				if p.Kind == PaneAgent {
 					out = append(out, s.StandingOf(p.ID)...)
 				}

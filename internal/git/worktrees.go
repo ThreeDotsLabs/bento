@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +27,12 @@ func parseWorktrees(out string) []WorktreeInfo {
 		case l == "":
 			cur = nil
 		case strings.HasPrefix(l, "worktree "):
-			list = append(list, WorktreeInfo{Path: strings.TrimPrefix(l, "worktree "), Main: len(list) == 0})
+			p := strings.TrimPrefix(l, "worktree ")
+			if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+				cur = nil
+				continue
+			}
+			list = append(list, WorktreeInfo{Path: p, Main: len(list) == 0})
 			cur = &list[len(list)-1]
 		case cur == nil:
 		case strings.HasPrefix(l, "HEAD "):
@@ -75,13 +81,13 @@ func (r *repo) long(ctx context.Context, what string, args ...string) Op[Event, 
 		case ctx.Err() != nil:
 			o.Finish(struct{}{}, ctx.Err())
 		default:
-			o.Finish(struct{}{}, r.worktreeError(what, err, out, args))
+			o.Finish(struct{}{}, r.worktreeError(err, out, args))
 		}
 	})
 	return o
 }
 
-func (r *repo) worktreeError(what string, err error, out string, args []string) error {
+func (r *repo) worktreeError(err error, out string, args []string) error {
 	if strings.Contains(out, "contains modified or untracked files") && len(args) > 0 {
 		path := args[len(args)-1]
 		files, _ := gitcmd.RunNow(r.fsys, path, "status", "--porcelain", "-z", "--untracked-files=all")
@@ -93,7 +99,7 @@ func (r *repo) worktreeError(what string, err error, out string, args []string) 
 		}
 		return d
 	}
-	return failure(what, err, out)
+	return failure(err, out)
 }
 
 func (r *repo) Remove(ctx context.Context, path string, force bool) Op[Event, struct{}] {

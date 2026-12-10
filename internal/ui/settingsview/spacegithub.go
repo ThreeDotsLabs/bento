@@ -170,7 +170,7 @@ func (u *SettingsView) githubCheckClicks(gtx layout.Context, f *SpaceGitHubForm,
 		return
 	}
 	if f.checkAgain.Clicked(gtx) {
-		if !c.GitHubChecking(sp.ID) {
+		if _, checking := c.GitHubChecking(sp.ID); !checking {
 			c.CheckGitHub(sp.ID)
 		}
 	} else if _, _, ok := c.GitHubChecks(sp.ID); !ok && !f.asked {
@@ -239,7 +239,7 @@ func (u *SettingsView) spaceGitHubReadRows(b *PageRows, f *SpaceGitHubForm, sp c
 	b.aside("The rows below decide before that.")
 	b.Widget(6, u.LevelLegend("github-legend", githubLegend[:], ""))
 
-	b.Section("github-matrix", "Every agent in "+sp.Name+", until you take it back here")
+	b.Section("github-matrix", "Every agent in "+sp.Name+", until you change it here")
 	for i, row := range f.shown() {
 		name, why := row.Repo, "added by you"
 		switch {
@@ -380,7 +380,7 @@ func (u *SettingsView) githubCell(gtx layout.Context, f *SpaceGitHubForm, row co
 			f.setCell(row.Repo, area, githubAnswers[i])
 		}
 	}
-	return u.LevelTrack(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], githubLevel(row.Areas[area]), id, nil)
+	return u.LevelTrack(gtx, c.segs[:], nil, c.ids[:], LevelWords[:], githubLevel(row.Areas[area]), kit.ArrowMoves, id, nil)
 }
 
 func githubLevel(a core.GrantAnswer) int {
@@ -484,15 +484,24 @@ func (u *SettingsView) githubCheckRows(b *PageRows, f *SpaceGitHubForm, sp core.
 	}
 	facts, at, ok := u.GhChecker.GitHubChecks(sp.ID)
 	b.Group("github-checks", title, func(gtx layout.Context) layout.Dimensions {
+		since, checking := u.GhChecker.GitHubChecking(sp.ID)
+		var load kit.Load
+		if checking {
+			load = kit.Load{What: "git and GitHub are checking what " + sp.Name + " can do", Op: "github/checks", Since: since}
+		}
+		said := u.ShortLoad(gtx, "github-checks-wait", load)
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if !ok {
+				switch {
+				case said != "":
+					return layout.Inset{Right: 8}.Layout(gtx, kit.LabelledBox("github-checks-wait:"+said, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, said).Layout))
+				case !ok:
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Right: 8}.Layout(gtx, u.Label(theme.FontUI, theme.TextSizeNote, theme.TextDim, "read "+at.Format("15:04")).Layout)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if u.GhChecker.GitHubChecking(sp.ID) {
+				if checking {
 					return u.SmallBusyButton(gtx, &f.checkAgain, "btn:github-check-again", "Check Again")
 				}
 				return u.SmallButton(gtx, &f.checkAgain, "btn:github-check-again", "Check Again", false)

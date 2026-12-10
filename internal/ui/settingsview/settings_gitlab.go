@@ -205,7 +205,11 @@ func (u *SettingsView) gitlabHostRow(s *gitlabSettings, in forge.HostSignIn) Loo
 	}
 	status := u.plainWords("settings:gitlab-signed-out:"+in.Host, "Not signed in", true)
 	if in.GlabRunning {
-		status = u.plainWords("settings:gitlab-waiting:"+in.Host, uiview.GlabWaiting, false)
+		waiting := u.plainWords("settings:gitlab-waiting:"+in.Host, uiview.GlabWaiting, false)
+		host := in.Host
+		status = func(gtx layout.Context) layout.Dimensions {
+			return u.UnderLoad(gtx, "settings:gitlab-wait:"+host, kit.Load{What: "glab is waiting for your sign-in to " + host + " in the browser"}, layout.Inset{}, waiting)
+		}
 	}
 	row.Control = func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -268,6 +272,10 @@ func (u *SettingsView) gitlabWayIn(s *gitlabSettings, in forge.HostSignIn) layou
 		}
 		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 	}
+}
+
+func (u *SettingsView) secretsKept(sentence string) string {
+	return uiview.SecretsKept(u.gitlabTokenStore(), sentence)
 }
 
 func (u *SettingsView) gitlabTokenStore() string {

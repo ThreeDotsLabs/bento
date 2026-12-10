@@ -2,7 +2,6 @@ package ui
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -73,14 +72,18 @@ var spaceFileSections = []rowSection{
 			l := u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "the two texts are too far apart to compare here: the new text is the whole file")
 			return u.Area(x.Id+":diff", l.Layout)(gtx)
 		}
+		diff := func(gtx layout.Context) layout.Dimensions {
+			u.NoteDrawn(x.Card.ID, x.It.ID, "content", next)
+			return u.cardDiffOf(x.Id+":diff").layout(u, gtx, x.Id+":diff", rel, fd, next)
+		}
+		if x.KindW > 0 {
+			return diff(gtx)
+		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return layout.Inset{Bottom: 4}.Layout(gtx, u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, rel+" · "+shipview.TextDiffStat(fd)).Layout)
 			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				u.NoteDrawn(x.Card.ID, x.It.ID, "content", next)
-				return u.cardDiffOf(x.Id+":diff").layout(u, gtx, x.Id+":diff", rel, fd, next)
-			}),
+			layout.Rigid(diff),
 		)
 	}},
 	{name: "commands", lines: func(u *UI, x *uiview.RowView) []uiview.MergeLine {
@@ -235,7 +238,7 @@ func (u *UI) movedFileLines(x *uiview.RowView) []uiview.MergeLine {
 	for _, f := range ch.Files {
 		stat[f.Path] = changeKindWord(f.Kind)
 		if f.Added >= 0 && f.Deleted >= 0 {
-			stat[f.Path] += fmt.Sprintf(" · +%d −%d", f.Added, f.Deleted)
+			stat[f.Path] += " · +" + core.Thousands(f.Added) + " −" + core.Thousands(f.Deleted)
 		}
 	}
 	const listed = 6
