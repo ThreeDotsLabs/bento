@@ -16,7 +16,7 @@ type HelperSilent struct {
 
 const HelperSilentKind = "helper-silent"
 
-const HelperSilentTitle = "bento's helper doesn't answer"
+const HelperSilentTitle = "Bento's daemon doesn't answer"
 
 type SetHelperSilent struct {
 	On             bool
@@ -47,7 +47,7 @@ type HelperEndAsked struct{}
 
 func (HelperEndAsked) isEvent() {}
 
-var errHelperAnswers = ValidationError{"bento's helper answers: there is nothing to try again or to end"}
+var errHelperAnswers = ValidationError{"Bento's daemon answers: there is nothing to try again or to end"}
 
 func (a *applier) applyHelperSilent(cmd Command) error {
 	switch c := cmd.(type) {
@@ -126,7 +126,7 @@ func (a *applier) helperSilentNotice() {
 		Body:  HelperSilentBody(agents, shells),
 		Actions: []NoticeAction{
 			{Label: "Try Again", Cmd: RetryHelper{}},
-			{Label: "End Helper…", Cmd: AskEndHelper{Open: true}, Plain: true},
+			{Label: "End Daemon…", Cmd: AskEndHelper{Open: true}, Plain: true},
 		},
 	}
 	n.ID = a.s.newID("notice")
@@ -153,6 +153,8 @@ func (s *State) HelperKeeps() (agents, shells int) {
 	}
 	return agents, shells
 }
+
+func KeptWords(agents, shells int) string { return keptCount(agents, shells) }
 
 func keptCount(agents, shells int) string {
 	ag := fmt.Sprintf("%d agents", agents)
@@ -184,36 +186,36 @@ func HelperSilentBody(agents, shells int) string {
 
 func HelperDidntEndWords(pid int) string {
 	if pid > 0 {
-		return fmt.Sprintf("bento's helper (process %d) didn't end. End it in Activity Monitor, then press Try Again.", pid)
+		return fmt.Sprintf("Bento's daemon (process %d) didn't end. End it in Activity Monitor, then press Try Again.", pid)
 	}
-	return "bento's helper didn't end. End the process \"bento helper\" in Activity Monitor, then press Try Again."
+	return "Bento's daemon didn't end. End the process \"bento daemon\" in Activity Monitor, then press Try Again."
 }
 
 func EndHelperLabel(agents, shells int) string {
 	switch {
 	case agents == 1:
-		return "End Helper and 1 Agent"
+		return "End Daemon and 1 Agent"
 	case agents > 1:
-		return fmt.Sprintf("End Helper and %d Agents", agents)
+		return fmt.Sprintf("End Daemon and %d Agents", agents)
 	case shells == 1:
-		return "End Helper and 1 Shell Tab"
+		return "End Daemon and 1 Shell Tab"
 	case shells > 1:
-		return fmt.Sprintf("End Helper and %d Shell Tabs", shells)
+		return fmt.Sprintf("End Daemon and %d Shell Tabs", shells)
 	}
-	return "End Helper"
+	return "End Daemon"
 }
 
 func EndHelperTitle(agents, shells int) string {
 	if agents+shells == 0 {
-		return "End bento's helper?"
+		return "End Bento's daemon?"
 	}
-	return "End bento's helper and " + keptCount(agents, shells) + "?"
+	return "End Bento's daemon and " + keptCount(agents, shells) + "?"
 }
 
 func EndHelperMessage(agents, shells, working int, afterRestart string) string {
-	msg := "They run in bento's helper, which doesn't answer."
+	msg := "They run in the background, in Bento's daemon, which doesn't answer."
 	if agents+shells == 1 {
-		msg = "It runs in bento's helper, which doesn't answer."
+		msg = "It runs in the background, in Bento's daemon, which doesn't answer."
 	}
 	if agents+shells == 0 {
 		return "It doesn't answer and keeps nothing bento knows of. A new one starts with the next tab. This can't be undone."
@@ -243,9 +245,9 @@ func EndHelperMessage(agents, shells, working int, afterRestart string) string {
 
 func HelperWaitingWords(agent bool) string {
 	if agent {
-		return "Waiting for bento's helper, which doesn't answer. The agent may still run there."
+		return "Waiting for Bento's daemon, which doesn't answer. The agent may still run there."
 	}
-	return "Waiting for bento's helper, which doesn't answer. What runs in this tab may still run there."
+	return "Waiting for Bento's daemon, which doesn't answer. What runs in this tab may still run there."
 }
 
-const InBentoMeanwhile = "its helper doesn't answer; it ends when bento quits"
+const InBentoMeanwhile = "Bento's daemon doesn't answer; it ends when Bento quits"

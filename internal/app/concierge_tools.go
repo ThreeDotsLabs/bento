@@ -542,6 +542,8 @@ func (a *App) readTool(caller concierge.Caller, tool string, raw json.RawMessage
 		return a.getCPUUse(caller)
 	case "get_sandboxes":
 		return a.getSandboxes(caller)
+	case "get_daemon":
+		return a.getDaemon(), nil
 	case "arrange":
 		return a.arrange(raw)
 	case "sleep_agents":

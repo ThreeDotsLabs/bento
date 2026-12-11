@@ -120,11 +120,33 @@ func (u *ShipView) approvedCard(v *uiview.SlotView, wt core.ID, need core.PRNeed
 	}
 	if d, ok := u.approvedDetail(wt, need.Number); ok {
 		v.Body = approvedBody(d)
+	} else if err := u.approvedDetailErr(wt, need.Number); err != "" {
+		v.Body = err
 	} else {
 		w := u.WordsOf(wt)
 		v.Body = fmt.Sprintf("Reading %s's checks from %s…", w.Ref(need.Number), w.Site)
 	}
 	return fixItLabel, failed
+}
+
+func (u *ShipView) ApprovedPRPreparing(wt core.ID, p uiview.PrAfter) bool {
+	if !p.Need.Approved || p.Merged != nil || p.Gone != "" || p.Answered || u.Pulls() == nil {
+		return false
+	}
+	if _, ok := u.approvedDetail(wt, p.Need.Number); ok {
+		return false
+	}
+	if u.approvedDetailErr(wt, p.Need.Number) != "" {
+		return false
+	}
+	return u.Pulls().PRDetailRead(wt, p.Need.Number).Reading
+}
+
+func (u *ShipView) approvedDetailErr(wt core.ID, number int) string {
+	if u.Pulls() == nil {
+		return ""
+	}
+	return kit.CmpOr(u.Pulls().PRDetailRead(wt, number).Err, u.Pulls().PRDetailError(wt, number))
 }
 
 func (u *ShipView) approvedDetail(wt core.ID, number int) (forge.Detail, bool) {
@@ -190,7 +212,11 @@ func (u *ShipView) approvedMerge(id string, wt core.ID, need core.PRNeed) uiview
 	a := uiview.StripAction{Id: id + ":merge", Label: mergeLabel(h.Words)}
 	d, ok := u.approvedDetail(wt, need.Number)
 	if !ok {
-		a.Off = fmt.Sprintf("Reading %s from %s", h.Words.Ref(need.Number), h.Words.Site)
+		if err := u.approvedDetailErr(wt, need.Number); err != "" {
+			a.Off = err
+		} else {
+			a.Off = fmt.Sprintf("Reading %s from %s", h.Words.Ref(need.Number), h.Words.Site)
+		}
 		return a
 	}
 	var info forge.RepoInfo

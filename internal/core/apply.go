@@ -670,7 +670,7 @@ func (a *applier) apply(cmd Command) error {
 		return nil
 	case AddNotice:
 		n := keepNoticeOutput(placeNotice(c.Notice))
-		if i := slices.IndexFunc(a.s.Notices, func(old Notice) bool { return sameNotice(old, n) }); i >= 0 {
+		if i := slices.IndexFunc(a.s.Notices, func(old Notice) bool { return sameNotice(old, n) || replacesNotice(old, n) }); i >= 0 {
 			n.ID = a.s.Notices[i].ID
 			a.s.Notices[i] = n
 			a.emit(NoticesChanged{})
@@ -1521,6 +1521,9 @@ func (a *applier) apply(cmd Command) error {
 		return err
 	}
 	if err := a.applyHelperSilent(cmd); !errors.Is(err, ErrUnknownCommand) {
+		return err
+	}
+	if err := a.applyDaemon(cmd); !errors.Is(err, ErrUnknownCommand) {
 		return err
 	}
 	if err := a.applyLauncher(cmd); !errors.Is(err, ErrUnknownCommand) {

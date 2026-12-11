@@ -342,6 +342,46 @@ func SpeedometerIcon() []byte {
 	return b
 }
 
+func ShieldOffIcon() []byte { return shieldOff }
+
+var shieldOff = shieldOffIcon()
+
+func shieldOffIcon() []byte {
+	var e iconvg.Encoder
+	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})
+	e.StartPath(0, 12, 4.14)
+	e.RelLineTo(6, 2.25)
+	e.RelVLineTo(4.7)
+	e.RelCubeTo(0, 1.19, -0.23, 2.36, -0.63, 3.46)
+	e.RelLineTo(1.51, 1.51)
+	e.RelCubeTo(0.7, -1.55, 1.12, -3.25, 1.12, -4.97)
+	e.AbsVLineTo(5)
+	e.RelLineTo(-8, -3)
+	e.RelLineTo(-5.37, 2.01)
+	e.RelLineTo(1.55, 1.55)
+	e.AbsLineTo(12, 4.14)
+	e.ClosePathAbsMoveTo(2.81, 2.81)
+	e.AbsLineTo(1.39, 4.22)
+	e.AbsLineTo(4, 6.83)
+	e.RelVLineTo(4.26)
+	e.RelCubeTo(0, 5.05, 3.41, 9.76, 8, 10.91)
+	e.RelCubeTo(1.72, -0.43, 3.28, -1.36, 4.55, -2.62)
+	e.RelLineTo(3.23, 3.23)
+	e.RelLineTo(1.41, -1.41)
+	e.AbsLineTo(2.81, 2.81)
+	e.ClosePathAbsMoveTo(12, 19.92)
+	e.RelCubeTo(-3.45, -1.13, -6, -4.48, -6, -8.83)
+	e.AbsVLineTo(8.83)
+	e.RelLineTo(9.14, 9.14)
+	e.RelCubeTo(-0.9, 0.88, -1.97, 1.57, -3.14, 1.95)
+	e.ClosePathEndPath()
+	b, err := e.Bytes()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
 func MegaphoneIcon() []byte {
 	var e iconvg.Encoder
 	e.Reset(iconvg.Metadata{ViewBox: iconvg.Rectangle{Max: f32.Vec2{24, 24}}, Palette: iconvg.DefaultPalette})

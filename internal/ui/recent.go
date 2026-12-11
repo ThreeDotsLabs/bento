@@ -196,6 +196,7 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 			Dot:     true,
 			NoAgent: true,
 			Space:   p.sp.Name,
+			Tile:    u.closedTile(r),
 		}
 		if left, ok := u.state.LeftMoveOfTab(r.TabID); ok && !left.Running && !left.Finishing {
 			e.Detail = "its move to " + left.To + " isn't finished · " + e.Detail + keymap.Spell(" · ↩ finishes the Move to "+left.To)
@@ -214,16 +215,47 @@ func (u *UI) recentEntries() []uiview.SwitcherEntry {
 }
 
 func (u *UI) tabEntry(sp core.Space, wt core.Worktree, tab core.Tab) uiview.SwitcherEntry {
-	return uiview.SwitcherEntry{
+	kind := windowview.TabKind(tab)
+	e := uiview.SwitcherEntry{
 		Id:      "tab:" + string(tab.ID),
 		Label:   tab.Title,
-		Detail:  recentDetail(windowview.TabKind(tab), sp, wt, false),
+		Detail:  tiledDetail(kind, sp, wt, false),
 		Tab:     true,
 		Dot:     true,
 		Status:  u.state.TabStatus(tab.ID),
-		NoAgent: windowview.TabKind(tab) != core.PaneAgent,
+		NoAgent: kind != core.PaneAgent,
 		Shell:   tab.ShellMark(u.now),
 	}
+	if !tiled(kind) {
+		return e
+	}
+	titled, _ := tab.TitlePane()
+	t := uiview.TabTile{Agent: u.tabAgentKind(titled)}
+	if titled.AgentID == "" {
+		t.Busy = e.Shell == core.ShellMarkBusy
+	} else if u.state.RowFaint(u.state.AgentPtr(titled.ID)) {
+		e.NoAgent = true
+	}
+	e.Tile = &t
+	return e
+}
+
+func tiled(kind core.PaneKind) bool {
+	return kind == core.PaneAgent || kind == core.PaneShell
+}
+
+func (u *UI) closedTile(r core.RecentTab) *uiview.TabTile {
+	switch r.Kind {
+	case core.PaneShell:
+		return &uiview.TabTile{}
+	case core.PaneAgent:
+		kind := core.AgentClaude
+		if r.AgentPick != "" {
+			kind = u.state.AgentWordKind(r.AgentPick)
+		}
+		return &uiview.TabTile{Agent: kind}
+	}
+	return nil
 }
 
 const recentRemovedFrom = 2
@@ -504,13 +536,27 @@ func kindWord(k core.PaneKind) string {
 	return string(k)
 }
 
-func recentDetail(kind core.PaneKind, sp core.Space, wt core.Worktree, closed bool) string {
-	d := kindWord(kind) + " · " + sp.Name + " / " + wt.DisplayName()
-	if wt.ID == core.TerminalHome {
-		d = kindWord(kind) + " · " + core.TerminalName
+func tiledDetail(kind core.PaneKind, sp core.Space, wt core.Worktree, closed bool) string {
+	if !tiled(kind) {
+		return recentDetail(kind, sp, wt, closed)
 	}
+	return closedWord(recentPlace(sp, wt), closed)
+}
+
+func recentDetail(kind core.PaneKind, sp core.Space, wt core.Worktree, closed bool) string {
+	return closedWord(kindWord(kind)+" · "+recentPlace(sp, wt), closed)
+}
+
+func recentPlace(sp core.Space, wt core.Worktree) string {
+	if wt.ID == core.TerminalHome {
+		return core.TerminalName
+	}
+	return sp.Name + " / " + wt.DisplayName()
+}
+
+func closedWord(d string, closed bool) string {
 	if closed {
-		d = "closed · " + d
+		return "closed · " + d
 	}
 	return d
 }

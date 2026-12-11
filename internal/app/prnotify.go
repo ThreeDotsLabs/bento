@@ -92,6 +92,16 @@ func (a *App) tellPRs(now time.Time, sp core.Space, events []prEvent, away time.
 		}
 		if !leftTheList(ev.kind) {
 			a.apply(now, core.AddPRNews{PR: key, Text: ev.what, Kind: ev.kind, At: ev.at})
+			if ev.kind == core.NewsApproved && len(sp.Worktrees) > 0 {
+				wtID := sp.Worktrees[0].ID
+				for i := range sp.Worktrees {
+					if sp.Worktrees[i].PR.Number == ev.number {
+						wtID = sp.Worktrees[i].ID
+						break
+					}
+				}
+				a.refreshPRDetail(wtID, ev.number)
+			}
 		}
 		if a.State.PRMuted(key) {
 			continue

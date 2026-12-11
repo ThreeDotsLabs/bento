@@ -394,10 +394,25 @@ func (a *App) attachKept(now time.Time) {
 	ids := a.boot.attach
 	a.boot.attach = nil
 	for _, id := range ids {
-		if _, _, _, ok := a.State.Pane(id); ok {
-			a.startAgent(now, id, true)
-		}
+		a.attachAfterRead(id)
 	}
+}
+
+func (a *App) attachAfterRead(id core.ID) {
+	sp, _, _, ok := a.State.Pane(id)
+	if !ok {
+		return
+	}
+	gen := a.stopGen[id]
+	a.background(func() {
+		read := a.readConfigOf(sp.Path)
+		a.post(func() {
+			if _, _, _, ok := a.State.Pane(id); !ok || a.stopGen[id] != gen {
+				return
+			}
+			a.withConfigAhead(sp.Path, read, func() { a.startAgent(a.now(), id, true) })
+		})
+	})
 }
 
 func (a *App) startShown(now time.Time) {
@@ -564,7 +579,7 @@ func (a *App) loadScreen(paneID core.ID) *term.Screen {
 	return &term.Screen{Cols: cols, Rows: rows, VT: []byte(body)}
 }
 
-var bentosStartWords = []string{"bento's helper ", "bento couldn't ", "bento's server on "}
+var bentosStartWords = []string{"Bento's daemon ", "Bento couldn't ", "bento's helper ", "bento couldn't ", "bento's server on "}
 
 const bentosWordsMax = 600
 

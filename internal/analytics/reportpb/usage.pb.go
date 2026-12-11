@@ -7988,6 +7988,7 @@ type ToolReadsUsage struct {
 	SpaceSettingsChecked   uint32                 `protobuf:"varint,30,opt,name=space_settings_checked,json=spaceSettingsChecked,proto3" json:"space_settings_checked,omitempty"`
 	RemoteEnvironmentList  uint32                 `protobuf:"varint,31,opt,name=remote_environment_list,json=remoteEnvironmentList,proto3" json:"remote_environment_list,omitempty"`
 	PortsListed            uint32                 `protobuf:"varint,32,opt,name=ports_listed,json=portsListed,proto3" json:"ports_listed,omitempty"`
+	Daemon                 uint32                 `protobuf:"varint,33,opt,name=daemon,proto3" json:"daemon,omitempty"`
 	unknownFields          protoimpl.UnknownFields
 	sizeCache              protoimpl.SizeCache
 }
@@ -8245,6 +8246,13 @@ func (x *ToolReadsUsage) GetPortsListed() uint32 {
 	return 0
 }
 
+func (x *ToolReadsUsage) GetDaemon() uint32 {
+	if x != nil {
+		return x.Daemon
+	}
+	return 0
+}
+
 type ToolFailuresUsage struct {
 	state                         protoimpl.MessageState `protogen:"open.v1"`
 	ReadProjectFile               uint32                 `protobuf:"varint,1,opt,name=read_project_file,json=readProjectFile,proto3" json:"read_project_file,omitempty"`
@@ -8342,6 +8350,7 @@ type ToolFailuresUsage struct {
 	StopForwarding                uint32                 `protobuf:"varint,93,opt,name=stop_forwarding,json=stopForwarding,proto3" json:"stop_forwarding,omitempty"`
 	RemoveRemoteEnvironmentServer uint32                 `protobuf:"varint,94,opt,name=remove_remote_environment_server,json=removeRemoteEnvironmentServer,proto3" json:"remove_remote_environment_server,omitempty"`
 	StarBento                     uint32                 `protobuf:"varint,95,opt,name=star_bento,json=starBento,proto3" json:"star_bento,omitempty"`
+	GetDaemon                     uint32                 `protobuf:"varint,96,opt,name=get_daemon,json=getDaemon,proto3" json:"get_daemon,omitempty"`
 	unknownFields                 protoimpl.UnknownFields
 	sizeCache                     protoimpl.SizeCache
 }
@@ -9036,6 +9045,13 @@ func (x *ToolFailuresUsage) GetRemoveRemoteEnvironmentServer() uint32 {
 func (x *ToolFailuresUsage) GetStarBento() uint32 {
 	if x != nil {
 		return x.StarBento
+	}
+	return 0
+}
+
+func (x *ToolFailuresUsage) GetGetDaemon() uint32 {
+	if x != nil {
+		return x.GetDaemon
 	}
 	return 0
 }
@@ -11303,7 +11319,7 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x12NotificationsUsage\x12\x14\n" +
 	"\x05muted\x18\x01 \x01(\rR\x05muted\x12#\n" +
 	"\rall_dismissed\x18\x02 \x01(\rR\fallDismissed\x12&\n" +
-	"\x0fcut_words_shown\x18\x03 \x01(\rR\rcutWordsShown\"\x83\n" +
+	"\x0fcut_words_shown\x18\x03 \x01(\rR\rcutWordsShown\"\x9b\n" +
 	"\n" +
 	"\x0eToolReadsUsage\x12\x1d\n" +
 	"\n" +
@@ -11342,7 +11358,8 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"macChecked\x124\n" +
 	"\x16space_settings_checked\x18\x1e \x01(\rR\x14spaceSettingsChecked\x126\n" +
 	"\x17remote_environment_list\x18\x1f \x01(\rR\x15remoteEnvironmentList\x12!\n" +
-	"\fports_listed\x18  \x01(\rR\vportsListed\"\xa0\x1c\n" +
+	"\fports_listed\x18  \x01(\rR\vportsListed\x12\x16\n" +
+	"\x06daemon\x18! \x01(\rR\x06daemon\"\xbf\x1c\n" +
 	"\x11ToolFailuresUsage\x12*\n" +
 	"\x11read_project_file\x18\x01 \x01(\rR\x0freadProjectFile\x120\n" +
 	"\x14search_project_files\x18\x02 \x01(\rR\x12searchProjectFiles\x12\x1f\n" +
@@ -11455,7 +11472,9 @@ const file_bento_reports_v1_usage_proto_rawDesc = "" +
 	"\x0fstop_forwarding\x18] \x01(\rR\x0estopForwarding\x12G\n" +
 	" remove_remote_environment_server\x18^ \x01(\rR\x1dremoveRemoteEnvironmentServer\x12\x1d\n" +
 	"\n" +
-	"star_bento\x18_ \x01(\rR\tstarBento\"\xa5\x03\n" +
+	"star_bento\x18_ \x01(\rR\tstarBento\x12\x1d\n" +
+	"\n" +
+	"get_daemon\x18` \x01(\rR\tgetDaemon\"\xa5\x03\n" +
 	"\tDemoUsage\x120\n" +
 	"\x14first_window_skipped\x18\x01 \x01(\rR\x12firstWindowSkipped\x127\n" +
 	"\astarted\x18\x02 \x01(\v2\x1d.bento.reports.v1.DemoStartedR\astarted\x121\n" +

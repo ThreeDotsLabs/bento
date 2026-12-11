@@ -28,7 +28,7 @@ func (s *Server) composeIn(ctx context.Context, r *remenvv1.ComposeRequest, stop
 		return nil, status.Error(codes.InvalidArgument, "which Docker: account or machine")
 	}
 	if s.Helper {
-		return nil, status.Error(codes.FailedPrecondition, "this Mac's helper runs no docker")
+		return nil, status.Error(codes.FailedPrecondition, "Bento's daemon on this Mac runs no docker")
 	}
 	root, rel, err := s.inRoot(r.GetDir())
 	if err != nil {
@@ -107,7 +107,7 @@ func (s *Server) userDocker(which string) (compose.Docker, error) {
 		return compose.Docker{}, status.Error(codes.InvalidArgument, "which Docker: account or machine")
 	}
 	if s.Helper {
-		return compose.Docker{}, status.Error(codes.FailedPrecondition, "this Mac's helper runs no docker")
+		return compose.Docker{}, status.Error(codes.FailedPrecondition, "Bento's daemon on this Mac runs no docker")
 	}
 	prog, env := s.dockerOf(which)
 	own := "DOCKER_CONFIG=" + filepath.Join(StateDir(s.Home), "docker-config")

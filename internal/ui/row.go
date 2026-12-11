@@ -352,6 +352,11 @@ func (u *UI) rowContent(gtx layout.Context, pane core.Pane, ag core.Agent, s *ui
 			return layout.Inset{Right: theme.PadSmall + 2}.Layout(gtx, u.Loader(theme.TextDim, uiview.LoaderRegular))
 		case v.Icon != nil:
 			return layout.Inset{Right: 5.5}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if v.IconTip != "" {
+					return u.Tipped(gtx, "tooltip:"+v.TextID+":icon", v.IconTip, kit.LabelledBox(v.TextID+":icon", func(gtx layout.Context) layout.Dimensions {
+						return kit.SmallIconColour(gtx, v.Icon, theme.IconInline, v.IconInk)
+					}))
+				}
 				return kit.SmallIconColour(gtx, v.Icon, theme.IconInline, v.IconInk)
 			})
 		case v.Mark != "":

@@ -761,7 +761,7 @@ func (p *Pane) stopLeftGone() {
 	}
 }
 
-const HelperPlace = "bento's helper on this Mac"
+const HelperPlace = "Bento's daemon on this Mac"
 
 func RunsOn(place string) string {
 	if place == HelperPlace {

@@ -23,6 +23,7 @@ const (
 	LineUIDMap   LineKind = "uidmap"
 	LineIPTables LineKind = "iptables"
 	LineSetFACL  LineKind = "setfacl"
+	LineUserBus  LineKind = "userbus"
 	LineGit      LineKind = "git"
 	LineSubUID   LineKind = "subuid"
 	LineSubGID   LineKind = "subgid"
@@ -190,6 +191,26 @@ func LackingLines(f Facts, remEnv string) (RootLines, bool, string) {
 	return l, true, ""
 }
 
+func AccountLackingLines(f Facts, remEnv string) (RootLines, bool, string) {
+	l := RootLines{ForAdmin: !f.CanSudo()}
+	if f.NeedsUserBus() {
+		l.Lines, l.Why = []RootLine{userBusLine()}, userBusSays(remEnv)
+	}
+	l, ok, why := withLacking(l, f, remEnv, len(l.Lines))
+	if !ok || len(l.Lines) == 0 {
+		return RootLines{}, ok, why
+	}
+	return l, true, ""
+}
+
+func userBusLine() RootLine {
+	return RootLine{Title: "What Docker starts a container through", Note: "one small system package", Command: aptInstall("dbus-user-session"), Kind: LineUserBus}
+}
+
+func userBusSays(remEnv string) string {
+	return "Docker starts each container through the account's own D-Bus, which Debian keeps in a package of its own, and " + remEnv + " has none yet."
+}
+
 const aptLock = "-o DPkg::Lock::Timeout=300"
 
 func aptInstall(pkgs string) string {
@@ -230,6 +251,9 @@ func AccountDockerLines(f Facts, remEnv string) (lines RootLines, ok bool, why s
 		}
 		lines.Lines = append(lines.Lines, RootLine{Title: "What Docker sets up a container's network with", Note: "one small system package", Command: pkg, Kind: LineIPTables})
 	}
+	if f.NeedsUserBus() {
+		lines.Lines = append(lines.Lines, userBusLine())
+	}
 	aclPos := len(lines.Lines)
 	if !f.SubUID.Enough() || !f.SubGID.Enough() {
 		if !ValidAccount(f.Account) {
@@ -261,6 +285,9 @@ func AccountDockerLines(f Facts, remEnv string) (lines RootLines, ok bool, why s
 	}
 	if f.NeedsIPTables() {
 		says = append(says, "Docker sets up a container's network with iptables, a system program, and "+remEnv+" has none yet.")
+	}
+	if f.NeedsUserBus() {
+		says = append(says, userBusSays(remEnv))
 	}
 	lines.Why = strings.Join(says, " ")
 	lines, ok, why = withLacking(lines, f, remEnv, aclPos)

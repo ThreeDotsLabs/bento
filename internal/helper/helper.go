@@ -11,22 +11,22 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenv"
 )
 
-var ErrNotRunning = errors.New("bento's helper isn't running")
+var ErrNotRunning = errors.New("Bento's daemon isn't running")
 
-var ErrWaitsForIdle = errors.New("bento's helper is updated once none of its agents works: the one that runs would cut their answers")
+var ErrWaitsForIdle = errors.New("Bento's daemon is updated once none of its agents works: the one that runs would cut their answers")
 
-var ErrNoAnswer = errors.New("bento's helper runs and doesn't answer")
+var ErrNoAnswer = errors.New("Bento's daemon runs and doesn't answer")
 
 type DidntEnd struct{ PID int }
 
 func (e DidntEnd) Error() string {
 	if e.PID > 0 {
-		return "bento's helper (process " + strconv.Itoa(e.PID) + ") didn't end"
+		return "Bento's daemon (process " + strconv.Itoa(e.PID) + ") didn't end"
 	}
-	return "bento's helper didn't end: its process couldn't be found"
+	return "Bento's daemon didn't end: its process couldn't be found"
 }
 
-var ErrNotOwn = errors.New("bento sends nothing to its helper's socket")
+var ErrNotOwn = errors.New("Bento sends nothing to its daemon's socket")
 
 type Link interface {
 	Connect(ctx context.Context) (remenv.API, error)
@@ -58,7 +58,11 @@ func BuildName(build string) string {
 }
 
 func (e CantHandOver) Error() string {
-	return "bento's helper of " + e.From + " can't hand over: " + e.Why
+	from := e.From
+	if rest, ok := strings.CutPrefix(from, "bento "); ok {
+		from = "Bento " + rest
+	}
+	return "Bento's daemon of " + from + " can't hand over: " + e.Why
 }
 
 type Opened struct {
@@ -86,20 +90,24 @@ type RelayAnswer struct {
 }
 
 type Relay struct {
-	Addr      string
-	PID       int
-	Build     string
-	OpenAgent string
-	Ended     []string
-	Tell      func(states []KeptState) error
-	Keys      func(keys KeptKeys) error
-	Allow     func(allowances []remenv.Allowance) error
-	Services  func(services []KeptService) error
-	Usage     <-chan []remenv.UsageReport
-	TookUsage func(seq uint64) error
-	Refused   <-chan KeyRefused
-	Detach    func()
-	Gone      <-chan struct{}
+	Addr          string
+	PID           int
+	Build         string
+	OpenAgent     string
+	Ended         []string
+	Since         time.Time
+	FirstQuitSaid bool
+	NoTray        bool
+	Quitting      func(first bool) error
+	Tell          func(states []KeptState) error
+	Keys          func(keys KeptKeys) error
+	Allow         func(allowances []remenv.Allowance) error
+	Services      func(services []KeptService) error
+	Usage         <-chan []remenv.UsageReport
+	TookUsage     func(seq uint64) error
+	Refused       <-chan KeyRefused
+	Detach        func()
+	Gone          <-chan struct{}
 }
 
 type KeptService struct {
@@ -187,15 +195,33 @@ const SocketName = "helper.sock"
 type Desk interface {
 	ShowMark(m Mark)
 	HideMark()
-	Notify(n Note)
-	Confirm(a Alert) bool
+	Notify(n Note) error
 	OpenBento()
+	Seen() bool
 }
 
+var ErrNoService = errors.New("no notification service")
+
+const (
+	MarkStopAgents = "Stop All Agents"
+	MarkStopAll    = "Stop Everything"
+	MarkOpen       = "Open Bento"
+)
+
 type Mark struct {
-	Rows   []MarkRow
-	Open   func()
-	EndAll func()
+	Head       string
+	Rows       []MarkRow
+	Open       func()
+	StopAgents *MarkStop
+	StopAll    MarkStop
+}
+
+type MarkStop struct {
+	Name  string
+	Alert Alert
+	Step  string
+	Note  string
+	Do    func()
 }
 
 type MarkRow struct {
@@ -204,11 +230,15 @@ type MarkRow struct {
 }
 
 func (m Mark) Lines() []string {
-	out := make([]string, len(m.Rows))
-	for i, r := range m.Rows {
-		out[i] = r.Text
+	out := []string{m.Head}
+	for _, r := range m.Rows {
+		out = append(out, r.Text)
 	}
-	return out
+	out = append(out, MarkOpen)
+	if m.StopAgents != nil {
+		out = append(out, m.StopAgents.Name)
+	}
+	return append(out, m.StopAll.Name)
 }
 
 type Note struct {

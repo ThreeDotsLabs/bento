@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ThreeDotsLabs/bento/internal/adapters/machelper"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/macports"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/selfupdate"
 	"github.com/ThreeDotsLabs/bento/internal/adapters/sshremenv"
@@ -101,7 +102,7 @@ func main() {
 			}
 			play = p
 			os.Args = os.Args[:1]
-		case "helper":
+		case machelper.Command, machelper.OldCommand:
 			os.Exit(helperCommand(os.Args[2:]))
 		case "sandbox-attach":
 			os.Exit(sandboxAttach(os.Args[2:]))
@@ -158,6 +159,9 @@ func main() {
 		log.Fatal(err)
 	}
 	if runtime.GOOS == "darwin" {
+		if err := setStartDir(); err != nil {
+			log.Print(err)
+		}
 		if err := setStartPath(); err != nil {
 			log.Print(err)
 		}
@@ -379,6 +383,8 @@ func run(statePath string) error {
 	winSize := image.Pt(1600, 1000)
 	if play != nil && play.size != (image.Point{}) {
 		winSize = play.size
+	} else if saved, ok := winframe.SavedSize(); ok {
+		winSize = saved
 	}
 	opts := []gioapp.Option{gioapp.Title("bento"), gioapp.Size(unit.Dp(winSize.X), unit.Dp(winSize.Y)), gioapp.MinSize(unit.Dp(900), unit.Dp(600))}
 	if titlebar.Supported {

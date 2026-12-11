@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"sync"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
@@ -20,6 +21,7 @@ type remEnvBlock struct {
 	term             *term.Session
 	termID           string
 	front, frontSeen bool
+	unsent           []byte
 }
 
 func (bs *remEnvBlocks) of(id core.ID) *remEnvBlock {
@@ -38,7 +40,7 @@ func (a *App) watchRemEnvBlock(id core.ID, s *term.Session) {
 	bs := &a.remEnvsState().blocks
 	bs.mu.Lock()
 	x := bs.of(id)
-	x.term, x.reader, x.front, x.frontSeen = s, remenv.BlockReader{}, false, false
+	x.term, x.reader, x.front, x.frontSeen, x.unsent = s, remenv.BlockReader{}, false, false, nil
 	bs.mu.Unlock()
 	s.Watch(&remEnvBlockWatch{a: a, id: id, s: s})
 }
@@ -109,6 +111,46 @@ func (a *App) beginRemEnvBlock(id core.ID, typed remenv.RootLines) {
 	x := bs.of(id)
 	x.block.Begin(typed, a.now())
 	x.frontSeen = false
+	x.unsent = []byte(typed.RunCommand())
+}
+
+func (a *App) remEnvBlockKeys(id core.ID, keys []byte, delivered bool) {
+	bs := &a.remEnvsState().blocks
+	bs.mu.Lock()
+	x := bs.by[id]
+	if x == nil {
+		bs.mu.Unlock()
+		return
+	}
+	n := blockKeys(x.unsent, keys)
+	if n == 0 {
+		bs.mu.Unlock()
+		return
+	}
+	if delivered {
+		x.unsent = x.unsent[n:]
+		bs.mu.Unlock()
+		return
+	}
+	x.unsent = nil
+	stopped := x.block.Running
+	x.block.Ended(true)
+	bs.mu.Unlock()
+	if stopped {
+		a.remEnvBlockEnded(id)
+	}
+}
+
+func blockKeys(unsent, keys []byte) int {
+	switch {
+	case len(unsent) == 0 || len(keys) == 0:
+		return 0
+	case bytes.HasPrefix(unsent, keys):
+		return len(keys)
+	case bytes.HasPrefix(keys, unsent):
+		return len(unsent)
+	}
+	return 0
 }
 
 func (a *App) remEnvBlockRunning(id core.ID) bool {

@@ -460,6 +460,10 @@ func (s *termStream) Recv() ([]byte, bool, int, error) {
 			return nil, false, 0, remenv.ErrTermMovedOn
 		case *remenvv1.ServerFrame_ReplayEnded:
 			return nil, false, 0, remenv.ErrTermLive
+		case *remenvv1.ServerFrame_ReplaySize:
+			if c, r := int(k.ReplaySize.GetCols()), int(k.ReplaySize.GetRows()); c > 0 && r > 0 {
+				return nil, false, 0, remenv.ErrTermReplaySize{Cols: c, Rows: r}
+			}
 		case *remenvv1.ServerFrame_Foreground:
 			if s.foreground != nil {
 				fg := k.Foreground

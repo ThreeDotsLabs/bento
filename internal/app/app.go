@@ -257,6 +257,7 @@ type App struct {
 	configMu          sync.Mutex
 	configOverrides   map[string]spaceconfig.Agent
 	goodConfigs       map[string]lastGood
+	configAhead       map[string]readConfig
 	goodKept          map[string]string
 	staleSaid         map[core.ID]string
 	ownOpenSaid       map[core.ID]bool
@@ -926,7 +927,11 @@ func (a *App) Terminal(paneID core.ID) agents.Terminal {
 	if p.HelperTerm != "" && a.Helper != nil && a.helperRun.silent.Load() {
 		return nil
 	}
-	inHelper := a.keepsRunning() && !a.helperRun.silent.Load() && a.helperTakes(sandbox.KindShell, "", "", false, core.Sandbox{}) || a.Helper != nil && p.HelperTerm != ""
+	takes, why := a.helperTakesWhy(sandbox.KindShell, "", "", false, core.Sandbox{})
+	inHelper := a.keepsRunning() && !a.helperRun.silent.Load() && takes || a.Helper != nil && p.HelperTerm != ""
+	if !inHelper {
+		a.noteInBento(paneID, a.inBentoWhy(paneID, takes, why))
+	}
 	var kept []byte
 	rebase := ""
 	if a.hooks != nil {
@@ -1377,8 +1382,14 @@ func (a *App) launchAgent(now time.Time, paneID core.ID, plan agentPlan) {
 	}
 	helperBase := ""
 	keptCodex := controlled && a.keepsCodex(kind, cfg.Command)
-	if a.helperTakes(sandbox.KindAgent, kind, cfg.Command, controlled, core.Sandbox{}) && !a.startsInBento(paneID) {
+	takes, why := a.helperTakesWhy(sandbox.KindAgent, kind, cfg.Command, controlled, core.Sandbox{})
+	if takes && !a.startsInBento(paneID) {
 		helperBase = a.helperBase()
+	}
+	if helperBase == "" {
+		a.noteInBento(paneID, a.inBentoWhy(paneID, takes, why))
+	} else {
+		a.noteInBento(paneID, "")
 	}
 	var tok agent.Tokens
 	if a.hooks != nil {
@@ -1780,7 +1791,7 @@ func (a *App) closeWith(q *Quitting) {
 		if !agentsOnly {
 			noun = plural(n, "tab", "tabs")
 		}
-		q.phase("bento's helper is taking over " + noun)
+		q.phase("Bento's daemon is taking over " + noun)
 		q.Step("keptTabs")
 		closeAll(kept)
 	}
@@ -1808,6 +1819,8 @@ func (a *App) closeWith(q *Quitting) {
 	a.handOverAllowances()
 	q.Step("handOverServices")
 	a.handOverServices()
+	q.Step("tellQuitting")
+	a.tellQuitting(q != nil && q.restart)
 	q.Step("closeHelper")
 	a.closeHelper()
 	q.Step("closeUsageRecordAgain")

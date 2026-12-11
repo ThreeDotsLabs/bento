@@ -67,6 +67,19 @@ func SandboxBars(pane core.Pane, r *PaneRun) (runs, network int8) {
 	return runs, network
 }
 
+const NoSandboxTip = "No sandbox: it runs as you on this Mac, with every file you can reach, your network and your credentials."
+
+func TabSandboxTip(tab, space core.SandboxType, spaceName string) string {
+	others := spaceName + "'s other tabs run in " + space.Name() + "."
+	if space == core.SandboxNone {
+		others = spaceName + "'s other tabs run without one."
+	}
+	if tab == core.SandboxNone {
+		return "No sandbox on this tab only: it runs as you on this Mac, with every file you can reach, your network and your credentials. " + others
+	}
+	return tab.Name() + " on this tab only. " + others
+}
+
 func SandboxName(pane core.Pane, r *PaneRun) (name string, amber bool, facts string) {
 	sb, ps := r.Sb, pane.Sandbox
 	if !sb.On() && !ps.Unsandboxed {

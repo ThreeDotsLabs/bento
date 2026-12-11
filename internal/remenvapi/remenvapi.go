@@ -15,9 +15,9 @@ import (
 
 const Major = 1
 
-const Revision = 84
+const Revision = 85
 
-var Version = semver.Version{Major: Major, Patch: 9}
+var Version = semver.Version{Major: Major, Patch: 10}
 
 func ServerVersion(b *remenvv1.ServerBuild) semver.Version {
 	if v := b.GetVersion(); v != nil {
@@ -399,7 +399,7 @@ func ClientOptions() grpc.DialOption {
 }
 
 var (
-	HelperClientFrames = []string{"kept_states", "kept_keys", "kept_allowances", "relay_kept", "usage_took", "kept_services"}
+	HelperClientFrames = []string{"kept_states", "kept_keys", "kept_allowances", "relay_kept", "usage_took", "kept_services", "quitting"}
 	HelperOpens        = []string{"relay"}
 	HelperServerFrames = []string{"usage", "key_refused"}
 	RemEnvClientFrames = []string{"open", "input", "resize", "close", "hook_reply", "ask_post", "ask_end", "asks_open", "ask_answer", "state"}
@@ -409,7 +409,7 @@ var (
 
 var (
 	HelperFields = map[string][]string{
-		"Opened":                {"relay_address", "kept", "open_agent", "ended", "usage", "waited_seconds", "cut", "renewed"},
+		"Opened":                {"relay_address", "kept", "open_agent", "ended", "usage", "waited_seconds", "cut", "renewed", "since_unix", "first_quit_said", "no_tray"},
 		"CreateTerminalRequest": {"env_exact", "app_kept"},
 	}
 	RemEnvFields = map[string][]string{

@@ -1436,6 +1436,7 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 		if card.Posts() {
 			v.Text, v.Bold, v.Note = kit.CmpOr(card.CallerName, "The Concierge")+" wants to post on "+u.cardSites(card), true, card.PostsSummary()
 		}
+		preparing := u.State().CardPreparing(card)
 		switch {
 		case card.Revising():
 			v.Loading, v.Text, v.Bold = true, u.RevisingTitle(card), false
@@ -1443,14 +1444,16 @@ func (u *ShipView) ApprovalBar(card core.ApprovalCard) uiview.SlotView {
 			u.WakeAt(uiview.RevisingWake(card, u.Now()))
 		case uiview.WroteShows(card):
 			v.Note = kit.LowerFirst(u.WroteWords(card, "card"))
-		case card.Proposal > 1 && u.State().CardPreparing(card):
+		case card.Proposal > 1 && preparing:
+			v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
 			v.Note = fmt.Sprintf("proposal %d · %s", card.Proposal, preparingWords(card))
 		case card.Proposal > 1:
 			v.Note = fmt.Sprintf("proposal %d", card.Proposal)
-		case u.State().CardPreparing(card):
+		case preparing:
+			v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
 			v.Note = preparingWords(card)
 		}
-		v.Actions = []uiview.StripAction{{Id: id + ":large", Label: "Review", Primary: true, Do: func() {
+		v.Actions = []uiview.StripAction{{Id: id + ":large", Label: "Review", Primary: !preparing, Do: func() {
 			u.Sink().Push(core.SetCardLarge{CardID: card.ID, Large: true})
 		}}}
 	case card.Running():

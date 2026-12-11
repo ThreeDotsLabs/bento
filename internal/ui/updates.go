@@ -222,14 +222,14 @@ func (u *UI) RestartToUpdate() {
 	}
 	spec := uiview.ConfirmSpec{
 		Title:   "Restart to update?",
-		Message: restartCost(cut, u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs()),
+		Message: u.restartAskCost(cut),
 		Rows:    rows,
 		Action:  "Restart",
 		Safe:    true,
 		Do:      v.restart,
 	}
 	if len(e.Panes) > 0 {
-		spec.Message, spec.Action = restartsAfterWords(said.App, cut, u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs(), e), "Restart to Update"
+		spec.Message, spec.Action = restartsAfterWords(said.App, cut, u.restartAskCost(cut), e), "Restart to Update"
 		w := u.rollingWords(core.RollingView{Waiting: e.Panes})
 		if e.AtOnce {
 			spec.Safe, spec.Plain = false, true
@@ -244,17 +244,17 @@ func (u *UI) RestartToUpdate() {
 	u.OpenConfirm(spec)
 }
 
-func restartsAfterWords(app string, cut, kept, remote int, e core.UpdateEffect) string {
+func restartsAfterWords(app string, cut int, cost string, e core.UpdateEffect) string {
 	name := "The new bento"
 	if app != "" {
 		name = "bento " + app
 	}
 	head := name + " is ready."
 	if cut > 0 {
-		head += " " + restartCost(cut, kept, remote)
+		head += " " + cost
 	}
 	if e.AtOnce {
-		return head + " " + core.RestartAllWords("bento's helper keeps", e.Agents(), e.Shells(), e.Ends())
+		return head + " " + core.RestartAllWords("that runs in the background", e.Agents(), e.Shells(), e.Ends())
 	}
 	then := e.Sentence("Restarting", "on this Mac")
 	if cut > 0 {
@@ -286,4 +286,12 @@ func updateFailed(s selfupdate.Status) core.Notice {
 		n.Progress = &core.NoticeProgress{Output: out, Opened: true}
 	}
 	return n
+}
+
+func (u *UI) restartAskCost(cut int) string {
+	agents, shells := u.state.HelperKeeps()
+	if cut == 0 {
+		return restartCost(0, u.state.WorkingInHelper(), u.state.WorkingOnRemEnvs())
+	}
+	return askCost("Restarting", make([]string, cut), agents, shells, u.state.WorkingOnRemEnvs(), true)
 }

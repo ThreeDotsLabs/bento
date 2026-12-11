@@ -132,9 +132,11 @@ func (a *App) startSeatbelt(now time.Time, paneID core.ID, kind string, resume b
 		tok := a.hooks.Issue(paneID, tools)
 		base := a.hooks.Base()
 		port = a.hooks.Port()
-		if rb, rp, ok := a.helperSandboxBase(); ok && a.helperTakes(kind, l.AgentKind, l.Command, false, s.sb) && !a.startsInBento(paneID) {
+		takes, why := a.helperTakesWhy(kind, l.AgentKind, l.Command, false, s.sb)
+		if rb, rp, ok := a.helperSandboxBase(); ok && takes && !a.startsInBento(paneID) {
 			base, port, s.kept = rb, rp, &tok
 		}
+		a.noteSandboxInBento(paneID, s.kept != nil, takes, why)
 		if s.kept != nil && kind == sandbox.KindShell {
 			kt := a.hooks.Grant(paneID, a.typedTools(s.sb))
 			s.kept = &kt

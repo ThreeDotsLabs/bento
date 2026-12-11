@@ -465,13 +465,14 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 	machineDenied := m.Path != "" && m.Denied && !m.Snap && !m.IsPodman && !tooOld
 	accLines, accOK, accWhy := AccountDockerLines(f, remEnv)
 	lackLines, lackOK, lackWhy := LackingLines(f, remEnv)
-	lackDetail := func(a *Answer, ran string) {
+	accLackLines, accLackOK, accLackWhy := AccountLackingLines(f, remEnv)
+	lackDetail := func(a *Answer, l RootLines, ok bool, why, ran string) {
 		switch {
-		case !lackOK:
-			a.Grey = lackWhy
-		case len(lackLines.Lines) == 0:
-		case lackLines.ForAdmin:
-			a.Sudo, a.Detail = NeedsSudoOnce, "an admin runs "+lackLines.Count()
+		case !ok:
+			a.Grey = why
+		case len(l.Lines) == 0:
+		case l.ForAdmin:
+			a.Sudo, a.Detail = NeedsSudoOnce, "an admin runs "+l.Count()
 		default:
 			a.Sudo, a.Detail = NeedsSudoOnce, ran
 		}
@@ -482,7 +483,7 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 	case acc.Installed && acc.Running:
 		account.Title, account.Sudo, account.Detail = "Use Docker in this account", NoSudo, "nothing to install"
 		account.Body = "Docker " + shortVersion(acc.Version) + " is in this account already. A sandbox that breaks out of it is this account, not root."
-		lackDetail(&account, "for "+lackLines.Count())
+		lackDetail(&account, accLackLines, accLackOK, accLackWhy, "for "+accLackLines.Count())
 	case !hasPin:
 		account.Grey = "bento pins no Docker for " + firstNonEmpty(f.Arch, "this processor")
 		account.Sudo = NoSudo
@@ -511,7 +512,7 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 	case machineUsable:
 		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NoSudo, "nothing to install"
 		machine.Body = "In its docker group now: " + members(docker, Name(f.Account, remEnv)) + ". Each can act as root on " + remEnv + "; that is how it was set up there."
-		lackDetail(&machine, runAtStep2)
+		lackDetail(&machine, lackLines, lackOK, lackWhy, runAtStep2)
 	case m.Path != "" && !m.Running && !m.Snap && !m.IsPodman:
 		machine.Title, machine.Sudo, machine.Detail = "Use the machine's Docker", NeedsSudo, "it isn't running"
 		machine.Body = "Docker isn't running on " + remEnv + ". Each member of its docker group can act as root on " + remEnv + "."
@@ -589,8 +590,8 @@ func dockerStep(remEnv string, f Facts, ch Choice) DockerStep {
 	switch d.Picked {
 	case AnswerAccount:
 		switch {
-		case acc.Installed && acc.Running && len(lackLines.Lines) > 0:
-			d.Lines = &lackLines
+		case acc.Installed && acc.Running && len(accLackLines.Lines) > 0:
+			d.Lines = &accLackLines
 		case acc.Installed && acc.Running:
 			d.Ticked = true
 		case accOK && len(accLines.Lines) > 0:
@@ -631,6 +632,9 @@ func missingWords(f Facts) string {
 	if f.NeedsIPTables() {
 		n++
 	}
+	if f.NeedsUserBus() {
+		n++
+	}
 	if f.NeedsSetFACL() {
 		n++
 	}
@@ -646,7 +650,7 @@ func missingWords(f Facts) string {
 	return countWords[min(n, len(countWords)-1)] + " things only root can give are missing"
 }
 
-var countWords = []string{"no", "one", "two", "three", "four", "five", "six"}
+var countWords = []string{"no", "one", "two", "three", "four", "five", "six", "seven"}
 
 const runAtStep2 = "you press Run at step 2"
 

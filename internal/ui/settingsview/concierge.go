@@ -270,7 +270,7 @@ func (u *SettingsView) ConciergeBody(gtx layout.Context) layout.Dimensions {
 			})
 		}))
 	}
-	if card, ok := u.BarCard(core.CallerConcierge); ok && u.CardShown(card, gtx.Now) {
+	if card, ok := u.BarCard(core.CallerConcierge); ok && u.CardShown(card, gtx.Now) && !u.State().CardPreparing(card) {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.Y = gtx.Constraints.Max.Y * 6 / 10
 			if u.ConciergeFillsPane() {

@@ -80,6 +80,7 @@ type LookRow struct {
 	Control layout.Widget
 	Word    layout.Widget
 	Says    string
+	SaysInk *kit.Colour
 	Line    string
 	LineW   layout.Widget
 	Caution bool
@@ -278,6 +279,9 @@ func (u *SettingsView) wordWiderThan(gtx layout.Context, f font.Font, size unit.
 
 func (u *SettingsView) saysValue(gtx layout.Context, r LookRow, ink kit.Colour, col, inner int, labelIn func(width int) layout.FlexChild, below []layout.FlexChild) layout.Dimensions {
 	words := u.Area("setting-says:"+r.ID, func(gtx layout.Context) layout.Dimensions {
+		if r.SaysInk != nil {
+			ink = *r.SaysInk
+		}
 		l := u.Label(theme.FontUI, theme.TextSize, ink, r.Says)
 		l.MaxLines = 0
 		return l.Layout(gtx)

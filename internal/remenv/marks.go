@@ -66,6 +66,8 @@ func lineThere(kind LineKind, f Facts) (done, seen bool, yes, no string) {
 		return f.IPTables, f.IPTablesRead, "iptables is there", "iptables missing"
 	case LineSetFACL:
 		return f.SetFACL, f.SetFACLRead, "setfacl is there", "setfacl missing"
+	case LineUserBus:
+		return f.UserBus, f.UserBusRead, "the account's D-Bus is there", "the account's D-Bus missing"
 	case LineGit:
 		return f.Git != "", f.GitRead, "git is there", "git missing"
 	case LineSubUID:
@@ -177,6 +179,9 @@ func HostRead(f Facts, answer DockerAnswer) string {
 		} else {
 			parts = append(parts, "setfacl missing")
 		}
+	}
+	if f.NeedsUserBus() {
+		parts = append(parts, "the account's D-Bus missing")
 	}
 	if f.NewUIDMap {
 		parts = append(parts, "newuidmap there")

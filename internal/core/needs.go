@@ -134,9 +134,9 @@ func (s *State) waitingFor(ag *Agent) Waiting {
 	return Waiting{Kind: kind, Detail: ag.Waiting.Detail}
 }
 
-func (s *State) hasOpenCard(caller ID) bool {
+func (s *State) hasWaitingCard(caller ID) bool {
 	for i := range s.Approvals {
-		if s.Approvals[i].Caller == caller && s.Approvals[i].Open() {
+		if c := &s.Approvals[i]; c.Caller == caller && c.Open() && !s.CardPreparing(*c) {
 			return true
 		}
 	}
@@ -180,12 +180,12 @@ func (cards cardCallers) waits(s *State, ag *Agent) bool {
 	case i+1 < len(cards.by) && cards.by[i+1].caller == ag.PaneID:
 		return s.waitsOnCard(ag)
 	}
-	return !cardPreparing(&s.Approvals[cards.by[i].at], ag)
+	return !s.cardPreparing(&s.Approvals[cards.by[i].at], ag)
 }
 
 func (s *State) waitingCardOf(ag *Agent) (*ApprovalCard, bool) {
 	for i := len(s.Approvals) - 1; i >= 0; i-- {
-		if c := &s.Approvals[i]; c.Caller == ag.PaneID && c.Open() && !cardPreparing(c, ag) && !c.WaitsForCaller() {
+		if c := &s.Approvals[i]; c.Caller == ag.PaneID && c.Open() && !s.cardPreparing(c, ag) && !c.WaitsForCaller() {
 			return c, true
 		}
 	}
@@ -193,22 +193,21 @@ func (s *State) waitingCardOf(ag *Agent) (*ApprovalCard, bool) {
 }
 
 func (s *State) CardPreparing(c ApprovalCard) bool {
-	return cardPreparing(&c, s.agentByPane(c.Caller))
+	return s.cardPreparing(&c, s.agentByPane(c.Caller))
 }
 
 func (s *State) CardWaits(c ApprovalCard) bool {
-	if !c.Open() {
-		return false
-	}
-	ag := s.agentByPane(c.Caller)
-	return ag == nil || !cardPreparing(&c, ag)
+	return c.Open() && !s.CardPreparing(c)
 }
 
-func cardPreparing(c *ApprovalCard, ag *Agent) bool {
+func (s *State) cardPreparing(c *ApprovalCard, ag *Agent) bool {
 	if !c.Open() || c.MCP || c.Waiting || c.Away {
 		return false
 	}
-	return ag == nil || ag.Status == Working
+	if c.Caller == CallerConcierge {
+		return s.Concierge.Working
+	}
+	return ag != nil && ag.Status == Working
 }
 
 func (s *State) AgentStatus(ag *Agent) Status {
@@ -345,7 +344,7 @@ func (s *State) NeedsYouCount() (n, waiting int) {
 			}
 		}
 	}
-	if s.hasOpenCard(CallerConcierge) || s.waitsForRead(CallerConcierge) {
+	if s.hasWaitingCard(CallerConcierge) || s.waitsForRead(CallerConcierge) {
 		n, waiting = n+1, waiting+1
 	}
 	for wt := range s.PRWaits {
@@ -378,7 +377,7 @@ func (s *State) prWaitsAlone(wt ID) bool {
 
 func (s *State) openCardOf(caller ID) (*ApprovalCard, bool) {
 	for i := len(s.Approvals) - 1; i >= 0; i-- {
-		if c := &s.Approvals[i]; c.Caller == caller && c.Open() {
+		if c := &s.Approvals[i]; c.Caller == caller && c.Open() && !s.CardPreparing(*c) {
 			return c, true
 		}
 	}

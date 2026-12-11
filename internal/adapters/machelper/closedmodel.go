@@ -243,7 +243,7 @@ func (r *relay) serveModel(c net.Conn, br *bufio.Reader, path string, k helper.K
 	}
 	req, err := http.ReadRequest(br)
 	if err != nil {
-		refuse(http.StatusBadRequest, "invalid_request_error", "bento's helper couldn't read this request")
+		refuse(http.StatusBadRequest, "invalid_request_error", "Bento's daemon couldn't read this request")
 		return
 	}
 	if !modelroute.ModelCall(req.Method, path) {
@@ -262,12 +262,12 @@ func (r *relay) serveModel(c net.Conn, br *bufio.Reader, path string, k helper.K
 	send := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		out, err := modelroute.Outgoing(req.Context(), req, k.Base, path, body, false, k.Key)
 		if err != nil {
-			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "bento's helper couldn't send the request on")
+			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "Bento's daemon couldn't send the request on")
 			return
 		}
 		resp, err := againOn401{r: r, k: k, base: modelClient.Transport, put: putGatewayKey}.RoundTrip(out)
 		if err != nil {
-			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "bento's helper couldn't reach "+hostOf(k.Base)+": "+said.Of(err))
+			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "Bento's daemon couldn't reach "+hostOf(k.Base)+": "+said.Of(err))
 			return
 		}
 		defer resp.Body.Close()

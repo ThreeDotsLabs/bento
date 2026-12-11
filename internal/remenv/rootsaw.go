@@ -99,6 +99,7 @@ func AgentTask(remEnv string, f Facts, answer DockerAnswer, l *RootLines, marks 
 		{"newuidmap", yesNo(f.NewUIDMap)},
 		{"iptables on the PATH Docker in the account gets", readYesNo(f.IPTablesRead, f.IPTables)},
 		{"setfacl on the PATH bento's server gets", readYesNo(f.SetFACLRead, f.SetFACL)},
+		{"the account's own D-Bus (a dbus.socket user unit, or its socket in the session folder)", readYesNo(f.UserBusRead, f.UserBus)},
 		{"git on the PATH bento's server gets", gitRead(f)},
 	} {
 		fmt.Fprintf(&b, "- %s: %s\n", kv[0], kv[1])

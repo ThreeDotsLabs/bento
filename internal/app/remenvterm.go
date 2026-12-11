@@ -102,15 +102,17 @@ func (a *App) startServerTerminal(h core.RemEnv) *term.Session {
 		ht.remote[h.ID] = id
 		ht.mu.Unlock()
 		a.keepRemEnvBlockTerm(h.ID, id)
-	})
+	}, func(keys []byte, delivered bool) { a.remEnvBlockKeys(h.ID, keys, delivered) })
 	if s != nil {
 		ht.terms[h.ID] = s
 	}
 	return s
 }
 
-func (a *App) serverTerminal(pane core.ID, h core.RemEnv, spec remenv.TermSpec, g termGrid, kept func(id string)) *term.Session {
-	return a.serverTerminalWith(pane, h, g, func(ctx context.Context, api remenv.API, _ io.Writer, cols, rows int) (string, error) {
+func (a *App) serverTerminal(pane core.ID, h core.RemEnv, spec remenv.TermSpec, g termGrid, kept func(id string), sent func(keys []byte, delivered bool)) *term.Session {
+	road := a.remEnvTermRoad(pane, h, g, nil, nil)
+	road.sent = sent
+	return a.keptTerminal(road, g.cols, g.rows, func(ctx context.Context, api remenv.API, _ io.Writer, cols, rows int) (string, error) {
 		spec.Cols, spec.Rows = cols, rows
 		return api.CreateTerminal(ctx, spec)
 	}, kept, nil)
@@ -130,6 +132,19 @@ type remEnvStops struct {
 }
 
 func (a *App) serverTerminalStopping(pane core.ID, h core.RemEnv, g termGrid, create func(ctx context.Context, api remenv.API, screen io.Writer, cols, rows int) (string, error), kept func(id string), link linkSaid, waitFresh func(ctx context.Context) (remenv.API, func(), error), ended func(id string, err error), stops *remEnvStops) *term.Session {
+	road := a.remEnvTermRoad(pane, h, g, waitFresh, stops)
+	if ended != nil {
+		made := create
+		create = func(ctx context.Context, api remenv.API, screen io.Writer, cols, rows int) (string, error) {
+			id, err := made(ctx, api, screen, cols, rows)
+			ended(id, err)
+			return id, err
+		}
+	}
+	return a.keptTerminal(countedRoad(road, ended), g.cols, g.rows, create, kept, link)
+}
+
+func (a *App) remEnvTermRoad(pane core.ID, h core.RemEnv, g termGrid, waitFresh func(ctx context.Context) (remenv.API, func(), error), stops *remEnvStops) termRoad {
 	hl, name, target, rev := a.RemEnvs.Link, h.Name, h.Target, h.Revision
 	ht := a.remEnvsState()
 	var attached atomic.Pointer[string]
@@ -177,15 +192,7 @@ func (a *App) serverTerminalStopping(pane core.ID, h core.RemEnv, g termGrid, cr
 	if stops != nil {
 		road.neverRan = stops.neverRan
 	}
-	if ended != nil {
-		made := create
-		create = func(ctx context.Context, api remenv.API, screen io.Writer, cols, rows int) (string, error) {
-			id, err := made(ctx, api, screen, cols, rows)
-			ended(id, err)
-			return id, err
-		}
-	}
-	return a.keptTerminal(countedRoad(road, ended), g.cols, g.rows, create, kept, link)
+	return road
 }
 
 func remEnvNotReached(remEnv string, err error) string {
@@ -231,6 +238,7 @@ type termRoad struct {
 	watch       func(drop func()) (forget func())
 	said        func(id, event string, err error, tries int)
 	keys        func(id, event string, waited time.Duration)
+	sent        func(keys []byte, delivered bool)
 }
 
 const keptSizeWait = 250 * time.Millisecond
@@ -317,6 +325,9 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 						time.Sleep(50 * time.Millisecond)
 					}
 					w.done(delivered)
+					if road.sent != nil {
+						road.sent(keys, delivered)
+					}
 				}
 				if err != nil {
 					close(gone)
@@ -461,14 +472,25 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 				exited, code := false, 0
 				var ended error
 				old := false
+				replayer, hasReplayer := tty.(term.Replayer)
 				for {
 					out, ex, c, err := st.Recv()
 					if errors.Is(err, remenv.ErrTermReplay) {
 						old = true
 						continue
 					}
+					var rs remenv.ErrTermReplaySize
+					if errors.As(err, &rs) {
+						if hasReplayer && old {
+							replayer.ReplaySize(rs.Cols, rs.Rows)
+						}
+						continue
+					}
 					if errors.Is(err, remenv.ErrTermLive) {
 						old = false
+						if hasReplayer {
+							replayer.ReplayDone()
+						}
 						continue
 					}
 					if errors.Is(err, remenv.ErrTermMovedOn) {
@@ -487,13 +509,16 @@ func (a *App) keptTerminalOr(road termRoad, cols, rows int, create func(ctx cont
 						road.counted(id, int64(len(out)))
 					}
 					show := tty.Write
-					if r, ok := tty.(term.Replayer); ok && old {
-						show = r.Replay
+					if hasReplayer && old {
+						show = replayer.Replay
 					}
 					if _, err := show(out); err != nil {
 						ended = err
 						break
 					}
+				}
+				if old && hasReplayer {
+					replayer.ReplayDone()
 				}
 				forget()
 				if cut.Load() {

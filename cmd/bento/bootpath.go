@@ -66,3 +66,29 @@ func setStartPath() error {
 	}
 	return nil
 }
+
+func startDir(wd, home string) string {
+	if wd == "/" {
+		return home
+	}
+	return ""
+}
+
+func setStartDir() error {
+	wd, err := macFiles.Getwd()
+	if err != nil {
+		return fmt.Errorf("the folder bento started in: %w", err)
+	}
+	home, err := macFiles.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("the home folder to start in: %w", err)
+	}
+	dir := startDir(wd, home)
+	if dir == "" {
+		return nil
+	}
+	if err := os.Chdir(dir); err != nil {
+		return fmt.Errorf("starting in %s: %w", dir, err)
+	}
+	return nil
+}

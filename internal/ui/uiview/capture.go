@@ -15,6 +15,7 @@ type SwitcherEntry struct {
 	Status                  core.Status
 	NoAgent                 bool
 	Shell                   core.ShellTabMark
+	Tile                    *TabTile
 	Space                   string
 	Open                    func()
 	Current                 bool

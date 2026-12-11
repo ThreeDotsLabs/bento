@@ -1170,6 +1170,7 @@ func (u *WindowView) RestingView(gtx layout.Context, pane core.Pane) uiview.Slot
 		v.Icon, v.Text, v.Note = u.SbIcons().Types[typ], typ.Name(), kit.CmpOr(state, "starting")
 		return v
 	}
+	v.IconTip = uiview.NoSandboxTip
 	if state != "" {
 		v.Text, v.Note = "This Mac", state
 	}

@@ -73,7 +73,7 @@ func (x helperRemEnvService) HandOver(ctx context.Context, r *remenvv1.HandOverR
 	p, _ := peer.FromContext(ctx)
 	pa, ok := p.Addr.(peerAddr)
 	if !ok {
-		return nil, status.Error(codes.PermissionDenied, "bento's helper can't tell which bento asked")
+		return nil, status.Error(codes.PermissionDenied, "Bento's daemon can't tell which Bento asked")
 	}
 	if err := x.s.handOverHelper(r.GetProgram(), pa.pid); err != nil {
 		return nil, status.Error(codes.FailedPrecondition, err.Error())
@@ -83,7 +83,7 @@ func (x helperRemEnvService) HandOver(ctx context.Context, r *remenvv1.HandOverR
 
 func (s *Server) handOverHelper(program string, asker int) error {
 	if s.HelperNext == nil {
-		return errors.New("this helper can't hand over")
+		return errors.New("this daemon can't hand over")
 	}
 	s.Log.Printf("asked by process %d to hand over to %s", asker, program)
 	if err := checkHelperNext(program, asker); err != nil {
@@ -115,7 +115,7 @@ func (s *Server) handOverHelper(program string, asker int) error {
 	}
 	h.resume()
 	s.Log.Printf("the hand-over failed, serving on: %v", err)
-	return fmt.Errorf("bento's helper didn't hand over and serves on: %w", err)
+	return fmt.Errorf("Bento's daemon didn't hand over and serves on: %w", err)
 }
 
 func checkHelperNext(program string, asker int) error {

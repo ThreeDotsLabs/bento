@@ -102,6 +102,7 @@ func realWorld(statePath string, w *gioapp.Window, clicks chan<- string) app.Wor
 		AdoptEnv:       adoptShellEnv,
 		TaskShell:      app.MacTaskShell,
 		Helper:         helperLink(root, statePath),
+		HelperBuild:    "bento " + version(),
 	}
 	native, ok := notify.NewNativeToaster(macFiles, wd.Toaster, func(id string) {
 		select {

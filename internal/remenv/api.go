@@ -21,6 +21,7 @@ type Link interface {
 	LookFolder(ctx context.Context, name string, t Target, dir string) (FolderLook, error)
 	RootLogsIn(ctx context.Context, name string, t Target) bool
 	RunAsRoot(ctx context.Context, name string, t Target, l RootLines, out func([]byte)) error
+	StartUserBus(ctx context.Context, name string, t Target) error
 	Install(ctx context.Context, name string, t Target, b Build, from string, progress func(Sent)) (SetupResult, error)
 	Uninstall(ctx context.Context, name string, t Target, rev uint64) (left []Left, err error)
 	Connect(name string, t Target, rev uint64, device string) (API, error)
@@ -315,6 +316,14 @@ var ErrTermMovedOn = errors.New("the terminal moved on past this client")
 var ErrTermReplay = errors.New("what the terminal printed before follows")
 
 var ErrTermLive = errors.New("what the terminal prints now follows")
+
+type ErrTermReplaySize struct {
+	Cols, Rows int
+}
+
+func (e ErrTermReplaySize) Error() string {
+	return "what the terminal printed before was sized " + strconv.Itoa(e.Cols) + "x" + strconv.Itoa(e.Rows)
+}
 
 var ErrNoOpencode = errors.New("OpenCode isn't in the remote environment as this Mac checked it")
 

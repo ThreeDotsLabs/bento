@@ -69,6 +69,7 @@ type relay struct {
 	parked      bool
 	cond        *sync.Cond
 	handedDesk  *deskHand
+	since       time.Time
 	keys        map[string][]helper.KeptKey
 	reading     map[net.Conn]bool
 	dialFails   int
@@ -585,7 +586,7 @@ func toldHook(c net.Conn, br *bufio.Reader) (raw []byte, token, event string, bo
 	}
 	req, err := http.ReadRequest(br)
 	if err != nil {
-		refuseHook(c, br, http.StatusBadRequest, "bento's helper couldn't read this hook while bento is closed")
+		refuseHook(c, br, http.StatusBadRequest, "Bento's daemon couldn't read this hook while Bento is closed")
 		return nil, "", "", nil, false, true
 	}
 	if req.ContentLength > maxToldBody {
@@ -594,7 +595,7 @@ func toldHook(c net.Conn, br *bufio.Reader) (raw []byte, token, event string, bo
 	}
 	body, err = io.ReadAll(io.LimitReader(req.Body, maxToldBody+1))
 	if err != nil {
-		refuseHook(c, br, http.StatusBadRequest, "bento's helper couldn't read this hook while bento is closed")
+		refuseHook(c, br, http.StatusBadRequest, "Bento's daemon couldn't read this hook while Bento is closed")
 		return nil, "", "", nil, false, true
 	}
 	if len(body) > maxToldBody {
@@ -623,7 +624,7 @@ func (r *relay) keptOf(token string) (string, agent.Kept) {
 	return "", agent.Kept{}
 }
 
-const hookTooBig = "bento's helper keeps a hook of 4 MB at most while bento is closed: this one is bigger, and was refused"
+const hookTooBig = "Bento's daemon keeps a hook of 4 MB at most while Bento is closed: this one is bigger, and was refused"
 
 func refuseHook(c net.Conn, br *bufio.Reader, code int, why string) {
 	_, _ = fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", code, http.StatusText(code), len(why), why)
@@ -784,11 +785,12 @@ func (r *relay) serveAttach(c net.Conn, br *bufio.Reader, at *remenvv1.AttachRel
 	}
 	var openAgent string
 	var ended []string
+	var firstSaid bool
 	if r.desk != nil {
-		openAgent, ended = r.desk.attach(true)
+		openAgent, ended, firstSaid = r.desk.attach(true)
 		defer func() {
 			if handing {
-				r.desk.handBack(openAgent, ended)
+				r.desk.handBack(openAgent, ended, firstSaid)
 			}
 			r.desk.attach(false)
 		}()
@@ -798,7 +800,7 @@ func (r *relay) serveAttach(c net.Conn, br *bufio.Reader, at *remenvv1.AttachRel
 	cut := r.cutOpened()
 	renewed := r.renewedOpened()
 	if err := remenvapi.WriteFrame(c, &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Opened{Opened: &remenvv1.Opened{RelayAddress: r.addr(), Kept: kept, OpenAgent: openAgent, Ended: ended, Usage: usage, WaitedSeconds: waited, Cut: cut,
-		Renewed: &remenvv1.RenewedWhileClosed{Chatgpt: renewed.ChatGPT, NotKept: renewed.NotKept}}}}); err != nil {
+		Renewed: &remenvv1.RenewedWhileClosed{Chatgpt: renewed.ChatGPT, NotKept: renewed.NotKept}, SinceUnix: r.sinceUnix(), FirstQuitSaid: firstSaid, NoTray: r.desk.noTray()}}}); err != nil {
 		return
 	}
 	_ = c.SetReadDeadline(time.Now().Add(r.attachWaitOr()))
@@ -886,6 +888,9 @@ func (r *relay) serveAttach(c net.Conn, br *bufio.Reader, at *remenvv1.AttachRel
 			if r.log != nil {
 				r.log("the helper holds the allowances of %d agents", len(ka.GetAllowances()))
 			}
+		}
+		if q := f.GetQuitting(); q != nil && r.desk != nil {
+			r.desk.quitting(q.GetFirstQuit())
 		}
 		if ks := f.GetKeptStates(); ks != nil && r.desk != nil {
 			var states []helper.KeptState
@@ -997,12 +1002,18 @@ func (l Link) AttachRelay(ctx context.Context, appAddr string, adopt func(helper
 		pid, _ = remenvserver.PeerPID(uc)
 	}
 	return helper.Relay{
-		Gone:      gone,
-		PID:       pid,
-		Build:     l.helperBuild(ctx),
-		Addr:      f.GetOpened().GetRelayAddress(),
-		OpenAgent: f.GetOpened().GetOpenAgent(),
-		Ended:     f.GetOpened().GetEnded(),
+		Gone:          gone,
+		PID:           pid,
+		Build:         l.helperBuild(ctx),
+		Addr:          f.GetOpened().GetRelayAddress(),
+		OpenAgent:     f.GetOpened().GetOpenAgent(),
+		Ended:         f.GetOpened().GetEnded(),
+		Since:         sinceOf(f.GetOpened().GetSinceUnix()),
+		FirstQuitSaid: f.GetOpened().GetFirstQuitSaid(),
+		NoTray:        f.GetOpened().GetNoTray(),
+		Quitting: func(first bool) error {
+			return write(&remenvv1.ClientFrame{Kind: &remenvv1.ClientFrame_Quitting{Quitting: &remenvv1.Quitting{FirstQuit: first}}})
+		},
 		Tell: func(states []helper.KeptState) error {
 			ks := &remenvv1.KeptStates{}
 			for _, st := range states {
@@ -1074,4 +1085,20 @@ func keptStateIn(a *remenvv1.KeptState) helper.KeptState {
 		st.QuietUntil = time.Unix(u, 0)
 	}
 	return st
+}
+
+func (r *relay) sinceUnix() int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.since.IsZero() {
+		return 0
+	}
+	return r.since.Unix()
+}
+
+func sinceOf(unix int64) time.Time {
+	if unix <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(unix, 0)
 }

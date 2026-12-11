@@ -467,9 +467,9 @@ func (a *App) bentoRow(sc toolScope, row *core.ApprovalItem, args runArgs) error
 	switch len(kept) {
 	case 0:
 	case 1:
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: kept[0] + ", in bento's helper, works on through the restart"})
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: kept[0] + ", in the background, works on through the restart"})
 	default:
-		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: strings.Join(kept, ", ") + ", in bento's helper, work on through the restart"})
+		row.Facts = append(row.Facts, core.RowFact{Kind: core.FactAgents, Text: strings.Join(kept, ", ") + ", in the background, work on through the restart"})
 	}
 	switch len(remote) {
 	case 0:
@@ -496,7 +496,7 @@ func (a *App) updateRestartsFact() (core.RowFact, bool) {
 		name = "bento " + said.App
 	}
 	if e.AtOnce {
-		return core.RowFact{Kind: core.FactAgents, Warn: true, Text: name + " is ready. " + core.RestartAllWords("bento's helper keeps", e.Agents(), e.Shells(), e.Ends()) +
+		return core.RowFact{Kind: core.FactAgents, Warn: true, Text: name + " is ready. " + core.RestartAllWords("that runs in the background", e.Agents(), e.Shells(), e.Ends()) +
 			" Restart at once: " + strings.Join(w.WhoAll(), ", ") + "."}, true
 	}
 	return core.RowFact{Kind: core.FactAgents, Text: name + " is ready. " + e.Sentence("Restarting", "on this Mac") +
@@ -686,7 +686,7 @@ func (a *App) tickBentoRestart() {
 	a.bentoRestart = nil
 	note := "bento restarts now; every agent's conversation resumes"
 	if len(a.State.KeptAgents()) > 0 {
-		note = "bento restarts now; the conversations of the agents inside it resume, and the ones in bento's helper work on"
+		note = "Bento restarts now; the conversations of the agents inside it resume, and the ones in the background work on"
 	}
 	r.done(rowResult{Note: note})
 	if r.update {

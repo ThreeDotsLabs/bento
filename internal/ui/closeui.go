@@ -43,9 +43,9 @@ func (u *UI) reopenClosedTab() {
 func (u *UI) recentClosedDetail(r core.RecentTab, sp core.Space, wt core.Worktree) string {
 	switch {
 	case !r.ParkedUntil.IsZero() && u.now.Before(r.ParkedUntil):
-		return "still running · killed in " + undoLeft(r.ParkedUntil, u.now) + " · " + recentDetail(r.Kind, sp, wt, false)
+		return "still running · killed in " + undoLeft(r.ParkedUntil, u.now) + " · " + tiledDetail(r.Kind, sp, wt, false)
 	case r.WentOnIn != "":
-		return "went on in " + r.WentOnIn + " · " + recentDetail(r.Kind, sp, wt, false)
+		return "went on in " + r.WentOnIn + " · " + tiledDetail(r.Kind, sp, wt, false)
 	}
-	return recentDetail(r.Kind, sp, wt, true)
+	return tiledDetail(r.Kind, sp, wt, true)
 }

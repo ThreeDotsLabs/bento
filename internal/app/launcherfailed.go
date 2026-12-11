@@ -150,7 +150,7 @@ func launcherSentence(cause, where string, container bool, n launchnote.Note) st
 	case core.LauncherNoAnswer:
 		return "Its container started, but bento on " + where + " didn't answer when it asked what to run."
 	case core.LauncherHelper:
-		return "Its container started, but bento's helper didn't pass its request on to bento."
+		return "Its container started, but bento-agent didn't pass its request on to Bento."
 	case core.LauncherUnknown:
 		return "Its container started, but bento on " + where + " no longer knew this start."
 	case core.LauncherSetup:

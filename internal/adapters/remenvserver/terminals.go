@@ -35,6 +35,11 @@ const ringSize = 512 << 10
 
 const readChunk = 64 << 10
 
+type termSize struct {
+	pos        uint64
+	cols, rows uint32
+}
+
 type terminal struct {
 	sizeMu          sync.Mutex
 	size            [2]uint32
@@ -51,6 +56,8 @@ type terminal struct {
 	ring            []byte
 	total           uint64
 	gone            *termModes
+	startSize       [2]uint32
+	sizes           []termSize
 	unseen          bool
 	modes           *termModes
 	subs            map[chan struct{}]struct{}
@@ -158,7 +165,9 @@ func (s *Server) startTerminalWith(cwd string, argv, env []string, exact bool, c
 		_ = tty.Close()
 		return nil, err
 	}
+	sz := [2]uint32{uint32(max(cols, 1)), uint32(max(rows, 1))}
 	t := newTerminal(newTermID())
+	t.size, t.startSize = sz, sz
 	t.proc, t.pty, t.tty = cmd.Process, f, tty
 	s.sayEnd(t, "its start")
 	s.rememberEnd(t)
@@ -441,6 +450,13 @@ func (t *terminal) letGo(p []byte) {
 	if newStart > t.total {
 		t.gone.scan(p[:newStart-t.total])
 	}
+	for len(t.sizes) > 0 && t.sizes[0].pos <= newStart {
+		t.startSize = [2]uint32{t.sizes[0].cols, t.sizes[0].rows}
+		t.sizes = t.sizes[1:]
+	}
+	if len(t.sizes) == 0 && cap(t.sizes) > 64 {
+		t.sizes = nil
+	}
 }
 
 func (t *terminal) ringStart() uint64 {
@@ -451,19 +467,38 @@ func (t *terminal) ringStart() uint64 {
 }
 
 func (t *terminal) readAt(pos uint64, dst []byte) (n int, next, skipped uint64, modes []byte) {
+	n, next, skipped, modes, _ = t.readAtSized(pos, dst, false)
+	return n, next, skipped, modes
+}
+
+func (t *terminal) readAtSized(pos uint64, dst []byte, sized bool) (n int, next, skipped uint64, modes []byte, size [2]uint32) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if start := t.ringStart(); pos < start {
 		pos, skipped, modes = start, start-pos, t.gone.replay()
 	}
-	n = int(min(t.total-pos, uint64(len(dst))))
+	end := min(t.total, pos+uint64(len(dst)))
+	if sized {
+		size = t.startSize
+		for _, e := range t.sizes {
+			if e.pos <= pos {
+				size = [2]uint32{e.cols, e.rows}
+				continue
+			}
+			if e.pos < end {
+				end = e.pos
+			}
+			break
+		}
+	}
+	n = int(end - pos)
 	from := int(pos % ringSize)
 	k := copy(dst[:n], t.ring[from:])
 	copy(dst[k:n], t.ring)
-	return n, pos + uint64(n), skipped, modes
+	return n, pos + uint64(n), skipped, modes, size
 }
 
-func (t *terminal) attach() (wake chan struct{}, pos, old uint64, modes []byte) {
+func (t *terminal) attach() (wake chan struct{}, pos, old uint64, modes []byte, startSize [2]uint32) {
 	c := t.subscribe()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -472,7 +507,7 @@ func (t *terminal) attach() (wake chan struct{}, pos, old uint64, modes []byte) 
 	if t.unseen {
 		t.unseen, old = false, pos
 	}
-	return c, pos, old, t.gone.replay()
+	return c, pos, old, t.gone.replay(), t.startSize
 }
 
 func (t *terminal) subscribe() chan struct{} {
@@ -602,7 +637,7 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		return
 	}
 	if s.Helper && first.GetOpen().GetTerminal() == nil {
-		_ = remenvapi.WriteFrame(c, &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Error{Error: &remenvv1.StreamError{Message: "bento's helper keeps terminals only"}}})
+		_ = remenvapi.WriteFrame(c, &remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Error{Error: &remenvv1.StreamError{Message: "Bento's daemon keeps terminals only"}}})
 		return
 	}
 	if hk := first.GetOpen().GetHooks(); hk != nil {
@@ -637,12 +672,19 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		defer wmu.Unlock()
 		return remenvapi.WriteFrame(c, f)
 	}
-	wake, pos, old, modes := t.attach()
+	wake, pos, old, modes, startSize := t.attach()
 	defer t.detach(wake)
 	printedBefore := t.printed() > 0
 	replay := old > pos
 	if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Opened{Opened: &remenvv1.Opened{TerminalId: t.id, Replay: replay}}}); err != nil {
 		return
+	}
+	var lastReplaySize [2]uint32
+	if replay && startSize[0] > 0 && startSize[1] > 0 {
+		lastReplaySize = startSize
+		if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_ReplaySize{ReplaySize: &remenvv1.Size{Cols: startSize[0], Rows: startSize[1]}}}); err != nil {
+			return
+		}
 	}
 	if len(modes) > 0 {
 		if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: modes}}); err != nil {
@@ -704,7 +746,7 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		if replay {
 			dst = buf[:min(uint64(len(buf)), old-pos)]
 		}
-		n, next, skipped, modes := t.readAt(pos, dst)
+		n, next, skipped, modes, sz := t.readAtSized(pos, dst, replay)
 		passed := false
 		if replay && skipped > 0 {
 			if from := next - uint64(n); from >= old {
@@ -720,6 +762,12 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 			if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_MovedOn{MovedOn: &remenvv1.TerminalMovedOn{Skipped: skipped}}}); err != nil {
 				return
 			}
+			if replay && !passed && sz[0] > 0 && sz[1] > 0 && sz != lastReplaySize {
+				lastReplaySize = sz
+				if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_ReplaySize{ReplaySize: &remenvv1.Size{Cols: sz[0], Rows: sz[1]}}}); err != nil {
+					return
+				}
+			}
 			if len(modes) > 0 {
 				if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: modes}}); err != nil {
 					return
@@ -734,6 +782,12 @@ func (s *Server) serveStream(c net.Conn, br *bufio.Reader) {
 		}
 		pos = next
 		if n > 0 {
+			if replay && sz[0] > 0 && sz[1] > 0 && sz != lastReplaySize {
+				lastReplaySize = sz
+				if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_ReplaySize{ReplaySize: &remenvv1.Size{Cols: sz[0], Rows: sz[1]}}}); err != nil {
+					return
+				}
+			}
 			if err := write(&remenvv1.ServerFrame{Kind: &remenvv1.ServerFrame_Output{Output: buf[:n]}}); err != nil {
 				return
 			}
@@ -764,10 +818,10 @@ func (x terminalService) Create(_ context.Context, r *remenvv1.CreateTerminalReq
 		}
 	}
 	if r.GetEnvExact() && !x.s.Helper {
-		return nil, status.Error(codes.InvalidArgument, "only bento's helper on a Mac starts a program with an environment of the app's")
+		return nil, status.Error(codes.InvalidArgument, "only Bento's daemon on a Mac starts a program with an environment of the app's")
 	}
 	if len(r.GetAppKept()) > 0 && !x.s.Helper {
-		return nil, status.Error(codes.InvalidArgument, "only bento's helper on a Mac keeps the app's words with a terminal")
+		return nil, status.Error(codes.InvalidArgument, "only Bento's daemon on a Mac keeps the app's words with a terminal")
 	}
 	if len(r.GetAppKept()) > maxAppKept {
 		return nil, status.Error(codes.InvalidArgument, "app_kept is 4 KiB at most")
@@ -969,6 +1023,38 @@ func (t *terminal) sizeTo(cols, rows uint32) {
 	defer t.sizeMu.Unlock()
 	setSize(t.pty, cols, rows)
 	t.size = [2]uint32{cols, rows}
+	t.recordSize(cols, rows)
+}
+
+func (t *terminal) recordSize(cols, rows uint32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	sz := [2]uint32{cols, rows}
+	if t.total <= t.ringStart() {
+		t.startSize = sz
+		t.sizes = t.sizes[:0]
+		return
+	}
+	if n := len(t.sizes); n > 0 && t.sizes[n-1].pos == t.total {
+		prev := t.startSize
+		if n >= 2 {
+			prev = [2]uint32{t.sizes[n-2].cols, t.sizes[n-2].rows}
+		}
+		if sz == prev {
+			t.sizes = t.sizes[:n-1]
+		} else {
+			t.sizes[n-1].cols, t.sizes[n-1].rows = cols, rows
+		}
+		return
+	}
+	last := t.startSize
+	if n := len(t.sizes); n > 0 {
+		last = [2]uint32{t.sizes[n-1].cols, t.sizes[n-1].rows}
+	}
+	if sz == last {
+		return
+	}
+	t.sizes = append(t.sizes, termSize{pos: t.total, cols: cols, rows: rows})
 }
 
 const repaintHold = 500 * time.Millisecond
@@ -989,6 +1075,7 @@ func (t *terminal) repaint(cols, rows uint32, stop <-chan struct{}) {
 	if t.size == [2]uint32{cols, off} {
 		setSize(t.pty, cols, rows)
 		t.size = [2]uint32{cols, rows}
+		t.recordSize(cols, rows)
 	}
 }
 
@@ -999,12 +1086,32 @@ func (t *terminal) sizeNow() [2]uint32 {
 }
 
 func setSize(f *os.File, cols, rows uint32) {
+	if f == nil {
+		return
+	}
 	rc, err := f.SyscallConn()
 	if err != nil {
 		return
 	}
 	ws := &unix.Winsize{Col: uint16(max(cols, 1)), Row: uint16(max(rows, 1))}
 	_ = rc.Control(func(fd uintptr) { _ = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, ws) })
+}
+
+func getSize(f *os.File) [2]uint32 {
+	if f == nil {
+		return [2]uint32{}
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return [2]uint32{}
+	}
+	var sz [2]uint32
+	_ = rc.Control(func(fd uintptr) {
+		if ws, err := unix.IoctlGetWinsize(int(fd), unix.TIOCGWINSZ); err == nil && ws.Col > 0 && ws.Row > 0 {
+			sz = [2]uint32{uint32(ws.Col), uint32(ws.Row)}
+		}
+	})
+	return sz
 }
 
 func startInPty(cmd *exec.Cmd, ws *pty.Winsize) (ptmx, tty *os.File, err error) {

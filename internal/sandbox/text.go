@@ -64,7 +64,7 @@ func (p Plan) Text() string {
 		line("  %s=%s", k, v)
 	}
 	if len(p.Secrets) > 0 {
-		line("Secrets (fetched once by bento's helper, never in the environment above)")
+		line("Secrets (fetched once by bento-agent, never in the environment above)")
 		for _, s := range p.Secrets {
 			where := "the agent and what it runs"
 			switch s.Delivery {

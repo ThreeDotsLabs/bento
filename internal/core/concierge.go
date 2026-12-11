@@ -798,7 +798,14 @@ func (a *applier) applyConcierge(cmd Command) error {
 		a.emit(SettingsChanged{})
 		return nil
 	case SetConciergeTurn:
+		was := a.s.Concierge.Working
 		a.s.Concierge.Working = c.Working
+		if was && !c.Working {
+			if card := a.proposalCard(CallerConcierge); card != nil && card.Open() && !card.Waiting && !card.CallOpen {
+				card.Away = true
+				a.emit(ApprovalsChanged{card.ID})
+			}
+		}
 		return nil
 	case SetConciergeSession:
 		a.s.Concierge.SessionID = c.SessionID

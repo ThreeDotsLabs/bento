@@ -74,6 +74,7 @@ type World struct {
 	RemEnvs                   RemEnvsConfig
 	Forwards                  ForwardsConfig
 	Helper                    helper.Link
+	HelperBuild               string
 	HelperLog                 string
 	QuitLog                   string
 	OpenAgent                 func(agentID string)

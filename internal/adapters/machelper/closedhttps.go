@@ -109,7 +109,7 @@ func (r *relay) serveConnect(c net.Conn, br *bufio.Reader, k helper.KeptKey) {
 		if errors.Is(err, httpsroute.ErrBeyondSandbox) {
 			code = http.StatusForbidden
 		}
-		refuse(code, httpsroute.NotOpened("bento's helper", host, port, err))
+		refuse(code, httpsroute.NotOpened("Bento's daemon", host, port, err))
 		return
 	}
 	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
@@ -151,7 +151,7 @@ func (r *relay) openedHandler(host string, k helper.KeptKey) http.Handler {
 			if errors.Is(req.Context().Err(), context.Canceled) {
 				return
 			}
-			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "bento's helper couldn't reach "+host+": "+said.Of(err))
+			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "Bento's daemon couldn't reach "+host+": "+said.Of(err))
 		},
 	}
 	untouched := &httputil.ReverseProxy{
@@ -213,7 +213,7 @@ func (r *relay) passiveHandler(host string, k helper.KeptKey) http.Handler {
 			if errors.Is(req.Context().Err(), context.Canceled) {
 				return
 			}
-			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "bento's helper couldn't reach "+host+": "+said.Of(err))
+			modelroute.Refuse(w, http.StatusBadGateway, "api_error", "Bento's daemon couldn't reach "+host+": "+said.Of(err))
 		},
 	}
 	if !strings.EqualFold(host, anthropicAPI) {

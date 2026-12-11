@@ -2,12 +2,15 @@ package ui
 
 import (
 	"image"
+	"image/color"
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/ThreeDotsLabs/bento/internal/core"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/search"
@@ -60,18 +63,7 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 					return kit.LabelledBox("number:"+id, u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, look.key).Layout)(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return u.popupRowIcon(gtx, id, look, e)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !look.spaceColumn {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Right: 6}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						if e.Space == "" {
-							return layout.Dimensions{Size: image.Pt(gtx.Dp(kit.SpaceTileSide), 0)}
-						}
-						return kit.LabelledBox("space-tile:"+id+":"+e.Space, func(gtx layout.Context) layout.Dimensions { return u.SpaceTile(gtx, e.Space) })(gtx)
-					})
+					return u.popupRowIcon(gtx, id, look, e, popupRowGround(click, selected))
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					if e.File == "" || look.spaceColumn && !e.Dot {
@@ -84,33 +76,54 @@ func (u *UI) popupRow(gtx layout.Context, click *widget.Clickable, id string, se
 				}),
 				kit.Hspace(theme.Pad),
 				layout.Rigid(kit.LabelledBox("detail:"+id, uiview.MarkedLabel(u.Label(theme.FontUI, theme.TextSizeSmall, detailColor, e.Detail), e.DetailMarks))),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if !look.spaceColumn {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Left: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						if e.Space == "" {
+							return layout.Dimensions{Size: image.Pt(gtx.Dp(kit.SpaceTileSide), 0)}
+						}
+						return kit.LabelledBox("space-tile:"+id+":"+e.Space, func(gtx layout.Context) layout.Dimensions { return u.SpaceTile(gtx, e.Space) })(gtx)
+					})
+				}),
 			)
 		})
 	})
 }
 
-func (u *UI) popupRowIcon(gtx layout.Context, id string, look popupRowLook, e uiview.SwitcherEntry) layout.Dimensions {
-	if !e.Dot && e.Glyph == nil && e.Strip == nil && e.Path == "" && !look.iconColumn && !look.spaceColumn {
+func (u *UI) popupRowIcon(gtx layout.Context, id string, look popupRowLook, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
+	if !e.Dot && e.Tile == nil && e.Glyph == nil && e.Strip == nil && e.Path == "" && !look.iconColumn && !look.spaceColumn {
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Right: theme.Pad}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		slot := gtx.Dp(theme.IconInline)
-		gtx.Constraints = layout.Exact(image.Pt(slot, slot))
-		switch {
-		case e.Strip != nil:
-			return kit.LabelledBox("icon:"+id, func(gtx layout.Context) layout.Dimensions {
-				return e.Strip(&u.icons, gtx, theme.TextDim)
-			})(gtx)
-		case e.Glyph != nil:
-			return glyphWidget("icon:"+id, *e.Glyph, slot)(gtx)
-		case e.Path != "":
-			return u.FileIcon(id, e.Path, theme.IconInline)(gtx)
-		case look.spaceColumn && e.File != "" && !e.Dot:
-			return u.FileIcon(id, e.File, theme.IconInline)(gtx)
-		case e.Dot:
-			return layout.Center.Layout(gtx, kit.LabelledBox("dot:"+id+":"+dotLabel(e), u.DotWidget(e.Status, e.NoAgent)))
+		side := gtx.Dp(theme.IconInline)
+		slot := side
+		if look.spaceColumn || look.iconColumn || e.Tile != nil {
+			slot = max(slot, gtx.Dp(programTileSide))
 		}
-		return layout.Dimensions{Size: gtx.Constraints.Min}
+		gtx.Constraints = layout.Exact(image.Pt(slot, slot))
+		if e.Tile != nil {
+			return u.popupRowTile(gtx, id, e, ground)
+		}
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints = layout.Exact(image.Pt(side, side))
+			switch {
+			case e.Strip != nil:
+				return kit.LabelledBox("icon:"+id, func(gtx layout.Context) layout.Dimensions {
+					return e.Strip(&u.icons, gtx, theme.TextDim)
+				})(gtx)
+			case e.Glyph != nil:
+				return glyphWidget("icon:"+id, *e.Glyph, side)(gtx)
+			case e.Path != "":
+				return u.FileIcon(id, e.Path, theme.IconInline)(gtx)
+			case look.spaceColumn && e.File != "" && !e.Dot:
+				return u.FileIcon(id, e.File, theme.IconInline)(gtx)
+			case e.Dot:
+				return layout.Center.Layout(gtx, kit.LabelledBox("dot:"+id+":"+dotLabel(e), u.DotWidget(e.Status, e.NoAgent)))
+			}
+			return layout.Dimensions{Size: gtx.Constraints.Min}
+		})
 	})
 }
 
@@ -140,4 +153,34 @@ func (u *UI) popupRowName(gtx layout.Context, id string, e uiview.SwitcherEntry,
 	place(nameCall, (h-name.Size.Y)/2, 0)
 	place(markCall, (h-mark.Size.Y)/2, name.Size.X)
 	return layout.Dimensions{Size: image.Pt(width, h), Baseline: name.Baseline + h - name.Size.Y - (h-name.Size.Y)/2}
+}
+
+func (u *UI) popupRowTile(gtx layout.Context, id string, e uiview.SwitcherEntry, ground color.NRGBA) layout.Dimensions {
+	t := *e.Tile
+	return kit.LabelledBox("tile:"+id+":"+t.Name(), func(gtx layout.Context) layout.Dimensions {
+		if t.Busy {
+			return layout.Center.Layout(gtx, u.Loader(theme.StatusColor(core.Working), uiview.LoaderSmall))
+		}
+		draw := func(gtx layout.Context) layout.Dimensions {
+			dot := kit.LabelledBox("dot:"+id+":"+dotLabel(e), u.DotWidget(e.Status, e.NoAgent))
+			return u.programTile(gtx, "", t.Agent, ground, dot)
+		}
+		if !e.Dim {
+			return draw(gtx)
+		}
+		defer paint.PushOpacity(gtx.Ops, closedTileOpacity).Pop()
+		return draw(gtx)
+	})(gtx)
+}
+
+const closedTileOpacity = 0.45
+
+func popupRowGround(click *widget.Clickable, selected bool) color.NRGBA {
+	switch {
+	case selected:
+		return kit.ChosenFill(theme.Popup, true)
+	case click.Hovered():
+		return theme.Hover
+	}
+	return theme.Popup
 }

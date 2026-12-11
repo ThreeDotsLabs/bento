@@ -38,6 +38,8 @@ func StartPipe(emu Emulator, opts Options, prog Program) (*Session, error) {
 
 type Replayer interface {
 	Replay(b []byte) (int, error)
+	ReplaySize(cols, rows int)
+	ReplayDone()
 }
 
 type pipeTTY struct {
@@ -101,6 +103,26 @@ func (p *pipeTTY) Replay(b []byte) (int, error) {
 	}
 	p.s.consumeOld(b, true)
 	return len(b), nil
+}
+
+func (p *pipeTTY) ReplaySize(cols, rows int) {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return
+	}
+	p.s.replaySize(cols, rows)
+}
+
+func (p *pipeTTY) ReplayDone() {
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		return
+	}
+	p.s.replayDone()
 }
 
 func (p *pipeTTY) Size() (int, int) {

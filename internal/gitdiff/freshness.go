@@ -132,7 +132,18 @@ func compare(ctx context.Context, r git.Facts, a, b git.Oid) (git.Comparison, er
 }
 
 func FetchBranch(ctx context.Context, r git.Remotes, t Target) error {
-	op := r.Fetch(ctx, t.Remote, git.Refspec{Src: "refs/heads/" + t.Branch, Dst: git.Ref(t.Ref()), Force: true})
-	_, err := op.Wait()
+	spec := git.Refspec{Src: "refs/heads/" + t.Branch, Dst: git.Ref(t.Ref()), Force: true}
+	_, err := r.Fetch(ctx, t.Remote, spec).Wait()
+	if err != nil && ctx.Err() == nil && isRefLockRace(err) {
+		_, err = r.Fetch(ctx, t.Remote, spec).Wait()
+	}
 	return err
+}
+
+func isRefLockRace(err error) bool {
+	out := git.OutputOf(err)
+	if out == "" {
+		out = err.Error()
+	}
+	return strings.Contains(out, "cannot lock ref ") && strings.Contains(out, "but expected ")
 }

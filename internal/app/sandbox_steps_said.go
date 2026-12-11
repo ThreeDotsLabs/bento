@@ -38,7 +38,7 @@ func helperNotInstalled(err error) error {
 	if errors.Is(err, helperbin.ErrMissing) {
 		return err
 	}
-	return stepFailed(oswords.Say("bento couldn't install its helper on this Mac"), err)
+	return stepFailed(oswords.Say("Bento couldn't install bento-agent on this Mac"), err)
 }
 
 func macNotReady(err error) error {

@@ -57,7 +57,7 @@ func renew(ctx context.Context, s helper.SignIn, why string, now time.Time) (hel
 		}
 		return s, nil
 	}
-	return s, errors.New("a sign-in of a kind the helper doesn't renew")
+	return s, errors.New("a sign-in of a kind Bento's daemon doesn't renew")
 }
 
 func (r *relay) signInKey(ctx context.Context, account string) (key string, ok bool) {

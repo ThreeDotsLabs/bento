@@ -275,7 +275,7 @@ func (a *App) helperSaid(pane core.ID, plain string, err error) string {
 		return plain
 	}
 	if a.helperDoesntAnswer(err.Error()) {
-		return "bento's helper doesn't answer."
+		return "Bento's daemon doesn't answer."
 	}
 	return plain
 }
@@ -291,7 +291,7 @@ func (a *App) keptScreenPastItsLimit(id core.ID) {
 	hg.screens[id] = true
 	a.logHelper(helperEvent{Event: helperAttachFailed, Pane: id, Why: "no screen came through the helper"})
 	a.background(func() {
-		silent := a.helperDoesntAnswer("no screen came through the helper for " + string(id))
+		silent := a.helperDoesntAnswer("no screen came through Bento's daemon for " + string(id))
 		a.post(func() {
 			delete(hg.screens, id)
 			if !silent {
@@ -312,7 +312,7 @@ func helperAction(action string) bool {
 
 func (a *App) helperActionRow(sc toolScope, row core.ApprovalItem, p map[string]string) (core.ApprovalItem, error) {
 	if a.State.HelperSilent == nil {
-		return row, errors.New("bento's helper answers: there is nothing to try again or to end")
+		return row, errors.New("Bento's daemon answers: there is nothing to try again or to end")
 	}
 	p["agent"] = ""
 	if ag, ok := a.State.AgentForPane(sc.pane); ok {
@@ -320,7 +320,7 @@ func (a *App) helperActionRow(sc toolScope, row core.ApprovalItem, p map[string]
 	}
 	agents, shells := a.State.HelperKeeps()
 	if p["action"] == helperTryAction {
-		row.Title, row.Verb, row.Detail = "Ask bento's helper again", "Try Again", core.HelperSilentBody(agents, shells)
+		row.Title, row.Verb, row.Detail = "Ask Bento's daemon again", "Try Again", core.HelperSilentBody(agents, shells)
 		return row, nil
 	}
 	working := 0

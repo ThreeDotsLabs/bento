@@ -117,6 +117,7 @@ type SlotView struct {
 	Accent         color.NRGBA
 	Icon           *widget.Icon
 	IconInk        color.NRGBA
+	IconTip        string
 	Loading        bool
 	Mark           string
 	MarkInk        color.NRGBA

@@ -64,7 +64,7 @@ case " $gs " in
 	if sudo -n true >/dev/null 2>&1; then p sudo nopassword; fi ;;
 esac
 ` + sudoLook + `command -v newuidmap >/dev/null 2>&1 && p newuidmap yes
-` + iptablesLook + serverPathLook + setfaclLook + gitLook + `cg="/sys/fs/cgroup/user.slice/user-$(id -u 2>/dev/null).slice/user@$(id -u 2>/dev/null).service/cgroup.controllers"
+` + iptablesLook + userBusLook + serverPathLook + setfaclLook + gitLook + `cg="/sys/fs/cgroup/user.slice/user-$(id -u 2>/dev/null).slice/user@$(id -u 2>/dev/null).service/cgroup.controllers"
 [ -r "$cg" ] && p delegated "$(cat "$cg")"
 [ -e /etc/systemd/system/user@.service.d/bento-delegate.conf ] && p delegatefile yes
 while IFS= read -r l; do p subuid "$l"; done < /etc/subuid 2>/dev/null
@@ -140,6 +140,18 @@ fi
 
 const iptablesLook = `if (PATH=` + remenv.DockerdPath + `; command -v iptables) >/dev/null 2>&1; then p iptables yes; else p iptables no; fi
 `
+
+const userBusDirs = "/usr/lib/systemd/user /lib/systemd/user /usr/local/lib/systemd/user /etc/systemd/user"
+
+var userBusLook = userBusLookIn(userBusDirs)
+
+func userBusLookIn(dirs string) string {
+	return `ub=no
+for d in ` + dirs + `; do [ -e "$d/dbus.socket" ] && ub=yes; done
+[ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u 2>/dev/null)}/bus" ] && ub=yes
+p userbus "$ub"
+`
+}
 
 const serverPathLook = `sp=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^PATH=//p')
 case "$sp" in \$\'*) sp= ;; esac
@@ -287,6 +299,8 @@ func parseLook(out string, now time.Time) remenv.Facts {
 			f.IPTables, f.IPTablesRead = v == "yes", true
 		case "setfacl":
 			f.SetFACL, f.SetFACLRead = v == "yes", true
+		case "userbus":
+			f.UserBus, f.UserBusRead = v == "yes", true
 		case "delegated":
 			f.Delegated, f.DelegatedRead = strings.Fields(v), true
 		case "delegatefile":

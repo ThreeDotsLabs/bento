@@ -8,8 +8,7 @@
 #
 # RELEASE=1 signs for other Macs (a release): only a Developer ID
 # Application identity, with the hardened runtime and the secure
-# timestamp notarization asks for, and scripts/bento.entitlements on a
-# binary.
+# timestamp notarization asks for, and scripts/bento.entitlements.
 #
 # ADHOC=1 signs ad hoc under the identifier, touching no keychain key, so
 # nothing asks for the keychain password (make run, and make app under
@@ -36,12 +35,9 @@ if [ "${RELEASE:-}" = 1 ]; then
 		echo "sign.sh: no Developer ID Application identity in the keychain: a release is signed with one (Xcode › Settings › Accounts › Manage Certificates › + › Developer ID Application)" >&2
 		exit 1
 	fi
-	# The entitlements go on the binary; the bundle's main executable is
-	# the launcher script, which has none.
-	set -- --options runtime --timestamp
-	if [ ! -d "$path" ]; then
-		set -- "$@" --entitlements "$(dirname "$0")/bento.entitlements"
-	fi
+	# The entitlements go on the binary and on the bundle too: signing
+	# the bundle signs its main executable, bento, again.
+	set -- --options runtime --timestamp --entitlements "$(dirname "$0")/bento.entitlements"
 	codesign --force --sign "$identity" --identifier "$id" "$@" "$path"
 	exit 0
 fi

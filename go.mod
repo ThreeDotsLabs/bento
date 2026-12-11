@@ -10,6 +10,7 @@ require (
 	github.com/dlclark/regexp2/v2 v2.2.1
 	github.com/ebitengine/purego v0.11.1
 	github.com/go-text/typesetting v0.3.6-0.20261006155729-e49e2bdf1e4b
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/golang/snappy v1.0.0
 	github.com/google/nftables v0.3.0
 	github.com/junegunn/fzf v0.74.4

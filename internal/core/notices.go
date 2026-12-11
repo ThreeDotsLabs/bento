@@ -8,6 +8,12 @@ func sameNotice(a, b Notice) bool {
 		a.Kind == b.Kind && a.WorktreeID == b.WorktreeID && a.SpaceID == b.SpaceID
 }
 
+const RemEnvSetupKind = "remote-environment-setup"
+
+func replacesNotice(a, b Notice) bool {
+	return b.Kind == RemEnvSetupKind && a.Kind == b.Kind && a.RemEnvID == b.RemEnvID
+}
+
 func OnlyNotices(cmd Command) bool {
 	switch cmd.(type) {
 	case UpdateNotice, HoverNotice, SetNoticeHidden, DismissNotice, TickNotice:

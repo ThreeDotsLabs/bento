@@ -65,7 +65,7 @@ func (u *WindowView) CardAsks(card core.ApprovalCard, now time.Time) bool {
 		return false
 	}
 	switch {
-	case card.Revising():
+	case card.Revising(), u.State().CardPreparing(card):
 		return false
 	case card.Open(), card.State == core.CardInterrupted:
 		return true
@@ -110,7 +110,7 @@ func (u *WindowView) collectOtherAsks(pane core.Pane, ag core.Agent, hasAgent bo
 		if servers, ok := u.McpRestartAsks(pane); ok {
 			out = append(out, askItem{key: mcpRestartKey + servers, Kind: uiview.SlotRestart, group: 2})
 		}
-		if p, ok := u.PrAfterOf(ag.WorktreeID); ok && (p.Needs() && !p.Answered || u.PrSendShown(ag.WorktreeID, ag.ID)) {
+		if p, ok := u.PrAfterOf(ag.WorktreeID); ok && (p.Needs() && !p.Answered && !u.ApprovedPRPreparing(ag.WorktreeID, p) || u.PrSendShown(ag.WorktreeID, ag.ID)) {
 			out = append(out, askItem{key: "pr:" + uiview.Itoa(p.Need.Number), Kind: uiview.SlotPR, group: 2})
 		}
 	}
@@ -532,7 +532,7 @@ func askTitleOnCard(title, agent string) string {
 
 func InterruptedTitle(ag core.Agent) string {
 	if ag.CutByHelper {
-		return kit.CmpOr(ag.Name, "The agent") + " was interrupted when bento's helper stopped"
+		return kit.CmpOr(ag.Name, "The agent") + " was interrupted when Bento's daemon stopped"
 	}
 	if ag.CutByExit {
 		return kit.CmpOr(ag.Name, "The agent") + " was interrupted when its program ended"

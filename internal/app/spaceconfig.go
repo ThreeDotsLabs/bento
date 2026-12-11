@@ -25,6 +25,12 @@ import (
 )
 
 func (a *App) SpaceConfig(root string) (spaceconfig.Config, error) {
+	a.configMu.Lock()
+	ahead, ok := a.configAhead[root]
+	a.configMu.Unlock()
+	if ok {
+		return ahead.cfg, ahead.err
+	}
 	dir := expandPath(a.Files, root)
 	cfg, err := filedConfig(a.Files, dir)
 	if err != nil {
@@ -35,6 +41,38 @@ func (a *App) SpaceConfig(root string) (spaceconfig.Config, error) {
 		overlay(&cfg, o)
 	}
 	return cfg, nil
+}
+
+type readConfig struct {
+	cfg spaceconfig.Config
+	err error
+}
+
+func (a *App) readConfigOf(root string) *readConfig {
+	if root == "" {
+		return nil
+	}
+	cfg, err := a.SpaceConfig(root)
+	return &readConfig{cfg: cfg, err: err}
+}
+
+func (a *App) withConfigAhead(root string, read *readConfig, f func()) {
+	if read == nil {
+		f()
+		return
+	}
+	a.configMu.Lock()
+	if a.configAhead == nil {
+		a.configAhead = map[string]readConfig{}
+	}
+	a.configAhead[root] = *read
+	a.configMu.Unlock()
+	defer func() {
+		a.configMu.Lock()
+		delete(a.configAhead, root)
+		a.configMu.Unlock()
+	}()
+	f()
 }
 
 type lastGood struct {

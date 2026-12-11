@@ -9,7 +9,7 @@ const (
 	StepClaudeStarting    = "Claude Code starting"
 	StepOpening           = "Opening the conversation"
 	StepFirstScreen       = "First screen"
-	StepAttaching         = "Attaching to bento's helper"
+	StepAttaching         = "Attaching to Bento's daemon"
 	StepAttachingServer   = "Attaching to bento's server"
 )
 

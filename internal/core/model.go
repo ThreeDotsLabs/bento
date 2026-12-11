@@ -22,6 +22,8 @@ type State struct {
 	MacHome            string        `json:"-"`
 	SecureInput        SecureInput   `json:"-"`
 	HelperSilent       *HelperSilent `json:"-"`
+	Daemon             *Daemon       `json:"-"`
+	FirstQuitSaid      bool          `json:"firstQuitSaid,omitempty"`
 	stayed             *stayedIndex
 	StoppingAll        *StoppingAll `json:"-"`
 	Engines            []EngineFact `json:"engines,omitempty"`
@@ -657,6 +659,7 @@ type Pane struct {
 	ShowsRemEnv            ID                `json:"showsRemoteEnvironment,omitempty"`
 	RemEnvTerm             string            `json:"remoteEnvironmentTerm,omitempty"`
 	HelperTerm             string            `json:"helperTerm,omitempty"`
+	InBento                string            `json:"-"`
 	KeptCmd                *RunningCmd       `json:"keptCmd,omitempty"`
 	JoinedFrom             string            `json:"joinedFrom,omitempty"`
 	RemEnvAnswered         string            `json:"-"`

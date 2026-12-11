@@ -99,7 +99,7 @@ func (l Link) Update(ctx context.Context, busy bool) (helper.Updated, error) {
 	if last == from {
 		return helper.Updated{From: from}, helper.CantHandOver{From: from, To: l.build(), Why: "it didn't hand over in time and serves on"}
 	}
-	return helper.Updated{From: from}, fmt.Errorf("this bento's helper took the place of %s's and didn't serve: what ran there ended (%s)", from, handEndFacts(pid, called, silent.Sub(asked)))
+	return helper.Updated{From: from}, fmt.Errorf("this Bento's daemon took the place of %s's and didn't serve: what ran there ended (%s)", from, handEndFacts(pid, called, silent.Sub(asked)))
 }
 
 func handEndFacts(pid int, called error, after time.Duration) string {
@@ -167,15 +167,15 @@ func (l Link) Replace(ctx context.Context) error {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
 		_ = c.Close()
-		return errors.New("bento's helper answers on no socket of this Mac's")
+		return errors.New("Bento's daemon answers on no socket of this Mac's")
 	}
 	pid, err := remenvserver.PeerPID(uc)
 	_ = c.Close()
 	if err != nil || pid <= 0 {
-		return fmt.Errorf("bento's helper's process: %w", err)
+		return fmt.Errorf("Bento's daemon's process: %w", err)
 	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		return fmt.Errorf("ending bento's helper: %w", err)
+		return fmt.Errorf("ending Bento's daemon: %w", err)
 	}
 	for range 100 {
 		c, err := l.dial(ctx)
@@ -191,5 +191,5 @@ func (l Link) Replace(ctx context.Context) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	return errors.New("bento's helper didn't end")
+	return errors.New("Bento's daemon didn't end")
 }

@@ -408,8 +408,8 @@ func hiddenWords(hidden []string) []string {
 }
 
 func unattachedWhy(line string) string {
-	if strings.HasPrefix(line, "Waiting for bento's helper") {
-		return "bento's helper doesn't answer"
+	if strings.HasPrefix(line, "Waiting for Bento's daemon") {
+		return "Bento's daemon doesn't answer"
 	}
 	first, _, _ := strings.Cut(line, ". ")
 	return strings.TrimSuffix(first, ".")

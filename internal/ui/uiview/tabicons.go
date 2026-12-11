@@ -4,10 +4,24 @@ import (
 	"image/color"
 
 	"gioui.org/widget"
+
+	"github.com/ThreeDotsLabs/bento/internal/core"
 )
 
 type TabGlyph struct {
 	Icon   *widget.Icon
 	Colour color.NRGBA
 	Name   string
+}
+
+type TabTile struct {
+	Agent core.AgentKind
+	Busy  bool
+}
+
+func (t TabTile) Name() string {
+	if t.Agent == "" {
+		return "shell"
+	}
+	return string(t.Agent)
 }

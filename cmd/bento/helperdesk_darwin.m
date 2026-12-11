@@ -3,6 +3,7 @@
 
 
 
+
 #include <stdlib.h>
 #import <AppKit/AppKit.h>
 
@@ -69,8 +70,9 @@ static BentoHelperApp *helperApp;
 
 @implementation BentoHelperMark
 - (void)open:(id)sender { bentoHelperMenu(0); }
-- (void)endAll:(id)sender { bentoHelperMenu(1); }
-- (void)row:(NSMenuItem *)sender { bentoHelperMenu(2 + (int)sender.tag); }
+- (void)stopAgents:(id)sender { bentoHelperMenu(1); }
+- (void)stopAll:(id)sender { bentoHelperMenu(2); }
+- (void)row:(NSMenuItem *)sender { bentoHelperMenu(3 + (int)sender.tag); }
 @end
 
 static BentoHelperMark *helperMark;
@@ -110,11 +112,21 @@ static NSImage *helperMarkImage(void) {
 
 
 
-void helperShowMark(char *lines, char *opens, int endAll) {
+
+
+void helperShowMark(char *head, char *lines, char *opens, char *open, char *stopAgents, char *stopAll) {
+	NSString *first = [NSString stringWithUTF8String:head];
 	NSString *text = [NSString stringWithUTF8String:lines];
 	NSString *clicks = [NSString stringWithUTF8String:opens];
+	NSString *openTitle = [NSString stringWithUTF8String:open];
+	NSString *agentsTitle = [NSString stringWithUTF8String:stopAgents];
+	NSString *allTitle = [NSString stringWithUTF8String:stopAll];
+	free(head);
 	free(lines);
 	free(opens);
+	free(open);
+	free(stopAgents);
+	free(stopAll);
 	dispatch_async(dispatch_get_main_queue(), ^{
 		if (helperMark == nil) {
 			helperMark = [BentoHelperMark new];
@@ -124,7 +136,9 @@ void helperShowMark(char *lines, char *opens, int endAll) {
 		helperKeepAccessory(dockMark);
 		NSMenu *menu = [NSMenu new];
 		menu.autoenablesItems = NO;
-		NSArray<NSString *> *rows = [text componentsSeparatedByString:@"\n"];
+		NSMenuItem *headItem = [menu addItemWithTitle:first action:nil keyEquivalent:@""];
+		headItem.enabled = NO;
+		NSArray<NSString *> *rows = text.length > 0 ? [text componentsSeparatedByString:@"\n"] : @[];
 		for (NSUInteger i = 0; i < rows.count; i++) {
 			BOOL opens = i < clicks.length && [clicks characterAtIndex:i] == '1';
 			NSMenuItem *it = [menu addItemWithTitle:rows[i] action:(opens ? @selector(row:) : nil) keyEquivalent:@""];
@@ -133,12 +147,14 @@ void helperShowMark(char *lines, char *opens, int endAll) {
 			it.enabled = opens;
 		}
 		[menu addItem:[NSMenuItem separatorItem]];
-		NSMenuItem *open = [menu addItemWithTitle:@"Open bento" action:@selector(open:) keyEquivalent:@""];
-		open.target = helperMark;
-		if (endAll) {
-			NSMenuItem *end = [menu addItemWithTitle:@"Stop All Agents" action:@selector(endAll:) keyEquivalent:@""];
-			end.target = helperMark;
+		NSMenuItem *openItem = [menu addItemWithTitle:openTitle action:@selector(open:) keyEquivalent:@""];
+		openItem.target = helperMark;
+		if (agentsTitle.length > 0) {
+			NSMenuItem *agents = [menu addItemWithTitle:agentsTitle action:@selector(stopAgents:) keyEquivalent:@""];
+			agents.target = helperMark;
 		}
+		NSMenuItem *all = [menu addItemWithTitle:allTitle action:@selector(stopAll:) keyEquivalent:@""];
+		all.target = helperMark;
 		helperMark.item.menu = menu;
 	});
 }

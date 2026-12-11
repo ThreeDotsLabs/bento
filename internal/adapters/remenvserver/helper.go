@@ -15,7 +15,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/remenvapi/remenvv1"
 )
 
-var errHelperNoDocker = errors.New("bento's helper on a Mac runs no docker")
+var errHelperNoDocker = errors.New("Bento's daemon on a Mac runs no docker")
 
 func (s *Server) stateDir() string {
 	if s.Dir != "" {
@@ -158,6 +158,22 @@ func (s *Server) Fronts() map[string]int {
 		if _, pgrp := t.foreground(); pgrp > 0 {
 			out[id] = pgrp
 		}
+	}
+	return out
+}
+
+func (s *Server) Looks() map[string]int {
+	ts := s.terms()
+	ts.mu.Lock()
+	all := maps.Clone(ts.m)
+	ts.mu.Unlock()
+	out := map[string]int{}
+	for id, t := range all {
+		if ended, _ := t.exited(); ended {
+			continue
+		}
+		_, pgrp := t.foreground()
+		out[id] = pgrp
 	}
 	return out
 }

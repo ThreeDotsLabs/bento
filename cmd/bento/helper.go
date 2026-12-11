@@ -18,17 +18,17 @@ import (
 )
 
 func helperCommand(args []string) int {
-	fs := flag.NewFlagSet("helper", flag.ContinueOnError)
-	dir := fs.String("dir", "", "the helper's folder, in bento's state folder")
-	state := fs.String("state", "", "bento's state file, to start bento on it again")
-	noDesk := fs.Bool("no-desk", false, "show nothing on the screen (no mark, alert or notification): a test's helper")
-	sayRevision := fs.Bool("revision", false, "say this program's helper revision, its hand-over's shape and its build, and end")
-	handState := fs.Int("handover-state", -1, "the descriptor the helper before handed its state over on")
-	handSecrets := fs.Int("handover-secrets", -1, "the descriptor the helper before handed its keys and tokens over on")
-	update := fs.Bool("update", false, "ask the helper that runs in --dir to hand over to this program in its place, and end")
-	reap := fs.String("reap", "", "the exits folder: wait for each program given as pid=terminal, a child of this process, say its exit code there, and end (a retired helper)")
+	fs := flag.NewFlagSet(machelper.Command, flag.ContinueOnError)
+	dir := fs.String("dir", "", "the daemon's folder, in Bento's state folder")
+	state := fs.String("state", "", "Bento's state file, to start Bento on it again")
+	noDesk := fs.Bool("no-desk", false, "show nothing on the screen (no mark, alert or notification): a test's daemon")
+	sayRevision := fs.Bool("revision", false, "say this program's daemon revision, its hand-over's shape and its build, and end")
+	handState := fs.Int("handover-state", -1, "the descriptor the daemon before handed its state over on")
+	handSecrets := fs.Int("handover-secrets", -1, "the descriptor the daemon before handed its keys and tokens over on")
+	update := fs.Bool("update", false, "ask the daemon that runs in --dir to hand over to this program in its place, and end")
+	reap := fs.String("reap", "", "the exits folder: wait for each program given as pid=terminal, a child of this process, say its exit code there, and end (a retired daemon)")
 	if err := fs.Parse(args); err != nil || *dir == "" || !filepath.IsAbs(*dir) {
-		fmt.Fprintln(os.Stderr, "usage: bento helper --dir /absolute/folder")
+		fmt.Fprintln(os.Stderr, "usage: bento daemon --dir /absolute/folder")
 		return 2
 	}
 	build := "bento " + version()
@@ -39,7 +39,7 @@ func helperCommand(args []string) int {
 	if *update {
 		return updateHelperCommand(*dir, build)
 	}
-	base := []string{"helper", "--dir", *dir, "--state", *state}
+	base := []string{machelper.Command, "--dir", *dir, "--state", *state}
 	if *noDesk {
 		base = append(base, "--no-desk")
 	}
@@ -121,7 +121,7 @@ func helperLink(root, statePath string) helper.Link {
 			exe = resolved
 		}
 	}
-	return machelper.Link{Dir: dir, Program: exe, Args: []string{"helper", "--dir", dir, "--state", statePath}, Client: "bento " + version(), Build: "bento " + version()}
+	return machelper.Link{Dir: dir, Program: exe, Args: []string{machelper.Command, "--dir", dir, "--state", statePath}, Client: "bento " + version(), Build: "bento " + version()}
 }
 
 func updateHelperCommand(dir, build string) int {
@@ -140,9 +140,9 @@ func updateHelperCommand(dir, build string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	case up.Handed:
-		fmt.Printf("bento's helper of %s handed over to %s\n", up.From, build)
+		fmt.Printf("Bento's daemon of %s handed over to %s\n", up.From, build)
 	case up.From == "":
-		fmt.Println("no helper of another build runs there")
+		fmt.Println("no daemon of another build runs there")
 	}
 	return 0
 }

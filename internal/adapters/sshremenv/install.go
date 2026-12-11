@@ -65,6 +65,20 @@ func (s *SSH) LookFolder(ctx context.Context, remEnv string, t remenv.Target, di
 	return l, nil
 }
 
+const userBusScript = `XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_RUNTIME_DIR
+systemctl --user daemon-reload >/dev/null 2>&1
+systemctl --user start dbus.socket >/dev/null 2>&1
+exit 0
+`
+
+func (s *SSH) StartUserBus(ctx context.Context, remEnv string, t remenv.Target) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	_, err := s.Run(ctx, remEnv, t, strings.NewReader(userBusScript), "/bin/sh", "-s")
+	return err
+}
+
 func (s *SSH) markMacKeys(f *remenv.Facts) {
 	if s.Files == nil {
 		return

@@ -27,7 +27,7 @@ import (
 	"github.com/ThreeDotsLabs/bento/internal/term"
 )
 
-var errLeftHelper = errors.New("what ran in this tab in bento's helper ended, and the Beta that kept it there is off: Restart starts the shell inside bento")
+var errLeftHelper = errors.New("what ran in this tab in the background ended, and the Beta that kept it there is off: Restart starts the shell inside Bento")
 
 type helperRun struct {
 	dialMu           sync.Mutex
@@ -39,6 +39,7 @@ type helperRun struct {
 	fg               map[core.ID]helperFront
 	terms            map[core.ID]string
 	relayMu          sync.Mutex
+	quitting         func(first bool) error
 	relay            string
 	detach           func()
 	attaching        chan struct{}
@@ -194,11 +195,9 @@ func (a *App) helperAPI(ctx context.Context) (remenv.API, func(), error) {
 		h.mu.Unlock()
 		return api, func() {}, nil
 	}
-	attached := false
 	if h.api != nil {
 		_ = h.api.Close()
 		h.api = nil
-		attached = h.relayAddr() != ""
 		h.dropRelay()
 	}
 	closes := h.closes
@@ -213,7 +212,7 @@ func (a *App) helperAPI(ctx context.Context) (remenv.API, func(), error) {
 	defer h.mu.Unlock()
 	if err == nil && h.closes != closes {
 		_ = api.Close()
-		return nil, nil, errors.New("bento's link to its helper closed while it connected")
+		return nil, nil, errors.New("Bento's link to its daemon closed while it connected")
 	}
 	if errors.Is(err, helper.ErrNotOwn) && err.Error() != h.refused {
 		h.refused = err.Error()
@@ -224,14 +223,14 @@ func (a *App) helperAPI(ctx context.Context) (remenv.API, func(), error) {
 	}
 	h.refused = ""
 	h.api = api
-	if attached {
+	if a.hooks != nil {
 		a.background(func() { a.attachAgain(api) })
 	}
 	return api, func() {}, nil
 }
 
 func (a *App) attachAgain(api remenv.API) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(a.closing, time.Minute)
 	defer cancel()
 	if _, err := a.attachRelay(ctx, api); err != nil {
 		log.Printf("bento's link to its helper was made again; attaching its relay again failed: %v", err)
@@ -270,6 +269,7 @@ func (h *helperRun) dropRelayLocked() {
 		h.detach()
 	}
 	h.relay, h.detach, h.tell, h.told = "", nil, nil, nil
+	h.quitting = nil
 	h.keys, h.keysSig = nil, ""
 	h.allow, h.allowSent, h.counts = nil, nil, false
 	h.services = nil
@@ -306,7 +306,7 @@ func (a *App) attachRelay(ctx context.Context, api remenv.API) (string, error) {
 	h.mu.Unlock()
 	if !same {
 		rel.Detach()
-		return "", errors.New("bento's helper link ended while it attached")
+		return "", errors.New("Bento's link to its daemon ended while it attached")
 	}
 	counts, renewsAlways := false, false
 	if hello, err := api.Hello(ctx); err == nil {
@@ -318,6 +318,7 @@ func (a *App) attachRelay(ctx context.Context, api remenv.API) (string, error) {
 	gen := h.attachGen
 	h.counts, h.renewsAlways = counts, renewsAlways
 	h.relay, h.detach, h.tell, h.told = rel.Addr, rel.Detach, rel.Tell, nil
+	h.quitting = rel.Quitting
 	h.keys, h.keysSig = rel.Keys, ""
 	h.allow, h.allowSent = rel.Allow, nil
 	h.services = rel.Services
@@ -333,6 +334,7 @@ func (a *App) attachRelay(ctx context.Context, api remenv.API) (string, error) {
 		h.mu.Unlock()
 	}
 	a.logHelperAttach(rel)
+	a.sayDaemon(rel)
 	if rel.Usage != nil {
 		a.background(func() { a.takeLiveHelperUsage(rel) })
 	}
@@ -429,6 +431,7 @@ func (a *App) tickHelperTell() {
 	tell, told := h.tell, h.told
 	h.relayMu.Unlock()
 	if tell == nil {
+		a.forgetEndedDaemon()
 		return
 	}
 	states := a.keptStates()
@@ -491,7 +494,7 @@ func (a *App) adoptKept(o helper.Opened) error {
 	defer a.helperRun.renewal.openRenewals()
 	if len(o.Usage) > 0 {
 		if err := a.takeHelperUsage(o.Usage); err != nil {
-			return fmt.Errorf("counting what bento's helper read: %w", err)
+			return fmt.Errorf("counting what Bento's daemon read: %w", err)
 		}
 	}
 	if rn := o.Renewed; rn != (helper.RenewedWhileClosed{}) {
@@ -574,7 +577,7 @@ func (a *App) helperRelayReady(now time.Time, paneID core.ID, resume bool) bool 
 }
 
 func (a *App) helperUnreached(paneID core.ID, what string, err error) string {
-	return a.helperSaid(paneID, "bento couldn't reach its helper, which keeps "+what+" running when bento quits.", err)
+	return a.helperSaid(paneID, "Bento couldn't reach its daemon, which keeps "+what+" running in the background.", err)
 }
 
 func (a *App) startHelperShell(paneID core.ID, p core.Pane, opts term.Options, kept []byte, rebase string) *term.Session {
@@ -651,7 +654,7 @@ func (a *App) startHelperTermOr(paneID core.ID, had string, opts term.Options, a
 }
 
 func helperAgentNotStarted(err error) error {
-	const sentence = "bento couldn't start the agent in its helper."
+	const sentence = "Bento couldn't start the agent in its daemon."
 	why := said.Of(err)
 	if why == "" || bentosPlace.MatchString(why) {
 		return errors.New(sentence)
@@ -664,14 +667,14 @@ var bentosPlace = regexp.MustCompile(`\.sock\b|(^|\s)(/private)?/tmp/|(^|\s)/var
 func (a *App) helperRoad(paneID core.ID, what string) termRoad {
 	return termRoad{
 		unreachable: func(_ <-chan struct{}, err error) string {
-			return a.helperSaid(paneID, "bento couldn't reach its helper.", err)
+			return a.helperSaid(paneID, "Bento couldn't reach its daemon.", err)
 		},
 		notStarted: func(err error) string {
 			if errors.Is(err, remenv.ErrOtherWire) {
 				a.post(a.helperOfOtherWire)
-				return "bento's helper runs from an older bento, which this one can't talk to: update the helper from the balloon to reach " + what + "."
+				return "Bento's daemon runs from an older Bento, which this one can't talk to: update the daemon from the balloon to reach " + what + "."
 			}
-			return a.helperSaid(paneID, "bento's helper didn't start "+what+".", err)
+			return a.helperSaid(paneID, "Bento's daemon didn't start "+what+".", err)
 		},
 		fresh: func(ctx context.Context) (remenv.API, func(), error) {
 			if a.helperRun.silent.Load() {

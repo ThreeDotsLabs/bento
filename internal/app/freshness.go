@@ -15,8 +15,9 @@ import (
 )
 
 const (
-	FreshRead  = time.Minute
-	FreshFetch = 10 * time.Minute
+	FreshRead       = time.Minute
+	FreshFetch      = 10 * time.Minute
+	FreshFetchRetry = 30 * time.Second
 )
 
 type freshEntry struct {
@@ -36,6 +37,7 @@ type freshSpace struct {
 	fetchErr          string
 	fetchLine         string
 	local             string
+	fetchFails        int
 	busy              bool
 	again, againFetch bool
 	told              core.ID
@@ -321,9 +323,15 @@ func (a *App) fetchMain(spaceID core.ID, fetch bool) {
 			s := a.fresh.space(spaceID)
 			s.busy = false
 			if fetch {
+				s.tried = a.now()
 				s.fetchErr, s.fetchLine, s.local = fetchErr, fetchSaid, local
 				if fetched {
-					s.fetchedAt = a.now()
+					s.fetchedAt = s.tried
+					s.fetchFails = 0
+				} else if local == noRemote {
+					s.fetchFails = 0
+				} else {
+					s.fetchFails++
 				}
 			}
 			if mergedOK {
@@ -450,6 +458,13 @@ func (a *App) readAllMerged() {
 	}
 }
 
+func (s *freshSpace) fetchWait(fetchOn bool) time.Duration {
+	if !fetchOn || s.fetchFails == 0 || s.local == noRemote {
+		return FreshFetch
+	}
+	return min(FreshFetchRetry<<min(s.fetchFails-1, 5), FreshFetch)
+}
+
 func (a *App) tickFreshness(now time.Time) {
 	if !a.windowFocused {
 		return
@@ -465,7 +480,7 @@ func (a *App) tickFreshness(now time.Time) {
 			continue
 		}
 		s := a.fresh.space(sp.ID)
-		if !s.busy && now.Sub(s.tried) >= FreshFetch {
+		if !s.busy && now.Sub(s.tried) >= s.fetchWait(fetchOn) {
 			if fetchOn {
 				fetch = append(fetch, sp.ID)
 			} else {
@@ -504,6 +519,7 @@ func (a *App) nextFreshnessWake() (time.Time, bool) {
 	if !a.windowFocused {
 		return time.Time{}, false
 	}
+	fetchOn := !a.State.Settings.Freshness.FetchOff
 	var t, read time.Time
 	ok, stale, reading := false, false, false
 	a.fresh.mu.Lock()
@@ -516,7 +532,7 @@ func (a *App) nextFreshnessWake() (time.Time, bool) {
 		if !seen {
 			continue
 		}
-		if w := s.tried.Add(FreshFetch); !s.busy && !s.tried.IsZero() && (!ok || w.Before(t)) {
+		if w := s.tried.Add(s.fetchWait(fetchOn)); !s.busy && !s.tried.IsZero() && (!ok || w.Before(t)) {
 			t, ok = w, true
 		}
 		for _, wt := range sp.Worktrees {
@@ -611,6 +627,7 @@ func (a *App) freshnessSettingsChanged() {
 	a.fresh.mu.Lock()
 	for _, s := range a.fresh.bySpace {
 		s.tried = time.Time{}
+		s.fetchFails = 0
 	}
 	a.fresh.mu.Unlock()
 }

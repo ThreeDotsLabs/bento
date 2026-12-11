@@ -387,6 +387,14 @@ func (u *UI) infoHead(gtx layout.Context, c *infoPanel, sp core.Space, wt core.W
 			return u.Area("info-where", l.Layout)(gtx)
 		}),
 	}
+	quits := u.state.WhenBentoQuits(pane, wt)
+	children = append(children, kit.Vspace(4), layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
+			layout.Rigid(u.Label(theme.FontUI, theme.TextSizeSmall, theme.TextDim, "When Bento quits").Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Spacer{Width: 8}.Layout(gtx) }),
+			layout.Flexed(1, u.Area("info-when-quits", u.Label(theme.FontUI, theme.TextSizeSmall, theme.Text, quits).Layout)),
+		)
+	}))
 	if whole := u.infoWholeTitle(ag); whole != "" {
 		children = append(children, kit.Vspace(4), layout.Rigid(u.Area("info-task", u.NoteColour(whole, theme.Text))))
 	}

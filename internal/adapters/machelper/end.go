@@ -77,7 +77,7 @@ func (l Link) End(ctx context.Context) error {
 		wait time.Duration
 	}{{syscall.SIGTERM, endTermWait}, {syscall.SIGKILL, endKillWait}} {
 		if err := syscall.Kill(pid, step.sig); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return fmt.Errorf("ending bento's helper (process %d): %w", pid, err)
+			return fmt.Errorf("ending Bento's daemon (process %d): %w", pid, err)
 		}
 		limit := time.After(step.wait)
 	waiting:

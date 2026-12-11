@@ -26,9 +26,10 @@ type setupRun struct {
 	cancel context.CancelFunc
 	wake   chan wakeMsg
 
-	mu    sync.Mutex
-	live  remenv.SetupLive
-	shown time.Time
+	mu     sync.Mutex
+	live   remenv.SetupLive
+	shown  time.Time
+	called string
 }
 
 type wakeMsg struct {
@@ -453,6 +454,9 @@ func (s *setupDoing) wait(id, detail string, recheck, look bool) (wakeMsg, error
 		case <-s.r.ctx.Done():
 			return wakeMsg{}, s.r.ctx.Err()
 		case m := <-s.r.wake:
+			s.r.mu.Lock()
+			s.r.called = ""
+			s.r.mu.Unlock()
 			if m.linesRun {
 				s.r.mu.Lock()
 				s.r.live.LinesRun = true
@@ -497,12 +501,22 @@ func stepNumber(id string) int {
 }
 
 func (s *setupDoing) call(title, body string) {
+	said := title + "\n" + body
+	s.r.mu.Lock()
+	again := said == s.r.called
+	s.r.mu.Unlock()
+	if again {
+		return
+	}
 	id, name := s.r.id, s.h.Name
 	s.a.post(func() {
 		if tab, ok := s.a.State.ActiveTab(); ok && tab.Kind() == core.PaneRemEnv && tab.Panes[0].ShowsRemEnv == id {
 			return
 		}
-		s.a.apply(s.a.now(), core.AddNotice{Notice: core.Notice{ID: core.ID("remote-environment-setup:" + string(id)), Title: title, Body: body,
+		s.r.mu.Lock()
+		s.r.called = said
+		s.r.mu.Unlock()
+		s.a.apply(s.a.now(), core.AddNotice{Notice: core.Notice{Kind: core.RemEnvSetupKind, RemEnvID: id, Title: title, Body: body,
 			Open: core.OpenRemEnv{ID: id}, OpenLabel: "Open " + name}})
 	})
 }
@@ -679,7 +693,7 @@ func (s *setupDoing) docker() error {
 			if err := s.lookAtLines(); err != nil {
 				continue
 			}
-			if m.linesRun || joined && !remenv.JoinsDockerGroup(s.h.Facts) {
+			if joined && !remenv.JoinsDockerGroup(s.h.Facts) {
 				s.link.Close(s.r.ctx, s.h.Target)
 				s.dropAPI()
 			}
@@ -692,6 +706,7 @@ func (s *setupDoing) docker() error {
 		if d.Picked != remenv.AnswerAccount {
 			return fmt.Errorf("the machine's Docker on %s doesn't answer this account", s.h.Name)
 		}
+		s.startUserBus()
 		err := s.api.InstallDocker(s.r.ctx, remenv.DockerVersion, func(pr remenv.Progress) {
 			s.r.mu.Lock()
 			s.r.live.Progress = pr
@@ -894,7 +909,15 @@ func (s *setupDoing) sandbox() error {
 	}
 }
 
+func (s *setupDoing) startUserBus() {
+	if s.answer != remenv.AnswerAccount || !s.h.Facts.Systemd {
+		return
+	}
+	_ = s.link.StartUserBus(s.r.ctx, s.h.Name, s.h.Target)
+}
+
 func (s *setupDoing) probe() error {
+	s.startUserBus()
 	dir := s.plan().Sandbox.Dir
 	var uid uint32
 	s.r.mu.Lock()

@@ -185,7 +185,13 @@ func (u *UI) tabAgentKind(p core.Pane) core.AgentKind {
 }
 
 func (u *UI) tabTile(gtx layout.Context, tabID core.ID, kind core.AgentKind, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
-	side := gtx.Dp(18)
+	return u.programTile(gtx, "tab-agent-icon:"+string(tabID)+":"+string(kind), kind, ground, dot)
+}
+
+const programTileSide unit.Dp = 18
+
+func (u *UI) programTile(gtx layout.Context, label string, kind core.AgentKind, ground color.NRGBA, dot layout.Widget) layout.Dimensions {
+	side := gtx.Dp(programTileSide)
 	r := image.Rect(0, 0, side, side)
 	if kind == "" {
 		kit.FillRoundRectAt(gtx, r, color.NRGBA{R: 0x3b, G: 0x40, B: 0x48, A: 0xff}, gtx.Dp(5))
@@ -199,9 +205,13 @@ func (u *UI) tabTile(gtx layout.Context, tabID core.ID, kind core.AgentKind, gro
 		p.LineTo(f32.Pt(12.5*s, 12*s))
 		paint.FillShape(gtx.Ops, color.NRGBA{R: 0xd8, G: 0xdd, B: 0xe5, A: 0xff}, clip.Stroke{Path: p.End(), Width: 1.4 * s}.Op())
 	} else {
-		kit.LabelledBox("tab-agent-icon:"+string(tabID)+":"+string(kind), func(gtx layout.Context) layout.Dimensions {
+		mark := func(gtx layout.Context) layout.Dimensions {
 			return agentTile(gtx, agentMarkOf(kind, u.state.AgentTypeName(kind)), side)
-		})(gtx)
+		}
+		if label != "" {
+			mark = kit.LabelledBox(label, mark)
+		}
+		mark(gtx)
 	}
 	d := gtx.Dp(theme.Dot)
 	at := image.Pt(side-d, side-d)
@@ -569,9 +579,12 @@ func (u *UI) tabSandboxMark(gtx layout.Context, tab core.Tab) layout.Dimensions 
 	if !ok || !sandbox.PickedByPane(sp, p) {
 		return layout.Dimensions{}
 	}
-	t := *p.SandboxPick
-	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, kit.LabelledBox("tab-sandbox:"+string(tab.ID),
-		uiview.SbIcon(u.sbIcons.Types[t], uiview.SbAmber(), 12)))
+	t, id := *p.SandboxPick, string(tab.ID)
+	tip := uiview.TabSandboxTip(t, sp.Sandbox.Type, sp.Name)
+	return layout.Inset{Left: theme.PadSmall}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return u.Tipped(gtx, "tooltip:tab-sandbox:"+id, tip, kit.LabelledBox("tab-sandbox:"+id,
+			uiview.SbIcon(u.sbIcons.Types[t], uiview.SbAmber(), 12)))
+	})
 }
 
 func (u *UI) tabRemEnvMark(gtx layout.Context, wt core.Worktree, tab core.Tab) layout.Dimensions {

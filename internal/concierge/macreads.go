@@ -19,4 +19,11 @@ var macReads = []Tool{
 			"Do not use for a space's sandbox settings (get_settings, get_space_file) or to change them (propose_settings).",
 		Schema: object(map[string]any{}),
 	},
+	{
+		Name: "get_daemon", Title: "Get Bento's daemon", Tier: Free, ForAgents: true,
+		Description: "Use this when you need what Settings › Agents says of Bento's daemon, the process that keeps this Mac's agents and shell tabs running in the background when Bento quits: whether it runs and since when, how many agents and shell tabs it keeps, its process and build, whether it is of another Bento's build, or that it doesn't answer and since when; on Linux whether the desktop shows its tray mark. " +
+			"It reads only: it stops and ends nothing. While it doesn't answer, restart_agents' try_helper asks it again and end_helper ends it with what it keeps. " +
+			"Do not use for what each agent does (list_agents) or for agents on a remote environment, which its own server keeps.",
+		Schema: object(map[string]any{}),
+	},
 }

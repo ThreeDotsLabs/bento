@@ -102,7 +102,7 @@ var errEndedThere = errors.New("its program there ended while bento was closed")
 const keptAttachWait = 30 * time.Second
 
 func (a *App) keptAttachFailed(paneID core.ID, err error) {
-	why := fmt.Sprintf("bento's helper didn't answer in %d s. The agent may still run there.", int(keptAttachWait.Seconds()))
+	why := fmt.Sprintf("Bento's daemon didn't answer in %d s. The agent may still run there.", int(keptAttachWait.Seconds()))
 	other := errors.Is(err, remenv.ErrOtherWire)
 	if other {
 		why = keptOtherWire
@@ -119,11 +119,11 @@ func (a *App) keptAttachFailed(paneID core.ID, err error) {
 	})
 }
 
-const keptOtherWire = "bento's helper runs from an older bento, which this one can't talk to. The agent may still run there: update the helper from the balloon to reach it."
+const keptOtherWire = "Bento's daemon runs from an older Bento, which this one can't talk to. The agent may still run there: update the daemon from the balloon to reach it."
 
 const keptFirstScreenWait = 30 * time.Second
 
-var keptNoScreen = fmt.Sprintf("bento's helper sent no screen in %d s. The agent may still run there.", int((keptAttachWait + keptFirstScreenWait).Seconds()))
+var keptNoScreen = fmt.Sprintf("Bento's daemon sent no screen in %d s. The agent may still run there.", int((keptAttachWait + keptFirstScreenWait).Seconds()))
 
 func keptScreenDue(st core.AgentStart) (time.Time, bool) {
 	cur, ok := st.Now()
@@ -287,12 +287,12 @@ func (a *App) helperAgentGone(paneID core.ID, had string) {
 	} else {
 		a.Analytics.CountBy(analytics.Bento, func(u *reportpb.Usage) { u.KeepRunning.AgentsGone.Lost++ })
 	}
-	why := "its terminal there is gone: the helper stopped or was ended"
+	why := "its terminal there is gone: Bento's daemon stopped or was ended"
 	if a.helperRun.takeEndedThere(paneID) {
 		why = "its program there ended while bento was closed"
 	}
 	if byHand {
-		why = "ended from the helper's mark while bento was closed"
+		why = "ended from Bento's mark while Bento was closed"
 	}
 	a.logHelper(helperEvent{Event: helperGone, Pane: paneID, Term: had, Why: why})
 	a.apply(a.now(), core.HelperStopped{PaneIDs: []core.ID{paneID}, ByHand: byHand})
@@ -428,7 +428,7 @@ func (a *App) endKeptOff(kept []core.Pane, stopped func(onLoop func())) error {
 	defer cancel()
 	api, release, err := a.helperAPI(ctx)
 	if err != nil {
-		return fmt.Errorf("bento couldn't reach its helper to end what it keeps: %w", err)
+		return fmt.Errorf("Bento couldn't reach its daemon to end what it keeps: %w", err)
 	}
 	defer release()
 	n := 0
@@ -464,11 +464,11 @@ func (a *App) stopEnded(everywhere bool, quit func(), r stopResult) {
 		if agents == 0 {
 			what = plural(len(left), "shell tab", "shell tabs")
 		}
-		why := "bento's helper didn't answer"
+		why := "Bento's daemon didn't answer"
 		if errors.Is(r.keptErr, remenv.ErrOtherWire) {
-			why = "bento's helper runs from an older bento"
+			why = "Bento's daemon runs from an older Bento"
 		}
-		a.quitAndStopFailed(everywhere, what+" didn't stop: "+why, "They go on in bento's helper, and bento stays open.", r.keptErr)
+		a.quitAndStopFailed(everywhere, what+" didn't stop: "+why, "They go on in the background, and Bento stays open.", r.keptErr)
 	default:
 		a.Analytics.CountBy(analytics.You, func(u *reportpb.Usage) { u.KeepRunning.QuitAndEndAgents.Ok++ })
 		quit()
@@ -480,7 +480,7 @@ func (a *App) quitAndStopFailed(everywhere bool, title, body string, err error) 
 	a.dismissQuitAndEnd()
 	again := core.NoticeAction{Label: "Quit and Stop All Agents", Cmd: core.QuitBento{EndAgents: true, Everywhere: everywhere}}
 	if errors.Is(err, remenv.ErrOtherWire) {
-		again = core.NoticeAction{Label: "End Its Helper and Quit", Cmd: core.QuitBento{EndHelper: true}, Danger: true}
+		again = core.NoticeAction{Label: "End Daemon and Quit", Cmd: core.QuitBento{EndHelper: true}, Danger: true}
 	}
 	a.apply(a.now(), core.AddNotice{Notice: core.Notice{
 		Kind:  quitAndEndKind,

@@ -85,7 +85,7 @@ func (u *SettingsView) DidntStartCard(gtx layout.Context, pane core.Pane, c uivi
 	var buttons []layout.Widget
 	if helperFirst {
 		buttons = append(buttons, func(gtx layout.Context) layout.Dimensions {
-			return u.Button(gtx, &st.EndHelper, "btn:start-end-helper:"+id, "End Helper…", true)
+			return u.Button(gtx, &st.EndHelper, "btn:start-end-helper:"+id, "End Daemon…", true)
 		})
 	}
 	buttons = append(buttons,

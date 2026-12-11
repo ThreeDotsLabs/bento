@@ -39,7 +39,7 @@ func (a *App) readKeyAgain(ctx context.Context, source []byte) (helper.KeptKey, 
 		return helper.KeptKey{}, err
 	}
 	if s.Account.Kind == core.AccountPlan && s.Account.Way == core.WayBrowser && s.Account.BrowserSignIn() {
-		return helper.KeptKey{}, errors.New("a sign-in the helper renews is never read again here")
+		return helper.KeptKey{}, errors.New("a sign-in Bento's daemon renews is never read again here")
 	}
 	key, si, err := a.proxyKey(ctx, keyBinding{account: s.Account, dir: s.Dir, allowed: s.Allowed, proxy: true}, true)
 	if err != nil {

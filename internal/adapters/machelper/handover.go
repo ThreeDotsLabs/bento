@@ -35,6 +35,7 @@ type relayHand struct {
 	Cut      []string                  `json:"cut,omitempty"`
 	Services []helper.KeptService      `json:"services,omitempty"`
 	Renewed  helper.RenewedWhileClosed `json:"renewed,omitzero"`
+	Since    time.Time                 `json:"since,omitzero"`
 }
 
 type handHeld struct {
@@ -117,11 +118,11 @@ func (r *relay) freeze(successor bool) (remenvserver.Frozen, error) {
 		if r.log != nil {
 			r.log("not handing over: model answers still streaming after %s, terminals %s; nothing cut", drainWait, strings.Join(streaming, ", "))
 		}
-		return remenvserver.Frozen{}, fmt.Errorf("agents' model answers were still streaming in bento's helper after %s (%s): it updates at the next start, nothing was cut", drainWait, strings.Join(streaming, ", "))
+		return remenvserver.Frozen{}, fmt.Errorf("agents' model answers were still streaming in Bento's daemon after %s (%s): it updates at the next start, nothing was cut", drainWait, strings.Join(streaming, ", "))
 	}
 	if !lockWithin(&r.renewMu, freezeWait) {
 		r.undrain()
-		return remenvserver.Frozen{}, errors.New("a sign-in is being renewed in bento's helper now: update again in a minute")
+		return remenvserver.Frozen{}, errors.New("a sign-in is being renewed in Bento's daemon now: update again in a minute")
 	}
 	r.mu.Lock()
 	if r.log != nil && !successor {
@@ -163,7 +164,7 @@ func (r *relay) freeze(successor bool) (remenvserver.Frozen, error) {
 		n := passing()
 		r.mu.Unlock()
 		r.thaw()
-		return remenvserver.Frozen{}, fmt.Errorf("%d of the agents' requests are passing through bento's helper now: update again in a minute", n)
+		return remenvserver.Frozen{}, fmt.Errorf("%d of the agents' requests are passing through Bento's daemon now: update again in a minute", n)
 	}
 	var st relayHand
 	var sec relaySecrets
@@ -221,6 +222,7 @@ func (r *relay) freeze(successor bool) (remenvserver.Frozen, error) {
 	st.Cut = slices.Clone(r.cut)
 	st.Services = slices.Clone(r.services)
 	st.Renewed = r.renewed
+	st.Since = r.since
 	kk := r.heldKeys()
 	sec.Keys, sec.CACert, sec.CAKey = kk.Keys, kk.CACert, kk.CAKey
 	sec.SignIns, sec.MCP = kk.SignIns, kk.MCP
@@ -294,12 +296,12 @@ func dupFD(c syscall.Conn) (int, error) {
 func resumeRelay(state, secrets []byte, kept map[string][]byte) (*relay, error) {
 	var st relayHand
 	if err := json.Unmarshal(state, &st); err != nil {
-		return nil, fmt.Errorf("the relay the helper before handed over: %w", err)
+		return nil, fmt.Errorf("the relay the daemon before handed over: %w", err)
 	}
 	var sec relaySecrets
 	if len(secrets) > 0 {
 		if err := json.Unmarshal(secrets, &sec); err != nil {
-			return nil, fmt.Errorf("the relay the helper before handed over: %w", err)
+			return nil, fmt.Errorf("the relay the daemon before handed over: %w", err)
 		}
 	}
 	if st.Live != nil {
@@ -318,6 +320,7 @@ func resumeRelay(state, secrets []byte, kept map[string][]byte) (*relay, error) 
 	defer r.mu.Unlock()
 	r.told.Drop(st.Dropped)
 	r.handedDesk = st.Desk
+	r.since = st.Since
 	r.cut = st.Cut
 	r.services = st.Services
 	r.renewed = st.Renewed
@@ -353,11 +356,37 @@ func resumeRelay(state, secrets []byte, kept map[string][]byte) (*relay, error) 
 	return r, nil
 }
 
+const (
+	Command    = "daemon"
+	OldCommand = "helper"
+)
+
+func IsCommand(word string) bool { return word == Command || word == OldCommand }
+
+const commandsLine = "commands: " + Command + " " + OldCommand
+
+func withCommand(args []string, word string) []string {
+	out := slices.Clone(args)
+	if len(out) > 0 && IsCommand(out[0]) {
+		out[0] = word
+	}
+	return out
+}
+
+func knowsCommand(out []byte) bool {
+	for _, line := range strings.Split(string(out), "\n") {
+		if words, ok := strings.CutPrefix(line, "commands: "); ok && slices.Contains(strings.Fields(words), Command) {
+			return true
+		}
+	}
+	return false
+}
+
 func (o Options) next(own uint64) remenvserver.HelperNext {
 	return func(program string) (func(stateFD, secretsFD int) []string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		out, err := exec.CommandContext(ctx, program, append(slices.Clone(o.Args), "--revision")...).Output()
+		out, err := exec.CommandContext(ctx, program, append(withCommand(o.Args, OldCommand), "--revision")...).Output()
 		if err != nil {
 			return nil, fmt.Errorf("%s didn't say its revision: %w", program, err)
 		}
@@ -371,17 +400,22 @@ func (o Options) next(own uint64) remenvserver.HelperNext {
 			return nil, fmt.Errorf("%s didn't say its revision", program)
 		}
 		if shape != remenvserver.HandVersion {
-			return nil, fmt.Errorf("%s reads another hand-over's shape (%d, this helper's %d)", program, shape, remenvserver.HandVersion)
+			return nil, fmt.Errorf("%s reads another hand-over's shape (%d, this daemon's %d)", program, shape, remenvserver.HandVersion)
 		}
 		if rev < own {
-			return nil, fmt.Errorf("%s is of revision %d, before this helper's %d", program, rev, own)
+			return nil, fmt.Errorf("%s is of revision %d, before this daemon's %d", program, rev, own)
 		}
+		word := OldCommand
+		if knowsCommand(out) {
+			word = Command
+		}
+		args := withCommand(o.Args, word)
 		return func(stateFD, secretsFD int) []string {
-			return append(append([]string{program}, o.Args...), "--handover-state", strconv.Itoa(stateFD), "--handover-secrets", strconv.Itoa(secretsFD))
+			return append(append([]string{program}, args...), "--handover-state", strconv.Itoa(stateFD), "--handover-secrets", strconv.Itoa(secretsFD))
 		}, nil
 	}
 }
 
 func SayRevision(rev uint64, build string) string {
-	return fmt.Sprintf("%d %d %s\n", rev, remenvserver.HandVersion, build)
+	return fmt.Sprintf("%d %d %s\n%s\n", rev, remenvserver.HandVersion, build, commandsLine)
 }

@@ -32,7 +32,7 @@ func (a *App) ensureHelper(ctx context.Context, eng sandbox.Engine, arch, image,
 	}
 	bin, err := a.Files.ReadFile(filepath.Join(dir, helperbin.Name))
 	if err != nil {
-		return helperPlace{}, fileFailed(oswords.Say("bento couldn't read its helper on this Mac"), err)
+		return helperPlace{}, fileFailed(oswords.Say("Bento couldn't read bento-agent on this Mac"), err)
 	}
 	h := helperPlace{dir: dir, volume: sandbox.HelperVolume(owner, arch, bin), bin: bin}
 	_, err = once(&a.sbx.flight, engineKey(eng, "helper-volume:"+h.volume), func() (struct{}, error) {
@@ -45,7 +45,7 @@ func (a *App) fillHelperVolume(ctx context.Context, eng sandbox.Engine, h helper
 	labels := map[string]string{sandbox.LabelManaged: "true", sandbox.LabelOwner: owner, sandbox.LabelKind: sandbox.KindHelper}
 	created, err := eng.EnsureVolume(ctx, h.volume, labels)
 	if err != nil {
-		return failedThen("bento couldn't make its helper's volume.", sandboxSaidErr("docker", err))
+		return failedThen("Bento couldn't make bento-agent's volume.", sandboxSaidErr("docker", err))
 	}
 	if !created {
 		return nil
@@ -56,7 +56,7 @@ func (a *App) fillHelperVolume(ctx context.Context, eng sandbox.Engine, h helper
 	}
 	if err != nil {
 		_ = eng.RemoveVolume(context.WithoutCancel(ctx), h.volume)
-		return failedThen("bento couldn't put its helper into its volume.", err)
+		return failedThen("Bento couldn't put bento-agent into its volume.", err)
 	}
 	a.background(func() { removeOldHelpers(eng, owner, h.volume) })
 	return nil
@@ -64,7 +64,7 @@ func (a *App) fillHelperVolume(ctx context.Context, eng sandbox.Engine, h helper
 
 func (a *App) refillHelper(ctx context.Context, eng sandbox.Engine, h helperPlace, image, owner string) error {
 	if err := eng.RemoveVolume(ctx, h.volume); err != nil {
-		return failedThen("bento couldn't remove its helper's volume to write it again.", sandboxSaidErr("docker", err))
+		return failedThen("Bento couldn't remove bento-agent's volume to write it again.", sandboxSaidErr("docker", err))
 	}
 	_, err := once(&a.sbx.flight, engineKey(eng, "helper-volume:"+h.volume), func() (struct{}, error) {
 		return struct{}{}, a.fillHelperVolume(ctx, eng, h, image, owner)

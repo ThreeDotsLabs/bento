@@ -4,6 +4,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/ThreeDotsLabs/bento/internal/core"
+	"github.com/ThreeDotsLabs/bento/internal/oswords"
 	"github.com/ThreeDotsLabs/bento/internal/ui/kit"
 	"github.com/ThreeDotsLabs/bento/internal/ui/menus"
 	"github.com/ThreeDotsLabs/bento/internal/ui/theme"
@@ -65,7 +66,7 @@ func (v *AgentsView) helperLine(u *WindowView, gtx layout.Context) layout.Dimens
 									}),
 									kit.Hspace(theme.PadSmall),
 									layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-										return u.SmallButton(gtx, &v.helperEnd, "agents:helper-end", "End Helper…", false)
+										return u.SmallButton(gtx, &v.helperEnd, "agents:helper-end", "End Daemon…", false)
 									}),
 								)
 							})
@@ -80,7 +81,7 @@ func (v *AgentsView) helperLine(u *WindowView, gtx layout.Context) layout.Dimens
 	}, func() []menus.MenuItem {
 		return []menus.MenuItem{
 			{Id: "helper-try-again", Label: "Try Again", Disabled: busy, Action: func() { u.Sink().Push(core.RetryHelper{}) }},
-			{Id: "helper-end", Label: "End Helper…", Disabled: busy, Action: func() { u.Sink().Push(core.AskEndHelper{Open: true}) }},
+			{Id: "helper-end", Label: "End Daemon…", Disabled: busy, Action: func() { u.Sink().Push(core.AskEndHelper{Open: true}) }},
 		}
 	})
 }
@@ -90,7 +91,7 @@ func HelperLineSays(hs core.HelperSilent, agents, shells int) string {
 	case hs.Ending:
 		return "Ending it and what it keeps."
 	case hs.DidntEnd:
-		return core.HelperDidntEndWords(hs.PID)
+		return oswords.Say(core.HelperDidntEndWords(hs.PID))
 	}
 	return core.HelperSilentBody(agents, shells)
 }

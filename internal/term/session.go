@@ -57,6 +57,7 @@ type Session struct {
 	progErr        error
 	typed          []byte
 	cols, rows     int
+	replaying      bool
 	cellW, cellH   int
 	cmds           commandTracker
 	launcher       launcherNotes
@@ -613,7 +614,9 @@ func (s *Session) Resize(cols, rows int) error {
 		s.mu.Unlock()
 		return nil
 	}
-	s.emu.Resize(cols, rows)
+	if !s.replaying {
+		s.emu.Resize(cols, rows)
+	}
 	s.cols, s.rows = cols, rows
 	s.mu.Unlock()
 	if s.still {
@@ -627,6 +630,31 @@ func (s *Session) Resize(cols, rows int) error {
 		return nil
 	}
 	return setPtySize(s.pty, cols, rows)
+}
+
+func (s *Session) replaySize(cols, rows int) {
+	if cols <= 0 || rows <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if !s.closed {
+		s.replaying = true
+		s.emu.Resize(cols, rows)
+	}
+	s.mu.Unlock()
+}
+
+func (s *Session) replayDone() {
+	s.mu.Lock()
+	was := !s.closed && s.replaying
+	if was {
+		s.replaying = false
+		s.emu.Resize(s.cols, s.rows)
+	}
+	s.mu.Unlock()
+	if was && s.onOutput != nil {
+		s.onOutput()
+	}
 }
 
 func (s *Session) Paste(text string) error {

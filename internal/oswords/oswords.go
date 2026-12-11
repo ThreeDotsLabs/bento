@@ -105,7 +105,7 @@ func (p *pc) say(s string) string {
 	return out
 }
 
-var macNames = []string{"Mac", "macOS", "Finder", "Keychain", "Library/Logs", "OrbStack", "System Settings", "afplay", "faster tests", "brew install"}
+var macNames = []string{"Mac", "macOS", "Finder", "Keychain", "Library/Logs", "OrbStack", "System Settings", "afplay", "faster tests", "brew install", "Activity Monitor"}
 
 func namesTheMac(s string) bool {
 	for _, n := range macNames {
@@ -162,6 +162,7 @@ var pcPairs = []string{
 	"a Mac account", "an account of this computer",
 
 	"the macOS clipboard", "the system clipboard",
+	"in Activity Monitor", "in System Monitor",
 	" or macOS says memory is short", "",
 	", unless macOS says memory is short", "",
 	"Allowed in System Settings.", "Your desktop shows them.",

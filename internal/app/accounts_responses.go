@@ -243,7 +243,7 @@ func (a *App) codexProxySignIn(ctx context.Context, acc core.Account, fresh bool
 			done, mine := a.renewing(acc.ID)
 			if !mine {
 				if !si.ExpiresAt.IsZero() && !a.clock().Before(si.ExpiresAt) {
-					return TerminalSignIn{}, errors.New("Codex's sign-in ran out while bento's helper renews it")
+					return TerminalSignIn{}, errors.New("Codex's sign-in ran out while Bento's daemon renews it")
 				}
 				return si, nil
 			}

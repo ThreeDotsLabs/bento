@@ -54,17 +54,26 @@ type handSecrets struct {
 }
 
 type handTerm struct {
-	ID              string   `json:"id"`
-	FD              int      `json:"fd"`
-	PID             int      `json:"pid"`
-	Ring            []byte   `json:"ring"`
-	Total           uint64   `json:"total"`
-	Modes           []byte   `json:"modes,omitempty"`
-	Exited          bool     `json:"exited,omitempty"`
-	Code            int      `json:"code,omitempty"`
-	Typed           []string `json:"typed,omitempty"`
-	ReapedElsewhere bool     `json:"reapedElsewhere,omitempty"`
-	Unseen          bool     `json:"unseen,omitempty"`
+	ID              string         `json:"id"`
+	FD              int            `json:"fd"`
+	PID             int            `json:"pid"`
+	Ring            []byte         `json:"ring"`
+	Total           uint64         `json:"total"`
+	Modes           []byte         `json:"modes,omitempty"`
+	Exited          bool           `json:"exited,omitempty"`
+	Code            int            `json:"code,omitempty"`
+	Typed           []string       `json:"typed,omitempty"`
+	ReapedElsewhere bool           `json:"reapedElsewhere,omitempty"`
+	Unseen          bool           `json:"unseen,omitempty"`
+	StartSize       [2]uint32      `json:"startSize,omitempty"`
+	Sizes           []handTermSize `json:"sizes,omitempty"`
+	Size            [2]uint32      `json:"size,omitempty"`
+}
+
+type handTermSize struct {
+	Pos  uint64 `json:"pos"`
+	Cols uint32 `json:"cols"`
+	Rows uint32 `json:"rows"`
 }
 
 type handAgent struct {
@@ -441,10 +450,20 @@ func (s *Server) freezeFor(successor bool) (*handing, error) {
 				h.exitsTo = append(h.exitsTo, t)
 			}
 		}
+		t.sizeMu.Lock()
+		ht.Size = t.size
+		t.sizeMu.Unlock()
 		t.mu.Lock()
 		ht.Total = t.total
 		ht.Unseen = t.unseen
 		ht.Modes = t.gone.replay()
+		ht.StartSize = t.startSize
+		if len(t.sizes) > 0 {
+			ht.Sizes = make([]handTermSize, len(t.sizes))
+			for i, sz := range t.sizes {
+				ht.Sizes[i] = handTermSize{Pos: sz.pos, Cols: sz.cols, Rows: sz.rows}
+			}
+		}
 		ring := make([]byte, readChunk)
 		var all []byte
 		for pos := t.ringStart(); pos < t.total; {
@@ -725,12 +744,28 @@ func (s *Server) resume(st handState) (net.Listener, error) {
 		if len(ht.Ring) > 0 {
 			t.feed(ht.Ring)
 		}
+		t.startSize = ht.StartSize
+		if len(ht.Sizes) > 0 {
+			t.sizes = make([]termSize, len(ht.Sizes))
+			for i, sz := range ht.Sizes {
+				t.sizes[i] = termSize{pos: sz.Pos, cols: sz.Cols, rows: sz.Rows}
+			}
+		}
+		t.size = ht.Size
 		if ht.Exited || ht.FD < 0 {
 			t.code = ht.Code
 			close(t.done)
 		} else {
 			unix.CloseOnExec(ht.FD)
 			t.pty = os.NewFile(uintptr(ht.FD), "pty")
+			if t.startSize == [2]uint32{} {
+				if sz := getSize(t.pty); sz != [2]uint32{} {
+					t.startSize = sz
+					if t.size == [2]uint32{} {
+						t.size = sz
+					}
+				}
+			}
 			p, err := os.FindProcess(ht.PID)
 			if err != nil {
 				return nil, err

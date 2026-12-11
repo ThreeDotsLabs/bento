@@ -20,7 +20,7 @@ func (d logDesk) ShowMark(m helper.Mark) {
 		}
 		rows = append(rows, r.Text)
 	}
-	if m.EndAll == nil {
+	if m.StopAgents == nil {
 		rows = append(rows, "no Stop All Agents")
 	}
 	d.lg.Printf("desk: the mark: %s", strings.Join(rows, " | "))
@@ -28,11 +28,11 @@ func (d logDesk) ShowMark(m helper.Mark) {
 
 func (d logDesk) HideMark() { d.lg.Printf("desk: no mark") }
 
-func (d logDesk) Notify(n helper.Note) { d.lg.Printf("desk: a notification: %s", n.Title) }
-
-func (d logDesk) Confirm(a helper.Alert) bool {
-	d.lg.Printf("desk: an alert, not confirmed: %s", a.Title)
-	return false
+func (d logDesk) Notify(n helper.Note) error {
+	d.lg.Printf("desk: a notification: %s", n.Title)
+	return nil
 }
+
+func (d logDesk) Seen() bool { return true }
 
 func (d logDesk) OpenBento() { d.lg.Printf("desk: open bento") }

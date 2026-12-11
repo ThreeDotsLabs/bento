@@ -76,7 +76,7 @@ func SbRed() kit.Colour { return theme.Danger }
 func NewSandboxIcons() uiview.SandboxIcons {
 	return uiview.SandboxIcons{
 		Types: map[core.SandboxType]*widget.Icon{
-			core.SandboxNone:   kit.MustIcon(icons.ActionLockOpen),
+			core.SandboxNone:   kit.MustIcon(kit.ShieldOffIcon()),
 			core.SandboxMac:    kit.MustIcon(icons.HardwareLaptopMac),
 			core.SandboxDocker: kit.MustIcon(icons.ActionViewModule),
 			core.SandboxVM:     kit.MustIcon(icons.HardwareComputer),

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -120,7 +121,7 @@ func restartCost(cut, kept, remote int) string {
 	}
 	where, tail := "", ""
 	if goOn != "" {
-		where, tail = " inside bento", " T"+goOn[1:]
+		where, tail = " inside Bento", " T"+goOn[1:]
 	}
 	if cut == 1 {
 		return "Restarting interrupts the agent that is working" + where + ". It comes back as Interrupted, with Resume." + tail
@@ -145,9 +146,9 @@ func goesOnWords(kept, remote int) string {
 	}
 	switch {
 	case kept > 0 && remote > 0:
-		return the(kept) + " working in bento's helper and " + the(remote) + onRemote + " go on."
+		return the(kept) + " working in the background and " + the(remote) + onRemote + " go on."
 	case kept > 0:
-		return the(kept) + " working in bento's helper" + verb
+		return the(kept) + " working in the background" + verb
 	case remote > 0:
 		return the(remote) + " working" + onRemote + verb
 	}
@@ -294,4 +295,58 @@ func (u *UI) brokenFeedback(gtx layout.Context, rep crash.Report) {
 		return
 	}
 	u.sink.Push(core.OpenURL{URL: link.URL})
+}
+
+func askCost(verb string, cut []string, keptAgents, keptShells, remote int, back bool) string {
+	var b strings.Builder
+	switch len(cut) {
+	case 0:
+		b.WriteString(verb + " interrupts no agent.")
+	case 1:
+		b.WriteString(verb + " interrupts the 1 agent that is working inside Bento" + namedAfter(cut) + ".")
+		if back {
+			b.WriteString(" It comes back as Interrupted, with Resume.")
+		}
+	default:
+		fmt.Fprintf(&b, "%s interrupts the %d agents that are working inside Bento%s.", verb, len(cut), namedAfter(cut))
+		if back {
+			b.WriteString(" They come back as Interrupted, with Resume.")
+		}
+	}
+	if keptAgents+keptShells > 0 {
+		verb := " go on in the background."
+		if keptAgents+keptShells == 1 {
+			verb = " goes on in the background."
+		}
+		b.WriteString(" " + core.KeptWords(keptAgents, keptShells) + verb)
+	}
+	if remote > 0 {
+		b.WriteString(" " + strings.ToUpper(goesOnWords(0, remote)[:1]) + goesOnWords(0, remote)[1:])
+	}
+	return b.String()
+}
+
+func namedAfter(cut []string) string {
+	if cut[0] == "" {
+		return ""
+	}
+	return ": " + namesWords(cut)
+}
+
+func namesWords(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	if len(names) <= 3 {
+		return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+	}
+	return strings.Join(names[:3], ", ") + fmt.Sprintf(" and %d more", len(names)-3)
+}
+
+func (u *UI) cutNames() []string {
+	var out []string
+	for _, ag := range u.state.CutByRestart() {
+		out = append(out, u.state.AgentRowName(ag))
+	}
+	return out
 }

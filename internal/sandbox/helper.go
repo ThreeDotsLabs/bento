@@ -15,7 +15,7 @@ func HelperVolume(install, arch string, bin []byte) string {
 }
 
 func HelperMount(volume string) Mount {
-	return Mount{Kind: Volume, Source: volume, Target: HelperDir, ReadOnly: true, Why: "bento's helper"}
+	return Mount{Kind: Volume, Source: volume, Target: HelperDir, ReadOnly: true, Why: "bento-agent"}
 }
 
 func CnfMount(dir string) Mount {

@@ -304,6 +304,7 @@ type Host interface {
 	Pinch() func() float32
 	PrAfterBar(pane core.Pane, ag core.Agent, p uiview.PrAfter) uiview.SlotView
 	PrAfterOf(wt core.ID) (uiview.PrAfter, bool)
+	ApprovedPRPreparing(wt core.ID, p uiview.PrAfter) bool
 	PrBadge(gtx layout.Context, spaceName string, wt core.Worktree, suggest *widget.Clickable, open *widget.Clickable) layout.Dimensions
 	PrBadgeButton(wt *core.Worktree, suggest, open *widget.Clickable, named bool) (*widget.Clickable, string)
 	PrSendBody(gtx layout.Context, wt core.Worktree, ps *uiview.PrSend, foot bool) layout.Dimensions

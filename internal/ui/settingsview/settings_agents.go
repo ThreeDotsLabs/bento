@@ -40,14 +40,14 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 	b.Row(u.macRow("agents.sleep_after", LookRow{ID: "settings:sleep-after", Label: "Idle agents sleep after", Control: u.enumPopUp("settings:sleep-after", &s.sleepAfter, sleep)}),
 		fmt.Sprintf("An agent idle off screen this long has its process ended, its sandbox's container with it, but the %d most recently active stay awake (a third of this Mac's memory in GB), unless macOS says memory is short. Its tab keeps its last screen; a key typed into it or a prompt sent to it wakes it, its conversation resumed. One that works, asks, or left something running never sleeps, and takes none of the %[1]d places. A launch leaves such agents asleep. Never: every agent runs, and all of them start at a launch.", keepAwake()))
 
-	b.Group("restart", "After bento restarts", nil)
+	b.Group("restart", "After Bento restarts", nil)
 	after := []popItem{
 		{id: "mark", words: "Waits, marked Interrupted"},
 		{id: "resume", words: "Is resumed at once", caution: true},
 		{id: "idle", words: "Comes back idle"},
 	}
 	b.Row(u.macRow("restart.working_agent", LookRow{ID: "settings:after-restart", Label: "A working agent", Control: u.enumPopUp("settings:after-restart", &s.afterRestart, after)}),
-		"An agent that was working when bento quit. Quitting bento ends the process of every agent that runs inside bento; the ones bento's helper keeps (Beta: Keep agents running when bento quits) work on, and this doesn't touch them. Each session is resumed at the next start and waits at its prompt, but a turn that was running is gone. Is marked Interrupted and waits for Resume, is resumed at once (types the prompt below without asking), or comes back idle, with no mark.")
+		"An agent that was working when Bento quit. Quitting Bento ends the process of every agent that runs inside Bento; the ones that go on in the background work on, and this doesn't touch them. Each session is resumed at the next start and waits at its prompt, but a turn that was running is gone. Is marked Interrupted and waits for Resume, is resumed at once (types the prompt below without asking), or comes back idle, with no mark.")
 	prompt := LookRow{ID: "settings:resume-prompt", Label: "Resume prompt", Control: u.resumePromptField, Problem: s.bad["settings:resume-prompt"]}
 	if s.afterRestart.Value != "resume" {
 		prompt.Grey = "Used when a working agent is resumed at once."
@@ -66,13 +66,15 @@ func (u *SettingsView) agentsRows(b *PageRows) {
 					})
 				}),
 			)
-		}}, "What bento's helper kept running through bento's update restarts, each when it is idle, to get what the update gives a start.")
+		}}, "What went on in the background through Bento's update restarts, each when it is idle, to get what the update gives a start.")
 	}
 
 	if waits := u.HelperWaitsWords(); waits != "" {
-		b.Row(LookRow{ID: "settings:helper-waits", Label: "Helper update", Control: u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)},
-			"bento's helper of an older bento can't hand what it keeps to this one: replacing it restarts every agent and shell tab it keeps, so When Idle waits until none of them works.")
+		b.Row(LookRow{ID: "settings:helper-waits", Label: "Daemon update", Control: u.Area("settings:helper-waits-words", u.Label(theme.FontUI, theme.TextSize, theme.Batch, waits).Layout)},
+			"Bento's daemon of an older Bento can't hand what it keeps to this one: replacing it restarts every agent and shell tab it keeps, so When Idle waits until none of them works.")
 	}
+
+	u.daemonRows(b)
 
 	b.Group("agent-tabs", "Agent tabs", nil)
 	stop := LookRow{ID: "settings:close-interrupt", Label: "Stop a working agent when its tab closes", Control: u.boolSwitch("settings:close-interrupt", &s.closeInterrupt)}
@@ -108,4 +110,31 @@ func (u *SettingsView) resumePromptField(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(260))
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	return u.lookEditor(gtx, "settings:resume-prompt", &u.Settings.resumePrompt, core.DefaultResumePrompt, true)
+}
+
+func (u *SettingsView) daemonRows(b *PageRows) {
+	r := u.DaemonRow()
+	b.Group("background", "In the background", nil)
+	row := LookRow{ID: "settings:daemon", Label: "Bento's daemon", Says: r.Value}
+	if r.Amber {
+		amber := theme.Caution
+		row.SaysInk = &amber
+	}
+	row.LineW = func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if r.Detail == "" {
+					return layout.Dimensions{}
+				}
+				return u.Area("setting-line:settings:daemon", u.NoteColour(r.Detail, theme.TextDim))(gtx)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if r.Meta == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: 2}.Layout(gtx, u.Area("settings:daemon-meta", u.Label(theme.FontMono, theme.TextSizeSmall, theme.TextDim, r.Meta).Layout))
+			}),
+		)
+	}
+	b.Row(row, r.Detail+" "+r.Meta)
 }

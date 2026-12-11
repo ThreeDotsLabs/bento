@@ -10,13 +10,17 @@ type RemEnvMainDiff struct {
 	SpaceID, RemEnv ID
 	Branch          string
 	Theirs, Ours    int
+	Copies          int
+	Stuck           string
 	Named           []CommitNamed
 	There, Mac      string
 }
 
 type CommitNamed struct{ Short, Subject string }
 
-func (d RemEnvMainDiff) OnlyAhead() bool { return d.Ours == 0 }
+func (d RemEnvMainDiff) OnlyAhead() bool { return d.Ours == 0 && !d.Rewritten() }
+
+func (d RemEnvMainDiff) Rewritten() bool { return d.Theirs == 0 }
 
 func KeptMainRef(branch, had string) string {
 	return "refs/bento/replaced/" + branch + "/" + had
@@ -34,6 +38,9 @@ func commitsWord(n int) string {
 }
 
 func RemEnvMainTitle(d RemEnvMainDiff, place string) string {
+	if d.Rewritten() {
+		return d.Branch + " on " + place + " is still " + ThisMac + "'s " + d.Branch + " from before it was rewritten."
+	}
 	list := namedList(d)
 	title := d.Branch + " on " + place + " has " + commitsWord(d.Theirs) + " " + ThisMac + "'s " + d.Branch + " lacks"
 	if list != "" {
@@ -82,6 +89,13 @@ func UseMacMainMenuLabel(d RemEnvMainDiff, place string, mainsRow bool) string {
 }
 
 func RemEnvMainBody(d RemEnvMainDiff, place string) string {
+	if d.Rewritten() {
+		body := "Its commits are the same changes as " + ThisMac + "'s, under other ids, so it has nothing of its own."
+		if d.Stuck != "" {
+			body = "bento couldn't move it: " + strings.TrimSuffix(d.Stuck, ".") + ". " + body
+		}
+		return body + " " + UseMacMainLabel(d.Branch) + " " + useMacMainDoes(d, place) + "."
+	}
 	if d.OnlyAhead() {
 		them := "them"
 		if d.Theirs == 1 {
@@ -98,8 +112,12 @@ func useMacMainDoes(d RemEnvMainDiff, place string) string {
 }
 
 func UseMacMainKeeps(d RemEnvMainDiff, place string) string {
-	its := "its " + commitsWord(d.Theirs) + " are kept"
-	if d.Theirs == 1 {
+	n := d.Theirs
+	if d.Rewritten() {
+		n = d.Copies
+	}
+	its := "its " + commitsWord(n) + " are kept"
+	if n == 1 {
 		its = "its commit is kept"
 	}
 	return its + " on " + place + ", off " + d.Branch
@@ -113,6 +131,12 @@ func UseMacMainLine(d RemEnvMainDiff, place string) string {
 }
 
 func RemEnvMainNote(d RemEnvMainDiff, place string, mainsRow bool) string {
+	if d.Rewritten() {
+		if mainsRow {
+			return place + " · still " + ThisMac + "'s " + d.Branch + " from before it was rewritten"
+		}
+		return d.Branch + " on " + place + " is still " + ThisMac + "'s from before it was rewritten"
+	}
 	has := "has " + commitsWord(d.Theirs) + " " + ThisMac + "'s " + d.Branch + " lacks"
 	if !d.OnlyAhead() {
 		has += ", and lacks " + strconv.Itoa(d.Ours) + " of " + ThisMac + "'s"
@@ -236,5 +260,5 @@ func (a *applier) applyRemEnvMain(cmd Command) error {
 }
 
 func remEnvMainSame(a, b RemEnvMainDiff) bool {
-	return a.Branch == b.Branch && a.Theirs == b.Theirs && a.Ours == b.Ours && a.There == b.There && a.Mac == b.Mac && slices.Equal(a.Named, b.Named)
+	return a.Branch == b.Branch && a.Theirs == b.Theirs && a.Ours == b.Ours && a.Copies == b.Copies && a.Stuck == b.Stuck && a.There == b.There && a.Mac == b.Mac && slices.Equal(a.Named, b.Named)
 }

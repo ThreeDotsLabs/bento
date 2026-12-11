@@ -46,7 +46,7 @@ func (u *UI) movesInFlight() []string {
 }
 
 func (u *UI) LeaveNeedsAnswer() bool {
-	if u.quitWait != nil || u.CodeView.LeaveNeedsAnswer() {
+	if u.quitWait != nil || u.CodeView.LeaveNeedsAnswer() || len(u.state.CutByRestart()) > 0 {
 		return true
 	}
 	for _, h := range u.state.QuitHolds() {
@@ -62,7 +62,24 @@ func (u *UI) AskToLeave(restart bool, leave func()) {
 		return
 	}
 	then := func() { u.CodeView.AskToLeave(restart, leave) }
-	u.askHolds(restart, then, then)
+	cut := func() {
+		if names := u.cutNames(); len(names) > 0 && !restart {
+			u.OpenConfirm(quitCutSpec(names, u.state, then))
+			return
+		}
+		then()
+	}
+	u.askHolds(restart, cut, cut)
+}
+
+func quitCutSpec(cut []string, s *core.State, quit func()) uiview.ConfirmSpec {
+	agents, shells := s.HelperKeeps()
+	return uiview.ConfirmSpec{
+		Title:   "Quit Bento?",
+		Message: askCost("Quitting", cut, agents, shells, s.WorkingOnRemEnvs(), false),
+		Action:  "Quit",
+		Do:      quit,
+	}
 }
 
 func (u *UI) LeaveAnswered(restart, afterMoves bool, leave func()) {

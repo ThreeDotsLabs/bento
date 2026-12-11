@@ -22,7 +22,7 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 			if _, retry := uiview.FirstUndone(card); retry && card.State == core.CardDone {
 				urg[uiview.SlotApproval] = uiview.SlotWaits
 			}
-			if card.Open() || card.Running() || card.State == core.CardInterrupted {
+			if (card.Open() && !u.State().CardPreparing(card)) || card.Running() || card.State == core.CardInterrupted {
 				urg[uiview.SlotApproval] = uiview.SlotBlocks
 			}
 		}
@@ -60,7 +60,7 @@ func (u *WindowView) SlotBars(now time.Time, pane core.Pane, ag core.Agent, hasA
 		if pane.AccountNext != "" {
 			urg[uiview.SlotAccountMove] = uiview.SlotNote
 		}
-		if p, ok := u.PrAfterOf(ag.WorktreeID); ok {
+		if p, ok := u.PrAfterOf(ag.WorktreeID); ok && !u.ApprovedPRPreparing(ag.WorktreeID, p) {
 			urg[uiview.SlotPR] = uiview.SlotNote
 			if p.Needs() && !p.Answered {
 				urg[uiview.SlotPR] = uiview.SlotWaits

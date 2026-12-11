@@ -95,6 +95,7 @@ var outlineOf = map[*byte]string{
 	&icons.ActionTOC[0]:                   "list-dashes",
 	&icons.ActionTrendingUp[0]:            "trend-up",
 	&icons.ActionVerifiedUser[0]:          "shield-check",
+	&kit.ShieldOffIcon()[0]:               "shield-slash",
 	&icons.ActionViewAgenda[0]:            "cards",
 	&icons.ActionViewColumn[0]:            "columns",
 	&icons.ActionViewList[0]:              "list-bullets",

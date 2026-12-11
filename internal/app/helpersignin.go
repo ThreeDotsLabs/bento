@@ -67,7 +67,7 @@ func (a *App) waitRenewals(ctx context.Context) (waited bool, err error) {
 	case <-open:
 		return true, nil
 	case <-ctx.Done():
-		return true, errors.New("bento's helper may hold a newer sign-in: it waits until bento reaches it")
+		return true, errors.New("Bento's daemon may hold a newer sign-in: it waits until Bento reaches it")
 	}
 }
 

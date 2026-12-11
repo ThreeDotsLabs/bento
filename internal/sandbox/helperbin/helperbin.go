@@ -15,7 +15,7 @@ import (
 //go:embed bin
 var bins embed.FS
 
-var ErrMissing = errors.New("This build of bento has no sandbox helper. Build it with `make helper` (make install and make run do).")
+var ErrMissing = errors.New("This build of Bento has no bento-agent. Build it with `make helper` (make install and make run do).")
 
 var Shims = []string{"xclip", "xsel", "wl-paste", "wl-copy"}
 
@@ -54,7 +54,7 @@ func InstallBinary(fsys files.FS, dir, arch string, b []byte) (string, error) {
 	if cur, err := fsys.ReadFile(path); err != nil || !bytes.Equal(cur, b) {
 		tmp := path + ".tmp"
 		if err := fsys.WriteFile(tmp, b, 0o755); err != nil {
-			return "", fmt.Errorf("installing the sandbox helper: %w", err)
+			return "", fmt.Errorf("installing bento-agent: %w", err)
 		}
 		if err := fsys.Rename(tmp, path); err != nil {
 			return "", err

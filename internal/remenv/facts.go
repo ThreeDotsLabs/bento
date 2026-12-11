@@ -49,6 +49,8 @@ type Facts struct {
 	IPTablesRead  bool      `json:"iptablesRead,omitempty"`
 	SetFACL       bool      `json:"setfacl,omitempty"`
 	SetFACLRead   bool      `json:"setfaclRead,omitempty"`
+	UserBus       bool      `json:"userBus,omitempty"`
+	UserBusRead   bool      `json:"userBusRead,omitempty"`
 	Delegated     []string  `json:"delegated,omitempty"`
 	DelegatedRead bool      `json:"delegatedRead,omitempty"`
 	DelegateFile  bool      `json:"delegateFile,omitempty"`
@@ -298,11 +300,15 @@ func (f Facts) JoinedSinceLogin(group string) bool {
 	return false
 }
 
-const LookVersion = 1
+const LookVersion = 2
 
 func (f Facts) OlderLook() bool { return f.Look < LookVersion }
 
 func (f Facts) NeedsIPTables() bool { return f.IPTablesRead && !f.IPTables }
+
+func (f Facts) NeedsUserBus() bool {
+	return f.UserBusRead && !f.UserBus && f.Packages == "apt"
+}
 
 func (f Facts) NeedsSetFACL() bool { return f.SetFACLRead && !f.SetFACL }
 

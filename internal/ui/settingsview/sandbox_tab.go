@@ -86,8 +86,10 @@ func (u *SettingsView) SandboxBar(gtx layout.Context, pane core.Pane, r *uiview.
 	if state := u.PaneNotRunning(pane); state != "" {
 		v.Note = uiview.JoinNonEmpty(" · ", state, v.Note)
 	}
+	if !sb.On() || pane.Sandbox.Unsandboxed {
+		v.Icon, v.IconTip = u.SbIcons().Types[core.SandboxNone], uiview.NoSandboxTip
+	}
 	if !sb.On() && !pane.Sandbox.Unsandboxed {
-		v.Icon = u.SbIcons().Types[core.SandboxNone]
 		v.Actions = []uiview.StripAction{{Id: "btn:sandbox-settings", Label: "Space Settings…", Do: func() { u.OpenSpaceSettingsOn(sp, uiview.SpaceTabSandbox) }}}
 	}
 	return v

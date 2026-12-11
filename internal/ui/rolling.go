@@ -143,10 +143,12 @@ func (u *UI) RollingRowWords(place core.ID) (string, bool) {
 
 func (u *UI) HelperWaitsWords() string {
 	if r, ok := u.state.ReminderOf(core.RemindHelperUpdate, ""); ok && u.state.HelperWaits == "" {
-		return kit.CmpOr(r.To, "bento") + "'s helper waits · " + core.RemindsWords(r.Due, u.now)
+		return core.BuildWords(kit.CmpOr(r.To, "bento")) + "'s daemon waits · " + core.RemindsWords(r.Due, u.now)
 	}
 	if u.state.HelperWaits == "" {
 		return ""
 	}
-	return u.state.HelperWaits + "'s helper waits until no agent works"
+	return core.BuildWords(u.state.HelperWaits) + "'s daemon waits until no agent works"
 }
+
+func (u *UI) DaemonRow() core.DaemonRow { return u.state.DaemonRow(u.now) }

@@ -322,9 +322,11 @@ func (a *App) startSandboxed(now time.Time, paneID core.ID, kind string, resume 
 		tools := kind == sandbox.KindAgent && s.sb.Tools != core.ToolsOff &&
 			a.State.Settings.Concierge.Agents != core.AgentsNone && a.ConciergeDir != ""
 		tok := a.hooks.Issue(paneID, tools)
-		if rb, rp, ok := a.helperSandboxBase(); ok && a.helperTakes(kind, s.agentKind(), s.command, false, s.sb) && !a.startsInBento(paneID) {
+		takes, why := a.helperTakesWhy(kind, s.agentKind(), s.command, false, s.sb)
+		if rb, rp, ok := a.helperSandboxBase(); ok && takes && !a.startsInBento(paneID) {
 			port, macBase, s.kept = rp, rb, &tok
 		}
+		a.noteSandboxInBento(paneID, s.kept != nil, takes, why)
 		if s.kept != nil && kind == sandbox.KindShell {
 			kt := a.hooks.Grant(paneID, a.typedTools(s.sb))
 			s.kept = &kt
@@ -1288,12 +1290,12 @@ func helperDied(code int, out string) bool {
 
 func helperExit(code int, out string) string {
 	if why := said.Why(out); why != "" {
-		return "bento's helper said: " + strings.TrimPrefix(why, "bento: ")
+		return "bento-agent said: " + strings.TrimPrefix(why, "bento: ")
 	}
 	if helperDied(code, out) {
-		return fmt.Sprintf("bento's helper crashed (exit %d) before it printed anything.", code)
+		return fmt.Sprintf("bento-agent crashed (exit %d) before it printed anything.", code)
 	}
-	return fmt.Sprintf("bento's helper ended with exit %d and printed nothing.", code)
+	return fmt.Sprintf("bento-agent ended with exit %d and printed nothing.", code)
 }
 
 func answerLine(out string) string {

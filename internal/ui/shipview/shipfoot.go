@@ -514,18 +514,20 @@ func (u *ShipView) shipBar(card core.ApprovalCard, v uiview.SlotView) uiview.Slo
 	}
 	v.Text = shipWantsWords(u.CardCallee(card), card, branch)
 	v.Note = card.Summary()
+	preparing := u.State().CardPreparing(card)
 	switch {
-	case u.State().CardPreparing(card):
+	case preparing:
+		v.Accent, v.Icon, v.Loading = theme.BorderLight, nil, true
 		v.Note = preparingWords(card)
 	case uiview.WroteShows(card):
 		v.Note = kit.LowerFirst(u.WroteWords(card, "proposal"))
 	case card.Proposal > 1:
 		v.Note = fmt.Sprintf("%s · proposal %d", v.Note, card.Proposal)
 	}
-	v.Actions = []uiview.StripAction{{Id: id + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Primary: true, Do: func() {
+	v.Actions = []uiview.StripAction{{Id: id + ":" + uiview.ShipReviewName, Label: uiview.ShipReviewLabel, Primary: !preparing, Do: func() {
 		u.Sink().Push(core.OpenShip{WorktreeID: wt})
 	}}}
-	if u.SendBackShows(card) {
+	if !preparing && u.SendBackShows(card) {
 		callee := u.CardCallee(card)
 		v.Actions = append([]uiview.StripAction{{Id: id + ":send-back", Label: SendBackLabel(callee), Tip: SendBackTip(callee), Keeps: true, Do: func() {
 			u.OpenSendBack(card)

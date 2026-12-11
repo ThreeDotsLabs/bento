@@ -28,7 +28,7 @@ func sandboxAttach(args []string) int {
 	fs := flag.NewFlagSet("sandbox-attach", flag.ContinueOnError)
 	endpoint := fs.String("endpoint", "", "the engine's endpoint")
 	id := fs.String("container", "", "the container")
-	endWith := fs.Bool("end-with-terminal", false, "remove the container when the terminal hangs up (an agent bento's helper keeps)")
+	endWith := fs.Bool("end-with-terminal", false, "remove the container when the terminal hangs up (an agent Bento's daemon keeps)")
 	pane := fs.String("pane", "", "the pane whose sidecars go with it")
 	if err := fs.Parse(args); err != nil || *endpoint == "" || *id == "" {
 		fmt.Fprintln(os.Stderr, "usage: bento sandbox-attach --endpoint unix:///… --container ID [--end-with-terminal --pane ID]")

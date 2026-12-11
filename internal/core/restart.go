@@ -114,7 +114,7 @@ func (a *applier) cutTurnEnded(ag *Agent) {
 		a.setStatus(ag, Idle)
 		return
 	}
-	a.interrupt(ag, "bento's helper cut its model answer and its turn ended with an API error")
+	a.interrupt(ag, "Bento's daemon cut its model answer and its turn ended with an API error")
 	ag.CutReply = true
 	if mode == AfterRestartResume {
 		a.resumeInterrupted(ag.ID)
@@ -154,8 +154,10 @@ func (QuitBentoAsked) isEvent() {}
 const HelperUpdateKind = "helper-update"
 
 func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Notice {
+	build := to
+	to, from = BuildWords(to), BuildWords(from)
 	if from == "" {
-		from = "an older bento"
+		from = "an older Bento"
 	}
 	if agents == 0 {
 		what := fmt.Sprintf("%d shell tabs", shells)
@@ -165,11 +167,11 @@ func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Noti
 		}
 		return Notice{
 			Kind:    HelperUpdateKind,
-			Title:   to + " can't take over from the helper that runs",
-			Body:    "What runs in " + what + " is in " + from + "'s helper.",
+			Title:   to + " can't take over from the daemon that runs",
+			Body:    "What runs in " + what + " is in " + from + "'s daemon.",
 			Ends:    "Replacing it ends that.",
 			Actions: []NoticeAction{{Label: end, Cmd: UpdateHelper{}, Danger: true}},
-			Remind:  &Reminder{Kind: RemindHelperUpdate, To: to},
+			Remind:  &Reminder{Kind: RemindHelperUpdate, To: build},
 		}
 	}
 	end := fmt.Sprintf("End %d Agents and Update", agents)
@@ -178,15 +180,22 @@ func HelperUpdateNotice(to, from string, agents, shells int, ends []string) Noti
 	}
 	return Notice{
 		Kind:  HelperUpdateKind,
-		Title: to + " can't take over from the helper that runs",
-		Body:  "What " + from + "'s helper keeps can't go on under this bento's. When Idle waits until no agent works there.",
-		Ends:  RestartAllWords("bento's helper keeps", agents, shells, ends),
+		Title: to + " can't take over from the daemon that runs",
+		Body:  "What " + from + "'s daemon keeps can't go on under this Bento's. When Idle waits until no agent works there.",
+		Ends:  RestartAllWords("that runs in the background", agents, shells, ends),
 		Actions: []NoticeAction{
-			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: to}},
+			{Label: "When Idle", Cmd: UpdateHelper{WhenIdle: true, To: build}},
 			{Label: end, Cmd: UpdateHelper{}, Danger: true},
 		},
-		Remind: &Reminder{Kind: RemindHelperUpdate, To: to},
+		Remind: &Reminder{Kind: RemindHelperUpdate, To: build},
 	}
+}
+
+func BuildWords(build string) string {
+	if rest, ok := strings.CutPrefix(build, "bento"); ok && (rest == "" || rest[0] == ' ') {
+		return "Bento" + rest
+	}
+	return build
 }
 
 func (ag Agent) InterruptedBy() string {
@@ -194,7 +203,7 @@ func (ag Agent) InterruptedBy() string {
 		return ": " + ag.CutByEngine + " stopped"
 	}
 	if ag.CutByHelper {
-		return ": bento's helper stopped"
+		return ": Bento's daemon stopped"
 	}
 	if ag.CutByExit {
 		return ""
@@ -310,7 +319,7 @@ func (a *applier) applyRestart(cmd Command) error {
 			if p := a.s.pane(ag.PaneID); p != nil && p.ContinueNext != nil && p.ContinueNext.Moves && !p.ContinueNext.Starting {
 				continue
 			}
-			a.emit(AgentInterruptLogged{AgentID: ag.ID, Title: a.s.agentTitle(ag), Event: "answer-cut", Cause: "bento's helper cut a model answer of its"})
+			a.emit(AgentInterruptLogged{AgentID: ag.ID, Title: a.s.agentTitle(ag), Event: "answer-cut", Cause: "Bento's daemon cut a model answer of its"})
 			switch {
 			case ag.Status == Working || ag.Status == Blocked:
 				ag.CutReply = true
@@ -393,7 +402,7 @@ func (a *applier) applyRestart(cmd Command) error {
 				a.setStatus(ag, Idle)
 				continue
 			}
-			why := "bento's helper stopped while it worked"
+			why := "Bento's daemon stopped while it worked"
 			if c.ByHand {
 				why = "its agents were ended by hand while bento was closed"
 			}
@@ -502,7 +511,7 @@ func (a *applier) interruptedNotice(resumed bool) {
 	a.dropInterruptedNotice()
 	var names []string
 	var first ID
-	by := ": bento's helper stopped"
+	by := ": Bento's daemon stopped"
 	for i := range a.s.Agents {
 		ag := &a.s.Agents[i]
 		if ag.Status != Interrupted {

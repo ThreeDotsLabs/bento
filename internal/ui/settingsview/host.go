@@ -56,6 +56,7 @@ type Host interface {
 	RollingRowWords(place core.ID) (string, bool)
 	AskForceRolling(place, pane core.ID)
 	HelperWaitsWords() string
+	DaemonRow() core.DaemonRow
 	SecureInputHere() bool
 	HasModelMark(model string) bool
 	ModelMark(gtx layout.Context, model string, size unit.Dp, c kit.Colour) layout.Dimensions

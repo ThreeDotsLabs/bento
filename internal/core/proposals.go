@@ -629,6 +629,8 @@ func (a *applier) turnEnded(caller ID, stopped bool) {
 	card.UserWrote, card.WroteTold = time.Time{}, time.Time{}
 	if card.CallOpen {
 		card.CallBackground = true
+	} else if caller == CallerConcierge && card.Open() && !card.Waiting {
+		card.Away = true
 	}
 	a.emit(ApprovalsChanged{card.ID})
 }

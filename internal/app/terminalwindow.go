@@ -44,7 +44,11 @@ func (a *App) terminalWindowShell(paneID core.ID, p core.Pane) agents.Terminal {
 	if p.HelperTerm != "" && a.Helper != nil && a.helperRun.silent.Load() {
 		return nil
 	}
-	inHelper := a.keepsRunning() && !a.helperRun.silent.Load() && a.helperTakes(sandbox.KindShell, "", "", false, core.Sandbox{}) || a.Helper != nil && p.HelperTerm != ""
+	takes, why := a.helperTakesWhy(sandbox.KindShell, "", "", false, core.Sandbox{})
+	inHelper := a.keepsRunning() && !a.helperRun.silent.Load() && takes || a.Helper != nil && p.HelperTerm != ""
+	if !inHelper {
+		a.noteInBento(paneID, a.inBentoWhy(paneID, takes, why))
+	}
 	if inHelper {
 		if opts.Environ == nil {
 			opts.Environ = a.Files.Environ()

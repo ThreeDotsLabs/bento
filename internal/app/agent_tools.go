@@ -38,7 +38,7 @@ func (a *App) restartSelf(now time.Time, caller concierge.Caller, raw json.RawMe
 		if err := a.Dispatch(now, core.RetryHelper{}); err != nil {
 			return nil, true, err
 		}
-		return "bento asks its helper again now, for every tab it keeps. When it answers, they attach by themselves.", true, nil
+		return "Bento asks its daemon again now, for every tab it keeps. When it answers, they attach by themselves.", true, nil
 	}
 	if r.Action == reachTryAction {
 		out, err := a.reachTryTool(now, r.RemEnv)

@@ -39,7 +39,7 @@ func holdLive(dir string) error {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		return fmt.Errorf("another helper serves %s: %w", dir, err)
+		return fmt.Errorf("another daemon serves %s: %w", dir, err)
 	}
 	liveHeld = f
 	writeLivePID(f)
@@ -91,21 +91,22 @@ func liveTaken(dir string) bool {
 func SocketPath(dir string) string { return filepath.Join(dir, helper.SocketName) }
 
 type Options struct {
-	Dir        string
-	Program    string
-	IdleEnd    time.Duration
-	AttachWait time.Duration
-	Log        *log.Logger
-	Desk       helper.Desk
-	Revision   uint64
-	Build      string
-	Args       []string
-	NoLiveLock bool
-	Handover   *Handover
-	Now        func() time.Time
-	DialApp    func(target string) (net.Conn, error)
-	KeepSignIn func(helper.SignIn) error
-	ReadKey    func(ctx context.Context, source []byte) (helper.KeptKey, error)
+	Dir                 string
+	Program             string
+	IdleEnd             time.Duration
+	AttachWait          time.Duration
+	Log                 *log.Logger
+	Desk                helper.Desk
+	MarkWait, StopCheck time.Duration
+	Revision            uint64
+	Build               string
+	Args                []string
+	NoLiveLock          bool
+	Handover            *Handover
+	Now                 func() time.Time
+	DialApp             func(target string) (net.Conn, error)
+	KeepSignIn          func(helper.SignIn) error
+	ReadKey             func(ctx context.Context, source []byte) (helper.KeptKey, error)
 }
 
 const CrashLogName = "helper-crash.log"
@@ -182,22 +183,45 @@ func Serve(ctx context.Context, o Options) error {
 	if svcs := rl.keptServices(); len(svcs) > 0 {
 		rl.holdServices(svcs)
 	}
+	if rl.since.IsZero() {
+		rl.since = time.Now()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	if o.Desk != nil {
 		rl.desk = newDesk(o.Desk, func(ids []string) {
 			for _, id := range ids {
 				s.CloseTerminal(id)
 			}
 		})
+		rl.desk.looks = s.Looks
+		rl.desk.since = rl.since
+		rl.desk.folder = stateFolderWords(o.Dir)
+		if o.MarkWait > 0 {
+			rl.desk.wait = o.MarkWait
+		}
+		if o.StopCheck > 0 {
+			rl.desk.checkAfter = o.StopCheck
+		}
+		rl.desk.quit = func(ended []string) {
+			keepEndedFromMark(o.Dir, ended)
+			if o.Log != nil {
+				o.Log.Printf("bento's helper %d: Stop Everything from its mark ended %d terminals: ending", os.Getpid(), len(ended))
+			}
+			cancel()
+		}
 		rl.desk.take(rl.handedDesk)
+		if o.Handover == nil {
+			rl.desk.take(&deskHand{Ended: takeEndedFromMark(o.Dir)})
+		}
+		rl.desk.begin()
 	}
 	if o.Log != nil {
 		rl.log = o.Log.Printf
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	go endWhenIdle(ctx, s, o.IdleEnd, cancel)
 	if rl.desk != nil {
-		go rl.desk.watchShells(ctx, s.Fronts)
+		go rl.desk.watchShells(ctx)
 	}
 	if s.Log != nil {
 		s.Log.Printf("bento's helper serving on %s", l.Addr())
@@ -307,7 +331,7 @@ func (l Link) Connect(ctx context.Context) (remenv.API, error) {
 	if err := l.ensure(ctx); err != nil {
 		return nil, err
 	}
-	return sshremenv.ServerAPI("bento's helper", l.dial, remenvapi.Revision, l.Client)
+	return sshremenv.ServerAPI("Bento's daemon", l.dial, remenvapi.Revision, l.Client)
 }
 
 func (l Link) Dial(ctx context.Context) (remenv.API, error) {
@@ -319,7 +343,7 @@ func (l Link) Dial(ctx context.Context) (remenv.API, error) {
 		return nil, fmt.Errorf("%w: %v", helper.ErrNotRunning, err)
 	}
 	_ = c.Close()
-	return sshremenv.ServerAPI("bento's helper", l.dial, remenvapi.Revision, l.Client)
+	return sshremenv.ServerAPI("Bento's daemon", l.dial, remenvapi.Revision, l.Client)
 }
 
 func (l Link) AttachTerminal(ctx context.Context, id string, foreground func(remenv.Front)) (remenv.TermStream, error) {
@@ -339,7 +363,7 @@ func (l Link) ensure(ctx context.Context) error {
 		return err
 	}
 	if l.Program == "" {
-		return errors.New("bento's helper isn't running and this bento can't start one")
+		return errors.New("Bento's daemon isn't running and this Bento can't start one")
 	}
 	if err := os.MkdirAll(l.Dir, 0o700); err != nil {
 		return err
@@ -382,9 +406,9 @@ func (l Link) ensure(ctx context.Context) error {
 			if c, err := l.dial(ctx); err == nil {
 				return c.Close()
 			}
-			return fmt.Errorf("bento's helper ended as it started (its log: %s): %w", filepath.Join(l.Dir, LogName), last)
+			return fmt.Errorf("Bento's daemon ended as it started (its log: %s): %w", filepath.Join(l.Dir, LogName), last)
 		case <-limit:
-			return fmt.Errorf("bento's helper didn't answer on %s: %w", SocketPath(l.Dir), last)
+			return fmt.Errorf("Bento's daemon didn't answer on %s: %w", SocketPath(l.Dir), last)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -427,7 +451,7 @@ func (l Link) start() (ended <-chan struct{}, err error) {
 	c.Stdin, c.Stdout, c.Stderr = null, logf, logf
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
-		return nil, fmt.Errorf("starting bento's helper: %w", err)
+		return nil, fmt.Errorf("starting Bento's daemon: %w", err)
 	}
 	done := make(chan struct{})
 	crash.Go("machelper: reaping the helper", func() {

@@ -50,11 +50,13 @@ type remEnvMainLeft struct {
 	branch, had  string
 	local        string
 	theirs, ours int
+	copies       int
+	stuck        string
 	named        []core.CommitNamed
 }
 
 func (l remEnvMainLeft) diff(s remEnvMainSync) core.RemEnvMainDiff {
-	return core.RemEnvMainDiff{SpaceID: s.space, RemEnv: s.remEnv, Branch: l.branch, Theirs: l.theirs, Ours: l.ours, Named: l.named, There: l.had, Mac: l.local}
+	return core.RemEnvMainDiff{SpaceID: s.space, RemEnv: s.remEnv, Branch: l.branch, Theirs: l.theirs, Ours: l.ours, Copies: l.copies, Stuck: l.stuck, Named: l.named, There: l.had, Mac: l.local}
 }
 
 type remEnvMainMoved struct {
@@ -145,6 +147,13 @@ func (a *App) syncRemEnvMainOnce(ctx context.Context, s remEnvMainSync) (remEnvM
 			if err != nil {
 				return moved, nil, fmt.Errorf("reading this Mac's %s's log: %w", branch, err)
 			}
+			if !was {
+				d, err := mainDiffIn(ctx, remEnv, branch, had, local)
+				if err != nil {
+					return moved, nil, fmt.Errorf("reading the remote environment's %s: %w", branch, err)
+				}
+				was = d.theirs == 0
+			}
 			if !was && !s.replace {
 				slog.Info("a remote environment's main has commits this Mac's lacks: left as it is", "branch", branch, "there", had, "mac", local, "worktree", s.worktree)
 				left, err := mainLeft(ctx, remEnv, branch, had, local)
@@ -161,6 +170,9 @@ func (a *App) syncRemEnvMainOnce(ctx context.Context, s remEnvMainSync) (remEnvM
 				if err := a.moveMainThere(ctx, s, remEnv, branch, had, local, false); err != nil {
 					slog.Info("a remote environment's main this Mac rewrote stays: its checkout is in the way", "branch", branch, "worktree", s.worktree, "err", err)
 					left, lerr := mainLeft(ctx, remEnv, branch, had, local)
+					if left != nil && left.theirs == 0 {
+						left.stuck = err.Error()
+					}
 					return remEnvMainMoved{branch: branch, had: had, now: had}, left, lerr
 				}
 				moved.now = local
@@ -291,15 +303,22 @@ func mainLeft(ctx context.Context, remEnv git.Repo, branch, had, local string) (
 }
 
 func mainDiffIn(ctx context.Context, r git.Repo, branch, there, local string) (*remEnvMainLeft, error) {
-	theirs, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(there)}, Exclude: []git.Oid{git.Oid(local)}})
+	theirs, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(there)}, CherryPickFrom: git.Oid(local)})
 	if err != nil {
 		return nil, err
 	}
-	ours, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(local)}, Exclude: []git.Oid{git.Oid(there)}})
+	ours, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(local)}, CherryPickFrom: git.Oid(there)})
 	if err != nil {
 		return nil, err
 	}
 	left := &remEnvMainLeft{branch: branch, had: there, local: local, theirs: len(theirs), ours: len(ours)}
+	if len(theirs) == 0 {
+		all, err := r.Log(ctx, git.LogQuery{Include: []git.Oid{git.Oid(there)}, Exclude: []git.Oid{git.Oid(local)}})
+		if err != nil {
+			return nil, err
+		}
+		left.copies = len(all)
+	}
 	for _, c := range theirs[:min(2, len(theirs))] {
 		left.named = append(left.named, core.CommitNamed{Short: c.Short, Subject: c.Subject})
 	}

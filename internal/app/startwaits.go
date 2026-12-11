@@ -469,7 +469,7 @@ var engineVerbs = map[string]string{
 
 var purposes = map[string]string{
 	"Packages":            " for the space's packages",
-	"Helper":              " for bento's helper",
+	"Helper":              " for bento-agent",
 	"Image user":          " to find who runs in the image",
 	stepTools:             " to install the space's tools",
 	"Tools: first use":    " to install the space's tools",
@@ -495,7 +495,7 @@ var ownWords = map[string]string{
 	"Engine":                               "bento is reaching Docker",
 	"Image recipe":                         "bento is reading the image's recipe",
 	"Packages":                             "bento is checking the space's packages",
-	"Helper":                               "bento is preparing its helper",
+	"Helper":                               "Bento is preparing bento-agent",
 	"Image user":                           "bento is checking who runs in the image",
 	"Tools: first use":                     "bento is installing the space's tools",
 	"Claude Code config":                   "bento is preparing Claude Code's settings",

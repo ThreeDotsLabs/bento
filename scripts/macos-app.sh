@@ -38,20 +38,16 @@ iconutil -c icns "$set_" -o "$app/Contents/Resources/icon.icns"
 # executable is in, and gives notifications only to a bundled app.
 cp "$bin" "$app/Contents/MacOS/bento"
 
-# The launcher starts bento in the home folder with nothing on its
-# input. Finder starts apps with launchd's bare PATH, where claude, gh and
-# git of Homebrew are missing: bento itself puts in front what a login
-# shell's /etc/zprofile and Homebrew would (cmd/bento startPath), and
-# reads the user's whole shell environment, login and interactive, after
-# its first frame; its agents wait for it (app.World.AdoptEnv). A login
-# shell here cost 50-90 ms before main. exec keeps the PID, so the Dock
-# still ties the window to this bundle.
-cat >"$app/Contents/MacOS/launcher" <<'SH'
-#!/bin/sh
-cd "$HOME"
-exec "$(dirname "$0")/bento" "$@" </dev/null
-SH
-chmod +x "$app/Contents/MacOS/launcher"
+# bento is the bundle's main executable, with no script before it:
+# Gatekeeper then checks one program, with the notarization ticket
+# stapled to the bundle, even with no network at login. A program a
+# script exec'd is checked on its own, online, where a release once
+# met "Apple could not verify bento" after a restart (2026-12-11). Finder starts apps in /
+# with launchd's bare PATH: bento moves to the home folder and puts in
+# front what a login shell's /etc/zprofile and Homebrew would
+# (cmd/bento startDir, startPath), and reads the user's whole shell
+# environment after its first frame; its agents wait for it
+# (app.World.AdoptEnv).
 
 # NSLocalNetworkUsageDescription is the sentence macOS shows when it
 # asks whether bento may reach the local network (Apple TN3179): an ssh
@@ -69,7 +65,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
 	<key>CFBundleName</key><string>$name</string>
 	<key>CFBundleDisplayName</key><string>$name</string>
 	<key>CFBundleIdentifier</key><string>$id</string>
-	<key>CFBundleExecutable</key><string>launcher</string>
+	<key>CFBundleExecutable</key><string>bento</string>
 	<key>CFBundleIconFile</key><string>icon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleVersion</key><string>$version</string>

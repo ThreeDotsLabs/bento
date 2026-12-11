@@ -97,7 +97,7 @@ func (a *App) helperUpdated(ctx context.Context, up helper.Updated, err error) {
 	a.post(func() { a.helperCantHandOver(cant) })
 }
 
-var errCountedOnly = errors.New("counted what bento's helper keeps")
+var errCountedOnly = errors.New("counted what Bento's daemon keeps")
 
 func (a *App) helperKeeps(ctx context.Context) (n int, known bool) {
 	kept, known := a.helperKept(ctx)
@@ -150,7 +150,7 @@ func (a *App) findKept() {
 const findKeptWait = 2 * time.Second
 
 func (a *App) helperReplaceFailed(err error) {
-	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "bento couldn't replace its helper", Body: errSentence(err)}})
+	a.apply(a.now(), core.AddNotice{Notice: core.Notice{Title: "Bento couldn't replace its daemon", Body: errSentence(err)}})
 }
 
 func (a *App) helperCantHandOver(cant helper.CantHandOver) {

@@ -133,7 +133,7 @@ func keptPlace(t core.SandboxType) string {
 
 func keptWhereWords(t core.SandboxType, hostOS, hostArch string) string {
 	mac := machineName(hostOS)
-	return "You run " + keptPlace(t) + " on " + mac + " (" + osArch(hostOS, hostArch) + "), kept running by bento's helper. " +
+	return "You run " + keptPlace(t) + " on " + mac + " (" + osArch(hostOS, hostArch) + "), kept running in the background by Bento's daemon. " +
 		"Everything this session starts runs there too: your commands, subagents, background jobs and whatever the user types into this session. " +
 		"You reach " + mac + " only through bento's tools. What the sandbox reaches is what the space's sandbox settings give it."
 }

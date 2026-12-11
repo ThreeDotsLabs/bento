@@ -2027,7 +2027,7 @@ const interruptedSecondLine unit.Dp = 16
 
 func (v *AgentsView) interruptedLine(u *WindowView, gtx layout.Context) layout.Dimensions {
 	total, left := 0, 0
-	by := ": bento's helper stopped"
+	by := ": Bento's daemon stopped"
 	agents := u.State().Agents
 	for i := range agents {
 		ag := &agents[i]
