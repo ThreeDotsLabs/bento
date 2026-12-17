@@ -192,7 +192,7 @@ func (r *Resolver) Resolve(ctx context.Context, space core.ID, dir string, s cor
 	}
 	var errs []string
 	for _, src := range s.Sources {
-		v, err := r.one(ctx, dir, r.writes(space, dir, may.Agents.Sandbox), may.Agents.Space, src, approved, timeout)
+		v, err := r.one(ctx, space, dir, may.Agents, src, approved, timeout)
 		if err == nil && strings.TrimSpace(v) != "" {
 			st := sandbox.SecretStatus{Resolved: true, At: now(), From: describe(src)}
 			value := Value{strings.TrimRight(v, "\r\n")}
@@ -230,7 +230,7 @@ func Written(home, space, p, folder string) error {
 	return &WrittenError{File: p, Folder: folder, Space: space}
 }
 
-func (r *Resolver) one(ctx context.Context, dir string, writes []string, space string, src core.SecretSource, approved func(string) bool, timeout time.Duration) (string, error) {
+func (r *Resolver) one(ctx context.Context, space core.ID, dir string, agents Agents, src core.SecretSource, approved func(string) bool, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	switch src.Kind {
@@ -248,13 +248,14 @@ func (r *Resolver) one(ctx context.Context, dir string, writes []string, space s
 	case core.SourceKeychain:
 		return r.Sources.Keychain(src.Value)
 	case core.SourceFile:
+		writes := r.writes(space, dir, agents.Sandbox)
 		if in := Inside(writes, r.Home, src.Value, r.Real); in != "" {
-			return "", Written(r.Home, space, src.Value, in)
+			return "", Written(r.Home, agents.Space, src.Value, in)
 		}
 		v, err := r.Sources.File(src.Value, writes)
 		var in *files.InsideError
 		if errors.As(err, &in) {
-			return "", Written(r.Home, space, src.Value, in.Folder)
+			return "", Written(r.Home, agents.Space, src.Value, in.Folder)
 		}
 		return v, err
 	}

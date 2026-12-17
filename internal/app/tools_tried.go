@@ -208,6 +208,9 @@ func unpackTried(fsys files.FS, file, name, dir string, req toolread.OwnFilesReq
 		if !ok {
 			return fmt.Errorf("%s names a path outside its folder: bento doesn't unpack it", p)
 		}
+		if err := files.UnpackTo(fsys, dir, to); err != nil {
+			return err
+		}
 		if err := fsys.MkdirAll(filepath.Dir(to), 0o755); err != nil {
 			return err
 		}
@@ -295,7 +298,7 @@ func unpackTried(fsys files.FS, file, name, dir string, req toolread.OwnFilesReq
 	}
 	for _, l := range links {
 		p := stripParts(l[0], req.Own.Strip)
-		if to, ok := insideDir(dir, p); ok && p != "" {
+		if to, ok := insideDir(dir, p); ok && p != "" && files.UnpackTo(fsys, dir, to) == nil {
 			_ = fsys.MkdirAll(filepath.Dir(to), 0o755)
 			_ = fsys.Symlink(l[1], to)
 		}

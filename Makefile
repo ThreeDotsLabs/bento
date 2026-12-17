@@ -40,16 +40,18 @@ app: build
 	go run ./cmd/notices -o THIRD_PARTY_NOTICES.txt
 	NOTICES=THIRD_PARTY_NOTICES.txt VERSION=$(VERSION) REGISTER=no scripts/macos-app.sh bento Bento.app
 
+# ARCHES=arm64 (or amd64) in the environment builds only that one, here
+# and in packages-linux.
 release-linux: helper
 	@test "$(VERSION)" != dev || { echo "usage: make release-linux VERSION=x.y.z" >&2; exit 1; }
 	@mkdir -p dist
 	docker build -q -t bento-linux-release -f scripts/linux/release.Dockerfile scripts/linux
-	docker run --rm -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
+	docker run --rm -e ARCHES -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
 		bento-linux-release /src/scripts/linux/build-release.sh $(VERSION) $(COMMIT)
 
 packages-linux:
 	@test "$(VERSION)" != dev || { echo "usage: make packages-linux VERSION=x.y.z" >&2; exit 1; }
-	docker run --rm -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
+	docker run --rm -e ARCHES -v "$(CURDIR)":/src:ro -v "$(CURDIR)/dist":/dist \
 		bento-linux-release /src/scripts/linux/packages.sh $(VERSION)
 
 clean:

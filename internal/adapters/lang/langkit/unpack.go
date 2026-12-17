@@ -40,7 +40,7 @@ func unpack(fsys files.FS, a Asset, part, dir string) error {
 		if err != nil {
 			return fmt.Errorf("not gzip: %w", err)
 		}
-		return writeFile(fsys, filepath.Join(dir, a.File), gz, 0o755)
+		return writeFile(fsys, dir, filepath.Join(dir, a.File), gz, 0o755)
 	case TarGz:
 		return untar(fsys, part, dir)
 	case Zip:
@@ -68,6 +68,9 @@ func link(fsys files.FS, dir, dest, target string) error {
 	if resolved != dir && !strings.HasPrefix(resolved, dir+string(filepath.Separator)) {
 		return fmt.Errorf("the link %s points outside the folder", dest)
 	}
+	if err := files.UnpackTo(fsys, dir, dest); err != nil {
+		return err
+	}
 	if err := fsys.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -75,7 +78,10 @@ func link(fsys files.FS, dir, dest, target string) error {
 	return fsys.Symlink(target, dest)
 }
 
-func writeFile(fsys files.FS, dest string, r io.Reader, mode fs.FileMode) error {
+func writeFile(fsys files.FS, dir, dest string, r io.Reader, mode fs.FileMode) error {
+	if err := files.UnpackTo(fsys, dir, dest); err != nil {
+		return err
+	}
 	if err := fsys.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return err
 	}
@@ -119,11 +125,14 @@ func untar(fsys files.FS, part, dir string) error {
 		}
 		switch h.Typeflag {
 		case tar.TypeDir:
+			if err := files.UnpackTo(fsys, dir, dest); err != nil {
+				return err
+			}
 			if err := fsys.MkdirAll(dest, 0o755); err != nil {
 				return err
 			}
 		case tar.TypeReg:
-			if err := writeFile(fsys, dest, tr, fs.FileMode(h.Mode)); err != nil {
+			if err := writeFile(fsys, dir, dest, tr, fs.FileMode(h.Mode)); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -139,7 +148,7 @@ func untar(fsys files.FS, part, dir string) error {
 			if err != nil {
 				return err
 			}
-			if err := writeFile(fsys, dest, strings.NewReader(string(data)), fs.FileMode(h.Mode)); err != nil {
+			if err := writeFile(fsys, dir, dest, strings.NewReader(string(data)), fs.FileMode(h.Mode)); err != nil {
 				return err
 			}
 		}
@@ -168,6 +177,9 @@ func unzip(fsys files.FS, part, dir string) error {
 		mode := f.Mode()
 		switch {
 		case mode.IsDir():
+			if err := files.UnpackTo(fsys, dir, dest); err != nil {
+				return err
+			}
 			if err := fsys.MkdirAll(dest, 0o755); err != nil {
 				return err
 			}
@@ -187,7 +199,7 @@ func unzip(fsys files.FS, part, dir string) error {
 			if err != nil {
 				return err
 			}
-			err = writeFile(fsys, dest, r, mode)
+			err = writeFile(fsys, dir, dest, r, mode)
 			r.Close()
 			if err != nil {
 				return err

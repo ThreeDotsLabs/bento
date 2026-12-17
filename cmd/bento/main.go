@@ -665,7 +665,7 @@ func run(statePath string) error {
 			if quitting != nil {
 				leaving.windowClosed()
 				<-quitEnded
-				return quitErr
+				return closedWith(quitErr, e.Err, restarting.Load())
 			}
 			if a != nil {
 				if view != nil {
@@ -686,7 +686,7 @@ func run(statePath string) error {
 					return err
 				}
 			}
-			return e.Err
+			return closedWith(nil, e.Err, restarting.Load())
 		case gioapp.ConfigEvent:
 			titlebar.Unify(nativeView, theme.Surface, mode == theme.Dark, zoomedTitleBar(zoom))
 			fullscreen = e.Config.Mode == gioapp.Fullscreen

@@ -60,14 +60,16 @@ contents:
     file_info: {mode: 0644}
     packager: rpm
 
-# The libraries the binary links (readelf -d), and what bento uses when
-# it is there. The .rpm names libraries, not packages: Fedora and openSUSE
+# The libraries the binary links (readelf -d), OpenGL ES, which Gio
+# opens by name as the window opens (readelf doesn't show it), and what
+# bento uses when it is there. The .rpm names libraries, not packages: Fedora and openSUSE
 # call those differently.
 overrides:
   deb:
     depends:
       - libc6 (>= 2.28)
       - libegl1
+      - libgles2
       - libwayland-client0
       - libwayland-cursor0
       - libwayland-egl1
@@ -87,6 +89,7 @@ overrides:
     depends:
       - libc.so.6(GLIBC_2.28)(64bit)
       - libEGL.so.1()(64bit)
+      - libGLESv2.so.2()(64bit)
       - libwayland-client.so.0()(64bit)
       - libwayland-cursor.so.0()(64bit)
       - libwayland-egl.so.1()(64bit)

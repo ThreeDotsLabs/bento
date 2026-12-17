@@ -3,7 +3,7 @@
 # inside release.Dockerfile's image after build-release.sh: /src is the
 # tree (read-only). The .rpm files and the repositories' indexes are
 # signed later, where the key is (repos.sh).
-# usage: packages.sh <version>
+# usage: packages.sh <version>   (ARCHES: only these)
 set -eu
 version=$1
 src=/src/scripts/linux
@@ -17,7 +17,7 @@ export GOFLAGS=-buildvcs=false CGO_ENABLED=0
 go -C "$src/nfpm" mod verify
 go -C "$src/nfpm" build -trimpath -o /tmp/nfpm github.com/goreleaser/nfpm/v2/cmd/nfpm
 
-for arch in amd64 arm64; do
+for arch in ${ARCHES:-amd64 arm64}; do
 	dir=/tmp/package-$arch
 	rm -rf "$dir" && mkdir -p "$dir"
 	tar -C "$dir" -xzf "/dist/bento-linux-$arch.tar.gz"

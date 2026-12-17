@@ -1,16 +1,16 @@
 #!/bin/sh
 # Builds bento for Linux on arm64 and amd64 inside release.Dockerfile's
 # image: /src is the tree (read-only), /dist where the archives go.
-# usage: build-release.sh <version> <commit>
+# usage: build-release.sh <version> <commit>   (ARCHES: only these)
 set -eu
-version=$1 commit=$2
+version=$1 commit=$2 arches=${ARCHES:-arm64 amd64}
 cd /src
 export CGO_ENABLED=1 GOFLAGS=-buildvcs=false ZIG_GLOBAL_CACHE_DIR=/tmp/zig ZIG_LOCAL_CACHE_DIR=/tmp/zig
 # The modules downloaded are the ones go.sum names, byte for byte.
 go mod download && go mod verify
 # The licences of what bento is built with, beside it in each archive.
 CGO_ENABLED=0 go run ./cmd/notices -o /tmp/THIRD_PARTY_NOTICES.txt
-for arch in arm64 amd64; do
+for arch in $arches; do
 	case $arch in
 	arm64) triple=aarch64-linux-gnu ;;
 	amd64) triple=x86_64-linux-gnu ;;
@@ -28,4 +28,7 @@ for arch in arm64 amd64; do
 	tar -C "$out" -czf "/dist/bento-$version-linux-$arch.tar.gz" bento THIRD_PARTY_NOTICES.txt
 	cp "/dist/bento-$version-linux-$arch.tar.gz" "/dist/bento-linux-$arch.tar.gz"
 done
-cd /dist && sha256sum "bento-$version-linux-arm64.tar.gz" "bento-$version-linux-amd64.tar.gz" bento-linux-arm64.tar.gz bento-linux-amd64.tar.gz >bento-linux-checksums.txt
+cd /dist
+for name in "bento-$version-linux" bento-linux; do
+	for arch in $arches; do sha256sum "$name-$arch.tar.gz"; done
+done >bento-linux-checksums.txt

@@ -175,8 +175,12 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # One architecture per job: side by side they take half the time.
   linux:
     needs: server
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -189,16 +193,24 @@ jobs:
         with:
           name: server
           path: internal/remenvapi/serverbin/bin/
-      - run: make release-linux packages-linux VERSION="${RELEASE_TAG#v}"
+      - env:
+          ARCHES: ${{ matrix.arch }}
+        run: |
+          make release-linux packages-linux VERSION="${RELEASE_TAG#v}"
+          # publish joins the two.
+          mv dist/bento-linux-checksums.txt "dist/checksums-$ARCHES.txt"
       # The report format of this version, which the analytics server
       # reads its reports with (backend/analytics/internal/format): it
       # goes up with the archives, so a release never sends a report the
       # server can't read.
-      - run: go run ./cmd/reportformat -o dist/report-format.binpb
+      - if: matrix.arch == 'amd64'
+        run: go run ./cmd/reportformat -o dist/report-format.binpb
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: linux
+          name: linux-${{ matrix.arch }}
           path: dist/
+          # Archives and packages are compressed already.
+          compression-level: 0
           if-no-files-found: error
 
   # Each package installed in clean containers of the systems it is for,
@@ -215,14 +227,18 @@ jobs:
           - runner: ubuntu-24.04-arm
             images: debian:13 ubuntu:24.04 fedora:latest
     runs-on: ${{ matrix.runner }}
+    # It takes 3 to 8 minutes: a mirror that crawls must not hold the
+    # release for hours.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux
+          pattern: linux-*
           path: dist/
+          merge-multiple: true
       - env:
           IMAGES: ${{ matrix.images }}
         run: scripts/linux/check-packages.sh dist $IMAGES
@@ -252,6 +268,8 @@ jobs:
           export GNUPGHOME=$RUNNER_TEMP/gnupg
           mkdir -m 700 "$GNUPGHOME"
           printf '%s\n' "$PACKAGES_GPG_KEY" | gpg --batch --import
+          cat dist/checksums-arm64.txt dist/checksums-amd64.txt >dist/bento-linux-checksums.txt
+          rm dist/checksums-*.txt
           scripts/linux/repos.sh "${RELEASE_TAG#v}" dist "$RUNNER_TEMP/repo"
           gpgconf --kill gpg-agent || true
           rm -rf "$GNUPGHOME"
@@ -336,8 +354,9 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: linux
+          pattern: linux-*
           path: dist/
+          merge-multiple: true
       - name: Update bento-bin
         env:
           AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
