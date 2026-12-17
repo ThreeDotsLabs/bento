@@ -78,6 +78,9 @@ case "$ID ${ID_LIKE:-}" in
 		apt-cache policy bento | grep -q "file:/repo/apt" || fail "apt doesn't see bento in its repository"
 		net apt-get install -y --reinstall bento
 		works deb
+		# That update dropped the lists of every other source where they
+		# stand in sources.list (Ubuntu 22.04): read them again.
+		net apt-get update
 	fi
 	net apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri
 	;;
